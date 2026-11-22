@@ -162,7 +162,6 @@ export class QuickConnectService {
 				return Response.json(responseData);
 			}
 
-			// Entry is authenticated
 			this.removeEntry(secret);
 
 			if (!entry.userId) {

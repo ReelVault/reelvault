@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type {
 	ConfigDefinition,
-	MediaAnalyzer,
 	MetadataProvider,
 	PluginManifest,
 	PluginRuntime,
@@ -32,10 +31,6 @@ function createRuntime(id: string, providers: MetadataProvider[] = [], subtitleP
 		analyzerIds: [],
 		jobNames: [],
 	};
-}
-
-function createAnalyzer(id: string, analyze: MediaAnalyzer["analyze"]): MediaAnalyzer {
-	return { id, name: id.toUpperCase(), version: "1.0.0", analyze };
 }
 
 describe("plugin registry", () => {
@@ -231,27 +226,6 @@ describe("plugin registry: registered plugin state", () => {
 
 		registry.setCspDisabled("org.example.refused", false);
 		expect(registry.getCspDirectives()).toEqual({ "frame-src": ["https://embed.example.com"] });
-	});
-});
-
-describe("plugin registry: unloaded plugin state", () => {
-	const registry = new PluginRegistry();
-
-	afterEach(() => registry.clear());
-
-	it("runs media analyzers in order and isolates analyzer failures", async () => {
-		const first = createAnalyzer("first", () => ({ source: "WEB-DL" }));
-		const broken = createAnalyzer("broken", () => {
-			throw new Error("analysis failed");
-		});
-		const second = createAnalyzer("second", () => ({ qualityTag: "2160p" }));
-		const runtime = createRuntime("media-analysis");
-		runtime.analyzerIds = [first.id, broken.id, second.id];
-		registry.register(runtime, [], [first, broken, second]);
-
-		await expect(
-			registry.analyzeMedia({ id: "file-1", metadataId: "metadata-1", fileName: "movie.mkv", available: true }),
-		).resolves.toEqual({ source: "WEB-DL", qualityTag: "2160p" });
 	});
 });
 

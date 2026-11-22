@@ -12,7 +12,7 @@ import { workerConfig } from "./workers.config";
  * 1. DYNAMIC RUNTIME CONFIGURATION (Values configurable by administrator via Admin Panel / system_settings)
  * 2. STATIC ARCHITECTURAL CONSTANTS (Fixed system invariants, path resolvers, protocol limits)
  *
- * Each section lives in `server-config/`. Getters read the settings store at access time,
+ * Each section lives in `config/server/`. Getters read the settings store at access time,
  * so the top-level spread only copies references to the section objects.
  */
 export const serverConfig = {

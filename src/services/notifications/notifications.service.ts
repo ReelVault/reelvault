@@ -173,7 +173,6 @@ class NotificationsService {
 		return await runSafely(this, "getAll", async () => {
 			assertUserId(userId);
 
-			// `limit` is optional — when omitted the repository default applies (behavior unchanged).
 			return await notificationsRepository.findForRecipient(userId, profileId, unreadOnly, limit, await this.mutedTypesFor(profileId));
 		});
 	}

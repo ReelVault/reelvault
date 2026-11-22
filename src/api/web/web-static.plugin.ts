@@ -4,7 +4,7 @@ import { Elysia } from "elysia";
 import { NotFoundError } from "elysia/error";
 import { isWebApiPath } from "@/api/utils/route-classification.utils";
 import { resolveWebDistRoot } from "@/config/server/web-dist.utils";
-import { getFileStats } from "@/utils/file.utils";
+import { fileCacheKey, getFileStats } from "@/utils/file.utils";
 import { getPathname, getRequestPathname, matchesIfNoneMatch } from "@/utils/http.utils";
 import { byteRangeResponse } from "@/utils/http-range.utils";
 import { MemoryCache } from "@/utils/memory.cache";
@@ -88,7 +88,7 @@ async function resolveEntryStat(
 
 async function loadIndexEntry(root: string, fileStat: FileStatView): Promise<Buffer> {
 	const filePath = join(root, HTML_ENTRY);
-	const key = `${root}-${fileStat.mtimeMs}-${fileStat.size}`;
+	const key = fileCacheKey(root, fileStat);
 	if (indexEntryCache?.key !== key) {
 		const raw = await bunFile(filePath).text();
 		const headIndex = raw.indexOf(HEAD_TAG);

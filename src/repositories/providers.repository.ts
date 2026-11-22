@@ -35,9 +35,6 @@ const overrides = {
 		);
 	},
 
-	/**
-	 * Find or create provider entry by provider name, entity type, and external ID
-	 */
 	async findOrCreateByIdentity({
 		name,
 		entityType,

@@ -54,8 +54,6 @@ import { MAX_STATUSES_IDS, watchlistService } from "@/services/users/watchlist.s
 import { splitCommaList } from "@/utils/array.utils";
 import { DomainError } from "@/utils/domain.errors";
 
-/** The website checks at most this many titles per batch; a longer list is refused rather than scanned. */
-
 export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playback"] })
 	.use(commonModel)
 	.use(authMiddleware)

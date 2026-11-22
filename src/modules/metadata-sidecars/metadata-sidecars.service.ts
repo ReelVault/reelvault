@@ -1,5 +1,4 @@
 import { createLogger } from "@/utils/logger.utils";
-import { findIgnoredLocalAssets } from "./files/ignored-assets.diagnostics";
 import { JellyfinFormatAdapter } from "./formats/jellyfin/jellyfin-format.adapter";
 import { KodiFormatAdapter } from "./formats/kodi/kodi-format.adapter";
 import { ReelVaultFormatAdapter } from "./formats/reelvault/reelvault-format.adapter";
@@ -13,19 +12,11 @@ class MetadataSidecarsService {
 
 	private readonly registry: SidecarFormatRegistry;
 
-	constructor(registry?: SidecarFormatRegistry) {
-		if (registry) {
-			this.registry = registry;
-		} else {
-			this.registry = new InMemorySidecarFormatRegistry();
-			this.registry.register(new ReelVaultFormatAdapter());
-			this.registry.register(new JellyfinFormatAdapter());
-			this.registry.register(new KodiFormatAdapter());
-		}
-	}
-
-	findIgnoredAssets(root: string) {
-		return findIgnoredLocalAssets(root);
+	constructor() {
+		this.registry = new InMemorySidecarFormatRegistry();
+		this.registry.register(new ReelVaultFormatAdapter());
+		this.registry.register(new JellyfinFormatAdapter());
+		this.registry.register(new KodiFormatAdapter());
 	}
 
 	createSidecarWriter(snapshots: SidecarSnapshotResolver): SidecarMetadataWriter {

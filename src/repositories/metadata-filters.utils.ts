@@ -172,12 +172,10 @@ function watchedStatusProbe(baseWhere: SQL[], extra: SQL[]): SQLWrapper {
 		.where(and(...baseWhere, ...extra));
 }
 
-/** EXISTS probe over the media-file → playback-progress join scoped to `baseWhere`. */
 function watchedStatusExists(baseWhere: SQL[], ...extra: SQL[]): SQL {
 	return exists(watchedStatusProbe(baseWhere, extra));
 }
 
-/** NOT EXISTS counterpart of {@link watchedStatusExists} (no progress row at all). */
 function watchedStatusNotExists(baseWhere: SQL[]): SQL {
 	return notExists(watchedStatusProbe(baseWhere, []));
 }
@@ -218,12 +216,10 @@ function userRatingProbe(baseWhere: SQL[], extra: SQL[]): SQLWrapper {
 		.where(and(...baseWhere, ...extra));
 }
 
-/** EXISTS probe over `user_ratings` scoped to `baseWhere`. */
 function userRatingExists(baseWhere: SQL[], ...extra: SQL[]): SQL {
 	return exists(userRatingProbe(baseWhere, extra));
 }
 
-/** NOT EXISTS counterpart of {@link userRatingExists} (no rating row at all). */
 function userRatingNotExists(baseWhere: SQL[]): SQL {
 	return notExists(userRatingProbe(baseWhere, []));
 }

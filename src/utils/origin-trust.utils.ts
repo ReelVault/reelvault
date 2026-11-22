@@ -189,6 +189,13 @@ function isNativeShellOrigin(parsed: URL): boolean {
 }
 
 /**
+ * Dynamic allowed origins for the current settings revision. The store clones
+ * the array on every read, so cache the clone until the revision moves —
+ * this runs on every request carrying an `Origin` header.
+ */
+const dynamicOrigins = revisionMemo((): readonly string[] => serverConfig.network.allowedOrigins);
+
+/**
  * Checks if the requested origin is allowed based on dynamic settings, LAN trust, and env config.
  */
 export function isOriginAllowed(reqOrigin: string | null | undefined, explicitAllowedOrigins?: ReadonlyArray<string | RegExp>): boolean {
@@ -218,8 +225,8 @@ export function isOriginAllowed(reqOrigin: string | null | undefined, explicitAl
 	}
 
 	// 3. Dynamic allowed origins from database / system settings store
-	const dynamicOrigins = dynamicAllowedOrigins();
-	if (dynamicOrigins.length > 0 && matchesOriginRules(reqOrigin, dynamicOrigins)) {
+	const allowedOrigins = dynamicOrigins();
+	if (allowedOrigins.length > 0 && matchesOriginRules(reqOrigin, allowedOrigins)) {
 		return true;
 	}
 
@@ -274,22 +281,12 @@ const STATIC_TRUSTED_ORIGIN_PATTERNS: readonly string[] = [
 ];
 
 let staticTrustedOriginPatterns: string[] | undefined;
-const dynamicOrigins = revisionMemo((): readonly string[] => serverConfig.network.allowedOrigins);
 const dynamicPatterns = revisionMemo((): string[] => {
 	const origins = dynamicOrigins();
 	const base = staticTrustedOriginPatterns ? [...staticTrustedOriginPatterns] : [];
 
 	return origins.length === 0 ? base : unique([...base, ...origins]);
 });
-
-/**
- * Dynamic allowed origins for the current settings revision. The store clones
- * the array on every read, so cache the clone until the revision moves —
- * this runs on every request carrying an `Origin` header.
- */
-function dynamicAllowedOrigins(): readonly string[] {
-	return dynamicOrigins();
-}
 
 /**
  * Builds standard wildcard patterns and configured origins for Better Auth and CORS fallback.

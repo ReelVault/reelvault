@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import { buildRecommendationSeeds, type RecommendationSeedInput } from "./recommendation-seed.builder";
+import type { RecommendationSeedRow } from "@/repositories/discover-recommendations.reader";
+import { buildRecommendationSeeds } from "./recommendation-seed.builder";
 
 const NOW = 1_767_225_600_000;
 const DAY_MS = 86_400_000;
@@ -12,7 +13,7 @@ afterEach(() => {
 	setSystemTime();
 });
 
-function seed(overrides: Partial<RecommendationSeedInput> = {}): RecommendationSeedInput {
+function seed(overrides: Partial<RecommendationSeedRow> = {}): RecommendationSeedRow {
 	return {
 		metadataId: "title",
 		type: "movie",

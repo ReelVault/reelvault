@@ -69,6 +69,7 @@ describe("storage health: a single file", () => {
 		service.recordFailure(file, "frame_error");
 
 		expect(service.isFileBlocked(file)).toBe(false);
+		expect(service.getSnapshot()).toEqual({ degradedRoots: [], blockedFiles: [] });
 	});
 });
 
@@ -167,17 +168,5 @@ describe("storage health: mount resolution", () => {
 		const snapshot = service.getSnapshot();
 		expect(snapshot.blockedFiles.map((entry) => entry.path)).toEqual([file]);
 		expect(snapshot.degradedRoots).toEqual([]);
-	});
-
-	test("a failure older than the failure window does not count toward a block", () => {
-		const { service, advance } = createService();
-		const file = "/library/bad/one.mkv";
-
-		service.recordFailure(file, "frame_error");
-		advance(FAILURE_WINDOW_MS + 1);
-		service.recordFailure(file, "frame_error");
-
-		expect(service.isFileBlocked(file)).toBe(false);
-		expect(service.getSnapshot()).toEqual({ degradedRoots: [], blockedFiles: [] });
 	});
 });

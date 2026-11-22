@@ -24,6 +24,20 @@ import { adminShell } from "./admin-shell.routes";
 
 const databaseRestoreLogger = createLogger("AdminDatabaseRestore");
 
+function recordBackupCreated(backupFileName: string, sizeBytes: number, origin: string, context: ReturnType<typeof actorContext>): void {
+	recordAuditSafe(
+		{
+			action: "create",
+			resourceType: "database_backup",
+			resourceId: backupFileName,
+			summary: `origin: ${origin}`,
+			after: { sizeBytes },
+			context,
+		},
+		databaseRestoreLogger,
+	);
+}
+
 export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 	.get("/database/backups", async () => await databaseBackupService.listBackups(), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminDatabaseBackupListSchema },
@@ -35,17 +49,7 @@ export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 		"/database/backups",
 		async ({ status, user, request }) => {
 			const backup = await databaseBackupService.createBackup();
-			recordAuditSafe(
-				{
-					action: "create",
-					resourceType: "database_backup",
-					resourceId: backup.fileName,
-					summary: "origin: manual",
-					after: { sizeBytes: backup.sizeBytes },
-					context: actorContext({ user, request }),
-				},
-				databaseRestoreLogger,
-			);
+			recordBackupCreated(backup.fileName, backup.sizeBytes, "manual", actorContext({ user, request }));
 
 			return status(201, backup);
 		},
@@ -61,17 +65,7 @@ export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 		"/database/backups/upload",
 		async ({ body, status, user, request }) => {
 			const backup = await databaseBackupService.uploadBackup(body.file);
-			recordAuditSafe(
-				{
-					action: "create",
-					resourceType: "database_backup",
-					resourceId: backup.fileName,
-					summary: "origin: upload",
-					after: { sizeBytes: backup.sizeBytes },
-					context: actorContext({ user, request }),
-				},
-				databaseRestoreLogger,
-			);
+			recordBackupCreated(backup.fileName, backup.sizeBytes, "upload", actorContext({ user, request }));
 
 			return status(201, backup);
 		},

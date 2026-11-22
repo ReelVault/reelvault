@@ -45,14 +45,12 @@ export function recordFailure(state: LibraryWatcherState, libraryId: string, pat
 		path,
 		reason,
 		since: state.clock.now(),
-		notified: false,
 		fallbackTimer: null,
 	};
 	state.failures.set(pathId, entry);
 	state.logger.error("Real-time watching unavailable for library path", { libraryId, pathId, path, reason });
 	armFallback(state, entry);
 
-	entry.notified = true;
 	detachCatching(state.notifyFailure({ libraryId, pathId, path, reason, since: entry.since }), (error) =>
 		state.logger.warn("Failed to notify administrators about an unwatchable library path", { libraryId, pathId, error }),
 	);

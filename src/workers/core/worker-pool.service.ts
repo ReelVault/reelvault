@@ -280,7 +280,6 @@ export class WorkerExecutionPoolService {
 		}
 	}
 
-	/** Clear both the timeout and grace-period timers on an execution. */
 	private clearTimers(exec: ActiveExecution): void {
 		if (exec.timeoutTimer) clearTimeout(exec.timeoutTimer);
 
@@ -495,11 +494,6 @@ export class WorkerExecutionPoolService {
 		}
 
 		return count;
-	}
-
-	/** Server rescue: abort non-protected workers and put their running tasks back into the queue. */
-	requeueAllForWorker(workerId: string): number {
-		return this.cancelAllForWorker(workerId, { requeue: true });
 	}
 
 	cancelAll(): void {

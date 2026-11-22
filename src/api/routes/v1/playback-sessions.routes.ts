@@ -103,9 +103,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			const ranged = byteRangeResponse(segment, request.headers.get("range"), baseHeaders);
 			if (ranged) return ranged;
 
-			set.headers["Content-Type"] = contentType;
-			set.headers["Cache-Control"] = "private, max-age=3600, immutable";
-			set.headers["Accept-Ranges"] = "bytes";
+			for (const [key, value] of Object.entries(baseHeaders)) set.headers[key] = value;
 
 			return segment;
 		},

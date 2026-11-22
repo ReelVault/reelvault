@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir } from "node:fs/promises";
+import { mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { write } from "bun";
@@ -12,29 +12,6 @@ import { DatabaseSidecarSnapshotResolver } from "./sidecar-snapshot.resolver";
 const db = useTestDatabase();
 
 describe("metadataSidecarsService", () => {
-	test("findIgnoredAssets reports unsupported artwork under a library root", async () => {
-		const root = await mkdtemp(join(tmpdir(), "reelvault-service-assets-"));
-		await mkdir(join(root, "nested"), { recursive: true });
-		await Promise.all([
-			write(join(root, "banner.jpg"), ""),
-			write(join(root, "poster.jpg"), ""),
-			write(join(root, "nested", "clearlogo.png"), ""),
-		]);
-
-		try {
-			// Which file names count as unsupported is owned by
-			// local-artwork-selector.test.ts; the facade only has to hand the
-			// diagnostics result back.
-			expect(await metadataSidecarsService.findIgnoredAssets(root)).toContainEqual({
-				path: join(root, "nested", "clearlogo.png"),
-				fileName: "clearlogo.png",
-				reason: "unsupported-artwork-type",
-			});
-		} finally {
-			await removeTree(root);
-		}
-	});
-
 	test("readDocument parses a jellyfin sidecar and rejects unknown documents", async () => {
 		const directory = await mkdtemp(join(tmpdir(), "reelvault-service-read-"));
 		const documentPath = join(directory, "movie.nfo");

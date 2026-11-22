@@ -173,9 +173,6 @@ async function upsertMetadataRow(
 	return updated ?? metadata;
 }
 
-/**
- * Find or create metadata from provider result
- */
 export async function findOrCreateMetadata({
 	type,
 	providerName,

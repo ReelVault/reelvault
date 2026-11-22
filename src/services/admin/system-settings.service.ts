@@ -454,7 +454,6 @@ function assertCrossFieldSettings(updates: Record<string, unknown>, afterValues:
 	}
 }
 
-/** Deep equality for the primitive and string-array values settings use. */
 /** A stale or misspelled key is refused, never dropped: the admin must not see "saved" for a setting that did not change. */
 function toSettingKey(key: string): SystemSettingKey {
 	if (!isSystemSettingKey(key)) {

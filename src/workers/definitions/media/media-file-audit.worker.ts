@@ -4,7 +4,7 @@ import { mediaRepository } from "@/repositories/media-files.repository";
 import { buildMediaFileAuditReport, isAuditSuspect } from "@/services/media/media-files/media-file-audit.utils";
 import { DomainError, withDomainError } from "@/utils/domain.errors";
 import type { ApplicationContext } from "@/utils/task-context.types";
-import { scanAndEnqueueTask } from "@/workers/utils/scan-and-enqueue.service";
+import { type ScanAndEnqueueResult, scanAndEnqueueTask } from "@/workers/utils/scan-and-enqueue.service";
 import { toApplicationContext } from "@/workers/utils/task-context.mapper";
 import { defineWorkerEnqueue } from "@/workers/utils/worker-enqueue.utils";
 import { createWorkerDefinition, type WorkerEnqueueOptions } from "@/workers/worker.types";
@@ -18,10 +18,7 @@ export interface MediaFileAuditResult {
 	suspect: boolean;
 }
 
-export interface MediaMatchAuditScanResult {
-	requested: number;
-	queued: number;
-}
+export type MediaMatchAuditScanResult = ScanAndEnqueueResult;
 
 // ─── Worker Definitions ───────────────────────────────────────────────────────
 

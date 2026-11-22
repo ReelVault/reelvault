@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { env } from "@/config/env.config";
+import { fileCacheKey } from "@/utils/file.utils";
 import { logger } from "@/utils/logger.utils";
 import { isRecord } from "@/utils/type.utils";
 
@@ -25,7 +26,7 @@ export function resolveWebVersion(): string | null {
 		const fileStat = statSync(filePath);
 		if (!fileStat.isFile()) return null;
 
-		const key = `${filePath}-${fileStat.mtimeMs}-${fileStat.size}`;
+		const key = fileCacheKey(filePath, fileStat);
 		if (webVersionCache?.key === key) return webVersionCache.version;
 
 		const version = parseVersionField(JSON.parse(readFileSync(filePath, "utf8")));

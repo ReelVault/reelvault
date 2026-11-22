@@ -1,4 +1,4 @@
-type IgnoredAssetReason = "unsupported-artwork-type" | "external-nfo-reference" | "unknown-sidecar";
+type IgnoredAssetReason = "unsupported-artwork-type";
 
 export interface IgnoredLocalAsset {
 	readonly path: string;

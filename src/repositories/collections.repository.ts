@@ -157,9 +157,6 @@ const overrides = {
 		return hydrated;
 	},
 
-	/**
-	 * Get all collections with pagination
-	 */
 	async findMany<F extends string>({
 		fields,
 		where,
@@ -173,9 +170,6 @@ const overrides = {
 		return hydrateRelations(data, fields, tx);
 	},
 
-	/**
-	 * Get a single collection by ID
-	 */
 	async findById<F extends string>({
 		primaryId,
 		fields,
@@ -202,9 +196,6 @@ const overrides = {
 		});
 	},
 
-	/**
-	 * Persist a manually configured ordering of metadata items within a collection.
-	 */
 	async updateManualOrder({ collectionId, metadataIds, tx }: { collectionId: string; metadataIds: string[]; tx?: DatabaseTransaction }) {
 		if (metadataIds.length === 0) return;
 
@@ -225,9 +216,6 @@ const overrides = {
 		});
 	},
 
-	/**
-	 * Process collection for metadata (link metadata to collection)
-	 */
 	async process({
 		metadataId,
 		providerName,

@@ -161,7 +161,7 @@ describe("worker execution pool: aborts and timeouts", () => {
 		await insertPendingJob(3);
 		pool.start(makeDefinition(abortableHandler, 10_000), await claimJob());
 
-		expect(pool.requeueAllForWorker(WORKER_ID)).toBe(1);
+		expect(pool.cancelAllForWorker(WORKER_ID, { requeue: true })).toBe(1);
 		await pool.drain();
 
 		const row = await jobRow();

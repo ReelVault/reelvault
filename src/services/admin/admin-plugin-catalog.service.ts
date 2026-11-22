@@ -8,11 +8,7 @@ import { type PluginCatalogView, pluginCatalogService } from "@/plugins/catalog/
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { recordAuditSafe } from "./admin-audit.service";
-
-interface AuditContext {
-	actorUserId?: string | undefined;
-	headers?: Headers | undefined;
-}
+import type { AdminAuditContext } from "./audit-context.types";
 
 export const adminPluginCatalogService = {
 	logger: createLogger("AdminPluginCatalog"),
@@ -21,7 +17,7 @@ export const adminPluginCatalogService = {
 		return await pluginCatalogService.listRepositories();
 	},
 
-	async createRepository(body: { name: string; url: string; token?: string }, context: AuditContext): Promise<PluginRepository> {
+	async createRepository(body: { name: string; url: string; token?: string }, context: AdminAuditContext): Promise<PluginRepository> {
 		const repository = await pluginCatalogService.createRepository(body);
 		recordAuditSafe(
 			{
@@ -38,7 +34,7 @@ export const adminPluginCatalogService = {
 		return repository;
 	},
 
-	async updateRepository(id: string, body: UpdatePluginRepositoryBody, context: AuditContext): Promise<PluginRepository> {
+	async updateRepository(id: string, body: UpdatePluginRepositoryBody, context: AdminAuditContext): Promise<PluginRepository> {
 		// awaits: sequential — the before snapshot is read before the repository is updated
 		const before = await pluginCatalogService.listRepositories().then((rows) => rows.find((row) => row.id === id));
 		const repository = await pluginCatalogService.updateRepository(id, body);
@@ -58,7 +54,7 @@ export const adminPluginCatalogService = {
 		return repository;
 	},
 
-	async deleteRepository(id: string, context: AuditContext): Promise<{ success: boolean }> {
+	async deleteRepository(id: string, context: AdminAuditContext): Promise<{ success: boolean }> {
 		const before = await pluginCatalogService.listRepositories().then((rows) => rows.find((row) => row.id === id));
 		if (!before) throw new DomainError("not_found", `Plugin repository not found: ${id}`, { code: "plugin.repository_not_found" });
 
@@ -78,7 +74,7 @@ export const adminPluginCatalogService = {
 		return { success: true };
 	},
 
-	async refreshRepository(id: string, context: AuditContext): Promise<PluginRepository> {
+	async refreshRepository(id: string, context: AdminAuditContext): Promise<PluginRepository> {
 		const repository = await pluginCatalogService.refreshRepository(id);
 		recordAuditSafe(
 			{
@@ -101,7 +97,7 @@ export const adminPluginCatalogService = {
 
 	async install(
 		body: { repositoryId: string; pluginId: string; version?: string },
-		context: AuditContext,
+		context: AdminAuditContext,
 	): Promise<InstallCatalogPluginResponse> {
 		const result = await pluginCatalogService.installFromCatalog(body);
 		recordAuditSafe(
@@ -124,7 +120,7 @@ export const adminPluginCatalogService = {
 		return result;
 	},
 
-	async installUploadedArchive(file: File, context: AuditContext): Promise<InstallCatalogPluginResponse> {
+	async installUploadedArchive(file: File, context: AdminAuditContext): Promise<InstallCatalogPluginResponse> {
 		const result = await pluginCatalogService.installFromArchive(file, { source: `upload:${file.name}` });
 		recordAuditSafe(
 			{
@@ -146,7 +142,7 @@ export const adminPluginCatalogService = {
 		return await pluginCatalogService.validateArchive(file);
 	},
 
-	async uninstall(pluginId: string, context: AuditContext): Promise<{ success: boolean }> {
+	async uninstall(pluginId: string, context: AdminAuditContext): Promise<{ success: boolean }> {
 		await pluginCatalogService.uninstallPlugin(pluginId);
 		recordAuditSafe(
 			{

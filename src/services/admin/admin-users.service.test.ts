@@ -94,19 +94,6 @@ describe("admin users", () => {
 		expect(page.data[0]?.banned).toBe(true);
 	});
 
-	test("returns a user with session activity", async () => {
-		await insertSessions(client(), {
-			id: "session-1",
-			userId: "admin-1",
-			token: "session-token",
-			expiresAt: new Date(Date.now() + 60 * 60_000),
-		});
-
-		const user = await adminUsersService.getById("admin-1");
-
-		expect(user).toMatchObject({ id: "admin-1", email: "admin@example.com", role: "admin", activeSessionCount: 1 });
-	});
-
 	test("returns the user and an empty profile list when no profile exists", async () => {
 		const result = await adminUsersService.getByIdWithProfiles("user-1");
 

@@ -16,7 +16,6 @@ export const watchedHistoryRepository = {
 	recordPlay,
 	/** Records many plays that end now in one insert (bulk "mark watched"). */
 	recordPlays,
-	/** True when this profile already has a full-watch row for the file — manual "mark watched" is idempotent. */
 	clearForProfile,
 	pruneOlderThan,
 };

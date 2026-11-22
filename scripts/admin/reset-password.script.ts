@@ -17,13 +17,13 @@ function readOption(args: string[], name: string): string | undefined {
 }
 
 const args = process.argv.slice(2);
-const email = args.find((arg) => !arg.startsWith("--") && arg !== readOption(args, "--password"));
+const providedPassword = readOption(args, "--password");
+const email = args.find((arg) => !arg.startsWith("--") && arg !== providedPassword);
 if (!email) {
 	console.error("Usage: bun run admin:reset-password <email> [--password <value>] [--disable-2fa]");
 	process.exit(1);
 }
 
-const providedPassword = readOption(args, "--password");
 const newPassword = providedPassword ?? randomBytes(12).toString("base64url");
 
 try {

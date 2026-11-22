@@ -142,7 +142,6 @@ export function buildActiveStreamItem(
 	};
 }
 
-/** The media fields of a live-stream row. */
 function mediaItemFields(media: NonNullable<ReturnType<SessionMaps["mediaMap"]["get"]>>) {
 	return {
 		releaseYear: extractYear(media.releaseDate) ?? null,
@@ -155,7 +154,6 @@ function mediaItemFields(media: NonNullable<ReturnType<SessionMaps["mediaMap"]["
 	};
 }
 
-/** The buffer fields of a live-stream row. */
 function bufferFields(bufferAnalysis: { bufferedSeconds: number; bufferedUntil: number } | null) {
 	return {
 		bufferedSeconds: bufferAnalysis ? Number(bufferAnalysis.bufferedSeconds.toFixed(2)) : null,

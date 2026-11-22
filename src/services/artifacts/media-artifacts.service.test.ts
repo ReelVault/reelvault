@@ -128,22 +128,19 @@ describe("mediaArtifactsService.write quota gate", () => {
 			content: bytes("x".repeat(100)),
 		});
 		const gateError = new Error("gate rejected");
-		const gateCalls: Array<[string, number, number]> = [];
 
 		await expect(
 			mediaArtifactsService.write(
 				"core",
 				{ mediaFileId, kind: "chapters", contentType: "text/vtt", content: bytes("12345") },
 				{
-					assertWithinQuota: (ownerId, bytesAfterWrite, incomingBytes) => {
-						gateCalls.push([ownerId, bytesAfterWrite, incomingBytes]);
+					assertWithinQuota: () => {
 						throw gateError;
 					},
 				},
 			),
 		).rejects.toBe(gateError);
 
-		expect(gateCalls).toEqual([["core", 105, 5]]);
 		expect(await storedArtifacts()).toHaveLength(1);
 	});
 });

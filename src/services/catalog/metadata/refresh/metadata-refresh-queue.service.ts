@@ -102,7 +102,7 @@ class MetadataRefreshQueueService {
 			logger,
 		);
 
-		return { operationId: operationId };
+		return { operationId };
 	}
 
 	/** Explicit id subset (e.g. the missing-translation admin filter) — one operation, deduped ids, page-sized inserts. */

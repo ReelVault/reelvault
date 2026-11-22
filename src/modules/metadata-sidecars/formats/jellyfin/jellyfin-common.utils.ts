@@ -15,7 +15,6 @@ import { mapJellyfinArtwork } from "./jellyfin-artwork.mapper";
 const IMDB_REGEX = /^tt\d+$/;
 const NUMERIC_ID_REGEX = /^\d+$/;
 
-/** Drops undefined/empty namespaces so the resulting identifier map only contains usable ids. */
 export function toExternalIdentifiers(values: Record<string, string | undefined>): ExternalIdentifiers {
 	const identifiers: Record<string, string> = {};
 	for (const [namespace, value] of Object.entries(values)) {

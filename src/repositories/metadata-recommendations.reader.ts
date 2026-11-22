@@ -339,14 +339,12 @@ export async function getMoreLikeThis<F extends string>(
 	const { ids, total } = page;
 	if (ids.length === 0) return { total, data: [] };
 
-	// 4. Batch fetch final data (N+1 optimization)
 	const data = await host.findMany({
 		where: inArray(schema.metadata.id, ids),
 		fields,
 		tx,
 	});
 
-	// 5. Restore the original sort order over the results
 	const dataMap = toMap(data, (item) => item.id);
 
 	return { total, data: ids.map((id) => dataMap.get(id)).filter((v) => isNotNullish(v)) };

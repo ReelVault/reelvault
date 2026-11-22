@@ -32,7 +32,7 @@ describe("thresholdAlerts", () => {
 		expect(thresholdAlerts(snapshot({ memory: 40, disk: 50 }))).toEqual([]);
 	});
 
-	test("reports critical disk exactly as calculatePressure does", () => {
+	test("treats disk at the critical band as critical pressure", () => {
 		expect(calculatePressure(10, 10, 96)).toBe("critical");
 	});
 });

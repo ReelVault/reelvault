@@ -290,7 +290,7 @@ class PluginFfmpegService {
 	private async runFfmpeg(
 		args: string[],
 		mediaFileId: string,
-		label: "frame" | "sprite",
+		label: "frame",
 		tempFilePath: string,
 		softwareFallbackArgs?: string[],
 	): Promise<Uint8Array> {

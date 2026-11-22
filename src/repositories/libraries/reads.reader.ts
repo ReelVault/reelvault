@@ -95,7 +95,6 @@ export function createFindByIdForRead(caches: LibraryStatsCaches) {
 	return defineFindByIdForRead<LibraryWithRelations>((params) => findById(caches, params));
 }
 
-/** Get all libraries with pagination */
 export async function findMany<F extends string>(
 	caches: LibraryStatsCaches,
 	{ fields, where, orderBy, limit, offset, tx }: ProjectedSelectParams<F>,
@@ -111,7 +110,6 @@ export async function findMany<F extends string>(
 	return data.map((item) => toLibraryWithRelations(item, relations, fields));
 }
 
-/** Get a single library by ID */
 export async function findById<F extends string>(
 	caches: LibraryStatsCaches,
 	{ primaryId, fields, tx }: PrimaryIdReadParams<F>,

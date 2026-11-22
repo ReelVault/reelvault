@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { readJellyfinMovieDocument } from "./jellyfin-movie-document.reader";
+import { JellyfinFormatAdapter } from "./jellyfin-format.adapter";
 
-describe("readJellyfinMovieDocument", () => {
+const adapter = new JellyfinFormatAdapter();
+
+describe("JellyfinFormatAdapter movie documents", () => {
 	test("maps the movie fields, identifiers and artwork", async () => {
-		const document = await readJellyfinMovieDocument({
+		const document = await adapter.read({
 			documentPath: "/media/Movie/movie.nfo",
 			content:
 				"<movie><title>Tom &amp; Jerry</title><originaltitle>Original</originaltitle><year>2013</year><premiered>2013-05-24</premiered><plot>The plot</plot><tagline>The tagline</tagline><status>Released</status><imdbid>tt1905041</imdbid><tmdbid>82992</tmdbid><art><poster>folder.jpg</poster></art></movie>",
@@ -24,7 +26,7 @@ describe("readJellyfinMovieDocument", () => {
 	});
 
 	test("drops malformed identifiers and invalid years", async () => {
-		const document = await readJellyfinMovieDocument({
+		const document = await adapter.read({
 			documentPath: "/media/Movie/movie.nfo",
 			content: "<movie><title>Arrival</title><imdbid>invalid</imdbid><tmdbid>tmdb:329865</tmdbid><year>not-a-year</year></movie>",
 		});
@@ -34,7 +36,7 @@ describe("readJellyfinMovieDocument", () => {
 	});
 
 	test("accepts the underscore imdb_id variant and library-quality fields", async () => {
-		const document = await readJellyfinMovieDocument({
+		const document = await adapter.read({
 			documentPath: "/media/Movie/movie.nfo",
 			content:
 				"<movie><title>Alien</title><imdb_id>tt0123456</imdb_id><genre>Horror</genre><runtime>117</runtime><actor><name>Sigourney Weaver</name><role>Ripley</role><order>0</order></actor></movie>",
@@ -46,15 +48,16 @@ describe("readJellyfinMovieDocument", () => {
 		expect(document?.cast).toEqual([{ name: "Sigourney Weaver", character: "Ripley", order: 0 }]);
 	});
 
-	test("returns null without a movie root or for malformed XML", async () => {
-		expect(
-			await readJellyfinMovieDocument({ documentPath: "/media/Movie/movie.nfo", content: "<tvshow><title>T</title></tvshow>" }),
-		).toBeNull();
-		expect(await readJellyfinMovieDocument({ documentPath: "/media/Movie/movie.nfo", content: "<movie><title>broken</movie>" })).toBeNull();
+	test("classifies an NFO by the root it carries and rejects malformed XML", async () => {
+		expect(await adapter.read({ documentPath: "/media/Movie/movie.nfo", content: "<tvshow><title>T</title></tvshow>" })).toMatchObject({
+			mediaKind: "series",
+			title: "T",
+		});
+		expect(await adapter.read({ documentPath: "/media/Movie/movie.nfo", content: "<movie><title>broken</movie>" })).toBeNull();
 	});
 
 	test("reads the Kodi/Plex uniqueid and typed id elements", async () => {
-		const document = await readJellyfinMovieDocument({
+		const document = await adapter.read({
 			documentPath: "/media/Movie/movie.nfo",
 			content:
 				'<movie><uniqueid type="imdb" default="true">tt1375666</uniqueid><uniqueid type="tmdb">27205</uniqueid><uniqueid type="tvdb">121361</uniqueid></movie>',
@@ -64,15 +67,15 @@ describe("readJellyfinMovieDocument", () => {
 	});
 
 	test("maps the legacy id element via tt-prefix or moviedb attribute, dropping bare digits", async () => {
-		const typedDocument = await readJellyfinMovieDocument({
+		const typedDocument = await adapter.read({
 			documentPath: "/media/Movie/movie.nfo",
 			content: '<movie><id moviedb="tmdb">27205</id></movie>',
 		});
-		const imdbDocument = await readJellyfinMovieDocument({
+		const imdbDocument = await adapter.read({
 			documentPath: "/media/Movie/movie.nfo",
 			content: "<movie><id>tt1375666</id></movie>",
 		});
-		const bareDocument = await readJellyfinMovieDocument({
+		const bareDocument = await adapter.read({
 			documentPath: "/media/Movie/movie.nfo",
 			content: "<movie><id>27205</id></movie>",
 		});
@@ -83,7 +86,7 @@ describe("readJellyfinMovieDocument", () => {
 	});
 
 	test("reads rating sources from attributes and the ratings wrapper", async () => {
-		const document = await readJellyfinMovieDocument({
+		const document = await adapter.read({
 			documentPath: "/media/Movie/movie.nfo",
 			content:
 				'<movie><ratings><rating name="imdb" max="10" default="true"><value>8.5</value><votes>24000</votes></rating><rating name="themoviedb"><value>7.9</value></rating></ratings></movie>',
@@ -96,11 +99,11 @@ describe("readJellyfinMovieDocument", () => {
 	});
 
 	test("falls back to Jellyfin's bare text rating and keeps child-element ratings working", async () => {
-		const bare = await readJellyfinMovieDocument({
+		const bare = await adapter.read({
 			documentPath: "/media/Movie/movie.nfo",
 			content: "<movie><rating>7.066</rating></movie>",
 		});
-		const childElement = await readJellyfinMovieDocument({
+		const childElement = await adapter.read({
 			documentPath: "/media/Movie/movie.nfo",
 			content: "<movie><rating><name>imdb</name><value>8.5</value><votes>12</votes></rating></movie>",
 		});
@@ -110,7 +113,7 @@ describe("readJellyfinMovieDocument", () => {
 	});
 
 	test("keeps performers with their sortorder or list position and drops Jellyfin crew actor blocks", async () => {
-		const document = await readJellyfinMovieDocument({
+		const document = await adapter.read({
 			documentPath: "/media/Movie/movie.nfo",
 			content:
 				"<movie><actor><name>Sydney Chandler</name><role>Wendy</role><type>Actor</type><sortorder>0</sortorder></actor><actor><name>Kit Young</name><role>Tootles</role><type>GuestStar</type><sortorder>3</sortorder></actor><actor><name>Ridley Scott</name><role>Executive Producer</role><type>Producer</type></actor><actor><name>No Order</name><role>Cameo</role></actor></movie>",

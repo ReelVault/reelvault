@@ -1811,12 +1811,17 @@ function loadCache(options: Options): MutationCache {
 	return cache;
 }
 
+/** Writes through a per-process temp file so a reader never sees a half-written JSON document. */
+function writeFileAtomic(path: string, contents: string): void {
+	const temporary = `${path}.${process.pid}.tmp`;
+	writeFileSync(temporary, contents);
+	renameSync(temporary, path);
+}
+
 function saveCache(cache: MutationCache, options: Options): void {
 	if (!options.cache) return;
 	try {
-		const temporary = `${CACHE_FILE}.${process.pid}.tmp`;
-		writeFileSync(temporary, JSON.stringify({ version: CACHE_VERSION, entries: Object.fromEntries(cache.entries) }));
-		renameSync(temporary, CACHE_FILE);
+		writeFileAtomic(CACHE_FILE, JSON.stringify({ version: CACHE_VERSION, entries: Object.fromEntries(cache.entries) }));
 		cache.additions = 0;
 	} catch (error) {
 		console.error(`could not write the mutation cache: ${String(error)}`);
@@ -1861,9 +1866,7 @@ function writeLedger(path: string, ledger: MutationLedger): void {
 	try {
 		const directory = dirname(path);
 		if (directory !== ".") mkdirSync(directory, { recursive: true });
-		const temporary = `${path}.${process.pid}.tmp`;
-		writeFileSync(temporary, `${JSON.stringify(ledger, null, "\t")}\n`);
-		renameSync(temporary, path);
+		writeFileAtomic(path, `${JSON.stringify(ledger, null, "\t")}\n`);
 	} catch (error) {
 		console.error(`could not write the mutation ledger at ${path}: ${String(error)}`);
 		process.exit(2);

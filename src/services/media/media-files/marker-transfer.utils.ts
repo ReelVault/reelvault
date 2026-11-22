@@ -1,5 +1,6 @@
 import { type CreateMediaMarker, CreateMediaMarkerSchema, type MediaMarker } from "@reelvault/sdk/common";
 import { Value } from "@sinclair/typebox/value";
+import { groupBy } from "@/utils/array.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { isRecord } from "@/utils/type.utils";
 
@@ -92,12 +93,9 @@ export function parseMarkersNdjson(text: string): MarkerImportEntry[] {
 
 /** Markers per media file, in file order: each file's markers are replaced as one set. */
 export function groupMarkersByMediaFile(entries: readonly MarkerImportEntry[]): Map<string, CreateMediaMarker[]> {
-	const grouped = new Map<string, CreateMediaMarker[]>();
-	for (const entry of entries) {
-		const markers = grouped.get(entry.mediaFileId);
-		if (markers) markers.push(entry.marker);
-		else grouped.set(entry.mediaFileId, [entry.marker]);
-	}
-
-	return grouped;
+	return groupBy(
+		entries,
+		(entry) => entry.mediaFileId,
+		(entry) => entry.marker,
+	);
 }

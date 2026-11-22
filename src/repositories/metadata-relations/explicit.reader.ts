@@ -3,7 +3,7 @@ import { eq, inArray } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { metadataImageOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
-import { loadNamedRelation } from "./batched.reader";
+import { loadNamedRelation } from "@/integrations/drizzle-orm/utils/named-relation.reader";
 import { castColumns, crewColumns, imageColumns, personColumns, ratingColumns, selectColumns } from "./columns.constants";
 import { NAMED_RELATIONS, type NamedRelationName } from "./named-relations.constants";
 import type { RelationClient } from "./relations.types";

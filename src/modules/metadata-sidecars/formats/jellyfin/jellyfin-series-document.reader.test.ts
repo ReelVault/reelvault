@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { readJellyfinSeriesDocument } from "./jellyfin-series-document.reader";
+import { JellyfinFormatAdapter } from "./jellyfin-format.adapter";
 
-describe("readJellyfinSeriesDocument", () => {
+const adapter = new JellyfinFormatAdapter();
+
+describe("JellyfinFormatAdapter series documents", () => {
 	test("maps the series fields, identifiers and artwork", async () => {
-		const document = await readJellyfinSeriesDocument({
+		const document = await adapter.read({
 			documentPath: "/media/Show/tvshow.nfo",
 			content:
 				"<tvshow><title>The Expanse</title><originaltitle>Original</originaltitle><year>2015</year><premiered>2015-12-14</premiered><plot>The plot</plot><status>Ended</status><tmdbid>1408</tmdbid><art><fanart>fanart.jpg</fanart></art></tvshow>",
@@ -22,12 +24,11 @@ describe("readJellyfinSeriesDocument", () => {
 		});
 	});
 
-	test("returns null without a tvshow root or for malformed XML", async () => {
-		expect(
-			await readJellyfinSeriesDocument({ documentPath: "/media/Show/tvshow.nfo", content: "<movie><title>T</title></movie>" }),
-		).toBeNull();
-		expect(
-			await readJellyfinSeriesDocument({ documentPath: "/media/Show/tvshow.nfo", content: "<tvshow><title>broken</tvshow>" }),
-		).toBeNull();
+	test("classifies an NFO by the root it carries and rejects malformed XML", async () => {
+		expect(await adapter.read({ documentPath: "/media/Show/tvshow.nfo", content: "<movie><title>T</title></movie>" })).toMatchObject({
+			mediaKind: "movie",
+			title: "T",
+		});
+		expect(await adapter.read({ documentPath: "/media/Show/tvshow.nfo", content: "<tvshow><title>broken</tvshow>" })).toBeNull();
 	});
 });

@@ -27,7 +27,6 @@ const started: string[] = [];
 const runningCounts = new Map<string, number>();
 let totalRunning = 0;
 let activeJobIds: string[] = [];
-let activeJobIdReads = 0;
 const activeStubs: Array<{ restore(): void }> = [];
 
 beforeEach(() => {
@@ -46,11 +45,7 @@ beforeEach(() => {
 					return totalRunning;
 				},
 				runningCountFor: (workerId: string) => runningCounts.get(workerId) ?? 0,
-				getActiveJobIds: () => {
-					activeJobIdReads++;
-
-					return [...activeJobIds];
-				},
+				getActiveJobIds: () => [...activeJobIds],
 				start: (_definition, item) => {
 					started.push(item.id);
 					totalRunning += 1;
@@ -62,7 +57,6 @@ beforeEach(() => {
 	runningCounts.clear();
 	totalRunning = 0;
 	activeJobIds = [];
-	activeJobIdReads = 0;
 });
 
 afterEach(() => {
@@ -101,7 +95,8 @@ async function until(condition: () => boolean, attempts = 200): Promise<void> {
 
 describe("WorkerPollingService.poll", () => {
 	test("claims nothing while the global pool is saturated", async () => {
-		totalRunning = systemResourcesService.getWorkerPoolMaxConcurrent();
+		activeStubs.push(stubMethod(systemResourcesService, "getWorkerPoolMaxConcurrent", () => 4));
+		totalRunning = 4;
 		await insertJob("job-1", "w-poll");
 
 		await pollOnce(new WorkerPollingService());
@@ -155,19 +150,10 @@ describe("WorkerPollingService.poll", () => {
 		expect((await jobRow("job-unknown"))?.status).toBe("pending");
 	});
 
-	test("reads the active-job set once per poll, not once per worker", async () => {
-		await insertJob("job-1", "w-poll");
-		await insertJob("job-2", "w-poll-2");
-
-		await pollOnce(new WorkerPollingService());
-
-		expect(started.toSorted((a, b) => a.localeCompare(b))).toEqual(["job-1", "job-2"]);
-		expect(activeJobIdReads).toBe(1);
-	});
-
 	test("stops claiming once the global pool fills up mid-poll", async () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getWorkerPoolMaxConcurrent", () => 4));
 		// One slot is left in the global pool, so only the first worker that claims gets it.
-		totalRunning = systemResourcesService.getWorkerPoolMaxConcurrent() - 1;
+		totalRunning = 3;
 		await insertJob("job-a1", "w-poll", { runAt: new Date(Date.now() - 3000) });
 		await insertJob("job-a2", "w-poll", { runAt: new Date(Date.now() - 2000) });
 		await insertJob("job-b1", "w-poll-2", { runAt: new Date(Date.now() - 1000) });

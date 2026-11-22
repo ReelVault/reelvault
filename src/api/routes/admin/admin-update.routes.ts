@@ -8,35 +8,13 @@ import { t } from "elysia";
 import { ADMIN_MAINTENANCE_WINDOW_MS } from "@/api/api.constants";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { resolveWebVersion } from "@/config/server/web-dist.utils";
-import { SERVER_VERSION } from "@/config/version.constants";
-import { updateCheckService } from "@/services/updates/update-check.service";
-import { describeUpdateEnvironment } from "@/services/updates/update-environment.utils";
 import { updateHistoryService } from "@/services/updates/update-history.service";
 import { updateInstallService } from "@/services/updates/update-install.service";
+import { buildUpdateStatus } from "@/services/updates/update-status.service";
 import { adminShell } from "./admin-shell.routes";
 
 const TargetBody = t.Object({ target: t.Union([t.Literal("server"), t.Literal("web")]) });
 const ActionBody = t.Object({ ...TargetBody.properties, force: t.Optional(t.Boolean()) });
-
-async function buildUpdateStatus(forceCheck: boolean) {
-	await updateCheckService.checkLatest(forceCheck);
-	const state = updateCheckService.getState();
-
-	return {
-		serverVersion: SERVER_VERSION,
-		webVersion: resolveWebVersion(),
-		...state,
-		installType: updateInstallService.getInstallType(),
-		flavor: updateInstallService.getInstallType() === "archive" ? updateInstallService.getFlavor() : null,
-		environment: describeUpdateEnvironment(),
-		serverRollbackAvailable: updateInstallService.isRollbackAvailable("server"),
-		webRollbackAvailable: updateInstallService.isRollbackAvailable("web"),
-		serverLastErrorCode: updateInstallService.getLastError("server") ?? state.serverLastError,
-		webLastErrorCode: updateInstallService.getLastError("web") ?? state.webLastError,
-		job: updateInstallService.getJob(),
-	};
-}
 
 export const adminUpdateRoutes = adminShell({ prefix: "/update", tags: ["Admin"] })
 	.model({

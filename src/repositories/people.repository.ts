@@ -93,9 +93,6 @@ const overrides = {
 		return await attachImage(person, fields);
 	},
 
-	/**
-	 * Get all people with optional search
-	 */
 	async findMany<F extends string>({
 		fields,
 		where,
@@ -118,9 +115,6 @@ const overrides = {
 		);
 	},
 
-	/**
-	 * Get a single person by ID
-	 */
 	async findByPrimaryId<F extends string>({
 		primaryId,
 		fields,

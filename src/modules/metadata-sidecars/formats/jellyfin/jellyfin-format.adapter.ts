@@ -4,10 +4,7 @@ import { REELVAULT_SNAPSHOT_SUFFIX } from "@/modules/metadata-sidecars/saver/sid
 import type { SidecarFormatInput } from "@/modules/metadata-sidecars/sidecar.types";
 import { loadXmlDocumentFile, MAX_XML_DOCUMENT_BYTES } from "@/modules/metadata-sidecars/xml/xml-document.reader";
 import { getFileStats, readFile } from "@/utils/file.utils";
-import { readJellyfinEpisodeDocument } from "./jellyfin-episode-document.reader";
-import { readJellyfinMovieDocument } from "./jellyfin-movie-document.reader";
-import { readJellyfinSeasonDocument } from "./jellyfin-season-document.reader";
-import { readJellyfinSeriesDocument } from "./jellyfin-series-document.reader";
+import { readTitleDocument } from "./jellyfin-common.utils";
 
 export class JellyfinFormatAdapter implements SidecarFormatAdapter {
 	readonly id = "jellyfin";
@@ -31,10 +28,26 @@ export class JellyfinFormatAdapter implements SidecarFormatAdapter {
 		if (!document) return null;
 
 		return (
-			(await readJellyfinMovieDocument({ ...input, content }, document)) ??
-			(await readJellyfinSeriesDocument({ ...input, content }, document)) ??
-			(await readJellyfinSeasonDocument({ ...input, content }, document)) ??
-			(await readJellyfinEpisodeDocument({ ...input, content }, document))
+			(await readTitleDocument(
+				{ ...input, content },
+				{ root: "movie", mediaKind: "movie", releaseDateElement: "premiered", withTagline: true },
+				document,
+			)) ??
+			(await readTitleDocument(
+				{ ...input, content },
+				{ root: "tvshow", mediaKind: "series", releaseDateElement: "premiered" },
+				document,
+			)) ??
+			(await readTitleDocument(
+				{ ...input, content },
+				{ root: "season", mediaKind: "season", releaseDateElement: ["premiered", "aired"] },
+				document,
+			)) ??
+			(await readTitleDocument(
+				{ ...input, content },
+				{ root: "episodedetails", mediaKind: "episode", releaseDateElement: "aired" },
+				document,
+			))
 		);
 	}
 }

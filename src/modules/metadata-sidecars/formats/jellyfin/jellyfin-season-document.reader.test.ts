@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { readJellyfinSeasonDocument } from "./jellyfin-season-document.reader";
+import { JellyfinFormatAdapter } from "./jellyfin-format.adapter";
 
-describe("readJellyfinSeasonDocument", () => {
+const adapter = new JellyfinFormatAdapter();
+
+describe("JellyfinFormatAdapter season documents", () => {
 	test("maps the season title, airdate and local poster", async () => {
-		const document = await readJellyfinSeasonDocument({
+		const document = await adapter.read({
 			documentPath: "/media/Alien/Season 01/season01.nfo",
 			content:
 				"<season><title>Season One</title><premiered>2025-08-12</premiered><plot>The first batch.</plot><thumb>season01-poster.jpg</thumb></season>",
@@ -19,12 +21,15 @@ describe("readJellyfinSeasonDocument", () => {
 		});
 	});
 
-	test("returns null without a season root", async () => {
-		expect(await readJellyfinSeasonDocument({ documentPath: "/x/season01.nfo", content: "<tvshow><title>T</title></tvshow>" })).toBeNull();
+	test("classifies an NFO by the root it carries", async () => {
+		expect(await adapter.read({ documentPath: "/x/season01.nfo", content: "<tvshow><title>T</title></tvshow>" })).toMatchObject({
+			mediaKind: "series",
+			title: "T",
+		});
 	});
 
 	test("reads the Jellyfin art poster and tvdb identifier", async () => {
-		const document = await readJellyfinSeasonDocument({
+		const document = await adapter.read({
 			documentPath: "/media/Alien/Season 01/season.nfo",
 			content: "<season><title>Sezon 1</title><tvdbid>2165857</tvdbid><art><poster>/mnt/old/season01-poster.jpg</poster></art></season>",
 		});

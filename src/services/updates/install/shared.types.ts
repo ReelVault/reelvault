@@ -33,7 +33,6 @@ export interface RestartScheduler {
 
 /** The install service's collaborators and its mutable run state. */
 export interface UpdateInstallState {
-	readonly serviceName: string;
 	readonly logger: ReturnType<typeof createLogger>;
 	readonly restartScheduler: RestartScheduler;
 	readonly archiveFetcher: ArchiveFetcher | undefined;

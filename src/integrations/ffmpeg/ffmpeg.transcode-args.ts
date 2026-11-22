@@ -9,17 +9,21 @@ import { getEffectiveHwaccel } from "./ffmpeg.capabilities";
 export function buildTranscodeAudioArgs(decision: PlaybackDecision): string[] {
 	if (!decision.audioTranscode) return ["-c:a", "copy"];
 
-	return ["-c:a", "aac", "-af", buildAudioFilter(), "-b:a", `${serverConfig.ffmpeg.audioBitrateKbps}k`, ...audioChannelArgs(decision)];
+	return [
+		"-c:a",
+		"aac",
+		"-af",
+		"aresample=async=1:first_pts=0",
+		"-b:a",
+		`${serverConfig.ffmpeg.audioBitrateKbps}k`,
+		...audioChannelArgs(decision),
+	];
 }
 
 function audioChannelArgs(decision: PlaybackDecision): string[] {
 	if (serverConfig.ffmpeg.downmixToStereo) return ["-ac", "2"];
 
 	return decision.audioChannels ? ["-ac", `${decision.audioChannels}`] : [];
-}
-
-export function buildAudioFilter(): string {
-	return "aresample=async=1:first_pts=0";
 }
 
 /**

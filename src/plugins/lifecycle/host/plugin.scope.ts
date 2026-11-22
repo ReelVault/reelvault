@@ -312,7 +312,7 @@ export class PluginScope {
 		if (!this.pluginId)
 			throw new DomainError("validation", "Notification channel registered before plugin scope bind", { code: "plugin.scope_not_bound" });
 
-		this.unsubscribers.push(registerNotificationChannel(this.pluginId, channel));
+		this.track(registerNotificationChannel(this.pluginId, channel));
 	}
 
 	async cleanup(): Promise<void> {

@@ -26,7 +26,6 @@ export interface WatcherFailureInfo {
 }
 
 export interface WatcherFailureEntry extends WatcherFailureInfo {
-	notified: boolean;
 	fallbackTimer: unknown;
 }
 

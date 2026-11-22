@@ -48,7 +48,7 @@ function stubDispatch(result: PluginRouteDispatchResult | ((input: PluginRouteDi
 	);
 }
 
-test("plugin dispatch rejects an unauthenticated request before it reaches a plugin", async () => {
+test("rejects unauthenticated plugin route requests with 401", async () => {
 	const response = await app.handle(new Request("http://localhost/plugins/org.example.menu/items"));
 
 	expect(response.status).toBe(401);

@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { recommendationFeatureKey } from "@/utils/recommendation-feature.utils";
 import { insertMetadata, insertMetadataCrew, insertPeople } from "../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
 import {
@@ -43,7 +42,7 @@ describe("crew credits without assumed job names", () => {
 		const stats = findRecommendationFeatureStats();
 
 		expect([...(stats.roleWeights ?? [])]).toEqual([["Reżyseria", 1]]);
-		expect(stats.documentFrequency.get(recommendationFeatureKey("credit", DIRECTOR_ID))).toBe(2);
+		expect(stats.documentFrequency.get("credit\u0000director-person")).toBe(2);
 	});
 
 	test("leaves out a job that only one title in five credits", async () => {

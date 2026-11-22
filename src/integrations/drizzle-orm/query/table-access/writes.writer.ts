@@ -8,7 +8,14 @@ import { hasEntry } from "@/utils/array.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { forEachChunked } from "./chunking.utils";
 import { selectFirst } from "./select.builder";
-import type { TableAccessBase, TableInsertValue, TableSelect, TableUpdateSet } from "./table-access.types";
+import type {
+	TableAccessBase,
+	TableDeleteParams,
+	TableInsertValue,
+	TableSelect,
+	TableUpdateParams,
+	TableUpdateSet,
+} from "./table-access.types";
 
 export async function findOrCreate<TTable extends DatabaseTables>(
 	repository: TableAccessBase<TTable>,
@@ -223,29 +230,21 @@ function resolveUpdateSet<TTable extends DatabaseTables>(
 	return "updatedAt" in repository.table && !("updatedAt" in values) ? { ...values, updatedAt: new Date() } : values;
 }
 
-interface UpdateParams<TTable extends DatabaseTables> {
-	primaryId?: string | undefined;
-	ids?: string[] | undefined;
-	where?: SQL | undefined;
-	values: TableUpdateSet<TTable>;
-	tx?: DatabaseTransaction | undefined;
-}
-
 export function runUpdate<TTable extends DatabaseTables>(
 	repository: TableAccessBase<TTable>,
-	params: UpdateParams<TTable>,
+	params: TableUpdateParams<TTable>,
 	returning: true,
 ): Promise<Array<TableSelect<TTable>>>;
 
 export function runUpdate<TTable extends DatabaseTables>(
 	repository: TableAccessBase<TTable>,
-	params: UpdateParams<TTable>,
+	params: TableUpdateParams<TTable>,
 	returning?: false,
 ): Promise<undefined>;
 
 export async function runUpdate<TTable extends DatabaseTables>(
 	repository: TableAccessBase<TTable>,
-	{ primaryId, ids, where, values, tx }: UpdateParams<TTable>,
+	{ primaryId, ids, where, values, tx }: TableUpdateParams<TTable>,
 	returning = false,
 ): Promise<Array<TableSelect<TTable>> | undefined> {
 	const updateSet = resolveUpdateSet(repository, { primaryId, ids, where, values });
@@ -285,28 +284,21 @@ export async function updateAndReturn<TTable extends DatabaseTables, F extends s
 	return applyFields(row, fields);
 }
 
-interface DeleteParams {
-	primaryId?: string | undefined;
-	ids?: string[] | undefined;
-	where?: SQL | undefined;
-	tx?: DatabaseTransaction | undefined;
-}
-
 export function runDelete<TTable extends DatabaseTables>(
 	repository: TableAccessBase<TTable>,
-	params: DeleteParams,
+	params: TableDeleteParams,
 	returning: true,
 ): Promise<Array<TableSelect<TTable>>>;
 
 export function runDelete<TTable extends DatabaseTables>(
 	repository: TableAccessBase<TTable>,
-	params: DeleteParams,
+	params: TableDeleteParams,
 	returning?: false,
 ): Promise<undefined>;
 
 export async function runDelete<TTable extends DatabaseTables>(
 	repository: TableAccessBase<TTable>,
-	{ primaryId, ids, where, tx }: DeleteParams,
+	{ primaryId, ids, where, tx }: TableDeleteParams,
 	returning = false,
 ): Promise<Array<TableSelect<TTable>> | undefined> {
 	if (!(where || primaryId || ids?.length)) {

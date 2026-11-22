@@ -1,5 +1,11 @@
-import { isRelationItem, parseJsonRelationArray, parseJsonRelationArrayWith } from "@/integrations/drizzle-orm/utils/relation-json.utils";
+import {
+	isRelationItem,
+	parseJsonRelationArray,
+	parseJsonRelationArrayWith,
+	reviveJsonItem,
+} from "@/integrations/drizzle-orm/utils/relation-json.utils";
 import { safeParseJson } from "@/utils/json.utils";
+import { isRecord } from "@/utils/type.utils";
 import {
 	castDateKeys,
 	castKeys,
@@ -41,20 +47,6 @@ export function emptyRelationData(): MetadataRelationData {
 	};
 }
 
-/** SQLite JSON returns raw seconds for timestamp columns; drizzle returns Date. */
-function isRecordValue(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function reviveDateColumns(item: unknown, keys: readonly string[]): void {
-	if (keys.length === 0 || !isRecordValue(item)) return;
-
-	for (const key of keys) {
-		const value = item[key];
-		if (typeof value === "number") item[key] = new Date(value * 1000);
-	}
-}
-
 /** Relation payloads arrive as JSON strings; the SQL builder fixes the shape. */
 function parsePayload<T extends object>(payload: string, keys: readonly string[], dateKeys: readonly string[]): T[] {
 	return parseJsonRelationArray<T>(payload, keys, { booleanKeys: [], dateKeys });
@@ -75,9 +67,9 @@ function parseNestedPayload<T extends object>(
 	dataDateKeys: readonly string[],
 ): T[] {
 	return parseJsonRelationArrayWith<T>(payload, keys, (item) => {
-		reviveDateColumns(item, outerDateKeys);
-		const data = isRecordValue(item) ? item.data : undefined;
-		if (isRelationItem(data, dataKeys)) reviveDateColumns(data, dataDateKeys);
+		reviveJsonItem(item, { booleanKeys: [], dateKeys: outerDateKeys });
+		const data = isRecord(item) ? item.data : undefined;
+		if (isRelationItem(data, dataKeys)) reviveJsonItem(data, { booleanKeys: [], dateKeys: dataDateKeys });
 	});
 }
 

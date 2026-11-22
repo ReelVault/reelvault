@@ -109,20 +109,17 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 				throw new DomainError("forbidden", "Plugin UI asset type is not servable", { code: "plugin_ui.forbidden", params: { pluginId } });
 			}
 
-			let assetPath = resolved;
-			if (!(await fileExists(assetPath))) {
+			let assetPath: string | null = resolved;
+			if (!(await fileExists(resolved))) {
 				// Extension-less request → SPA deep link, serve the nearest index.html.
-				if (extension) {
-					assetPath = "";
-				} else {
-					assetPath = (await resolveSpaFallback(pluginDir, resolved)) ?? "";
-				}
-				if (!assetPath) {
-					throw new DomainError("not_found", `Plugin UI asset not found: ${filePath}`, {
-						code: "plugin_ui.asset_not_found",
-						params: { pluginId },
-					});
-				}
+				assetPath = null;
+				if (!extension) assetPath = await resolveSpaFallback(pluginDir, resolved);
+			}
+			if (!assetPath) {
+				throw new DomainError("not_found", `Plugin UI asset not found: ${filePath}`, {
+					code: "plugin_ui.asset_not_found",
+					params: { pluginId },
+				});
 			}
 
 			// Serve the BunFile directly (Bun streams it from disk). Headers are set

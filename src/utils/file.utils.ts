@@ -72,6 +72,15 @@ export function fileStatSignature(stats: { size: number; mtimeMs: number }): str
 }
 
 /**
+ * Cache-key identity of a path from its mtime and size. The path comes first,
+ * fields are dash-separated and the mtime is left raw (unfloored) — cache
+ * entries compared with these strings depend on that exact byte format.
+ */
+export function fileCacheKey(path: string, stats: { mtimeMs: number; size: number }): string {
+	return `${path}-${stats.mtimeMs}-${stats.size}`;
+}
+
+/**
  * The version signature of a path, or an empty string when the file cannot be
  * stat'ed. One call replaces the stat-then-signature pair every cache key
  * needs.

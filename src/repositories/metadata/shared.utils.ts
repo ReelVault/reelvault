@@ -99,8 +99,7 @@ export const metadataTable = defineTableAccess("metadata", {
 
 export const metadataColumns = getTableColumns(schema.metadata);
 
-// Fixed-shape PK read for hot paths (Faza 3 pilot): one prepared query per
-// connection, reused across calls.
+// Fixed-shape PK read for hot paths: one prepared query per connection, reused across calls.
 export const preparedFindRootsById = createPreparedQuery((client) =>
 	client
 		.select()

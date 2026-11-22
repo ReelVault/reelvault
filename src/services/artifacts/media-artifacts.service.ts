@@ -331,12 +331,11 @@ class MediaArtifactsService {
 		}
 	}
 
-	private assertArtifactSize(size: number, ownerId?: string): void {
+	private assertArtifactSize(size: number, ownerId: string): void {
 		if (size > serverConfig.plugins.artifacts.maxSizeBytes) {
-			const ownerPrefix = ownerId ? `Artifact owner '${ownerId}'` : "Artifact";
 			throw new DomainError(
 				"validation",
-				`${ownerPrefix} size (${(size / 1024 / 1024).toFixed(2)} MB) exceeds the maximum allowed limit of ${(serverConfig.plugins.artifacts.maxSizeBytes / 1024 / 1024).toFixed(2)} MB (${serverConfig.plugins.artifacts.maxSizeBytes} bytes).`,
+				`Artifact owner '${ownerId}' size (${(size / 1024 / 1024).toFixed(2)} MB) exceeds the maximum allowed limit of ${(serverConfig.plugins.artifacts.maxSizeBytes / 1024 / 1024).toFixed(2)} MB (${serverConfig.plugins.artifacts.maxSizeBytes} bytes).`,
 				{ code: "artifact.too_large" },
 			);
 		}

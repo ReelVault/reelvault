@@ -113,7 +113,6 @@ export class SubtitleExtractorService {
 					return null;
 				}
 
-				// Atomic rename to target cache path
 				await rename(tempFilePath, cacheFilePath);
 
 				return { contentType: "text/vtt", file: file(cacheFilePath) };

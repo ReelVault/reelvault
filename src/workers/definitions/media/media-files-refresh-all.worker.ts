@@ -2,16 +2,13 @@ import { serverConfig } from "@/config/server/server.config";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { withDomainError } from "@/utils/domain.errors";
 import type { ApplicationContext } from "@/utils/task-context.types";
-import { scanAndEnqueueTask } from "@/workers/utils/scan-and-enqueue.service";
+import { type ScanAndEnqueueResult, scanAndEnqueueTask } from "@/workers/utils/scan-and-enqueue.service";
 import { toApplicationContext } from "@/workers/utils/task-context.mapper";
 import { defineWorkerEnqueue } from "@/workers/utils/worker-enqueue.utils";
 import { createWorkerDefinition, type WorkerEnqueueOptions } from "@/workers/worker.types";
 import { enqueueMediaFileRefreshBatch } from "./media-file-refresh-batch.service";
 
-export interface MediaFilesRefreshAllResult {
-	requested: number;
-	queued: number;
-}
+export type MediaFilesRefreshAllResult = ScanAndEnqueueResult;
 
 export interface MediaFilesRefreshAllTaskDependencies {
 	scanAll(onPage: (rows: Array<{ id: string; metadataId: string }>) => Promise<void> | void): Promise<number>;

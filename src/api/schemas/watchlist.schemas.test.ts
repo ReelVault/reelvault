@@ -7,30 +7,29 @@ interface CleanedPage {
 	data: Array<Record<string, unknown>>;
 }
 
-function hydratedPage(): { data: unknown[]; page: number; limit: number; total: number; totalPages: number } {
-	const item = Value.Create(HydratedWatchlistItemSchema);
-
-	return { data: [item], page: 1, limit: 20, total: 1, totalPages: 1 };
-}
+const PAGE_FIELDS = { page: 1, limit: 20, total: 1, totalPages: 1 } as const;
 
 test("hydrated items keep their metadata card through response normalization", () => {
-	const page = hydratedPage();
-
-	const cleaned = Value.Clean(watchlistResponseSchema, page) as CleanedPage;
-	expect<unknown>(cleaned.data[0]).toEqual(page.data[0]);
-});
-
-test("projected items without hydration still validate", () => {
 	const item = Value.Create(HydratedWatchlistItemSchema);
 	const page = {
-		data: [{ id: item.id, metadataId: item.metadataId, createdAt: item.createdAt }],
-		page: 1,
-		limit: 20,
-		total: 1,
-		totalPages: 1,
+		...PAGE_FIELDS,
+		data: [{ ...item, id: "watch-1", metadata: { ...item.metadata, id: "metadata-card-1" } }],
 	};
 
 	const cleaned = Value.Clean(watchlistResponseSchema, page) as CleanedPage;
+
+	expect(cleaned.data[0]).toMatchObject({ id: "watch-1", metadata: { id: "metadata-card-1" } });
+});
+
+test("projected items without hydration still validate", () => {
+	const page = {
+		...PAGE_FIELDS,
+		data: [{ id: "watch-1", metadataId: "metadata-1", createdAt: "2026-01-01T00:00:00.000Z" }],
+	};
+
+	expect(Value.Check(watchlistResponseSchema, page)).toBe(true);
+
+	const cleaned = Value.Clean(watchlistResponseSchema, page) as CleanedPage;
 	expect(cleaned.data[0]?.metadata).toBeUndefined();
-	expect(cleaned.data[0]?.id).toBe(item.id);
+	expect(cleaned.data[0]?.id).toBe("watch-1");
 });

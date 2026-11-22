@@ -4,10 +4,10 @@ import { assertFound } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { MemoryCache } from "@/utils/memory.cache";
 import { mapConcurrent } from "@/utils/promise.utils";
-import { metadataSidecarsService } from "./metadata-sidecars.service";
+import { findIgnoredLocalAssets } from "./files/ignored-assets.diagnostics";
 
 /** Assets found by a recursive library-root walk — same shape as one root's result. */
-type IgnoredAssets = Awaited<ReturnType<typeof metadataSidecarsService.findIgnoredAssets>>;
+type IgnoredAssets = Awaited<ReturnType<typeof findIgnoredLocalAssets>>;
 const ASSETS_CACHE_TTL_MS = 30_000;
 
 class SidecarAssetsService {
@@ -25,7 +25,7 @@ class SidecarAssetsService {
 			const assets = await mapConcurrent(
 				library.paths,
 				systemResourcesService.getIoConcurrency(),
-				async (path) => await metadataSidecarsService.findIgnoredAssets(path.path),
+				async (path) => await findIgnoredLocalAssets(path.path),
 			);
 
 			return assets.flat();

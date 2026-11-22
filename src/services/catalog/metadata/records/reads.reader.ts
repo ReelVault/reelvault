@@ -56,9 +56,6 @@ export async function getAll<F extends string>(
 	viewerProfileId?: string,
 ): Promise<CursorPaginatedResponse<SelectFields<MetadataWithRelation, F>>> {
 	return await runSafely(metadataLog, "getAll", async () => {
-		// Profile-scoped filters never take the profile from the query string —
-		// the service pairs the client-facing status with the resolved viewer
-		// profile before the repository builder sees the value.
 		const { watchedStatus: _clientWatchedStatus, userRating: _clientUserRating, ...clientFilters } = query ?? {};
 		const watchedStatus = composeProfileScopedFilter(viewerProfileId, query?.watchedStatus);
 		const userRating = composeProfileScopedFilter(viewerProfileId, query?.userRating);
@@ -193,7 +190,7 @@ export async function getDetailsView(metadataId: string, profileId?: string): Pr
 				inWatchlist,
 				rating: ratingRecord?.rating ?? null,
 				isWatched: isWatchedRecord,
-				progress: progress ?? null,
+				progress,
 			},
 			smartPlay: smartPlay?.suggestion ?? null,
 		};

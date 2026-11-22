@@ -66,7 +66,7 @@ class WorkerService {
 		for (const definition of this.registry.getAll()) {
 			if (serverRescueService.isWorkerProtected(definition.id)) continue;
 
-			this.pool.requeueAllForWorker(definition.id);
+			this.pool.cancelAllForWorker(definition.id, { requeue: true });
 		}
 	}
 

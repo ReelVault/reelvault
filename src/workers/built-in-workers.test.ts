@@ -1,8 +1,12 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { canonicalWorkerId, UNCATEGORIZED_WORKER_IDS } from "@/config/worker-ids.utils";
 import { serverRescueService } from "@/system/server-rescue.service";
+import { stubMethod } from "../../tests/helpers/method-stub.helper";
 import { loadBuiltInWorkers } from "./built-in.loader";
+
+const activeStubs: Array<{ restore(): void }> = [];
 
 describe("built-in workers", () => {
 	test("gives every built-in worker a unique id", async () => {
@@ -49,6 +53,8 @@ describe("built-in workers", () => {
 	});
 
 	test("server rescue overrides even fixed concurrency while rescuing, except protected workers", async () => {
+		// Pin the host-derived concurrency so the protected worker's expected value is a literal.
+		activeStubs.push(stubMethod(systemResourcesService, "getHeavySubprocessConcurrency", () => 3));
 		const builtInWorkers = await loadBuiltInWorkers();
 		const libraryScan = builtInWorkers.find((w) => w.id === "library-scan");
 		const streamInit = builtInWorkers.find((w) => w.id === "stream-init");
@@ -64,8 +70,8 @@ describe("built-in workers", () => {
 		const registry = new WorkerRegistryService();
 		registry.register(libraryScan);
 		registry.register(streamInit);
-		// Read before the rescue is simulated: the protected worker keeps this value while rescue throttles the others.
-		const protectedConcurrency = registry.get("stream-init")?.concurrency;
+		// Before the rescue is simulated, the protected worker runs at the pinned auto allocation.
+		expect(registry.get("stream-init")?.concurrency).toBe(3);
 
 		const rescueSpy = spyOn(serverRescueService, "getRescueAllocation").mockImplementation((workerId: string) =>
 			workerId === "stream-init" ? undefined : { allocated: 0, throttled: true, reason: "server_rescue" },
@@ -74,7 +80,7 @@ describe("built-in workers", () => {
 		try {
 			expect(registry.get("library-scan")?.concurrency).toBe(0);
 			// Protected from rescue: its hardware-derived concurrency is never throttled to zero.
-			expect(registry.get("stream-init")?.concurrency).toBe(protectedConcurrency);
+			expect(registry.get("stream-init")?.concurrency).toBe(3);
 		} finally {
 			rescueSpy.mockRestore();
 		}
@@ -83,5 +89,8 @@ describe("built-in workers", () => {
 	});
 });
 
-// The settings store is process-global — never leak overrides into other test files.
-afterEach(() => systemSettingsStore.clearRuntimeValues());
+// The settings store and the resource service are process-global — never leak overrides into other test files.
+afterEach(() => {
+	for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
+	systemSettingsStore.clearRuntimeValues();
+});

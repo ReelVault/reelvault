@@ -156,7 +156,7 @@ const overrides = {
 				for (const row of rows) {
 					if (row.localPath) localPaths.add(normalizePath(row.localPath));
 
-					if (row.id) imageIds.add(row.id);
+					imageIds.add(row.id);
 				}
 			},
 		});
@@ -172,13 +172,6 @@ const overrides = {
 
 		return { ownerStableKey: metadata.stableKey, currentLocalPath };
 	},
-
-	/**
-	 * Shared image replacement for an owner row: load the owner (its specific
-	 * not-found/ownership error stays in the loader), upsert the image, let the
-	 * owner-specific writer persist the new id, then purge stale image rows that
-	 * nothing references anymore.
-	 */
 
 	async replaceMetadataImage(metadataId: string, type: MetadataImageType, image: PersistedImageInput) {
 		await replaceOwnerImage(
@@ -201,22 +194,12 @@ const overrides = {
 		);
 	},
 
-	/**
-	 * Removes an image row nothing points at anymore (join table or nullable
-	 * owner pointers). Without this, a replaced image row keeps protecting its
-	 * file from the orphan purge forever. The file itself is reaped by
-	 * `purgeOrphanedImages` once the row is gone.
-	 */
-
 	/** Target of an owner row that points at one image (season, episode, person). */
-
 	async getSeasonTarget(metadataId: string, seasonId: string): Promise<ImageOwnerTarget> {
 		const season = await findSeasonOwnedBy(metadataId, seasonId);
 
 		return await ownerTarget(season.stableKey, season.imageId);
 	},
-
-	/** Replaces the single image an owner row points at; the image it held before is purged when unreferenced. */
 
 	async replaceSeasonImage(metadataId: string, seasonId: string, image: PersistedImageInput) {
 		await replaceReferencedImage(
@@ -334,6 +317,12 @@ async function findMetadataForImage(metadataId: string, tx?: DatabaseTransaction
 	return metadata;
 }
 
+/**
+ * Shared image replacement for an owner row: load the owner (its specific
+ * not-found/ownership error stays in the loader), upsert the image, let the
+ * owner-specific writer persist the new id, then purge stale image rows that
+ * nothing references anymore.
+ */
 async function replaceOwnerImage<TOwner>(
 	image: PersistedImageInput,
 	loadOwner: (tx: DatabaseTransaction) => Promise<TOwner>,
@@ -356,6 +345,12 @@ async function replaceOwnerImage<TOwner>(
 	for (const imageId of previousImageIds) fileReadCache.delete(imageId);
 }
 
+/**
+ * Removes an image row nothing points at anymore (join table or nullable
+ * owner pointers). Without this, a replaced image row keeps protecting its
+ * file from the orphan purge forever. The file itself is reaped by
+ * `purgeOrphanedImages` once the row is gone.
+ */
 async function deleteImageIfUnreferenced(imageId: string, tx: DatabaseTransaction): Promise<void> {
 	const client = databaseFactory.getClient({ tx });
 	// One EXISTS probe per referencing table instead of five round-trips per image.
@@ -394,6 +389,7 @@ async function ownerTarget(stableKey: string, imageId: string | null): Promise<I
 	return { ownerStableKey: stableKey, currentLocalPath: await findImagePath(imageId) };
 }
 
+/** Replaces the single image an owner row points at; the image it held before is purged when unreferenced. */
 async function replaceReferencedImage<TOwner extends { imageId: string | null }>(
 	image: PersistedImageInput,
 	loadOwner: (tx: DatabaseTransaction) => Promise<TOwner>,

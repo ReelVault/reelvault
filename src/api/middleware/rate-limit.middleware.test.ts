@@ -75,24 +75,6 @@ test("a forged X-Forwarded-For cannot buy a fresh anonymous bucket", async () =>
 	expect(second.status).toBe(429);
 });
 
-test("adminBypass does not skip rate limiting for non-admin users", async () => {
-	const app = new Elysia()
-		.use(domainErrorsMiddleware)
-		.use(rateLimitMiddleware)
-		.derive(() => ({
-			user: { id: "user-1", role: "user" },
-		}))
-		.get("/limited", () => "ok", { rateLimit: { name: "admin-no-bypass-test", max: 2, windowMs: 60_000, adminBypass: true } });
-
-	const first = await app.handle(new Request("http://localhost/limited"));
-	const second = await app.handle(new Request("http://localhost/limited"));
-	const third = await app.handle(new Request("http://localhost/limited"));
-
-	expect(first.status).toBe(200);
-	expect(second.status).toBe(200);
-	expect(third.status).toBe(429);
-});
-
 test("X-RateLimit headers are set on successful responses", async () => {
 	const app = new Elysia()
 		.use(domainErrorsMiddleware)

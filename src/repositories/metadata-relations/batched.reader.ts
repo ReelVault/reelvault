@@ -9,8 +9,6 @@ import { idListSubquery } from "./json.reader";
 import { NAMED_RELATIONS } from "./named-relations.constants";
 import type { RelationClient } from "./relations.types";
 
-export { loadNamedRelation };
-
 /** Batched list relations: one prepared query per relation is faster for a page of ids than per-row correlated subqueries. */
 function preparedBatchedRelation<TSelection extends SelectedFieldsFlat, TMetadataId extends SQLiteColumn>(
 	params: NamedRelationParams<TSelection, TMetadataId>,

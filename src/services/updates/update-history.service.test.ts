@@ -91,7 +91,7 @@ describe("UpdateHistoryService.settleRunsAfterStart", () => {
 		expect(byId.get(stuck ?? "")).toMatchObject({ status: "running" });
 	});
 
-	test("a failure while reading the open runs is logged and does not fail the startup", async () => {
+	test("a failure while reading the open runs does not fail the startup", async () => {
 		stubs.push(stubMethod(updateHistoryRepository, "findRunning", () => Promise.reject(new Error("database is locked"))));
 
 		await expect(updateHistoryService.settleRunsAfterStart("1.3.0")).resolves.toBeUndefined();

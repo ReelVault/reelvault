@@ -55,7 +55,7 @@ describe("withEtagResponse", () => {
 		expect(await etagOf({ a: 2 })).toBe('"a48bd8e2991579a0"');
 	});
 
-	test("serves repeat requests from the body cache within the TTL", async () => {
+	test("serves repeat requests from the body cache without running the loader", async () => {
 		let run = 0;
 		const options = { profileId: "profile-1" };
 

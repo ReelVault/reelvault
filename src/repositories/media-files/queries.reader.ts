@@ -54,9 +54,6 @@ export async function ping(): Promise<void> {
 	await databaseFactory.getClient().select({ id: mediaFiles.primaryKeyColumn }).from(schema.mediaFiles).limit(1);
 }
 
-/**
- * Get all media files with pagination
- */
 export async function findMany<F extends string>({
 	fields,
 	where,
@@ -145,9 +142,6 @@ export async function findExistingIds(ids: readonly string[]): Promise<Set<strin
 	return await mediaFiles.findExistingIds(ids);
 }
 
-/**
- * Get a single media file by ID
- */
 export async function findByPrimaryId<F extends string>({
 	primaryId,
 	fields,
@@ -181,9 +175,6 @@ async function applyRelations<F extends string>(
 	return applyFields<MediaFileWithRelation, F>({ ...media, ...relations }, fields);
 }
 
-/**
- * Get a media file by file path
- */
 export async function findByFilePath<F extends string>({
 	filePath,
 	fields,

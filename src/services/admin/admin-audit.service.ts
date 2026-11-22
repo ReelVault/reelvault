@@ -118,11 +118,7 @@ export const adminAuditService = {
 
 	/** The resource types and administrators the audit filter dropdowns offer. */
 	async getFilterOptions(): Promise<AdminAuditOptions> {
-		return await runSafely(
-			adminAuditService,
-			"getFilterOptions",
-			async () => await adminAuditRepository.findFilterOptions(AUDIT_FILTER_OPTIONS_LIMIT),
-		);
+		return await runSafely(adminAuditService, "getFilterOptions", () => adminAuditRepository.findFilterOptions(AUDIT_FILTER_OPTIONS_LIMIT));
 	},
 
 	/** The entries matching the filters, as CSV or JSON Lines; an export past the cap is refused. */

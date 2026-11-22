@@ -103,9 +103,6 @@ async function selectMetadata({
 	});
 }
 
-/**
- * Get all metadata with filtering and sorting
- */
 export async function findMany<F extends string>({
 	fields,
 	where,

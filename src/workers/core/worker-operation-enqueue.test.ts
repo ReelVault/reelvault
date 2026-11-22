@@ -67,10 +67,10 @@ describe("enqueueWithOperation failure cleanup", () => {
 		const { operationId, result } = await enqueueWithOperation({ type: "test-worker" }, async (id) => {
 			await insertJob(id);
 
-			return `queued:${id}`;
+			return "queued-job";
 		});
 
-		expect(result).toBe(`queued:${operationId}`);
+		expect(result).toBe("queued-job");
 		expect(await workerOperationRepository.findById(operationId)).toMatchObject({ id: operationId, type: "test-worker" });
 	});
 

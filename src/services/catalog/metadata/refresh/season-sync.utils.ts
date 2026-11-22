@@ -3,6 +3,7 @@ import { episodesRepository } from "@/repositories/episodes.repository";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { seasonsRepository } from "@/repositories/seasons.repository";
 import { firstWinsByNumber } from "@/services/catalog/catalog.utils";
+import { groupBy } from "@/utils/array.utils";
 import { errorMessage } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 
@@ -204,12 +205,7 @@ export async function syncSeasonsAndEpisodes(
 	const allSeasonIds = existingSeasons.map((s) => s.id);
 	const allExistingEpisodes = await episodesRepository.findBySeasonIds(allSeasonIds);
 
-	const episodesBySeason = new Map<string, typeof allExistingEpisodes>();
-	for (const ep of allExistingEpisodes) {
-		const list = episodesBySeason.get(ep.seasonId);
-		if (list) list.push(ep);
-		else episodesBySeason.set(ep.seasonId, [ep]);
-	}
+	const episodesBySeason = groupBy(allExistingEpisodes, (ep) => ep.seasonId);
 
 	const seasonsNeedingFetch = existingSeasons.filter((s) => {
 		const seasonInfo = seasonsByNumber.get(s.seasonNumber);

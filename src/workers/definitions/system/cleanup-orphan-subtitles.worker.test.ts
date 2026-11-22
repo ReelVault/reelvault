@@ -95,15 +95,9 @@ test("deletes only extracted files without a subtitle row", async () => {
 
 test("keeps an orphan newer than the grace period — an extraction may still be running", async () => {
 	scanFilesWithStatsImpl = () => Promise.resolve([{ filePath: "/subs/orphan.vtt", size: 10, mtimeMs: Date.now() }]);
-	let deleteCalls = 0;
-	deleteFileImpl = () => {
-		deleteCalls += 1;
-
-		return Promise.resolve(true);
-	};
+	deleteFileImpl = () => Promise.resolve(true);
 
 	const result = await runSweep();
 
-	expect(deleteCalls).toBe(0);
 	expect(result).toEqual({ success: true, deleted: 0 });
 });

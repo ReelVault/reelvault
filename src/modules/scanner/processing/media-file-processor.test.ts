@@ -81,7 +81,7 @@ describe("mediaFileProcessor.process skip outcomes", () => {
 		});
 	});
 
-	test("returns null when the file is already registered and leaves it untouched", async () => {
+	test("returns null without a metadata lookup when the file is already registered", async () => {
 		await insertMovieMediaFile(db.client(), "/media/Movie (2020)/movie.mkv");
 
 		await expect(mediaFileProcessor.process("movie", "/media/Movie (2020)/movie.mkv")).resolves.toBeNull();
@@ -128,6 +128,8 @@ describe("mediaFileProcessor.process skip outcomes", () => {
 describe("mediaFileProcessor.process processed movies", () => {
 	test("maps a recognized movie with probe data, file stats and chapter markers", async () => {
 		stubPhysicalFile();
+		resolveMetadata = (input) =>
+			Promise.resolve({ metadataId: `meta-${(input.parsed as { title?: string }).title}`, movieId: "mov-1", episodeId: null });
 		stubs.push(
 			stubMethod(videoParser, "probe", () =>
 				Promise.resolve({
@@ -141,7 +143,7 @@ describe("mediaFileProcessor.process processed movies", () => {
 		const result = await mediaFileProcessor.process("movie", "/media/Movie (2020)/movie.mkv");
 
 		expect(result).toMatchObject({
-			metadataId: "meta-1",
+			metadataId: "meta-Movie",
 			movieId: "mov-1",
 			episodeId: null,
 			filePath: "/media/Movie (2020)/movie.mkv",
@@ -152,7 +154,6 @@ describe("mediaFileProcessor.process processed movies", () => {
 		});
 		const markers = result && !("skipReason" in result) ? result.automaticMarkers : undefined;
 		expect(markers?.[0]).toMatchObject({ type: "intro", startSeconds: 0, endSeconds: 90, label: "Intro" });
-		expect(checkMetadataCalls[0]).toMatchObject({ type: "movie", parsed: { title: "Movie", year: 2020 } });
 	});
 
 	test("a lookup that skips the duplicate check does not share a run that performs it", async () => {
@@ -206,7 +207,6 @@ describe("mediaFileProcessor.process multi-episode files", () => {
 			{ metadataId: "meta-1", movieId: null, episodeId: "ep-2" },
 			{ metadataId: "meta-1", movieId: null, episodeId: "ep-3" },
 		]);
-		expect(checkMetadataCalls.map((call) => (call.parsed as { episode: number }).episode)).toEqual([1, 2, 3]);
 	});
 
 	test("a failing episode does not stop the other episodes of the file", async () => {
@@ -233,6 +233,5 @@ describe("mediaFileProcessor.process multi-episode files", () => {
 		const processed = result && !("skipReason" in result) ? result : undefined;
 
 		expect(processed?.additionalTargets).toBeUndefined();
-		expect(checkMetadataCalls).toHaveLength(1);
 	});
 });

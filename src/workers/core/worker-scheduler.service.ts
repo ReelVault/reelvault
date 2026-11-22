@@ -24,17 +24,14 @@ import { attachedToOperation, enqueueWithOperation } from "./worker-operation.se
 
 const TIME_OF_DAY_REGEX = /^\d{2}:\d{2}$/;
 
-/** The concurrency a worker runs with when its definition does not say. */
 function defaultConcurrency(def: WorkerDefinition): number {
 	return def.concurrency ?? 1;
 }
 
-/** The timeout a worker runs with when its definition does not say. */
 function defaultTimeoutMs(def: WorkerDefinition): number {
 	return def.timeoutMs ?? serverConfig.workers.scheduling.defaultTimeoutMs;
 }
 
-/** Zeroed queue stats for a worker that has no job rows yet. */
 function emptyWorkerStats(def: WorkerDefinition): WorkerQueueStats {
 	return {
 		workerId: def.id,
@@ -219,11 +216,8 @@ export class WorkerSchedulerService {
 			throw new DomainError("not_found", `Worker "${workerId}" was not found`, { code: "worker.not_found" });
 		}
 
-		for (let i = 0; i < triggers.length; i++) {
-			const trigger = triggers[i];
-			if (trigger) {
-				this.validateTrigger(trigger, workerId, i);
-			}
+		for (const [index, trigger] of triggers.entries()) {
+			this.validateTrigger(trigger, workerId, index);
 		}
 
 		await workerSchedulesRepository.setTriggers(workerId, triggers);

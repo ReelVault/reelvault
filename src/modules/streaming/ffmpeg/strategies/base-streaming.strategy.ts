@@ -41,14 +41,6 @@ export abstract class BaseStreamingStrategy implements StreamingStrategy {
 		}
 	}
 
-	/** Segment output pattern + start number shared by every strategy's output args. */
-	protected resolveSegmentOutput(outputDir: string, startTime: number): { segmentPattern: string; startNumber: number } {
-		return {
-			segmentPattern: buildHlsOutputPath(outputDir, SEGMENT_OUTPUT_PATTERN),
-			startNumber: segmentStartNumber(startTime, this.config),
-		};
-	}
-
 	/** Session prelude shared by every strategy: refuse a vanished input, then resolve the segment output. */
 	protected async prepareSession(
 		inputPath: string,
@@ -57,7 +49,10 @@ export abstract class BaseStreamingStrategy implements StreamingStrategy {
 	): Promise<{ segmentPattern: string; startNumber: number }> {
 		await this.assertInputExists(inputPath);
 
-		return this.resolveSegmentOutput(outputDir, startTime);
+		return {
+			segmentPattern: buildHlsOutputPath(outputDir, SEGMENT_OUTPUT_PATTERN),
+			startNumber: segmentStartNumber(startTime, this.config),
+		};
 	}
 
 	/** `-analyzeduration`/`-probesize` input flags sized by container format. */

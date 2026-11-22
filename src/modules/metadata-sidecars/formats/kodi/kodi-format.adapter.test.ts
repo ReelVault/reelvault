@@ -2,14 +2,14 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readJellyfinEpisodeDocument } from "@/modules/metadata-sidecars/formats/jellyfin/jellyfin-episode-document.reader";
-import { readJellyfinMovieDocument } from "@/modules/metadata-sidecars/formats/jellyfin/jellyfin-movie-document.reader";
+import { JellyfinFormatAdapter } from "@/modules/metadata-sidecars/formats/jellyfin/jellyfin-format.adapter";
 import type { SidecarSnapshotDocument } from "@/modules/metadata-sidecars/sidecar.types";
 import { removeTree } from "@/utils/directory.utils";
 import { readFile } from "@/utils/file.utils";
 import { KodiFormatAdapter } from "./kodi-format.adapter";
 
 const adapter = new KodiFormatAdapter();
+const jellyfinReader = new JellyfinFormatAdapter();
 
 function snapshot(overrides: Partial<SidecarSnapshotDocument> = {}): SidecarSnapshotDocument {
 	return {
@@ -47,7 +47,7 @@ describe("KodiFormatAdapter", () => {
 		expect(result.writtenFiles).toEqual([join(directory, "movie.nfo")]);
 		expect(await readdir(directory)).toEqual(["movie.nfo"]);
 
-		const document = await readJellyfinMovieDocument({ documentPath: join(directory, "movie.nfo") });
+		const document = await jellyfinReader.read({ documentPath: join(directory, "movie.nfo") });
 		expect(document).toMatchObject({
 			title: "Backrooms. Bez wyjścia <&>",
 			originalTitle: "Backrooms",
@@ -72,7 +72,7 @@ describe("KodiFormatAdapter", () => {
 			document: snapshot({ title: "Episode Three", seasonNumber: 1, episodeNumber: 3, identifiers: {}, cast: [], crew: [], ratings: [] }),
 		});
 
-		const document = await readJellyfinEpisodeDocument({ documentPath });
+		const document = await jellyfinReader.read({ documentPath });
 		expect(document?.mediaKind).toBe("episode");
 		expect(document?.title).toBe("Episode Three");
 	});

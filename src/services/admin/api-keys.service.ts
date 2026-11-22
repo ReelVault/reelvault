@@ -122,7 +122,7 @@ class ApiKeysService {
 			this.logger,
 		);
 
-		return this.serialize(after, await this.creatorName(after.createdBy));
+		return this.serialize(after, await apiKeysRepository.findCreatorName(after.createdBy));
 	}
 
 	/**
@@ -159,10 +159,6 @@ class ApiKeysService {
 		if (!row) throw new DomainError("not_found", "API key not found", { code: "api_key.not_found" });
 
 		return row;
-	}
-
-	private async creatorName(userId: string): Promise<string | null> {
-		return await apiKeysRepository.findCreatorName(userId);
 	}
 
 	private newRawKey(): string {

@@ -29,7 +29,7 @@ describe("AdminService getLogs tail cache", () => {
 		await removeTree(testLogsDir);
 	});
 
-	test("serves appended lines from the incremental path", async () => {
+	test("shows lines appended after the first read", async () => {
 		const first = await adminLogsService.getLogs({ fileId: "reelvault.log", limit: 5 });
 		expect(first.data[0]).toMatchObject({ msg: "line-19" });
 
@@ -39,7 +39,7 @@ describe("AdminService getLogs tail cache", () => {
 		expect(second.data[0]).toMatchObject({ msg: "line-newest" });
 	});
 
-	test("rebuilds from the window after the file rotates (shrinks)", async () => {
+	test("shows only the new file after a log rotation truncates it", async () => {
 		await adminLogsService.getLogs({ fileId: "reelvault.log", limit: 5 });
 
 		await writeFile(logPath, jsonLine("fresh-after-rotation"));
@@ -49,7 +49,7 @@ describe("AdminService getLogs tail cache", () => {
 		expect(afterRotation.data[0]).toMatchObject({ msg: "fresh-after-rotation" });
 	});
 
-	test("filters by level and search on the cached tail", async () => {
+	test("filters by level and search", async () => {
 		await appendFile(logPath, `${JSON.stringify({ level: 50, time: Date.now(), msg: "boom", module: "Test" })}\n`);
 
 		const errors = await adminLogsService.getLogs({ fileId: "reelvault.log", level: "error", limit: 5 });

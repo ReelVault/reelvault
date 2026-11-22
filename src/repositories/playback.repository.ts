@@ -43,5 +43,5 @@ export const playbackRepository = {
 	/** Hides a title from "Continue watching" without touching resume positions. */
 	dismissContinueWatching,
 	deleteMetadataProgress,
-	findContinueWatchingData: (profileId: string, limit = 24) => findContinueWatchingData(profileId, limit),
+	findContinueWatchingData,
 };

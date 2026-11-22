@@ -15,7 +15,7 @@ export const databaseMaintenanceService = {
 		});
 	},
 
-	/** Migration folders shipped with databaseMaintenanceService server and how many of them the database has applied. */
+	/** Migration folders shipped with the server and how many the database has applied. */
 	async getMigrationStatus() {
 		return await runSafely(databaseMaintenanceService, "getMigrationStatus", () => {
 			const { tags, applied } = databaseMaintenanceRepository.getMigrationStatus();

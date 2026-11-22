@@ -88,12 +88,10 @@ const overrides = {
 		return await deleteWithDependents(caches, libraryId);
 	},
 
-	/** Get all libraries with pagination */
 	async findMany<F extends string>(params: ProjectedSelectParams<F>): Promise<Array<SelectFields<LibraryWithRelations, F>>> {
 		return await findMany(caches, params);
 	},
 
-	/** Get a single library by ID */
 	async findById<F extends string>(params: PrimaryIdReadParams<F>): Promise<SelectFields<LibraryWithRelations, F> | undefined> {
 		return await findById(caches, params);
 	},

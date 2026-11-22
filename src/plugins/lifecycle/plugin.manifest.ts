@@ -131,37 +131,35 @@ async function loadResolvedSchema(
 	return raw;
 }
 
+/** Inlines every `schemaRef` of one surface list (pages or dialogs) so the client gets renderable schemas. */
+async function resolveSurfaceSchemas<T extends { schemaRef?: string | undefined }>(
+	entries: readonly T[] | undefined,
+	pluginDir: string,
+	field: string,
+	dialogIds: ReadonlySet<string>,
+): Promise<T[] | undefined> {
+	if (!entries) return undefined;
+
+	return await Promise.all(
+		entries.map(async (entry, index) => {
+			if (!entry.schemaRef) return entry;
+
+			const schema = await loadResolvedSchema(pluginDir, entry.schemaRef, `${field}[${index}]`, dialogIds);
+
+			return { ...entry, schema, schemaRef: undefined };
+		}),
+	);
+}
+
 /**
  * Inlines every `schemaRef` into the manifest so the client receives renderable
  * schemas in the aggregated UI manifest (no extra fetch, role filtering applies).
  */
 export async function resolvePluginUiSchemas(pluginDir: string, manifest: PluginUiManifest): Promise<PluginUiManifest> {
 	const dialogIds = new Set((manifest.dialogs ?? []).map((dialog) => dialog.id));
-	let pages: PluginUiManifest["pages"];
-	if (manifest.pages) {
-		pages = await Promise.all(
-			manifest.pages.map(async (page, index) => {
-				if (!page.schemaRef) return page;
-
-				const schema = await loadResolvedSchema(pluginDir, page.schemaRef, `ui.pages[${index}]`, dialogIds);
-
-				return { ...page, schema, schemaRef: undefined };
-			}),
-		);
-	}
-
-	let dialogs: PluginUiManifest["dialogs"];
-	if (manifest.dialogs) {
-		dialogs = await Promise.all(
-			manifest.dialogs.map(async (dialog, index) => {
-				if (!dialog.schemaRef) return dialog;
-
-				const schema = await loadResolvedSchema(pluginDir, dialog.schemaRef, `ui.dialogs[${index}]`, dialogIds);
-
-				return { ...dialog, schema, schemaRef: undefined };
-			}),
-		);
-	}
+	// awaits: sequential — pages then dialogs resolve in the original surface order
+	const pages = await resolveSurfaceSchemas(manifest.pages, pluginDir, "ui.pages", dialogIds);
+	const dialogs = await resolveSurfaceSchemas(manifest.dialogs, pluginDir, "ui.dialogs", dialogIds);
 
 	return {
 		...manifest,

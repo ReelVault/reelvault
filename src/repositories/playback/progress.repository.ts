@@ -11,8 +11,8 @@ import { isNullish } from "@/utils/type.utils";
 const playbackProgress = defineTableAccess("playbackProgress", { primaryKeyColumn: "id" });
 
 /**
- * Fixed-shape playback queries (Faza 3 pilot). Inserts bind `id`/timestamps
- * explicitly because `$defaultFn` values freeze at `prepare()` time.
+ * Fixed-shape playback queries. Inserts bind `id`/timestamps explicitly because
+ * `$defaultFn` values freeze at `prepare()` time.
  */
 const preparedFindProgressUpdateData = createPreparedQuery((client) =>
 	client

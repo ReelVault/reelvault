@@ -178,7 +178,8 @@ class TrickplayService {
 		const durationSeconds = source.duration ?? 0;
 		if (durationSeconds <= 0) return { mediaFileId, frames: 0, sprites: 0, skipped: "no-duration" };
 
-		const previousArtifactIds = await this.previousTrickplayArtifactIds(mediaFileId);
+		const previousArtifacts = await listCoreTrickplayArtifacts(mediaFileId);
+		const previousArtifactIds = previousArtifacts.map((artifact) => artifact.id);
 		const previousArtifactBytes = await mediaArtifactsService.getStoredBytesByIds(mediaFileId, previousArtifactIds);
 		// Stop before touching the previous generation when even dropping this
 		// file's own artifacts would not bring core storage back under budget.
@@ -304,13 +305,6 @@ class TrickplayService {
 		if (error instanceof DomainError && error.code === "trickplay_memory_pressure") return "memory-pressure";
 
 		return undefined;
-	}
-
-	/** The IDs of the core generation's artifacts, captured before a replacement run. */
-	private async previousTrickplayArtifactIds(mediaFileId: string): Promise<string[]> {
-		const artifacts = await listCoreTrickplayArtifacts(mediaFileId);
-
-		return artifacts.map((artifact) => artifact.id);
 	}
 
 	/** Deletes the core artifacts this attempt wrote, leaving the previous generation and plugins untouched. */
@@ -595,15 +589,11 @@ class TrickplayService {
 			maxOutputBytes: serverConfig.plugins.ffmpeg.maxOutputBytes,
 			signal,
 		});
-		this.trackPeakRss(job, result);
+		if (result.maxRssBytes !== undefined) {
+			job.peakChildRssBytes = Math.max(job.peakChildRssBytes, result.maxRssBytes);
+		}
 
 		return result;
-	}
-
-	private trackPeakRss(job: TrickplayJob, result: { maxRssBytes?: number | undefined }): void {
-		if (result.maxRssBytes === undefined) return;
-
-		job.peakChildRssBytes = Math.max(job.peakChildRssBytes, result.maxRssBytes);
 	}
 }
 

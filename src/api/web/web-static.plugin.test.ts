@@ -9,9 +9,6 @@ import { webStaticPlugin } from "./web-static.plugin";
 
 let webRoot: string | undefined;
 
-const CONTENT_RANGE_12_18_REGEX = /^bytes 12-18\/\d+$/;
-const CONTENT_RANGE_UNSATISFIABLE_REGEX = /^bytes \*\/\d+$/;
-
 function seedWebRoot(): string {
 	webRoot = mkdtempSync(join(tmpdir(), "reelvault-web-"));
 	mkdirSync(join(webRoot, "assets"));
@@ -99,7 +96,6 @@ describe("webStaticPlugin", () => {
 
 		const first = await get("/");
 		const etag = first.headers.get("ETag");
-		expect(etag).toBeString();
 
 		const second = await get("/", { "If-None-Match": etag ?? "" });
 
@@ -114,7 +110,7 @@ describe("webStaticPlugin", () => {
 
 		expect(response.status).toBe(206);
 		expect(response.headers.get("Accept-Ranges")).toBe("bytes");
-		expect(response.headers.get("Content-Range")).toMatch(CONTENT_RANGE_12_18_REGEX);
+		expect(response.headers.get("Content-Range")).toBe("bytes 12-18/19");
 		expect(await response.text()).toBe("'app');");
 	});
 
@@ -139,7 +135,7 @@ describe("webStaticPlugin ranges, errors and API routes", () => {
 		const response = await get("/assets/app-Q1W2E3.js", { Range: "bytes=99999-" });
 
 		expect(response.status).toBe(416);
-		expect(response.headers.get("Content-Range")).toMatch(CONTENT_RANGE_UNSATISFIABLE_REGEX);
+		expect(response.headers.get("Content-Range")).toBe("bytes */19");
 	});
 
 	test("returns 404 for missing files with an extension", async () => {

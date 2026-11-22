@@ -1,5 +1,6 @@
 import type { MetadataType } from "@reelvault/sdk/common";
 import { DAY } from "@/config/server/server.constants";
+import type { RecommendationSeedRow } from "@/repositories/discover-recommendations.reader";
 import { releaseYear } from "@/utils/recommendation-feature.utils";
 import {
 	RECOMMENDATION_MAX_NEGATIVE_SEEDS,
@@ -9,22 +10,6 @@ import {
 	RECOMMENDATION_WATCHLIST_SHARE_CAP,
 	RECOMMENDATION_WATCHLIST_WEIGHT,
 } from "./recommendation.constants";
-
-/** One metadata title the profile has watched, rated or saved. */
-export interface RecommendationSeedInput {
-	metadataId: string;
-	type: MetadataType;
-	status: string | null;
-	releaseDate: string;
-	watchedEpisodes: number;
-	totalEpisodes: number | null;
-	watchCount: number;
-	lastWatchedAt: number | null;
-	completionRatio: number;
-	isFullWatch: boolean;
-	rating: number | null;
-	watchlistAddedAt: Date | null;
-}
 
 export interface RecommendationSeed {
 	metadataId: string;
@@ -69,7 +54,7 @@ function decayForLastActivity(lastWatchedAt: number | null, watchlistAddedAt: Da
 	return recencyDecay(Math.max(0, (nowMs - timestamp) / DAY));
 }
 
-function televisionEngagement(input: RecommendationSeedInput): number {
+function televisionEngagement(input: RecommendationSeedRow): number {
 	const total = Math.max(0, input.totalEpisodes ?? 0);
 	const ratio = total > 0 ? Math.min(1, input.watchedEpisodes / total) : Math.min(1, input.watchedEpisodes / 8);
 
@@ -80,7 +65,7 @@ function televisionEngagement(input: RecommendationSeedInput): number {
 	return 0;
 }
 
-function movieEngagement(input: RecommendationSeedInput): 0 | 0.2 | 0.6 | 1 {
+function movieEngagement(input: RecommendationSeedRow): 0 | 0.2 | 0.6 | 1 {
 	const ratio = Math.max(input.completionRatio, input.isFullWatch ? 1 : 0);
 
 	if (ratio >= 0.8) return 1;
@@ -96,7 +81,7 @@ function ratingMultiplier(rating: number | null): 1 | 1.3 {
 	return 1;
 }
 
-function watchedEngagement(input: RecommendationSeedInput): number {
+function watchedEngagement(input: RecommendationSeedRow): number {
 	const base = input.type === "tv_show" ? televisionEngagement(input) : movieEngagement(input);
 	if (base <= 0) return 0;
 
@@ -106,7 +91,7 @@ function watchedEngagement(input: RecommendationSeedInput): number {
 	return Math.min(RECOMMENDATION_SEED_MAX_WEIGHT, base * ratingMultiplier(input.rating) + rewatchBonus);
 }
 
-function addWatchedSeed(accumulator: SeedAccumulator, input: RecommendationSeedInput, decay: number): void {
+function addWatchedSeed(accumulator: SeedAccumulator, input: RecommendationSeedRow, decay: number): void {
 	const engagement = watchedEngagement(input);
 	if (engagement <= 0) return;
 
@@ -121,13 +106,13 @@ function addWatchedSeed(accumulator: SeedAccumulator, input: RecommendationSeedI
 	}
 }
 
-function addWatchlistSeed(accumulator: SeedAccumulator, input: RecommendationSeedInput, decay: number): void {
+function addWatchlistSeed(accumulator: SeedAccumulator, input: RecommendationSeedRow, decay: number): void {
 	const weight = RECOMMENDATION_WATCHLIST_WEIGHT * decay;
 	accumulator.watchlist.push({ metadataId: input.metadataId, type: input.type, weight, watchlistOnly: true });
 	accumulator.watchlistWeight += weight;
 }
 
-function buildPositiveSeeds(inputs: readonly RecommendationSeedInput[], nowMs: number): SeedAccumulator {
+function buildPositiveSeeds(inputs: readonly RecommendationSeedRow[], nowMs: number): SeedAccumulator {
 	const accumulator: SeedAccumulator = {
 		positive: [],
 		watchlist: [],
@@ -163,7 +148,7 @@ function buildPositiveSeeds(inputs: readonly RecommendationSeedInput[], nowMs: n
 	return accumulator;
 }
 
-function buildNegativeSeeds(inputs: readonly RecommendationSeedInput[], nowMs: number): RecommendationSeed[] {
+function buildNegativeSeeds(inputs: readonly RecommendationSeedRow[], nowMs: number): RecommendationSeed[] {
 	const negative: RecommendationSeed[] = [];
 
 	for (const input of inputs) {
@@ -206,7 +191,7 @@ export function typeShareOf(seeds: readonly RecommendationSeed[]): Record<Metada
  * (only an explicit dislike is), and a watchlisted title never outweighs one
  * the profile actually watched.
  */
-export function buildRecommendationSeeds(inputs: readonly RecommendationSeedInput[], nowMs: number): RecommendationSeedSet {
+export function buildRecommendationSeeds(inputs: readonly RecommendationSeedRow[], nowMs: number): RecommendationSeedSet {
 	const accumulator = buildPositiveSeeds(inputs, nowMs);
 	capWatchlistWeight(accumulator);
 

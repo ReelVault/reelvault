@@ -1,25 +1,20 @@
 import type { AdminDashboardViewResponse, AdminStats } from "@reelvault/sdk/common";
-import { resolveWebVersion } from "@/config/server/web-dist.utils";
-import { SERVER_VERSION } from "@/config/version.constants";
 import { adminLog } from "@/services/admin/admin.logger";
 import { adminAuditService } from "@/services/admin/admin-audit.service";
 import { adminLogsService } from "@/services/admin/admin-logs.service";
 import { librariesService } from "@/services/libraries/libraries.service";
-import { updateCheckService } from "@/services/updates/update-check.service";
-import { describeUpdateEnvironment } from "@/services/updates/update-environment.utils";
-import { updateInstallService } from "@/services/updates/update-install.service";
+import { buildUpdateStatus } from "@/services/updates/update-status.service";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { workerService } from "@/workers/worker.service";
 
 /**
- * Composite view for the admin dashboard page: the six calls the client
- * used to fan out (stats, libraries, worker operations, audit feed, error
- * logs, update status) run here in parallel behind one request.
+ * Composite view for the admin dashboard page: reads update status first,
+ * then fans out the five dashboard reads behind one request.
  */
 export async function dashboardView(loadStats: () => Promise<AdminStats>): Promise<AdminDashboardViewResponse> {
 	return await runSafely(adminLog, "dashboardView", async () => {
-		await updateCheckService.checkLatest(false);
-		const updateState = updateCheckService.getState();
+		// awaits: sequential — update status composes first, then the dashboard data reads fan out
+		const update = await buildUpdateStatus(false);
 
 		const [stats, libraries, operations, audit, logs] = await Promise.all([
 			loadStats(),
@@ -29,27 +24,13 @@ export async function dashboardView(loadStats: () => Promise<AdminStats>): Promi
 			adminLogsService.getLogs({ level: "warn,error,fatal", limit: 6 }),
 		]);
 
-		const installType = updateInstallService.getInstallType();
-
 		return {
 			stats,
 			libraries: libraries.data,
 			operations,
 			audit,
 			logs,
-			update: {
-				serverVersion: SERVER_VERSION,
-				webVersion: resolveWebVersion(),
-				...updateState,
-				installType,
-				flavor: installType === "archive" ? updateInstallService.getFlavor() : null,
-				environment: describeUpdateEnvironment(),
-				serverRollbackAvailable: updateInstallService.isRollbackAvailable("server"),
-				webRollbackAvailable: updateInstallService.isRollbackAvailable("web"),
-				serverLastErrorCode: updateInstallService.getLastError("server") ?? updateState.serverLastError,
-				webLastErrorCode: updateInstallService.getLastError("web") ?? updateState.webLastError,
-				job: updateInstallService.getJob(),
-			},
+			update,
 		};
 	});
 }

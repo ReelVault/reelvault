@@ -14,11 +14,7 @@ const logger = createLogger("SessionResolver");
 const AUTH_CREDENTIALS_REGEX = /(?:^|;\s*)(?:__Secure-|__Host-)?(?:better-auth\.|session_token=)/;
 const SESSION_TOKEN_REGEX = /(?:^|;\s*)(?:__Secure-|__Host-)?better-auth\.session_token=([^;]+)/;
 
-/**
- * The principal behind a request: the account, its session and the selected profile.
- * It extends `Record<string, unknown>` because Elysia's `derive` needs the
- * returned context to carry an index signature.
- */
+/** The principal behind a request: the account, its session and the selected profile. */
 export interface ResolvedSession {
 	user: User | null;
 	session: Session | null;

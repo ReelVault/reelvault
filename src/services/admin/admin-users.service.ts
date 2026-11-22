@@ -59,18 +59,13 @@ class AdminUsersService {
 				offset: pagination.offset,
 			});
 
+			const activity = await sessionsRepository.findActivitySummaryByUserIds(data.map((user) => user.id));
+
 			return {
 				...buildAdminPagination({ total, page: pagination.page, limit: pagination.limit }),
-				data: await this.toAdminUsers(data),
+				data: data.map((user) => toAdminUser(user, activity.get(user.id))),
 			};
 		});
-	}
-
-	/** Per-user session activity for a page of users, in one query. */
-	private async toAdminUsers(users: AdminUserRow[]): Promise<AdminUser[]> {
-		const activity = await sessionsRepository.findActivitySummaryByUserIds(users.map((user) => user.id));
-
-		return users.map((user) => toAdminUser(user, activity.get(user.id)));
 	}
 
 	private async activityOf(userId: string): Promise<SessionActivity | undefined> {

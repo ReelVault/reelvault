@@ -34,7 +34,6 @@ export class UpdateInstallService {
 	constructor(options: UpdateServiceOptions = {}) {
 		const root = options.root ?? resolveInstallRoot();
 		this.state = {
-			serviceName: this.serviceName,
 			logger: this.logger,
 			root,
 			installType: options.installType ?? detectInstallType(root),
