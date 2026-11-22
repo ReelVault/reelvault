@@ -90,6 +90,15 @@ test("Jellyfin adapter reads series and episode documents", async () => {
 	}
 });
 
+test("Jellyfin season adapter reads the aired date when premiered is absent", async () => {
+	const document = await new JellyfinFormatAdapter().read({
+		documentPath: "/media/Show/Season 02/season.nfo",
+		content: "<season><title>Season Two</title><aired>2020-02-09</aired><plot>The second batch.</plot></season>",
+	});
+
+	expect(document).toMatchObject({ mediaKind: "season", title: "Season Two", releaseDate: "2020-02-09" });
+});
+
 test("Jellyfin adapter declines the app's own .reelvault.nfo snapshots", async () => {
 	const adapter = new JellyfinFormatAdapter();
 

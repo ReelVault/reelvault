@@ -9,6 +9,7 @@ import {
 	consumeStreamBounded,
 	deleteFile,
 	downloadFile,
+	fileCacheKey,
 	isRegularFile,
 	withTempPath,
 	writeFileAtomic,
@@ -30,6 +31,13 @@ function bodyOf(...chunks: Uint8Array[]): ReadableStream<Uint8Array> {
 		},
 	});
 }
+
+describe("fileCacheKey", () => {
+	test("encodes the path, raw mtime and size as a dash-separated identity", () => {
+		expect(fileCacheKey("/a/b.js", { mtimeMs: 111, size: 222 })).toBe("/a/b.js-111-222");
+		expect(fileCacheKey("/media/movie.mkv", { mtimeMs: 1234.5, size: 4096 })).toBe("/media/movie.mkv-1234.5-4096");
+	});
+});
 
 describe("consumeStreamBounded", () => {
 	test("hands every chunk to the consumer with the running byte count", async () => {

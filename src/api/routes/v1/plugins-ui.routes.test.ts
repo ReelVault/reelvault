@@ -120,6 +120,24 @@ test("answers asset_not_found when no index.html exists above the request", asyn
 	expect(payload.code).toBe("plugin_ui.asset_not_found");
 });
 
+test("returns the plugin id in an asset-not-found error", async () => {
+	const response = await get("dist/ui/missing.js");
+	const payload = (await response.json()) as { code: string; params: { pluginId: string } };
+
+	expect(response.status).toBe(404);
+	expect(payload.code).toBe("plugin_ui.asset_not_found");
+	expect(payload.params).toEqual({ pluginId: PLUGIN_ID });
+});
+
+test("does not fall back to a SPA entry for a missing file that has an extension", async () => {
+	writeAsset("dist/ui/index.html", "<html>spa-entry</html>");
+
+	const response = await get("dist/ui/stale-chunk.js");
+
+	expect(response.status).toBe(404);
+	expect(((await response.json()) as { code: string }).code).toBe("plugin_ui.asset_not_found");
+});
+
 test("keeps an existing CORS origin instead of overwriting it with a wildcard", async () => {
 	writeAsset("dist/ui/app.js", 'console.log("ui");');
 	const app = new Elysia()

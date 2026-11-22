@@ -36,6 +36,24 @@ describe("assertCronExpression", () => {
 	])("rejects an expression with $label", ({ expr }) => {
 		expect(() => assertCronExpression(expr)).toThrow(expect.objectContaining({ category: "validation", code: "worker.cron_invalid" }));
 	});
+
+	test("reports the rejected expression in the validation error params", () => {
+		expect(() => assertCronExpression("0 24 * * *")).toThrow(
+			expect.objectContaining({ category: "validation", code: "worker.cron_invalid", params: { expression: "0 24 * * *" } }),
+		);
+	});
+
+	test("rejects a cron field with more than one step separator", () => {
+		expect(() => assertCronExpression("*/2/3 * * * *")).toThrow(
+			expect.objectContaining({ category: "validation", code: "worker.cron_invalid" }),
+		);
+	});
+
+	test("rejects a cron field with more than two range endpoints", () => {
+		expect(() => assertCronExpression("1-2-3 * * * *")).toThrow(
+			expect.objectContaining({ category: "validation", code: "worker.cron_invalid" }),
+		);
+	});
 });
 
 describe("computeNextRunAt", () => {
@@ -138,5 +156,11 @@ describe("computeNextRunAt", () => {
 		expect(() => computeNextRunAt([], "0 3 * *", new Date())).toThrow(
 			expect.objectContaining({ category: "validation", code: "worker.cron_invalid" }),
 		);
+	});
+
+	test("accepts a cron with a step of one and fires at the next minute", () => {
+		const from = new Date(2026, 8, 15, 4, 17);
+
+		expect(computeNextRunAt([], "*/1 4 * * *", from)).toEqual(new Date(2026, 8, 15, 4, 18));
 	});
 });
