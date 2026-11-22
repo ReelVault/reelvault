@@ -4,6 +4,7 @@ import { extractYear, normalizeForFuzzy, normalizeTitle } from "./normalize.util
 import { generateQueryVariants } from "./query-variants.utils";
 import { pickBestMatch, rankCandidates } from "./ranking.utils";
 import { isSequelMismatch, prepareTitleCached, scoreCandidate } from "./score.constants";
+import { normalizeSearchText, titlePrefixPatterns, titleSearchRelevance } from "./search-relevance.utils";
 
 describe("normalizeForFuzzy", () => {
 	test("lowercases and strips diacritics like the FTS tokenizer", () => {
@@ -270,6 +271,56 @@ test("isSequelMismatch correctly respects originalTitle for The Fate of the Furi
 
 	// Searching for Iron Man (part 1) against Iron Man 3 is a mismatch
 	expect(isSequelMismatch("Iron Man", { title: "Iron Man 3", originalTitle: "Iron Man 3" })).toBe(true);
+});
+
+describe("normalizeSearchText", () => {
+	test("folds diacritics, whitespace and punctuation into space-separated words", () => {
+		expect(normalizeSearchText("  Dom!\tŻółć ")).toBe("dom zolc");
+	});
+});
+
+describe("titlePrefixPatterns", () => {
+	test("covers case variants of a single word", () => {
+		expect(titlePrefixPatterns("dom")).toEqual(["dom*", "Dom*", "DOM*"]);
+	});
+
+	test("capitalizes every word of a multi-word term", () => {
+		expect(titlePrefixPatterns("spider-man")).toEqual(["spider man*", "Spider man*", "Spider Man*", "SPIDER MAN*"]);
+	});
+
+	test("produces no pattern for a term without words", () => {
+		expect(titlePrefixPatterns("!!!")).toEqual([]);
+	});
+});
+
+describe("titleSearchRelevance", () => {
+	test("matches a title across query whitespace and punctuation", () => {
+		expect(titleSearchRelevance("dom  dobry", "Dom dobry")).toBe(0);
+		expect(titleSearchRelevance("dom\tdobry", "Dom dobry")).toBe(0);
+		expect(titleSearchRelevance("dom!", "Dom")).toBe(0);
+		expect(titleSearchRelevance("spider-man", "Spider-Man")).toBe(0);
+		expect(titleSearchRelevance("spider-man", "Spider Man 2")).toBe(1);
+	});
+
+	test("ranks an exact diacritic-insensitive title above titles that merely start with it", () => {
+		expect(titleSearchRelevance("zolc", "Żółć")).toBe(0);
+		expect(titleSearchRelevance("zolc", "Żółć 2")).toBe(1);
+		expect(titleSearchRelevance("zolc", "Zolcik")).toBe(2);
+	});
+
+	test("ranks a later whole word above an occurrence inside a word", () => {
+		expect(titleSearchRelevance("dom", "Wielki dom")).toBe(3);
+		expect(titleSearchRelevance("dom", "Niedomówienie")).toBe(4);
+		expect(titleSearchRelevance("dom", "Bezdomny dom")).toBe(3);
+	});
+
+	test("keeps a digit as part of a word", () => {
+		expect(titleSearchRelevance("dom", "Dom2")).toBe(2);
+	});
+
+	test("puts a title with no literal occurrence in the last tier", () => {
+		expect(titleSearchRelevance("dom", "Matrix")).toBe(5);
+	});
 });
 
 describe("extractYear", () => {

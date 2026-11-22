@@ -6,10 +6,13 @@ import { filterLike, filterStartsWith } from "@/integrations/drizzle-orm/query/p
 import { metadataImageOn, posterImagesOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
 import { toMap, trimAndFilter } from "@/utils/array.utils";
 import { fuzzyTitleDistance } from "@/utils/media-match/fuzzy.matcher";
+import { titlePrefixPatterns, titleSearchRelevance } from "@/utils/media-match/search-relevance.utils";
 import { isNullish } from "@/utils/type.utils";
 import { titleMatchFilter } from "./metadata-filters.utils";
 
 const WHITESPACE_RE = /\s+/;
+/** bm25 buries short exact titles, so rank a wider candidate pool before applying the limit. */
+const FTS_CANDIDATE_MULTIPLIER = 4;
 /** Candidates past this count switch from the id-list probe to the LIKE scan. */
 const FUZZY_CANDIDATE_CAP = 400;
 /** One more than the cap, so a probe over the cap is detected without counting every match. */
@@ -40,6 +43,43 @@ function findNamedMatches(
 		.where(filterLike(table.name, term))
 		.orderBy(sql`CASE WHEN ${filterStartsWith(table.name, term)} THEN 0 ELSE 1 END`, table.name)
 		.limit(limit);
+}
+
+interface TitleCandidate {
+	id: string;
+	title: string;
+	type: "movie" | "tv_show";
+	originalTitle: string | null;
+}
+
+/**
+ * Cheap index seek over `metadata_title_id_idx` for titles starting with the
+ * term. bm25 can bury an exact title in the FTS top-N, so these rows keep the
+ * pool fair; the diacritic-aware ordering still happens in JS.
+ */
+async function findTitlePrefixCandidates(
+	client: ReturnType<typeof databaseFactory.getClient>,
+	searchTerm: string,
+	limit: number,
+): Promise<TitleCandidate[]> {
+	const projection = {
+		id: schema.metadata.id,
+		title: schema.metadata.title,
+		type: schema.metadata.type,
+		originalTitle: schema.metadata.originalTitle,
+	};
+	const pages = await Promise.all(
+		titlePrefixPatterns(searchTerm).map((pattern) =>
+			client
+				.select(projection)
+				.from(schema.metadata)
+				.where(sql`${schema.metadata.title} GLOB ${pattern}`)
+				.orderBy(schema.metadata.title)
+				.limit(limit),
+		),
+	);
+
+	return [...new Map(pages.flat().map((row) => [row.id, row])).values()];
 }
 
 interface PosterInfo {
@@ -76,25 +116,39 @@ export async function searchGlobal({ term, limit }: { term: string; limit: numbe
 	// (collections, genres) keep the LIKE scan.
 	const metadataMatch = ftsMatchQuery(searchTerm);
 
-	let rawTitles: Array<{ id: string; title: string; type: "movie" | "tv_show" }> = [];
+	let rawTitles: TitleCandidate[] = [];
 	if (metadataMatch) {
 		// FTS5 virtual tables are not part of the Drizzle schema; the joined
 		// `metadata` columns are still interpolated from `schema`.
-		rawTitles = client.all<{ id: string; title: string; type: "movie" | "tv_show" }>(sql`
-				SELECT m.id AS id, m.title AS title, m.type AS type
+		rawTitles = client.all<TitleCandidate>(sql`
+				SELECT m.id AS id, m.title AS title, m.type AS type, m.original_title AS originalTitle
 				FROM metadata_fts
 				JOIN metadata m ON m.id = metadata_fts.metadata_id
 				WHERE metadata_fts MATCH ${metadataMatch}
 				ORDER BY rank
-				LIMIT ${limit}
+				LIMIT ${limit * FTS_CANDIDATE_MULTIPLIER}
 			`);
 	}
+	const prefixCandidates = await findTitlePrefixCandidates(client, searchTerm, limit);
+	const candidates = [...new Map([...rawTitles, ...prefixCandidates].map((row) => [row.id, row])).values()];
+	const rankedTitles = candidates
+		.map((row, index) => ({
+			row,
+			index,
+			tier: Math.min(
+				titleSearchRelevance(searchTerm, row.title),
+				row.originalTitle ? titleSearchRelevance(searchTerm, row.originalTitle) : 5,
+			),
+		}))
+		.toSorted((left, right) => left.tier - right.tier || left.index - right.index)
+		.map(({ row: { id, title, type } }) => ({ id, title, type }))
+		.slice(0, limit);
 	// Typo tolerance: when the prefix index leaves results sparse, a bounded
 	// fuzzy pass over close candidates fills the gap (ranked by edit distance,
 	// appended after the exact matches).
 	let fuzzyTitles: Awaited<ReturnType<typeof fuzzyTitleSearch>> = [];
-	if (rawTitles.length < limit) {
-		fuzzyTitles = await fuzzyTitleSearch(client, searchTerm, limit, rawTitles);
+	if (rankedTitles.length < limit) {
+		fuzzyTitles = await fuzzyTitleSearch(client, searchTerm, limit, rankedTitles);
 	}
 	let peopleRows: Array<{ id: string; name: string; imageId: string | null; imageUpdatedAt: number | null }> = [];
 	if (metadataMatch) {
@@ -118,7 +172,7 @@ export async function searchGlobal({ term, limit }: { term: string; limit: numbe
 		findNamedMatches(client, schema.genres, searchTerm, limit),
 	]);
 
-	const matchedTitles = [...rawTitles, ...fuzzyTitles];
+	const matchedTitles = [...rankedTitles, ...fuzzyTitles];
 	const titlePosterQuery = () =>
 		client
 			.select({
