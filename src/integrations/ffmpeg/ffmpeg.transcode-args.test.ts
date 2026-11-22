@@ -302,6 +302,10 @@ describe("buildTranscodeVideoArgs encoder and rate settings", () => {
 describe("transcoded audio arguments", () => {
 	const audioDecision: PlaybackDecision = { ...sdrDecision, audioTranscode: true, audioChannels: 6 };
 
+	test("encodes a transcoded audio stream with AAC", () => {
+		expect(buildTranscodeAudioArgs(audioDecision).slice(0, 2)).toEqual(["-c:a", "aac"]);
+	});
+
 	test("normalizes the transcoded audio timestamps after a seek", () => {
 		const args = buildTranscodeAudioArgs({ ...sdrDecision, audioTranscode: true });
 

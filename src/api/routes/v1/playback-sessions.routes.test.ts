@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { segmentService } from "@/modules/streaming/segments/segment.service";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
@@ -47,6 +48,48 @@ test("playlist is refused when the stream-access policy denies the session's med
 
 	expect(response.status).toBe(403);
 	expect(await response.json()).toMatchObject({ code: "stream.region_blocked" });
+});
+
+test("serves an owned media segment with immutable headers and its bytes", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-1" })));
+	stubs.push(stubMethod(segmentService, "get", async () => new Blob([new Uint8Array([1, 2, 3, 4])])));
+
+	const response = await app.handle(
+		new Request("http://localhost/playback-sessions/session-1/segments/seg_5.m4s", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("Content-Type")).toBe("video/iso.segment");
+	expect(response.headers.get("Cache-Control")).toBe("private, max-age=3600, immutable");
+	// Bun already advertises byte ranges for a file body; the route repeats it.
+	expect([
+		...new Set(
+			response.headers
+				.get("Accept-Ranges")
+				?.split(",")
+				.map((unit) => unit.trim()),
+		),
+	]).toEqual(["bytes"]);
+	expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([1, 2, 3, 4]);
+});
+
+test("serves the init segment with the mp4 content type", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-1" })));
+	stubs.push(stubMethod(segmentService, "get", async () => new Blob(["init-bytes"])));
+
+	const response = await app.handle(
+		new Request("http://localhost/playback-sessions/session-1/segments/init.mp4", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("Content-Type")).toBe("video/mp4");
+	expect(await response.text()).toBe("init-bytes");
 });
 
 test("playback session creation rejects a missing idempotency key", async () => {
