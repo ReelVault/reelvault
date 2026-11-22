@@ -174,6 +174,10 @@ const envSchema = Type.Object({
 	LOG_LEVEL: choice(["trace", "debug", "info", "warn", "error", "fatal"], { default: "info" }),
 	// Serves the interactive API reference (spec + UI) at /openapi.
 	OPENAPI_DOCS_ENABLED: choice(["true", "false"], { default: "true" }),
+	// Optional GitHub token for release checks. Unauthenticated checks share a
+	// 60-request/hour budget per public IP; a token raises it to 5,000. Needed on
+	// shared/NAT addresses, where other users can exhaust the anonymous budget.
+	GITHUB_TOKEN: optional(Type.String({ minLength: 1 })),
 
 	// ── Load-test / soak escape hatches — leave unset in production. ──
 	// Load tests must not measure the rate limiters (see server.constants),

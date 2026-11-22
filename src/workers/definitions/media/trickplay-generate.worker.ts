@@ -26,11 +26,10 @@ export const trickplayGenerateWorker = createWorkerDefinition<{ mediaFileId: str
 				// every completed frame or sprite proves the task is still moving.
 				onProgress: () => extendTimeout?.(10 * MINUTE),
 			});
-			if (result.skipped === "storage-budget") {
-				logger.warn("Trickplay generation skipped: artifact storage budget exhausted", { mediaFileId: data.mediaFileId });
-			} else if (result.skipped === "storage-degraded") {
+			if (result.skipped === "storage-degraded") {
 				logger.warn("Trickplay generation skipped: storage is degraded", { mediaFileId: data.mediaFileId });
 			} else if (result.skipped) {
+				// The generator already warns when the storage budget is the reason.
 				logger.info("Trickplay generation skipped", { mediaFileId: data.mediaFileId, reason: result.skipped });
 			} else {
 				logger.info("Trickplay generation finished", { ...result });

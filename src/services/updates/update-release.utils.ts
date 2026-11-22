@@ -1,3 +1,5 @@
+import type { AdminUpdateRelease } from "@reelvault/sdk/common";
+import type { UpdateComponent } from "@/services/updates/update-environment.utils";
 import { DomainError } from "@/utils/domain.errors";
 
 const SHA256_LINE_REGEX = /^([0-9a-fA-F]{64})\s+\*?(.+)$/;
@@ -19,6 +21,21 @@ export function serverAssetName(platform: NodeJS.Platform, arch: string, version
 /** File name of the web release asset (platform-independent). */
 export function webAssetName(version: string): string {
 	return `reelvault-web-${version}.zip`;
+}
+
+/** File name of the archive an install of this component downloads on the running platform. */
+export function releaseAssetName(target: UpdateComponent, version: string): string {
+	return target === "server" ? serverAssetName(process.platform, process.arch, version) : webAssetName(version);
+}
+
+/** The release archive for this component and platform, or undefined when the release does not carry one. */
+export function findReleaseAsset(
+	release: Pick<AdminUpdateRelease, "version" | "assets">,
+	target: UpdateComponent,
+): AdminUpdateRelease["assets"][number] | undefined {
+	const assetName = releaseAssetName(target, release.version);
+
+	return release.assets.find((asset) => asset.name === assetName);
 }
 
 /** Extracts the hex digest for `fileName` from a `sha256sum`-style listing. */

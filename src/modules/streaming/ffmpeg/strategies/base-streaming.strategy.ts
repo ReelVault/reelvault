@@ -113,7 +113,7 @@ export abstract class BaseStreamingStrategy implements StreamingStrategy {
 				const stderrTail = ffmpegProcessTracker.getStderrTail(process);
 
 				if (exitCode === 0) this.logger.debug("FFmpeg process completed successfully", { sessionId, mode });
-				else if (intentional) this.logger.warn("FFmpeg process stopped", { sessionId, mode, exitCode, signalCode, intentional });
+				else if (intentional) this.logger.debug("FFmpeg process stopped", { sessionId, mode, exitCode, signalCode, intentional });
 				else if (isNullish(signalCode)) this.logger.error("FFmpeg process exited with error", error, { sessionId, exitCode, stderrTail });
 				else this.logger.error("FFmpeg process killed", error, { sessionId, mode, exitCode, signalCode, stderrTail });
 

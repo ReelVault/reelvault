@@ -57,6 +57,7 @@ export const serverConstants = {
 		logFile: join(env.ROOT_DIR, "logs", "reelvault.log"),
 		debugLogFile: join(env.ROOT_DIR, "logs", "debug.log"),
 		backups: join(env.ROOT_DIR, "backups"),
+		updateState: join(env.ROOT_DIR, "update-state.json"),
 		sqlite: join(env.ROOT_DIR, env.DB_FILE_NAME),
 	},
 	shutdown: {

@@ -12,6 +12,12 @@ interface SafeExecuteOptions {
 	customThrow?: ErrorFactory | undefined;
 	/** Optional additional context/metadata to include in log messages. */
 	logContext?: Record<string, unknown> | undefined;
+	/**
+	 * DomainError codes that are normal flow for the caller (a client asking for
+	 * an artifact removed by a regeneration). They still propagate, but log at
+	 * debug instead of error, so a 404 does not look like a service failure.
+	 */
+	expectedErrorCodes?: readonly string[] | undefined;
 }
 
 /** The service a `runSafely` call reports for: its name in messages and its logger. */
@@ -22,6 +28,11 @@ export interface SafeExecuteContext {
 
 function elapsedMs(startTime: number): number {
 	return roundTo(performance.now() - startTime, 2);
+}
+
+/** A DomainError the caller declared as normal flow (a 404 for a removed artifact, …). */
+function isExpectedFailure(error: unknown, expectedCodes: readonly string[] | undefined): error is DomainError {
+	return error instanceof DomainError && expectedCodes?.includes(error.code) === true;
 }
 
 /**
@@ -54,6 +65,16 @@ export async function runSafely<T>(
 			service.logger.warn(`Operation ${operation} cancelled`, {
 				operation,
 				durationMs: elapsedMs(startTime),
+				...options.logContext,
+			});
+			throw error;
+		}
+
+		if (isExpectedFailure(error, options.expectedErrorCodes)) {
+			service.logger.debug(`Operation ${operation} skipped (expected failure)`, {
+				operation,
+				durationMs: elapsedMs(startTime),
+				code: error.code,
 				...options.logContext,
 			});
 			throw error;

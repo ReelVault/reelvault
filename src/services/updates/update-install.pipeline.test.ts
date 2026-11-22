@@ -20,6 +20,7 @@ import { type UpdateCheckState, updateCheckService } from "./update-check.servic
 import { DISCARD_DIR } from "./update-environment.utils";
 import { updateHistoryService } from "./update-history.service";
 import { UpdateInstallService } from "./update-install.service";
+import { releaseAssetName } from "./update-release.utils";
 
 // Run history is written through the real update_history table; the rows are the assertion.
 const db = useTestDatabase();
@@ -284,6 +285,30 @@ describe("server update disk check", () => {
 		await expect(service.startInstall("server")).rejects.toHaveProperty("code", "update.insufficient_disk_space");
 		expect(service.getJob()).toBeNull();
 		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe(OLD_SERVER);
+
+		removeTreeSync(root);
+	});
+});
+
+describe("server update missing archive guard", () => {
+	test("a release without the platform archive is refused before a job or history row starts", async () => {
+		const root = makeRoot(OLD_SERVER, OLD_WEB);
+		const release = serverRelease();
+		const archiveName = releaseAssetName("server", release.version);
+		const service = new UpdateInstallService({
+			root,
+			installType: "archive",
+			restartScheduler: fakeScheduler(),
+			archiveFetcher: localFetcher,
+		});
+		stubs.push(...stubCheckState({ ...release, assets: release.assets.filter((asset) => asset.name !== archiveName) }, null));
+
+		await expect(service.startInstall("server")).rejects.toMatchObject({
+			code: "update.asset_missing",
+			params: { version: NEW_SERVER, assetName: archiveName },
+		});
+		expect(service.getJob()).toBeNull();
+		expect(await historyRows()).toEqual([]);
 
 		removeTreeSync(root);
 	});

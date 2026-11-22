@@ -14,9 +14,9 @@ import { detach, detachCatching } from "@/utils/promise.utils";
 import { runInstall } from "./install.runner";
 import {
 	assertDiskSpace,
-	assertInstallPreconditions,
+	assertInstallSupported,
+	assertNewerReleaseAvailable,
 	assertNoActiveStreams,
-	assertNoJobRunning,
 	assertRollbackPreconditions,
 } from "./preconditions.guard";
 import { recordRollback, runRollback } from "./rollback.service";
@@ -38,10 +38,12 @@ export async function startInstall(
 	actorUserId: string | null,
 	options: UpdateActionOptions,
 ): Promise<{ started: boolean; target: UpdateComponent; version: string }> {
-	const release = await assertInstallPreconditions(state, target);
-	await assertDiskSpace(state, target, release);
+	// Cheap local preconditions run before the GitHub check: a stream-blocked or
+	// unsupported install must not spend the release API budget.
+	assertInstallSupported(state);
 	assertNoActiveStreams(state, target, options.force === true);
-	assertNoJobRunning(state);
+	const release = await assertNewerReleaseAvailable(state, target);
+	await assertDiskSpace(state, target, release);
 
 	state.cancelController = new AbortController();
 	beginJob(state, target, "downloading", 5, release.version);

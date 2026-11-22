@@ -1,4 +1,6 @@
 import type { AdminUpdateRelease } from "@reelvault/sdk/common";
+import { env } from "@/config/env.config";
+import { serverConfig } from "@/config/server/server.config";
 import { resolveWebVersion } from "@/config/server/web-dist.utils";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { DomainError, errorCodeOf, errorMessage } from "@/utils/domain.errors";
@@ -7,6 +9,9 @@ import { detach } from "@/utils/promise.utils";
 import { isNewerVersion, isValidSemver } from "@/utils/semver.utils";
 import { isRecord } from "@/utils/type.utils";
 import { guardedFetch } from "@/utils/url-guard.utils";
+import { createUpdateStateStore, type PersistedUpdateCheckState, type UpdateCheckStateStore } from "./update-check.store";
+import type { UpdateComponent } from "./update-environment.utils";
+import { findReleaseAsset } from "./update-release.utils";
 
 const SERVER_RELEASES_URL = "https://api.github.com/repos/ReelVault/reelvault/releases/latest";
 const WEB_RELEASES_URL = "https://api.github.com/repos/ReelVault/website/releases/latest";
@@ -14,6 +19,10 @@ const WEB_RELEASES_URL = "https://api.github.com/repos/ReelVault/website/release
 const CHECK_TTL_MS = 6 * 60 * 60_000;
 /** A failed check is retried after this delay, not after the full TTL, so a transient GitHub outage does not show "unknown" for hours. */
 const FAILED_CHECK_RETRY_MS = 15 * 60_000;
+/** A release published moments ago may not have its archives uploaded yet; retry sooner than the full TTL. */
+const MISSING_ASSET_RETRY_MS = 15 * 60_000;
+/** The admin can click "check" repeatedly; each click costs GitHub requests, so a force cannot outrun the quota. */
+const FORCED_CHECK_COOLDOWN_MS = 60_000;
 const REQUEST_TIMEOUT_MS = 15_000;
 const TAG_V_PREFIX_REGEX = /^v/;
 
@@ -32,10 +41,14 @@ type ReleaseFetcher = (url: string) => Promise<Response>;
 type ReleaseHttpFetch = (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => Promise<Response>;
 
 /** GitHub's API rejects requests without a User-Agent, so the release check sends one. */
-export function buildReleaseFetcher(httpFetch: ReleaseHttpFetch): ReleaseFetcher {
+export function buildReleaseFetcher(httpFetch: ReleaseHttpFetch, token?: string): ReleaseFetcher {
 	return (url) =>
 		httpFetch(url, {
-			headers: { accept: "application/vnd.github+json", "user-agent": `ReelVault/${SERVER_VERSION}` },
+			headers: {
+				accept: "application/vnd.github+json",
+				"user-agent": `ReelVault/${SERVER_VERSION}`,
+				...(token ? { authorization: `Bearer ${token}` } : {}),
+			},
 			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 		});
 }
@@ -104,21 +117,69 @@ async function toWebRelease(payload: unknown, fetcher: ReleaseFetcher): Promise<
 	return release;
 }
 
+interface RateLimitDetails {
+	retryAfterSeconds: number;
+	message: string;
+}
+
+/** GitHub's 403 for an exhausted anonymous quota carries the reset time; 429 carries Retry-After. */
+async function readRateLimitDetails(response: Response): Promise<RateLimitDetails | null> {
+	const exhausted = response.headers.get("x-ratelimit-remaining") === "0";
+	if (response.status !== 429 && !(response.status === 403 && exhausted)) return null;
+
+	const now = Date.now();
+	const resetSeconds = Number(response.headers.get("x-ratelimit-reset"));
+	const retryAfterSeconds = Number(response.headers.get("retry-after"));
+	const resetAt = Number.isFinite(resetSeconds) && resetSeconds > 0 ? resetSeconds * 1000 : 0;
+	let retryAt = now + 60_000;
+	if (Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0) retryAt = now + retryAfterSeconds * 1000;
+	if (resetAt > now) retryAt = resetAt;
+	const body = await response.text().catch(() => "");
+
+	return {
+		retryAfterSeconds: Math.max(1, Math.ceil((retryAt - now) / 1000)),
+		message: body.slice(0, 300).trim(),
+	};
+}
+
+/** The reset instant a rate-limited check asked us to wait for, or 0 for any other failure. */
+function retryAtOf(error: unknown): number {
+	if (!(error instanceof DomainError) || error.code !== "update.rate_limited") return 0;
+
+	const seconds = error.params?.retryAfterSeconds;
+	return typeof seconds === "number" && seconds > 0 ? Date.now() + seconds * 1000 : 0;
+}
+
+function hasReleaseArchive(release: AdminUpdateRelease | null, target: UpdateComponent): boolean {
+	if (!release) return true;
+
+	try {
+		return findReleaseAsset(release, target) !== undefined;
+	} catch {
+		// A platform the updater cannot install on is a separate precondition, not a missing upload.
+		return true;
+	}
+}
+
 export class UpdateCheckService {
 	readonly serviceName = "UpdateCheckService";
 	readonly logger = createLogger("UpdateCheckService");
 
 	private readonly fetcher: ReleaseFetcher;
+	private readonly store: UpdateCheckStateStore | null;
 	private cachedServer: AdminUpdateRelease | null = null;
 	private cachedWeb: AdminUpdateRelease | null = null;
 	private cachedAt = 0;
 	private nextCheckAt = 0;
+	private lastForcedCheckAt = 0;
 	private serverLastError: string | null = null;
 	private webLastError: string | null = null;
 	private inFlight: Promise<void> | null = null;
 
-	constructor(fetcher: ReleaseFetcher = buildReleaseFetcher(guardedFetch)) {
+	constructor(fetcher: ReleaseFetcher = buildReleaseFetcher(guardedFetch), store: UpdateCheckStateStore | null = null) {
 		this.fetcher = fetcher;
+		this.store = store;
+		this.hydrate();
 	}
 
 	/**
@@ -128,6 +189,10 @@ export class UpdateCheckService {
 	 */
 	async checkLatest(force = false): Promise<void> {
 		if (force) {
+			// A click every second must not spend the anonymous GitHub quota twelve times over.
+			if (Date.now() - this.lastForcedCheckAt < FORCED_CHECK_COOLDOWN_MS) return;
+
+			this.lastForcedCheckAt = Date.now();
 			this.inFlight ??= this.fetchLatest();
 			try {
 				await this.inFlight;
@@ -197,13 +262,24 @@ export class UpdateCheckService {
 
 		this.cachedAt = Date.now();
 		const anyFailed = serverResult.status === "rejected" || webResult.status === "rejected";
-		this.nextCheckAt = this.cachedAt + (anyFailed ? FAILED_CHECK_RETRY_MS : CHECK_TTL_MS);
+		const rateLimitUntil = Math.max(
+			serverResult.status === "rejected" ? retryAtOf(serverResult.reason) : 0,
+			webResult.status === "rejected" ? retryAtOf(webResult.reason) : 0,
+		);
+		const missingArchive = !(anyFailed || (hasReleaseArchive(this.cachedServer, "server") && hasReleaseArchive(this.cachedWeb, "web")));
+
+		if (rateLimitUntil > this.cachedAt) this.nextCheckAt = rateLimitUntil;
+		else if (anyFailed) this.nextCheckAt = this.cachedAt + FAILED_CHECK_RETRY_MS;
+		else if (missingArchive) this.nextCheckAt = this.cachedAt + MISSING_ASSET_RETRY_MS;
+		else this.nextCheckAt = this.cachedAt + CHECK_TTL_MS;
+
 		this.logger.info("Update check completed", {
 			serverVersion: SERVER_VERSION,
 			serverLatest: this.cachedServer?.version ?? null,
 			webVersion: resolveWebVersion(),
 			webLatest: this.cachedWeb?.version ?? null,
 		});
+		await this.saveState();
 	}
 
 	private async fetchServerRelease(): Promise<AdminUpdateRelease | null> {
@@ -219,7 +295,21 @@ export class UpdateCheckService {
 		mapPayload: (payload: unknown) => AdminUpdateRelease | null | Promise<AdminUpdateRelease | null>,
 	): Promise<AdminUpdateRelease | null> {
 		const response = await this.fetcher(url);
-		if (!response.ok) throw new DomainError("internal", `HTTP ${response.status}`, { code: "update.check_failed" });
+		if (!response.ok) {
+			const rateLimit = await readRateLimitDetails(response);
+			if (rateLimit) {
+				throw new DomainError(
+					"too_many_requests",
+					`GitHub release check was rate limited: ${rateLimit.message || `HTTP ${response.status}`}`,
+					{
+						code: "update.rate_limited",
+						params: { retryAfterSeconds: rateLimit.retryAfterSeconds },
+					},
+				);
+			}
+
+			throw new DomainError("internal", `HTTP ${response.status}`, { code: "update.check_failed" });
+		}
 
 		const payload: unknown = await response.json();
 		const release = await mapPayload(payload);
@@ -227,9 +317,52 @@ export class UpdateCheckService {
 
 		return release;
 	}
+
+	/** Restores the last known result so a restart does not blank the update page. */
+	private hydrate(): void {
+		if (!this.store) return;
+
+		try {
+			const saved = this.store.load();
+			if (!saved) return;
+
+			this.cachedServer = saved.serverLatest;
+			this.cachedWeb = saved.webLatest;
+			this.cachedAt = saved.lastCheckedAt ? Date.parse(saved.lastCheckedAt) : 0;
+			this.nextCheckAt = saved.nextCheckAt;
+			this.lastForcedCheckAt = this.cachedAt;
+			this.serverLastError = saved.serverLastError;
+			this.webLastError = saved.webLastError;
+		} catch (error) {
+			this.logger.warn("Could not read the saved update state", { error: errorMessage(error) });
+		}
+	}
+
+	/** Best effort: a failed write must never turn a successful check into a failure. */
+	private async saveState(): Promise<void> {
+		if (!this.store) return;
+
+		const state: PersistedUpdateCheckState = {
+			serverLatest: this.cachedServer,
+			webLatest: this.cachedWeb,
+			lastCheckedAt: this.cachedAt > 0 ? new Date(this.cachedAt).toISOString() : null,
+			nextCheckAt: this.nextCheckAt,
+			serverLastError: this.serverLastError,
+			webLastError: this.webLastError,
+		};
+
+		try {
+			await this.store.save(state);
+		} catch (error) {
+			this.logger.warn("Could not save the update state", { error: errorMessage(error) });
+		}
+	}
 }
 
-export const updateCheckService = new UpdateCheckService();
+export const updateCheckService = new UpdateCheckService(
+	buildReleaseFetcher(guardedFetch, env.GITHUB_TOKEN),
+	createUpdateStateStore(serverConfig.paths.updateState),
+);
 
 /** Kick a first check in the background without ever blocking or failing boot. */
 export function scheduleStartupUpdateCheck(): void {

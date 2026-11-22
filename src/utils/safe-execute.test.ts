@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { stubMethod } from "../../tests/helpers/method-stub.helper";
 import { DomainError } from "./domain.errors";
 import { createLogger } from "./logger.utils";
 import { runSafely, type SafeExecuteContext } from "./safe-execute.utils";
@@ -50,6 +51,33 @@ describe("runSafely", () => {
 
 		expect(error).toBe(conflict);
 		expect((error as DomainError).cause).toBe(rawError);
+	});
+
+	test("an expected error code logs at debug instead of error", async () => {
+		const logger = createLogger("TestService");
+		const errorStub = stubMethod(logger, "error", () => undefined);
+		const debugStub = stubMethod(logger, "debug", () => undefined);
+		const missing = new DomainError("not_found", "PlaybackArtifact not found: a1", { code: "entity.not_found" });
+
+		try {
+			await expect(
+				runSafely(
+					{ serviceName: "TestService", logger },
+					"getArtifact",
+					() => {
+						throw missing;
+					},
+					{ expectedErrorCodes: ["entity.not_found"] },
+				),
+			).rejects.toBe(missing);
+
+			expect(errorStub.calls).toHaveLength(0);
+			expect(debugStub.calls).toHaveLength(1);
+			expect(debugStub.calls[0]?.[0]).toBe("Operation getArtifact skipped (expected failure)");
+		} finally {
+			debugStub.restore();
+			errorStub.restore();
+		}
 	});
 
 	test("supports customThrow as a factory function receiving the cause", async () => {

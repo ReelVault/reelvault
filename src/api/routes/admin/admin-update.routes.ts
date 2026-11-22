@@ -64,7 +64,10 @@ export const adminUpdateRoutes = adminShell({ prefix: "/update", tags: ["Admin"]
 		"/install",
 		async ({ body, user }) => await updateInstallService.startInstall(body.target, user?.id ?? null, { force: body.force }),
 		{
-			rateLimit: routeLimit("admin-update-install", 3, ADMIN_MAINTENANCE_WINDOW_MS),
+			// Successful starts are rare, but a refused attempt (streams, missing
+			// archive, disk space) still counts; three was enough to lock an admin
+			// out for ten minutes while fixing the cause.
+			rateLimit: routeLimit("admin-update-install", 10, ADMIN_MAINTENANCE_WINDOW_MS),
 			body: ActionBody,
 			response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.updateInstall" },
 			detail: {

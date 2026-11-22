@@ -4,7 +4,7 @@ import { databaseBackupService } from "@/services/admin/database-backup.service"
 import { databaseMaintenanceService } from "@/services/admin/database-maintenance.service";
 import { PENDING_DIR, STAGING_DIR, type UpdateComponent } from "@/services/updates/update-environment.utils";
 import { updateHistoryService } from "@/services/updates/update-history.service";
-import { checksumForFile, serverAssetName, webAssetName } from "@/services/updates/update-release.utils";
+import { checksumForFile, findReleaseAsset, releaseAssetName } from "@/services/updates/update-release.utils";
 import { MIB } from "@/utils/bytes.utils";
 import { assertChecksumMatches } from "@/utils/crypto.utils";
 import { DomainError, errorCodeOf } from "@/utils/domain.errors";
@@ -28,14 +28,15 @@ export async function runInstall(
 	historyId: string | null,
 ): Promise<void> {
 	try {
-		const assetName =
-			target === "server" ? serverAssetName(process.platform, process.arch, release.version) : webAssetName(release.version);
-		const asset = release.assets.find((item) => item.name === assetName);
+		const asset = findReleaseAsset(release, target);
 		if (!asset) {
+			const assetName = releaseAssetName(target, release.version);
 			throw new DomainError("validation", `Release ${release.version} has no archive for this component (${assetName})`, {
 				code: "update.asset_missing",
+				params: { version: release.version, assetName },
 			});
 		}
+		const assetName = asset.name;
 		const sumsAsset = release.assets.find((item) => item.name === "SHA256SUMS.txt");
 		if (!sumsAsset) {
 			throw new DomainError("validation", "Release assets are missing SHA256SUMS.txt", { code: "update.checksums_missing" });

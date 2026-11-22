@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import type { AdminUpdateRelease } from "@reelvault/sdk/common";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { waitFor } from "../../../tests/helpers/wait.helper";
 import { buildReleaseFetcher, UpdateCheckService } from "./update-check.service";
+import type { PersistedUpdateCheckState, UpdateCheckStateStore } from "./update-check.store";
 
 const SERVER_PAYLOAD = {
 	tag_name: "v99.0.0",
@@ -28,20 +30,69 @@ const WEB_PAYLOAD = {
 const SERVER_URL = "https://api.github.com/repos/ReelVault/reelvault/releases/latest";
 const WEB_URL = "https://api.github.com/repos/ReelVault/website/releases/latest";
 
-function serviceWith(responses: Map<string, () => { status: number; body: unknown }>): UpdateCheckService {
+interface FakeResponse {
+	status: number;
+	body: unknown;
+	headers?: Record<string, string>;
+}
+
+function serviceWith(responses: Map<string, () => FakeResponse>, store: UpdateCheckStateStore | null = null): UpdateCheckService {
 	return new UpdateCheckService((url) => {
 		const responder = responses.get(url);
 		if (!responder) return Promise.resolve(new Response("not found", { status: 404 }));
 
 		const response = responder();
+		const init: ResponseInit = { status: response.status, ...(response.headers ? { headers: response.headers } : {}) };
 
-		return Promise.resolve(new Response(JSON.stringify(response.body), { status: response.status }));
-	});
+		return Promise.resolve(new Response(JSON.stringify(response.body), init));
+	}, store);
+}
+
+function release(version: string): AdminUpdateRelease {
+	return {
+		version,
+		name: `ReelVault ${version}`,
+		url: "",
+		publishedAt: null,
+		notes: null,
+		minServerVersion: null,
+		assets: [],
+	};
 }
 
 const stubs: Array<{ restore(): void }> = [];
 afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
+});
+
+describe("UpdateCheckService request headers", () => {
+	test("sends a User-Agent so GitHub accepts the release check", async () => {
+		let sentHeaders: Record<string, string> | undefined;
+		const service = new UpdateCheckService(
+			buildReleaseFetcher((_url, init) => {
+				sentHeaders = init.headers;
+				return Promise.resolve(new Response(JSON.stringify(SERVER_PAYLOAD), { status: 200 }));
+			}),
+		);
+
+		await service.checkLatest(true);
+
+		expect(sentHeaders).toMatchObject({ "user-agent": `ReelVault/${SERVER_VERSION}` });
+	});
+
+	test("sends a configured GitHub token as bearer authorization", async () => {
+		let sentHeaders: Record<string, string> | undefined;
+		const service = new UpdateCheckService(
+			buildReleaseFetcher((_url, init) => {
+				sentHeaders = init.headers;
+				return Promise.resolve(new Response(JSON.stringify(SERVER_PAYLOAD), { status: 200 }));
+			}, "ghp_test_token"),
+		);
+
+		await service.checkLatest(true);
+
+		expect(sentHeaders).toMatchObject({ authorization: "Bearer ghp_test_token" });
+	});
 });
 
 describe("UpdateCheckService (two sources)", () => {
@@ -118,20 +169,6 @@ describe("UpdateCheckService (two sources)", () => {
 		expect(state.webLastError).toBeNull();
 	});
 
-	test("sends a User-Agent so GitHub accepts the release check", async () => {
-		let sentHeaders: Record<string, string> | undefined;
-		const service = new UpdateCheckService(
-			buildReleaseFetcher((_url, init) => {
-				sentHeaders = init.headers;
-				return Promise.resolve(new Response(JSON.stringify(SERVER_PAYLOAD), { status: 200 }));
-			}),
-		);
-
-		await service.checkLatest(true);
-
-		expect(sentHeaders).toMatchObject({ "user-agent": `ReelVault/${SERVER_VERSION}` });
-	});
-
 	test("a garbage tag never counts as an available update", async () => {
 		const service = serviceWith(
 			new Map<string, () => { status: number; body: unknown }>([
@@ -185,19 +222,25 @@ describe("UpdateCheckService failed check retry", () => {
 
 describe("UpdateCheckService cache and background refresh", () => {
 	test("serves the cached releases while the TTL is fresh", async () => {
-		let fetchCount = 0;
-		const service = new UpdateCheckService(() => {
-			fetchCount += 1;
+		setSystemTime(new Date("2026-01-01T00:00:00Z"));
+		try {
+			let fetchCount = 0;
+			const service = new UpdateCheckService(() => {
+				fetchCount += 1;
 
-			return Promise.resolve(new Response(JSON.stringify(SERVER_PAYLOAD), { status: 200 }));
-		});
+				return Promise.resolve(new Response(JSON.stringify(SERVER_PAYLOAD), { status: 200 }));
+			});
 
-		await service.checkLatest(true);
-		await service.checkLatest();
-		expect(fetchCount).toBe(2); // one fetch per source
+			await service.checkLatest(true);
+			await service.checkLatest();
+			expect(fetchCount).toBe(2); // one fetch per source
 
-		await service.checkLatest(true);
-		expect(fetchCount).toBe(4);
+			setSystemTime(new Date("2026-01-01T00:01:01Z"));
+			await service.checkLatest(true);
+			expect(fetchCount).toBe(4);
+		} finally {
+			setSystemTime();
+		}
 	});
 
 	test("a stale status read returns immediately while the refresh runs in the background", async () => {
@@ -221,5 +264,160 @@ describe("UpdateCheckService cache and background refresh", () => {
 		// A forced read drains the shared background refresh and lands fresh state.
 		await service.checkLatest(true);
 		expect(service.getState().lastCheckedAt).not.toBeNull();
+	});
+});
+
+describe("UpdateCheckService rate limiting", () => {
+	test("records a rate-limited check and waits for GitHub's reset", async () => {
+		setSystemTime(new Date("2026-01-01T00:00:00Z"));
+		try {
+			const resetAt = Math.floor(Date.parse("2026-01-01T00:10:00Z") / 1000);
+			let serverAttempts = 0;
+			const service = serviceWith(
+				new Map<string, () => FakeResponse>([
+					[
+						SERVER_URL,
+						() => {
+							serverAttempts += 1;
+
+							return serverAttempts === 1
+								? {
+										status: 403,
+										body: { message: "API rate limit exceeded" },
+										headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(resetAt) },
+									}
+								: { status: 200, body: SERVER_PAYLOAD };
+						},
+					],
+					[WEB_URL, () => ({ status: 200, body: WEB_PAYLOAD })],
+				]),
+			);
+
+			await service.checkLatest(true);
+			expect(service.getState().serverLastError).toBe("update.rate_limited");
+
+			setSystemTime(new Date("2026-01-01T00:05:00Z"));
+			await service.checkLatest();
+			expect(serverAttempts).toBe(1);
+
+			setSystemTime(new Date("2026-01-01T00:10:00Z"));
+			await service.checkLatest();
+			await waitFor(() => service.getState().serverLastError === null);
+
+			expect(serverAttempts).toBe(2);
+		} finally {
+			setSystemTime();
+		}
+	});
+});
+
+describe("UpdateCheckService persisted state", () => {
+	test("hydrates the last known releases from the store", () => {
+		const saved: PersistedUpdateCheckState = {
+			serverLatest: release("99.0.0"),
+			webLatest: release("0.2.0"),
+			lastCheckedAt: "2026-01-01T00:00:00.000Z",
+			nextCheckAt: Date.parse("2026-01-01T06:00:00.000Z"),
+			serverLastError: null,
+			webLastError: null,
+		};
+		let fetchCount = 0;
+		const service = new UpdateCheckService(
+			() => {
+				fetchCount += 1;
+
+				return Promise.resolve(new Response(JSON.stringify(SERVER_PAYLOAD), { status: 200 }));
+			},
+			{ load: () => saved, save: async () => undefined },
+		);
+
+		const state = service.getState();
+
+		expect(state.serverLatest?.version).toBe("99.0.0");
+		expect(state.webLatest?.version).toBe("0.2.0");
+		expect(state.lastCheckedAt).toBe("2026-01-01T00:00:00.000Z");
+		expect(state.serverUpdateAvailable).toBe(true);
+		expect(fetchCount).toBe(0);
+	});
+
+	test("saves the checked releases so the next boot can show them", async () => {
+		setSystemTime(new Date("2026-01-01T00:00:00Z"));
+		try {
+			const saves: PersistedUpdateCheckState[] = [];
+			const service = serviceWith(
+				new Map<string, () => FakeResponse>([
+					[SERVER_URL, () => ({ status: 200, body: SERVER_PAYLOAD })],
+					[WEB_URL, () => ({ status: 200, body: WEB_PAYLOAD })],
+				]),
+				{
+					load: () => null,
+					save: (state) => {
+						saves.push(state);
+
+						return Promise.resolve();
+					},
+				},
+			);
+
+			await service.checkLatest(true);
+
+			expect(saves).toHaveLength(1);
+			expect(saves[0]?.serverLatest?.version).toBe("99.0.0");
+			expect(saves[0]?.webLatest?.version).toBe("0.2.0");
+			expect(saves[0]?.lastCheckedAt).toBe("2026-01-01T00:00:00.000Z");
+		} finally {
+			setSystemTime();
+		}
+	});
+});
+
+describe("UpdateCheckService check scheduling", () => {
+	test("a forced check inside the minimum interval reuses the last result", async () => {
+		setSystemTime(new Date("2026-01-01T00:00:00Z"));
+		try {
+			let fetchCount = 0;
+			const service = new UpdateCheckService(() => {
+				fetchCount += 1;
+
+				return Promise.resolve(new Response(JSON.stringify(SERVER_PAYLOAD), { status: 200 }));
+			});
+
+			await service.checkLatest(true);
+			await service.checkLatest(true);
+			expect(fetchCount).toBe(2);
+
+			setSystemTime(new Date("2026-01-01T00:01:01Z"));
+			await service.checkLatest(true);
+			expect(fetchCount).toBe(4);
+		} finally {
+			setSystemTime();
+		}
+	});
+
+	test("a release without archives is retried sooner than the full TTL", async () => {
+		setSystemTime(new Date("2026-01-01T00:00:00Z"));
+		try {
+			const serverWithoutArchives = { ...SERVER_PAYLOAD, assets: [] };
+			let fetchCount = 0;
+			const service = new UpdateCheckService((url) => {
+				fetchCount += 1;
+
+				return Promise.resolve(new Response(JSON.stringify(url === SERVER_URL ? serverWithoutArchives : WEB_PAYLOAD), { status: 200 }));
+			});
+
+			await service.checkLatest(true);
+			const afterFirstCheck = fetchCount;
+
+			setSystemTime(new Date("2026-01-01T00:05:00Z"));
+			await service.checkLatest();
+			expect(fetchCount).toBe(afterFirstCheck);
+
+			setSystemTime(new Date("2026-01-01T00:15:01Z"));
+			await service.checkLatest();
+			await waitFor(() => fetchCount === afterFirstCheck + 2);
+			expect(fetchCount).toBe(afterFirstCheck + 2);
+		} finally {
+			setSystemTime();
+		}
 	});
 });

@@ -4,7 +4,7 @@ import { resolveWebVersion } from "@/config/server/web-dist.utils";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { updateCheckService } from "@/services/updates/update-check.service";
 import { isPreviousVersionPresent, readInstalledWebVersion, type UpdateComponent } from "@/services/updates/update-environment.utils";
-import { serverAssetName, webAssetName } from "@/services/updates/update-release.utils";
+import { findReleaseAsset, releaseAssetName } from "@/services/updates/update-release.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { isNewerVersion, minServerVersionError } from "@/utils/semver.utils";
 import type { UpdateInstallState } from "./shared.types";
@@ -17,9 +17,9 @@ const DISK_HEADROOM_FACTOR = 5;
 
 /** Refuses an install the disk cannot hold, before anything is downloaded. */
 export async function assertDiskSpace(state: UpdateInstallState, target: UpdateComponent, release: AdminUpdateRelease): Promise<void> {
-	const assetName = target === "server" ? serverAssetName(process.platform, process.arch, release.version) : webAssetName(release.version);
-	const asset = release.assets.find((item) => item.name === assetName);
-	if (!asset) return; // runInstall reports a missing archive with its own code
+	// A missing archive is rejected by assertReleaseArchive before this check.
+	const asset = findReleaseAsset(release, target);
+	if (!asset) return;
 
 	const stats = await statfs(state.root).catch(() => null);
 	if (!stats) return; // free space cannot be read here; a disk that fills up still fails the install loudly
@@ -39,7 +39,7 @@ export function assertNoJobRunning(state: UpdateInstallState): void {
 	if (state.job) throw new DomainError("conflict", "An update is already in progress", { code: "update.install_already_running" });
 }
 
-export function assertInstallPreconditions(state: UpdateInstallState, target: UpdateComponent): Promise<AdminUpdateRelease> {
+export function assertInstallSupported(state: UpdateInstallState): void {
 	if (state.installType !== "archive") {
 		throw new DomainError(
 			"validation",
@@ -50,8 +50,17 @@ export function assertInstallPreconditions(state: UpdateInstallState, target: Up
 		);
 	}
 	assertNoJobRunning(state);
+}
 
-	return assertNewerReleaseAvailable(state, target);
+/** A release whose archives have not been uploaded yet must not start a download job. */
+export function assertReleaseArchive(release: AdminUpdateRelease, target: UpdateComponent): void {
+	const assetName = releaseAssetName(target, release.version);
+	if (release.assets.some((asset) => asset.name === assetName)) return;
+
+	throw new DomainError("validation", `Release ${release.version} has no archive for this component (${assetName})`, {
+		code: "update.asset_missing",
+		params: { version: release.version, assetName },
+	});
 }
 
 export function assertRollbackPreconditions(state: UpdateInstallState, target: UpdateComponent): void {
@@ -84,7 +93,7 @@ export function assertNoActiveStreams(state: UpdateInstallState, target: UpdateC
 	}
 }
 
-async function assertNewerReleaseAvailable(state: UpdateInstallState, target: UpdateComponent): Promise<AdminUpdateRelease> {
+export async function assertNewerReleaseAvailable(state: UpdateInstallState, target: UpdateComponent): Promise<AdminUpdateRelease> {
 	await updateCheckService.checkLatest(true);
 	const checkState = updateCheckService.getState();
 	const release = target === "server" ? checkState.serverLatest : checkState.webLatest;
@@ -111,6 +120,8 @@ async function assertNewerReleaseAvailable(state: UpdateInstallState, target: Up
 		const versionError = minServerVersionError(release.minServerVersion, `Web UI ${release.version}`, "update.server_too_old");
 		if (versionError) throw versionError;
 	}
+
+	assertReleaseArchive(release, target);
 
 	return release;
 }

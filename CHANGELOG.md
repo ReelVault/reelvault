@@ -1022,3 +1022,14 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Titles known only from playback progress keep their real watch date** instead of all counting as equally recent.
 - **Similar titles count shared actors again.** The cast was filtered by a role name that metadata providers do not send, so a shared lead actor never raised a title in the list.
 - **Similar titles no longer treat assistants and cinematographers as directors.** Any crew job containing "Director" got the full director bonus; a shared crew member now counts by how much the job says about a title, whatever the provider calls it.
+
+# v1.3.10
+
+### Fixes
+
+- **Update checks survive GitHub's anonymous API limit.** A configured `GITHUB_TOKEN` raises the request budget, a rate-limited check waits for GitHub's reset instead of retrying every 15 minutes, and the last known release survives a restart, so the update page does not go blank.
+- **A server update no longer starts when the release has no archive for the platform.** The missing archive is reported before a job or history row is created, and a stream-blocked install no longer spends a release API request.
+- **The update page no longer reports "up to date" when the check failed**, and a forced check that GitHub refused is reported as a failure instead of a success.
+- **Refused update installs no longer lock an admin out.** The per-window install budget is raised so a stream-blocked or missing-archive attempt leaves room to retry after fixing the cause.
+- **Missing playback artifacts no longer log at error level.** A client holding a sprite URL from a replaced trickplay generation gets a normal 404.
+- **Intentional stream stops no longer log as warnings.**

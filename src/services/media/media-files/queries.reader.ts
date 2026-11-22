@@ -75,12 +75,19 @@ export async function listArtifacts(mediaFileId: string, options?: { skipExistsC
 }
 
 export async function getArtifact(mediaFileId: string, artifactId: string): Promise<{ artifact: PlaybackArtifact; file: Blob }> {
-	return await runSafely(mediaFilesLog, "getArtifact", async () => {
-		const artifact = await mediaArtifactsService.findFile(mediaFileId, artifactId);
-		assertFound(artifact, "PlaybackArtifact", artifactId);
+	// A client can still hold a sprite URL from a replaced trickplay generation;
+	// a missing artifact is a normal 404, not a MediaService failure.
+	return await runSafely(
+		mediaFilesLog,
+		"getArtifact",
+		async () => {
+			const artifact = await mediaArtifactsService.findFile(mediaFileId, artifactId);
+			assertFound(artifact, "PlaybackArtifact", artifactId);
 
-		return artifact;
-	});
+			return artifact;
+		},
+		{ expectedErrorCodes: ["entity.not_found"] },
+	);
 }
 
 export async function listMarkers(mediaFileId: string, options?: { skipExistsCheck?: boolean }): Promise<MediaMarker[]> {
