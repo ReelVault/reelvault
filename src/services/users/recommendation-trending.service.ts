@@ -1,9 +1,5 @@
 import type { MetadataWithRelation } from "@reelvault/sdk";
-import { metadataRepository } from "@/repositories/metadata.repository";
 import { toMap } from "@/utils/array.utils";
-import { createLogger } from "@/utils/logger.utils";
-
-const logger = createLogger("RecommendationTrending");
 
 /** Trending window: how many days back to count server-wide play activity. */
 export const TRENDING_DAYS = 14;
@@ -16,14 +12,15 @@ export const TRENDING_CANDIDATE_LIMIT = 100;
  * `TRENDING_DAYS` days, scored as playCount (normalised) × 0.6 + popularity
  * (normalised) × 0.4. Falls back to popularity-sorted recentlyAdded when the
  * server has no watch data yet. Viewer-independent by design: recommendations
- * are profile-scoped, trending is the "what is hot here" row.
+ * are profile-scoped, trending is the "what is hot here" row. The caller hydrates
+ * every activity id in its catalog batch; this scoring pass makes no reads.
  */
-export async function buildTrending(
+export function buildTrending(
 	activityRows: Array<{ metadataId: string | null; playCount: number }>,
 	recentlyAdded: MetadataWithRelation[],
 	limit: number,
 	knownMap: Map<string, MetadataWithRelation>,
-): Promise<MetadataWithRelation[]> {
+): MetadataWithRelation[] {
 	const validActivity = activityRows.filter((row): row is { metadataId: string; playCount: number } => Boolean(row.metadataId));
 
 	if (validActivity.length === 0) {
@@ -31,15 +28,6 @@ export async function buildTrending(
 	}
 
 	const trendingIds = validActivity.map((row) => row.metadataId);
-	const missingIds = trendingIds.filter((id) => !knownMap.has(id));
-	if (missingIds.length > 0) {
-		const fetched = await metadataRepository.findManyByIdsWithRelations(missingIds).catch((error: unknown) => {
-			logger.warn("Failed to load trending titles missing from the catalog batch", { count: missingIds.length, err: error });
-
-			return [];
-		});
-		for (const metadata of fetched) knownMap.set(metadata.id, metadata);
-	}
 
 	let maxPlayCount = 0;
 	let maxPopularity = 0;

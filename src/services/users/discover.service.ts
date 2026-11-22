@@ -123,7 +123,7 @@ class DiscoverService {
 			recommendedMovies: hydrate(slateByType.movie),
 			recommendedShows: hydrate(slateByType.tv_show),
 			recommendationReasons: [...reasonsById.values()].filter((reason) => enrichedMap.has(reason.metadataId)),
-			trending: await buildTrending(trending, recentlyAddedAll, limit, enrichedMap),
+			trending: buildTrending(trending, recentlyAddedAll, limit, enrichedMap),
 		};
 	}
 

@@ -2,9 +2,9 @@ import type { MetadataType } from "@reelvault/sdk/common";
 import { HOUR } from "@/config/server/server.constants";
 import {
 	findRecommendationCandidates,
+	findRecommendationCensus,
 	findRecommendationFallbackCandidates,
 	findRecommendationFeatureRows,
-	findRecommendationFeatureStats,
 	findRecommendationQuality,
 	findRecommendationSeedRows,
 	type RecommendationCandidateRow,
@@ -51,8 +51,13 @@ const GENRE_CANDIDATE_DF_MAX_SHARE = 0.7;
 /** A single-type slate spends its whole budget on that type. */
 const SINGLE_TYPE_SHARE: Record<MetadataType, number> = { movie: 1, tv_show: 1 };
 
+interface CachedItemVector {
+	vector: RecommendationItemVector;
+	generation: number;
+}
+
 /** Vectors depend only on the feature census, so one profile's work serves every other profile. */
-const recommendationItemVectorCache = new MemoryCache<RecommendationItemVector>({
+const recommendationItemVectorCache = new MemoryCache<CachedItemVector>({
 	ttlMs: HOUR,
 	maxSize: 5000,
 	name: "recommendation.item-vectors",
@@ -63,24 +68,24 @@ function creditRolesOf(stats: RecommendationFeatureStats): string[] {
 	return [...(stats.roleWeights?.keys() ?? [])];
 }
 
-/** The census the cached vectors were weighted with; a new census drops them. */
-let vectorCacheStats: RecommendationFeatureStats | null = null;
-
-/** Item vectors for `ids`, reading feature rows only for titles no profile has vectorized under this census. */
-function loadVectors(ids: readonly string[], stats: RecommendationFeatureStats): Map<string, RecommendationItemVector> {
-	if (stats !== vectorCacheStats) {
-		recommendationItemVectorCache.clear();
-		vectorCacheStats = stats;
-	}
-
-	const missing = ids.filter((id) => !recommendationItemVectorCache.has(id));
+/**
+ * Item vectors for `ids`. An entry is valid only for the census generation it
+ * was built with, so a new census rebuilds entries one id at a time on demand
+ * instead of dropping the whole cache. `generation` comes from the same census
+ * snapshot as `stats`, so the two never disagree within one request.
+ */
+function loadVectors(ids: readonly string[], stats: RecommendationFeatureStats, generation: number): Map<string, RecommendationItemVector> {
+	const missing = ids.filter((id) => {
+		const cached = recommendationItemVectorCache.get(id);
+		return !cached || cached.generation !== generation;
+	});
 	const rowsByMetadata = groupBy(findRecommendationFeatureRows(missing, creditRolesOf(stats)), (row) => row.metadataId);
 	const vectors = new Map<string, RecommendationItemVector>();
 
 	for (const id of ids) {
 		const cached = recommendationItemVectorCache.get(id);
-		if (cached) {
-			vectors.set(id, cached);
+		if (cached?.generation === generation) {
+			vectors.set(id, cached.vector);
 			continue;
 		}
 
@@ -88,7 +93,7 @@ function loadVectors(ids: readonly string[], stats: RecommendationFeatureStats):
 		if (rows.length === 0) continue;
 
 		const vector = buildRecommendationItemVector(id, rows, stats);
-		recommendationItemVectorCache.set(id, vector);
+		recommendationItemVectorCache.set(id, { vector, generation });
 		vectors.set(id, vector);
 	}
 
@@ -172,13 +177,19 @@ function fallbackCandidatesByType(
 }
 
 /** Well-rated, recently added titles for a profile without usable viewing history. */
-function coldStartEntries(limit: number, excludeIds: readonly string[], stats: RecommendationFeatureStats): RecommendationScore[] {
+function coldStartEntries(
+	limit: number,
+	excludeIds: readonly string[],
+	stats: RecommendationFeatureStats,
+	generation: number,
+): RecommendationScore[] {
 	const candidates = fallbackCandidatesByType(excludeIds, limit, METADATA_TYPES);
 	if (candidates.length === 0) return [];
 
 	const vectors = loadVectors(
 		candidates.map((candidate) => candidate.id),
 		stats,
+		generation,
 	);
 	const maximumPopularity = Math.max(1, ...candidates.map((candidate) => candidate.popularity));
 	const now = Date.now();
@@ -203,12 +214,12 @@ function coldStartEntries(limit: number, excludeIds: readonly string[], stats: R
 
 function scoreCandidates(
 	candidates: readonly RecommendationCandidateRow[],
+	vectors: ReadonlyMap<string, RecommendationItemVector>,
 	profile: RecommendationTasteProfile,
 	stats: RecommendationFeatureStats,
 	{ withRatings, similarityScale }: { withRatings: boolean; similarityScale: number },
 ): RecommendationScore[] {
 	const ids = candidates.map((candidate) => candidate.id);
-	const vectors = loadVectors(ids, stats);
 	// Fallback rows already carry their best rating; feature-matched rows do not.
 	const quality = withRatings ? new Map<string, { value: number; votes: number }>() : findRecommendationQuality(ids);
 	const now = Date.now();
@@ -279,7 +290,7 @@ function backfillScores(
 	scored: readonly RecommendationScore[],
 	qualified: readonly RecommendationScore[],
 	profile: RecommendationTasteProfile,
-	context: { seedIds: readonly string[]; stats: RecommendationFeatureStats; limit: number; similarityScale: number },
+	context: { seedIds: readonly string[]; stats: RecommendationFeatureStats; generation: number; limit: number; similarityScale: number },
 ): RecommendationScore[] {
 	const shortTypes = METADATA_TYPES.filter(
 		(type) =>
@@ -292,7 +303,15 @@ function backfillScores(
 	const extraCandidates = fallbackCandidatesByType(context.seedIds, context.limit, shortTypes).filter(
 		(candidate) => !scoredIds.has(candidate.id),
 	);
-	const extra = scoreCandidates(extraCandidates, profile, context.stats, { withRatings: true, similarityScale: context.similarityScale });
+	const extraVectors = loadVectors(
+		extraCandidates.map((candidate) => candidate.id),
+		context.stats,
+		context.generation,
+	);
+	const extra = scoreCandidates(extraCandidates, extraVectors, profile, context.stats, {
+		withRatings: true,
+		similarityScale: context.similarityScale,
+	});
 
 	return [...scored.filter((entry) => !entry.qualifies), ...extra].filter((entry) => shortTypes.includes(entry.candidate.type));
 }
@@ -351,29 +370,29 @@ export function buildRecommendations(profileId: string, requestedLimit: number):
 	const limit = clamp(requestedLimit, 1, 50);
 	const seeds = findRecommendationSeedRows(profileId);
 	const seedIds = seeds.map((seed) => seed.metadataId);
-	const stats = findRecommendationFeatureStats();
+	const { stats, generation } = findRecommendationCensus();
 
-	if (seeds.length === 0) return coldStartResult(seeds, null, coldStartEntries(limit, [], stats), limit);
+	if (seeds.length === 0) return coldStartResult(seeds, null, coldStartEntries(limit, [], stats, generation), limit);
 
 	const seedSet = buildRecommendationSeeds(seeds, Date.now());
-	const profile = buildRecommendationTasteProfile(seedSet, loadVectors(seedIds, stats), stats.totalTitles);
-	if (!profile) return coldStartResult(seeds, seedSet, coldStartEntries(limit, seedIds, stats), limit);
+	const profile = buildRecommendationTasteProfile(seedSet, loadVectors(seedIds, stats, generation), stats.totalTitles);
+	if (!profile) return coldStartResult(seeds, seedSet, coldStartEntries(limit, seedIds, stats, generation), limit);
 
 	const smallCatalog = stats.totalTitles <= RECOMMENDATION_CANDIDATE_LIMIT;
 	const candidates = findProfileCandidates(profile, stats, seedIds, smallCatalog);
-	if (candidates.length === 0) return coldStartResult(seeds, seedSet, coldStartEntries(limit, seedIds, stats), limit);
+	if (candidates.length === 0) return coldStartResult(seeds, seedSet, coldStartEntries(limit, seedIds, stats, generation), limit);
 
-	// Backfill titles are judged on the same scale as the profile's own candidates.
-	const similarityScale = recommendationSimilarityScale(
-		loadVectors(
-			candidates.map((candidate) => candidate.id),
-			stats,
-		).values(),
-		profile,
+	// One projection per candidate vector serves both the similarity scale and the scorer.
+	const candidateVectors = loadVectors(
+		candidates.map((candidate) => candidate.id),
+		stats,
+		generation,
 	);
-	const scored = scoreCandidates(candidates, profile, stats, { withRatings: smallCatalog, similarityScale });
+	// Backfill titles are judged on the same scale as the profile's own candidates.
+	const similarityScale = recommendationSimilarityScale(candidateVectors.values(), profile);
+	const scored = scoreCandidates(candidates, candidateVectors, profile, stats, { withRatings: smallCatalog, similarityScale });
 	const qualified = scored.filter((entry) => entry.qualifies).toSorted((left, right) => right.score - left.score);
-	const fallback = backfillScores(scored, qualified, profile, { seedIds, stats, limit, similarityScale });
+	const fallback = backfillScores(scored, qualified, profile, { seedIds, stats, generation, limit, similarityScale });
 	const { slate, slateByType } = buildSlates(qualified, fallback, limit, profile);
 
 	logger.debug("Recommendation slate built", {

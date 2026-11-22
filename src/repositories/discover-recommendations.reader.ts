@@ -4,7 +4,9 @@ import { HOUR } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { createLogger } from "@/utils/logger.utils";
 import { MemoryCache } from "@/utils/memory.cache";
+import { detachCatching } from "@/utils/promise.utils";
 import {
 	crewRoleWeight,
 	keywordGenreConcentration,
@@ -17,12 +19,21 @@ import {
 } from "@/utils/recommendation-feature.utils";
 import { isNotNullish } from "@/utils/type.utils";
 
+const censusLog = createLogger("RecommendationFeatureCensus");
+
+/** A census snapshot and the generation item vectors are tagged with. */
+export interface RecommendationCensus {
+	stats: RecommendationFeatureStats;
+	generation: number;
+}
+
 /**
- * The feature census changes only when metadata is written, and every metadata
- * write clears it through `invalidateReadCaches`. The TTL is only a safety net,
- * so the full-catalog census does not run on the request path every few minutes.
+ * The feature census changes only when metadata is written, but a write only
+ * marks it dirty: the next read serves the cached census and schedules one
+ * bounded recompute in the background. The TTL is only a safety net, so a true
+ * cold census (e.g. after boot) is the only one built on the request path.
  */
-const featureStatsCache = new MemoryCache<RecommendationFeatureStats>({
+const featureStatsCache = new MemoryCache<RecommendationCensus>({
 	ttlMs: HOUR,
 	maxSize: 1,
 	name: "recommendation.feature-stats",
@@ -39,15 +50,82 @@ const roleWeightsCache = new MemoryCache<ReadonlyMap<string, number>>({
 	name: "recommendation.role-weights",
 });
 
-/** Drops the census after a metadata write; the crew job weights stay. */
-export function clearRecommendationFeatureCensus(): void {
-	featureStatsCache.clear();
+let censusGeneration = 0;
+let censusDirty = false;
+let censusRevision = 0;
+let censusRefresh: Promise<void> | null = null;
+
+/** Marks the census stale after a trait-changing write without dropping the cached value. */
+export function markRecommendationFeatureCensusDirty(): void {
+	censusDirty = true;
+	censusRevision += 1;
 }
 
-/** Drops the census and the crew job weights. */
-export function clearRecommendationFeatureStats(): void {
+/** The in-flight refresh, if any, so a caller can await it without starting one. */
+export function peekRecommendationCensusRefresh(): Promise<void> | null {
+	return censusRefresh;
+}
+
+/** Hard-clears the census and retires the generation its vectors were built with; crew weights stay. */
+export function clearRecommendationFeatureCensus(): void {
 	featureStatsCache.clear();
+	censusDirty = false;
+	censusGeneration += 1;
+}
+
+/** Hard-clears the census and the crew job weights. */
+export function clearRecommendationFeatureStats(): void {
+	clearRecommendationFeatureCensus();
 	roleWeightsCache.clear();
+}
+
+/**
+ * Serves the cached census immediately. A dirty cache triggers one single-flight
+ * background refresh; an empty cache is read synchronously, as before.
+ */
+export function findRecommendationCensus(): RecommendationCensus {
+	const cached = featureStatsCache.get("stats");
+	if (cached) {
+		if (censusDirty && !censusRefresh) startCensusRefresh();
+
+		return cached;
+	}
+
+	censusDirty = false;
+	censusGeneration += 1;
+	const snapshot: RecommendationCensus = { stats: readRecommendationFeatureStats(), generation: censusGeneration };
+	featureStatsCache.set("stats", snapshot);
+
+	return snapshot;
+}
+
+function startCensusRefresh(): void {
+	const refresh = (async () => {
+		try {
+			// The census query is a long synchronous block: hop through a one-shot macrotask so it
+			// runs after in-flight responses flush, not inside the triggering request's await chain.
+			// The timer is `.unref()` and fires once, so nothing is left to clear at shutdown.
+			await new Promise<void>((resolve) => {
+				const hop = setTimeout(() => resolve(), 0);
+				hop.unref();
+			});
+			// One bounded re-check: a write landing during the first pass is picked up by the second.
+			for (let pass = 0; pass < 2; pass += 1) {
+				const revisionAtStart = censusRevision;
+				censusDirty = false;
+				const stats = readRecommendationFeatureStats();
+				censusGeneration += 1;
+				featureStatsCache.set("stats", { stats, generation: censusGeneration });
+				if (censusRevision === revisionAtStart) break;
+			}
+		} finally {
+			censusRefresh = null;
+		}
+	})();
+	censusRefresh = refresh;
+	detachCatching(refresh, (error) => {
+		censusLog.warn("Background recommendation feature census refresh failed", { err: error });
+	});
 }
 
 export interface RecommendationSeedRow {
@@ -242,15 +320,9 @@ interface RawKeywordGenreRow {
 	n: number;
 }
 
-/** The same object is returned until the census is cleared, so callers can key derived caches on it. */
+/** The census stats of the current snapshot; callers that cache derived data should use `findRecommendationCensus`. */
 export function findRecommendationFeatureStats(): RecommendationFeatureStats {
-	const cached = featureStatsCache.get("stats");
-	if (cached) return cached;
-
-	const stats = readRecommendationFeatureStats();
-	featureStatsCache.set("stats", stats);
-
-	return stats;
+	return findRecommendationCensus().stats;
 }
 
 interface RawRoleRow {
@@ -348,10 +420,13 @@ function readRecommendationFeatureStats(): RecommendationFeatureStats {
 			FROM ${schema.metadataRatings}
 			WHERE ${schema.metadataRatings.votes} > 0 AND ${schema.metadataRatings.maxValue} > 0
 		`);
+	// Both junction PKs make (keyword, metadata) and (genre, metadata) unique,
+	// so a plain count is the same per keyword×genre pair and avoids a temp
+	// B-tree that deduplicated every joined row.
 	const keywordGenreRows = client.all<RawKeywordGenreRow>(sql`
 			SELECT ${schema.metadataKeywords.keywordId} AS keywordId,
 				${schema.metadataGenres.genreId} AS genreId,
-				COUNT(DISTINCT ${schema.metadataKeywords.metadataId}) AS n
+				COUNT(*) AS n
 			FROM ${schema.metadataKeywords}
 			INNER JOIN ${schema.metadataGenres} ON ${schema.metadataGenres.metadataId} = ${schema.metadataKeywords.metadataId}
 			GROUP BY ${schema.metadataKeywords.keywordId}, ${schema.metadataGenres.genreId}
@@ -444,7 +519,17 @@ export function findRecommendationCandidates({
 	if (branches.length === 0) return [];
 
 	const excludeJson = JSON.stringify(excludeIds);
+	// Count hits per id before touching `metadata`: the join is by primary key,
+	// so grouping the junction rows first removes one metadata lookup and one
+	// group-by sorter entry per repeated feature match. Both groupings emit ids
+	// in ascending order and SQLite's ORDER BY sorter is stable, so the order of
+	// rows tied on (hits, popularity, created_at) is unchanged.
 	const rows = client.all<RawCandidateRow>(sql`
+		WITH hits AS (
+			SELECT matches.metadata_id AS metadata_id, COUNT(*) AS hits
+			FROM (${sql.join(branches, sql` UNION ALL `)}) AS matches
+			GROUP BY matches.metadata_id
+		)
 		SELECT m.id AS id,
 			m.type AS type,
 			m.popularity AS popularity,
@@ -454,13 +539,12 @@ export function findRecommendationCandidates({
 			NULL AS ratingValue,
 			NULL AS ratingVotes,
 			NULL AS maxValue,
-			COUNT(*) AS hits
-		FROM (${sql.join(branches, sql` UNION ALL `)}) AS matches
-		INNER JOIN ${schema.metadata} m ON m.id = matches.metadata_id
+			hits.hits AS hits
+		FROM hits
+		INNER JOIN ${schema.metadata} m ON m.id = hits.metadata_id
 		WHERE m.latest_media_created_at IS NOT NULL
 			AND m.id NOT IN (SELECT value FROM json_each(${excludeJson}))
-		GROUP BY m.id
-		ORDER BY hits DESC, m.popularity DESC, m.created_at DESC
+		ORDER BY hits.hits DESC, m.popularity DESC, m.created_at DESC
 		LIMIT ${limit}
 	`);
 
@@ -483,6 +567,9 @@ export function findRecommendationFallbackCandidates({
 	const client = databaseFactory.getClient();
 	const excludeJson = JSON.stringify(excludeIds);
 	const typeFilter = type === undefined ? sql.raw("") : sql`AND m.type = ${type}`;
+	// The rating window is partitioned by metadata_id, so filtering its rows by
+	// the outer title set cannot change rank 1 for any surviving title. The old
+	// inner IN scan re-read every title with media on each call for nothing.
 	const rows = client.all<RawCandidateRow>(sql`
 		SELECT m.id AS id,
 			m.type AS type,
@@ -498,11 +585,6 @@ export function findRecommendationFallbackCandidates({
 			SELECT metadata_id, value, votes, ${schema.metadataRatings.maxValue} AS maxValue,
 				ROW_NUMBER() OVER (PARTITION BY metadata_id ORDER BY votes DESC, value DESC) AS rating_rank
 			FROM ${schema.metadataRatings}
-			WHERE metadata_id IN (
-				SELECT ${schema.metadata.id} FROM ${schema.metadata}
-				WHERE ${schema.metadata.latestMediaCreatedAt} IS NOT NULL
-					AND ${schema.metadata.id} NOT IN (SELECT value FROM json_each(${excludeJson}))
-			)
 		) r ON r.metadata_id = m.id AND r.rating_rank = 1
 		WHERE m.latest_media_created_at IS NOT NULL
 			AND m.id NOT IN (SELECT value FROM json_each(${excludeJson}))

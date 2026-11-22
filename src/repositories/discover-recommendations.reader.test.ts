@@ -1,11 +1,15 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { insertMetadata, insertMetadataCrew, insertPeople } from "../../tests/helpers/rows.fixture";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { insertGenres, insertMetadata, insertMetadataCrew, insertPeople } from "../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
 import {
 	clearRecommendationFeatureStats,
 	findRecommendationCandidates,
+	findRecommendationCensus,
 	findRecommendationFeatureRows,
 	findRecommendationFeatureStats,
+	markRecommendationFeatureCensusDirty,
+	peekRecommendationCensusRefresh,
 } from "./discover-recommendations.reader";
 
 const db = useTestDatabase();
@@ -92,5 +96,66 @@ describe("crew credits without assumed job names", () => {
 		});
 
 		expect(candidates.map((row) => row.id)).toEqual(["show-1"]);
+	});
+});
+
+describe("stale-while-revalidate census", () => {
+	test("serves the stale census immediately after a write and replaces it after the background refresh", async () => {
+		const client = db.client();
+		const dramaKey = "genre\u0000genre-drama";
+		await insertGenres(client, { id: "genre-drama", stableKey: "genre-drama", name: "Drama" });
+		await insertMetadata(client, {
+			id: "title-1",
+			stableKey: "title-1",
+			title: "Title 1",
+			type: "movie",
+			releaseDate: "2020-01-01",
+		});
+		await client.insert(schema.metadataGenres).values({ metadataId: "title-1", genreId: "genre-drama" });
+
+		const before = findRecommendationCensus();
+		expect(before.stats.documentFrequency.get(dramaKey)).toBe(1);
+
+		await insertMetadata(client, {
+			id: "title-2",
+			stableKey: "title-2",
+			title: "Title 2",
+			type: "movie",
+			releaseDate: "2020-01-01",
+		});
+		await client.insert(schema.metadataGenres).values({ metadataId: "title-2", genreId: "genre-drama" });
+		markRecommendationFeatureCensusDirty();
+
+		const stale = findRecommendationCensus();
+		expect(stale.stats.documentFrequency.get(dramaKey)).toBe(1);
+		expect(stale.generation).toBe(before.generation);
+
+		await peekRecommendationCensusRefresh();
+
+		const fresh = findRecommendationCensus();
+		expect(fresh.stats.documentFrequency.get(dramaKey)).toBe(2);
+		expect(fresh.generation).toBe(before.generation + 1);
+	});
+
+	test("coalesces several writes before the refresh into one generation bump", async () => {
+		const client = db.client();
+		await insertGenres(client, { id: "genre-comedy", stableKey: "genre-comedy", name: "Comedy" });
+		await insertMetadata(client, {
+			id: "title-1",
+			stableKey: "title-1",
+			title: "Title 1",
+			type: "movie",
+			releaseDate: "2020-01-01",
+		});
+
+		const before = findRecommendationCensus();
+		markRecommendationFeatureCensusDirty();
+		findRecommendationCensus();
+		markRecommendationFeatureCensusDirty();
+		findRecommendationCensus();
+
+		await peekRecommendationCensusRefresh();
+
+		expect(findRecommendationCensus().generation).toBe(before.generation + 1);
 	});
 });

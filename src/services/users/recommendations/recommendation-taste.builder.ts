@@ -18,8 +18,19 @@ function isThemeKind(kind: RecommendationFeatureKind): boolean {
 	return kind === "genre" || kind === "keyword" || kind === "collection";
 }
 
+/**
+ * A theme projection is a pure function of an immutable vector, and the same
+ * vector is projected when building the taste profile, the seed theme vectors,
+ * the similarity scale and each candidate's score. Keys are weak, so retired
+ * vectors are collected with the request that produced them.
+ */
+const themeVectorCache = new WeakMap<RecommendationItemVector, RecommendationItemVector>();
+
 /** The centroid carries taste (themes only); credits stay on the full seed vectors. */
 export function themesOnlyVector(vector: RecommendationItemVector): RecommendationItemVector {
+	const cached = themeVectorCache.get(vector);
+	if (cached) return cached;
+
 	const weights = new Map<string, number>();
 	for (const [key, weight] of vector.weights) {
 		const feature = vector.features.get(key);
@@ -33,7 +44,9 @@ export function themesOnlyVector(vector: RecommendationItemVector): Recommendati
 		if (feature) features.set(key, { ...feature, weight });
 	}
 
-	return { ...vector, weights: normalized.weights, norm: normalized.norm, features };
+	const projection = { ...vector, weights: normalized.weights, norm: normalized.norm, features };
+	themeVectorCache.set(vector, projection);
+	return projection;
 }
 
 export interface RecommendationTasteProfile {

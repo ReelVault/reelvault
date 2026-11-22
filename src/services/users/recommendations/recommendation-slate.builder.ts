@@ -31,10 +31,20 @@ function typeBudget(limit: number, share: number): number {
 	return Math.max(1, Math.round(limit * share));
 }
 
-function maxSimilarityToSelected(candidate: RecommendationScore, selected: readonly RecommendationScore[]): number {
+/** A (candidate, selected) pair's cosine is a pure function of two immutable vectors; the MMR rounds revisit the same pairs. */
+function maxSimilarityToSelected(
+	candidate: RecommendationScore,
+	selected: readonly RecommendationScore[],
+	similarityCache: Map<string, number>,
+): number {
 	let maximum = 0;
 	for (const item of selected) {
-		const similarity = cosineSimilarity(candidate.vector, item.vector);
+		const key = `${candidate.candidate.id}\u0000${item.candidate.id}`;
+		let similarity = similarityCache.get(key);
+		if (similarity === undefined) {
+			similarity = cosineSimilarity(candidate.vector, item.vector);
+			similarityCache.set(key, similarity);
+		}
 		if (similarity > maximum) maximum = similarity;
 	}
 
@@ -82,6 +92,7 @@ function bestMmrCandidate(
 	remaining: readonly RecommendationScore[],
 	selected: readonly RecommendationScore[],
 	counts: SlateCounts,
+	similarityCache: Map<string, number>,
 	options: { limit: number; typeShare: Record<MetadataType, number>; enforceCaps: boolean },
 ): RecommendationScore | null {
 	let best: RecommendationScore | null = null;
@@ -91,7 +102,7 @@ function bestMmrCandidate(
 		if (selected.includes(candidate)) continue;
 		if (!canSelect(candidate, counts, { ...options, enforceTypeBudget: true })) continue;
 
-		const diversity = maxSimilarityToSelected(candidate, selected);
+		const diversity = maxSimilarityToSelected(candidate, selected, similarityCache);
 		const mmr = RECOMMENDATION_MMR_LAMBDA * candidate.score - (1 - RECOMMENDATION_MMR_LAMBDA) * diversity;
 
 		if (mmr > bestScore || (mmr === bestScore && best !== null && candidate.candidate.id < best.candidate.id)) {
@@ -174,10 +185,11 @@ export function buildRecommendationSlate(
 	const counts = emptyCounts();
 	const remaining = qualified.toSorted((left, right) => right.score - left.score);
 	const enforceCaps = qualified.length > limit;
+	const similarityCache = new Map<string, number>();
 
 	fillSeedBuckets(selected, counts, remaining, { topSeedIds: options.topSeedIds ?? [], limit, typeShare, enforceCaps });
 	while (selected.length < limit) {
-		const best = bestMmrCandidate(remaining, selected, counts, { limit, typeShare, enforceCaps });
+		const best = bestMmrCandidate(remaining, selected, counts, similarityCache, { limit, typeShare, enforceCaps });
 		if (!best) break;
 
 		selected.push(best);

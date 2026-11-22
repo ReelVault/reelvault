@@ -182,6 +182,10 @@ export const metadataCrew = sqliteTable(
 	(t) => [
 		primaryKey({ columns: [t.metadataId, t.personId, t.job] }),
 		index("metadata_crew_person_metadata_idx").on(t.personId, t.metadataId),
+		// The census credits branch selects by job across all titles and the
+		// candidate branch selects by job + person; the PK and person index
+		// leave job as a residual filter over every credit of those persons.
+		index("metadata_crew_job_person_metadata_idx").on(t.job, t.personId, t.metadataId),
 	],
 );
 

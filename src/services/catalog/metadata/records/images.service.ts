@@ -19,7 +19,7 @@ import { assertFound, DomainError } from "@/utils/domain.errors";
 import { rankImageOptions } from "@/utils/image-storage.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
-import { invalidateReadCaches } from "./read-caches.utils";
+import { invalidateResponseCaches } from "./read-caches.utils";
 
 /**
  * Retrieve poster and backdrop image options available from linked providers.
@@ -68,7 +68,7 @@ export async function selectImage(
 			throw new DomainError("validation", "Selected image is not offered by this provider", { code: "metadata.image_not_offered" });
 
 		await imageProcessingService.replaceMetadataImage(metadataId, selection.type, selection.url);
-		invalidateReadCaches();
+		invalidateResponseCaches();
 
 		recordAuditSafe(
 			{
@@ -97,7 +97,7 @@ export async function uploadImage(
 	return await runSafely(metadataLog, "uploadImage", async () => {
 		const uploaded = await imageUploadService.upload(file, { ownerType: "metadata", ownerId: metadataId, variant: type });
 		await imageProcessingService.replaceMetadataImageWithUpload(metadataId, type, uploaded);
-		invalidateReadCaches();
+		invalidateResponseCaches();
 
 		recordAuditSafe(
 			{
@@ -174,7 +174,7 @@ export async function refreshImages(
 			await syncSeasonEpisodeImages(metadataId, metadata, providerMetadata, isForce, signal);
 		}
 
-		invalidateReadCaches();
+		invalidateResponseCaches();
 		pluginEventBus.publish("metadata.saved", { metadataId });
 
 		return { success: true };

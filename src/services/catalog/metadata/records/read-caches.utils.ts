@@ -1,10 +1,15 @@
-import { clearRecommendationFeatureCensus } from "@/repositories/discover-recommendations.reader";
+import { markRecommendationFeatureCensusDirty } from "@/repositories/discover-recommendations.reader";
 import { clearSimilarIdsCache } from "@/repositories/metadata-recommendations.reader";
 import { invalidateResponseBodies } from "@/utils/response-body.cache";
 
-/** Clears every read cache whose content depends on metadata/relations. */
+/** Clears every read cache whose content depends on metadata/relations, marking the census stale for a background refresh. */
 export function invalidateReadCaches(): void {
 	invalidateResponseBodies();
 	clearSimilarIdsCache();
-	clearRecommendationFeatureCensus();
+	markRecommendationFeatureCensusDirty();
+}
+
+/** For writes that cannot change recommendation traits: artwork still needs to refresh on the page. */
+export function invalidateResponseCaches(): void {
+	invalidateResponseBodies();
 }

@@ -1025,6 +1025,10 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 # v1.3.10
 
+### Features
+
+- **Discover stays responsive after library changes** — recommendation data is now rebuilt in the background, so Discover serves the previous results immediately and catches up shortly after. Updates that only change images no longer trigger a rebuild.
+
 ### Fixes
 
 - **Update checks survive GitHub's anonymous API limit.** A configured `GITHUB_TOKEN` raises the request budget, a rate-limited check waits for GitHub's reset instead of retrying every 15 minutes, and the last known release survives a restart, so the update page does not go blank.
@@ -1034,3 +1038,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Missing playback artifacts no longer log at error level.** A client holding a sprite URL from a replaced trickplay generation gets a normal 404.
 - **Intentional stream stops no longer log as warnings.**
 - **A trickplay job that runs out of restarts during a shutdown or rescue shows up as a failed run.** The worker's last run now reads "failed" instead of keeping the previous result, and administrators are no longer notified twice when the job had already been closed.
+
+### Performance
+
+- **Faster Discover cold start** — a 50,000-title catalog with cold caches now serves **6.1 → 8.1 req/s** at c=1, with p50 **165.7 → 124.44 ms** and p95 **172.42 → 130.63 ms**.
