@@ -1033,3 +1033,4 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Refused update installs no longer lock an admin out.** The per-window install budget is raised so a stream-blocked or missing-archive attempt leaves room to retry after fixing the cause.
 - **Missing playback artifacts no longer log at error level.** A client holding a sprite URL from a replaced trickplay generation gets a normal 404.
 - **Intentional stream stops no longer log as warnings.**
+- **A trickplay job that runs out of restarts during a shutdown or rescue shows up as a failed run.** The worker's last run now reads "failed" instead of keeping the previous result, and administrators are no longer notified twice when the job had already been closed.

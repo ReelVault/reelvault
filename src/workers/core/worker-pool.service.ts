@@ -371,7 +371,7 @@ export class WorkerExecutionPoolService {
 	}
 
 	/**
-	 * Fails the row of an abandoned execution. When this call is the one that failed it, the run is recorded
+	 * Fails the row of an execution that can be neither retried nor requeued. When this call is the one that failed it, the run is recorded
 	 * and administrators are notified, as for any other permanent failure.
 	 */
 	private async failAbandonedExecution(exec: ActiveExecution, message: string): Promise<void> {
@@ -416,8 +416,7 @@ export class WorkerExecutionPoolService {
 					maxAttempts: item.maxAttempts,
 					reason,
 				});
-				await workerJobRepository.fail(item.id, this.runnerId, message, item.claimToken ?? undefined);
-				adminFailureNotificationService.notifyWorkerFailed(item.workerId, message);
+				await this.failAbandonedExecution(exec, message);
 
 				return true;
 			}

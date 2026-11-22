@@ -72,8 +72,8 @@ async function jobRow() {
 	return row;
 }
 
-async function scheduleRow() {
-	const [row] = await db.client().select().from(schema.workerSchedules).where(eq(schema.workerSchedules.workerId, WORKER_ID));
+async function scheduleRow(workerId = WORKER_ID) {
+	const [row] = await db.client().select().from(schema.workerSchedules).where(eq(schema.workerSchedules.workerId, workerId));
 
 	return row;
 }
@@ -198,6 +198,21 @@ describe("worker execution pool: aborts and timeouts", () => {
 		const row = await jobRow();
 		expect(row).toMatchObject({ status: "failed" });
 		expect(row?.error).toBe("Requeued by shutdown after 2 of 2 attempts");
+	});
+
+	test("records the failed run and notifies administrators when a restart-capped job runs out of restarts", async () => {
+		const trickplay = "trickplay-generate";
+		await seedAdmin();
+		await insertPendingJob(1, trickplay);
+
+		pool.start(makeDefinition(abortableHandler, 10_000, trickplay), await claimJob(trickplay));
+		pool.cancelAll();
+		await pool.drain();
+
+		expect(await scheduleRow(trickplay)).toMatchObject({ lastStatus: "failed", lastError: "Requeued by shutdown after 1 of 1 attempts" });
+		expect(await waitForNotifications()).toMatchObject([
+			{ type: "worker_failed", data: { workerId: trickplay, error: "Requeued by shutdown after 1 of 1 attempts" } },
+		]);
 	});
 
 	test("cancels a running job, records the cancelled run, and frees its slot", async () => {
