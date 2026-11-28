@@ -3,6 +3,7 @@
  *
  *   bun run db:migrate                 apply pending migrations, as the server does at boot
  *   bun run db:check                   PRAGMA quick_check — is the file structurally sound?
+ *                                      plus denormalization drift (hasPoster, ratingValue)
  *   bun run db:vacuum                  rewrite the file to reclaim space, then PRAGMA optimize
  *   bun run db:backup [target.sqlite]  integrity check, then a consistent snapshot
  *                                      (default: <backups dir>/manual-<timestamp>.sqlite)
@@ -12,6 +13,7 @@ import { dirname, join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { findHasPosterDrift } from "@/repositories/metadata/poster-presence.writer";
+import { findRatingValueDrift } from "@/repositories/metadata/rating-value.writer";
 import { quickCheckProblems } from "./database-integrity.script";
 
 const [command, target] = process.argv.slice(2);
@@ -30,6 +32,13 @@ async function assertNoPosterDrift(): Promise<void> {
 	}
 }
 
+async function assertNoRatingValueDrift(): Promise<void> {
+	const drift = await findRatingValueDrift();
+	if (drift.count > 0) {
+		throw new Error(`ratingValue drift: ${drift.count} title(s) disagree with metadata_ratings (e.g. ${drift.ids.join(", ")})`);
+	}
+}
+
 try {
 	switch (command ?? "") {
 		case "migrate": {
@@ -40,6 +49,7 @@ try {
 		case "check":
 			assertHealthy();
 			await assertNoPosterDrift();
+			await assertNoRatingValueDrift();
 			console.log("Database integrity check passed.");
 			break;
 		case "vacuum":

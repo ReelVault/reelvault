@@ -5,6 +5,7 @@ import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.ty
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { episodesRepository } from "@/repositories/episodes.repository";
 import { refreshLatestMediaCreatedAt } from "@/repositories/metadata/media-presence.writer";
+import { refreshRatingValue } from "@/repositories/metadata/rating-value.writer";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { moviesRepository } from "@/repositories/movies.repository";
 import { seasonsRepository } from "@/repositories/seasons.repository";
@@ -100,6 +101,9 @@ class MetadataMergeRepository {
 				await this.mergeJunctionTable(schema.userRatings, targetId, sourceId, tx);
 				await this.mergeCollectionMemberships(targetId, sourceId, tx);
 				await metadataRepository.delete({ primaryId: sourceId, tx });
+				// The source's rating rows are deleted with it; recompute the target's
+				// summary in the same transaction so the merge cannot leave drift.
+				await refreshRatingValue([targetId], tx);
 			},
 			{ immediate: true },
 		);

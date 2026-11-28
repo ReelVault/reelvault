@@ -1030,6 +1030,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Titles record whether they have a poster.** Adding or replacing artwork keeps the flag current, so poster-only lists read it from the title itself instead of probing every title's images.
 - **Public bootstrap endpoint** — `GET /v1/bootstrap` gives clients the server version and contract version, first-run setup state, the signed-in session with its permissions and navigation ids, and effective profile preferences in one unauthenticated request. Anonymous callers get a full payload with a null session.
 - **Server-owned role permissions** — the server publishes the permissions each role holds, so clients no longer decide what an account may see. Administrators receive every permission; regular accounts receive playback and their own watchlist.
+- **Titles store one comparable rating.** The best-voted provider rating is normalized to a 10-point scale and kept current when ratings change, so rating filters and sorts read a single value from the title.
 - **Discover stays responsive after library changes** — recommendation data is now rebuilt in the background, so Discover serves the previous results immediately and catches up shortly after. Updates that only change images no longer trigger a rebuild.
 - **Batch watch status** — `GET /me/watch-statuses?ids=…` tells, for up to 500 titles at once, whether the active profile has watched, started or not started each one, with how far along a started title is. A series counts as watched only when every episode is watched.
 

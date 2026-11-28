@@ -11,6 +11,7 @@ import { companiesRepository } from "@/repositories/companies.repository";
 import { episodesRepository } from "@/repositories/episodes.repository";
 import { genreRepository } from "@/repositories/genres.repository";
 import { keywordsRepository } from "@/repositories/keywords.repository";
+import { refreshRatingValue } from "@/repositories/metadata/rating-value.writer";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { metadataExternalIdsRepository } from "@/repositories/metadata-external-ids.repository";
 import { metadataMergeRepository } from "@/repositories/metadata-merge.repository";
@@ -33,7 +34,10 @@ const RELATION_DELETES: Record<LockedRelation, (metadataId: string, tx: Database
 	companies: (metadataId, tx) => metadataRepository.deleteCompanies({ where: eq(schema.metadataCompanies.metadataId, metadataId), tx }),
 	collections: (metadataId, tx) =>
 		metadataRepository.deleteCollections({ where: eq(schema.metadataCollections.metadataId, metadataId), tx }),
-	ratings: (metadataId, tx) => metadataRepository.deleteRatings({ where: eq(schema.metadataRatings.metadataId, metadataId), tx }),
+	ratings: async (metadataId, tx) => {
+		await metadataRepository.deleteRatings({ where: eq(schema.metadataRatings.metadataId, metadataId), tx });
+		await refreshRatingValue([metadataId], tx);
+	},
 };
 
 const ALL_METADATA_RELATIONS: readonly LockedRelation[] = ["cast", "crew", "genres", "keywords", "companies", "collections", "ratings"];
@@ -298,9 +302,10 @@ class MetadataPersistenceRepository {
 		);
 		await runUnlessLocked("genres", () => genreRepository.process({ metadataId, providerName, items: metadata.genres, tx }));
 		await runUnlessLocked("keywords", () => keywordsRepository.process({ metadataId, providerName, items: metadata.keywords, tx }));
-		await runUnlessLocked("ratings", () =>
-			metadataRepository.insertRatings({ values: toRatingRows(metadataId, providerName, metadata), tx }),
-		);
+		await runUnlessLocked("ratings", async () => {
+			await metadataRepository.insertRatings({ values: toRatingRows(metadataId, providerName, metadata), tx });
+			await refreshRatingValue([metadataId], tx);
+		});
 	}
 
 	private async createMetadataRelations(

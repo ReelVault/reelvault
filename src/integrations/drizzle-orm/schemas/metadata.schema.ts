@@ -49,6 +49,13 @@ export const metadata = sqliteTable(
 		 */
 		hasPoster: integer("has_poster", { mode: "boolean" }).notNull().default(false),
 		/**
+		 * Canonical provider rating on a 0–10 scale, maintained by the rating
+		 * writers from `metadata_ratings`. NULL means the title has no provider
+		 * rating. Range filters and rating sorts read this column instead of
+		 * probing the rating rows per title.
+		 */
+		ratingValue: real("rating_value"),
+		/**
 		 * Latest `media_files.created_at` for this title, maintained by the media-file
 		 * writers. NULL means the title has no files. Lists filter on this instead of
 		 * running an EXISTS probe per metadata row, and recently-added ranks on the
@@ -92,6 +99,9 @@ export const metadata = sqliteTable(
 		// Poster-filtered lists filter on has_poster and type, then sort by title
 		// with id as the tiebreaker; the composite covers the full ORDER BY.
 		index("metadata_has_poster_type_title_id_idx").on(t.hasPoster, t.type, t.title, t.id),
+		// Rating range filters and sorts append id as the tiebreaker; the composite
+		// keeps the whole ORDER BY on the index instead of sorting the filtered set.
+		index("metadata_rating_value_id_idx").on(t.ratingValue, t.id),
 		// The same for the typed browse sorted by created_at.
 		index("metadata_type_created_id_idx").on(t.type, t.createdAt, t.id),
 		// Admin dashboard counters scan only these columns.

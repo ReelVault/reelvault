@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "6e535411-bfda-45e2-8539-e68b79d0c432",
+	"id": "80ef3e81-442f-4cd1-92ed-7bc392aa7564",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -3177,6 +3177,16 @@
 			"default": "false",
 			"generated": null,
 			"name": "has_poster",
+			"entityType": "columns",
+			"table": "metadata"
+		},
+		{
+			"type": "real",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "rating_value",
 			"entityType": "columns",
 			"table": "metadata"
 		},
@@ -9031,6 +9041,24 @@
 			"where": null,
 			"origin": "manual",
 			"name": "metadata_has_poster_type_title_id_idx",
+			"entityType": "indexes",
+			"table": "metadata"
+		},
+		{
+			"columns": [
+				{
+					"value": "rating_value",
+					"isExpression": false
+				},
+				{
+					"value": "id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "metadata_rating_value_id_idx",
 			"entityType": "indexes",
 			"table": "metadata"
 		},

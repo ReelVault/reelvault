@@ -17,6 +17,16 @@ async function insertMovie(title: string): Promise<string> {
 	return row.id;
 }
 
+async function storedRatingValue(metadataId: string): Promise<number | null> {
+	const [row] = await db
+		.client()
+		.select({ value: schema.metadata.ratingValue })
+		.from(schema.metadata)
+		.where(eq(schema.metadata.id, metadataId));
+
+	return row?.value ?? null;
+}
+
 async function insertCollection(name: string): Promise<string> {
 	const [row] = await db
 		.client()
@@ -52,4 +62,19 @@ test("a merge moves the source's collections onto the target, keeps the target's
 
 	const sourceRow = await client.select({ id: schema.metadata.id }).from(schema.metadata).where(eq(schema.metadata.id, source));
 	expect(sourceRow).toEqual([]);
+});
+
+test("a merge recomputes the target's rating summary after deleting the source", async () => {
+	const client = db.client();
+	const target = await insertMovie("Target");
+	const source = await insertMovie("Source");
+	await client.insert(schema.metadataRatings).values([
+		{ metadataId: target, source: "imdb", value: 8, maxValue: 10, votes: 100 },
+		{ metadataId: source, source: "imdb", value: 2, maxValue: 10, votes: 10 },
+	]);
+	await db.sqlite().run("UPDATE metadata SET rating_value = 3 WHERE id = ?", [target]);
+
+	await metadataMergeRepository.merge(target, source, "movie");
+
+	expect(await storedRatingValue(target)).toBe(8);
 });
