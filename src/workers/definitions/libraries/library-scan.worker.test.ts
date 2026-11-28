@@ -188,6 +188,41 @@ describe("library scan application task", () => {
 	});
 });
 
+describe("library scan bulk notification", () => {
+	test("reports the whole disk diff to the notification gate in one call", async () => {
+		const { dependencies } = createHarness({
+			scanResult: {
+				filePaths: ["/media/a.mkv", "/media/b.mkv", "/media/c.mkv"],
+				newFilePaths: ["/media/a.mkv", "/media/b.mkv", "/media/c.mkv"],
+				changedMediaFileIds: ["media-1", "media-2"],
+				removedFilePaths: [],
+			},
+		});
+		const notices: Array<{
+			libraryId: string;
+			libraryTitle?: string | undefined;
+			newFilePaths: readonly string[];
+			changedMediaFileIds: readonly string[];
+		}> = [];
+		dependencies.notifyLibraryChanges = (input) => {
+			notices.push(input);
+
+			return Promise.resolve();
+		};
+
+		await scanLibraryTask({ libraryId: "library-1" }, { correlationId: "scan-bulk" }, dependencies);
+
+		expect(notices).toEqual([
+			{
+				libraryId: "library-1",
+				libraryTitle: "Movies",
+				newFilePaths: ["/media/a.mkv", "/media/b.mkv", "/media/c.mkv"],
+				changedMediaFileIds: ["media-1", "media-2"],
+			},
+		]);
+	});
+});
+
 describe("library scan removals and interruption", () => {
 	test("reports the files the scan removed", async () => {
 		const { dependencies } = createHarness({

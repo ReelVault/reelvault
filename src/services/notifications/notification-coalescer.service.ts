@@ -1,0 +1,74 @@
+import { MemoryCache } from "@/utils/memory.cache";
+import {
+	DEFAULT_COALESCE_GROUP,
+	DIGEST_SAMPLE_LIMIT,
+	MAX_COALESCER_ITEMS_PER_KEY,
+	MAX_COALESCER_KEYS,
+	NOTIFICATION_QUIET_WINDOW_MS,
+} from "./notification-coalescer.constants";
+import type { CoalesceItem, CoalesceOutcome } from "./notification-coalescer.types";
+
+/**
+ * Server-side gate for bulk notification sources. One idempotency key (a scan, a
+ * show) owns one quiet window; an item key already reported in that window is
+ * dropped. Fresh items are coalesced into one delivery: the original single
+ * event when exactly one item changed, otherwise a digest with counts + sample.
+ *
+ * Both dimensions are bounded: keys by LRU/TTL, items per key by a hard ceiling.
+ */
+export class NotificationCoalescer {
+	private readonly recent = new MemoryCache<Set<string>>({
+		ttlMs: NOTIFICATION_QUIET_WINDOW_MS,
+		maxSize: MAX_COALESCER_KEYS,
+		name: "notifications.coalescer",
+	});
+
+	/** Remembered keys — observable so a flood cannot grow the gate without bound. */
+	get keyCount(): number {
+		return this.recent.size;
+	}
+
+	/** Remembered item keys for one idempotency key. */
+	itemCount(idempotencyKey: string): number {
+		return this.recent.get(idempotencyKey)?.size ?? 0;
+	}
+
+	clear(): void {
+		this.recent.clear();
+	}
+
+	coalesce(idempotencyKey: string, items: readonly CoalesceItem[]): CoalesceOutcome {
+		const seen = this.recent.get(idempotencyKey) ?? new Set<string>();
+		const fresh: CoalesceItem[] = [];
+		for (const item of items) {
+			if (seen.has(item.itemKey)) continue;
+			if (seen.size >= MAX_COALESCER_ITEMS_PER_KEY) break;
+			seen.add(item.itemKey);
+			fresh.push(item);
+		}
+		this.recent.set(idempotencyKey, seen);
+
+		const [first] = fresh;
+		if (!first) return { status: "suppressed" };
+		if (fresh.length === 1) return { status: "single", item: first };
+
+		const counts: Record<string, number> = {};
+		for (const item of fresh) {
+			const group = item.group ?? DEFAULT_COALESCE_GROUP;
+			counts[group] = (counts[group] ?? 0) + 1;
+		}
+
+		return {
+			status: "digest",
+			count: fresh.length,
+			counts,
+			sample: fresh.slice(0, DIGEST_SAMPLE_LIMIT).map((item) => item.label),
+		};
+	}
+}
+
+export function createNotificationCoalescer(): NotificationCoalescer {
+	return new NotificationCoalescer();
+}
+
+export const notificationCoalescer = new NotificationCoalescer();

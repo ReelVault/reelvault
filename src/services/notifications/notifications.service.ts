@@ -16,6 +16,8 @@ import { MemoryCache } from "@/utils/memory.cache";
 import { detach, detachCatching } from "@/utils/promise.utils";
 import { invalidateProfileResponseBodies, invalidateResponseBodies } from "@/utils/response-body.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
+import { notificationCoalescer } from "./notification-coalescer.service";
+import type { CoalesceItem } from "./notification-coalescer.types";
 import { parseMutedNotificationTypes } from "./notification-mute.utils";
 
 // Clients poll unread-count on an interval; a short TTL absorbs the poll storm
@@ -30,6 +32,11 @@ const unreadCountCache = new MemoryCache<number>({
 
 function unreadCountKey(userId: string, profileId?: string): string {
 	return profileId ? `${userId}:${profileId}` : userId;
+}
+
+/** Stable, human-readable digest sample entry, e.g. `S01E02`. */
+function episodeLabel(season: number, episode: number): string {
+	return `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`;
 }
 
 /** The one created-notification shape the plugin bus, delivery channels and realtime derive from. */
@@ -302,65 +309,123 @@ class NotificationsService {
 		episodeNumber: number;
 		episodeTitle?: string | undefined;
 	}): Promise<void> {
-		await runSafely(this, "notifyNewEpisode", async () => {
+		await this.notifyNewEpisodes({
+			metadataId: input.metadataId,
+			showTitle: input.showTitle,
+			episodes: [{ seasonNumber: input.seasonNumber, episodeNumber: input.episodeNumber, episodeTitle: input.episodeTitle }],
+		});
+	}
+
+	/** One notification for a single new episode; one digest when a scan adds many episodes of a show. */
+	async notifyNewEpisodes(input: {
+		metadataId: string;
+		showTitle: string;
+		episodes: ReadonlyArray<{ seasonNumber: number; episodeNumber: number; episodeTitle?: string | undefined }>;
+	}): Promise<void> {
+		await runSafely(this, "notifyNewEpisodes", async () => {
+			if (input.episodes.length === 0) return;
+
 			const [viewers, watchlistUsers] = await Promise.all([
 				playbackRepository.findViewerProfilesByMetadataId(input.metadataId),
 				watchlistRepository.findProfilesByMetadataId(input.metadataId),
 			]);
+			const recipients = [...collectRecipients([...viewers, ...watchlistUsers]).values()];
+			if (recipients.length === 0) return;
 
-			const recipients = collectRecipients([...viewers, ...watchlistUsers]);
+			const candidates: CoalesceItem[] = input.episodes.map((episode) => ({
+				itemKey: `${episode.seasonNumber}:${episode.episodeNumber}`,
+				label: episodeLabel(episode.seasonNumber, episode.episodeNumber),
+			}));
+			const outcome = notificationCoalescer.coalesce(`new_episode:${input.metadataId}`, candidates);
+			if (outcome.status === "suppressed") return;
 
-			const recipientList = [...recipients.values()];
-			if (recipientList.length > 0) {
-				const now = new Date();
-				const items = recipientList.map((recipient) => ({
-					userId: recipient.userId,
-					profileId: recipient.profileId,
-					type: "new_episode" as const,
-					// Text is rendered by the frontend from `type` + `data`; the server
-					// persists only a stable key and the interpolation values.
+			if (outcome.status === "single") {
+				const episode = input.episodes[0];
+				if (!episode) return;
+				await this.createForRecipients(recipients, {
+					type: "new_episode",
 					title: "notification.new_episode",
-					message: null,
 					link: `/details/${input.metadataId}`,
 					data: {
 						metadataId: input.metadataId,
-						seasonNumber: input.seasonNumber,
-						episodeNumber: input.episodeNumber,
+						seasonNumber: episode.seasonNumber,
+						episodeNumber: episode.episodeNumber,
 						showTitle: input.showTitle,
-						episodeTitle: input.episodeTitle ?? null,
+						episodeTitle: episode.episodeTitle ?? null,
 					},
-					createdAt: now,
-					updatedAt: now,
-				}));
-				const ids = await notificationsRepository.createBatch(items);
-				for (const recipient of recipientList) {
-					this.invalidateFor(recipient.userId, recipient.profileId);
-				}
+				});
 
-				for (let i = 0; i < ids.length; i++) {
-					const recipient = recipientList[i];
-					const notifId = ids[i];
-					if (!(recipient && notifId)) continue;
-
-					const title = items[i]?.title ?? "notification.new_episode";
-					const link = `/details/${input.metadataId}`;
-					this.emitNotificationCreated({
-						id: notifId,
-						userId: recipient.userId,
-						profileId: recipient.profileId,
-						type: "new_episode",
-						title,
-						message: null,
-						link,
-						data: items[i]?.data ?? {},
-					});
-					this.sendRealtimeCreated(
-						{ userId: recipient.userId, profileId: recipient.profileId, type: "new_episode" },
-						{ id: notifId, userId: recipient.userId, profileId: recipient.profileId, type: "new_episode", title, message: null, link },
-					);
-				}
+				return;
 			}
+
+			await this.createForRecipients(recipients, {
+				type: "new_episode_digest",
+				title: "notification.new_episode_digest",
+				link: `/details/${input.metadataId}`,
+				data: {
+					code: "notification.new_episode_digest",
+					metadataId: input.metadataId,
+					showTitle: input.showTitle,
+					count: outcome.count,
+					counts: outcome.counts,
+					sample: outcome.sample,
+				},
+			});
 		});
+	}
+
+	/** Stores one notification per recipient and emits exactly the same live events for singles and digests. */
+	private async createForRecipients(
+		recipients: Array<{ userId: string; profileId: string }>,
+		notification: { type: string; title: string; link: string; data: Record<string, unknown> },
+	): Promise<void> {
+		const now = new Date();
+		const items = recipients.map((recipient) => ({
+			userId: recipient.userId,
+			profileId: recipient.profileId,
+			type: notification.type,
+			// Text is rendered by the frontend from `type` + `data`; the server
+			// persists only a stable key and the interpolation values.
+			title: notification.title,
+			message: null,
+			link: notification.link,
+			data: notification.data,
+			createdAt: now,
+			updatedAt: now,
+		}));
+		const ids = await notificationsRepository.createBatch(items);
+		for (const recipient of recipients) {
+			this.invalidateFor(recipient.userId, recipient.profileId);
+		}
+
+		for (let i = 0; i < ids.length; i++) {
+			const recipient = recipients[i];
+			const notifId = ids[i];
+			if (!(recipient && notifId)) continue;
+
+			this.emitNotificationCreated({
+				id: notifId,
+				userId: recipient.userId,
+				profileId: recipient.profileId,
+				type: notification.type,
+				title: notification.title,
+				message: null,
+				link: notification.link,
+				data: notification.data,
+			});
+			this.sendRealtimeCreated(
+				{ userId: recipient.userId, profileId: recipient.profileId, type: notification.type },
+				{
+					id: notifId,
+					userId: recipient.userId,
+					profileId: recipient.profileId,
+					type: notification.type,
+					title: notification.title,
+					message: null,
+					link: notification.link,
+				},
+			);
+		}
 	}
 
 	/**

@@ -13,12 +13,14 @@ import {
 	selectNotifications,
 } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { notificationCoalescer } from "./notification-coalescer.service";
 import { notificationsService, reportChannelFailureToAdministrators } from "./notifications.service";
 
 const db = useTestDatabase();
 const stubs: MethodStub[] = [];
 
 beforeEach(async () => {
+	notificationCoalescer.clear();
 	await insertUsers(db.client(), [
 		{ id: "user-1", name: "Viewer", email: "viewer@example.com", emailVerified: true },
 		{ id: "admin-1", name: "Admin", email: "admin@example.com", emailVerified: true, role: "admin" },
@@ -62,6 +64,60 @@ describe("notificationsService new episode batch", () => {
 		expect(getCachedResponseBody(key)).toBeUndefined();
 		expect(await storedNotifications()).toEqual([
 			expect.objectContaining({ userId: "user-1", profileId: "profile-1", type: "new_episode" }),
+		]);
+	});
+
+	test("coalesces one hundred new episodes into one digest notification", async () => {
+		await insertMetadata(db.client(), {
+			id: "meta-bulk",
+			stableKey: "meta-bulk",
+			title: "Bulk Show",
+			type: "tv_show",
+			releaseDate: "2020-01-01",
+		});
+		await insertWatchlist(db.client(), { profileId: "profile-1", metadataId: "meta-bulk" });
+
+		await notificationsService.notifyNewEpisodes({
+			metadataId: "meta-bulk",
+			showTitle: "Bulk Show",
+			episodes: Array.from({ length: 100 }, (_, index) => ({ seasonNumber: 1, episodeNumber: index + 1 })),
+		});
+
+		const rows = await storedNotifications();
+		expect(rows).toHaveLength(1);
+		expect(rows[0]).toMatchObject({
+			userId: "user-1",
+			profileId: "profile-1",
+			type: "new_episode_digest",
+			title: "notification.new_episode_digest",
+			link: "/details/meta-bulk",
+			data: {
+				code: "notification.new_episode_digest",
+				metadataId: "meta-bulk",
+				showTitle: "Bulk Show",
+				count: 100,
+				counts: { items: 100 },
+				sample: ["S01E01", "S01E02", "S01E03", "S01E04", "S01E05"],
+			},
+		});
+	});
+
+	test("suppresses a repeated new episode inside the quiet window", async () => {
+		await insertMetadata(db.client(), {
+			id: "meta-repeat",
+			stableKey: "meta-repeat",
+			title: "Repeat Show",
+			type: "tv_show",
+			releaseDate: "2020-01-01",
+		});
+		await insertWatchlist(db.client(), { profileId: "profile-1", metadataId: "meta-repeat" });
+		const episode = { metadataId: "meta-repeat", showTitle: "Repeat Show", seasonNumber: 2, episodeNumber: 4 };
+
+		await notificationsService.notifyNewEpisode(episode);
+		await notificationsService.notifyNewEpisode(episode);
+
+		expect(await storedNotifications()).toEqual([
+			expect.objectContaining({ type: "new_episode", data: expect.objectContaining({ seasonNumber: 2, episodeNumber: 4 }) }),
 		]);
 	});
 });

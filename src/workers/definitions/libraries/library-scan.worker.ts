@@ -10,6 +10,7 @@ import { scanFindingsRepository } from "@/repositories/scan-findings.repository"
 import { type ScanCheckpoint, scanStateRepository } from "@/repositories/scan-state.repository";
 import { buildLibraryScanDedupeKey } from "@/services/libraries/scans/scan-dedupe.utils";
 import { mediaFileRefreshService } from "@/services/media/media-files/refresh-media-file.operation";
+import { type LibraryChangeInput, libraryChangeNotificationService } from "@/services/notifications/library-change-notification.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { KeyedMutex } from "@/utils/concurrency.utils";
@@ -63,6 +64,8 @@ export interface LibraryScanTaskDependencies {
 	emitScanCompleted(input: { libraryId: string; scanId: string; errors: number; correlationId: string }): void;
 	/** Pushes `library:scan:completed` to connected realtime clients (web/mobile UIs invalidate their catalog caches). */
 	notifyScanCompleted(input: { libraryId: string; libraryTitle?: string }): void;
+	/** Reports the whole disk diff to the notification gate as one bulk event. */
+	notifyLibraryChanges?(input: LibraryChangeInput): Promise<void>;
 	/**
 	 * Interrupted-scan checkpoint: written during the enqueue phase and read on
 	 * the next scan only to detect the interruption (and surface the pending
@@ -92,6 +95,7 @@ const defaultDependencies: LibraryScanTaskDependencies = {
 	publishScanStarted: (input) => pluginEventBus.publish("library.scan.started", input),
 	emitScanCompleted: (input) => pluginEventBus.publish("library.scan.completed", input),
 	notifyScanCompleted: (input) => realtimeService.broadcast("library:scan:completed", input),
+	notifyLibraryChanges: (input) => libraryChangeNotificationService.notifyChanges(input),
 	loadCheckpoint: (libraryId) => scanStateRepository.get(libraryId),
 	saveCheckpoint: (libraryId, checkpoint) => scanStateRepository.set(libraryId, checkpoint),
 	updateCheckpointCursors: (libraryId, cursors) => scanStateRepository.setCursors(libraryId, cursors),
@@ -351,12 +355,18 @@ async function runScanLibraryTask(
 		const libraryType = mapLibraryType(library.type);
 
 		const state = await resolveScanWorkload(data, { libraryType, pathsToScan, pathsSignature }, context, dependencies);
-		// awaits: sequential — the enqueue steps run in order, and the checkpoint goes only after all of them
+		// awaits: sequential — the enqueue steps run in order; the digest is reported only after the checkpoint is cleared
 		await enqueueIngestWork(state, data, libraryType, { taskScheduling, context, dependencies });
 		await enqueueRefreshWork(state, data, taskScheduling, context, dependencies);
 
 		// Everything enqueued — the checkpoint has served its purpose.
 		await dependencies.deleteCheckpoint(data.libraryId);
+		await dependencies.notifyLibraryChanges?.({
+			libraryId: data.libraryId,
+			libraryTitle: library.name,
+			newFilePaths: state.newFilePaths,
+			changedMediaFileIds: state.changedMediaFileIds,
+		});
 		dependencies.emitScanCompleted({ libraryId: data.libraryId, scanId: operationId, errors: 0, correlationId: operationId });
 		dependencies.notifyScanCompleted({ libraryId: data.libraryId, libraryTitle: library.name });
 		const result = {
