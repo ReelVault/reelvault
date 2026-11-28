@@ -1,5 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { decidePlaybackMode } from "./playback-decision.resolver";
+
+afterEach(() => systemSettingsStore.clearRuntimeValues());
 
 describe("streaming quality decision", () => {
 	test("keeps the selected audio stream index in the playback decision", () => {
@@ -297,5 +300,62 @@ describe("network quality profiles", () => {
 
 		expect(decision.videoBitrateKbps).toBe(2500);
 		expect(decision.reasons?.video.code).toBe("video.transcode");
+	});
+});
+
+describe("bitrate limit reason code", () => {
+	test("a server bitrate cap reports the dedicated code and its limit", () => {
+		systemSettingsStore.setRuntimeValue("stream.maxPerStreamBandwidthKbps", 2500);
+
+		const decision = decidePlaybackMode(
+			{ videoCodec: "h264", audioCodec: "aac", bitRate: 8_000_000 },
+			{ videoCodecs: ["h264"], audioCodecs: ["aac"] },
+		);
+
+		expect(decision.videoBitrateKbps).toBe(2500);
+		expect(decision.reasons?.video.code).toBe("video.bitrate_limit");
+		expect(decision.reasons?.video.params).toMatchObject({ bitrateKbps: 2500, limitKbps: 2500 });
+	});
+
+	test("a server bitrate cap on HDR content reports the cap instead of an HDR reason", () => {
+		systemSettingsStore.setRuntimeValue("stream.maxPerStreamBandwidthKbps", 2500);
+
+		const decision = decidePlaybackMode(
+			{
+				videoCodec: "hevc",
+				audioCodec: "aac",
+				videoPixelFormat: "yuv420p10le",
+				videoColorTransfer: "smpte2084",
+				bitRate: 40_000_000,
+			},
+			{ videoCodecs: ["h265", "h265-10bit"], audioCodecs: ["aac"], hdrTransfers: ["smpte2084"] },
+		);
+
+		expect(decision.reasons?.video.code).toBe("video.bitrate_limit");
+		expect(decision.tonemap).toBe(true);
+	});
+
+	test("a client-requested bitrate keeps the generic transcode reason", () => {
+		const decision = decidePlaybackMode(
+			{ videoCodec: "h264", audioCodec: "aac", bitRate: 8_000_000 },
+			{ videoCodecs: ["h264"], audioCodecs: ["aac"], maxBitrate: 2500 },
+		);
+
+		expect(decision.videoBitrateKbps).toBe(2500);
+		expect(decision.reasons?.video.code).toBe("video.transcode");
+	});
+
+	test("a network profile downgrade keeps its own reason under a server cap", () => {
+		systemSettingsStore.setRuntimeValue("stream.maxPerStreamBandwidthKbps", 6000);
+
+		const decision = decidePlaybackMode(
+			{ videoCodec: "h264", audioCodec: "aac", bitRate: 8_000_000 },
+			{ videoCodecs: ["h264"], audioCodecs: ["aac"] },
+			undefined,
+			{ qualityProfile: { name: "wan", bitrateKbps: 2500 } },
+		);
+
+		expect(decision.videoBitrateKbps).toBe(2500);
+		expect(decision.reasons?.video.code).toBe("video.quality_profile_downgrade");
 	});
 });

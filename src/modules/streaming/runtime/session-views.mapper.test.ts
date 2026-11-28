@@ -18,6 +18,20 @@ function createSession() {
 }
 
 describe("session diagnostics view", () => {
+	test("exposes the bitrate-limit reason code to diagnostics clients", () => {
+		const session = createSession();
+		session.decision = createMockPlaybackDecision({
+			reasons: {
+				video: { code: "video.bitrate_limit", params: { bitrateKbps: 2500, limitKbps: 2500 } },
+				audio: { code: "audio.copy" },
+			},
+		});
+
+		const diagnostics = buildSessionDiagnostics(session, { hwaccel: SOFTWARE_HWACCEL, toneMapMethod: "none" });
+
+		expect(diagnostics.reasons.video).toEqual({ code: "video.bitrate_limit", params: { bitrateKbps: 2500, limitKbps: 2500 } });
+	});
+
 	test("reports encode seconds to two decimals and tonemapping as negotiated", () => {
 		const session = createSession();
 		session.transcodePositionMs = 12_345;

@@ -123,6 +123,7 @@ interface VideoReasonInput {
 	videoBitrateKbps: number | undefined;
 	toneMapAvailable: boolean;
 	profileDowngrade: ProfileDowngrade | null;
+	bitrateLimitKbps: number | null;
 }
 
 function videoReasonPart({
@@ -133,6 +134,7 @@ function videoReasonPart({
 	videoBitrateKbps,
 	toneMapAvailable,
 	profileDowngrade,
+	bitrateLimitKbps,
 }: VideoReasonInput): PlaybackReasonPart {
 	if (!videoTranscode) return { code: "video.copy", params: { codec: videoCodec } };
 
@@ -145,6 +147,13 @@ function videoReasonPart({
 				profile: profileDowngrade.profile,
 				limitKbps: profileDowngrade.limitKbps,
 			},
+		};
+	}
+
+	if (bitrateLimitKbps !== null) {
+		return {
+			code: "video.bitrate_limit",
+			params: { codec: videoCodec, bitrateKbps: videoBitrateKbps ?? null, limitKbps: bitrateLimitKbps },
 		};
 	}
 
@@ -162,6 +171,7 @@ interface BitratePlan {
 	effectiveBitrateKbps: number | undefined;
 	bandwidthCappedReason: string | null;
 	profileDowngrade: ProfileDowngrade | null;
+	bitrateLimitKbps: number | null;
 }
 
 function planBitrate(
@@ -170,7 +180,12 @@ function planBitrate(
 	serverPerStreamLimit: number,
 	qualityProfile: QualityProfile | undefined,
 ): BitratePlan {
-	const noCap: BitratePlan = { effectiveBitrateKbps: undefined, bandwidthCappedReason: null, profileDowngrade: null };
+	const noCap: BitratePlan = {
+		effectiveBitrateKbps: undefined,
+		bandwidthCappedReason: null,
+		profileDowngrade: null,
+		bitrateLimitKbps: null,
+	};
 	const profileCap = qualityProfile?.bitrateKbps ?? 0;
 	// The network profile owns the ceiling only when it is stricter than the
 	// server limit — a looser profile must not raise the server's cap.
@@ -189,7 +204,7 @@ function planBitrate(
 		let profileDowngrade = downgrade();
 		if (profileDowngrade && profileCap >= clientRequestedBitrate) profileDowngrade = null;
 
-		return { effectiveBitrateKbps, bandwidthCappedReason: null, profileDowngrade };
+		return { effectiveBitrateKbps, bandwidthCappedReason: null, profileDowngrade, bitrateLimitKbps: null };
 	}
 
 	if (limit > 0 && sourceBitrateKbps && sourceBitrateKbps > limit) {
@@ -199,6 +214,7 @@ function planBitrate(
 				? null
 				: `source bitrate (${sourceBitrateKbps}kbps) exceeds server bandwidth limit (${serverPerStreamLimit}kbps)`,
 			profileDowngrade: downgrade(),
+			bitrateLimitKbps: profileIsBinding ? null : serverPerStreamLimit,
 		};
 	}
 
@@ -233,6 +249,7 @@ interface TranscodeInput extends PlanInput {
 	videoBitrateKbps: number | undefined;
 	bandwidthCappedReason: string | null;
 	profileDowngrade: ProfileDowngrade | null;
+	bitrateLimitKbps: number | null;
 	toneMapAvailable: boolean;
 }
 
@@ -275,6 +292,7 @@ function transcodeDecision(input: TranscodeInput): PlaybackDecision {
 		videoBitrateKbps,
 		bandwidthCappedReason,
 		profileDowngrade,
+		bitrateLimitKbps,
 		toneMapAvailable,
 	} = input;
 	const displayVideoCodec = videoCodec ?? "?";
@@ -301,6 +319,7 @@ function transcodeDecision(input: TranscodeInput): PlaybackDecision {
 		videoBitrateKbps,
 		toneMapAvailable: tonemap,
 		profileDowngrade,
+		bitrateLimitKbps,
 	});
 	const audioReasonPart: PlaybackReasonPart = audioTranscode
 		? { code: "audio.transcode", params: { codec: audioCodec } }
@@ -352,6 +371,7 @@ export function decidePlaybackMode(
 		effectiveBitrateKbps: videoBitrateKbps,
 		bandwidthCappedReason,
 		profileDowngrade,
+		bitrateLimitKbps,
 	} = planBitrate(clientRequestedBitrate, sourceBitrateKbps, serverPerStreamLimit, qualityProfile);
 	const plan: PlanInput = { file, audioStreamIndex, videoCodec, audioCodec, video };
 
@@ -359,7 +379,15 @@ export function decidePlaybackMode(
 	if (video.videoOk && !audioTranscode && !videoBitrateKbps) {
 		decision = directStreamDecision(plan);
 	} else {
-		decision = transcodeDecision({ ...plan, audioTranscode, videoBitrateKbps, bandwidthCappedReason, profileDowngrade, toneMapAvailable });
+		decision = transcodeDecision({
+			...plan,
+			audioTranscode,
+			videoBitrateKbps,
+			bandwidthCappedReason,
+			profileDowngrade,
+			bitrateLimitKbps,
+			toneMapAvailable,
+		});
 	}
 
 	return {
