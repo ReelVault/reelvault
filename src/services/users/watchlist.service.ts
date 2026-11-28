@@ -35,13 +35,16 @@ class WatchlistService {
 	): Promise<PaginatedResponse<SelectFields<Watchlist, F>> | PaginatedResponse<HydratedWatchlistItem>> {
 		return await runSafely(this, "getAll", async () => {
 			assertProfileId(profileId);
-			const { hydrate, fields, ...pageQuery } = query ?? {};
+			const { hydrate, fields, watched: clientWatched, ...pageQuery } = query ?? {};
 			// Hydration returns full watchlist rows plus their metadata cards; a field
 			// projection would drop `profileId`/`updatedAt`, which the hydrated
 			// response schema requires — so `fields` is ignored in that mode.
+			// `watched` is rebound to the viewer profile here: a query-string profileId
+			// (or a second profile's watched state) can never steer this filter.
 			const page = await watchlistRepository.findPage({
 				...pageQuery,
 				...(hydrate || fields === undefined ? {} : { fields }),
+				...(clientWatched === undefined ? {} : { watched: { profileId, watched: clientWatched } }),
 				profileId,
 			});
 			if (!hydrate || page.data.length === 0) return page;

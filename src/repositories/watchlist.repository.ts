@@ -1,23 +1,88 @@
 import type { WatchlistFilters, WatchlistSorting } from "@reelvault/sdk/common";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, exists, inArray, notExists, type SQL, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { filterEquals } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
+import {
+	filterEquals,
+	filterGte,
+	filterLte,
+	filterM2M,
+	parseCommaSeparated,
+} from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { definePagedFind } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
+import { titleMatchFilter } from "@/repositories/metadata-filters.utils";
+import { coerceBoolean } from "@/utils/type.utils";
 
 const watchlist = defineTableAccess("watchlist", {
 	primaryKeyColumn: "id",
 });
 
-const watchlistQueryMap: QueryMap<WatchlistFilters, WatchlistSorting> = {
+/** `watched` is scoped to the viewer profile; the query-string value never carries a profile id. */
+export type WatchlistRepositoryFilters = Omit<WatchlistFilters, "watched"> & {
+	watched?: { profileId: string; watched: NonNullable<WatchlistFilters["watched"]> } | undefined;
+};
+
+/** Correlated metadata probe: every catalog filter stays usable by COUNT without a join. */
+function metadataMatches(condition: SQL): SQL {
+	return exists(
+		databaseFactory
+			.getClient()
+			.select({ one: sql`1` })
+			.from(schema.metadata)
+			.where(and(eq(schema.metadata.id, watchlist.table.metadataId), condition)),
+	);
+}
+
+function watchedMatches({ profileId, watched }: { profileId: string; watched: boolean | string }): SQL {
+	const probe = databaseFactory
+		.getClient()
+		.select({ one: sql`1` })
+		.from(schema.mediaFiles)
+		.innerJoin(schema.playbackProgress, eq(schema.playbackProgress.mediaFileId, schema.mediaFiles.id))
+		.where(
+			and(
+				eq(schema.mediaFiles.metadataId, watchlist.table.metadataId),
+				eq(schema.playbackProgress.profileId, profileId),
+				eq(schema.playbackProgress.completed, true),
+			),
+		);
+
+	return coerceBoolean(watched) ? exists(probe) : notExists(probe);
+}
+
+export const watchlistQueryMap: QueryMap<WatchlistRepositoryFilters, WatchlistSorting> = {
 	filters: {
 		profileId: (value: string) => filterEquals(schema.watchlist.profileId, value),
 		metadataId: (value: string) => filterEquals(schema.watchlist.metadataId, value),
+		q: (value: string) => {
+			const term = value.trim();
+			return metadataMatches(term ? titleMatchFilter(term, "contains-or-id") : sql`1 = 0`);
+		},
+		type: (value: "movie" | "tv_show") => metadataMatches(eq(schema.metadata.type, value)),
+		libraryIds: (value: string) =>
+			filterM2M(
+				watchlist.table.metadataId,
+				parseCommaSeparated(value),
+				schema.mediaFiles,
+				schema.mediaFiles.metadataId,
+				schema.mediaFiles.libraryId,
+			),
+		genreIds: (value: string) =>
+			filterM2M(
+				watchlist.table.metadataId,
+				parseCommaSeparated(value),
+				schema.metadataGenres,
+				schema.metadataGenres.metadataId,
+				schema.metadataGenres.genreId,
+			),
+		yearFrom: (value: number) => metadataMatches(filterGte(schema.metadata.releaseDate, `${value}-01-01`)),
+		yearTo: (value: number) => metadataMatches(filterLte(schema.metadata.releaseDate, `${value}-12-31`)),
+		watched: ({ profileId, watched }) => watchedMatches({ profileId, watched }),
 	},
 	orderBy: {
 		createdAt: schema.watchlist.createdAt,

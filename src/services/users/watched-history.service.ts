@@ -2,14 +2,19 @@ import type {
 	CreateWatchedHistory,
 	CursorPaginatedResponse,
 	CursorPaginationQuery,
+	FieldsQuery,
 	GenreDistribution,
 	InsightsRange,
 	ProfileInsights,
+	SelectFields,
 	TopWatchedMedia,
+	WatchedHistoryFilters,
+	WatchedHistorySorting,
 	WatchedHistoryWithRelations,
 	WrappedInsights,
 } from "@reelvault/sdk/common";
 import { DAY } from "@/config/server/server.constants";
+import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { buildHourlyHeatmap, recentDayKeys } from "@/repositories/watched-history/analytics.utils";
 import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
@@ -44,14 +49,17 @@ export const watchedHistoryService = {
 		}
 	},
 
-	async getAll(
-		query: CursorPaginationQuery & { sortBy?: "watchedAt" | "createdAt"; sortOrder?: "asc" | "desc" },
+	async getAll<F extends string>(
+		query: CursorPaginationQuery & FieldsQuery<F> & WatchedHistoryFilters & WatchedHistorySorting,
 		profileId?: string,
-	): Promise<CursorPaginatedResponse<WatchedHistoryWithRelations>> {
+	): Promise<CursorPaginatedResponse<SelectFields<WatchedHistoryWithRelations, F>>> {
 		return await runSafely(watchedHistoryService, "getAll", async () => {
 			assertProfileId(profileId);
 
-			return await watchedHistoryRepository.findPage(profileId, query);
+			const page = await watchedHistoryRepository.findPage(profileId, query);
+			const fields = parseFields({ fields: query.fields });
+
+			return { ...page, data: page.data.map((row) => applyFields(row, fields)) };
 		});
 	},
 

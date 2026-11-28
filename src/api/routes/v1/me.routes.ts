@@ -15,6 +15,7 @@ import {
 	UserRatingFiltersSchema,
 	UserRatingSchema,
 	UserRatingSortingSchema,
+	WatchedHistoryFiltersSchema,
 	WatchedHistorySortingSchema,
 	WatchedHistoryWithRelationsSchema,
 	WatchlistBulkBodySchema,
@@ -36,8 +37,8 @@ import { rateLimitMiddleware } from "@/api/middleware/rate-limit.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
 import {
 	ClampedNumeric,
-	CursorPaginationSchema,
 	commonModel,
+	cursorListQuerySchema,
 	FieldsSchema,
 	listQuerySchema,
 	PaginatedResponseSchema,
@@ -86,7 +87,8 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		"me.watchStatuses.response": WatchStatusesResponseSchema,
 
 		"me.watchedHistory.schema": WatchedHistoryWithRelationsSchema,
-		"me.watchedHistory.paginated.schema": PaginatedResponseSchema(WatchedHistoryWithRelationsSchema),
+		// Field projections omit properties at any depth, so the list item is deep-partial.
+		"me.watchedHistory.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(WatchedHistoryWithRelationsSchema)),
 		"me.watchedHistory.sync.body": CreateWatchedHistorySchema,
 		"me.watchedHistory.isWatched.response": t.Object({ watched: t.Boolean() }),
 
@@ -316,10 +318,13 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 
 	// --- WATCHED HISTORY ---
 	.get("/watched-history", async ({ query, profile }) => await watchedHistoryService.getAll(query, requireProfileId(profile)), {
-		query: t.Composite([CursorPaginationSchema, WatchedHistorySortingSchema]),
+		query: cursorListQuerySchema({ filters: WatchedHistoryFiltersSchema, sorting: WatchedHistorySortingSchema }),
 		response: { ...ROUTE_ERRORS.AUTH, 200: "me.watchedHistory.paginated.schema" },
 		...cached({ maxAge: 10, private: true }),
-		detail: { description: "Retrieve watched history for the active profile." },
+		detail: {
+			description:
+				"Retrieve filtered watched history for the active profile. Supports title search, title/library/type filters, completion and watched-at ranges, field projection and keyset pagination.",
+		},
 	})
 	.post("/watched-history", async ({ body, profile }) => await watchedHistoryService.sync(body, requireProfileId(profile)), {
 		body: "me.watchedHistory.sync.body",
