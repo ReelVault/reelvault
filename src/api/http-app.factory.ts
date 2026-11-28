@@ -63,7 +63,19 @@ export function createHttpApp(): HttpApp {
 					"x-client-shell",
 				],
 				// Browser clients need explicit access to these non-simple response headers.
-				exposeHeaders: ["ETag", "Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"],
+				exposeHeaders: [
+					"ETag",
+					"Retry-After",
+					"X-RateLimit-Limit",
+					"X-RateLimit-Remaining",
+					"X-RateLimit-Reset",
+					"X-Diagnostics-Version",
+					"X-Diagnostics-Entries",
+					"X-Diagnostics-Log-Lines",
+					"X-Diagnostics-Errors",
+					"X-Diagnostics-Bytes",
+					"X-Diagnostics-Generated-At",
+				],
 			}),
 		)
 		// Public API reference; OPENAPI_DOCS_ENABLED=false unregisters it entirely.
