@@ -30,6 +30,9 @@ export const subtitles = sqliteTable(
 		index("subtitles_media_file_idx").on(t.mediaFileId),
 		// Default subtitle list sorts by createdAt within a media file.
 		index("subtitles_media_file_created_idx").on(t.mediaFileId, t.createdAt),
+		// 1.4.0 subtitle-language probes carry media_file_id alongside the
+		// language they restrict on.
+		index("subtitles_language_media_file_idx").on(t.language, t.mediaFileId),
 		check("subtitles_type_check", sql`${t.type} IN ('external', 'embedded')`),
 		check(
 			"subtitles_source_check",

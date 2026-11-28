@@ -26,6 +26,9 @@ export const playbackProgress = sqliteTable(
 		// Continue-watching orders by updated_at with only profile_id equality —
 		// the (profile_id, completed, updated_at) index can't serve that ordering.
 		index("playback_progress_profile_updated_idx").on(t.profileId, t.updatedAt),
+		// The 1.4.0 watched/in-progress probe joins media files by profile and
+		// completion, carrying media_file_id so the join stays a covering seek.
+		index("playback_progress_profile_completed_media_idx").on(t.profileId, t.completed, t.mediaFileId),
 		check("playback_progress_values_check", sql`${t.position} >= 0 AND ${t.duration} >= 0`),
 	],
 );

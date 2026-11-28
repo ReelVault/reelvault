@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "80ef3e81-442f-4cd1-92ed-7bc392aa7564",
+	"id": "f6f940a7-d903-49d3-9514-549c07b0cf10",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -8313,6 +8313,96 @@
 		{
 			"columns": [
 				{
+					"value": "codec_name",
+					"isExpression": false
+				},
+				{
+					"value": "media_file_id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "media_file_audio_streams_codec_file_idx",
+			"entityType": "indexes",
+			"table": "media_file_audio_streams"
+		},
+		{
+			"columns": [
+				{
+					"value": "language",
+					"isExpression": false
+				},
+				{
+					"value": "media_file_id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "media_file_audio_streams_language_file_idx",
+			"entityType": "indexes",
+			"table": "media_file_audio_streams"
+		},
+		{
+			"columns": [
+				{
+					"value": "codec_name",
+					"isExpression": false
+				},
+				{
+					"value": "media_file_id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "media_file_video_streams_codec_file_idx",
+			"entityType": "indexes",
+			"table": "media_file_video_streams"
+		},
+		{
+			"columns": [
+				{
+					"value": "height",
+					"isExpression": false
+				},
+				{
+					"value": "media_file_id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "media_file_video_streams_height_file_idx",
+			"entityType": "indexes",
+			"table": "media_file_video_streams"
+		},
+		{
+			"columns": [
+				{
+					"value": "color_transfer",
+					"isExpression": false
+				},
+				{
+					"value": "media_file_id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "media_file_video_streams_color_transfer_file_idx",
+			"entityType": "indexes",
+			"table": "media_file_video_streams"
+		},
+		{
+			"columns": [
+				{
 					"value": "file_path",
 					"isExpression": false
 				}
@@ -8571,6 +8661,50 @@
 			"where": null,
 			"origin": "manual",
 			"name": "media_files_file_name_id_idx",
+			"entityType": "indexes",
+			"table": "media_files"
+		},
+		{
+			"columns": [
+				{
+					"value": "metadata_id",
+					"isExpression": false
+				},
+				{
+					"value": "duration",
+					"isExpression": false
+				},
+				{
+					"value": "id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "media_files_metadata_duration_id_idx",
+			"entityType": "indexes",
+			"table": "media_files"
+		},
+		{
+			"columns": [
+				{
+					"value": "metadata_id",
+					"isExpression": false
+				},
+				{
+					"value": "library_id",
+					"isExpression": false
+				},
+				{
+					"value": "id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "media_files_metadata_library_id_idx",
 			"entityType": "indexes",
 			"table": "media_files"
 		},
@@ -9131,6 +9265,102 @@
 		{
 			"columns": [
 				{
+					"value": "type",
+					"isExpression": false
+				},
+				{
+					"value": "release_date",
+					"isExpression": false
+				},
+				{
+					"value": "title",
+					"isExpression": false
+				},
+				{
+					"value": "id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "metadata_type_release_date_title_id_idx",
+			"entityType": "indexes",
+			"table": "metadata"
+		},
+		{
+			"columns": [
+				{
+					"value": "release_date",
+					"isExpression": false
+				},
+				{
+					"value": "title",
+					"isExpression": false
+				},
+				{
+					"value": "id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "metadata_release_date_title_id_idx",
+			"entityType": "indexes",
+			"table": "metadata"
+		},
+		{
+			"columns": [
+				{
+					"value": "type",
+					"isExpression": false
+				},
+				{
+					"value": "latest_media_created_at",
+					"isExpression": false
+				},
+				{
+					"value": "title",
+					"isExpression": false
+				},
+				{
+					"value": "id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "metadata_type_latest_media_title_id_idx",
+			"entityType": "indexes",
+			"table": "metadata"
+		},
+		{
+			"columns": [
+				{
+					"value": "latest_media_created_at",
+					"isExpression": false
+				},
+				{
+					"value": "title",
+					"isExpression": false
+				},
+				{
+					"value": "id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "metadata_latest_media_title_id_idx",
+			"entityType": "indexes",
+			"table": "metadata"
+		},
+		{
+			"columns": [
+				{
 					"value": "person_id",
 					"isExpression": false
 				},
@@ -9603,6 +9833,28 @@
 		{
 			"columns": [
 				{
+					"value": "profile_id",
+					"isExpression": false
+				},
+				{
+					"value": "completed",
+					"isExpression": false
+				},
+				{
+					"value": "media_file_id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "playback_progress_profile_completed_media_idx",
+			"entityType": "indexes",
+			"table": "playback_progress"
+		},
+		{
+			"columns": [
+				{
 					"value": "enabled",
 					"isExpression": false
 				}
@@ -9937,6 +10189,24 @@
 		{
 			"columns": [
 				{
+					"value": "language",
+					"isExpression": false
+				},
+				{
+					"value": "media_file_id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "subtitles_language_media_file_idx",
+			"entityType": "indexes",
+			"table": "subtitles"
+		},
+		{
+			"columns": [
+				{
 					"value": "started_at",
 					"isExpression": false
 				}
@@ -10013,6 +10283,28 @@
 			"where": null,
 			"origin": "manual",
 			"name": "user_ratings_profile_created_id_idx",
+			"entityType": "indexes",
+			"table": "user_ratings"
+		},
+		{
+			"columns": [
+				{
+					"value": "metadata_id",
+					"isExpression": false
+				},
+				{
+					"value": "profile_id",
+					"isExpression": false
+				},
+				{
+					"value": "rating",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "user_ratings_metadata_profile_rating_idx",
 			"entityType": "indexes",
 			"table": "user_ratings"
 		},

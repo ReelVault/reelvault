@@ -112,6 +112,13 @@ export const metadata = sqliteTable(
 		// B-tree (deep offset 6 ms → 29 ms); the full index leaves those pages on
 		// the sort-title index while still serving the rank as a covering seek.
 		index("metadata_type_latest_media_idx").on(t.type, t.latestMediaCreatedAt, t.id),
+		// 1.4.0 year/decade and added-date filters rank by (release_date or
+		// latest_media_created_at, title, id). The old single-column indexes left
+		// the title/id part of that ORDER BY to a temp B-tree.
+		index("metadata_type_release_date_title_id_idx").on(t.type, t.releaseDate, t.title, t.id),
+		index("metadata_release_date_title_id_idx").on(t.releaseDate, t.title, t.id),
+		index("metadata_type_latest_media_title_id_idx").on(t.type, t.latestMediaCreatedAt, t.title, t.id),
+		index("metadata_latest_media_title_id_idx").on(t.latestMediaCreatedAt, t.title, t.id),
 		check("metadata_type_check", sql`${t.type} IN ('movie', 'tv_show')`),
 		check(
 			"metadata_numeric_values_check",

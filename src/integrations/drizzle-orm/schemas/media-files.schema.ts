@@ -67,6 +67,11 @@ export const mediaFiles = sqliteTable(
 		// column alone leaves the last term to a temp B-tree.
 		index("media_files_created_at_id_idx").on(t.createdAt, t.id),
 		index("media_files_file_name_id_idx").on(t.fileName, t.id),
+		// 1.4.0 metadata-list EXISTS probes and the files page sort: the probe
+		// anchors on metadata_id and further restricts on duration/library, while
+		// the page orders by duration or id within one metadata_id.
+		index("media_files_metadata_duration_id_idx").on(t.metadataId, t.duration, t.id),
+		index("media_files_metadata_library_id_idx").on(t.metadataId, t.libraryId, t.id),
 		check("media_files_single_target_check", sql`(${t.movieId} IS NULL) <> (${t.episodeId} IS NULL)`),
 		check(
 			"media_files_numeric_values_check",
@@ -103,6 +108,11 @@ export const mediaFileVideoStreams = sqliteTable(
 	},
 	(t) => [
 		primaryKey({ columns: [t.mediaFileId, t.index] }),
+		// 1.4.0 technical-filter stream probes carry media_file_id alongside the
+		// codec, resolution and transfer value they restrict on.
+		index("media_file_video_streams_codec_file_idx").on(t.codecName, t.mediaFileId),
+		index("media_file_video_streams_height_file_idx").on(t.height, t.mediaFileId),
+		index("media_file_video_streams_color_transfer_file_idx").on(t.colorTransfer, t.mediaFileId),
 		check(
 			"media_file_video_stream_values_check",
 			sql`${t.index} >= 0
@@ -133,6 +143,10 @@ export const mediaFileAudioStreams = sqliteTable(
 	},
 	(t) => [
 		primaryKey({ columns: [t.mediaFileId, t.index] }),
+		// 1.4.0 codec/language stream probes carry media_file_id alongside the
+		// value they restrict on.
+		index("media_file_audio_streams_codec_file_idx").on(t.codecName, t.mediaFileId),
+		index("media_file_audio_streams_language_file_idx").on(t.language, t.mediaFileId),
 		check(
 			"media_file_audio_stream_values_check",
 			sql`${t.index} >= 0

@@ -35,6 +35,8 @@ export interface CatalogSeedOptions {
 	};
 	/** playback_progress rows every 5th catalog row (profile-1, mid-position). */
 	progress?: boolean;
+	/** 1.4.0 filter columns, stream rows and sidecars for the query-plan suite. */
+	technicalFilters?: boolean;
 	/** Creates the user+profile rows referenced by history/progress so runtime writes pass FK checks. */
 	profile?: {
 		id: string;
@@ -77,6 +79,8 @@ export function seedCatalog(db: Database, options: CatalogSeedOptions): number {
 	seedLookupRows(statements, options, now);
 	if (options.profile) seedProfile(db, options.profile, now);
 	for (let i = 0; i < options.rows; i++) seedMovieRow(statements, options, i, now);
+
+	if (options.technicalFilters) seedTechnicalFilters(db, options, now);
 
 	if (options.workerJobs !== undefined) seedWorkerJobs(db, options.workerJobs, now);
 
@@ -190,6 +194,74 @@ function seedMovieRow(statements: CatalogStatements, options: CatalogSeedOptions
 	}
 
 	if (options.progress && i % 5 === 0) statements.insertProgress.run(`pp-${i}`, `mf-${id}`, createdAt, now - i);
+}
+
+/** 1.4.0 filter shapes: denormalized columns, technical streams and per-profile state. */
+function seedTechnicalFilters(db: Database, options: CatalogSeedOptions, now: number): void {
+	seedTechnicalColumns(db, options, now);
+	seedTechnicalStreams(db, options, now);
+	seedTechnicalProfileState(db, options, now);
+}
+
+function seedTechnicalColumns(db: Database, options: CatalogSeedOptions, now: number): void {
+	const updateMetadata = db.prepare("UPDATE metadata SET has_poster = ?, rating_value = ?, latest_media_created_at = ? WHERE id = ?");
+	const updateFile = db.prepare("UPDATE media_files SET format_name = ?, bit_rate = ?, is_enabled = ?, duration = ? WHERE id = ?");
+
+	for (let i = 0; i < options.rows; i++) {
+		const id = `meta-${String(i).padStart(7, "0")}`;
+		const createdAt = options.staggeredTimestamps ? now + i : now;
+		updateMetadata.run(i % 3 === 0 ? 1 : 0, i % 4 === 0 ? null : (i % 10) + 1, createdAt, id);
+		updateFile.run(i % 2 === 0 ? "matroska,webm" : "mp4", 4_000_000 + i * 1000, i % 7 === 0 ? 0 : 1, 3600 + (i % 4) * 1200, `mf-${id}`);
+	}
+}
+
+function seedTechnicalStreams(db: Database, options: CatalogSeedOptions, now: number): void {
+	const insertVideo = db.prepare(
+		'INSERT INTO media_file_video_streams (media_file_id, "index", codec_name, width, height, color_transfer, is_default) VALUES (?, 0, ?, 1920, ?, ?, 1)',
+	);
+	const insertAudio = db.prepare(
+		'INSERT INTO media_file_audio_streams (media_file_id, "index", codec_name, channels, language, is_default) VALUES (?, 0, ?, 2, ?, 1)',
+	);
+	const insertSubtitle = db.prepare(
+		"INSERT INTO subtitles (id, media_file_id, language, label, format, type, file_path, created_at, updated_at) VALUES (?, ?, ?, ?, 'srt', 'external', ?, ?, ?)",
+	);
+
+	for (let i = 0; i < options.rows; i++) {
+		const fileId = `mf-meta-${String(i).padStart(7, "0")}`;
+		const language = languageFor(i);
+		insertVideo.run(fileId, i % 3 === 0 ? "hevc" : "h264", heightFor(i), i % 11 === 0 ? "smpte2084" : "bt709");
+		insertAudio.run(fileId, i % 2 === 0 ? "aac" : "ac3", language);
+
+		if (i % 2 === 0) {
+			const createdAt = options.staggeredTimestamps ? now + i : now;
+			insertSubtitle.run(`sub-${i}`, fileId, language, `Subtitle ${i}`, `/subs/${i}.srt`, createdAt, createdAt);
+		}
+	}
+}
+
+function seedTechnicalProfileState(db: Database, options: CatalogSeedOptions, now: number): void {
+	const insertRating = db.prepare(
+		"INSERT INTO user_ratings (id, profile_id, metadata_id, rating, created_at, updated_at) VALUES (?, 'profile-1', ?, ?, ?, ?)",
+	);
+	const completeProgress = db.prepare("UPDATE playback_progress SET completed = 1 WHERE id = ?");
+
+	for (let i = 0; i < options.rows; i++) {
+		const createdAt = options.staggeredTimestamps ? now + i : now;
+		if (i % 7 === 0) insertRating.run(`rating-${i}`, `meta-${String(i).padStart(7, "0")}`, i % 14 === 0 ? 0 : 2, createdAt, createdAt);
+		if (i % 10 === 0) completeProgress.run(`pp-${i}`);
+	}
+}
+
+function languageFor(i: number): "eng" | "deu" | "fra" {
+	if (i % 3 === 0) return "eng";
+	if (i % 3 === 1) return "deu";
+	return "fra";
+}
+
+function heightFor(i: number): 2160 | 1080 | 720 {
+	if (i % 5 === 0) return 2160;
+	if (i % 2 === 0) return 1080;
+	return 720;
 }
 
 /** worker_jobs backlog for the claim/purge suites (every 50th row is running). */

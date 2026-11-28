@@ -70,7 +70,7 @@ function buildCases(rows: number, now: number): QueryCase[] {
 		"id, stable_key, title, original_title, overview, tagline, type, status, release_date, origin_country, budget, revenue, popularity, match_score, has_missing_translation, created_at, updated_at";
 	const hasMedia = "EXISTS (SELECT 1 FROM media_files WHERE media_files.metadata_id = metadata.id)";
 
-	return [
+	const baseCases: QueryCase[] = [
 		{
 			name: "metadata browse (ORDER BY title, id)",
 			sql: `SELECT ${metadataColumns} FROM metadata WHERE ${hasMedia} ORDER BY title, id LIMIT 24 OFFSET 0`,
@@ -239,6 +239,118 @@ function buildCases(rows: number, now: number): QueryCase[] {
 			sql: "DELETE FROM worker_jobs WHERE id IN (SELECT id FROM worker_jobs WHERE worker_id = 'media-file-analysis' AND status = 'completed' AND operation_id IS NULL ORDER BY completed_at DESC, created_at DESC LIMIT -1 OFFSET 100)",
 		},
 	];
+
+	return [...baseCases, ...buildFilterCases(rows, now, metadataColumns)];
+}
+
+/** 1.4.0 filters/sorts: SQL shapes mirror the metadata and media-file query maps,
+ * including the profile-scoped EXISTS probes and LOWER() codec/alias matching.
+ * The seeder supplies the denormalized columns and stream rows. */
+function buildFilterCases(rows: number, now: number, metadataColumns: string): QueryCase[] {
+	return [
+		{
+			name: "1.4.0 metadata decade filter (release_date, title, id)",
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE release_date >= '2020-01-01' AND release_date <= '2029-12-31' ORDER BY release_date, title, id LIMIT 24`,
+		},
+		{
+			name: "1.4.0 metadata typed decade filter",
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE type = 'movie' AND release_date >= '2020-01-01' AND release_date <= '2029-12-31' ORDER BY release_date, title, id LIMIT 24`,
+		},
+		{
+			name: "1.4.0 metadata added-date filter (latest_media_created_at)",
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE latest_media_created_at >= ? AND latest_media_created_at <= ? ORDER BY title, id LIMIT 24`,
+			params: [now - 3600, now + rows + 3600],
+		},
+		{
+			name: "1.4.0 metadata typed added-date filter",
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE type = 'movie' AND latest_media_created_at >= ? AND latest_media_created_at <= ? ORDER BY title, id LIMIT 24`,
+			params: [now - 3600, now + rows + 3600],
+		},
+		{
+			name: "1.4.0 metadata hasPoster filter",
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE has_poster = 1 ORDER BY title, id LIMIT 24`,
+		},
+		{
+			name: "1.4.0 metadata typed hasPoster filter",
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE type = 'movie' AND has_poster = 1 ORDER BY title, id LIMIT 24`,
+		},
+		{
+			name: "1.4.0 metadata provider rating range + sort",
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE rating_value >= 7 ORDER BY rating_value DESC, id DESC LIMIT 24`,
+		},
+		{
+			name: "1.4.0 metadata typed provider rating range + sort",
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE type = 'movie' AND rating_value >= 7 ORDER BY rating_value DESC, id DESC LIMIT 24`,
+		},
+		{
+			name: "1.4.0 metadata min-duration EXISTS probe",
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE EXISTS (SELECT 1 FROM media_files WHERE media_files.metadata_id = metadata.id AND media_files.duration >= 3600) ORDER BY title, id LIMIT 24`,
+		},
+		{
+			name: "1.4.0 metadata library EXISTS probe",
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE EXISTS (SELECT 1 FROM media_files WHERE media_files.metadata_id = metadata.id AND media_files.library_id = 'lib-bench') ORDER BY title, id LIMIT 24`,
+		},
+		{
+			name: "1.4.0 metadata watched-status EXISTS probe",
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE EXISTS (SELECT 1 FROM media_files INNER JOIN playback_progress ON playback_progress.media_file_id = media_files.id WHERE media_files.metadata_id = metadata.id AND playback_progress.profile_id = 'profile-1' AND playback_progress.completed = 1) ORDER BY title, id LIMIT 24`,
+		},
+		{
+			name: "1.4.0 metadata liked-rating EXISTS probe",
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE EXISTS (SELECT 1 FROM user_ratings WHERE user_ratings.metadata_id = metadata.id AND user_ratings.profile_id = 'profile-1' AND user_ratings.rating > 0) ORDER BY title, id LIMIT 24`,
+		},
+		{
+			name: "1.4.0 media files sorted by duration within metadata",
+			sql: "SELECT id, file_name FROM media_files WHERE metadata_id = 'meta-0000001' ORDER BY duration, id LIMIT 50",
+		},
+		{
+			name: "1.4.0 media files duration range",
+			sql: "SELECT id, file_name FROM media_files WHERE duration >= 3600 ORDER BY created_at DESC, id DESC LIMIT 50",
+		},
+		{
+			name: "1.4.0 media files bitrate range",
+			sql: "SELECT id, file_name FROM media_files WHERE bit_rate >= 5000000 ORDER BY created_at DESC, id DESC LIMIT 50",
+		},
+		{
+			name: "1.4.0 media files enabled filter",
+			sql: "SELECT id, file_name FROM media_files WHERE is_enabled = 1 ORDER BY created_at DESC, id DESC LIMIT 50",
+		},
+		{
+			name: "1.4.0 media files default filter",
+			sql: "SELECT id, file_name FROM media_files WHERE is_default = 1 ORDER BY created_at DESC, id DESC LIMIT 50",
+		},
+		{
+			name: "1.4.0 media files container filter",
+			sql: "SELECT id, file_name FROM media_files WHERE format_name LIKE '%matroska%' ORDER BY created_at DESC, id DESC LIMIT 50",
+		},
+		{
+			name: "1.4.0 media files by metadata and library",
+			sql: "SELECT id, file_name FROM media_files WHERE metadata_id = 'meta-0000001' AND library_id = 'lib-bench' ORDER BY id LIMIT 50",
+		},
+		{
+			name: "1.4.0 media files resolution EXISTS probe",
+			sql: "SELECT id FROM media_files WHERE EXISTS (SELECT 1 FROM media_file_video_streams WHERE media_file_video_streams.media_file_id = media_files.id AND media_file_video_streams.height >= 1080 AND media_file_video_streams.height < 1440) ORDER BY created_at DESC, id DESC LIMIT 50",
+		},
+		{
+			name: "1.4.0 media files video codec EXISTS probe",
+			sql: "SELECT id FROM media_files WHERE EXISTS (SELECT 1 FROM media_file_video_streams WHERE media_file_video_streams.media_file_id = media_files.id AND LOWER(media_file_video_streams.codec_name) = 'h264') ORDER BY created_at DESC, id DESC LIMIT 50",
+		},
+		{
+			name: "1.4.0 media files HDR EXISTS probe",
+			sql: "SELECT id FROM media_files WHERE EXISTS (SELECT 1 FROM media_file_video_streams WHERE media_file_video_streams.media_file_id = media_files.id AND LOWER(media_file_video_streams.color_transfer) = 'smpte2084') ORDER BY created_at DESC, id DESC LIMIT 50",
+		},
+		{
+			name: "1.4.0 media files audio codec EXISTS probe",
+			sql: "SELECT id FROM media_files WHERE EXISTS (SELECT 1 FROM media_file_audio_streams WHERE media_file_audio_streams.media_file_id = media_files.id AND LOWER(media_file_audio_streams.codec_name) = 'aac') ORDER BY created_at DESC, id DESC LIMIT 50",
+		},
+		{
+			name: "1.4.0 media files audio language EXISTS probe",
+			sql: "SELECT id FROM media_files WHERE EXISTS (SELECT 1 FROM media_file_audio_streams WHERE media_file_audio_streams.media_file_id = media_files.id AND LOWER(media_file_audio_streams.language) = 'eng') ORDER BY created_at DESC, id DESC LIMIT 50",
+		},
+		{
+			name: "1.4.0 media files subtitle language EXISTS probe",
+			sql: "SELECT id FROM media_files WHERE EXISTS (SELECT 1 FROM subtitles WHERE subtitles.media_file_id = media_files.id AND LOWER(subtitles.language) = 'eng') ORDER BY created_at DESC, id DESC LIMIT 50",
+		},
+	];
 }
 
 const args = suiteArgs();
@@ -254,6 +366,8 @@ const database = benchDb({
 			matchScore: true,
 			history: { profileId: "profile-1", everyNth: 3, duration: 3000 },
 			progress: true,
+			profile: { id: "profile-1" },
+			technicalFilters: true,
 			workerJobs: WORKER_ROWS,
 		}),
 });
