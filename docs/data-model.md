@@ -1,0 +1,112 @@
+# Data model and migrations (1.4.0)
+
+The schema lives in `src/integrations/drizzle-orm/schemas/`, the relation graph in
+`relations.schema.ts`, and migrations in `migrations/`. This guide maps the core entities, the
+1.4.0 denormalizations, write ownership and the migration rules. `architecture.md` covers layers;
+`release-1.4.0.md` covers backup/restore and the release gate.
+
+## Core entities
+
+### Title (`metadata`)
+
+A title is the catalog record: `id`, `stableKey`, `type` (`movie` | `tv_show`), `title`,
+`sortTitle` (admin override; falls back to `title`), `releaseDate`, provider/popularity fields and
+timestamps. Movies and shows have detail tables (`movies`, `seasons`, `episodes`) and a wide graph
+of provider-backed junction tables — collections, companies, genres, keywords, people
+(cast/crew), images, ratings and external ids. `stableKey` and provider junctions keep a title
+identity stable across refreshes.
+
+### Library and media file
+
+`libraries` is a movies/TV-shows container with a metadata storage mode and optional language
+override; `library_paths` are its active roots. A `media_files` row is one physical file: library,
+path/name, technical summary (duration, size, bitrate, video/audio stream children) and flags such
+as `isEnabled`/`isDefault`. It points to `metadata`, and to exactly one of `movie_id` or
+`episode_id` (check constraint). A file may be shared across libraries through its metadata record;
+deleting a media file never cascades into the shared metadata graph. Multi-episode files own one
+row per covered episode, which is why path uniqueness is split into unlinked and per-episode
+indexes.
+
+### Viewing, rating, collection, watchlist
+
+All of these are **per profile**, keyed to the viewer's identity rather than the account:
+
+| Table | Grain | Purpose |
+| --- | --- | --- |
+| `playback_progress` | profile × media file | Position, duration, `completed`, selected streams, `dismissedAt` (Continue Watching removal; later playback brings it back). |
+| `watched_history` | one watch event | `mediaFileId`, `profileId`, `watchedAt`, `isFullWatch`, optional `durationWatched`; keyset-paginated for history. |
+| `watchlist` | profile × metadata | Link table for the viewer's list; queried server-side for filters and sorts. |
+| `user_ratings` | profile × metadata | Viewer's rating (`0–2`) with a value check; separate from provider ratings. |
+| `collections` / `metadata_collections` | named, ordered set | `sortMode` and per-title `sortOrder`; provider external ids live in `collection_providers`. |
+
+`metadata_ratings` is different: it stores provider ratings (value, max, votes, source) for a
+title and feeds the denormalized summary below. Client DTOs expose the derived facts as `userState`
+(`inWatchlist`, `rating`, `isWatched`, `progress`) — see `server-capabilities.md`.
+
+## Denormalizations
+
+1.4.0 stores three cheap summaries on `metadata` so list routes avoid per-row `EXISTS`/`MAX`
+probes. Every summary has **one definition** shared by the live writer, the boot backfill and the
+drift check:
+
+| Column | Derived from | Maintained by |
+| --- | --- | --- |
+| `has_poster` (boolean, not null, default false) | Existence of a `metadata_images` row of type `poster`. | `poster-presence.writer.ts` after image writes. |
+| `rating_value` (real, nullable) | Canonical provider rating normalized to 0–10, rounded to two decimals: most votes wins; ties break by source, raw value and max value. `NULL` = no usable row. | `rating-value.writer.ts` after rating writes. |
+| `latest_media_created_at` (timestamp, nullable) | `MAX(media_files.created_at)` for the title. | `media-presence.writer.ts` after media-file writes/removals/reassignments. |
+
+Writers accept an optional `DatabaseTransaction` so the summary is refreshed in the same
+transaction as the source write. `src/index.ts` runs the idempotent backfills at boot, in order,
+before media stats are built (`// awaits: sequential`). `bun run db:check` reports any disagreement
+in `hasPoster` or `ratingValue`; matching composite indexes (`metadata_has_poster_type_title_id_idx`,
+`metadata_rating_value_id_idx`, `metadata_type_latest_media_title_id_idx`, …) keep the corresponding
+filters and sorts off a temp B-tree. Never hand-update these columns and never add a second
+definition of their derivation.
+
+## Ownership and writes
+
+- The schema, relations and migrations live under `src/integrations/drizzle-orm/`. A table that
+  references another table adds **both sides** of the relation to `relations.schema.ts` in the same
+  change.
+- Each entity has one repository in `src/repositories/`, with simple relation reads under
+  `metadata-relations/` and shared writers (e.g. `provider-entity-sync.writer.ts`). Large
+  cross-entity reads live in `*.reader.ts` and return DTOs. One repository owns writes to a table;
+  the planned single-writer checker (stream D2) builds on this convention, so keep new writes in
+  the owning repository.
+- Check `findById`/`findByPrimaryId` overrides before deduplicating repositories: they often
+  hydrate relations. A consumer's type comes from the repository return type, never from a
+  hand-written interface with optional fields. A `fields` projection must list every field its
+  consumer reads.
+- Repositories never see HTTP concepts; the audit service flattens caller context before
+  persisting it. Plugins reach data through services, never repositories (`plugin-platform.md`).
+- Prefer the Drizzle query builder and schema-bound identifiers. Raw SQL is a last resort: use
+  schema identifiers and document why. SQLite is synchronous — keep queries indexed, paginate with
+  `findPageWithQueryMap`, chunk id lists with `mapChunked`/`forEachChunked`. No `Promise.all` inside
+  a transaction (a rejected member can commit after rollback); invalidate caches only after the
+  transaction commits.
+- SQL table names stay stable in 1.4.0 (D-011): rename TS/API symbols with compatibility aliases,
+  not physical tables.
+
+## Migrations
+
+- Generate with `bun run db:generate --name "1.4.0_release"` from the repository root. Never
+  `db:push`; never hand-write, edit or assemble migration files.
+- There is exactly **one unreleased migration folder**. Until the release is tagged, delete and
+  regenerate that same folder for every further schema change. A tagged migration is frozen; the
+  next schema change starts a new `<next-version>_release` folder.
+- The current 1.4.0 folder adds `has_poster` and `rating_value` plus the query indexes; the
+  corresponding backfills run at boot, not in the migration SQL.
+- `bun run lint migrations` fails when the schema changed without a migration. `bun run db:check`
+  runs `PRAGMA quick_check`, the denormalization drift checks and backup-manifest verification.
+  `bun run db:migrate` applies pending migrations; `bun run db:backup` writes a consistent snapshot
+  with a manifest.
+- A query-plan check belongs with any new exposed filter or sort: `bun run benchmark query-plan
+  --strict` fails on a full scan or temp B-tree. See `.claude/rules/benchmarks.md`.
+
+## Related documents
+
+- `architecture.md` — data ownership, dependency rules and "where to add a change".
+- `query-contract.md` — list envelope, filters, facets and projection rules.
+- `server-capabilities.md` — the `userState` facts and action policy built on these rows.
+- `release-1.4.0.md` — migrations under the release gate, backups and clean-install checklist.
+- `../AGENTS.md` — schema and migration rules enforced by tools.
