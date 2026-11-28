@@ -64,6 +64,11 @@ export class UpdateInstallService {
 		return this.state.flavor;
 	}
 
+	/** Streams a restart would end; the update-status DTO reports this as an action reason. */
+	countActiveStreams(): number {
+		return this.state.countActiveStreams();
+	}
+
 	isRollbackAvailable(target: UpdateComponent): boolean {
 		return this.state.installType === "archive" && isPreviousVersionPresent(target, this.state.root);
 	}

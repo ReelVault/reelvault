@@ -4,10 +4,11 @@ import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { JobIdParams } from "@/api/schemas/route-params.schema";
 import { downloadsService } from "@/modules/downloads/downloads.service";
+import { getPermissions } from "@/services/auth/permission.service";
 import { adminShell } from "./admin-shell.routes";
 
 export const adminDownloadsRoutes = adminShell({ prefix: "/downloads", tags: ["Admin"] })
-	.get("/jobs", async ({ query }) => await downloadsService.listAllPage(query), {
+	.get("/jobs", async ({ query, user }) => await downloadsService.listAllPage(query, getPermissions(user)), {
 		rateLimit: routeLimit("admin-downloads-jobs", 60),
 		query: t.Composite([
 			PaginationSchema,

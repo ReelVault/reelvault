@@ -1,4 +1,4 @@
-import type { PluginAdminStatus, PluginBulkStateBody, PluginBulkStateResult } from "@reelvault/sdk/common";
+import type { Permission, PluginAdminStatus, PluginBulkStateBody, PluginBulkStateResult } from "@reelvault/sdk/common";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { adminLog } from "@/services/admin/admin.logger";
 import { recordUpdateAudit } from "@/services/admin/admin-audit.service";
@@ -9,10 +9,13 @@ import { runSafely } from "@/utils/safe-execute.utils";
 
 type PluginAction = "enable" | "disable" | "reload";
 
-const PLUGIN_ACTIONS: Record<PluginAction, (pluginId: string) => Promise<PluginAdminStatus | undefined>> = {
-	enable: (pluginId) => pluginAdminService.enable(pluginId),
-	disable: (pluginId) => pluginAdminService.disable(pluginId),
-	reload: (pluginId) => pluginAdminService.reload(pluginId),
+const PLUGIN_ACTIONS: Record<
+	PluginAction,
+	(pluginId: string, permissions?: readonly Permission[]) => Promise<PluginAdminStatus | undefined>
+> = {
+	enable: (pluginId, permissions) => pluginAdminService.enable(pluginId, permissions),
+	disable: (pluginId, permissions) => pluginAdminService.disable(pluginId, permissions),
+	reload: (pluginId, permissions) => pluginAdminService.reload(pluginId, permissions),
 };
 
 /** The plugin's status, or the not-found error every plugin action reports when the plugin is not loaded. */
@@ -22,8 +25,8 @@ function requirePlugin(plugin: PluginAdminStatus | null | undefined, pluginId: s
 	return plugin;
 }
 
-export async function getPluginStatus(pluginId: string): Promise<PluginAdminStatus> {
-	return requirePlugin(await pluginAdminService.get(pluginId), pluginId);
+export async function getPluginStatus(pluginId: string, permissions?: readonly Permission[]): Promise<PluginAdminStatus> {
+	return requirePlugin(await pluginAdminService.get(pluginId, permissions), pluginId);
 }
 
 /** Enables or disables several plugins. Each one is attempted on its own, so one failure does not stop the rest. */
@@ -78,7 +81,7 @@ async function setPackageFlag(
 		context,
 	});
 
-	return await getPluginStatus(pluginId);
+	return await getPluginStatus(pluginId, context?.permissions);
 }
 
 /** Admin choice: keep the installed version (`pinned: true`) or allow catalog updates again. */
@@ -99,7 +102,7 @@ export async function setPluginCspEnabled(pluginId: string, enabled: boolean, co
 }
 
 export async function changePluginStatus(action: PluginAction, pluginId: string, context?: AdminAuditContext): Promise<PluginAdminStatus> {
-	const plugin = requirePlugin(await PLUGIN_ACTIONS[action](pluginId), pluginId);
+	const plugin = requirePlugin(await PLUGIN_ACTIONS[action](pluginId, context?.permissions), pluginId);
 
 	recordUpdateAudit(adminLog.logger, {
 		resourceType: "plugin",
@@ -114,7 +117,7 @@ export async function changePluginStatus(action: PluginAction, pluginId: string,
 export async function reloadAllPlugins(context?: AdminAuditContext): Promise<PluginAdminStatus[]> {
 	// awaits: sequential — the list is read after the plugins reload
 	await pluginManager.reloadAll();
-	const result = await pluginAdminService.list();
+	const result = await pluginAdminService.list(context?.permissions);
 	recordUpdateAudit(adminLog.logger, {
 		resourceType: "plugins",
 		after: { action: "reload_all", total: result.length },

@@ -1,5 +1,7 @@
+import type { Permission, ResourceActions } from "@reelvault/sdk/common";
 import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import type { DownloadRow } from "@/repositories/downloads.repository";
+import { downloadActions } from "@/services/auth/admin-actions.service";
 import { toErrorCode } from "@/utils/domain.errors";
 
 export interface DownloadJobView {
@@ -16,10 +18,11 @@ export interface DownloadJobView {
 	errorCode: string | null;
 	createdAt: string;
 	updatedAt: string;
+	actions?: ResourceActions;
 }
 
-export function toDownloadView(row: DownloadRow, metadataId: string | null): DownloadJobView {
-	return {
+export function toDownloadView(row: DownloadRow, metadataId: string | null, permissions?: readonly Permission[]): DownloadJobView {
+	const view: DownloadJobView = {
 		id: row.id,
 		mediaFileId: row.mediaFileId,
 		metadataId,
@@ -33,4 +36,7 @@ export function toDownloadView(row: DownloadRow, metadataId: string | null): Dow
 		createdAt: row.createdAt.toISOString(),
 		updatedAt: row.updatedAt.toISOString(),
 	};
+	if (!permissions) return view;
+
+	return { ...view, actions: downloadActions({ permissions, status: view.status }) };
 }

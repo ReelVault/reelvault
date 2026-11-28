@@ -96,6 +96,20 @@ test("list attaches package details and update flags to every status", async () 
 	]);
 });
 
+test("list attaches server-owned plugin actions when the caller may manage plugins", async () => {
+	stubReads(new Set([STATUS_A.id]));
+
+	const list = await pluginAdminService.list(["plugin.manage"]);
+
+	expect(list[0]?.actions).toEqual({
+		install: { allowed: true },
+		edit: { allowed: true },
+		manage: { allowed: true },
+		delete: { allowed: true },
+	});
+	expect(list[1]?.actions?.edit).toEqual({ allowed: false, reason: "plugin.disabled" });
+});
+
 test("get returns the matching plugin with its details and update flag", async () => {
 	stubReads(new Set([STATUS_B.id]));
 

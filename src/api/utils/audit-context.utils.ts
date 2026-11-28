@@ -1,11 +1,13 @@
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
+import { getPermissions } from "@/services/auth/permission.service";
 
 /**
- * The audit context of the acting caller: who acts and with which headers.
+ * The audit context of the acting caller: who acts, with which permissions and headers.
  *
- * The routes build the same two-field object for every audited call; one
- * helper keeps the shape in one place.
+ * The headers travel with the context so the audit service can resolve the
+ * client IP and the request id once, in one place. The permissions travel with
+ * it so a mutation can attach server-owned actions to the DTO it returns.
  */
-export function actorContext(context: { user?: { id: string } | null | undefined; request: Request }): AdminAuditContext {
-	return { actorUserId: context.user?.id, headers: context.request.headers };
+export function actorContext(context: { user?: { id: string; role: string } | null | undefined; request: Request }): AdminAuditContext {
+	return { actorUserId: context.user?.id, permissions: getPermissions(context.user), headers: context.request.headers };
 }

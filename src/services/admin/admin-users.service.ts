@@ -16,6 +16,7 @@ import { profilesRepository } from "@/repositories/profiles.repository";
 import { type SessionActivity, sessionsRepository } from "@/repositories/sessions.repository";
 import { usersRepository } from "@/repositories/users.repository";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
+import { type ActionViewer, adminUserActions } from "@/services/auth/admin-actions.service";
 import { revokeUserSession, revokeUserSessions } from "@/services/auth/session-revocation.service";
 import { toSessionView } from "@/services/auth/sessions.service";
 import { hasEntry } from "@/utils/array.utils";
@@ -37,17 +38,52 @@ interface AdminUserProfileUpdate {
 	pin?: string | null | undefined;
 }
 
+interface AdminUserActionContext {
+	viewer?: ActionViewer | undefined;
+	isLastAdmin?: boolean | undefined;
+}
+
+function viewerFromContext(context: AdminAuditContext | undefined): ActionViewer | undefined {
+	if (!context) return undefined;
+
+	return { actorUserId: context.actorUserId, permissions: context.permissions ?? [] };
+}
+
+async function isLastAdminFor(viewer: ActionViewer | undefined): Promise<boolean> {
+	if (!viewer) return false;
+
+	return (await usersRepository.countAdministrators()) <= 1;
+}
+
+function toAdminUserWithActions(user: AdminUserRow, activity: SessionActivity | undefined, context: AdminUserActionContext): AdminUser {
+	const dto = toAdminUser(user, activity);
+	if (!context.viewer) return dto;
+
+	return {
+		...dto,
+		actions: adminUserActions({
+			permissions: context.viewer.permissions,
+			target: { role: dto.role },
+			isSelf: context.viewer.actorUserId === dto.id,
+			isLastAdmin: context.isLastAdmin === true,
+		}),
+	};
+}
+
 class AdminUsersService {
 	readonly serviceName = "AdminUsersService";
 	readonly logger = createLogger("AdminUsersService");
 
-	async getAll(query: {
-		q?: string;
-		role?: "admin" | "user" | undefined;
-		status?: "active" | "blocked" | undefined;
-		page?: number;
-		limit?: number;
-	}): Promise<AdminUsersPage> {
+	async getAll(
+		query: {
+			q?: string;
+			role?: "admin" | "user" | undefined;
+			status?: "active" | "blocked" | undefined;
+			page?: number;
+			limit?: number;
+		},
+		viewer?: ActionViewer,
+	): Promise<AdminUsersPage> {
 		return await runSafely(this, "getAll", async () => {
 			const pagination = resolvePageParams(query, { defaultLimit: 25 });
 			const { total, data } = await usersRepository.findForAdministration({
@@ -58,11 +94,14 @@ class AdminUsersService {
 				offset: pagination.offset,
 			});
 
-			const activity = await sessionsRepository.findActivitySummaryByUserIds(data.map((user) => user.id));
+			const [activity, isLastAdmin] = await Promise.all([
+				sessionsRepository.findActivitySummaryByUserIds(data.map((user) => user.id)),
+				isLastAdminFor(viewer),
+			]);
 
 			return {
 				...buildAdminPagination({ total, page: pagination.page, limit: pagination.limit }),
-				data: data.map((user) => toAdminUser(user, activity.get(user.id))),
+				data: data.map((user) => toAdminUserWithActions(user, activity.get(user.id), { viewer, isLastAdmin })),
 			};
 		});
 	}
@@ -112,21 +151,26 @@ class AdminUsersService {
 		});
 	}
 
-	async getById(userId: string): Promise<AdminUser> {
+	async getById(userId: string, viewer?: ActionViewer): Promise<AdminUser> {
 		return await runSafely(this, "getById", async () => {
 			const user = await usersRepository.findById(userId);
 			assertFound(user, "User", userId);
+			const isLastAdmin = await isLastAdminFor(viewer);
 
-			return toAdminUser(user, await this.activityOf(userId));
+			return toAdminUserWithActions(user, await this.activityOf(userId), { viewer, isLastAdmin });
 		});
 	}
 
-	async getByIdWithProfiles(userId: string): Promise<{ user: AdminUser; profiles: AdminUserProfile[] }> {
+	async getByIdWithProfiles(userId: string, viewer?: ActionViewer): Promise<{ user: AdminUser; profiles: AdminUserProfile[] }> {
 		return await runSafely(this, "getByIdWithProfiles", async () => {
 			const [user, profiles] = await Promise.all([usersRepository.findById(userId), profilesRepository.findByUserId(userId)]);
 			assertFound(user, "User", userId);
+			const isLastAdmin = await isLastAdminFor(viewer);
 
-			return { user: toAdminUser(user), profiles: profiles.map((item) => toAdminUserProfile(item)) };
+			return {
+				user: toAdminUserWithActions(user, undefined, { viewer, isLastAdmin }),
+				profiles: profiles.map((item) => toAdminUserProfile(item)),
+			};
 		});
 	}
 
@@ -157,7 +201,10 @@ class AdminUsersService {
 				this.logger,
 			);
 
-			return toAdminUser(user);
+			const viewer = viewerFromContext(context);
+			const isLastAdmin = await isLastAdminFor(viewer);
+
+			return toAdminUserWithActions(user, undefined, { viewer, isLastAdmin });
 		});
 	}
 
@@ -230,7 +277,10 @@ class AdminUsersService {
 				this.logger,
 			);
 
-			return toAdminUser(updated);
+			const viewer = viewerFromContext(context);
+			const isLastAdmin = await isLastAdminFor(viewer);
+
+			return toAdminUserWithActions(updated, undefined, { viewer, isLastAdmin });
 		});
 	}
 

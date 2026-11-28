@@ -14,12 +14,13 @@ import { JobIdParams } from "@/api/schemas/route-params.schema";
 import { assertRouteMediaAccess, requireProfileId } from "@/api/utils/access-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { downloadsService } from "@/modules/downloads/downloads.service";
+import { getPermissions } from "@/services/auth/permission.service";
 
 export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downloads"] })
 	.use(commonModel)
 	.use(authMiddleware)
 	.guard({ auth: true, profileRequired: true })
-	.get("/", async ({ profile }) => await downloadsService.list(requireProfileId(profile)), {
+	.get("/", async ({ profile, user }) => await downloadsService.list(requireProfileId(profile), getPermissions(user)), {
 		response: { ...ROUTE_ERRORS.AUTH, 200: MyDownloadsResponseSchema },
 		detail: { description: "List the calling profile's offline downloads." },
 	})
@@ -28,7 +29,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 		async ({ body, user, profile }) => {
 			await assertRouteMediaAccess({ user, profile }, body.mediaFileId);
 
-			return await downloadsService.prepare(requireProfileId(profile), body.mediaFileId, body.quality);
+			return await downloadsService.prepare(requireProfileId(profile), body.mediaFileId, body.quality, getPermissions(user));
 		},
 		{
 			rateLimit: routeLimit("downloads-prepare", 10),
@@ -55,7 +56,8 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 	)
 	.get(
 		"/:jobId/status",
-		async ({ params, profile }) => await downloadsService.getJobViewForProfile(params.jobId, requireProfileId(profile)),
+		async ({ params, profile, user }) =>
+			await downloadsService.getJobViewForProfile(params.jobId, requireProfileId(profile), getPermissions(user)),
 		{
 			params: JobIdParams,
 			response: { 200: t.Nullable(DownloadJobSchema), 404: "error.response" },
@@ -90,7 +92,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 			const mediaFileId = await downloadsService.mediaFileIdForProfile(params.jobId, requireProfileId(profile));
 			await assertRouteMediaAccess({ user, profile }, mediaFileId);
 
-			return await downloadsService.retryForProfile(params.jobId, requireProfileId(profile));
+			return await downloadsService.retryForProfile(params.jobId, requireProfileId(profile), getPermissions(user));
 		},
 		{
 			rateLimit: routeLimit("downloads-retry", 10),

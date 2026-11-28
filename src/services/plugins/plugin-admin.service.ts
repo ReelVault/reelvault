@@ -1,57 +1,68 @@
-import type { PluginAdminStatus } from "@reelvault/sdk/common";
+import type { Permission, PluginAdminStatus } from "@reelvault/sdk/common";
 import type { PluginStatus } from "@reelvault/sdk/plugin";
 import { pluginCatalogService } from "@/plugins/catalog/plugin-catalog.service";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
+import { pluginActions } from "@/services/auth/admin-actions.service";
 
 /**
  * Admin use cases over the plugin lifecycle. Mutations swallow the failure and
  * return the recorded post-action status: pluginManager persists the error
  * state on the plugin itself, which the admin UI renders.
  */
-async function withAdminDetails(status: PluginStatus, updatable: ReadonlySet<string>): Promise<PluginAdminStatus> {
+async function withAdminDetails(
+	status: PluginStatus,
+	updatable: ReadonlySet<string>,
+	permissions?: readonly Permission[],
+): Promise<PluginAdminStatus> {
 	const details = await pluginManager.getPackageDetails(status.id);
+	const view: PluginAdminStatus = { ...status, ...details, updateAvailable: updatable.has(status.id) };
+	if (!permissions) return view;
 
-	return { ...status, ...details, updateAvailable: updatable.has(status.id) };
+	return { ...view, actions: pluginActions({ permissions, status: view }) };
 }
 
-async function findAdminStatus(pluginId: string): Promise<PluginAdminStatus | undefined> {
+async function findAdminStatus(pluginId: string, permissions?: readonly Permission[]): Promise<PluginAdminStatus | undefined> {
 	const status = pluginManager.getStatus().find((plugin) => plugin.id === pluginId);
 	if (!status) return undefined;
 
-	return await withAdminDetails(status, await pluginCatalogService.updatablePluginIds());
+	return await withAdminDetails(status, await pluginCatalogService.updatablePluginIds(), permissions);
 }
 
 /** Applies a lifecycle change, then reports the state the manager recorded even when the change failed. */
-async function applyAndReadStatus(pluginId: string, apply: () => Promise<void>): Promise<PluginAdminStatus | undefined> {
+async function applyAndReadStatus(
+	pluginId: string,
+	apply: () => Promise<void>,
+	permissions?: readonly Permission[],
+): Promise<PluginAdminStatus | undefined> {
 	try {
 		await apply();
 	} catch {
 		// pluginManager records the failure on the plugin state returned below.
 	}
 
-	return await findAdminStatus(pluginId);
+	return await findAdminStatus(pluginId, permissions);
 }
 
 export const pluginAdminService = {
-	async list(): Promise<PluginAdminStatus[]> {
+	async list(permissions?: readonly Permission[]): Promise<PluginAdminStatus[]> {
 		const updatable = await pluginCatalogService.updatablePluginIds();
 
-		return await Promise.all(pluginManager.getStatus().map((status) => withAdminDetails(status, updatable)));
+		return await Promise.all(pluginManager.getStatus().map((status) => withAdminDetails(status, updatable, permissions)));
 	},
 
-	get(pluginId: string): Promise<PluginAdminStatus | undefined> {
-		return findAdminStatus(pluginId);
+	get(pluginId: string, permissions?: readonly Permission[]): Promise<PluginAdminStatus | undefined> {
+		return findAdminStatus(pluginId, permissions);
 	},
 
-	async reload(pluginId: string): Promise<PluginAdminStatus | undefined> {
-		return await applyAndReadStatus(pluginId, async () => await pluginManager.reload(pluginId));
+	async reload(pluginId: string, permissions?: readonly Permission[]): Promise<PluginAdminStatus | undefined> {
+		return await applyAndReadStatus(pluginId, async () => await pluginManager.reload(pluginId), permissions);
 	},
 
-	async enable(pluginId: string): Promise<PluginAdminStatus | undefined> {
-		return await applyAndReadStatus(pluginId, async () => await pluginManager.setEnabled(pluginId, true));
+	async enable(pluginId: string, permissions?: readonly Permission[]): Promise<PluginAdminStatus | undefined> {
+		return await applyAndReadStatus(pluginId, async () => await pluginManager.setEnabled(pluginId, true), permissions);
 	},
 
-	async disable(pluginId: string): Promise<PluginAdminStatus | undefined> {
-		return await applyAndReadStatus(pluginId, async () => await pluginManager.setEnabled(pluginId, false));
+	async disable(pluginId: string, permissions?: readonly Permission[]): Promise<PluginAdminStatus | undefined> {
+		return await applyAndReadStatus(pluginId, async () => await pluginManager.setEnabled(pluginId, false), permissions);
 	},
 };

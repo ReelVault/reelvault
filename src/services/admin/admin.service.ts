@@ -2,6 +2,7 @@ import type {
 	AdminCacheStats,
 	AdminDashboardViewResponse,
 	AdminStats,
+	Permission,
 	PluginAdminStatus,
 	PluginBulkStateBody,
 	PluginBulkStateResult,
@@ -94,8 +95,8 @@ class AdminService {
 		});
 	}
 
-	dashboardView(): Promise<AdminDashboardViewResponse> {
-		return dashboardView(() => this.stats());
+	dashboardView(permissions?: readonly Permission[]): Promise<AdminDashboardViewResponse> {
+		return dashboardView(() => this.stats(), permissions);
 	}
 
 	pluginConfig(pluginId: string) {
@@ -130,16 +131,16 @@ class AdminService {
 		return setPluginCspEnabled(pluginId, enabled, context);
 	}
 
-	plugins(): Promise<PluginAdminStatus[]> {
-		return pluginAdminService.list();
+	plugins(permissions?: readonly Permission[]): Promise<PluginAdminStatus[]> {
+		return pluginAdminService.list(permissions);
 	}
 
 	reloadPlugins(context?: AdminAuditContext): Promise<PluginAdminStatus[]> {
 		return reloadAllPlugins(context);
 	}
 
-	getPlugin(pluginId: string): Promise<PluginAdminStatus> {
-		return getPluginStatus(pluginId);
+	getPlugin(pluginId: string, permissions?: readonly Permission[]): Promise<PluginAdminStatus> {
+		return getPluginStatus(pluginId, permissions);
 	}
 
 	enablePlugin(pluginId: string, context?: AdminAuditContext): Promise<PluginAdminStatus> {

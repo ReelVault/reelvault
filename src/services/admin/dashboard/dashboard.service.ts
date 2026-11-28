@@ -1,4 +1,4 @@
-import type { AdminDashboardViewResponse, AdminStats } from "@reelvault/sdk/common";
+import type { AdminDashboardViewResponse, AdminStats, Permission } from "@reelvault/sdk/common";
 import { adminLog } from "@/services/admin/admin.logger";
 import { adminAuditService } from "@/services/admin/admin-audit.service";
 import { adminLogsService } from "@/services/admin/admin-logs.service";
@@ -11,10 +11,13 @@ import { workerService } from "@/workers/worker.service";
  * Composite view for the admin dashboard page: reads update status first,
  * then fans out the five dashboard reads behind one request.
  */
-export async function dashboardView(loadStats: () => Promise<AdminStats>): Promise<AdminDashboardViewResponse> {
+export async function dashboardView(
+	loadStats: () => Promise<AdminStats>,
+	permissions?: readonly Permission[],
+): Promise<AdminDashboardViewResponse> {
 	return await runSafely(adminLog, "dashboardView", async () => {
 		// awaits: sequential — update status composes first, then the dashboard data reads fan out
-		const update = await buildUpdateStatus(false);
+		const update = await buildUpdateStatus(false, permissions);
 
 		const [stats, libraries, operations, audit, logs] = await Promise.all([
 			loadStats(),

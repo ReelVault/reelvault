@@ -61,6 +61,24 @@ test("reports the detected flavor when the install is an archive", async () => {
 	});
 });
 
+test("attaches update actions and refuses a restart while streams play", async () => {
+	stubs.push(
+		stubMethod(updateCheckService, "checkLatest", () => Promise.resolve()),
+		stubMethod(updateCheckService, "getState", () => ({ ...state, serverUpdateAvailable: true, serverRollbackAvailable: true })),
+		stubMethod(updateInstallService, "getInstallType", () => "archive"),
+		stubMethod(updateInstallService, "getFlavor", () => "full"),
+		stubMethod(updateInstallService, "isRollbackAvailable", () => true),
+		stubMethod(updateInstallService, "getLastError", () => null),
+		stubMethod(updateInstallService, "getJob", () => null),
+		stubMethod(updateInstallService, "countActiveStreams", () => 1),
+	);
+
+	const status = await buildUpdateStatus(false, ["server.update"]);
+
+	expect(status.actions?.install).toEqual({ allowed: false, reason: "update.active_streams" });
+	expect(status.actions?.rollback).toEqual({ allowed: false, reason: "update.active_streams" });
+});
+
 test("hides the flavor when the install is not an archive", async () => {
 	const status = await composeWith("docker");
 

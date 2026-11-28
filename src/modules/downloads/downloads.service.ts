@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { BulkRefreshItem } from "@reelvault/sdk/common";
+import type { BulkRefreshItem, Permission } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
@@ -118,16 +118,16 @@ async function metadataIdsOf(rows: readonly DownloadRow[]): Promise<Map<string, 
 	);
 }
 
-async function toViews(rows: readonly DownloadRow[]): Promise<DownloadJobView[]> {
+async function toViews(rows: readonly DownloadRow[], permissions?: readonly Permission[]): Promise<DownloadJobView[]> {
 	const metadataIds = await metadataIdsOf(rows);
 
-	return rows.map((row) => toDownloadView(row, metadataIds.get(row.mediaFileId) ?? null));
+	return rows.map((row) => toDownloadView(row, metadataIds.get(row.mediaFileId) ?? null, permissions));
 }
 
-async function toView(row: DownloadRow): Promise<DownloadJobView> {
+async function toView(row: DownloadRow, permissions?: readonly Permission[]): Promise<DownloadJobView> {
 	const metadataIds = await metadataIdsOf([row]);
 
-	return toDownloadView(row, metadataIds.get(row.mediaFileId) ?? null);
+	return toDownloadView(row, metadataIds.get(row.mediaFileId) ?? null, permissions);
 }
 
 /** The preferred media file per episode of the season. */
@@ -168,7 +168,12 @@ class DownloadsService {
 		this.retentionTimers = { first, interval };
 	}
 
-	async prepare(profileId: string | undefined, mediaFileId: string, quality: string = DEFAULT_DOWNLOAD_QUALITY): Promise<DownloadJobView> {
+	async prepare(
+		profileId: string | undefined,
+		mediaFileId: string,
+		quality: string = DEFAULT_DOWNLOAD_QUALITY,
+		permissions?: readonly Permission[],
+	): Promise<DownloadJobView> {
 		return await runSafely(this, "prepare", async () => {
 			assertDownloadsAvailable(profileId);
 
@@ -204,7 +209,7 @@ class DownloadsService {
 			});
 			await this.promoteQueued(profileId);
 
-			return await toView(row);
+			return await toView(row, permissions);
 		});
 	}
 
@@ -260,14 +265,14 @@ class DownloadsService {
 		});
 	}
 
-	async list(profileId: string): Promise<{ data: DownloadJobView[]; quota: StorageQuota }> {
+	async list(profileId: string, permissions?: readonly Permission[]): Promise<{ data: DownloadJobView[]; quota: StorageQuota }> {
 		const [rows, quota] = await Promise.all([downloadsRepository.findByProfile(profileId), getStorageQuota(profileId)]);
 
-		return { data: await toViews(rows), quota };
+		return { data: await toViews(rows, permissions), quota };
 	}
 
 	/** One page of every profile's downloads for the admin overview, with the counts per status for its counters. */
-	async listAllPage(query: DownloadsPageQuery) {
+	async listAllPage(query: DownloadsPageQuery, permissions?: readonly Permission[]) {
 		const pagination = resolvePageParams(query, { defaultLimit: 50 });
 		const [result, counts] = await Promise.all([
 			downloadsRepository.findPage({ status: query.status, limit: pagination.limit, offset: pagination.offset }),
@@ -279,18 +284,21 @@ class DownloadsService {
 			...createPageResponse({
 				total: result.total,
 				pagination,
-				data: result.data.map((row) => ({ ...toDownloadView(row, metadataIds.get(row.mediaFileId) ?? null), profileId: row.profileId })),
+				data: result.data.map((row) => ({
+					...toDownloadView(row, metadataIds.get(row.mediaFileId) ?? null, permissions),
+					profileId: row.profileId,
+				})),
 			}),
 			counts,
 		};
 	}
 
 	/** Ownership-checked variants — a profile only ever sees its own jobs. */
-	async getJobViewForProfile(jobId: string, profileId: string): Promise<DownloadJobView | null> {
+	async getJobViewForProfile(jobId: string, profileId: string, permissions?: readonly Permission[]): Promise<DownloadJobView | null> {
 		const row = await findOwnedDownload(jobId, profileId);
 		if (!row) return null;
 
-		return await toView(row);
+		return await toView(row, permissions);
 	}
 
 	/** Media file of an owned download; the route checks stream access against it before a retry. */
@@ -318,7 +326,7 @@ class DownloadsService {
 	}
 
 	/** Starts a failed or cancelled download again with the same file and quality. The old row is replaced once the new one is queued. */
-	async retryForProfile(jobId: string, profileId: string): Promise<DownloadJobView> {
+	async retryForProfile(jobId: string, profileId: string, permissions?: readonly Permission[]): Promise<DownloadJobView> {
 		const row = await requireOwnedDownload(jobId, profileId);
 		if (row.status !== "failed" && row.status !== "cancelled") {
 			throw new DomainError("conflict", "Only failed or cancelled downloads can be retried", {
@@ -328,7 +336,7 @@ class DownloadsService {
 		}
 
 		// awaits: sequential — the replacement is prepared before the old job is deleted
-		const view = await this.prepare(profileId, row.mediaFileId, row.quality);
+		const view = await this.prepare(profileId, row.mediaFileId, row.quality, permissions);
 		await this.delete(jobId);
 
 		return view;

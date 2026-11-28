@@ -27,6 +27,7 @@ import { PluginArchiveUpload, PluginIdParams, ProviderIdParams, RepositoryIdPara
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { adminService } from "@/services/admin/admin.service";
 import { adminPluginCatalogService } from "@/services/admin/admin-plugin-catalog.service";
+import { getPermissions } from "@/services/auth/permission.service";
 import { adminShell } from "./admin-shell.routes";
 
 export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
@@ -48,7 +49,7 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 		"admin.updatePluginUiSettings": UpdatePluginUiSettingsBodySchema,
 		"admin.metadataProviderConfigurations": t.Array(MetadataProviderConfigurationSchema),
 	})
-	.get("/plugins", async () => await adminService.plugins(), {
+	.get("/plugins", async ({ user }) => await adminService.plugins(getPermissions(user)), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.plugins" },
 		detail: {
 			description: "List plugin runtime status and the phase of any failed load without exposing configuration values.",
@@ -60,7 +61,7 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 			description: "Reloads all discovered plugins from the plugins directory.",
 		},
 	})
-	.get("/plugins/:pluginId", ({ params }) => adminService.getPlugin(params.pluginId), {
+	.get("/plugins/:pluginId", ({ params, user }) => adminService.getPlugin(params.pluginId, getPermissions(user)), {
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.plugin" },
 		detail: {

@@ -24,6 +24,7 @@ import { adminService } from "@/services/admin/admin.service";
 import { adminAuditService } from "@/services/admin/admin-audit.service";
 import { adminFfmpegCapabilitiesService } from "@/services/admin/admin-ffmpeg-capabilities.service";
 import { adminResourcesService, RESOURCE_HISTORY_MAX_HOURS } from "@/services/admin/admin-resources.service";
+import { getPermissions } from "@/services/auth/permission.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { metadataRefreshQueueService } from "@/services/catalog/metadata/refresh/metadata-refresh-queue.service";
 import { DomainError } from "@/utils/domain.errors";
@@ -105,7 +106,7 @@ export const adminSystemRoutes = adminShell({ tags: ["Admin"] })
 			description: "Aggregate dashboard: stats, resource config, providers, plugins, and settings in one call.",
 		},
 	})
-	.get("/dashboard-view", async () => await adminService.dashboardView(), {
+	.get("/dashboard-view", async ({ user }) => await adminService.dashboardView(getPermissions(user)), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.dashboardView" },
 		...cached({ maxAge: 4, private: true }),
 		detail: {

@@ -18,6 +18,7 @@ import { PaginationQuerySchema, paginationQueryFields, ROUTE_ERRORS } from "@/ap
 import { UserIdParams, UserProfileIdParams, UserSessionParams } from "@/api/schemas/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { adminUsersService } from "@/services/admin/admin-users.service";
+import { actionViewer } from "@/services/auth/admin-actions.service";
 import { adminShell } from "./admin-shell.routes";
 
 export const adminUsersRoutes = adminShell({ tags: ["Admin"] })
@@ -31,7 +32,7 @@ export const adminUsersRoutes = adminShell({ tags: ["Admin"] })
 		"admin.userProfilePreferences": ProfilePreferencesSchema,
 		"admin.userProfilePreferencesUpdate": UpdateProfilePreferencesSchema,
 	})
-	.get("/users", async ({ query }) => await adminUsersService.getAll(query), {
+	.get("/users", async ({ query, user }) => await adminUsersService.getAll(query, actionViewer(user)), {
 		rateLimit: routeLimit("admin-users-list", 120),
 		query: t.Object({
 			q: t.Optional(t.String({ maxLength: 200 })),
@@ -52,13 +53,13 @@ export const adminUsersRoutes = adminShell({ tags: ["Admin"] })
 			detail: { description: "Create a new user account as an administrator." },
 		},
 	)
-	.get("/users/:userId", async ({ params }) => await adminUsersService.getById(params.userId), {
+	.get("/users/:userId", async ({ params, user }) => await adminUsersService.getById(params.userId, actionViewer(user)), {
 		rateLimit: routeLimit("admin-users-get", 120),
 		params: UserIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.user" },
 		detail: { description: "Retrieve an account for administration." },
 	})
-	.get("/users/:userId/full", async ({ params }) => await adminUsersService.getByIdWithProfiles(params.userId), {
+	.get("/users/:userId/full", async ({ params, user }) => await adminUsersService.getByIdWithProfiles(params.userId, actionViewer(user)), {
 		rateLimit: routeLimit("admin-users-get-full", 120),
 		params: UserIdParams,
 		response: {

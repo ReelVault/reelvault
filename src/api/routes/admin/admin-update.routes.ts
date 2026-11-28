@@ -8,6 +8,7 @@ import { t } from "elysia";
 import { ADMIN_MAINTENANCE_WINDOW_MS } from "@/api/api.constants";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { getPermissions } from "@/services/auth/permission.service";
 import { updateHistoryService } from "@/services/updates/update-history.service";
 import { updateInstallService } from "@/services/updates/update-install.service";
 import { buildUpdateStatus } from "@/services/updates/update-status.service";
@@ -23,7 +24,7 @@ export const adminUpdateRoutes = adminShell({ prefix: "/update", tags: ["Admin"]
 		"admin.updateCancel": AdminUpdateCancelResponseSchema,
 		"admin.updateHistory": AdminUpdateHistoryPageSchema,
 	})
-	.get("/status", async () => await buildUpdateStatus(false), {
+	.get("/status", async ({ user }) => await buildUpdateStatus(false, getPermissions(user)), {
 		rateLimit: routeLimit("admin-update-status", 120),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.updateStatus" },
 		detail: {
@@ -31,7 +32,7 @@ export const adminUpdateRoutes = adminShell({ prefix: "/update", tags: ["Admin"]
 				"Version and update status for both components: running server and web UI versions, the latest releases on GitHub, whether an update (or rollback) is available per component, the state of a running install job, and the environment the server runs in (container engine, rootless, systemd scope).",
 		},
 	})
-	.post("/check", async () => await buildUpdateStatus(true), {
+	.post("/check", async ({ user }) => await buildUpdateStatus(true, getPermissions(user)), {
 		rateLimit: routeLimit("admin-update-check", 5),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.updateStatus" },
 		detail: {

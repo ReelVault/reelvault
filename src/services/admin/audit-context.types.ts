@@ -1,3 +1,4 @@
+import type { Permission } from "@reelvault/sdk/common";
 import type { AdminAuditChange } from "@/repositories/admin-audit.repository";
 
 /**
@@ -8,6 +9,8 @@ import type { AdminAuditChange } from "@/repositories/admin-audit.repository";
  */
 export interface AdminAuditContext {
 	actorUserId?: string | undefined;
+	/** The acting session's permissions, used for the actions on a returned DTO. */
+	permissions?: readonly Permission[] | undefined;
 	requestId?: string | undefined;
 	headers?: Headers | undefined;
 }
