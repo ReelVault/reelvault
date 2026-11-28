@@ -6,24 +6,17 @@ This is the contract to implement for streams A1–A5, not a claim about the cur
 
 ```ts
 interface Page<T, F = never> {
-  data: T[];
-  page: number;
-  limit: number;
-  total: number;
-  totalPages: number;
-  nextCursor?: string;
-  hasMore: boolean;
-  facets?: F;
+	data: T[];
+	page: number;
+	limit: number;
+	total: number;
+	totalPages: number;
+	nextCursor?: string;
+	hasMore: boolean;
+	facets?: F;
 }
 
-type ListQuery<F, S> = PaginationQuery &
-  CursorQuery &
-  FieldsQuery &
-  IncludeQuery &
-  SearchQuery &
-  FacetQuery &
-  F &
-  S;
+type ListQuery<F, S> = PaginationQuery & CursorQuery & FieldsQuery & IncludeQuery & SearchQuery & FacetQuery & F & S;
 ```
 
 - One `PageResponseSchema(item, extras?)` in the SDK; server and SDK schemas stay in parity.
@@ -59,15 +52,15 @@ Error responses are additive RFC 9457 with `Content-Type: application/problem+js
 
 ```json
 {
-  "type": "https://reelvault.org/problems/library.not_found",
-  "title": "Not found",
-  "status": 404,
-  "instance": "/v1/libraries/...",
-  "statusCode": 404,
-  "code": "library.not_found",
-  "params": { "id": "..." },
-  "requestId": "...",
-  "details": [{ "path": "/name", "message": "..." }]
+	"type": "https://reelvault.org/problems/library.not_found",
+	"title": "Not found",
+	"status": 404,
+	"instance": "/v1/libraries/...",
+	"statusCode": 404,
+	"code": "library.not_found",
+	"params": { "id": "..." },
+	"requestId": "...",
+	"details": [{ "path": "/name", "message": "..." }]
 }
 ```
 

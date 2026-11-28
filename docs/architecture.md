@@ -8,19 +8,19 @@ Do not create a new top-level folder in `src/`, and do not add a loose file to `
 
 ## Folder map
 
-| Folder | Responsibility | When it runs |
-| --- | --- | --- |
-| `src/index.ts` | entry point and composition root: boot, HTTP app, shutdown steps | once, at process start and shutdown |
-| `api/` | HTTP transport: Elysia routes (`*.routes.ts`), middleware, TypeBox schemas, web UI serving, HTTP helpers | per request |
-| `services/` | use cases, one folder per feature (admin, auth, catalog, libraries, media, playback, plugins, updates, users, …) | per request |
-| `repositories/` | data access: one repository per entity, `*.reader.ts` for large cross-entity reads, DTOs as results | per request |
-| `modules/` | feature engines: streaming, scanner, images, subtitles, trickplay, downloads, realtime, artifacts, recognition, metadata-sidecars | started by services/workers; ffmpeg killed at shutdown |
-| `workers/` | background job runtime (`core/`), scheduler, pools and job definitions (`definitions/<area>/`) | scheduler and pools start after the database |
-| `plugins/` | plugin runtime: loader, lifecycle, catalog, capability implementations | loaded at boot, installed/updated at runtime, unloaded before DB close |
-| `system/` | runtime supervisors (resource allocator, server rescue, shutdown, data directories) and `extensions/` (plugin event, hook and access buses) | timers start at boot, `.unref()` and cleared at shutdown |
-| `integrations/` | external processes/services: ffmpeg, ffprobe, sharp, better-auth, drizzle-orm (schema, relations, migrations, factory, generic query building) | DB opened and migrated at boot, closed late in shutdown |
-| `config/` | env, server and system settings, version, host resource service, worker id categories, rate-limit overrides | read at boot; settings through a cache |
-| `utils/` | pure helpers; no application dependencies | anywhere |
+| Folder          | Responsibility                                                                                                                                 | When it runs                                                           |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `src/index.ts`  | entry point and composition root: boot, HTTP app, shutdown steps                                                                               | once, at process start and shutdown                                    |
+| `api/`          | HTTP transport: Elysia routes (`*.routes.ts`), middleware, TypeBox schemas, web UI serving, HTTP helpers                                       | per request                                                            |
+| `services/`     | use cases, one folder per feature (admin, auth, catalog, libraries, media, playback, plugins, updates, users, …)                               | per request                                                            |
+| `repositories/` | data access: one repository per entity, `*.reader.ts` for large cross-entity reads, DTOs as results                                            | per request                                                            |
+| `modules/`      | feature engines: streaming, scanner, images, subtitles, trickplay, downloads, realtime, artifacts, recognition, metadata-sidecars              | started by services/workers; ffmpeg killed at shutdown                 |
+| `workers/`      | background job runtime (`core/`), scheduler, pools and job definitions (`definitions/<area>/`)                                                 | scheduler and pools start after the database                           |
+| `plugins/`      | plugin runtime: loader, lifecycle, catalog, capability implementations                                                                         | loaded at boot, installed/updated at runtime, unloaded before DB close |
+| `system/`       | runtime supervisors (resource allocator, server rescue, shutdown, data directories) and `extensions/` (plugin event, hook and access buses)    | timers start at boot, `.unref()` and cleared at shutdown               |
+| `integrations/` | external processes/services: ffmpeg, ffprobe, sharp, better-auth, drizzle-orm (schema, relations, migrations, factory, generic query building) | DB opened and migrated at boot, closed late in shutdown                |
+| `config/`       | env, server and system settings, version, host resource service, worker id categories, rate-limit overrides                                    | read at boot; settings through a cache                                 |
+| `utils/`        | pure helpers; no application dependencies                                                                                                      | anywhere                                                               |
 
 ## Dependency rules
 
@@ -28,14 +28,14 @@ There are **no ports and no `wiring/` folder**: a module, worker or supervisor i
 
 Enforced by `style/noRestrictedImports` in `biome.json`. Use `@/` for imports across folders; keep same-folder imports relative.
 
-| Layer | May call | Must not import |
-| --- | --- | --- |
-| `api/` | services | repositories, workers, integrations/drizzle-orm, better-auth; nobody imports `api/` |
-| `services/`, `modules/`, `workers/`, `system/` | services, repositories, config, utils | `elysia`, `drizzle-orm`, `better-auth` |
-| `plugins/` | services, `system/extensions` buses, SDK | repositories, DB factory/schema, `elysia`, `drizzle-orm`, `better-auth` |
-| `repositories/` | integrations/drizzle-orm query building, schema | `api/`, `services/`, `modules/`, `plugins/`, `workers/`, `system/`; no HTTP concept |
-| `integrations/` | config, utils | any application layer |
-| `config/`, `utils/` | each other only | application layers |
+| Layer                                          | May call                                        | Must not import                                                                     |
+| ---------------------------------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `api/`                                         | services                                        | repositories, workers, integrations/drizzle-orm, better-auth; nobody imports `api/` |
+| `services/`, `modules/`, `workers/`, `system/` | services, repositories, config, utils           | `elysia`, `drizzle-orm`, `better-auth`                                              |
+| `plugins/`                                     | services, `system/extensions` buses, SDK        | repositories, DB factory/schema, `elysia`, `drizzle-orm`, `better-auth`             |
+| `repositories/`                                | integrations/drizzle-orm query building, schema | `api/`, `services/`, `modules/`, `plugins/`, `workers/`, `system/`; no HTTP concept |
+| `integrations/`                                | config, utils                                   | any application layer                                                               |
+| `config/`, `utils/`                            | each other only                                 | application layers                                                                  |
 
 Supervisors in `system/` and the library watcher are imported by almost everything, so they never import upward. The composition root hands them what they report to or call. A module never registers itself at import time.
 
@@ -77,17 +77,17 @@ Writes: use the Drizzle query builder and schema-bound identifiers; raw SQL is a
 
 ## Where to add a change
 
-| Task | Where it goes | Checklist |
-| --- | --- | --- |
-| New route | `api/routes/v1/<resource>.routes.ts`, schemas in `api/schemas/` | Define TypeBox request/response schemas, call a service (never a repository or job enqueue directly), register the plugin in `api/routes/v1/v1.routes.ts`, add route tests; use the query contract in `docs/query-contract.md` for lists |
-| New service/use case | `services/<feature>/`: plain functions per concern plus a `<feature>.service.ts` facade | Report through the shared `SafeExecuteContext` in `<feature>.logger.ts`; call sibling functions directly; keep no global mutable state |
-| New repository | `repositories/<entity>.repository.ts` (or `*.reader.ts` for cross-entity reads) | Own the DTO types, check for existing overrides, keep HTTP concepts out, add migration in the one unreleased folder if the schema changed |
-| New plugin hook point | `system/extensions/plugin.hooks.ts` + call site | Add the candidate type to `PluginHookCandidates`, call `run` just before core acts, validate the returned candidate at the call site, register a real hook in tests and unsubscribe in `afterEach` |
-| New plugin event/access check | `system/extensions/plugin.events.ts` / `plugin.access.ts` | Use the existing buses; never call a plugin directly from a route or repository |
-| New worker | `workers/definitions/<area>/` | Expose the enqueue helper from the definition; features import that helper; if the handler needs the feature back, use a lazy `await import(...)`; enqueue through `enqueueWithOperation` |
-| New module/engine | `modules/<engine>/` | Start it from the owning service or worker; register lifecycle/providers in `src/index.ts`; kill spawned processes at shutdown |
-| New plugin capability | `plugins/capabilities/` | Export through the host factory, validate arguments, keep the capability gate and audit path; no repository or DB imports |
-| New supervisor | `system/` | Never import upward; register callbacks from `src/index.ts`; `.unref()` timers and add a shutdown step |
+| Task                          | Where it goes                                                                           | Checklist                                                                                                                                                                                                                                |
+| ----------------------------- | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| New route                     | `api/routes/v1/<resource>.routes.ts`, schemas in `api/schemas/`                         | Define TypeBox request/response schemas, call a service (never a repository or job enqueue directly), register the plugin in `api/routes/v1/v1.routes.ts`, add route tests; use the query contract in `docs/query-contract.md` for lists |
+| New service/use case          | `services/<feature>/`: plain functions per concern plus a `<feature>.service.ts` facade | Report through the shared `SafeExecuteContext` in `<feature>.logger.ts`; call sibling functions directly; keep no global mutable state                                                                                                   |
+| New repository                | `repositories/<entity>.repository.ts` (or `*.reader.ts` for cross-entity reads)         | Own the DTO types, check for existing overrides, keep HTTP concepts out, add migration in the one unreleased folder if the schema changed                                                                                                |
+| New plugin hook point         | `system/extensions/plugin.hooks.ts` + call site                                         | Add the candidate type to `PluginHookCandidates`, call `run` just before core acts, validate the returned candidate at the call site, register a real hook in tests and unsubscribe in `afterEach`                                       |
+| New plugin event/access check | `system/extensions/plugin.events.ts` / `plugin.access.ts`                               | Use the existing buses; never call a plugin directly from a route or repository                                                                                                                                                          |
+| New worker                    | `workers/definitions/<area>/`                                                           | Expose the enqueue helper from the definition; features import that helper; if the handler needs the feature back, use a lazy `await import(...)`; enqueue through `enqueueWithOperation`                                                |
+| New module/engine             | `modules/<engine>/`                                                                     | Start it from the owning service or worker; register lifecycle/providers in `src/index.ts`; kill spawned processes at shutdown                                                                                                           |
+| New plugin capability         | `plugins/capabilities/`                                                                 | Export through the host factory, validate arguments, keep the capability gate and audit path; no repository or DB imports                                                                                                                |
+| New supervisor                | `system/`                                                                               | Never import upward; register callbacks from `src/index.ts`; `.unref()` timers and add a shutdown step                                                                                                                                   |
 
 If no folder fits, ask the user instead of creating one. Naming: `<subject>.<role>.ts`, reusing the role suffixes listed in `../AGENTS.md`; no new suffix without asking.
 
