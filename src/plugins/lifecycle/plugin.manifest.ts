@@ -22,6 +22,7 @@ import {
 	assertUnique,
 	resolvePluginPath,
 } from "./manifest/manifest-fields.validator";
+import { validateManifestV2 } from "./manifest/manifest-v2.validator";
 import { SCHEMA_MAX_BYTES, validatePluginSchema } from "./manifest/schema.validator";
 
 const CAPABILITY_NAMES: ReadonlySet<string> = PLUGIN_CAPABILITY_SET;
@@ -74,6 +75,8 @@ export function validatePluginManifest(value: unknown): asserts value is PluginM
 	}
 
 	if (value.csp !== undefined) validatePluginCsp(value.csp);
+
+	validateManifestV2(value);
 }
 
 /**

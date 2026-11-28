@@ -18,6 +18,7 @@ import { readJsonFile } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { isSubpath } from "@/utils/path.utils";
 import { mapConcurrent, withTimeout } from "@/utils/promise.utils";
+import { minServerVersionError } from "@/utils/semver.utils";
 import { isRecord } from "@/utils/type.utils";
 import { workerService } from "@/workers/worker.service";
 import { PluginScope } from "./host/plugin.scope";
@@ -260,6 +261,10 @@ export class PluginLoader {
 
 		try {
 			manifest = await loadPluginManifest(pluginDir);
+			// Package validation also checks this floor, but a plugin installed by an
+			// older server (or dropped in by hand) must never be loaded on boot.
+			const versionError = minServerVersionError(manifest.minServerVersion, `Plugin ${manifest.id}`, "plugin.server_too_old");
+			if (versionError) throw versionError;
 			const loadedManifest = manifest;
 			this.directoryIndex.set(loadedManifest.id, pluginName);
 

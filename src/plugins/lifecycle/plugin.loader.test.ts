@@ -431,6 +431,22 @@ async function createLoaderFixture(): Promise<{ loader: PluginLoader; registry: 
 	return { loader: new PluginLoader(config as PluginConfig, registry, pluginsDirectory), registry, pluginsDirectory };
 }
 
+async function createVersionedPluginFixture(
+	directoryName: string,
+	manifest: Record<string, unknown>,
+): Promise<{ loader: PluginLoader; registry: PluginRegistry }> {
+	const pluginsDirectory = await mkdtemp(join(tmpdir(), "reelvault-plugins-"));
+	temporaryDirectories.push(pluginsDirectory);
+	const pluginDirectory = join(pluginsDirectory, directoryName);
+	await mkdir(pluginDirectory, { recursive: true });
+	await write(join(pluginDirectory, "plugin.json"), JSON.stringify(manifest));
+	await write(join(pluginDirectory, "index.mjs"), "export default { setup: async () => undefined };\n");
+	const registry = new PluginRegistry();
+	const config: Pick<PluginConfig, "load"> = { load: async () => ({}) };
+
+	return { loader: new PluginLoader(config as PluginConfig, registry, pluginsDirectory), registry };
+}
+
 async function createInvalidScheduleLoaderFixture(): Promise<{ loader: PluginLoader; registry: PluginRegistry }> {
 	const pluginsDirectory = await mkdtemp(join(tmpdir(), "reelvault-plugins-"));
 	temporaryDirectories.push(pluginsDirectory);
@@ -507,6 +523,82 @@ export default {
   onUnload() { events.push("unload"); }
 };`;
 }
+
+describe("plugin loader manifest contract", () => {
+	test("loads a v2 manifest whose isolation and permissions the host supports", async () => {
+		const manifest = {
+			id: "org.reelvault.v2",
+			name: "V2 fixture",
+			version: "1.0.0",
+			entry: "./index.mjs",
+			capabilities: ["eventHandler", "httpFetch"],
+			apiVersion: 2,
+			isolation: "in-process",
+			permissions: [{ name: "httpFetch", reason: "fetch artwork from the declared host" }],
+			hosts: ["https://api.example.com"],
+			quotas: { httpRequestsPerMinute: 60, storageBytes: 4096 },
+			checksum: `sha256-${"a".repeat(64)}`,
+			signature: "b".repeat(64),
+		};
+		const { loader, registry } = await createVersionedPluginFixture("v2", manifest);
+
+		await loader.load("v2");
+
+		expect(registry.get("org.reelvault.v2")?.state).toBe("enabled");
+	});
+
+	test("loads a v1 manifest that omits every v2 field", async () => {
+		const manifest = {
+			id: "org.reelvault.v1",
+			name: "V1 fixture",
+			version: "1.0.0",
+			entry: "./index.mjs",
+			capabilities: ["eventHandler"],
+		};
+		const { loader, registry } = await createVersionedPluginFixture("v1", manifest);
+
+		await loader.load("v1");
+
+		expect(registry.get("org.reelvault.v1")?.state).toBe("enabled");
+	});
+
+	test("refuses a plugin authored for process isolation instead of running it in-process", async () => {
+		const manifest = {
+			id: "org.reelvault.process-isolated",
+			name: "Process fixture",
+			version: "1.0.0",
+			entry: "./index.mjs",
+			capabilities: ["eventHandler"],
+			apiVersion: 2,
+			isolation: "process",
+		};
+		const { loader, registry } = await createVersionedPluginFixture("process-isolated", manifest);
+
+		await expect(loader.load("process-isolated")).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.isolation_unsupported",
+		});
+		expect(registry.get("org.reelvault.process-isolated")).toBeUndefined();
+	});
+
+	test("refuses to boot-load a plugin whose server floor is above the running version", async () => {
+		const manifest = {
+			id: "org.reelvault.boot-floor",
+			name: "Boot floor fixture",
+			version: "1.0.0",
+			entry: "./index.mjs",
+			capabilities: ["eventHandler"],
+			minServerVersion: "999.0.0",
+		};
+		const { loader, registry } = await createVersionedPluginFixture("boot-floor", manifest);
+
+		await expect(loader.load("boot-floor")).rejects.toMatchObject({ category: "validation", code: "plugin.server_too_old" });
+		expect(registry.get("org.reelvault.boot-floor")).toBeUndefined();
+		expect(registry.getFailedStatuses()).toMatchObject([
+			{ id: "org.reelvault.boot-floor", state: "failed", errorCode: "plugin.server_too_old" },
+		]);
+	});
+});
 
 describe("plugin loader directory resolution", () => {
 	test("prefers the lockfile-recorded directory when duplicates exist", async () => {

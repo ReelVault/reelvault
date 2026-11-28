@@ -97,6 +97,97 @@ describe("plugin manifest", () => {
 	});
 });
 
+describe("plugin manifest v2 fields", () => {
+	it("rejects a manifest apiVersion the host does not speak", () => {
+		expect(() => validatePluginManifest({ ...validManifest, apiVersion: 3 })).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.api_version_unsupported" }),
+		);
+	});
+
+	it("refuses isolation modes that 1.4.0 does not run", () => {
+		for (const isolation of ["process", "wasm"]) {
+			expect(() => validatePluginManifest({ ...validManifest, isolation })).toThrow(
+				expect.objectContaining({ category: "validation", code: "plugin.isolation_unsupported" }),
+			);
+		}
+	});
+
+	it("rejects a permission that does not name a known capability", () => {
+		expect(() =>
+			validatePluginManifest({
+				...validManifest,
+				permissions: [{ name: "rawDatabase", reason: "read the media database" }],
+			}),
+		).toThrow(expect.objectContaining({ category: "validation", code: "plugin.permission_unsupported" }));
+	});
+
+	it("rejects a permission without a reason", () => {
+		expect(() =>
+			validatePluginManifest({
+				...validManifest,
+				permissions: [{ name: "httpFetch", reason: "   " }],
+			}),
+		).toThrow(expect.objectContaining({ category: "validation", code: "plugin.permission_reason_empty" }));
+	});
+
+	it("rejects more permissions than the cap", () => {
+		const permissions = Array.from({ length: 33 }, (_, index) => ({ name: "storage", reason: `cache ${index}` }));
+		expect(() => validatePluginManifest({ ...validManifest, permissions })).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.permissions_too_many" }),
+		);
+	});
+
+	it("rejects the same permission declared twice", () => {
+		expect(() =>
+			validatePluginManifest({
+				...validManifest,
+				permissions: [
+					{ name: "storage", reason: "store caches" },
+					{ name: "storage", reason: "store more caches" },
+				],
+			}),
+		).toThrow(expect.objectContaining({ category: "validation", code: "plugin.permission_duplicate" }));
+	});
+
+	it("rejects host grants that use a wildcard", () => {
+		expect(() => validatePluginManifest({ ...validManifest, hosts: ["*.example.com"] })).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.host_wildcard_unsupported" }),
+		);
+	});
+
+	it("rejects host grants that are not plain http(s) domains", () => {
+		for (const hosts of [["https://example.com/path"], [SCRIPT_URL], ["//example.com"]]) {
+			expect(() => validatePluginManifest({ ...validManifest, hosts })).toThrow(
+				expect.objectContaining({ category: "validation", code: "plugin.host_invalid" }),
+			);
+		}
+	});
+
+	it("rejects bounded host grants that exceed the cap", () => {
+		const hosts = Array.from({ length: 51 }, (_, index) => `host${index}.example.com`);
+		expect(() => validatePluginManifest({ ...validManifest, hosts })).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.hosts_too_many" }),
+		);
+	});
+
+	it("rejects quotas that are not positive numbers within their bound", () => {
+		for (const quotas of [{ storageBytes: 0 }, { memoryBytes: -1 }, { httpRequestsPerMinute: "fast" }, { cpuMsPerCall: 999999999 }]) {
+			expect(() => validatePluginManifest({ ...validManifest, quotas })).toThrow(
+				expect.objectContaining({ category: "validation", code: "plugin.quota_invalid" }),
+			);
+		}
+	});
+
+	it("rejects malformed checksums and signatures", () => {
+		expect(() => validatePluginManifest({ ...validManifest, checksum: "sha256-not-a-digest" })).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.checksum_invalid" }),
+		);
+		expect(() => validatePluginManifest({ ...validManifest, signature: "short" })).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.signature_invalid" }),
+		);
+	});
+});
+
 describe("plugin ui manifest references and slots", () => {
 	it("requires the custom-element entry module", () => {
 		expect(() => validatePluginUiManifest({ ...validUiManifest, entry: undefined })).toThrow(

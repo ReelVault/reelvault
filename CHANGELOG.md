@@ -1037,6 +1037,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Discover stays responsive after library changes** — recommendation data is now rebuilt in the background, so Discover serves the previous results immediately and catches up shortly after. Updates that only change images no longer trigger a rebuild.
 - **Batch watch status** — `GET /me/watch-statuses?ids=…` tells, for up to 500 titles at once, whether the active profile has watched, started or not started each one, with how far along a started title is. A series counts as watched only when every episode is watched.
 - **Media-file list filters** — file lists now support free-text search, availability and default flags, inclusive size, duration, bitrate and add-date ranges, container format, resolution, HDR type, video/audio codecs and audio/subtitle language, plus sorting by duration, bitrate and resolution.
+- **Validated plugin manifest v2 fields** — plugins may declare `apiVersion`, `isolation`, permission requests with reasons, outbound hosts, quotas, a checksum and a signature; malformed or unsupported declarations are refused when a package is checked, installed or loaded.
 
 ### Fixes
 
@@ -1065,6 +1066,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Realtime sockets only accept origins for this host or its website/API sibling**, rather than any local-network domain. Native apps and explicitly configured origins still connect.
 - **API keys with a foreign Origin are refused.** Server-to-server callers that omit Origin keep working.
 - **Clients are told when their session is revoked.** Every revocation path notifies the affected sockets before closing them, so open pages clear their cached session instead of waiting for a reload.
+- **Plugins that need a newer server no longer load at boot.** The `minServerVersion` floor is checked on every load, not only during catalog install and dry run, and a refused plugin reports `plugin.server_too_old`.
 
 ### Performance
 
