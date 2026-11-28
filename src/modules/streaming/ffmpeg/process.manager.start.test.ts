@@ -263,6 +263,7 @@ describe("ProcessManager.retryWithSoftwareEncoder", () => {
 			sessionId: "s1",
 			session,
 			softwareFallbackSessions: fallbackSessions,
+			softwareTranscodeLimit: 1,
 			prepareSession: () => {
 				calls.push("prepare");
 
@@ -291,11 +292,59 @@ describe("ProcessManager.retryWithSoftwareEncoder", () => {
 			sessionId: "s1",
 			session,
 			softwareFallbackSessions: fallbackSessions,
+			softwareTranscodeLimit: 1,
 			prepareSession: () => Promise.reject(new Error("prepare failed")),
 			startSession: () => Promise.resolve(),
 		});
 
 		expect(retried).toBe(false);
 		expect(fallbackSessions.has("s1")).toBe(false);
+	});
+
+	test("concurrent hardware failures cannot exceed the software-transcode cap", async () => {
+		const { manager, store } = createManager();
+		const first = registerSession(store, "cap-1");
+		const second = registerSession(store, "cap-2");
+		first.decision = createMockPlaybackDecision({ mode: "transcode", videoTranscode: true });
+		second.decision = createMockPlaybackDecision({ mode: "transcode", videoTranscode: true });
+		const started: string[] = [];
+		const attempt = (session: StreamingSession) =>
+			manager.retryWithSoftwareEncoder({
+				sessionId: session.id,
+				session,
+				softwareFallbackSessions: new Set<string>(),
+				softwareTranscodeLimit: 1,
+				prepareSession: () => Promise.resolve(),
+				startSession: () => {
+					started.push(session.id);
+
+					return Promise.resolve();
+				},
+			});
+
+		const results = await Promise.all([attempt(first), attempt(second)]);
+
+		expect(results.filter((ok) => ok)).toHaveLength(1);
+		expect(started).toHaveLength(1);
+		expect(store.countSoftwareVideoTranscodes()).toBe(1);
+		expect(second.decision.forceSoftware).toBeUndefined();
+	});
+
+	test("releases the software slot when the fallback retry fails", async () => {
+		const { manager, store } = createManager();
+		const session = registerSession(store, "fail-slot");
+		session.decision = createMockPlaybackDecision({ mode: "transcode", videoTranscode: true });
+
+		const retried = await manager.retryWithSoftwareEncoder({
+			sessionId: session.id,
+			session,
+			softwareFallbackSessions: new Set<string>(),
+			softwareTranscodeLimit: 1,
+			prepareSession: () => Promise.reject(new Error("prepare failed")),
+			startSession: () => Promise.resolve(),
+		});
+
+		expect(retried).toBe(false);
+		expect(store.countSoftwareVideoTranscodes()).toBe(0);
 	});
 });

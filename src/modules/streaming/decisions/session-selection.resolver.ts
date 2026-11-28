@@ -135,6 +135,7 @@ export function resolveSessionSelection(input: SessionSelectionInput): PlaybackS
 	const decisionCapabilities = applyProfileLimits(capabilities, preferences);
 	const decision = decidePlaybackMode(decisionInfo, decisionCapabilities, effectiveAudioStream?.index, {
 		toneMapAvailable: resolveToneMapConfig().method !== "none",
+		videoStreamIndex: videoStream?.index,
 	});
 
 	return { videoCodec, audioStream: effectiveAudioStream, subtitle, decision, playbackPreferences: effectivePreferences };

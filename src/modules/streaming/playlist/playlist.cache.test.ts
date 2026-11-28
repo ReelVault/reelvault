@@ -12,9 +12,9 @@ const playlistBody = `#EXTM3U
 #EXT-X-TARGETDURATION:4
 #EXT-X-MEDIA-SEQUENCE:0
 #EXTINF:4.0,
-seg_0.m4s
+segments/seg_0.m4s
 #EXTINF:4.0,
-seg_1.m4s
+segments/seg_1.m4s
 `;
 
 async function writePlaylist(body: string) {
@@ -82,6 +82,21 @@ describe("playlist file cache", () => {
 		const second = expectOk(await cache.read("s1", playlistPath, 2));
 
 		expect(second.playlist).not.toBe(first.playlist);
+	});
+
+	test("cache-busts segment URLs by generation so a seek cannot reuse old bytes", async () => {
+		await writePlaylist(playlistBody);
+		const cache = new PlaylistFileCache();
+		const beforeSeek = expectOk(await cache.read("s1", playlistPath, 4, 1));
+		const afterSeek = expectOk(await cache.read("s1", playlistPath, 4, 2));
+
+		const beforeText = await beforeSeek.playlist.text();
+		const afterText = await afterSeek.playlist.text();
+
+		expect(beforeText).toContain("segments/seg_0.m4s?g=1");
+		expect(afterText).toContain("segments/seg_0.m4s?g=2");
+		expect(afterText).not.toContain("?g=1");
+		expect(afterSeek.playlist).not.toBe(beforeSeek.playlist);
 	});
 
 	test("rewrites the init segment URI onto the segments route", async () => {

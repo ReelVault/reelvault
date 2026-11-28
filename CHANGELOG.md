@@ -1036,6 +1036,10 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 ### Fixes
 
 - **Health reports the real API contract version.** `/health` now sends the same version constant the bootstrap payload uses, so clients can detect a contract mismatch instead of treating the field as absent.
+- **Seeking no longer serves stale video segments.** Segment URLs change with each playlist revision, so the player cannot replay bytes from before the seek.
+- **Playback diagnostics no longer claim tone-mapping that did not happen.** HDR sessions report tone-mapping only when ffmpeg actually emits a usable HDR-to-SDR filter.
+- **Transcoding uses the selected video track.** Files with multiple video streams now play the track the playback decision chose instead of always the first one.
+- **Hardware-encoding failures cannot exceed the software-transcode limit.** Concurrent fallbacks reserve capacity like any other software stream and stop cleanly when the limit is reached.
 - **Update checks survive GitHub's anonymous API limit.** A configured `GITHUB_TOKEN` raises the request budget, a rate-limited check waits for GitHub's reset instead of retrying every 15 minutes, and the last known release survives a restart, so the update page does not go blank.
 - **A server update no longer starts when the release has no archive for the platform.** The missing archive is reported before a job or history row is created, and a stream-blocked install no longer spends a release API request.
 - **The update page no longer reports "up to date" when the check failed**, and a forced check that GitHub refused is reported as a failure instead of a success.

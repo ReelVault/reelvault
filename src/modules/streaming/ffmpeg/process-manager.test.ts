@@ -102,6 +102,7 @@ describe("process manager", () => {
 			sessionId: "s1",
 			session,
 			softwareFallbackSessions,
+			softwareTranscodeLimit: 1,
 			prepareSession: () => {
 				prepareCalls += 1;
 
@@ -133,6 +134,7 @@ describe("process manager", () => {
 			sessionId: "s1",
 			session,
 			softwareFallbackSessions: new Set<string>(),
+			softwareTranscodeLimit: 1,
 			prepareSession: () => Promise.resolve(),
 			startSession: () => Promise.resolve(),
 		});

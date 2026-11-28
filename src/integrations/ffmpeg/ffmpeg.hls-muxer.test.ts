@@ -30,6 +30,14 @@ describe("buildStreamMapArgs", () => {
 	test("maps only the video and the audio stream when no option is set", () => {
 		expect(buildStreamMapArgs({})).toEqual(["-map", "0:v:0", "-map", "0:a:0?"]);
 	});
+
+	test("maps an explicitly selected video stream instead of the first one", () => {
+		expect(buildStreamMapArgs({ videoStreamIndex: 3 })).toEqual(["-map", "0:3", "-map", "0:a:0?"]);
+	});
+
+	test("maps the video stream carried by the playback decision", () => {
+		expect(buildDecisionStreamMapArgs({ ...decision(2), videoStreamIndex: 3 })).toEqual(["-map", "0:3", "-map", "0:2?", "-map", "-0:s"]);
+	});
 });
 
 describe("buildHlsOutputPath", () => {

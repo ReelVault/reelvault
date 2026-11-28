@@ -124,20 +124,30 @@ export class ProcessManager {
 		sessionId: string;
 		session: StreamingSession;
 		softwareFallbackSessions: Set<string>;
+		softwareTranscodeLimit: number;
 		prepareSession: (sessionId: string) => Promise<void>;
 		startSession: (sessionId: string, session: StreamingSession) => Promise<void>;
 	}): Promise<boolean> {
-		const { sessionId, session, softwareFallbackSessions, prepareSession, startSession } = options;
+		const { sessionId, session, softwareFallbackSessions, softwareTranscodeLimit, prepareSession, startSession } = options;
 
 		if (softwareFallbackSessions.has(sessionId)) return true;
 
 		if (!isSoftwareFallbackEligible(session.decision, getEffectiveHwaccel().type)) return false;
 
+		// A hardware failure must acquire a slot through the same reservation path
+		// as a normal software stream. The pending reservation stays as this
+		// session's slot until release; without it concurrent failures could all
+		// convert to CPU encoding and blow past the cap.
+		if (!this.store.tryReserveSoftwareTranscode(sessionId, softwareTranscodeLimit)) {
+			this.logger.warn("Software fallback refused at the concurrent software-transcode cap", { sessionId });
+
+			return false;
+		}
+
 		softwareFallbackSessions.add(sessionId);
 		// Persist the fallback so diagnostics/live-activity report the software
 		// decision and a later retry is not considered eligible again.
 		this.store.setDecision(sessionId, { ...session.decision, forceSoftware: true });
-		this.store.markSoftwareVideoSession(sessionId);
 		this.logger.warn("Hardware encode failed before the first segment — retrying with the software encoder", {
 			sessionId,
 			exitCode: session.process?.exitCode,
@@ -149,9 +159,10 @@ export class ProcessManager {
 
 			return true;
 		} catch (error) {
-			// Clear the one-shot guard so a transient failure does not permanently
-			// mark the session as "already falling back".
+			// Clear the one-shot guard and the slot so a transient failure neither
+			// permanently marks the session nor holds capacity forever.
 			softwareFallbackSessions.delete(sessionId);
+			this.store.releaseSoftwareTranscode(sessionId);
 			this.logger.error("Software encoder fallback failed", error, { sessionId });
 
 			return false;

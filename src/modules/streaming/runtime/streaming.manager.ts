@@ -5,7 +5,7 @@ import { getEffectiveHwaccel, getToneMappingMethod } from "@/integrations/ffmpeg
 import { getBufferedSeekStart } from "@/modules/streaming/buffer/hls-buffer.utils";
 import { PlaylistWaiter } from "@/modules/streaming/buffer/playlist.waiter";
 import { ProcessManager } from "@/modules/streaming/ffmpeg/process.manager";
-import { usesSoftwareVideoEncode } from "@/modules/streaming/ffmpeg/software-fallback.policy";
+import { resolveSoftwareTranscodeLimit, usesSoftwareVideoEncode } from "@/modules/streaming/ffmpeg/software-fallback.policy";
 import { playlistFileCache } from "@/modules/streaming/playlist/playlist.cache";
 import { SessionSeeker } from "@/modules/streaming/seeking/session.seeker";
 import { implicitSeekCoordinator } from "@/modules/streaming/segments/implicit-seek.coordinator";
@@ -231,6 +231,7 @@ class StreamingManager {
 						sessionId: sid,
 						session,
 						softwareFallbackSessions: this.softwareFallbackSessions,
+						softwareTranscodeLimit: resolveSoftwareTranscodeLimit(),
 						prepareSession: (id) => this.prepareSession(id),
 						startSession: (id, target) =>
 							this.startSession({

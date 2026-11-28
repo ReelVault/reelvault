@@ -1,11 +1,10 @@
 import type { CreatePlaybackSession, PlaybackDecision, PlaybackSession } from "@reelvault/sdk/common";
 import { serverConstants } from "@/config/server/server.constants";
-import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/ffmpeg.capabilities";
 import { assertFFMpegAvailable } from "@/integrations/ffmpeg/ffmpeg.environment";
 import { type PlaybackSelection, resolveSessionSelection } from "@/modules/streaming/decisions/session-selection.resolver";
-import { usesSoftwareVideoEncode } from "@/modules/streaming/ffmpeg/software-fallback.policy";
+import { resolveSoftwareTranscodeLimit, usesSoftwareVideoEncode } from "@/modules/streaming/ffmpeg/software-fallback.policy";
 import type { SessionAccessInfo } from "@/modules/streaming/runtime/session-state/session.store";
 import type { StreamInitData } from "@/modules/streaming/runtime/stream.initializer";
 import { streamingManager as streamingRuntimeService } from "@/modules/streaming/runtime/streaming.manager";
@@ -128,13 +127,6 @@ export class SessionLifecycleService {
 		);
 	}
 
-	/** Configured cap, or the CPU-derived automatic one when the setting is 0. */
-	private softwareTranscodeLimit(): number {
-		const configured = systemSettingsStore.get("stream.maxSoftwareTranscodes");
-
-		return configured > 0 ? configured : systemResourcesService.getSoftwareTranscodeConcurrency();
-	}
-
 	/** Reserves the session's slot. At the limit, a same-title session of the profile may give up its slot first. */
 	private async reserveSlot(sessionId: string, profileId: string, mediaFileId: string, userId?: string): Promise<void> {
 		const { runtime } = this.dependencies;
@@ -202,7 +194,7 @@ export class SessionLifecycleService {
 
 			const sessionId = crypto.randomUUID();
 			const softwareTranscode = usesSoftwareVideoEncode(decision, getEffectiveHwaccel().type);
-			const softwareLimit = softwareTranscode ? this.softwareTranscodeLimit() : 0;
+			const softwareLimit = softwareTranscode ? resolveSoftwareTranscodeLimit() : 0;
 			if (softwareTranscode && !runtime.tryReserveSoftwareTranscode(sessionId, softwareLimit)) {
 				throw new DomainError("too_many_requests", "Concurrent software transcode limit reached. Try again when another stream ends.", {
 					code: "stream.transcode_limit_reached",

@@ -32,26 +32,43 @@ interface PlaylistFileCacheDependencies {
 interface CacheEntry {
 	stats: PlaylistStats;
 	segmentDuration: number;
+	generation: number | undefined;
 	views: PlaylistViews;
 }
 
 const DEFAULT_MAX_ENTRIES = 512;
 
+function withGeneration(uri: string, generation?: number): string {
+	if (generation === undefined) return uri;
+
+	return `${uri}${uri.includes("?") ? "&" : "?"}g=${generation}`;
+}
+
 /**
  * ffmpeg's `-hls_base_url` prefixes the segment URIs but not the fMP4 init
  * filename, so the raw manifest points at `init.mp4` — a URL the session API
  * does not serve. Remap it onto the segments route, which already handles the
- * init segment.
+ * init segment. A seek restarts ffmpeg at the same segment names with new
+ * bytes, so every URI (the init `URI=` attribute and each segment line) is
+ * cache-busted by the session generation: a browser holding an old segment
+ * URL can never serve those bytes for the new one.
  */
-function rewriteInitSegmentUri(playlist: string): string {
-	return playlist.replace('URI="init.mp4"', 'URI="segments/init.mp4"');
+function rewriteSegmentUris(playlist: string, generation?: number): string {
+	return playlist
+		.replaceAll(/URI="([^"]+)"/g, (_whole, uri: string) => {
+			const segmentUri = uri === "init.mp4" ? "segments/init.mp4" : uri;
+
+			return `URI="${withGeneration(segmentUri, generation)}"`;
+		})
+		.replaceAll(/^([^#\s][^\r\n]*)$/gm, (_whole, uri: string) => withGeneration(uri, generation));
 }
 
 /**
- * One stat + one read of the HLS playlist per (mtime, size) version, returning
- * the raw text, the rewritten Blob and the parsed buffer analysis together.
- * Freshness is the file's (mtimeMs, size) — unchanged stats never re-read the
- * file (playlists grow with the encode) — and entries are bounded/LRU-evicted
+ * One stat + one read of the HLS playlist per (mtime, size, generation) version,
+ * returning the raw text, the rewritten Blob and the parsed buffer analysis
+ * together. Freshness is the file's (mtimeMs, size) plus the session generation
+ * — unchanged stats never re-read the file (playlists grow with the encode),
+ * but a seek bump always rewrites the segment URLs — and entries are bounded/LRU-evicted
  * by MemoryCache. A file read failure is returned (not thrown) so both callers
  * can keep their own error policy.
  */
@@ -69,13 +86,14 @@ export class PlaylistFileCache {
 		this.entries = new MemoryCache({ ttlMs: -1, maxSize: this.dependencies.maxEntries });
 	}
 
-	async read(sessionId: string, playlistPath: string, segmentDuration: number): Promise<PlaylistFileReadResult> {
+	async read(sessionId: string, playlistPath: string, segmentDuration: number, generation?: number): Promise<PlaylistFileReadResult> {
 		const stats = await this.dependencies.getStats(playlistPath);
 		const cached = this.entries.get(sessionId);
 		if (
 			cached &&
 			stats &&
 			cached.segmentDuration === segmentDuration &&
+			cached.generation === generation &&
 			cached.stats.mtimeMs === stats.mtimeMs &&
 			cached.stats.size === stats.size
 		) {
@@ -91,10 +109,10 @@ export class PlaylistFileCache {
 
 		const views: PlaylistViews = {
 			raw,
-			playlist: new Blob([rewriteInitSegmentUri(raw)], { type: "application/x-mpegURL" }),
+			playlist: new Blob([rewriteSegmentUris(raw, generation)], { type: "application/x-mpegURL" }),
 			analysis: parseHlsBuffer(raw, segmentDuration),
 		};
-		if (stats) this.entries.set(sessionId, { stats, segmentDuration, views });
+		if (stats) this.entries.set(sessionId, { stats, segmentDuration, generation, views });
 
 		return { ok: true, ...views };
 	}

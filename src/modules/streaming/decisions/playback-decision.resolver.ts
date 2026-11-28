@@ -162,7 +162,12 @@ function planBitrate(
 export interface PlaybackDecisionOptions {
 	/** False when no HDR→SDR tone-mapping filter is usable, so an HDR transcode cannot tone-map. */
 	toneMapAvailable?: boolean;
+	/** Global ffmpeg stream index of the video track the decision was made for. */
+	videoStreamIndex?: number | undefined;
 }
+
+/** Decision produced here, with the selected video track recorded for the ffmpeg stream map. */
+export type StreamingDecision = PlaybackDecision & { readonly videoStreamIndex?: number | undefined };
 
 interface PlanInput {
 	file: MediaFileInfo;
@@ -222,11 +227,14 @@ function transcodeDecision(input: TranscodeInput): PlaybackDecision {
 	const displayVideoCodec = videoCodec ?? "?";
 	const displayAudioCodec = audioCodec ?? "?";
 	const videoTranscode = !video.videoOk || Boolean(videoBitrateKbps);
+	// Diagnostics must describe the filter ffmpeg will emit: an HDR source with
+	// no usable filter, or one copied untouched, must not claim to be tone-mapped.
+	const tonemap = video.isHdr && videoTranscode && toneMapAvailable;
 	const depthSuffix = bitDepthSuffix(video);
 	const rateSuffix = bitrateSuffix(videoBitrateKbps, bandwidthCappedReason);
 	let videoReason: string;
 	if (videoTranscode) {
-		videoReason = videoTranscodeReason(video, displayVideoCodec, depthSuffix, rateSuffix, toneMapAvailable);
+		videoReason = videoTranscodeReason(video, displayVideoCodec, depthSuffix, rateSuffix, tonemap);
 	} else {
 		videoReason = `video:${displayVideoCodec} copied`;
 	}
@@ -238,7 +246,7 @@ function transcodeDecision(input: TranscodeInput): PlaybackDecision {
 		videoCodec,
 		depth: depthSuffix,
 		videoBitrateKbps,
-		toneMapAvailable,
+		toneMapAvailable: tonemap,
 	});
 	const audioReasonPart: PlaybackReasonPart = audioTranscode
 		? { code: "audio.transcode", params: { codec: audioCodec } }
@@ -250,8 +258,8 @@ function transcodeDecision(input: TranscodeInput): PlaybackDecision {
 		audioTranscode,
 		videoCodec,
 		videoBitrateKbps,
-		tonemap: video.isHdr,
-		tonemapTransfer: video.isHdr ? (video.hdrTransfer ?? "smpte2084") : null,
+		tonemap,
+		tonemapTransfer: tonemap ? (video.hdrTransfer ?? "smpte2084") : null,
 		audioStreamIndex,
 		audioChannels: file.audioChannels,
 		reason: `${videoReason}; ${audioReason}`,
@@ -273,8 +281,8 @@ export function decidePlaybackMode(
 	file: MediaFileInfo,
 	capabilities: ClientCapabilities,
 	audioStreamIndex?: number,
-	{ toneMapAvailable = true }: PlaybackDecisionOptions = {},
-): PlaybackDecision {
+	{ toneMapAvailable = true, videoStreamIndex }: PlaybackDecisionOptions = {},
+): StreamingDecision {
 	const videoCodec = normalizeCodec(file.videoCodec, VIDEO_CODEC_MAP);
 	const audioCodec = normalizeCodec(file.audioCodec, AUDIO_CODEC_MAP);
 	const video = judgeVideo(file, videoCodec, capabilities);
@@ -293,7 +301,12 @@ export function decidePlaybackMode(
 	);
 	const plan: PlanInput = { file, audioStreamIndex, videoCodec, audioCodec, video };
 
-	if (video.videoOk && !audioTranscode && !videoBitrateKbps) return directStreamDecision(plan);
+	let decision: PlaybackDecision;
+	if (video.videoOk && !audioTranscode && !videoBitrateKbps) {
+		decision = directStreamDecision(plan);
+	} else {
+		decision = transcodeDecision({ ...plan, audioTranscode, videoBitrateKbps, bandwidthCappedReason, toneMapAvailable });
+	}
 
-	return transcodeDecision({ ...plan, audioTranscode, videoBitrateKbps, bandwidthCappedReason, toneMapAvailable });
+	return videoStreamIndex === undefined ? decision : { ...decision, videoStreamIndex };
 }

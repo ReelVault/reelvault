@@ -36,6 +36,7 @@ function createService(options: { waitForPlaylistError?: Error } = {}) {
 			return Promise.resolve();
 		},
 		getFilePath: (_sessionId: string, file: string) => join(workDir, file),
+		getSessionState: () => ({ state: "active" as const, generation: 1 }),
 	};
 
 	return new PlaylistService({ runtime, fileCache: new PlaylistFileCache() });
@@ -87,8 +88,8 @@ describe("playlist service", () => {
 
 		const text = await (await service.get("session-1")).text();
 
-		expect(text).toContain('#EXT-X-MAP:URI="segments/init.mp4"');
-		expect(text).toContain("segments/seg_0.m4s");
+		expect(text).toContain('#EXT-X-MAP:URI="segments/init.mp4?g=1"');
+		expect(text).toContain("segments/seg_0.m4s?g=1");
 	});
 
 	test("reports a rebuilding playlist while the file does not exist yet (ENOENT)", async () => {

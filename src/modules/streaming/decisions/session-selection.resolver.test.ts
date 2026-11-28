@@ -1,5 +1,17 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
+import { buildDecisionStreamMapArgs } from "@/integrations/ffmpeg/ffmpeg.hls-muxer";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { resolveSessionSelection, type SessionSelectionInput } from "./session-selection.resolver";
+
+// Tone-map availability depends on the host's ffmpeg build. Pin a usable filter
+// so the HDR decisions here describe what an ffmpeg with zscale would emit.
+mockModuleWithRealExports("@/integrations/ffmpeg/ffmpeg.capabilities", {
+	resolveToneMapConfig: () => ({ method: "zscale", algorithm: "bt2390" }),
+});
+
+afterAll(() => {
+	restoreModuleMocks();
+});
 
 function createInput(overrides: Partial<SessionSelectionInput> = {}): SessionSelectionInput {
 	return {
@@ -221,6 +233,25 @@ describe("session selection resolver: disabled subtitles", () => {
 
 		expect(selection.videoCodec).toBe("hevc");
 	});
+
+	test("maps the default video stream when it is not the first one", () => {
+		const input = createInput({
+			capabilities: { videoCodecs: ["h265"], audioCodecs: ["aac"] },
+		});
+		input.file = {
+			...input.file,
+			videoStreams: [
+				{ index: 0, isDefault: false, codecName: "h264", profile: "high", pixelFormat: "yuv420p", frameRate: "24" },
+				{ index: 3, isDefault: true, codecName: "hevc", profile: "Main", pixelFormat: "yuv420p", frameRate: "24" },
+			],
+		};
+
+		const selection = resolveSessionSelection(input);
+
+		expect(selection.videoCodec).toBe("hevc");
+		expect(buildDecisionStreamMapArgs(selection.decision)).toEqual(["-map", "0:3", "-map", "0:1?", "-map", "-0:s"]);
+	});
+
 	test("toneMapToSdr transcodes an HDR source the client could pass through", () => {
 		const hdrFile = {
 			...createInput().file,

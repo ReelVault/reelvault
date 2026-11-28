@@ -6,7 +6,7 @@ import { createLogger } from "@/utils/logger.utils";
 import { type PlaylistFileCache, playlistFileCache } from "./playlist.cache";
 
 interface ServiceDependencies {
-	runtime: Pick<typeof streamingRuntimeService, "keepAlive" | "waitForPlaylist" | "getFilePath">;
+	runtime: Pick<typeof streamingRuntimeService, "keepAlive" | "waitForPlaylist" | "getFilePath" | "getSessionState">;
 	fileCache: Pick<PlaylistFileCache, "read" | "invalidate">;
 }
 
@@ -38,7 +38,10 @@ export class PlaylistService {
 		}
 
 		const playlistPath = runtime.getFilePath(sessionId, PLAYLIST_FILE_NAME);
-		const result = await fileCache.read(sessionId, playlistPath, serverConfig.stream.hlsSegmentDurationSeconds);
+		// The generation is the playlist revision: an ffmpeg restart reuses segment
+		// names with new bytes, so the URLs must change with it (see playlist.cache).
+		const generation = runtime.getSessionState(sessionId)?.generation;
+		const result = await fileCache.read(sessionId, playlistPath, serverConfig.stream.hlsSegmentDurationSeconds, generation);
 		if (!result.ok) {
 			if (isMissingFile(result.error)) {
 				throw new DomainError("timeout", "Playlist is being rebuilt (seek in progress) — retry shortly", {

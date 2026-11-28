@@ -186,9 +186,18 @@ test("says so when no HDR tone-mapping filter is usable", () => {
 		undefined,
 		{ toneMapAvailable: false },
 	);
-	expect(decision).toMatchObject({ mode: "transcode", tonemap: true });
+	expect(decision).toMatchObject({ mode: "transcode", tonemap: false, tonemapTransfer: null });
 	expect(decision.reason).toContain("no tone-mapping available");
 	expect(decision.reasons?.video.params).toMatchObject({ toneMapped: false });
+});
+
+test("does not claim tone-mapping when only the audio of an HDR source is transcoded", () => {
+	const decision = decidePlaybackMode(
+		{ videoCodec: "hevc", audioCodec: "ac3", videoPixelFormat: "yuv420p10le", videoColorTransfer: "smpte2084" },
+		{ videoCodecs: ["h265", "h265-10bit"], audioCodecs: ["aac"], hdrTransfers: ["smpte2084"] },
+	);
+	expect(decision).toMatchObject({ mode: "transcode", videoTranscode: false, audioTranscode: true, tonemap: false });
+	expect(decision.tonemapTransfer).toBeNull();
 });
 
 test("passthrough HDR10 to a client that probes smpte2084", () => {

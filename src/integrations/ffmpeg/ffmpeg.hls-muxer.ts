@@ -1,10 +1,12 @@
 import { join } from "node:path";
-import type { PlaybackDecision, TranscodeConfig } from "@reelvault/sdk/common";
+import type { TranscodeConfig } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { normalizePath } from "@/utils/path.utils";
 
 /** Which streams a command takes from the source. */
 export interface StreamMapOptions {
+	/** The video stream index, or undefined for the first video stream. */
+	videoStreamIndex?: number | undefined;
 	/** The audio stream index, or undefined for the first audio stream. */
 	audioStreamIndex?: number | undefined;
 	/** Drop the source subtitle streams (`-map -0:s`). */
@@ -13,24 +15,36 @@ export interface StreamMapOptions {
 
 /**
  * `-map` args selecting the video stream and the (possibly remapped) audio
- * stream.
+ * stream. The video selector must name the same stream the decision described:
+ * `0:v:0` would silently map the first video track when a later one was chosen.
  */
 export function buildStreamMapArgs(options: StreamMapOptions): string[] {
 	// `0:a:0?` — the trailing `?` keeps silent files playable: a hard `0:a:0`
 	// makes ffmpeg abort with "matches no streams" for video-only sources.
 	const audioSelector = options.audioStreamIndex === undefined ? "0:a:0?" : `0:${options.audioStreamIndex}?`;
-	const args = ["-map", "0:v:0", "-map", audioSelector];
+	const videoSelector = options.videoStreamIndex === undefined ? "0:v:0" : `0:${options.videoStreamIndex}`;
+	const args = ["-map", videoSelector, "-map", audioSelector];
 	if (options.dropSubtitles) args.push("-map", "-0:s");
 
 	return args;
 }
 
+/** The decision fields that select source streams. */
+export interface DecisionStreamMap {
+	readonly audioStreamIndex?: number | undefined;
+	readonly videoStreamIndex?: number | undefined;
+}
+
 /**
- * `-map` args for a playback decision: the chosen audio stream, without the
- * source subtitles.
+ * `-map` args for a playback decision: the chosen video and audio streams,
+ * without the source subtitles.
  */
-export function buildDecisionStreamMapArgs(decision: PlaybackDecision): string[] {
-	return buildStreamMapArgs({ audioStreamIndex: decision.audioStreamIndex, dropSubtitles: true });
+export function buildDecisionStreamMapArgs(decision: DecisionStreamMap): string[] {
+	return buildStreamMapArgs({
+		videoStreamIndex: decision.videoStreamIndex,
+		audioStreamIndex: decision.audioStreamIndex,
+		dropSubtitles: true,
+	});
 }
 
 /** Strip source metadata and chapters — neither is meaningful for an HLS stream. */

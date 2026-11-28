@@ -87,9 +87,9 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		"/:sessionId/segments/:segment",
 		async ({ params, request, set, profile }) => {
 			assertSessionOwnershipById(params.sessionId, profile?.id);
-			// Segments are immutable within a session (ffmpeg writes each once and
-			// seeks rewrite the whole session directory), so they are safely
-			// cacheable — the playlist above stays no-store.
+			// The playlist (no-store) cache-busts every segment URI with the current
+			// generation, so bytes are immutable per URL even though a seek rewrites
+			// the same filenames. A stale URL from an older generation is never reissued.
 			const contentType = params.segment === "init.mp4" ? "video/mp4" : "video/iso.segment";
 			const baseHeaders: Record<string, string> = {
 				"Content-Type": contentType,
