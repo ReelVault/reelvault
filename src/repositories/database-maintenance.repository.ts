@@ -5,6 +5,27 @@ import { serverConstants } from "@/config/server/server.constants";
 import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.constants";
 import { databaseFactory, MIGRATIONS_TABLE_NAME } from "@/integrations/drizzle-orm/database.factory";
 
+/** Opens a backup read-only; a file that cannot be read yields no answer rather than throwing at the caller. */
+function readBackupDatabase<T>(path: string, read: (db: Database) => T): T | null {
+	try {
+		const db = new Database(path, { readonly: true });
+		try {
+			return read(db);
+		} finally {
+			db.close();
+		}
+	} catch {
+		return null;
+	}
+}
+
+function hasMigrationsJournal(db: Database): boolean {
+	return (
+		db.query<{ name: string }, [string]>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(MIGRATIONS_TABLE_NAME) !==
+		null
+	);
+}
+
 export const databaseMaintenanceRepository = {
 	shutdownIfConfiguredDatabasePath(path: string) {
 		if (resolve(path) === resolve(serverConstants.paths.sqlite)) databaseFactory.shutdown();
@@ -33,21 +54,24 @@ export const databaseMaintenanceRepository = {
 	 * migration journal that every ReelVault database has.
 	 */
 	verifyBackupFile(path: string): boolean {
-		try {
-			const db = new Database(path, { readonly: true });
-			try {
-				const checks = db.query<{ quick_check: string }, []>("PRAGMA quick_check").all();
-				const journal = db
-					.query<{ name: string }, [string]>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
-					.get(MIGRATIONS_TABLE_NAME);
+		const healthy = readBackupDatabase(path, (db) => {
+			const checks = db.query<{ quick_check: string }, []>("PRAGMA quick_check").all();
 
-				return checks.length === 1 && checks[0]?.quick_check === "ok" && journal !== null;
-			} finally {
-				db.close();
-			}
-		} catch {
-			return false;
-		}
+			return checks.length === 1 && checks[0]?.quick_check === "ok" && hasMigrationsJournal(db);
+		});
+
+		return healthy === true;
+	},
+
+	/** Migrations recorded inside a backup, or `null` when the journal cannot be read. */
+	getBackupMigrationCount(path: string): number | null {
+		return readBackupDatabase(path, (db) => {
+			if (!hasMigrationsJournal(db)) return null;
+
+			const row = db.query<{ count: number }, []>(`SELECT count(*) AS count FROM ${MIGRATIONS_TABLE_NAME}`).get();
+
+			return row && Number.isInteger(row.count) ? row.count : null;
+		});
 	},
 
 	/** Lets SQLite refresh its planner statistics (`PRAGMA optimize`) on both connections. */

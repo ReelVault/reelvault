@@ -1027,6 +1027,8 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 ### Features
 
+- **Database backup manifests** — new backups carry a sidecar with a SHA-256 checksum, byte size, creation time, server version and applied migration tags. Admins see each backup as valid, legacy or invalid, and restores refuse a backup whose manifest no longer matches while older backups without a manifest still restore after a SQLite check.
+
 - **Titles record whether they have a poster.** Adding or replacing artwork keeps the flag current, so poster-only lists read it from the title itself instead of probing every title's images.
 - **Public bootstrap endpoint** — `GET /v1/bootstrap` gives clients the server version and contract version, first-run setup state, the signed-in session with its permissions and navigation ids, and effective profile preferences in one unauthenticated request. Anonymous callers get a full payload with a null session.
 - **Server-owned role permissions** — the server publishes the permissions each role holds, so clients no longer decide what an account may see. Administrators receive every permission; regular accounts receive playback and their own watchlist.

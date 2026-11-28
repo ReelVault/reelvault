@@ -1,6 +1,5 @@
 import { readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
-import type { AdminDatabaseBackup } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -13,6 +12,14 @@ import { resolveConfinedRealPath } from "@/utils/path.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { resolveConfinedPath } from "./admin-files.utils";
+import {
+	type AdminBackupWithManifest,
+	type BackupManifest,
+	type BackupManifestStatus,
+	backupManifestPath,
+	inspectBackupManifest,
+	writeBackupManifest,
+} from "./backup-manifest.utils";
 
 /** The first 16 bytes of every SQLite 3 database file. */
 const SQLITE_HEADER = new TextEncoder().encode("SQLite format 3\0");
@@ -29,7 +36,7 @@ class DatabaseBackupService {
 	readonly serviceName = "DatabaseBackupService";
 	readonly logger = createLogger("DatabaseBackupService");
 
-	async createBackup(): Promise<AdminDatabaseBackup> {
+	async createBackup(): Promise<AdminBackupWithManifest> {
 		return await runSafely(this, "createBackup", async () => {
 			await createDirectory(serverConfig.paths.backups);
 
@@ -38,18 +45,25 @@ class DatabaseBackupService {
 			const filePath = join(serverConfig.paths.backups, fileName);
 
 			this.logger.info("Starting SQLite database backup", { targetPath: filePath });
-			// awaits: sequential — the backup file is statted after the backup is written
 			await databaseMaintenanceRepository.backup(filePath);
 
-			const stats = await statWithTimeout(filePath);
-			const backup: AdminDatabaseBackup = {
+			let manifest: BackupManifest;
+			try {
+				manifest = await writeBackupManifest(filePath, { createdAt: now.toISOString() });
+			} catch (error) {
+				await deleteFile(filePath);
+				throw error;
+			}
+
+			const backup: AdminBackupWithManifest = {
 				fileName,
 				filePath,
-				sizeBytes: stats.size,
-				createdAt: now.toISOString(),
+				sizeBytes: manifest.sizeBytes,
+				createdAt: manifest.createdAt,
+				manifestStatus: "valid",
 			};
 
-			this.logger.info("Database backup created successfully", { fileName, sizeBytes: stats.size });
+			this.logger.info("Database backup created successfully", { fileName, sizeBytes: manifest.sizeBytes });
 
 			// Rotate old backups
 			await this.rotateBackups();
@@ -58,7 +72,7 @@ class DatabaseBackupService {
 		});
 	}
 
-	async listBackups(): Promise<AdminDatabaseBackup[]> {
+	async listBackups(): Promise<AdminBackupWithManifest[]> {
 		return await runSafely(this, "listBackups", async () => {
 			// awaits: sequential — the backups directory exists before it is read
 			await createDirectory(serverConfig.paths.backups);
@@ -66,7 +80,9 @@ class DatabaseBackupService {
 			const sqliteEntries = entries.filter((entry) => entry.isFile() && entry.name.endsWith(".sqlite"));
 			const backups = await mapConcurrent(sqliteEntries, systemResourcesService.getIoConcurrency(), async (entry) => {
 				const fullPath = join(serverConfig.paths.backups, entry.name);
+				// awaits: sequential — the status is inspected only for files that are known to exist
 				const stats = await statWithTimeout(fullPath);
+				const { status } = await inspectBackupManifest(fullPath);
 
 				return {
 					fileName: entry.name,
@@ -74,6 +90,7 @@ class DatabaseBackupService {
 					sizeBytes: stats.size,
 					createdAt: stats.mtime.toISOString(),
 					mtimeMs: stats.mtimeMs,
+					manifestStatus: status,
 				};
 			});
 
@@ -85,7 +102,7 @@ class DatabaseBackupService {
 	 * Stores an uploaded SQLite backup after checking that it is a ReelVault database SQLite reads without errors. Refused
 	 * unless uploads are turned on. The file is staged under a dot name, so listings and rotation never see it before it passes.
 	 */
-	async uploadBackup(upload: File): Promise<AdminDatabaseBackup> {
+	async uploadBackup(upload: File): Promise<AdminBackupWithManifest> {
 		return await runSafely(this, "uploadBackup", async () => {
 			if (!systemSettingsStore.get("system.database.backupUploadEnabled")) {
 				throw new DomainError("forbidden", "Backup upload is turned off", { code: "database.backup_upload_disabled" });
@@ -112,7 +129,8 @@ class DatabaseBackupService {
 				const stats = await statWithTimeout(filePath);
 				this.logger.info("Database backup uploaded", { fileName, sizeBytes: stats.size });
 
-				return { fileName, filePath, sizeBytes: stats.size, createdAt: now.toISOString() };
+				// An upload may come from another server version, so it stays legacy until a manifest describes it.
+				return { fileName, filePath, sizeBytes: stats.size, createdAt: now.toISOString(), manifestStatus: "legacy" };
 			} catch (error) {
 				await deleteFile(stagingPath);
 				throw error;
@@ -121,7 +139,9 @@ class DatabaseBackupService {
 	}
 
 	/** The backup file behind a download link. Names and symlinks that could leave the backups folder are refused. */
-	async findBackupFile(fileName: string): Promise<{ fileName: string; path: string; sizeBytes: number }> {
+	async findBackupFile(
+		fileName: string,
+	): Promise<{ fileName: string; path: string; sizeBytes: number; manifestStatus: BackupManifestStatus }> {
 		return await runSafely(this, "findBackupFile", async () => {
 			const fullPath = resolveBackupPath(fileName, { requireSqliteSuffix: true });
 			const real = await resolveConfinedRealPath(fullPath, [serverConfig.paths.backups]);
@@ -132,9 +152,11 @@ class DatabaseBackupService {
 				throw new DomainError("not_found", "Backup not found", { code: "admin.backup_not_found", params: { fileName } });
 			}
 
+			// awaits: sequential — the status is inspected only after the path is confined and the file is verified
 			const stats = await statWithTimeout(real.path);
+			const { status } = await inspectBackupManifest(real.path);
 
-			return { fileName, path: real.path, sizeBytes: stats.size };
+			return { fileName, path: real.path, sizeBytes: stats.size, manifestStatus: status };
 		});
 	}
 
@@ -147,7 +169,10 @@ class DatabaseBackupService {
 			}
 			if (real.status === "missing") return false;
 
-			return await deleteFile(real.path);
+			const deleted = await deleteFile(real.path);
+			if (deleted) await deleteFile(backupManifestPath(real.path));
+
+			return deleted;
 		});
 	}
 
@@ -160,7 +185,7 @@ class DatabaseBackupService {
 				await mapConcurrent(toDelete, systemResourcesService.getIoConcurrency(), (backup) => {
 					this.logger.info("Removing old database backup", { fileName: backup.fileName });
 
-					return deleteFile(backup.filePath);
+					return this.deleteBackup(backup.fileName);
 				});
 			}
 		});

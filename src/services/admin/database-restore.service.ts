@@ -1,12 +1,17 @@
 import { join } from "node:path";
 import type { AdminDatabaseRestoreResponse } from "@reelvault/sdk/common";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
+import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
+import { inspectBackupManifest } from "@/services/admin/backup-manifest.utils";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
 import { detachedSpawn } from "@/services/updates/install/restart.scheduler";
 import { requestApplicationRestart } from "@/system/shutdown.service";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
+
+/** Restore result plus the additive manifest status that authorized the swap. */
+export type AdminDatabaseRestoreWithManifest = AdminDatabaseRestoreResponse & { manifestStatus: "valid" | "legacy" };
 
 /**
  * Restore replaces the live SQLite file, so it always goes through a server
@@ -34,7 +39,7 @@ export class DatabaseRestoreService {
 		dbFileName: string,
 		cwd: string,
 		options: { force?: boolean | undefined } = {},
-	): Promise<AdminDatabaseRestoreResponse> {
+	): Promise<AdminDatabaseRestoreWithManifest> {
 		return await runSafely(this, "restore", async () => {
 			const backups = await databaseBackupService.listBackups();
 			const backup = backups.find((item) => item.fileName === fileName);
@@ -46,6 +51,25 @@ export class DatabaseRestoreService {
 					code: "database.restore_blocked_active_streams",
 					params: { activeStreams },
 				});
+			}
+
+			// The manifest is checked before any file is staged or swapped. Checksum, size and migration tags
+			// must all describe the backup as it exists now; a legacy backup falls back to SQLite's check.
+			const inspection = await inspectBackupManifest(backup.filePath);
+			if (inspection.status === "invalid") {
+				throw new DomainError("validation", "Backup manifest does not match the backup file", {
+					code: "database.restore_invalid_manifest",
+					params: { fileName, reason: inspection.reason ?? "malformed_manifest" },
+				});
+			}
+			if (inspection.status === "legacy") {
+				if (!databaseMaintenanceRepository.verifyBackupFile(backup.filePath)) {
+					throw new DomainError("validation", "Legacy backup failed the SQLite quick check", {
+						code: "database.backup_invalid",
+						params: { fileName },
+					});
+				}
+				this.logger.warn("Restoring a legacy backup without a manifest", { fileName });
 			}
 
 			const dbPath = join(rootDir, dbFileName);
@@ -81,7 +105,13 @@ export class DatabaseRestoreService {
 			});
 			requestApplicationRestart();
 
-			return { success: true, restarting: true, restoredFrom: backup.fileName, preRestoreBackup: preRestore.fileName };
+			return {
+				success: true,
+				restarting: true,
+				restoredFrom: backup.fileName,
+				preRestoreBackup: preRestore.fileName,
+				manifestStatus: inspection.status,
+			};
 		});
 	}
 }

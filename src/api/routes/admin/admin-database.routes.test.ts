@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middlewar
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { auth } from "@/integrations/better-auth/better-auth.config";
+import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
@@ -59,6 +60,8 @@ afterEach(() => {
 
 const headers = { authorization: "Bearer admin" };
 
+beforeAll(() => databaseFactory.migrate());
+
 async function readBackupAudit(resourceId: string) {
 	await waitFor(async () => (await selectAdminAuditLogs(db.client())).some((row) => row.resourceId === resourceId));
 
@@ -69,8 +72,9 @@ test("creating a backup returns the stored backup and records who created it", a
 	const response = await app.handle(new Request("http://localhost/admin/database/backups", { method: "POST", headers }));
 
 	expect(response.status).toBe(201);
-	const backup = (await response.json()) as { fileName: string; sizeBytes: number };
+	const backup = (await response.json()) as { fileName: string; sizeBytes: number; manifestStatus: string };
 	expect(backup.fileName).toMatch(BACKUP_NAME_PATTERN);
+	expect(backup.manifestStatus).toBe("valid");
 	expect((await stat(join(backupsDir, backup.fileName))).size).toBe(backup.sizeBytes);
 	expect(await readBackupAudit(backup.fileName)).toMatchObject({
 		action: "create",
@@ -94,8 +98,9 @@ test("uploading a valid backup returns the stored backup and records the upload"
 	const response = await app.handle(new Request("http://localhost/admin/database/backups/upload", { method: "POST", headers, body: form }));
 
 	expect(response.status).toBe(201);
-	const backup = (await response.json()) as { fileName: string; sizeBytes: number };
+	const backup = (await response.json()) as { fileName: string; sizeBytes: number; manifestStatus: string };
 	expect(backup.fileName).toMatch(UPLOAD_NAME_PATTERN);
+	expect(backup.manifestStatus).toBe("legacy");
 	expect(backup.sizeBytes).toBe(upload.size);
 	expect((await stat(join(backupsDir, backup.fileName))).size).toBe(upload.size);
 	expect(await readBackupAudit(backup.fileName)).toMatchObject({
@@ -105,4 +110,14 @@ test("uploading a valid backup returns the stored backup and records the upload"
 		actorUserId: "admin-1",
 		afterJson: JSON.stringify({ sizeBytes: upload.size }),
 	});
+});
+
+test("a backup download reports the manifest status without changing the file", async () => {
+	const created = await app.handle(new Request("http://localhost/admin/database/backups", { method: "POST", headers }));
+	const backup = (await created.json()) as { fileName: string };
+
+	const download = await app.handle(new Request(`http://localhost/admin/database/backups/${backup.fileName}/download`, { headers }));
+
+	expect(download.status).toBe(200);
+	expect(download.headers.get("X-Backup-Manifest-Status")).toBe("valid");
 });

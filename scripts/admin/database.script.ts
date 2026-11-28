@@ -4,12 +4,14 @@
  *   bun run db:migrate                 apply pending migrations, as the server does at boot
  *   bun run db:check                   PRAGMA quick_check — is the file structurally sound?
  *                                      plus denormalization drift (hasPoster, ratingValue)
+ *                                      and verification of existing backup manifests
  *   bun run db:vacuum                  rewrite the file to reclaim space, then PRAGMA optimize
  *   bun run db:backup [target.sqlite]  integrity check, then a consistent snapshot
  *                                      (default: <backups dir>/manual-<timestamp>.sqlite)
  */
 
-import { mkdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { getTableName } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
@@ -17,6 +19,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { findHasPosterDrift } from "@/repositories/metadata/poster-presence.writer";
 import { findRatingValueDrift } from "@/repositories/metadata/rating-value.writer";
+import { inspectBackupManifest, writeBackupManifest } from "@/services/admin/backup-manifest.utils";
 import { quickCheckProblems } from "./database-integrity.script";
 
 const [command, target] = process.argv.slice(2);
@@ -51,6 +54,19 @@ async function assertNoRatingValueDrift(): Promise<void> {
 	}
 }
 
+/** Legacy backups pass; a manifest that no longer describes its backup is reported by name. */
+async function assertBackupManifests(): Promise<void> {
+	if (!existsSync(serverConfig.paths.backups)) return;
+
+	const names = (await readdir(serverConfig.paths.backups)).filter((name) => name.endsWith(".sqlite"));
+	const invalid: string[] = [];
+	for (const name of names) {
+		const inspection = await inspectBackupManifest(join(serverConfig.paths.backups, name));
+		if (inspection.status === "invalid") invalid.push(`${name} (${inspection.reason ?? "unknown_reason"})`);
+	}
+	if (invalid.length > 0) throw new Error(`Invalid backup manifest(s): ${invalid.join(", ")}`);
+}
+
 try {
 	switch (command ?? "") {
 		case "migrate": {
@@ -64,6 +80,8 @@ try {
 				await assertNoPosterDrift();
 				await assertNoRatingValueDrift();
 			}
+			// awaits: sequential — the backups verdict is reported only after the live checks finish
+			await assertBackupManifests();
 			console.log("Database integrity check passed.");
 			break;
 		case "vacuum":
@@ -76,7 +94,9 @@ try {
 			assertHealthy();
 			const destination = target ?? join(serverConfig.paths.backups, `manual-${new Date().toISOString().replaceAll(":", "-")}.sqlite`);
 			await mkdir(dirname(destination), { recursive: true });
+			// awaits: sequential — the manifest describes the completed snapshot
 			await databaseFactory.backup(destination);
+			await writeBackupManifest(destination);
 			console.log(`Backup written to ${destination}`);
 			break;
 		}

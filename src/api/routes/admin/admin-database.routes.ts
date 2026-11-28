@@ -1,14 +1,13 @@
-import {
-	AdminDatabaseBackupListSchema,
-	AdminDatabaseBackupSchema,
-	AdminDatabaseRestoreResponseSchema,
-	DatabaseMigrationStatusSchema,
-	SuccessResponseSchema,
-} from "@reelvault/sdk/common";
+import { DatabaseMigrationStatusSchema, SuccessResponseSchema } from "@reelvault/sdk/common";
 import { file } from "bun";
 import { t } from "elysia";
 import { ADMIN_MAINTENANCE_WINDOW_MS } from "@/api/api.constants";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
+import {
+	AdminDatabaseBackupWithManifestListSchema,
+	AdminDatabaseBackupWithManifestSchema,
+	AdminDatabaseRestoreWithManifestSchema,
+} from "@/api/schemas/admin-database.schema";
 import { BinaryResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { FileNameParams } from "@/api/schemas/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
@@ -40,7 +39,7 @@ function recordBackupCreated(backupFileName: string, sizeBytes: number, origin: 
 
 export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 	.get("/database/backups", async () => await databaseBackupService.listBackups(), {
-		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminDatabaseBackupListSchema },
+		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminDatabaseBackupWithManifestListSchema },
 		detail: {
 			description: "List existing SQLite database backups.",
 		},
@@ -55,7 +54,7 @@ export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 		},
 		{
 			rateLimit: routeLimit("admin-db-backup", 5),
-			response: { ...ROUTE_ERRORS.ADMIN, 201: AdminDatabaseBackupSchema },
+			response: { ...ROUTE_ERRORS.ADMIN, 201: AdminDatabaseBackupWithManifestSchema },
 			detail: {
 				description: "Create an online SQLite database backup immediately using VACUUM INTO.",
 			},
@@ -72,7 +71,7 @@ export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 		{
 			rateLimit: routeLimit("admin-db-backup-upload", 5),
 			body: t.Object({ file: t.File({ maxSize: IMAGE_UPLOAD_MAX_SIZE }) }),
-			response: { ...ROUTE_ERRORS.ADMIN, 201: AdminDatabaseBackupSchema },
+			response: { ...ROUTE_ERRORS.ADMIN, 201: AdminDatabaseBackupWithManifestSchema },
 			detail: {
 				description: "Store an uploaded SQLite backup after a SQLite check. Refused unless system.database.backupUploadEnabled is on.",
 			},
@@ -86,7 +85,7 @@ export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 			return attachmentResponse(file(backup.path), {
 				filename: backup.fileName,
 				contentType: "application/vnd.sqlite3",
-				headers: { "Content-Length": String(backup.sizeBytes) },
+				headers: { "Content-Length": String(backup.sizeBytes), "X-Backup-Manifest-Status": backup.manifestStatus },
 			});
 		},
 		{
@@ -95,7 +94,8 @@ export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 			// Attachment download: the handler returns a Response, not JSON.
 			response: { ...ROUTE_ERRORS.ADMIN, ...BinaryResponseSchema },
 			detail: {
-				description: "Download an existing SQLite database backup as a file.",
+				description:
+					"Download an existing SQLite database backup as a file. `X-Backup-Manifest-Status` reports `valid`, `legacy` or `invalid`.",
 			},
 		},
 	)
@@ -140,10 +140,10 @@ export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 		{
 			rateLimit: routeLimit("admin-db-restore", 3, ADMIN_MAINTENANCE_WINDOW_MS),
 			body: t.Object({ fileName: t.String({ minLength: 1 }), force: t.Optional(t.Boolean()) }),
-			response: { ...ROUTE_ERRORS.ADMIN, 202: AdminDatabaseRestoreResponseSchema },
+			response: { ...ROUTE_ERRORS.ADMIN, 202: AdminDatabaseRestoreWithManifestSchema },
 			detail: {
 				description:
-					"Queue a database restore from an existing backup. The current database is backed up first. The server shuts down, a detached helper swaps the database file and relaunches — expect a restart. Refused while streams are active unless `force` is set.",
+					"Queue a database restore from an existing backup. The manifest's checksum, size and migration tags are verified before the swap; an invalid manifest is refused and a legacy backup is checked with SQLite first. The current database is backed up first. The server shuts down, a detached helper swaps the database file and relaunches — expect a restart. Refused while streams are active unless `force` is set.",
 			},
 		},
 	)
