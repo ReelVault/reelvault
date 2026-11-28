@@ -1,8 +1,8 @@
-import type { Profile, Session, User } from "@reelvault/sdk/common";
+import type { Session, User } from "@reelvault/sdk/common";
 import { env } from "@/config/env.config";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { getOrSetSession } from "@/integrations/better-auth/better-auth.session-cache";
-import { profilesRepository } from "@/repositories/profiles.repository";
+import { type ProfileRow, profilesRepository } from "@/repositories/profiles.repository";
 import { usersRepository } from "@/repositories/users.repository";
 import { apiKeysService } from "@/services/admin/api-keys.service";
 import { DomainError } from "@/utils/domain.errors";
@@ -18,7 +18,7 @@ const SESSION_TOKEN_REGEX = /(?:^|;\s*)(?:__Secure-|__Host-)?better-auth\.sessio
 export interface ResolvedSession {
 	user: User | null;
 	session: Session | null;
-	profile: Profile | null;
+	profile: ProfileRow | null;
 }
 
 /** A ban without an expiry holds until it is lifted; a timed ban ends once its expiry has passed. */
@@ -47,7 +47,7 @@ function extractSessionToken(headers: Headers): string | undefined {
  * signed unlock token. API keys are account-level credentials and can never
  * present a PIN, so they must not select a locked profile either.
  */
-function resolveUnlockedProfile(ownedProfile: Profile | null, unlockToken: string | undefined): Profile | null {
+function resolveUnlockedProfile(ownedProfile: ProfileRow | null, unlockToken: string | undefined): ProfileRow | null {
 	if (ownedProfile?.pin && !isProfileUnlocked(ownedProfile, unlockToken, env.BETTER_AUTH_SECRET)) return null;
 
 	return ownedProfile;
@@ -62,13 +62,13 @@ async function resolveCurrentProfile(
 	selectedProfileId: unknown,
 	unlockValue: unknown,
 	userId: string,
-): Promise<Profile | null> {
+): Promise<ProfileRow | null> {
 	const profileId = selectedProfileId ?? request.headers.get("x-profile-id");
-	let rawProfile: Profile | null = null;
+	let rawProfile: ProfileRow | null = null;
 	if (typeof profileId === "string") {
 		rawProfile = (await profilesRepository.findByPrimaryIdCached(profileId)) ?? null;
 	}
-	const ownedProfile: Profile | null = rawProfile?.userId === userId ? rawProfile : null;
+	const ownedProfile: ProfileRow | null = rawProfile?.userId === userId ? rawProfile : null;
 
 	return resolveUnlockedProfile(ownedProfile, typeof unlockValue === "string" ? unlockValue : undefined);
 }

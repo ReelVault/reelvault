@@ -100,7 +100,11 @@ export const profilesRoutes = new Elysia({
 	.post(
 		"/switch",
 		async ({ body, cookie: { current_profile_id, profile_unlock }, request, user }) => {
-			const results = await profilesService.switch(body, user?.id);
+			const results = await profilesService.switch(body, user?.id, {
+				activeProfileId:
+					typeof current_profile_id?.value === "string" ? current_profile_id.value : (request.headers.get("x-profile-id") ?? undefined),
+				unlockToken: typeof profile_unlock?.value === "string" ? profile_unlock.value : undefined,
+			});
 			const cookieDomain = getCookieDomainFromOrigin(request.headers.get("origin"));
 			current_profile_id?.set({ value: body.profileId, ...profileCookieOptions(cookieDomain, 7 * 86400) });
 			if (results.unlockToken) {

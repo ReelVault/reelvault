@@ -39,6 +39,7 @@ interface AdminUserProfileUpdate {
 	name?: string;
 	avatarUrl?: string | null | undefined;
 	pin?: string | null | undefined;
+	kids?: boolean | undefined;
 }
 
 interface AdminUserActionContext {
@@ -332,6 +333,7 @@ class AdminUsersService {
 
 			const profile = await profilesRepository.createAndRead(userId, {
 				name: body.name,
+				kids: body.kids ?? false,
 				...(pin === undefined ? {} : { pin }),
 				...(body.avatarUrl ? { avatarUrl: body.avatarUrl } : {}),
 			});
@@ -506,6 +508,7 @@ function toAdminUserProfile(profile: NonNullable<Awaited<ReturnType<typeof profi
 		name: profile.name,
 		avatarUrl: profile.avatarUrl,
 		hasPin: Boolean(profile.pin),
+		kids: profile.kids,
 		createdAt: profile.createdAt.toISOString(),
 		updatedAt: profile.updatedAt.toISOString(),
 	};

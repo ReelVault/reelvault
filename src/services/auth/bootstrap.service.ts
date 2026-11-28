@@ -1,5 +1,6 @@
-import type { BootstrapResponse, Permission, Profile, ProfilePreferences, ServerCapabilities, User } from "@reelvault/sdk/common";
+import type { BootstrapResponse, Permission, ProfilePreferences, ServerCapabilities, User } from "@reelvault/sdk/common";
 import { API_CONTRACT_VERSION, SERVER_VERSION } from "@/config/version.constants";
+import type { ProfileRow } from "@/repositories/profiles.repository";
 import { healthService } from "@/services/server/health.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { profilesService } from "@/services/users/profiles.service";
@@ -13,7 +14,7 @@ const MIN_WEB_VERSION = "1.4.0";
 /** Where the client should send the user after reading this payload. */
 type BootstrapNext = "setup" | "login" | "profiles" | "app";
 
-function nextStep(setupRequired: boolean, user: User | null, profile: Profile | null): BootstrapNext {
+function nextStep(setupRequired: boolean, user: User | null, profile: ProfileRow | null): BootstrapNext {
 	if (setupRequired) return "setup";
 	if (!user) return "login";
 	if (!profile) return "profiles";
@@ -21,7 +22,7 @@ function nextStep(setupRequired: boolean, user: User | null, profile: Profile | 
 	return "app";
 }
 
-function loadPreferences(user: User | null, profile: Profile | null): Promise<ProfilePreferences | null> {
+function loadPreferences(user: User | null, profile: ProfileRow | null): Promise<ProfilePreferences | null> {
 	if (user && profile) return profilesService.getPreferences(profile.id, user.id);
 
 	return Promise.resolve(null);
@@ -29,7 +30,7 @@ function loadPreferences(user: User | null, profile: Profile | null): Promise<Pr
 
 function toSession(
 	user: User | null,
-	profile: Profile | null,
+	profile: ProfileRow | null,
 	permissions: Permission[],
 	capabilities: ServerCapabilities,
 ): BootstrapResponse["session"] {
@@ -50,7 +51,7 @@ function toSession(
  * navigation ids and the effective profile preferences. Reuses the setup,
  * health, capability and preference services instead of re-deriving any of them.
  */
-export async function buildBootstrap(user: User | null, profile: Profile | null): Promise<BootstrapResponse> {
+export async function buildBootstrap(user: User | null, profile: ProfileRow | null): Promise<BootstrapResponse> {
 	const capabilities = serverCapabilitiesService.get();
 	const [setup, health, effectivePreferences] = await Promise.all([
 		firstRunSetupService.getStatus(),

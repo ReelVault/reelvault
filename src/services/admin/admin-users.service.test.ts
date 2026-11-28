@@ -490,6 +490,13 @@ describe("admin user profiles", () => {
 		expect((await selectProfiles(client()))[0]?.pin).toBeNull();
 	});
 
+	test("creates a kids profile with the flag stored and mapped back", async () => {
+		const profile = await adminUsersService.createProfile("user-1", { name: "Kids", kids: true }, { headers: new Headers() });
+
+		expect(profile.kids).toBe(true);
+		expect((await selectProfiles(client()))[0]?.kids).toBe(true);
+	});
+
 	test("refuses a duplicate profile name", async () => {
 		await insertProfiles(client(), { id: "profile-1", userId: "user-1", name: "Main" });
 
@@ -604,6 +611,15 @@ describe("admin profile updates", () => {
 
 		const cleared = await adminUsersService.updateProfile("user-1", "profile-1", { avatarUrl: null }, { headers: new Headers() });
 		expect(cleared.avatarUrl).toBeNull();
+	});
+
+	test("marks an existing profile as a kids profile", async () => {
+		await insertProfiles(client(), { id: "profile-1", userId: "user-1", name: "Main" });
+
+		const updated = await adminUsersService.updateProfile("user-1", "profile-1", { kids: true }, { headers: new Headers() });
+
+		expect(updated.kids).toBe(true);
+		expect((await selectProfiles(client()))[0]?.kids).toBe(true);
 	});
 
 	test("keeps the profile and its PIN when no field changes", async () => {

@@ -1,4 +1,4 @@
-import { index, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { idColumn, tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { users } from "./auth.schema";
 
@@ -11,6 +11,7 @@ export const profiles = sqliteTable(
 		name: text("name").notNull(),
 		avatarUrl: text("avatar_url"),
 		pin: text("pin"),
+		kids: integer("kids", { mode: "boolean" }).notNull().default(false),
 
 		...timestampColumns,
 	},

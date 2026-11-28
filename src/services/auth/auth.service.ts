@@ -4,7 +4,6 @@ import type {
 	AuthUser,
 	ChangePasswordRequest,
 	LoginRequest,
-	Profile,
 	RegisterRequest,
 	Session,
 	SessionResponse,
@@ -14,7 +13,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { toAuthFailure } from "@/integrations/better-auth/better-auth.failures";
 import { wireAuthUserCreated } from "@/integrations/better-auth/better-auth.ports";
-import { profilesRepository } from "@/repositories/profiles.repository";
+import { type ProfileRow, profilesRepository } from "@/repositories/profiles.repository";
 import { usersRepository } from "@/repositories/users.repository";
 import { firstRunSetupService } from "@/services/auth/setup/first-run-setup.service";
 import { rewriteCookieDomain } from "@/utils/cookie-domain.utils";
@@ -123,7 +122,7 @@ export const authService = {
 		});
 	},
 
-	getMe(session?: Session | null, user?: User | null, profile?: Profile | null): Promise<SessionResponse> {
+	getMe(session?: Session | null, user?: User | null, profile?: ProfileRow | null): Promise<SessionResponse> {
 		return runSafely(authService, "getMe", () => ({
 			session: session ? toPublicSession(session) : null,
 			user: user ? toPublicUser(user) : null,
@@ -156,12 +155,13 @@ export function toPublicUser(user: User): AuthUser {
 	};
 }
 
-export function toPublicProfile(profile: Profile): AuthProfile {
+export function toPublicProfile(profile: ProfileRow): AuthProfile {
 	return {
 		id: profile.id,
 		userId: profile.userId,
 		name: profile.name,
 		avatarUrl: profile.avatarUrl,
+		kids: profile.kids,
 		createdAt: serializeDate(profile.createdAt),
 		updatedAt: serializeDate(profile.updatedAt),
 	};

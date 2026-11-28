@@ -3,7 +3,6 @@ import type {
 	FieldsQuery,
 	PaginatedResponse,
 	PaginationQuery,
-	Profile,
 	ProfileFilters,
 	ProfilePreferenceDefaults,
 	ProfilePreferences,
@@ -20,11 +19,11 @@ import { parseStandardQuery } from "@/integrations/drizzle-orm/query/parsing/que
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { imageUploadService } from "@/modules/images/image-upload.service";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
-import { profilesRepository } from "@/repositories/profiles.repository";
+import { type ProfileRow, profilesRepository } from "@/repositories/profiles.repository";
 import { hashProfilePin, verifyProfilePin } from "@/utils/crypto.utils";
 import { assertFound, assertUserId, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
-import { profilePinFingerprint, signProfileUnlock } from "@/utils/profile-unlock.utils";
+import { isProfileUnlocked, profilePinFingerprint, signProfileUnlock } from "@/utils/profile-unlock.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { clearWrongPins, pinAttemptStatus, recordWrongPin } from "./profile-pin-attempts.limiter";
 
@@ -33,6 +32,40 @@ const EXTERNAL_AVATAR_URL_PATTERN = /^https?:\/\//i;
 const MAX_PROFILE_NAME_LENGTH = 100;
 /** An avatar is an absolute web URL or a local image path the server issued; a `javascript:` or `data:` URL is refused. */
 const AVATAR_URL_PATTERN = /^(https?:\/\/|\/v1\/images\/)/i;
+
+/** The request's active profile selection and the proof it already passed a PIN, if any. */
+export interface ProfileSwitchContext {
+	activeProfileId?: string | undefined;
+	unlockToken?: string | undefined;
+}
+
+/** DEC-03: leaving a kids profile needs proof the target adult profile was unlocked; returns whether a token supplied it. */
+function assertKidsSwitchAllowed(
+	active: ProfileRow | undefined,
+	target: ProfileRow,
+	userId: string | undefined,
+	body: SwitchProfile,
+	context: ProfileSwitchContext,
+): boolean {
+	const leavingKids = active?.kids === true && active.userId === userId && !target.kids;
+	if (!leavingKids) return false;
+
+	// With no PIN on the target there is no proof an adult could supply here.
+	if (!target.pin) {
+		throw new DomainError("forbidden", "The target profile needs a PIN before leaving a kids profile", {
+			code: "profile.pin_required",
+		});
+	}
+
+	const unlocked = isProfileUnlocked(target, context.unlockToken, env.BETTER_AUTH_SECRET);
+	if (!(body.pin || unlocked)) {
+		throw new DomainError("forbidden", "Switching out of a kids profile requires the target PIN", {
+			code: "profile.kids_switch_locked",
+		});
+	}
+
+	return unlocked;
+}
 
 /** Refuses the values a profile row must not hold: an over-long name, or an avatar that is not a web or local image URL. */
 function assertProfileFields(fields: { name?: string | undefined; avatarUrl?: string | null | undefined }): void {
@@ -61,7 +94,7 @@ class ProfilesService {
 	async getAll<F extends string>(
 		query?: PaginationQuery & FieldsQuery<F> & ProfileFilters & ProfileSorting,
 		userId?: string,
-	): Promise<PaginatedResponse<SelectFields<Profile, F>>> {
+	): Promise<PaginatedResponse<SelectFields<ProfileRow, F>>> {
 		return await runSafely(this, "getAll", async () => {
 			assertUserId(userId);
 			const page = await profilesRepository.findPage({ ...query, userId });
@@ -70,7 +103,7 @@ class ProfilesService {
 		});
 	}
 
-	async getById<F extends string>(profileId: string, query?: FieldsQuery<F>, userId?: string): Promise<SelectFields<Profile, F>> {
+	async getById<F extends string>(profileId: string, query?: FieldsQuery<F>, userId?: string): Promise<SelectFields<ProfileRow, F>> {
 		return await runSafely(this, "getById", async () => {
 			const profile = await this.findOwnedProfile(profileId, userId);
 			const { fields } = parseStandardQuery(query);
@@ -99,7 +132,7 @@ class ProfilesService {
 		}
 	}
 
-	async create<F extends string>(body: CreateProfile, query?: FieldsQuery<F>, userId?: string): Promise<SelectFields<Profile, F>> {
+	async create<F extends string>(body: CreateProfile, query?: FieldsQuery<F>, userId?: string): Promise<SelectFields<ProfileRow, F>> {
 		return await runSafely(this, "create", async () => {
 			assertUserId(userId);
 			assertProfileFields(body);
@@ -138,9 +171,9 @@ class ProfilesService {
 	 */
 	private async localizeAndPersistAvatar<F extends string>(
 		profileId: string,
-		profile: SelectFields<Profile, F>,
+		profile: SelectFields<ProfileRow, F>,
 		query?: FieldsQuery<F>,
-	): Promise<SelectFields<Profile, F>> {
+	): Promise<SelectFields<ProfileRow, F>> {
 		const localized = await this.#localizeExternalAvatar(profileId, profile.avatarUrl);
 		if (localized === undefined || localized === profile.avatarUrl) return profile;
 
@@ -155,7 +188,7 @@ class ProfilesService {
 		body: UpdateProfile,
 		query?: FieldsQuery<F>,
 		userId?: string,
-	): Promise<SelectFields<Profile, F>> {
+	): Promise<SelectFields<ProfileRow, F>> {
 		return await runSafely(this, "update", async () => {
 			assertUserId(userId);
 			assertProfileFields(body);
@@ -194,11 +227,22 @@ class ProfilesService {
 		});
 	}
 
-	async switch(body: SwitchProfile, userId?: string): Promise<{ success: boolean; profileId: string; unlockToken: string | null }> {
+	async switch(
+		body: SwitchProfile,
+		userId?: string,
+		context: ProfileSwitchContext = {},
+	): Promise<{ success: boolean; profileId: string; unlockToken: string | null }> {
 		return await runSafely(this, "switch", async () => {
 			const profile = await this.findOwnedProfile(body.profileId, userId);
+			// The selection cookie identifies the active profile even when its own PIN
+			// proof is missing — leaving a kids profile must still require the target PIN.
+			let active: ProfileRow | undefined;
+			if (context.activeProfileId) {
+				active = await profilesRepository.findByPrimaryId({ primaryId: context.activeProfileId });
+			}
+			const hasUnlockProof = assertKidsSwitchAllowed(active, profile, userId, body, context);
 
-			if (profile.pin) {
+			if (profile.pin && !hasUnlockProof) {
 				// Wrong PINs are counted per user and profile; the reply tells the client how many remain.
 				// A missing PIN is not counted, so probing for the PIN prompt costs nothing.
 				const attemptKey = `${userId ?? "anonymous"}:${profile.id}`;
@@ -297,7 +341,7 @@ class ProfilesService {
 	}
 
 	/** Fetches a profile and asserts the authenticated user owns it (404, then 403). */
-	private async findOwnedProfile(profileId: string, userId?: string): Promise<Profile> {
+	private async findOwnedProfile(profileId: string, userId?: string): Promise<ProfileRow> {
 		assertUserId(userId);
 		const profile = await profilesRepository.findByPrimaryId({ primaryId: profileId });
 		assertFound(profile, "Profile", profileId);

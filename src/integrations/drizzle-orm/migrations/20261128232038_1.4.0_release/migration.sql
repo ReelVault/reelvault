@@ -1,5 +1,6 @@
 ALTER TABLE `metadata` ADD `has_poster` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `metadata` ADD `rating_value` real;--> statement-breakpoint
+ALTER TABLE `profiles` ADD `kids` integer DEFAULT false NOT NULL;--> statement-breakpoint
 CREATE INDEX `media_file_audio_streams_codec_file_idx` ON `media_file_audio_streams` (`codec_name`,`media_file_id`);--> statement-breakpoint
 CREATE INDEX `media_file_audio_streams_language_file_idx` ON `media_file_audio_streams` (`language`,`media_file_id`);--> statement-breakpoint
 CREATE INDEX `media_file_video_streams_codec_file_idx` ON `media_file_video_streams` (`codec_name`,`media_file_id`);--> statement-breakpoint

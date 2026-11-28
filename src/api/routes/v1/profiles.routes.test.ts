@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -97,6 +98,46 @@ test("profile switch returns the unlock token in the body only for native shells
 	expect(browser.status).toBe(200);
 	expect(await browser.json()).toEqual({ success: true });
 	expect(browser.headers.getSetCookie().join("\n")).toContain("profile_unlock=");
+});
+
+async function seedSwitchProfiles(): Promise<void> {
+	await client().update(schema.profiles).set({ kids: true }).where(eq(schema.profiles.id, "profile-1"));
+	profilesRepository.invalidateCached("profile-1");
+	await client()
+		.insert(schema.profiles)
+		.values({ id: "profile-3", userId: "user-1", name: "Cy", pin: (await hashProfilePin("1234")) ?? null });
+}
+
+function switchFromKids(pin?: string): Request {
+	return new Request("http://localhost/profiles/switch", {
+		method: "POST",
+		headers: {
+			"content-type": "application/json",
+			authorization: "Bearer test",
+			cookie: "current_profile_id=profile-1",
+		},
+		body: JSON.stringify({ profileId: "profile-3", ...(pin ? { pin } : {}) }),
+	});
+}
+
+test("a kids profile selection refuses the switch to a PIN-protected adult profile without its PIN", async () => {
+	signInAsUser1();
+	await seedSwitchProfiles();
+
+	const response = await app.handle(switchFromKids());
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "profile.kids_switch_locked" });
+});
+
+test("a kids profile selection switches to the adult profile when its PIN is supplied", async () => {
+	signInAsUser1();
+	await seedSwitchProfiles();
+
+	const response = await app.handle(switchFromKids("1234"));
+
+	expect(response.status).toBe(200);
+	expect(response.headers.getSetCookie().join("\n")).toContain("profile_unlock=");
 });
 
 const REMOVED_PROFILE_COOKIE = /current_profile_id=;.*(Max-Age=0|Expires=)/i;

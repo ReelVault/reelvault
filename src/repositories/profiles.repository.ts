@@ -1,12 +1,4 @@
-import type {
-	CreateProfile,
-	FieldsConfig,
-	FieldsQuery,
-	Profile,
-	ProfileFilters,
-	ProfileSorting,
-	SelectFields,
-} from "@reelvault/sdk/common";
+import type { CreateProfile, FieldsConfig, FieldsQuery, ProfileFilters, ProfileSorting, SelectFields } from "@reelvault/sdk/common";
 import { and, desc, eq, ne } from "drizzle-orm";
 import { serverConstants } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
@@ -25,6 +17,9 @@ const profiles = defineTableAccess("profiles", {
 	primaryKeyColumn: "id",
 });
 
+/** The stored row: unlike the SDK DTO, `kids` is always present after the 1.4.0 migration. */
+export type ProfileRow = typeof schema.profiles.$inferSelect;
+
 /**
  * Auth middleware resolves the active profile on every authenticated request;
  * a short TTL cache removes that DB round-trip from the hot path. Bounded by
@@ -32,13 +27,13 @@ const profiles = defineTableAccess("profiles", {
  * repository drop the entry, so staleness is capped at profileCacheTtlMs
  * even for writes that bypass the service layer.
  */
-const profileCache = new MemoryCache<Profile | null>({
+const profileCache = new MemoryCache<ProfileRow | null>({
 	ttlMs: serverConstants.auth.profileCacheTtlMs,
 	maxSize: serverConstants.auth.profileCacheMaxEntries,
 	name: "profile",
 });
 
-function readProfileCached(profileId: string): Promise<Profile | undefined> {
+function readProfileCached(profileId: string): Promise<ProfileRow | undefined> {
 	return profileCache
 		.getOrSet(profileId, async () => {
 			const profile = await profiles.findById({ primaryId: profileId });
@@ -61,7 +56,7 @@ const profileQueryMap: QueryMap<ProfileFilters, ProfileSorting> = {
 	defaults: { sortBy: "name", sortOrder: "asc" },
 };
 
-function loadProfileByPrimaryId<F extends string>(params: ReadByIdParams<F>): Promise<SelectFields<Profile, F> | undefined> {
+function loadProfileByPrimaryId<F extends string>(params: ReadByIdParams<F>): Promise<SelectFields<ProfileRow, F> | undefined> {
 	return getProfilesRepository().findByPrimaryId(params);
 }
 
@@ -70,7 +65,7 @@ const overrides = {
 	 * Auth hot-path lookup (profile context for every authenticated request).
 	 * Served from a short-TTL in-memory cache; mutations invalidate implicitly.
 	 */
-	async findByPrimaryIdCached(profileId: string): Promise<Profile | undefined> {
+	async findByPrimaryIdCached(profileId: string): Promise<ProfileRow | undefined> {
 		return await readProfileCached(profileId);
 	},
 
@@ -79,7 +74,7 @@ const overrides = {
 		profileCache.delete(profileId);
 	},
 
-	async findByPrimaryId<F extends string>(params: PrimaryIdReadParams<F>): Promise<SelectFields<Profile, F> | undefined> {
+	async findByPrimaryId<F extends string>(params: PrimaryIdReadParams<F>): Promise<SelectFields<ProfileRow, F> | undefined> {
 		return await selectByIdWithFields(profiles, params);
 	},
 
@@ -93,7 +88,7 @@ const overrides = {
 		body: CreateProfile;
 		fields?: FieldsConfig<F> | undefined;
 		tx?: DatabaseTransaction | undefined;
-	}): Promise<SelectFields<Profile, F> | undefined> {
+	}): Promise<SelectFields<ProfileRow, F> | undefined> {
 		const [data] = await databaseFactory
 			.getClient({ tx })
 			.insert(profiles.table)
@@ -102,6 +97,7 @@ const overrides = {
 				name: body.name,
 				avatarUrl: body.avatarUrl,
 				pin: body.pin,
+				kids: body.kids ?? false,
 			})
 			.returning();
 
@@ -124,11 +120,11 @@ const overrides = {
 		return await getProfilesRepository().count({ where: eq(profiles.table.userId, userId) });
 	},
 
-	async findByUserId(userId: string): Promise<Profile[]> {
+	async findByUserId(userId: string): Promise<ProfileRow[]> {
 		return await getProfilesRepository().selectMany({ where: eq(profiles.table.userId, userId), orderBy: desc(profiles.table.createdAt) });
 	},
 
-	async findByUserAndId(userId: string, profileId: string): Promise<Profile | undefined> {
+	async findByUserAndId(userId: string, profileId: string): Promise<ProfileRow | undefined> {
 		return await getProfilesRepository().selectFirst({
 			where: and(eq(profiles.table.userId, userId), eq(profiles.table.id, profileId)),
 		});
@@ -144,19 +140,19 @@ const overrides = {
 		userId: string,
 		body: CreateProfile,
 		query?: FieldsQuery<F>,
-	): Promise<SelectFields<Profile, F> | undefined> {
+	): Promise<SelectFields<ProfileRow, F> | undefined> {
 		const { fields } = parseStandardQuery(query);
 
 		return await getProfilesRepository().create({ userId, body, fields });
 	},
 
-	findByIdForRead: defineFindByIdForRead<Profile>(loadProfileByPrimaryId),
+	findByIdForRead: defineFindByIdForRead<ProfileRow>(loadProfileByPrimaryId),
 
 	async updateAndRead<F extends string>(
 		profileId: string,
 		values: Partial<typeof schema.profiles.$inferInsert>,
 		query?: FieldsQuery<F>,
-	): Promise<SelectFields<Profile, F> | undefined> {
+	): Promise<SelectFields<ProfileRow, F> | undefined> {
 		const { fields } = parseStandardQuery(query);
 		const updated = await profiles.updateAndReturn({ primaryId: profileId, values, fields });
 		profileCache.delete(profileId);

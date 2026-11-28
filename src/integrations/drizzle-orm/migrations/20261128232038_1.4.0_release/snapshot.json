@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "f6f940a7-d903-49d3-9514-549c07b0cf10",
+	"id": "339fa0ac-f104-43c7-aec3-63ea165b6adb",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -4347,6 +4347,16 @@
 			"default": null,
 			"generated": null,
 			"name": "pin",
+			"entityType": "columns",
+			"table": "profiles"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "false",
+			"generated": null,
+			"name": "kids",
 			"entityType": "columns",
 			"table": "profiles"
 		},
