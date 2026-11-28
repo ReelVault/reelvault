@@ -2,6 +2,7 @@ import Elysia from "elysia";
 import { authRoutes } from "./auth.routes";
 import { bootstrapRoutes } from "./bootstrap.routes";
 import { capabilitiesRoutes } from "./capabilities.routes";
+import { catalogRoutes } from "./catalog.routes";
 import { collectionRoutes } from "./collections.routes";
 import { companiesRoutes } from "./companies.routes";
 import { discoverRoutes } from "./discover.routes";
@@ -46,6 +47,7 @@ export const v1Routes = new Elysia()
 	.use(subtitlesRoutes)
 
 	// Metadata
+	.use(catalogRoutes)
 	.use(metadataRoutes)
 	.use(collectionRoutes)
 	.use(companiesRoutes)

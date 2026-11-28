@@ -1,0 +1,18 @@
+import { CatalogFilterOptionsSchema } from "@reelvault/sdk/common";
+import { Elysia } from "elysia";
+import { authMiddleware } from "@/api/middleware/auth.middleware";
+import { cached } from "@/api/middleware/response-cache.middleware";
+import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { getCatalogFilterOptions } from "@/services/catalog/catalog-filter-options.service";
+
+export const catalogRoutes = new Elysia({ prefix: "/catalog", tags: ["Catalog"] })
+	.use(commonModel)
+	.use(authMiddleware)
+	.guard({ auth: true })
+	.get("/filter-options", async () => await getCatalogFilterOptions(), {
+		response: { ...ROUTE_ERRORS.AUTH, 200: CatalogFilterOptionsSchema },
+		...cached({ maxAge: 60, private: true }),
+		detail: {
+			description: "Values and global title counts for every catalog filter, built from the library itself.",
+		},
+	});

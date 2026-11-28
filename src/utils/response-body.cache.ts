@@ -167,6 +167,7 @@ export function invalidateResponseBodies(): void {
  * everything a scan, an ingest or a metadata refresh can make stale.
  */
 export const CATALOG_LIST_PATH_PREFIXES = [
+	"/v1/catalog",
 	"/v1/metadata",
 	"/v1/libraries",
 	"/v1/people",
