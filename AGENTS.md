@@ -3,14 +3,14 @@
 Backend: Bun, ElysiaJS, Drizzle (SQLite), Better Auth, TypeBox (`@sinclair/typebox`).
 Prefer Bun APIs (`Bun.file`, `Bun.serve`) over Node stdlib.
 
-Load the `karpathy-guidelines` skill before starting any task.
+Load the `karpathy-guidelines` skill from your agent environment before starting any task. Do not hardcode a local filesystem path in this repository; if the skill is not installed, ask the operator for it.
 
 ## Commands
 
 Run from the repo root:
 
 - `bun run format`: Biome formatting and import ordering (`bunx biome check --write <files>` for some files).
-- `bun run lint [check...]`: every static check, side by side, reporting all failures in one run (`scripts/lint/lint.script.ts`). The checks: `biome`, `oxlint` (type-aware), `types` (`tsc --noEmit`, the TypeScript 7 native checker), `deadcode` (knip, import cycles included), `duplicates` and `duplicates-strict` (jscpd; the budget is 1% duplicated lines), `tests` (the test-quality gate, see **Tests**), `awaits` (adjacent awaits without an ordered-steps explanation), `guard` (rules no linter ships) and `migrations` (schema changes without a migration). Name checks to run only those: `bun run lint types tests`. A deliberately ordered pair is marked `// awaits: sequential-file — reason` at the top of the file (or `// awaits: sequential — reason` above one pair); the check prints how many were skipped.
+- `bun run lint [check...]`: every static check, side by side, reporting all failures in one run (`scripts/lint/lint.script.ts`). **This is the gate**; there is no `check-types` script here — use `bun run lint types` for the type check. The checks: `biome`, `oxlint` (type-aware), `types` (`tsc --noEmit`, the TypeScript 7 native checker), `deadcode` (knip, import cycles included), `duplicates` (jscpd; the budget is 1% duplicated lines), `tests` (the test-quality gate, see **Tests**), `awaits` (adjacent awaits without an ordered-steps explanation), `guard` (rules no linter ships) and `migrations` (schema changes without a migration). Name checks to run only those: `bun run lint types tests`. A deliberately ordered pair is marked `// awaits: sequential-file — reason` at the top of the file (or `// awaits: sequential — reason` above one pair); the check prints how many were skipped.
 - `bun run test`: the full suite, parallel, each file isolated. `bun test` runs from the root only; `bunfig.toml` preloads don't apply in subdirectories.
 - `bun run coverage`: the same run with coverage; fails on a failing test or under the line-coverage floor (75% of `src/`; today ~85%). CI runs this instead of `test`.
 - `bun run mutation`: mutates a private copy of the implementation and counts the mutants the suite kills. It measures sensitivity, not correctness. Use it to find dead weight, never as a certificate. Every viable mutant runs by default; the nearest 10 covering test files run per mutant (`--max-tests=all` for every test that reaches it), and a survivor that breaks `tsc --noEmit` is excluded as a compile error (`--no-typecheck` skips that check). `--in-diff=<base>` scopes the run to changed lines, `--jobs=N` runs sandboxes in parallel, `--shard=i/n` splits CI runs, and `--plan`/`--list` print the budget or the mutants without running a test. `--update-ledger` records checked subjects, todo and accepted survivors in `.mutation-ledger.json`; `--status` prints that state, and `--accept=<id>` moves a survivor into the accepted baseline. `bun run mutation -- --files=<path> --max-mutants=4 --max-tests=2` checks one module. Verdicts are cached; run it on its own because its test processes share the machine.
@@ -22,7 +22,7 @@ The suite runs the real `ffmpeg` and `ffprobe`, so both must be on PATH. Git hoo
 
 ## Definition of done
 
-Before you report a task done, run `format`, `lint` and `test` from the root after your last edit, and report each outcome. Fix a failure at its root cause. If a failure predates your change, say so and show the evidence.
+Before you report a task done, run `format`, `lint` and `test` from the root after your last edit, and report each outcome. `lint` is the gate for every static check (types included); `format` writes Biome fixes (formatting and import ordering), not the gate. Fix a failure at its root cause. If a failure predates your change, say so and show the evidence.
 
 ## Tests
 
@@ -191,7 +191,7 @@ Don't work around these. If one seems wrong, stop and ask the user.
 - One function, one job: cognitive complexity ≤ 20, ≤ 100 lines, ≤ 5 parameters, nesting ≤ 4 levels. Split a function instead of reaching for a deeper branch.
 - One name per thing: `catch (error)`, no `forEach`/`reduce` where a loop says it better, no `console.log` outside scripts.
 - Nullish checks go through `isNullish()` / `isNotNullish()` (`src/utils/type.utils.ts`); `==`/`!=` are banned (`eslint/eqeqeq`).
-- Copy-paste is a bug waiting to happen: the duplication budget is 1% (`bun run lint duplicates duplicates-strict`). Extract the shared part instead of cloning it.
+- Copy-paste is a bug waiting to happen: the duplication budget is 1% (`bun run lint duplicates`). Extract the shared part instead of cloning it.
 
 ## Code
 
