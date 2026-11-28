@@ -93,16 +93,38 @@ describe("announcementService persistence", () => {
 });
 
 describe("announcementService validation", () => {
-	test("refuses a link that is neither http nor https and leaves the saved banner alone", async () => {
-		await announcementService.save({ title: "News", message: "New release", link: "https://reelvault.org", level: "info", active: true });
+	test("accepts a root-relative link alongside absolute http and https links", async () => {
+		await announcementService.save({ title: "News", message: "New release", link: "/admin/settings", level: "info", active: true });
 
-		await expect(announcementService.save({ link: SCRIPT_URL })).rejects.toMatchObject({
-			category: "validation",
-			code: "announcement.invalid_link",
-		});
-		await expect(announcementService.save({ link: "/internal" })).rejects.toMatchObject({ code: "announcement.invalid_link" });
+		expect((await announcementService.get())?.link).toBe("/admin/settings");
 
-		expect(await announcementService.get()).toMatchObject({ link: "https://reelvault.org" });
+		await announcementService.save({ link: "/admin/settings?tab=general" });
+		expect((await announcementService.get())?.link).toBe("/admin/settings?tab=general");
+
+		await announcementService.save({ link: "http://reelvault.org/news" });
+		expect((await announcementService.get())?.link).toBe("http://reelvault.org/news");
+	});
+
+	test("refuses unsafe link forms and leaves the saved banner alone", async () => {
+		await announcementService.save({ title: "News", message: "New release", link: "/admin/settings", level: "info", active: true });
+
+		const rejected = [
+			SCRIPT_URL,
+			"data:text/html,hello",
+			"//evil.example/path",
+			String.raw`/admin\settings`,
+			"/admin\u0000settings",
+			"   ",
+			`/${"a".repeat(2048)}`,
+		];
+		for (const link of rejected) {
+			await expect(announcementService.save({ link })).rejects.toMatchObject({
+				category: "validation",
+				code: "announcement.invalid_link",
+			});
+		}
+
+		expect(await announcementService.get()).toMatchObject({ link: "/admin/settings" });
 	});
 });
 

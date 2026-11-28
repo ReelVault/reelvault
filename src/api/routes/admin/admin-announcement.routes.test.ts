@@ -139,7 +139,18 @@ test("DELETE removes the banner and GET then reports none", async () => {
 	expect(await systemSettingsRepository.list()).toEqual([]);
 });
 
-test("POST refuses a link that is not an http or https URL", async () => {
+test("POST accepts a root-relative link", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+
+	const response = await app.handle(
+		announcementRequest("POST", { title: "News", message: "Hello", link: "/admin/settings", level: "info", active: true }),
+	);
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({ link: "/admin/settings" });
+});
+
+test("POST refuses a script link", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 
 	const response = await app.handle(
@@ -148,6 +159,20 @@ test("POST refuses a link that is not an http or https URL", async () => {
 
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "announcement.invalid_link" });
+	expect(await systemSettingsRepository.list()).toEqual([]);
+});
+
+test("POST refuses protocol-relative, data, backslash and over-long links", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+
+	const rejected = ["//evil.example", "data:text/html,hello", String.raw`/admin\settings`, `/${"a".repeat(2048)}`];
+	for (const link of rejected) {
+		const response = await app.handle(announcementRequest("POST", { title: "News", message: "Hello", link, level: "info", active: true }));
+
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({ code: "announcement.invalid_link" });
+	}
+
 	expect(await systemSettingsRepository.list()).toEqual([]);
 });
 

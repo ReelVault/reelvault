@@ -18,6 +18,17 @@ import { systemSettingsService } from "./system-settings.service";
 
 const SETTING_KEY = "system.announcement";
 const ANNOUNCEMENT_ID = "announcement";
+/** Mirrors the SDK create schema's link bound, checked here so every bad link gets the same code. */
+const MAX_LINK_LENGTH = 2048;
+
+function hasControlCharacter(value: string): boolean {
+	for (const character of value) {
+		const codePoint = character.codePointAt(0) ?? 0;
+		if (codePoint <= 0x1f || codePoint === 0x7f) return true;
+	}
+
+	return false;
+}
 
 /** The level arrives as a plain string so the service can report an invalid one with a stable code. */
 type AnnouncementInput = Omit<AdminUpdateAnnouncement, "level"> & { level?: string | undefined };
@@ -42,11 +53,24 @@ function readStored(): Announcement | null {
 }
 
 function invalidLink(): DomainError {
-	return new DomainError("validation", "Announcement link must be an http or https URL", { code: "announcement.invalid_link" });
+	return new DomainError("validation", "Announcement link must be an http or https URL or a root-relative path", {
+		code: "announcement.invalid_link",
+	});
 }
 
 function assertValidLink(link: string | null | undefined): void {
 	if (link === undefined || link === null) return;
+
+	if (link.length === 0 || link.length > MAX_LINK_LENGTH || link.trim().length === 0 || link.includes("\\") || hasControlCharacter(link)) {
+		throw invalidLink();
+	}
+
+	if (link.startsWith("/")) {
+		// A second slash makes it protocol-relative, which a client would resolve off-site.
+		if (link.startsWith("//")) throw invalidLink();
+
+		return;
+	}
 
 	let url: URL;
 	try {

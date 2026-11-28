@@ -6,10 +6,10 @@ import { actorContext } from "@/api/utils/audit-context.utils";
 import { announcementService } from "@/services/admin/announcement.service";
 import { adminShell } from "./admin-shell.routes";
 
-// The level is checked by the service so an invalid one gets a stable code;
+// Level and link are checked by the service so an invalid one gets a stable code;
 // every other field keeps the SDK create schema's bounds.
 const CreateAnnouncementBodySchema = t.Object(
-	{ ...AdminCreateAnnouncementSchema.properties, level: t.String() },
+	{ ...AdminCreateAnnouncementSchema.properties, level: t.String(), link: t.Optional(t.Nullable(t.String())) },
 	{ additionalProperties: false },
 );
 const UpdateAnnouncementBodySchema = t.Partial(CreateAnnouncementBodySchema);
