@@ -1033,6 +1033,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Titles store one comparable rating.** The best-voted provider rating is normalized to a 10-point scale and kept current when ratings change, so rating filters and sorts read a single value from the title.
 - **Discover stays responsive after library changes** — recommendation data is now rebuilt in the background, so Discover serves the previous results immediately and catches up shortly after. Updates that only change images no longer trigger a rebuild.
 - **Batch watch status** — `GET /me/watch-statuses?ids=…` tells, for up to 500 titles at once, whether the active profile has watched, started or not started each one, with how far along a started title is. A series counts as watched only when every episode is watched.
+- **Media-file list filters** — file lists now support free-text search, availability and default flags, inclusive size, duration, bitrate and add-date ranges, container format, resolution, HDR type, video/audio codecs and audio/subtitle language, plus sorting by duration, bitrate and resolution.
 
 ### Fixes
 

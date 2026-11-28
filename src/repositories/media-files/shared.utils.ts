@@ -1,5 +1,5 @@
 import type { CreateMediaFile, FieldsConfig, MediaFileFilters, MediaFileSorting, MediaFileWithRelation } from "@reelvault/sdk/common";
-import { eq, getTableColumns, inArray, or, type SQL, type SQLChunk, sql } from "drizzle-orm";
+import { eq, getTableColumns, inArray, type SQL, type SQLChunk, sql } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { MINUTE } from "@/config/server/server.constants";
 import type { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
@@ -21,6 +21,21 @@ import {
 import { groupBy, toMap } from "@/utils/array.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { MemoryCache } from "@/utils/memory.cache";
+
+import {
+	addedAtFilter,
+	audioCodecFilter,
+	audioLanguageFilter,
+	booleanFilter,
+	defaultVideoStreamHeight,
+	fileNameSearchFilter,
+	formatNameFilter,
+	hdrFilter,
+	numberRangeFilter,
+	resolutionFilter,
+	subtitleLanguageFilter,
+	videoCodecFilter,
+} from "./filters.utils";
 
 const logger = createLogger("MediaFilesRepository");
 
@@ -319,12 +334,28 @@ export const mediaFileQueryMap: QueryMap<MediaFileFilters, MediaFileSorting> = {
 		movieId: (value: string) => filterEquals(schema.mediaFiles.movieId, value),
 		episodeId: (value: string) => filterEquals(schema.mediaFiles.episodeId, value),
 		filePath: (value: string) => filterLike(schema.mediaFiles.filePath, value),
-		fileName: (value: string) =>
-			or(
-				filterLike(schema.mediaFiles.fileName, value),
-				filterLike(schema.mediaFiles.filePath, value),
-				filterLike(schema.mediaFiles.id, value),
-			),
+		fileName: (value: string) => fileNameSearchFilter(value),
+		q: (value: string) => fileNameSearchFilter(value),
+		// `available` is the scanner's persisted availability verdict: a missing,
+		// unreadable or undecodable file is disabled, so this equals `isEnabled`.
+		available: (value: boolean | string) => booleanFilter(schema.mediaFiles.isEnabled, value),
+		sizeFrom: (value: number) => numberRangeFilter(schema.mediaFiles.size, value, "from"),
+		sizeTo: (value: number) => numberRangeFilter(schema.mediaFiles.size, value, "to"),
+		durationFrom: (value: number) => numberRangeFilter(schema.mediaFiles.duration, value, "from"),
+		durationTo: (value: number) => numberRangeFilter(schema.mediaFiles.duration, value, "to"),
+		bitrateFrom: (value: number) => numberRangeFilter(schema.mediaFiles.bitRate, value, "from"),
+		bitrateTo: (value: number) => numberRangeFilter(schema.mediaFiles.bitRate, value, "to"),
+		formatName: (value: string) => formatNameFilter(value),
+		isDefault: (value: boolean | string) => booleanFilter(schema.mediaFiles.isDefault, value),
+		isEnabled: (value: boolean | string) => booleanFilter(schema.mediaFiles.isEnabled, value),
+		addedFrom: (value: string) => addedAtFilter(value, "from"),
+		addedTo: (value: string) => addedAtFilter(value, "to"),
+		resolution: (value: string) => resolutionFilter(value),
+		hdr: (value: string) => hdrFilter(value),
+		videoCodec: (value: string) => videoCodecFilter(value),
+		audioCodec: (value: string) => audioCodecFilter(value),
+		audioLanguage: (value: string) => audioLanguageFilter(value),
+		subtitleLanguage: (value: string) => subtitleLanguageFilter(value),
 	},
 	orderBy: {
 		fileName: schema.mediaFiles.fileName,
@@ -332,6 +363,9 @@ export const mediaFileQueryMap: QueryMap<MediaFileFilters, MediaFileSorting> = {
 		size: schema.mediaFiles.size,
 		createdAt: schema.mediaFiles.createdAt,
 		updatedAt: schema.mediaFiles.updatedAt,
+		duration: schema.mediaFiles.duration,
+		bitRate: schema.mediaFiles.bitRate,
+		resolution: defaultVideoStreamHeight,
 	},
 	defaults: { sortBy: "createdAt", sortOrder: "desc" },
 };
