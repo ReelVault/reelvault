@@ -18,9 +18,14 @@ export function resolvePageParams(
 	return { page, limit, offset: (page - 1) * limit };
 }
 
+/** Server-local page shape: the SDK still declares `PaginatedResponse` without `hasMore`. */
+export type PageResponseWithHasMore<T> = PaginatedResponse<T> & { hasMore: boolean };
+
 /** Admin pagination meta — zero pages for an empty result, like `createPageResponse`. */
 export function buildAdminPagination({ total, page, limit }: { total: number; page: number; limit: number }) {
-	return { page, limit, total, totalPages: total > 0 ? Math.ceil(total / limit) : 0 };
+	const totalPages = total > 0 ? Math.ceil(total / limit) : 0;
+
+	return { page, limit, total, totalPages, hasMore: page < totalPages };
 }
 
 /** Builds a paginated response. */
@@ -32,22 +37,20 @@ export function createPageResponse<T>({
 	total: number;
 	pagination: PaginationConfig;
 	data: T[];
-}): PaginatedResponse<T> {
+}): PageResponseWithHasMore<T> {
+	const totalPages = total > 0 ? Math.ceil(total / pagination.limit) : 0;
+
 	return {
 		page: pagination.page,
 		limit: pagination.limit,
-		total: total,
-		totalPages: total > 0 ? Math.ceil(total / pagination.limit) : 0,
+		total,
+		totalPages,
 		data,
+		hasMore: pagination.page < totalPages,
 	};
 }
 
-/** Server-local page shape: the SDK still declares `PaginatedResponse` without `hasMore`. */
-export type PageResponseWithHasMore<T> = PaginatedResponse<T> & { hasMore: boolean };
-
-/** Adds the offset `hasMore` flag to the existing page fields. */
+/** Builds a paginated response with the offset `hasMore` flag. */
 export function buildPageResponse<T>(args: { total: number; pagination: PaginationConfig; data: T[] }): PageResponseWithHasMore<T> {
-	const response = createPageResponse(args);
-
-	return { ...response, hasMore: response.page < response.totalPages };
+	return createPageResponse(args);
 }

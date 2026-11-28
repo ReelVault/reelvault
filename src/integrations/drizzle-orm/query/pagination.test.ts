@@ -24,17 +24,24 @@ describe("QueryPagination", () => {
 		expect(parsePagination({})).toEqual({ page: 1, limit: 20, offset: 0 });
 	});
 
-	test("reports zero pages for an empty admin result", () => {
+	test("reports zero pages and no successor for an empty admin result", () => {
 		expect(buildAdminPagination({ total: 0, page: 1, limit: 50 })).toEqual({
 			page: 1,
 			limit: 50,
 			total: 0,
 			totalPages: 0,
+			hasMore: false,
 		});
 	});
 
-	test("counts a partial last page as a page", () => {
-		expect(buildAdminPagination({ total: 101, page: 1, limit: 50 })).toEqual({ page: 1, limit: 50, total: 101, totalPages: 3 });
+	test("counts a partial last page as a page with a successor", () => {
+		expect(buildAdminPagination({ total: 101, page: 1, limit: 50 })).toEqual({
+			page: 1,
+			limit: 50,
+			total: 101,
+			totalPages: 3,
+			hasMore: true,
+		});
 	});
 });
 
