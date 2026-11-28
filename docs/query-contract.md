@@ -1,6 +1,6 @@
 # Query contract (1.4.0 target)
 
-This is the contract to implement for streams A1–A5, not a claim about the current routes. Decision D-002/D-003: one envelope, explicit typed query parameters, no `filter[field]` DSL. The SDK owns the schemas in `sdk/common/` (`common/contract/**` is the planned target organization); the server generates OpenAPI 3.1 from Elysia and must match it. The full 1.4.0 definition is in the program plan supplied by the operator; this file is the repository copy.
+This is the contract to implement for streams A1–A5, not a claim about the current routes. Decision D-002/D-003: one envelope, explicit typed query parameters, no `filter[field]` DSL. The SDK owns the schemas in `sdk/common/` (`common/contract/**` holds the shared primitives); the server generates OpenAPI 3.1 from Elysia and must match it. The full 1.4.0 definition is in the program plan supplied by the operator; this file is the repository copy.
 
 ## Envelope
 
