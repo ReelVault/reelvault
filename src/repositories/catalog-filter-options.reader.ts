@@ -3,6 +3,7 @@ import { and, eq, isNotNull, ne, sql } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { resolutionBucketExpression } from "@/repositories/media-files/filters.utils";
 
 type FilterValues = Omit<CatalogFilterOptions, "updatedAt">;
 
@@ -34,13 +35,8 @@ const hlg = sql`lower(${schema.mediaFileVideoStreams.colorTransfer}) = 'arib-std
 const dolbyVision = sql`${schema.mediaFileVideoStreams.doviProfile} is not null`;
 const anyHdr = sql`(${hdr10}) or (${hlg}) or (${dolbyVision})`;
 
-/** Height buckets for the canonical resolution values the filter accepts. */
-const resolutionBucket = sql<string>`case
-	when ${schema.mediaFileVideoStreams.height} >= 2160 then '2160p'
-	when ${schema.mediaFileVideoStreams.height} >= 1080 then '1080p'
-	when ${schema.mediaFileVideoStreams.height} >= 720 then '720p'
-	when ${schema.mediaFileVideoStreams.height} >= 480 then '480p'
-	else 'other' end`;
+/** Same buckets the `resolution` filter uses, defined once in the filter module. */
+const resolutionBucket = resolutionBucketExpression(schema.mediaFileVideoStreams.height);
 
 type ValueStream = SQLiteTable & { mediaFileId: SQLiteColumn };
 

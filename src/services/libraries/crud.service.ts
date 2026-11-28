@@ -27,7 +27,7 @@ import { checkFileExistence } from "@/utils/file.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
 import { invalidateResponseBodiesForPathPrefixes } from "@/utils/response-body.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
-import { LIBRARY_LIST_PATH_PREFIXES, normalizeMetadataLanguage } from "./shared.utils";
+import { LIBRARY_WRITE_PATH_PREFIXES, normalizeMetadataLanguage } from "./shared.utils";
 
 /**
  * A typo in a source path would otherwise create a library that silently
@@ -150,7 +150,7 @@ export async function createLibrary<F extends string>(
 			librariesLog.logger,
 		);
 
-		invalidateResponseBodiesForPathPrefixes(LIBRARY_LIST_PATH_PREFIXES);
+		invalidateResponseBodiesForPathPrefixes(LIBRARY_WRITE_PATH_PREFIXES);
 		await libraryWatcherService.syncWatchers();
 
 		return library;
@@ -199,7 +199,7 @@ export async function updateLibrary<F extends string>(
 			librariesLog.logger,
 		);
 
-		invalidateResponseBodiesForPathPrefixes(LIBRARY_LIST_PATH_PREFIXES);
+		invalidateResponseBodiesForPathPrefixes(LIBRARY_WRITE_PATH_PREFIXES);
 		await libraryWatcherService.syncWatchers();
 
 		return result;
@@ -219,7 +219,7 @@ export async function deleteLibrary(libraryId: string, context?: AdminAuditConte
 			before: library,
 			invalidate: async () => {
 				await forgetLibraryCaches(libraryId);
-				invalidateResponseBodiesForPathPrefixes(LIBRARY_LIST_PATH_PREFIXES);
+				invalidateResponseBodiesForPathPrefixes(LIBRARY_WRITE_PATH_PREFIXES);
 				await libraryWatcherService.syncWatchers();
 			},
 			context,

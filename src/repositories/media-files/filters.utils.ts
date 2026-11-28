@@ -63,40 +63,62 @@ function relationNotExists(table: MediaFileRelationTable, condition: SQL): SQL {
 }
 
 /**
- * Resolution labels classify by the video stream's height. Each label covers
- * `[height, nextHeight)` so a 1080i/1080p file with a non-standard height still
- * lands in its bucket. Unknown labels match nothing. Several labels are OR-ed.
+ * Canonical resolution buckets. Each value covers `[minHeight, nextMinHeight)`,
+ * so an odd height (576, 1440, 4320) lands in the same bucket the catalog
+ * filter-options endpoint reports. `other` covers everything below 480p.
  */
-const RESOLUTION_HEIGHTS = [240, 360, 480, 576, 720, 1080, 1440, 2160, 4320] as const;
+const RESOLUTION_FILTER_BUCKETS = [
+	{ value: "2160p", minHeight: 2160 },
+	{ value: "1080p", minHeight: 1080 },
+	{ value: "720p", minHeight: 720 },
+	{ value: "480p", minHeight: 480 },
+	{ value: "other", minHeight: 0 },
+] as const;
 
-const RESOLUTION_HEIGHT_BY_LABEL: Record<string, (typeof RESOLUTION_HEIGHTS)[number]> = {
-	"240p": 240,
-	"360p": 360,
-	"480p": 480,
-	sd: 480,
-	"576p": 576,
-	"720p": 720,
-	hd: 720,
-	"1080p": 1080,
-	"1080i": 1080,
-	fhd: 1080,
-	"1440p": 1440,
-	qhd: 1440,
-	"2160p": 2160,
-	"4k": 2160,
-	uhd: 2160,
-	"4320p": 4320,
-	"8k": 4320,
+type ResolutionBucket = (typeof RESOLUTION_FILTER_BUCKETS)[number]["value"];
+
+/** ffprobe names and client spellings collapse into the same server-driven option. */
+const RESOLUTION_BUCKET_BY_LABEL: Record<string, ResolutionBucket> = {
+	"240p": "other",
+	"360p": "other",
+	"480p": "480p",
+	sd: "480p",
+	"576p": "480p",
+	"720p": "720p",
+	hd: "720p",
+	"1080p": "1080p",
+	"1080i": "1080p",
+	fhd: "1080p",
+	"1440p": "1080p",
+	qhd: "1080p",
+	"2160p": "2160p",
+	"4k": "2160p",
+	uhd: "2160p",
+	"4320p": "2160p",
+	"8k": "2160p",
+	other: "other",
 };
 
-export function resolutionFilter(value: string): SQL {
-	const conditions = (parseCommaSeparated(value) ?? []).flatMap((label) => {
-		const height = RESOLUTION_HEIGHT_BY_LABEL[label.trim().toLowerCase()];
-		if (height === undefined) return [];
+/** The CASE expression shared with the catalog options reader, so options and filters cannot drift. */
+export function resolutionBucketExpression(column: SQLiteColumn): SQL<string> {
+	const cases = RESOLUTION_FILTER_BUCKETS.slice(0, -1).map((bucket) => sql`when ${column} >= ${bucket.minHeight} then ${bucket.value}`);
 
-		const nextHeight = RESOLUTION_HEIGHTS.find((candidate) => candidate > height);
-		const column = schema.mediaFileVideoStreams.height;
-		const range = nextHeight === undefined ? gte(column, height) : sql`${gte(column, height)} AND ${lt(column, nextHeight)}`;
+	return sql<string>`case ${sql.join(cases, sql` `)} else ${RESOLUTION_FILTER_BUCKETS.at(-1)?.value ?? "other"} end`;
+}
+
+export function resolutionFilter(value: string): SQL {
+	const column = schema.mediaFileVideoStreams.height;
+	const conditions = (parseCommaSeparated(value) ?? []).flatMap((label) => {
+		const bucket = RESOLUTION_BUCKET_BY_LABEL[label.trim().toLowerCase()];
+		if (bucket === undefined) return [];
+
+		const index = RESOLUTION_FILTER_BUCKETS.findIndex((candidate) => candidate.value === bucket);
+		if (index === -1) return [];
+
+		const minHeight = RESOLUTION_FILTER_BUCKETS[index]?.minHeight ?? 0;
+		// Buckets run high to low: the upper bound is the larger bucket above this one.
+		const upper = RESOLUTION_FILTER_BUCKETS[index - 1];
+		const range = upper === undefined ? gte(column, minHeight) : sql`${gte(column, minHeight)} AND ${lt(column, upper.minHeight)}`;
 
 		return [relationExists(schema.mediaFileVideoStreams, range)];
 	});

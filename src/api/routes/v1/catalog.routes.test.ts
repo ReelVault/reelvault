@@ -3,6 +3,7 @@ import { type CatalogFilterOptions, CatalogFilterOptionsSchema } from "@reelvaul
 import { Value } from "@sinclair/typebox/value";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
+import { clearRateLimitBuckets, rateLimitMiddleware } from "@/api/middleware/rate-limit.middleware";
 import { requestDedupMiddleware } from "@/api/middleware/request-dedup.middleware";
 import { responseCacheMiddleware } from "@/api/middleware/response-cache.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -11,17 +12,23 @@ import { stubSignedInSession } from "../../../../tests/helpers/better-auth-sessi
 import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { catalogRoutes } from "./catalog.routes";
+import { librariesRoutes } from "./libraries.routes";
+import { mediaFilesRoutes } from "./media-files.routes";
 
 const app = new Elysia({ prefix: "/v1" })
 	.use(domainErrorsMiddleware)
+	.use(rateLimitMiddleware)
 	.use(requestDedupMiddleware)
 	.use(responseCacheMiddleware)
-	.use(catalogRoutes);
+	.use(catalogRoutes)
+	.use(mediaFilesRoutes)
+	.use(librariesRoutes);
 const { client } = useTestDatabase();
 const stubs: MethodStub[] = [];
 
 /** The route cache is process-wide, so a test must not read a body another test filled it with. */
 beforeEach(() => {
+	clearRateLimitBuckets();
 	invalidateResponseBodies();
 });
 
@@ -75,6 +82,35 @@ async function seedCatalog(): Promise<void> {
 	await db.insert(schema.subtitles).values([
 		{ id: "s-1", mediaFileId: "f-1", language: "eng", format: "srt", filePath: "/films/alpha.srt" },
 		{ id: "s-2", mediaFileId: "f-3", language: "de", format: "srt", filePath: "/archives/beta.srt" },
+	]);
+}
+
+/** Heights that fall inside a bucket rather than on its canonical boundary. */
+async function seedResolutionBoundaries(): Promise<void> {
+	const db = client();
+	await db.insert(schema.metadata).values([
+		{ id: "m-4", stableKey: "delta", title: "Delta", type: "movie", releaseDate: "2020-01-01" },
+		{ id: "m-5", stableKey: "epsilon", title: "Epsilon", type: "movie", releaseDate: "2021-01-01" },
+		{ id: "m-6", stableKey: "zeta", title: "Zeta", type: "movie", releaseDate: "2022-01-01" },
+		{ id: "m-7", stableKey: "eta", title: "Eta", type: "movie", releaseDate: "2023-01-01" },
+	]);
+	await db.insert(schema.movies).values([
+		{ id: "movie-4", stableKey: "delta", metadataId: "m-4" },
+		{ id: "movie-5", stableKey: "epsilon", metadataId: "m-5" },
+		{ id: "movie-6", stableKey: "zeta", metadataId: "m-6" },
+		{ id: "movie-7", stableKey: "eta", metadataId: "m-7" },
+	]);
+	await db.insert(schema.mediaFiles).values([
+		{ id: "f-5", libraryId: "lib-1", metadataId: "m-4", movieId: "movie-4", filePath: "/films/delta.mkv", fileName: "delta.mkv" },
+		{ id: "f-6", libraryId: "lib-1", metadataId: "m-5", movieId: "movie-5", filePath: "/films/epsilon.mkv", fileName: "epsilon.mkv" },
+		{ id: "f-7", libraryId: "lib-2", metadataId: "m-6", movieId: "movie-6", filePath: "/archives/zeta.mkv", fileName: "zeta.mkv" },
+		{ id: "f-8", libraryId: "lib-2", metadataId: "m-7", movieId: "movie-7", filePath: "/archives/eta.mkv", fileName: "eta.mkv" },
+	]);
+	await db.insert(schema.mediaFileVideoStreams).values([
+		{ mediaFileId: "f-5", index: 0, codecName: "h264", width: 1024, height: 576 },
+		{ mediaFileId: "f-6", index: 0, codecName: "h264", width: 2560, height: 1440 },
+		{ mediaFileId: "f-7", index: 0, codecName: "hevc", width: 7680, height: 4320 },
+		{ mediaFileId: "f-8", index: 0, codecName: "h264", width: 640, height: 400 },
 	]);
 }
 
@@ -157,4 +193,60 @@ test("a second caller never receives options cached by the first caller", async 
 
 	const second = await app.handle(optionsRequest("Bearer second"));
 	expect(((await second.json()) as CatalogFilterOptions).genres).toEqual([]);
+});
+
+test("every reported resolution option filters to the files in that bucket", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await seedCatalog();
+	await seedResolutionBoundaries();
+
+	const options = (await (await app.handle(optionsRequest())).json()) as CatalogFilterOptions;
+	expect(options.resolutions.map((option) => option.value)).toEqual(["1080p", "2160p", "480p", "720p", "other"]);
+
+	const expectedFileIds: Record<string, string[]> = {
+		"1080p": ["f-1", "f-2", "f-6"],
+		"2160p": ["f-4", "f-7"],
+		"480p": ["f-5"],
+		"720p": ["f-3"],
+		other: ["f-8"],
+	};
+	for (const { value } of options.resolutions) {
+		const response = await app.handle(
+			new Request(`http://localhost/v1/media-files/?resolution=${value}&limit=50`, {
+				headers: { authorization: "Bearer first" },
+			}),
+		);
+		expect(response.status).toBe(200);
+		const page = (await response.json()) as { data: Array<{ id: string }> };
+		expect(page.data.map((file) => file.id).toSorted()).toEqual(expectedFileIds[value] ?? []);
+	}
+});
+
+test("a library rename invalidates the cached filter options", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+	await client()
+		.insert(schema.users)
+		.values({ id: "admin-1", name: "Admin", email: "admin@example.com", emailVerified: true, role: "admin" });
+	await seedCatalog();
+
+	const before = (await (await app.handle(optionsRequest("Bearer admin"))).json()) as CatalogFilterOptions;
+	expect(before.libraries).toEqual([
+		{ id: "lib-2", name: "Archives", count: 2 },
+		{ id: "lib-1", name: "Films", count: 1 },
+	]);
+
+	const updated = await app.handle(
+		new Request("http://localhost/v1/libraries/lib-1", {
+			method: "PATCH",
+			headers: { authorization: "Bearer admin", "content-type": "application/json" },
+			body: JSON.stringify({ name: "Renamed Films" }),
+		}),
+	);
+	expect(updated.status).toBe(200);
+
+	const after = (await (await app.handle(optionsRequest("Bearer admin"))).json()) as CatalogFilterOptions;
+	expect(after.libraries).toEqual([
+		{ id: "lib-2", name: "Archives", count: 2 },
+		{ id: "lib-1", name: "Renamed Films", count: 1 },
+	]);
 });
