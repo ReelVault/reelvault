@@ -1027,6 +1027,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 ### Features
 
+- **Universal search** — `GET /v1/search` searches titles, people, collections, genres, keywords and companies in one ranked, paginated page. Exact and prefix title hits come first, followed by full-text matches and other entity kinds; results support type filters, paging and field projection. The older global search endpoint keeps working but is marked deprecated. Episodes are not returned as standalone hits; open the matching series to reach them.
 - **Database backup manifests** — new backups carry a sidecar with a SHA-256 checksum, byte size, creation time, server version and applied migration tags. Admins see each backup as valid, legacy or invalid, and restores refuse a backup whose manifest no longer matches while older backups without a manifest still restore after a SQLite check.
 
 - **Titles record whether they have a poster.** Adding or replacing artwork keeps the flag current, so poster-only lists read it from the title itself instead of probing every title's images.

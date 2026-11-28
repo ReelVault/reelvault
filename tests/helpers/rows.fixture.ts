@@ -209,12 +209,24 @@ export async function insertGenres(client: TestClient, values: Insertable<typeof
 	await client.insert(schema.genres).values(rowsOf(values));
 }
 
+export async function insertKeywords(client: TestClient, values: Insertable<typeof schema.keywords>): Promise<void> {
+	await client.insert(schema.keywords).values(rowsOf(values));
+}
+
+export async function insertCompanies(client: TestClient, values: Insertable<typeof schema.companies>): Promise<void> {
+	await client.insert(schema.companies).values(rowsOf(values));
+}
+
 export async function insertPeople(client: TestClient, values: Insertable<typeof schema.people>): Promise<void> {
 	await client.insert(schema.people).values(rowsOf(values));
 }
 
 export async function insertMetadataCrew(client: TestClient, values: Insertable<typeof schema.metadataCrew>): Promise<void> {
 	await client.insert(schema.metadataCrew).values(rowsOf(values));
+}
+
+export async function insertMetadataCast(client: TestClient, values: Insertable<typeof schema.metadataCast>): Promise<void> {
+	await client.insert(schema.metadataCast).values(rowsOf(values));
 }
 
 export async function selectPeople(client: TestClient) {

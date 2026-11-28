@@ -82,7 +82,8 @@ export const metadataRoutes = new Elysia({
 		query: GlobalSearchQuerySchema,
 		response: { ...ROUTE_ERRORS.AUTH, 200: GlobalSearchResponseSchema },
 		detail: {
-			description: "Search titles, people, collections and genres in one request.",
+			deprecated: true,
+			description: "Deprecated: use GET /v1/search. Searches titles, people, collections and genres in one request.",
 		},
 	})
 	.post("/", async ({ body, query, user, request }) => await metadataService.create(body, query, actorContext({ user, request })), {

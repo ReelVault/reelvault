@@ -24,6 +24,7 @@ import { pluginsRoutes } from "./plugins.routes";
 import { pluginsUiRoutes } from "./plugins-ui.routes";
 import { profilesRoutes } from "./profiles.routes";
 import { providersRoutes } from "./providers.routes";
+import { searchRoutes } from "./search.routes";
 import { seasonsRoutes } from "./seasons.routes";
 import { setupRoutes } from "./setup.routes";
 import { subtitlesRoutes } from "./subtitles.routes";
@@ -48,6 +49,7 @@ export const v1Routes = new Elysia()
 
 	// Metadata
 	.use(catalogRoutes)
+	.use(searchRoutes)
 	.use(metadataRoutes)
 	.use(collectionRoutes)
 	.use(companiesRoutes)
