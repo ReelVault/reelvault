@@ -1,0 +1,84 @@
+import { expect, test } from "bun:test";
+import type { Permission } from "@reelvault/sdk/common";
+import { getNavigation, getPermissions, hasPermission } from "./permission.service";
+
+const ALL_PERMISSIONS: Permission[] = [
+	"admin.access",
+	"library.manage",
+	"metadata.edit",
+	"metadata.delete",
+	"metadata.refresh",
+	"media.manage",
+	"user.manage",
+	"plugin.manage",
+	"server.update",
+	"settings.manage",
+	"audit.read",
+	"download.manage",
+	"playback.play",
+	"watchlist.manage.own",
+];
+
+const SELF_SERVICE_PERMISSIONS: Permission[] = ["playback.play", "watchlist.manage.own"];
+
+const USER_PAGES = ["home", "library", "search", "history", "collections", "player", "settings", "watchlist"];
+const ADMIN_PAGES = [
+	"admin.dashboard",
+	"admin.libraries",
+	"admin.metadata",
+	"admin.media",
+	"admin.users",
+	"admin.plugins",
+	"admin.settings",
+	"admin.audit",
+	"admin.jobs",
+	"admin.updates",
+	"admin.backups",
+];
+
+test("an admin holds every documented permission", () => {
+	expect(getPermissions({ role: "admin" })).toEqual(ALL_PERMISSIONS);
+});
+
+test("a regular user holds only playback and own-watchlist permissions", () => {
+	expect(getPermissions({ role: "user" })).toEqual(SELF_SERVICE_PERMISSIONS);
+});
+
+test("an unknown role keeps the self-service defaults and anonymous holds none", () => {
+	expect(getPermissions({ role: "viewer" })).toEqual(SELF_SERVICE_PERMISSIONS);
+	expect(getPermissions(null)).toEqual([]);
+});
+
+test("hasPermission reflects the role mapping", () => {
+	expect(hasPermission({ role: "admin" }, "user.manage")).toBe(true);
+	expect(hasPermission({ role: "user" }, "user.manage")).toBe(false);
+	expect(hasPermission({ role: "user" }, "playback.play")).toBe(true);
+	expect(hasPermission(null, "playback.play")).toBe(false);
+});
+
+test("admin navigation offers admin pages and hides nothing", () => {
+	expect(getNavigation(getPermissions({ role: "admin" }))).toEqual({
+		admin: ADMIN_PAGES,
+		user: USER_PAGES,
+		hidden: [],
+		pluginPages: [],
+	});
+});
+
+test("user navigation offers self-service pages and hides the admin pages", () => {
+	expect(getNavigation(getPermissions({ role: "user" }))).toEqual({
+		admin: [],
+		user: USER_PAGES,
+		hidden: ADMIN_PAGES,
+		pluginPages: [],
+	});
+});
+
+test("anonymous navigation offers no pages", () => {
+	expect(getNavigation(getPermissions(null))).toEqual({
+		admin: [],
+		user: [],
+		hidden: [...ADMIN_PAGES, ...USER_PAGES],
+		pluginPages: [],
+	});
+});

@@ -1028,11 +1028,14 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 ### Features
 
 - **Titles record whether they have a poster.** Adding or replacing artwork keeps the flag current, so poster-only lists read it from the title itself instead of probing every title's images.
+- **Public bootstrap endpoint** — `GET /v1/bootstrap` gives clients the server version and contract version, first-run setup state, the signed-in session with its permissions and navigation ids, and effective profile preferences in one unauthenticated request. Anonymous callers get a full payload with a null session.
+- **Server-owned role permissions** — the server publishes the permissions each role holds, so clients no longer decide what an account may see. Administrators receive every permission; regular accounts receive playback and their own watchlist.
 - **Discover stays responsive after library changes** — recommendation data is now rebuilt in the background, so Discover serves the previous results immediately and catches up shortly after. Updates that only change images no longer trigger a rebuild.
 - **Batch watch status** — `GET /me/watch-statuses?ids=…` tells, for up to 500 titles at once, whether the active profile has watched, started or not started each one, with how far along a started title is. A series counts as watched only when every episode is watched.
 
 ### Fixes
 
+- **Health reports the real API contract version.** `/health` now sends the same version constant the bootstrap payload uses, so clients can detect a contract mismatch instead of treating the field as absent.
 - **Update checks survive GitHub's anonymous API limit.** A configured `GITHUB_TOKEN` raises the request budget, a rate-limited check waits for GitHub's reset instead of retrying every 15 minutes, and the last known release survives a restart, so the update page does not go blank.
 - **A server update no longer starts when the release has no archive for the platform.** The missing archive is reported before a job or history row is created, and a stream-blocked install no longer spends a release API request.
 - **The update page no longer reports "up to date" when the check failed**, and a forced check that GitHub refused is reported as a failure instead of a success.

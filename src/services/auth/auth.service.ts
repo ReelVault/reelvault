@@ -156,7 +156,7 @@ export function toPublicUser(user: User): AuthUser {
 	};
 }
 
-function toPublicProfile(profile: Profile): AuthProfile {
+export function toPublicProfile(profile: Profile): AuthProfile {
 	return {
 		id: profile.id,
 		userId: profile.userId,

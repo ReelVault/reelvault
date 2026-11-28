@@ -1,0 +1,166 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Elysia } from "elysia";
+import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
+import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { profilesRepository } from "@/repositories/profiles.repository";
+import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
+import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { bootstrapRoutes } from "./bootstrap.routes";
+
+interface BootstrapBody {
+	server: { version: string; apiContractVersion: string; minWebVersion: string; status: string };
+	setup: { required: boolean; tokenRequired: boolean; next: string };
+	session: {
+		user: { id: string; role: string };
+		profile: { id: string; userId: string; name: string } | null;
+		permissions: string[];
+		capabilities: Record<string, boolean>;
+		profileSelectionRequired: boolean;
+	} | null;
+	navigation: { admin: string[]; user: string[]; hidden: string[]; pluginPages: string[] };
+	preferences: { effective: { profileId: string } } | null;
+}
+
+const USER_PAGES = ["home", "library", "search", "history", "collections", "player", "settings", "watchlist"];
+const ADMIN_PAGES = [
+	"admin.dashboard",
+	"admin.libraries",
+	"admin.metadata",
+	"admin.media",
+	"admin.users",
+	"admin.plugins",
+	"admin.settings",
+	"admin.audit",
+	"admin.jobs",
+	"admin.updates",
+	"admin.backups",
+];
+const ALL_PERMISSIONS = [
+	"admin.access",
+	"library.manage",
+	"metadata.edit",
+	"metadata.delete",
+	"metadata.refresh",
+	"media.manage",
+	"user.manage",
+	"plugin.manage",
+	"server.update",
+	"settings.manage",
+	"audit.read",
+	"download.manage",
+	"playback.play",
+	"watchlist.manage.own",
+];
+
+const { client } = useTestDatabase();
+const app = new Elysia({ prefix: "/v1" }).use(domainErrorsMiddleware).use(bootstrapRoutes);
+const stubs: MethodStub[] = [];
+
+beforeEach(async () => {
+	clearRateLimitBuckets();
+	await client()
+		.insert(schema.users)
+		.values([
+			{ id: "user-1", name: "User", email: "user@example.com", emailVerified: true },
+			{ id: "admin-1", name: "Admin", email: "admin@example.com", emailVerified: true, role: "admin" },
+		]);
+	await client()
+		.insert(schema.profiles)
+		.values([
+			{ id: "profile-1", userId: "user-1", name: "Ada" },
+			{ id: "admin-profile", userId: "admin-1", name: "Root" },
+		]);
+	profilesRepository.invalidateCached("profile-1");
+	profilesRepository.invalidateCached("admin-profile");
+});
+
+afterEach(() => {
+	for (const stub of stubs.splice(0)) stub.restore();
+	profilesRepository.invalidateCached("profile-1");
+	profilesRepository.invalidateCached("admin-profile");
+});
+
+async function getBootstrap(headers: HeadersInit = {}): Promise<{ status: number; body: BootstrapBody }> {
+	const response = await app.handle(new Request("http://localhost/v1/bootstrap", { headers }));
+
+	return { status: response.status, body: (await response.json()) as BootstrapBody };
+}
+
+test("an anonymous caller gets a public payload with a null session and a login next step", async () => {
+	const { status, body } = await getBootstrap();
+
+	expect(status).toBe(200);
+	expect(body.server.apiContractVersion).toBe("1.4.0");
+	expect(body.server.minWebVersion).toBe("1.4.0");
+	expect(body.setup).toMatchObject({ required: false, next: "login" });
+	expect(body.session).toBeNull();
+	expect(body.navigation).toEqual({
+		admin: [],
+		user: [],
+		hidden: [...ADMIN_PAGES, ...USER_PAGES],
+		pluginPages: [],
+	});
+	expect(body.preferences).toBeNull();
+});
+
+test("a user with a selected profile gets self-service permissions, app next and effective preferences", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+
+	const { status, body } = await getBootstrap({ authorization: "Bearer test", "x-profile-id": "profile-1" });
+
+	expect(status).toBe(200);
+	expect(body.setup.next).toBe("app");
+	expect(body.session).toMatchObject({
+		user: { id: "user-1", role: "user" },
+		profile: { id: "profile-1", userId: "user-1", name: "Ada" },
+		permissions: ["playback.play", "watchlist.manage.own"],
+		profileSelectionRequired: false,
+	});
+	expect(Object.keys(body.session?.profile ?? {})).not.toContain("pin");
+	expect(body.navigation).toEqual({
+		admin: [],
+		user: USER_PAGES,
+		hidden: ADMIN_PAGES,
+		pluginPages: [],
+	});
+	expect(body.preferences?.effective.profileId).toBe("profile-1");
+});
+
+test("an admin with a selected profile gets every permission and the admin navigation", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+
+	const { status, body } = await getBootstrap({ authorization: "Bearer test", "x-profile-id": "admin-profile" });
+
+	expect(status).toBe(200);
+	expect(body.session?.user.role).toBe("admin");
+	expect(body.session?.permissions).toEqual(ALL_PERMISSIONS);
+	expect(body.session?.profileSelectionRequired).toBe(false);
+	expect(body.setup.next).toBe("app");
+	expect(body.navigation.admin).toEqual(ADMIN_PAGES);
+	expect(body.navigation.hidden).toEqual([]);
+});
+
+test("a user without a selected profile is sent to the profile picker", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+
+	const { status, body } = await getBootstrap({ authorization: "Bearer test" });
+
+	expect(status).toBe(200);
+	expect(body.setup.next).toBe("profiles");
+	expect(body.session?.profile).toBeNull();
+	expect(body.session?.profileSelectionRequired).toBe(true);
+	expect(body.preferences).toBeNull();
+});
+
+test("an unconfigured server sends the caller to setup", async () => {
+	await client().delete(schema.users);
+
+	const { status, body } = await getBootstrap();
+
+	expect(status).toBe(200);
+	expect(body.setup.required).toBe(true);
+	expect(body.setup.next).toBe("setup");
+	expect(body.session).toBeNull();
+});

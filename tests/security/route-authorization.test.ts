@@ -20,6 +20,7 @@ const routeKey = (route: RouteEntry) => `${route.method} ${route.template}`;
 
 /** Routes that answer without a session on purpose, with the only statuses they may return. */
 const PUBLIC_ROUTES: Record<string, { statuses: number[]; reason: string }> = {
+	"GET /v1/bootstrap/": { statuses: [200], reason: "public startup payload; the session field is null for anonymous callers" },
 	"GET /v1/capabilities/": { statuses: [200], reason: "server capabilities shown on the sign-in and setup screens" },
 	"GET /v1/health/live": { statuses: [200], reason: "liveness probe" },
 	"GET /v1/health/": { statuses: [200, 503], reason: "health summary; 503 while a subsystem is down" },

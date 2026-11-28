@@ -1,5 +1,6 @@
 import Elysia from "elysia";
 import { authRoutes } from "./auth.routes";
+import { bootstrapRoutes } from "./bootstrap.routes";
 import { capabilitiesRoutes } from "./capabilities.routes";
 import { collectionRoutes } from "./collections.routes";
 import { companiesRoutes } from "./companies.routes";
@@ -56,6 +57,7 @@ export const v1Routes = new Elysia()
 	.use(episodesRoutes)
 
 	// System
+	.use(bootstrapRoutes)
 	.use(healthRoutes)
 	.use(capabilitiesRoutes)
 	.use(eventsRoutes)
