@@ -4,14 +4,14 @@ This guide describes the controls **present in the current server tree** and the
 
 ## Threat model
 
-| Actor | What it can try | Primary control today | Status |
-| --- | --- | --- | --- |
-| Anonymous | reach setup, probe routes, exhaust budgets | setup token option, rate limits, public-route allowlist | Partial (setup token is opt-in) |
-| User | read another profile's state, escalate role, reuse a banned cookie | profile ownership checks, PIN unlock, ban check in cookie/API-key resolver | Present |
-| Admin | destructive operations, plugin install, restore during active streams | permission guards, action reasons, restore preconditions | Present; audit is best-effort |
-| API key holder | use a scoped key for writes or forbidden resources | sha256-hashed keys, expiry, rotation, `read_only` scope | Partial (no resource/action scopes) |
-| Plugin (in-process) | call `host.*`, reach globals, read secrets, make network calls | capability gate on `host.*`, SSRF-guarded plugin fetch, storage namespacing | Partial — admin-equivalent |
-| Provider / webhook destination | SSRF, redirect abuse, oversized or forged payloads | `guardedFetch` with pinned public IP and per-hop checks | Partial (no outbound HMAC signing) |
+| Actor                          | What it can try                                                       | Primary control today                                                       | Status                              |
+| ------------------------------ | --------------------------------------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------- |
+| Anonymous                      | reach setup, probe routes, exhaust budgets                            | setup token option, rate limits, public-route allowlist                     | Partial (setup token is opt-in)     |
+| User                           | read another profile's state, escalate role, reuse a banned cookie    | profile ownership checks, PIN unlock, ban check in cookie/API-key resolver  | Present                             |
+| Admin                          | destructive operations, plugin install, restore during active streams | permission guards, action reasons, restore preconditions                    | Present; audit is best-effort       |
+| API key holder                 | use a scoped key for writes or forbidden resources                    | sha256-hashed keys, expiry, rotation, `read_only` scope                     | Partial (no resource/action scopes) |
+| Plugin (in-process)            | call `host.*`, reach globals, read secrets, make network calls        | capability gate on `host.*`, SSRF-guarded plugin fetch, storage namespacing | Partial — admin-equivalent          |
+| Provider / webhook destination | SSRF, redirect abuse, oversized or forged payloads                    | `guardedFetch` with pinned public IP and per-hop checks                     | Partial (no outbound HMAC signing)  |
 
 ## Authentication, sessions and profiles
 
@@ -53,13 +53,14 @@ This guide describes the controls **present in the current server tree** and the
 
 - **Present:** every `host.*` method goes through `withCapability` / `registerCapability` in `src/plugins/lifecycle/host/plugin-host.factory.ts`. `PluginScope.useCapability` fails fast at registration when a capability is missing from `plugin.json` (`plugin.capability_undeclared`).
 - **Present:** providers, analyzers, subtitle providers, jobs, routes, storage and events are registered through the scope, with per-plugin job ids and unsubscribers so teardown cannot remove another plugin's registrations. Plugin writes go through services, not repositories, so they pass the same checks and events as core writes.
-- **Gap:** plugins are trusted in-process Bun ESM: global `fetch`, filesystem, `process` and environment remain reachable, and the access bus is global (one plugin policy can affect others). Manifest signatures, `apiVersion` negotiation, `minServerVersion` enforcement at boot, consent diffs and a sandbox are ADR-0009 / manifest-v2 targets. Treat every installed plugin as admin-equivalent code until those land.
+- **Present:** manifest v2 validates `apiVersion`, `minServerVersion`, declared permissions with reasons, outbound hosts, quotas, checksum and signature fields; the loader rechecks `minServerVersion` on every boot load. `playbackAuthorize` is an optional host capability that can deny a session or terminate one.
+- **Gap:** plugins are trusted in-process Bun ESM: global `fetch`, filesystem, `process` and environment remain reachable, and the access bus is global (one plugin policy can affect others). Signature verification, consent diffs, enforced quotas and a process/WASM sandbox are ADR-0009 hardening targets. Treat every installed plugin as admin-equivalent code until those land.
 
 ## Rate limits and availability
 
 - **Present:** a global per-IP limiter plus a route macro with per-user, per-profile and per-parameter buckets; `X-RateLimit-Limit` / `Remaining` / `Reset` headers and `rate_limit.exceeded` (`src/api/middleware/rate-limit.middleware.ts`, `src/config/rate-limit-overrides.utils.ts`). Anonymous callers get one bucket per IP, never a shared "anonymous" bucket. Health, image assets, plugin UI and playback segments are intentionally exempt from the global limit.
 - **Gap:** the limiter is in-process (`InMemoryRateLimiter`); counters are not shared across replicas. Do not claim a cluster-wide quota. Bulk, search, login and plugin-job limits need per-route budgets in their own route files.
-- **Present:** health endpoints are `/v1/health/live`, `/v1/health/ready` (public, 503 when the database fails) and `/v1/health/` (`?fresh=true` is admin-only) (`src/api/routes/v1/health.routes.ts`). `/metrics` is still a plan target (H3), not a present endpoint.
+- **Present:** health endpoints are `/v1/health/live`, `/v1/health/ready` (public, 503 when the database fails) and `/v1/health/` (`?fresh=true` is admin-only) (`src/api/routes/v1/health.routes.ts`). `GET /metrics` exposes Prometheus series for processes, streams, queues, catalog size and backup health; it accepts an admin session, an admin API key, or a constant-time `METRICS_TOKEN` bearer value when that env var is configured (`src/api/routes/metrics.routes.ts`).
 
 ## Audit
 
