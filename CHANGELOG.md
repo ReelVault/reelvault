@@ -1071,6 +1071,8 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **API keys with a foreign Origin are refused.** Server-to-server callers that omit Origin keep working.
 - **Clients are told when their session is revoked.** Every revocation path notifies the affected sockets before closing them, so open pages clear their cached session instead of waiting for a reload.
 - **Plugins that need a newer server no longer load at boot.** The `minServerVersion` floor is checked on every load, not only during catalog install and dry run, and a refused plugin reports `plugin.server_too_old`.
+- **A database from a newer server is no longer migrated over.** Startup and `db:migrate` refuse schemas carrying unknown migration tags with `database.schema_newer`; `db:check` reports the same condition instead of only looking at integrity.
+- **Pending migrations start from a backup.** Before schema changes are applied, a snapshot with its backup manifest is written to the backups folder; a failed snapshot stops the migration instead of leaving an unprotected upgrade.
 
 ### Performance
 

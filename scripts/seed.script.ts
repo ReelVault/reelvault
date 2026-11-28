@@ -9,6 +9,7 @@
 
 import { serverConfig } from "@/config/server/server.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { migrateWithBackup } from "@/services/admin/migration-safety.service";
 import { seedCatalog } from "./benchmarks/lib/seed.utils";
 
 const DEFAULT_ROWS = 500;
@@ -21,7 +22,7 @@ if (!Number.isInteger(rows) || rows <= 0) {
 	process.exit(2);
 }
 
-databaseFactory.migrate();
+await migrateWithBackup();
 
 const existing = databaseFactory.sqlite
 	.query("SELECT (SELECT COUNT(*) FROM libraries) + (SELECT COUNT(*) FROM media_files) AS total")

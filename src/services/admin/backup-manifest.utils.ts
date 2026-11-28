@@ -82,10 +82,19 @@ function isBackupManifest(value: unknown): value is BackupManifest {
 	);
 }
 
-/** Writes a manifest atomically next to a freshly created backup. A failed write must fail the backup that needs it. */
-export async function writeBackupManifest(backupPath: string, options: { createdAt?: string | undefined } = {}): Promise<BackupManifest> {
-	const { tags, applied } = databaseMaintenanceRepository.getMigrationStatus();
-	const migrationTags = tags.slice(0, applied);
+/**
+ * Writes a manifest atomically next to a freshly created backup. A failed write must fail the backup that needs it.
+ * Callers that back up a database other than the configured one pass its tags explicitly.
+ */
+export async function writeBackupManifest(
+	backupPath: string,
+	options: { createdAt?: string | undefined; migrationTags?: string[] | undefined } = {},
+): Promise<BackupManifest> {
+	let migrationTags = options.migrationTags;
+	if (!migrationTags) {
+		const { tags, applied } = databaseMaintenanceRepository.getMigrationStatus();
+		migrationTags = tags.slice(0, applied);
+	}
 	const { sha256, sizeBytes } = await hashBackupFile(backupPath);
 
 	const manifest: BackupManifest = {

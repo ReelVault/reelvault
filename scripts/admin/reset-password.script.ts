@@ -8,6 +8,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { migrateWithBackup } from "@/services/admin/migration-safety.service";
 import { passwordRecoveryService } from "@/services/auth/password-recovery.service";
 
 function readOption(args: string[], name: string): string | undefined {
@@ -27,7 +28,7 @@ if (!email) {
 const newPassword = providedPassword ?? randomBytes(12).toString("base64url");
 
 try {
-	databaseFactory.migrate();
+	await migrateWithBackup();
 	const { email: resolvedEmail } = await passwordRecoveryService.resetPassword({
 		email,
 		newPassword,

@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { sleep } from "bun";
 import { drizzle } from "drizzle-orm/bun-sqlite";
@@ -160,6 +160,7 @@ export class DatabaseFactory {
 				code: "database.migrations_folder_missing",
 			});
 		}
+		this.assertSchemaCompatible(migrationsFolder);
 
 		// `PRAGMA foreign_keys` is a no-op inside a transaction, and the migrator wraps all pending migrations in one.
 		// It must be off before the migrator starts: a migration that rebuilds a parent table would otherwise
@@ -289,13 +290,60 @@ export class DatabaseFactory {
 
 	/** Number of migrations recorded as applied; 0 when the journal does not exist yet. */
 	countAppliedMigrations(): number {
-		const journal = this.sqlite.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(MIGRATIONS_TABLE_NAME);
-		if (!journal) return 0;
+		if (!this.hasMigrationsJournal()) return 0;
 
 		const row: unknown = this.sqlite.query(`SELECT count(*) AS count FROM ${MIGRATIONS_TABLE_NAME}`).get();
 		if (!isRecord(row) || typeof row.count !== "number") return 0;
 
 		return row.count;
+	}
+
+	private hasMigrationsJournal(): boolean {
+		return this.sqlite.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(MIGRATIONS_TABLE_NAME) !== null;
+	}
+
+	/** Migration folder names shipped with this build, in the order the migrator applies them. */
+	getKnownMigrationTags(migrationsFolder = MIGRATIONS_DIR): string[] {
+		return readdirSync(migrationsFolder, { withFileTypes: true })
+			.filter((entry) => entry.isDirectory() && existsSync(join(migrationsFolder, entry.name, "migration.sql")))
+			.map((entry) => entry.name)
+			.toSorted();
+	}
+
+	/** Migration tags recorded in the journal, in apply order. Legacy rows without a name carry no tag. */
+	getAppliedMigrationTags(): string[] {
+		if (!this.hasMigrationsJournal()) return [];
+
+		const rows: unknown = this.sqlite.query(`SELECT name FROM ${MIGRATIONS_TABLE_NAME} ORDER BY id`).all();
+		if (!Array.isArray(rows)) return [];
+
+		const tags: string[] = [];
+		for (const row of rows) {
+			if (isRecord(row) && typeof row.name === "string" && row.name.length > 0) tags.push(row.name);
+		}
+
+		return tags;
+	}
+
+	/** Known tags and how many the database has recorded as applied. */
+	getMigrationStatus(migrationsFolder = MIGRATIONS_DIR): { tags: string[]; applied: number } {
+		return { tags: this.getKnownMigrationTags(migrationsFolder), applied: this.countAppliedMigrations() };
+	}
+
+	/**
+	 * A database may carry migrations from a newer build. Drizzle ignores those journal rows and would run older
+	 * migrations on top of a newer schema, so refuse before changing anything.
+	 */
+	assertSchemaCompatible(migrationsFolder = MIGRATIONS_DIR): void {
+		const known = new Set(this.getKnownMigrationTags(migrationsFolder));
+		const unknownTags = this.getAppliedMigrationTags().filter((tag) => !known.has(tag));
+		if (unknownTags.length === 0) return;
+
+		throw new DomainError("internal", `Database schema is newer than this build: unknown migration tags ${unknownTags.join(", ")}`, {
+			code: "database.schema_newer",
+			params: { unknownTags: unknownTags.join(", "), unknownTagCount: unknownTags.length },
+			details: { unknownTags },
+		});
 	}
 
 	getClient({ tx }: { tx?: DatabaseTransaction | undefined } = {}): DatabaseTransaction {

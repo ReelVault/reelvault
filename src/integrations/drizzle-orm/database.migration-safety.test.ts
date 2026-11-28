@@ -1,0 +1,70 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { removeTreeSync } from "@/utils/directory.utils";
+import { DomainError } from "@/utils/domain.errors";
+import { MIGRATIONS_DIR } from "./constants/migrations.constants";
+import { DatabaseFactory, MIGRATIONS_TABLE_NAME } from "./database.factory";
+
+const FUTURE_TAG = "20991231235999_future_release";
+const root = mkdtempSync(join(tmpdir(), "reelvault-migration-safety-"));
+const created: DatabaseFactory[] = [];
+
+function createFactory(name: string): DatabaseFactory {
+	const factory = new DatabaseFactory(join(root, `${name}.sqlite`));
+	created.push(factory);
+
+	return factory;
+}
+
+function knownTags(): string[] {
+	return readdirSync(MIGRATIONS_DIR, { withFileTypes: true })
+		.filter((entry) => entry.isDirectory())
+		.map((entry) => entry.name)
+		.toSorted();
+}
+
+afterAll(() => {
+	for (const factory of created) factory.shutdown();
+	removeTreeSync(root);
+});
+
+describe("migration schema compatibility", () => {
+	test("refuses to migrate a database with an unknown applied migration tag", () => {
+		const factory = createFactory("future-schema");
+		factory.sqlite.run(
+			`CREATE TABLE ${MIGRATIONS_TABLE_NAME} (id INTEGER PRIMARY KEY, hash text NOT NULL, created_at numeric, name text, applied_at TEXT)`,
+		);
+		factory.sqlite.run(`INSERT INTO ${MIGRATIONS_TABLE_NAME} (hash, created_at, name) VALUES (?, ?, ?)`, [
+			"synthetic-future-hash",
+			4102444800000,
+			FUTURE_TAG,
+		]);
+
+		let caught: unknown;
+		try {
+			factory.migrate();
+		} catch (error) {
+			caught = error;
+		}
+
+		expect(caught).toBeInstanceOf(DomainError);
+		expect(caught).toMatchObject({
+			category: "internal",
+			code: "database.schema_newer",
+			params: { unknownTags: FUTURE_TAG, unknownTagCount: 1 },
+		});
+		expect((caught as DomainError).details).toEqual({ unknownTags: [FUTURE_TAG] });
+		expect(factory.sqlite.query(`SELECT name FROM ${MIGRATIONS_TABLE_NAME}`).get()).toEqual({ name: FUTURE_TAG });
+	});
+
+	test("migrates a database whose applied tags are all known", () => {
+		const factory = createFactory("current-schema");
+
+		const { applied } = factory.migrate();
+
+		expect(applied).toBe(knownTags().length);
+		expect(factory.getAppliedMigrationTags()).toEqual(knownTags());
+	});
+});

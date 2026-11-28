@@ -1,13 +1,17 @@
 /**
  * Database maintenance from the command line (stop the server first for `vacuum`):
  *
- *   bun run db:migrate                 apply pending migrations, as the server does at boot
+ *   bun run db:migrate                 back up the current schema, then apply pending migrations
  *   bun run db:check                   PRAGMA quick_check — is the file structurally sound?
- *                                      plus denormalization drift (hasPoster, ratingValue)
- *                                      and verification of existing backup manifests
+ *                                      plus denormalization drift (hasPoster, ratingValue),
+ *                                      verification of existing backup manifests and a check that
+ *                                      the schema is not newer than this build
  *   bun run db:vacuum                  rewrite the file to reclaim space, then PRAGMA optimize
  *   bun run db:backup [target.sqlite]  integrity check, then a consistent snapshot
  *                                      (default: <backups dir>/manual-<timestamp>.sqlite)
+ *
+ * Both migrate and check refuse a database whose applied migration tags are unknown to this build;
+ * neither downgrades or otherwise rewrites such a schema.
  */
 
 import { existsSync } from "node:fs";
@@ -20,6 +24,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { findHasPosterDrift } from "@/repositories/metadata/poster-presence.writer";
 import { findRatingValueDrift } from "@/repositories/metadata/rating-value.writer";
 import { inspectBackupManifest, writeBackupManifest } from "@/services/admin/backup-manifest.utils";
+import { migrateWithBackup } from "@/services/admin/migration-safety.service";
 import { quickCheckProblems } from "./database-integrity.script";
 
 const [command, target] = process.argv.slice(2);
@@ -70,11 +75,14 @@ async function assertBackupManifests(): Promise<void> {
 try {
 	switch (command ?? "") {
 		case "migrate": {
-			const { applied } = databaseFactory.migrate();
+			const { applied, backupPath } = await migrateWithBackup();
 			console.log(`Database migrated (${applied} migrations applied in total).`);
+			if (backupPath) console.log(`Pre-migration backup: ${backupPath}`);
 			break;
 		}
 		case "check":
+			// Refuses before any check touches tables a newer schema may have changed.
+			databaseFactory.assertSchemaCompatible();
 			assertHealthy();
 			if (hasMetadataTable()) {
 				await assertNoPosterDrift();

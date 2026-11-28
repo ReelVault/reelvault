@@ -1,8 +1,6 @@
 import { Database } from "bun:sqlite";
-import { existsSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { serverConstants } from "@/config/server/server.constants";
-import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.constants";
 import { databaseFactory, MIGRATIONS_TABLE_NAME } from "@/integrations/drizzle-orm/database.factory";
 
 /** Opens a backup read-only; a file that cannot be read yields no answer rather than throwing at the caller. */
@@ -42,11 +40,7 @@ export const databaseMaintenanceRepository = {
 
 	/** Migration folders shipped with the server, in the order they apply, and how many the database has recorded as applied. */
 	getMigrationStatus(): { tags: string[]; applied: number } {
-		const tags = readdirSync(MIGRATIONS_DIR, { withFileTypes: true })
-			.filter((entry) => entry.isDirectory() && existsSync(join(MIGRATIONS_DIR, entry.name, "migration.sql")))
-			.map((entry) => entry.name)
-			.toSorted();
-		return { tags, applied: databaseFactory.countAppliedMigrations() };
+		return databaseFactory.getMigrationStatus();
 	},
 
 	/**
@@ -63,10 +57,11 @@ export const databaseMaintenanceRepository = {
 		return healthy === true;
 	},
 
-	/** Migrations recorded inside a backup, or `null` when the journal cannot be read. */
+	/** Migrations recorded inside a backup, or `null` when the file cannot be opened. */
 	getBackupMigrationCount(path: string): number | null {
 		return readBackupDatabase(path, (db) => {
-			if (!hasMigrationsJournal(db)) return null;
+			// A database that has never been migrated has no journal: zero applied migrations.
+			if (!hasMigrationsJournal(db)) return 0;
 
 			const row = db.query<{ count: number }, []>(`SELECT count(*) AS count FROM ${MIGRATIONS_TABLE_NAME}`).get();
 

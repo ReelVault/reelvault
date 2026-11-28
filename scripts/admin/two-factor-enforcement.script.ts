@@ -8,6 +8,7 @@
  */
 
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { migrateWithBackup } from "@/services/admin/migration-safety.service";
 import { systemSettingsService } from "@/services/admin/system-settings.service";
 
 const state = process.argv[2];
@@ -17,7 +18,7 @@ if (state !== "on" && state !== "off") {
 }
 
 try {
-	databaseFactory.migrate();
+	await migrateWithBackup();
 	await systemSettingsService.updateSettings({ "auth.enforceTwoFactor": state === "on" });
 	console.log(`Two-factor enforcement is now ${state}. Restart a running server to apply it.`);
 	databaseFactory.shutdown();

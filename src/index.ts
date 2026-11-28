@@ -21,6 +21,7 @@ import { backfillLatestMediaCreatedAt } from "./repositories/metadata/media-pres
 import { backfillHasPoster } from "./repositories/metadata/poster-presence.writer";
 import { backfillRatingValue } from "./repositories/metadata/rating-value.writer";
 import { adminFailureNotificationService } from "./services/admin/admin-failure-notification.service";
+import { migrateWithBackup } from "./services/admin/migration-safety.service";
 import { systemSettingsService } from "./services/admin/system-settings.service";
 import { registerAuthListeners } from "./services/auth/auth.service";
 import { firstRunSetupService } from "./services/auth/setup/first-run-setup.service";
@@ -98,8 +99,8 @@ async function prepareStorageAndDatabase(): Promise<void> {
 
 	// Apply pending schema migrations before any repository touches the DB.
 	logger.info("Applying database migrations...");
-	const { applied } = databaseFactory.migrate();
-	logger.info("Database migrations applied", { appliedMigrations: applied });
+	const { applied, backupPath } = await migrateWithBackup();
+	logger.info("Database migrations applied", { appliedMigrations: applied, preMigrationBackup: backupPath });
 
 	// Fill the denormalized fields for databases that predate their columns, so
 	// catalog lists and the recently-added rank never miss a title.
