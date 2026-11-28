@@ -1039,6 +1039,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Log and backup files can no longer be read or deleted through symlinks that leave their folders.** The resolved real path is checked again before access, so a link planted in the logs or backups folder cannot reach a file elsewhere on disk.
 - **Subtitle downloads reject files that are not subtitles.** The served content type comes from the file bytes rather than the stored header, so HTML and mislabelled files are refused while SRT, WebVTT and ASS keep working.
 - **File probes on logs, backups and subtitles use bounded stat calls.** A stalled filesystem can no longer hold a request open indefinitely.
+- **`db:check` works before the first migration.** An empty database now passes the integrity check instead of failing on a query against tables that do not exist yet. A partially migrated database still reports missing columns.
 - **Health reports the real API contract version.** `/health` now sends the same version constant the bootstrap payload uses, so clients can detect a contract mismatch instead of treating the field as absent.
 - **Seeking no longer serves stale video segments.** Segment URLs change with each playlist revision, so the player cannot replay bytes from before the seek.
 - **Playback diagnostics no longer claim tone-mapping that did not happen.** HDR sessions report tone-mapping only when ffmpeg actually emits a usable HDR-to-SDR filter.

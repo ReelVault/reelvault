@@ -8,10 +8,13 @@
  *   bun run db:backup [target.sqlite]  integrity check, then a consistent snapshot
  *                                      (default: <backups dir>/manual-<timestamp>.sqlite)
  */
+
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { getTableName } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { findHasPosterDrift } from "@/repositories/metadata/poster-presence.writer";
 import { findRatingValueDrift } from "@/repositories/metadata/rating-value.writer";
 import { quickCheckProblems } from "./database-integrity.script";
@@ -23,6 +26,15 @@ function assertHealthy(): void {
 	if (problems.length > 0) {
 		throw new Error(`Integrity check failed:\n${problems.map((line) => `  - ${line}`).join("\n")}`);
 	}
+}
+
+/** An uninitialized database has no tables to compare; a partially migrated one still gets checked. */
+function hasMetadataTable(): boolean {
+	const table = databaseFactory.sqlite
+		.query<{ name: string }, [string]>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+		.get(getTableName(schema.metadata));
+
+	return table !== null;
 }
 
 async function assertNoPosterDrift(): Promise<void> {
@@ -48,8 +60,10 @@ try {
 		}
 		case "check":
 			assertHealthy();
-			await assertNoPosterDrift();
-			await assertNoRatingValueDrift();
+			if (hasMetadataTable()) {
+				await assertNoPosterDrift();
+				await assertNoRatingValueDrift();
+			}
 			console.log("Database integrity check passed.");
 			break;
 		case "vacuum":

@@ -17,8 +17,8 @@ afterAll(() => {
 	for (const dir of dataRoots.splice(0)) removeTreeSync(dir);
 });
 
-async function runScript(args: string[]): Promise<{ exitCode: number; output: string }> {
-	const dataRoot = mkdtempSync(join(tmpdir(), "rv-cli-"));
+async function runScript(args: string[], existingRoot?: string): Promise<{ exitCode: number; output: string }> {
+	const dataRoot = existingRoot ?? mkdtempSync(join(tmpdir(), "rv-cli-"));
 	dataRoots.push(dataRoot);
 	const proc = Bun.spawn(["bun", "run", ...args], {
 		cwd: REPO_ROOT,
@@ -37,6 +37,17 @@ describe("maintenance commands", () => {
 
 		expect(result.exitCode).toBe(0);
 		expect(result.output).toContain("integrity check passed");
+	});
+
+	test("db:check still fails when metadata exists without the denormalization columns", async () => {
+		const dataRoot = mkdtempSync(join(tmpdir(), "rv-cli-partial-"));
+		const db = new Database(join(dataRoot, "cli.sqlite"));
+		db.run("CREATE TABLE metadata (id TEXT PRIMARY KEY)");
+		db.close();
+
+		const result = await runScript(["scripts/admin/database.script.ts", "check"], dataRoot);
+
+		expect(result.exitCode).toBe(1);
 	});
 
 	test("db:backup writes a snapshot file that opens as SQLite and passes its integrity check", async () => {
