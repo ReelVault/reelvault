@@ -12,6 +12,7 @@ import type { PlaybackSessionInput, SessionReleaseOutcome, TerminatedSessionEntr
 import { liveSessionsRepository } from "@/repositories/live-sessions.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
+import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { detachCatching } from "@/utils/promise.utils";
@@ -53,6 +54,7 @@ export interface ServiceDependencies {
 	runtime: SessionLifecycleRuntime;
 	publisher: (event: PlaybackSessionStartedEvent) => void;
 	assertEnvironment: typeof assertFFMpegAvailable;
+	authorizePlayback: typeof pluginPlaybackBus.authorize;
 }
 
 const defaultDependencies: ServiceDependencies = {
@@ -60,6 +62,7 @@ const defaultDependencies: ServiceDependencies = {
 	runtime: streamingRuntimeService,
 	publisher: publishSessionStarted,
 	assertEnvironment: assertFFMpegAvailable,
+	authorizePlayback: (context) => pluginPlaybackBus.authorize(context),
 };
 
 export class SessionLifecycleService {
@@ -193,6 +196,14 @@ export class SessionLifecycleService {
 			});
 
 			const sessionId = crypto.randomUUID();
+			// Authorize before any slot is reserved: a plugin refusal must not hold a
+			// stream or software-transcode slot while it unwinds.
+			await this.dependencies.authorizePlayback({
+				sessionId,
+				mediaFileId: selected.file.id,
+				profileId,
+				userId: userId ?? "",
+			});
 			const softwareTranscode = usesSoftwareVideoEncode(decision, getEffectiveHwaccel().type);
 			const softwareLimit = softwareTranscode ? resolveSoftwareTranscodeLimit() : 0;
 			if (softwareTranscode && !runtime.tryReserveSoftwareTranscode(sessionId, softwareLimit)) {

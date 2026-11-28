@@ -11,6 +11,7 @@ import { PluginLockfileStore } from "@/plugins/lifecycle/installer/lockfile.stor
 import { PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
+import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
 import { hasEntry } from "@/utils/array.utils";
 import { directoryExists } from "@/utils/directory.utils";
 import { DomainError, errorMessage } from "@/utils/domain.errors";
@@ -473,6 +474,7 @@ export class PluginLoader {
 
 		this.registry.disable(pluginId);
 		pluginAccessBus.offPlugin(pluginId);
+		pluginPlaybackBus.offPlugin(pluginId);
 		pluginEventBus.publish("plugin.disabled", { pluginId });
 		realtimeService.broadcast("plugin:disabled", { pluginId });
 		let lifecycleError: Error | undefined;

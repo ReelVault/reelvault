@@ -177,7 +177,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		async ({ params, body, user, profile }) => {
 			await assertRouteSessionAccess({ user, profile }, params.sessionId);
 
-			return await heartbeatService.execute(params.sessionId, body);
+			return await heartbeatService.execute(params.sessionId, body, user?.id);
 		},
 		{
 			params: SessionIdParams,

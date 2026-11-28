@@ -1,3 +1,4 @@
+import type { PluginAccessContext } from "@reelvault/sdk/plugin";
 import { assertSessionAccess } from "@/modules/streaming/sessions/session-access.guard";
 import { assertActiveStreamAccess } from "@/modules/streaming/sessions/stream-access.guard";
 import { assertProfileId, DomainError } from "@/utils/domain.errors";
@@ -20,8 +21,12 @@ export function requireProfileId(profile: { id: string } | null | undefined): st
 }
 
 /** Route guard for a media file: pulls the actor ids from the request context once. */
-export async function assertRouteMediaAccess(context: RouteAccessContext, mediaFileId: string): Promise<void> {
-	await assertActiveStreamAccess({ userId: context.user?.id, profileId: context.profile?.id, mediaFileId });
+export async function assertRouteMediaAccess(
+	context: RouteAccessContext,
+	mediaFileId: string,
+	resource: PluginAccessContext["resource"] = "stream",
+): Promise<void> {
+	await assertActiveStreamAccess({ userId: context.user?.id, profileId: context.profile?.id, mediaFileId, resource });
 }
 
 /**

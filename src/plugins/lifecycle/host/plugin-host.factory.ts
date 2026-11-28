@@ -1,5 +1,6 @@
-import type { PluginCapabilityName, PluginHost } from "@reelvault/sdk/plugin";
+import type { PluginCapabilityName, PluginHost, PluginPlaybackAuthorization } from "@reelvault/sdk/plugin";
 import { realtimeService } from "@/modules/realtime/realtime.service";
+import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { pluginArtifactsService } from "@/plugins/capabilities/plugin.artifacts";
 import { pluginBlobsService } from "@/plugins/capabilities/plugin.blobs";
 import { pluginFfmpegService } from "@/plugins/capabilities/plugin.ffmpeg";
@@ -167,6 +168,28 @@ function buildAccessCapability(pluginId: string, scope: PluginScopeApi): PluginH
 	};
 }
 
+/**
+ * The optional `playbackAuthorize` slot. A plugin replaces `authorize` on this
+ * object during setup to decide whether a session may start; `terminate` stays
+ * host-owned so a plugin can end a running session through the streaming manager.
+ */
+function buildPlaybackCapability(pluginId: string, scope: PluginScopeApi): PluginHost["playback"] {
+	if (!scope.hasCapability("playbackAuthorize")) return undefined;
+
+	const playback: PluginPlaybackAuthorization = {
+		authorize: () => withCapability(scope, "playbackAuthorize", () => Promise.resolve({ allowed: true })),
+		terminate: (sessionId, reason) =>
+			withCapability(scope, "playbackAuthorize", async () => {
+				const outcome = await streamingManager.releaseSession(sessionId, reason ?? "plugin-terminate");
+
+				return outcome !== "unknown";
+			}),
+	};
+	scope.registerPlaybackAuthorization(pluginId, playback);
+
+	return playback;
+}
+
 function buildNotificationsCapability(pluginId: string, scope: PluginScopeApi): PluginHost["notifications"] {
 	return {
 		create: async (notification) =>
@@ -249,6 +272,7 @@ export function createPluginHost(
 		events: buildEventsCapability(pluginId, scope),
 		hooks: buildHooksCapability(pluginId, scope),
 		access: buildAccessCapability(pluginId, scope),
+		playback: buildPlaybackCapability(pluginId, scope),
 		notifications: buildNotificationsCapability(pluginId, scope),
 		notificationChannels: buildNotificationChannelsCapability(scope),
 		realtime: buildRealtimeCapability(pluginId, scope),

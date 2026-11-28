@@ -1,22 +1,27 @@
+import type { PluginAccessContext } from "@reelvault/sdk/plugin";
 import type { SessionAccessInfo } from "@/modules/streaming/runtime/session-state/session.store";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { DomainError } from "@/utils/domain.errors";
+
+type MediaAccessResource = PluginAccessContext["resource"];
 
 type StreamAccessChecker = (input: {
 	userId: string;
 	profileId: string;
 	mediaFileId: string;
+	resource: MediaAccessResource;
 }) => Promise<{ code: string; message: string } | null | undefined>;
 
 function defaultStreamAccessCheck(input: {
 	userId: string;
 	profileId: string;
 	mediaFileId: string;
+	resource: MediaAccessResource;
 }): Promise<{ code: string; message: string } | null | undefined> {
 	return pluginAccessBus.check({
 		userId: input.userId,
 		profileId: input.profileId,
-		resource: "stream",
+		resource: input.resource,
 		action: "play",
 		mediaFileId: input.mediaFileId,
 	});
@@ -26,18 +31,20 @@ export async function assertActiveStreamAccess({
 	userId,
 	profileId,
 	mediaFileId,
+	resource = "stream",
 	check = defaultStreamAccessCheck,
 }: {
 	userId?: string | undefined;
 	profileId?: string | undefined;
 	mediaFileId: string;
+	resource?: MediaAccessResource | undefined;
 	check?: StreamAccessChecker | undefined;
 }): Promise<void> {
 	if (!userId) throw new DomainError("unauthorized", "Session expired or invalid", { code: "stream.session_expired" });
 
 	if (!profileId) throw new DomainError("unauthorized", "An active profile is required to stream media", { code: "auth.profile_required" });
 
-	const decision = await check({ userId, profileId, mediaFileId });
+	const decision = await check({ userId, profileId, mediaFileId, resource });
 	if (decision) {
 		// Surface the structured denial code so clients can translate it (docs:
 		// access-control), with the human message as the error text.

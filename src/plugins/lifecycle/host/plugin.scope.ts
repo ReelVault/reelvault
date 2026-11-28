@@ -10,6 +10,7 @@ import type {
 	PluginJobDefinition,
 	PluginJobHandle,
 	PluginNotificationChannel,
+	PluginPlaybackAuthorization,
 	PluginScheduledTaskDefinition,
 	PluginUiManifest,
 	SubtitleProvider,
@@ -24,6 +25,7 @@ import { pluginRoutesRegistry } from "@/plugins/runtime/plugin.routes";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { type ErasedPluginHandler, pluginEventBus } from "@/system/extensions/plugin.events";
 import { type PluginCandidateHook, type PluginHookName, pluginHookBus } from "@/system/extensions/plugin.hooks";
+import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
 import { DomainError, errorMessage } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
@@ -37,7 +39,9 @@ import { scheduledTasksService } from "@/workers/scheduled-tasks.service";
 export type PluginScopeApi = Pick<
 	PluginScope,
 	| "useCapability"
+	| "hasCapability"
 	| "registerNotificationChannelScope"
+	| "registerPlaybackAuthorization"
 	| "addAnalyzer"
 	| "addProvider"
 	| "addSubtitleProvider"
@@ -91,6 +95,15 @@ export class PluginScope {
 				params: { capability },
 			});
 		}
+	}
+
+	hasCapability(capability: PluginCapabilityName): boolean {
+		return this.declaredCapabilities?.has(capability) ?? false;
+	}
+
+	/** Keeps the host's playback slot in the bus for the lifetime of this scope. */
+	registerPlaybackAuthorization(pluginId: string, authorization: PluginPlaybackAuthorization): void {
+		this.track(pluginPlaybackBus.register(pluginId, authorization));
 	}
 
 	/** Refuses one more registration once the plugin reaches its cap; the code names the kind of entry for the admin. */

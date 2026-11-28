@@ -25,6 +25,7 @@ import { watchedHistoryRepository as defaultWatchedHistoryRepository } from "@/r
 import { watchlistRepository as defaultWatchlistRepository } from "@/repositories/watchlist.repository";
 import { invalidateProfileCaches } from "@/services/users/cache-invalidation.cache";
 import { MAX_STATUSES_IDS } from "@/services/users/watchlist.service";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { trimAndFilter, unique } from "@/utils/array.utils";
 import { assertFound, assertProfileId, DomainError, errorMessage } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
@@ -90,6 +91,13 @@ interface BulkWatchUpdate {
 	recordsPlay: boolean;
 }
 
+/** Playback identity for a progress write, so the completion event can name the session. */
+export interface PlaybackCompletionContext {
+	sessionId: string;
+	userId?: string | undefined;
+	isAutomated?: boolean | undefined;
+}
+
 export type ProfileStreamPrefsRepo = Pick<typeof defaultProfileStreamPrefsRepository, "upsert" | "findForTitle" | "findByMediaFile">;
 
 export interface ProfilePreferencesRepo {
@@ -130,6 +138,17 @@ function normalizeStreamPrefLanguage(value: string | null | undefined): string |
 	return trimmed.length > 0 ? trimmed : null;
 }
 
+/** Tracks not named in this write stay as the profile last chose them. */
+function resolveTracks(
+	body: UpdatePlaybackProgress,
+	existingProgress: { audioStreamIndex?: number | null; subtitleId?: string | null } | undefined,
+): { audioStreamIndex: number | null | undefined; subtitleId: string | null | undefined } {
+	return {
+		audioStreamIndex: body.audioStreamIndex === undefined ? existingProgress?.audioStreamIndex : body.audioStreamIndex,
+		subtitleId: body.subtitleId === undefined ? existingProgress?.subtitleId : body.subtitleId,
+	};
+}
+
 /** The position and completion state a progress write resolves to. */
 function resolveProgressState(body: UpdatePlaybackProgress, duration: number): { position: number; completed: boolean } {
 	// "Mark watched" writes MAX_SAFE_INTEGER; a file with no known duration
@@ -152,7 +171,12 @@ class PlaybackProgressService {
 		this.dependencies = dependencies;
 	}
 
-	async updatePlaybackProgress(fileId: string, body: UpdatePlaybackProgress, profileId?: string): Promise<{ success: true }> {
+	async updatePlaybackProgress(
+		fileId: string,
+		body: UpdatePlaybackProgress,
+		profileId?: string,
+		context?: PlaybackCompletionContext,
+	): Promise<{ success: true }> {
 		return await runSafely(this, "updatePlaybackProgress", async () => {
 			const { playbackRepository, watchedHistoryRepository, publisher, runTransaction } = this.dependencies;
 			assertProfileId(profileId);
@@ -161,8 +185,7 @@ class PlaybackProgressService {
 
 			const duration = mediaFile.duration ?? 0;
 			const { position, completed } = resolveProgressState(body, duration);
-			const audioStreamIndex = body.audioStreamIndex === undefined ? existingProgress?.audioStreamIndex : body.audioStreamIndex;
-			const subtitleId = body.subtitleId === undefined ? existingProgress?.subtitleId : body.subtitleId;
+			const tracks = resolveTracks(body, existingProgress);
 			const completesTitle = completed && !existingProgress?.completed;
 
 			// The progress row and the history row are one unit: if the history write fails, the progress must not
@@ -174,8 +197,8 @@ class PlaybackProgressService {
 					position,
 					duration,
 					completed,
-					audioStreamIndex,
-					subtitleId,
+					audioStreamIndex: tracks.audioStreamIndex,
+					subtitleId: tracks.subtitleId,
 					tx,
 				});
 
@@ -194,16 +217,8 @@ class PlaybackProgressService {
 
 			if (completesTitle) await this.removeWatchedTitleFromWatchlist(profileId, mediaFile.metadataId);
 
-			// Language-level choices carry over to the whole title/series (movies and
-			// episodes share the same metadataId); undefined = not touched this update.
-			if (body.audioLanguage !== undefined || body.subtitleLanguage !== undefined) {
-				await this.dependencies.profileStreamPrefsRepository.upsert({
-					profileId,
-					metadataId: mediaFile.metadataId,
-					audioLanguage: body.audioLanguage === undefined ? undefined : normalizeStreamPrefLanguage(body.audioLanguage),
-					subtitleLanguage: body.subtitleLanguage === undefined ? undefined : normalizeStreamPrefLanguage(body.subtitleLanguage),
-				});
-			}
+			await this.saveStreamPreferences(body, profileId, mediaFile.metadataId);
+			this.publishCompletion(fileId, profileId, position, completesTitle, context);
 
 			publisher.publishUpdate({
 				profileId,
@@ -211,8 +226,8 @@ class PlaybackProgressService {
 				position,
 				duration,
 				completed,
-				audioStreamIndex,
-				subtitleId,
+				audioStreamIndex: tracks.audioStreamIndex,
+				subtitleId: tracks.subtitleId,
 			});
 
 			// A finished title changes recommendations, insights and "wrapped" — their caches are per profile, and
@@ -221,6 +236,38 @@ class PlaybackProgressService {
 			else invalidateProfileResponseBodies(profileId);
 
 			return { success: true };
+		});
+	}
+
+	/** Language choices carry over to the whole title; undefined means this update did not touch them. */
+	private async saveStreamPreferences(body: UpdatePlaybackProgress, profileId: string, metadataId: string): Promise<void> {
+		if (body.audioLanguage === undefined && body.subtitleLanguage === undefined) return;
+
+		await this.dependencies.profileStreamPrefsRepository.upsert({
+			profileId,
+			metadataId,
+			audioLanguage: body.audioLanguage === undefined ? undefined : normalizeStreamPrefLanguage(body.audioLanguage),
+			subtitleLanguage: body.subtitleLanguage === undefined ? undefined : normalizeStreamPrefLanguage(body.subtitleLanguage),
+		});
+	}
+
+	/** Emits only a first completion, after the progress and history rows have committed. */
+	private publishCompletion(
+		fileId: string,
+		profileId: string,
+		position: number,
+		completesTitle: boolean,
+		context: PlaybackCompletionContext | undefined,
+	): void {
+		if (!(completesTitle && context)) return;
+
+		pluginEventBus.publish("playback.completed", {
+			sessionId: context.sessionId,
+			mediaFileId: fileId,
+			profileId,
+			position,
+			...(context.userId ? { userId: context.userId } : {}),
+			...(context.isAutomated === undefined ? {} : { isAutomated: context.isAutomated }),
 		});
 	}
 

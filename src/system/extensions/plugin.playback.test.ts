@@ -1,0 +1,69 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { pluginPlaybackBus } from "./plugin.playback";
+
+const context = { sessionId: "session-1", mediaFileId: "file-1", profileId: "profile-1", userId: "user-1" };
+const registered: string[] = [];
+
+afterEach(() => {
+	for (const pluginId of registered.splice(0)) pluginPlaybackBus.offPlugin(pluginId);
+});
+
+describe("plugin playback authorization", () => {
+	test("a plugin denial stops playback with the denying plugin and its reason", async () => {
+		registered.push("org.example.guard");
+		pluginPlaybackBus.register("org.example.guard", {
+			authorize: async () => ({ allowed: false, code: "region_blocked" }),
+			terminate: async () => true,
+		});
+
+		await expect(pluginPlaybackBus.authorize(context)).rejects.toMatchObject({
+			category: "forbidden",
+			code: "stream.plugin_denied",
+			params: { pluginId: "org.example.guard", reason: "region_blocked" },
+		});
+	});
+
+	test("an authorizer that allows playback lets session creation continue", async () => {
+		registered.push("org.example.guard");
+		const received: Array<typeof context> = [];
+		pluginPlaybackBus.register("org.example.guard", {
+			authorize: (input) => {
+				received.push(input);
+
+				return Promise.resolve({ allowed: true });
+			},
+			terminate: async () => true,
+		});
+
+		await expect(pluginPlaybackBus.authorize(context)).resolves.toBeUndefined();
+		expect(received).toEqual([context]);
+	});
+
+	test("a plugin without the capability leaves playback allowed by default", async () => {
+		await expect(pluginPlaybackBus.authorize(context)).resolves.toBeUndefined();
+	});
+
+	test("an authorizer that fails is treated as a denial", async () => {
+		registered.push("org.example.guard");
+		pluginPlaybackBus.register("org.example.guard", {
+			authorize: () => Promise.reject(new Error("authorizer crashed")),
+			terminate: async () => true,
+		});
+
+		await expect(pluginPlaybackBus.authorize(context)).rejects.toMatchObject({
+			category: "forbidden",
+			code: "stream.plugin_denied",
+			params: { pluginId: "org.example.guard", reason: "PLUGIN_AUTHORIZE_UNAVAILABLE" },
+		});
+	});
+
+	test("unregistering a plugin restores the default allow", async () => {
+		pluginPlaybackBus.register("org.example.guard", {
+			authorize: async () => ({ allowed: false, code: "region_blocked" }),
+			terminate: async () => true,
+		});
+		pluginPlaybackBus.offPlugin("org.example.guard");
+
+		await expect(pluginPlaybackBus.authorize(context)).resolves.toBeUndefined();
+	});
+});

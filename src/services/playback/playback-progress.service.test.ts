@@ -6,6 +6,7 @@ import { unitOfWorkRepository } from "@/repositories/unit-of-work.repository";
 import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
 import { watchlistRepository } from "@/repositories/watchlist.repository";
 import { discoverService } from "@/services/users/discover.service";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import {
@@ -543,5 +544,63 @@ describe("playback progress service: watch status batch", () => {
 			{ metadataId: "missing", status: "unwatched", progressPercent: null },
 			{ metadataId: "meta-2", status: "unwatched", progressPercent: null },
 		]);
+	});
+});
+
+describe("playback completion events", () => {
+	const unsubscribers: Array<() => void> = [];
+	const received: unknown[] = [];
+
+	beforeEach(() => {
+		received.length = 0;
+		unsubscribers.push(
+			pluginEventBus.on("test", "playback.completed", (payload) => {
+				received.push(payload);
+			}),
+		);
+	});
+
+	afterEach(() => {
+		for (const unsubscribe of unsubscribers.splice(0)) unsubscribe();
+	});
+
+	test("publishes playback.completed with the session identity after the progress is committed", async () => {
+		const fileId = await seedMovie();
+
+		await createService().updatePlaybackProgress(fileId, { position: 1000 }, "profile-1", {
+			sessionId: "session-1",
+			userId: "user-1",
+			isAutomated: true,
+		});
+
+		expect(received).toEqual([
+			expect.objectContaining({
+				sessionId: "session-1",
+				mediaFileId: fileId,
+				profileId: "profile-1",
+				userId: "user-1",
+				position: 1000,
+				isAutomated: true,
+				payloadVersion: 1,
+			}),
+		]);
+		expect(await storedProgress()).toEqual([expect.objectContaining({ mediaFileId: fileId, completed: true })]);
+	});
+
+	test("does not republish completion for an already completed file", async () => {
+		const fileId = await seedMovie();
+		await seedProgress(fileId, { position: 1000, completed: true });
+
+		await createService().updatePlaybackProgress(fileId, { position: 1000 }, "profile-1", { sessionId: "session-1" });
+
+		expect(received).toEqual([]);
+	});
+
+	test("does not publish completion when the write has no playback session", async () => {
+		const fileId = await seedMovie();
+
+		await createService().updatePlaybackProgress(fileId, { position: 1000 }, "profile-1");
+
+		expect(received).toEqual([]);
 	});
 });

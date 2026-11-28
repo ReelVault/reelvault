@@ -11,10 +11,12 @@ import type {
 	PluginJobDefinition,
 	PluginJobHandle,
 	PluginNotificationChannel,
+	PluginPlaybackAuthorization,
 	PluginScheduledTaskDefinition,
 	SubtitleProvider,
 } from "@reelvault/sdk/plugin";
 import { realtimeService } from "@/modules/realtime/realtime.service";
+import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { createProvider, createSubtitleProvider } from "@/plugins/lifecycle/plugin-entities.fixture";
 import { dispatchNotificationToChannels, registerNotificationChannel } from "@/plugins/runtime/notification-channel.registry";
 import type { PluginHookName } from "@/system/extensions/plugin.hooks";
@@ -33,6 +35,20 @@ const db = useTestDatabase();
 
 class ScopeSpy implements PluginScopeApi {
 	private readonly channelUnregisters: Array<() => void> = [];
+	private readonly capabilities = new Set<PluginCapabilityName>();
+	readonly playbackAuthorizations: Array<{ pluginId: string; authorization: PluginPlaybackAuthorization }> = [];
+
+	declarePlaybackCapability(): void {
+		this.capabilities.add("playbackAuthorize");
+	}
+
+	hasCapability(name: PluginCapabilityName): boolean {
+		return this.capabilities.has(name);
+	}
+
+	registerPlaybackAuthorization(pluginId: string, authorization: PluginPlaybackAuthorization): void {
+		this.playbackAuthorizations.push({ pluginId, authorization });
+	}
 
 	registerNotificationChannelScope(channel: PluginNotificationChannel): void {
 		// Register into the real in-process registry so a test can observe delivery.
@@ -103,6 +119,21 @@ class ScopeSpy implements PluginScopeApi {
 	}
 }
 
+const pluginLogger: PluginHost["logger"] = {
+	trace: () => undefined,
+	debug: () => undefined,
+	info: () => undefined,
+	warn: () => undefined,
+	error: () => undefined,
+	fatal: () => undefined,
+	child: () => pluginLogger,
+	time: () => () => undefined,
+};
+
+function makeHost(scope: ScopeSpy): PluginHost {
+	return createPluginHost("org.reelvault.hosted", pluginLogger, {}, scope);
+}
+
 let activeStubs: Array<{ restore(): void }> = [];
 let broadcastStub: { calls: unknown[][]; restore(): void };
 let sendToUserStub: MethodStub;
@@ -110,6 +141,7 @@ let sendToProfileStub: MethodStub;
 let sendToSessionStub: MethodStub;
 let scope: ScopeSpy;
 let host: ReturnType<typeof createPluginHost>;
+let authorizedHost: ReturnType<typeof createPluginHost>;
 
 function useHostFixtures(): void {
 	beforeEach(() => {
@@ -120,19 +152,9 @@ function useHostFixtures(): void {
 		sendToSessionStub = stubMethod(realtimeService, "sendToSession", () => undefined);
 		activeStubs.push(broadcastStub, sendToUserStub, sendToProfileStub, sendToSessionStub);
 
-		const pluginLogger: PluginHost["logger"] = {
-			trace: () => undefined,
-			debug: () => undefined,
-			info: () => undefined,
-			warn: () => undefined,
-			error: () => undefined,
-			fatal: () => undefined,
-			child: () => pluginLogger,
-			time: () => () => undefined,
-		};
-		const pluginConfig: PluginHost["config"] = {};
 		scope = new ScopeSpy();
-		host = createPluginHost("org.reelvault.hosted", pluginLogger, pluginConfig, scope);
+		host = makeHost(scope);
+		authorizedHost = host;
 	});
 
 	afterEach(() => {
@@ -251,5 +273,44 @@ describe("createPluginHost", () => {
 			code: "download.unsupported_protocol",
 		});
 		expect(scope.used).toEqual(["httpFetch"]);
+	});
+});
+
+describe("plugin playback host capability", () => {
+	useHostFixtures();
+
+	test("the playback slot is absent when the plugin does not declare playbackAuthorize", () => {
+		expect(host.playback).toBeUndefined();
+		expect(scope.playbackAuthorizations).toEqual([]);
+	});
+
+	test("the declared playback slot defaults to allow and is registered for its plugin", async () => {
+		scope.declarePlaybackCapability();
+		authorizedHost = makeHost(scope);
+
+		await expect(
+			authorizedHost.playback?.authorize({ sessionId: "s1", mediaFileId: "file-1", profileId: "profile-1", userId: "user-1" }),
+		).resolves.toEqual({ allowed: true });
+		const registration = scope.playbackAuthorizations[0];
+		expect(registration?.pluginId).toBe("org.reelvault.hosted");
+		expect(registration?.authorization).toBe(authorizedHost.playback);
+	});
+
+	test("playback terminate delegates to the streaming manager and reports whether a session closed", async () => {
+		scope.declarePlaybackCapability();
+		authorizedHost = makeHost(scope);
+		const releaseStub = stubMethod(streamingManager, "releaseSession", (sessionId: string) =>
+			Promise.resolve(sessionId === "s1" ? "released" : "unknown"),
+		);
+		activeStubs.push(releaseStub);
+
+		await expect(authorizedHost.playback?.terminate("s1", "policy-stop")).resolves.toBe(true);
+		await expect(authorizedHost.playback?.terminate("missing")).resolves.toBe(false);
+
+		expect(releaseStub.calls).toEqual([
+			["s1", "policy-stop"],
+			["missing", "plugin-terminate"],
+		]);
+		expect(scope.used).toEqual(["playbackAuthorize", "playbackAuthorize"]);
 	});
 });

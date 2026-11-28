@@ -14,6 +14,20 @@ describe("stream access guard", () => {
 		});
 	});
 
+	test("passes download and subtitle resource kinds to the plugin policy", async () => {
+		const resources: string[] = [];
+		const check = (input: { resource: string }) => {
+			resources.push(input.resource);
+
+			return Promise.resolve(null);
+		};
+
+		await assertActiveStreamAccess({ userId: "user", profileId: "profile", mediaFileId: "file", resource: "download", check });
+		await assertActiveStreamAccess({ userId: "user", profileId: "profile", mediaFileId: "file", resource: "subtitle", check });
+
+		expect(resources).toEqual(["download", "subtitle"]);
+	});
+
 	test("surfaces a policy denial as forbidden with the policy's own code", async () => {
 		// The denial depends on the profile the guard forwards, so this also proves the identity reaches the policy.
 		await expect(

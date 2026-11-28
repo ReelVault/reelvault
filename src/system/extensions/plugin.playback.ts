@@ -1,0 +1,60 @@
+import type { PluginPlaybackAuthorization, PluginPlaybackAuthorizationContext } from "@reelvault/sdk/plugin";
+import { serverConfig } from "@/config/server/server.config";
+import { DomainError } from "@/utils/domain.errors";
+import { createLogger } from "@/utils/logger.utils";
+import { withTimeout } from "@/utils/promise.utils";
+
+/**
+ * Runs the `playbackAuthorize` capability of every plugin that declared it,
+ * before core reserves a stream slot. A denial stops session creation; a plugin
+ * that fails or times out is treated as a denial so a broken authorizer cannot
+ * silently open playback.
+ */
+class PluginPlaybackBus {
+	readonly serviceName = "PluginPlaybackBus";
+	readonly logger = createLogger("PluginPlaybackBus");
+
+	private readonly authorizers = new Map<string, PluginPlaybackAuthorization>();
+
+	register(pluginId: string, authorization: PluginPlaybackAuthorization): () => void {
+		this.authorizers.set(pluginId, authorization);
+
+		return () => this.offPlugin(pluginId);
+	}
+
+	offPlugin(pluginId: string): void {
+		this.authorizers.delete(pluginId);
+	}
+
+	async authorize(context: PluginPlaybackAuthorizationContext): Promise<void> {
+		for (const [pluginId, authorization] of this.authorizers) {
+			const result = await this.run(pluginId, authorization, context);
+			if (result.allowed) continue;
+
+			throw new DomainError("forbidden", "Playback denied by a plugin", {
+				code: "stream.plugin_denied",
+				params: { pluginId, reason: result.code ?? "denied" },
+			});
+		}
+	}
+
+	private async run(
+		pluginId: string,
+		authorization: PluginPlaybackAuthorization,
+		context: PluginPlaybackAuthorizationContext,
+	): Promise<{ allowed: boolean; code?: string | undefined }> {
+		try {
+			return await withTimeout(
+				Promise.resolve(authorization.authorize(structuredClone(context))),
+				serverConfig.plugins.runtime.accessPolicyTimeoutMs,
+				`Plugin playback authorization ${pluginId}`,
+			);
+		} catch (error) {
+			this.logger.error("Plugin playback authorization failed", error, { pluginId });
+
+			return { allowed: false, code: "PLUGIN_AUTHORIZE_UNAVAILABLE" };
+		}
+	}
+}
+
+export const pluginPlaybackBus = new PluginPlaybackBus();

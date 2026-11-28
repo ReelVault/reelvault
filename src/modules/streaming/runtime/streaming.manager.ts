@@ -19,6 +19,7 @@ import { resolveSeekTimelineStart } from "@/modules/streaming/utils/seek-timelin
 import { PLAYLIST_FILE_NAME, parseSegmentName } from "@/modules/streaming/utils/segment-name.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
+import { isFiniteNumber } from "@/utils/type.utils";
 import { SessionReaper } from "./session-state/session.reaper";
 import { SessionStore } from "./session-state/session.store";
 import { SessionReservationTracker } from "./session-state/session-reservation.tracker";
@@ -198,14 +199,30 @@ class StreamingManager {
 		return (this.inflightSegments.get(sessionId) ?? 0) > 0;
 	}
 
-	/** Keeps the position and pause state a heartbeat reported, so the profile's session list shows where each stream is. */
-	recordHeartbeatPosition(sessionId: string, positionSeconds: number, paused: boolean | null): void {
+	/**
+	 * Keeps the position and pause state a heartbeat reported. Returns only a
+	 * real pause/resume transition, so the caller can emit the lifecycle event
+	 * after its progress write has committed.
+	 */
+	recordHeartbeatPosition(
+		sessionId: string,
+		positionSeconds: number | undefined,
+		paused: boolean | null,
+	): "paused" | "resumed" | undefined {
 		const session = this.store.get(sessionId);
-		if (!session) return;
+		if (!session) return undefined;
 
-		session.lastPositionSeconds = positionSeconds;
-		session.lastPaused = paused;
-		this.store.recordPlayedPosition(sessionId, positionSeconds, paused);
+		const previous = session.lastPaused;
+		if (paused !== null) session.lastPaused = paused;
+		if (isFiniteNumber(positionSeconds)) {
+			session.lastPositionSeconds = positionSeconds;
+			this.store.recordPlayedPosition(sessionId, positionSeconds, paused);
+		}
+
+		if (paused === true && previous !== true) return "paused";
+		if (paused === false && previous === true) return "resumed";
+
+		return undefined;
 	}
 
 	getSessionState(sessionId: string): { state: SessionLifecycleState; generation: number } | undefined {

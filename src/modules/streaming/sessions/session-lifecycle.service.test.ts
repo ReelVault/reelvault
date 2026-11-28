@@ -1,9 +1,10 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import type { CreatePlaybackSession } from "@reelvault/sdk/common";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { SOFTWARE_HWACCEL } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
+import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -147,6 +148,7 @@ function createService(
 		},
 		publisher: (event) => calls.published.push(event),
 		assertEnvironment: () => "/usr/bin/ffmpeg",
+		authorizePlayback: (authorization) => pluginPlaybackBus.authorize(authorization),
 	};
 
 	return { service: new SessionLifecycleService(dependencies), calls };
@@ -254,6 +256,50 @@ describe("session lifecycle service", () => {
 			code: "auth.profile_required",
 			category: "unauthorized",
 		});
+	});
+});
+
+describe("session lifecycle authorization", () => {
+	afterEach(() => pluginPlaybackBus.offPlugin("org.example.guard"));
+
+	test("a plugin denial blocks session creation before a slot is reserved", async () => {
+		await seedViewer();
+		const mediaFileId = await seedMovieFile();
+		pluginPlaybackBus.register("org.example.guard", {
+			authorize: async () => ({ allowed: false, code: "region_blocked" }),
+			terminate: async () => true,
+		});
+		const { service, calls } = createService();
+
+		await expect(service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-denied", "user-1")).rejects.toMatchObject({
+			category: "forbidden",
+			code: "stream.plugin_denied",
+			params: { pluginId: "org.example.guard", reason: "region_blocked" },
+		});
+		expect(calls.registered).toEqual([]);
+		expect(calls.prepared).toEqual([]);
+		const operations = await db.client().select({ id: schema.workerOperations.id }).from(schema.workerOperations);
+		expect(operations).toEqual([]);
+	});
+
+	test("an allowing plugin lets the session be created", async () => {
+		await seedViewer();
+		const mediaFileId = await seedMovieFile();
+		const received: Array<{ sessionId: string; mediaFileId: string; profileId: string; userId: string }> = [];
+		pluginPlaybackBus.register("org.example.guard", {
+			authorize: (context) => {
+				received.push(context);
+
+				return Promise.resolve({ allowed: true });
+			},
+			terminate: async () => true,
+		});
+		const { service, calls } = createService();
+
+		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-allowed", "user-1");
+
+		expect(calls.registered).toEqual([session.sessionId]);
+		expect(received).toEqual([{ sessionId: session.sessionId, mediaFileId, profileId: "profile-1", userId: "user-1" }]);
 	});
 });
 

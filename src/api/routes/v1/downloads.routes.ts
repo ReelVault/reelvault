@@ -27,7 +27,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 	.post(
 		"/prepare",
 		async ({ body, user, profile }) => {
-			await assertRouteMediaAccess({ user, profile }, body.mediaFileId);
+			await assertRouteMediaAccess({ user, profile }, body.mediaFileId, "download");
 
 			return await downloadsService.prepare(requireProfileId(profile), body.mediaFileId, body.quality, getPermissions(user));
 		},
@@ -42,7 +42,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 		"/seasons",
 		async ({ body, user, profile }) =>
 			await downloadsService.queueSeason(requireProfileId(profile), body, (mediaFileId) =>
-				assertRouteMediaAccess({ user, profile }, mediaFileId),
+				assertRouteMediaAccess({ user, profile }, mediaFileId, "download"),
 			),
 		{
 			rateLimit: routeLimit("downloads-queue-season", 10),
@@ -90,7 +90,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 		"/:jobId/retry",
 		async ({ params, user, profile }) => {
 			const mediaFileId = await downloadsService.mediaFileIdForProfile(params.jobId, requireProfileId(profile));
-			await assertRouteMediaAccess({ user, profile }, mediaFileId);
+			await assertRouteMediaAccess({ user, profile }, mediaFileId, "download");
 
 			return await downloadsService.retryForProfile(params.jobId, requireProfileId(profile), getPermissions(user));
 		},
