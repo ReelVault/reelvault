@@ -17,6 +17,7 @@ import {
 	type BackupManifest,
 	type BackupManifestStatus,
 	backupManifestPath,
+	cachedBackupManifestStatus,
 	inspectBackupManifest,
 	writeBackupManifest,
 } from "./backup-manifest.utils";
@@ -82,7 +83,7 @@ class DatabaseBackupService {
 				const fullPath = join(serverConfig.paths.backups, entry.name);
 				// awaits: sequential — the status is inspected only for files that are known to exist
 				const stats = await statWithTimeout(fullPath);
-				const { status } = await inspectBackupManifest(fullPath);
+				const status = await cachedBackupManifestStatus(fullPath);
 
 				return {
 					fileName: entry.name,

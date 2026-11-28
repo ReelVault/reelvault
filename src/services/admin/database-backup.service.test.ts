@@ -1,17 +1,34 @@
 import { Database } from "bun:sqlite";
-import { beforeAll, describe, expect, it } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { existsSync } from "node:fs";
-import { stat } from "node:fs/promises";
+import { readFile, stat, utimes, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { backupManifestPath } from "./backup-manifest.utils";
 import { databaseBackupService } from "./database-backup.service";
 
 const BACKUP_NAME_PATTERN = /^reelvault_backup_.+\.sqlite$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const RELEASE_TAG_PATTERN = /_release$/;
+
+const requireModule = createRequire(import.meta.url);
+const realHashBackupFile = (requireModule("@/services/admin/backup-file-hash.utils") as typeof import("./backup-file-hash.utils"))
+	.hashBackupFile;
+let hashCalls = 0;
+
+// The hash is the expensive step the cache exists to avoid. Count it without changing what it computes.
+mockModuleWithRealExports("@/services/admin/backup-file-hash.utils", {
+	hashBackupFile: (path: string) => {
+		hashCalls++;
+
+		return realHashBackupFile(path);
+	},
+});
+afterAll(() => restoreModuleMocks());
 
 beforeAll(() => databaseFactory.migrate());
 
@@ -54,6 +71,30 @@ describe("DatabaseBackupService", () => {
 			expect(manifest.sha256).toMatch(SHA256_PATTERN);
 			expect(manifest.schemaVersion).toMatch(RELEASE_TAG_PATTERN);
 			expect((await databaseBackupService.listBackups()).find((item) => item.fileName === backup.fileName)?.manifestStatus).toBe("valid");
+		} finally {
+			await databaseBackupService.deleteBackup(backup.fileName);
+		}
+	});
+
+	it("reuses one verification for an unchanged backup and re-hashes after a change", async () => {
+		const backup = await databaseBackupService.createBackup();
+		const backupPath = join(serverConfig.paths.backups, backup.fileName);
+		const hashesAfterCreate = hashCalls;
+
+		try {
+			await databaseBackupService.listBackups();
+			await databaseBackupService.listBackups();
+			expect(hashCalls).toBe(hashesAfterCreate);
+
+			const bytes = Buffer.from(await readFile(backupPath));
+			bytes[24] = (bytes[24] ?? 0) ^ 0x01;
+			const changedAt = new Date(Date.now() + 10_000);
+			await writeFile(backupPath, bytes);
+			await utimes(backupPath, changedAt, changedAt);
+
+			const listed = (await databaseBackupService.listBackups()).find((item) => item.fileName === backup.fileName);
+			expect(listed?.manifestStatus).toBe("invalid");
+			expect(hashCalls).toBe(hashesAfterCreate + 1);
 		} finally {
 			await databaseBackupService.deleteBackup(backup.fileName);
 		}

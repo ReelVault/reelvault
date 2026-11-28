@@ -2,14 +2,28 @@ import { rename } from "node:fs/promises";
 import type { AdminDatabaseBackup } from "@reelvault/sdk/common";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
-import { constantTimeEquals, createHash } from "@/utils/crypto.utils";
+import { constantTimeEquals } from "@/utils/crypto.utils";
 import { fileExists, statWithTimeout, withTempPath } from "@/utils/file.utils";
+import { MemoryCache } from "@/utils/memory.cache";
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/type.utils";
+import { hashBackupFile } from "./backup-file-hash.utils";
 
 /** Bumped only when the fields or their meaning change; old formats are reported as invalid, never silently accepted. */
 export const BACKUP_MANIFEST_FORMAT_VERSION = 1;
 
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
+const MANIFEST_STATUS_CACHE_MAX_ENTRIES = 64;
+
+/**
+ * Listings reuse a verification while the backup's size and mtime still describe
+ * the bytes that were hashed. Download and restore call `inspectBackupManifest`
+ * directly, so the swap always verifies the file in front of them.
+ */
+const manifestStatusCache = new MemoryCache<BackupManifestInspection>({
+	ttlMs: -1,
+	maxSize: MANIFEST_STATUS_CACHE_MAX_ENTRIES,
+	name: "backup-manifest-status",
+});
 
 /** The sidecar next to a `.sqlite` backup that describes the exact bytes in that file. */
 export interface BackupManifest {
@@ -68,28 +82,11 @@ function isBackupManifest(value: unknown): value is BackupManifest {
 	);
 }
 
-/** Streams the file so a multi-gigabyte backup never has to be held in memory. */
-async function sha256AndSize(path: string): Promise<{ sha256: string; sizeBytes: number }> {
-	const hasher = createHash("sha256");
-	const reader = Bun.file(path).stream().getReader();
-	let sizeBytes = 0;
-
-	for (;;) {
-		const { done, value } = await reader.read();
-		if (done) break;
-
-		sizeBytes += value.byteLength;
-		hasher.update(value);
-	}
-
-	return { sha256: hasher.digest("hex"), sizeBytes };
-}
-
 /** Writes a manifest atomically next to a freshly created backup. A failed write must fail the backup that needs it. */
 export async function writeBackupManifest(backupPath: string, options: { createdAt?: string | undefined } = {}): Promise<BackupManifest> {
 	const { tags, applied } = databaseMaintenanceRepository.getMigrationStatus();
 	const migrationTags = tags.slice(0, applied);
-	const { sha256, sizeBytes } = await sha256AndSize(backupPath);
+	const { sha256, sizeBytes } = await hashBackupFile(backupPath);
 
 	const manifest: BackupManifest = {
 		formatVersion: BACKUP_MANIFEST_FORMAT_VERSION,
@@ -131,7 +128,7 @@ export async function inspectBackupManifest(backupPath: string): Promise<BackupM
 	const stats = await statWithTimeout(backupPath);
 	if (stats.size !== parsed.sizeBytes) return invalid("size_mismatch");
 
-	const { sha256, sizeBytes } = await sha256AndSize(backupPath);
+	const { sha256, sizeBytes } = await hashBackupFile(backupPath);
 	if (sizeBytes !== parsed.sizeBytes) return invalid("size_mismatch");
 	if (!constantTimeEquals(sha256, parsed.sha256)) return invalid("checksum_mismatch");
 
@@ -140,4 +137,17 @@ export async function inspectBackupManifest(backupPath: string): Promise<BackupM
 	if (migrationCount !== parsed.migrationTags.length) return invalid("migration_tags_mismatch");
 
 	return { status: "valid", manifest: parsed };
+}
+
+/** Status for admin listings: one verification per unchanged file instead of a full read on every call. */
+export async function cachedBackupManifestStatus(backupPath: string): Promise<BackupManifestStatus> {
+	const stats = await statWithTimeout(backupPath);
+	const key = `${backupPath}|${stats.size}|${stats.mtimeMs}`;
+	const cached = manifestStatusCache.get(key);
+	if (cached) return cached.status;
+
+	const inspection = await inspectBackupManifest(backupPath);
+	manifestStatusCache.set(key, inspection);
+
+	return inspection.status;
 }
