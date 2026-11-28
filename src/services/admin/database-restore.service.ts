@@ -1,36 +1,130 @@
-import { join } from "node:path";
+import { statfsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { AdminDatabaseRestoreResponse } from "@reelvault/sdk/common";
+import { serverConfig } from "@/config/server/server.config";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
-import { inspectBackupManifest } from "@/services/admin/backup-manifest.utils";
+import { type BackupManifestInspection, inspectBackupManifest } from "@/services/admin/backup-manifest.utils";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
 import { detachedSpawn } from "@/services/updates/install/restart.scheduler";
 import { requestApplicationRestart } from "@/system/shutdown.service";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
+import { type LibraryPathMapping, planPathRemap, validatePathRemap } from "./restore-path-remap.utils";
 
 /** Restore result plus the additive manifest status that authorized the swap. */
 export type AdminDatabaseRestoreWithManifest = AdminDatabaseRestoreResponse & { manifestStatus: "valid" | "legacy" };
+
+export interface RestoreOptions {
+	force?: boolean | undefined;
+	/** Explicit old-root → new-root mapping, applied to the staged copy only. */
+	pathRemap?: readonly LibraryPathMapping[] | undefined;
+}
+
+export interface RestorePreview {
+	fileName: string;
+	manifestStatus: "valid" | "legacy";
+	backup: {
+		fileName: string;
+		sizeBytes: number;
+		createdAt: string;
+		serverVersion: string;
+		schemaVersion: string | null;
+		migrationTags: string[];
+	};
+	tables: Array<{ table: string; rows: number }>;
+	migration: {
+		direction: "upgrade" | "downgrade" | "same";
+		backupApplied: number;
+		liveApplied: number;
+		liveTotal: number;
+		pendingAfterRestore: number;
+		backupTags: string[];
+	};
+	activeStreams: number;
+	blockedByStreams: boolean;
+	diskSpace: { requiredBytes: number; availableBytes: number; sufficient: boolean };
+	pathRemap: {
+		mappings: LibraryPathMapping[];
+		rewrites: { libraryPaths: number; mediaFiles: number };
+		unmappedRoots: string[];
+	};
+}
+
+interface RestoreValidation {
+	backup: { fileName: string; filePath: string; sizeBytes: number; createdAt: string };
+	inspection: BackupManifestInspection;
+	tableCounts: Array<{ table: string; rows: number }>;
+	migration: RestorePreview["migration"];
+	activeStreams: number;
+	blockedByStreams: boolean;
+	diskSpace: RestorePreview["diskSpace"];
+	pathRemap: RestorePreview["pathRemap"];
+}
+
+function freeBytesAt(path: string): number {
+	const stats = statfsSync(path);
+
+	return stats.bavail * stats.bsize;
+}
+
+function migrationDirection(backupApplied: number, liveApplied: number): "upgrade" | "downgrade" | "same" {
+	if (backupApplied < liveApplied) return "upgrade";
+	if (backupApplied > liveApplied) return "downgrade";
+
+	return "same";
+}
 
 /**
  * Restore replaces the live SQLite file, so it always goes through a server
  * restart: a detached helper waits for this process to exit, swaps the database
  * (removing WAL/SHM sidecars) and relaunches via the platform restart path.
  *
- * Two guards come first. The chosen backup is copied out of the backups folder,
- * so rotation cannot delete it mid-restore, and the current database is backed
- * up, so the state being replaced can be recovered. A restore is refused while
- * streams play, because the restart stops them, unless the caller forces it.
+ * `preview` runs the same validation without staging, backing up or restarting.
+ * The real restore first copies the chosen backup out of the rotation, backs up
+ * the current database and refuses while streams play, unless the caller forces it.
  */
 export class DatabaseRestoreService {
 	readonly serviceName = "DatabaseRestoreService";
 	readonly logger = createLogger("DatabaseRestoreService");
 
 	private readonly countActiveStreams: () => number;
+	private readonly getFreeBytes: (path: string) => number;
 
-	constructor(countActiveStreams: () => number = () => streamingManager.getAllActiveSessions().length) {
+	constructor(
+		countActiveStreams: () => number = () => streamingManager.getAllActiveSessions().length,
+		getFreeBytes: (path: string) => number = freeBytesAt,
+	) {
 		this.countActiveStreams = countActiveStreams;
+		this.getFreeBytes = getFreeBytes;
+	}
+
+	/** Read-only report of what a restore would do; the live database is never opened for writing. */
+	async preview(fileName: string, rootDir: string, dbFileName: string, options: RestoreOptions = {}): Promise<RestorePreview> {
+		return await runSafely(this, "preview", async () => {
+			const validation = await this.validate(fileName, join(rootDir, dbFileName), options);
+			const manifest = validation.inspection.manifest;
+
+			return {
+				fileName: validation.backup.fileName,
+				manifestStatus: validation.inspection.status === "legacy" ? "legacy" : "valid",
+				backup: {
+					fileName: validation.backup.fileName,
+					sizeBytes: validation.backup.sizeBytes,
+					createdAt: validation.backup.createdAt,
+					serverVersion: manifest?.serverVersion ?? "unknown",
+					schemaVersion: manifest?.schemaVersion ?? validation.migration.backupTags.at(-1) ?? null,
+					migrationTags: validation.migration.backupTags,
+				},
+				tables: validation.tableCounts,
+				migration: validation.migration,
+				activeStreams: validation.activeStreams,
+				blockedByStreams: validation.blockedByStreams,
+				diskSpace: validation.diskSpace,
+				pathRemap: validation.pathRemap,
+			};
+		});
 	}
 
 	async restore(
@@ -38,46 +132,27 @@ export class DatabaseRestoreService {
 		rootDir: string,
 		dbFileName: string,
 		cwd: string,
-		options: { force?: boolean | undefined } = {},
+		options: RestoreOptions = {},
 	): Promise<AdminDatabaseRestoreWithManifest> {
 		return await runSafely(this, "restore", async () => {
-			const backups = await databaseBackupService.listBackups();
-			const backup = backups.find((item) => item.fileName === fileName);
-			if (!backup) throw new DomainError("not_found", "Database backup not found", { code: "database.backup_not_found" });
-
-			const activeStreams = this.countActiveStreams();
-			if (activeStreams > 0 && options.force !== true) {
-				throw new DomainError("conflict", "Restore is blocked while streams are active", {
-					code: "database.restore_blocked_active_streams",
-					params: { activeStreams },
-				});
-			}
-
-			// The manifest is checked before any file is staged or swapped. Checksum, size and migration tags
-			// must all describe the backup as it exists now; a legacy backup falls back to SQLite's check.
-			const inspection = await inspectBackupManifest(backup.filePath);
-			if (inspection.status === "invalid") {
-				throw new DomainError("validation", "Backup manifest does not match the backup file", {
-					code: "database.restore_invalid_manifest",
-					params: { fileName, reason: inspection.reason ?? "malformed_manifest" },
-				});
-			}
-			if (inspection.status === "legacy") {
-				if (!databaseMaintenanceRepository.verifyBackupFile(backup.filePath)) {
-					throw new DomainError("validation", "Legacy backup failed the SQLite quick check", {
-						code: "database.backup_invalid",
-						params: { fileName },
-					});
-				}
-				this.logger.warn("Restoring a legacy backup without a manifest", { fileName });
-			}
-
 			const dbPath = join(rootDir, dbFileName);
+			const validation = await this.validate(fileName, dbPath, { ...options, enforceGuards: true });
+			if (!validation.diskSpace.sufficient) {
+				throw new DomainError("conflict", "Not enough disk space to stage a restore", {
+					code: "database.restore_insufficient_disk_space",
+					params: validation.diskSpace,
+				});
+			}
+
 			const stagedPath = `${dbPath}.restore`;
-			await Bun.write(stagedPath, Bun.file(backup.filePath));
+			await Bun.write(stagedPath, Bun.file(validation.backup.filePath));
 
 			let preRestore: { fileName: string };
 			try {
+				if (validation.pathRemap.mappings.length > 0) {
+					const rewritten = databaseMaintenanceRepository.applyPathRemaps(stagedPath, validation.pathRemap.mappings);
+					this.logger.info("Remapped library paths in the staged restore", rewritten);
+				}
 				preRestore = await databaseBackupService.createBackup();
 			} catch (error) {
 				await Bun.file(stagedPath)
@@ -99,7 +174,7 @@ export class DatabaseRestoreService {
 			detachedSpawn("sh", ["-c", helperScript, "sh", String(process.pid), stagedPath, dbPath, cwd]);
 
 			this.logger.warn("Database restore scheduled — the server will restart", {
-				from: backup.filePath,
+				from: validation.backup.filePath,
 				to: dbPath,
 				preRestoreBackup: preRestore.fileName,
 			});
@@ -108,11 +183,95 @@ export class DatabaseRestoreService {
 			return {
 				success: true,
 				restarting: true,
-				restoredFrom: backup.fileName,
+				restoredFrom: validation.backup.fileName,
 				preRestoreBackup: preRestore.fileName,
-				manifestStatus: inspection.status,
+				manifestStatus: validation.inspection.status === "legacy" ? "legacy" : "valid",
 			};
 		});
+	}
+
+	/** The one validation path shared by preview and restore; only restore enforces the blocking guards. */
+	private async validate(
+		fileName: string,
+		dbPath: string,
+		options: RestoreOptions & { enforceGuards?: boolean | undefined },
+	): Promise<RestoreValidation> {
+		const backups = await databaseBackupService.listBackups();
+		const backup = backups.find((item) => item.fileName === fileName);
+		if (!backup) throw new DomainError("not_found", "Database backup not found", { code: "database.backup_not_found" });
+
+		const activeStreams = this.countActiveStreams();
+		const blockedByStreams = activeStreams > 0 && options.force !== true;
+		if (options.enforceGuards === true && blockedByStreams) {
+			throw new DomainError("conflict", "Restore is blocked while streams are active", {
+				code: "database.restore_blocked_active_streams",
+				params: { activeStreams },
+			});
+		}
+
+		// The manifest is checked before any file is staged or swapped. Checksum, size and migration tags
+		// must all describe the backup as it exists now; a legacy backup falls back to SQLite's check.
+		const inspection = await inspectBackupManifest(backup.filePath);
+		if (inspection.status === "invalid") {
+			throw new DomainError("validation", "Backup manifest does not match the backup file", {
+				code: "database.restore_invalid_manifest",
+				params: { fileName, reason: inspection.reason ?? "malformed_manifest" },
+			});
+		}
+		if (inspection.status === "legacy") {
+			if (!databaseMaintenanceRepository.verifyBackupFile(backup.filePath)) {
+				throw new DomainError("validation", "Legacy backup failed the SQLite quick check", {
+					code: "database.backup_invalid",
+					params: { fileName },
+				});
+			}
+			this.logger.warn("Inspecting a legacy backup without a manifest", { fileName });
+		}
+
+		const contents = databaseMaintenanceRepository.inspectBackupContents(backup.filePath);
+		if (!contents) {
+			throw new DomainError("validation", "Backup could not be read", { code: "database.backup_invalid", params: { fileName } });
+		}
+		const backupTags = contents.migrationTags;
+		if (inspection.status === "valid" && (inspection.manifest?.migrationTags.join("\0") ?? "") !== backupTags.join("\0")) {
+			throw new DomainError("validation", "Backup manifest does not match the backup's migration tags", {
+				code: "database.restore_invalid_manifest",
+				params: { fileName, reason: "migration_tags_mismatch" },
+			});
+		}
+
+		const { tags: knownTags, applied: liveApplied } = databaseMaintenanceRepository.getMigrationStatus();
+		const known = new Set(knownTags);
+		const unknownTags = backupTags.filter((tag) => !known.has(tag));
+		if (unknownTags.length > 0) {
+			throw new DomainError("validation", "Backup schema is newer than this server", {
+				code: "database.restore_newer_schema",
+				params: { unknownTags: unknownTags.join(", "), unknownTagCount: unknownTags.length },
+			});
+		}
+
+		const mappings = validatePathRemap(options.pathRemap ?? []);
+		const plan = planPathRemap(contents.libraryRoots, mappings);
+		const requiredBytes = backup.sizeBytes * 2;
+		const availableBytes = Math.min(this.getFreeBytes(dirname(dbPath)), this.getFreeBytes(serverConfig.paths.backups));
+
+		return {
+			backup,
+			inspection,
+			tableCounts: contents.tableCounts,
+			migration: {
+				direction: migrationDirection(backupTags.length, liveApplied),
+				backupApplied: backupTags.length,
+				liveApplied,
+				liveTotal: knownTags.length,
+				pendingAfterRestore: Math.max(0, knownTags.length - backupTags.length),
+				backupTags,
+			},
+			activeStreams,
+			blockedByStreams,
+			diskSpace: { requiredBytes, availableBytes, sufficient: availableBytes >= requiredBytes },
+			pathRemap: { ...plan, rewrites: databaseMaintenanceRepository.countPathRemaps(backup.filePath, mappings) },
+		};
 	}
 }
 

@@ -1,7 +1,10 @@
 import { Database } from "bun:sqlite";
 import { resolve } from "node:path";
+import { getTableColumns, getTableName } from "drizzle-orm";
 import { serverConstants } from "@/config/server/server.constants";
 import { databaseFactory, MIGRATIONS_TABLE_NAME } from "@/integrations/drizzle-orm/database.factory";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { DomainError } from "@/utils/domain.errors";
 
 /** Opens a backup read-only; a file that cannot be read yields no answer rather than throwing at the caller. */
 function readBackupDatabase<T>(path: string, read: (db: Database) => T): T | null {
@@ -22,6 +25,61 @@ function hasMigrationsJournal(db: Database): boolean {
 		db.query<{ name: string }, [string]>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(MIGRATIONS_TABLE_NAME) !==
 		null
 	);
+}
+
+/** A structural mapping; the admin service owns validation and normalization. */
+export interface StoredPathMapping {
+	from: string;
+	to: string;
+}
+
+/** Row counts small enough to include in a preview without scanning every library file. */
+const PREVIEW_TABLES = [schema.libraries, schema.libraryPaths, schema.mediaFiles, schema.metadata, schema.movies, schema.episodes];
+
+const libraryPathsTable = getTableName(schema.libraryPaths);
+const libraryPathColumn = getTableColumns(schema.libraryPaths).path.name;
+const mediaFilesTable = getTableName(schema.mediaFiles);
+const mediaFilePathColumn = getTableColumns(schema.mediaFiles).filePath.name;
+
+/** Raw SQL is required: these reads run against a standalone backup file, not the live Drizzle connection. */
+function tableExists(db: Database, name: string): boolean {
+	return db.query<{ name: string }, [string]>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !== null;
+}
+
+/** SQLite prefix match with a separator boundary, so `/old/movies` never matches `/old/movies-2`. */
+function prefixCondition(column: string): string {
+	return `substr(${column}, 1, length(?)) = ?
+		AND (length(${column}) = length(?) OR substr(${column}, length(?) + 1, 1) IN ('/', '\\'))`;
+}
+
+function prefixParams(root: string): string[] {
+	return [root, root, root, root];
+}
+
+function readMigrationTags(db: Database): string[] {
+	if (!hasMigrationsJournal(db)) return [];
+
+	const rows = db.query<{ name: string }, []>(`SELECT name FROM ${MIGRATIONS_TABLE_NAME} ORDER BY id`).all();
+
+	return rows.map((row) => row.name).filter((name) => typeof name === "string" && name.length > 0);
+}
+
+function countPathRemap(db: Database, table: string, column: string, root: string): number {
+	const row = db
+		.query<{ count: number }, string[]>(`SELECT count(*) AS count FROM ${table} WHERE ${prefixCondition(column)}`)
+		.get(...prefixParams(root));
+
+	return row?.count ?? 0;
+}
+
+function rewritePathPrefix(db: Database, table: string, column: string, mapping: StoredPathMapping): number {
+	const result = db.run(`UPDATE ${table} SET ${column} = ? || substr(${column}, length(?) + 1) WHERE ${prefixCondition(column)}`, [
+		mapping.to,
+		mapping.from,
+		...prefixParams(mapping.from),
+	]);
+
+	return result.changes;
 }
 
 export const databaseMaintenanceRepository = {
@@ -67,6 +125,89 @@ export const databaseMaintenanceRepository = {
 
 			return row && Number.isInteger(row.count) ? row.count : null;
 		});
+	},
+
+	/** Migration tags recorded inside a backup, in apply order; empty when there is no journal. */
+	getBackupMigrationTags(path: string): string[] | null {
+		return readBackupDatabase(path, readMigrationTags);
+	},
+
+	/** Facts a restore preview needs from a backup, read without touching the live database. */
+	inspectBackupContents(
+		path: string,
+	): { migrationTags: string[]; tableCounts: Array<{ table: string; rows: number }>; libraryRoots: string[] } | null {
+		return readBackupDatabase(path, (db) => {
+			const migrationTags = readMigrationTags(db);
+			const tableCounts = PREVIEW_TABLES.filter((table) => tableExists(db, getTableName(table))).map((table) => {
+				const name = getTableName(table);
+				const row = db.query<{ count: number }, []>(`SELECT count(*) AS count FROM ${name}`).get();
+
+				return { table: name, rows: row?.count ?? 0 };
+			});
+			const libraryRoots: string[] = [];
+			if (tableExists(db, libraryPathsTable)) {
+				const rows = db.query<{ path: string }, []>(`SELECT DISTINCT ${libraryPathColumn} AS path FROM ${libraryPathsTable}`).all();
+				libraryRoots.push(...rows.map((row) => row.path));
+			}
+
+			return { migrationTags, tableCounts, libraryRoots };
+		});
+	},
+
+	/** Rows each mapping would rewrite in the backup, without changing any file. */
+	countPathRemaps(path: string, mappings: readonly StoredPathMapping[]): { libraryPaths: number; mediaFiles: number } {
+		const result = readBackupDatabase(path, (db) => {
+			let libraryPaths = 0;
+			let mediaFiles = 0;
+			for (const mapping of mappings) {
+				if (tableExists(db, libraryPathsTable)) libraryPaths += countPathRemap(db, libraryPathsTable, libraryPathColumn, mapping.from);
+				if (tableExists(db, mediaFilesTable)) mediaFiles += countPathRemap(db, mediaFilesTable, mediaFilePathColumn, mapping.from);
+			}
+
+			return { libraryPaths, mediaFiles };
+		});
+
+		return result ?? { libraryPaths: 0, mediaFiles: 0 };
+	},
+
+	/** Rewrites path prefixes in a staged copy only, inside one transaction so a collision leaves no partial change. */
+	applyPathRemaps(path: string, mappings: readonly StoredPathMapping[]): { libraryPaths: number; mediaFiles: number } {
+		let db: Database;
+		try {
+			db = new Database(path);
+		} catch (error) {
+			throw new DomainError("internal", "Staged backup could not be opened for path remap", {
+				code: "database.restore_remap_failed",
+				cause: error,
+			});
+		}
+
+		try {
+			return db.transaction(() => {
+				let libraryPaths = 0;
+				let mediaFiles = 0;
+				const ordered = [...mappings].toSorted((a, b) => b.from.length - a.from.length);
+				for (const mapping of ordered) {
+					if (tableExists(db, libraryPathsTable)) {
+						libraryPaths += rewritePathPrefix(db, libraryPathsTable, libraryPathColumn, mapping);
+					}
+					if (tableExists(db, mediaFilesTable)) {
+						mediaFiles += rewritePathPrefix(db, mediaFilesTable, mediaFilePathColumn, mapping);
+					}
+				}
+
+				return { libraryPaths, mediaFiles };
+			})();
+		} catch (error) {
+			if (error instanceof DomainError) throw error;
+
+			throw new DomainError("validation", "Path remap collided with an existing path in the backup", {
+				code: "database.restore_remap_conflict",
+				cause: error,
+			});
+		} finally {
+			db.close();
+		}
 	},
 
 	/** Lets SQLite refresh its planner statistics (`PRAGMA optimize`) on both connections. */

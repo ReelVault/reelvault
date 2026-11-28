@@ -19,3 +19,36 @@ export const AdminDatabaseRestoreWithManifestSchema = t.Object({
 	...AdminDatabaseRestoreResponseSchema.properties,
 	manifestStatus: t.Union([t.Literal("valid"), t.Literal("legacy")]),
 });
+
+export const LibraryPathMappingSchema = t.Object({ from: t.String({ minLength: 1 }), to: t.String({ minLength: 1 }) });
+
+/** Read-only restore preview. Never returned while the backup fails any validation. */
+export const AdminDatabaseRestorePreviewSchema = t.Object({
+	fileName: t.String(),
+	manifestStatus: t.Union([t.Literal("valid"), t.Literal("legacy")]),
+	backup: t.Object({
+		fileName: t.String(),
+		sizeBytes: t.Integer(),
+		createdAt: t.String(),
+		serverVersion: t.String(),
+		schemaVersion: t.Union([t.String(), t.Null()]),
+		migrationTags: t.Array(t.String()),
+	}),
+	tables: t.Array(t.Object({ table: t.String(), rows: t.Integer() })),
+	migration: t.Object({
+		direction: t.Union([t.Literal("upgrade"), t.Literal("downgrade"), t.Literal("same")]),
+		backupApplied: t.Integer(),
+		liveApplied: t.Integer(),
+		liveTotal: t.Integer(),
+		pendingAfterRestore: t.Integer(),
+		backupTags: t.Array(t.String()),
+	}),
+	activeStreams: t.Integer(),
+	blockedByStreams: t.Boolean(),
+	diskSpace: t.Object({ requiredBytes: t.Integer(), availableBytes: t.Integer(), sufficient: t.Boolean() }),
+	pathRemap: t.Object({
+		mappings: t.Array(LibraryPathMappingSchema),
+		rewrites: t.Object({ libraryPaths: t.Integer(), mediaFiles: t.Integer() }),
+		unmappedRoots: t.Array(t.String()),
+	}),
+});

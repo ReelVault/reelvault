@@ -112,6 +112,43 @@ test("uploading a valid backup returns the stored backup and records the upload"
 	});
 });
 
+test("previewing a restore reports the remap plan without recording an audit entry", async () => {
+	const created = await app.handle(new Request("http://localhost/admin/database/backups", { method: "POST", headers }));
+	const backup = (await created.json()) as { fileName: string };
+	const body = JSON.stringify({ fileName: backup.fileName, pathRemap: [{ from: "/old/movies", to: "/new/movies" }] });
+
+	const response = await app.handle(
+		new Request("http://localhost/admin/database/restore/preview", {
+			method: "POST",
+			headers: { ...headers, "content-type": "application/json" },
+			body,
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	const preview = (await response.json()) as { fileName: string; pathRemap: { mappings: Array<{ from: string; to: string }> } };
+	expect(preview.fileName).toBe(backup.fileName);
+	expect(preview.pathRemap.mappings).toEqual([{ from: "/old/movies", to: "/new/movies" }]);
+	expect((await selectAdminAuditLogs(db.client())).some((row) => row.resourceType === "database_restore")).toBe(false);
+});
+
+test("previewing with a relative library root returns the mapping error code", async () => {
+	const created = await app.handle(new Request("http://localhost/admin/database/backups", { method: "POST", headers }));
+	const backup = (await created.json()) as { fileName: string };
+	const body = JSON.stringify({ fileName: backup.fileName, pathRemap: [{ from: "old/movies", to: "/new/movies" }] });
+
+	const response = await app.handle(
+		new Request("http://localhost/admin/database/restore/preview", {
+			method: "POST",
+			headers: { ...headers, "content-type": "application/json" },
+			body,
+		}),
+	);
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "database.restore_invalid_path_mapping", params: { reason: "not_absolute" } });
+});
+
 test("a backup download reports the manifest status without changing the file", async () => {
 	const created = await app.handle(new Request("http://localhost/admin/database/backups", { method: "POST", headers }));
 	const backup = (await created.json()) as { fileName: string };

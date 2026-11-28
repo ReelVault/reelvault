@@ -6,7 +6,9 @@ import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import {
 	AdminDatabaseBackupWithManifestListSchema,
 	AdminDatabaseBackupWithManifestSchema,
+	AdminDatabaseRestorePreviewSchema,
 	AdminDatabaseRestoreWithManifestSchema,
+	LibraryPathMappingSchema,
 } from "@/api/schemas/admin-database.schema";
 import { BinaryResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { FileNameParams } from "@/api/schemas/route-params.schema";
@@ -22,6 +24,12 @@ import { createLogger } from "@/utils/logger.utils";
 import { adminShell } from "./admin-shell.routes";
 
 const databaseRestoreLogger = createLogger("AdminDatabaseRestore");
+
+const restoreBody = t.Object({
+	fileName: t.String({ minLength: 1 }),
+	force: t.Optional(t.Boolean()),
+	pathRemap: t.Optional(t.Array(LibraryPathMappingSchema)),
+});
 
 function recordBackupCreated(backupFileName: string, sizeBytes: number, origin: string, context: ReturnType<typeof actorContext>): void {
 	recordAuditSafe(
@@ -119,10 +127,28 @@ export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 		},
 	})
 	.post(
+		"/database/restore/preview",
+		async ({ body }) =>
+			await databaseRestoreService.preview(body.fileName, env.ROOT_DIR, env.DB_FILE_NAME, {
+				force: body.force,
+				pathRemap: body.pathRemap,
+			}),
+		{
+			rateLimit: routeLimit("admin-db-restore-preview", 10, ADMIN_MAINTENANCE_WINDOW_MS),
+			body: restoreBody,
+			response: { ...ROUTE_ERRORS.ADMIN, 200: AdminDatabaseRestorePreviewSchema },
+			detail: {
+				description:
+					"Validate a backup and report what a restore would change without touching the live database: manifest status, row counts, migration direction, active streams, disk space and the library path remap plan. Refuses an invalid manifest, a newer schema or an invalid mapping with a stable error code. Read-only, so it is not audited.",
+			},
+		},
+	)
+	.post(
 		"/database/restore",
 		async ({ body, user, request, status }) => {
 			const result = await databaseRestoreService.restore(body.fileName, env.ROOT_DIR, env.DB_FILE_NAME, process.cwd(), {
 				force: body.force,
+				pathRemap: body.pathRemap,
 			});
 			recordAuditSafe(
 				{
@@ -139,11 +165,11 @@ export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 		},
 		{
 			rateLimit: routeLimit("admin-db-restore", 3, ADMIN_MAINTENANCE_WINDOW_MS),
-			body: t.Object({ fileName: t.String({ minLength: 1 }), force: t.Optional(t.Boolean()) }),
+			body: restoreBody,
 			response: { ...ROUTE_ERRORS.ADMIN, 202: AdminDatabaseRestoreWithManifestSchema },
 			detail: {
 				description:
-					"Queue a database restore from an existing backup. The manifest's checksum, size and migration tags are verified before the swap; an invalid manifest is refused and a legacy backup is checked with SQLite first. The current database is backed up first. The server shuts down, a detached helper swaps the database file and relaunches — expect a restart. Refused while streams are active unless `force` is set.",
+					"Queue a database restore from an existing backup. The manifest's checksum, size and migration tags are verified before the swap; an invalid manifest is refused and a newer schema is refused rather than downgraded. An optional `pathRemap` array rewrites library and media paths in the staged copy only. The current database is backed up first. The server shuts down, a detached helper swaps the database file and relaunches — expect a restart. Refused while streams are active unless `force` is set.",
 			},
 		},
 	)
