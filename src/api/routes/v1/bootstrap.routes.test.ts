@@ -2,8 +2,10 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/profiles.repository";
+import { announcementService } from "@/services/admin/announcement.service";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -21,6 +23,15 @@ interface BootstrapBody {
 	} | null;
 	navigation: { admin: string[]; user: string[]; hidden: string[]; pluginPages: string[] };
 	preferences: { effective: { profileId: string } } | null;
+	announcement?: {
+		id: string;
+		title: string;
+		message: string;
+		link?: string;
+		level: string;
+		active: boolean;
+		updatedAt: string;
+	} | null;
 }
 
 const USER_PAGES = ["home", "library", "search", "history", "collections", "player", "settings", "watchlist"];
@@ -80,6 +91,7 @@ afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
 	profilesRepository.invalidateCached("profile-1");
 	profilesRepository.invalidateCached("admin-profile");
+	systemSettingsStore.clearRuntimeValues();
 });
 
 async function getBootstrap(headers: HeadersInit = {}): Promise<{ status: number; body: BootstrapBody }> {
@@ -163,4 +175,53 @@ test("an unconfigured server sends the caller to setup", async () => {
 	expect(body.setup.required).toBe(true);
 	expect(body.setup.next).toBe("setup");
 	expect(body.session).toBeNull();
+});
+
+test("bootstrap carries null when no announcement is published", async () => {
+	const { status, body } = await getBootstrap();
+
+	expect(status).toBe(200);
+	expect(body.announcement).toBeNull();
+});
+
+test("bootstrap publishes an active announcement with its text and level", async () => {
+	await announcementService.save({
+		title: "Maintenance",
+		message: "Back at 10",
+		link: "https://reelvault.org/status",
+		level: "critical",
+		active: true,
+	});
+
+	const { status, body } = await getBootstrap();
+
+	expect(status).toBe(200);
+	expect(body.announcement).toMatchObject({
+		id: "announcement",
+		title: "Maintenance",
+		message: "Back at 10",
+		link: "https://reelvault.org/status",
+		level: "critical",
+		active: true,
+	});
+});
+
+test("bootstrap hides an announcement that is saved but inactive", async () => {
+	await announcementService.save({ title: "Draft", message: "Not yet", level: "info", active: false });
+
+	const { status, body } = await getBootstrap();
+
+	expect(status).toBe(200);
+	expect(body.announcement).toBeNull();
+});
+
+test("bootstrap publishes an announcement once an administrator activates it", async () => {
+	await announcementService.save({ title: "Draft", message: "Not yet", level: "warning", active: false });
+	expect((await getBootstrap()).body.announcement).toBeNull();
+
+	await announcementService.save({ active: true });
+
+	const { status, body } = await getBootstrap();
+	expect(status).toBe(200);
+	expect(body.announcement).toMatchObject({ title: "Draft", level: "warning", active: true });
 });

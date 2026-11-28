@@ -63,4 +63,8 @@ export const SYSTEM_SETTINGS_DEFINITIONS = {
 	"system.analytics.minPlaySeconds": creator.number("system.analytics.minPlaySeconds", 0, 3600, 60),
 
 	"api.pagination.defaultLimit": creator.number("api.pagination.defaultLimit", 5, 100, 20),
+
+	// The single announcement banner as JSON; "" means none. Written only by the
+	// dedicated admin endpoint, which owns validation and the id/updatedAt fields.
+	"system.announcement": creator.string("system.announcement", ""),
 } as const;

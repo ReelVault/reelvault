@@ -1,6 +1,7 @@
 import type { BootstrapResponse, Permission, ProfilePreferences, ServerCapabilities, User } from "@reelvault/sdk/common";
 import { API_CONTRACT_VERSION, SERVER_VERSION } from "@/config/version.constants";
 import type { ProfileRow } from "@/repositories/profiles.repository";
+import { announcementService } from "@/services/admin/announcement.service";
 import { healthService } from "@/services/server/health.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { profilesService } from "@/services/users/profiles.service";
@@ -53,10 +54,11 @@ function toSession(
  */
 export async function buildBootstrap(user: User | null, profile: ProfileRow | null): Promise<BootstrapResponse> {
 	const capabilities = serverCapabilitiesService.get();
-	const [setup, health, effectivePreferences] = await Promise.all([
+	const [setup, health, effectivePreferences, announcement] = await Promise.all([
 		firstRunSetupService.getStatus(),
 		healthService.check(),
 		loadPreferences(user, profile),
+		announcementService.getActive(),
 	]);
 	const permissions = getPermissions(user);
 
@@ -76,5 +78,6 @@ export async function buildBootstrap(user: User | null, profile: ProfileRow | nu
 		session: toSession(user, profile, permissions, capabilities),
 		navigation: getNavigation(permissions),
 		preferences: effectivePreferences ? { effective: effectivePreferences } : null,
+		announcement,
 	};
 }

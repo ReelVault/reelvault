@@ -1,5 +1,6 @@
 import { Elysia } from "elysia";
 import { adminAnalyticsRoutes } from "./admin-analytics.routes";
+import { adminAnnouncementRoutes } from "./admin-announcement.routes";
 import { adminApiKeysRoutes } from "./admin-api-keys.routes";
 import { adminCollectionsRoutes } from "./admin-collections.routes";
 import { adminDatabaseRoutes } from "./admin-database.routes";
@@ -24,6 +25,7 @@ export const adminRoutes = new Elysia({
 	.use(adminUsersRoutes)
 	.use(adminWorkersRoutes)
 	.use(adminSettingsRoutes)
+	.use(adminAnnouncementRoutes)
 	.use(adminSystemRoutes)
 	.use(adminPluginRoutes)
 	.use(adminLogsRoutes)
