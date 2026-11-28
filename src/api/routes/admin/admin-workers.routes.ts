@@ -1,5 +1,7 @@
 import {
+	AdminWorkerJobsQuerySchema,
 	PaginatedResponseSchema,
+	ProjectedResponseSchema,
 	PurgeWorkerHistoryOptionsSchema,
 	PurgeWorkerHistoryResponseSchema,
 	SuccessResponseSchema,
@@ -34,7 +36,7 @@ function toCancelPendingResponse(count: number) {
 export const adminWorkersRoutes = adminShell({ tags: ["Admin"] })
 	.model({
 		"admin.workerSummaries": t.Array(WorkerSummarySchema),
-		"admin.workerJobs": PaginatedResponseSchema(WorkerJobSchema),
+		"admin.workerJobs": PaginatedResponseSchema(ProjectedResponseSchema(WorkerJobSchema)),
 		"admin.workerJob": WorkerJobSchema,
 		"admin.workerOperation": WorkerOperationSchema,
 		"admin.workerOperations": PaginatedResponseSchema(WorkerOperationSchema),
@@ -161,13 +163,7 @@ export const adminWorkersRoutes = adminShell({ tags: ["Admin"] })
 
 	.get("/workers/jobs", async ({ query }) => await adminWorkerOperationsService.getItems(query), {
 		rateLimit: routeLimit("admin-workers-jobs-list", 120),
-		query: t.Composite([
-			PaginationSchema,
-			t.Object({
-				workerId: t.Optional(t.String({ maxLength: 128 })),
-				status: t.Optional(WorkerJobStateSchema),
-			}),
-		]),
+		query: AdminWorkerJobsQuerySchema,
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.workerJobs" },
 		detail: { description: "List queued, running, and finished worker jobs, one page at a time, filtered by worker and status." },
 	})

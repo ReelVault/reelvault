@@ -1,9 +1,11 @@
-import type { TaskTrigger, WorkerCategory, WorkerCategoryRunResponse, WorkerSummary } from "@reelvault/sdk/common";
-import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import type { AdminWorkerJobsQuery, TaskTrigger, WorkerCategory, WorkerCategoryRunResponse, WorkerSummary } from "@reelvault/sdk/common";
+import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
+import { assertDateRange } from "@/utils/time.utils";
 import { workerService } from "@/workers/worker.service";
 
 export const adminWorkerOperationsService = {
@@ -83,23 +85,20 @@ export const adminWorkerOperationsService = {
 		return result;
 	},
 
-	async getItems(
-		query: {
-			page?: number | undefined;
-			limit?: number | undefined;
-			workerId?: string | undefined;
-			status?: "pending" | "running" | "completed" | "failed" | "cancelled" | undefined;
-		} = {},
-	) {
-		const pagination = resolvePageParams(query, { defaultLimit: 50 });
-		const result = await workerService.listItems({
-			workerId: query.workerId,
-			status: query.status,
-			limit: pagination.limit,
-			offset: pagination.offset,
-		});
+	async getItems(query: AdminWorkerJobsQuery = {}) {
+		assertDateRange(query.createdFrom, query.createdTo, "createdFrom", "createdTo");
 
-		return createPageResponse({ total: result.total, pagination, data: result.items });
+		const pagination = resolvePageParams(query, { defaultLimit: 50 });
+		const result = await workerService.listItems({ ...query, limit: pagination.limit, offset: pagination.offset });
+		const fields = parseFields({ fields: query.fields });
+
+		const meta = buildAdminPagination({ total: result.total, page: pagination.page, limit: pagination.limit });
+
+		return {
+			...meta,
+			hasMore: meta.page < meta.totalPages,
+			data: result.items.map((item) => applyFields(item, fields)),
+		};
 	},
 
 	async getItem(id: string) {

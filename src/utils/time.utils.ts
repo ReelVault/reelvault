@@ -1,3 +1,29 @@
+import { DomainError } from "./domain.errors";
+
+/**
+ * Parses one ISO 8601 bound used by a list filter. The route schema checks the
+ * format, but services also call filters directly (exports, tests), so an
+ * unparsable value still gets one stable validation error.
+ */
+export function parseDateBound(value: string, field: string): Date {
+	const date = new Date(value);
+	if (Number.isNaN(date.getTime())) {
+		throw new DomainError("validation", `Invalid date for ${field}`, { code: "validation.invalid_date", params: { field } });
+	}
+
+	return date;
+}
+
+/** Rejects an inverted date window before either bound reaches SQL. */
+export function assertDateRange(from: string | undefined, to: string | undefined, fromField = "from", toField = "to"): void {
+	if (from && to && parseDateBound(from, fromField).getTime() > parseDateBound(to, toField).getTime()) {
+		throw new DomainError("validation", "Date range starts after it ends", {
+			code: "validation.invalid_date_range",
+			params: { from: fromField, to: toField },
+		});
+	}
+}
+
 /**
  * Parses an FFmpeg-style colon-separated time string (`[[HH:]MM:]SS.mmm`) into seconds.
  *

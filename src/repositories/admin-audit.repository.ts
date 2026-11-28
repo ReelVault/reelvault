@@ -1,9 +1,13 @@
-import { and, asc, count, desc, eq, gte, isNotNull, lt, lte, max, type SQL, sql } from "drizzle-orm";
+import type { AdminAuditQuery as AdminAuditQueryContract } from "@reelvault/sdk/common";
+import { asc, count, desc, eq, gte, isNotNull, lt, lte, max, type SQL, sql } from "drizzle-orm";
 import { type DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { anyOf, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
+import { anyOf, filterEquals, filterInArray, filterLike, parseIdList } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
+import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
+import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { findOffsetPage } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
+import { parseDateBound } from "@/utils/time.utils";
 
 const sensitiveKeyRegex = /(password|pin|token|secret|refresh.?token|access.?token|id.?token)/i;
 
@@ -31,23 +35,48 @@ export interface AdminAuditInsert extends AdminAuditChange {
 	userAgent?: string | undefined;
 }
 
-/** Audit list filters shared by the service API and the repository query. */
-export interface AdminAuditQuery {
-	page?: number | undefined;
-	limit?: number | undefined;
-	action?: AdminAuditAction | undefined;
-	resourceType?: string | undefined;
-	actorUserId?: string | undefined;
+/** The SDK list contract plus the two legacy filters kept on this route. */
+export interface AdminAuditQuery extends AdminAuditQueryContract {
 	ipAddress?: string | undefined;
 	requestId?: string | undefined;
-	/** One term matched against the resource id and the summary. */
-	q?: string | undefined;
-	from?: string | undefined;
-	to?: string | undefined;
 }
 
 /** The audit filters without paging: what the list and the summary have in common. */
 export type AdminAuditFilters = Omit<AdminAuditQuery, "page" | "limit">;
+
+export type AdminAuditFilterKeys = Pick<
+	AdminAuditFilters,
+	"action" | "resourceType" | "actorUserId" | "ipAddress" | "requestId" | "q" | "from" | "to"
+>;
+export interface AdminAuditSorting {
+	sortBy: NonNullable<AdminAuditQuery["sortBy"]>;
+	sortOrder: "asc" | "desc";
+}
+
+const AUDIT_SORT_DEFAULTS = { sortBy: "createdAt", sortOrder: "desc" } as const;
+
+/** One SQL handler per declared filter; the page and its COUNT share this map. */
+export const adminAuditQueryMap: QueryMap<AdminAuditFilterKeys, AdminAuditSorting> = {
+	filters: {
+		action: (value) => filterEquals(schema.adminAuditLogs.action, value),
+		resourceType: (value) => filterEquals(schema.adminAuditLogs.resourceType, value),
+		actorUserId: (value) => filterInArray(schema.adminAuditLogs.actorUserId, parseIdList(value)),
+		ipAddress: (value) => filterEquals(schema.adminAuditLogs.ipAddress, value),
+		requestId: (value) => filterEquals(schema.adminAuditLogs.requestId, value),
+		q: (value) => {
+			const term = value.trim();
+			if (!term) return sql`1 = 0`;
+
+			return anyOf(filterLike(schema.adminAuditLogs.resourceId, term), filterLike(schema.adminAuditLogs.summary, term));
+		},
+		from: (value) => gte(schema.adminAuditLogs.createdAt, parseDateBound(value, "from")),
+		to: (value) => lte(schema.adminAuditLogs.createdAt, parseDateBound(value, "to")),
+	},
+	orderBy: {
+		createdAt: schema.adminAuditLogs.createdAt,
+	},
+	defaults: AUDIT_SORT_DEFAULTS,
+};
 
 export class AdminAuditRepository {
 	readonly table = schema.adminAuditLogs;
@@ -77,39 +106,23 @@ export class AdminAuditRepository {
 	}
 
 	/** The filters that narrow the list and the per-administrator summary alike. */
-	private conditionFor({ action, resourceType, actorUserId, ipAddress, requestId, q, from, to }: AdminAuditFilters): SQL | undefined {
-		const where: SQL[] = [];
-		if (action) where.push(eq(this.table.action, action));
-
-		if (resourceType) where.push(eq(this.table.resourceType, resourceType));
-
-		if (actorUserId) where.push(eq(this.table.actorUserId, actorUserId));
-
-		if (ipAddress) where.push(eq(this.table.ipAddress, ipAddress));
-
-		if (requestId) where.push(eq(this.table.requestId, requestId));
-
-		if (q) {
-			where.push(anyOf(filterLike(this.table.resourceId, q), filterLike(this.table.summary, q)));
-		}
-
-		if (from) where.push(gte(this.table.createdAt, new Date(from)));
-
-		if (to) where.push(lte(this.table.createdAt, new Date(to)));
-
-		return where.length > 0 ? and(...where) : undefined;
+	private conditionFor(filters: AdminAuditFilters): SQL | undefined {
+		return buildWhereConditions(filters, adminAuditQueryMap.filters);
 	}
 
-	async findMany({ page, limit, ...filters }: AdminAuditQuery & { page: number; limit: number }) {
-		const condition = this.conditionFor(filters);
+	async findMany({ page, limit, ...query }: AdminAuditQuery & { page: number; limit: number }) {
+		const condition = this.conditionFor(query);
+		const sortBy = query.sortBy ?? AUDIT_SORT_DEFAULTS.sortBy;
+		const sortOrder = query.sortOrder ?? AUDIT_SORT_DEFAULTS.sortOrder;
 
 		return await findOffsetPage({
 			access: { tableName: "admin_audit_logs", primaryKeyColumn: this.table.id },
 			where: condition,
-			orderBy: desc(this.table.createdAt),
+			orderBy: applySorting(adminAuditQueryMap.orderBy[sortBy], sortOrder),
 			limit,
 			offset: (page - 1) * limit,
-			countKey: filters,
+			tiebreakerOrder: sortOrder,
+			countKey: query,
 			findMany: async (params) =>
 				await this.database
 					.getClient()

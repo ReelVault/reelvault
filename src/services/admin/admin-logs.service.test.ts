@@ -105,11 +105,11 @@ describe("AdminService getLogs module, exclude and time filters", () => {
 		originalLogsPath = serverConfig.paths.logs;
 		testLogsDir = await mkdtemp(join(tmpdir(), "reelvault-admin-logs-filters-"));
 		serverConfig.paths.logs = testLogsDir;
-		const entry = (time: string, module: string, msg: string) => JSON.stringify({ level: 30, time: Date.parse(time), module, msg });
+		const entry = (time: string, module: string, msg: string, level = 30) => JSON.stringify({ level, time: Date.parse(time), module, msg });
 		const lines = [
 			entry("2026-10-01T10:00:00Z", "LibraryScanner", "scan started"),
-			entry("2026-10-02T10:00:00Z", "LibraryScanner", "scan finished"),
-			entry("2026-10-03T10:00:00Z", "DownloadWorker", "download failed"),
+			entry("2026-10-02T10:00:00Z", "LibraryScanner", "scan finished", 40),
+			entry("2026-10-03T10:00:00Z", "DownloadWorker", "download failed", 50),
 			"plain ffmpeg output",
 		];
 		await writeFile(join(testLogsDir, "reelvault.log"), `${lines.join("\n")}\n`);
@@ -127,8 +127,24 @@ describe("AdminService getLogs module, exclude and time filters", () => {
 		expect(await messagesOf({ module: "libraryscanner" })).toEqual(["scan finished", "scan started"]);
 	});
 
-	test("exclude drops entries whose text matches, ignoring case", async () => {
-		expect(await messagesOf({ exclude: "FINISHED" })).toEqual(["plain ffmpeg output", "download failed", "scan started"]);
+	test("exclude leaves out the named log levels", async () => {
+		expect(await messagesOf({ exclude: "WARN" })).toEqual(["plain ffmpeg output", "download failed", "scan started"]);
+		expect(await messagesOf({ exclude: "warn,error" })).toEqual(["plain ffmpeg output", "scan started"]);
+		expect(await messagesOf({ exclude: ["warn", "error"] })).toEqual(["plain ffmpeg output", "scan started"]);
+	});
+
+	test("fields projects only the requested keys on each log line", async () => {
+		const page = await adminLogsService.getLogs({ fileId: "reelvault.log", fields: "msg,levelName", limit: 1 });
+
+		expect(page.data.map((entry) => Object.keys(entry).toSorted())).toEqual([["levelName", "msg"]]);
+		expect(page.data[0]?.msg).toBe("plain ffmpeg output");
+		expect(page.data[0]?.levelName).toBe("info");
+	});
+
+	test("an inverted time range is refused before reading the tail", async () => {
+		await expect(
+			adminLogsService.getLogs({ fileId: "reelvault.log", from: "2026-10-03T00:00:00Z", to: "2026-10-01T00:00:00Z" }),
+		).rejects.toMatchObject({ category: "validation", code: "validation.invalid_date_range" });
 	});
 
 	test("from and to bound the entries by time and drop plain-text lines", async () => {

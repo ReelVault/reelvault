@@ -1,14 +1,66 @@
-import type { SelectFields, User } from "@reelvault/sdk/common";
-import { and, desc, eq, inArray, or, type SQL } from "drizzle-orm";
-import { filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
+import type { AdminUsersQuery, SelectFields, User } from "@reelvault/sdk/common";
+import { and, eq, gte, inArray, lte, type SQL, sql } from "drizzle-orm";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { anyOf, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
+import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
+import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import type { FindFirstReadParams } from "@/integrations/drizzle-orm/query/primary-id.reader";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { selectFirstWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
+import { parseDateBound } from "@/utils/time.utils";
 
 const users = defineTableAccess("users", {
 	primaryKeyColumn: "id",
 });
+
+export type AdminUsersFilters = Pick<
+	AdminUsersQuery,
+	"q" | "role" | "status" | "createdFrom" | "createdTo" | "lastActiveFrom" | "lastActiveTo"
+>;
+/** Required, concrete sort values: the SDK query type allows an explicit `undefined`. */
+export interface AdminUsersSorting {
+	sortBy: NonNullable<AdminUsersQuery["sortBy"]>;
+	sortOrder: "asc" | "desc";
+}
+
+/**
+ * Last activity has no column on `users`: it is the newest session use. The
+ * correlated probe keeps the filter and the sort inside one SQL statement, so
+ * COUNT and the page always agree and no post-filtering can shift a page.
+ */
+const lastActiveSeconds = sql<number>`(select max(${schema.sessions.updatedAt}) from ${schema.sessions} where ${schema.sessions.userId} = ${users.table.id})`;
+
+function lastActiveBound(value: string, bound: "from" | "to"): SQL {
+	const field = bound === "from" ? "lastActiveFrom" : "lastActiveTo";
+	const seconds = Math.floor(parseDateBound(value, field).getTime() / 1000);
+
+	return bound === "from" ? gte(lastActiveSeconds, seconds) : lte(lastActiveSeconds, seconds);
+}
+
+const USERS_SORT_DEFAULTS = { sortBy: "createdAt", sortOrder: "desc" } as const;
+
+/** One SQL handler per filter key, shared by the page and its COUNT. */
+export const adminUsersQueryMap: QueryMap<AdminUsersFilters, AdminUsersSorting> = {
+	filters: {
+		q: (value) => {
+			const term = value.trim();
+			return term ? anyOf(filterLike(users.table.name, term), filterLike(users.table.email, term)) : sql`1 = 0`;
+		},
+		role: (value) => eq(users.table.role, value),
+		status: (value) => eq(users.table.banned, value === "blocked"),
+		createdFrom: (value) => gte(users.table.createdAt, parseDateBound(value, "createdFrom")),
+		createdTo: (value) => lte(users.table.createdAt, parseDateBound(value, "createdTo")),
+		lastActiveFrom: (value) => lastActiveBound(value, "from"),
+		lastActiveTo: (value) => lastActiveBound(value, "to"),
+	},
+	orderBy: {
+		name: users.table.name,
+		createdAt: users.table.createdAt,
+		lastActiveAt: lastActiveSeconds,
+	},
+	defaults: USERS_SORT_DEFAULTS,
+};
 
 const overrides = {
 	async findByEmail(email: string): Promise<User | undefined> {
@@ -19,34 +71,20 @@ const overrides = {
 		return await getUsersRepository().selectFirst({ where: eq(users.table.id, userId) });
 	},
 
-	async findForAdministration({
-		search,
-		role,
-		banned,
-		limit,
-		offset,
-	}: {
-		search?: string | undefined;
-		role?: "admin" | "user" | undefined;
-		banned?: boolean | undefined;
-		limit: number;
-		offset: number;
-	}) {
-		let searchFilter: SQL | undefined;
-		if (search) {
-			searchFilter = or(filterLike(users.table.name, search), filterLike(users.table.email, search));
-		}
+	async findForAdministration(
+		query: AdminUsersFilters & Pick<AdminUsersQuery, "sortBy" | "sortOrder">,
+		params: { limit: number; offset: number },
+	) {
+		const where = buildWhereConditions(query, adminUsersQueryMap.filters);
+		const sortBy = query.sortBy ?? USERS_SORT_DEFAULTS.sortBy;
+		const sortOrder = query.sortOrder ?? USERS_SORT_DEFAULTS.sortOrder;
 
-		const where = and(
-			searchFilter,
-			role ? eq(users.table.role, role) : undefined,
-			banned === undefined ? undefined : eq(users.table.banned, banned),
-		);
 		return await users.findOffsetPage({
 			where,
-			orderBy: desc(users.table.createdAt),
-			limit,
-			offset,
+			orderBy: applySorting(adminUsersQueryMap.orderBy[sortBy], sortOrder),
+			limit: params.limit,
+			offset: params.offset,
+			tiebreakerOrder: sortOrder,
 		});
 	},
 

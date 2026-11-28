@@ -1,6 +1,7 @@
 import {
+	AdminAuditEntrySchema,
 	AdminAuditOptionsSchema,
-	AdminAuditPageSchema,
+	AdminAuditQuerySchema,
 	AdminAuditSummarySchema,
 	AdminCacheStatsSchema,
 	AdminDashboardViewResponseSchema,
@@ -11,7 +12,9 @@ import {
 	ImageCachePurgeResultSchema,
 	MetadataProviderConfigurationSchema,
 	OperationQueuedResponseSchema,
+	PaginatedResponseSchema,
 	PluginAdminStatusSchema,
+	ProjectedResponseSchema,
 	SystemSettingsGroupedSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
@@ -43,6 +46,16 @@ const AuditFilterFields = {
 	to: t.Optional(t.String({ format: "date-time" })),
 };
 
+/** The audit list keeps its two legacy filters next to the SDK query contract. */
+const AuditListQuerySchema = t.Composite([
+	t.Object(paginationQueryFields({ maxLimit: 100 })),
+	AdminAuditQuerySchema,
+	t.Object({
+		ipAddress: t.Optional(t.String({ maxLength: 45 })),
+		requestId: t.Optional(t.String({ maxLength: 128 })),
+	}),
+]);
+
 /** The resource-history window both resource routes accept. */
 const ResourceHistoryHours = t.Optional(ClampedNumeric(1, RESOURCE_HISTORY_MAX_HOURS, { default: 24 }));
 
@@ -51,7 +64,7 @@ export const adminSystemRoutes = adminShell({ tags: ["Admin"] })
 		"admin.refreshMetadata": RefreshMetadataSchema,
 		"admin.stats": AdminStatsSchema,
 		"admin.dashboardView": AdminDashboardViewResponseSchema,
-		"admin.audit": AdminAuditPageSchema,
+		"admin.audit": PaginatedResponseSchema(ProjectedResponseSchema(AdminAuditEntrySchema)),
 		"admin.filesystemBrowse": AdminFilesystemBrowseSchema,
 	})
 	.get("/filesystem/browse", async ({ query }) => await adminService.browseFilesystem(query.path), {
@@ -161,10 +174,7 @@ export const adminSystemRoutes = adminShell({ tags: ["Admin"] })
 		},
 	})
 	.get("/audit", async ({ query }) => await adminAuditService.getAll(query), {
-		query: t.Object({
-			...paginationQueryFields({ maxLimit: 100 }),
-			...AuditFilterFields,
-		}),
+		query: AuditListQuerySchema,
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.audit" },
 		...cached({ maxAge: 10, private: true }),
 		detail: { description: "Retrieve administrator audit events with pagination and resource filters." },

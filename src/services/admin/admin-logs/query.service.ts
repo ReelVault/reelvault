@@ -1,5 +1,8 @@
-import type { AdminLogEntry, AdminLogsPage } from "@reelvault/sdk/common";
+import type { AdminLogEntry, AdminLogsPage, AdminLogsQuery } from "@reelvault/sdk/common";
 import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { firstId, parseIdList } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
+import { assertDateRange } from "@/utils/time.utils";
 import { normalizeLower } from "@/utils/type.utils";
 import {
 	buildJsonLogEntry,
@@ -11,18 +14,6 @@ import {
 } from "./filter.utils";
 import { LOG_MAX_PARSED_LINES, LOG_TAIL_BYTES } from "./shared.types";
 import { readLogTailLines } from "./tail.utils";
-
-export interface AdminLogsQuery {
-	fileId?: string;
-	level?: string;
-	q?: string;
-	module?: string;
-	exclude?: string;
-	from?: string;
-	to?: string;
-	limit?: number;
-	page?: number;
-}
 
 /** The filters one log-window read applies to every line. */
 function buildLogWindowFilter({
@@ -36,20 +27,31 @@ function buildLogWindowFilter({
 	hasErrorsFilter: boolean;
 	searchLower: string | undefined;
 }): LogWindowFilter {
+	const excluded = parseIdList(query?.exclude);
+	const excludedLevels = excluded ? new Set(excluded.map((level) => normalizeLower(level))) : undefined;
+
 	return {
 		targetLevels,
 		hasErrorsFilter,
 		searchLower,
-		excludeLower: query?.exclude ? normalizeLower(query.exclude) : undefined,
+		excludedLevels,
 		moduleLower: query?.module ? normalizeLower(query.module) : undefined,
 		fromMs: parseLogBound(query?.from),
 		toMs: parseLogBound(query?.to),
 	};
 }
 
-/** Newest-first filtered page of one log file. Entries outside the page are counted, never materialized. */
+/**
+ * Newest-first filtered page of one bounded log tail. The tail reader never
+ * loads an unbounded file; filtering happens while walking that window and the
+ * page is sliced from matching lines, so every entry before the page is still
+ * counted and no post-filtering can shift the page.
+ */
 export async function getLogs(query?: AdminLogsQuery): Promise<AdminLogsPage> {
-	const { lines, parsed, lowerLines, readOffset } = await readLogTailLines(query?.fileId);
+	assertDateRange(query?.from, query?.to);
+
+	const fields = parseFields({ fields: query?.fields });
+	const { lines, parsed, lowerLines, readOffset } = await readLogTailLines(firstId(query?.fileId));
 	const maxLines = Math.min(lines.length, LOG_MAX_PARSED_LINES);
 	const parsedEntries: AdminLogEntry[] = [];
 
@@ -82,10 +84,13 @@ export async function getLogs(query?: AdminLogsQuery): Promise<AdminLogsPage> {
 		totalMatching++;
 	}
 
+	const meta = buildAdminPagination({ total: totalMatching, page, limit });
+
 	return {
-		...buildAdminPagination({ total: totalMatching, page, limit }),
+		...meta,
+		hasMore: meta.page < meta.totalPages,
 		truncated: readOffset > LOG_TAIL_BYTES,
 		windowBytes: LOG_TAIL_BYTES,
-		data: parsedEntries,
+		data: parsedEntries.map((entry) => applyFields(entry, fields)),
 	};
 }

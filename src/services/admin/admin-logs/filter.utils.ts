@@ -16,7 +16,8 @@ export interface LogWindowFilter {
 	targetLevels: Set<string> | undefined;
 	hasErrorsFilter: boolean;
 	searchLower: string | undefined;
-	excludeLower: string | undefined;
+	/** Level names to leave out (lowercased once per request). */
+	excludedLevels: Set<string> | undefined;
 	moduleLower: string | undefined;
 	fromMs: number | undefined;
 	toMs: number | undefined;
@@ -52,7 +53,7 @@ function passesLogFilters(levelName: string, lineLower: string, filter: LogWindo
 
 	if (filter.searchLower && !lineLower.includes(filter.searchLower)) return false;
 
-	if (filter.excludeLower && lineLower.includes(filter.excludeLower)) return false;
+	if (filter.excludedLevels?.has(levelName.toLowerCase())) return false;
 
 	if (filter.moduleLower && scope.moduleLower !== filter.moduleLower) return false;
 

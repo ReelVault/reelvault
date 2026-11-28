@@ -90,3 +90,25 @@ export function parseCommaSeparated(value: string | undefined): string[] | undef
 
 	return values;
 }
+
+/**
+ * The SDK id/name list primitives accept either repeated keys (array) or one
+ * comma-separated value. Both forms land here before `inArray`, so neither can
+ * bypass the shared filter-size limit.
+ */
+export function parseIdList(value: string | string[] | undefined): string[] | undefined {
+	if (Array.isArray(value)) {
+		const values = trimAndFilter(value);
+		if (values.length === 0) return undefined;
+
+		assertFilterValueLimit(values);
+		return values;
+	}
+
+	return parseCommaSeparated(value);
+}
+
+/** The first id of a list — the bounded log-tail reader serves one file at a time. */
+export function firstId(value: string | string[] | undefined): string | undefined {
+	return Array.isArray(value) ? value[0] : value;
+}

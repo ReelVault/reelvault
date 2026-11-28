@@ -1,4 +1,4 @@
-import type { AddWorkerItemOptions, WorkerDefinition } from "@reelvault/sdk/common";
+import type { AddWorkerItemOptions, AdminWorkerJobsQuery, WorkerDefinition } from "@reelvault/sdk/common";
 import { workerJobRepository } from "@/repositories/worker.repository";
 import type { ActiveWorkerItem, EnqueueWorkerItemInput, WorkerItem } from "@/repositories/worker-jobs/shared.types";
 import { DomainError } from "@/utils/domain.errors";
@@ -81,7 +81,12 @@ export class WorkerQueueService {
 		return workerJobRepository.findItem(id);
 	}
 
-	listJobs(options: { limit: number; offset: number; workerId?: string | undefined; status?: WorkerItem["status"] | undefined }) {
+	listJobs(
+		options: Pick<AdminWorkerJobsQuery, "q" | "workerId" | "status" | "createdFrom" | "createdTo" | "sortBy" | "sortOrder"> & {
+			limit: number;
+			offset: number;
+		},
+	) {
 		return workerJobRepository.listItems(options);
 	}
 

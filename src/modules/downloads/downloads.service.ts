@@ -1,9 +1,8 @@
 import { join } from "node:path";
-import type { BulkRefreshItem, Permission } from "@reelvault/sdk/common";
+import type { AdminDownloadJobsQuery, BulkRefreshItem, Permission } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
-import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
-import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
-import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { type DownloadRow, downloadsRepository } from "@/repositories/downloads.repository";
 import { episodesRepository } from "@/repositories/episodes.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
@@ -14,6 +13,7 @@ import { assertFound, assertProfileId, DomainError, errorCodeOf, errorMessage, i
 import { createLogger } from "@/utils/logger.utils";
 import { detach } from "@/utils/promise.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
+import { assertDateRange } from "@/utils/time.utils";
 import { enqueueDownloadsProcess } from "@/workers/definitions/downloads/downloads-process.worker";
 import {
 	type DownloadRunContext,
@@ -38,11 +38,7 @@ const EXPIRED_SWEEP_PAGE_SIZE = 500;
 const DOWNLOAD_ID_DIRECTORY_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ORPHAN_SWEEP_BATCH_SIZE = 500;
 
-export interface DownloadsPageQuery {
-	page?: number | undefined;
-	limit?: number | undefined;
-	status?: DownloadStatus | undefined;
-}
+export type DownloadsPageQuery = AdminDownloadJobsQuery;
 
 interface SeasonFileCandidate {
 	mediaFileId: string;
@@ -273,22 +269,30 @@ class DownloadsService {
 
 	/** One page of every profile's downloads for the admin overview, with the counts per status for its counters. */
 	async listAllPage(query: DownloadsPageQuery, permissions?: readonly Permission[]) {
+		assertDateRange(query.from, query.to);
+
 		const pagination = resolvePageParams(query, { defaultLimit: 50 });
 		const [result, counts] = await Promise.all([
-			downloadsRepository.findPage({ status: query.status, limit: pagination.limit, offset: pagination.offset }),
-			downloadsRepository.countByStatus(),
+			downloadsRepository.findPage({ ...query, limit: pagination.limit, offset: pagination.offset }),
+			downloadsRepository.countByStatus(query),
 		]);
 		const metadataIds = await metadataIdsOf(result.data);
+		const fields = parseFields({ fields: query.fields });
+
+		const meta = buildAdminPagination({ total: result.total, page: pagination.page, limit: pagination.limit });
 
 		return {
-			...createPageResponse({
-				total: result.total,
-				pagination,
-				data: result.data.map((row) => ({
-					...toDownloadView(row, metadataIds.get(row.mediaFileId) ?? null, permissions),
-					profileId: row.profileId,
-				})),
-			}),
+			...meta,
+			hasMore: meta.page < meta.totalPages,
+			data: result.data.map((row) =>
+				applyFields(
+					{
+						...toDownloadView(row, metadataIds.get(row.mediaFileId) ?? null, permissions),
+						profileId: row.profileId,
+					},
+					fields,
+				),
+			),
 			counts,
 		};
 	}

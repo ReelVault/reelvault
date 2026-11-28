@@ -1,6 +1,10 @@
-import { and, desc, eq, inArray, lte, or, type SQL } from "drizzle-orm";
+import type { AdminWorkerJobsQuery } from "@reelvault/sdk/common";
+import { and, eq, gte, inArray, lte, or } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { anyOf, filterInArray, filterLike, parseIdList } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
+import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
+import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { findOffsetPage } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
@@ -8,6 +12,7 @@ import { readWorkerJobSummaryPage } from "@/repositories/worker-job.projection";
 import { workerOperationRepository } from "@/repositories/worker-operation.repository";
 import { toMap, unique } from "@/utils/array.utils";
 import { DomainError } from "@/utils/domain.errors";
+import { parseDateBound } from "@/utils/time.utils";
 import {
 	ACTIVE_JOB_STATUSES,
 	type ActiveWorkerItem,
@@ -17,11 +22,45 @@ import {
 	operations,
 	toOperationCounts,
 	type WorkerItem,
-	type WorkerItemStatus,
 	type WorkerItemSummary,
 } from "./shared.types";
 
 const jobsAccess = defineTableAccess("workerJobs", { primaryKeyColumn: "id" });
+
+export type WorkerJobFilters = Pick<AdminWorkerJobsQuery, "q" | "workerId" | "status" | "createdFrom" | "createdTo">;
+export interface WorkerJobSorting {
+	sortBy: NonNullable<AdminWorkerJobsQuery["sortBy"]>;
+	sortOrder: "asc" | "desc";
+}
+
+const JOB_SORT_DEFAULTS = { sortBy: "createdAt", sortOrder: "desc" } as const;
+
+/** `q` searches the opaque job id and the human-facing dedupe key, reference and error text. */
+export const workerJobQueryMap: QueryMap<WorkerJobFilters, WorkerJobSorting> = {
+	filters: {
+		q: (value) => {
+			const term = value.trim();
+			if (!term) return anyOf();
+
+			return anyOf(
+				filterLike(items.id, term),
+				filterLike(items.dedupeKey, term),
+				filterLike(items.referenceId, term),
+				filterLike(items.error, term),
+			);
+		},
+		workerId: (value) => filterInArray(items.workerId, parseIdList(value)),
+		status: (value) => eq(items.status, value),
+		createdFrom: (value) => gte(items.createdAt, parseDateBound(value, "createdFrom")),
+		createdTo: (value) => lte(items.createdAt, parseDateBound(value, "createdTo")),
+	},
+	orderBy: {
+		createdAt: items.createdAt,
+		updatedAt: items.updatedAt,
+		status: items.status,
+	},
+	defaults: JOB_SORT_DEFAULTS,
+};
 
 export async function enqueue(input: EnqueueWorkerItemInput): Promise<WorkerItem> {
 	const [item] = await enqueueMany([input]);
@@ -117,24 +156,19 @@ export async function findActiveByWorkerAndDedupeKeys(workerId: string, dedupeKe
 	);
 }
 
-export async function listItems(options: {
-	limit: number;
-	offset: number;
-	workerId?: string | undefined;
-	status?: WorkerItemStatus | undefined;
-}): Promise<{ items: WorkerItemSummary[]; total: number }> {
-	const conditions: SQL[] = [];
-	if (options.workerId) conditions.push(eq(items.workerId, options.workerId));
-
-	if (options.status) conditions.push(eq(items.status, options.status));
-
-	const where = conditions.length > 0 ? and(...conditions) : undefined;
+export async function listItems(
+	options: WorkerJobFilters & Pick<AdminWorkerJobsQuery, "sortBy" | "sortOrder"> & { limit: number; offset: number },
+): Promise<{ items: WorkerItemSummary[]; total: number }> {
+	const where = buildWhereConditions(options, workerJobQueryMap.filters);
+	const sortBy = options.sortBy ?? JOB_SORT_DEFAULTS.sortBy;
+	const sortOrder = options.sortOrder ?? JOB_SORT_DEFAULTS.sortOrder;
 	const { data: rows, total } = await findOffsetPage({
 		access: jobsAccess,
 		where,
-		orderBy: desc(items.createdAt),
+		orderBy: applySorting(workerJobQueryMap.orderBy[sortBy], sortOrder),
 		limit: options.limit,
 		offset: options.offset,
+		tiebreakerOrder: sortOrder,
 		findMany: async (page) => await readWorkerJobSummaryPage(databaseFactory.getClient(), page),
 		count: () => jobsAccess.count({ where }),
 	});

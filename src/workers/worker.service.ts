@@ -1,4 +1,10 @@
-import type { AddWorkerItemOptions, WorkerDefinition, WorkerJob as WorkerItemContract, WorkerQueueStats } from "@reelvault/sdk/common";
+import type {
+	AddWorkerItemOptions,
+	AdminWorkerJobsQuery,
+	WorkerDefinition,
+	WorkerJob as WorkerItemContract,
+	WorkerQueueStats,
+} from "@reelvault/sdk/common";
 import type { ActiveWorkerItem, WorkerItem } from "@/repositories/worker-jobs/shared.types";
 import type { WorkerOperationRecord, WorkerOperationStatus } from "@/repositories/worker-operation/shared.types";
 import { serverRescueService } from "@/system/server-rescue.service";
@@ -167,12 +173,12 @@ class WorkerService {
 		return toJobContract(retried);
 	}
 
-	async listItems(options: {
-		limit: number;
-		offset: number;
-		workerId?: string | undefined;
-		status?: WorkerItem["status"] | undefined;
-	}): Promise<{ items: WorkerItemContract[]; total: number }> {
+	async listItems(
+		options: Pick<AdminWorkerJobsQuery, "q" | "workerId" | "status" | "createdFrom" | "createdTo" | "sortBy" | "sortOrder"> & {
+			limit: number;
+			offset: number;
+		},
+	): Promise<{ items: WorkerItemContract[]; total: number }> {
 		const { items, total } = await this.queue.listJobs(options);
 
 		return { items: items.map((i) => toJobContract(i)), total };

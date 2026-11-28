@@ -65,10 +65,13 @@ export const workerOperationsService = {
 			}),
 		]);
 
+		const meta = buildAdminPagination({ total, page: pagination.page, limit: pagination.limit });
+
 		return {
 			data: items.map((item) => toJobContract(item, item.dependsOnJobId ? [item.dependsOnJobId] : [])),
 			summary,
-			...buildAdminPagination({ total, page: pagination.page, limit: pagination.limit }),
+			...meta,
+			hasMore: meta.page < meta.totalPages,
 		};
 	},
 

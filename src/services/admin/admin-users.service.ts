@@ -5,12 +5,14 @@ import type {
 	AdminUser,
 	AdminUserProfile,
 	AdminUsersPage,
+	AdminUsersQuery,
 	ProfilePreferences,
 	SuccessResponse,
 	UpdateProfilePreferences,
 } from "@reelvault/sdk/common";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { type SessionActivity, sessionsRepository } from "@/repositories/sessions.repository";
@@ -24,6 +26,7 @@ import { hashProfilePin } from "@/utils/crypto.utils";
 import { assertExists, assertFound, assertPresent, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
+import { assertDateRange } from "@/utils/time.utils";
 import { recordAuditSafe } from "./admin-audit.service";
 
 interface AdminUserUpdate {
@@ -74,34 +77,26 @@ class AdminUsersService {
 	readonly serviceName = "AdminUsersService";
 	readonly logger = createLogger("AdminUsersService");
 
-	async getAll(
-		query: {
-			q?: string;
-			role?: "admin" | "user" | undefined;
-			status?: "active" | "blocked" | undefined;
-			page?: number;
-			limit?: number;
-		},
-		viewer?: ActionViewer,
-	): Promise<AdminUsersPage> {
+	async getAll(query: AdminUsersQuery, viewer?: ActionViewer): Promise<AdminUsersPage> {
 		return await runSafely(this, "getAll", async () => {
+			assertDateRange(query.createdFrom, query.createdTo, "createdFrom", "createdTo");
+			assertDateRange(query.lastActiveFrom, query.lastActiveTo, "lastActiveFrom", "lastActiveTo");
+
 			const pagination = resolvePageParams(query, { defaultLimit: 25 });
-			const { total, data } = await usersRepository.findForAdministration({
-				search: query.q?.trim(),
-				role: query.role,
-				banned: query.status === undefined ? undefined : query.status === "blocked",
-				limit: pagination.limit,
-				offset: pagination.offset,
-			});
+			const { total, data } = await usersRepository.findForAdministration(query, pagination);
 
 			const [activity, isLastAdmin] = await Promise.all([
 				sessionsRepository.findActivitySummaryByUserIds(data.map((user) => user.id)),
 				isLastAdminFor(viewer),
 			]);
+			const fields = parseFields({ fields: query.fields });
+
+			const meta = buildAdminPagination({ total, page: pagination.page, limit: pagination.limit });
 
 			return {
-				...buildAdminPagination({ total, page: pagination.page, limit: pagination.limit }),
-				data: data.map((user) => toAdminUserWithActions(user, activity.get(user.id), { viewer, isLastAdmin })),
+				...meta,
+				hasMore: meta.page < meta.totalPages,
+				data: data.map((user) => applyFields(toAdminUserWithActions(user, activity.get(user.id), { viewer, isLastAdmin }), fields)),
 			};
 		});
 	}

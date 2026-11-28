@@ -5,8 +5,10 @@ import {
 	AdminUserProfileSchema,
 	AdminUserSchema,
 	AdminUserSessionsPageSchema,
-	AdminUsersPageSchema,
+	AdminUsersQuerySchema,
+	PaginatedResponseSchema,
 	ProfilePreferencesSchema,
+	ProjectedResponseSchema,
 	RevokeUsersSessionsResultSchema,
 	RevokeUsersSessionsSchema,
 	SuccessResponseSchema,
@@ -14,7 +16,7 @@ import {
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
-import { PaginationQuerySchema, paginationQueryFields, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { UserIdParams, UserProfileIdParams, UserSessionParams } from "@/api/schemas/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { adminUsersService } from "@/services/admin/admin-users.service";
@@ -25,7 +27,7 @@ export const adminUsersRoutes = adminShell({ tags: ["Admin"] })
 	.model({
 		"admin.user": AdminUserSchema,
 		"admin.userProfile": AdminUserProfileSchema,
-		"admin.usersPage": AdminUsersPageSchema,
+		"admin.usersPage": PaginatedResponseSchema(ProjectedResponseSchema(AdminUserSchema)),
 		"admin.createUser": AdminCreateUserSchema,
 		"admin.createUserProfile": AdminCreateUserProfileSchema,
 		"admin.setUserPassword": AdminSetUserPasswordSchema,
@@ -34,12 +36,7 @@ export const adminUsersRoutes = adminShell({ tags: ["Admin"] })
 	})
 	.get("/users", async ({ query, user }) => await adminUsersService.getAll(query, actionViewer(user)), {
 		rateLimit: routeLimit("admin-users-list", 120),
-		query: t.Object({
-			q: t.Optional(t.String({ maxLength: 200 })),
-			role: t.Optional(t.Union([t.Literal("admin"), t.Literal("user")])),
-			status: t.Optional(t.Union([t.Literal("active"), t.Literal("blocked")])),
-			...paginationQueryFields({ maxLimit: 100 }),
-		}),
+		query: AdminUsersQuerySchema,
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.usersPage" },
 		detail: { description: "List user accounts for administration." },
 	})

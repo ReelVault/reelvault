@@ -1,10 +1,15 @@
-import { and, asc, count, desc, eq, inArray, lt, ne, sql } from "drizzle-orm";
+import type { AdminDownloadJobsQuery } from "@reelvault/sdk/common";
+import { and, asc, count, desc, eq, gte, inArray, lt, lte, ne, sql } from "drizzle-orm";
 import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { anyOf, filterEquals, filterInArray, filterLike, parseIdList } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
+import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
+import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { DomainError } from "@/utils/domain.errors";
+import { parseDateBound } from "@/utils/time.utils";
 
 export type DownloadRow = typeof schema.downloads.$inferSelect;
 type DownloadInsert = Pick<typeof schema.downloads.$inferInsert, "profileId" | "mediaFileId" | "quality">;
@@ -16,6 +21,40 @@ const MAX_LIST_ROWS = 500;
 const downloads = defineTableAccess("downloads", {
 	primaryKeyColumn: "id",
 });
+
+export type DownloadJobFilters = Pick<AdminDownloadJobsQuery, "q" | "profileId" | "status" | "from" | "to">;
+export interface DownloadJobSorting {
+	sortBy: NonNullable<AdminDownloadJobsQuery["sortBy"]>;
+	sortOrder: "asc" | "desc";
+}
+
+const DOWNLOAD_SORT_DEFAULTS = { sortBy: "createdAt", sortOrder: "desc" } as const;
+
+/** `q` searches the job id and the two human-facing text columns. */
+export const downloadJobQueryMap: QueryMap<DownloadJobFilters, DownloadJobSorting> = {
+	filters: {
+		q: (value) => {
+			const term = value.trim();
+			if (!term) return anyOf();
+
+			return anyOf(
+				filterLike(downloads.table.id, term),
+				filterLike(downloads.table.fileName, term),
+				filterLike(downloads.table.errorText, term),
+			);
+		},
+		profileId: (value) => filterInArray(downloads.table.profileId, parseIdList(value)),
+		status: (value) => filterEquals(downloads.table.status, value),
+		from: (value) => gte(downloads.table.createdAt, parseDateBound(value, "from")),
+		to: (value) => lte(downloads.table.createdAt, parseDateBound(value, "to")),
+	},
+	orderBy: {
+		createdAt: downloads.table.createdAt,
+		updatedAt: downloads.table.updatedAt,
+		status: downloads.table.status,
+	},
+	defaults: DOWNLOAD_SORT_DEFAULTS,
+};
 
 /** Downloads of one profile in one state — `processing` runs now, `pending` waits for a slot. */
 async function countByProfileAndStatus(profileId: string, status: DownloadStatus): Promise<number> {
@@ -44,32 +83,31 @@ const overrides = {
 			.limit(limit);
 	},
 
-	/** One page of every profile's downloads, newest first, narrowed to one status when asked; `total` counts the same filter. */
-	async findPage({
-		status,
-		limit,
-		offset,
-	}: {
-		status?: DownloadStatus | undefined;
-		limit: number;
-		offset: number;
-	}): Promise<{ data: DownloadRow[]; total: number }> {
-		const where = status ? eq(downloads.table.status, status) : undefined;
+	/** One page of every profile's downloads; the page and its COUNT share the same SQL filter. */
+	async findPage(
+		query: DownloadJobFilters & Pick<AdminDownloadJobsQuery, "sortBy" | "sortOrder"> & { limit: number; offset: number },
+	): Promise<{ data: DownloadRow[]; total: number }> {
+		const where = buildWhereConditions(query, downloadJobQueryMap.filters);
+		const sortBy = query.sortBy ?? DOWNLOAD_SORT_DEFAULTS.sortBy;
+		const sortOrder = query.sortOrder ?? DOWNLOAD_SORT_DEFAULTS.sortOrder;
 
 		return await downloads.findOffsetPage({
 			where,
-			orderBy: desc(downloads.table.createdAt),
-			limit,
-			offset,
+			orderBy: applySorting(downloadJobQueryMap.orderBy[sortBy], sortOrder),
+			limit: query.limit,
+			offset: query.offset,
+			tiebreakerOrder: sortOrder,
 		});
 	},
 
-	/** Downloads per status across every profile, for the admin overview's counters. */
-	async countByStatus(): Promise<Record<DownloadStatus, number>> {
+	/** Downloads per status across every profile for the current non-status filters (a facet excludes its own filter). */
+	async countByStatus(filters?: DownloadJobFilters): Promise<Record<DownloadStatus, number>> {
+		const where = buildWhereConditions(filters ? { ...filters, status: undefined } : undefined, downloadJobQueryMap.filters);
 		const rows = await databaseFactory
 			.getClient()
 			.select({ status: downloads.table.status, count: count() })
 			.from(downloads.table)
+			.where(where)
 			.groupBy(downloads.table.status);
 		const counts: Record<DownloadStatus, number> = { pending: 0, processing: 0, completed: 0, failed: 0, cancelled: 0 };
 		for (const row of rows) counts[row.status] = row.count;

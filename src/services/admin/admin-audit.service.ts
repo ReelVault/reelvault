@@ -1,5 +1,14 @@
-import type { AdminAuditEntry, AdminAuditOptions, AdminAuditPage, AdminAuditSummary, FieldsQuery, Logger } from "@reelvault/sdk/common";
+import type {
+	AdminAuditEntry,
+	AdminAuditOptions,
+	AdminAuditPage,
+	AdminAuditSummary,
+	FieldsQuery,
+	Logger,
+	PaginationQuery,
+} from "@reelvault/sdk/common";
 import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import {
 	type AdminAuditFilters,
 	type AdminAuditInsert,
@@ -14,7 +23,7 @@ import { safeParseJson } from "@/utils/json.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { detachCatching } from "@/utils/promise.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
-import { formatDateOnly } from "@/utils/time.utils";
+import { assertDateRange, formatDateOnly } from "@/utils/time.utils";
 import type { AdminAuditContext, AdminAuditRecord } from "./audit-context.types";
 
 /** Largest audit export; a wider one is refused, so an export never silently drops entries. */
@@ -104,14 +113,20 @@ export const adminAuditService = {
 		});
 	},
 
-	async getAll(query: AdminAuditQuery): Promise<AdminAuditPage> {
+	async getAll(query: AdminAuditQuery & PaginationQuery): Promise<AdminAuditPage> {
 		return await runSafely(adminAuditService, "getAll", async () => {
+			assertDateRange(query.from, query.to);
+
 			const pagination = resolvePageParams(query, { defaultLimit: 50 });
 			const result = await adminAuditRepository.findMany({ ...query, page: pagination.page, limit: pagination.limit });
+			const fields = parseFields({ fields: query.fields });
+
+			const meta = buildAdminPagination({ total: result.total, page: pagination.page, limit: pagination.limit });
 
 			return {
-				...buildAdminPagination({ total: result.total, page: pagination.page, limit: pagination.limit }),
-				data: result.data.map(toAuditEntry),
+				...meta,
+				hasMore: meta.page < meta.totalPages,
+				data: result.data.map((entry) => applyFields(toAuditEntry(entry), fields)),
 			};
 		});
 	},
@@ -124,6 +139,7 @@ export const adminAuditService = {
 	/** The entries matching the filters, as CSV or JSON Lines; an export past the cap is refused. */
 	exportEntries(query: AdminAuditQuery & { format?: "csv" | "jsonl" | undefined }) {
 		return runSafely(adminAuditService, "exportEntries", async () => {
+			assertDateRange(query.from, query.to);
 			const { format = "csv", ...filters } = query;
 			const result = await adminAuditRepository.findMany({ ...filters, page: 1, limit: AUDIT_EXPORT_MAX_ENTRIES + 1 });
 			if (result.data.length > AUDIT_EXPORT_MAX_ENTRIES) {
