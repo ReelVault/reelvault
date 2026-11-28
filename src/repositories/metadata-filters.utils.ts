@@ -237,7 +237,7 @@ function watchedStatusNotExists(baseWhere: SQL[]): SQL {
  * the query string. watched = any file fully watched; in_progress = started
  * but not finished; unwatched = no playback progress at all for this title.
  */
-function buildWatchedStatusFilter(filter: ProfileScopedStatusFilter): SQL | undefined {
+export function buildWatchedStatusFilter(filter: ProfileScopedStatusFilter): SQL | undefined {
 	const { profileId, status } = filter;
 
 	const baseWhere = [eq(schema.mediaFiles.metadataId, schema.metadata.id), eq(schema.playbackProgress.profileId, profileId)];
@@ -279,7 +279,7 @@ function userRatingNotExists(baseWhere: SQL[]): SQL {
  * Profile rating filter (user_ratings 0..2; anything above 0 counts as
  * liked). The service injects the viewer profile, as above.
  */
-function buildUserRatingFilter(filter: ProfileScopedStatusFilter): SQL | undefined {
+export function buildUserRatingFilter(filter: ProfileScopedStatusFilter): SQL | undefined {
 	const { profileId } = filter;
 	const choice = filter.status;
 

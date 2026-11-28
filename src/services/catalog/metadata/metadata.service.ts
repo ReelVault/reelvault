@@ -1,6 +1,6 @@
 import { linkProvider, rematch } from "./providers/provider-link.service";
 import { getImageOptions, refreshImages, refreshImagesMany, selectImage, uploadImage } from "./records/images.service";
-import { getAll, getById, getDetailsView, getRootsById, getSimilar, getStatuses, searchGlobal } from "./records/reads.reader";
+import { getAll, getById, getDetailsView, getFacets, getRootsById, getSimilar, getStatuses, searchGlobal } from "./records/reads.reader";
 import { deleteMany, deleteOne, deleteOrphans } from "./records/remove.service";
 import { create, mergeMetadata, update } from "./records/writes.writer";
 
@@ -17,6 +17,7 @@ export const metadataService = {
 	getStatuses,
 	searchGlobal,
 	getAll,
+	getFacets,
 	getById,
 	/** The flat metadata row without relation queries, for composite views that only carry the root row. */
 	getRootsById,

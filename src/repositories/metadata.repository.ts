@@ -6,6 +6,7 @@ import {
 	findMediaFileCleanupData,
 	findOrphanIds,
 } from "./metadata/cleanup.writer";
+import { readMetadataFacets } from "./metadata/facets.reader";
 import {
 	findById,
 	findByIdForRead,
@@ -77,6 +78,7 @@ const overrides = {
 	deleteRatings: metadataRatings.delete,
 
 	findDistinctStatuses,
+	findFacets: readMetadataFacets,
 	findIdsPage,
 	findMany,
 	findManyWithCursor,

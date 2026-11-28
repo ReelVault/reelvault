@@ -160,7 +160,7 @@ function usesCreatedAtCursorOrdering(
  * every key independently. Encode the mode into the value before building the
  * where so `genreMode=all` cannot add an independent condition of its own.
  */
-function applyGenreMode(filters: MetadataRepositoryFilters | undefined): MetadataRepositoryFilters | undefined {
+export function applyGenreMode(filters: MetadataRepositoryFilters | undefined): MetadataRepositoryFilters | undefined {
 	if (filters?.genreMode !== "all" || typeof filters.genreIds !== "string") return filters;
 
 	return { ...filters, genreIds: { ids: filters.genreIds, mode: "all" }, genreMode: undefined };

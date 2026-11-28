@@ -4,6 +4,7 @@ import {
 	BulkRefreshBodySchema,
 	BulkRefreshResultSchema,
 	CreateMetadataSchema,
+	FacetResultsSchema,
 	GlobalSearchResponseSchema,
 	LinkMetadataProviderSchema,
 	MetadataDetailsViewResponseSchema,
@@ -45,6 +46,20 @@ const GlobalSearchQuerySchema = t.Object({
 	limit: t.Optional(ClampedNumeric(1, 20)),
 });
 
+/**
+ * List filters plus the bounded facet list. The names themselves are checked by the
+ * service: SDK `NameListSchema` makes TypeBox throw a transform-decode error (a 500)
+ * for an invalid name instead of a validation error, so only the shape lives here.
+ */
+const MetadataFacetsQuerySchema = t.Composite([
+	MetadataFiltersSchema,
+	t.Object({
+		facets: t.Optional(
+			t.Union([t.String({ minLength: 1, maxLength: 649 }), t.Array(t.String({ minLength: 1, maxLength: 64 }), { maxItems: 10 })]),
+		),
+	}),
+]);
+
 export const metadataRoutes = new Elysia({
 	prefix: "/metadata",
 	tags: ["Metadata"],
@@ -67,6 +82,15 @@ export const metadataRoutes = new Elysia({
 		...cached({ maxAge: 60, private: true }),
 		detail: {
 			description: "Retrieve a paginated list of metadata entries for movies and TV shows with advanced filtering.",
+		},
+	})
+	.get("/facets", async ({ query, profile }) => await metadataService.getFacets(query, profile?.id), {
+		query: MetadataFacetsQuerySchema,
+		response: { ...ROUTE_ERRORS.VALIDATED, 200: FacetResultsSchema },
+		...cached({ maxAge: 60, private: true }),
+		detail: {
+			description:
+				"Count titles per facet value for the supplied filters. Each facet ignores its own filter; watched and rating counts use the active profile.",
 		},
 	})
 	.get("/statuses", async () => await metadataService.getStatuses(), {

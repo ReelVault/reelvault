@@ -1,6 +1,8 @@
 import type {
 	CursorPaginatedResponse,
 	CursorPaginationQuery,
+	FacetQuery,
+	FacetResults,
 	FieldsQuery,
 	MetadataDetailsViewResponse,
 	MetadataFilters,
@@ -15,6 +17,7 @@ import type {
 import type { SmartPlay } from "@/modules/streaming/streaming.types";
 import { episodesRepository } from "@/repositories/episodes.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
+import { METADATA_FACET_NAMES, type MetadataFacetName } from "@/repositories/metadata/facets.reader";
 import { type MetadataRootRow, metadataRepository } from "@/repositories/metadata.repository";
 import type { ProfileScopedBooleanFilter, ProfileScopedDateFilter, ProfileScopedStatusFilter } from "@/repositories/metadata-filters.utils";
 import { searchGlobal as searchGlobalIndex } from "@/repositories/metadata-search.reader";
@@ -27,7 +30,7 @@ import { metadataActions, type ResourceActionContext, withActions } from "@/serv
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
 import { groupBy } from "@/utils/array.utils";
-import { assertFound, errorMessage } from "@/utils/domain.errors";
+import { assertFound, DomainError, errorMessage } from "@/utils/domain.errors";
 import { clamp } from "@/utils/math.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { coerceBoolean } from "@/utils/type.utils";
@@ -97,6 +100,82 @@ export async function getAll<F extends string>(
 		});
 	});
 }
+
+const DEFAULT_FACETS: readonly MetadataFacetName[] = ["genre", "decade", "library", "watched", "rating", "hasPoster"];
+const MAX_FACETS = 10;
+
+const FACET_NAME_STRINGS: readonly string[] = METADATA_FACET_NAMES;
+
+function isFacetName(value: string): value is MetadataFacetName {
+	return FACET_NAME_STRINGS.includes(value);
+}
+
+function normalizeFacets(value: FacetQuery["facets"]): MetadataFacetName[] {
+	let supplied: string[] | undefined;
+	if (Array.isArray(value)) {
+		supplied = value;
+	} else if (value) {
+		supplied = value
+			.split(",")
+			.map((name) => name.trim())
+			.filter((name) => name.length > 0);
+	}
+	const requested = supplied ?? [...DEFAULT_FACETS];
+	if (requested.length > MAX_FACETS) {
+		throw new DomainError("validation", "Too many facets requested", {
+			code: "validation.too_many_facets",
+			params: { max: MAX_FACETS },
+		});
+	}
+
+	const names: MetadataFacetName[] = [];
+	for (const name of requested) {
+		if (!isFacetName(name)) {
+			throw new DomainError("validation", "Unknown facet", { code: "validation.invalid_facet", params: { facet: name } });
+		}
+		names.push(name);
+	}
+
+	return names;
+}
+
+/** Counts for the requested facets, each over every list filter except its own. */
+export async function getFacets(query?: MetadataFilters & FacetQuery, viewerProfileId?: string): Promise<FacetResults> {
+	return await runSafely(metadataLog, "getFacets", async () => {
+		const facets = normalizeFacets(query?.facets);
+		const {
+			watchedStatus: _clientWatchedStatus,
+			userRating: _clientUserRating,
+			watchlist: _clientWatchlist,
+			lastWatchedFrom: _clientLastWatchedFrom,
+			lastWatchedTo: _clientLastWatchedTo,
+			facets: _clientFacets,
+			...clientFilters
+		} = query ?? {};
+		const watchedStatus = composeProfileScopedFilter(viewerProfileId, query?.watchedStatus);
+		const userRating = composeProfileScopedFilter(viewerProfileId, query?.userRating);
+		const inWatchlist = composeProfileScopedBoolean(viewerProfileId, query?.watchlist);
+		const lastWatchedFrom = composeProfileScopedDate(viewerProfileId, query?.lastWatchedFrom);
+		const lastWatchedTo = composeProfileScopedDate(viewerProfileId, query?.lastWatchedTo);
+
+		return await metadataRepository.findFacets(
+			{
+				...clientFilters,
+				hasMediaFiles: query?.hasMediaFiles ?? true,
+				viewerProfileId,
+				...(watchedStatus ? { watchedStatus } : {}),
+				...(userRating ? { userRating } : {}),
+				...(inWatchlist ? { watchlist: inWatchlist } : {}),
+				...(lastWatchedFrom ? { lastWatchedFrom } : {}),
+				...(lastWatchedTo ? { lastWatchedTo } : {}),
+			},
+			facets,
+			viewerProfileId,
+		);
+	});
+}
+
+export { METADATA_FACET_NAMES };
 
 export async function getById<F extends string>(
 	metadataId: string,
