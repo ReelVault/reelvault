@@ -30,7 +30,14 @@ import {
 	findPendingWorkerIds,
 	listItems,
 } from "./worker-jobs/intake.repository";
-import { countTerminalJobs, getStats, purgeTerminalJobs, trim, trimMany } from "./worker-jobs/maintenance.writer";
+import {
+	countTerminalJobs,
+	getOldestPendingCreatedAt,
+	getStats,
+	purgeTerminalJobs,
+	trim,
+	trimMany,
+} from "./worker-jobs/maintenance.writer";
 import type { WorkerItemStats } from "./worker-jobs/shared.types";
 
 export type { ActiveWorkerItem, WorkerItem, WorkerItemSummary } from "./worker-jobs/shared.types";
@@ -49,6 +56,11 @@ class WorkerJobRepository {
 		ttlMs: 5_000,
 		maxSize: 1,
 		name: "worker-job-stats",
+	});
+	private readonly oldestPendingCache = new MemoryCache<Date | null>({
+		ttlMs: 5_000,
+		maxSize: 1,
+		name: "worker-oldest-pending",
 	});
 
 	readonly enqueue = enqueue;
@@ -76,6 +88,12 @@ class WorkerJobRepository {
 	readonly cancelAllPending = cancelAllPending;
 	readonly cancelAllRunning = cancelAllRunning;
 	readonly getStats = () => getStats(this.statsCache);
+	readonly getOldestPendingCreatedAt = () => getOldestPendingCreatedAt(this.oldestPendingCache);
+	/** Drops the two scrape caches after a test seeds jobs or a caller changes queue state directly. */
+	clearStatsCache(): void {
+		this.statsCache.clear();
+		this.oldestPendingCache.clear();
+	}
 	readonly recoverOrphanedRunning = recoverOrphanedRunning;
 	readonly trim = trim;
 	readonly trimMany = trimMany;

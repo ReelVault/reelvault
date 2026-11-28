@@ -1,0 +1,142 @@
+import { env } from "@/config/env.config";
+import { serverConfig } from "@/config/server/server.config";
+import { systemResourcesService } from "@/config/system-resources.service";
+import { API_CONTRACT_VERSION, SERVER_VERSION } from "@/config/version.constants";
+import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
+import { adminStatsRepository } from "@/repositories/admin-stats.repository";
+import { librariesRepository } from "@/repositories/libraries.repository";
+import { workerJobRepository } from "@/repositories/worker.repository";
+import type { WorkerItemStats } from "@/repositories/worker-jobs/shared.types";
+import { databaseBackupService } from "@/services/admin/database-backup.service";
+import { createLogger } from "@/utils/logger.utils";
+
+const logger = createLogger("MetricsService");
+const LABEL_ESCAPE_PATTERN = /[\\"\n]/g;
+
+/** One scrape must not fail because a single source is unavailable; that source is simply omitted. */
+async function read<T>(source: string, load: () => Promise<T>, fallback?: T): Promise<T | undefined> {
+	try {
+		return await load();
+	} catch (error) {
+		logger.warn("Metrics source unavailable", { source, error });
+
+		return fallback;
+	}
+}
+
+function escapeLabelValue(value: string): string {
+	return value.replaceAll(LABEL_ESCAPE_PATTERN, (character) => {
+		if (character === "\n") return String.raw`\n`;
+		if (character === '"') return `${String.raw`\\`}"`;
+
+		return String.raw`\\`;
+	});
+}
+
+function formatLabels(labels: Record<string, string>): string {
+	const entries = Object.entries(labels);
+	if (entries.length === 0) return "";
+
+	return `{${entries.map(([name, value]) => `${name}="${escapeLabelValue(value)}"`).join(",")}}`;
+}
+
+/** Every series carries its own HELP/TYPE pair, as Prometheus text format requires. */
+function gauge(name: string, help: string, value: number, labels: Record<string, string> = {}): string {
+	const number = Number.isFinite(value) ? String(value) : "0";
+
+	return `# HELP ${name} ${help}\n# TYPE ${name} gauge\n${name}${formatLabels(labels)} ${number}\n`;
+}
+
+function ageSeconds(timestamp: number, now: number): number {
+	return Math.max(0, Math.round((now - timestamp) / 1000));
+}
+
+function countByStatus(rows: readonly WorkerItemStats[], status: WorkerItemStats["status"]): number {
+	let total = 0;
+	for (const row of rows) {
+		if (row.status === status) total += row.count;
+	}
+
+	return total;
+}
+
+/** Renders the Prometheus exposition for the counters this server maintains already. */
+export const metricsService = {
+	async render(): Promise<string> {
+		const now = Date.now();
+		const memory = process.memoryUsage();
+		const activeStreams = streamingManager.getActiveSessions();
+		const streamCapacity = serverConfig.stream.maxSessions;
+
+		const [libraryCount, mediaStats, metadataStats, workerRows, oldestPending, backups] = await Promise.all([
+			read("libraries", async () => await librariesRepository.count()),
+			read("media stats", async () => await adminStatsRepository.getMediaStats()),
+			read("metadata stats", async () => await adminStatsRepository.getMetadataStats()),
+			read("worker stats", async () => await workerJobRepository.getStats(), [] as WorkerItemStats[]),
+			read("oldest pending job", async () => await workerJobRepository.getOldestPendingCreatedAt()),
+			read("backups", async () => await databaseBackupService.listBackups(), []),
+		]);
+
+		const lines = [
+			gauge("reelvault_process_uptime_seconds", "Seconds since the server process started.", process.uptime()),
+			gauge("reelvault_process_resident_memory_bytes", "Resident set size of the server process.", memory.rss),
+			gauge("reelvault_process_heap_used_bytes", "Used V8 heap of the server process.", memory.heapUsed),
+			gauge("reelvault_process_heap_total_bytes", "Total V8 heap of the server process.", memory.heapTotal),
+			gauge("reelvault_process_cpu_cores", "CPU cores available to the server process.", systemResourcesService.detectAvailableCores()),
+			gauge("reelvault_streams_active", "Playback streams attached right now.", activeStreams),
+			gauge("reelvault_streams_capacity", "Configured maximum number of concurrent playback streams.", streamCapacity),
+		];
+
+		if (libraryCount !== undefined) {
+			lines.push(gauge("reelvault_libraries_total", "Configured media libraries.", libraryCount));
+		}
+		if (mediaStats !== undefined) {
+			lines.push(
+				gauge("reelvault_media_files_total", "Media files counted by the maintained catalog summary.", mediaStats.totalFiles ?? 0),
+			);
+		}
+		if (metadataStats !== undefined) {
+			lines.push(gauge("reelvault_metadata_total", "Metadata records in the catalog.", metadataStats.totalCount ?? 0));
+		}
+
+		const queueRows = workerRows ?? [];
+		lines.push(
+			gauge("reelvault_worker_queue_pending", "Worker jobs waiting for a slot.", countByStatus(queueRows, "pending")),
+			gauge("reelvault_worker_queue_running", "Worker jobs currently running.", countByStatus(queueRows, "running")),
+			gauge("reelvault_worker_queue_failed", "Worker jobs in the failed state.", countByStatus(queueRows, "failed")),
+		);
+		if (oldestPending !== undefined) {
+			lines.push(
+				gauge(
+					"reelvault_worker_queue_oldest_pending_age_seconds",
+					"Age of the oldest worker job still waiting for a slot.",
+					ageSeconds(oldestPending.getTime(), now),
+				),
+			);
+		}
+
+		const latestBackup = backups?.[0];
+		if (latestBackup) {
+			const createdAt = Date.parse(latestBackup.createdAt);
+			if (Number.isFinite(createdAt)) {
+				lines.push(
+					gauge("reelvault_last_backup_timestamp_seconds", "Creation time of the most recent database backup.", createdAt / 1000),
+					gauge("reelvault_last_backup_age_seconds", "Age of the most recent database backup.", ageSeconds(createdAt, now)),
+					gauge("reelvault_last_backup_status", "Manifest status of the most recent database backup.", 1, {
+						status: latestBackup.manifestStatus,
+					}),
+				);
+			}
+		}
+
+		lines.push(
+			gauge("reelvault_build_info", "Build and contract version of the running server.", 1, {
+				version: SERVER_VERSION,
+				api_contract_version: API_CONTRACT_VERSION,
+				environment: env.NODE_ENV,
+			}),
+		);
+
+		return lines.join("");
+	},
+};

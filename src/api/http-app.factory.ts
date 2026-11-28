@@ -11,6 +11,7 @@ import { requestLoggerMiddleware } from "./middleware/request-logger.middleware"
 import { responseCacheMiddleware } from "./middleware/response-cache.middleware";
 import { securityHeadersMiddleware } from "./middleware/security.middleware";
 import { apiRouter } from "./routes/api.routes";
+import { metricsRoutes } from "./routes/metrics.routes";
 import { webStaticPlugin } from "./web/web-static.plugin";
 
 interface HttpListenOptions {
@@ -71,6 +72,8 @@ export function createHttpApp(): HttpApp {
 		.use(clientIpMiddleware)
 		.use(rateLimitMiddleware)
 		.use(apiRouter)
+		// Root-level scrape path before the SPA wildcard; scrapers need no /v1 prefix.
+		.use(metricsRoutes)
 		// After the API router: the wildcard serves the bundled web UI without ever
 		// shadowing /v1 or /openapi (API paths yield to keep the JSON 404 envelope).
 		.use(webStaticPlugin);

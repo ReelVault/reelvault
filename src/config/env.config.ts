@@ -225,6 +225,9 @@ const envSchema = Type.Object({
 	// persists it when absent). Explicit values must still be long enough.
 	SETUP_TOKEN: optional(Type.String({ minLength: 16 })),
 	BETTER_AUTH_SECRET: Type.String({ minLength: 16 }),
+	// Optional machine credential for GET /metrics. Unset means only an admin
+	// session can scrape; a configured token is accepted as `Bearer <value>`.
+	METRICS_TOKEN: optional(Type.String({ minLength: 16 })),
 });
 
 /** One line per invalid variable — a raw schema error dump is unreadable for someone editing a .env file. */

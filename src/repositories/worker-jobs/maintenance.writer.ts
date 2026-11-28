@@ -1,4 +1,4 @@
-import { and, count, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, min, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { MemoryCache } from "@/utils/memory.cache";
 import {
@@ -21,6 +21,25 @@ export async function getStats(cache: MemoryCache<WorkerItemStats[]>): Promise<W
 			.from(items)
 			.groupBy(items.workerId, items.status);
 	});
+}
+
+/**
+ * Oldest enqueue time still waiting in the queue. `worker_jobs_status_created_idx`
+ * serves the MIN aggregate without a scan, and the caller caches the result with
+ * the queue counters so a scrape does not repeat the read.
+ */
+export async function getOldestPendingCreatedAt(cache: MemoryCache<Date | null>): Promise<Date | undefined> {
+	const createdAt = await cache.getOrSet("oldest-pending", async () => {
+		const rows = await databaseFactory
+			.getClient()
+			.select({ oldest: min(items.createdAt) })
+			.from(items)
+			.where(eq(items.status, "pending"));
+
+		return rows[0]?.oldest ?? null;
+	});
+
+	return createdAt ?? undefined;
 }
 
 export async function trim(workerId: string, status: WorkerItemStatus, keepCount: number): Promise<number> {
