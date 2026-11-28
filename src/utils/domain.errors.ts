@@ -151,7 +151,7 @@ export function assertPresent<T>(value: T | null | undefined, message: string): 
 	if (isNullish(value)) throw new DomainError("internal", message);
 }
 
-const ERROR_CODE_PATTERN = /^[a-z][a-z0-9_.]{0,63}$/;
+export const ERROR_CODE_PATTERN = /^[a-z][a-z0-9_.]{0,63}$/;
 
 /**
  * The code a failure is recorded and reported with: a domain error keeps its own code, anything else gets

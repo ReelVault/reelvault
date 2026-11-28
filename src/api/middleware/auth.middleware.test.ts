@@ -112,7 +112,7 @@ test("a state-changing request carrying a session cookie is refused from an untr
 	);
 
 	expect(response.status).toBe(403);
-	expect(await response.json()).toEqual({ statusCode: 403, code: "auth.origin_denied" });
+	expect(await response.json()).toMatchObject({ statusCode: 403, code: "auth.origin_denied" });
 });
 
 test("a state-changing request carrying a session cookie is accepted from a trusted or absent origin", async () => {
@@ -280,7 +280,7 @@ test("an API key with a foreign origin is refused before it authenticates", asyn
 	);
 
 	expect(response.status).toBe(403);
-	expect(await response.json()).toEqual({ statusCode: 403, code: "auth.origin_denied" });
+	expect(await response.json()).toMatchObject({ statusCode: 403, code: "auth.origin_denied" });
 });
 
 test("a GET API key with a foreign origin is refused as well", async () => {
@@ -291,7 +291,7 @@ test("a GET API key with a foreign origin is refused as well", async () => {
 	);
 
 	expect(response.status).toBe(403);
-	expect(await response.json()).toEqual({ statusCode: 403, code: "auth.origin_denied" });
+	expect(await response.json()).toMatchObject({ statusCode: 403, code: "auth.origin_denied" });
 });
 
 test("an origin-less API key still authenticates", async () => {

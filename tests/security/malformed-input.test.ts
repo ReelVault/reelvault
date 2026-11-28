@@ -65,7 +65,7 @@ const QUERY_STRINGS = [
 
 function isJsonError(response: Response, body: string): boolean {
 	const contentType = response.headers.get("content-type") ?? "";
-	if (!contentType.includes("application/json")) return false;
+	if (!(contentType.includes("application/json") || contentType.includes("application/problem+json"))) return false;
 	try {
 		const parsed = JSON.parse(body) as { statusCode?: unknown; code?: unknown };
 		return parsed.statusCode === response.status && typeof parsed.code === "string";

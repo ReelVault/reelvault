@@ -1,7 +1,8 @@
-import type { ApiErrorResponse } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { logRequestFailure } from "@/api/middleware/request-logger.middleware";
+import { type ApiProblemResponse, type ProblemErrorEntry, problemDetails } from "@/api/utils/problem-details.utils";
 import { DomainError, type DomainErrorCategory, definedParams } from "@/utils/domain.errors";
+import { getNormalizedPathname } from "@/utils/http.utils";
 import { isRecord } from "@/utils/type.utils";
 
 const statusByCategory: Record<DomainErrorCategory, number> = {
@@ -19,6 +20,7 @@ interface ElysiaMappedError {
 	status: number;
 	code: string;
 	details?: unknown;
+	errors?: ProblemErrorEntry[] | undefined;
 }
 
 /**
@@ -47,28 +49,47 @@ function mapElysiaError(error: unknown): ElysiaMappedError | undefined {
 	const mapped = ELYSIA_ERROR_MAP[code];
 	if (!mapped) return undefined;
 
+	const projection = mapped.hasDetails ? projectValidationError(error) : undefined;
+
 	return {
 		status: mapped.status,
 		code: mapped.code,
-		...(mapped.hasDetails ? { details: projectValidationDetails(error.all) } : {}),
+		...(projection?.details ? { details: projection.details } : {}),
+		...(projection?.errors ? { errors: projection.errors } : {}),
 	};
 }
 
+interface ValidationProjection {
+	details?: Array<{ path: string; message: string }> | undefined;
+	errors?: ProblemErrorEntry[] | undefined;
+}
+
+const LEADING_SLASH = /^\//;
+
 /**
  * Elysia's `error.all` entries include the offending `value`, which for auth
- * payloads can be a submitted password. Keep only path + message.
+ * payloads can be a submitted password. Keep only path + message, and expose
+ * the path as a problem pointer (body) or parameter name (query/header/path).
  */
-function projectValidationDetails(all: unknown): Array<{ path: string; message: string }> | undefined {
-	if (!Array.isArray(all)) return undefined;
+function projectValidationError(error: Record<string, unknown>): ValidationProjection {
+	if (!Array.isArray(error.all)) return {};
 
-	const details = all
-		.filter((entry): entry is Record<string, unknown> => isRecord(entry))
-		.map((entry) => ({
-			path: typeof entry.path === "string" ? entry.path : "",
-			message: typeof entry.message === "string" ? entry.message : "Invalid value",
-		}));
+	const source = typeof error.type === "string" ? error.type : "";
+	const details: Array<{ path: string; message: string }> = [];
+	const errors: ProblemErrorEntry[] = [];
 
-	return details.length > 0 ? details : undefined;
+	for (const entry of error.all) {
+		if (!isRecord(entry)) continue;
+
+		const path = typeof entry.path === "string" ? entry.path : "";
+		details.push({ path, message: typeof entry.message === "string" ? entry.message : "Invalid value" });
+
+		if (!path) continue;
+		if (source === "body") errors.push({ pointer: path.startsWith("/") ? path : `/${path}` });
+		else errors.push({ parameter: path.replace(LEADING_SLASH, "") });
+	}
+
+	return { details: details.length > 0 ? details : undefined, errors: errors.length > 0 ? errors : undefined };
 }
 
 /** The standard error envelope — every branch answers with the same shape. */
@@ -76,9 +97,18 @@ function errorResponse(
 	status: number,
 	code: string,
 	requestId: string | undefined,
-	extra?: { params?: Record<string, string | number | boolean | null> | undefined; details?: unknown },
-): ApiErrorResponse {
-	const response: ApiErrorResponse = { statusCode: status, code };
+	instance: string,
+	extra?: {
+		params?: Record<string, string | number | boolean | null> | undefined;
+		details?: unknown;
+		errors?: ProblemErrorEntry[] | undefined;
+	},
+): ApiProblemResponse {
+	const response: ApiProblemResponse = {
+		...problemDetails(status, code, instance, extra?.errors),
+		statusCode: status,
+		code,
+	};
 	if (extra?.params) response.params = extra.params;
 	if (extra?.details !== undefined) response.details = extra.details;
 	if (requestId) response.requestId = requestId;
@@ -86,9 +116,14 @@ function errorResponse(
 	return response;
 }
 
-export const domainErrorsMiddleware = new Elysia({ name: "DomainErrors" }).onError({ as: "global" }, ({ error, set, ...ctx }) => {
+export const domainErrorsMiddleware = new Elysia({ name: "DomainErrors" }).onError({ as: "global" }, ({ error, set, request, ...ctx }) => {
 	const requestId = "requestId" in ctx && typeof ctx.requestId === "string" ? ctx.requestId : undefined;
-	const logContext = { ...ctx, set };
+	const instance = getNormalizedPathname(request);
+	const logContext = { ...ctx, request, set };
+
+	// The body stays JSON-serialisable for existing clients; only the media type
+	// declares the RFC 9457 semantics of the added members.
+	set.headers["content-type"] = "application/problem+json";
 
 	if (error instanceof DomainError) {
 		const status = statusByCategory[error.category];
@@ -102,7 +137,7 @@ export const domainErrorsMiddleware = new Elysia({ name: "DomainErrors" }).onErr
 
 		logRequestFailure(logContext, { status, code: error.code, error });
 
-		return errorResponse(status, error.code, requestId, { params, details: error.details });
+		return errorResponse(status, error.code, requestId, instance, { params, details: error.details });
 	}
 
 	const mapped = mapElysiaError(error);
@@ -111,7 +146,7 @@ export const domainErrorsMiddleware = new Elysia({ name: "DomainErrors" }).onErr
 
 		logRequestFailure(logContext, { status: mapped.status, code: mapped.code, error });
 
-		return errorResponse(mapped.status, mapped.code, requestId, { details: mapped.details });
+		return errorResponse(mapped.status, mapped.code, requestId, instance, { details: mapped.details, errors: mapped.errors });
 	}
 
 	// Last resort: a non-domain, non-Elysia error (typically a bug inside a
@@ -121,5 +156,5 @@ export const domainErrorsMiddleware = new Elysia({ name: "DomainErrors" }).onErr
 
 	logRequestFailure(logContext, { status: 500, code: "internal", error });
 
-	return errorResponse(500, "internal", requestId);
+	return errorResponse(500, "internal", requestId, instance);
 });
