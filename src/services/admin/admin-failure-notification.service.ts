@@ -8,12 +8,21 @@ import { detachCatching } from "@/utils/promise.utils";
  * Failures an administrator must not miss:
  * - a worker job that exhausted its retries,
  * - a failed update install or rollback,
- * - a resource alert (disk/memory pressure).
+ * - a resource alert (disk/memory pressure),
+ * - a backup that fails verification or has gone stale.
  *
  * The dashboard receives these live, but only while an admin socket is open;
  * these notifications persist so the failure survives a missed window.
  */
 const DEDUP_WINDOW_MS = 6 * HOUR;
+
+/** Backups are checked on scheduler ticks, so their alerts share one stable key per condition. */
+const BACKUP_STALE_DEDUP_KEY = "backup:stale";
+export type BackupVerificationFailure = "quick_check" | "manifest";
+
+function backupVerificationDedupKey(failure: BackupVerificationFailure): string {
+	return `backup:verification:${failure}`;
+}
 
 class AdminFailureNotificationService {
 	readonly serviceName = "AdminFailureNotificationService";
@@ -55,6 +64,35 @@ class AdminFailureNotificationService {
 			data: params,
 			link: "/admin/dashboard",
 		});
+	}
+
+	/** Failed verification fires on every retry; the dedup key holds it to one alert per failure type and window. */
+	notifyBackupVerificationFailed(failure: BackupVerificationFailure, reason: string, fileName: string): void {
+		this.dispatch({
+			dedupKey: backupVerificationDedupKey(failure),
+			type: "backup_verification_failed",
+			titleKey: "notification.backup_verification_failed",
+			data: { code: "backup.verification_failed", failure, reason, fileName },
+			link: "/admin/dashboard",
+		});
+	}
+
+	/** `lastSuccessAt` is null when no verified backup has ever been recorded. */
+	notifyBackupStale(input: { lastSuccessAt: string | null; ageMs: number | null; thresholdMs: number }): void {
+		this.dispatch({
+			dedupKey: BACKUP_STALE_DEDUP_KEY,
+			type: "backup_stale",
+			titleKey: "notification.backup_stale",
+			data: { code: "backup.stale", ...input },
+			link: "/admin/dashboard",
+		});
+	}
+
+	/** A verified backup ends the current alert window; the next failure must be reported again. */
+	clearBackupAlerts(): void {
+		for (const key of this.recentFailures.keys()) {
+			if (key.startsWith("backup:")) this.recentFailures.delete(key);
+		}
 	}
 
 	private dispatch(entry: { dedupKey: string; type: string; titleKey: string; data: Record<string, unknown>; link: string }): void {

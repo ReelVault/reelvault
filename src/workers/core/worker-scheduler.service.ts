@@ -12,6 +12,7 @@ import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { workerJobRepository } from "@/repositories/worker.repository";
 import { workerSchedulesRepository } from "@/repositories/worker-schedules.repository";
+import { backupAlertService } from "@/services/admin/backup-alert.service";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
@@ -168,7 +169,20 @@ export class WorkerSchedulerService {
 			deadlineUpdates.push({ workerId: entry.def.id, nextRunAt: this.nextRunFor(entry.def, now) });
 		}
 
-		await workerSchedulesRepository.setNextRunAtMany(deadlineUpdates);
+		await Promise.all([
+			workerSchedulesRepository.setNextRunAtMany(deadlineUpdates),
+			this.checkBackupStale(now, scheduleRows.get("database-backup")?.isEnabled !== false),
+		]);
+	}
+
+	/** One cheap check per minute; the alert itself deduplicates across ticks. */
+	private async checkBackupStale(now: Date, isEnabled: boolean): Promise<void> {
+		if (!isEnabled) return;
+		try {
+			await backupAlertService.checkStale(now, this.getTriggersForWorker("database-backup"));
+		} catch (error) {
+			this.logger.warn("Backup staleness check failed", { error });
+		}
 	}
 
 	/** Returns true when the trigger is handled (enqueued or already active) and false on failure. */

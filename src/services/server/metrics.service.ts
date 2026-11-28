@@ -129,6 +129,30 @@ export const metricsService = {
 			}
 		}
 
+		// The backup worker's own view: cheaper than reading backup files on every scrape.
+		const heartbeat = databaseBackupService.getHeartbeat();
+		if (heartbeat.lastRunAt !== null) {
+			const lastRunAt = Date.parse(heartbeat.lastRunAt);
+			if (Number.isFinite(lastRunAt)) {
+				lines.push(
+					gauge("reelvault_backup_worker_last_run_timestamp_seconds", "Last database backup worker run.", lastRunAt / 1000),
+					gauge("reelvault_backup_worker_heartbeat_age_seconds", "Age of the last database backup worker run.", ageSeconds(lastRunAt, now)),
+				);
+			}
+		}
+		if (heartbeat.lastSuccessAt !== null) {
+			const lastSuccessAt = Date.parse(heartbeat.lastSuccessAt);
+			if (Number.isFinite(lastSuccessAt)) {
+				lines.push(
+					gauge(
+						"reelvault_backup_worker_last_success_timestamp_seconds",
+						"Last verified database backup worker run.",
+						lastSuccessAt / 1000,
+					),
+				);
+			}
+		}
+
 		lines.push(
 			gauge("reelvault_build_info", "Build and contract version of the running server.", 1, {
 				version: SERVER_VERSION,

@@ -11,6 +11,7 @@ import { createLogger } from "@/utils/logger.utils";
 import { resolveConfinedRealPath } from "@/utils/path.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
+import { adminFailureNotificationService, type BackupVerificationFailure } from "./admin-failure-notification.service";
 import { resolveConfinedPath } from "./admin-files.utils";
 import {
 	type AdminBackupWithManifest,
@@ -33,15 +34,30 @@ function backupTimestamp(now: Date): string {
 		.replace("Z", "");
 }
 
+/** In-memory heartbeat: the worker's own view of its latest run, kept cheap enough for every metrics scrape. */
+export interface BackupWorkerHeartbeat {
+	lastRunAt: string | null;
+	lastSuccessAt: string | null;
+	lastFailureAt: string | null;
+}
+
 class DatabaseBackupService {
 	readonly serviceName = "DatabaseBackupService";
 	readonly logger = createLogger("DatabaseBackupService");
+
+	private heartbeat: BackupWorkerHeartbeat = { lastRunAt: null, lastSuccessAt: null, lastFailureAt: null };
+
+	/** Last run and last verified success, as observed by this process. */
+	getHeartbeat(): BackupWorkerHeartbeat {
+		return { ...this.heartbeat };
+	}
 
 	async createBackup(): Promise<AdminBackupWithManifest> {
 		return await runSafely(this, "createBackup", async () => {
 			await createDirectory(serverConfig.paths.backups);
 
 			const now = new Date();
+			this.heartbeat = { ...this.heartbeat, lastRunAt: now.toISOString() };
 			const fileName = `reelvault_backup_${backupTimestamp(now)}.sqlite`;
 			const filePath = join(serverConfig.paths.backups, fileName);
 
@@ -64,12 +80,35 @@ class DatabaseBackupService {
 				manifestStatus: "valid",
 			};
 
+			// A backup counts only once SQLite reads it cleanly and its sidecar still describes the bytes.
+			await this.verifyBackup(filePath, fileName);
+
 			this.logger.info("Database backup created successfully", { fileName, sizeBytes: manifest.sizeBytes });
 
 			// Rotate old backups
 			await this.rotateBackups();
 
+			this.heartbeat = { lastRunAt: now.toISOString(), lastSuccessAt: new Date().toISOString(), lastFailureAt: null };
+			adminFailureNotificationService.clearBackupAlerts();
+
 			return backup;
+		});
+	}
+
+	private async verifyBackup(filePath: string, fileName: string): Promise<void> {
+		const quickCheckOk = databaseMaintenanceRepository.verifyBackupFile(filePath);
+		const inspection = await inspectBackupManifest(filePath);
+		if (quickCheckOk && inspection.status === "valid") return;
+
+		const failure: BackupVerificationFailure = quickCheckOk ? "manifest" : "quick_check";
+		const reason = quickCheckOk ? (inspection.reason ?? "invalid_manifest") : "quick_check";
+		this.heartbeat = { ...this.heartbeat, lastFailureAt: new Date().toISOString() };
+		adminFailureNotificationService.notifyBackupVerificationFailed(failure, reason, fileName);
+		await Promise.all([deleteFile(filePath), deleteFile(backupManifestPath(filePath))]);
+
+		throw new DomainError("internal", "Database backup failed verification", {
+			code: "backup.verification_failed",
+			params: { fileName, failure },
 		});
 	}
 

@@ -13,6 +13,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { rebuildMediaStats } from "@/repositories/media-stats.repository";
 import { workerJobRepository } from "@/repositories/worker.repository";
+import { databaseBackupService } from "@/services/admin/database-backup.service";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { stubSignedInSession } from "../../../tests/helpers/better-auth-session.helper";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
@@ -137,6 +138,13 @@ test("reports seeded catalog, stream, worker and backup values", async () => {
 	]);
 	stubs.push(stubMethod(streamingManager, "getActiveSessions", () => 2));
 	stubs.push(stubMethod(systemResourcesService, "detectAvailableCores", () => 4));
+	stubs.push(
+		stubMethod(databaseBackupService, "getHeartbeat", () => ({
+			lastRunAt: new Date(NOW - 60_000).toISOString(),
+			lastSuccessAt: new Date(NOW - 120_000).toISOString(),
+			lastFailureAt: null,
+		})),
+	);
 	systemSettingsStore.setParsedRuntimeValue("stream.maxSessions", 7);
 
 	await seedLegacyBackup("reelvault_backup_probe.sqlite", new Date(NOW - 7_200_000));
@@ -158,6 +166,9 @@ test("reports seeded catalog, stream, worker and backup values", async () => {
 	expect(body).toContain(`reelvault_last_backup_timestamp_seconds ${(NOW - 7_200_000) / 1000}\n`);
 	expect(body).toContain("reelvault_last_backup_age_seconds 7200\n");
 	expect(body).toContain('reelvault_last_backup_status{status="legacy"} 1\n');
+	expect(body).toContain(`reelvault_backup_worker_last_run_timestamp_seconds ${(NOW - 60_000) / 1000}\n`);
+	expect(body).toContain(`reelvault_backup_worker_last_success_timestamp_seconds ${(NOW - 120_000) / 1000}\n`);
+	expect(body).toContain("reelvault_backup_worker_heartbeat_age_seconds 60\n");
 	expect(body).toMatch(BUILD_INFO_LINE);
 	expect(body).not.toContain("reelvault_backup_probe.sqlite");
 	expect(body).not.toContain(backupDir);
