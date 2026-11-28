@@ -9,7 +9,7 @@ import type {
 	SubtitleType,
 	UpdateSubtitleRequest,
 } from "@reelvault/sdk/common";
-import { and, eq, isNull, type SQL, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -87,6 +87,17 @@ const overrides = {
 		const rows = await databaseFactory.getClient().select({ id: schema.subtitles.id }).from(schema.subtitles);
 
 		return new Set(rows.map((row) => row.id));
+	},
+
+	/** File-backed subtitle paths, so a sidecar with a subtitle row is never reported as an orphan. */
+	async findAllFilePaths(): Promise<Set<string>> {
+		const rows = await databaseFactory
+			.getClient()
+			.select({ filePath: schema.subtitles.filePath })
+			.from(schema.subtitles)
+			.where(isNotNull(schema.subtitles.filePath));
+
+		return new Set(rows.flatMap((row) => (row.filePath === null ? [] : [row.filePath])));
 	},
 
 	async createAndRead(body: CreateSubtitleRequest, type: SubtitleType) {

@@ -32,6 +32,7 @@ import {
 	findStatsByLibraryIdPage,
 	ping,
 	scanAllIdentities,
+	scanAllStoragePaths,
 } from "./media-files/queries.reader";
 import {
 	type MediaFileAuditRow,
@@ -100,6 +101,7 @@ const overrides = {
 	findMany,
 	findRootsByMetadataId,
 	scanAllIdentities,
+	scanAllStoragePaths,
 	findIdentity,
 	findIdentitiesByIds,
 	findByPrimaryId,

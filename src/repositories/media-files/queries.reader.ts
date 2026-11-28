@@ -91,6 +91,27 @@ export async function findRootsByMetadataId(metadataId: string): Promise<Array<t
 	return await mediaFiles.selectMany({ where: eq(schema.mediaFiles.metadataId, metadataId) });
 }
 
+/**
+ * Streams the two columns a filesystem sweep needs (path and owning library)
+ * page-by-page, so a report never materializes the whole media table at once.
+ */
+export async function scanAllStoragePaths(
+	onPage: (rows: Array<{ filePath: string; libraryId: string }>) => Promise<void> | void,
+): Promise<number> {
+	return await collectKeysetPages({
+		pageSize: AUDIT_ROW_PAGE_SIZE,
+		fetchPage: (cursor) =>
+			databaseFactory
+				.getClient()
+				.select({ id: schema.mediaFiles.id, filePath: schema.mediaFiles.filePath, libraryId: schema.mediaFiles.libraryId })
+				.from(schema.mediaFiles)
+				.where(cursor ? gt(schema.mediaFiles.id, cursor) : undefined)
+				.orderBy(asc(schema.mediaFiles.id))
+				.limit(AUDIT_ROW_PAGE_SIZE),
+		onPage,
+	});
+}
+
 /** Streams media-file identities page-by-page to `onPage`, returning the total. */
 export async function scanAllIdentities(
 	onPage: (rows: Array<{ id: string; metadataId: string }>) => Promise<void> | void,
