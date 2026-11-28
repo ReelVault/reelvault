@@ -10,6 +10,7 @@ import type {
 import { selectDefaultOrFirstStream } from "@/modules/streaming/utils/stream-selection.utils";
 import { isNullish } from "@/utils/type.utils";
 import { decidePlaybackMode } from "./playback-decision.resolver";
+import { resolveQualityProfile } from "./quality-profile.resolver";
 import { resolvePlaybackPreferences, selectPreferredAudioStream, selectPreferredSubtitle } from "./stream-preferences.resolver";
 
 export interface SessionSelectionInput {
@@ -133,9 +134,11 @@ export function resolveSessionSelection(input: SessionSelectionInput): PlaybackS
 		sourceFps: videoStream?.frameRate ? Number(videoStream.frameRate) : null,
 	};
 	const decisionCapabilities = applyProfileLimits(capabilities, preferences);
+	const qualityProfile = resolveQualityProfile(capabilitiesQuery.network ?? "wan");
 	const decision = decidePlaybackMode(decisionInfo, decisionCapabilities, effectiveAudioStream?.index, {
 		toneMapAvailable: resolveToneMapConfig().method !== "none",
 		videoStreamIndex: videoStream?.index,
+		qualityProfile,
 	});
 
 	return { videoCodec, audioStream: effectiveAudioStream, subtitle, decision, playbackPreferences: effectivePreferences };

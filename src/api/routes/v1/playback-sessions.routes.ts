@@ -17,6 +17,7 @@ import { BinaryResponseSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/c
 import { MediaFileIdParams, SessionIdParams, SessionSegmentParams } from "@/api/schemas/route-params.schema";
 import { assertRouteMediaAccess, assertRouteSessionAccess } from "@/api/utils/access-context.utils";
 import { withEtagResponse } from "@/api/utils/etag.utils";
+import { classifyNetwork } from "@/modules/streaming/decisions/quality-profile.resolver";
 import { diagnosticsService } from "@/modules/streaming/diagnostics/diagnostics.service";
 import { playlistService } from "@/modules/streaming/playlist/playlist.service";
 import { listMinePlaybackSessions } from "@/modules/streaming/runtime/streaming.runtime";
@@ -28,6 +29,7 @@ import { toResourceActionContext } from "@/services/auth/resource-actions.servic
 import { playbackViewService } from "@/services/media/playback-view.service";
 import { heartbeatService } from "@/services/playback/heartbeat.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
+import { getStampedClientIp } from "@/utils/client-ip.utils";
 import { byteRangeResponse } from "@/utils/http-range.utils";
 
 export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions", tags: ["Playback Sessions"] })
@@ -66,10 +68,15 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 	})
 	.post(
 		"/",
-		async ({ body, headers, status, user, profile }) => {
+		async ({ body, headers, request, status, user, profile }) => {
 			await assertRouteMediaAccess({ user, profile }, body.mediaFileId);
 
-			return status(201, await sessionLifecycleService.createPlaybackSession(body, profile?.id, headers["idempotency-key"], user?.id));
+			const network = classifyNetwork(getStampedClientIp(request.headers));
+
+			return status(
+				201,
+				await sessionLifecycleService.createPlaybackSession(body, profile?.id, headers["idempotency-key"], user?.id, network),
+			);
 		},
 		{
 			rateLimit: routeLimit("playback-session", 30),

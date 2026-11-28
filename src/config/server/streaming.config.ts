@@ -55,6 +55,12 @@ export const streamingConfig = {
 		get maxPerStreamBandwidthKbps() {
 			return systemSettingsStore.get("stream.maxPerStreamBandwidthKbps");
 		},
+		get lanQualityProfileKbps() {
+			return systemSettingsStore.get("stream.lanQualityProfileKbps");
+		},
+		get wanQualityProfileKbps() {
+			return systemSettingsStore.get("stream.wanQualityProfileKbps");
+		},
 		get hlsMaxMuxingQueueSize() {
 			return systemSettingsStore.get("stream.hlsMaxMuxingQueueSize");
 		},

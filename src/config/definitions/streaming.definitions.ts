@@ -46,6 +46,11 @@ export const STREAMING_SETTINGS_DEFINITIONS = {
 	// transcodes; hardware transcodes and direct-stream remuxes are not capped.
 	"stream.maxSoftwareTranscodes": creator.number("stream.maxSoftwareTranscodes", 0, 100, 0),
 	"stream.maxPerStreamBandwidthKbps": creator.number("stream.maxPerStreamBandwidthKbps", 0, Number.MAX_SAFE_INTEGER, 0),
+	// Network quality profiles: 0 leaves the network uncapped. A positive value
+	// caps the stream bitrate for clients on that network; the decision reports
+	// the profile and the reason whenever the cap lowers the quality.
+	"stream.lanQualityProfileKbps": creator.number("stream.lanQualityProfileKbps", 0, 50_000, 0),
+	"stream.wanQualityProfileKbps": creator.number("stream.wanQualityProfileKbps", 0, 50_000, 0),
 	"stream.hlsSegmentDurationSeconds": creator.number("stream.hlsSegmentDurationSeconds", 1, 30, 6, { unit: "s", restartRequired: true }),
 	// 90 s = 6× heartbeat (10 s) — covers hidden-tab timer throttling (~1/min)
 	// without holding dead sessions longer than a browser outage would justify.

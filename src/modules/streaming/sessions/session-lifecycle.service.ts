@@ -3,6 +3,7 @@ import { serverConstants } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/ffmpeg.capabilities";
 import { assertFFMpegAvailable } from "@/integrations/ffmpeg/ffmpeg.environment";
+import type { NetworkQualityProfile } from "@/modules/streaming/decisions/quality-profile.resolver";
 import { type PlaybackSelection, resolveSessionSelection } from "@/modules/streaming/decisions/session-selection.resolver";
 import { resolveSoftwareTranscodeLimit, usesSoftwareVideoEncode } from "@/modules/streaming/ffmpeg/software-fallback.policy";
 import type { SessionAccessInfo } from "@/modules/streaming/runtime/session-state/session.store";
@@ -82,6 +83,7 @@ export class SessionLifecycleService {
 		profileId: string | undefined,
 		idempotencyKey: string,
 		userId?: string,
+		network?: NetworkQualityProfile,
 	): Promise<PlaybackSession> {
 		if (!profileId)
 			throw new DomainError("unauthorized", "An active profile is required to create a streaming session", {
@@ -96,7 +98,7 @@ export class SessionLifecycleService {
 		return await this.playbackSessionIdempotency.execute(profileId, idempotencyKey, body, async () => {
 			this.creationGuard.assertCooldown(profileId);
 
-			return await this.createPlaybackSessionInternal(body.mediaFileId, toPlaybackSessionInput(body), profileId, userId);
+			return await this.createPlaybackSessionInternal(body.mediaFileId, toPlaybackSessionInput(body, network), profileId, userId);
 		});
 	}
 

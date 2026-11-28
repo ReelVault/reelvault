@@ -1,9 +1,12 @@
 import type { MetadataType, PlaybackDecision, SmartPlaySuggestionSchema } from "@reelvault/sdk/common";
 import type { Static } from "@sinclair/typebox";
 import type { Subprocess } from "bun";
+import type { NetworkQualityProfile } from "./decisions/quality-profile.resolver";
 import type { SessionAccessInfo } from "./runtime/session-state/session.store";
 
 export interface PlaybackSessionInput {
+	/** Network class stamped from the trusted client IP; drives the quality profile. */
+	network?: NetworkQualityProfile | undefined;
 	videoCodecs?: string | undefined;
 	audioCodecs?: string | undefined;
 	maxBitrate?: number | undefined;

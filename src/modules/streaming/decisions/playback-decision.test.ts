@@ -241,3 +241,61 @@ test("a bitrate cap defeats HDR passthrough and keeps the tonemap", () => {
 	);
 	expect(decision).toMatchObject({ mode: "transcode", videoTranscode: true, tonemap: true });
 });
+
+describe("network quality profiles", () => {
+	const file = { videoCodec: "h264", audioCodec: "aac", bitRate: 8_000_000 };
+	const capabilities = { videoCodecs: ["h264"], audioCodecs: ["aac"] };
+
+	test("a LAN profile caps the stream at the LAN limit and records the profile", () => {
+		const decision = decidePlaybackMode(file, capabilities, undefined, {
+			qualityProfile: { name: "lan", bitrateKbps: 6000 },
+		});
+
+		expect(decision).toMatchObject({ mode: "transcode", videoBitrateKbps: 6000, qualityProfile: "lan" });
+		expect(decision.reasons?.video).toMatchObject({
+			code: "video.quality_profile_downgrade",
+			params: { profile: "lan", limitKbps: 6000 },
+		});
+	});
+
+	test("a WAN profile caps the stream at the WAN limit and records the profile", () => {
+		const decision = decidePlaybackMode(file, capabilities, undefined, {
+			qualityProfile: { name: "wan", bitrateKbps: 2500 },
+		});
+
+		expect(decision).toMatchObject({ mode: "transcode", videoBitrateKbps: 2500, qualityProfile: "wan" });
+		expect(decision.reasons?.video).toMatchObject({
+			code: "video.quality_profile_downgrade",
+			params: { profile: "wan", limitKbps: 2500 },
+		});
+	});
+
+	test("a profile that tightens a client-requested bitrate states the downgrade", () => {
+		const decision = decidePlaybackMode(file, { ...capabilities, maxBitrate: 4000 }, undefined, {
+			qualityProfile: { name: "wan", bitrateKbps: 2500 },
+		});
+
+		expect(decision.videoBitrateKbps).toBe(2500);
+		expect(decision.reasons?.video.code).toBe("video.quality_profile_downgrade");
+	});
+
+	test("an unconfigured profile leaves the quality and reasons unchanged", () => {
+		const decision = decidePlaybackMode(file, capabilities, undefined, {
+			qualityProfile: { name: "lan", bitrateKbps: 0 },
+		});
+
+		expect(decision.mode).toBe("direct-stream");
+		expect(decision.videoBitrateKbps).toBeUndefined();
+		expect(decision.reasons?.video.code).toBe("video.copy");
+		expect(decision.qualityProfile).toBe("lan");
+	});
+
+	test("the per-profile bitrate limit still wins over a looser network profile", () => {
+		const decision = decidePlaybackMode(file, { ...capabilities, maxBitrate: 2500 }, undefined, {
+			qualityProfile: { name: "lan", bitrateKbps: 6000 },
+		});
+
+		expect(decision.videoBitrateKbps).toBe(2500);
+		expect(decision.reasons?.video.code).toBe("video.transcode");
+	});
+});

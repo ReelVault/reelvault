@@ -3,6 +3,7 @@ import { serverConfig } from "@/config/server/server.config";
 import type { MediaFileInfo } from "@/modules/streaming/streaming.types";
 import { isNullish } from "@/utils/type.utils";
 import { AUDIO_CODEC_MAP, HDR_TRANSFER_ALLOWLIST, normalizeCodec, VIDEO_CODEC_MAP } from "./codec-maps.constants";
+import type { NetworkQualityProfile, QualityProfile } from "./quality-profile.resolver";
 
 const TEN_BIT_PIXEL_FORMAT_REGEX = /(?:10)(?:le|be)$|p010/i;
 const TWELVE_BIT_PIXEL_FORMAT_REGEX = /(?:12)(?:le|be)$|p016/i;
@@ -81,10 +82,16 @@ function bitDepthSuffix(video: VideoVerdict): " High10" | " 12-bit" | " 10-bit" 
 	return "";
 }
 
-function bitrateSuffix(videoBitrateKbps: number | undefined, bandwidthCappedReason: string | null): string {
+function bitrateSuffix(
+	videoBitrateKbps: number | undefined,
+	bandwidthCappedReason: string | null,
+	profileDowngrade: ProfileDowngrade | null,
+): string {
 	if (!videoBitrateKbps) return "";
 
-	const capNote = bandwidthCappedReason ? ` [${bandwidthCappedReason}]` : "";
+	let capNote = "";
+	if (profileDowngrade) capNote = ` [quality-profile=${profileDowngrade.profile} limit=${profileDowngrade.limitKbps}kbps]`;
+	else if (bandwidthCappedReason) capNote = ` [${bandwidthCappedReason}]`;
 
 	return ` (${videoBitrateKbps}kbps${capNote})`;
 }
@@ -103,6 +110,11 @@ function videoTranscodeReason(
 	return `video:${displayVideoCodec} ${video.hdrLabel}${depth} → H.264${bitrate}, ${toneMapNote}`;
 }
 
+interface ProfileDowngrade {
+	readonly profile: NetworkQualityProfile;
+	readonly limitKbps: number;
+}
+
 interface VideoReasonInput {
 	video: VideoVerdict;
 	videoTranscode: boolean;
@@ -110,6 +122,7 @@ interface VideoReasonInput {
 	depth: string;
 	videoBitrateKbps: number | undefined;
 	toneMapAvailable: boolean;
+	profileDowngrade: ProfileDowngrade | null;
 }
 
 function videoReasonPart({
@@ -119,8 +132,21 @@ function videoReasonPart({
 	depth,
 	videoBitrateKbps,
 	toneMapAvailable,
+	profileDowngrade,
 }: VideoReasonInput): PlaybackReasonPart {
 	if (!videoTranscode) return { code: "video.copy", params: { codec: videoCodec } };
+
+	if (profileDowngrade) {
+		return {
+			code: "video.quality_profile_downgrade",
+			params: {
+				codec: videoCodec,
+				bitrateKbps: videoBitrateKbps ?? null,
+				profile: profileDowngrade.profile,
+				limitKbps: profileDowngrade.limitKbps,
+			},
+		};
+	}
 
 	if (video.isHdr) {
 		return {
@@ -135,28 +161,48 @@ function videoReasonPart({
 interface BitratePlan {
 	effectiveBitrateKbps: number | undefined;
 	bandwidthCappedReason: string | null;
+	profileDowngrade: ProfileDowngrade | null;
 }
 
 function planBitrate(
 	clientRequestedBitrate: number | undefined,
 	sourceBitrateKbps: number | undefined,
 	serverPerStreamLimit: number,
+	qualityProfile: QualityProfile | undefined,
 ): BitratePlan {
-	const plan: BitratePlan = { effectiveBitrateKbps: undefined, bandwidthCappedReason: null };
+	const noCap: BitratePlan = { effectiveBitrateKbps: undefined, bandwidthCappedReason: null, profileDowngrade: null };
+	const profileCap = qualityProfile?.bitrateKbps ?? 0;
+	// The network profile owns the ceiling only when it is stricter than the
+	// server limit — a looser profile must not raise the server's cap.
+	const profileIsBinding = profileCap > 0 && (serverPerStreamLimit === 0 || profileCap < serverPerStreamLimit);
+	const limit = profileIsBinding ? profileCap : serverPerStreamLimit;
+	const downgrade = (): ProfileDowngrade | null =>
+		profileIsBinding ? { profile: qualityProfile?.name ?? "wan", limitKbps: profileCap } : null;
+
 	if (clientRequestedBitrate) {
-		plan.effectiveBitrateKbps = serverPerStreamLimit > 0 ? Math.min(clientRequestedBitrate, serverPerStreamLimit) : clientRequestedBitrate;
+		const effectiveBitrateKbps = limit > 0 ? Math.min(clientRequestedBitrate, limit) : clientRequestedBitrate;
 		// The cap only matters when the source exceeds it — a 4 Mbps file under a
 		// 5 Mbps limit remuxes untouched instead of re-encoding. `bitRate` is the
 		// whole-container rate, so staying under it guarantees the video stream is.
-		if (sourceBitrateKbps !== undefined && sourceBitrateKbps <= plan.effectiveBitrateKbps) {
-			plan.effectiveBitrateKbps = undefined;
-		}
-	} else if (serverPerStreamLimit > 0 && sourceBitrateKbps && sourceBitrateKbps > serverPerStreamLimit) {
-		plan.effectiveBitrateKbps = serverPerStreamLimit;
-		plan.bandwidthCappedReason = `source bitrate (${sourceBitrateKbps}kbps) exceeds server bandwidth limit (${serverPerStreamLimit}kbps)`;
+		if (sourceBitrateKbps !== undefined && sourceBitrateKbps <= effectiveBitrateKbps) return noCap;
+
+		let profileDowngrade = downgrade();
+		if (profileDowngrade && profileCap >= clientRequestedBitrate) profileDowngrade = null;
+
+		return { effectiveBitrateKbps, bandwidthCappedReason: null, profileDowngrade };
 	}
 
-	return plan;
+	if (limit > 0 && sourceBitrateKbps && sourceBitrateKbps > limit) {
+		return {
+			effectiveBitrateKbps: limit,
+			bandwidthCappedReason: profileIsBinding
+				? null
+				: `source bitrate (${sourceBitrateKbps}kbps) exceeds server bandwidth limit (${serverPerStreamLimit}kbps)`,
+			profileDowngrade: downgrade(),
+		};
+	}
+
+	return noCap;
 }
 
 export interface PlaybackDecisionOptions {
@@ -164,10 +210,15 @@ export interface PlaybackDecisionOptions {
 	toneMapAvailable?: boolean;
 	/** Global ffmpeg stream index of the video track the decision was made for. */
 	videoStreamIndex?: number | undefined;
+	/** Network quality profile chosen for this request, including an unconfigured (0 kbps) one. */
+	qualityProfile?: QualityProfile | undefined;
 }
 
-/** Decision produced here, with the selected video track recorded for the ffmpeg stream map. */
-export type StreamingDecision = PlaybackDecision & { readonly videoStreamIndex?: number | undefined };
+/** Decision produced here, with the selected video track and network profile recorded for the ffmpeg stream map. */
+export type StreamingDecision = PlaybackDecision & {
+	readonly videoStreamIndex?: number | undefined;
+	readonly qualityProfile?: NetworkQualityProfile | undefined;
+};
 
 interface PlanInput {
 	file: MediaFileInfo;
@@ -181,6 +232,7 @@ interface TranscodeInput extends PlanInput {
 	audioTranscode: boolean;
 	videoBitrateKbps: number | undefined;
 	bandwidthCappedReason: string | null;
+	profileDowngrade: ProfileDowngrade | null;
 	toneMapAvailable: boolean;
 }
 
@@ -222,6 +274,7 @@ function transcodeDecision(input: TranscodeInput): PlaybackDecision {
 		audioTranscode,
 		videoBitrateKbps,
 		bandwidthCappedReason,
+		profileDowngrade,
 		toneMapAvailable,
 	} = input;
 	const displayVideoCodec = videoCodec ?? "?";
@@ -231,7 +284,7 @@ function transcodeDecision(input: TranscodeInput): PlaybackDecision {
 	// no usable filter, or one copied untouched, must not claim to be tone-mapped.
 	const tonemap = video.isHdr && videoTranscode && toneMapAvailable;
 	const depthSuffix = bitDepthSuffix(video);
-	const rateSuffix = bitrateSuffix(videoBitrateKbps, bandwidthCappedReason);
+	const rateSuffix = bitrateSuffix(videoBitrateKbps, bandwidthCappedReason, profileDowngrade);
 	let videoReason: string;
 	if (videoTranscode) {
 		videoReason = videoTranscodeReason(video, displayVideoCodec, depthSuffix, rateSuffix, tonemap);
@@ -247,6 +300,7 @@ function transcodeDecision(input: TranscodeInput): PlaybackDecision {
 		depth: depthSuffix,
 		videoBitrateKbps,
 		toneMapAvailable: tonemap,
+		profileDowngrade,
 	});
 	const audioReasonPart: PlaybackReasonPart = audioTranscode
 		? { code: "audio.transcode", params: { codec: audioCodec } }
@@ -281,7 +335,7 @@ export function decidePlaybackMode(
 	file: MediaFileInfo,
 	capabilities: ClientCapabilities,
 	audioStreamIndex?: number,
-	{ toneMapAvailable = true, videoStreamIndex }: PlaybackDecisionOptions = {},
+	{ toneMapAvailable = true, videoStreamIndex, qualityProfile }: PlaybackDecisionOptions = {},
 ): StreamingDecision {
 	const videoCodec = normalizeCodec(file.videoCodec, VIDEO_CODEC_MAP);
 	const audioCodec = normalizeCodec(file.audioCodec, AUDIO_CODEC_MAP);
@@ -294,19 +348,23 @@ export function decidePlaybackMode(
 	const clientRequestedBitrate = capabilities.maxBitrate && capabilities.maxBitrate > 0 ? Math.floor(capabilities.maxBitrate) : undefined;
 	const sourceBitrateKbps = file.bitRate ? Math.round(file.bitRate / 1000) : undefined;
 
-	const { effectiveBitrateKbps: videoBitrateKbps, bandwidthCappedReason } = planBitrate(
-		clientRequestedBitrate,
-		sourceBitrateKbps,
-		serverPerStreamLimit,
-	);
+	const {
+		effectiveBitrateKbps: videoBitrateKbps,
+		bandwidthCappedReason,
+		profileDowngrade,
+	} = planBitrate(clientRequestedBitrate, sourceBitrateKbps, serverPerStreamLimit, qualityProfile);
 	const plan: PlanInput = { file, audioStreamIndex, videoCodec, audioCodec, video };
 
-	let decision: PlaybackDecision;
+	let decision: StreamingDecision;
 	if (video.videoOk && !audioTranscode && !videoBitrateKbps) {
 		decision = directStreamDecision(plan);
 	} else {
-		decision = transcodeDecision({ ...plan, audioTranscode, videoBitrateKbps, bandwidthCappedReason, toneMapAvailable });
+		decision = transcodeDecision({ ...plan, audioTranscode, videoBitrateKbps, bandwidthCappedReason, profileDowngrade, toneMapAvailable });
 	}
 
-	return videoStreamIndex === undefined ? decision : { ...decision, videoStreamIndex };
+	return {
+		...decision,
+		...(qualityProfile ? { qualityProfile: qualityProfile.name } : {}),
+		...(videoStreamIndex === undefined ? {} : { videoStreamIndex }),
+	};
 }
