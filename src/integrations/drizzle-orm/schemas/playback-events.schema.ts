@@ -1,0 +1,38 @@
+import { sql } from "drizzle-orm";
+import { check, index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { idColumn, tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
+import { mediaFiles } from "./media-files.schema";
+import { metadata } from "./metadata.schema";
+import { profiles } from "./profiles.schema";
+
+/**
+ * One row per terminal playback transition. Heartbeats never write here: they
+ * save progress, and only a stop or completion adds an event.
+ */
+export const playbackEvents = sqliteTable(
+	"playback_events",
+	{
+		id: idColumn,
+		profileId: tableRef("profile_id", () => profiles.id, { onDelete: "cascade" }),
+		mediaFileId: tableRef("media_file_id", () => mediaFiles.id, { onDelete: "cascade" }),
+		metadataId: tableRef("metadata_id", () => metadata.id, { onDelete: "cascade" }),
+
+		sessionId: text("session_id").notNull(),
+		eventKind: text("event_kind").notNull(),
+		position: integer("position").notNull().default(0),
+		duration: integer("duration").notNull().default(0),
+		isAutomated: integer("is_automated", { mode: "boolean" }).notNull().default(false),
+
+		...timestampColumns,
+	},
+	(t) => [
+		// The future history/export pages read by profile and by title, newest first.
+		index("playback_events_profile_created_idx").on(t.profileId, t.createdAt),
+		index("playback_events_metadata_created_idx").on(t.metadataId, t.createdAt),
+		index("playback_events_media_file_idx").on(t.mediaFileId),
+		// The retention sweep seeks old rows by created_at in bounded batches.
+		index("playback_events_created_idx").on(t.createdAt),
+		check("playback_events_values_check", sql`${t.position} >= 0 AND ${t.duration} >= 0`),
+		check("playback_events_kind_check", sql`${t.eventKind} in ('start', 'pause', 'resume', 'stop', 'complete')`),
+	],
+);

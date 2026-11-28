@@ -50,6 +50,9 @@ export const platformConfig = {
 		get watchedHistoryRetentionDays() {
 			return systemSettingsStore.get("system.database.watchedHistoryRetentionDays");
 		},
+		get playbackEventsRetentionDays() {
+			return systemSettingsStore.get("system.database.playbackEventsRetentionDays");
+		},
 		get auditRetentionDays() {
 			return systemSettingsStore.get("system.database.auditRetentionDays");
 		},

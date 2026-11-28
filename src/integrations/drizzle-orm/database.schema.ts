@@ -22,6 +22,7 @@ import * as metadataProviderSettings from "./schemas/metadata-provider-settings.
 import * as movies from "./schemas/movies.schema";
 import * as notifications from "./schemas/notifications.schema";
 import * as people from "./schemas/people.schema";
+import * as playbackEvents from "./schemas/playback-events.schema";
 import * as playbackProgress from "./schemas/playback-progress.schema";
 import * as pluginRepositories from "./schemas/plugin-repositories.schema";
 import * as pluginStorage from "./schemas/plugin-storage.schema";
@@ -73,6 +74,7 @@ export const schema = {
 	...people,
 	...pluginStorage,
 	...pluginRepositories,
+	...playbackEvents,
 	...playbackProgress,
 	...resourceMetrics,
 	...profiles,

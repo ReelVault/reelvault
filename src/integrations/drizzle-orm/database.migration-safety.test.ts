@@ -67,4 +67,17 @@ describe("migration schema compatibility", () => {
 		expect(applied).toBe(knownTags().length);
 		expect(factory.getAppliedMigrationTags()).toEqual(knownTags());
 	});
+
+	test("re-running migrations leaves the playback events table in place without applying anything twice", () => {
+		const factory = createFactory("repeated-schema");
+
+		const first = factory.migrate();
+		const second = factory.migrate();
+
+		expect(second.applied).toBe(first.applied);
+		expect(factory.getAppliedMigrationTags()).toEqual(knownTags());
+		expect(factory.sqlite.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'playback_events'").get()).toEqual({
+			name: "playback_events",
+		});
+	});
 });

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { playbackRepository } from "@/repositories/playback.repository";
+import { playbackEventsRepository } from "@/repositories/playback-events.repository";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
 import { profileStreamPrefsRepository } from "@/repositories/profile-stream-prefs.repository";
 import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
@@ -20,6 +21,7 @@ afterEach(() => {
 function createService(): PlaybackProgressService {
 	return new PlaybackProgressService({
 		playbackRepository,
+		playbackEventsRepository,
 		watchedHistoryRepository,
 		profileStreamPrefsRepository,
 		profilePreferencesRepository,

@@ -5,6 +5,7 @@ import { API_CONTRACT_VERSION, SERVER_VERSION } from "@/config/version.constants
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { adminStatsRepository } from "@/repositories/admin-stats.repository";
 import { librariesRepository } from "@/repositories/libraries.repository";
+import { playbackEventsRepository } from "@/repositories/playback-events.repository";
 import { workerJobRepository } from "@/repositories/worker.repository";
 import type { WorkerItemStats } from "@/repositories/worker-jobs/shared.types";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
@@ -68,13 +69,14 @@ export const metricsService = {
 		const activeStreams = streamingManager.getActiveSessions();
 		const streamCapacity = serverConfig.stream.maxSessions;
 
-		const [libraryCount, mediaStats, metadataStats, workerRows, oldestPending, backups] = await Promise.all([
+		const [libraryCount, mediaStats, metadataStats, workerRows, oldestPending, backups, playbackEventCount] = await Promise.all([
 			read("libraries", async () => await librariesRepository.count()),
 			read("media stats", async () => await adminStatsRepository.getMediaStats()),
 			read("metadata stats", async () => await adminStatsRepository.getMetadataStats()),
 			read("worker stats", async () => await workerJobRepository.getStats(), [] as WorkerItemStats[]),
 			read("oldest pending job", async () => await workerJobRepository.getOldestPendingCreatedAt()),
 			read("backups", async () => await databaseBackupService.listBackups(), []),
+			read("playback events", async () => await playbackEventsRepository.count()),
 		]);
 
 		const lines = [
@@ -97,6 +99,9 @@ export const metricsService = {
 		}
 		if (metadataStats !== undefined) {
 			lines.push(gauge("reelvault_metadata_total", "Metadata records in the catalog.", metadataStats.totalCount ?? 0));
+		}
+		if (playbackEventCount !== undefined) {
+			lines.push(gauge("reelvault_playback_events_stored", "Recorded playback events kept in the database.", playbackEventCount));
 		}
 
 		const queueRows = workerRows ?? [];

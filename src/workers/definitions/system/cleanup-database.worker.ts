@@ -5,6 +5,7 @@ import { adminAuditRepository } from "@/repositories/admin-audit.repository";
 import { interruptedPlaybackSessionRepository } from "@/repositories/interrupted-playback-session.repository";
 import { sessionsRepository } from "@/repositories/sessions.repository";
 import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
+import { playbackEventsService } from "@/services/playback/playback-events.service";
 import { workerOperationsService } from "@/workers/core/worker-operations.service";
 import { defineMaintenanceWorker } from "@/workers/utils/maintenance-worker.utils";
 
@@ -16,9 +17,11 @@ export const cleanupDatabaseWorker = defineMaintenanceWorker({
 	run: async () => {
 		// Better Auth only deletes an expired session when its token is presented
 		// again; sessions abandoned by users would otherwise accumulate forever.
-		const [deletedCount, expiredSessionsCount] = await Promise.all([
+		const [deletedCount, expiredSessionsCount, prunedPlaybackEventsCount] = await Promise.all([
 			workerOperationsService.cleanupExpired(),
 			sessionsRepository.deleteExpired(),
+			// Playback events are opt-in analytics: 0 keeps every event.
+			playbackEventsService.applyRetention(serverConfig.database.playbackEventsRetentionDays),
 		]);
 
 		// 0 keeps the full play history — pruning is opt-in via the retention setting.
@@ -47,6 +50,12 @@ export const cleanupDatabaseWorker = defineMaintenanceWorker({
 		await databaseFactory.analyzeChunked();
 		await databaseFactory.optimizeFts();
 
-		return { deletedOperationsCount: deletedCount, expiredSessionsCount, prunedHistoryCount, prunedAuditCount };
+		return {
+			deletedOperationsCount: deletedCount,
+			expiredSessionsCount,
+			prunedHistoryCount,
+			prunedAuditCount,
+			prunedPlaybackEventsCount,
+		};
 	},
 });

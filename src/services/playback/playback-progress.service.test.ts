@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { playbackRepository } from "@/repositories/playback.repository";
+import { playbackEventsRepository } from "@/repositories/playback-events.repository";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
 import { profileStreamPrefsRepository } from "@/repositories/profile-stream-prefs.repository";
 import { unitOfWorkRepository } from "@/repositories/unit-of-work.repository";
@@ -41,6 +43,7 @@ let published: PlaybackProgressUpdateEvent[] = [];
 function createService(): PlaybackProgressService {
 	return new PlaybackProgressService({
 		playbackRepository,
+		playbackEventsRepository,
 		watchedHistoryRepository,
 		profileStreamPrefsRepository,
 		profilePreferencesRepository,
@@ -154,6 +157,10 @@ async function storedProgress() {
 
 async function storedWatchlist() {
 	return await selectWatchlist(db.client());
+}
+
+async function storedEvents() {
+	return await db.client().select().from(schema.playbackEvents);
 }
 
 beforeEach(async () => {
@@ -602,5 +609,64 @@ describe("playback completion events", () => {
 		await createService().updatePlaybackProgress(fileId, { position: 1000 }, "profile-1");
 
 		expect(received).toEqual([]);
+	});
+});
+
+describe("playback progress service: playback events", () => {
+	test("records a stop event with the session identity and literal progress values", async () => {
+		const fileId = await seedMovie();
+
+		await createService().updatePlaybackProgress(fileId, { position: 600 }, "profile-1", {
+			sessionId: "session-1",
+			eventKind: "stop",
+			isAutomated: false,
+		});
+
+		expect(await storedEvents()).toEqual([
+			expect.objectContaining({
+				profileId: "profile-1",
+				mediaFileId: fileId,
+				metadataId: "meta-1",
+				sessionId: "session-1",
+				eventKind: "stop",
+				position: 600,
+				duration: 1000,
+				isAutomated: false,
+			}),
+		]);
+	});
+
+	test("records exactly one completion event when a title finishes", async () => {
+		const fileId = await seedMovie();
+		const service = createService();
+
+		await service.updatePlaybackProgress(fileId, { position: 1000 }, "profile-1", { sessionId: "session-1", isAutomated: true });
+		await service.updatePlaybackProgress(fileId, { position: 1000 }, "profile-1", { sessionId: "session-1" });
+
+		expect(await storedEvents()).toEqual([
+			expect.objectContaining({ eventKind: "complete", sessionId: "session-1", position: 1000, isAutomated: true }),
+		]);
+	});
+
+	test("does not record an event for a heartbeat before the title finishes", async () => {
+		const fileId = await seedMovie();
+
+		await createService().updatePlaybackProgress(fileId, { position: 600 }, "profile-1", { sessionId: "session-1" });
+
+		expect(await storedEvents()).toEqual([]);
+	});
+
+	test("does not record an event when the progress write fails", async () => {
+		const fileId = await seedMovie();
+		stubs.push(stubMethod(playbackRepository, "upsertProgress", () => Promise.reject(new Error("progress write failed"))));
+
+		await expect(
+			createService().updatePlaybackProgress(fileId, { position: 600 }, "profile-1", {
+				sessionId: "session-1",
+				eventKind: "stop",
+			}),
+		).rejects.toMatchObject({ category: "internal" });
+
+		expect(await storedEvents()).toEqual([]);
 	});
 });

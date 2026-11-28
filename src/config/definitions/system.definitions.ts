@@ -49,6 +49,9 @@ export const SYSTEM_SETTINGS_DEFINITIONS = {
 	// 0 keeps the full play history; a positive value prunes older rows in the
 	// daily database cleanup (history feeds analytics, insights and wrapped).
 	"system.database.watchedHistoryRetentionDays": creator.number("system.database.watchedHistoryRetentionDays", 0, 3650, 0),
+	// Playback events are analytics data; 0 keeps every event, a positive value
+	// prunes older rows in the daily database cleanup.
+	"system.database.playbackEventsRetentionDays": creator.number("system.database.playbackEventsRetentionDays", 0, 3650, 0),
 	// Audit rows carry JSON snapshots and previously grew unbounded; the daily
 	// cleanup prunes rows older than this. 0 = keep everything.
 	"system.database.auditRetentionDays": creator.number("system.database.auditRetentionDays", 0, 3650, 180),

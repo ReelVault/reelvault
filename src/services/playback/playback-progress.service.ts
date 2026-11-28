@@ -18,6 +18,10 @@ import type {
 } from "@/modules/streaming/streaming.types";
 import { isCompleted, normalizePlaybackPosition } from "@/modules/streaming/utils/playback-position.utils";
 import { playbackRepository as defaultPlaybackRepository } from "@/repositories/playback.repository";
+import {
+	playbackEventsRepository as defaultPlaybackEventsRepository,
+	type PlaybackEventKind,
+} from "@/repositories/playback-events.repository";
 import { profilePreferencesRepository as defaultProfilePreferencesRepository } from "@/repositories/profile-preferences.repository";
 import { profileStreamPrefsRepository as defaultProfileStreamPrefsRepository } from "@/repositories/profile-stream-prefs.repository";
 import { type DatabaseTransaction, unitOfWorkRepository } from "@/repositories/unit-of-work.repository";
@@ -91,11 +95,13 @@ interface BulkWatchUpdate {
 	recordsPlay: boolean;
 }
 
-/** Playback identity for a progress write, so the completion event can name the session. */
+/** Playback identity for a progress write, so the recorded event can name the session. */
 export interface PlaybackCompletionContext {
 	sessionId: string;
 	userId?: string | undefined;
 	isAutomated?: boolean | undefined;
+	/** Set by a terminal write (stop or complete). Heartbeats leave it unset so they never add events. */
+	eventKind?: PlaybackEventKind | undefined;
 }
 
 export type ProfileStreamPrefsRepo = Pick<typeof defaultProfileStreamPrefsRepository, "upsert" | "findForTitle" | "findByMediaFile">;
@@ -113,6 +119,7 @@ export type RunTransaction = <T>(work: (tx: DatabaseTransaction | undefined) => 
 
 export interface ServiceDependencies {
 	playbackRepository: PlaybackProgressRepo;
+	playbackEventsRepository: Pick<typeof defaultPlaybackEventsRepository, "insert">;
 	watchedHistoryRepository: WatchedHistoryRepo;
 	profileStreamPrefsRepository: ProfileStreamPrefsRepo;
 	profilePreferencesRepository: ProfilePreferencesRepo;
@@ -123,6 +130,7 @@ export interface ServiceDependencies {
 
 const defaultDependencies: ServiceDependencies = {
 	playbackRepository: defaultPlaybackRepository,
+	playbackEventsRepository: defaultPlaybackEventsRepository,
 	watchedHistoryRepository: defaultWatchedHistoryRepository,
 	profileStreamPrefsRepository: defaultProfileStreamPrefsRepository,
 	profilePreferencesRepository: defaultProfilePreferencesRepository,
@@ -178,7 +186,7 @@ class PlaybackProgressService {
 		context?: PlaybackCompletionContext,
 	): Promise<{ success: true }> {
 		return await runSafely(this, "updatePlaybackProgress", async () => {
-			const { playbackRepository, watchedHistoryRepository, publisher, runTransaction } = this.dependencies;
+			const { playbackRepository, playbackEventsRepository, watchedHistoryRepository, publisher, runTransaction } = this.dependencies;
 			assertProfileId(profileId);
 			const { mediaFile, existingProgress } = await playbackRepository.findProgressUpdateData(fileId, profileId);
 			assertFound(mediaFile, "MediaFile", fileId);
@@ -188,8 +196,8 @@ class PlaybackProgressService {
 			const tracks = resolveTracks(body, existingProgress);
 			const completesTitle = completed && !existingProgress?.completed;
 
-			// The progress row and the history row are one unit: if the history write fails, the progress must not
-			// stay marked completed, or a retry would see "already completed" and never record the play.
+			// The progress row, its history row and its terminal event are one unit: if any write fails, the progress
+			// must not stay marked completed, or a retry would see "already completed" and never record the play.
 			await runTransaction(async (tx) => {
 				await playbackRepository.upsertProgress({
 					profileId,
@@ -209,6 +217,24 @@ class PlaybackProgressService {
 							mediaFileId: fileId,
 							durationWatched: position,
 							isFullWatch: true,
+						},
+						tx,
+					);
+				}
+
+				// A terminal write adds exactly one event; ordinary heartbeats leave
+				// eventKind unset and, until the title completes, add nothing.
+				if (context && (context.eventKind || completesTitle)) {
+					await playbackEventsRepository.insert(
+						{
+							profileId,
+							mediaFileId: fileId,
+							metadataId: mediaFile.metadataId,
+							sessionId: context.sessionId,
+							eventKind: context.eventKind ?? "complete",
+							position,
+							duration,
+							isAutomated: context.isAutomated ?? false,
 						},
 						tx,
 					);
