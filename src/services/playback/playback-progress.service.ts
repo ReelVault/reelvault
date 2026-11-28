@@ -7,6 +7,8 @@ import type {
 	WatchStateBulk,
 	WatchStateBulkResult,
 	WatchStateScope,
+	WatchStatus,
+	WatchStatusesResponse,
 } from "@reelvault/sdk/common";
 import type { PlaybackProgressComputeData, SmartPlay, SmartPlayComputeData } from "@/modules/streaming/streaming.types";
 import { isCompleted, normalizePlaybackPosition } from "@/modules/streaming/utils/playback-position.utils";
@@ -17,6 +19,7 @@ import { type DatabaseTransaction, unitOfWorkRepository } from "@/repositories/u
 import { watchedHistoryRepository as defaultWatchedHistoryRepository } from "@/repositories/watched-history.repository";
 import { watchlistRepository as defaultWatchlistRepository } from "@/repositories/watchlist.repository";
 import { invalidateProfileCaches } from "@/services/users/cache-invalidation.cache";
+import { MAX_STATUSES_IDS } from "@/services/users/watchlist.service";
 import { trimAndFilter, unique } from "@/utils/array.utils";
 import { assertFound, assertProfileId, DomainError, errorMessage } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
@@ -50,6 +53,24 @@ export type WatchlistRepo = Pick<typeof defaultWatchlistRepository, "findWatchli
 
 /** Hard cap for the batch smart-play endpoint (guards giant query strings). */
 const MAX_BATCH_IDS = 50;
+
+/**
+ * The card badge of a title, decided like its title page: a series is watched only
+ * when every episode is. Only an in-progress title carries a percentage — the
+ * playhead of a movie, the share of watched episodes of a series.
+ */
+function toWatchStatus(metadataId: string, progress: MetadataPlaybackProgress | null): WatchStatus {
+	if (progress?.status !== "in_progress") return { metadataId, status: progress?.status ?? "unwatched", progressPercent: null };
+
+	let progressPercent: number | null = null;
+	if (progress.progress && progress.progress.duration > 0) {
+		progressPercent = Math.round((progress.progress.position / progress.progress.duration) * 100);
+	} else if (progress.totalEpisodes > 0) {
+		progressPercent = Math.round((progress.completedEpisodes / progress.totalEpisodes) * 100);
+	}
+
+	return { metadataId, status: "in_progress", progressPercent: progressPercent === null ? null : Math.min(progressPercent, 100) };
+}
 
 /** One file prepared for the bulk watch-state write. */
 interface BulkWatchUpdate {
@@ -459,6 +480,19 @@ class PlaybackProgressService {
 		assertFound(data, "Metadata", metadataId);
 
 		return data;
+	}
+
+	/** Batch watch state — one request for every card of a grid. Unknown ids read as unwatched. */
+	async getWatchStatuses(metadataIds: string[], profileId?: string): Promise<WatchStatusesResponse> {
+		return await runSafely(this, "getWatchStatuses", async () => {
+			assertProfileId(profileId);
+			const ids = unique(metadataIds).slice(0, MAX_STATUSES_IDS);
+			if (ids.length === 0) return { statuses: [] };
+
+			const batch = await this.dependencies.playbackRepository.findSmartPlayBatchData(ids, profileId);
+
+			return { statuses: batch.map(({ metadataId, data }) => toWatchStatus(metadataId, data ? computePlaybackProgress(data) : null)) };
+		});
 	}
 
 	/** Batch smart play + watchlist flags — one request for a whole grid of cards. */

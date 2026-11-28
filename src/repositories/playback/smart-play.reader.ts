@@ -185,7 +185,8 @@ export async function findSmartPlayData(metadataId: string, profileId: string) {
 }
 
 /**
- * Batched smart-play source data for a card grid (bounded id list, ≤50): one
+ * Batched smart-play source data for a card grid (bounded id list: ≤50 for smart
+ * play, ≤500 for watch statuses): one
  * statement for media files, progress, title rows, (for series) seasons +
  * episodes and the profile's watchlist flags. Replaces the per-id
  * `findSmartPlayData` fan-out and the separate watchlist read.

@@ -66,3 +66,35 @@ test("stream preferences are refused for a media file the stream-access policy d
 	expect(response.status).toBe(403);
 	expect(await response.json()).toMatchObject({ code: "stream.region_blocked" });
 });
+
+test("the watch-status batch answers every requested title for the active profile", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+
+	const response = await app.handle(
+		new Request("http://localhost/me/watch-statuses?ids=title-a,title-b", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({
+		statuses: [
+			{ metadataId: "title-a", status: "unwatched", progressPercent: null },
+			{ metadataId: "title-b", status: "unwatched", progressPercent: null },
+		],
+	});
+});
+
+test("the watch-status batch refuses more than 500 titles", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const ids = Array.from({ length: 501 }, (_, index) => `t${index}`).join(",");
+
+	const response = await app.handle(
+		new Request(`http://localhost/me/watch-statuses?ids=${ids}`, {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "watch_statuses.too_many", params: { limit: 500 } });
+});

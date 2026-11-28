@@ -1028,6 +1028,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 ### Features
 
 - **Discover stays responsive after library changes** — recommendation data is now rebuilt in the background, so Discover serves the previous results immediately and catches up shortly after. Updates that only change images no longer trigger a rebuild.
+- **Batch watch status** — `GET /me/watch-statuses?ids=…` tells, for up to 500 titles at once, whether the active profile has watched, started or not started each one, with how far along a started title is. A series counts as watched only when every episode is watched.
 
 ### Fixes
 

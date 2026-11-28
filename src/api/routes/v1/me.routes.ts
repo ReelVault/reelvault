@@ -27,6 +27,7 @@ import {
 	WatchStateBulkResultSchema,
 	WatchStateBulkSchema,
 	WatchStateScopeSchema,
+	WatchStatusesResponseSchema,
 	WrappedInsightsSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
@@ -54,6 +55,16 @@ import { MAX_STATUSES_IDS, watchlistService } from "@/services/users/watchlist.s
 import { splitCommaList } from "@/utils/array.utils";
 import { DomainError } from "@/utils/domain.errors";
 
+/** The comma-separated title ids of a batch status read; more than the cap is refused with `code`. */
+function statusIds(ids: string, code: string): string[] {
+	const metadataIds = splitCommaList(ids);
+	if (metadataIds.length > MAX_STATUSES_IDS) {
+		throw new DomainError("validation", "Too many titles in one status request", { code, params: { limit: MAX_STATUSES_IDS } });
+	}
+
+	return metadataIds;
+}
+
 export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playback"] })
 	.use(commonModel)
 	.use(authMiddleware)
@@ -72,6 +83,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		"me.watchlist.clear.response": WatchlistClearResponseSchema,
 		"me.watchlist.status.response": t.Object({ inWatchlist: t.Boolean() }),
 		"me.watchlist.statuses.response": WatchlistStatusesResponseSchema,
+		"me.watchStatuses.response": WatchStatusesResponseSchema,
 
 		"me.watchedHistory.schema": WatchedHistoryWithRelationsSchema,
 		"me.watchedHistory.paginated.schema": PaginatedResponseSchema(WatchedHistoryWithRelationsSchema),
@@ -242,22 +254,27 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	// Static segment BEFORE :metadataId (the router must prefer "statuses" over the param).
 	.get(
 		"/watchlist/statuses",
-		async ({ query, profile }) => {
-			const metadataIds = splitCommaList(query.ids);
-			if (metadataIds.length > MAX_STATUSES_IDS) {
-				throw new DomainError("validation", "Too many titles in one status request", {
-					code: "watchlist.statuses_too_many",
-					params: { limit: MAX_STATUSES_IDS },
-				});
-			}
-
-			return await watchlistService.getStatuses(metadataIds, requireProfileId(profile));
-		},
+		async ({ query, profile }) =>
+			await watchlistService.getStatuses(statusIds(query.ids, "watchlist.statuses_too_many"), requireProfileId(profile)),
 		{
 			query: t.Object({ ids: t.String({ maxLength: MAX_STATUSES_IDS * 80 }) }),
 			response: { ...ROUTE_ERRORS.AUTH, 200: "me.watchlist.statuses.response" },
 			...cached({ maxAge: 10, private: true }),
 			detail: { description: "Batch check which titles are in the watchlist for the active profile." },
+		},
+	)
+	.get(
+		"/watch-statuses",
+		async ({ query, profile }) =>
+			await playbackProgressService.getWatchStatuses(statusIds(query.ids, "watch_statuses.too_many"), requireProfileId(profile)),
+		{
+			query: t.Object({ ids: t.String({ maxLength: MAX_STATUSES_IDS * 80 }) }),
+			response: { ...ROUTE_ERRORS.AUTH, 200: "me.watchStatuses.response" },
+			...cached({ maxAge: 10, private: true }),
+			detail: {
+				description:
+					"Batch check whether the active profile watched, started or has not started each title. A series counts as watched only when every episode is watched.",
+			},
 		},
 	)
 	.get(

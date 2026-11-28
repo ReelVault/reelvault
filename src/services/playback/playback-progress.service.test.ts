@@ -499,3 +499,41 @@ describe("playback progress service: smart play batch", () => {
 		expect(result.suggestions[1]).toMatchObject({ metadataId: "meta-2", suggestion: null, inWatchlist: false });
 	});
 });
+
+describe("playback progress service: watch status batch", () => {
+	test("reports a half-watched series as in progress until its last episode is watched", async () => {
+		const [firstEpisode, secondEpisode] = await seedSeries();
+		await seedProgress(firstEpisode, { position: 1000, completed: true });
+		const service = createService();
+
+		expect(await service.getWatchStatuses(["show-1"], "profile-1")).toEqual({
+			statuses: [{ metadataId: "show-1", status: "in_progress", progressPercent: 50 }],
+		});
+
+		await seedProgress(secondEpisode, { position: 1000, completed: true });
+
+		expect(await service.getWatchStatuses(["show-1"], "profile-1")).toEqual({
+			statuses: [{ metadataId: "show-1", status: "watched", progressPercent: null }],
+		});
+	});
+
+	test("reports a started movie with the share of it played", async () => {
+		const fileId = await seedMovie();
+		await seedProgress(fileId, { position: 250 });
+
+		const result = await createService().getWatchStatuses(["meta-1"], "profile-1");
+
+		expect(result.statuses).toEqual([{ metadataId: "meta-1", status: "in_progress", progressPercent: 25 }]);
+	});
+
+	test("reports untouched and unknown titles as unwatched, in request order, once each", async () => {
+		await seedMovie("meta-2");
+
+		const result = await createService().getWatchStatuses(["missing", "meta-2", "missing"], "profile-1");
+
+		expect(result.statuses).toEqual([
+			{ metadataId: "missing", status: "unwatched", progressPercent: null },
+			{ metadataId: "meta-2", status: "unwatched", progressPercent: null },
+		]);
+	});
+});
