@@ -28,7 +28,9 @@ import { commonModel, FieldsSchema, listQuerySchema, PaginatedResponseSchema, RO
 import { LibraryIdParams, LibraryPathParams, OperationIdParams } from "@/api/schemas/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { sidecarAssetsService } from "@/modules/metadata-sidecars/sidecar-assets.service";
+import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { librariesService } from "@/services/libraries/libraries.service";
+import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 
 export const librariesRoutes = new Elysia({
 	prefix: "/libraries",
@@ -108,7 +110,13 @@ export const librariesRoutes = new Elysia({
 	})
 	.get(
 		"/:libraryId",
-		async ({ params, query }) => await librariesService.getById(params.libraryId, query, { siblings: query.siblings === true }),
+		async ({ params, query, user, profile }) =>
+			await librariesService.getById(
+				params.libraryId,
+				query,
+				{ siblings: query.siblings === true },
+				toResourceActionContext(user, profile, serverCapabilitiesService.get()),
+			),
 		{
 			params: LibraryIdParams,
 			query: t.Composite([t.Object({ siblings: t.Optional(t.BooleanString()) }), FieldsSchema]),

@@ -2,6 +2,7 @@ import type { PlaybackViewResponse } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { toPublicSubtitle } from "@/modules/subtitles/subtitle.mapper";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
+import { mediaFileActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
 import { assertFound, assertProfileId } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
@@ -13,7 +14,7 @@ export const playbackViewService = {
 	serviceName: "PlaybackViewService",
 	logger: createLogger("PlaybackViewService"),
 
-	async getPlaybackView(mediaFileId: string, profileId?: string): Promise<PlaybackViewResponse> {
+	async getPlaybackView(mediaFileId: string, profileId?: string, actionContext?: ResourceActionContext): Promise<PlaybackViewResponse> {
 		return await runSafely(playbackViewService, "getPlaybackView", async () => {
 			assertProfileId(profileId);
 			// One statement carries the file, its relation graph, its markers, the
@@ -48,16 +49,19 @@ export const playbackViewService = {
 				mediaFile.duration,
 			);
 
-			return {
-				mediaFile,
-				metadata,
-				episode: episode ?? null,
-				markers,
-				subtitles,
-				progress,
-				nextEpisode: nextEpisodeFileId ? { type: "next_episode", mediaFileId: nextEpisodeFileId } : null,
-				effectivePreferences: resolveEffectivePlaybackPreferences(preferences, serverConfig.stream.maxPerStreamBandwidthKbps),
-			};
+			return withActions(
+				{
+					mediaFile,
+					metadata,
+					episode: episode ?? null,
+					markers,
+					subtitles,
+					progress,
+					nextEpisode: nextEpisodeFileId ? { type: "next_episode", mediaFileId: nextEpisodeFileId } : null,
+					effectivePreferences: resolveEffectivePlaybackPreferences(preferences, serverConfig.stream.maxPerStreamBandwidthKbps),
+				},
+				actionContext && mediaFileActions({ ...actionContext, mediaFile }),
+			);
 		});
 	},
 };

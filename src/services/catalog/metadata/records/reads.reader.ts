@@ -23,6 +23,7 @@ import { seasonsRepository } from "@/repositories/seasons.repository";
 import { userRatingsRepository } from "@/repositories/user-ratings.repository";
 import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
 import { watchlistRepository } from "@/repositories/watchlist.repository";
+import { metadataActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
 import { groupBy } from "@/utils/array.utils";
@@ -133,7 +134,11 @@ function degradeOnError<T>(read: Promise<T>, message: string, context: Record<st
 	});
 }
 
-export async function getDetailsView(metadataId: string, profileId?: string): Promise<MetadataDetailsViewResponse> {
+export async function getDetailsView(
+	metadataId: string,
+	profileId?: string,
+	actionContext?: ResourceActionContext,
+): Promise<MetadataDetailsViewResponse> {
 	return await runSafely(metadataLog, "getDetailsView", async () => {
 		const metadata = await metadataRepository.findByIdForRead(metadataId);
 		assertFound(metadata, "Metadata", metadataId);
@@ -210,18 +215,21 @@ export async function getDetailsView(metadataId: string, profileId?: string): Pr
 			});
 		}
 
-		return {
-			metadata,
-			mediaFiles: mediaFilesResult,
-			seasons: seasonsWithEpisodes,
-			userState: {
-				inWatchlist,
-				rating: ratingRecord?.rating ?? null,
-				isWatched: isWatchedRecord,
-				progress,
+		return withActions(
+			{
+				metadata,
+				mediaFiles: mediaFilesResult,
+				seasons: seasonsWithEpisodes,
+				userState: {
+					inWatchlist,
+					rating: ratingRecord?.rating ?? null,
+					isWatched: isWatchedRecord,
+					progress,
+				},
+				smartPlay: smartPlay?.suggestion ?? null,
 			},
-			smartPlay: smartPlay?.suggestion ?? null,
-		};
+			actionContext && metadataActions({ ...actionContext, mediaFiles: mediaFilesResult }),
+		);
 	});
 }
 

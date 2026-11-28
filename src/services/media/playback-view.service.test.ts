@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { insertSeriesEpisode } from "../../../tests/helpers/media.fixture";
 import {
 	insertMediaFiles,
@@ -37,6 +38,38 @@ describe("playback view service", () => {
 
 		const view = await playbackViewService.getPlaybackView(mediaFile.id, "profile-1");
 
+		expect(view.progress).toMatchObject({ mediaFileId: mediaFile.id, position: 600 });
+	});
+
+	test("attaches playback actions without dropping the file and progress fields", async () => {
+		const { episodeId } = await insertSeriesEpisode(db.client(), null);
+		const mediaFile = (await selectMediaFiles(db.client())).find((row) => row.episodeId === episodeId);
+		if (!mediaFile) throw new Error("Expected the seeded episode's media file");
+		await updateMediaFileDuration(db.client(), mediaFile.id, 1200);
+		await insertPlaybackProgress(db.client(), {
+			profileId: "profile-1",
+			mediaFileId: mediaFile.id,
+			position: 600,
+			duration: 1200,
+			completed: false,
+			audioStreamIndex: null,
+			subtitleId: null,
+			dismissedAt: null,
+		});
+		const context = toResourceActionContext({ role: "user" }, { id: "profile-1" }, { trickplay: false, downloads: true });
+
+		const view = await playbackViewService.getPlaybackView(mediaFile.id, "profile-1", context);
+
+		expect(view.actions).toEqual({
+			play: { allowed: true },
+			download: { allowed: true },
+			edit: { allowed: false, reason: "permission.denied" },
+			delete: { allowed: false, reason: "permission.denied" },
+			refresh: { allowed: false, reason: "permission.denied" },
+			identify: { allowed: false, reason: "permission.denied" },
+			manage: { allowed: false, reason: "permission.denied" },
+		});
+		expect(view.mediaFile.id).toBe(mediaFile.id);
 		expect(view.progress).toMatchObject({ mediaFileId: mediaFile.id, position: 600 });
 	});
 });

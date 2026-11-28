@@ -36,7 +36,9 @@ import { MetadataIdParams } from "@/api/schemas/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { withEtagResponse } from "@/api/utils/etag.utils";
 import { IMAGE_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
+import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
+import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 
 const GlobalSearchQuerySchema = t.Object({
 	q: t.String({ minLength: 2, maxLength: 200 }),
@@ -128,13 +130,23 @@ export const metadataRoutes = new Elysia({
 	)
 	.get(
 		"/:metadataId/details-view",
-		async ({ params, profile, request, set }) =>
-			withEtagResponse(request, set, () => metadataService.getDetailsView(params.metadataId, profile?.id), {
-				// The details view runs ~17 queries; options enable the shared body
-				// cache, so a repeat/304 request skips the whole aggregation (cleared
-				// on metadata writes and per-profile progress writes).
-				profileId: profile?.id,
-			}),
+		async ({ params, profile, request, set, user }) =>
+			withEtagResponse(
+				request,
+				set,
+				() =>
+					metadataService.getDetailsView(
+						params.metadataId,
+						profile?.id,
+						toResourceActionContext(user, profile, serverCapabilitiesService.get()),
+					),
+				{
+					// The details view runs ~17 queries; options enable the shared body
+					// cache, so a repeat/304 request skips the whole aggregation (cleared
+					// on metadata writes and per-profile progress writes).
+					profileId: profile?.id,
+				},
+			),
 		{
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.details-view" },

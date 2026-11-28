@@ -18,6 +18,7 @@ import { libraryProviderSettingsRepository } from "@/repositories/library-provid
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { deleteWithArtifacts } from "@/services/artifacts/delete-with-artifacts";
+import { libraryActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
 import { invalidateIngestLibrary } from "@/services/libraries/ingest-library.cache";
 import { librariesLog } from "@/services/libraries/libraries.logger";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
@@ -65,7 +66,12 @@ export async function getAllLibraries<F extends string>(
 	return await runSafely(librariesLog, "getAll", async () => await librariesRepository.findPage(query));
 }
 
-export async function getLibraryById<F extends string>(libraryId: string, query?: FieldsQuery<F>, options?: { siblings?: boolean }) {
+export async function getLibraryById<F extends string>(
+	libraryId: string,
+	query?: FieldsQuery<F>,
+	options?: { siblings?: boolean },
+	actionContext?: ResourceActionContext,
+) {
 	return await runSafely(librariesLog, "getById", async () => {
 		const library = await librariesRepository.findByIdForRead(libraryId, query);
 		assertFound(library, "Library", libraryId);
@@ -76,15 +82,19 @@ export async function getLibraryById<F extends string>(libraryId: string, query?
 				libraryProviderSettingsRepository.listForLibrary(libraryId),
 			]);
 
-			return Object.assign(library, {
+			const withSiblings = Object.assign(library, {
 				siblings: siblings.filter((sibling) => sibling.id !== library.id),
 				providerPriorities,
 			});
+
+			return withActions(withSiblings, actionContext && libraryActions(actionContext));
 		}
 
-		return Object.assign(library, {
+		const withPriorities = Object.assign(library, {
 			providerPriorities: await libraryProviderSettingsRepository.listForLibrary(libraryId),
 		});
+
+		return withActions(withPriorities, actionContext && libraryActions(actionContext));
 	});
 }
 

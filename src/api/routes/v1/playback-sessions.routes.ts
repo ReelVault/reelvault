@@ -24,8 +24,10 @@ import { seekService } from "@/modules/streaming/seeking/seek.service";
 import { segmentService } from "@/modules/streaming/segments/segment.service";
 import { assertSessionOwnershipById } from "@/modules/streaming/sessions/session-access.guard";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
+import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { playbackViewService } from "@/services/media/playback-view.service";
 import { heartbeatService } from "@/services/playback/heartbeat.service";
+import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { byteRangeResponse } from "@/utils/http-range.utils";
 
 export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions", tags: ["Playback Sessions"] })
@@ -35,12 +37,22 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 	.guard({ auth: true })
 	.get(
 		"/view/:mediaFileId",
-		async ({ params, profile, request, set }) =>
-			withEtagResponse(request, set, () => playbackViewService.getPlaybackView(params.mediaFileId, profile?.id), {
-				// Progress/user-state changes are invalidated per profile by
-				// invalidateProfileResponseBodies() on progress writes.
-				profileId: profile?.id,
-			}),
+		async ({ params, profile, request, set, user }) =>
+			withEtagResponse(
+				request,
+				set,
+				() =>
+					playbackViewService.getPlaybackView(
+						params.mediaFileId,
+						profile?.id,
+						toResourceActionContext(user, profile, serverCapabilitiesService.get()),
+					),
+				{
+					// Progress/user-state changes are invalidated per profile by
+					// invalidateProfileResponseBodies() on progress writes.
+					profileId: profile?.id,
+				},
+			),
 		{
 			params: MediaFileIdParams,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: PlaybackViewResponseSchema },

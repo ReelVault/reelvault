@@ -34,7 +34,9 @@ import { MediaFileArtifactParams, MediaFileIdParams, OperationIdParams } from "@
 import { assertRouteMediaAccess } from "@/api/utils/access-context.utils";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
+import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { mediaService } from "@/services/media/media-files/media-files.service";
+import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { DomainError } from "@/utils/domain.errors";
 
 export const mediaFilesRoutes = new Elysia({
@@ -258,14 +260,19 @@ export const mediaFilesRoutes = new Elysia({
 			},
 		},
 	)
-	.get("/:mediaFileId", async ({ params, query }) => await mediaService.getById(params.mediaFileId, query), {
-		params: MediaFileIdParams,
-		query: "fields.schema",
-		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "media-file.schema" },
-		detail: {
-			description: "Retrieve technical details about a specific media file by its ID.",
+	.get(
+		"/:mediaFileId",
+		async ({ params, query, user, profile }) =>
+			await mediaService.getById(params.mediaFileId, query, toResourceActionContext(user, profile, serverCapabilitiesService.get())),
+		{
+			params: MediaFileIdParams,
+			query: "fields.schema",
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "media-file.schema" },
+			detail: {
+				description: "Retrieve technical details about a specific media file by its ID.",
+			},
 		},
-	})
+	)
 	.post(
 		"/:mediaFileId/refresh",
 		async ({ params, status, user, request }) =>

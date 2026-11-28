@@ -12,6 +12,8 @@ import {
 	type PaginationSchema,
 	ROUTE_ERRORS,
 } from "@/api/schemas/common.schema";
+import { type ResourceActionContext, toResourceActionContext } from "@/services/auth/resource-actions.service";
+import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { assertPresent } from "@/utils/domain.errors";
 
 /**
@@ -29,7 +31,7 @@ type CatalogListQuery<TFilters extends TSchema, TSorting extends TSchema> = Stat
 
 interface CatalogResourceService<TFilters extends TSchema, TSorting extends TSchema> {
 	getAll(query: CatalogListQuery<TFilters, TSorting>): Promise<unknown>;
-	getById(id: string, query: Static<typeof FieldsSchema>): Promise<unknown>;
+	getById(id: string, query: Static<typeof FieldsSchema>, actionContext?: ResourceActionContext): Promise<unknown>;
 }
 
 /** The on-demand refresh routes of a catalog resource. */
@@ -87,10 +89,12 @@ export function createCatalogResourceRoutes<TFilters extends TSchema, TSorting e
 		})
 		.get(
 			`/:${paramKey}`,
-			async ({ params, query }) => {
+			async ({ params, query, user, profile }) => {
 				const id = params[paramKey];
 				assertPresent(id, "Catalog resource route id is missing");
-				return await options.service.getById(id, query);
+				const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get());
+
+				return await options.service.getById(id, query, actionContext);
 			},
 			{
 				params: options.params,

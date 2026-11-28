@@ -10,6 +10,7 @@ import type {
 import { collectionRepository } from "@/repositories/collections.repository";
 import { auditBeforeFields, auditedUpdate, recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
+import { collectionActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { invalidateCatalogLists } from "./catalog.utils";
@@ -25,6 +26,20 @@ class CollectionsService extends DictionaryCrudService<
 > {
 	constructor() {
 		super("CollectionsService", "Collection", collectionRepository);
+	}
+
+	/** The detail read attaches server-owned actions; list rows keep the projected collection shape. */
+	override async getById<F extends string>(
+		collectionId: string,
+		query?: FieldsQuery<F>,
+		actionContext?: ResourceActionContext,
+	): Promise<SelectFields<CollectionWithRelations, F>> {
+		return await runSafely(this, "getById", async () => {
+			const collection = await collectionRepository.findByIdForRead(collectionId, query);
+			assertFound(collection, "Collection", collectionId);
+
+			return withActions(collection, actionContext && collectionActions(actionContext));
+		});
 	}
 
 	override async create<F extends string>(

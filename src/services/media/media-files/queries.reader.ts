@@ -15,6 +15,7 @@ import { toPublicMarker } from "@/integrations/drizzle-orm/utils/media-marker.ma
 import { mediaRepository, type PlaybackContext } from "@/repositories/media-files.repository";
 import { type MediaMarkerListQuery, mediaMarkersRepository } from "@/repositories/media-markers.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
+import { mediaFileActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
 import { assertExists, assertFound } from "@/utils/domain.errors";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { mediaFilesLog } from "./media-files.logger";
@@ -33,13 +34,14 @@ export async function getAll<F extends string>(
 export async function getById<F extends string>(
 	mediaFileId: string,
 	query?: FieldsQuery<F>,
+	actionContext?: ResourceActionContext,
 ): Promise<SelectFields<MediaFileWithRelation, F>> {
 	return await runSafely(mediaFilesLog, "getById", async () => {
 		const media = await mediaRepository.findByIdForRead(mediaFileId, query);
 
 		assertFound(media, "MediaFile", mediaFileId);
 
-		return media;
+		return withActions(media, actionContext && mediaFileActions({ ...actionContext, mediaFile: media }));
 	});
 }
 
