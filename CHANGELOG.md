@@ -1038,6 +1038,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Batch watch status** — `GET /me/watch-statuses?ids=…` tells, for up to 500 titles at once, whether the active profile has watched, started or not started each one, with how far along a started title is. A series counts as watched only when every episode is watched.
 - **Media-file list filters** — file lists now support free-text search, availability and default flags, inclusive size, duration, bitrate and add-date ranges, container format, resolution, HDR type, video/audio codecs and audio/subtitle language, plus sorting by duration, bitrate and resolution.
 - **Validated plugin manifest v2 fields** — plugins may declare `apiVersion`, `isolation`, permission requests with reasons, outbound hosts, quotas, a checksum and a signature; malformed or unsupported declarations are refused when a package is checked, installed or loaded.
+- **Watchlist sorting by title, year or release date** — `GET /me/watchlist` accepts `sortBy=title`, `year` and `releaseDate` alongside the existing timestamp sorts, in ascending or descending order.
 
 ### Fixes
 

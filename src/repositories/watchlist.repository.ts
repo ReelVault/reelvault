@@ -1,5 +1,6 @@
 import type { WatchlistFilters, WatchlistSorting } from "@reelvault/sdk/common";
 import { and, eq, exists, inArray, notExists, type SQL, sql } from "drizzle-orm";
+import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -36,6 +37,11 @@ function metadataMatches(condition: SQL): SQL {
 			.from(schema.metadata)
 			.where(and(eq(schema.metadata.id, watchlist.table.metadataId), condition)),
 	);
+}
+
+/** Sort probe: reads a catalog column without joining it into the page projection or the count. */
+function metadataValue(column: SQLiteColumn): SQL {
+	return sql`(SELECT ${column} FROM ${schema.metadata} WHERE ${schema.metadata.id} = ${watchlist.table.metadataId})`;
 }
 
 function watchedMatches({ profileId, watched }: { profileId: string; watched: boolean | string }): SQL {
@@ -87,6 +93,9 @@ export const watchlistQueryMap: QueryMap<WatchlistRepositoryFilters, WatchlistSo
 	orderBy: {
 		createdAt: schema.watchlist.createdAt,
 		updatedAt: schema.watchlist.updatedAt,
+		title: sql`${metadataValue(schema.metadata.title)} COLLATE NOCASE`,
+		year: sql`substr(${metadataValue(schema.metadata.releaseDate)}, 1, 4)`,
+		releaseDate: metadataValue(schema.metadata.releaseDate),
 	},
 	defaults: { sortBy: "createdAt", sortOrder: "desc" },
 };
