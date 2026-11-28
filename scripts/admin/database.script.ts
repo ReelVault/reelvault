@@ -11,6 +11,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { findHasPosterDrift } from "@/repositories/metadata/poster-presence.writer";
 import { quickCheckProblems } from "./database-integrity.script";
 
 const [command, target] = process.argv.slice(2);
@@ -19,6 +20,13 @@ function assertHealthy(): void {
 	const problems = quickCheckProblems();
 	if (problems.length > 0) {
 		throw new Error(`Integrity check failed:\n${problems.map((line) => `  - ${line}`).join("\n")}`);
+	}
+}
+
+async function assertNoPosterDrift(): Promise<void> {
+	const drift = await findHasPosterDrift();
+	if (drift.count > 0) {
+		throw new Error(`hasPoster drift: ${drift.count} title(s) disagree with metadata_images (e.g. ${drift.ids.join(", ")})`);
 	}
 }
 
@@ -31,6 +39,7 @@ try {
 		}
 		case "check":
 			assertHealthy();
+			await assertNoPosterDrift();
 			console.log("Database integrity check passed.");
 			break;
 		case "vacuum":

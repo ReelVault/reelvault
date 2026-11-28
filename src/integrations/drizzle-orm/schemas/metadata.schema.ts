@@ -43,6 +43,12 @@ export const metadata = sqliteTable(
 		matchScore: real("match_score"),
 		hasMissingTranslation: integer("has_missing_translation", { mode: "boolean" }).notNull().default(false),
 		/**
+		 * Whether a poster row exists in `metadata_images` for this title, maintained
+		 * by the image writers. Poster-only list filters read this flag instead of
+		 * running an EXISTS probe per metadata row.
+		 */
+		hasPoster: integer("has_poster", { mode: "boolean" }).notNull().default(false),
+		/**
 		 * Latest `media_files.created_at` for this title, maintained by the media-file
 		 * writers. NULL means the title has no files. Lists filter on this instead of
 		 * running an EXISTS probe per metadata row, and recently-added ranks on the
@@ -83,6 +89,9 @@ export const metadata = sqliteTable(
 		// The typed browse (type filter + title sort) needs the id in the index:
 		// (type, title) alone leaves the tiebreaker to a temp B-tree.
 		index("metadata_type_title_id_idx").on(t.type, t.title, t.id),
+		// Poster-filtered lists filter on has_poster and type, then sort by title
+		// with id as the tiebreaker; the composite covers the full ORDER BY.
+		index("metadata_has_poster_type_title_id_idx").on(t.hasPoster, t.type, t.title, t.id),
 		// The same for the typed browse sorted by created_at.
 		index("metadata_type_created_id_idx").on(t.type, t.createdAt, t.id),
 		// Admin dashboard counters scan only these columns.

@@ -18,6 +18,7 @@ import { pluginManager } from "./plugins/lifecycle/plugin.manager";
 import { onNotificationChannelFailure } from "./plugins/runtime/notification-channel.registry";
 import { hasCatalogMediaStats, rebuildMediaStats } from "./repositories/media-stats.repository";
 import { backfillLatestMediaCreatedAt } from "./repositories/metadata/media-presence.writer";
+import { backfillHasPoster } from "./repositories/metadata/poster-presence.writer";
 import { adminFailureNotificationService } from "./services/admin/admin-failure-notification.service";
 import { systemSettingsService } from "./services/admin/system-settings.service";
 import { registerAuthListeners } from "./services/auth/auth.service";
@@ -99,10 +100,11 @@ async function prepareStorageAndDatabase(): Promise<void> {
 	const { applied } = databaseFactory.migrate();
 	logger.info("Database migrations applied", { appliedMigrations: applied });
 
-	// Fill the media-presence stamp for databases that predate the column, so
+	// Fill the denormalized fields for databases that predate their columns, so
 	// catalog lists and the recently-added rank never miss a title.
-	// awaits: sequential — the backfill runs before the media stats are built
+	// awaits: sequential — both backfills run before the media stats are built
 	await backfillLatestMediaCreatedAt();
+	await backfillHasPoster();
 	await buildMediaStatsIfMissing();
 
 	// Better Auth's own user writes create the first profile; registered before any user can be created.

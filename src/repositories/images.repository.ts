@@ -9,6 +9,7 @@ import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/
 import { metadataImageOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
 import { createLocalStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
 import { episodesRepository } from "@/repositories/episodes.repository";
+import { refreshHasPoster } from "@/repositories/metadata/poster-presence.writer";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { peopleRepository } from "@/repositories/people.repository";
 import { profilesRepository } from "@/repositories/profiles.repository";
@@ -73,7 +74,23 @@ const overrides = {
 	async deleteAndReturn(imageId: string) {
 		fileReadCache.delete(imageId);
 
-		return await images.deleteAndReturn({ primaryId: imageId });
+		return await databaseFactory.transaction(
+			async (tx) => {
+				const client = databaseFactory.getClient({ tx });
+				const posterOwners = await client
+					.select({ metadataId: schema.metadataImages.metadataId })
+					.from(schema.metadataImages)
+					.where(and(eq(schema.metadataImages.imageId, imageId), eq(schema.metadataImages.imageType, "poster")));
+				const deleted = await images.deleteAndReturn({ primaryId: imageId, tx });
+				await refreshHasPoster(
+					posterOwners.map((row) => row.metadataId),
+					tx,
+				);
+
+				return deleted;
+			},
+			{ immediate: true },
+		);
 	},
 
 	async findOutdatedImageIds(currentVersion: number) {
@@ -188,6 +205,7 @@ const overrides = {
 					tx,
 				});
 				await metadataRepository.insertImages({ values: { metadataId, imageId: persisted.id, imageType: type }, tx });
+				await refreshHasPoster([metadataId], tx);
 
 				return previous.map((row) => row.imageId);
 			},
