@@ -2,7 +2,7 @@ import type { SmartPlaySuggestion } from "@/modules/streaming/streaming.types";
 import { groupBy, toMap } from "@/utils/array.utils";
 import { extractYear } from "@/utils/media-match/normalize.utils";
 import { isNullish } from "@/utils/type.utils";
-import { latestProgressByEpisode } from "./progress.utils";
+import { isProgressCompleted, latestProgressByEpisode } from "./progress.utils";
 
 /** Optional display fields a client can use to label a smart-play suggestion. */
 export interface SmartPlayDisplay {
@@ -99,6 +99,7 @@ interface PlaybackProgress {
 	mediaFileId: string;
 	episodeId: string | null;
 	position: number;
+	duration?: number | null | undefined;
 	completed: boolean;
 	audioStreamIndex?: number | null | undefined;
 	subtitleId?: string | null | undefined;
@@ -287,7 +288,7 @@ export function selectEpisodeSmartPlay(
 
 /** The "continue" suggestion for a partially watched episode. */
 function continueSuggestion(progress: PlaybackProgress): SmartPlaySuggestion | undefined {
-	if (progress.completed || progress.position <= 0) return undefined;
+	if (isProgressCompleted(progress) || progress.position <= 0) return undefined;
 
 	return {
 		type: "continue",

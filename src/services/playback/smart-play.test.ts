@@ -35,6 +35,20 @@ describe("smart play selection", () => {
 		});
 	});
 
+	test("offers the next episode instead of resuming in the end credits", () => {
+		const episodes = [
+			{ id: "s1e1", seasonNumber: 1, episodeNumber: 1 },
+			{ id: "s1e2", seasonNumber: 1, episodeNumber: 2 },
+		];
+		const files = [
+			{ id: "file-1", episodeId: "s1e1", updatedAt, isDefault: false },
+			{ id: "file-2", episodeId: "s1e2", updatedAt, isDefault: false },
+		];
+		const progress = [{ mediaFileId: "file-1", episodeId: "s1e1", position: 1080, duration: 1200, completed: false, updatedAt }];
+
+		expect(selectEpisodeSmartPlay(episodes, files, new Set(), progress)).toEqual({ type: "next_episode", mediaFileId: "file-2" });
+	});
+
 	test("selects the next playable regular episode across seasons", () => {
 		const episodes = [
 			{ id: "s1e1", seasonNumber: 1, episodeNumber: 1 },

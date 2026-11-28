@@ -1,5 +1,6 @@
 import type { PlaybackItemStatus, PlaybackProgressItem } from "@reelvault/sdk/common";
 import { maxBy } from "@/utils/array.utils";
+import { isProgressCompleted } from "./progress.utils";
 
 export function getPlaybackItemStatus(progress: readonly PlaybackProgressItem[]): PlaybackItemStatus {
 	// Status follows whichever record was updated most recently, not "any completed
@@ -11,7 +12,7 @@ export function getPlaybackItemStatus(progress: readonly PlaybackProgressItem[])
 
 	if (!latest) return { status: "unwatched", progress: null };
 
-	if (latest.completed) return { status: "watched", progress: latest };
+	if (isProgressCompleted(latest)) return { status: "watched", progress: { ...latest, completed: true } };
 
 	if (latest.position > 0) return { status: "in_progress", progress: latest };
 

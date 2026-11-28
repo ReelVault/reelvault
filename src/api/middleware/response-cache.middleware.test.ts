@@ -61,6 +61,25 @@ describe("responseCacheMiddleware", () => {
 		expect(response.status).toBe(304);
 	});
 
+	test("keeps a switched profile's saved progress out of the previous profile's cached body", async () => {
+		let runs = 0;
+		const app = new Elysia()
+			.use(responseCacheMiddleware)
+			.derive(({ request }) => ({ profile: { id: request.headers.get("x-profile-id") ?? "" } }))
+			.get(
+				"/me/playback-progress/title",
+				({ profile }) => ({ profileId: profile.id, position: profile.id === "profile-a" ? 1080 : 0, run: ++runs }),
+				{ cache: { maxAge: 60, private: true } },
+			);
+		// One session cookie, two resolved profiles — the cookie alone cannot separate them.
+		const requestFor = (profileId: string) =>
+			new Request("http://localhost/me/playback-progress/title", { headers: { cookie: "session=abc", "x-profile-id": profileId } });
+
+		expect(await (await app.handle(requestFor("profile-a"))).json()).toEqual({ profileId: "profile-a", position: 1080, run: 1 });
+		expect(await (await app.handle(requestFor("profile-b"))).json()).toEqual({ profileId: "profile-b", position: 0, run: 2 });
+		expect(await (await app.handle(requestFor("profile-a"))).json()).toEqual({ profileId: "profile-a", position: 1080, run: 1 });
+	});
+
 	test("keeps different API keys apart in the shared body cache", async () => {
 		const app = new Elysia().use(responseCacheMiddleware).get("/identity", ({ request }) => ({ key: request.headers.get("x-api-key") }), {
 			cache: { maxAge: 60, private: true },

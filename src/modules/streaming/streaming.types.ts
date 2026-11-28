@@ -79,6 +79,7 @@ export interface ProgressComputeRow {
 	mediaFileId: string;
 	episodeId?: string | null | undefined;
 	position: number;
+	duration?: number | null | undefined;
 	completed: boolean;
 	audioStreamIndex?: number | null | undefined;
 	subtitleId?: string | null | undefined;

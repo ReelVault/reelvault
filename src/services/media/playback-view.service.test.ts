@@ -42,6 +42,27 @@ describe("playback view service", () => {
 		expect(view.progress).toMatchObject({ mediaFileId: mediaFile.id, position: 600 });
 	});
 
+	test("marks a saved position in the end credits as completed so playback starts at zero", async () => {
+		const { episodeId } = await insertSeriesEpisode(db.client(), null);
+		const mediaFile = (await selectMediaFiles(db.client())).find((row) => row.episodeId === episodeId);
+		if (!mediaFile) throw new Error("Expected the seeded episode's media file");
+		await updateMediaFileDuration(db.client(), mediaFile.id, 1200);
+		await insertPlaybackProgress(db.client(), {
+			profileId: "profile-1",
+			mediaFileId: mediaFile.id,
+			position: 1080,
+			duration: 1200,
+			completed: false,
+			audioStreamIndex: null,
+			subtitleId: null,
+			dismissedAt: null,
+		});
+
+		const view = await playbackViewService.getPlaybackView(mediaFile.id, "profile-1");
+
+		expect(view.progress).toMatchObject({ mediaFileId: mediaFile.id, completed: true });
+	});
+
 	test("attaches playback actions without dropping the file and progress fields", async () => {
 		const { episodeId } = await insertSeriesEpisode(db.client(), null);
 		const mediaFile = (await selectMediaFiles(db.client())).find((row) => row.episodeId === episodeId);

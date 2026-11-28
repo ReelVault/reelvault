@@ -3,7 +3,7 @@ import type { ContinueWatchingData } from "@/modules/streaming/streaming.types";
 import { computeProgressPercent } from "@/modules/streaming/utils/playback-position.utils";
 import { groupBy, toMap } from "@/utils/array.utils";
 import { clamp } from "@/utils/math.utils";
-import { latestProgressByEpisode } from "./progress.utils";
+import { isProgressCompleted, latestProgressByEpisode } from "./progress.utils";
 import { compareEpisodes, findMostRecentProgress, nextEpisodeAfter, selectPreferredMediaFile } from "./smart-play.resolver";
 
 type ContinueCandidate = ContinueWatchingItem & { updatedAt: Date };
@@ -25,7 +25,7 @@ function movieCandidate(
 	minPositionSeconds: number,
 	ctx: CandidateContext,
 ): ContinueCandidate | null {
-	if (!movieProgress || movieProgress.completed || movieProgress.position < minPositionSeconds) return null;
+	if (!movieProgress || isProgressCompleted(movieProgress) || movieProgress.position < minPositionSeconds) return null;
 
 	return {
 		mediaFileId: movieProgress.mediaFileId,
@@ -140,11 +140,11 @@ function buildTvCandidate(
 
 	const activeSeason = seasonById.get(activeEpisode.seasonId);
 
-	if (!activeProgress.completed && activeProgress.position >= minPositionSeconds) {
+	if (!isProgressCompleted(activeProgress) && activeProgress.position >= minPositionSeconds) {
 		return tvCandidate(meta, activeProgress, activeEpisode, activeSeason, ctx);
 	}
 
-	if (activeProgress.completed) {
+	if (isProgressCompleted(activeProgress)) {
 		const nextEp = nextEpisodeAfter(playableEpisodes, activeEpisode.id);
 		if (!nextEp) return null;
 
@@ -168,7 +168,8 @@ function buildTvCandidate(
 	// Advancing to the next episode writes a low-position row for it. Keep the
 	// show visible when the episode right before it was finished.
 	const previousEpisode = playableEpisodes[playableEpisodes.indexOf(activeEpisode) - 1];
-	if (previousEpisode && episodeProgressMap.get(previousEpisode.id)?.completed === true) {
+	const previousProgress = previousEpisode ? episodeProgressMap.get(previousEpisode.id) : undefined;
+	if (previousProgress && isProgressCompleted(previousProgress)) {
 		return tvCandidate(meta, activeProgress, activeEpisode, activeSeason, ctx);
 	}
 
