@@ -16,7 +16,7 @@ import type { SmartPlay } from "@/modules/streaming/streaming.types";
 import { episodesRepository } from "@/repositories/episodes.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { type MetadataRootRow, metadataRepository } from "@/repositories/metadata.repository";
-import type { ProfileScopedFilter } from "@/repositories/metadata-filters.utils";
+import type { ProfileScopedBooleanFilter, ProfileScopedDateFilter, ProfileScopedStatusFilter } from "@/repositories/metadata-filters.utils";
 import { searchGlobal as searchGlobalIndex } from "@/repositories/metadata-search.reader";
 import { playbackRepository } from "@/repositories/playback.repository";
 import { seasonsRepository } from "@/repositories/seasons.repository";
@@ -29,12 +29,26 @@ import { groupBy } from "@/utils/array.utils";
 import { assertFound, errorMessage } from "@/utils/domain.errors";
 import { clamp } from "@/utils/math.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
+import { coerceBoolean } from "@/utils/type.utils";
 
 /** Profile-scoped filters never take the profile from the query string — the
- * service pairs it with the status into a typed filter value the repository
- * builder consumes. */
-function composeProfileScopedFilter(viewerProfileId: string | undefined, status: string | undefined): ProfileScopedFilter | undefined {
+ * service pairs it with the value into a typed filter the repository consumes. */
+function composeProfileScopedFilter(
+	viewerProfileId: string | undefined,
+	status: string | undefined,
+): ProfileScopedStatusFilter | undefined {
 	return viewerProfileId && status ? { profileId: viewerProfileId, status } : undefined;
+}
+
+function composeProfileScopedBoolean(
+	viewerProfileId: string | undefined,
+	flag: boolean | string | undefined,
+): ProfileScopedBooleanFilter | undefined {
+	return viewerProfileId && flag !== undefined ? { profileId: viewerProfileId, enabled: coerceBoolean(flag) } : undefined;
+}
+
+function composeProfileScopedDate(viewerProfileId: string | undefined, date: string | undefined): ProfileScopedDateFilter | undefined {
+	return viewerProfileId && date ? { profileId: viewerProfileId, date } : undefined;
 }
 
 export async function getStatuses(): Promise<{ statuses: string[] }> {
@@ -56,15 +70,29 @@ export async function getAll<F extends string>(
 	viewerProfileId?: string,
 ): Promise<CursorPaginatedResponse<SelectFields<MetadataWithRelation, F>>> {
 	return await runSafely(metadataLog, "getAll", async () => {
-		const { watchedStatus: _clientWatchedStatus, userRating: _clientUserRating, ...clientFilters } = query ?? {};
+		const {
+			watchedStatus: _clientWatchedStatus,
+			userRating: _clientUserRating,
+			watchlist: _clientWatchlist,
+			lastWatchedFrom: _clientLastWatchedFrom,
+			lastWatchedTo: _clientLastWatchedTo,
+			...clientFilters
+		} = query ?? {};
 		const watchedStatus = composeProfileScopedFilter(viewerProfileId, query?.watchedStatus);
 		const userRating = composeProfileScopedFilter(viewerProfileId, query?.userRating);
+		const inWatchlist = composeProfileScopedBoolean(viewerProfileId, query?.watchlist);
+		const lastWatchedFrom = composeProfileScopedDate(viewerProfileId, query?.lastWatchedFrom);
+		const lastWatchedTo = composeProfileScopedDate(viewerProfileId, query?.lastWatchedTo);
 
 		return await metadataRepository.findPage({
 			...clientFilters,
 			hasMediaFiles: query?.hasMediaFiles ?? true,
+			viewerProfileId,
 			...(watchedStatus ? { watchedStatus } : {}),
 			...(userRating ? { userRating } : {}),
+			...(inWatchlist ? { watchlist: inWatchlist } : {}),
+			...(lastWatchedFrom ? { lastWatchedFrom } : {}),
+			...(lastWatchedTo ? { lastWatchedTo } : {}),
 		});
 	});
 }

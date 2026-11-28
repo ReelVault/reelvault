@@ -4,7 +4,8 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { filterLike, filterStartsWith } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { metadataImageOn, posterImagesOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
-import { toMap, trimAndFilter } from "@/utils/array.utils";
+import { toMap } from "@/utils/array.utils";
+import { ftsMatchQuery } from "@/utils/media-match/fts-query.utils";
 import { fuzzyTitleDistance } from "@/utils/media-match/fuzzy.matcher";
 import { titlePrefixPatterns, titleSearchRelevance } from "@/utils/media-match/search-relevance.utils";
 import { isNullish } from "@/utils/type.utils";
@@ -17,18 +18,6 @@ const FTS_CANDIDATE_MULTIPLIER = 4;
 const FUZZY_CANDIDATE_CAP = 400;
 /** One more than the cap, so a probe over the cap is detected without counting every match. */
 const FUZZY_PROBE_LIMIT = FUZZY_CANDIDATE_CAP + 1;
-
-/**
- * FTS5 MATCH query from user input: every whitespace token becomes a
- * double-quoted prefix term ("sta" "trek"*) — implicit AND, prefix on each
- * token. Quoting defuses FTS5 syntax characters in the input. Empty string
- * means the term produced no usable token.
- */
-function ftsMatchQuery(term: string): string {
-	const tokens = trimAndFilter(term.split(WHITESPACE_RE)).map((token) => `"${token.replaceAll('"', '""')}"*`);
-
-	return tokens.join(" ");
-}
 
 /** Prefix-first LIKE scan over a small named lookup table (collections, genres); wildcards in the term match literally. */
 function findNamedMatches(

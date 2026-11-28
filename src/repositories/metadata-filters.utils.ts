@@ -34,6 +34,7 @@ import {
 } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
+import { ftsMatchQuery } from "@/utils/media-match/fts-query.utils";
 import { REVIEW_MATCH_SCORE } from "@/utils/media-match/score.constants";
 import { coerceBoolean, isFiniteNumber } from "@/utils/type.utils";
 
@@ -64,6 +65,50 @@ function buildTitleSearchFilter(term: string): SQL {
 	if (!searchTerm) return sql`1 = 0`;
 
 	return titleMatchFilter(searchTerm, "contains-or-id");
+}
+
+/**
+ * Catalog `q`: the same FTS5 prefix matcher global search uses, plus an exact
+ * id lookup. FTS5 virtual tables cannot be expressed by drizzle-kit, so the
+ * virtual table name and its tokenized column stay literal here; the real
+ * table's columns are interpolated from `schema`.
+ */
+function buildQFilter(term: string): SQL | undefined {
+	const searchTerm = term.trim();
+	if (!searchTerm) return undefined;
+
+	const matchQuery = ftsMatchQuery(searchTerm);
+	if (!matchQuery) return undefined;
+
+	const ftsMatches = sql`${schema.metadata.id} IN (
+		SELECT metadata_id FROM metadata_fts WHERE metadata_fts MATCH ${matchQuery}
+	)`;
+
+	return anyOf(ftsMatches, eq(schema.metadata.id, searchTerm));
+}
+
+function buildDecadeFilter(decade: number): SQL | undefined {
+	if (!isFiniteNumber(decade)) return undefined;
+
+	return and(gte(schema.metadata.releaseDate, `${decade}-01-01`), lte(schema.metadata.releaseDate, `${decade + 9}-12-31`));
+}
+
+function parseISODate(value: string): Date | undefined {
+	const date = new Date(value);
+
+	return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
+function buildTimestampBound(column: SQLiteColumn, value: string, bound: "from" | "to"): SQL | undefined {
+	const date = parseISODate(value);
+	if (!date) return undefined;
+
+	return bound === "from" ? gte(column, date) : lte(column, date);
+}
+
+/** Indexed boolean flag maintained by the artwork writers, not an image-row probe. */
+function buildHasPosterFilter(value: boolean | string): SQL {
+	return filterEquals(schema.metadata.hasPoster, coerceBoolean(value));
 }
 
 /**
@@ -136,11 +181,17 @@ function buildPersonFilter(ids: string[] | undefined): SQL | undefined {
 	);
 }
 
-function buildHasMediaFilesFilter(hasMediaFiles: boolean | string): SQL | undefined {
+/**
+ * `latest_media_created_at` is non-NULL exactly when the title has at least one
+ * file, so neither `hasMediaFiles` nor `available` probes `media_files` per row.
+ * The difference is in the service: `hasMediaFiles` is the legacy filter the
+ * catalog forces to `true` for an unfiltered browse (so fileless titles are
+ * hidden by default), while `available` is the explicit 1.4.0 filter and is
+ * never defaulted — passing `available=false` asks for fileless titles.
+ */
+function buildHasMediaFilesFilter(hasMediaFiles: boolean | string): SQL {
 	const enabled = coerceBoolean(hasMediaFiles);
 
-	// The maintained `latest_media_created_at` is non-NULL exactly when the title
-	// has at least one media file, so the list never probes `media_files` per row.
 	return enabled ? isNotNull(schema.metadata.latestMediaCreatedAt) : isNull(schema.metadata.latestMediaCreatedAt);
 }
 
@@ -186,7 +237,7 @@ function watchedStatusNotExists(baseWhere: SQL[]): SQL {
  * the query string. watched = any file fully watched; in_progress = started
  * but not finished; unwatched = no playback progress at all for this title.
  */
-function buildWatchedStatusFilter(filter: ProfileScopedFilter): SQL | undefined {
+function buildWatchedStatusFilter(filter: ProfileScopedStatusFilter): SQL | undefined {
 	const { profileId, status } = filter;
 
 	const baseWhere = [eq(schema.mediaFiles.metadataId, schema.metadata.id), eq(schema.playbackProgress.profileId, profileId)];
@@ -228,7 +279,7 @@ function userRatingNotExists(baseWhere: SQL[]): SQL {
  * Profile rating filter (user_ratings 0..2; anything above 0 counts as
  * liked). The service injects the viewer profile, as above.
  */
-function buildUserRatingFilter(filter: ProfileScopedFilter): SQL | undefined {
+function buildUserRatingFilter(filter: ProfileScopedStatusFilter): SQL | undefined {
 	const { profileId } = filter;
 	const choice = filter.status;
 
@@ -249,6 +300,97 @@ function buildUserRatingFilter(filter: ProfileScopedFilter): SQL | undefined {
 	return undefined;
 }
 
+/** Watchlist membership (or its absence) for the viewer profile only. */
+function buildWatchlistFilter(filter: ProfileScopedBooleanFilter): SQL {
+	const probe = databaseFactory
+		.getClient()
+		.select({ one: sql`1` })
+		.from(schema.watchlist)
+		.where(and(eq(schema.watchlist.metadataId, schema.metadata.id), eq(schema.watchlist.profileId, filter.profileId)));
+
+	return filter.enabled ? exists(probe) : notExists(probe);
+}
+
+/** History window for the viewer profile, joined through the watched file. */
+function buildLastWatchedFilter(filter: ProfileScopedDateFilter, bound: "from" | "to"): SQL | undefined {
+	const date = parseISODate(filter.date);
+	if (!date) return undefined;
+
+	const condition = bound === "from" ? gte(schema.watchedHistory.watchedAt, date) : lte(schema.watchedHistory.watchedAt, date);
+
+	return exists(
+		databaseFactory
+			.getClient()
+			.select({ one: sql`1` })
+			.from(schema.watchedHistory)
+			.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.watchedHistory.mediaFileId))
+			.where(and(eq(schema.mediaFiles.metadataId, schema.metadata.id), eq(schema.watchedHistory.profileId, filter.profileId), condition)),
+	);
+}
+
+/**
+ * One grouped probe for `genreMode=all`: every selected id must be present, so
+ * the distinct count has to equal the number of requested ids. The default
+ * any-of mode keeps using the single `IN` relation filter.
+ */
+function buildAllGenresFilter(value: string): SQL | undefined {
+	const ids = parseCommaSeparated(value);
+	if (!ids || ids.length === 0) return undefined;
+
+	return exists(
+		databaseFactory
+			.getClient()
+			.select({ one: sql`1` })
+			.from(schema.metadataGenres)
+			.where(and(eq(schema.metadataGenres.metadataId, schema.metadata.id), inArray(schema.metadataGenres.genreId, ids)))
+			.groupBy(schema.metadataGenres.metadataId)
+			.having(sql`COUNT(DISTINCT ${schema.metadataGenres.genreId}) = ${ids.length}`),
+	);
+}
+
+function buildGenreIdsFilter(value: string | RepositoryGenreFilter): SQL | undefined {
+	if (typeof value !== "string" && value.mode === "all") return buildAllGenresFilter(value.ids);
+	const ids = typeof value === "string" ? parseCommaSeparated(value) : parseCommaSeparated(value.ids);
+
+	return buildRelationFilter("genre", ids);
+}
+
+function buildExcludeGenresFilter(value: string): SQL | undefined {
+	const ids = parseCommaSeparated(value);
+	if (!ids || ids.length === 0) return undefined;
+
+	return notExists(
+		databaseFactory
+			.getClient()
+			.select({ one: sql`1` })
+			.from(schema.metadataGenres)
+			.where(and(eq(schema.metadataGenres.metadataId, schema.metadata.id), inArray(schema.metadataGenres.genreId, ids))),
+	);
+}
+
+/** The E1b `metadata.ratingValue` denormalization is a 0–10 score maintained by the rating writers. */
+function buildRatingBound(bound: "from" | "to", value: number): SQL | undefined {
+	if (!isFiniteNumber(value)) return undefined;
+
+	return bound === "from" ? filterGte(schema.metadata.ratingValue, value) : filterLte(schema.metadata.ratingValue, value);
+}
+
+/** Latest history timestamp for a title; profile-scoped when the viewer is known. */
+export function lastWatchedAtSql(profileId?: string): SQL {
+	const conditions = [eq(schema.mediaFiles.metadataId, schema.metadata.id)];
+	if (profileId) conditions.push(eq(schema.watchedHistory.profileId, profileId));
+
+	return sql`(SELECT MAX(${schema.watchedHistory.watchedAt})
+		FROM ${schema.watchedHistory}
+		INNER JOIN ${schema.mediaFiles} ON ${schema.mediaFiles.id} = ${schema.watchedHistory.mediaFileId}
+		WHERE ${sql.join(conditions, sql` AND `)})`;
+}
+
+/** Longest linked file, matching the runtime filter's "any linked file" rule. */
+export function runtimeSql(): SQL {
+	return sql`(SELECT MAX(${schema.mediaFiles.duration}) FROM ${schema.mediaFiles} WHERE ${schema.mediaFiles.metadataId} = ${schema.metadata.id})`;
+}
+
 function buildLowConfidenceFilter(lowConfidence: boolean | string): SQL | undefined {
 	const enabled = coerceBoolean(lowConfidence);
 	if (!enabled) return undefined;
@@ -256,45 +398,91 @@ function buildLowConfidenceFilter(lowConfidence: boolean | string): SQL | undefi
 	return or(lt(schema.metadata.matchScore, REVIEW_MATCH_SCORE), isNull(schema.metadata.matchScore));
 }
 
-/** Profile-scoped filter value — pairs the client-facing status with the
- * viewer profile resolved server-side. */
+/** Base for filters whose value is paired with the viewer profile by the service. */
 export interface ProfileScopedFilter {
 	profileId: string;
+}
+
+export interface ProfileScopedStatusFilter extends ProfileScopedFilter {
 	status: string;
 }
 
-export type MetadataRepositoryFilters = Omit<MetadataFilters, "watchedStatus" | "userRating"> & {
-	watchedStatus?: ProfileScopedFilter | undefined;
-	userRating?: ProfileScopedFilter | undefined;
+export interface ProfileScopedBooleanFilter extends ProfileScopedFilter {
+	enabled: boolean;
+}
+
+export interface ProfileScopedDateFilter extends ProfileScopedFilter {
+	date: string;
+}
+
+/** `genreMode` is a modifier of `genreIds`, encoded into the value before the where is built. */
+export interface RepositoryGenreFilter {
+	ids: string;
+	mode: "any" | "all";
+}
+
+export type MetadataRepositoryFilters = Omit<
+	MetadataFilters,
+	"watchedStatus" | "userRating" | "watchlist" | "lastWatchedFrom" | "lastWatchedTo" | "genreIds" | "genreMode"
+> & {
+	genreMode?: "any" | "all" | undefined;
+	watchedStatus?: ProfileScopedStatusFilter | undefined;
+	userRating?: ProfileScopedStatusFilter | undefined;
+	watchlist?: ProfileScopedBooleanFilter | undefined;
+	lastWatchedFrom?: ProfileScopedDateFilter | undefined;
+	lastWatchedTo?: ProfileScopedDateFilter | undefined;
+	genreIds?: string | RepositoryGenreFilter | undefined;
+	/** Viewer profile resolved by the service; used only for profile-scoped ordering. */
+	viewerProfileId?: string | undefined;
 };
 
 export const metadataQueryMap: QueryMap<MetadataRepositoryFilters, MetadataSorting> = {
 	filters: {
 		title: (value: string) => buildTitleSearchFilter(value),
+		q: (value: string) => buildQFilter(value),
 		startsWith: (value: string) => buildStartsWithFilter(value),
 		type: (value: string) => filterEquals(schema.metadata.type, value),
 		yearFrom: (value: number) => filterGte(schema.metadata.releaseDate, `${value}-01-01`),
 		yearTo: (value: number) => filterLte(schema.metadata.releaseDate, `${value}-12-31`),
+		decade: (value: number) => buildDecadeFilter(value),
+		releaseDateFrom: (value: string) => filterGte(schema.metadata.releaseDate, value),
+		releaseDateTo: (value: string) => filterLte(schema.metadata.releaseDate, value),
+		addedFrom: (value: string) => buildTimestampBound(schema.metadata.latestMediaCreatedAt, value, "from"),
+		addedTo: (value: string) => buildTimestampBound(schema.metadata.latestMediaCreatedAt, value, "to"),
 		status: (value: string) => filterEquals(schema.metadata.status, value),
+		statuses: (value: string) => filterInArray(schema.metadata.status, parseCommaSeparated(value)),
+		hasMediaFiles: (value: boolean | string) => buildHasMediaFilesFilter(value),
+		available: (value: boolean | string) => buildHasMediaFilesFilter(value),
+		hasPoster: (value: boolean | string) => buildHasPosterFilter(value),
 		minMatchScore: (value: number) => filterGte(schema.metadata.matchScore, value),
 		maxMatchScore: (value: number) => filterLte(schema.metadata.matchScore, value),
 		lowConfidence: (value: boolean | string) => buildLowConfidenceFilter(value),
+		missingTranslation: (value: boolean | string) => filterEquals(schema.metadata.hasMissingTranslation, coerceBoolean(value)),
+		minDurationMinutes: (value: number) => buildDurationFilter("min", value),
+		maxDurationMinutes: (value: number) => buildDurationFilter("max", value),
+		runtimeFrom: (value: number) => buildDurationFilter("min", value),
+		runtimeTo: (value: number) => buildDurationFilter("max", value),
+		ratingFrom: (value: number) => buildRatingBound("from", value),
+		ratingTo: (value: number) => buildRatingBound("to", value),
+		watchedStatus: (value: ProfileScopedStatusFilter) => buildWatchedStatusFilter(value),
+		userRating: (value: ProfileScopedStatusFilter) => buildUserRatingFilter(value),
+		watchlist: (value: ProfileScopedBooleanFilter) => buildWatchlistFilter(value),
+		lastWatchedFrom: (value: ProfileScopedDateFilter) => buildLastWatchedFilter(value, "from"),
+		lastWatchedTo: (value: ProfileScopedDateFilter) => buildLastWatchedFilter(value, "to"),
 		metadataIds: (value: string) => filterInArray(schema.metadata.id, parseCommaSeparated(value)),
 		libraryIds: (value: string) => buildRelationFilter("library", parseCommaSeparated(value)),
 		companyIds: (value: string) => buildRelationFilter("company", parseCommaSeparated(value)),
-		genreIds: (value: string) => buildRelationFilter("genre", parseCommaSeparated(value)),
+		genreIds: (value: string | RepositoryGenreFilter) => buildGenreIdsFilter(value),
+		// A modifier of genreIds: always true on its own, the mode is encoded into the value.
+		genreMode: () => sql`1 = 1`,
+		excludeGenreIds: (value: string) => buildExcludeGenresFilter(value),
 		keywordIds: (value: string) => buildRelationFilter("keyword", parseCommaSeparated(value)),
 		collectionIds: (value: string) => buildRelationFilter("collection", parseCommaSeparated(value)),
 		castIds: (value: string) => buildRelationFilter("cast", parseCommaSeparated(value)),
 		crewIds: (value: string) => buildRelationFilter("crew", parseCommaSeparated(value)),
 		personIds: (value: string) => buildPersonFilter(parseCommaSeparated(value)),
 		fileIds: (value: string) => buildRelationFilter("file", parseCommaSeparated(value)),
-		hasMediaFiles: (value: boolean | string) => buildHasMediaFilesFilter(value),
-		missingTranslation: (value: boolean | string) => filterEquals(schema.metadata.hasMissingTranslation, coerceBoolean(value)),
-		minDurationMinutes: (value: number) => buildDurationFilter("min", value),
-		maxDurationMinutes: (value: number) => buildDurationFilter("max", value),
-		watchedStatus: (value: ProfileScopedFilter) => buildWatchedStatusFilter(value),
-		userRating: (value: ProfileScopedFilter) => buildUserRatingFilter(value),
+		originCountry: (value: string) => filterEquals(schema.metadata.originCountry, value),
 	},
 	orderBy: {
 		title: schema.metadata.title,
@@ -311,6 +499,10 @@ export const metadataQueryMap: QueryMap<MetadataRepositoryFilters, MetadataSorti
 		// Bumped whenever a media file is linked to the title (a new episode
 		// included), unlike createdAt which only records the first insert.
 		recentlyAdded: schema.metadata.latestMediaCreatedAt,
+		addedAt: schema.metadata.latestMediaCreatedAt,
+		rating: schema.metadata.ratingValue,
+		runtime: runtimeSql(),
+		lastWatchedAt: lastWatchedAtSql(),
 		collectionOrder: sql`(SELECT MIN(${schema.metadataCollections.sortOrder}) FROM ${schema.metadataCollections} WHERE ${schema.metadataCollections.metadataId} = ${schema.metadata.id})`,
 		castOrder: sql`(SELECT CASE WHEN MIN(${schema.metadataCast.sortOrder}) < 0 THEN 9999 ELSE MIN(${schema.metadataCast.sortOrder}) END FROM ${schema.metadataCast} WHERE ${schema.metadataCast.metadataId} = ${schema.metadata.id})`,
 	},

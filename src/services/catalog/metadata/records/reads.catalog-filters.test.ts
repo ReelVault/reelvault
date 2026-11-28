@@ -1,0 +1,91 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import type { MetadataFilters } from "@reelvault/sdk/common";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
+import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
+import { getAll } from "./reads.reader";
+
+const db = useTestDatabase();
+
+beforeEach(() => {
+	clearCountCache();
+});
+
+async function seedProfilesAndHistory(): Promise<void> {
+	const client = db.client();
+	await client.insert(schema.metadata).values([
+		{
+			id: "m-1990",
+			stableKey: "m-1990",
+			title: "Alpha",
+			type: "movie",
+			releaseDate: "1990-01-01",
+			latestMediaCreatedAt: new Date(1_000_000),
+		},
+		{
+			id: "m-1999",
+			stableKey: "m-1999",
+			title: "Beta",
+			type: "movie",
+			releaseDate: "1999-01-01",
+			latestMediaCreatedAt: new Date(2_000_000),
+		},
+		{
+			id: "m-2020",
+			stableKey: "m-2020",
+			title: "Gamma",
+			type: "movie",
+			releaseDate: "2020-01-01",
+			latestMediaCreatedAt: new Date(3_000_000),
+		},
+	]);
+	await client.insert(schema.libraries).values({ id: "lib-1", name: "Library", type: "movies" });
+	await client.insert(schema.movies).values([
+		{ id: "movie-1", stableKey: "movie-1", metadataId: "m-1990" },
+		{ id: "movie-2", stableKey: "movie-2", metadataId: "m-1999" },
+		{ id: "movie-3", stableKey: "movie-3", metadataId: "m-2020" },
+	]);
+	await client.insert(schema.mediaFiles).values([
+		{ id: "f-1", libraryId: "lib-1", metadataId: "m-1990", movieId: "movie-1", fileName: "1.mkv", filePath: "/1.mkv" },
+		{ id: "f-2", libraryId: "lib-1", metadataId: "m-1999", movieId: "movie-2", fileName: "2.mkv", filePath: "/2.mkv" },
+		{ id: "f-3", libraryId: "lib-1", metadataId: "m-2020", movieId: "movie-3", fileName: "3.mkv", filePath: "/3.mkv" },
+	]);
+	await client.insert(schema.users).values([
+		{ id: "user-1", name: "One", email: "one@example.test", emailVerified: true },
+		{ id: "user-2", name: "Two", email: "two@example.test", emailVerified: true },
+	]);
+	await client.insert(schema.profiles).values([
+		{ id: "p1", userId: "user-1", name: "Viewer One" },
+		{ id: "p2", userId: "user-2", name: "Viewer Two" },
+	]);
+	await client.insert(schema.watchlist).values([
+		{ id: "w1", profileId: "p1", metadataId: "m-1990" },
+		{ id: "w2", profileId: "p2", metadataId: "m-1999" },
+	]);
+	await client.insert(schema.watchedHistory).values([
+		{ id: "h1", profileId: "p1", mediaFileId: "f-1", watchedAt: new Date(5_000_000), isFullWatch: true },
+		{ id: "h2", profileId: "p2", mediaFileId: "f-2", watchedAt: new Date(6_000_000), isFullWatch: true },
+	]);
+}
+
+describe("getAll profile-scoped catalog filters", () => {
+	test("watchlist uses the viewer profile even when the query names another one", async () => {
+		await seedProfilesAndHistory();
+		const spoofed: MetadataFilters & { profileId?: string } = { watchlist: true, profileId: "p2" };
+
+		const page = await getAll({ ...spoofed, limit: 10 }, "p1");
+
+		expect(page.data.map((row) => row.id)).toEqual(["m-1990"]);
+	});
+
+	test("lastWatchedFrom uses the viewer profile's history", async () => {
+		await seedProfilesAndHistory();
+		const query = { limit: 10, lastWatchedFrom: "1970-01-01T01:00:00.000Z" };
+
+		const first = await getAll(query, "p1");
+		const second = await getAll(query, "p2");
+
+		expect(first.data.map((row) => row.id)).toEqual(["m-1990"]);
+		expect(second.data.map((row) => row.id)).toEqual(["m-1999"]);
+	});
+});

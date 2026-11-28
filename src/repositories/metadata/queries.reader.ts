@@ -38,6 +38,7 @@ import { findFirstProviderLinkFor } from "@/integrations/drizzle-orm/utils/provi
 import { defineFindByIdForRead } from "@/repositories/find-by-id-for-read.utils";
 import {
 	buildCollectionOrderBy,
+	lastWatchedAtSql,
 	type MetadataRepositoryFilters,
 	metadataQueryMap,
 	titleMatchFilter,
@@ -154,16 +155,31 @@ function usesCreatedAtCursorOrdering(
 	return createdAtOrder && (sorting?.sortOrder === "desc" || !sorting?.sortOrder);
 }
 
+/**
+ * `genreMode` only modifies `genreIds`, but the generic where builder treats
+ * every key independently. Encode the mode into the value before building the
+ * where so `genreMode=all` cannot add an independent condition of its own.
+ */
+function applyGenreMode(filters: MetadataRepositoryFilters | undefined): MetadataRepositoryFilters | undefined {
+	if (filters?.genreMode !== "all" || typeof filters.genreIds !== "string") return filters;
+
+	return { ...filters, genreIds: { ids: filters.genreIds, mode: "all" }, genreMode: undefined };
+}
+
 /** ORDER BY for offset and cursor pages; both share the keyset order for createdAt. */
 function resolveOrderBy(
 	usesCreatedAtCursorOrder: boolean,
 	sorting: MetadataSorting | undefined,
 	collectionIds: string | undefined,
+	viewerProfileId: string | undefined,
 ): SQL | undefined {
 	if (usesCreatedAtCursorOrder) return sql`${desc(schema.metadata.createdAt)}, ${desc(schema.metadata.id)}`;
 	if (sorting?.sortBy === "collectionOrder") return buildCollectionOrderBy(collectionIds, sorting.sortOrder ?? "asc");
 
-	const baseOrderBy = buildOrderBy(sorting, metadataQueryMap.orderBy, metadataQueryMap.defaults);
+	let orderMap = metadataQueryMap.orderBy;
+	if (viewerProfileId) orderMap = { ...metadataQueryMap.orderBy, lastWatchedAt: lastWatchedAtSql(viewerProfileId) };
+
+	const baseOrderBy = buildOrderBy(sorting, orderMap, metadataQueryMap.defaults);
 	if (!baseOrderBy) return undefined;
 
 	// Tiebreaker keeps offset pagination deterministic for non-unique keys.
@@ -173,7 +189,8 @@ function resolveOrderBy(
 export async function findPage<F extends string>(
 	query?: CursorPaginationQuery & FieldsQuery<F> & MetadataRepositoryFilters & MetadataSorting,
 ): Promise<CursorPaginatedResponse<SelectFields<MetadataWithRelation, F>>> {
-	const { pagination, fields, sorting, filters } = parseWithFilters<F, MetadataRepositoryFilters, MetadataSorting>(query);
+	const { pagination, fields, sorting, filters: rawFilters } = parseWithFilters<F, MetadataRepositoryFilters, MetadataSorting>(query);
+	const filters = applyGenreMode(rawFilters);
 	const where = buildWhereConditions(filters, metadataQueryMap.filters);
 	// Descending createdAt is the one ordering the keyset cursor serves. A page
 	// numbered request without a cursor still uses offset paging, otherwise page
@@ -188,7 +205,7 @@ export async function findPage<F extends string>(
 		combinedWhere = where ? and(where, cursorWhere) : cursorWhere;
 	}
 
-	const orderBy = resolveOrderBy(usesCreatedAtCursorOrder, sorting, filters?.collectionIds);
+	const orderBy = resolveOrderBy(usesCreatedAtCursorOrder, sorting, filters?.collectionIds, filters?.viewerProfileId);
 
 	const requiredFields: Array<keyof typeof metadataColumns> | undefined = cursorMode ? ["createdAt"] : undefined;
 	const findManyArgs = {
