@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
+import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { realtimeService } from "@/modules/realtime/realtime.service";
+import { sessionResolver } from "@/services/auth/session-resolver.service";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { insertSessions, insertUsers, selectSessions } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
@@ -135,6 +137,53 @@ describe("SessionsService.revoke", () => {
 		expect(sockets.other.closes).toEqual([{ code: 4001, reason: "Session revoked" }]);
 		expect(sockets.current.closes).toEqual([]);
 		expect(sockets.stranger.closes).toEqual([]);
+	});
+
+	test("a revoked token stops resolving on the very next request", async () => {
+		invalidateSessionCache();
+		let sessionValid = true;
+		const getSessionStub = stubMethod(betterAuthApi, "getSession", () => {
+			if (!sessionValid) return Promise.resolve(null);
+
+			return Promise.resolve({
+				user: {
+					id: "user-1",
+					name: "Ann",
+					email: "ann@example.com",
+					emailVerified: true,
+					createdAt: new Date("2026-01-01T00:00:00.000Z"),
+					updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+					role: "user",
+					banned: false,
+				},
+				session: {
+					id: "session-2",
+					userId: "user-1",
+					expiresAt: FAR_FUTURE,
+					createdAt: new Date("2026-01-01T00:00:00.000Z"),
+					updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+				},
+			});
+		});
+		const request = new Request("http://localhost/v1/me", {
+			headers: { cookie: "better-auth.session_token=token-session-2" },
+		});
+
+		try {
+			expect((await sessionResolver.fromSessionCookie(request, undefined, undefined)).user).toMatchObject({ id: "user-1" });
+
+			await sessionsService.revoke("session-2", headers, "session-1", "user-1");
+			sessionValid = false;
+
+			expect(await sessionResolver.fromSessionCookie(request, undefined, undefined)).toEqual({
+				user: null,
+				session: null,
+				profile: null,
+			});
+		} finally {
+			getSessionStub.restore();
+			invalidateSessionCache();
+		}
 	});
 });
 

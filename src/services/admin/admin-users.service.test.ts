@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
+import { getOrSetSession, invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
@@ -22,9 +23,11 @@ const ARGON2ID_PREFIX = /^\$argon2id\$/;
 
 afterEach(() => {
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
+	invalidateSessionCache();
 });
 
 beforeEach(async () => {
+	invalidateSessionCache();
 	await insertUsers(client(), [
 		{ id: "admin-1", name: "Admin", email: "admin@example.com", emailVerified: true, role: "admin" },
 		{ id: "user-1", name: "User", email: "user@example.com", emailVerified: true },
@@ -232,6 +235,74 @@ describe("admin user mutations", () => {
 
 		expect(created).toMatchObject({ id: "created-1", name: "Created", email: "created@example.com", role: "user" });
 		expect((await selectUsers(client())).find((user) => user.id === "created-1")?.role).toBe("user");
+	});
+});
+
+describe("admin user security mutations", () => {
+	test("banning a user revokes their sessions and drops cached auth state", async () => {
+		await insertSessions(client(), {
+			id: "session-1",
+			userId: "user-1",
+			token: "token-1",
+			expiresAt: new Date("2027-01-01T00:00:00Z"),
+		});
+		stubs.push(
+			stubMethod(betterAuthApi, "banUser", async ({ userId }: { userId: string }) => {
+				await client().update(schema.users).set({ banned: true }).where(eq(schema.users.id, userId));
+			}),
+		);
+		let reads = 0;
+		const readSession = () => {
+			reads += 1;
+
+			return Promise.resolve(null);
+		};
+		await getOrSetSession("token-1", readSession);
+
+		const updated = await adminUsersService.update("user-1", { banned: true }, { actorUserId: "admin-1", headers: new Headers() });
+
+		expect(updated.banned).toBe(true);
+		expect(await selectSessions(client())).toEqual([]);
+		await getOrSetSession("token-1", readSession);
+		expect(reads).toBe(2);
+	});
+
+	test("changing a user's role revokes their sessions", async () => {
+		await insertSessions(client(), {
+			id: "session-1",
+			userId: "user-1",
+			token: "token-1",
+			expiresAt: new Date("2027-01-01T00:00:00Z"),
+		});
+		stubs.push(
+			stubMethod(betterAuthApi, "setRole", async ({ userId, role }: { userId: string; role: "admin" | "user" }) => {
+				await client().update(schema.users).set({ role }).where(eq(schema.users.id, userId));
+			}),
+		);
+
+		const updated = await adminUsersService.update("user-1", { role: "admin" }, { actorUserId: "admin-1", headers: new Headers() });
+
+		expect(updated.role).toBe("admin");
+		expect(await selectSessions(client())).toEqual([]);
+	});
+
+	test("unbanning a user revokes the sessions left from the ban", async () => {
+		await insertSessions(client(), {
+			id: "session-1",
+			userId: "blocked-1",
+			token: "token-1",
+			expiresAt: new Date("2027-01-01T00:00:00Z"),
+		});
+		stubs.push(
+			stubMethod(betterAuthApi, "unbanUser", async ({ userId }: { userId: string }) => {
+				await client().update(schema.users).set({ banned: false }).where(eq(schema.users.id, userId));
+			}),
+		);
+
+		const updated = await adminUsersService.update("blocked-1", { banned: false }, { actorUserId: "admin-1", headers: new Headers() });
+
+		expect(updated.banned).toBe(false);
+		expect(await selectSessions(client())).toEqual([]);
 	});
 });
 

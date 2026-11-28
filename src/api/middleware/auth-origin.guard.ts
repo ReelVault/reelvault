@@ -17,3 +17,18 @@ export function assertAuthRequestOrigin(request: Request): void {
 		throw new DomainError("forbidden", "Request origin is not allowed", { code: "auth.origin_denied" });
 	}
 }
+
+/**
+ * Origin check for the WebSocket upgrade, where the request is a GET and
+ * {@link assertAuthRequestOrigin} therefore opts out. Browsers always send an
+ * Origin on an upgrade and mark its site relation, so a request without one is
+ * a native client with no ambient cookie to steal; native shell origins still
+ * go through the shared trust list.
+ */
+export function assertWebSocketRequestOrigin(request: Request): void {
+	const origin = request.headers.get("origin");
+	const crossSite = request.headers.get("sec-fetch-site") === "cross-site";
+	if (crossSite || (origin && !isOriginAllowed(origin))) {
+		throw new DomainError("forbidden", "Request origin is not allowed", { code: "auth.origin_denied" });
+	}
+}

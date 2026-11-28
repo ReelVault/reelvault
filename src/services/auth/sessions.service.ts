@@ -56,6 +56,8 @@ export const sessionsService = {
 			}
 
 			await betterAuthApi.revokeSession({ token, headers });
+			// A cached verification of this token would keep answering until the TTL ran out.
+			invalidateSessionCache();
 			realtimeService.sendToSession(sessionId, "auth:session:revoked", { sessionId });
 			// Actually terminate the socket — the event alone left it fully usable.
 			realtimeService.disconnectAuthSession(sessionId);

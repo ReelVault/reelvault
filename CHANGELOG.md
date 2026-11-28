@@ -1040,6 +1040,10 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Intentional stream stops no longer log as warnings.**
 - **A trickplay job that runs out of restarts during a shutdown or rescue shows up as a failed run.** The worker's last run now reads "failed" instead of keeping the previous result, and administrators are no longer notified twice when the job had already been closed.
 - **Search lists the closest title first.** Searching for `dom` now puts `Dom` and titles that start with it above longer words that share the prefix, such as `Domino`.
+- **Banned accounts lose access immediately.** A still-valid session cookie no longer keeps a banned user signed in until the session expires.
+- **Cross-site WebSocket handshakes are refused.** Realtime sockets now check the browser origin and cross-site fetch header, while native apps and their own origins still connect.
+- **Revoked sessions stop working on the next request.** Revoking one session now clears the cached verification instead of letting it answer for a few more seconds.
+- **Banning, unbanning or changing a user's role ends their existing sessions**, so old cookies and open sockets no longer carry the previous permissions.
 
 ### Performance
 

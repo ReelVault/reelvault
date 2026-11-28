@@ -188,6 +188,8 @@ export const sessionResolver = {
 		}
 
 		const user = toUser(session.user);
+		// A ban must end every credential at once, including a still-valid cookie.
+		if (isBlockedAccount(user, new Date())) return sessionResolver.anonymous();
 
 		return {
 			user,

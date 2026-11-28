@@ -1,6 +1,7 @@
 import { PlaybackCommandResponseSchema, PlaybackCommandSchema } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
+import { assertWebSocketRequestOrigin } from "@/api/middleware/auth-origin.guard";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { SessionIdParams } from "@/api/schemas/route-params.schema";
@@ -43,7 +44,8 @@ export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] }
 		query: t.Object({
 			profileId: t.Optional(t.String()),
 		}),
-		async beforeHandle({ query, profile, user, cookie }) {
+		async beforeHandle({ request, query, profile, user, cookie }) {
+			assertWebSocketRequestOrigin(request);
 			if (!user) throw new DomainError("unauthorized", "Authentication required to connect to websocket", { code: "auth.required" });
 			if (profile || !query.profileId) return;
 

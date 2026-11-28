@@ -11,7 +11,6 @@ import type {
 } from "@reelvault/sdk/common";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
-import { realtimeService } from "@/modules/realtime/realtime.service";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { type SessionActivity, sessionsRepository } from "@/repositories/sessions.repository";
@@ -200,16 +199,21 @@ class AdminUsersService {
 
 			assertPresent(context?.headers, "Request headers are required to update an admin user");
 			if (body.role !== undefined && body.role !== user.role) {
+				// awaits: sequential — the new role must be stored before its old sessions are revoked
 				await betterAuthApi.setRole({ userId, role: body.role, headers: context.headers });
+				await revokeUserSessions([userId]);
 			}
 
 			if (body.banned === true && !user.banned) {
+				// awaits: sequential — the ban must be stored before its sessions are revoked
 				await betterAuthApi.banUser({ userId, banReason: body.banReason ?? undefined, headers: context.headers });
-				realtimeService.disconnectUser(userId);
+				await revokeUserSessions([userId]);
 			}
 
 			if (body.banned === false && user.banned) {
+				// awaits: sequential — the unban must be stored before the stale sessions are revoked
 				await betterAuthApi.unbanUser({ userId, headers: context.headers });
+				await revokeUserSessions([userId]);
 			}
 
 			const updated = await usersRepository.findById(userId);
