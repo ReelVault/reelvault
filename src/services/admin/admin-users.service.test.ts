@@ -19,12 +19,37 @@ import { adminUsersService } from "./admin-users.service";
 
 const { client } = useTestDatabase();
 const stubs: MethodStub[] = [];
+const connectionIds: string[] = [];
 const ARGON2ID_PREFIX = /^\$argon2id\$/;
 
 afterEach(() => {
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
+	for (const connectionId of connectionIds.splice(0)) realtimeService.unregister(connectionId);
 	invalidateSessionCache();
 });
+
+/** A realtime connection as the website opens it, capturing the frames it receives. */
+function connect(connectionId: string, userId: string, sessionId: string): string[] {
+	const messages: string[] = [];
+	realtimeService.register({
+		connectionId,
+		userId,
+		sessionId,
+		socket: {
+			send(message) {
+				messages.push(message);
+
+				return 1;
+			},
+			close() {
+				return undefined;
+			},
+		},
+	});
+	connectionIds.push(connectionId);
+
+	return messages;
+}
 
 beforeEach(async () => {
 	invalidateSessionCache();
@@ -257,12 +282,14 @@ describe("admin user security mutations", () => {
 
 			return Promise.resolve(null);
 		};
+		const messages = connect("conn-ban", "user-1", "session-1");
 		await getOrSetSession("token-1", readSession);
 
 		const updated = await adminUsersService.update("user-1", { banned: true }, { actorUserId: "admin-1", headers: new Headers() });
 
 		expect(updated.banned).toBe(true);
 		expect(await selectSessions(client())).toEqual([]);
+		expect(messages.map((message) => JSON.parse(message).type)).toEqual(["auth:session:revoked"]);
 		await getOrSetSession("token-1", readSession);
 		expect(reads).toBe(2);
 	});
@@ -280,10 +307,12 @@ describe("admin user security mutations", () => {
 			}),
 		);
 
+		const messages = connect("conn-role", "user-1", "session-1");
 		const updated = await adminUsersService.update("user-1", { role: "admin" }, { actorUserId: "admin-1", headers: new Headers() });
 
 		expect(updated.role).toBe("admin");
 		expect(await selectSessions(client())).toEqual([]);
+		expect(messages.map((message) => JSON.parse(message).type)).toEqual(["auth:session:revoked"]);
 	});
 
 	test("unbanning a user revokes the sessions left from the ban", async () => {

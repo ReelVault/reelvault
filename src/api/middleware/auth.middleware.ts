@@ -1,6 +1,6 @@
 import type { User } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
-import { assertAuthRequestOrigin } from "@/api/middleware/auth-origin.guard";
+import { assertAuthRequestOrigin, assertPresentOriginAllowed } from "@/api/middleware/auth-origin.guard";
 import { isImageAssetPath, isPluginUiManifestPath, isPluginUiPath, isWebAssetPath } from "@/api/utils/route-classification.utils";
 import { type ResolvedSession, sessionResolver } from "@/services/auth/session-resolver.service";
 import { assertProfileId, DomainError } from "@/utils/domain.errors";
@@ -47,6 +47,8 @@ export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
 			// its own credential and the principal is the admin who created it.
 			const apiKeyHeader = request.headers.get("x-api-key");
 			if (apiKeyHeader?.startsWith("rv_")) {
+				assertPresentOriginAllowed(request);
+
 				return await sessionResolver.fromApiKey(request, apiKeyHeader, current_profile_id?.value, profile_unlock?.value);
 			}
 

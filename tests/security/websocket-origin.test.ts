@@ -1,4 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
+import { apiRouter } from "@/api/routes/api.routes";
 import { installSessionStub, prepareSecuritySuite, send } from "./security.helper";
 
 /**
@@ -16,6 +17,14 @@ function handshake(headers: Record<string, string>) {
 	return send("GET", "/v1/events/ws", { role: "user", headers: { upgrade: "websocket", ...headers } });
 }
 
+function handshakeHost(host: string, headers: Record<string, string>) {
+	return apiRouter.handle(
+		new Request(`https://${host}/v1/events/ws`, {
+			headers: { upgrade: "websocket", cookie: "better-auth.session_token=user-token", ...headers },
+		}),
+	);
+}
+
 test("a cross-site websocket handshake is refused before the socket opens", async () => {
 	const response = await handshake({ origin: "http://localhost:3000", "sec-fetch-site": "cross-site" });
 
@@ -25,6 +34,16 @@ test("a cross-site websocket handshake is refused before the socket opens", asyn
 
 test("a websocket handshake from an untrusted origin is refused", async () => {
 	const response = await handshake({ origin: "https://evil.example" });
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "auth.origin_denied" });
+});
+
+test("a different LAN origin is refused even with a same-site fetch header", async () => {
+	const response = await handshakeHost("api.reelvault.lan", {
+		origin: "https://evil.lan",
+		"sec-fetch-site": "same-site",
+	});
 
 	expect(response.status).toBe(403);
 	expect(await response.json()).toMatchObject({ code: "auth.origin_denied" });

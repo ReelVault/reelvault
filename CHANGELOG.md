@@ -1058,6 +1058,10 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Cross-site WebSocket handshakes are refused.** Realtime sockets now check the browser origin and cross-site fetch header, while native apps and their own origins still connect.
 - **Revoked sessions stop working on the next request.** Revoking one session now clears the cached verification instead of letting it answer for a few more seconds.
 - **Banning, unbanning or changing a user's role ends their existing sessions**, so old cookies and open sockets no longer carry the previous permissions.
+- **A session revoked while a request is in flight cannot return from cache afterwards.** Invalidating the cache now discards in-flight lookups too, so an old verification cannot be stored after a ban or revoke.
+- **Realtime sockets only accept origins for this host or its website/API sibling**, rather than any local-network domain. Native apps and explicitly configured origins still connect.
+- **API keys with a foreign Origin are refused.** Server-to-server callers that omit Origin keep working.
+- **Clients are told when their session is revoked.** Every revocation path notifies the affected sockets before closing them, so open pages clear their cached session instead of waiting for a reload.
 
 ### Performance
 

@@ -48,6 +48,17 @@ export const sessionsRepository = {
 		return createPageResponse({ total, pagination, data });
 	},
 
+	/** Ids of a user's unexpired sessions, for targeting revocation events before the rows are deleted. */
+	async findIdsByUserId(userId: string): Promise<string[]> {
+		const rows = await databaseFactory
+			.getClient()
+			.select({ id: sessionsRepository.table.id })
+			.from(sessionsRepository.table)
+			.where(and(eq(sessionsRepository.table.userId, userId), gt(sessionsRepository.table.expiresAt, new Date())));
+
+		return rows.map((row) => row.id);
+	},
+
 	async countActiveByUserId(userId: string): Promise<number> {
 		return await databaseFactory
 			.getClient()

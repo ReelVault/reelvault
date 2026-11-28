@@ -72,12 +72,16 @@ export const sessionsService = {
 			assertPresent(headers, "Request headers are required to revoke other sessions");
 			assertPresent(currentSessionId, "Current session id is required to revoke other sessions");
 
+			const revokedSessionIds = (await sessionsRepository.findIdsByUserId(userId)).filter((id) => id !== currentSessionId);
 			await sessionsRepository.deleteOtherSessions({ userId, currentSessionId });
 			// Bypasses betterAuthApi, so invalidate the session cache explicitly.
 			invalidateSessionCache();
 
-			// Close the revoked sockets so "log out everywhere" is immediate, not
-			// masked by the cookie cache / open WebSockets.
+			// Tell each revoked socket before closing it; the current session is
+			// spared by both the event and the disconnect.
+			for (const sessionId of revokedSessionIds) {
+				realtimeService.sendToSession(sessionId, "auth:session:revoked", { sessionId, userId });
+			}
 			realtimeService.disconnectUser(userId, currentSessionId);
 
 			return { success: true };

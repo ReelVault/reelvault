@@ -203,6 +203,16 @@ describe("SessionsService.revokeOthers", () => {
 		expect(sockets.current.closes).toEqual([]);
 		expect(sockets.stranger.closes).toEqual([]);
 	});
+
+	test("notifies revoked sockets without telling the current session it was revoked", async () => {
+		const sockets = connectSockets();
+
+		await sessionsService.revokeOthers(headers, "session-1", "user-1");
+
+		expect(messageTypes(sockets.other.messages)).toEqual(["auth:session:revoked"]);
+		expect(sockets.current.messages).toEqual([]);
+		expect(sockets.stranger.messages).toEqual([]);
+	});
 });
 
 describe("anonymous callers", () => {

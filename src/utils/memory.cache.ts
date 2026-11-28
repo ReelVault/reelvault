@@ -95,6 +95,8 @@ export class MemoryCache<T, K extends string = string> {
 	// runs once, not once-per-caller. Critical under parallel range-requests
 	// (e.g. video seek firing several overlapping fetches for the same metadata).
 	private readonly pending = new Map<K, Promise<T>>();
+	/** Bumped by clear() so a load started before invalidation cannot write a stale value back. */
+	private generation = 0;
 
 	constructor(options: MemoryCacheOptions<T, K> = {}) {
 		this.ttlMs = options.ttlMs ?? 5 * MINUTE;
@@ -206,9 +208,11 @@ export class MemoryCache<T, K extends string = string> {
 		const inFlight = this.pending.get(key);
 		if (inFlight) return inFlight;
 
+		const generation = this.generation;
+
 		return this.trackLoad(key, async () => {
 			const value = await loader();
-			this.set(key, value);
+			if (generation === this.generation) this.set(key, value);
 
 			return value;
 		});
@@ -307,14 +311,17 @@ export class MemoryCache<T, K extends string = string> {
 			boundedLoad = async () => await withTimeout(load(), loadTimeoutMs, `cache ${this.registryName ?? "unnamed"} load ${key}`);
 		}
 
+		const pendingSlot: { promise?: Promise<T> } = {};
 		const promise = (async () => {
 			try {
 				return await boundedLoad();
 			} finally {
-				this.pending.delete(key);
+				// A load started after clear() owns its pending slot; an older load
+				// finishing later must not delete that newer entry.
+				if (this.pending.get(key) === pendingSlot.promise) this.pending.delete(key);
 			}
 		})();
-
+		pendingSlot.promise = promise;
 		this.pending.set(key, promise);
 
 		return promise;
@@ -333,12 +340,13 @@ export class MemoryCache<T, K extends string = string> {
 		}
 
 		this.cache.clear();
+		this.pending.clear();
+		this.generation++;
 		this.totalWeight = 0;
 	}
 
 	destroy(): void {
 		this.clear();
-		this.pending.clear();
 
 		// Drop the admin-stats registration so dynamically named caches do not leak closures.
 		if (this.registryName) unregisterNamedCache(this.registryName, this.registryEntry);
@@ -461,6 +469,7 @@ export class MemoryCache<T, K extends string = string> {
 		loader: (missingKeys: readonly K[]) => Promise<Map<K, T> | ReadonlyArray<readonly [K, T]>>,
 	): Promise<Map<K, T>> {
 		const settled = new Map<K, T>();
+		const generation = this.generation;
 		const batchPromise: Promise<Map<K, T>> = (async () => {
 			const loaded = await loader(keys);
 			const loadedMap = loaded instanceof Map ? loaded : new Map(loaded);
@@ -468,7 +477,7 @@ export class MemoryCache<T, K extends string = string> {
 				const value = loadedMap.get(key);
 				if (value === undefined) continue;
 
-				this.set(key, value);
+				if (generation === this.generation) this.set(key, value);
 				settled.set(key, value);
 			}
 

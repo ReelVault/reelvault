@@ -243,6 +243,46 @@ export function isOriginAllowed(reqOrigin: string | null | undefined, explicitAl
 	return false;
 }
 
+/** Origins named in settings, env or the public URL — no LAN-suffix or native-shell wildcard trust. */
+export function isExplicitlyAllowedOrigin(origin: string): boolean {
+	const parsed = parseOriginUrl(origin);
+	if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) return false;
+
+	const publicOrigin = getPublicUrlOrigin();
+	if (publicOrigin !== null && publicOrigin === parsed.origin) return true;
+
+	const configured = dynamicOrigins();
+	if (configured.length > 0 && matchesOriginRules(origin, configured)) return true;
+
+	return envAllowedOrigins.length > 0 && matchesOriginRules(origin, envAllowedOrigins);
+}
+
+/**
+ * A WebSocket upgrade carries ambient cookies, so it only trusts origins that
+ * name this host exactly (or the website/API sibling: `api.reelvault.lan` also
+ * accepts `reelvault.lan`), native shells, and explicitly configured origins.
+ * The broad `*.lan`/`*.local` CORS trust would let any local site open a socket.
+ */
+export function isWebSocketOriginAllowed(requestUrl: string, origin: string | null | undefined): boolean {
+	if (!origin) return false;
+
+	const parsedOrigin = parseOriginUrl(origin);
+	const parsedRequest = parseOriginUrl(requestUrl);
+	if (!(parsedOrigin && parsedRequest)) return false;
+
+	if (isNativeShellOrigin(parsedOrigin)) return true;
+	if (parsedOrigin.protocol !== "http:" && parsedOrigin.protocol !== "https:") return false;
+
+	const requestHost = parsedRequest.hostname.toLowerCase();
+	const originHost = parsedOrigin.hostname.toLowerCase();
+	if (originHost === requestHost) return true;
+
+	const apiSibling = requestHost.startsWith("api.") ? requestHost.slice(4) : null;
+	if (apiSibling !== null && originHost === apiSibling) return true;
+
+	return isExplicitlyAllowedOrigin(origin);
+}
+
 const BOTH_SCHEMES = ["http", "https"] as const;
 
 /** Native shells trusted by {@link isNativeShellOrigin} — they never share the

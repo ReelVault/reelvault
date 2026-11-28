@@ -257,6 +257,51 @@ test("a read-only API key is refused on writes with 403 and never reaches the ha
 	expect(await response.json()).toMatchObject({ code: "api_key.read_only" });
 });
 
+function stubFullApiKey(): void {
+	stubs.push(
+		stubMethod(apiKeysService, "authenticate", async () => ({
+			id: "key-1",
+			scope: "full",
+			user: { id: "user-1", name: "User", email: "user@example.com", role: "user" },
+		})),
+		stubMethod(usersRepository, "findById", async () => SESSION_USER),
+	);
+}
+
+test("an API key with a foreign origin is refused before it authenticates", async () => {
+	stubFullApiKey();
+	const app = probeApp().post("/probe", ({ user }) => ({ userId: user?.id ?? null }));
+
+	const response = await app.handle(
+		new Request("http://localhost/probe", {
+			method: "POST",
+			headers: { "x-api-key": "rv_test", origin: "http://evil.example" },
+		}),
+	);
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toEqual({ statusCode: 403, code: "auth.origin_denied" });
+});
+
+test("a GET API key with a foreign origin is refused as well", async () => {
+	stubFullApiKey();
+
+	const response = await probeApp().handle(
+		new Request("http://localhost/probe", { headers: { "x-api-key": "rv_test", origin: "http://evil.example" } }),
+	);
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toEqual({ statusCode: 403, code: "auth.origin_denied" });
+});
+
+test("an origin-less API key still authenticates", async () => {
+	stubFullApiKey();
+
+	const response = await probeApp().handle(new Request("http://localhost/probe", { headers: { "x-api-key": "rv_test" } }));
+
+	expect(await response.json()).toEqual({ userId: "user-1", role: "user", hasSession: false, profileId: null });
+});
+
 test("API keys cannot select a PIN-protected profile without an unlock token", async () => {
 	const [{ signProfileUnlock, profilePinFingerprint, PROFILE_UNLOCK_COOKIE }, { env }] = await Promise.all([
 		import("@/utils/profile-unlock.utils"),
