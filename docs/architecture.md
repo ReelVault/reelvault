@@ -94,6 +94,9 @@ If no folder fits, ask the user instead of creating one. Naming: `<subject>.<rol
 ## Related documents
 
 - `../AGENTS.md` — rules enforced by tools, tests, lifecycle, naming, migrations.
-- `docs/query-contract.md` — the 1.4.0 query/list contract (target).
-- `../START-HERE.md` — repo map, decision tree, DoD and human gates.
+- `query-contract.md` — the 1.4.0 query/list contract (target).
+- `agent-workflow.md` — worktrees, ownership, gates, SDK sync and merge order for parallel agents.
+- `security.md` — controls present in this tree and the remaining 1.4.0 gaps.
+- `media-server-patterns.md` — external research on Jellyfin/Plex/Emby patterns and what ReelVault adopts.
+- `../../START-HERE.md` — repo map, decision tree, DoD and human gates.
 - `.agents/skills/` — `rv-contract-sync`, `rv-query-filter-design`, `rv-agent-parallel-work`, `rv-migration-release`.
