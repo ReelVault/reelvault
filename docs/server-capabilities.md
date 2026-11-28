@@ -16,17 +16,17 @@ route is rate-limited (`bootstrap`, 120 per window) and its response is validate
 `buildBootstrap()` (`src/services/auth/bootstrap.service.ts`) assembles one snapshot from existing
 services — it does not re-implement health, setup, capability, preference or permission logic:
 
-| Field | Source | Meaning |
-| --- | --- | --- |
-| `server.version` | `SERVER_VERSION` (`package.json`) | Version of the running server binary. |
-| `server.apiContractVersion` | `API_CONTRACT_VERSION` (`src/config/version.constants.ts`) | Version of the HTTP/JSON contract; `1.4.0`. |
-| `server.minWebVersion` | constant in the bootstrap service | Oldest web build that understands this payload and its permission strings. |
-| `server.status` | health service | `health.status`. |
-| `server.capabilities` | `serverCapabilitiesService.get()` | Optional server features (`trickplay`, `downloads`). |
-| `setup.required`, `setup.tokenRequired`, `setup.next` | first-run setup service | `next` is `setup`, `login`, `profiles` or `app` — where the client should go. |
-| `session` | resolved user/profile | `null` when anonymous; otherwise public `user`, public `profile` (nullable), `permissions`, `capabilities`, `profileSelectionRequired`. |
-| `navigation` | `getNavigation(permissions)` | Stable **route ids** in `admin`, `user`, `hidden` and `pluginPages`; ids are not URLs. |
-| `preferences` | profiles service | Effective profile preferences, or `null` without a signed-in profile. |
+| Field                                                 | Source                                                     | Meaning                                                                                                                                 |
+| ----------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `server.version`                                      | `SERVER_VERSION` (`package.json`)                          | Version of the running server binary.                                                                                                   |
+| `server.apiContractVersion`                           | `API_CONTRACT_VERSION` (`src/config/version.constants.ts`) | Version of the HTTP/JSON contract; `1.4.0`.                                                                                             |
+| `server.minWebVersion`                                | constant in the bootstrap service                          | Oldest web build that understands this payload and its permission strings.                                                              |
+| `server.status`                                       | health service                                             | `health.status`.                                                                                                                        |
+| `server.capabilities`                                 | `serverCapabilitiesService.get()`                          | Optional server features (`trickplay`, `downloads`).                                                                                    |
+| `setup.required`, `setup.tokenRequired`, `setup.next` | first-run setup service                                    | `next` is `setup`, `login`, `profiles` or `app` — where the client should go.                                                           |
+| `session`                                             | resolved user/profile                                      | `null` when anonymous; otherwise public `user`, public `profile` (nullable), `permissions`, `capabilities`, `profileSelectionRequired`. |
+| `navigation`                                          | `getNavigation(permissions)`                               | Stable **route ids** in `admin`, `user`, `hidden` and `pluginPages`; ids are not URLs.                                                  |
+| `preferences`                                         | profiles service                                           | Effective profile preferences, or `null` without a signed-in profile.                                                                   |
 
 The server still enforces authorization on every route. `adminOnly` and the auth macro are the
 enforcement fast path; the bootstrap lists tell clients what to offer, not what is safe to call.

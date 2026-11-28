@@ -29,15 +29,15 @@ The SDK is published **from `sdk/`** (`@reelvault/sdk`), never by copying `dist/
 
 ## Version alignment
 
-| Surface | Source of truth | 1.4.0 requirement |
-| --- | --- | --- |
-| Server binary | `package.json` `version` → `SERVER_VERSION` | `1.4.0`; `bootstrap.server.version` and health report it. |
-| HTTP/JSON contract | `API_CONTRACT_VERSION` in `src/config/version.constants.ts` | `1.4.0`; sent in `/health` and `/bootstrap`. |
-| Minimum web build | `MIN_WEB_VERSION` in `bootstrap.service.ts` | `1.4.0`; the client checks it before trusting new payload fields. |
-| SDK | `sdk/package.json` `version` | `1.4.0` published; exact pins in server, website, plugins and template. |
-| Website | `website/package.json` `version` | `1.4.0`; web release `release.json` matches the archive. |
-| Plugins / template | each plugin's `package.json` SDK pin and manifest `minServerVersion` | Compatible with `1.4.0`; boot floor rechecked by `PluginLoader`. |
-| Installer / Docker | `installer` tag and pins | Tag `v1.4.0`, never `latest` for a pinned component; bundle names carry server and web versions. |
+| Surface            | Source of truth                                                      | 1.4.0 requirement                                                                                |
+| ------------------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Server binary      | `package.json` `version` → `SERVER_VERSION`                          | `1.4.0`; `bootstrap.server.version` and health report it.                                        |
+| HTTP/JSON contract | `API_CONTRACT_VERSION` in `src/config/version.constants.ts`          | `1.4.0`; sent in `/health` and `/bootstrap`.                                                     |
+| Minimum web build  | `MIN_WEB_VERSION` in `bootstrap.service.ts`                          | `1.4.0`; the client checks it before trusting new payload fields.                                |
+| SDK                | `sdk/package.json` `version`                                         | `1.4.0` published; exact pins in server, website, plugins and template.                          |
+| Website            | `website/package.json` `version`                                     | `1.4.0`; web release `release.json` matches the archive.                                         |
+| Plugins / template | each plugin's `package.json` SDK pin and manifest `minServerVersion` | Compatible with `1.4.0`; boot floor rechecked by `PluginLoader`.                                 |
+| Installer / Docker | `installer` tag and pins                                             | Tag `v1.4.0`, never `latest` for a pinned component; bundle names carry server and web versions. |
 
 At the time this guide was written the package versions were still pre-release (server `1.3.9`,
 SDK `1.3.2`, web `1.3.6`) while the API contract constant was already `1.4.0`. That mismatch is

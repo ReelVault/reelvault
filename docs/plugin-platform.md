@@ -13,20 +13,20 @@ its entry module is imported. The TypeScript source is `PluginManifest` in `sdk/
 Omitted v2 fields keep their v1 meaning; `apiVersion` and `isolation` are validated by
 `src/plugins/lifecycle/manifest/manifest-v2.validator.ts`.
 
-| Field | Status | Rule |
-| --- | --- | --- |
-| `id`, `name`, `version`, `entry` | required | Identifier pattern, non-empty strings, relative entry path. |
-| `capabilities` | required, non-empty | Unique names from the SDK vocabulary; unknown names are refused. |
-| `description`, `homepage`, `license` | optional | Non-empty strings; homepage must be a safe href. |
-| `minServerVersion` | optional | Semver floor, checked on catalog validation **and on every boot load**. |
-| `csp` | optional | Content directives only (`img-src`, `media-src`, `connect-src`, `font-src`, `frame-src`); scripts/styles cannot be widened. |
-| `apiVersion` | v2 | `1` or `2`; omitted means v1. Unsupported values return `plugin.api_version_unsupported`. |
-| `isolation` | v2 | Omitted or `"in-process"` in 1.4.0; `"process"`/`"wasm"` are reserved and refused (`plugin.isolation_unsupported`). |
-| `permissions` | v2 | Array of `{ name, reason }`; at most 32, names must be known capabilities, no duplicates, non-empty reason. |
-| `hosts` | v2 | At most 50 plain http(s) hosts (optional scheme/port, no path, no wildcard, no credentials). |
-| `quotas` | v2 | Format-checked ceilings: `storageBytes` ≤ 1 GiB, `httpRequestsPerMinute` ≤ 10000, `cpuMsPerCall` ≤ 300000, `memoryBytes` ≤ 512 MiB; omitted limits use server defaults. Host-side enforcement of these limits is an ADR-0009 target, not yet in the loader. |
-| `checksum` | v2 | `sha256-<64 hex>` catalog digest of the package. |
-| `signature` | v2 | Base64url signature (32–512 chars) over the checksum, when the catalog signs releases. |
+| Field                                | Status              | Rule                                                                                                                                                                                                                                                        |
+| ------------------------------------ | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`, `name`, `version`, `entry`     | required            | Identifier pattern, non-empty strings, relative entry path.                                                                                                                                                                                                 |
+| `capabilities`                       | required, non-empty | Unique names from the SDK vocabulary; unknown names are refused.                                                                                                                                                                                            |
+| `description`, `homepage`, `license` | optional            | Non-empty strings; homepage must be a safe href.                                                                                                                                                                                                            |
+| `minServerVersion`                   | optional            | Semver floor, checked on catalog validation **and on every boot load**.                                                                                                                                                                                     |
+| `csp`                                | optional            | Content directives only (`img-src`, `media-src`, `connect-src`, `font-src`, `frame-src`); scripts/styles cannot be widened.                                                                                                                                 |
+| `apiVersion`                         | v2                  | `1` or `2`; omitted means v1. Unsupported values return `plugin.api_version_unsupported`.                                                                                                                                                                   |
+| `isolation`                          | v2                  | Omitted or `"in-process"` in 1.4.0; `"process"`/`"wasm"` are reserved and refused (`plugin.isolation_unsupported`).                                                                                                                                         |
+| `permissions`                        | v2                  | Array of `{ name, reason }`; at most 32, names must be known capabilities, no duplicates, non-empty reason.                                                                                                                                                 |
+| `hosts`                              | v2                  | At most 50 plain http(s) hosts (optional scheme/port, no path, no wildcard, no credentials).                                                                                                                                                                |
+| `quotas`                             | v2                  | Format-checked ceilings: `storageBytes` ≤ 1 GiB, `httpRequestsPerMinute` ≤ 10000, `cpuMsPerCall` ≤ 300000, `memoryBytes` ≤ 512 MiB; omitted limits use server defaults. Host-side enforcement of these limits is an ADR-0009 target, not yet in the loader. |
+| `checksum`                           | v2                  | `sha256-<64 hex>` catalog digest of the package.                                                                                                                                                                                                            |
+| `signature`                          | v2                  | Base64url signature (32–512 chars) over the checksum, when the catalog signs releases.                                                                                                                                                                      |
 
 Validation failures are `DomainError("validation", …, { code, params })` with stable codes
 (`plugin.permission_duplicate`, `plugin.host_wildcard_unsupported`, `plugin.quota_invalid`, …).

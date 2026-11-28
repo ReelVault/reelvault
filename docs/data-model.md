@@ -31,13 +31,13 @@ indexes.
 
 All of these are **per profile**, keyed to the viewer's identity rather than the account:
 
-| Table | Grain | Purpose |
-| --- | --- | --- |
-| `playback_progress` | profile × media file | Position, duration, `completed`, selected streams, `dismissedAt` (Continue Watching removal; later playback brings it back). |
-| `watched_history` | one watch event | `mediaFileId`, `profileId`, `watchedAt`, `isFullWatch`, optional `durationWatched`; keyset-paginated for history. |
-| `watchlist` | profile × metadata | Link table for the viewer's list; queried server-side for filters and sorts. |
-| `user_ratings` | profile × metadata | Viewer's rating (`0–2`) with a value check; separate from provider ratings. |
-| `collections` / `metadata_collections` | named, ordered set | `sortMode` and per-title `sortOrder`; provider external ids live in `collection_providers`. |
+| Table                                  | Grain                | Purpose                                                                                                                      |
+| -------------------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `playback_progress`                    | profile × media file | Position, duration, `completed`, selected streams, `dismissedAt` (Continue Watching removal; later playback brings it back). |
+| `watched_history`                      | one watch event      | `mediaFileId`, `profileId`, `watchedAt`, `isFullWatch`, optional `durationWatched`; keyset-paginated for history.            |
+| `watchlist`                            | profile × metadata   | Link table for the viewer's list; queried server-side for filters and sorts.                                                 |
+| `user_ratings`                         | profile × metadata   | Viewer's rating (`0–2`) with a value check; separate from provider ratings.                                                  |
+| `collections` / `metadata_collections` | named, ordered set   | `sortMode` and per-title `sortOrder`; provider external ids live in `collection_providers`.                                  |
 
 `metadata_ratings` is different: it stores provider ratings (value, max, votes, source) for a
 title and feeds the denormalized summary below. Client DTOs expose the derived facts as `userState`
@@ -49,11 +49,11 @@ title and feeds the denormalized summary below. Client DTOs expose the derived f
 probes. Every summary has **one definition** shared by the live writer, the boot backfill and the
 drift check:
 
-| Column | Derived from | Maintained by |
-| --- | --- | --- |
-| `has_poster` (boolean, not null, default false) | Existence of a `metadata_images` row of type `poster`. | `poster-presence.writer.ts` after image writes. |
-| `rating_value` (real, nullable) | Canonical provider rating normalized to 0–10, rounded to two decimals: most votes wins; ties break by source, raw value and max value. `NULL` = no usable row. | `rating-value.writer.ts` after rating writes. |
-| `latest_media_created_at` (timestamp, nullable) | `MAX(media_files.created_at)` for the title. | `media-presence.writer.ts` after media-file writes/removals/reassignments. |
+| Column                                          | Derived from                                                                                                                                                   | Maintained by                                                              |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `has_poster` (boolean, not null, default false) | Existence of a `metadata_images` row of type `poster`.                                                                                                         | `poster-presence.writer.ts` after image writes.                            |
+| `rating_value` (real, nullable)                 | Canonical provider rating normalized to 0–10, rounded to two decimals: most votes wins; ties break by source, raw value and max value. `NULL` = no usable row. | `rating-value.writer.ts` after rating writes.                              |
+| `latest_media_created_at` (timestamp, nullable) | `MAX(media_files.created_at)` for the title.                                                                                                                   | `media-presence.writer.ts` after media-file writes/removals/reassignments. |
 
 Writers accept an optional `DatabaseTransaction` so the summary is refreshed in the same
 transaction as the source write. `src/index.ts` runs the idempotent backfills at boot, in order,
