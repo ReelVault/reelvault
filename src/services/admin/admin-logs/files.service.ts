@@ -9,7 +9,8 @@ import { resolveConfinedPath } from "@/services/admin/admin-files.utils";
 import { walkLogFiles } from "@/services/admin/admin-logs/log-walker.utils";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { DomainError, isMissingFile } from "@/utils/domain.errors";
-import { normalizePath } from "@/utils/path.utils";
+import { isRegularFile, statWithTimeout } from "@/utils/file.utils";
+import { normalizePath, resolveConfinedRealPath } from "@/utils/path.utils";
 import { normalizeLower } from "@/utils/type.utils";
 import { adminLogsLog } from "./admin-logs.logger";
 
@@ -61,7 +62,7 @@ export async function listLogFiles(): Promise<AdminLogFileInfo[]> {
 		const mainName = basename(serverConfig.paths.logFile);
 		if (!seenNames.has(mainName)) {
 			try {
-				const stats = await bunFile(serverConfig.paths.logFile).stat();
+				const stats = await statWithTimeout(serverConfig.paths.logFile);
 				results.push({
 					id: mainName,
 					name: mainName,
@@ -99,16 +100,38 @@ export function resolveLogFilePath(fileId?: string): { filePath: string; filenam
 	return { filePath: targetPath, filename: basename(targetPath) };
 }
 
+/** The active log may live outside the logs folder; every other log id is confined to that folder. */
+function allowedLogRoots(filePath: string): string[] {
+	if (filePath === serverConfig.paths.logFile) return [dirname(serverConfig.paths.logFile)];
+
+	return [resolve(serverConfig.paths.logs)];
+}
+
+/** Re-checks a resolved log path after following symlinks, keeping the existing path-invalid code. */
+async function confinedLogRealPath(filePath: string, fileId: string | undefined): Promise<string> {
+	const id = fileId ?? basename(filePath);
+	const real = await resolveConfinedRealPath(filePath, allowedLogRoots(filePath));
+	if (real.status === "escaped") {
+		throw new DomainError("validation", `Log file path leaves the logs directory: ${id}`, {
+			code: "admin.log_path_invalid",
+			params: { fileId: id },
+		});
+	}
+
+	return real.status === "confined" ? real.path : filePath;
+}
+
 /**
  * Returns a streaming file handle for log downloads instead of buffering the file in memory.
  */
 export async function getLogFileDownloadContent(fileId?: string): Promise<{ file: ReturnType<typeof bunFile>; filename: string }> {
 	const { filePath, filename } = resolveLogFilePath(fileId);
+	const realFilePath = await confinedLogRealPath(filePath, fileId);
 	try {
-		const file = bunFile(filePath);
-		if (!(await file.exists())) throw new DomainError("not_found", "Log file does not exist", { code: "admin.log_not_found" });
+		if (!(await isRegularFile(realFilePath)))
+			throw new DomainError("not_found", "Log file does not exist", { code: "admin.log_not_found" });
 
-		return { file, filename };
+		return { file: bunFile(realFilePath), filename };
 	} catch (error) {
 		throw new DomainError("not_found", `Log file not found: ${fileId ?? filename}`, { cause: error, code: "logs.file_not_found" });
 	}
@@ -131,12 +154,13 @@ async function removeEmptyParentDir(filePath: string): Promise<void> {
 
 export async function deleteLogFile(fileId: string, context?: AdminAuditContext): Promise<{ success: boolean }> {
 	const { filePath, filename } = resolveLogFilePath(fileId);
+	const realFilePath = await confinedLogRealPath(filePath, fileId);
 	try {
 		if (filename === "reelvault.log" && filePath === serverConfig.paths.logFile) {
-			await truncate(filePath, 0);
+			await truncate(realFilePath, 0);
 		} else {
 			// awaits: sequential — the file is removed before its parent directory is checked for emptiness
-			await bunFile(filePath).delete();
+			await bunFile(realFilePath).delete();
 			await removeEmptyParentDir(filePath);
 		}
 	} catch (error) {

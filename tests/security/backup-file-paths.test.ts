@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
@@ -20,14 +20,18 @@ afterAll(() => sessionStub.restore());
 
 const name = `sentinel-backup-${crypto.randomUUID()}.sqlite`;
 const sentinelPath = join(dirname(serverConfig.paths.backups), name);
+const linkName = `linked-${name}`;
+const linkPath = join(serverConfig.paths.backups, linkName);
 const SENTINEL_CONTENT = "not-a-database-outside-the-backups-directory";
 
 beforeAll(() => {
 	mkdirSync(serverConfig.paths.backups, { recursive: true });
 	writeFileSync(sentinelPath, SENTINEL_CONTENT);
+	symlinkSync(sentinelPath, linkPath);
 });
 
 afterAll(() => {
+	if (existsSync(linkPath)) unlinkSync(linkPath);
 	if (existsSync(sentinelPath)) writeFileSync(sentinelPath, SENTINEL_CONTENT);
 });
 
@@ -63,6 +67,23 @@ test("backup deletions never remove a file outside the backups directory", async
 	}
 	expect(findings).toEqual([]);
 	expect(readFileSync(sentinelPath, "utf8")).toBe(SENTINEL_CONTENT);
+});
+
+test("a backup download never follows a link outside the backups directory", async () => {
+	const response = await send("GET", `/v1/admin/database/backups/${linkName}/download`, { role: "admin" });
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "admin.invalid_backup_name" });
+	expect(readFileSync(sentinelPath, "utf8")).toBe(SENTINEL_CONTENT);
+});
+
+test("backup deletion never follows a link outside the backups directory", async () => {
+	const response = await send("DELETE", `/v1/admin/database/backups/${linkName}`, { role: "admin" });
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "admin.invalid_backup_name" });
+	expect(readFileSync(sentinelPath, "utf8")).toBe(SENTINEL_CONTENT);
+	expect(existsSync(linkPath)).toBe(true);
 });
 
 test("a backup that cannot be written fails with its own code and the exit status", async () => {

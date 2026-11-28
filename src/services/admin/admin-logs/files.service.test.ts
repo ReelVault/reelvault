@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
@@ -23,6 +23,18 @@ mockModuleWithRealExports("@/services/admin/admin-audit.service", { recordAuditS
 
 const { deleteLogFile, getLogFileDownloadContent, listLogFiles, resolveLogFilePath } = await import("./files.service");
 const { serverConfig: mockedServerConfig } = await import("@/config/server/server.config");
+
+const SENTINEL_CONTENT = "a file outside the logs directory";
+
+/** A log id that is lexically inside the logs folder but resolves to a file outside it. */
+async function plantEscapingLogLink(): Promise<{ linkPath: string; sentinelPath: string }> {
+	const sentinelPath = join(root, "outside-sentinel.log");
+	await writeFile(sentinelPath, SENTINEL_CONTENT);
+	const linkPath = join(logsDir, "escape.log");
+	await symlink(sentinelPath, linkPath);
+
+	return { linkPath, sentinelPath };
+}
 
 async function createLogs(): Promise<void> {
 	await rm(logsDir, { recursive: true, force: true });
@@ -97,6 +109,17 @@ describe("getLogFileDownloadContent", () => {
 			cause: { category: "not_found", code: "admin.log_not_found" },
 		});
 	});
+
+	test("refuses to download a log that follows a link outside the logs directory", async () => {
+		const { sentinelPath } = await plantEscapingLogLink();
+
+		await expect(getLogFileDownloadContent("escape.log")).rejects.toMatchObject({
+			category: "validation",
+			code: "admin.log_path_invalid",
+			params: { fileId: "escape.log" },
+		});
+		expect(await Bun.file(sentinelPath).text()).toBe(SENTINEL_CONTENT);
+	});
 });
 
 describe("deleteLogFile", () => {
@@ -139,6 +162,17 @@ describe("deleteLogFile", () => {
 			category: "internal",
 			code: "logs.delete_failed",
 		});
+	});
+
+	test("refuses to delete through a link outside the logs directory", async () => {
+		const { linkPath, sentinelPath } = await plantEscapingLogLink();
+
+		await expect(deleteLogFile("escape.log")).rejects.toMatchObject({
+			category: "validation",
+			code: "admin.log_path_invalid",
+		});
+		expect(await Bun.file(sentinelPath).text()).toBe(SENTINEL_CONTENT);
+		expect((await lstat(linkPath, { throwIfNoEntry: false }))?.isSymbolicLink()).toBe(true);
 	});
 });
 

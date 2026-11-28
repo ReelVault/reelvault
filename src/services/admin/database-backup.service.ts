@@ -1,15 +1,15 @@
 import { readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { AdminDatabaseBackup } from "@reelvault/sdk/common";
-import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
 import { createDirectory } from "@/utils/directory.utils";
 import { DomainError } from "@/utils/domain.errors";
-import { deleteFile, statWithTimeout } from "@/utils/file.utils";
+import { deleteFile, isRegularFile, statWithTimeout } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
+import { resolveConfinedRealPath } from "@/utils/path.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { resolveConfinedPath } from "./admin-files.utils";
@@ -120,23 +120,34 @@ class DatabaseBackupService {
 		});
 	}
 
-	/** The backup file behind a download link. Names that could leave the backups folder are refused. */
+	/** The backup file behind a download link. Names and symlinks that could leave the backups folder are refused. */
 	async findBackupFile(fileName: string): Promise<{ fileName: string; path: string; sizeBytes: number }> {
 		return await runSafely(this, "findBackupFile", async () => {
 			const fullPath = resolveBackupPath(fileName, { requireSqliteSuffix: true });
-
-			const handle = file(fullPath);
-			if (!(await handle.exists())) {
+			const real = await resolveConfinedRealPath(fullPath, [serverConfig.paths.backups]);
+			if (real.status === "escaped") {
+				throw new DomainError("validation", "Invalid backup file name", { code: "admin.invalid_backup_name" });
+			}
+			if (real.status === "missing" || !(await isRegularFile(real.path))) {
 				throw new DomainError("not_found", "Backup not found", { code: "admin.backup_not_found", params: { fileName } });
 			}
 
-			return { fileName, path: fullPath, sizeBytes: handle.size };
+			const stats = await statWithTimeout(real.path);
+
+			return { fileName, path: real.path, sizeBytes: stats.size };
 		});
 	}
 
 	async deleteBackup(fileName: string): Promise<boolean> {
 		return await runSafely(this, "deleteBackup", async () => {
-			return await deleteFile(resolveBackupPath(fileName, { requireSqliteSuffix: false }));
+			const fullPath = resolveBackupPath(fileName, { requireSqliteSuffix: false });
+			const real = await resolveConfinedRealPath(fullPath, [serverConfig.paths.backups]);
+			if (real.status === "escaped") {
+				throw new DomainError("validation", "Invalid backup file name", { code: "admin.invalid_backup_name" });
+			}
+			if (real.status === "missing") return false;
+
+			return await deleteFile(real.path);
 		});
 	}
 

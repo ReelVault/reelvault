@@ -1,11 +1,15 @@
 import { dirname, resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
+import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { assertFound, DomainError } from "@/utils/domain.errors";
+import { isRegularFile } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
-import { isSubpath } from "@/utils/path.utils";
+import { resolveConfinedRealPath } from "@/utils/path.utils";
+import { withTimeout } from "@/utils/promise.utils";
 import { subtitleExtractorService } from "./subtitle-extractor.service";
 import { isBitmapSubtitleFormat } from "./subtitle-formats.utils";
 import type { SubtitleContentInfo } from "./subtitle-info.cache";
+import { detectSubtitleText } from "./subtitle-upload.utils";
 
 export interface SubtitleContent {
 	contentType: string;
@@ -28,25 +32,41 @@ const defaultDependencies: ServiceDependencies = {
 		subtitleExtractorService.extractToVtt(id, mediaFilePath, streamIndex, signal),
 };
 
-/**
- * Whether an external subtitle file may be served. Only two places hold one: the
- * subtitles root (uploads and provider downloads) and the folder of its own video
- * (sidecars the scanner imported). Any other stored path is never read.
- */
-function isServableExternalPath(filePath: string, subtitlesRoot: string, mediaFilePath: string | undefined): boolean {
-	if (isSubpath(filePath, subtitlesRoot)) return true;
+const SUBTITLE_SNIFF_BYTES = 8 * 1024;
 
-	return mediaFilePath !== undefined && dirname(resolve(filePath)) === dirname(resolve(mediaFilePath));
+/** Reads the stored file of an external subtitle, or null when it is missing or resolves outside the servable folders. */
+export async function readExternalSubtitle(info: SubtitleContentInfo, subtitlesRoot: string): Promise<SubtitleContent | null> {
+	if (!info.filePath) return null;
+
+	const roots = [subtitlesRoot];
+	if (info.mediaFilePath) roots.push(dirname(resolve(info.mediaFilePath)));
+	const real = await resolveConfinedRealPath(info.filePath, roots);
+	if (real.status !== "confined") return null;
+	if (!(await isRegularFile(real.path))) return null;
+
+	return { contentType: info.format === "vtt" ? "text/vtt" : "text/plain; charset=utf-8", file: Bun.file(real.path) };
 }
 
-/** Reads the stored file of an external subtitle, or null when it is missing or outside the servable folders. */
-export async function readExternalSubtitle(info: SubtitleContentInfo, subtitlesRoot: string): Promise<SubtitleContent | null> {
-	if (!(info.filePath && isServableExternalPath(info.filePath, subtitlesRoot, info.mediaFilePath))) return null;
+/** The served content type comes from the bytes, never from the stored header alone. */
+async function sniffedContentType(file: Blob): Promise<string | null> {
+	try {
+		const head = await withTimeout(file.slice(0, SUBTITLE_SNIFF_BYTES).bytes(), FS_STAT_TIMEOUT_MS, "sniff subtitle content");
+		const format = detectSubtitleText(new TextDecoder().decode(head));
+		if (!format) return null;
 
-	const file = Bun.file(info.filePath);
-	if (!(await file.exists())) return null;
+		return format === "vtt" ? "text/vtt" : "text/plain; charset=utf-8";
+	} catch {
+		return null;
+	}
+}
 
-	return { contentType: info.format === "vtt" ? "text/vtt" : "text/plain; charset=utf-8", file };
+async function validateSubtitleContent(content: SubtitleContent | null): Promise<SubtitleContent | null> {
+	if (!content) return null;
+
+	const contentType = await sniffedContentType(content.file);
+	if (!contentType) return null;
+
+	return { ...content, contentType };
 }
 
 export class SubtitleContentResolver {
@@ -61,7 +81,7 @@ export class SubtitleContentResolver {
 
 	async resolve(id: string, info: SubtitleContentInfo, signal?: AbortSignal): Promise<SubtitleContent> {
 		if (info.type === "external") {
-			const content = await this.dependencies.readExternalContent(info);
+			const content = await validateSubtitleContent(await this.dependencies.readExternalContent(info));
 			assertFound(content, "Subtitle content", id);
 
 			return content;
@@ -75,7 +95,9 @@ export class SubtitleContentResolver {
 		}
 
 		if (info.type === "embedded" && info.mediaFilePath) {
-			const content = await this.dependencies.extractEmbeddedContent(id, info.mediaFilePath, info.streamIndex, signal);
+			const content = await validateSubtitleContent(
+				await this.dependencies.extractEmbeddedContent(id, info.mediaFilePath, info.streamIndex, signal),
+			);
 			assertFound(content, "Subtitle content", id);
 
 			return content;

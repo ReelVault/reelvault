@@ -1,3 +1,4 @@
+import { realpath } from "node:fs/promises";
 import { basename, extname, join, resolve, sep } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { revisionMemo } from "@/config/settings-revision.cache";
@@ -42,4 +43,23 @@ export function resolveWithin(root: string, candidate: string): string | undefin
 	const target = resolve(join(root, candidate));
 
 	return isSubpath(target, root) ? target : undefined;
+}
+
+export type ConfinedRealPath = { status: "confined"; path: string } | { status: "escaped"; path: string } | { status: "missing" };
+
+/**
+ * Follows symlinks before the final confinement check: a link planted inside an
+ * allowed root must not name a file outside it. `missing` covers a vanished or
+ * dangling path so callers can keep their existing not-found behavior.
+ */
+export async function resolveConfinedRealPath(filePath: string, roots: readonly string[]): Promise<ConfinedRealPath> {
+	const realFilePath = await realpath(filePath).catch(() => null);
+	if (!realFilePath) return { status: "missing" };
+
+	const realRoots = await Promise.all(roots.map(async (root) => await realpath(root).catch(() => root)));
+	for (const realRoot of realRoots) {
+		if (isSubpath(realFilePath, realRoot)) return { status: "confined", path: realFilePath };
+	}
+
+	return { status: "escaped", path: realFilePath };
 }

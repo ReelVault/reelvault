@@ -34,7 +34,10 @@ async function seedMovie(): Promise<string> {
 function stubExtraction(): void {
 	stubs.push(
 		stubMethod(subtitleExtractorService, "extractToVtt", (id: string, mediaFilePath: string, streamIndex: number | null | undefined) =>
-			Promise.resolve({ contentType: "text/vtt", file: new Blob([`extracted:${id}:${mediaFilePath}:${streamIndex}`]) }),
+			Promise.resolve({
+				contentType: "text/vtt",
+				file: new Blob([`WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nextracted:${id}:${mediaFilePath}:${streamIndex}\n`]),
+			}),
 		),
 	);
 }
@@ -132,7 +135,7 @@ test("getContent resolves an embedded track through the info cache and extractio
 	const content = await subtitlesService.getContent("sub-1");
 
 	expect(content.contentType).toBe("text/vtt");
-	expect(await content.file.text()).toBe("extracted:sub-1:/media/movie.mkv:2");
+	expect(await content.file.text()).toBe("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nextracted:sub-1:/media/movie.mkv:2\n");
 });
 
 test("delete removes the row and its extracted VTT cache", async () => {

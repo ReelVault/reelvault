@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { detectUploadedSubtitleFormat } from "./subtitle-upload.utils";
+import { detectSubtitleText, detectUploadedSubtitleFormat } from "./subtitle-upload.utils";
 
 describe("detectUploadedSubtitleFormat", () => {
 	it("accepts SRT with a timing line", () => {
@@ -23,5 +23,21 @@ describe("detectUploadedSubtitleFormat", () => {
 	it("refuses other extensions, including SSA and files without one", () => {
 		expect(detectUploadedSubtitleFormat("movie.ssa", "[Events]\n")).toBeNull();
 		expect(detectUploadedSubtitleFormat("movie", "WEBVTT")).toBeNull();
+	});
+});
+
+describe("detectSubtitleText", () => {
+	it("recognises each subtitle format from its bytes alone", () => {
+		expect(detectSubtitleText("1\n00:00:01,000 --> 00:00:02,000\nHello\n")).toBe("srt");
+		expect(detectSubtitleText("\uFEFFWEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n")).toBe("vtt");
+		expect(detectSubtitleText("[Script Info]\nTitle: x\n[Events]\nFormat: Layer\n")).toBe("ass");
+	});
+
+	it("refuses an HTML document even when it contains a cue timing line", () => {
+		const html = "<!doctype html><html><body>1\n00:00:01,000 --> 00:00:02,000\nnot a subtitle</body></html>";
+
+		expect(detectSubtitleText(html)).toBeNull();
+		expect(detectSubtitleText("<div>1\n00:00:01,000 --> 00:00:02,000\nnot a subtitle</div>")).toBeNull();
+		expect(detectSubtitleText('<?xml version="1.0"?><html>not a subtitle</html>')).toBeNull();
 	});
 });

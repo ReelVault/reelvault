@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTree } from "@/utils/directory.utils";
@@ -17,7 +17,10 @@ function createResolver(overrides: { externalContent?: SubtitleContent | null; e
 		readExternalContent: (info) =>
 			Promise.resolve(
 				overrides.externalContent === undefined
-					? { contentType: "text/plain", file: new Blob([`external:${info.filePath}`]) }
+					? {
+							contentType: "text/plain",
+							file: new Blob([`1\n00:00:01,000 --> 00:00:02,000\nexternal:${info.filePath}\n`]),
+						}
 					: overrides.externalContent,
 			),
 		extractEmbeddedContent: (id, mediaFilePath, streamIndex, signal) => {
@@ -25,7 +28,10 @@ function createResolver(overrides: { externalContent?: SubtitleContent | null; e
 
 			return Promise.resolve(
 				overrides.embeddedContent === undefined
-					? { contentType: "text/vtt", file: new Blob([`embedded:${id}:${mediaFilePath}:${streamIndex}`]) }
+					? {
+							contentType: "text/vtt",
+							file: new Blob([`WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nembedded:${id}:${mediaFilePath}:${streamIndex}\n`]),
+						}
 					: overrides.embeddedContent,
 			);
 		},
@@ -46,8 +52,8 @@ describe("SubtitleContentResolver", () => {
 			filePath: "/media/movie.pl.srt",
 		});
 
-		expect(content.contentType).toBe("text/plain");
-		expect(await content.file.text()).toBe("external:/media/movie.pl.srt");
+		expect(content.contentType).toBe("text/plain; charset=utf-8");
+		expect(await content.file.text()).toBe("1\n00:00:01,000 --> 00:00:02,000\nexternal:/media/movie.pl.srt\n");
 	});
 
 	test("resolves embedded subtitles through the extractor with the cached info and the request signal", async () => {
@@ -60,8 +66,47 @@ describe("SubtitleContentResolver", () => {
 		);
 
 		expect(content.contentType).toBe("text/vtt");
-		expect(await content.file.text()).toBe("embedded:sub-2:/media/movie.mkv:3");
+		expect(await content.file.text()).toBe("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nembedded:sub-2:/media/movie.mkv:3\n");
 		expect(capturedSignal()).toBe(CONTROLLER.signal);
+	});
+
+	test("refuses HTML bytes even when the stored header claims an image or text type", async () => {
+		const html = "<!doctype html><html><body>not a subtitle</body></html>";
+		for (const contentType of ["image/png", "text/html"]) {
+			const { resolver } = createResolver({
+				embeddedContent: { contentType, file: new Blob([html]) },
+			});
+
+			await expect(
+				resolver.resolve("sub-html", {
+					type: "embedded",
+					mediaFileId: "file-1",
+					streamIndex: 2,
+					format: "subrip",
+					mediaFilePath: "/media/movie.mkv",
+				}),
+			).rejects.toMatchObject({ category: "not_found", code: "entity.not_found" });
+		}
+	});
+
+	test("serves WebVTT bytes as text/vtt even when the stored header says image", async () => {
+		const { resolver } = createResolver({
+			embeddedContent: {
+				contentType: "image/png",
+				file: new Blob(["WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n"]),
+			},
+		});
+
+		const content = await resolver.resolve("sub-vtt", {
+			type: "embedded",
+			mediaFileId: "file-1",
+			streamIndex: 2,
+			format: "subrip",
+			mediaFilePath: "/media/movie.mkv",
+		});
+
+		expect(content.contentType).toBe("text/vtt");
+		expect(await content.file.text()).toBe("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHello\n");
 	});
 
 	test("throws not found when the external file cannot be served", async () => {
@@ -127,17 +172,29 @@ describe("subtitle extractability", () => {
 	});
 });
 
+interface ExternalFixture {
+	workDir: string;
+	subtitlesRoot: string;
+	movieFolder: string;
+}
+
+async function createExternalFixture(): Promise<ExternalFixture> {
+	const workDir = await mkdtemp(join(tmpdir(), "reelvault-subtitle-content-"));
+	const subtitlesRoot = join(workDir, "subtitles");
+	const movieFolder = join(workDir, "library", "Example Movie (2024)");
+	await mkdir(subtitlesRoot, { recursive: true });
+	await mkdir(movieFolder, { recursive: true });
+
+	return { workDir, subtitlesRoot, movieFolder };
+}
+
 describe("external subtitle files", () => {
 	let workDir = "";
 	let subtitlesRoot = "";
 	let movieFolder = "";
 
 	beforeEach(async () => {
-		workDir = await mkdtemp(join(tmpdir(), "reelvault-subtitle-content-"));
-		subtitlesRoot = join(workDir, "subtitles");
-		movieFolder = join(workDir, "library", "Example Movie (2024)");
-		await mkdir(subtitlesRoot, { recursive: true });
-		await mkdir(movieFolder, { recursive: true });
+		({ workDir, subtitlesRoot, movieFolder } = await createExternalFixture());
 	});
 
 	afterEach(async () => {
@@ -213,6 +270,82 @@ describe("external subtitle files", () => {
 				format: "srt",
 				filePath: join(movieFolder, "gone.srt"),
 				mediaFilePath: join(movieFolder, "movie.mkv"),
+			},
+			subtitlesRoot,
+		);
+
+		expect(content).toBeNull();
+	});
+});
+
+describe("external subtitle content validation", () => {
+	let workDir = "";
+	let subtitlesRoot = "";
+	let movieFolder = "";
+
+	beforeEach(async () => {
+		({ workDir, subtitlesRoot, movieFolder } = await createExternalFixture());
+	});
+
+	afterEach(async () => {
+		await removeTree(workDir);
+	});
+
+	test("serves an ASS file from the subtitles root", async () => {
+		const filePath = join(subtitlesRoot, "upload.ass");
+		const text =
+			"[Script Info]\nTitle: Example\n[Events]\nFormat: Layer, Start, End, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hello\n";
+		await writeFile(filePath, text);
+
+		const content = await readExternalSubtitle(
+			{
+				type: "external",
+				mediaFileId: "file-1",
+				streamIndex: null,
+				format: "ass",
+				filePath,
+				mediaFilePath: join(movieFolder, "movie.mkv"),
+			},
+			subtitlesRoot,
+		);
+
+		expect(content?.contentType).toBe("text/plain; charset=utf-8");
+		expect(await content?.file.text()).toBe(text);
+	});
+
+	test("refuses an uploaded HTML file stored with a WebVTT header", async () => {
+		const filePath = join(subtitlesRoot, "malicious.vtt");
+		await writeFile(filePath, "<!doctype html><html><body>not a subtitle</body></html>");
+		const resolver = new SubtitleContentResolver({
+			readExternalContent: (info) => readExternalSubtitle(info, subtitlesRoot),
+			extractEmbeddedContent: () => Promise.resolve(null),
+		});
+
+		await expect(
+			resolver.resolve("sub-html-file", {
+				type: "external",
+				mediaFileId: "file-1",
+				streamIndex: null,
+				format: "vtt",
+				filePath,
+			}),
+		).rejects.toMatchObject({ category: "not_found", code: "entity.not_found" });
+	});
+
+	test("refuses a subtitle link that resolves outside the subtitles root", async () => {
+		const outsidePath = join(workDir, "outside.srt");
+		const text = "1\n00:00:01,000 --> 00:00:02,000\nOutside file\n";
+		await writeFile(outsidePath, text);
+		const linkPath = join(subtitlesRoot, "linked.srt");
+		await symlink(outsidePath, linkPath);
+
+		const content = await readExternalSubtitle(
+			{
+				type: "external",
+				mediaFileId: "file-1",
+				streamIndex: null,
+				format: "srt",
+				filePath: linkPath,
 			},
 			subtitlesRoot,
 		);
