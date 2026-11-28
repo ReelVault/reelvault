@@ -7,7 +7,7 @@ interface CleanedPage {
 	data: Array<Record<string, unknown>>;
 }
 
-const PAGE_FIELDS = { page: 1, limit: 20, total: 1, totalPages: 1 } as const;
+const PAGE_FIELDS = { page: 1, limit: 20, total: 1, totalPages: 1, hasMore: false } as const;
 
 test("hydrated items keep their metadata card through response normalization", () => {
 	const item = Value.Create(HydratedWatchlistItemSchema);
