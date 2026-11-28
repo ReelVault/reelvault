@@ -1075,6 +1075,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Pending migrations start from a backup.** Before schema changes are applied, a snapshot with its backup manifest is written to the backups folder; a failed snapshot stops the migration instead of leaving an unprotected upgrade.
 - **Resuming never starts in the end credits.** A saved position at or past the completion threshold now counts as finished, so playback restarts from zero and shows the next episode instead of replaying the credits.
 - **Switching profiles cannot serve the previous profile's cached progress.** Profile-scoped responses are keyed by the resolved profile as well as the session, so the new profile gets its own saved positions.
+- **A series' saved audio and subtitle languages win over the profile default.** A language chosen for a title now carries to its next episodes even when the profile sets a different language; clearing the saved choice restores the profile language.
 
 ### Performance
 

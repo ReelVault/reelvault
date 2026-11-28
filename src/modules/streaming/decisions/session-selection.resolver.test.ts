@@ -38,8 +38,8 @@ function createInput(overrides: Partial<SessionSelectionInput> = {}): SessionSel
 }
 
 describe("session selection resolver", () => {
-	test("without any language preference no subtitle is auto-selected", () => {
-		const selection = resolveSessionSelection(createInput());
+	test("without any saved or profile language the default audio track stays and no subtitle is selected", () => {
+		const selection = resolveSessionSelection(createInput({ perTitlePreferences: null }));
 
 		expect(selection.videoCodec).toBe("h264");
 		expect(selection.audioStream?.index).toBe(1);
@@ -92,6 +92,42 @@ describe("session selection resolver", () => {
 		// the audio language, so the English subtitle is selected.
 		expect(selection.audioStream?.index).toBe(1);
 		expect(selection.subtitle?.id).toBe("sub-2");
+	});
+
+	test("a saved series subtitle language wins over a different profile language", () => {
+		const selection = resolveSessionSelection(
+			createInput({
+				preferences: { audioLanguage: "pol", subtitleLanguage: "pol", subtitlesEnabled: true, forcedSubtitlesOnly: false },
+				perTitlePreferences: { subtitleLanguage: "eng" },
+			}),
+		);
+
+		expect(selection.audioStream?.index).toBe(1);
+		expect(selection.subtitle?.id).toBe("sub-2");
+	});
+
+	test("a saved series audio language wins over a different profile language", () => {
+		const selection = resolveSessionSelection(
+			createInput({
+				preferences: { audioLanguage: "pol", subtitleLanguage: null, subtitlesEnabled: true, forcedSubtitlesOnly: false },
+				perTitlePreferences: { audioLanguage: "eng" },
+			}),
+		);
+
+		expect(selection.audioStream?.index).toBe(2);
+		expect(selection.subtitle).toBeUndefined();
+	});
+
+	test("cleared series languages fall back to the profile languages", () => {
+		const selection = resolveSessionSelection(
+			createInput({
+				preferences: { audioLanguage: "eng", subtitleLanguage: "pol", subtitlesEnabled: true, forcedSubtitlesOnly: false },
+				perTitlePreferences: { audioLanguage: null, subtitleLanguage: null },
+			}),
+		);
+
+		expect(selection.audioStream?.index).toBe(2);
+		expect(selection.subtitle?.id).toBe("sub-1");
 	});
 
 	test("a saved per-title null turns subtitles off despite the global default", () => {

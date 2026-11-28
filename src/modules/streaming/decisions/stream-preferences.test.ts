@@ -119,7 +119,7 @@ describe("stream preferences", () => {
 });
 
 describe("stream preferences: override precedence", () => {
-	test("resolves session overrides first, profile preferences second, per-title languages last", () => {
+	test("resolves request overrides first, saved title languages second, profile languages last", () => {
 		const profile = {
 			audioLanguage: "en",
 			subtitleLanguage: "en",
@@ -137,13 +137,13 @@ describe("stream preferences: override precedence", () => {
 		).toEqual({
 			audioLanguage: "pl",
 			subtitleFallbackLanguages: null,
-			subtitleLanguage: "en",
+			subtitleLanguage: "fr",
 			subtitlesEnabled: false,
 			forcedSubtitlesOnly: false,
 			autoForcedSubtitles: true,
 			preferHearingImpaired: false,
 		});
-		expect(resolvePlaybackPreferences(profile, {}, { subtitleLanguage: "fr" }).subtitleLanguage).toBe("en");
+		expect(resolvePlaybackPreferences(profile, {}, { subtitleLanguage: "fr" }).subtitleLanguage).toBe("fr");
 		expect(
 			resolvePlaybackPreferences(
 				{ audioLanguage: null, subtitleLanguage: null, subtitlesEnabled: true, forcedSubtitlesOnly: false },

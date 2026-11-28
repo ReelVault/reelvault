@@ -38,7 +38,7 @@ export interface SessionSelectionInput {
 		  })
 		| null
 		| undefined;
-	/** Per-title languages persisted in profile_stream_prefs — between profile prefs and request overrides. */
+	/** Per-title languages persisted in profile_stream_prefs — above profile prefs, below request overrides. */
 	perTitlePreferences?: { audioLanguage?: string | null; subtitleLanguage?: string | null } | null;
 	capabilitiesQuery: PlaybackSessionInput;
 	capabilities: ClientCapabilities;

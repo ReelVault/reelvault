@@ -88,9 +88,9 @@ export function resolvePlaybackPreferences(
 	const defaults = serverConfig.profiles.defaultPreferences;
 
 	return {
-		audioLanguage: overrides.audioLanguage ?? preferences?.audioLanguage ?? perTitle?.audioLanguage ?? defaults.audioLanguage,
+		audioLanguage: overrides.audioLanguage ?? perTitle?.audioLanguage ?? preferences?.audioLanguage ?? defaults.audioLanguage,
 		subtitleLanguage:
-			overrides.subtitleLanguage ?? preferences?.subtitleLanguage ?? perTitle?.subtitleLanguage ?? defaults.subtitleLanguage,
+			overrides.subtitleLanguage ?? perTitle?.subtitleLanguage ?? preferences?.subtitleLanguage ?? defaults.subtitleLanguage,
 		subtitleFallbackLanguages: preferences?.subtitleFallbackLanguages ?? defaults.subtitleFallbackLanguages,
 		subtitlesEnabled: overrides.subtitlesEnabled ?? preferences?.subtitlesEnabled ?? defaults.subtitlesEnabled,
 		forcedSubtitlesOnly: overrides.forcedSubtitlesOnly ?? preferences?.forcedSubtitlesOnly ?? defaults.forcedSubtitlesOnly,

@@ -3,6 +3,7 @@ import type { CreatePlaybackSession } from "@reelvault/sdk/common";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { SOFTWARE_HWACCEL } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
+import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -269,6 +270,23 @@ describe("session lifecycle selection and reclaim", () => {
 		const { service } = createService();
 
 		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-7", "user-1");
+
+		expect(session.subtitleId).toBe("sub-eng");
+	});
+
+	test("prefers the title's saved subtitle language over a conflicting profile language", async () => {
+		await seedViewer();
+		const mediaFileId = await seedMovieFile();
+		const otherVersion = await seedOtherVersion("meta-1", "/media/f-other.mkv");
+		await profilePreferencesRepository.applyUpdate({ profileId: "profile-1", body: { subtitleLanguage: "pol" } });
+		await db.client().insert(schema.profileStreamPrefs).values({ profileId: "profile-1", metadataId: "meta-1", subtitleLanguage: "eng" });
+		await db
+			.client()
+			.insert(schema.playbackProgress)
+			.values({ profileId: "profile-1", mediaFileId: otherVersion, position: 600, duration: 1200, completed: false });
+		const { service } = createService();
+
+		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-9", "user-1");
 
 		expect(session.subtitleId).toBe("sub-eng");
 	});
