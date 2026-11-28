@@ -463,7 +463,11 @@ describe("playback progress service: smart play batch", () => {
 		const result = await createService().getSmartPlayBatch(["meta-1", "meta-2", "  "], "profile-1");
 
 		expect(result.suggestions).toHaveLength(2);
-		expect(result.suggestions[0]).toEqual({ metadataId: "meta-1", suggestion: { type: "new", mediaFileId: fileId }, inWatchlist: true });
+		expect(result.suggestions[0]).toEqual({
+			metadataId: "meta-1",
+			suggestion: { type: "new", mediaFileId: fileId, seriesTitle: "meta-1", year: 2020 },
+			inWatchlist: true,
+		});
 		expect(result.suggestions[1]).toEqual({ metadataId: "meta-2", suggestion: null, inWatchlist: false });
 	});
 
@@ -474,7 +478,11 @@ describe("playback progress service: smart play batch", () => {
 
 		const result = await createService().getSmartPlayBatch(["meta-1", "meta-2"], "profile-1");
 
-		expect(result.suggestions[0]).toEqual({ metadataId: "meta-1", suggestion: { type: "new", mediaFileId: fileId }, inWatchlist: true });
+		expect(result.suggestions[0]).toEqual({
+			metadataId: "meta-1",
+			suggestion: { type: "new", mediaFileId: fileId, seriesTitle: "meta-1", year: 2020 },
+			inWatchlist: true,
+		});
 		expect(result.suggestions[1]).toEqual({ metadataId: "meta-2", suggestion: null, inWatchlist: false });
 	});
 

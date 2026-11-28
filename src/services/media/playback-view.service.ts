@@ -36,7 +36,7 @@ export const playbackViewService = {
 			// derives it from the show data it already loaded. The show-level
 			// smart-play suggestion (type "continue") points back at the current
 			// file, so it must not leak in as a next-episode target.
-			const nextEpisodeFileId = overview?.nextEpisodeFileId ?? null;
+			const nextEpisode = overview?.nextEpisode ?? null;
 
 			// The aggregate carries the most recently played version's progress.
 			// Fall back to this exact file when that version's runtime differs
@@ -57,7 +57,7 @@ export const playbackViewService = {
 					markers,
 					subtitles,
 					progress,
-					nextEpisode: nextEpisodeFileId ? { type: "next_episode", mediaFileId: nextEpisodeFileId } : null,
+					nextEpisode,
 					effectivePreferences: resolveEffectivePlaybackPreferences(preferences, serverConfig.stream.maxPerStreamBandwidthKbps),
 				},
 				actionContext && mediaFileActions({ ...actionContext, mediaFile }),

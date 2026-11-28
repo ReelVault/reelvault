@@ -1,8 +1,13 @@
 import type { MetadataPlaybackProgress, PlaybackProgressItem } from "@reelvault/sdk/common";
-import type { PlaybackProgressComputeData, SmartPlay, SmartPlayComputeData } from "@/modules/streaming/streaming.types";
+import type {
+	PlaybackProgressComputeData,
+	SmartPlay,
+	SmartPlayComputeData,
+	SmartPlaySuggestion,
+} from "@/modules/streaming/streaming.types";
 import { groupBy, toMap } from "@/utils/array.utils";
 import { getPlaybackItemStatus } from "./playback-status.reader";
-import { selectEpisodeSmartPlay, selectMovieSmartPlay } from "./smart-play.resolver";
+import { selectEpisodeSmartPlay, selectMovieSmartPlay, smartPlayDisplayByFileId, withSmartPlayDisplay } from "./smart-play.resolver";
 
 type ProgressByMediaFile = Map<string, PlaybackProgressItem>;
 
@@ -118,11 +123,21 @@ export function computeSmartPlay(data: SmartPlayComputeData): SmartPlay {
 		episodeId: item.episodeId ?? null,
 	}));
 
+	const displayByFileId = smartPlayDisplayByFileId({
+		seriesTitle: metadata.title,
+		releaseDate: metadata.releaseDate,
+		seasons,
+		episodes,
+		mediaFiles,
+	});
+	const labelled = (suggestion: SmartPlaySuggestion | undefined) => ({
+		suggestion: suggestion ? withSmartPlayDisplay(suggestion, displayByFileId.get(suggestion.mediaFileId)) : null,
+	});
+
 	if (metadata.type === "movie") {
 		const movieMediaFiles = normalizedMediaFiles.filter((mf) => mf.movieId !== null);
-		const suggestion = selectMovieSmartPlay(movieMediaFiles, normalizedProgressRows[0]);
 
-		return { suggestion: suggestion ?? null };
+		return labelled(selectMovieSmartPlay(movieMediaFiles, normalizedProgressRows[0]));
 	}
 
 	if (!seasons[0]) {
@@ -157,13 +172,7 @@ export function computeSmartPlay(data: SmartPlayComputeData): SmartPlay {
 		episodeNumber: episode.episodeNumber,
 		absoluteNumber: episode.absoluteNumber,
 	}));
-	const suggestion = selectEpisodeSmartPlay(
-		episodeSmartInput,
-		normalizedMediaFiles,
-		watchedEpisodeIds,
-		normalizedProgressRows,
-		numberingMode,
+	return labelled(
+		selectEpisodeSmartPlay(episodeSmartInput, normalizedMediaFiles, watchedEpisodeIds, normalizedProgressRows, numberingMode),
 	);
-
-	return { suggestion: suggestion ?? null };
 }

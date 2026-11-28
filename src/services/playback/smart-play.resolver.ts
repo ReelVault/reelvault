@@ -1,6 +1,73 @@
 import type { SmartPlaySuggestion } from "@/modules/streaming/streaming.types";
 import { groupBy, toMap } from "@/utils/array.utils";
+import { extractYear } from "@/utils/media-match/normalize.utils";
+import { isNullish } from "@/utils/type.utils";
 import { latestProgressByEpisode } from "./progress.utils";
+
+/** Optional display fields a client can use to label a smart-play suggestion. */
+export interface SmartPlayDisplay {
+	seasonNumber?: number | undefined;
+	episodeNumber?: number | undefined;
+	episodeTitle?: string | undefined;
+	seriesTitle?: string | undefined;
+	year?: number | undefined;
+}
+
+/** Title and episode data the display fields are derived from. */
+export interface SmartPlayDisplayData {
+	seriesTitle?: string | undefined;
+	releaseDate?: string | null | undefined;
+	seasons?: ReadonlyArray<{ id: string; seasonNumber: number }> | undefined;
+	episodes: ReadonlyArray<{
+		id: string;
+		seasonId?: string | null;
+		episodeNumber?: number | null;
+		title?: string | null;
+	}>;
+	mediaFiles: ReadonlyArray<{ id: string; episodeId: string | null }>;
+}
+
+/** Display fields of every playable file, keyed by media file id. */
+export function smartPlayDisplayByFileId(data: SmartPlayDisplayData): ReadonlyMap<string, SmartPlayDisplay> {
+	const seasonNumberById = toMap(
+		data.seasons ?? [],
+		(season) => season.id,
+		(season) => season.seasonNumber,
+	);
+	const episodeById = toMap(data.episodes, (episode) => episode.id);
+	const year = extractYear(data.releaseDate ?? undefined);
+	const byFileId = new Map<string, SmartPlayDisplay>();
+	for (const file of data.mediaFiles) {
+		const episode = file.episodeId ? episodeById.get(file.episodeId) : undefined;
+		const seasonNumber = episode?.seasonId ? seasonNumberById.get(episode.seasonId) : undefined;
+		const episodeNumber = episode?.episodeNumber;
+		const episodeTitle = episode?.title;
+		const display: SmartPlayDisplay = {
+			...(seasonNumber === undefined ? {} : { seasonNumber }),
+			...(isNullish(episodeNumber) ? {} : { episodeNumber }),
+			...(episodeTitle ? { episodeTitle } : {}),
+			...(data.seriesTitle === undefined ? {} : { seriesTitle: data.seriesTitle }),
+			...(year === undefined ? {} : { year }),
+		};
+		if (Object.keys(display).length > 0) byFileId.set(file.id, display);
+	}
+
+	return byFileId;
+}
+
+/** Adds display metadata to a suggestion without changing its playback fields. */
+export function withSmartPlayDisplay(suggestion: SmartPlaySuggestion, display: SmartPlayDisplay | undefined): SmartPlaySuggestion {
+	if (!display) return suggestion;
+
+	return {
+		...suggestion,
+		...(display.seasonNumber === undefined ? {} : { seasonNumber: display.seasonNumber }),
+		...(display.episodeNumber === undefined ? {} : { episodeNumber: display.episodeNumber }),
+		...(display.episodeTitle === undefined ? {} : { episodeTitle: display.episodeTitle }),
+		...(display.seriesTitle === undefined ? {} : { seriesTitle: display.seriesTitle }),
+		...(display.year === undefined ? {} : { year: display.year }),
+	};
+}
 
 interface MediaFile {
 	id: string;

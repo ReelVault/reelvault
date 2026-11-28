@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { insertSeriesEpisode } from "../../../tests/helpers/media.fixture";
 import {
@@ -71,6 +72,39 @@ describe("playback view service", () => {
 		});
 		expect(view.mediaFile.id).toBe(mediaFile.id);
 		expect(view.progress).toMatchObject({ mediaFileId: mediaFile.id, position: 600 });
+	});
+
+	test("labels the next episode with its display metadata in the playback view", async () => {
+		const { episodeId, seasonId } = await insertSeriesEpisode(db.client(), null);
+		const firstFile = (await selectMediaFiles(db.client())).find((row) => row.episodeId === episodeId);
+		if (!firstFile) throw new Error("Expected the seeded episode's media file");
+
+		const [nextEpisode] = await db
+			.client()
+			.insert(schema.episodes)
+			.values({ stableKey: "show-1-s1e2", seasonId, episodeNumber: 2, title: "The Long Night" })
+			.returning({ id: schema.episodes.id });
+		if (!nextEpisode) throw new Error("Expected the inserted episode");
+		const [nextFile] = await insertMediaFiles(db.client(), {
+			libraryId: firstFile.libraryId,
+			metadataId: firstFile.metadataId,
+			episodeId: nextEpisode.id,
+			filePath: "/tv/show/s01e02.mkv",
+			fileName: "s01e02.mkv",
+		});
+		if (!nextFile) throw new Error("Expected the inserted media file");
+
+		const view = await playbackViewService.getPlaybackView(firstFile.id, "profile-1");
+
+		expect(view.nextEpisode).toMatchObject({
+			type: "next_episode",
+			mediaFileId: nextFile.id,
+			seasonNumber: 1,
+			episodeNumber: 2,
+			episodeTitle: "The Long Night",
+			seriesTitle: "Show",
+			year: 2020,
+		});
 	});
 });
 

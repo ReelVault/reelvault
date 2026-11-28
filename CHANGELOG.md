@@ -1040,6 +1040,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Media-file list filters** — file lists now support free-text search, availability and default flags, inclusive size, duration, bitrate and add-date ranges, container format, resolution, HDR type, video/audio codecs and audio/subtitle language, plus sorting by duration, bitrate and resolution.
 - **Validated plugin manifest v2 fields** — plugins may declare `apiVersion`, `isolation`, permission requests with reasons, outbound hosts, quotas, a checksum and a signature; malformed or unsupported declarations are refused when a package is checked, installed or loaded.
 - **Watchlist sorting by title, year or release date** — `GET /me/watchlist` accepts `sortBy=title`, `year` and `releaseDate` alongside the existing timestamp sorts, in ascending or descending order.
+- **Smart-play suggestions carry display metadata.** Next-episode suggestions include the season, episode number, episode title, series title and release year; movie suggestions include the title and year. Players can label what plays next without a second catalog lookup.
 
 ### Fixes
 

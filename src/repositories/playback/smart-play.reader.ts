@@ -67,6 +67,8 @@ const mediaFileColumns = {
 const metadataColumns = {
 	type: schema.metadata.type,
 	numberingMode: schema.metadata.numberingMode,
+	title: schema.metadata.title,
+	releaseDate: schema.metadata.releaseDate,
 };
 
 const batchMetadataColumns = {
@@ -82,7 +84,7 @@ type SmartPlayProgressRow = Pick<
 > &
 	Pick<typeof schema.mediaFiles.$inferSelect, "episodeId" | "movieId">;
 type SmartPlayBatchProgressRow = SmartPlayProgressRow & { metadataId: string };
-type SmartPlayMetadataRow = Pick<typeof schema.metadata.$inferSelect, "type" | "numberingMode">;
+type SmartPlayMetadataRow = Pick<typeof schema.metadata.$inferSelect, "type" | "numberingMode" | "title" | "releaseDate">;
 type SmartPlayBatchMetadataRow = SmartPlayMetadataRow & { id: string };
 interface SmartPlayWatchlistRow {
 	metadataId: string;
@@ -240,7 +242,12 @@ export async function findSmartPlayBatchData(metadataIds: readonly string[], pro
 			metadataId,
 			inWatchlist,
 			data: {
-				metadata: { type: metadata.type, numberingMode: metadata.numberingMode },
+				metadata: {
+					type: metadata.type,
+					numberingMode: metadata.numberingMode,
+					title: metadata.title,
+					releaseDate: metadata.releaseDate,
+				},
 				mediaFiles: mediaFilesByMetadataId.get(metadataId) ?? [],
 				progressRows: progressByMetadataId.get(metadataId) ?? [],
 				seasons: seasonsByMetadataId.get(metadataId) ?? [],

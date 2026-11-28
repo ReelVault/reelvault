@@ -10,7 +10,12 @@ import type {
 	WatchStatus,
 	WatchStatusesResponse,
 } from "@reelvault/sdk/common";
-import type { PlaybackProgressComputeData, SmartPlay, SmartPlayComputeData } from "@/modules/streaming/streaming.types";
+import type {
+	PlaybackProgressComputeData,
+	SmartPlay,
+	SmartPlayComputeData,
+	SmartPlaySuggestion,
+} from "@/modules/streaming/streaming.types";
 import { isCompleted, normalizePlaybackPosition } from "@/modules/streaming/utils/playback-position.utils";
 import { playbackRepository as defaultPlaybackRepository } from "@/repositories/playback.repository";
 import { profilePreferencesRepository as defaultProfilePreferencesRepository } from "@/repositories/profile-preferences.repository";
@@ -28,7 +33,7 @@ import { runSafely } from "@/utils/safe-execute.utils";
 import { buildContinueWatching } from "./continue-watching.builder";
 import { computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
 import { PlaybackProgressPublisher } from "./playback-progress.publisher";
-import { selectNextEpisodeFileInSeries } from "./smart-play.resolver";
+import { selectNextEpisodeFileInSeries, smartPlayDisplayByFileId, withSmartPlayDisplay } from "./smart-play.resolver";
 
 export type PlaybackProgressRepo = Pick<
 	typeof defaultPlaybackRepository,
@@ -402,25 +407,35 @@ class PlaybackProgressService {
 		metadataId: string,
 		profileId?: string,
 		currentEpisode?: { id: string; seasonId: string },
-	): Promise<{ progress: MetadataPlaybackProgress; smartPlay: SmartPlay; nextEpisodeFileId: string | null }> {
+	): Promise<{ progress: MetadataPlaybackProgress; smartPlay: SmartPlay; nextEpisode: SmartPlaySuggestion | null }> {
 		return await runSafely(this, "getPlaybackOverview", async () => {
 			const data = await this.loadProgressAndSmartPlayData(metadataId, profileId);
 
-			let nextEpisodeFileId: string | null = null;
+			let nextEpisode: SmartPlaySuggestion | null = null;
 			if (currentEpisode) {
-				nextEpisodeFileId = selectNextEpisodeFileInSeries(
+				const nextFileId = selectNextEpisodeFileInSeries(
 					data.episodes,
 					data.seasons,
 					data.mediaFiles,
 					currentEpisode,
 					data.metadata.numberingMode,
 				);
+				if (nextFileId) {
+					const displayByFileId = smartPlayDisplayByFileId({
+						seriesTitle: data.metadata.title,
+						releaseDate: data.metadata.releaseDate,
+						seasons: data.seasons,
+						episodes: data.episodes,
+						mediaFiles: data.mediaFiles,
+					});
+					nextEpisode = withSmartPlayDisplay({ type: "next_episode", mediaFileId: nextFileId }, displayByFileId.get(nextFileId));
+				}
 			}
 
 			return {
 				progress: computePlaybackProgress(data),
 				smartPlay: computeSmartPlay(data),
-				nextEpisodeFileId,
+				nextEpisode,
 			};
 		});
 	}

@@ -129,7 +129,7 @@ describe("computeSmartPlay", () => {
 			],
 		});
 
-		expect(result.suggestion).toEqual({ type: "new", mediaFileId: "file-s1e5" });
+		expect(result.suggestion).toMatchObject({ type: "new", mediaFileId: "file-s1e5" });
 	});
 
 	test("tv: recommends the next episode after a completed one", () => {
@@ -148,5 +148,76 @@ describe("computeSmartPlay", () => {
 		});
 
 		expect(result.suggestion).toMatchObject({ type: "next_episode", mediaFileId: "file-2" });
+	});
+});
+
+describe("computeSmartPlay display metadata", () => {
+	test("tv: labels the next episode with its season, number, title, series and year", () => {
+		const result = computeSmartPlay({
+			metadata: { type: "tv_show", title: "Example Show", releaseDate: "2026-03-04" },
+			mediaFiles: [
+				{ id: "file-1", movieId: null, episodeId: "ep-1", isDefault: true, updatedAt: new Date(1000) },
+				{ id: "file-2", movieId: null, episodeId: "ep-2", isDefault: true, updatedAt: new Date(1000) },
+			],
+			progressRows: [{ mediaFileId: "file-1", episodeId: "ep-1", position: 1200, completed: true, updatedAt: new Date(2000) }],
+			seasons: [{ id: "season-2", seasonNumber: 2 }],
+			episodes: [
+				{ id: "ep-1", seasonId: "season-2", episodeNumber: 4, title: "Winter Is Here", episodeType: "regular" },
+				{ id: "ep-2", seasonId: "season-2", episodeNumber: 5, title: "The Long Night", episodeType: "regular" },
+			],
+		});
+
+		expect(result.suggestion).toMatchObject({
+			type: "next_episode",
+			mediaFileId: "file-2",
+			seasonNumber: 2,
+			episodeNumber: 5,
+			episodeTitle: "The Long Night",
+			seriesTitle: "Example Show",
+			year: 2026,
+		});
+	});
+
+	test("tv: leaves the episode title absent when the episode has none", () => {
+		const result = computeSmartPlay({
+			metadata: { type: "tv_show", title: "Example Show", releaseDate: "2026-03-04" },
+			mediaFiles: [
+				{ id: "file-1", movieId: null, episodeId: "ep-1", isDefault: true, updatedAt: new Date(1000) },
+				{ id: "file-2", movieId: null, episodeId: "ep-2", isDefault: true, updatedAt: new Date(1000) },
+			],
+			progressRows: [{ mediaFileId: "file-1", episodeId: "ep-1", position: 1200, completed: true, updatedAt: new Date(2000) }],
+			seasons: [{ id: "season-1", seasonNumber: 1 }],
+			episodes: [
+				{ id: "ep-1", seasonId: "season-1", episodeNumber: 1, title: "Pilot", episodeType: "regular" },
+				{ id: "ep-2", seasonId: "season-1", episodeNumber: 2, title: null, episodeType: "regular" },
+			],
+		});
+
+		expect(result.suggestion).toMatchObject({
+			type: "next_episode",
+			mediaFileId: "file-2",
+			seasonNumber: 1,
+			episodeNumber: 2,
+			seriesTitle: "Example Show",
+			year: 2026,
+		});
+		expect(result.suggestion?.episodeTitle).toBeUndefined();
+	});
+
+	test("movie: labels a new suggestion with the title and release year", () => {
+		const result = computeSmartPlay({
+			metadata: { type: "movie", title: "Heat", releaseDate: "1995-12-15" },
+			mediaFiles: [{ id: "file-1", movieId: "movie-1", episodeId: null, isDefault: true, updatedAt: new Date(1000) }],
+			progressRows: [],
+			episodes: [],
+		});
+
+		expect(result.suggestion).toMatchObject({
+			type: "new",
+			mediaFileId: "file-1",
+			seriesTitle: "Heat",
+			year: 1995,
+		});
+		expect(result.suggestion?.episodeTitle).toBeUndefined();
 	});
 });
