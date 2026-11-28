@@ -3,6 +3,7 @@ import type { TSchema } from "@sinclair/typebox";
 import Elysia, { t } from "elysia";
 import { serverConstants } from "@/config/server/server.constants";
 import { clamp } from "@/utils/math.utils";
+import { resolvePaginationInput } from "@/utils/pagination.utils";
 
 export { PaginatedResponseSchema };
 
@@ -14,6 +15,22 @@ export function ClampedNumeric(minimum: number, maximum: number, options?: Param
 		.Encode((value) => value);
 }
 
+/** A pagination field decoded with the same resolver the repository parse uses. */
+function PaginationNumeric(field: "page" | "limit", maximum: number, options?: { default?: number | undefined }) {
+	const integer = options?.default === undefined ? t.Integer() : t.Integer({ default: options.default });
+
+	return t
+		.Transform(integer)
+		.Decode((value) =>
+			resolvePaginationInput(field, value, {
+				defaultPage: field === "page" ? options?.default : undefined,
+				defaultLimit: field === "limit" ? options?.default : undefined,
+				maxLimit: maximum,
+			}),
+		)
+		.Encode((value) => value);
+}
+
 /** `page`/`limit` fields for routes that compose them with extra filters. */
 export function paginationQueryFields(options?: {
 	maxLimit?: number | undefined;
@@ -22,14 +39,14 @@ export function paginationQueryFields(options?: {
 }) {
 	const maxLimit = options?.maxLimit ?? serverConstants.api.pagination.maxLimit;
 
-	let page = ClampedNumeric(1, serverConstants.api.pagination.maxPage);
+	let page = PaginationNumeric("page", serverConstants.api.pagination.maxPage);
 	if (options?.defaultPage !== undefined) {
-		page = ClampedNumeric(1, serverConstants.api.pagination.maxPage, { default: options.defaultPage });
+		page = PaginationNumeric("page", serverConstants.api.pagination.maxPage, { default: options.defaultPage });
 	}
 
-	let limit = ClampedNumeric(1, maxLimit);
+	let limit = PaginationNumeric("limit", maxLimit);
 	if (options?.defaultLimit !== undefined) {
-		limit = ClampedNumeric(1, maxLimit, { default: options.defaultLimit });
+		limit = PaginationNumeric("limit", maxLimit, { default: options.defaultLimit });
 	}
 
 	return { page: t.Optional(page), limit: t.Optional(limit) };

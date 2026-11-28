@@ -7,71 +7,68 @@ import { PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
 /** The identifier shape every path parameter accepts. */
 const idField = t.String({ minLength: 1 });
 
-export const IdParams = t.Object({ id: idField });
+/** Builds a param object whose keys all share the identifier rule. */
+export function idParams<const TKeys extends readonly string[]>(...keys: TKeys) {
+	const properties: Record<string, typeof idField> = {};
+	for (const key of keys) properties[key] = idField;
+	const typed: Record<TKeys[number], typeof idField> = properties;
 
-export const MetadataIdParams = t.Object({ metadataId: idField });
+	return t.Object(typed);
+}
 
-export const CollectionIdParams = t.Object({ collectionId: idField });
+export const IdParams = idParams("id");
 
-export const CompanyIdParams = t.Object({ companyId: idField });
+export const MetadataIdParams = idParams("metadataId");
 
-export const LibraryIdParams = t.Object({ libraryId: idField });
+export const CollectionIdParams = idParams("collectionId");
 
-export const SessionIdParams = t.Object({ sessionId: idField });
+export const CompanyIdParams = idParams("companyId");
 
-export const MediaFileIdParams = t.Object({ mediaFileId: idField });
+export const LibraryIdParams = idParams("libraryId");
 
-export const JobIdParams = t.Object({ jobId: idField });
+export const SessionIdParams = idParams("sessionId");
+
+export const MediaFileIdParams = idParams("mediaFileId");
+
+export const JobIdParams = idParams("jobId");
 
 export const PluginIdParams = t.Object({
 	pluginId: t.String({ minLength: 1, maxLength: 128, pattern: PLUGIN_IDENTIFIER_PATTERN.source }),
 });
 
-export const UserIdParams = t.Object({ userId: idField });
+export const UserIdParams = idParams("userId");
 
-export const UserProfileIdParams = t.Object({
-	userId: idField,
-	profileId: idField,
-});
+export const UserProfileIdParams = idParams("userId", "profileId");
 
-export const OperationIdParams = t.Object({ operationId: idField });
+export const OperationIdParams = idParams("operationId");
 
 export const WorkerIdParams = t.Object({ workerId: t.String({ minLength: 1, maxLength: 128 }) });
 
 export const RepositoryIdParams = t.Object({ repositoryId: t.String({ minLength: 1, maxLength: 64 }) });
 
-export const GenreIdParams = t.Object({ genreId: idField });
+export const GenreIdParams = idParams("genreId");
 
-export const KeywordIdParams = t.Object({ keywordId: idField });
+export const KeywordIdParams = idParams("keywordId");
 
-export const SeasonIdParams = t.Object({ seasonId: idField });
+export const SeasonIdParams = idParams("seasonId");
 
-export const EpisodeIdParams = t.Object({ episodeId: idField });
+export const EpisodeIdParams = idParams("episodeId");
 
-export const PersonIdParams = t.Object({ personId: idField });
+export const PersonIdParams = idParams("personId");
 
-export const ImageIdParams = t.Object({ imageId: idField });
+export const ImageIdParams = idParams("imageId");
 
-export const MediaFileArtifactParams = t.Object({ mediaFileId: idField, artifactId: idField });
+export const MediaFileArtifactParams = idParams("mediaFileId", "artifactId");
 
 export const ProviderIdParams = t.Object({ providerId: t.String({ minLength: 1, maxLength: 128 }) });
 
-export const LibraryPathParams = t.Object({
-	libraryId: idField,
-	pathId: idField,
-});
+export const LibraryPathParams = idParams("libraryId", "pathId");
 
-export const SessionSegmentParams = t.Object({
-	sessionId: idField,
-	segment: idField,
-});
+export const SessionSegmentParams = idParams("sessionId", "segment");
 
-export const UserSessionParams = t.Object({
-	userId: idField,
-	sessionId: idField,
-});
+export const UserSessionParams = idParams("userId", "sessionId");
 
-export const FileNameParams = t.Object({ fileName: idField });
+export const FileNameParams = idParams("fileName");
 
 export const LogFileQuery = t.Object({ fileId: t.Optional(t.String()) });
 

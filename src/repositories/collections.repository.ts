@@ -5,7 +5,6 @@ import type {
 	CreateCollection,
 	FieldsConfig,
 	FieldsQuery,
-	PaginatedResponse,
 	PaginationQuery,
 	SelectFields,
 	UpdateCollection,
@@ -17,7 +16,7 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { createPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { buildPageResponse, type PageResponseWithHasMore } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import {
@@ -50,7 +49,7 @@ const collectionProviders = defineTableAccess("collectionProviders", {
 	primaryKeyColumn: "collectionId",
 });
 
-const collectionQueryMap: QueryMap<CollectionFilters, CollectionSorting> = {
+export const collectionQueryMap: QueryMap<CollectionFilters, CollectionSorting> = {
 	filters: {
 		name: (value: string) => filterLike(schema.collections.name, value),
 		minItems: () => {
@@ -72,7 +71,7 @@ function loadCollectionById<F extends string>(params: ReadByIdParams<F>): Promis
 const overrides = {
 	async findPage<F extends string>(
 		query?: PaginationQuery & FieldsQuery<F> & CollectionFilters & CollectionSorting,
-	): Promise<PaginatedResponse<SelectFields<CollectionWithRelations, F>>> {
+	): Promise<PageResponseWithHasMore<SelectFields<CollectionWithRelations, F>>> {
 		const { pagination, fields, filters, sorting } = parseWithFilters<F, CollectionFilters, CollectionSorting>(query);
 		const where = buildWhereConditions(filters, collectionQueryMap.filters);
 		const baseOrderBy = buildOrderBy(sorting, collectionQueryMap.orderBy, collectionQueryMap.defaults);
@@ -101,14 +100,14 @@ const overrides = {
 				offset: pagination.offset,
 			}),
 		]);
-		if (total === 0) return createPageResponse({ total: 0, pagination, data: [] });
-		if (pageRows.length === 0) return createPageResponse({ total, pagination, data: [] });
+		if (total === 0) return buildPageResponse({ total: 0, pagination, data: [] });
+		if (pageRows.length === 0) return buildPageResponse({ total, pagination, data: [] });
 
 		// The page query already ordered/limited the rows, so they hydrate directly
 		// instead of being re-read by id through findMany (one statement less).
 		const data = await hydrateRelations(pageRows, fields);
 
-		return createPageResponse({ total, pagination, data });
+		return buildPageResponse({ total, pagination, data });
 	},
 
 	findByIdForRead: defineFindByIdForRead<CollectionWithRelations>(loadCollectionById),

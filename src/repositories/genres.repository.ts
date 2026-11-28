@@ -9,7 +9,7 @@ import { defineNamedEntityRepository } from "./named-entity-repository.factory";
 const genres = defineTableAccess("genres", { primaryKeyColumn: "id" });
 const genreProviders = defineTableAccess("genreProviders", { primaryKeyColumn: "genreId" });
 
-const genreQueryMap: QueryMap<GenreFilters, GenreSorting> = {
+export const genreQueryMap: QueryMap<GenreFilters, GenreSorting> = {
 	filters: { name: (value: string) => filterLike(schema.genres.name, value) },
 	orderBy: { name: schema.genres.name, createdAt: schema.genres.createdAt, updatedAt: schema.genres.updatedAt },
 	defaults: { sortBy: "name", sortOrder: "asc" },

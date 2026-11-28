@@ -31,6 +31,15 @@ describe("ClampedNumeric", () => {
 });
 
 describe("PaginationSchema", () => {
+	it("clamps an oversized page and limit to the server bounds", async () => {
+		const app = new Elysia().get("/", ({ query }) => query, { query: PaginationSchema });
+
+		const response = await app.handle(new Request("http://localhost/?page=200000&limit=9999"));
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ page: 100_000, limit: 500 });
+	});
+
 	it("refuses a fractional page or limit as a validation error", async () => {
 		const app = new Elysia().use(domainErrorsMiddleware).get("/", ({ query }) => query, { query: PaginationSchema });
 

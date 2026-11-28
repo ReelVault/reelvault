@@ -9,7 +9,7 @@ import { defineNamedEntityRepository } from "./named-entity-repository.factory";
 const keywords = defineTableAccess("keywords", { primaryKeyColumn: "id" });
 const keywordProviders = defineTableAccess("keywordProviders", { primaryKeyColumn: "keywordId" });
 
-const keywordQueryMap: QueryMap<KeywordFilters, KeywordSorting> = {
+export const keywordQueryMap: QueryMap<KeywordFilters, KeywordSorting> = {
 	filters: { name: (value: string) => filterLike(schema.keywords.name, value) },
 	orderBy: { name: schema.keywords.name, createdAt: schema.keywords.createdAt, updatedAt: schema.keywords.updatedAt },
 	defaults: { sortBy: "name", sortOrder: "asc" },

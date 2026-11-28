@@ -11,7 +11,7 @@ import { defineNamedEntityRepository } from "./named-entity-repository.factory";
 const companies = defineTableAccess("companies", { primaryKeyColumn: "id" });
 const companyProviders = defineTableAccess("companyProviders", { primaryKeyColumn: "companyId" });
 
-const companyQueryMap: QueryMap<CompanyFilters, CompanySorting> = {
+export const companyQueryMap: QueryMap<CompanyFilters, CompanySorting> = {
 	filters: { name: (value: string) => filterLike(schema.companies.name, value) },
 	orderBy: { name: schema.companies.name, createdAt: schema.companies.createdAt, updatedAt: schema.companies.updatedAt },
 	defaults: { sortBy: "name", sortOrder: "asc" },
