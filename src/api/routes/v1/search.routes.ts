@@ -1,5 +1,5 @@
 import { PageResponseSchema, ProjectedResponseSchema, SearchResultSchema, UniversalSearchFiltersSchema } from "@reelvault/sdk/common";
-import { Elysia } from "elysia";
+import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
@@ -9,6 +9,16 @@ import { searchUniversal } from "@/services/catalog/universal-search.service";
 /** `fields` may omit card properties, so response validation uses the SDK's deep-partial projection. */
 const ProjectedSearchPageSchema = PageResponseSchema(ProjectedResponseSchema(SearchResultSchema));
 
+/**
+ * The SDK's `types` field uses a transform that throws inside Elysia before the
+ * handler runs, turning a bad value into a 500. Validate the raw shape here and
+ * let the service return a stable validation code for unknown kinds.
+ */
+const UniversalSearchQuerySchema = t.Object({
+	...UniversalSearchFiltersSchema.properties,
+	types: t.Optional(t.Union([t.String({ maxLength: 512 }), t.Array(t.String({ maxLength: 64 }), { maxItems: 12 })])),
+});
+
 export const searchRoutes = new Elysia({ prefix: "/search", tags: ["Search"] })
 	.use(commonModel)
 	.use(authMiddleware)
@@ -16,7 +26,7 @@ export const searchRoutes = new Elysia({ prefix: "/search", tags: ["Search"] })
 	.guard({ auth: true })
 	.get("/", async ({ query }) => await searchUniversal(query), {
 		rateLimit: routeLimit("universal-search", 120),
-		query: UniversalSearchFiltersSchema,
+		query: UniversalSearchQuerySchema,
 		response: { ...ROUTE_ERRORS.VALIDATED, 200: ProjectedSearchPageSchema },
 		...cached({ maxAge: 30, private: true }),
 		detail: {

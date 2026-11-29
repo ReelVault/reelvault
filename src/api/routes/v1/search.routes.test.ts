@@ -95,6 +95,15 @@ test("GET /v1/search refuses queries outside 2–200 characters", async () => {
 	expect(tooLong.body.code).toBe("validation.invalid_request");
 });
 
+test("GET /v1/search refuses an unknown result type with a validation code", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+
+	const response = await get(`/v1/search?q=matrix&types=${encodeURIComponent("movie,bogus")}`);
+
+	expect(response.status).toBe(400);
+	expect(response.body.code).toBe("validation.invalid_search_type");
+});
+
 test("GET /v1/search pages the ranked union in SQL", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	await insertMetadata(client(), [
