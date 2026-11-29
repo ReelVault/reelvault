@@ -38,3 +38,12 @@ export const EpisodeNeighborsResponseSchema = t.Object({
 	previous: t.Nullable(EpisodeSummarySchema),
 	next: t.Nullable(EpisodeSummarySchema),
 });
+
+export const SeriesProgressResponseSchema = t.Object({
+	metadataId: t.String(),
+	watched: t.Integer({ minimum: 0 }),
+	total: t.Integer({ minimum: 0 }),
+	percent: t.Integer({ minimum: 0, maximum: 100 }),
+	nextEpisode: t.Nullable(EpisodeSummarySchema),
+	lastWatchedEpisode: t.Nullable(EpisodeSummarySchema),
+});

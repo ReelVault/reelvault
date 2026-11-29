@@ -305,3 +305,116 @@ describe("episode neighbors", () => {
 		expect(failure).toMatchObject({ category: "not_found", code: "entity.not_found" });
 	});
 });
+
+describe("series progress counts", () => {
+	test("counts watched episodes in the effective order and reports the percentage", async () => {
+		const client = databaseFactory.getClient();
+		await insertPlaybackProgress(client, [
+			{ profileId: "p-1", mediaFileId: "mf-1", position: 500, duration: 500, completed: true, updatedAt: new Date(now.getTime() - 1000) },
+			{ profileId: "p-1", mediaFileId: "mf-2", position: 500, duration: 500, completed: true, updatedAt: now },
+		]);
+		const service = createService();
+
+		const progress = await service.getProgress("show-1", "p-1");
+
+		expect(progress.watched).toBe(2);
+		expect(progress.total).toBe(5);
+		expect(progress.percent).toBe(40);
+		expect(progress.nextEpisode).toMatchObject({ episodeId: "e-3", seasonNumber: 1, episodeNumber: 3, mediaFileId: "mf-3" });
+		expect(progress.lastWatchedEpisode).toMatchObject({ episodeId: "e-2", resumePositionSeconds: null });
+	});
+
+	test("keeps another profile's watched episodes out of the totals", async () => {
+		const client = databaseFactory.getClient();
+		await insertPlaybackProgress(client, [
+			{ profileId: "p-1", mediaFileId: "mf-1", position: 500, duration: 500, completed: true, updatedAt: now },
+			{ profileId: "p-2", mediaFileId: "mf-4", position: 120, duration: 500, completed: false, updatedAt: now },
+		]);
+		const service = createService();
+
+		expect(await service.getProgress("show-1", "p-1")).toMatchObject({ watched: 1, total: 5, percent: 20 });
+		expect(await service.getProgress("show-1", "p-2")).toMatchObject({
+			watched: 0,
+			total: 5,
+			percent: 0,
+			nextEpisode: { episodeId: "e-1" },
+			lastWatchedEpisode: { episodeId: "e-4", resumePositionSeconds: 120 },
+		});
+	});
+
+	test("excludes a special kept separate from the numbered seasons", async () => {
+		await insertPlaybackProgress(databaseFactory.getClient(), {
+			profileId: "p-1",
+			mediaFileId: "mf-special",
+			position: 500,
+			duration: 500,
+			completed: true,
+			updatedAt: now,
+		});
+		const service = createService();
+
+		expect(await service.getProgress("show-1", "p-1")).toMatchObject({ watched: 0, total: 5, percent: 0 });
+	});
+
+	test("counts a season-zero special when the profile includes it", async () => {
+		await new SeriesPreferencesService(profilePreferencesRepository).setSpecialsPolicy("show-1", "seasonZero", "p-1");
+		await insertPlaybackProgress(databaseFactory.getClient(), {
+			profileId: "p-1",
+			mediaFileId: "mf-special",
+			position: 500,
+			duration: 500,
+			completed: true,
+			updatedAt: now,
+		});
+		const service = createService();
+
+		expect(await service.getProgress("show-1", "p-1")).toMatchObject({ watched: 1, total: 6, percent: 17 });
+	});
+});
+
+describe("series progress boundaries", () => {
+	test("reports a completed series without a next episode", async () => {
+		const client = databaseFactory.getClient();
+		const files = ["mf-1", "mf-2", "mf-3", "mf-4", "mf-5"];
+		await insertPlaybackProgress(
+			client,
+			files.map((mediaFileId, index) => ({
+				profileId: "p-1",
+				mediaFileId,
+				position: 500,
+				duration: 500,
+				completed: true,
+				updatedAt: new Date(now.getTime() - (5 - index) * 1000),
+			})),
+		);
+		const service = createService();
+
+		expect(await service.getProgress("show-1", "p-1")).toMatchObject({
+			watched: 5,
+			total: 5,
+			percent: 100,
+			nextEpisode: null,
+			lastWatchedEpisode: { episodeId: "e-5" },
+		});
+	});
+
+	test("reports zero progress for a series without episodes", async () => {
+		await insertMetadata(databaseFactory.getClient(), {
+			id: "show-empty",
+			stableKey: "show-empty",
+			title: "Empty",
+			type: "tv_show",
+			releaseDate: "2026-01-01",
+		});
+		const service = createService();
+
+		expect(await service.getProgress("show-empty", "p-1")).toEqual({
+			metadataId: "show-empty",
+			watched: 0,
+			total: 0,
+			percent: 0,
+			nextEpisode: null,
+			lastWatchedEpisode: null,
+		});
+	});
+});

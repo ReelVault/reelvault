@@ -132,3 +132,44 @@ test("neighbors is limited to 30 requests per minute", async () => {
 	expect(response.status).toBe(429);
 	expect((await response.json()) as { code: string }).toMatchObject({ code: "rate_limit.exceeded" });
 });
+
+function progressRequest(metadataId: string): Request {
+	return new Request(`http://localhost/metadata/${metadataId}/progress`, {
+		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+	});
+}
+
+test("progress answers with watched and total counts and the next episode", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(progressRequest("show-1"));
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({
+		metadataId: "show-1",
+		watched: 0,
+		total: 6,
+		percent: 0,
+		nextEpisode: { episodeId: "e-1", mediaFileId: "mf-1" },
+		lastWatchedEpisode: null,
+	});
+});
+
+test("progress refuses an unknown title with the entity not-found code", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(progressRequest("show-missing"));
+
+	expect(response.status).toBe(404);
+	expect((await response.json()) as { code: string }).toMatchObject({ code: "entity.not_found" });
+});
+
+test("progress is limited to 30 requests per minute", async () => {
+	stubSignedInSession("user-1");
+	for (let index = 0; index < 30; index++) await app.handle(progressRequest("show-1"));
+
+	const response = await app.handle(progressRequest("show-1"));
+
+	expect(response.status).toBe(429);
+	expect((await response.json()) as { code: string }).toMatchObject({ code: "rate_limit.exceeded" });
+});

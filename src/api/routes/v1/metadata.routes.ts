@@ -32,7 +32,12 @@ import {
 	PaginationSchema,
 	ROUTE_ERRORS,
 } from "@/api/schemas/common.schema";
-import { EpisodeNeighborsResponseSchema, UpNextQuerySchema, UpNextResponseSchema } from "@/api/schemas/episode-navigation.schema";
+import {
+	EpisodeNeighborsResponseSchema,
+	SeriesProgressResponseSchema,
+	UpNextQuerySchema,
+	UpNextResponseSchema,
+} from "@/api/schemas/episode-navigation.schema";
 import { EpisodeIdParams, MetadataIdParams } from "@/api/schemas/route-params.schema";
 import { DetailsViewWithSpecialsResponseSchema } from "@/api/schemas/series-preferences.schema";
 import { manualViewingBodySchema, titleHistoryQuerySchema, titleHistoryResponseSchema } from "@/api/schemas/title-history.schema";
@@ -187,6 +192,19 @@ export const metadataRoutes = new Elysia({
 			detail: {
 				description:
 					"Previous and next episode in the profile's effective order, across season boundaries and excluding specials per policy, with saved resume positions.",
+			},
+		},
+	)
+	.get(
+		"/:metadataId/progress",
+		async ({ params, profile }) => await episodeQueueService.getProgress(params.metadataId, requireProfileId(profile)),
+		{
+			rateLimit: routeLimit("metadata-series-progress", 30),
+			params: MetadataIdParams,
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: SeriesProgressResponseSchema },
+			detail: {
+				description:
+					"Watched and total episode counts, percent and the next/last watched episode of a series for the active profile, in the effective order and excluding specials per policy.",
 			},
 		},
 	)
