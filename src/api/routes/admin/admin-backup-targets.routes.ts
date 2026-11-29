@@ -1,5 +1,5 @@
+import { BackupTargetIdParamsSchema, BackupTargetListSchema, BackupTargetResultSchema } from "@reelvault/sdk/common";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
-import { BackupTargetIdParamsSchema, BackupTargetListSchema, BackupTargetResultSchema } from "@/api/schemas/admin-backup-targets.schema";
 import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";

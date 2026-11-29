@@ -1,10 +1,14 @@
 import {
+	CreateLibrarySchema,
+	LibraryDetailSchema,
 	LibraryErrorsCheckRequestSchema,
 	LibraryErrorsCheckStatusSchema,
+	LibraryFiltersSchema,
 	LibraryHealthResponseSchema,
 	LibraryScanAllResponseSchema,
 	LibraryScanCancelResponseSchema,
 	LibrarySortingSchema,
+	LibraryWithRelationsSchema,
 	OperationQueuedResponseSchema,
 	PaginatedResponseSchema,
 	ProjectedResponseSchema,
@@ -12,6 +16,7 @@ import {
 	ScanFindingIgnoredResponseSchema,
 	ScanFindingStatusSchema,
 	ScanFindingsResponseSchema,
+	UpdateLibrarySchema,
 	UpdateScanFindingSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
@@ -20,13 +25,6 @@ import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
 import { commonModel, FieldsSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import {
-	LocalCreateLibrarySchema,
-	LocalLibraryDetailSchema,
-	LocalLibraryFiltersSchema,
-	LocalLibraryWithRelationsSchema,
-	LocalUpdateLibrarySchema,
-} from "@/api/schemas/library.schema";
 import { LibraryScanProgressWithCountersResponseSchema } from "@/api/schemas/library-scan.schema";
 import { LibraryIdParams, LibraryPathParams, OperationIdParams } from "@/api/schemas/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
@@ -43,10 +41,10 @@ export const librariesRoutes = new Elysia({
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.model({
-		"library.schema": ProjectedResponseSchema(LocalLibraryDetailSchema),
-		"libraries.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(LocalLibraryWithRelationsSchema)),
-		"libraries.create.body": LocalCreateLibrarySchema,
-		"libraries.update.body": LocalUpdateLibrarySchema,
+		"library.schema": ProjectedResponseSchema(LibraryDetailSchema),
+		"libraries.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(LibraryWithRelationsSchema)),
+		"libraries.create.body": CreateLibrarySchema,
+		"libraries.update.body": UpdateLibrarySchema,
 		"libraries.checkErrors.body": LibraryErrorsCheckRequestSchema,
 		"libraries.scanFinding.update.body": UpdateScanFindingSchema,
 	})
@@ -93,7 +91,7 @@ export const librariesRoutes = new Elysia({
 		},
 	})
 	.get("/", async ({ query }) => await librariesService.getAll(query), {
-		query: listQuerySchema({ filters: LocalLibraryFiltersSchema, sorting: LibrarySortingSchema }),
+		query: listQuerySchema({ filters: LibraryFiltersSchema, sorting: LibrarySortingSchema }),
 		response: { ...ROUTE_ERRORS.AUTH, 200: "libraries.paginated.schema" },
 		// Home-screen staple; stats/paths already have 60 s server caches, this
 		// trims repeat HTTP work. Library mutations bust it via the short TTL.

@@ -1,64 +1,21 @@
-import { PaginatedResponseSchema, ProjectedResponseSchema } from "@reelvault/sdk/common";
-import { t } from "elysia";
+import {
+	CurationBlockBodySchema,
+	CurationBlockResultSchema,
+	CurationFindingSchema,
+	CurationFindingsQuerySchema,
+	CurationImportBodySchema,
+	CurationImportResultSchema,
+	CurationMatchBodySchema,
+	CurationMatchResultSchema,
+	PaginatedResponseSchema,
+	ProjectedResponseSchema,
+} from "@reelvault/sdk/common";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
-import { PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { bulkMatchFindings, listFindings, setBlockedPaths } from "@/services/admin/curation/curation.service";
 import { importFinding } from "@/services/admin/curation/import.service";
 import { adminShell } from "./admin-shell.routes";
-
-const ReasonSchema = t.Union([
-	t.Literal("recognition_failed"),
-	t.Literal("type_mismatch"),
-	t.Literal("no_metadata_match"),
-	t.Literal("probe_failed"),
-]);
-
-const FindingSchema = t.Object(
-	{
-		libraryId: t.String(),
-		filePath: t.String(),
-		fileName: t.String(),
-		reason: ReasonSchema,
-		status: t.Union([t.Literal("active"), t.Literal("ignored")]),
-		blocked: t.Boolean(),
-	},
-	{ description: "One file a scan could not ingest, with its curation state." },
-);
-
-const CurationFindingsQuerySchema = t.Composite([
-	PaginationSchema,
-	t.Object({
-		libraryId: t.Optional(t.String({ minLength: 1, maxLength: 128 })),
-		status: t.Optional(t.Union([t.Literal("active"), t.Literal("ignored"), t.Literal("all")])),
-		reason: t.Optional(ReasonSchema),
-		q: t.Optional(t.String({ maxLength: 200 })),
-		blocked: t.Optional(t.Boolean()),
-	}),
-]);
-
-const PathList = t.Array(t.String({ minLength: 1, maxLength: 1024 }), { minItems: 1, maxItems: 50 });
-
-const MatchBodySchema = t.Object({
-	libraryId: t.String({ minLength: 1, maxLength: 128 }),
-	metadataId: t.String({ minLength: 1, maxLength: 128 }),
-	filePaths: PathList,
-	dryRun: t.Optional(t.Boolean()),
-});
-
-const BlockBodySchema = t.Object({
-	libraryId: t.String({ minLength: 1, maxLength: 128 }),
-	paths: PathList,
-	blocked: t.Boolean(),
-	dryRun: t.Optional(t.Boolean()),
-});
-
-const ItemResultSchema = t.Object({
-	id: t.String(),
-	ok: t.Boolean(),
-	code: t.Optional(t.String()),
-	mediaFileId: t.Optional(t.Union([t.String(), t.Null()])),
-});
 
 /**
  * Curator endpoints over scan findings: a server-paged report, a bounded bulk
@@ -69,7 +26,7 @@ export const adminCurationRoutes = adminShell({ tags: ["Admin"] })
 	.get("/curation/findings", async ({ query }) => await listFindings(query), {
 		rateLimit: routeLimit("admin-curation-findings", 120),
 		query: CurationFindingsQuerySchema,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: PaginatedResponseSchema(ProjectedResponseSchema(FindingSchema)) },
+		response: { ...ROUTE_ERRORS.ADMIN, 200: PaginatedResponseSchema(ProjectedResponseSchema(CurationFindingSchema)) },
 		detail: {
 			description:
 				"List scan findings with server-side paging, library/status/reason/blocked filters and a substring search over the file path and name. `status` defaults to active; `blocked` marks paths a curator excluded from future scans.",
@@ -80,10 +37,10 @@ export const adminCurationRoutes = adminShell({ tags: ["Admin"] })
 		async ({ body, user, request }) => await bulkMatchFindings({ ...body, context: actorContext({ user, request }) }),
 		{
 			rateLimit: routeLimit("admin-curation-match", 10),
-			body: MatchBodySchema,
+			body: CurationMatchBodySchema,
 			response: {
 				...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND,
-				200: t.Object({ metadataId: t.String(), results: t.Array(ItemResultSchema) }),
+				200: CurationMatchResultSchema,
 			},
 			detail: {
 				description:
@@ -93,20 +50,11 @@ export const adminCurationRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.post("/curation/import", async ({ body, user, request }) => await importFinding({ ...body, context: actorContext({ user, request }) }), {
 		rateLimit: routeLimit("admin-curation-import", 20),
-		body: t.Object({
-			libraryId: t.String({ minLength: 1, maxLength: 128 }),
-			filePath: t.String({ minLength: 1, maxLength: 1024 }),
-			metadataId: t.Optional(t.String({ minLength: 1, maxLength: 128 })),
-			title: t.Optional(t.String({ minLength: 1, maxLength: 300 })),
-		}),
+		body: CurationImportBodySchema,
 		response: {
 			...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND,
 			409: "error.response",
-			200: t.Object({
-				metadataId: t.String(),
-				mediaFileId: t.Union([t.String(), t.Null()]),
-				created: t.Boolean(),
-			}),
+			200: CurationImportResultSchema,
 		},
 		detail: {
 			description:
@@ -118,10 +66,10 @@ export const adminCurationRoutes = adminShell({ tags: ["Admin"] })
 		async ({ body, user, request }) => await setBlockedPaths({ ...body, context: actorContext({ user, request }) }),
 		{
 			rateLimit: routeLimit("admin-curation-block", 20),
-			body: BlockBodySchema,
+			body: CurationBlockBodySchema,
 			response: {
 				...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND,
-				200: t.Object({ results: t.Array(ItemResultSchema), changedPaths: t.Array(t.String()) }),
+				200: CurationBlockResultSchema,
 			},
 			detail: {
 				description:
