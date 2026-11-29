@@ -8,6 +8,7 @@ import {
 	GlobalSearchResponseSchema,
 	LinkMetadataProviderSchema,
 	MetadataFiltersSchema,
+	MetadataGroupingSchema,
 	MetadataSortingSchema,
 	MetadataStatusesResponseSchema,
 	PageResponseSchema,
@@ -72,14 +73,11 @@ const MetadataFacetsQuerySchema = t.Composite([
  * `unwatchedFirst` is a sort modifier, not a filter: the watched-status filter
  * hides watched titles instead of ordering them behind the unwatched ones.
  */
-const MetadataListQuerySchema = t.Composite([
-	cursorListQuerySchema({ filters: MetadataFiltersSchema, sorting: MetadataSortingSchema }),
-	t.Object({
-		unwatchedFirst: t.Optional(t.Boolean()),
-		groupBy: t.Optional(t.Union([t.Literal("decade"), t.Literal("genre"), t.Literal("none")])),
-		foldersFirst: t.Optional(t.Boolean()),
-	}),
-]);
+const metadataListBaseQuerySchema = cursorListQuerySchema({ filters: MetadataFiltersSchema, sorting: MetadataSortingSchema });
+const MetadataListQuerySchema = t.Object({
+	...metadataListBaseQuerySchema.properties,
+	...MetadataGroupingSchema.properties,
+});
 
 /** Group counts travel with the page so the client never groups a full catalog list itself. */
 const MetadataListSchema = PageResponseSchema(ProjectedResponseSchema(metadataWithRelationAndContentRatingSchema));
