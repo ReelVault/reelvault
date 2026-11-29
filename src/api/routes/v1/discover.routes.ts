@@ -5,10 +5,18 @@ import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
 import { ClampedNumeric, commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { RandomPickQuerySchema, RandomPickSchema, UpcomingPageSchema, UpcomingQuerySchema } from "@/api/schemas/discover.schema";
+import {
+	RandomPickQuerySchema,
+	RandomPickSchema,
+	Top10QuerySchema,
+	Top10ResponseSchema,
+	UpcomingPageSchema,
+	UpcomingQuerySchema,
+} from "@/api/schemas/discover.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
 import { discoverService } from "@/services/users/discover.service";
 import { pickRandom } from "@/services/users/discover-random.service";
+import { discoverTop10Service, TOP10_CACHE_MAX_AGE_SECONDS } from "@/services/users/discover-top10.service";
 import { getUpcomingPage } from "@/services/users/discover-upcoming.service";
 
 export const discoverRoutes = new Elysia({
@@ -20,6 +28,7 @@ export const discoverRoutes = new Elysia({
 	.use(rateLimitMiddleware)
 	.model({
 		"discover.response": ProjectedResponseSchema(DiscoverResponseSchema),
+		"discover.top10.response": ProjectedResponseSchema(Top10ResponseSchema),
 	})
 	.guard({ auth: true, profileRequired: true })
 	.get(
@@ -44,6 +53,16 @@ export const discoverRoutes = new Elysia({
 			},
 		},
 	)
+	.get("/top10", ({ query }) => discoverTop10Service.getTop10({ ...query, window: query.window ?? "week" }), {
+		rateLimit: routeLimit("discover-top10", 30),
+		query: Top10QuerySchema,
+		response: { ...ROUTE_ERRORS.VALIDATED, 200: "discover.top10.response" },
+		...cached({ maxAge: TOP10_CACHE_MAX_AGE_SECONDS, private: true }),
+		detail: {
+			description:
+				"Server-wide top 10 by completed plays in the trailing week or month, with metadata cards visible to the active profile.",
+		},
+	})
 	.get("/upcoming", ({ query, request }) => getUpcomingPage(query, request.signal), {
 		rateLimit: routeLimit("discover-upcoming", 30),
 		query: UpcomingQuerySchema,

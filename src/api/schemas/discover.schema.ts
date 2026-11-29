@@ -1,6 +1,6 @@
-import { PageResponseSchema } from "@reelvault/sdk/common";
+import { MetadataWithRelationSchema, PageResponseSchema } from "@reelvault/sdk/common";
 import { t } from "elysia";
-import { paginationQueryFields } from "./common.schema";
+import { ClampedNumeric, paginationQueryFields } from "./common.schema";
 
 const DATE_ONLY = String.raw`^\d{4}-\d{2}-\d{2}$`;
 
@@ -43,3 +43,25 @@ export const RandomPickSchema = t.Composite([
 		source: t.Literal("library"),
 	}),
 ]);
+
+export const Top10WindowSchema = t.Union([t.Literal("week"), t.Literal("month")]);
+
+export const Top10QuerySchema = t.Object({
+	window: t.Optional(Top10WindowSchema),
+	type: t.Optional(t.Union([t.Literal("movie"), t.Literal("tv_show")])),
+	limit: t.Optional(ClampedNumeric(1, 50, { default: 10 })),
+});
+
+/** The server-wide ranking. Each item carries a normal metadata card with its relations. */
+export const Top10ResponseSchema = t.Object({
+	window: Top10WindowSchema,
+	since: t.Date(),
+	generatedAt: t.Date(),
+	items: t.Array(
+		t.Object({
+			rank: t.Integer({ minimum: 1 }),
+			plays: t.Integer({ minimum: 1 }),
+			metadata: MetadataWithRelationSchema,
+		}),
+	),
+});
