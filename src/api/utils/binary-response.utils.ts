@@ -37,12 +37,26 @@ export interface BinaryResponseOptions {
 	 * always win on conflict.
 	 */
 	headers?: HeadersInit | undefined;
+	/** Strong validator supplied by a content-addressed cache, in quotes. */
+	etag?: string | undefined;
+	/** Last-Modified of the served representation, for conditional GETs without an ETag. */
+	lastModifiedMs?: number | undefined;
+	ifModifiedSince?: string | null | undefined;
+}
+
+function notModifiedSince(ifModifiedSince: string | null | undefined, lastModifiedMs: number | undefined): boolean {
+	if (!ifModifiedSince || lastModifiedMs === undefined) return false;
+
+	const since = Date.parse(ifModifiedSince);
+
+	return !Number.isNaN(since) && Math.floor(lastModifiedMs / 1000) * 1000 <= since;
 }
 
 /**
  * Full conditional-request handling for a binary file: computes the
  * mtime-based ETag, answers 304 when `ifNoneMatch` matches (comma-separated
  * lists and weak validators included), otherwise returns the 200 response.
+ * A cached immutable variant supplies its own strong ETag and Last-Modified.
  */
 export function binaryFileResponse(
 	file: Blob,
@@ -51,9 +65,11 @@ export function binaryFileResponse(
 	ifNoneMatch: string | null | undefined,
 	options?: BinaryResponseOptions,
 ): Response {
-	const etag = binaryFileEtag(file);
+	const etag = options?.etag ?? binaryFileEtag(file);
 	const headers = binaryHeaders({ contentType, etag, cacheControl, extraHeaders: options?.headers });
+	if (options?.lastModifiedMs !== undefined) headers.set("Last-Modified", new Date(options.lastModifiedMs).toUTCString());
 	if (etag && matchesIfNoneMatch(ifNoneMatch, etag)) return notModifiedResponse(headers);
+	if (notModifiedSince(options?.ifModifiedSince, options?.lastModifiedMs)) return notModifiedResponse(headers);
 
 	return new Response(file, { status: 200, headers });
 }

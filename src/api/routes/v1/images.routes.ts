@@ -9,7 +9,9 @@ import { ImageIdParams } from "@/api/schemas/route-params.schema";
 import { binaryFileResponse } from "@/api/utils/binary-response.utils";
 import { imagesService } from "@/modules/images/images.service";
 
-const IMAGE_CACHE_OPTIONS: CacheOptions = { maxAge: 86400, immutable: true };
+// Variants are content-addressed by image id, requested options and source
+// version, so their bytes never change under the same URL or ETag.
+const IMAGE_CACHE_OPTIONS: CacheOptions = { maxAge: 31_536_000, immutable: true };
 const IMAGE_CACHE_CONTROL = cacheControlFor(IMAGE_CACHE_OPTIONS);
 
 export const imagesRoutes = new Elysia({
@@ -33,7 +35,11 @@ export const imagesRoutes = new Elysia({
 			const imageQuery: ImageQuery = { width, height, quality };
 			const image = await imagesService.getOptimizedById(params.imageId, imageQuery, request.signal);
 
-			return binaryFileResponse(image.file, image.contentType, IMAGE_CACHE_CONTROL, headers["if-none-match"]);
+			return binaryFileResponse(image.file, image.contentType, IMAGE_CACHE_CONTROL, headers["if-none-match"], {
+				etag: image.etag,
+				lastModifiedMs: image.lastModifiedMs,
+				ifModifiedSince: headers["if-modified-since"],
+			});
 		},
 		{
 			rateLimit: routeLimit("image-optimization", 250, IMAGE_OPTIMIZATION_WINDOW_MS),

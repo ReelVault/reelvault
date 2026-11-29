@@ -6,6 +6,7 @@ import { deleteFile, fileExists } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { imageOptimizationService, type OptimizedImage } from "./image-optimization.service";
+import { invalidateImageVariants } from "./image-variant.cache";
 
 interface ServiceDependencies {
 	findForFileRead: (imageId: string) => Promise<{ localPath: string; contentType: string } | undefined>;
@@ -55,7 +56,13 @@ export class ImagesService {
 
 			const optimized = await this.dependencies.getOptimizedImage(image.localPath, request, imageId, signal);
 
-			return { file: optimized.file, contentType: optimized.contentType, options: optimized.options };
+			return {
+				file: optimized.file,
+				contentType: optimized.contentType,
+				options: optimized.options,
+				etag: optimized.etag,
+				lastModifiedMs: optimized.lastModifiedMs,
+			};
 		});
 	}
 
@@ -65,6 +72,7 @@ export class ImagesService {
 
 			assertFound(image, "Image", imageId);
 			await this.dependencies.deleteFile(image.localPath);
+			invalidateImageVariants(imageId);
 
 			return { success: true };
 		});

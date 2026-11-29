@@ -15,6 +15,7 @@ import { imageCacheEviction } from "./cache/image-cache.eviction";
 import { parseImageRequest } from "./cache/image-request.parser";
 import { sourceVersionCache } from "./cache/source-version.cache";
 import { buildImageCacheKey, getOptimizedImageCacheDir } from "./image-cache-key.utils";
+import { getCachedImageVariant, rememberImageVariant } from "./image-variant.cache";
 import { OPTIMIZED_IMAGE_CONTENT_TYPE } from "./optimized-image.utils";
 
 const CONTENT_TYPE = OPTIMIZED_IMAGE_CONTENT_TYPE;
@@ -23,6 +24,9 @@ export interface OptimizedImage {
 	file: ReturnType<typeof bunFile> | Blob;
 	contentType: typeof CONTENT_TYPE;
 	options: SharpImageOptions;
+	/** Strong validator of the immutable variant, when it is served from disk. */
+	etag?: string | undefined;
+	lastModifiedMs?: number | undefined;
 }
 
 class ImageOptimizationService {
@@ -40,12 +44,22 @@ class ImageOptimizationService {
 		const cacheKey = buildImageCacheKey(imageId, sourcePath, options, sourceVersion);
 		const cachePath = join(cacheDir, cacheKey);
 
-		const cachedFile = bunFile(cachePath);
-		if (await cachedFile.exists()) {
-			return { file: cachedFile, contentType: CONTENT_TYPE, options };
-		}
+		// One in-flight entry covers the whole miss: the disk probe, the sharp
+		// encode and the descriptor stat. Concurrent first requests for the same
+		// variant join it instead of each probing and encoding the source.
+		return await this.inflight.getOrRun(cacheKey, async () => {
+			const cached = getCachedImageVariant(cacheKey);
+			if (cached)
+				return { file: cached.file, contentType: CONTENT_TYPE, options, etag: cached.etag, lastModifiedMs: cached.lastModifiedMs };
 
-		return await this.inflight.getOrRun(cachePath, () => this.optimizeAndCache(cacheDir, cachePath, sourcePath, options, signal));
+			if (!(await bunFile(cachePath).exists())) {
+				return await this.optimizeAndCache(cacheDir, cachePath, sourcePath, options, signal);
+			}
+
+			const variant = rememberImageVariant(cacheKey, cachePath, CONTENT_TYPE);
+
+			return { file: variant.file, contentType: CONTENT_TYPE, options, etag: variant.etag, lastModifiedMs: variant.lastModifiedMs };
+		});
 	}
 
 	private async optimizeAndCache(
@@ -67,7 +81,9 @@ class ImageOptimizationService {
 			// Fire-and-forget must not become an unhandled rejection on fs errors.
 			detachCatching(imageCacheEviction.evictIfDue(cacheDir));
 
-			return { file: bunFile(cachePath), contentType: CONTENT_TYPE, options };
+			const variant = rememberImageVariant(basename(cachePath), cachePath, CONTENT_TYPE);
+
+			return { file: variant.file, contentType: CONTENT_TYPE, options, etag: variant.etag, lastModifiedMs: variant.lastModifiedMs };
 		} catch (error) {
 			// Serving from memory keeps the image working, but a persistent cache
 			// write failure means every request re-runs the optimizer — say so.

@@ -49,4 +49,35 @@ describe("binaryFileResponse", () => {
 		expect(response.status).toBe(200);
 		expect(response.headers.get("ETag")).toBe(null);
 	});
+
+	test("sends the supplied strong validator and Last-Modified of an immutable variant", () => {
+		const response = binaryFileResponse(file(1_234), "image/webp", CACHE_CONTROL, null, {
+			etag: '"a1b2c3d4"',
+			lastModifiedMs: 1_700_000_000_000,
+		});
+
+		expect(response.headers.get("ETag")).toBe('"a1b2c3d4"');
+		expect(response.headers.get("Last-Modified")).toBe("Tue, 14 Nov 2023 22:13:20 GMT");
+		expect(response.status).toBe(200);
+	});
+
+	test("answers 304 to an If-None-Match carrying the immutable variant validator", () => {
+		const response = binaryFileResponse(file(1_234), "image/webp", CACHE_CONTROL, '"a1b2c3d4"', {
+			etag: '"a1b2c3d4"',
+			lastModifiedMs: 1_700_000_000_000,
+		});
+
+		expect(response.status).toBe(304);
+		expect(response.headers.get("ETag")).toBe('"a1b2c3d4"');
+	});
+
+	test("answers 304 to an If-Modified-Since at or after the variant timestamp", () => {
+		const response = binaryFileResponse(file(1_234), "image/webp", CACHE_CONTROL, null, {
+			lastModifiedMs: 1_700_000_000_000,
+			ifModifiedSince: "Tue, 14 Nov 2023 22:13:20 GMT",
+		});
+
+		expect(response.status).toBe(304);
+		expect(response.headers.get("Last-Modified")).toBe("Tue, 14 Nov 2023 22:13:20 GMT");
+	});
 });
