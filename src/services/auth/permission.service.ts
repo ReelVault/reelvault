@@ -40,7 +40,16 @@ const USER_PERMISSIONS: readonly Permission[] = Object.freeze(["playback.play", 
  * - `hidden` lists the pages this session must not offer
  * - `pluginPages` is reserved for plugin-provided navigation (later WP)
  */
-const PLAYBACK_ROUTE_IDS: readonly string[] = Object.freeze(["home", "library", "search", "history", "collections", "player", "settings"]);
+const PLAYBACK_ROUTE_IDS: readonly string[] = Object.freeze([
+	"home",
+	"library",
+	"search",
+	"history",
+	"collections",
+	"player",
+	"settings",
+	"my",
+]);
 const WATCHLIST_ROUTE_IDS: readonly string[] = Object.freeze(["watchlist"]);
 const ADMIN_ROUTE_IDS: readonly string[] = Object.freeze([
 	"admin.dashboard",

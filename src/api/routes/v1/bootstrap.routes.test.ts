@@ -34,7 +34,7 @@ interface BootstrapBody {
 	} | null;
 }
 
-const USER_PAGES = ["home", "library", "search", "history", "collections", "player", "settings", "watchlist"];
+const USER_PAGES = ["home", "library", "search", "history", "collections", "player", "settings", "my", "watchlist"];
 const ADMIN_PAGES = [
 	"admin.dashboard",
 	"admin.libraries",
