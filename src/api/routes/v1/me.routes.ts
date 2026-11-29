@@ -1,8 +1,10 @@
 import {
 	BatchSmartPlayResponseSchema,
+	ContinueWatchingResponseSchema,
 	CreateWatchedHistorySchema,
 	CreateWatchlistSchema,
 	InsightsRangeSchema,
+	PaginatedResponseSchema,
 	ProfileInsightsSchema,
 	ProjectedResponseSchema,
 	SessionResponseSchema,
@@ -36,11 +38,10 @@ import {
 	cursorListQuerySchema,
 	FieldsSchema,
 	listQuerySchema,
-	PaginatedResponseSchema,
 	PaginationSchema,
 	ROUTE_ERRORS,
 } from "@/api/schemas/common.schema";
-import { continueWatchingQuerySchema, continueWatchingResponseSchema } from "@/api/schemas/continue-watching.schema";
+import { continueWatchingQuerySchema } from "@/api/schemas/continue-watching.schema";
 import { MediaFileIdParams, MetadataIdParams } from "@/api/schemas/route-params.schema";
 import {
 	EpisodeOrderBodySchema,
@@ -119,9 +120,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	.guard({ auth: true })
 	.get("/", async ({ session, user, profile }) => await authService.getMe(session, user, profile), {
 		response: { ...ROUTE_ERRORS.AUTH, 200: "me.session.response" },
-		detail: {
-			description: "Returns information about current user, session, and active profile (null before a profile is selected).",
-		},
+		detail: { description: "Returns information about current user, session, and active profile (null before a profile is selected)." },
 	})
 	.guard({ auth: true, profileRequired: true })
 
@@ -136,7 +135,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			}),
 		{
 			query: continueWatchingQuerySchema,
-			response: { ...ROUTE_ERRORS.AUTH, 200: continueWatchingResponseSchema },
+			response: { ...ROUTE_ERRORS.AUTH, 200: ContinueWatchingResponseSchema },
 			...cached({ maxAge: 10, private: true }),
 			detail: {
 				description:

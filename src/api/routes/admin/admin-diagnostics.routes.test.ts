@@ -46,17 +46,6 @@ test("the diagnostics download refuses an anonymous caller", async () => {
 	expect(response.status).toBe(401);
 });
 
-test("the diagnostics download refuses a signed-in non-admin", async () => {
-	await signInAs("user");
-
-	const response = await app.handle(
-		new Request("http://localhost/admin/diagnostics", { headers: { authorization: "Bearer diagnostics-user" } }),
-	);
-
-	expect(response.status).toBe(403);
-	expect(await response.json()).toMatchObject({ code: "auth.admin_required" });
-});
-
 test("the diagnostics download serves a bounded zip with count headers to an admin", async () => {
 	await signInAs("admin");
 

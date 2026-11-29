@@ -1,6 +1,5 @@
-import { HydratedWatchlistItemSchema, ProjectedResponseSchema, WatchlistSchema } from "@reelvault/sdk/common";
+import { HydratedWatchlistItemSchema, PaginatedResponseSchema, ProjectedResponseSchema, WatchlistSchema } from "@reelvault/sdk/common";
 import { t } from "elysia";
-import { PaginatedResponseSchema } from "./common.schema";
 
 /** Projected list contract — shared by the route model registry and the union below. */
 export const watchlistPaginatedSchema = PaginatedResponseSchema(ProjectedResponseSchema(WatchlistSchema));

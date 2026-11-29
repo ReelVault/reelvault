@@ -2,6 +2,7 @@ import {
 	BulkSubtitleDeleteResultSchema,
 	BulkSubtitleDeleteSchema,
 	CreateSubtitleRequestSchema,
+	PaginatedResponseSchema,
 	SubtitleFiltersSchema,
 	SubtitleProviderDownloadRequestSchema,
 	SubtitleProviderInfoSchema,
@@ -14,7 +15,7 @@ import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { type CacheOptions, cacheControlFor, cached } from "@/api/middleware/response-cache.middleware";
-import { BinaryNotModifiedSchema, commonModel, PaginatedResponseSchema, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { BinaryNotModifiedSchema, commonModel, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { SubtitleWithFlagsSchema } from "@/api/schemas/media-file-technical.schema";
 import { IdParams, ProviderIdParams } from "@/api/schemas/route-params.schema";
 import { assertRouteMediaAccess } from "@/api/utils/access-context.utils";

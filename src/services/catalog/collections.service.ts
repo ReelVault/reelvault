@@ -8,7 +8,7 @@ import type {
 	UpdateCollection,
 } from "@reelvault/sdk/common";
 import { collectionRepository } from "@/repositories/collections.repository";
-import { auditBeforeFields, auditedUpdate, recordAuditSafe } from "@/services/admin/admin-audit.service";
+import { auditBeforeFields, recordAuditSafe, recordUpdateAudit } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { collectionActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
 import { assertFound, DomainError } from "@/utils/domain.errors";
@@ -76,32 +76,30 @@ class CollectionsService extends DictionaryCrudService<
 		query?: FieldsQuery<F>,
 		context?: AdminAuditContext,
 	): Promise<SelectFields<CollectionWithRelations, F>> {
-		return await runSafely(this, "update", async () =>
-			auditedUpdate({
-				logger: this.logger,
+		return await runSafely(this, "update", async () => {
+			const before = await collectionRepository.findByIdForRead(collectionId, auditBeforeFields(body, query));
+			assertFound(before, "Collection", collectionId);
+
+			let updatedBody = body;
+			if (body.name !== undefined) {
+				const normalizedName = this.normalizeName(body.name);
+				updatedBody = { ...body, name: normalizedName };
+				await this.assertNameAvailable(normalizedName, collectionId);
+			}
+
+			const result = await collectionRepository.updateAndRead(collectionId, updatedBody, query);
+			assertFound(result, "Collection", collectionId);
+			invalidateCatalogLists();
+			recordUpdateAudit(this.logger, {
 				resourceType: "collection",
 				resourceId: collectionId,
-				entityName: "Collection",
-				before: async () => {
-					const snapshot = await collectionRepository.findByIdForRead(collectionId, auditBeforeFields(body, query));
-					assertFound(snapshot, "Collection", collectionId);
-
-					return snapshot;
-				},
-				update: async () => {
-					let updatedBody = body;
-					if (body.name !== undefined) {
-						const normalizedName = this.normalizeName(body.name);
-						updatedBody = { ...body, name: normalizedName };
-						await this.assertNameAvailable(normalizedName, collectionId);
-					}
-
-					return await collectionRepository.updateAndRead(collectionId, updatedBody, query);
-				},
-				afterUpdate: () => invalidateCatalogLists(),
+				before,
+				after: result,
 				context,
-			}),
-		);
+			});
+
+			return result;
+		});
 	}
 
 	async updateManualOrder(collectionId: string, metadataIds: string[], context?: AdminAuditContext): Promise<{ success: boolean }> {

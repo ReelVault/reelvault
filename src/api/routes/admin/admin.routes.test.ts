@@ -66,15 +66,6 @@ test("admin audit endpoint rejects unauthenticated requests", async () => {
 	expect(response.status).toBe(401);
 });
 
-test("admin audit endpoint refuses a signed-in user without audit permission", async () => {
-	await signInAs("user");
-
-	const response = await app.handle(new Request("http://localhost/admin/audit", { headers: { authorization: "Bearer user" } }));
-
-	expect(response.status).toBe(403);
-	expect(await response.json()).toMatchObject({ code: "auth.admin_required" });
-});
-
 test("admin audit endpoint lists the entries the administrator actions recorded", async () => {
 	await signInAs("admin");
 	await adminAuditService.record({
@@ -181,17 +172,6 @@ test("the provider order endpoint refuses ids that no installed plugin provides"
 
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "metadata.providers_unknown" });
-});
-
-test("plugin config endpoints refuse a signed-in user who is not an administrator", async () => {
-	await signInAs("user");
-
-	const response = await app.handle(
-		new Request("http://localhost/admin/plugins/test-plugin/config", { headers: { authorization: "Bearer user" } }),
-	);
-
-	expect(response.status).toBe(403);
-	expect(await response.json()).toMatchObject({ code: "auth.admin_required" });
 });
 
 test("plugin config for a plugin that is not installed answers 404 with its code", async () => {

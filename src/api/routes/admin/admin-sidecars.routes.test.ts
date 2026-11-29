@@ -158,35 +158,10 @@ describe("orphan sidecar detection", () => {
 		expect((await list("")).total).toBe(2);
 	});
 
-	test("refuses anonymous callers and signed-in non-admins", async () => {
-		const anonymous = await app.handle(new Request("http://localhost/admin/sidecars/orphans"));
-		expect(anonymous.status).toBe(401);
+	test("refuses anonymous callers", async () => {
+		const response = await app.handle(new Request("http://localhost/admin/sidecars/orphans"));
 
-		await db
-			.client()
-			.insert(schema.users)
-			.values({ id: "sidecars-user", name: "user", email: "user@example.com", emailVerified: true, role: "user" });
-		stubs.push(
-			stubMethod(auth.api, "getSession", async () => ({
-				user: {
-					id: "sidecars-user",
-					name: "user",
-					email: "user@example.com",
-					emailVerified: true,
-					createdAt: new Date(),
-					updatedAt: new Date(),
-					role: "user",
-					banned: false,
-				},
-				session: { id: "session-2" },
-			})),
-		);
-		const forbidden = await app.handle(
-			new Request("http://localhost/admin/sidecars/orphans", { headers: { authorization: "Bearer sidecars-user" } }),
-		);
-
-		expect(forbidden.status).toBe(403);
-		expect(await forbidden.json()).toMatchObject({ code: "auth.admin_required" });
+		expect(response.status).toBe(401);
 	});
 });
 

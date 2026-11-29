@@ -5,6 +5,7 @@ import { DomainError } from "@/utils/domain.errors";
 import { workerService } from "@/workers/worker.service";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { adminService } from "./admin.service";
+import { setPluginCspEnabled, setPluginsEnabled } from "./plugins/plugin-state.service";
 
 const stubs: Array<{ restore(): void }> = [];
 afterEach(() => {
@@ -12,7 +13,7 @@ afterEach(() => {
 	setSystemTime();
 });
 
-describe("adminService.setPluginsEnabled", () => {
+describe("setPluginsEnabled", () => {
 	test("attempts every plugin and reports each outcome, so one failure does not stop the rest", async () => {
 		const setEnabled = stubMethod(pluginManager, "setEnabled", (pluginId: string) =>
 			pluginId === "org.example.broken"
@@ -21,7 +22,7 @@ describe("adminService.setPluginsEnabled", () => {
 		);
 		stubs.push(setEnabled);
 
-		const result = await adminService.setPluginsEnabled({
+		const result = await setPluginsEnabled({
 			enabled: true,
 			pluginIds: ["org.example.a", "org.example.broken", "org.example.b"],
 		});
@@ -33,7 +34,7 @@ describe("adminService.setPluginsEnabled", () => {
 	});
 });
 
-describe("adminService.setPluginCspEnabled", () => {
+describe("setPluginCspEnabled", () => {
 	test("reports a plugin that is not loaded as not found", async () => {
 		// Plugin runtime boundary: no plugin is loaded, so the write is stubbed and the lookup comes back empty.
 		const setCsp = stubMethod(pluginManager, "setPluginCspDisabled", () => Promise.resolve());
@@ -42,7 +43,7 @@ describe("adminService.setPluginCspEnabled", () => {
 		stubs.push(details);
 
 		// The plugin is not loaded in this test, so the status lookup comes back empty and the method reports it.
-		await expect(adminService.setPluginCspEnabled("org.example.csp", false)).rejects.toMatchObject({ code: "plugin.not_found" });
+		await expect(setPluginCspEnabled("org.example.csp", false)).rejects.toMatchObject({ code: "plugin.not_found" });
 	});
 });
 

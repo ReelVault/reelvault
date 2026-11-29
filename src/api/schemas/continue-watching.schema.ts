@@ -1,4 +1,4 @@
-import { ContinueWatchingResponseSchema, ContinueWatchingSortingSchema } from "@reelvault/sdk/common";
+import { ContinueWatchingSortingSchema } from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { ClampedNumeric } from "./common.schema";
 
@@ -14,5 +14,3 @@ export const continueWatchingQuerySchema = t.Composite([
 		includeDismissed: t.Optional(t.Boolean()),
 	}),
 ]);
-
-export { ContinueWatchingResponseSchema as continueWatchingResponseSchema };
