@@ -198,7 +198,7 @@ describe("playback progress service: recording progress", () => {
 	});
 
 	test("finishing a title clears the profile's discover/insight caches; plain progress does not", async () => {
-		const cleared = stubMethod(discoverService, "clearCache", () => undefined);
+		const cleared = stubMethod(discoverService, "markStale", () => undefined);
 		stubs.push(cleared);
 		const fileId = await seedMovie();
 		const service = createService();
@@ -293,7 +293,7 @@ describe("playback progress service: resets and bulk changes", () => {
 	});
 
 	test("bulk watch keeps the saved track choices and records one play per newly finished file", async () => {
-		const cleared = stubMethod(discoverService, "clearCache", () => undefined);
+		const cleared = stubMethod(discoverService, "markStale", () => undefined);
 		stubs.push(cleared);
 		const fileA = await seedMovie();
 		const fileB = await seedSecondFile(fileA);

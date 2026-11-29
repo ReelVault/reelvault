@@ -1,0 +1,266 @@
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
+import { type DiscoverResponse, DiscoverResponseSchema } from "@reelvault/sdk/common";
+import { Value } from "@sinclair/typebox/value";
+import { serverConfig } from "@/config/server/server.config";
+import { HOUR } from "@/config/server/server.constants";
+import { systemResourcesService } from "@/config/system-resources.service";
+import { MIB } from "@/utils/bytes.utils";
+import { createHash } from "@/utils/crypto.utils";
+import { createDirectory, directoryExists } from "@/utils/directory.utils";
+import { writeFileAtomic } from "@/utils/file.utils";
+import { createLogger } from "@/utils/logger.utils";
+import { MemoryCache } from "@/utils/memory.cache";
+import { mapConcurrent } from "@/utils/promise.utils";
+import { isRecord } from "@/utils/type.utils";
+import {
+	DISCOVER_SNAPSHOT_MAX_BYTES,
+	DISCOVER_SNAPSHOT_PREFIX,
+	DISCOVER_SNAPSHOT_VERSION,
+	type DiscoverSnapshot,
+	type DiscoverSnapshotFile,
+} from "./discover-snapshot.types";
+
+const DATE_TAG = "__rvDiscoverDate";
+const MEMORY_BYTE_CAP = 16 * MIB;
+const SHRINK_LIMITS = [25, 10, 5, 1] as const;
+
+/**
+ * Dates stay Dates across a JSON round-trip. `JSON.stringify` calls `toJSON`
+ * before the replacer, so the Date is read from the holder rather than `value`.
+ */
+function dateReplacer(this: Record<string, unknown>, key: string, value: unknown): unknown {
+	const original = this[key];
+
+	return original instanceof Date ? { [DATE_TAG]: original.toISOString() } : value;
+}
+
+function dateReviver(_key: string, value: unknown): unknown {
+	if (isRecord(value) && typeof value[DATE_TAG] === "string") return new Date(value[DATE_TAG]);
+
+	return value;
+}
+
+/** One canonical string serves both the checksum and the verification on read. */
+function serializeView(view: DiscoverResponse): string {
+	return JSON.stringify(view, dateReplacer);
+}
+
+function truncateView(view: DiscoverResponse, limit: number): DiscoverResponse {
+	const recommendations = view.recommendations.slice(0, limit);
+	const recommendedMovies = (view.recommendedMovies ?? []).slice(0, limit);
+	const recommendedShows = (view.recommendedShows ?? []).slice(0, limit);
+	const servedIds = new Set([...recommendations, ...recommendedMovies, ...recommendedShows].map((item) => item.id));
+
+	return {
+		recentlyAddedMovies: view.recentlyAddedMovies.slice(0, limit),
+		recentlyAddedShows: view.recentlyAddedShows.slice(0, limit),
+		recommendations,
+		recommendedMovies,
+		recommendedShows,
+		recommendationReasons: (view.recommendationReasons ?? []).filter((reason) => servedIds.has(reason.metadataId)).slice(0, limit),
+		trending: view.trending.slice(0, limit),
+	};
+}
+
+function parseSnapshotFile(raw: string, profileId: string): DiscoverSnapshotFile | null {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw, dateReviver);
+	} catch {
+		return null;
+	}
+	if (!isRecord(parsed)) return null;
+	if (parsed.version !== DISCOVER_SNAPSHOT_VERSION || parsed.profileId !== profileId) return null;
+	if (typeof parsed.generatedAt !== "string" || typeof parsed.checksum !== "string") return null;
+	if (typeof parsed.dirty !== "boolean" || !Value.Check(DiscoverResponseSchema, parsed.view)) return null;
+
+	const generatedAt = Date.parse(parsed.generatedAt);
+	if (!Number.isFinite(generatedAt)) return null;
+
+	return {
+		version: DISCOVER_SNAPSHOT_VERSION,
+		profileId,
+		generatedAt: parsed.generatedAt,
+		checksum: parsed.checksum,
+		dirty: parsed.dirty,
+		view: parsed.view,
+	};
+}
+
+/**
+ * Bounded on-disk and in-memory cache of full-size Discover views. Disk files are
+ * versioned, checksummed and capped at 1 MiB; a torn or corrupt file is a miss,
+ * never a request failure. Staleness is a flag, not a deletion, so invalidation
+ * never blocks a write path with filesystem work.
+ */
+export class DiscoverSnapshotStore {
+	private readonly logger = createLogger("DiscoverSnapshotStore");
+	private readonly memory: MemoryCache<{ view: DiscoverResponse; generatedAt: number }>;
+	private readonly staleProfiles = new Set<string>();
+	private allProfilesDirty = false;
+	private directoryProvider: () => string;
+
+	constructor(directoryProvider: () => string = () => serverConfig.paths.cache) {
+		this.directoryProvider = directoryProvider;
+		this.memory = new MemoryCache<{ view: DiscoverResponse; generatedAt: number }>({
+			ttlMs: -1,
+			maxSize: systemResourcesService.getRamScaled(8, 16, 64),
+			maxWeight: MEMORY_BYTE_CAP,
+			weigh: (value) => Buffer.byteLength(serializeView(value.view), "utf8"),
+			name: "discover.snapshots",
+		});
+	}
+
+	/** Test seam: point the singleton at an isolated directory without touching global settings. */
+	setDirectory(directoryProvider: () => string): void {
+		this.directoryProvider = directoryProvider;
+	}
+
+	/** Memory → disk lookup. A missing or corrupt disk file is reported as a miss. */
+	async get(profileId: string): Promise<DiscoverSnapshot | null> {
+		const cached = this.memory.get(profileId);
+		if (cached) return { ...cached, stale: this.isStale(profileId, cached.generatedAt) };
+
+		const file = parseSnapshotFile(await this.readDisk(profileId), profileId);
+		if (!file) return null;
+
+		const generatedAt = Date.parse(file.generatedAt);
+		if (createHash("sha256").update(serializeView(file.view)).digest("hex") !== file.checksum) {
+			this.logger.warn("Discover snapshot checksum mismatch — rebuilding", { profileId });
+
+			return null;
+		}
+
+		const snapshot = { view: file.view, generatedAt };
+		this.memory.set(profileId, snapshot);
+
+		return { ...snapshot, stale: file.dirty || this.isStale(profileId, generatedAt) };
+	}
+
+	/** Writes via a temp file and atomic rename, then warms the in-memory LRU. */
+	async put(profileId: string, view: DiscoverResponse, dirty = false, generatedAt = Date.now()): Promise<void> {
+		const envelope = this.fitToCap(profileId, view, dirty, generatedAt);
+
+		// awaits: sequential — the directory must exist before the atomic rename into it
+		await createDirectory(this.directoryProvider());
+		await writeFileAtomic(this.snapshotPath(profileId), envelope.body, { chmod: 0o600 });
+
+		this.memory.set(profileId, { view: envelope.view, generatedAt });
+		if (dirty) this.staleProfiles.add(profileId);
+		else this.staleProfiles.delete(profileId);
+	}
+
+	/** True when a write changed the inputs of this profile's view. */
+	isStale(profileId: string, generatedAt: number): boolean {
+		if (this.allProfilesDirty || this.staleProfiles.has(profileId)) return true;
+
+		const hours = serverConfig.discover.recommendationRefreshHours;
+		if (hours <= 0) return false;
+
+		return generatedAt <= Date.now() - hours * HOUR;
+	}
+
+	markStale(profileId: string): void {
+		this.staleProfiles.add(profileId);
+	}
+
+	/** A catalog/library write affects every profile's slate. */
+	markAllStale(): void {
+		this.allProfilesDirty = true;
+	}
+
+	/** Drops only the in-memory copy and the stale flag; the disk snapshot stays readable. */
+	clearMemory(profileId?: string): void {
+		if (profileId) {
+			this.memory.delete(profileId);
+			this.staleProfiles.delete(profileId);
+
+			return;
+		}
+
+		this.memory.clear();
+		this.staleProfiles.clear();
+		this.allProfilesDirty = false;
+	}
+
+	/** Removes snapshot files whose profile no longer has enough activity. Returns the removal count. */
+	async prune(activeProfileIds: readonly string[]): Promise<number> {
+		const directory = this.directoryProvider();
+		if (!(await directoryExists(directory))) return 0;
+
+		const keep = new Set(activeProfileIds.map((profileId) => this.fileName(profileId)));
+		const orphans = (await readdir(directory)).filter((name) => this.isSnapshotFile(name) && !keep.has(name));
+		await mapConcurrent(orphans, systemResourcesService.getIoConcurrency(), async (name) => {
+			await Bun.file(join(directory, name)).delete();
+		});
+		for (const profileId of this.memory.keys()) {
+			if (!keep.has(this.fileName(profileId))) this.memory.delete(profileId);
+		}
+
+		return orphans.length;
+	}
+
+	/** Age of every in-memory snapshot, for Prometheus reporting. */
+	agesMs(): number[] {
+		const now = Date.now();
+
+		return this.memory.values().map((snapshot) => Math.max(0, now - snapshot.generatedAt));
+	}
+
+	private fitToCap(
+		profileId: string,
+		view: DiscoverResponse,
+		dirty: boolean,
+		generatedAt: number,
+	): { view: DiscoverResponse; body: string } {
+		const encode = (candidate: DiscoverResponse, forcedDirty = false): DiscoverSnapshotFile => ({
+			version: DISCOVER_SNAPSHOT_VERSION,
+			profileId,
+			generatedAt: new Date(generatedAt).toISOString(),
+			checksum: createHash("sha256").update(serializeView(candidate)).digest("hex"),
+			dirty: dirty || forcedDirty,
+			view: candidate,
+		});
+		let chosen = view;
+		let body = JSON.stringify(encode(chosen), dateReplacer);
+		if (Buffer.byteLength(body, "utf8") <= DISCOVER_SNAPSHOT_MAX_BYTES) return { view: chosen, body };
+
+		for (const limit of SHRINK_LIMITS) {
+			chosen = truncateView(view, limit);
+			body = JSON.stringify(encode(chosen), dateReplacer);
+			if (Buffer.byteLength(body, "utf8") <= DISCOVER_SNAPSHOT_MAX_BYTES) return { view: chosen, body };
+		}
+
+		// Even one full relation set can exceed the cap on an extreme catalog: keep a
+		// tiny dirty placeholder instead of an oversized file, and retry next refresh.
+		chosen = truncateView(view, 0);
+		body = JSON.stringify(encode(chosen, true), dateReplacer);
+
+		return { view: chosen, body };
+	}
+
+	private async readDisk(profileId: string): Promise<string> {
+		try {
+			return await Bun.file(this.snapshotPath(profileId)).text();
+		} catch {
+			return "";
+		}
+	}
+
+	private isSnapshotFile(name: string): boolean {
+		return name.startsWith(DISCOVER_SNAPSHOT_PREFIX) && name.endsWith(".json");
+	}
+
+	private fileName(profileId: string): string {
+		const digest = createHash("sha256").update(profileId).digest("hex").slice(0, 32);
+
+		return `${DISCOVER_SNAPSHOT_PREFIX}${digest}.json`;
+	}
+
+	private snapshotPath(profileId: string): string {
+		return join(this.directoryProvider(), this.fileName(profileId));
+	}
+}
+
+export const discoverSnapshotStore = new DiscoverSnapshotStore();

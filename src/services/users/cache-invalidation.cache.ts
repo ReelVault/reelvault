@@ -99,7 +99,7 @@ export function clearProfileInsights(profileId: string): void {
 
 /** Drops every profile-scoped cache after a write: discover view, insights, facets and cached response bodies. */
 export function invalidateProfileCaches(profileId: string): void {
-	discoverService.clearCache(profileId);
+	discoverService.markStale(profileId);
 	clearProfileInsights(profileId);
 	clearDefaultFacetCacheForProfile(profileId);
 	invalidateProfileResponseBodies(profileId);

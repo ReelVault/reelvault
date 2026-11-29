@@ -45,6 +45,7 @@ export const serverConstants = {
 	},
 	paths: {
 		artifacts: join(env.ROOT_DIR, "artifacts"),
+		cache: join(env.ROOT_DIR, "cache"),
 		images: join(env.ROOT_DIR, "images"),
 		libraries: join(env.ROOT_DIR, "libraries"),
 		pluginBlobs: join(env.ROOT_DIR, "plugin-blobs"),

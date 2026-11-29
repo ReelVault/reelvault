@@ -1,3 +1,4 @@
+import { discoverConfig } from "./discover.config";
 import { libraryConfig } from "./library.config";
 import { platformConfig } from "./platform.config";
 import { pluginConfig } from "./plugins.config";
@@ -16,6 +17,7 @@ import { workerConfig } from "./workers.config";
  * so the top-level spread only copies references to the section objects.
  */
 export const serverConfig = {
+	discover: discoverConfig,
 	...resourceConfig,
 	...streamingConfig,
 	...libraryConfig,

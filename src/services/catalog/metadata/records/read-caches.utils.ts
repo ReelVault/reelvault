@@ -1,5 +1,6 @@
 import { markRecommendationFeatureCensusDirty } from "@/repositories/discover-recommendations.reader";
 import { clearSimilarIdsCache } from "@/repositories/metadata-recommendations.reader";
+import { discoverService } from "@/services/users/discover.service";
 import { invalidateResponseBodies } from "@/utils/response-body.cache";
 import { clearDefaultFacetCache } from "./facets.cache";
 
@@ -9,6 +10,7 @@ export function invalidateReadCaches(): void {
 	clearSimilarIdsCache();
 	clearDefaultFacetCache();
 	markRecommendationFeatureCensusDirty();
+	discoverService.markAllStale();
 }
 
 /** For writes that cannot change recommendation traits: artwork still needs to refresh on the page. */

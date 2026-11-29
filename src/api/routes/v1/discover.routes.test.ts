@@ -1,10 +1,17 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DiscoverResponse } from "@reelvault/sdk/common";
 import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
+import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/profiles.repository";
+import { discoverService } from "@/services/users/discover.service";
+import { discoverSnapshotStore } from "@/services/users/discover-snapshot.store";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import {
 	insertEpisodes,
@@ -53,6 +60,11 @@ interface PickBody extends Card {
 
 const app = new Elysia({ prefix: "/v1" }).use(domainErrorsMiddleware).use(discoverRoutes);
 const db = useTestDatabase();
+
+async function noopEnqueue(): Promise<void> {
+	await Promise.resolve();
+	// The route test asserts the header, not the queue.
+}
 const stubs: Array<{ restore(): void }> = [];
 
 function signIn(userId = "user-1"): void {
@@ -451,4 +463,36 @@ test("returns a stable not-found code when no title qualifies", async () => {
 
 	expect(status).toBe(404);
 	expect(body.code).toBe("discover.random.no_candidates");
+});
+
+test("exposes staleness of a served snapshot on the response header", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "rv-discover-route-"));
+	discoverSnapshotStore.setDirectory(() => directory);
+	discoverService.setRefreshEnqueuer(noopEnqueue);
+	discoverService.clearCache();
+	const view: DiscoverResponse = {
+		recentlyAddedMovies: [],
+		recentlyAddedShows: [],
+		recommendations: [],
+		recommendedMovies: [],
+		recommendedShows: [],
+		recommendationReasons: [],
+		trending: [],
+	};
+	await discoverSnapshotStore.put("profile-1", view, true);
+	signIn();
+
+	try {
+		const response = await app.handle(
+			new Request("http://localhost/v1/discover", { headers: { authorization: "Bearer test", "x-profile-id": "profile-1" } }),
+		);
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("X-Discover-Stale")).toBe("1");
+	} finally {
+		discoverSnapshotStore.setDirectory(() => serverConfig.paths.cache);
+		discoverService.setRefreshEnqueuer(undefined);
+		discoverService.clearCache();
+		rmSync(directory, { recursive: true, force: true });
+	}
 });

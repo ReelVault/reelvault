@@ -16,6 +16,19 @@ describe("built-in workers", () => {
 		expect(new Set(ids).size).toBe(ids.length);
 	});
 
+	test("registers the Discover refresh worker with a scheduled startup trigger", async () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getIoConcurrency", () => 1));
+		const builtInWorkers = await loadBuiltInWorkers();
+		const worker = builtInWorkers.find((definition) => definition.id === "discover-recommendations-refresh");
+		if (!worker) throw new Error("Discover refresh worker is not registered");
+
+		expect(worker.concurrency).toBe(1);
+		expect(worker.defaultTriggers).toMatchObject([
+			{ id: "discover-refresh-startup", type: "startup" },
+			{ id: "discover-refresh-interval", type: "interval", intervalMinutes: 720 },
+		]);
+	});
+
 	test("every registered worker id is categorized or explicitly uncategorized", async () => {
 		const builtInWorkers = await loadBuiltInWorkers();
 		const registeredIds = builtInWorkers.map((worker) => worker.id);

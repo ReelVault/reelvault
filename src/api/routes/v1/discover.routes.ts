@@ -22,19 +22,28 @@ export const discoverRoutes = new Elysia({
 		"discover.response": ProjectedResponseSchema(DiscoverResponseSchema),
 	})
 	.guard({ auth: true, profileRequired: true })
-	.get("/", async ({ query, profile }) => await discoverService.getDiscoverView(query, profile?.id), {
-		rateLimit: routeLimit("discover", 30),
-		query: t.Object({
-			limit: t.Optional(ClampedNumeric(1, 50, { default: 10 })),
-		}),
-		response: { ...ROUTE_ERRORS.AUTH, 200: "discover.response" },
-		// The service already caches the per-profile view for 60 s; this caches the
-		// rendered body on top so repeat views skip serialization/validation too.
-		...cached({ maxAge: 60, private: true }),
-		detail: {
-			description: "Retrieve items for the home dashboard, including recently added movies and TV shows.",
+	.get(
+		"/",
+		async ({ query, profile, set }) => {
+			const result = await discoverService.getDiscoverViewWithMeta(query, profile?.id);
+			if (result.stale) set.headers["X-Discover-Stale"] = "1";
+
+			return result.view;
 		},
-	})
+		{
+			rateLimit: routeLimit("discover", 30),
+			query: t.Object({
+				limit: t.Optional(ClampedNumeric(1, 50, { default: 10 })),
+			}),
+			response: { ...ROUTE_ERRORS.AUTH, 200: "discover.response" },
+			// The service already caches the per-profile view for 60 s; this caches the
+			// rendered body on top so repeat views skip serialization/validation too.
+			...cached({ maxAge: 60, private: true }),
+			detail: {
+				description: "Retrieve items for the home dashboard, including recently added movies and TV shows.",
+			},
+		},
+	)
 	.get("/upcoming", ({ query, request }) => getUpcomingPage(query, request.signal), {
 		rateLimit: routeLimit("discover-upcoming", 30),
 		query: UpcomingQuerySchema,

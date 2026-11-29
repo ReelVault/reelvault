@@ -207,6 +207,22 @@ function toCandidateRow(row: RawCandidateRow): RecommendationCandidateRow {
 	};
 }
 
+/**
+ * Profiles worth a precomputed Discover view: any watch, rating or watchlist
+ * entry. Rows with those children are cascade-deleted with the profile, so the
+ * result cannot contain ids of profiles that no longer exist.
+ */
+export async function findProfilesWithDiscoverActivity(): Promise<string[]> {
+	const client = databaseFactory.getClient();
+	const [watched, rated, watchlisted] = await Promise.all([
+		client.selectDistinct({ profileId: schema.watchedHistory.profileId }).from(schema.watchedHistory),
+		client.selectDistinct({ profileId: schema.userRatings.profileId }).from(schema.userRatings),
+		client.selectDistinct({ profileId: schema.watchlist.profileId }).from(schema.watchlist),
+	]);
+
+	return [...new Set([...watched, ...rated, ...watchlisted].map((row) => row.profileId))].toSorted();
+}
+
 export function findRecommendationSeedRows(profileId: string): RecommendationSeedRow[] {
 	const client = databaseFactory.getClient();
 	const rows = client.all<RawSeedRow>(sql`

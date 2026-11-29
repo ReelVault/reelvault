@@ -9,6 +9,8 @@ import { playbackEventsRepository } from "@/repositories/playback-events.reposit
 import { workerJobRepository } from "@/repositories/worker.repository";
 import type { WorkerItemStats } from "@/repositories/worker-jobs/shared.types";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
+import { discoverRefreshMetrics } from "@/services/users/discover-refresh.metrics";
+import { discoverSnapshotStore } from "@/services/users/discover-snapshot.store";
 import { createLogger } from "@/utils/logger.utils";
 
 const logger = createLogger("MetricsService");
@@ -59,6 +61,26 @@ function countByStatus(rows: readonly WorkerItemStats[], status: WorkerItemStats
 	}
 
 	return total;
+}
+
+function discoverGauges(): string[] {
+	const refresh = discoverRefreshMetrics.snapshot();
+	const ages = discoverSnapshotStore.agesMs();
+
+	return [
+		gauge(
+			"reelvault_discover_refresh_last_duration_ms",
+			"Duration of the last background Discover snapshot refresh.",
+			refresh.lastDurationMs ?? 0,
+		),
+		gauge("reelvault_discover_refresh_profiles_refreshed", "Profiles rebuilt in the last Discover refresh.", refresh.lastRefreshed),
+		gauge("reelvault_discover_refresh_profiles_failed", "Profiles that failed in the last Discover refresh.", refresh.lastFailed),
+		gauge(
+			"reelvault_discover_snapshot_age_seconds",
+			"Age of the oldest in-memory Discover snapshot.",
+			ages.length === 0 ? 0 : Math.max(...ages) / 1000,
+		),
+	];
 }
 
 /** Renders the Prometheus exposition for the counters this server maintains already. */
@@ -157,6 +179,8 @@ export const metricsService = {
 				);
 			}
 		}
+
+		lines.push(...discoverGauges());
 
 		lines.push(
 			gauge("reelvault_build_info", "Build and contract version of the running server.", 1, {

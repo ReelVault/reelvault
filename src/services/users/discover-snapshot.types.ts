@@ -1,0 +1,35 @@
+import type { DiscoverResponse } from "@reelvault/sdk/common";
+
+/** Bumped when the on-disk layout changes; older files are treated as a miss. */
+export const DISCOVER_SNAPSHOT_VERSION = 2;
+
+/** Every snapshot file name starts with this, so pruning cannot touch other cache files. */
+export const DISCOVER_SNAPSHOT_PREFIX = "discover-";
+
+/** One snapshot must stay small enough to read from disk inside a request's budget. */
+export const DISCOVER_SNAPSHOT_MAX_BYTES = 1024 * 1024;
+
+/** A full max-size Discover view plus the time it was built. */
+export interface DiscoverSnapshot {
+	view: DiscoverResponse;
+	generatedAt: number;
+	stale: boolean;
+}
+
+/** Versioned, self-checking on-disk envelope. */
+export interface DiscoverSnapshotFile {
+	version: number;
+	profileId: string;
+	generatedAt: string;
+	checksum: string;
+	/** A placeholder written on a hard miss; always stale until the worker replaces it. */
+	dirty: boolean;
+	view: DiscoverResponse;
+}
+
+/** Global reads shared by every profile's snapshot during one refresh. */
+export interface DiscoverGlobalData {
+	recentlyAddedMovies: DiscoverResponse["recentlyAddedMovies"];
+	recentlyAddedShows: DiscoverResponse["recentlyAddedShows"];
+	trendingActivity: Array<{ metadataId: string | null; playCount: number }>;
+}

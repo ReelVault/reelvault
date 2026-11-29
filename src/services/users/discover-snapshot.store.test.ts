@@ -1,0 +1,128 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { clearRecommendationFeatureStats } from "@/repositories/discover-recommendations.reader";
+import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
+import { insertGenres, insertProfiles, insertUsers } from "../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { DiscoverSnapshotStore } from "./discover-snapshot.store";
+import { DISCOVER_SNAPSHOT_MAX_BYTES, DISCOVER_SNAPSHOT_PREFIX } from "./discover-snapshot.types";
+import { buildDiscoverFullView } from "./discover-view.builder";
+
+const TITLE_PATTERN = /"title":"[^"]*"/;
+
+const db = useTestDatabase();
+let directory = "";
+let store: DiscoverSnapshotStore;
+
+beforeEach(async () => {
+	directory = mkdtempSync(join(tmpdir(), "rv-snapshot-store-"));
+	store = new DiscoverSnapshotStore(() => directory);
+	clearRecommendationFeatureStats();
+	const client = db.client();
+	await insertUsers(client, [
+		{ id: "user-1", name: "Viewer", email: "viewer@example.com", emailVerified: true },
+		{ id: "user-2", name: "Other", email: "other@example.com", emailVerified: true },
+	]);
+	await insertProfiles(client, [
+		{ id: "profile-1", userId: "user-1", name: "Viewer" },
+		{ id: "profile-2", userId: "user-2", name: "Other" },
+	]);
+	const mediaFileId = await insertMovieMediaFile(client, "/media/meta-a.mkv", "meta-a");
+	await insertGenres(client, { id: "genre-drama", stableKey: "genre-drama", name: "Drama" });
+	await client.insert(schema.metadataGenres).values({ metadataId: "meta-a", genreId: "genre-drama" });
+	await client.insert(schema.watchedHistory).values({
+		id: "watch-1",
+		mediaFileId,
+		profileId: "profile-1",
+		durationWatched: 120,
+		isFullWatch: true,
+		watchedAt: new Date(),
+		createdAt: new Date(),
+		updatedAt: new Date(),
+	});
+});
+
+afterEach(() => {
+	rmSync(directory, { recursive: true, force: true });
+});
+
+function snapshotPath(profileId: string): string {
+	const file = readdirSync(directory).find((name) => name.startsWith(DISCOVER_SNAPSHOT_PREFIX));
+	if (!file) throw new Error(`No snapshot file for ${profileId}`);
+
+	return join(directory, file);
+}
+
+describe("DiscoverSnapshotStore", () => {
+	test("round-trips a full view and keeps Date values as Dates", async () => {
+		const view = await buildDiscoverFullView("profile-1");
+		const createdAt = new Date("2026-01-02T03:04:05.000Z");
+		const withDates = {
+			...view,
+			recentlyAddedMovies: view.recentlyAddedMovies.map((item) => ({ ...item, createdAt })),
+		};
+		await store.put("profile-1", withDates);
+
+		const reloaded = await new DiscoverSnapshotStore(() => directory).get("profile-1");
+		expect(reloaded?.view.recentlyAddedMovies.map((item) => item.id)).toEqual(["meta-a"]);
+		expect(reloaded?.view.recentlyAddedMovies[0]?.createdAt).toBeInstanceOf(Date);
+		expect(reloaded?.view.recentlyAddedMovies[0]?.createdAt?.toISOString()).toBe("2026-01-02T03:04:05.000Z");
+		expect(reloaded?.stale).toBe(false);
+	});
+
+	test("writes one atomic file with no leftover temp file", async () => {
+		const view = await buildDiscoverFullView("profile-1");
+		await store.put("profile-1", view);
+
+		const names = readdirSync(directory);
+		expect(names).toHaveLength(1);
+		expect(names[0]?.startsWith(DISCOVER_SNAPSHOT_PREFIX)).toBe(true);
+		expect(names[0]?.endsWith(".json")).toBe(true);
+	});
+
+	test("treats a corrupt file as a miss instead of failing the read", async () => {
+		const view = await buildDiscoverFullView("profile-1");
+		await store.put("profile-1", view);
+		writeFileSync(snapshotPath("profile-1"), "{ not json");
+
+		expect(await new DiscoverSnapshotStore(() => directory).get("profile-1")).toBeNull();
+	});
+
+	test("rejects a snapshot whose payload no longer matches its checksum", async () => {
+		const view = await buildDiscoverFullView("profile-1");
+		await store.put("profile-1", view);
+		const path = snapshotPath("profile-1");
+		const raw = await Bun.file(path).text();
+		const tampered = raw.replace(TITLE_PATTERN, '"title":"tampered"');
+		expect(tampered).not.toBe(raw);
+		writeFileSync(path, tampered);
+
+		expect(await new DiscoverSnapshotStore(() => directory).get("profile-1")).toBeNull();
+	});
+
+	test("keeps every snapshot file at or below one MiB", async () => {
+		const view = await buildDiscoverFullView("profile-1");
+		const oversized = {
+			...view,
+			recentlyAddedMovies: view.recentlyAddedMovies.map((item) => ({ ...item, overview: "x".repeat(2 * 1024 * 1024) })),
+		};
+		await store.put("profile-1", oversized);
+
+		expect(statSync(snapshotPath("profile-1")).size).toBeLessThanOrEqual(DISCOVER_SNAPSHOT_MAX_BYTES);
+	});
+
+	test("prunes files of profiles that no longer have activity", async () => {
+		const view = await buildDiscoverFullView("profile-1");
+		await store.put("profile-1", view);
+		await store.put("profile-2", view);
+
+		const pruned = await store.prune(["profile-1"]);
+
+		expect(pruned).toBe(1);
+		expect(await store.get("profile-1")).not.toBeNull();
+		expect(readdirSync(directory)).toHaveLength(1);
+	});
+});

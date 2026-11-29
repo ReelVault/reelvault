@@ -8,6 +8,9 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 const paths = {
 	...serverConstants.paths,
 	/** Filesystem Paths Configuration (Dynamic runtime overrides) */
+	get cache() {
+		return systemSettingsStore.get("paths.cache");
+	},
 	get transcodes() {
 		return systemSettingsStore.get("paths.transcodes");
 	},

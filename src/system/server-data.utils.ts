@@ -17,6 +17,7 @@ export async function ensureDataDirectories(): Promise<void> {
 		throw new DomainError("internal", "No database file", { code: "database.file_missing" });
 
 	const directories = [
+		serverConfig.paths.cache,
 		serverConfig.paths.images,
 		join(serverConfig.paths.images, "posters"),
 		join(serverConfig.paths.images, "backdrops"),

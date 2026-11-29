@@ -1,3 +1,4 @@
+import { DISCOVER_SETTINGS_DEFINITIONS } from "./definitions/discover.definitions";
 import { DOWNLOADS_SETTINGS_DEFINITIONS } from "./definitions/downloads.definitions";
 import { IMAGES_SETTINGS_DEFINITIONS } from "./definitions/images.definitions";
 import { MARKERS_SETTINGS_DEFINITIONS } from "./definitions/markers.definitions";
@@ -13,6 +14,7 @@ import { TRICKPLAY_SETTINGS_DEFINITIONS } from "./definitions/trickplay.definiti
 import { WORKERS_SETTINGS_DEFINITIONS } from "./definitions/workers.definitions";
 
 export const SYSTEM_SETTINGS = {
+	...DISCOVER_SETTINGS_DEFINITIONS,
 	...DOWNLOADS_SETTINGS_DEFINITIONS,
 	...IMAGES_SETTINGS_DEFINITIONS,
 	...MARKERS_SETTINGS_DEFINITIONS,

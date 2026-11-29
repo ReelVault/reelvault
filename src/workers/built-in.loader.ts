@@ -8,6 +8,7 @@ import type { WorkerDefinition } from "@reelvault/sdk";
  * longer three parallel lists that can drift apart.
  */
 const BUILT_IN_WORKERS = [
+	async () => (await import("./definitions/users/discover-recommendations-refresh.worker")).discoverRecommendationsRefreshWorker,
 	async () => (await import("./definitions/system/check-updates.worker")).checkUpdatesWorker,
 	async () => (await import("./definitions/images/image-processing.worker")).imageProcessingWorker,
 	async () => (await import("./definitions/images/image-optimization.worker")).imageOptimizationWorker,

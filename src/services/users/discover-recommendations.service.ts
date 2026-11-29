@@ -11,8 +11,9 @@ import {
 	type RecommendationSeedRow,
 } from "@/repositories/discover-recommendations.reader";
 import { groupBy } from "@/utils/array.utils";
+import { throwIfAborted } from "@/utils/cancellation.utils";
 import { createLogger } from "@/utils/logger.utils";
-import { clamp } from "@/utils/math.utils";
+import { clamp, roundTo } from "@/utils/math.utils";
 import { MemoryCache } from "@/utils/memory.cache";
 import type { RecommendationFeatureKind, RecommendationFeatureRef, RecommendationFeatureStats } from "@/utils/recommendation-feature.utils";
 import {
@@ -50,6 +51,19 @@ const GENRE_CANDIDATE_DF_MAX_SHARE = 0.7;
 
 /** A single-type slate spends its whole budget on that type. */
 const SINGLE_TYPE_SHARE: Record<MetadataType, number> = { movie: 1, tv_show: 1 };
+
+/** Candidate scores per macrotask in the background build; the request path stays synchronous. */
+export const RECOMMENDATION_SCORE_YIELD_EVERY = 25;
+
+type StageTimings = Record<string, number>;
+
+function stage<T>(timings: StageTimings, name: string, run: () => T): T {
+	const startedAt = performance.now();
+	const value = run();
+	timings[name] = roundTo(performance.now() - startedAt, 2);
+
+	return value;
+}
 
 interface CachedItemVector {
 	vector: RecommendationItemVector;
@@ -217,11 +231,15 @@ function scoreCandidates(
 	vectors: ReadonlyMap<string, RecommendationItemVector>,
 	profile: RecommendationTasteProfile,
 	stats: RecommendationFeatureStats,
-	{ withRatings, similarityScale }: { withRatings: boolean; similarityScale: number },
+	{
+		withRatings,
+		similarityScale,
+		quality: qualityOverride,
+	}: { withRatings: boolean; similarityScale: number; quality?: ReadonlyMap<string, { value: number; votes: number }> },
 ): RecommendationScore[] {
 	const ids = candidates.map((candidate) => candidate.id);
 	// Fallback rows already carry their best rating; feature-matched rows do not.
-	const quality = withRatings ? new Map<string, { value: number; votes: number }>() : findRecommendationQuality(ids);
+	const quality = qualityOverride ?? (withRatings ? new Map<string, { value: number; votes: number }>() : findRecommendationQuality(ids));
 	const now = Date.now();
 	const scored: RecommendationScore[] = [];
 
@@ -365,35 +383,83 @@ function findProfileCandidates(
 	});
 }
 
-/** Builds the profile's recommendation slates and keeps the score breakdown for tuning and tests. */
-export function buildRecommendations(profileId: string, requestedLimit: number): RecommendationPipelineResult {
-	const limit = clamp(requestedLimit, 1, 50);
-	const seeds = findRecommendationSeedRows(profileId);
-	const seedIds = seeds.map((seed) => seed.metadataId);
-	const { stats, generation } = findRecommendationCensus();
+interface RecommendationStages {
+	seeds: RecommendationSeedRow[];
+	seedSet: RecommendationSeedSet;
+	profile: RecommendationTasteProfile;
+	stats: RecommendationFeatureStats;
+	generation: number;
+	candidates: RecommendationCandidateRow[];
+	candidateVectors: ReadonlyMap<string, RecommendationItemVector>;
+	similarityScale: number;
+	smallCatalog: boolean;
+}
 
-	if (seeds.length === 0) return coldStartResult(seeds, null, coldStartEntries(limit, [], stats, generation), limit);
+type ScoringSetup = { kind: "cold"; result: RecommendationPipelineResult } | { kind: "ready"; stages: RecommendationStages };
+
+/** Reads and pure setup shared by the request-path and the yielding background build. */
+function prepareRecommendationScoring(profileId: string, limit: number, timings: StageTimings): ScoringSetup {
+	const seeds = stage(timings, "seeds", () => findRecommendationSeedRows(profileId));
+	const seedIds = seeds.map((seed) => seed.metadataId);
+	const { stats, generation } = stage(timings, "census", () => findRecommendationCensus());
+	const cold = (seedSet: RecommendationSeedSet | null): ScoringSetup => ({
+		kind: "cold",
+		result: coldStartResult(
+			seeds,
+			seedSet,
+			stage(timings, "fallback", () => coldStartEntries(limit, seedIds, stats, generation)),
+			limit,
+		),
+	});
+
+	if (seeds.length === 0) return cold(null);
 
 	const seedSet = buildRecommendationSeeds(seeds, Date.now());
-	const profile = buildRecommendationTasteProfile(seedSet, loadVectors(seedIds, stats, generation), stats.totalTitles);
-	if (!profile) return coldStartResult(seeds, seedSet, coldStartEntries(limit, seedIds, stats, generation), limit);
+	const profile = stage(timings, "taste", () =>
+		buildRecommendationTasteProfile(seedSet, loadVectors(seedIds, stats, generation), stats.totalTitles),
+	);
+	if (!profile) return cold(seedSet);
 
 	const smallCatalog = stats.totalTitles <= RECOMMENDATION_CANDIDATE_LIMIT;
-	const candidates = findProfileCandidates(profile, stats, seedIds, smallCatalog);
-	if (candidates.length === 0) return coldStartResult(seeds, seedSet, coldStartEntries(limit, seedIds, stats, generation), limit);
+	const candidates = stage(timings, "candidates", () => findProfileCandidates(profile, stats, seedIds, smallCatalog));
+	if (candidates.length === 0) return cold(seedSet);
 
 	// One projection per candidate vector serves both the similarity scale and the scorer.
-	const candidateVectors = loadVectors(
-		candidates.map((candidate) => candidate.id),
-		stats,
-		generation,
+	const candidateVectors = stage(timings, "vectors", () =>
+		loadVectors(
+			candidates.map((candidate) => candidate.id),
+			stats,
+			generation,
+		),
 	);
 	// Backfill titles are judged on the same scale as the profile's own candidates.
 	const similarityScale = recommendationSimilarityScale(candidateVectors.values(), profile);
-	const scored = scoreCandidates(candidates, candidateVectors, profile, stats, { withRatings: smallCatalog, similarityScale });
+
+	return {
+		kind: "ready",
+		stages: { seeds, seedSet, profile, stats, generation, candidates, candidateVectors, similarityScale, smallCatalog },
+	};
+}
+
+function finishRecommendationScoring(
+	stages: RecommendationStages,
+	scored: RecommendationScore[],
+	limit: number,
+	profileId: string,
+	timings: StageTimings,
+): RecommendationPipelineResult {
+	const { seeds, seedSet, profile, stats, generation, candidates, similarityScale } = stages;
 	const qualified = scored.filter((entry) => entry.qualifies).toSorted((left, right) => right.score - left.score);
-	const fallback = backfillScores(scored, qualified, profile, { seedIds, stats, generation, limit, similarityScale });
-	const { slate, slateByType } = buildSlates(qualified, fallback, limit, profile);
+	const fallback = stage(timings, "backfill", () =>
+		backfillScores(scored, qualified, profile, {
+			seedIds: seeds.map((seed) => seed.metadataId),
+			stats,
+			generation,
+			limit,
+			similarityScale,
+		}),
+	);
+	const { slate, slateByType } = stage(timings, "slate", () => buildSlates(qualified, fallback, limit, profile));
 
 	logger.debug("Recommendation slate built", {
 		profileId,
@@ -406,7 +472,66 @@ export function buildRecommendations(profileId: string, requestedLimit: number):
 			score: Number(entry.score.toFixed(3)),
 			genre: entry.primaryGenreLabel,
 		})),
+		stagesMs: timings,
 	});
 
 	return { seeds, seedSet, profile, candidateCount: candidates.length, scored, qualified, slate, slateByType };
+}
+
+/** Builds the profile's recommendation slates and keeps the score breakdown for tuning and tests. */
+export function buildRecommendations(profileId: string, requestedLimit: number): RecommendationPipelineResult {
+	const limit = clamp(requestedLimit, 1, 50);
+	const timings: StageTimings = {};
+	const setup = prepareRecommendationScoring(profileId, limit, timings);
+	if (setup.kind === "cold") return setup.result;
+
+	const { stages } = setup;
+	const scored = stage(timings, "scoring", () =>
+		scoreCandidates(stages.candidates, stages.candidateVectors, stages.profile, stages.stats, {
+			withRatings: stages.smallCatalog,
+			similarityScale: stages.similarityScale,
+		}),
+	);
+
+	return finishRecommendationScoring(stages, scored, limit, profileId, timings);
+}
+
+/**
+ * Background variant: one macrotask every 25 candidates so the in-process worker
+ * cannot block unrelated HTTP requests on a large scoring pass. The pure scorer
+ * and the slates are identical to the synchronous path.
+ */
+export async function buildRecommendationsAsync(
+	profileId: string,
+	requestedLimit: number,
+	options: { signal?: AbortSignal | undefined } = {},
+): Promise<RecommendationPipelineResult> {
+	const limit = clamp(requestedLimit, 1, 50);
+	const timings: StageTimings = {};
+	const setup = prepareRecommendationScoring(profileId, limit, timings);
+	if (setup.kind === "cold") return setup.result;
+
+	const { stages } = setup;
+	const { smallCatalog } = stages;
+	const scored: RecommendationScore[] = [];
+	let quality: ReadonlyMap<string, { value: number; votes: number }>;
+	if (smallCatalog) quality = new Map<string, { value: number; votes: number }>();
+	else quality = stage(timings, "quality", () => findRecommendationQuality(stages.candidates.map((candidate) => candidate.id)));
+	const scoringStartedAt = performance.now();
+
+	for (let index = 0; index < stages.candidates.length; index += RECOMMENDATION_SCORE_YIELD_EVERY) {
+		throwIfAborted(options.signal);
+		const slice = stages.candidates.slice(index, index + RECOMMENDATION_SCORE_YIELD_EVERY);
+		scored.push(
+			...scoreCandidates(slice, stages.candidateVectors, stages.profile, stages.stats, {
+				withRatings: smallCatalog,
+				similarityScale: stages.similarityScale,
+				quality,
+			}),
+		);
+		if (index + RECOMMENDATION_SCORE_YIELD_EVERY < stages.candidates.length) await Bun.sleep(0);
+	}
+	timings.scoring = roundTo(performance.now() - scoringStartedAt, 2);
+
+	return finishRecommendationScoring(stages, scored, limit, profileId, timings);
 }
