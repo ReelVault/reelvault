@@ -90,6 +90,8 @@ async function createService(
 						tonemapped: true,
 						toneMapMethod: "zscale",
 						hdrStatus: "direct",
+						audioFilters: "aresample=async=1:first_pts=0",
+						audioFilterReason: "none",
 						reasons: { video: { code: "codec" }, audio: { code: "direct" } },
 						targetVideoBitrateKbps: 8000,
 						hwaccel: "none",

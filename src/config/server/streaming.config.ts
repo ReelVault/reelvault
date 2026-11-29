@@ -115,6 +115,16 @@ export const streamingConfig = {
 		},
 	},
 
+	/** Multichannel audio normalization and downmix quality. */
+	audio: {
+		get loudnorm() {
+			return systemSettingsStore.get("audio.loudnorm");
+		},
+		get centerWeightedDownmix() {
+			return systemSettingsStore.get("audio.centerWeightedDownmix");
+		},
+	},
+
 	ffprobe: {
 		...serverConstants.ffprobe,
 		// Probing huge remuxes over slow storage on weak CPUs can exceed a fixed

@@ -47,6 +47,24 @@ describe("session diagnostics view", () => {
 		expect(diagnostics.hdrStatus).toBe("toneMapped");
 	});
 
+	test("exposes the applied audio filters and their reason to diagnostics clients", () => {
+		const session = createSession();
+		session.decision = createMockPlaybackDecision({
+			reasons: {
+				video: { code: "video.copy" },
+				audio: {
+					code: "audio.transcode",
+					params: { audioFilters: "aresample=async=1:first_pts=0,loudnorm=I=-23:TP=-2:LRA=11", audioFilterReason: "loudnorm" },
+				},
+			},
+		});
+
+		const diagnostics = buildSessionDiagnostics(session, { hwaccel: SOFTWARE_HWACCEL, toneMapMethod: "none" });
+
+		expect(diagnostics.audioFilters).toBe("aresample=async=1:first_pts=0,loudnorm=I=-23:TP=-2:LRA=11");
+		expect(diagnostics.audioFilterReason).toBe("loudnorm");
+	});
+
 	test("reports encode seconds to two decimals and tonemapping as negotiated", () => {
 		const session = createSession();
 		session.transcodePositionMs = 12_345;

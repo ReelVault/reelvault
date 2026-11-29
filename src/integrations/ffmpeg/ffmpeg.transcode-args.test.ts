@@ -328,4 +328,55 @@ describe("transcoded audio arguments", () => {
 
 		expect(args.slice(args.indexOf("-ac"))).toEqual(["-ac", "2"]);
 	});
+
+	test("leaves a stereo source on the original filter chain", () => {
+		systemSettingsStore.setRuntimeValue("audio.centerWeightedDownmix", true);
+		systemSettingsStore.setRuntimeValue("audio.loudnorm", "on");
+
+		const args = buildTranscodeAudioArgs({ ...audioDecision, audioChannels: 2 });
+
+		expect(flagValue(args, "-af")).toBe("aresample=async=1:first_pts=0");
+		expect(args.slice(args.indexOf("-ac"))).toEqual(["-ac", "2"]);
+	});
+
+	test("uses the centre-weighted pan matrix for a 5.1 downmix", () => {
+		systemSettingsStore.setRuntimeValue("audio.centerWeightedDownmix", true);
+
+		const args = buildTranscodeAudioArgs(audioDecision);
+
+		expect(flagValue(args, "-af")).toBe(
+			"aresample=async=1:first_pts=0,pan=stereo|c0=0.707*c0+0.8*c2+0.5*c3+0.354*c4+0.354*c5|c1=0.707*c1+0.8*c2+0.5*c3+0.354*c4+0.354*c5",
+		);
+		expect(args.slice(args.indexOf("-ac"))).toEqual(["-ac", "2"]);
+	});
+
+	test("adds loudnorm after the resample when normalization is on", () => {
+		systemSettingsStore.setRuntimeValue("audio.loudnorm", "on");
+
+		const args = buildTranscodeAudioArgs(audioDecision);
+
+		expect(flagValue(args, "-af")).toBe("aresample=async=1:first_pts=0,loudnorm=I=-23:TP=-2:LRA=11");
+		expect(args.slice(args.indexOf("-ac"))).toEqual(["-ac", "6"]);
+	});
+
+	test("normalizes only on a downmix in auto mode", () => {
+		systemSettingsStore.setRuntimeValue("audio.loudnorm", "auto");
+
+		expect(flagValue(buildTranscodeAudioArgs(audioDecision), "-af")).toBe("aresample=async=1:first_pts=0");
+		systemSettingsStore.setRuntimeValue("audio.centerWeightedDownmix", true);
+		expect(flagValue(buildTranscodeAudioArgs(audioDecision), "-af")).toContain("loudnorm=I=-23:TP=-2:LRA=11");
+	});
+
+	test("keeps the existing filter chain when normalization is off", () => {
+		systemSettingsStore.setRuntimeValue("audio.loudnorm", "off");
+
+		expect(flagValue(buildTranscodeAudioArgs(audioDecision), "-af")).toBe("aresample=async=1:first_pts=0");
+	});
+
+	test("copies audio untouched when no transcode is needed", () => {
+		systemSettingsStore.setRuntimeValue("audio.loudnorm", "on");
+		systemSettingsStore.setRuntimeValue("audio.centerWeightedDownmix", true);
+
+		expect(buildTranscodeAudioArgs({ ...audioDecision, audioTranscode: false })).toEqual(["-c:a", "copy"]);
+	});
 });

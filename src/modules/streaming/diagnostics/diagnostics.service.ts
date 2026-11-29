@@ -1,5 +1,6 @@
 import type { PlaybackDiagnostics, TranscodeProgressResponse } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
+import type { AudioFilterReason } from "@/integrations/ffmpeg/ffmpeg.transcode-args";
 import { calculateBufferProgress } from "@/modules/streaming/buffer/hls-buffer.utils";
 import { defaultFindForStreamingDuration, defaultRequireSession } from "@/modules/streaming/contracts.utils";
 import type { HdrStatus } from "@/modules/streaming/decisions/playback-decision.resolver";
@@ -47,7 +48,13 @@ export interface DiagnosticsMediaFile {
 
 export type DiagnosticsWithColorRange = PlaybackDiagnostics & {
 	source: PlaybackDiagnostics["source"] & { colorRange: string | null };
-	session: (NonNullable<PlaybackDiagnostics["session"]> & { hdrStatus: HdrStatus }) | null;
+	session:
+		| (NonNullable<PlaybackDiagnostics["session"]> & {
+				hdrStatus: HdrStatus;
+				audioFilters: string;
+				audioFilterReason: AudioFilterReason;
+		  })
+		| null;
 };
 
 export interface ServiceDependencies {
@@ -163,6 +170,8 @@ function sessionDiagnostics(sessionDiag: SessionDiagnostics) {
 		tonemapped: sessionDiag.tonemapped,
 		toneMapMethod: sessionDiag.toneMapMethod,
 		hdrStatus: sessionDiag.hdrStatus,
+		audioFilters: sessionDiag.audioFilters,
+		audioFilterReason: sessionDiag.audioFilterReason,
 		reasons: sessionDiag.reasons,
 		startTime: sessionDiag.startTime,
 		startedAt: sessionDiag.startedAt,

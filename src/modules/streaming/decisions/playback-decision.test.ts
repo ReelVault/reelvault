@@ -294,6 +294,34 @@ describe("per-device HDR delivery", () => {
 	});
 });
 
+describe("audio filter diagnostics", () => {
+	test("snapshots the applied filter chain and reason on the decision", () => {
+		systemSettingsStore.setRuntimeValue("audio.centerWeightedDownmix", true);
+		systemSettingsStore.setRuntimeValue("audio.loudnorm", "on");
+
+		const decision = decidePlaybackMode(
+			{ videoCodec: "h264", audioCodec: "ac3", audioChannels: 6 },
+			{ videoCodecs: ["h264"], audioCodecs: ["aac"] },
+		);
+
+		expect(decision.reasons?.audio.params).toMatchObject({
+			audioFilterReason: "center_weighted_downmix+loudnorm",
+			audioFilters:
+				"aresample=async=1:first_pts=0,pan=stereo|c0=0.707*c0+0.8*c2+0.5*c3+0.354*c4+0.354*c5|c1=0.707*c1+0.8*c2+0.5*c3+0.354*c4+0.354*c5,loudnorm=I=-23:TP=-2:LRA=11",
+		});
+	});
+
+	test("keeps a copied audio track free of filter diagnostics", () => {
+		const decision = decidePlaybackMode(
+			{ videoCodec: "h264", audioCodec: "aac", audioChannels: 6 },
+			{ videoCodecs: ["h264"], audioCodecs: ["aac"] },
+		);
+
+		expect(decision.reasons?.audio.params?.audioFilterReason).toBeUndefined();
+		expect(decision.reasons?.audio.params?.audioFilters).toBeUndefined();
+	});
+});
+
 describe("network quality profiles", () => {
 	const file = { videoCodec: "h264", audioCodec: "aac", bitRate: 8_000_000 };
 	const capabilities = { videoCodecs: ["h264"], audioCodecs: ["aac"] };

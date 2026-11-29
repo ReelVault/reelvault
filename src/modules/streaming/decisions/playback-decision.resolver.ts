@@ -1,5 +1,6 @@
 import type { ClientCapabilities, PlaybackDecision, PlaybackReasonPart } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
+import { type AudioFilterPlan, resolveAudioFilterPlan } from "@/integrations/ffmpeg/ffmpeg.transcode-args";
 import type { MediaFileInfo } from "@/modules/streaming/streaming.types";
 import { isNullish } from "@/utils/type.utils";
 import { AUDIO_CODEC_MAP, HDR_TRANSFER_ALLOWLIST, normalizeCodec, VIDEO_CODEC_MAP } from "./codec-maps.constants";
@@ -284,6 +285,13 @@ function withHdrStatus(part: PlaybackReasonPart, hdrStatus: HdrStatus): Playback
 	return { ...part, params: { ...part.params, hdrStatus } };
 }
 
+/** Snapshots the audio filters the ffmpeg arg builder will emit, for the session's diagnostics. */
+function withAudioFilterPlan(part: PlaybackReasonPart, plan: AudioFilterPlan): PlaybackReasonPart {
+	if (plan.filters.length === 0) return part;
+
+	return { ...part, params: { ...part.params, audioFilters: plan.filters.join(","), audioFilterReason: plan.reason } };
+}
+
 function directStreamDecision({ file, audioStreamIndex, videoCodec, audioCodec, video }: PlanInput): StreamingDecision {
 	const displayVideoCodec = videoCodec ?? "?";
 	const displayAudioCodec = audioCodec ?? "?";
@@ -361,9 +369,11 @@ function transcodeDecision(input: TranscodeInput): StreamingDecision {
 		}),
 		hdrStatus,
 	);
-	const audioReasonPart: PlaybackReasonPart = audioTranscode
-		? { code: "audio.transcode", params: { codec: audioCodec } }
-		: { code: "audio.copy", params: { codec: audioCodec } };
+	const audioPlan = resolveAudioFilterPlan({ audioTranscode, audioChannels: file.audioChannels });
+	const audioReasonPart: PlaybackReasonPart = withAudioFilterPlan(
+		audioTranscode ? { code: "audio.transcode", params: { codec: audioCodec } } : { code: "audio.copy", params: { codec: audioCodec } },
+		audioPlan,
+	);
 
 	return {
 		mode: "transcode",

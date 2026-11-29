@@ -18,6 +18,7 @@ const FFMPEG_PRESET_OPTIONS = [
 
 const FFMPEG_TONE_MAPPING_OPTIONS = ["auto", "none"] as const;
 const FFMPEG_TONE_MAP_ALGORITHM_OPTIONS = ["bt2390", "hable", "mobius", "reinhard"] as const;
+const AUDIO_LOUDNORM_OPTIONS = ["off", "auto", "on"] as const;
 
 const creator = SystemSettingsCreator("streaming");
 
@@ -39,6 +40,11 @@ export const STREAMING_SETTINGS_DEFINITIONS = {
 	"ffmpeg.audioBitrateKbps": creator.number("ffmpeg.audioBitrateKbps", 64, 512, 192),
 	// Downmix transcoded audio to stereo; off keeps the source channel layout.
 	"ffmpeg.downmixToStereo": creator.boolean("ffmpeg.downmixToStereo", false),
+	// EBU R128 normalization of transcoded multichannel audio. `auto` applies it
+	// only on a downmix; `on` applies it to every multichannel transcode.
+	"audio.loudnorm": creator.enum("audio.loudnorm", [...AUDIO_LOUDNORM_OPTIONS], "off"),
+	// Boost the centre channel when multichannel audio is folded down to stereo.
+	"audio.centerWeightedDownmix": creator.boolean("audio.centerWeightedDownmix", false),
 
 	"stream.maxSessions": creator.number("stream.maxSessions", 1, 100, 5),
 	"stream.maxSessionsPerUser": creator.number("stream.maxSessionsPerUser", 1, 100, 3),

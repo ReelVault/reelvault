@@ -6,22 +6,82 @@ import { type DetectedHwaccel, hardwareDecodeArgs } from "./capabilities/hwaccel
 import type { ToneMapConfig } from "./capabilities/tone-mapping.resolver";
 import { getEffectiveHwaccel } from "./ffmpeg.capabilities";
 
+export const AUDIO_FILTER_REASON_VALUES = ["none", "center_weighted_downmix", "loudnorm", "center_weighted_downmix+loudnorm"] as const;
+export type AudioFilterReason = (typeof AUDIO_FILTER_REASON_VALUES)[number];
+
+export function isAudioFilterReason(value: unknown): value is AudioFilterReason {
+	return typeof value === "string" && (AUDIO_FILTER_REASON_VALUES as readonly string[]).includes(value);
+}
+
+export interface AudioFilterPlan {
+	/** Full `-af` chain, including the base resample filter. Empty on a copy path. */
+	filters: string[];
+	reason: AudioFilterReason;
+	/** Whether the encoder must emit stereo rather than the source channel count. */
+	toStereo: boolean;
+}
+
+type AudioDecision = Pick<PlaybackDecision, "audioTranscode" | "audioChannels">;
+
+/** 5.1→stereo pan with the centre channel elevated above the fronts; extra channels fold into both ears. */
+function centerWeightedPanFilter(channels: number): string {
+	const left = ["0.707*c0", "0.8*c2"];
+	const right = ["0.707*c1", "0.8*c2"];
+	if (channels > 3) {
+		left.push("0.5*c3");
+		right.push("0.5*c3");
+	}
+	for (let index = 4; index < channels; index++) {
+		left.push(`0.354*c${index}`);
+		right.push(`0.354*c${index}`);
+	}
+
+	return `pan=stereo|c0=${left.join("+")}|c1=${right.join("+")}`;
+}
+
+/**
+ * Resolves the extra audio filters once, at decision time, so diagnostics can
+ * report what the encoder actually runs. Both effects need a source above
+ * stereo: a 2-channel file has no centre to boost and no downmix to normalize.
+ */
+export function resolveAudioFilterPlan(decision: AudioDecision): AudioFilterPlan {
+	if (!decision.audioTranscode) return { filters: [], reason: "none", toStereo: false };
+
+	const multichannel = (decision.audioChannels ?? 0) > 2;
+	const downmix = serverConfig.ffmpeg.downmixToStereo || (serverConfig.audio.centerWeightedDownmix && multichannel);
+	const centerWeighted = downmix && serverConfig.audio.centerWeightedDownmix && multichannel;
+	const loudnormSetting = serverConfig.audio.loudnorm;
+	const loudnorm = multichannel && (loudnormSetting === "on" || (loudnormSetting === "auto" && downmix));
+	const filters = ["aresample=async=1:first_pts=0"];
+	if (centerWeighted) filters.push(centerWeightedPanFilter(decision.audioChannels ?? 0));
+	if (loudnorm) filters.push("loudnorm=I=-23:TP=-2:LRA=11");
+
+	let reason: AudioFilterReason = "none";
+	if (centerWeighted && loudnorm) reason = "center_weighted_downmix+loudnorm";
+	else if (centerWeighted) reason = "center_weighted_downmix";
+	else if (loudnorm) reason = "loudnorm";
+
+	return { filters, reason, toStereo: downmix };
+}
+
 export function buildTranscodeAudioArgs(decision: PlaybackDecision): string[] {
 	if (!decision.audioTranscode) return ["-c:a", "copy"];
+
+	const plan = resolveAudioFilterPlan(decision);
 
 	return [
 		"-c:a",
 		"aac",
 		"-af",
-		"aresample=async=1:first_pts=0",
+		plan.filters.join(","),
 		"-b:a",
 		`${serverConfig.ffmpeg.audioBitrateKbps}k`,
-		...audioChannelArgs(decision),
+		...audioChannelArgs(decision, plan.toStereo),
 	];
 }
 
-function audioChannelArgs(decision: PlaybackDecision): string[] {
-	if (serverConfig.ffmpeg.downmixToStereo) return ["-ac", "2"];
+function audioChannelArgs(decision: PlaybackDecision, toStereo: boolean): string[] {
+	if (toStereo) return ["-ac", "2"];
 
 	return decision.audioChannels ? ["-ac", `${decision.audioChannels}`] : [];
 }

@@ -15,3 +15,11 @@ export const CreatePlaybackSessionWithHdrSchema = t.Object({
 export const HdrStatusSchema = t.Union([t.Literal("toneMapped"), t.Literal("direct"), t.Literal("unsupportedDevice")]);
 
 export const SessionHdrStatusSchema = t.Object({ hdrStatus: HdrStatusSchema });
+
+/** The extra audio filters present on the running transcode, and why they were applied. */
+export const AudioFilterReasonSchema = t.Union([
+	t.Literal("none"),
+	t.Literal("center_weighted_downmix"),
+	t.Literal("loudnorm"),
+	t.Literal("center_weighted_downmix+loudnorm"),
+]);
