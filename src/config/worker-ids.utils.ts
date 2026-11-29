@@ -62,6 +62,7 @@ export const UNCATEGORIZED_WORKER_IDS: ReadonlySet<string> = new Set([
 	"media-match-audit",
 	"media-match-audit-all",
 	"stream-init",
+	"subtitle-preextract",
 	"trickplay-generate",
 ]);
 
