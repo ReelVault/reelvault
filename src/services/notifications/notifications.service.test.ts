@@ -1,5 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { notificationsRepository } from "@/repositories/notifications.repository";
@@ -305,6 +306,42 @@ describe("notificationsService.createForUsers", () => {
 
 		expect(getCachedResponseBody(key)).toBeUndefined();
 		expect((await notificationsService.getAll("admin-1")).map((notification) => notification.title)).toEqual(["Notice"]);
+	});
+});
+
+describe("notificationsService.createForUsers quota", () => {
+	test("caps a plugin fan-out at the remaining daily slots instead of overshooting per recipient", async () => {
+		const ids = await insertFiveAdmins();
+		const now = new Date();
+		const max = serverConfig.plugins.notifications.maxPerDayPerPlugin;
+		await insertNotifications(
+			db.client(),
+			Array.from({ length: max - 1 }, (_, index) => ({
+				id: `quota-${index}`,
+				userId: "admin-1",
+				type: "system",
+				title: `Quota ${index}`,
+				data: {},
+				sourcePluginId: "quota-plugin",
+				createdAt: now,
+				updatedAt: now,
+			})),
+		);
+
+		await expect(
+			notificationsRepository.countCreatedByPluginSince("quota-plugin", new Date(new Date().setHours(0, 0, 0, 0))),
+		).resolves.toBe(max - 1);
+		await expect(
+			notificationsService.createForUsers(
+				ids.slice(0, 3),
+				{ type: "system", title: "One more", data: {} },
+				{ sourcePluginId: "quota-plugin" },
+			),
+		).rejects.toMatchObject({ code: "plugin.notifications.rate_limited" });
+
+		const pluginRows = (await storedNotifications()).filter((row) => row.sourcePluginId === "quota-plugin");
+		expect(pluginRows).toHaveLength(max);
+		expect(pluginRows.filter((row) => row.title === "One more")).toHaveLength(1);
 	});
 });
 

@@ -21,7 +21,12 @@ import { notificationCoalescer } from "./notification-coalescer.service";
 import type { CoalesceItem } from "./notification-coalescer.types";
 import { type BufferedNotification, type DigestNotification, NotificationDeliveryBuffer } from "./notification-delivery.buffer";
 import { type DeliveryDecision, decideDeliveryAction, readNotificationDeliverySettings } from "./notification-delivery.policy";
-import { createForRecipientsFanout, createUserNotificationFanout, type FanoutRecipient } from "./notification-fanout.service";
+import {
+	createForRecipientsFanout,
+	createUserNotificationFanout,
+	type FanoutRecipient,
+	pluginNotificationQuotaError,
+} from "./notification-fanout.service";
 import { parseMutedNotificationTypes } from "./notification-mute.utils";
 
 // Clients poll unread-count on an interval; a short TTL absorbs the poll storm
@@ -102,8 +107,8 @@ class NotificationsService {
 			}
 
 			const sourcePluginId = options?.sourcePluginId ?? null;
-			if (sourcePluginId) {
-				await this.assertPluginNotificationQuota(sourcePluginId);
+			if (sourcePluginId && (await this.pluginNotificationSlots(sourcePluginId)) <= 0) {
+				throw pluginNotificationQuotaError(sourcePluginId);
 			}
 
 			const id = await notificationsRepository.create({
@@ -256,16 +261,12 @@ class NotificationsService {
 	 * Per-plugin flood guard: throw (instead of silently dropping) so the
 	 * plugin learns its notifications are not being delivered.
 	 */
-	private async assertPluginNotificationQuota(sourcePluginId: string): Promise<void> {
+	private async pluginNotificationSlots(sourcePluginId: string): Promise<number> {
 		const startOfDay = new Date();
 		startOfDay.setHours(0, 0, 0, 0);
 		const createdToday = await notificationsRepository.countCreatedByPluginSince(sourcePluginId, startOfDay);
-		const maxPerDay = serverConfig.plugins.notifications.maxPerDayPerPlugin;
-		if (createdToday >= maxPerDay) {
-			throw new DomainError("validation", `Plugin '${sourcePluginId}' exceeded the daily notification limit (${maxPerDay})`, {
-				code: "plugin.notifications.rate_limited",
-			});
-		}
+
+		return Math.max(0, serverConfig.plugins.notifications.maxPerDayPerPlugin - createdToday);
 	}
 
 	/** Notification types the profile has muted; none without a profile. */
@@ -567,7 +568,7 @@ class NotificationsService {
 		return await createUserNotificationFanout(
 			{
 				assertProfileBelongsToUser: (userId, profileId) => this.assertProfileBelongsToUser(userId, profileId),
-				assertPluginNotificationQuota: (pluginId) => this.assertPluginNotificationQuota(pluginId),
+				pluginNotificationSlots: (pluginId) => this.pluginNotificationSlots(pluginId),
 				deliverNow: (event, mutedTypes) => this.deliverNow(event, mutedTypes),
 				enqueueDelayed: (event, sourcePluginId, decision) => this.enqueueDelayed(event, sourcePluginId, decision),
 				invalidateForBatch: (recipients) => this.invalidateForBatch(recipients),

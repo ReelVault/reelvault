@@ -13,6 +13,7 @@ const db = useTestDatabase();
 function createService(
 	options: {
 		progressWriteFails?: boolean;
+		failFirstWrite?: boolean;
 		sessionState?: { state: SessionLifecycleState; generation: number };
 		transition?: "paused" | "resumed";
 		activeSessionCount?: () => number;
@@ -20,6 +21,8 @@ function createService(
 		registerSessionEndFlush?: (flush: (sessionId: string) => Promise<void>) => () => void;
 	} = {},
 ) {
+	let writeAttempts = 0;
+	let sessionChecks = 0;
 	const calls = {
 		keptAlive: [] as string[],
 		progressUpdates: [] as Array<{ fileId: string; progress: unknown; profileId: string | undefined }>,
@@ -34,7 +37,9 @@ function createService(
 		},
 		getSessionState: () => options.sessionState ?? { state: "active", generation: 1 },
 		updatePlaybackProgress: (fileId, progress, profileId) => {
-			if (options.progressWriteFails) return Promise.reject(new Error("progress write failed"));
+			writeAttempts++;
+			if (options.progressWriteFails || (options.failFirstWrite && writeAttempts === 1))
+				return Promise.reject(new Error("progress write failed"));
 
 			calls.progressUpdates.push({ fileId, progress, profileId });
 			order.push("progress");
@@ -55,7 +60,10 @@ function createService(
 		},
 		now: () => nowMs,
 		activeSessionCount: options.activeSessionCount ?? (() => 100),
-		isSessionActive: options.isSessionActive ?? (() => true),
+		isSessionActive: (sessionId) => {
+			sessionChecks++;
+			return options.isSessionActive?.(sessionId) ?? true;
+		},
 		registerSessionEndFlush: options.registerSessionEndFlush,
 	});
 
@@ -65,6 +73,8 @@ function createService(
 		advanceTo: (ms: number) => {
 			nowMs = ms;
 		},
+		writeAttempts: () => writeAttempts,
+		sessionChecks: () => sessionChecks,
 	};
 }
 
@@ -286,6 +296,46 @@ describe("heartbeat progress persistence throttle", () => {
 
 		expect(calls.sessionEvents).toHaveLength(600);
 		expect(calls.progressUpdates).toHaveLength(200);
+	});
+
+	test("a failed write is retried by the next heartbeat, not after another window", async () => {
+		const { service, calls, advanceTo, writeAttempts } = createService({ failFirstWrite: true });
+
+		advanceTo(0);
+		await service.execute("s-retry", { position: 10 });
+		advanceTo(10_000);
+		await service.execute("s-retry", { position: 20 });
+
+		expect(writeAttempts()).toBe(2);
+		expect(calls.progressUpdates).toEqual([{ fileId: "file-1", progress: { position: 20 }, profileId: "profile-1" }]);
+	});
+
+	test("a rejected eviction does not spin the heartbeat when pending exceeds live sessions", async () => {
+		const { service } = createService({ progressWriteFails: true, activeSessionCount: () => 0 });
+
+		await service.execute("s-one", { position: 10 });
+		const second = service.execute("s-two", { position: 20 });
+		const result = await Promise.race([
+			second,
+			new Promise<never>((_resolve, reject) => {
+				const timer = setTimeout(() => reject(new Error("heartbeat eviction loop did not stop")), 1_000);
+				timer.unref();
+			}),
+		]);
+
+		expect(result).toMatchObject({ status: "ok", sessionId: "s-two" });
+	});
+
+	test("session liveness is checked once per prune window, not on every heartbeat", async () => {
+		const { service, advanceTo, sessionChecks } = createService();
+
+		for (let seconds = 0; seconds < 300; seconds += 10) {
+			advanceTo(seconds * 1000);
+			await Promise.all(Array.from({ length: 10 }, (_, index) => service.execute(`s-${index}`, { position: seconds / 10 + 10 })));
+		}
+
+		// 10 sessions scanned once per 30 s window: ~100 checks, not one per heartbeat (3,000).
+		expect(sessionChecks()).toBeLessThan(1_000);
 	});
 });
 

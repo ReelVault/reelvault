@@ -1,5 +1,7 @@
 import type { CreateNotification } from "@reelvault/sdk/common";
+import { serverConfig } from "@/config/server/server.config";
 import { notificationsRepository } from "@/repositories/notifications.repository";
+import { DomainError } from "@/utils/domain.errors";
 import { type DeliveryDecision, decideDeliveryAction, readNotificationDeliverySettings } from "./notification-delivery.policy";
 import { parseMutedNotificationTypes } from "./notification-mute.utils";
 
@@ -13,7 +15,7 @@ export interface FanoutRecipient {
 /** The service operations a fan-out reuses, injected to keep the notification service small. */
 export interface FanoutHooks {
 	assertProfileBelongsToUser(userId: string, profileId?: string): Promise<void>;
-	assertPluginNotificationQuota(pluginId: string): Promise<void>;
+	pluginNotificationSlots(pluginId: string): Promise<number>;
 	deliverNow(event: FanoutEvent, mutedTypes: readonly string[]): void;
 	enqueueDelayed(event: FanoutEvent, sourcePluginId: string | null | undefined, decision: DeliveryDecision): void;
 	invalidateForBatch(recipients: readonly FanoutRecipient[]): void;
@@ -53,12 +55,20 @@ function asError(error: unknown): Error {
 	return error instanceof Error ? error : new Error(String(error));
 }
 
+/** Consumes one daily slot per stored row; throws the stable quota error when none remain. */
+function reservePluginSlot(pluginId: string | undefined, quota: { remaining: number }): void {
+	if (!pluginId) return;
+	if (quota.remaining <= 0) throw pluginNotificationQuotaError(pluginId);
+	quota.remaining--;
+}
+
 /** Validates each recipient and builds the rows for one batched INSERT. */
 async function prepareFanout(
 	hooks: FanoutHooks,
 	userIds: readonly string[],
 	notification: Omit<CreateNotification, "userId">,
 	options: FanoutOptions | undefined,
+	pluginSlots: number,
 ): Promise<PreparedFanout> {
 	const profileId = notification.profileId ?? undefined;
 	// Account-level notifications have no profile to mute them; the single create()
@@ -71,10 +81,14 @@ async function prepareFanout(
 	const recipients: FanoutRecipient[] = [];
 	let firstFailure: Error | undefined;
 	const now = new Date();
+	const quota = { remaining: pluginSlots };
 
 	for (const userId of userIds) {
 		try {
 			if (!options?.skipOwnershipCheck) await hooks.assertProfileBelongsToUser(userId, profileId);
+			// The quota is consumed per stored row, exactly as the per-recipient
+			// `create()` path did, so one fan-out cannot overshoot the daily cap.
+			reservePluginSlot(options?.sourcePluginId, quota);
 			rows.push({
 				userId,
 				profileId: profileId ?? null,
@@ -245,6 +259,15 @@ export async function createForRecipientsFanout(
 	}
 }
 
+/** The stable failure a plugin receives once its daily notification cap is reached. */
+export function pluginNotificationQuotaError(pluginId: string): DomainError {
+	const maxPerDay = serverConfig.plugins.notifications.maxPerDayPerPlugin;
+
+	return new DomainError("validation", `Plugin '${pluginId}' exceeded the daily notification limit (${maxPerDay})`, {
+		code: "plugin.notifications.rate_limited",
+	});
+}
+
 /**
  * Stores one notification for every user through a single batched INSERT, one preference
  * query and one response-body invalidation per event. A failing recipient does not stop the
@@ -257,26 +280,16 @@ export async function createUserNotificationFanout(
 	options: FanoutOptions | undefined,
 ): Promise<number> {
 	const ids = [...new Set(userIds)];
-	let firstFailure: Error | undefined;
 
-	if (options?.sourcePluginId) {
-		try {
-			await hooks.assertPluginNotificationQuota(options.sourcePluginId);
-		} catch (error) {
-			firstFailure = asError(error);
-		}
-	}
+	let pluginSlots = Number.POSITIVE_INFINITY;
+	if (options?.sourcePluginId) pluginSlots = await hooks.pluginNotificationSlots(options.sourcePluginId);
 
-	if (firstFailure) {
-		throw firstFailure;
-	}
-
-	const prepared = await prepareFanout(hooks, ids, notification, options);
+	const prepared = await prepareFanout(hooks, ids, notification, options, pluginSlots);
 	const inserted = await insertFanout(prepared.rows, prepared.recipients);
 	hooks.invalidateForBatch(prepared.recipients);
 	const dispatchFailure = dispatchFanout(hooks, inserted.created, notification, options);
 
-	firstFailure = prepared.firstFailure ?? inserted.firstFailure ?? dispatchFailure;
+	const firstFailure = prepared.firstFailure ?? inserted.firstFailure ?? dispatchFailure;
 	if (firstFailure) throw firstFailure;
 
 	return inserted.created.length;

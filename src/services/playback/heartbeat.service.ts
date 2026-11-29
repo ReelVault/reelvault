@@ -22,6 +22,12 @@ import { isFiniteNumber, isNullish } from "@/utils/type.utils";
  */
 export const PROGRESS_PERSIST_WINDOW_MS = 30_000;
 
+/**
+ * Pruning walks the pending map and the live-session store (a full session
+ * scan), so it runs once per persist window instead of on every heartbeat.
+ */
+const PROGRESS_PRUNE_INTERVAL_MS = PROGRESS_PERSIST_WINDOW_MS;
+
 /** A jump this large (or a backwards jump beyond the tolerance) is a seek, not playback. */
 export const POSITION_DISCONTINUITY_SECONDS = 30;
 const BACKWARD_POSITION_TOLERANCE_SECONDS = 1;
@@ -126,6 +132,9 @@ export class HeartbeatService {
 
 	private readonly dependencies: ServiceDependencies;
 	private readonly pending = new Map<string, PendingProgress>();
+	/** Writes already in flight, so shutdown can wait for a session-end flush it did not start. */
+	private readonly inFlightFlushes = new Set<Promise<void>>();
+	private lastPrunedAtMs = Number.NEGATIVE_INFINITY;
 	private sessionEndUnsubscribe: (() => void) | undefined;
 
 	constructor(dependencies: ServiceDependencies = defaultDependencies) {
@@ -199,9 +208,9 @@ export class HeartbeatService {
 			return true;
 		}
 
-		await this.prunePending();
-
 		const at = now?.() ?? Date.now();
+		await this.prunePending(at, sessionId);
+
 		const pending = this.pending.get(sessionId);
 		const discontinuous = pending ? isPositionDiscontinuity(pending.lastPosition, position) : false;
 		const completed = isFiniteNumber(progress?.duration) && isCompleted(position, progress.duration);
@@ -232,6 +241,9 @@ export class HeartbeatService {
 
 			return true;
 		} catch (error) {
+			// Retry on the next heartbeat, not after another full window.
+			const retry = this.pending.get(sessionId);
+			if (retry) retry.lastPersistedAtMs = at - PROGRESS_PERSIST_WINDOW_MS;
 			this.logger.error("Heartbeat progress write failed", error, { sessionId });
 
 			return false;
@@ -244,17 +256,31 @@ export class HeartbeatService {
 		if (!pending) return;
 
 		this.pending.delete(sessionId);
+		const write = this.persistPending(pending);
+		this.inFlightFlushes.add(write);
+		try {
+			await write;
+		} finally {
+			this.inFlightFlushes.delete(write);
+		}
+	}
+
+	private async persistPending(pending: PendingProgress): Promise<void> {
 		try {
 			await this.dependencies.updatePlaybackProgress(pending.fileId, pending.body, pending.profileId, progressContext(pending));
 		} catch (error) {
 			// Keep the value so a later heartbeat or shutdown can retry the flush.
-			this.pending.set(sessionId, pending);
-			this.logger.error("Flushing pending heartbeat progress failed", error, { sessionId });
+			this.pending.set(pending.sessionId, pending);
+			this.logger.error("Flushing pending heartbeat progress failed", error, { sessionId: pending.sessionId });
 		}
 	}
 
 	/** Flushes every pending position before the database closes. */
 	async flushAll(): Promise<void> {
+		for (const sessionId of new Set(this.pending.keys())) await this.flushSession(sessionId);
+		// A session-end handler may have removed its entry and started a write just
+		// before this snapshot; wait for it, then retry anything it put back.
+		await Promise.allSettled(this.inFlightFlushes);
 		for (const sessionId of new Set(this.pending.keys())) await this.flushSession(sessionId);
 	}
 
@@ -272,17 +298,25 @@ export class HeartbeatService {
 	}
 
 	/** Keeps pending progress bounded by the live session count and flushes sessions that already ended. */
-	private async prunePending(): Promise<void> {
+	private async prunePending(at: number, currentSessionId: string): Promise<void> {
+		if (this.pending.size === 0 || at - this.lastPrunedAtMs < PROGRESS_PRUNE_INTERVAL_MS) return;
+
+		// Normal session ends flush through `playback.session.ended`; this scan is the
+		// fallback for an abrupt disconnect. It is cheap only once per window.
+		this.lastPrunedAtMs = at;
 		const { activeSessionCount, isSessionActive } = this.dependencies;
 		for (const sessionId of new Set(this.pending.keys())) {
-			if (isSessionActive?.(sessionId) === false) await this.flushSession(sessionId);
+			if (sessionId !== currentSessionId && isSessionActive?.(sessionId) === false) await this.flushSession(sessionId);
 		}
 
 		const limit = activeSessionCount?.() ?? this.pending.size;
 		while (this.pending.size > limit) {
-			const oldest = this.pending.keys().next().value;
+			const oldest = [...this.pending.keys()].find((sessionId) => sessionId !== currentSessionId);
 			if (!oldest) break;
 			await this.flushSession(oldest);
+			// A failed write put the entry back: retry on a later window instead of
+			// spinning on a database that is currently rejecting writes.
+			if (this.pending.has(oldest)) break;
 		}
 	}
 
