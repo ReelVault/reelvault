@@ -20,6 +20,7 @@ import {
 	backupManifestPath,
 	cachedBackupManifestStatus,
 	inspectBackupManifest,
+	readBackupManifestSummary,
 	writeBackupManifest,
 } from "./backup-manifest.utils";
 import { backupTargetsService } from "./backup-targets/backup-targets.service";
@@ -141,6 +142,27 @@ class DatabaseBackupService {
 
 			return backups.toSorted((a, b) => b.mtimeMs - a.mtimeMs).map(({ mtimeMs: _mtimeMs, ...backup }) => backup);
 		});
+	}
+
+	/**
+	 * Latest backup for metrics: one stat and a manifest read, no checksum pass over
+	 * every retained file. Admin listings still verify in full.
+	 */
+	async getLatestBackupSummary(): Promise<{ createdAt: string; status: BackupManifestStatus } | null> {
+		await createDirectory(serverConfig.paths.backups);
+		const entries = await readdir(serverConfig.paths.backups, { withFileTypes: true });
+		let latest: { path: string; mtimeMs: number } | undefined;
+		for (const entry of entries) {
+			if (!(entry.isFile() && entry.name.endsWith(".sqlite"))) continue;
+			const path = join(serverConfig.paths.backups, entry.name);
+			const stats = await statWithTimeout(path);
+			if (!latest || stats.mtimeMs > latest.mtimeMs) latest = { path, mtimeMs: stats.mtimeMs };
+		}
+		if (!latest) return null;
+
+		const inspection = await readBackupManifestSummary(latest.path);
+
+		return { createdAt: new Date(latest.mtimeMs).toISOString(), status: inspection.status };
 	}
 
 	/**

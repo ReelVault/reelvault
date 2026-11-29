@@ -121,6 +121,30 @@ export async function writeBackupManifest(
  * Checks a backup's sidecar without modifying the backup: missing means a legacy
  * backup from before manifests, present means every recorded fact must still hold.
  */
+/**
+ * Cheap manifest read for metrics/list badges: validates the manifest and the
+ * file size, but does not hash the whole backup. Download and restore always
+ * use `inspectBackupManifest`, which verifies the checksum.
+ */
+export async function readBackupManifestSummary(backupPath: string): Promise<BackupManifestInspection> {
+	const manifestPath = backupManifestPath(backupPath);
+	if (!(await fileExists(manifestPath))) return { status: "legacy" };
+
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(await Bun.file(manifestPath).text());
+	} catch {
+		return invalid("malformed_manifest");
+	}
+	if (!isBackupManifest(parsed)) return invalid("malformed_manifest");
+	if (parsed.formatVersion !== BACKUP_MANIFEST_FORMAT_VERSION) return invalid("unsupported_format");
+
+	const stats = await statWithTimeout(backupPath);
+	if (stats.size !== parsed.sizeBytes) return invalid("size_mismatch");
+
+	return { status: "valid", manifest: parsed };
+}
+
 export async function inspectBackupManifest(backupPath: string): Promise<BackupManifestInspection> {
 	const manifestPath = backupManifestPath(backupPath);
 	if (!(await fileExists(manifestPath))) return { status: "legacy" };

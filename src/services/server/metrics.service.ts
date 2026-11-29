@@ -91,13 +91,13 @@ export const metricsService = {
 		const activeStreams = streamingManager.getActiveSessions();
 		const streamCapacity = serverConfig.stream.maxSessions;
 
-		const [libraryCount, mediaStats, metadataStats, workerRows, oldestPending, backups, playbackEventCount] = await Promise.all([
+		const [libraryCount, mediaStats, metadataStats, workerRows, oldestPending, latestBackup, playbackEventCount] = await Promise.all([
 			read("libraries", async () => await librariesRepository.count()),
 			read("media stats", async () => await adminStatsRepository.getMediaStats()),
 			read("metadata stats", async () => await adminStatsRepository.getMetadataStats()),
 			read("worker stats", async () => await workerJobRepository.getStats(), [] as WorkerItemStats[]),
 			read("oldest pending job", async () => await workerJobRepository.getOldestPendingCreatedAt()),
-			read("backups", async () => await databaseBackupService.listBackups(), []),
+			read("latest backup", async () => await databaseBackupService.getLatestBackupSummary()),
 			read("playback events", async () => await playbackEventsRepository.count()),
 		]);
 
@@ -142,7 +142,6 @@ export const metricsService = {
 			);
 		}
 
-		const latestBackup = backups?.[0];
 		if (latestBackup) {
 			const createdAt = Date.parse(latestBackup.createdAt);
 			if (Number.isFinite(createdAt)) {
@@ -150,7 +149,7 @@ export const metricsService = {
 					gauge("reelvault_last_backup_timestamp_seconds", "Creation time of the most recent database backup.", createdAt / 1000),
 					gauge("reelvault_last_backup_age_seconds", "Age of the most recent database backup.", ageSeconds(createdAt, now)),
 					gauge("reelvault_last_backup_status", "Manifest status of the most recent database backup.", 1, {
-						status: latestBackup.manifestStatus,
+						status: latestBackup.status,
 					}),
 				);
 			}

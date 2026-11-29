@@ -8,7 +8,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
-import { backupManifestPath } from "./backup-manifest.utils";
+import { backupManifestPath, readBackupManifestSummary } from "./backup-manifest.utils";
 import { databaseBackupService } from "./database-backup.service";
 
 const BACKUP_NAME_PATTERN = /^reelvault_backup_.+\.sqlite$/;
@@ -71,6 +71,27 @@ describe("DatabaseBackupService", () => {
 			expect(manifest.sha256).toMatch(SHA256_PATTERN);
 			expect(manifest.schemaVersion).toMatch(RELEASE_TAG_PATTERN);
 			expect((await databaseBackupService.listBackups()).find((item) => item.fileName === backup.fileName)?.manifestStatus).toBe("valid");
+		} finally {
+			await databaseBackupService.deleteBackup(backup.fileName);
+		}
+	});
+
+	it("reads the latest backup summary without hashing the file", async () => {
+		const backup = await databaseBackupService.createBackup();
+		const backupPath = join(serverConfig.paths.backups, backup.fileName);
+		const hashesAfterCreate = hashCalls;
+
+		try {
+			const summary = await databaseBackupService.getLatestBackupSummary();
+
+			expect(summary?.status).toBe("valid");
+			expect(hashCalls).toBe(hashesAfterCreate);
+
+			// A size that no longer matches the manifest is still caught without a checksum pass.
+			expect((await readBackupManifestSummary(backupPath)).status).toBe("valid");
+			await writeFile(backupPath, Buffer.concat([Buffer.from(await readFile(backupPath)), Buffer.from([0])]));
+			expect((await readBackupManifestSummary(backupPath)).status).toBe("invalid");
+			expect(hashCalls).toBe(hashesAfterCreate);
 		} finally {
 			await databaseBackupService.deleteBackup(backup.fileName);
 		}
