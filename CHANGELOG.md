@@ -1023,7 +1023,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Similar titles count shared actors again.** The cast was filtered by a role name that metadata providers do not send, so a shared lead actor never raised a title in the list.
 - **Similar titles no longer treat assistants and cinematographers as directors.** Any crew job containing "Director" got the full director bonus; a shared crew member now counts by how much the job says about a title, whatever the provider calls it.
 
-# v1.3.10
+# v1.4.0
 
 ### Features
 
@@ -1047,6 +1047,48 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Smart-play suggestions carry display metadata.** Next-episode suggestions include the season, episode number, episode title, series title and release year; movie suggestions include the title and year. Players can label what plays next without a second catalog lookup.
 - **Plugins can authorize and end playback.** Plugins declaring `playbackAuthorize` can refuse a session before it starts or terminate a running one; plugins can also observe pause, resume and completion events. Download and subtitle access checks now receive their own resource kind.
 - **Backup health alerts** — every new backup is verified with SQLite's quick check and its manifest, and administrators are notified once per failure window when verification fails. A backup that has gone without a verified success for twice its schedule is reported with `backup.stale` and the age of the last success; a later verified backup clears the alert. `/metrics` now exposes the backup worker's last run and last verified success.
+
+#### Query, pagination & filters
+
+- **Unified list queries** — growing lists share one page envelope with `hasMore` on every page and consistent pagination, field projection, sorting, search and facet parameters across routes. Admin lists accept typed query contracts for their filters and paging.
+- **Server-driven filter options** — catalog lists expose their available filter values and counts, and those options are refreshed when libraries change. Expensive catalog reads have their own request budget.
+- **RFC 9457 problem details** — error responses add `type`, `title`, `status`, `detail` and `instance` alongside the existing status code, error code and parameters, with validation pointers on invalid input.
+
+#### Catalog, facets & playback
+
+- **Chapters on media files** — chapters detected while a file is ingested are stored and exposed on file and playback views.
+- **Playback event retention** — a session that ends without a completion writes one idempotent stop or completion event, and older events are pruned on a configurable schedule.
+- **Per-segment playback rules** — intro, recap and credits segments can be set to auto-skip, ask or never in playback decisions.
+- **Quality profiles and downgrade reasons** — playback decisions select a LAN or WAN quality profile and report a dedicated reason when a bitrate cap forces a lower quality.
+- **Specials and Next Up rules** — a profile can keep specials apart, in season zero or hidden, and exclude series from Next Up, cap how far back it looks, or mark a series as being rewatched.
+- **Per-series episode ordering** — a series can be ordered by air date, DVD numbering, absolute numbering or a manual episode list, and that order is used by episode lists, Continue Watching and up-next suggestions.
+
+#### Watchlist & history
+
+- **Server-side watchlist and history** — watchlist and watched-history lists are filtered and sorted on the server instead of downloading a full list for local filtering.
+- **Title viewing history** — a title's history lists its recorded viewing days and play count, and an administrator can add or remove a viewing with its date.
+- **Watch-history export** — the active profile's history can be downloaded as CSV or JSON with optional date bounds.
+- **Continue Watching sorting and pins** — Continue Watching can be sorted by last played, title or addition date, titles can be pinned to the top, and paused rows can be included explicitly with their dismissal time.
+
+#### Plugins, admin & operations
+
+- **Prometheus metrics** — a metrics endpoint exposes process, stream, queue, catalog and backup series to administrators or a configured bearer token.
+- **Pre-major readiness checklist** — a read-only admin report summarizes backups, active streams and recorded viewing days before a major version change.
+- **Worker failure details** — admin worker operations expose the failing job's stable code and a short failure detail instead of a generic error.
+- **Announcement banner settings** — administrators can configure a dismissible announcement with a link, including relative links.
+- **Restore preview and path remap** — administrators can preview a backup before restoring it and remap library paths from that backup during the restore.
+- **Orphan sidecar management** — orphan NFO, subtitle and artwork sidecars can be listed, exported, moved into a library folder or deleted, with moves confined to active library roots.
+- **Sidecar rebuild and save** — managed NFO documents can be rebuilt for a library or selected titles, or saved for one title on demand, with a dry run, `.bak` backups and a no-overwrite mode.
+- **Incremental scans and scan summaries** — scans can run in an incremental mode that reports analyzed, changed, skipped and failed files, and scan operations persist their phase and counters.
+
+#### Downloads
+
+- **Automatic download cleanup** — watched downloads can be deleted after a configured delay, with a preview of the affected items; pinned downloads are kept.
+- **Smart series downloads** — a server-owned planner queues the first unwatched episodes of a series in order with progress reporting.
+
+#### Notifications
+
+- **Notification categories and digests** — profiles can choose notification categories, quiet hours and delivery limits, and bulk events are coalesced into digest notifications instead of being sent one by one.
 
 ### Fixes
 
@@ -1082,6 +1124,24 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Switching profiles cannot serve the previous profile's cached progress.** Profile-scoped responses are keyed by the resolved profile as well as the session, so the new profile gets its own saved positions.
 - **A series' saved audio and subtitle languages win over the profile default.** A language chosen for a title now carries to its next episodes even when the profile sets a different language; clearing the saved choice restores the profile language.
 
+#### Query, pagination & catalog
+
+- **Conflicting pagination modes are refused** — a cursor combined with a page beyond the first is rejected instead of being silently ignored, while a cursor with the first page remains valid.
+- **Profile-scoped filters need a profile** — catalog filters such as watched status, personal rating, watchlist and last-watched dates are refused with a validation error when no profile is selected, instead of returning an unfiltered catalog.
+- **Expensive catalog reads are rate-limited** — filter-option and facet requests have a dedicated per-route budget and report when to retry instead of running without limit.
+- **Resolution buckets agree with filter options** — resolution filters use the same buckets as the catalog options, and changing a library refreshes the cached options.
+
+#### History & playback
+
+- **Date-only history bounds include the whole day** — a history range given as dates no longer cuts off at the start of the end day.
+- **Manual viewing entries are idempotent** — adding the same viewing again on the same UTC day leaves one history row and one audit entry, while a rewatch on a later day is recorded separately.
+
+#### Security & data safety
+
+- **Sidecar moves cannot escape the library** — moving an orphan sidecar resolves symlinks against the active library roots and refuses a target outside them.
+
 ### Performance
 
 - **Faster Discover cold start** — a 50,000-title catalog with cold caches now serves **6.1 → 8.1 req/s** at c=1, with p50 **165.7 → 124.44 ms** and p95 **172.42 → 130.63 ms**.
+- **Indexed 1.4.0 queries** — new indexes back the catalog, media-file and history filters and sorts, so the exposed filters resolve through index lookups instead of scanning the table.
+- **Cheaper backup listings** — manifest verification results are reused when backups are listed, so a listing no longer rechecks every backup file.
