@@ -70,6 +70,15 @@ const MetadataFacetsQuerySchema = t.Composite([
 	}),
 ]);
 
+/**
+ * `unwatchedFirst` is a sort modifier, not a filter: the watched-status filter
+ * hides watched titles instead of ordering them behind the unwatched ones.
+ */
+const MetadataListQuerySchema = t.Composite([
+	cursorListQuerySchema({ filters: MetadataFiltersSchema, sorting: MetadataSortingSchema }),
+	t.Object({ unwatchedFirst: t.Optional(t.Boolean()) }),
+]);
+
 export const metadataRoutes = new Elysia({
 	prefix: "/metadata",
 	tags: ["Metadata"],
@@ -89,7 +98,7 @@ export const metadataRoutes = new Elysia({
 	})
 	.guard({ auth: true })
 	.get("/", async ({ query, profile }) => await metadataService.getAll(query, profile?.id), {
-		query: cursorListQuerySchema({ filters: MetadataFiltersSchema, sorting: MetadataSortingSchema }),
+		query: MetadataListQuerySchema,
 		response: { ...ROUTE_ERRORS.AUTH, 200: "metadata.paginated.schema" },
 		...cached({ maxAge: 60, private: true }),
 		detail: {

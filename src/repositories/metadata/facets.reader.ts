@@ -1,8 +1,10 @@
 import type { FacetBucket, FacetResult, FacetResults } from "@reelvault/sdk/common";
-import { and, eq, type SQL, sql } from "drizzle-orm";
+import { and, eq, isNotNull, ne, type SQL, sql } from "drizzle-orm";
+import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { buildWhereConditions } from "@/integrations/drizzle-orm/query/parsing/query.parser";
+import { resolutionBucketExpression } from "@/repositories/media-files/filters.utils";
 import {
 	buildUserRatingFilter,
 	buildWatchedStatusFilter,
@@ -12,7 +14,20 @@ import {
 import { applyGenreMode } from "./queries.reader";
 
 /** Facets the metadata catalog can count. The first six are the defaults of `GET /v1/metadata/facets`. */
-export const METADATA_FACET_NAMES = ["genre", "decade", "library", "watched", "rating", "hasPoster", "year", "type", "status"] as const;
+export const METADATA_FACET_NAMES = [
+	"genre",
+	"decade",
+	"library",
+	"watched",
+	"rating",
+	"hasPoster",
+	"year",
+	"type",
+	"status",
+	"resolution",
+	"subtitleLanguage",
+	"audioLanguage",
+] as const;
 
 export type MetadataFacetName = (typeof METADATA_FACET_NAMES)[number];
 
@@ -28,6 +43,10 @@ const FACET_OWN_FILTERS: Record<MetadataFacetName, ReadonlyArray<keyof MetadataR
 	year: ["yearFrom", "yearTo"],
 	type: ["type"],
 	status: ["status", "statuses"],
+	// Stream-derived facets have no catalog filter yet; every supplied filter applies to them.
+	resolution: [],
+	subtitleLanguage: [],
+	audioLanguage: [],
 };
 
 interface FacetRow {
@@ -106,6 +125,33 @@ async function expressionFacet(expression: SQL, where: SQL | undefined): Promise
 		.from(schema.metadata)
 		.where(and(where, sql`${expression} is not null`))
 		.groupBy(expression);
+
+	return toFacetResult(rows);
+}
+
+type StreamTable = SQLiteTable & { mediaFileId: SQLiteColumn };
+
+/**
+ * Distinct-title counts over a per-file stream table. Each bucket is counted once
+ * per title, so a title with several files in one bucket does not inflate it.
+ */
+async function streamFacet(
+	table: StreamTable,
+	value: SQL<string>,
+	where: SQL | undefined,
+	nonEmptyColumn?: SQLiteColumn,
+): Promise<FacetResult> {
+	const conditions = [where];
+	if (nonEmptyColumn) conditions.push(isNotNull(nonEmptyColumn), ne(nonEmptyColumn, ""));
+
+	const rows = await databaseFactory
+		.getClient()
+		.select({ value, count: sql<number>`count(distinct ${schema.metadata.id})` })
+		.from(table)
+		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, table.mediaFileId))
+		.innerJoin(schema.metadata, eq(schema.metadata.id, schema.mediaFiles.metadataId))
+		.where(and(...conditions))
+		.groupBy(value);
 
 	return toFacetResult(rows);
 }
@@ -224,6 +270,17 @@ async function readFacet(
 			return await typeFacet(where);
 		case "status":
 			return await statusFacet(where);
+		case "resolution":
+			return await streamFacet(schema.mediaFileVideoStreams, resolutionBucketExpression(schema.mediaFileVideoStreams.height), where);
+		case "subtitleLanguage":
+			return await streamFacet(schema.subtitles, sql<string>`lower(${schema.subtitles.language})`, where, schema.subtitles.language);
+		case "audioLanguage":
+			return await streamFacet(
+				schema.mediaFileAudioStreams,
+				sql<string>`lower(${schema.mediaFileAudioStreams.language})`,
+				where,
+				schema.mediaFileAudioStreams.language,
+			);
 		default:
 			return {};
 	}

@@ -57,6 +57,9 @@ interface FacetBody {
 	year?: FacetResult;
 	type?: FacetResult;
 	status?: FacetResult;
+	resolution?: FacetResult;
+	subtitleLanguage?: FacetResult;
+	audioLanguage?: FacetResult;
 	code?: string;
 	params?: Record<string, string>;
 }
@@ -166,6 +169,54 @@ async function seedProfilesAndCatalog(): Promise<void> {
 		{ profileId: "profile-1", metadataId: "m-2", rating: 0 },
 		{ profileId: "profile-2", metadataId: "m-3", rating: 1 },
 	]);
+}
+
+/** Stream data only the new facets read; the default-facet tests keep their original four titles. */
+async function seedStreams(): Promise<void> {
+	await insertMetadata(client(), [
+		{
+			id: "m-5",
+			stableKey: "epsilon",
+			title: "Epsilon",
+			type: "movie",
+			releaseDate: "2022-05-01",
+			hasPoster: true,
+			latestMediaCreatedAt: new Date("2024-01-05T00:00:00.000Z"),
+		},
+	]);
+	await client().insert(schema.movies).values({ id: "movie-5", stableKey: "epsilon", metadataId: "m-5" });
+	await insertMediaFiles(client(), [
+		{ id: "f-5", libraryId: "lib-1", metadataId: "m-5", movieId: "movie-5", filePath: "/films/epsilon.mkv", fileName: "epsilon.mkv" },
+	]);
+	await client()
+		.insert(schema.mediaFileVideoStreams)
+		.values([
+			{ mediaFileId: "f-1", index: 0, codecName: "h264", width: 1920, height: 1080 },
+			{ mediaFileId: "f-2", index: 0, codecName: "h264", width: 1280, height: 720 },
+			{ mediaFileId: "f-3", index: 0, codecName: "hevc", width: 3840, height: 2160 },
+			{ mediaFileId: "f-4", index: 0, codecName: "h264", width: 854, height: 480 },
+			{ mediaFileId: "f-5", index: 0, codecName: "h264", width: 640, height: 360 },
+		]);
+	await client()
+		.insert(schema.mediaFileAudioStreams)
+		.values([
+			{ mediaFileId: "f-1", index: 0, codecName: "aac", channels: 2, language: "en" },
+			{ mediaFileId: "f-2", index: 0, codecName: "aac", channels: 2, language: "pl" },
+			{ mediaFileId: "f-3", index: 0, codecName: "aac", channels: 6, language: "en" },
+			{ mediaFileId: "f-3", index: 1, codecName: "aac", channels: 2, language: "de" },
+			{ mediaFileId: "f-4", index: 0, codecName: "aac", channels: 2, language: "de" },
+			{ mediaFileId: "f-5", index: 0, codecName: "aac", channels: 2, language: "fr" },
+		]);
+	await client()
+		.insert(schema.subtitles)
+		.values([
+			{ mediaFileId: "f-1", language: "en", format: "srt", type: "external", filePath: "/films/alpha.en.srt" },
+			{ mediaFileId: "f-1", language: "PL", format: "srt", type: "external", filePath: "/films/alpha.pl.srt" },
+			{ mediaFileId: "f-2", language: "pl", format: "srt", type: "external", filePath: "/archives/beta.pl.srt" },
+			{ mediaFileId: "f-3", language: "en", format: "srt", type: "external", filePath: "/films/gamma.en.srt" },
+			{ mediaFileId: "f-4", language: "de", format: "srt", type: "external", filePath: "/archives/delta.de.srt" },
+			{ mediaFileId: "f-4", language: "fr", format: "srt", type: "external", filePath: "/archives/delta.fr.srt" },
+		]);
 }
 
 test("GET /v1/metadata/facets counts all default facets for the seeded catalog", async () => {
@@ -318,6 +369,82 @@ test("GET /v1/metadata/facets refuses an anonymous caller", async () => {
 
 	expect(response.status).toBe(401);
 	expect(((await response.json()) as FacetBody).code).toBe("auth.session_invalid");
+});
+
+test("resolution buckets count distinct titles by video-stream height", async () => {
+	signIn();
+	await seedProfilesAndCatalog();
+	await seedStreams();
+
+	const { status, body } = await get("/v1/metadata/facets?facets=resolution", "profile-1");
+
+	expect(status).toBe(200);
+	expect(Value.Check(FacetResultsSchema, body)).toBe(true);
+	expect(body.resolution).toMatchObject({
+		"480p": { value: "480p", count: 1 },
+		"720p": { value: "720p", count: 1 },
+		"1080p": { value: "1080p", count: 1 },
+		"2160p": { value: "2160p", count: 1 },
+		other: { value: "other", count: 1 },
+	});
+	expect(Object.keys(body.resolution ?? {})).toHaveLength(5);
+});
+
+test("subtitle and audio language facets count pairs of languages per title", async () => {
+	signIn();
+	await seedProfilesAndCatalog();
+	await seedStreams();
+
+	const { status, body } = await get("/v1/metadata/facets?facets=subtitleLanguage,audioLanguage", "profile-1");
+
+	expect(status).toBe(200);
+	expect(body.subtitleLanguage).toMatchObject({ en: { count: 2 }, pl: { count: 2 }, de: { count: 1 }, fr: { count: 1 } });
+	expect(body.audioLanguage).toMatchObject({ en: { count: 2 }, de: { count: 2 }, pl: { count: 1 }, fr: { count: 1 } });
+});
+
+test("new facets drop their own selection but keep the other filters", async () => {
+	signIn();
+	await seedProfilesAndCatalog();
+	await seedStreams();
+
+	const sameFacet = await get("/v1/metadata/facets?facets=genre&genreIds=g-action", "profile-1");
+	const otherFilter = await get("/v1/metadata/facets?facets=resolution&hasPoster=true", "profile-1");
+	const watched = await get("/v1/metadata/facets?facets=watched,resolution&watchedStatus=watched", "profile-1");
+
+	expect(sameFacet.body.genre).toMatchObject({ "g-action": { count: 3 }, "g-drama": { count: 2 } });
+	expect(Object.keys(otherFilter.body.resolution ?? {}).toSorted()).toEqual(["1080p", "2160p", "other"]);
+	expect(otherFilter.body.resolution).toMatchObject({ "1080p": { count: 1 }, "2160p": { count: 1 }, other: { count: 1 } });
+	// The watched facet ignores its own filter; resolution still sees it.
+	expect(watched.body.watched).toMatchObject({ watched: { count: 1 }, in_progress: { count: 1 }, unwatched: { count: 3 } });
+	expect(watched.body.resolution).toMatchObject({ "1080p": { count: 1 } });
+	expect(Object.keys(watched.body.resolution ?? {})).toEqual(["1080p"]);
+});
+
+test("watched and language facets stay isolated between two profiles", async () => {
+	signIn();
+	await seedProfilesAndCatalog();
+	await seedStreams();
+
+	const first = await get("/v1/metadata/facets?facets=watched,audioLanguage", "profile-1");
+	const second = await get("/v1/metadata/facets?facets=watched,audioLanguage", "profile-2");
+
+	expect(first.body.watched).toMatchObject({ watched: { count: 1 }, in_progress: { count: 1 }, unwatched: { count: 3 } });
+	expect(second.body.watched).toMatchObject({ watched: { count: 1 }, unwatched: { count: 4 } });
+	expect(second.body.audioLanguage).toEqual(first.body.audioLanguage);
+});
+
+test("GET /v1/metadata/facets rejects an unknown facet next to the stream names", async () => {
+	signIn();
+	await seedProfilesAndCatalog();
+
+	const accepted = await get("/v1/metadata/facets?facets=resolution,subtitleLanguage,audioLanguage", "profile-1");
+	const rejected = await get("/v1/metadata/facets?facets=resolution,videoQuality", "profile-1");
+
+	expect(accepted.status).toBe(200);
+	expect(Object.keys(accepted.body).toSorted()).toEqual(["audioLanguage", "resolution", "subtitleLanguage"]);
+	expect(rejected.status).toBe(400);
+	expect(rejected.body.code).toBe("validation.invalid_facet");
+	expect(rejected.body.params).toEqual({ facet: "videoQuality" });
 });
 
 test("catalog invalidation flushes a cached facet body", async () => {

@@ -88,8 +88,13 @@ export async function searchGlobal(query: string, limit = 6) {
 	});
 }
 
+type CatalogListQuery<F extends string> = CursorPaginationQuery &
+	FieldsQuery<F> &
+	MetadataFilters &
+	MetadataSorting & { unwatchedFirst?: boolean | undefined };
+
 export async function getAll<F extends string>(
-	query?: CursorPaginationQuery & FieldsQuery<F> & MetadataFilters & MetadataSorting,
+	query?: CatalogListQuery<F>,
 	viewerProfileId?: string,
 ): Promise<CursorPaginatedResponse<SelectFields<MetadataWithRelation, F>>> {
 	return await runSafely(metadataLog, "getAll", async () => {

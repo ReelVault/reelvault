@@ -66,6 +66,11 @@ async function seedProfilesAndHistory(): Promise<void> {
 		{ id: "h1", profileId: "p1", mediaFileId: "f-1", watchedAt: new Date(5_000_000), isFullWatch: true },
 		{ id: "h2", profileId: "p2", mediaFileId: "f-2", watchedAt: new Date(6_000_000), isFullWatch: true },
 	]);
+	await client.insert(schema.playbackProgress).values([
+		{ profileId: "p1", mediaFileId: "f-1", position: 100, duration: 100, completed: true },
+		{ profileId: "p1", mediaFileId: "f-2", position: 30, duration: 100, completed: false },
+		{ profileId: "p2", mediaFileId: "f-2", position: 100, duration: 100, completed: true },
+	]);
 }
 
 describe("getAll profile-scoped catalog filters", () => {
@@ -94,6 +99,16 @@ describe("getAll profile-scoped catalog filters", () => {
 				code: "catalog.profile_required",
 			});
 		}
+	});
+
+	test("unwatchedFirst keeps watched titles but orders the viewer's unwatched ones first", async () => {
+		await seedProfilesAndHistory();
+
+		const first = await getAll({ limit: 10, unwatchedFirst: true }, "p1");
+		const second = await getAll({ limit: 10, unwatchedFirst: true }, "p2");
+
+		expect(first.data.map((row) => row.id)).toEqual(["m-2020", "m-1990", "m-1999"]);
+		expect(second.data.map((row) => row.id)).toEqual(["m-1990", "m-2020", "m-1999"]);
 	});
 
 	test("keeps unscoped filters usable without a profile", async () => {

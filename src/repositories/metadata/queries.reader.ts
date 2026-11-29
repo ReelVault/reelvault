@@ -38,6 +38,7 @@ import { findFirstProviderLinkFor } from "@/integrations/drizzle-orm/utils/provi
 import { defineFindByIdForRead } from "@/repositories/find-by-id-for-read.utils";
 import {
 	buildCollectionOrderBy,
+	buildWatchedStatusFilter,
 	lastWatchedAtSql,
 	type MetadataRepositoryFilters,
 	metadataQueryMap,
@@ -178,28 +179,42 @@ export function applyGenreMode(filters: MetadataRepositoryFilters | undefined): 
 	return { ...filters, genreIds: { ids: filters.genreIds, mode: "all" }, genreMode: undefined };
 }
 
+/** A list request may put the active profile's unwatched titles before its watched ones. */
+export type MetadataListQuery<F extends string = string> = CursorPaginationQuery &
+	FieldsQuery<F> &
+	MetadataRepositoryFilters &
+	MetadataSorting & { unwatchedFirst?: boolean | undefined };
+
 /** ORDER BY for offset and cursor pages; both share the keyset order for createdAt. */
 function resolveOrderBy(
 	usesCreatedAtCursorOrder: boolean,
 	sorting: MetadataSorting | undefined,
 	collectionIds: string | undefined,
 	viewerProfileId: string | undefined,
+	unwatchedProfileId: string | undefined,
 ): SQL | undefined {
-	if (usesCreatedAtCursorOrder) return sql`${desc(schema.metadata.createdAt)}, ${desc(schema.metadata.id)}`;
-	if (sorting?.sortBy === "collectionOrder") return buildCollectionOrderBy(collectionIds, sorting.sortOrder ?? "asc");
+	let ordered: SQL | undefined;
+	if (usesCreatedAtCursorOrder) {
+		ordered = sql`${desc(schema.metadata.createdAt)}, ${desc(schema.metadata.id)}`;
+	} else if (sorting?.sortBy === "collectionOrder") {
+		ordered = buildCollectionOrderBy(collectionIds, sorting.sortOrder ?? "asc");
+	} else {
+		let orderMap = metadataQueryMap.orderBy;
+		if (viewerProfileId) orderMap = { ...metadataQueryMap.orderBy, lastWatchedAt: lastWatchedAtSql(viewerProfileId) };
 
-	let orderMap = metadataQueryMap.orderBy;
-	if (viewerProfileId) orderMap = { ...metadataQueryMap.orderBy, lastWatchedAt: lastWatchedAtSql(viewerProfileId) };
+		const baseOrderBy = buildOrderBy(sorting, orderMap, metadataQueryMap.defaults);
+		// Tiebreaker keeps offset pagination deterministic for non-unique keys.
+		if (baseOrderBy) ordered = withTiebreaker(baseOrderBy, schema.metadata.id, resolveSortOrder(sorting, metadataQueryMap.defaults));
+	}
+	if (!ordered) return undefined;
+	if (!unwatchedProfileId) return ordered;
 
-	const baseOrderBy = buildOrderBy(sorting, orderMap, metadataQueryMap.defaults);
-	if (!baseOrderBy) return undefined;
-
-	// Tiebreaker keeps offset pagination deterministic for non-unique keys.
-	return withTiebreaker(baseOrderBy, schema.metadata.id, resolveSortOrder(sorting, metadataQueryMap.defaults));
+	const unwatched = buildWatchedStatusFilter({ profileId: unwatchedProfileId, status: "unwatched" });
+	return unwatched ? sql`case when ${unwatched} then 0 else 1 end, ${ordered}` : ordered;
 }
 
 export async function findPage<F extends string>(
-	query?: CursorPaginationQuery & FieldsQuery<F> & MetadataRepositoryFilters & MetadataSorting,
+	query?: MetadataListQuery<F>,
 ): Promise<CursorPaginatedResponse<SelectFields<MetadataWithRelation, F>>> {
 	const { pagination, fields, sorting, filters: rawFilters } = parseWithFilters<F, MetadataRepositoryFilters, MetadataSorting>(query);
 	const filters = applyGenreMode(rawFilters);
@@ -207,7 +222,8 @@ export async function findPage<F extends string>(
 	// Descending createdAt is the one ordering the keyset cursor serves. A page
 	// numbered request without a cursor still uses offset paging, otherwise page
 	// 2 and later would keep repeating the first page.
-	const usesCreatedAtCursorOrder = usesCreatedAtCursorOrdering(query, sorting);
+	const unwatchedProfileId = query?.unwatchedFirst === true ? filters?.viewerProfileId : undefined;
+	const usesCreatedAtCursorOrder = !unwatchedProfileId && usesCreatedAtCursorOrdering(query, sorting);
 	const cursorMode = usesCreatedAtCursorOrder && (query?.cursor !== undefined || pagination.page <= 1);
 
 	const cursor = decodeCursorFor(query?.cursor, cursorMode, "Pagination cursor requires descending createdAt sorting");
@@ -217,7 +233,7 @@ export async function findPage<F extends string>(
 		combinedWhere = where ? and(where, cursorWhere) : cursorWhere;
 	}
 
-	const orderBy = resolveOrderBy(usesCreatedAtCursorOrder, sorting, filters?.collectionIds, filters?.viewerProfileId);
+	const orderBy = resolveOrderBy(usesCreatedAtCursorOrder, sorting, filters?.collectionIds, filters?.viewerProfileId, unwatchedProfileId);
 
 	const requiredFields: Array<keyof typeof metadataColumns> | undefined = cursorMode ? ["createdAt"] : undefined;
 	const findManyArgs = {
