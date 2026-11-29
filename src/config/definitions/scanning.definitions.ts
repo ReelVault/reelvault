@@ -2,7 +2,13 @@ import { SystemSettingsCreator } from "@/config/system-settings.utils";
 
 const creator = SystemSettingsCreator("scanning");
 
+export const SCAN_MODE_OPTIONS = ["full", "incremental"] as const;
+export type ScanMode = (typeof SCAN_MODE_OPTIONS)[number];
+
 export const SCANNING_SETTINGS_DEFINITIONS = {
+	// Full re-probes every file on each scan; incremental re-probes only new
+	// files and files whose size or mtime drifted. Unset keeps the full scan.
+	"scanning.scanMode": creator.enum("scanning.scanMode", [...SCAN_MODE_OPTIONS], "full"),
 	"scanning.autoWatcherEnabled": creator.boolean("scanning.autoWatcherEnabled", true),
 	"scanning.autoWatcherDelaySeconds": creator.number("scanning.autoWatcherDelaySeconds", 2, 600, 30),
 	"scanning.autoWatcherCooldownSeconds": creator.number("scanning.autoWatcherCooldownSeconds", 0, 3600, 120),

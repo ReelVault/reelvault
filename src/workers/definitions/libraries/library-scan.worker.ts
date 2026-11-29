@@ -1,4 +1,5 @@
 import type { LibraryWithRelations } from "@reelvault/sdk/common";
+import type { ScanMode } from "@/config/definitions/scanning.definitions";
 import { serverConfig } from "@/config/server/server.config";
 import { LIBRARY_SCAN_PRIORITY, MINUTE } from "@/config/server/server.constants";
 import { LIBRARY_SCAN_WORKER_ID } from "@/config/worker-ids.utils";
@@ -42,6 +43,8 @@ export interface LibraryScanResults {
 	removedFiles: number;
 	failedFiles: number;
 	analyzedFiles: number;
+	/** Server-computed scan outcome; clients read these counts instead of deriving them. */
+	summary: { total: number; analyzed: number; changed: number; skipped: number };
 }
 
 export interface LibraryScanSchedule {
@@ -56,7 +59,15 @@ export interface LibraryScanTaskDependencies {
 		type: "movie" | "tv_show",
 		paths: string[],
 		signal?: AbortSignal,
-	): Promise<{ filePaths: string[]; newFilePaths: string[]; changedMediaFileIds: string[]; removedFilePaths: string[] }>;
+	): Promise<{
+		filePaths: string[];
+		newFilePaths: string[];
+		changedMediaFileIds: string[];
+		unchangedFilePaths: string[];
+		removedFilePaths: string[];
+	}>;
+	/** Live scan mode (default: the `scanning.scanMode` setting). */
+	getScanMode(): ScanMode;
 	enqueueMediaFileIngest(data: MediaFileIngestData, options?: TaskSchedulingOptions): Promise<{ id: string }>;
 	enqueueMediaFileRefresh(mediaFileId: string, options?: TaskSchedulingOptions): Promise<unknown>;
 	/** Optional batched variants — used preferentially to avoid one INSERT per file. */
@@ -89,6 +100,7 @@ export interface LibraryScanTaskDependencies {
 const defaultDependencies: LibraryScanTaskDependencies = {
 	findLibrary: (libraryId) => librariesRepository.findWithPaths(libraryId),
 	scanPaths: (libraryId, type, paths, signal) => scannerService.scanPaths(libraryId, type, paths, signal),
+	getScanMode: () => serverConfig.scanning.scanMode,
 	enqueueMediaFileIngest: (data, options) => enqueueMediaFileIngest(data, options ?? {}),
 	enqueueMediaFileRefresh: (mediaFileId, options) => mediaFileRefreshService.queue(mediaFileId, options),
 	enqueueMediaFileIngestBatch: (entries, options) => enqueueManyMediaFileIngest(entries, options ?? {}),
@@ -157,13 +169,17 @@ interface ScanEnqueueState {
 	operationId: string;
 	pathsSignature: string;
 	scannedFiles: number;
+	filePaths: string[];
 	newFilePaths: string[];
 	changedMediaFileIds: string[];
+	unchangedFilePaths: string[];
 	removedFilePaths: string[];
 	ingestCursor: number;
 	refreshCursor: number;
 	/** Shared with the task so a terminal phase carries the last persisted counters. */
 	progress: ScanProgress;
+	/** Actual enqueue workload of this mode — the denominator for enqueue progress. */
+	progressTotal: number;
 }
 
 interface ScanWork {
@@ -177,6 +193,10 @@ interface IngestScope {
 	taskScheduling: TaskSchedulingOptions;
 	context: ApplicationContext;
 	dependencies: LibraryScanTaskDependencies;
+}
+
+interface RefreshScope extends IngestScope {
+	targets: string[];
 }
 
 interface ChunkPlan<T> {
@@ -249,12 +269,15 @@ async function resolveScanWorkload(
 		operationId,
 		pathsSignature,
 		scannedFiles: totalFiles,
+		filePaths: scanResult.filePaths,
 		newFilePaths: scanResult.newFilePaths,
 		changedMediaFileIds: scanResult.changedMediaFileIds,
+		unchangedFilePaths: scanResult.unchangedFilePaths,
 		removedFilePaths: scanResult.removedFilePaths,
 		ingestCursor: 0,
 		refreshCursor: 0,
 		progress,
+		progressTotal: 0,
 	};
 }
 
@@ -294,7 +317,7 @@ async function persistScanCursors(
  * total yet, so a scan reports nothing until its enqueue phase starts.
  */
 async function reportEnqueueProgress(state: ScanEnqueueState, context: ApplicationContext): Promise<void> {
-	const total = state.newFilePaths.length + state.changedMediaFileIds.length;
+	const total = state.progressTotal;
 	if (total === 0) return;
 
 	const done = state.ingestCursor + state.refreshCursor;
@@ -329,6 +352,7 @@ async function enqueueIngestWork(
 	data: LibraryScanData,
 	libraryType: "movie" | "tv_show",
 	scope: IngestScope,
+	targets: string[],
 ): Promise<void> {
 	const { taskScheduling, context, dependencies } = scope;
 	const enqueueBatch = dependencies.enqueueMediaFileIngestBatch?.bind(dependencies);
@@ -342,7 +366,7 @@ async function enqueueIngestWork(
 	}
 	await enqueueInChunks(
 		{
-			items: state.newFilePaths,
+			items: targets,
 			cursor: state.ingestCursor,
 			setCursor: (cursor) => {
 				state.ingestCursor = cursor;
@@ -356,17 +380,12 @@ async function enqueueIngestWork(
 }
 
 /** Enqueues technical-refresh work for changed files, mirroring the ingest batching. */
-async function enqueueRefreshWork(
-	state: ScanEnqueueState,
-	data: LibraryScanData,
-	taskScheduling: TaskSchedulingOptions,
-	context: ApplicationContext,
-	dependencies: LibraryScanTaskDependencies,
-): Promise<void> {
+async function enqueueRefreshWork(state: ScanEnqueueState, data: LibraryScanData, scope: RefreshScope): Promise<void> {
+	const { taskScheduling, context, dependencies, targets } = scope;
 	const enqueueBatch = dependencies.enqueueMediaFileRefreshBatch?.bind(dependencies);
 	await enqueueInChunks(
 		{
-			items: state.changedMediaFileIds,
+			items: targets,
 			cursor: state.refreshCursor,
 			setCursor: (cursor) => {
 				state.refreshCursor = cursor;
@@ -407,9 +426,16 @@ async function runScanLibraryTask(
 			dependencies,
 			progress,
 		);
+		const mode = dependencies.getScanMode();
+		// A full scan re-probes every discovered file; an incremental scan relies on
+		// the size/mtime diff and re-probes only new and changed files.
+		const isFull = mode === "full";
+		const ingestTargets = isFull ? state.filePaths : state.newFilePaths;
+		const refreshTargets = isFull ? [] : state.changedMediaFileIds;
+		state.progressTotal = ingestTargets.length + refreshTargets.length;
 		// awaits: sequential — the enqueue steps run in order; the digest is reported only after the checkpoint is cleared
-		await enqueueIngestWork(state, data, libraryType, { taskScheduling, context, dependencies });
-		await enqueueRefreshWork(state, data, taskScheduling, context, dependencies);
+		await enqueueIngestWork(state, data, libraryType, { taskScheduling, context, dependencies }, ingestTargets);
+		await enqueueRefreshWork(state, data, { taskScheduling, context, dependencies, targets: refreshTargets });
 
 		// Everything enqueued — the checkpoint has served its purpose.
 		await dependencies.deleteCheckpoint(data.libraryId);
@@ -422,6 +448,13 @@ async function runScanLibraryTask(
 		});
 		dependencies.emitScanCompleted({ libraryId: data.libraryId, scanId: operationId, errors: 0, correlationId: operationId });
 		dependencies.notifyScanCompleted({ libraryId: data.libraryId, libraryTitle: library.name });
+		const changed = state.newFilePaths.length + state.changedMediaFileIds.length;
+		const summary = {
+			total: state.scannedFiles,
+			analyzed: isFull ? state.scannedFiles : changed,
+			changed,
+			skipped: isFull ? 0 : state.unchangedFilePaths.length,
+		};
 		const result = {
 			libraryId: data.libraryId,
 			scannedFiles: state.scannedFiles,
@@ -430,11 +463,13 @@ async function runScanLibraryTask(
 			removedFiles: state.removedFilePaths.length,
 			failedFiles: progress.failedFiles,
 			analyzedFiles: progress.analyzedFiles,
+			summary,
 		};
 		context.logger?.info("Library scan tasks queued", {
 			...result,
-			queuedIngestTasks: state.newFilePaths.length,
-			queuedRefreshTasks: state.changedMediaFileIds.length,
+			scanMode: mode,
+			queuedIngestTasks: ingestTargets.length,
+			queuedRefreshTasks: refreshTargets.length,
 		});
 
 		return result;

@@ -131,7 +131,7 @@ describe("ScannerService.scanPaths against the library rows", () => {
 
 		const result = await scannerService.scanPaths(libraryId, "movie", []);
 
-		expect(result).toEqual({ filePaths: [], newFilePaths: [], changedMediaFileIds: [], removedFilePaths: [] });
+		expect(result).toEqual({ filePaths: [], newFilePaths: [], changedMediaFileIds: [], unchangedFilePaths: [], removedFilePaths: [] });
 		expect(await remainingMediaIds(client, libraryId)).toEqual([mediaFileId]);
 	});
 
@@ -148,6 +148,7 @@ describe("ScannerService.scanPaths against the library rows", () => {
 		expect(result.filePaths.toSorted()).toEqual([knownFile, newFile].toSorted());
 		expect(result.newFilePaths).toEqual([newFile]);
 		expect(result.changedMediaFileIds).toEqual([]);
+		expect(result.unchangedFilePaths).toEqual([knownFile]);
 		expect(result.removedFilePaths).toEqual([]);
 		expect(await remainingMediaIds(client, libraryId)).toEqual([knownId, outsideId].toSorted());
 	});

@@ -37,6 +37,9 @@ export const libraryConfig = {
 
 	/** Library Scanner & FFprobe Concurrency */
 	scanning: {
+		get scanMode() {
+			return systemSettingsStore.get("scanning.scanMode");
+		},
 		get pathScanTimeoutMs() {
 			return systemSettingsStore.get("scanning.pathScanTimeoutMs");
 		},

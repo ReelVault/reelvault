@@ -31,6 +31,8 @@ export interface LibraryScanResult {
 	newFilePaths: string[];
 	/** Media-file ids whose file changed on disk (size/mtime) — re-probed during the scan. */
 	changedMediaFileIds: string[];
+	/** On-disk paths whose row still matches size and mtime — the incremental scan skips these. */
+	unchangedFilePaths: string[];
 	/** Files the scan actually removed from the library (empty when removals were skipped). */
 	removedFilePaths: string[];
 }

@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { LibraryWithRelations } from "@reelvault/sdk/common";
+import { serverConfig } from "@/config/server/server.config";
 import { LIBRARY_SCAN_PRIORITY } from "@/config/server/server.constants";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { ScanCheckpoint } from "@/repositories/scan-state.repository";
 import type { ScanProgress } from "@/repositories/worker-operation/scan-progress.types";
@@ -24,7 +26,14 @@ interface TestHarness {
 }
 
 function createHarness(options?: {
-	scanResult?: { filePaths: string[]; newFilePaths: string[]; changedMediaFileIds: string[]; removedFilePaths: string[] };
+	scanResult?: {
+		filePaths: string[];
+		newFilePaths: string[];
+		changedMediaFileIds: string[];
+		unchangedFilePaths?: string[];
+		removedFilePaths: string[];
+	};
+	mode?: "full" | "incremental";
 	failIngestAt?: number;
 	failedFileCount?: number;
 }): TestHarness {
@@ -51,9 +60,11 @@ function createHarness(options?: {
 		findLibrary: () => Promise.resolve(library),
 		scanPaths: (_libraryId, type, paths) => {
 			events.push(`scan:${type}:${paths.join(",")}`);
+			const scanResult = options?.scanResult ?? { filePaths: [], newFilePaths: [], changedMediaFileIds: [], removedFilePaths: [] };
 
-			return Promise.resolve(options?.scanResult ?? { filePaths: [], newFilePaths: [], changedMediaFileIds: [], removedFilePaths: [] });
+			return Promise.resolve({ ...scanResult, unchangedFilePaths: scanResult.unchangedFilePaths ?? [] });
 		},
+		getScanMode: () => options?.mode ?? "full",
 		enqueueMediaFileIngest: (data) => {
 			ingestCalls += 1;
 			if (options?.failIngestAt !== undefined && ingestCalls > options.failIngestAt) {
@@ -100,6 +111,7 @@ function createHarness(options?: {
 
 afterEach(() => {
 	restoreWorkerRuntime();
+	systemSettingsStore.clearRuntimeValues();
 });
 
 describe("library scan queue priority", () => {
@@ -136,6 +148,7 @@ describe("library scan application task", () => {
 			removedFiles: 0,
 			failedFiles: 0,
 			analyzedFiles: 0,
+			summary: { total: 0, analyzed: 0, changed: 0, skipped: 0 },
 		});
 
 		expect(events).toEqual([
@@ -179,6 +192,7 @@ describe("library scan application task", () => {
 			removedFiles: 0,
 			failedFiles: 0,
 			analyzedFiles: 3,
+			summary: { total: 3, analyzed: 3, changed: 3, skipped: 0 },
 		});
 
 		// The stale checkpoint is discarded and the fresh disk diff drives the
@@ -195,6 +209,73 @@ describe("library scan application task", () => {
 			"completed:errors=0",
 			"notified:library-1:Movies",
 		]);
+	});
+});
+
+describe("library scan mode", () => {
+	const scanResult = {
+		filePaths: ["/media/new.mkv", "/media/changed.mkv", "/media/same.mkv"],
+		newFilePaths: ["/media/new.mkv"],
+		changedMediaFileIds: ["media-changed"],
+		unchangedFilePaths: ["/media/same.mkv"],
+		removedFilePaths: [],
+	};
+
+	test("an incremental scan skips unchanged files and reports literal counts", async () => {
+		const { dependencies, ingested, refreshed } = createHarness({ scanResult, mode: "incremental" });
+
+		await expect(
+			scanLibraryTask({ libraryId: "library-1", paths: ["/media"] }, { correlationId: "scan-incremental" }, dependencies),
+		).resolves.toMatchObject({
+			// The terminal counters come from D1b-ext's persisted progress, while
+			// summary.analyzed counts only the files this mode actually re-probed.
+			analyzedFiles: 3,
+			failedFiles: 0,
+			summary: { total: 3, analyzed: 2, changed: 2, skipped: 1 },
+		});
+		expect(ingested).toEqual(["/media/new.mkv"]);
+		expect(refreshed).toEqual(["media-changed"]);
+	});
+
+	test("an incremental scan reports failed files from progress alongside skipped files", async () => {
+		const { dependencies, progress } = createHarness({ scanResult, mode: "incremental", failedFileCount: 2 });
+
+		const result = await scanLibraryTask(
+			{ libraryId: "library-1", paths: ["/media"] },
+			{ correlationId: "scan-failed-files" },
+			dependencies,
+		);
+
+		expect(result).toMatchObject({
+			analyzedFiles: 3,
+			failedFiles: 2,
+			summary: { total: 3, analyzed: 2, changed: 2, skipped: 1 },
+		});
+		expect(progress.at(-1)).toMatchObject({ phase: "completed", failedFiles: 2, skippedFiles: 0 });
+	});
+
+	test("a full scan re-probes every discovered file and skips none", async () => {
+		const { dependencies, ingested, refreshed } = createHarness({ scanResult, mode: "full" });
+
+		await expect(
+			scanLibraryTask({ libraryId: "library-1", paths: ["/media"] }, { correlationId: "scan-full" }, dependencies),
+		).resolves.toMatchObject({
+			analyzedFiles: 3,
+			summary: { total: 3, analyzed: 3, changed: 2, skipped: 0 },
+		});
+		expect(ingested).toEqual(["/media/new.mkv", "/media/changed.mkv", "/media/same.mkv"]);
+		expect(refreshed).toEqual([]);
+	});
+
+	test("an unset scan mode uses the configured scanning.scanMode setting", async () => {
+		systemSettingsStore.setRuntimeValue("scanning.scanMode", "incremental");
+		const withSetting = createHarness({ scanResult });
+		withSetting.dependencies.getScanMode = () => serverConfig.scanning.scanMode;
+
+		await expect(
+			scanLibraryTask({ libraryId: "library-1", paths: ["/media"] }, { correlationId: "scan-setting" }, withSetting.dependencies),
+		).resolves.toMatchObject({ summary: { total: 3, analyzed: 2, changed: 2, skipped: 1 } });
+		expect(withSetting.ingested).toEqual(["/media/new.mkv"]);
 	});
 });
 
@@ -304,6 +385,8 @@ describe("library scan enqueue progress", () => {
 				changedMediaFileIds: ["media-1", "media-2"],
 				removedFilePaths: [],
 			},
+			// The two enqueue phases only both run in incremental mode.
+			mode: "incremental",
 		});
 		dependencies.enqueueMediaFileIngestBatch = (entries) => {
 			for (const entry of entries) ingested.push(entry.filePath);
@@ -342,6 +425,8 @@ describe("library scan enqueue progress", () => {
 				changedMediaFileIds: ["media-1", "media-2"],
 				removedFilePaths: [],
 			},
+			// The two enqueue phases only both run in incremental mode.
+			mode: "incremental",
 		});
 		const ingestBatches: string[][] = [];
 		const refreshBatches: string[][] = [];
@@ -395,6 +480,8 @@ describe("library scan phase and counters", () => {
 				changedMediaFileIds: ["media-c"],
 				removedFilePaths: [],
 			},
+			// The counters track the two enqueue lists, which only both run in incremental mode.
+			mode: "incremental",
 			failedFileCount: 1,
 		});
 

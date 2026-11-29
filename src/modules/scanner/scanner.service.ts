@@ -87,11 +87,13 @@ export class ScannerService {
 		pathCounts: Map<string, number>;
 		removedAll: string[];
 		changedFiles: string[];
+		unchangedFilePaths: string[];
 		existingCountInRoots: number;
 	}> {
 		const pathCounts = new Map<string, number>();
 		const removedAll: string[] = [];
 		const changedFiles: string[] = [];
+		const unchangedPaths = new Set<string>();
 		// The mass-removal ratio must compare candidates with the rows under the
 		// scanned roots, not the whole library: a path-scoped scan of one small
 		// path could otherwise purge it while staying under the library-wide half.
@@ -111,13 +113,17 @@ export class ScannerService {
 						continue;
 					}
 
-					if (row.size !== diskStat.size || row.sourceMtimeMs !== diskStat.mtimeMs) changedFiles.push(row.id);
+					if (row.size !== diskStat.size || row.sourceMtimeMs !== diskStat.mtimeMs) {
+						changedFiles.push(row.id);
+					} else {
+						unchangedPaths.add(row.filePath);
+					}
 				}
 			},
 			betweenPages: () => sleep(0),
 		});
 
-		return { pathCounts, removedAll, changedFiles, existingCountInRoots };
+		return { pathCounts, removedAll, changedFiles, unchangedFilePaths: [...unchangedPaths], existingCountInRoots };
 	}
 
 	async scanPaths(libraryId: string, type: LibraryType, paths?: string[], signal?: AbortSignal): Promise<LibraryScanResult> {
@@ -133,11 +139,11 @@ export class ScannerService {
 				if (effectivePaths.length === 0) {
 					this.logger.warn("No paths provided for scanning");
 
-					return { filePaths: [], newFilePaths: [], changedMediaFileIds: [], removedFilePaths: [] };
+					return { filePaths: [], newFilePaths: [], changedMediaFileIds: [], unchangedFilePaths: [], removedFilePaths: [] };
 				}
 
 				const statsByPath = await this.dependencies.discover(effectivePaths, signal);
-				const { pathCounts, removedAll, changedFiles, existingCountInRoots } = await this.collectDatabaseStats(
+				const { pathCounts, removedAll, changedFiles, unchangedFilePaths, existingCountInRoots } = await this.collectDatabaseStats(
 					libraryId,
 					statsByPath,
 					effectivePaths,
@@ -211,7 +217,13 @@ export class ScannerService {
 
 				// The worker still needs the full list for scan-finding pruning and
 				// its scanned count; build it once, after the diff, not alongside it.
-				return { filePaths: [...statsByPath.keys()], newFilePaths: newFiles, changedMediaFileIds: changedFiles, removedFilePaths };
+				return {
+					filePaths: [...statsByPath.keys()],
+					newFilePaths: newFiles,
+					changedMediaFileIds: changedFiles,
+					unchangedFilePaths,
+					removedFilePaths,
+				};
 			},
 			{
 				customThrow: (error) => toDomainError(error, `Library scan failed: ${libraryId}`),

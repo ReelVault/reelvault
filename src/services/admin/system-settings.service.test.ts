@@ -33,6 +33,19 @@ describe("systemSettingsService.updateSettings validation", () => {
 	});
 });
 
+describe("systemSettingsService scan mode", () => {
+	test("refuses an unknown scan mode instead of storing it", async () => {
+		await expect(systemSettingsService.updateSettings({ "scanning.scanMode": "rapid" })).rejects.toMatchObject({
+			category: "validation",
+			code: "admin.settings.invalid_value",
+			params: { key: "scanning.scanMode" },
+		});
+
+		expect(await systemSettingsRepository.list()).toEqual([]);
+		expect(systemSettingsStore.get("scanning.scanMode")).toBe("full");
+	});
+});
+
 describe("systemSettingsService log level", () => {
 	test("a stored log level applies to the running logger without a restart", async () => {
 		const previous = currentLogLevel();
