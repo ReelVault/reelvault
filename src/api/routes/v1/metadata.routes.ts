@@ -8,14 +8,11 @@ import {
 	GlobalSearchResponseSchema,
 	LinkMetadataProviderSchema,
 	MetadataFiltersSchema,
-	MetadataImageOptionSchema,
-	MetadataImageTypeSchema,
 	MetadataSortingSchema,
 	MetadataStatusesResponseSchema,
 	PageResponseSchema,
 	ProjectedResponseSchema,
 	RematchMetadataSchema,
-	SelectMetadataImageSchema,
 	SuccessResponseSchema,
 	UpdateMetadataSchema,
 } from "@reelvault/sdk/common";
@@ -37,6 +34,7 @@ import {
 	UpNextQuerySchema,
 	UpNextResponseSchema,
 } from "@/api/schemas/episode-navigation.schema";
+import { CatalogImageOptionSchema, CatalogImageTypeSchema, SelectCatalogImageSchema } from "@/api/schemas/metadata-image.schema";
 import { metadataWithRelationAndContentRatingSchema } from "@/api/schemas/metadata-write-fields.schema";
 import { EpisodeIdParams, MetadataIdParams } from "@/api/schemas/route-params.schema";
 import { DetailsViewWithSpecialsResponseSchema } from "@/api/schemas/series-preferences.schema";
@@ -159,9 +157,9 @@ export const metadataRoutes = new Elysia({
 	})
 	.get("/:metadataId/images/options", async ({ params }) => await metadataService.getImageOptions(params.metadataId), {
 		params: MetadataIdParams,
-		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: t.Array(MetadataImageOptionSchema) },
+		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: t.Array(CatalogImageOptionSchema) },
 		...cached({ maxAge: 300, private: true }),
-		detail: { description: "Retrieve poster and backdrop candidates from linked metadata providers." },
+		detail: { description: "Retrieve poster, backdrop and logo candidates from linked metadata providers." },
 	})
 	.post(
 		"/:metadataId/images/select",
@@ -169,9 +167,9 @@ export const metadataRoutes = new Elysia({
 		{
 			adminOnly: true,
 			params: MetadataIdParams,
-			body: SelectMetadataImageSchema,
+			body: SelectCatalogImageSchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
-			detail: { description: "Select and download a poster or backdrop candidate." },
+			detail: { description: "Select and download a poster, backdrop or logo candidate." },
 		},
 	)
 	.post(
@@ -182,13 +180,13 @@ export const metadataRoutes = new Elysia({
 			adminOnly: true,
 			params: MetadataIdParams,
 			body: t.Object({
-				type: MetadataImageTypeSchema,
+				type: CatalogImageTypeSchema,
 				// The real limit is the live `images.maxUploadBytes` setting (enforced
 				// in the service); this is only the protocol ceiling for the body.
 				file: t.File({ type: "image/*", maxSize: IMAGE_UPLOAD_MAX_SIZE }),
 			}),
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
-			detail: { description: "Upload, optimize and activate a custom poster or backdrop." },
+			detail: { description: "Upload, optimize and activate a custom poster, backdrop or logo." },
 		},
 	)
 	.get(
@@ -421,7 +419,7 @@ export const metadataRoutes = new Elysia({
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: BulkRefreshResultSchema },
 		detail: {
 			description:
-				"Force-refresh the posters and backdrops of up to 50 titles in turn. Each id reports its own outcome, so one failure does not stop the others.",
+				"Force-refresh the posters, backdrops and logos of up to 50 titles in turn. Each id reports its own outcome, so one failure does not stop the others.",
 		},
 	})
 	.post(
@@ -438,7 +436,7 @@ export const metadataRoutes = new Elysia({
 			),
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
 			detail: {
-				description: "Force download and refresh posters, backdrops, and child images from linked provider.",
+				description: "Force download and refresh posters, backdrops, logos, and child images from linked provider.",
 			},
 		},
 	);

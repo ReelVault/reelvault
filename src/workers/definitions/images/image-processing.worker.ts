@@ -1,6 +1,7 @@
 import { serverConfig } from "@/config/server/server.config";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { DomainError, toDomainError } from "@/utils/domain.errors";
+import type { CatalogImageType } from "@/utils/image-storage.utils";
 import type { ApplicationContext } from "@/utils/task-context.types";
 import { toApplicationContext } from "@/workers/utils/task-context.mapper";
 import { defineWorkerEnqueue } from "@/workers/utils/worker-enqueue.utils";
@@ -10,7 +11,7 @@ import { createWorkerDefinition } from "@/workers/worker.types";
 
 interface ImageProcessInput {
 	url?: string | undefined;
-	type: "poster" | "backdrop";
+	type: CatalogImageType;
 }
 
 export type ImageProcessingData =

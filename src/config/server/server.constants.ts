@@ -198,6 +198,14 @@ export const serverConstants = {
 				quality: 75,
 				withoutEnlargement: true,
 			},
+			// Logos are wide and often transparent: keep the whole image instead of cropping it.
+			logo: {
+				width: 1000,
+				height: 400,
+				fit: "inside",
+				quality: 85,
+				withoutEnlargement: true,
+			},
 			avatar: {
 				width: 512,
 				height: 512,

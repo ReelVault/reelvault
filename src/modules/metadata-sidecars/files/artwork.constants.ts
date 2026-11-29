@@ -1,4 +1,5 @@
-export const UNSUPPORTED_ARTWORK_REGEX = /(?:clear)?logo|banner/i;
+// `logo` is a supported artwork type; clear-logo and banner files stay out of the catalog.
+export const UNSUPPORTED_ARTWORK_REGEX = /clearlogo|banner/i;
 
 /** Artwork names the reader accepts and the exporter writes — one vocabulary for both directions. */
 export const EXPORTED_TITLE_POSTER_NAME = "poster.jpg";

@@ -7,6 +7,7 @@ import { processPersonImages } from "@/services/catalog/metadata/providers/metad
 import { applyMetadataCandidate, toMetadataCandidate } from "@/services/catalog/metadata/providers/metadata-normalization.mapper";
 import { hasEntry } from "@/utils/array.utils";
 import { assertFound, errorMessage } from "@/utils/domain.errors";
+import type { CatalogImageType } from "@/utils/image-storage.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
@@ -155,13 +156,13 @@ export class MetadataRefreshService {
 		);
 	}
 
-	/** Queues poster, backdrop, person and season/episode artwork for a refreshed title. */
+	/** Queues poster, backdrop, logo, person and season/episode artwork for a refreshed title. */
 	private async enqueueRefreshImages(
 		enqueueImages: NonNullable<MetadataRefreshDependencies["enqueueImages"]>,
 		scope: RefreshImageScope,
 	): Promise<void> {
 		const { existing, providerId, metadata, lockedFields, lockedSet, operationId } = scope;
-		const urls: Array<{ type: "poster" | "backdrop"; url?: string }> = [];
+		const urls: Array<{ type: CatalogImageType; url?: string }> = [];
 		const isImagesLocked = lockedSet.has("images");
 		const isPostersLocked = isImagesLocked || lockedSet.has("posters") || lockedSet.has("poster");
 		const isBackdropsLocked = isImagesLocked || lockedSet.has("backdrops") || lockedSet.has("backdrop");
@@ -169,6 +170,8 @@ export class MetadataRefreshService {
 		if (!isPostersLocked && metadata.posterPath) urls.push({ type: "poster", url: metadata.posterPath });
 
 		if (!isBackdropsLocked && metadata.backdropPath) urls.push({ type: "backdrop", url: metadata.backdropPath });
+
+		if (metadata.logoPath) urls.push({ type: "logo", url: metadata.logoPath });
 
 		if (urls.length > 0) {
 			await enqueueImages({ kind: "metadata", metadataId: existing.id, urls }, { operationId });

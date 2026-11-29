@@ -1,4 +1,3 @@
-import type { MetadataImageOption, SelectMetadataImage } from "@reelvault/sdk/common";
 import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
@@ -16,17 +15,17 @@ import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { toMap } from "@/utils/array.utils";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { assertFound, DomainError } from "@/utils/domain.errors";
-import { rankImageOptions } from "@/utils/image-storage.utils";
+import { type CatalogImageOption, type CatalogImageType, rankImageOptions } from "@/utils/image-storage.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { invalidateResponseCaches } from "./read-caches.utils";
 
 /**
- * Retrieve poster and backdrop image options available from linked providers.
+ * Retrieve poster, backdrop and logo options available from linked providers.
  * Options are ranked by the provider's own score (best first); unscored
  * candidates keep their provider order after the scored ones.
  */
-export async function getImageOptions(metadataId: string): Promise<MetadataImageOption[]> {
+export async function getImageOptions(metadataId: string): Promise<CatalogImageOption[]> {
 	return await runSafely(metadataLog, "getImageOptions", async () => {
 		const metadata = await metadataRepository.findProviderDetails(metadataId);
 		assertFound(metadata, "Metadata", metadataId);
@@ -49,7 +48,7 @@ export async function getImageOptions(metadataId: string): Promise<MetadataImage
  */
 export async function selectImage(
 	metadataId: string,
-	selection: SelectMetadataImage,
+	selection: { providerId: string; type: CatalogImageType; url: string },
 	context?: AdminAuditContext,
 ): Promise<{ success: true }> {
 	return await runSafely(metadataLog, "selectImage", async () => {
@@ -86,11 +85,11 @@ export async function selectImage(
 }
 
 /**
- * Upload a custom poster or backdrop image for a metadata item.
+ * Upload a custom poster, backdrop or logo image for a metadata item.
  */
 export async function uploadImage(
 	metadataId: string,
-	type: "poster" | "backdrop",
+	type: CatalogImageType,
 	file: File,
 	context?: AdminAuditContext,
 ): Promise<{ success: true }> {
@@ -161,10 +160,12 @@ export async function refreshImages(
 
 		const isForce = options.force ?? true;
 
-		const imagesToProcess: Array<{ type: "poster" | "backdrop"; url?: string }> = [];
+		const imagesToProcess: Array<{ type: CatalogImageType; url?: string }> = [];
 		if (providerMetadata.posterPath) imagesToProcess.push({ type: "poster", url: providerMetadata.posterPath });
 
 		if (providerMetadata.backdropPath) imagesToProcess.push({ type: "backdrop", url: providerMetadata.backdropPath });
+
+		if (providerMetadata.logoPath) imagesToProcess.push({ type: "logo", url: providerMetadata.logoPath });
 
 		if (imagesToProcess.length > 0) {
 			await imageProcessingService.processMetadata(metadataId, imagesToProcess, isForce, signal);

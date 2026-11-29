@@ -4,6 +4,13 @@ import { createHash } from "./crypto.utils";
 import { MemoryCache } from "./memory.cache";
 import { normalizeCase, normalizeLower } from "./type.utils";
 
+/** Artwork slots the catalog stores; the SDK image DTO still lists only poster/backdrop. */
+export type CatalogImageType = "poster" | "backdrop" | "logo";
+
+export const CATALOG_IMAGE_TYPES: readonly CatalogImageType[] = ["poster", "backdrop", "logo"];
+
+export type CatalogImageOption = Omit<MetadataImageOption, "type"> & { type: CatalogImageType };
+
 export function normalizeComponent(value: string): string {
 	return normalizeCase(value, "NFKC");
 }
@@ -94,6 +101,6 @@ export function createImageStoragePath({
  * Stable sort by provider score, best first. `Array.prototype.sort` is stable,
  * so equal and missing scores preserve the provider's own ordering.
  */
-export function rankImageOptions(options: MetadataImageOption[]): MetadataImageOption[] {
+export function rankImageOptions<T extends { score?: number | undefined }>(options: readonly T[]): T[] {
 	return [...options].toSorted((left, right) => (right.score ?? Number.NEGATIVE_INFINITY) - (left.score ?? Number.NEGATIVE_INFINITY));
 }

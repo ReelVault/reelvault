@@ -69,12 +69,11 @@ describe("selectEpisodeThumbnail", () => {
 });
 
 describe("selectIgnoredAssets", () => {
-	test("flags banner and logo artwork and leaves posters out", () => {
+	test("flags banners and clear logos but accepts logos and posters", () => {
 		const ignored = selectIgnoredAssets(["/media/banner.png", "/media/clearlogo.png", "/media/logo.jpg", "/media/poster.jpg"]);
 		expect(ignored).toEqual([
 			{ path: "/media/banner.png", fileName: "banner.png", reason: "unsupported-artwork-type" },
 			{ path: "/media/clearlogo.png", fileName: "clearlogo.png", reason: "unsupported-artwork-type" },
-			{ path: "/media/logo.jpg", fileName: "logo.jpg", reason: "unsupported-artwork-type" },
 		]);
 	});
 });

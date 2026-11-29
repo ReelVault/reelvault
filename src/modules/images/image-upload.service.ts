@@ -7,11 +7,12 @@ import { MIB } from "@/utils/bytes.utils";
 import { createDirectory } from "@/utils/directory.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { writeFileAtomic } from "@/utils/file.utils";
+import type { CatalogImageType } from "@/utils/image-storage.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { type OptimizedImageFields, toOptimizedImageFields } from "./optimized-image.utils";
 
 type ImageUploadTarget =
-	| { ownerType: "metadata"; ownerId: string; variant: "poster" | "backdrop" }
+	| { ownerType: "metadata"; ownerId: string; variant: CatalogImageType }
 	| { ownerType: "profile"; ownerId: string; variant: "avatar" };
 
 export interface UploadedImage extends OptimizedImageFields {

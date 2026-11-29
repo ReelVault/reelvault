@@ -27,6 +27,7 @@ describe("sidecarAssetsService", () => {
 		const secondRoot = await mkdtemp(join(tmpdir(), "reelvault-assets-"));
 		try {
 			await writeFile(join(firstRoot, "logo.png"), "");
+			await writeFile(join(firstRoot, "clearlogo.png"), "");
 			await writeFile(join(firstRoot, "poster.jpg"), "");
 			await mkdir(join(secondRoot, "nested"));
 			await writeFile(join(secondRoot, "nested", "banner.jpg"), "");
@@ -35,7 +36,11 @@ describe("sidecarAssetsService", () => {
 			const assets = await sidecarAssetsService.getIgnoredAssets(libraryId);
 
 			expect(assets).toHaveLength(2);
-			expect(assets).toContainEqual({ path: join(firstRoot, "logo.png"), fileName: "logo.png", reason: "unsupported-artwork-type" });
+			expect(assets).toContainEqual({
+				path: join(firstRoot, "clearlogo.png"),
+				fileName: "clearlogo.png",
+				reason: "unsupported-artwork-type",
+			});
 			expect(assets).toContainEqual({
 				path: join(secondRoot, "nested", "banner.jpg"),
 				fileName: "banner.jpg",
@@ -50,7 +55,7 @@ describe("sidecarAssetsService", () => {
 	test("serves repeated refreshes from the TTL cache instead of walking again", async () => {
 		const root = await mkdtemp(join(tmpdir(), "reelvault-assets-"));
 		try {
-			await writeFile(join(root, "logo.png"), "");
+			await writeFile(join(root, "clearlogo.png"), "");
 			const libraryId = await createLibrary("assets-cached", [root]);
 
 			const first = await sidecarAssetsService.getIgnoredAssets(libraryId);

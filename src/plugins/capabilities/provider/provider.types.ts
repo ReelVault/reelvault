@@ -1,12 +1,17 @@
 import type {
 	MetadataProvider,
 	ProviderEpisodeResult,
+	ProviderImageResult,
 	ProviderMetadataResult,
 	ProviderPersonResult,
 	ProviderSeasonResult,
 } from "@reelvault/sdk/plugin";
+import type { CatalogImageType } from "@/utils/image-storage.utils";
 import type { ScoredCandidate } from "@/utils/media-match/score.constants";
 import type { SearchCandidate } from "./query-variants.service";
+
+/** Provider artwork as the 1.4.0 catalog accepts it, including logo. */
+export type CatalogProviderImage = Omit<ProviderImageResult, "type"> & { type: CatalogImageType };
 
 export interface ProviderDetails {
 	provider: string;

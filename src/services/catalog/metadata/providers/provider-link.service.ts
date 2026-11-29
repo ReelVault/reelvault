@@ -23,10 +23,15 @@ interface LinkedProviderTarget {
 }
 
 /** Artwork a lock protects is left out of the replacement, so the stored image stays. */
-function unlockedArtwork(artwork: { posterPath?: string | undefined; backdropPath?: string | undefined }, lockedFields: readonly string[]) {
+function unlockedArtwork(
+	artwork: { posterPath?: string | undefined; backdropPath?: string | undefined; logoPath?: string | undefined },
+	lockedFields: readonly string[],
+) {
 	return {
 		posterPath: lockedFields.includes("posters") ? undefined : artwork.posterPath,
 		backdropPath: lockedFields.includes("backdrops") ? undefined : artwork.backdropPath,
+		// No logo lock exists yet, so a rematch always refreshes the provider logo.
+		logoPath: artwork.logoPath,
 	};
 }
 

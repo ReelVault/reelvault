@@ -2,18 +2,18 @@ import type {
 	MetadataProvider,
 	ProviderDiscoveryRequest,
 	ProviderDiscoveryResult,
-	ProviderImageResult,
 	ProviderMediaType,
 	ProviderResultGenre,
 } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { errorMessage } from "@/utils/domain.errors";
+import { CATALOG_IMAGE_TYPES } from "@/utils/image-storage.utils";
 import { withTimeout } from "@/utils/promise.utils";
 import { fetchFromEveryProvider } from "./fan-out.service";
 import { providerCaches } from "./inflight.cache";
 import { discoveryCacheKey } from "./match-ranking.utils";
-import type { ProviderPersonDetails, ProviderResultCache } from "./provider.types";
+import type { CatalogProviderImage, ProviderPersonDetails, ProviderResultCache } from "./provider.types";
 import { getProviderKey, providerLog, resolveProviders } from "./provider-lookup.utils";
 
 /**
@@ -101,18 +101,18 @@ export async function fetchImagesByProvider(
 	providerId: string,
 	type: "movie" | "tv_show",
 	externalId: string,
-): Promise<ProviderImageResult[]> {
+): Promise<CatalogProviderImage[]> {
 	const provider = pluginRegistry.getProvider(providerId);
 	if (!provider?.getImages) return [];
 
 	try {
-		const images = await withTimeout(
+		const images: CatalogProviderImage[] = await withTimeout(
 			provider.getImages(type, externalId),
 			serverConfig.plugins.providers.requestTimeoutMs,
 			`provider ${provider.id} images`,
 		);
 
-		return images.filter((image) => Boolean(image.url));
+		return images.filter((image) => Boolean(image.url) && CATALOG_IMAGE_TYPES.includes(image.type));
 	} catch (error) {
 		providerLog.logger.error(`Provider ${providerId} image lookup failed`, error);
 

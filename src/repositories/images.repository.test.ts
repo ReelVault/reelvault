@@ -22,6 +22,13 @@ const BACKDROP: PersistedImageInput = {
 	stableKey: "backdrop-stable-1",
 };
 
+const LOGO: PersistedImageInput = {
+	...POSTER,
+	localPath: "/images/logo-1.png",
+	sourceHash: "logo-hash-1",
+	stableKey: "logo-stable-1",
+};
+
 const REPLACEMENT_POSTER: PersistedImageInput = {
 	...POSTER,
 	localPath: "/images/poster-2.jpg",
@@ -49,6 +56,21 @@ function storedHasPoster(metadataId: string): number | null {
 }
 
 describe("imageRepository poster presence", () => {
+	test("a logo is stored in its own slot without changing the poster flag", async () => {
+		await insertTitle("m-1");
+
+		await imageRepository.replaceMetadataImage("m-1", "logo", LOGO);
+		const slots = db.sqlite().query("SELECT image_type AS imageType FROM metadata_images WHERE metadata_id = ?").all("m-1") as Array<{
+			imageType: string;
+		}>;
+
+		expect(slots.map((row) => row.imageType)).toEqual(["logo"]);
+		expect(storedHasPoster("m-1")).toBe(0);
+
+		await imageRepository.replaceMetadataImage("m-1", "poster", POSTER);
+		expect(storedHasPoster("m-1")).toBe(1);
+	});
+
 	test("attaching a poster sets the flag and deleting that image clears it", async () => {
 		await insertTitle("m-1");
 

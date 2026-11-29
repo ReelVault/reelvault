@@ -4,6 +4,7 @@ import { type ImageOwnerTarget, imageRepository, type MetadataImageType, type Pe
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { errorMessage } from "@/utils/domain.errors";
 import { fileExists } from "@/utils/file.utils";
+import type { CatalogImageType } from "@/utils/image-storage.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { BatchGarbageCollector } from "@/utils/mem.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
@@ -124,15 +125,16 @@ export class ImageProcessingService {
 		);
 	}
 
-	/** Replaces poster and/or backdrop from a provider result, skipping absent paths. */
+	/** Replaces poster, backdrop and logo from a provider result, skipping absent paths. */
 	async replaceProviderArtwork(
 		metadataId: string,
-		artwork: { posterPath?: string | null | undefined; backdropPath?: string | null | undefined },
+		artwork: { posterPath?: string | null | undefined; backdropPath?: string | null | undefined; logoPath?: string | null | undefined },
 		signal?: AbortSignal,
 	): Promise<void> {
 		await Promise.all([
 			artwork.posterPath ? this.replaceMetadataImage(metadataId, "poster", artwork.posterPath, signal) : Promise.resolve(),
 			artwork.backdropPath ? this.replaceMetadataImage(metadataId, "backdrop", artwork.backdropPath, signal) : Promise.resolve(),
+			artwork.logoPath ? this.replaceMetadataImage(metadataId, "logo", artwork.logoPath, signal) : Promise.resolve(),
 		]);
 	}
 
@@ -283,7 +285,7 @@ export class ImageProcessingService {
 	}: {
 		url: string;
 		force: boolean;
-		variant: "poster" | "backdrop";
+		variant: CatalogImageType;
 		imageType: string;
 		signal?: AbortSignal | undefined;
 		fetchTarget: () => Promise<ImageOwnerTarget>;

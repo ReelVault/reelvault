@@ -10,7 +10,7 @@ import { throwIfAborted } from "@/utils/cancellation.utils";
 import { createDirectory } from "@/utils/directory.utils";
 import { DomainError, errorMessage } from "@/utils/domain.errors";
 import { createTempPath, deleteFile, downloadFile, fileExists, getFileStats, writeFileAtomic } from "@/utils/file.utils";
-import { createImageStableKey, createImageStoragePath } from "@/utils/image-storage.utils";
+import { type CatalogImageType, createImageStableKey, createImageStoragePath } from "@/utils/image-storage.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { getContentType } from "./content-types.utils";
 
@@ -25,7 +25,7 @@ interface ServiceDependencies {
 	fileExists: (path: string) => Promise<boolean>;
 	renameFile: (from: string, to: string) => Promise<void>;
 	createDirectory: (path: string) => Promise<unknown>;
-	resolveVariant: (variant: "poster" | "backdrop" | "avatar") => SharpImageOptions;
+	resolveVariant: (variant: CatalogImageType | "avatar") => SharpImageOptions;
 	imageTmpPath: () => string;
 	imagesRoot: () => string;
 }
@@ -59,7 +59,7 @@ export class ImageDownloadPipeline {
 	async downloadAndPrepare(
 		url: string,
 		target: ImageOwnerTarget,
-		variant: "poster" | "backdrop" | "avatar",
+		variant: CatalogImageType | "avatar",
 		imageType: string,
 		signal?: AbortSignal,
 	): Promise<PersistedImageInput> {
@@ -70,7 +70,7 @@ export class ImageDownloadPipeline {
 	async prepareLocalArtwork(
 		sourceFilePath: string,
 		target: ImageOwnerTarget,
-		variant: "poster" | "backdrop" | "avatar",
+		variant: CatalogImageType | "avatar",
 		imageType: string,
 		signal?: AbortSignal,
 	): Promise<PersistedImageInput> {
@@ -109,7 +109,7 @@ export class ImageDownloadPipeline {
 	/** Temp path + optimize + stable-path placement shared by both acquisition paths. */
 	private async prepareImage(
 		target: ImageOwnerTarget,
-		variant: "poster" | "backdrop" | "avatar",
+		variant: CatalogImageType | "avatar",
 		imageType: string,
 		signal: AbortSignal | undefined,
 		acquire: (sourcePath: string) => Promise<void>,
@@ -180,7 +180,7 @@ export class ImageDownloadPipeline {
 	 * acquisition (download vs local copy) is the only part that differs. */
 	private async optimizeSource(
 		localPath: string,
-		variant: "poster" | "backdrop" | "avatar",
+		variant: CatalogImageType | "avatar",
 		signal: AbortSignal | undefined,
 		acquire: (sourcePath: string) => Promise<void>,
 	): Promise<Omit<PersistedImageInput, "localPath" | "stableKey">> {

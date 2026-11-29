@@ -15,11 +15,12 @@ import { peopleRepository } from "@/repositories/people.repository";
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { seasonsRepository } from "@/repositories/seasons.repository";
 import { assertExists, DomainError } from "@/utils/domain.errors";
+import type { CatalogImageType } from "@/utils/image-storage.utils";
 import { MemoryCache } from "@/utils/memory.cache";
 import { normalizePath } from "@/utils/path.utils";
 
-/** The artwork slot of a metadata entry. */
-export type MetadataImageType = "poster" | "backdrop";
+/** The artwork slot of a metadata entry — the DB enum also carries logo and thumbnail. */
+export type MetadataImageType = CatalogImageType;
 
 /** A processed image file ready to be stored under its stable key. */
 export interface PersistedImageInput {
