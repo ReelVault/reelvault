@@ -1,12 +1,28 @@
-import type { AdminWorkerJobsQuery, TaskTrigger, WorkerCategory, WorkerCategoryRunResponse, WorkerSummary } from "@reelvault/sdk/common";
+import type {
+	AdminWorkerJobsQuery,
+	TaskTrigger,
+	WorkerCategory,
+	WorkerCategoryRunResponse,
+	WorkerJob as WorkerJobContract,
+	WorkerSummary,
+} from "@reelvault/sdk/common";
 import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import type { WorkerFailureDetails } from "@/repositories/worker-jobs/shared.types";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { assertDateRange } from "@/utils/time.utils";
+import { isWorkerFailureDetails } from "@/workers/utils/worker-failure.utils";
 import { workerService } from "@/workers/worker.service";
+
+/** A failed job carries its safe failure details in `result`; the raw diagnostic stays in `error`. */
+function withFailureDetails(item: WorkerJobContract): WorkerJobContract & { failure?: WorkerFailureDetails | undefined } {
+	if (item.status !== "failed" || !isWorkerFailureDetails(item.result)) return item;
+
+	return { ...item, failure: item.result };
+}
 
 export const adminWorkerOperationsService = {
 	serviceName: "AdminWorkerOperationsService",
@@ -97,7 +113,7 @@ export const adminWorkerOperationsService = {
 		return {
 			...meta,
 			hasMore: meta.page < meta.totalPages,
-			data: result.items.map((item) => applyFields(item, fields)),
+			data: result.items.map((item) => applyFields(withFailureDetails(item), fields)),
 		};
 	},
 
@@ -105,7 +121,7 @@ export const adminWorkerOperationsService = {
 		const item = await workerService.getItem(id);
 		assertFound(item, "Worker item", id);
 
-		return item;
+		return withFailureDetails(item);
 	},
 
 	getStats() {

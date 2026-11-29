@@ -1,4 +1,5 @@
 import { HOUR } from "@/config/server/server.constants";
+import type { WorkerFailureDetails } from "@/repositories/worker-jobs/shared.types";
 import { notificationsService } from "@/services/notifications/notifications.service";
 import { createLogger } from "@/utils/logger.utils";
 import { MemoryCache } from "@/utils/memory.cache";
@@ -35,12 +36,13 @@ class AdminFailureNotificationService {
 		name: "adminFailures",
 	});
 
-	notifyWorkerFailed(workerId: string, errorText: string | null): void {
+	/** One notice per job and stable error code; the diagnostic text stays in the job row, never here. */
+	notifyWorkerFailed(details: WorkerFailureDetails): void {
 		this.dispatch({
-			dedupKey: `worker:${workerId}:${errorText ?? ""}`,
+			dedupKey: `worker:${details.jobType}:${details.jobId}:${details.code}`,
 			type: "worker_failed",
 			titleKey: "notification.worker_failed",
-			data: { workerId, error: errorText ?? null },
+			data: { workerId: details.jobType, ...details },
 			link: "/admin/workers",
 		});
 	}

@@ -28,6 +28,15 @@ import { actorContext } from "@/api/utils/audit-context.utils";
 import { adminWorkerOperationsService } from "@/services/admin/admin-worker-operations.service";
 import { adminShell } from "./admin-shell.routes";
 
+/**
+ * Additive to the SDK contract: failed jobs gain a `failure` object. The details
+ * are narrowed from the stored JSON in the admin service before they reach here.
+ */
+const AdminWorkerJobSchema = t.Object({
+	...WorkerJobSchema.properties,
+	failure: t.Optional(t.Unknown()),
+});
+
 /** Shared body for the three cancel endpoints. */
 function toCancelPendingResponse(count: number) {
 	return { success: true as const, cancelledCount: count };
@@ -36,8 +45,8 @@ function toCancelPendingResponse(count: number) {
 export const adminWorkersRoutes = adminShell({ tags: ["Admin"] })
 	.model({
 		"admin.workerSummaries": t.Array(WorkerSummarySchema),
-		"admin.workerJobs": PaginatedResponseSchema(ProjectedResponseSchema(WorkerJobSchema)),
-		"admin.workerJob": WorkerJobSchema,
+		"admin.workerJobs": PaginatedResponseSchema(ProjectedResponseSchema(AdminWorkerJobSchema)),
+		"admin.workerJob": AdminWorkerJobSchema,
 		"admin.workerOperation": WorkerOperationSchema,
 		"admin.workerOperations": PaginatedResponseSchema(WorkerOperationSchema),
 		"admin.workerOperationJobsResponse": WorkerOperationJobsResponseSchema,

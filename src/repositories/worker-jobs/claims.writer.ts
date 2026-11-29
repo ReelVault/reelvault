@@ -14,6 +14,7 @@ import {
 	operations,
 	RELEASE_CLAIM,
 	toOperationCounts,
+	type WorkerFailureDetails,
 	type WorkerItem,
 } from "./shared.types";
 
@@ -261,7 +262,18 @@ export async function retry(id: string, runnerId: string, runAt: Date, error: st
 	);
 }
 
-export async function fail(id: string, runnerId: string, error: string, claimToken?: string): Promise<boolean> {
+/**
+ * `details` reuses the JSON `result` column: a failed job has no handler result, and a
+ * migration is not needed to give administrators the safe error code and interpolation
+ * values alongside the raw diagnostic text in `error`.
+ */
+export async function fail(
+	id: string,
+	runnerId: string,
+	error: string,
+	claimToken?: string,
+	details?: WorkerFailureDetails,
+): Promise<boolean> {
 	const now = new Date();
 
 	return await terminalizeJob(
@@ -269,6 +281,7 @@ export async function fail(id: string, runnerId: string, error: string, claimTok
 		{
 			status: "failed",
 			error,
+			...(details ? { result: JSON.stringify(details) } : {}),
 			...RELEASE_CLAIM,
 			completedAt: now,
 			updatedAt: now,

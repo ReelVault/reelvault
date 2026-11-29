@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { WorkerFailureDetails } from "@/repositories/worker-jobs/shared.types";
 import { notificationsService } from "@/services/notifications/notifications.service";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { insertUsers, selectNotifications } from "../../../tests/helpers/rows.fixture";
@@ -38,10 +39,21 @@ beforeEach(async () => {
 	]);
 });
 
+function failureDetails(workerId: string): WorkerFailureDetails {
+	return {
+		code: "worker.test_failed",
+		params: { entityId: "media-1" },
+		jobType: workerId,
+		jobId: "job-42",
+		attempts: 2,
+		labelKey: "worker.test_failed",
+	};
+}
+
 describe("AdminFailureNotificationService", () => {
 	// Each test uses its own worker id: the dedupe window is process-wide and must not carry a failure from another test.
 	test("notifies every administrator about a failed worker and no one else", async () => {
-		adminFailureNotificationService.notifyWorkerFailed(`worker-${crypto.randomUUID()}`, "boom");
+		adminFailureNotificationService.notifyWorkerFailed(failureDetails(`worker-${crypto.randomUUID()}`));
 		await flushDetachedWrites();
 
 		const rows = await selectNotifications(client());
@@ -52,10 +64,32 @@ describe("AdminFailureNotificationService", () => {
 		]);
 	});
 
-	test("does not repeat an identical failure inside the dedupe window", async () => {
+	test("puts the stable code, safe params, job and attempt on the administrator payload", async () => {
 		const workerId = `worker-${crypto.randomUUID()}`;
-		adminFailureNotificationService.notifyWorkerFailed(workerId, "boom");
-		adminFailureNotificationService.notifyWorkerFailed(workerId, "boom");
+		adminFailureNotificationService.notifyWorkerFailed({
+			...failureDetails(workerId),
+			code: "scan.file_missing",
+			labelKey: "scan.file_missing",
+		});
+		await flushDetachedWrites();
+
+		const rows = await selectNotifications(client());
+
+		expect(rows[0]?.data).toEqual({
+			workerId,
+			code: "scan.file_missing",
+			params: { entityId: "media-1" },
+			jobType: workerId,
+			jobId: "job-42",
+			attempts: 2,
+			labelKey: "scan.file_missing",
+		});
+	});
+
+	test("does not repeat an identical failure inside the dedupe window", async () => {
+		const details = failureDetails(`worker-${crypto.randomUUID()}`);
+		adminFailureNotificationService.notifyWorkerFailed(details);
+		adminFailureNotificationService.notifyWorkerFailed(details);
 		await flushDetachedWrites();
 
 		const rows = await selectNotifications(client());

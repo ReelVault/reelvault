@@ -345,51 +345,59 @@ describe("admin users list query contract", () => {
 	});
 });
 
-describe("admin worker jobs list query contract", () => {
-	async function seedJobs(): Promise<void> {
-		await signInAs("admin");
-		await db
-			.client()
-			.insert(schema.workerJobs)
-			.values([
-				{
-					id: "job-a",
-					workerId: "image-processing",
-					data: "{}",
-					status: "pending",
-					dedupeKey: "alpha",
-					referenceType: "metadata",
-					referenceId: "ref-1",
-					runAt: new Date(0),
-					createdAt: new Date("2026-01-01T00:00:00Z"),
-					updatedAt: new Date("2026-01-02T00:00:00Z"),
-				},
-				{
-					id: "job-b",
-					workerId: "library-scan",
-					data: "{}",
-					status: "completed",
-					dedupeKey: "beta",
-					referenceType: "metadata",
-					referenceId: "ref-2",
-					runAt: new Date(0),
-					createdAt: new Date("2026-02-01T00:00:00Z"),
-					updatedAt: new Date("2026-02-05T00:00:00Z"),
-				},
-				{
-					id: "job-c",
-					workerId: "image-processing",
-					data: "{}",
-					status: "failed",
-					dedupeKey: "gamma",
-					runAt: new Date(0),
-					error: "boom",
-					createdAt: new Date("2026-03-01T00:00:00Z"),
-					updatedAt: new Date("2026-03-02T00:00:00Z"),
-				},
-			]);
-	}
+async function seedJobs(): Promise<void> {
+	await signInAs("admin");
+	await db
+		.client()
+		.insert(schema.workerJobs)
+		.values([
+			{
+				id: "job-a",
+				workerId: "image-processing",
+				data: "{}",
+				status: "pending",
+				dedupeKey: "alpha",
+				referenceType: "metadata",
+				referenceId: "ref-1",
+				runAt: new Date(0),
+				createdAt: new Date("2026-01-01T00:00:00Z"),
+				updatedAt: new Date("2026-01-02T00:00:00Z"),
+			},
+			{
+				id: "job-b",
+				workerId: "library-scan",
+				data: "{}",
+				status: "completed",
+				dedupeKey: "beta",
+				referenceType: "metadata",
+				referenceId: "ref-2",
+				runAt: new Date(0),
+				createdAt: new Date("2026-02-01T00:00:00Z"),
+				updatedAt: new Date("2026-02-05T00:00:00Z"),
+			},
+			{
+				id: "job-c",
+				workerId: "image-processing",
+				data: "{}",
+				status: "failed",
+				dedupeKey: "gamma",
+				runAt: new Date(0),
+				error: "boom",
+				result: JSON.stringify({
+					code: "scan.file_missing",
+					params: { entityId: "ref-2" },
+					jobType: "image-processing",
+					jobId: "job-c",
+					attempts: 2,
+					labelKey: "scan.file_missing",
+				}),
+				createdAt: new Date("2026-03-01T00:00:00Z"),
+				updatedAt: new Date("2026-03-02T00:00:00Z"),
+			},
+		]);
+}
 
+describe("admin worker jobs list query contract", () => {
 	test("workerId accepts a single value, repeated keys and a comma-separated list", async () => {
 		await seedJobs();
 
@@ -444,6 +452,27 @@ describe("admin worker jobs list query contract", () => {
 		);
 		expect(response.status).toBe(400);
 		expect(await response.json()).toMatchObject({ code: "validation.invalid_date_range" });
+	});
+});
+
+describe("admin worker job failure details", () => {
+	test("worker job list and detail expose the safe failure details of a failed job", async () => {
+		await seedJobs();
+		const expectedFailure = {
+			code: "scan.file_missing",
+			params: { entityId: "ref-2" },
+			jobType: "image-processing",
+			jobId: "job-c",
+			attempts: 2,
+			labelKey: "scan.file_missing",
+		};
+
+		const listed = await list("/admin/workers/jobs?status=failed");
+		expect(listed.data[0]).toMatchObject({ id: "job-c", failure: expectedFailure });
+
+		const response = await app.handle(new Request("http://localhost/admin/workers/jobs/job-c", { headers: adminHeaders }));
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ id: "job-c", failure: expectedFailure });
 	});
 });
 

@@ -3,6 +3,7 @@ import type { WorkerDefinition } from "@reelvault/sdk/common";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { type WorkerItem, workerJobRepository } from "@/repositories/worker.repository";
+import { DomainError } from "@/utils/domain.errors";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
 import { WorkerExecutionPoolService } from "./worker-pool.service";
@@ -39,12 +40,12 @@ function makeDefinition(handler: WorkerDefinition["handler"], timeoutMs = 1000, 
 	return { id: workerId, timeoutMs, handler };
 }
 
-async function insertPendingJob(maxAttempts: number, workerId = WORKER_ID): Promise<void> {
+async function insertPendingJob(maxAttempts: number, workerId = WORKER_ID, jobId = JOB_ID): Promise<void> {
 	await db
 		.client()
 		.insert(schema.workerJobs)
 		.values({
-			id: JOB_ID,
+			id: jobId,
 			workerId,
 			data: "{}",
 			status: "pending",
@@ -66,8 +67,8 @@ async function claimJob(workerId = WORKER_ID): Promise<WorkerItem> {
 	return item;
 }
 
-async function jobRow() {
-	const [row] = await db.client().select().from(schema.workerJobs).where(eq(schema.workerJobs.id, JOB_ID));
+async function jobRow(id = JOB_ID) {
+	const [row] = await db.client().select().from(schema.workerJobs).where(eq(schema.workerJobs.id, id));
 
 	return row;
 }
@@ -151,8 +152,55 @@ describe("worker execution pool: outcomes", () => {
 		expect(await jobRow()).toMatchObject({ status: "failed", error: "boom" });
 		expect(await scheduleRow()).toMatchObject({ lastStatus: "failed", lastError: "boom" });
 		expect(await waitForNotifications()).toMatchObject([
-			{ userId: "admin-1", type: "worker_failed", data: { workerId: WORKER_ID, error: "boom" } },
+			{
+				userId: "admin-1",
+				type: "worker_failed",
+				data: {
+					workerId: WORKER_ID,
+					code: "worker.execution_failed",
+					params: {},
+					jobType: WORKER_ID,
+					jobId: JOB_ID,
+					attempts: 1,
+					labelKey: "notification.worker_failed",
+				},
+			},
 		]);
+	});
+});
+
+describe("worker execution pool: failure details", () => {
+	test("publishes and stores only stable failure details when a handler throws a DomainError", async () => {
+		await seedAdmin();
+		await insertPendingJob(1);
+
+		pool.start(
+			makeDefinition(() => {
+				throw new DomainError("internal", "SELECT * from users at /srv/reelvault/secret.env with hunter2", {
+					code: "scan.file_missing",
+					params: { entityId: "media-1", path: "/srv/reelvault/secret.env", secret: "hunter2" },
+				});
+			}),
+			await claimJob(),
+		);
+		await pool.drain();
+
+		const details = {
+			code: "scan.file_missing",
+			params: { entityId: "media-1" },
+			jobType: WORKER_ID,
+			jobId: JOB_ID,
+			attempts: 1,
+			labelKey: "scan.file_missing",
+		};
+		const notifications = await waitForNotifications();
+		expect(notifications[0]?.data).toEqual({ workerId: WORKER_ID, ...details });
+		expect(JSON.parse((await jobRow())?.result ?? "{}")).toEqual(details);
+
+		const payload = JSON.stringify(notifications[0]?.data);
+		expect(payload).not.toContain("hunter2");
+		expect(payload).not.toContain("/srv/");
+		expect(payload).not.toContain("SELECT");
 	});
 });
 
@@ -198,21 +246,6 @@ describe("worker execution pool: aborts and timeouts", () => {
 		const row = await jobRow();
 		expect(row).toMatchObject({ status: "failed" });
 		expect(row?.error).toBe("Requeued by shutdown after 2 of 2 attempts");
-	});
-
-	test("records the failed run and notifies administrators when a restart-capped job runs out of restarts", async () => {
-		const trickplay = "trickplay-generate";
-		await seedAdmin();
-		await insertPendingJob(1, trickplay);
-
-		pool.start(makeDefinition(abortableHandler, 10_000, trickplay), await claimJob(trickplay));
-		pool.cancelAll();
-		await pool.drain();
-
-		expect(await scheduleRow(trickplay)).toMatchObject({ lastStatus: "failed", lastError: "Requeued by shutdown after 1 of 1 attempts" });
-		expect(await waitForNotifications()).toMatchObject([
-			{ type: "worker_failed", data: { workerId: trickplay, error: "Requeued by shutdown after 1 of 1 attempts" } },
-		]);
 	});
 
 	test("cancels a running job, records the cancelled run, and frees its slot", async () => {
@@ -267,8 +300,37 @@ describe("worker execution pool: aborts and timeouts", () => {
 	});
 });
 
+describe("worker execution pool: restart-capped failures", () => {
+	test("records the failed run and notifies administrators when a restart-capped job runs out of restarts", async () => {
+		const trickplay = "trickplay-generate";
+		const jobId = "job-restart-capped";
+		await seedAdmin();
+		await insertPendingJob(1, trickplay, jobId);
+
+		pool.start(makeDefinition(abortableHandler, 10_000, trickplay), await claimJob(trickplay));
+		pool.cancelAll();
+		await pool.drain();
+
+		expect(await scheduleRow(trickplay)).toMatchObject({ lastStatus: "failed", lastError: "Requeued by shutdown after 1 of 1 attempts" });
+		expect(await waitForNotifications()).toMatchObject([
+			{
+				type: "worker_failed",
+				data: {
+					workerId: trickplay,
+					code: "worker.execution_abandoned",
+					params: { reason: "shutdown" },
+					jobType: trickplay,
+					jobId,
+					attempts: 1,
+					labelKey: "notification.worker_failed",
+				},
+			},
+		]);
+	});
+});
+
 describe("worker execution pool: timeouts", () => {
-	// Own worker id: admin failure notices are deduplicated process-wide by worker and message.
+	// Own worker id: admin failure notices are deduplicated process-wide by job and code.
 	test("records the failed run and notifies administrators when a timed-out handler ignores its abort", async () => {
 		const abandonedWorkerId = "abandoned-worker";
 		await seedAdmin();
@@ -308,14 +370,27 @@ describe("worker execution pool: timeouts", () => {
 	});
 
 	test("fails a timed-out job permanently once attempts are exhausted, and notifies administrators", async () => {
+		const jobId = "job-timeout-permanent";
 		await seedAdmin();
-		await insertPendingJob(1);
+		await insertPendingJob(1, WORKER_ID, jobId);
 		pool.start(makeDefinition(abortableHandler, 5), await claimJob());
 
 		await pool.drain();
 
-		expect(await jobRow()).toMatchObject({ status: "failed", error: TIMEOUT_MESSAGE });
-		expect(await waitForNotifications()).toMatchObject([{ data: { workerId: WORKER_ID, error: TIMEOUT_MESSAGE } }]);
+		expect(await jobRow(jobId)).toMatchObject({ status: "failed", error: TIMEOUT_MESSAGE });
+		expect(await waitForNotifications()).toMatchObject([
+			{
+				data: {
+					workerId: WORKER_ID,
+					code: "worker.execution_failed",
+					params: {},
+					jobType: WORKER_ID,
+					jobId,
+					attempts: 1,
+					labelKey: "notification.worker_failed",
+				},
+			},
+		]);
 	});
 });
 

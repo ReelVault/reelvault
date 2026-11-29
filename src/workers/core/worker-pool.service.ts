@@ -10,6 +10,7 @@ import { errorMessage } from "@/utils/domain.errors";
 import { safeParseJson } from "@/utils/json.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { detach } from "@/utils/promise.utils";
+import { buildAbandonedWorkerFailureDetails, buildWorkerFailureDetails } from "@/workers/utils/worker-failure.utils";
 import { getRetryDelay } from "@/workers/utils/worker-policy.utils";
 
 interface ActiveExecution {
@@ -150,9 +151,8 @@ export class WorkerExecutionPoolService {
 			const durationMs = Date.now() - startedAt.getTime();
 			await this.handleTaskSuccess(item, exec, startedAt, durationMs, result);
 		} catch (error) {
-			const errorMsg = errorMessage(error);
 			const durationMs = Date.now() - startedAt.getTime();
-			await this.handleTaskFailure(item, exec, startedAt, durationMs, errorMsg);
+			await this.handleTaskFailure(item, exec, startedAt, durationMs, error);
 		} finally {
 			this.clearTimers(exec);
 			this.releaseSlot(item.id, exec);
@@ -223,8 +223,10 @@ export class WorkerExecutionPoolService {
 		exec: ActiveExecution,
 		startedAt: Date,
 		durationMs: number,
-		errorMsg: string,
+		error: unknown,
 	): Promise<void> {
+		const errorMsg = errorMessage(error);
+		const details = buildWorkerFailureDetails(error, item);
 		if (await this.handleAbortAfterCompletion(item, exec, startedAt, durationMs, errorMsg)) return;
 
 		if (item.attempts < item.maxAttempts) {
@@ -251,7 +253,7 @@ export class WorkerExecutionPoolService {
 				error: errorMsg,
 			});
 			await Promise.all([
-				workerJobRepository.fail(item.id, this.runnerId, errorMsg, item.claimToken ?? undefined),
+				workerJobRepository.fail(item.id, this.runnerId, errorMsg, item.claimToken ?? undefined, details),
 				this.recordScheduleExecution(item.workerId, {
 					status: "failed",
 					startedAt,
@@ -260,7 +262,7 @@ export class WorkerExecutionPoolService {
 					error: errorMsg,
 				}),
 			]);
-			adminFailureNotificationService.notifyWorkerFailed(item.workerId, errorMsg);
+			adminFailureNotificationService.notifyWorkerFailed(details);
 		}
 	}
 
@@ -376,7 +378,8 @@ export class WorkerExecutionPoolService {
 	 */
 	private async failAbandonedExecution(exec: ActiveExecution, message: string): Promise<void> {
 		const completedAt = new Date();
-		const failed = await workerJobRepository.fail(exec.item.id, this.runnerId, message, exec.item.claimToken ?? undefined);
+		const details = buildAbandonedWorkerFailureDetails(exec.item, exec.abortReason);
+		const failed = await workerJobRepository.fail(exec.item.id, this.runnerId, message, exec.item.claimToken ?? undefined, details);
 		if (!failed) return;
 
 		await this.recordScheduleExecution(exec.workerId, {
@@ -386,7 +389,7 @@ export class WorkerExecutionPoolService {
 			durationMs: completedAt.getTime() - exec.startedAt,
 			error: message,
 		});
-		adminFailureNotificationService.notifyWorkerFailed(exec.workerId, message);
+		adminFailureNotificationService.notifyWorkerFailed(details);
 	}
 
 	/**
