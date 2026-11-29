@@ -51,9 +51,6 @@ function toVersionView(entry: PluginCatalogVersionEntry): PluginCatalogVersion {
 /** Code for a repository whose manifest could not be read; the message stays in the server log. */
 const PLUGIN_REPOSITORY_UNAVAILABLE = "plugin.repository_unavailable";
 
-/** Compatibility name for the admin service; the catalog shape is owned by the SDK. */
-export type PluginCatalogView = PluginCatalogResult;
-
 type RepositoryRow = Awaited<ReturnType<typeof pluginCatalogRepositoryData.list>>[number];
 
 async function requireRepository(id: string): Promise<RepositoryRow> {

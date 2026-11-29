@@ -5,13 +5,13 @@ import { workerOperationRepository } from "@/repositories/worker-operation.repos
 import { workerSchedulesRepository } from "@/repositories/worker-schedules.repository";
 import { setWorkerRuntime } from "@/workers/core/worker.runtime";
 import { WorkerQueueService } from "@/workers/core/worker-queue.service";
-import { createMockWorkerRuntime, restoreWorkerRuntime } from "@/workers/core/worker-runtime.helper";
 import { WorkerSchedulerService } from "@/workers/core/worker-scheduler.service";
 import { workerService } from "@/workers/worker.service";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { useTimeZone } from "../../../../tests/helpers/time-zone.helper";
+import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../../tests/helpers/worker-runtime.helper";
 import {
 	auditMediaFileTask,
 	mediaFileAuditReportWorker,

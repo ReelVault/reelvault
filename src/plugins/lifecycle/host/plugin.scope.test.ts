@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { PluginNotificationChannel } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
-import { createProvider, createSubtitleProvider } from "@/plugins/lifecycle/plugin-entities.fixture";
 import { dispatchNotificationToChannels } from "@/plugins/runtime/notification-channel.registry";
 import { DomainError } from "@/utils/domain.errors";
 import { scheduledTasksService } from "@/workers/scheduled-tasks.service";
 import { workerService } from "@/workers/worker.service";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { createProvider, createSubtitleProvider } from "../../../../tests/helpers/plugin-entities.fixture";
 import { PluginScope } from "./plugin.scope";
 
 /** The registration-limit code thrown by `register`, or undefined when it succeeds. */

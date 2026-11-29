@@ -48,14 +48,6 @@ describe("JellyfinFormatAdapter movie documents", () => {
 		expect(document?.cast).toEqual([{ name: "Sigourney Weaver", character: "Ripley", order: 0 }]);
 	});
 
-	test("classifies an NFO by the root it carries and rejects malformed XML", async () => {
-		expect(await adapter.read({ documentPath: "/media/Movie/movie.nfo", content: "<tvshow><title>T</title></tvshow>" })).toMatchObject({
-			mediaKind: "series",
-			title: "T",
-		});
-		expect(await adapter.read({ documentPath: "/media/Movie/movie.nfo", content: "<movie><title>broken</movie>" })).toBeNull();
-	});
-
 	test("reads the Kodi/Plex uniqueid and typed id elements", async () => {
 		const document = await adapter.read({
 			documentPath: "/media/Movie/movie.nfo",

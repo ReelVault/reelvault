@@ -8,9 +8,9 @@ import { workerJobRepository } from "@/repositories/worker.repository";
 import { workerService } from "@/workers/worker.service";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { createMockWorkerRuntime } from "../../../tests/helpers/worker-runtime.helper";
 import { setWorkerRuntime } from "./worker.runtime";
 import { WorkerPollingService } from "./worker-polling.service";
-import { createMockWorkerRuntime } from "./worker-runtime.helper";
 
 // Pending, claimed and running jobs run against the migrated test database through the real claim.
 // The worker pool is the one fake: it starts threads, so the fake records what would start and keeps the slot count.

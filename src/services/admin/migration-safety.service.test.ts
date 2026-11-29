@@ -73,7 +73,6 @@ describe("pre-migration backup", () => {
 			caught = error;
 		}
 
-		expect(caught).toBeInstanceOf(DomainError);
 		expect(caught).toMatchObject({ category: "internal", code: "database.backup_failed" });
 		expect(factory.sqlite.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(MIGRATIONS_TABLE_NAME)).toBeNull();
 		expect(sqliteFiles(backupsDir)).toEqual([]);

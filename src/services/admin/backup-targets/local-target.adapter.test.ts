@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { backupManifestPath, inspectBackupManifest } from "@/services/admin/backup-manifest.utils";
 import { DomainError } from "@/utils/domain.errors";
-import { copyTestBackup, createTestBackup, type TestBackup } from "./backup-targets.fixture";
+import { copyTestBackup, createTestBackup, type TestBackup } from "../../../../tests/helpers/backup-targets.fixture";
 import type { LocalBackupTarget } from "./backup-targets.types";
 import { applyLocalRetention, uploadLocal } from "./local-target.adapter";
 

@@ -3,7 +3,7 @@ import type { PluginBlob, PluginBlobMetadata, PluginBlobWriteOptions } from "@re
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { contentByteSize, createDirectoryOnce, writeFileWithRollback } from "@/plugins/shared/plugin.file-record.utils";
-import { type PluginBlobRow, type PluginBlobTransaction, pluginBlobData } from "@/services/plugins/plugin-data.service";
+import { type DatabaseTransaction, type PluginBlobRow, pluginBlobData } from "@/services/plugins/plugin-data.service";
 import { KeyedMutex } from "@/utils/concurrency.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { deleteFile } from "@/utils/file.utils";
@@ -149,7 +149,7 @@ class PluginBlobsService {
 		pluginId: string,
 		newEntrySize: number,
 		replacing: PluginBlobRow | undefined,
-		tx: PluginBlobTransaction,
+		tx: DatabaseTransaction,
 	): Promise<void> {
 		const totalSize = (await pluginBlobData.sumSizeByPlugin(pluginId, tx)) - (replacing?.size ?? 0) + newEntrySize;
 		if (totalSize > serverConfig.plugins.blobs.maxStorageBytes) {

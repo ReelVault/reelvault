@@ -4,9 +4,9 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { trickplayService } from "@/modules/trickplay/trickplay.service";
 import { getWorkerRuntime, setWorkerRuntime } from "@/workers/core/worker.runtime";
 import { WorkerQueueService } from "@/workers/core/worker-queue.service";
-import { createMockWorkerRuntime } from "@/workers/core/worker-runtime.helper";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { createMockWorkerRuntime } from "../../../../tests/helpers/worker-runtime.helper";
 import { enqueueTrickplayGenerationForLibrary, enqueueTrickplayGenerationMany, trickplayGenerateWorker } from "./trickplay-generate.worker";
 
 // Operations and jobs run against the migrated test database through the real queue. The worker

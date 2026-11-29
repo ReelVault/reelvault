@@ -17,13 +17,13 @@ import type {
 } from "@reelvault/sdk/plugin";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
-import { createProvider, createSubtitleProvider } from "@/plugins/lifecycle/plugin-entities.fixture";
 import { dispatchNotificationToChannels, registerNotificationChannel } from "@/plugins/runtime/notification-channel.registry";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import type { PluginHookName } from "@/system/extensions/plugin.hooks";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { createProvider, createSubtitleProvider } from "../../../../tests/helpers/plugin-entities.fixture";
 import { insertUsers, selectNotifications } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import type { PluginEventHandlerErased, PluginScopeApi } from "./plugin.scope";

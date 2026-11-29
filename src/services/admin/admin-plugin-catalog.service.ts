@@ -1,10 +1,11 @@
 import type {
 	InstallCatalogPluginResponse,
+	PluginCatalogResult,
 	PluginRepository,
 	PluginValidationResult,
 	UpdatePluginRepositoryBody,
 } from "@reelvault/sdk/common";
-import { type PluginCatalogView, pluginCatalogService } from "@/plugins/catalog/plugin-catalog.service";
+import { pluginCatalogService } from "@/plugins/catalog/plugin-catalog.service";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { recordAuditSafe } from "./admin-audit.service";
@@ -91,7 +92,7 @@ export const adminPluginCatalogService = {
 		return repository;
 	},
 
-	async getCatalog(): Promise<PluginCatalogView> {
+	async getCatalog(): Promise<PluginCatalogResult> {
 		return await pluginCatalogService.getCatalog();
 	},
 

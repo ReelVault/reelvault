@@ -16,8 +16,8 @@ describe("QueryPagination", () => {
 		});
 	});
 
-	test("raises a page or limit below one back to one", () => {
-		expect(parsePagination({ page: -3, limit: 0 })).toEqual({ page: 1, limit: 1, offset: 0 });
+	test("wires the resolver clamp into parsePagination", () => {
+		expect(parsePagination({ page: -3 })).toEqual({ page: 1, limit: 20, offset: 0 });
 	});
 
 	test("uses safe defaults", () => {

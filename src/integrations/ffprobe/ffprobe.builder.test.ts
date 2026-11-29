@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { SystemResourcesService } from "@/config/system-resources.service";
 import { MIB } from "@/utils/bytes.utils";
+import { budgetsFromMemory } from "../../../tests/helpers/budgets.helper";
 import { createFFProbeCache, FFProbeBuilder, ffprobeCacheBudgets, weighFFProbeResult } from "./ffprobe.builder";
 
 afterEach(() => setSystemTime());
@@ -98,11 +98,11 @@ describe("ffprobe cache budget", () => {
 	});
 
 	test("sizes the byte budget from installed RAM", () => {
-		const budgets = (gib: number) => ffprobeCacheBudgets(new SystemResourcesService({ totalMemoryKiB: () => gib * MIB }));
-
-		expect(budgets(2)).toEqual({ maxWeight: 16 * MIB, maxSize: 250 });
-		expect(budgets(8)).toEqual({ maxWeight: 64 * MIB, maxSize: 800 });
-		expect(budgets(32)).toEqual({ maxWeight: 96 * MIB, maxSize: 2000 });
+		expect(budgetsFromMemory(ffprobeCacheBudgets, [2, 8, 32])).toEqual([
+			{ maxWeight: 16 * MIB, maxSize: 250 },
+			{ maxWeight: 64 * MIB, maxSize: 800 },
+			{ maxWeight: 96 * MIB, maxSize: 2000 },
+		]);
 	});
 
 	test("expires a cached probe after one hour", () => {

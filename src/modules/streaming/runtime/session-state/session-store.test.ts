@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawn } from "bun";
-import { createMockPlaybackDecision } from "@/modules/streaming/streaming.helper";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
+import { createMockPlaybackDecision } from "../../../../../tests/helpers/streaming.helper";
 import { SessionStore } from "./session.store";
 
 /** Date.now stub for the terminated-history aging test; restored after every test. */

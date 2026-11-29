@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { DAY } from "@/config/server/server.constants";
-import { SystemResourcesService } from "@/config/system-resources.service";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearRecommendationFeatureStats } from "@/repositories/discover-recommendations.reader";
 import { MIB } from "@/utils/bytes.utils";
 import type { RecommendationFeatureRow, RecommendationFeatureStats } from "@/utils/recommendation-feature.utils";
+import { budgetsFromMemory } from "../../../tests/helpers/budgets.helper";
 import {
 	insertEpisodes,
 	insertGenres,
@@ -1304,11 +1304,11 @@ describe("item vector cache budget", () => {
 	});
 
 	test("sizes the byte budget from installed RAM", () => {
-		const budgets = (gib: number) => itemVectorCacheBudgets(new SystemResourcesService({ totalMemoryKiB: () => gib * MIB }));
-
-		expect(budgets(2)).toEqual({ maxWeight: 16 * MIB, maxSize: 5000 });
-		expect(budgets(8)).toEqual({ maxWeight: 64 * MIB, maxSize: 5000 });
-		expect(budgets(32)).toEqual({ maxWeight: 128 * MIB, maxSize: 5000 });
+		expect(budgetsFromMemory(itemVectorCacheBudgets, [2, 8, 32])).toEqual([
+			{ maxWeight: 16 * MIB, maxSize: 5000 },
+			{ maxWeight: 64 * MIB, maxSize: 5000 },
+			{ maxWeight: 128 * MIB, maxSize: 5000 },
+		]);
 	});
 
 	test("looks up each distinct id once when loading vectors", () => {

@@ -1,41 +1,22 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { describe, expect, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { useTestDatabase } from "../../tests/helpers/test-database.helper";
 import { collectionRepository } from "./collections.repository";
 
+const db = useTestDatabase();
+
 describe("collectionRepository page hasMore", () => {
-	let tempDir: string;
-	let factory: DatabaseFactory;
-	const spies: Array<{ mockRestore(): void }> = [];
-
-	beforeEach(() => {
-		tempDir = mkdtempSync(join(tmpdir(), "rv-collections-has-more-"));
-		factory = new DatabaseFactory(join(tempDir, "test.sqlite"));
-		factory.migrate();
-		spies.push(spyOn(databaseFactory, "getClient").mockImplementation((options) => factory.getClient(options)));
-	});
-
-	afterEach(() => {
-		for (const spy of spies.splice(0)) spy.mockRestore();
-		factory.shutdown();
-		removeTreeSync(tempDir);
-	});
-
 	async function seedCollections(prefix: string, count: number) {
-		const db = factory.getClient();
+		const client = db.client();
 		for (let index = 0; index < count; index++) {
 			const name = `${prefix}-${index}`;
-			await db.insert(schema.collections).values({ id: name, stableKey: name, name });
-			const [title] = await db
+			await client.insert(schema.collections).values({ id: name, stableKey: name, name });
+			const [title] = await client
 				.insert(schema.metadata)
 				.values({ stableKey: `${name}-title`, title: `${name} title`, type: "movie", releaseDate: "2001-01-01", overview: "Overview" })
 				.returning({ id: schema.metadata.id });
 			if (!title) throw new Error("metadata insert returned no row");
-			await db.insert(schema.metadataCollections).values({ metadataId: title.id, collectionId: name, sortOrder: 0 });
+			await client.insert(schema.metadataCollections).values({ metadataId: title.id, collectionId: name, sortOrder: 0 });
 		}
 	}
 

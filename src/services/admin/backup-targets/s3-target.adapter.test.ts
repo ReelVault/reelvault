@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { DomainError } from "@/utils/domain.errors";
-import { createTestBackup, type TestBackup } from "./backup-targets.fixture";
+import { createTestBackup, type TestBackup } from "../../../../tests/helpers/backup-targets.fixture";
 import type { S3BackupTarget } from "./backup-targets.types";
 import { applyS3Retention, signS3Request, testS3, uploadS3 } from "./s3-target.adapter";
 

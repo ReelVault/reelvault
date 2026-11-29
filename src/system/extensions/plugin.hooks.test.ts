@@ -43,7 +43,6 @@ describe("plugin hook bus", () => {
 
 		const failure: unknown = await bus.run("beforeMetadataSave", candidate).catch((error: unknown) => error);
 
-		expect(failure).toBeInstanceOf(DomainError);
 		if (!(failure instanceof DomainError)) throw new Error("Expected a DomainError");
 		expect(failure).toMatchObject({
 			category: "forbidden",

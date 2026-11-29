@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
 import { backupManifestPath, writeBackupManifest } from "@/services/admin/backup-manifest.utils";
-import type { BackupReplication } from "./backup-targets.types";
+import type { BackupReplication } from "@/services/admin/backup-targets/backup-targets.types";
 
 export interface TestBackup {
 	dir: string;

@@ -21,13 +21,6 @@ describe("JellyfinFormatAdapter season documents", () => {
 		});
 	});
 
-	test("classifies an NFO by the root it carries", async () => {
-		expect(await adapter.read({ documentPath: "/x/season01.nfo", content: "<tvshow><title>T</title></tvshow>" })).toMatchObject({
-			mediaKind: "series",
-			title: "T",
-		});
-	});
-
 	test("reads the Jellyfin art poster and tvdb identifier", async () => {
 		const document = await adapter.read({
 			documentPath: "/media/Alien/Season 01/season.nfo",

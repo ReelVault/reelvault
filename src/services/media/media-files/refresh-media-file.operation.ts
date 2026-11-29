@@ -9,13 +9,11 @@ import { enqueueMetadataRefresh } from "@/workers/definitions/metadata/metadata-
 import { assertOperationCompatibility } from "@/workers/utils/operation-compat.guard";
 import { workerService } from "@/workers/worker.service";
 
-type ScheduledTask = ActiveWorkerItem;
-
 export interface MediaFileRefreshOperationDependencies {
 	findById(mediaFileId: string): Promise<{ id: string; metadataId: string } | undefined>;
-	findActive(workerId: string, dedupeKey: string): Promise<ScheduledTask | undefined>;
-	scheduleTechnical(mediaFileId: string, options: TaskSchedulingOptions): Promise<ScheduledTask>;
-	scheduleMetadata(data: { metadataId: string }, options: TaskSchedulingOptions): Promise<ScheduledTask>;
+	findActive(workerId: string, dedupeKey: string): Promise<ActiveWorkerItem | undefined>;
+	scheduleTechnical(mediaFileId: string, options: TaskSchedulingOptions): Promise<ActiveWorkerItem>;
+	scheduleMetadata(data: { metadataId: string }, options: TaskSchedulingOptions): Promise<ActiveWorkerItem>;
 }
 
 const defaultDependencies: MediaFileRefreshOperationDependencies = {
@@ -39,7 +37,7 @@ export class MediaFileRefreshService {
 		mediaFileId: string,
 		options: TaskSchedulingOptions = {},
 		knownMetadataId?: string,
-	): Promise<{ technicalTask: ScheduledTask; metadataTask: ScheduledTask }> {
+	): Promise<{ technicalTask: ActiveWorkerItem; metadataTask: ActiveWorkerItem }> {
 		return await runSafely(
 			this,
 			"queue",

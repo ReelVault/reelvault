@@ -1,6 +1,6 @@
 import { isAbsolute } from "node:path";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { type ImageOwnerTarget, imageRepository, type MetadataImageType, type PersistedImageInput } from "@/repositories/images.repository";
+import { type ImageOwnerTarget, imageRepository, type PersistedImageInput } from "@/repositories/images.repository";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { errorMessage } from "@/utils/domain.errors";
 import { fileExists } from "@/utils/file.utils";
@@ -15,12 +15,12 @@ import { type ImageDownloadPipeline, imageDownloadPipeline } from "./processing/
 /** One artwork a provider or sidecar offers for a metadata entry. */
 export interface ImageProcess {
 	url?: string | undefined;
-	type: MetadataImageType;
+	type: CatalogImageType;
 }
 
 interface ServiceDependencies {
-	getMetadataTarget: (metadataId: string, type: MetadataImageType) => Promise<ImageOwnerTarget>;
-	replaceMetadataImage: (metadataId: string, type: MetadataImageType, image: PersistedImageInput) => Promise<void>;
+	getMetadataTarget: (metadataId: string, type: CatalogImageType) => Promise<ImageOwnerTarget>;
+	replaceMetadataImage: (metadataId: string, type: CatalogImageType, image: PersistedImageInput) => Promise<void>;
 	getSeasonTarget: (metadataId: string, seasonId: string) => Promise<ImageOwnerTarget>;
 	replaceSeasonImage: (metadataId: string, seasonId: string, image: PersistedImageInput) => Promise<void>;
 	getEpisodeTarget: (metadataId: string, episodeId: string) => Promise<ImageOwnerTarget>;
@@ -109,7 +109,7 @@ export class ImageProcessingService {
 		);
 	}
 
-	async replaceMetadataImage(metadataId: string, type: MetadataImageType, url: string, signal?: AbortSignal) {
+	async replaceMetadataImage(metadataId: string, type: CatalogImageType, url: string, signal?: AbortSignal) {
 		return await runSafely(
 			this,
 			"replaceMetadataImage",
@@ -138,7 +138,7 @@ export class ImageProcessingService {
 		]);
 	}
 
-	async replaceMetadataImageWithUpload(metadataId: string, type: MetadataImageType, uploaded: UploadedImage) {
+	async replaceMetadataImageWithUpload(metadataId: string, type: CatalogImageType, uploaded: UploadedImage) {
 		return await runSafely(
 			this,
 			"replaceMetadataImageWithUpload",

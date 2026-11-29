@@ -1,13 +1,13 @@
 import type { WorkerItem } from "@/repositories/worker-jobs/shared.types";
-import { workerService } from "@/workers/worker.service";
 import {
 	setWorkerRuntime,
 	type WorkerRuntime,
 	type WorkerRuntimePool,
 	type WorkerRuntimeQueue,
 	type WorkerRuntimeRegistry,
-} from "./worker.runtime";
-import { resolveRetryDefaults } from "./worker-registry.service";
+} from "@/workers/core/worker.runtime";
+import { resolveRetryDefaults } from "@/workers/core/worker-registry.service";
+import { workerService } from "@/workers/worker.service";
 
 /** Empty lookup result for the mock queue, which never persists items. */
 const MOCK_FIND_NOTHING: WorkerItem | undefined = undefined;

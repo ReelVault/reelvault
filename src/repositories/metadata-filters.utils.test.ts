@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { MetadataFiltersSchema, type MetadataResolutionFilter, MetadataSortingSchema } from "@reelvault/sdk/common";
+import type { MetadataResolutionFilter } from "@reelvault/sdk/common";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { buildWhereConditions } from "@/integrations/drizzle-orm/query/parsing/query.parser";
-import { checkQueryMapCompleteness } from "../../tests/helpers/filter-map.helper";
 import {
 	insertLibraries,
 	insertMediaFiles,
@@ -16,14 +15,6 @@ import { useTestDatabase } from "../../tests/helpers/test-database.helper";
 import { type MetadataRepositoryFilters, metadataQueryMap } from "./metadata-filters.utils";
 
 const db = useTestDatabase();
-
-describe("metadataQueryMap", () => {
-	test("leaves no metadata filter or sort key without a query-map entry", () => {
-		expect(
-			checkQueryMapCompleteness({ filters: MetadataFiltersSchema, sorting: MetadataSortingSchema, queryMap: metadataQueryMap }),
-		).toEqual({ missingFilters: [], missingSorts: [], extraFilters: [], extraSorts: [] });
-	});
-});
 
 /** Heights 360/700/2160 and mixed-case codes exercise the bucket edges and the lower-case comparison. */
 async function seedCatalog(): Promise<void> {

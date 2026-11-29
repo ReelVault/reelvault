@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { SystemResourcesService } from "@/config/system-resources.service";
 import { MIB } from "@/utils/bytes.utils";
+import { budgetsFromMemory } from "../../../tests/helpers/budgets.helper";
 import { FFProbeBuilder } from "./ffprobe.builder";
 import {
 	createKeyframeCache,
@@ -135,10 +135,10 @@ describe("keyframe cache budget", () => {
 	});
 
 	it("sizes the byte budget from installed RAM", () => {
-		const budgets = (gib: number) => keyframeCacheBudgets(new SystemResourcesService({ totalMemoryKiB: () => gib * MIB }));
-
-		expect(budgets(2)).toEqual({ maxWeight: 8 * MIB, maxSize: 150 });
-		expect(budgets(8)).toEqual({ maxWeight: 32 * MIB, maxSize: 240 });
-		expect(budgets(32)).toEqual({ maxWeight: 128 * MIB, maxSize: 600 });
+		expect(budgetsFromMemory(keyframeCacheBudgets, [2, 8, 32])).toEqual([
+			{ maxWeight: 8 * MIB, maxSize: 150 },
+			{ maxWeight: 32 * MIB, maxSize: 240 },
+			{ maxWeight: 128 * MIB, maxSize: 600 },
+		]);
 	});
 });

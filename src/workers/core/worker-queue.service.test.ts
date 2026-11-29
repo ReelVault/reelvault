@@ -5,9 +5,9 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { workerJobRepository } from "@/repositories/worker.repository";
 import { workerOperationRepository } from "@/repositories/worker-operation.repository";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../tests/helpers/worker-runtime.helper";
 import { setWorkerRuntime } from "./worker.runtime";
 import { WorkerQueueService } from "./worker-queue.service";
-import { createMockWorkerRuntime, restoreWorkerRuntime } from "./worker-runtime.helper";
 
 // Jobs and operations are written to the migrated test database; the only fake is the
 // worker runtime's registry, which says which worker ids exist and how they are configured.

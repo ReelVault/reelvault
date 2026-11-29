@@ -10,11 +10,11 @@ import { forEachChunked } from "./chunking.utils";
 import { selectFirst } from "./select.builder";
 import type {
 	TableAccessBase,
-	TableDeleteParams,
 	TableInsertValue,
 	TableSelect,
 	TableUpdateParams,
 	TableUpdateSet,
+	TableWriteTarget,
 } from "./table-access.types";
 
 export async function findOrCreate<TTable extends DatabaseTables>(
@@ -286,19 +286,19 @@ export async function updateAndReturn<TTable extends DatabaseTables, F extends s
 
 export function runDelete<TTable extends DatabaseTables>(
 	repository: TableAccessBase<TTable>,
-	params: TableDeleteParams,
+	params: TableWriteTarget,
 	returning: true,
 ): Promise<Array<TableSelect<TTable>>>;
 
 export function runDelete<TTable extends DatabaseTables>(
 	repository: TableAccessBase<TTable>,
-	params: TableDeleteParams,
+	params: TableWriteTarget,
 	returning?: false,
 ): Promise<undefined>;
 
 export async function runDelete<TTable extends DatabaseTables>(
 	repository: TableAccessBase<TTable>,
-	{ primaryId, ids, where, tx }: TableDeleteParams,
+	{ primaryId, ids, where, tx }: TableWriteTarget,
 	returning = false,
 ): Promise<Array<TableSelect<TTable>> | undefined> {
 	if (!(where || primaryId || ids?.length)) {

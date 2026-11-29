@@ -16,9 +16,10 @@ import { usersRepository } from "@/repositories/users.repository";
 // Plugin capabilities read and write through these facades, never through repositories.
 // Each member calls the repository at call time, so the repositories are not touched at import.
 
+// Plugins reach data through this facade, so they take the DB transaction type from here.
+export type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 export type { MetadataProviderSetting } from "@/repositories/metadata-provider-settings.repository";
 export type PluginBlobRow = InferTable<"pluginBlobs">;
-export type PluginBlobTransaction = DatabaseTransaction;
 
 export const pluginStorageData = {
 	findValue: (...args: Parameters<typeof pluginStorageRepository.find>) => pluginStorageRepository.find(...args),
