@@ -11,6 +11,7 @@ import type {
 	SelectFields,
 } from "@reelvault/sdk/common";
 import { and, asc, desc, eq, gt, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -37,6 +38,7 @@ import { cachedCount, filterSignature } from "@/integrations/drizzle-orm/query/t
 import { findFirstProviderLinkFor } from "@/integrations/drizzle-orm/utils/provider-link.reader";
 import { defineFindByIdForRead } from "@/repositories/find-by-id-for-read.utils";
 import { type CatalogGroup, groupOrderBy, type MetadataGroupBy, readOptionalGroups } from "@/repositories/metadata/grouping.reader";
+import { withNewContentFields } from "@/repositories/metadata/new-content.mapper";
 import {
 	buildCollectionOrderBy,
 	buildWatchedStatusFilter,
@@ -155,8 +157,13 @@ async function hydrateRows<F extends string>(
 		tx,
 		fields,
 	);
+	const windowDays = systemSettingsStore.get("catalog.newContentWindowDays");
 
-	return data.map((item) => applyFields(withRelations(item, relations.get(item.id)), fields));
+	return data.map((item) => {
+		const row = applyFields(withRelations(item, relations.get(item.id)), fields);
+
+		return withNewContentFields(row, item, windowDays);
+	});
 }
 
 /** True when the effective ordering is the descending createdAt keyset the cursor serves. */
@@ -270,7 +277,9 @@ export async function findPage<F extends string>(
 		groupOrder,
 	});
 
-	const requiredFields: Array<keyof typeof metadataColumns> | undefined = cursorMode ? ["createdAt"] : undefined;
+	// Badges are computed from these two columns for every page row, even when
+	// the caller projects a narrow field list; the DTO gets ISO `latestMediaCreatedAt`.
+	const requiredFields: Array<keyof typeof metadataColumns> = ["createdAt", "latestMediaCreatedAt"];
 	const findManyArgs = {
 		where: combinedWhere,
 		orderBy,
@@ -425,7 +434,11 @@ async function hydrateOne<F extends string>(
 ): Promise<SelectFields<MetadataWithRelation, F>> {
 	const relations = await loadRelations([metadata.id], tx, fields, true);
 
-	return applyFields(withRelations(metadata, relations.get(metadata.id)), fields);
+	return withNewContentFields(
+		applyFields(withRelations(metadata, relations.get(metadata.id)), fields),
+		metadata,
+		systemSettingsStore.get("catalog.newContentWindowDays"),
+	);
 }
 
 export async function findFirst<F extends string>({
@@ -454,7 +467,11 @@ export async function findById<F extends string>({
 		const merged = loadMergedDetailRow(databaseFactory.getClient({ tx }), primaryId);
 		if (!merged) return undefined;
 
-		return applyFields(withRelations(merged.metadata, merged.relationData), fields);
+		return withNewContentFields(
+			applyFields(withRelations(merged.metadata, merged.relationData), fields),
+			merged.metadata,
+			systemSettingsStore.get("catalog.newContentWindowDays"),
+		);
 	}
 
 	const metadata = await metadataTable.selectFirstById({ primaryId, tx });

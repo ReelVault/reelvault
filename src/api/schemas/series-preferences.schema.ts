@@ -1,5 +1,6 @@
 import { MetadataDetailsViewResponseSchema, SmartPlayResponseSchema } from "@reelvault/sdk/common";
 import { t } from "elysia";
+import { metadataWithRelationAndContentRatingSchema } from "./metadata-write-fields.schema";
 
 /** The three policies a profile can pick for a series' specials. */
 export const SpecialsPolicySchema = t.Union([t.Literal("separate"), t.Literal("seasonZero"), t.Literal("hidden")]);
@@ -30,6 +31,9 @@ export const SeriesEpisodeOrderResponseSchema = t.Object({
 export const SmartPlayWithSpecialsResponseSchema = t.Composite([SmartPlayResponseSchema, t.Object({ specialsCount: t.Integer() })]);
 
 export const DetailsViewWithSpecialsResponseSchema = t.Composite([
-	MetadataDetailsViewResponseSchema,
-	t.Object({ specialsCount: t.Integer() }),
+	t.Omit(MetadataDetailsViewResponseSchema, ["metadata"]),
+	t.Object({
+		metadata: metadataWithRelationAndContentRatingSchema,
+		specialsCount: t.Integer(),
+	}),
 ]);

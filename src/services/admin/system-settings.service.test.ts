@@ -33,6 +33,31 @@ describe("systemSettingsService.updateSettings validation", () => {
 	});
 });
 
+describe("systemSettingsService new-content window", () => {
+	test("disables the badges with zero and exposes the saved value in the grouped settings", async () => {
+		const grouped = await systemSettingsService.updateSettings({ "catalog.newContentWindowDays": 0 });
+
+		expect(systemSettingsStore.get("catalog.newContentWindowDays")).toBe(0);
+		expect(grouped.system.find((item) => item.key === "catalog.newContentWindowDays")).toMatchObject({
+			value: 0,
+			default: 14,
+			unit: "days",
+			isCustom: true,
+		});
+	});
+
+	test("refuses a negative window instead of storing it", async () => {
+		await expect(systemSettingsService.updateSettings({ "catalog.newContentWindowDays": -1 })).rejects.toMatchObject({
+			category: "validation",
+			code: "admin.settings.invalid_value",
+			params: { key: "catalog.newContentWindowDays", min: 0, max: 365 },
+		});
+
+		expect(await systemSettingsRepository.list()).toEqual([]);
+		expect(systemSettingsStore.get("catalog.newContentWindowDays")).toBe(14);
+	});
+});
+
 describe("systemSettingsService scan mode", () => {
 	test("refuses an unknown scan mode instead of storing it", async () => {
 		await expect(systemSettingsService.updateSettings({ "scanning.scanMode": "rapid" })).rejects.toMatchObject({
