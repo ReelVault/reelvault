@@ -14,7 +14,7 @@ import type {
 	SeasonWithEpisodes,
 	SelectFields,
 } from "@reelvault/sdk/common";
-import type { SpecialsPolicy } from "@/config/playback-rules.config";
+import { DEFAULT_NEXT_UP_RULES, type NextUpRules, type SpecialsPolicy } from "@/config/playback-rules.config";
 import type { SmartPlay } from "@/modules/streaming/streaming.types";
 import { episodesRepository } from "@/repositories/episodes.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
@@ -270,7 +270,13 @@ export async function getDetailsView(
 		}
 
 		let policies: Record<string, SpecialsPolicy> = {};
-		if (profileId) policies = await profilePreferencesRepository.getSeriesSpecialsPolicies({ profileId });
+		let rules: NextUpRules = DEFAULT_NEXT_UP_RULES;
+		if (profileId) {
+			[policies, rules] = await Promise.all([
+				profilePreferencesRepository.getSeriesSpecialsPolicies({ profileId }),
+				profilePreferencesRepository.getNextUpRules({ profileId }),
+			]);
+		}
 		const specialsPolicy = resolveSpecialsPolicy(policies, metadataId);
 		const [seasonsResult, episodesResult, mediaFilesResult, inWatchlist, ratingRecord, isWatchedRecord, progressRows] = await Promise.all([
 			isTv ? seasonsRepository.findByMetadataId(metadataId) : Promise.resolve([]),
@@ -317,7 +323,7 @@ export async function getDetailsView(
 					seasons: seasonsResult,
 					episodes: episodesResult,
 				},
-				{ specialsPolicy },
+				{ metadataId, specialsPolicy, nextUpRules: rules },
 			);
 		}
 

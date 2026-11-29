@@ -17,6 +17,7 @@ import { librariesRoutes } from "./libraries.routes";
 import { meRoutes } from "./me.routes";
 import { mediaFilesRoutes } from "./media-files.routes";
 import { metadataRoutes } from "./metadata.routes";
+import { nextUpRoutes } from "./next-up.routes";
 import { notificationsRoutes } from "./notifications.routes";
 import { peopleRoutes } from "./people.routes";
 import { playbackSessionsRoutes } from "./playback-sessions.routes";
@@ -40,6 +41,7 @@ export const v1Routes = new Elysia()
 	.use(discoverRoutes)
 	.use(downloadsRoutes)
 	.use(meRoutes)
+	.use(nextUpRoutes)
 
 	// Media Files
 	.use(librariesRoutes)

@@ -141,6 +141,65 @@ describe("profilePreferencesRepository: series specials policies", () => {
 	});
 });
 
+describe("profilePreferencesRepository: next up rules", () => {
+	const defaults = { rejectedSeriesIds: [], maxAgeDays: null, rewatchSeriesIds: [] };
+	const rules = { rejectedSeriesIds: ["meta-1"], maxAgeDays: 7, rewatchSeriesIds: ["meta-2"] };
+
+	test("defaults to no rules and prunes the JSON override when all rules are cleared", async () => {
+		await seedProfile("p-rules");
+		const repository = createRepository();
+
+		expect(await repository.getNextUpRules({ profileId: "p-rules" })).toEqual(defaults);
+
+		await repository.setNextUpRules({ profileId: "p-rules", rules });
+
+		expect(await repository.getNextUpRules({ profileId: "p-rules" })).toEqual(rules);
+		expect(await selectProfilePreferenceOverrides(databaseFactory.getClient())).toEqual([
+			expect.objectContaining({
+				profileId: "p-rules",
+				key: "nextUpRules",
+				value: '{"rejectedSeriesIds":["meta-1"],"maxAgeDays":7,"rewatchSeriesIds":["meta-2"]}',
+			}),
+		]);
+
+		await repository.setNextUpRules({ profileId: "p-rules", rules: defaults });
+		expect(await repository.listByProfileId({ profileId: "p-rules" })).toEqual({});
+	});
+
+	test("keeps each profile's rules separate", async () => {
+		await seedProfile("p-one-rules");
+		await seedProfile("p-two-rules");
+		const repository = createRepository();
+		await repository.setNextUpRules({ profileId: "p-one-rules", rules });
+		await repository.setNextUpRules({
+			profileId: "p-two-rules",
+			rules: { rejectedSeriesIds: ["meta-3"], maxAgeDays: 30, rewatchSeriesIds: [] },
+		});
+
+		expect(await repository.getNextUpRules({ profileId: "p-one-rules" })).toEqual(rules);
+		expect(await repository.getNextUpRules({ profileId: "p-two-rules" })).toEqual({
+			rejectedSeriesIds: ["meta-3"],
+			maxAgeDays: 30,
+			rewatchSeriesIds: [],
+		});
+	});
+
+	test("ignores malformed stored rules field by field", async () => {
+		await seedProfile("p-bad-rules");
+		await databaseFactory.getClient().insert(schema.profilePreferenceOverrides).values({
+			profileId: "p-bad-rules",
+			key: "nextUpRules",
+			value: '{"rejectedSeriesIds":["meta-1",42],"maxAgeDays":-5,"rewatchSeriesIds":"nope"}',
+		});
+
+		expect(await createRepository().getNextUpRules({ profileId: "p-bad-rules" })).toEqual({
+			rejectedSeriesIds: ["meta-1"],
+			maxAgeDays: null,
+			rewatchSeriesIds: [],
+		});
+	});
+});
+
 describe("profilePreferencesRepository: continue watching pins", () => {
 	test("stores pinned title ids as JSON without changing the preference contract", async () => {
 		await seedProfile("p-pins");

@@ -209,6 +209,90 @@ describe("computeSmartPlay specials policy", () => {
 	});
 });
 
+describe("computeSmartPlay next-up rules", () => {
+	const day = "2026-03-10T00:00:00.000Z";
+	const series = {
+		metadata: { type: "tv_show" },
+		mediaFiles: [
+			{ id: "file-1", movieId: null, episodeId: "ep-1", isDefault: false, updatedAt: new Date(day) },
+			{ id: "file-2", movieId: null, episodeId: "ep-2", isDefault: false, updatedAt: new Date(day) },
+			{ id: "file-3", movieId: null, episodeId: "ep-3", isDefault: false, updatedAt: new Date(day) },
+			{ id: "file-4", movieId: null, episodeId: "ep-4", isDefault: false, updatedAt: new Date(day) },
+		],
+		progressRows: [
+			{
+				mediaFileId: "file-1",
+				episodeId: "ep-1",
+				position: 1200,
+				completed: true,
+				updatedAt: new Date("2026-03-01T00:00:00.000Z"),
+			},
+		],
+		seasons: [{ id: "season-1", seasonNumber: 1 }],
+		episodes: ["ep-1", "ep-2", "ep-3", "ep-4"].map((id) => ({
+			id,
+			seasonId: "season-1",
+			episodeNumber: Number(id.at(-1)),
+			episodeType: "regular",
+		})),
+	};
+	const options = { metadataId: "meta-1", now: new Date(day) };
+
+	test("suggests the next episode when no rule applies", () => {
+		expect(computeSmartPlay(series, options).suggestion).toMatchObject({ type: "next_episode", mediaFileId: "file-2" });
+	});
+
+	test("suppresses Next Up for a rejected series and restores it on removal", () => {
+		const rejected = { rejectedSeriesIds: ["meta-1"], maxAgeDays: null, rewatchSeriesIds: [] };
+		expect(computeSmartPlay(series, { ...options, nextUpRules: rejected })).toEqual({ suggestion: null, specialsCount: 0 });
+		expect(computeSmartPlay(series, { ...options, nextUpRules: { ...rejected, rejectedSeriesIds: [] } }).suggestion).toMatchObject({
+			type: "next_episode",
+			mediaFileId: "file-2",
+		});
+	});
+
+	test("accepts progress exactly at the days-back boundary and drops older progress", () => {
+		const rules = { rejectedSeriesIds: [], maxAgeDays: 9, rewatchSeriesIds: [] };
+		expect(computeSmartPlay(series, { ...options, nextUpRules: rules }).suggestion).toMatchObject({
+			type: "next_episode",
+			mediaFileId: "file-2",
+		});
+
+		expect(computeSmartPlay(series, { ...options, nextUpRules: { ...rules, maxAgeDays: 8 } }).suggestion).toMatchObject({
+			type: "new",
+			mediaFileId: "file-1",
+		});
+	});
+
+	test("offers the next episode after a completed series marked for rewatch", () => {
+		const rewatched = {
+			...series,
+			progressRows: [
+				{ mediaFileId: "file-1", episodeId: "ep-1", position: 1200, completed: true, updatedAt: new Date("2026-01-01T00:00:00Z") },
+				{ mediaFileId: "file-2", episodeId: "ep-2", position: 1200, completed: true, updatedAt: new Date("2026-01-02T00:00:00Z") },
+				{
+					mediaFileId: "file-3",
+					episodeId: "ep-3",
+					position: 1200,
+					completed: true,
+					updatedAt: new Date("2026-01-04T00:00:00Z"),
+				},
+				{ mediaFileId: "file-4", episodeId: "ep-4", position: 1200, completed: true, updatedAt: new Date("2026-01-03T00:00:00Z") },
+			],
+		};
+		const rules = { rejectedSeriesIds: [], maxAgeDays: 7, rewatchSeriesIds: [] };
+
+		expect(computeSmartPlay(rewatched, { ...options, nextUpRules: rules }).suggestion).toMatchObject({
+			type: "new",
+			mediaFileId: "file-1",
+		});
+		expect(computeSmartPlay(rewatched, { ...options, nextUpRules: { ...rules, rewatchSeriesIds: ["meta-1"] } }).suggestion).toMatchObject({
+			type: "next_episode",
+			mediaFileId: "file-4",
+		});
+	});
+});
+
 describe("computeSmartPlay display metadata", () => {
 	test("tv: labels the next episode with its season, number, title, series and year", () => {
 		const result = computeSmartPlay({

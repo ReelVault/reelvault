@@ -8,7 +8,7 @@ import type {
 	WatchStateScope,
 	WatchStatusesResponse,
 } from "@reelvault/sdk/common";
-import type { SpecialsPolicy } from "@/config/playback-rules.config";
+import type { NextUpRules, SpecialsPolicy } from "@/config/playback-rules.config";
 import type {
 	PlaybackProgressComputeData,
 	SmartPlay,
@@ -35,6 +35,7 @@ import { createLogger } from "@/utils/logger.utils";
 import { invalidateProfileResponseBodies } from "@/utils/response-body.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { buildContinueWatching, type ContinueWatchingCard, type ContinueWatchingQuery } from "./continue-watching.builder";
+import { isNextUpRejected } from "./next-up-rules.policy";
 import { computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
 import { PlaybackProgressPublisher } from "./playback-progress.publisher";
 import { normalizeStreamPrefLanguage, resolveProgressState, resolveTracks, toWatchStatus } from "./progress.utils";
@@ -93,6 +94,7 @@ export interface ProfilePreferencesRepo {
 	getContinueWatchingPins(input: { profileId: string }): Promise<string[]>;
 	setContinueWatchingPin(input: { profileId: string; metadataId: string; pinned: boolean }): Promise<void>;
 	getSeriesSpecialsPolicies(input: { profileId: string }): Promise<Record<string, SpecialsPolicy>>;
+	getNextUpRules(input: { profileId: string }): Promise<NextUpRules>;
 }
 
 export interface PlaybackProgressPublisherDependency {
@@ -440,14 +442,15 @@ class PlaybackProgressService {
 	): Promise<{ progress: MetadataPlaybackProgress; smartPlay: SmartPlay; nextEpisode: SmartPlaySuggestion | null }> {
 		return await runSafely(this, "getPlaybackOverview", async () => {
 			assertProfileId(profileId);
-			const [data, policies] = await Promise.all([
+			const [data, policies, rules] = await Promise.all([
 				this.loadProgressAndSmartPlayData(metadataId, profileId),
 				this.dependencies.profilePreferencesRepository.getSeriesSpecialsPolicies({ profileId }),
+				this.dependencies.profilePreferencesRepository.getNextUpRules({ profileId }),
 			]);
 			const policy = resolveSpecialsPolicy(policies, metadataId);
 
 			let nextEpisode: SmartPlaySuggestion | null = null;
-			if (currentEpisode) {
+			if (currentEpisode && !isNextUpRejected(rules, metadataId)) {
 				const nextFileId = selectNextEpisodeFileInSeries(
 					nextUpEpisodes(data.episodes, policy),
 					data.seasons,
@@ -469,7 +472,7 @@ class PlaybackProgressService {
 
 			return {
 				progress: computePlaybackProgress(data),
-				smartPlay: computeSmartPlay(data, { specialsPolicy: policy }),
+				smartPlay: computeSmartPlay(data, { metadataId, specialsPolicy: policy, nextUpRules: rules }),
 				nextEpisode,
 			};
 		});
@@ -512,12 +515,13 @@ class PlaybackProgressService {
 	async getSmartPlay(metadataId: string, profileId?: string): Promise<SmartPlay> {
 		return await runSafely(this, "getSmartPlay", async () => {
 			assertProfileId(profileId);
-			const [data, policies] = await Promise.all([
+			const [data, policies, rules] = await Promise.all([
 				this.loadProgressAndSmartPlayData(metadataId, profileId),
 				this.dependencies.profilePreferencesRepository.getSeriesSpecialsPolicies({ profileId }),
+				this.dependencies.profilePreferencesRepository.getNextUpRules({ profileId }),
 			]);
 
-			return computeSmartPlay(data, { specialsPolicy: resolveSpecialsPolicy(policies, metadataId) });
+			return computeSmartPlay(data, { metadataId, specialsPolicy: resolveSpecialsPolicy(policies, metadataId), nextUpRules: rules });
 		});
 	}
 
@@ -563,8 +567,9 @@ class PlaybackProgressService {
 			// The batch statement carries the watchlist flags for the same id list.
 			// Only a failed batch falls back to the separate watchlist read, so an
 			// outage still reports flags for suggestion-less cards (previous behavior).
-			const [specialsPolicies, batch] = await Promise.all([
+			const [specialsPolicies, rules, batch] = await Promise.all([
 				this.dependencies.profilePreferencesRepository.getSeriesSpecialsPolicies({ profileId }),
+				this.dependencies.profilePreferencesRepository.getNextUpRules({ profileId }),
 				this.dependencies.playbackRepository.findSmartPlayBatchData(ids, profileId).catch((error: unknown) => {
 					this.logger.warn("Smart-play batch read failed — reading the watchlist flags separately", { error: errorMessage(error) });
 
@@ -589,7 +594,10 @@ class PlaybackProgressService {
 				}
 
 				const policy = resolveSpecialsPolicy(specialsPolicies, entry.metadataId);
-				suggestionByMetadataId.set(entry.metadataId, computeSmartPlay(entry.data, { specialsPolicy: policy }).suggestion);
+				suggestionByMetadataId.set(
+					entry.metadataId,
+					computeSmartPlay(entry.data, { metadataId: entry.metadataId, specialsPolicy: policy, nextUpRules: rules }).suggestion,
+				);
 			}
 
 			return {

@@ -1,5 +1,5 @@
 import type { MetadataPlaybackProgress, PlaybackProgressItem } from "@reelvault/sdk/common";
-import { DEFAULT_SPECIALS_POLICY } from "@/config/playback-rules.config";
+import { DEFAULT_NEXT_UP_RULES, DEFAULT_SPECIALS_POLICY, type SpecialsPolicy } from "@/config/playback-rules.config";
 import type {
 	PlaybackProgressComputeData,
 	SmartPlay,
@@ -8,6 +8,7 @@ import type {
 	SmartPlaySuggestion,
 } from "@/modules/streaming/streaming.types";
 import { groupBy, toMap } from "@/utils/array.utils";
+import { isNextUpRejected, selectNextUpProgress } from "./next-up-rules.policy";
 import { getPlaybackItemStatus } from "./playback-status.reader";
 import { selectEpisodeSmartPlay, selectMovieSmartPlay, smartPlayDisplayByFileId, withSmartPlayDisplay } from "./smart-play.resolver";
 import { countSpecials, isSpecialEpisode, nextUpEpisodes } from "./specials-policy";
@@ -113,7 +114,11 @@ export function computeSmartPlay(data: SmartPlayComputeData, options: SmartPlayO
 	const { metadata, mediaFiles, progressRows, seasons = [], episodes } = data;
 	const numberingMode = metadata.numberingMode ?? null;
 	const policy = options.specialsPolicy ?? DEFAULT_SPECIALS_POLICY;
+	const rules = options.nextUpRules ?? DEFAULT_NEXT_UP_RULES;
 	const specialsCount = countSpecials(episodes);
+	if (options.metadataId && metadata.type === "tv_show" && isNextUpRejected(rules, options.metadataId)) {
+		return { suggestion: null, specialsCount };
+	}
 
 	const normalizedMediaFiles = mediaFiles.map((mediaFile) => ({
 		id: mediaFile.id,
@@ -149,42 +154,57 @@ export function computeSmartPlay(data: SmartPlayComputeData, options: SmartPlayO
 		return { suggestion: null, specialsCount };
 	}
 
+	const everWatchedIds = new Set<string>();
+	for (const item of normalizedProgressRows) {
+		if (item.completed && item.episodeId) everWatchedIds.add(item.episodeId);
+	}
+
+	const episodeSmartInput = episodeSmartInputOf(episodes, seasons, policy);
+	const allEpisodesWatched = episodeSmartInput.length > 0 && episodeSmartInput.every((episode) => everWatchedIds.has(episode.id));
+	const nextUpProgress = selectNextUpProgress({
+		rules,
+		metadataId: options.metadataId ?? "",
+		now: options.now ?? new Date(),
+		progressRows: normalizedProgressRows,
+		allEpisodesWatched,
+	});
+	const watchedEpisodeIds = new Set<string>();
+	for (const item of nextUpProgress) {
+		if (item.completed && item.episodeId) watchedEpisodeIds.add(item.episodeId);
+	}
+
+	return {
+		...labelled(selectEpisodeSmartPlay(episodeSmartInput, normalizedMediaFiles, watchedEpisodeIds, nextUpProgress, numberingMode)),
+		specialsCount,
+	};
+}
+
+/** Episodes in smart-play order: specials enter as season 0 only under that policy. */
+function episodeSmartInputOf(
+	episodes: SmartPlayComputeData["episodes"],
+	seasons: NonNullable<SmartPlayComputeData["seasons"]>,
+	policy: SpecialsPolicy,
+): Array<{ id: string; seasonNumber: number; episodeNumber: number; absoluteNumber: number | null }> {
 	const seasonNumberById = toMap(
 		seasons,
 		(season) => season.id,
 		(season) => season.seasonNumber,
 	);
-	const watchedEpisodeIds = new Set<string>();
-	for (const item of normalizedProgressRows) {
-		if (item.completed && item.episodeId) watchedEpisodeIds.add(item.episodeId);
-	}
-
 	const specialIds = new Set(episodes.filter((episode) => isSpecialEpisode(episode)).map((episode) => episode.id));
-	const playableEpisodes: Array<{ id: string; seasonId: string; episodeNumber: number; absoluteNumber: number | null }> = [];
-	for (const ep of nextUpEpisodes(episodes, policy)) {
-		if (!ep.seasonId || ep.episodeNumber === undefined) continue;
 
-		playableEpisodes.push({
-			id: ep.id,
-			seasonId: ep.seasonId,
-			episodeNumber: ep.episodeNumber,
-			absoluteNumber: ep.absoluteNumber ?? null,
-		});
-	}
+	const input: Array<{ id: string; seasonNumber: number; episodeNumber: number; absoluteNumber: number | null }> = [];
+	for (const episode of nextUpEpisodes(episodes, policy)) {
+		if (!episode.seasonId || episode.episodeNumber === undefined) continue;
 
-	const episodeSmartInput = playableEpisodes.map((episode) => {
 		const seasonNumber =
 			policy === "seasonZero" && specialIds.has(episode.id) ? 0 : (seasonNumberById.get(episode.seasonId) ?? Number.MAX_SAFE_INTEGER);
-
-		return {
+		input.push({
 			id: episode.id,
 			seasonNumber,
 			episodeNumber: episode.episodeNumber,
-			absoluteNumber: episode.absoluteNumber,
-		};
-	});
-	return {
-		...labelled(selectEpisodeSmartPlay(episodeSmartInput, normalizedMediaFiles, watchedEpisodeIds, normalizedProgressRows, numberingMode)),
-		specialsCount,
-	};
+			absoluteNumber: episode.absoluteNumber ?? null,
+		});
+	}
+
+	return input;
 }

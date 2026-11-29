@@ -1,6 +1,13 @@
 import type { ProfilePreferences, UpdateProfilePreferences } from "@reelvault/sdk/common";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { DEFAULT_SPECIALS_POLICY, isSpecialsPolicy, type SpecialsPolicy } from "@/config/playback-rules.config";
+import {
+	DEFAULT_NEXT_UP_RULES,
+	DEFAULT_SPECIALS_POLICY,
+	isSpecialsPolicy,
+	type NextUpRules,
+	normalizeNextUpRules,
+	type SpecialsPolicy,
+} from "@/config/playback-rules.config";
 import { profileDefaultPreferences } from "@/config/profile-default-preferences.config";
 import {
 	isProfilePreferenceKey,
@@ -24,8 +31,9 @@ const preferences = defineTableAccess("profilePreferenceOverrides", { primaryKey
 const CONTINUE_WATCHING_PINS_KEY = "continueWatchingPins";
 const continueWatchingPinsCodec = createValueCodecs().stringArray();
 
-/** Per-series specials policies live beside the pins, outside the published preference contract. */
+/** Per-series specials policies and Next Up rules live beside the pins, outside the published preference contract. */
 const SERIES_SPECIALS_POLICIES_KEY = "seriesSpecialsPolicies";
+const NEXT_UP_RULES_KEY = "nextUpRules";
 
 const OVERRIDES_CACHE_TTL_MS = 5 * MINUTE;
 const OVERRIDES_CACHE_MAX_ENTRIES = 500;
@@ -172,6 +180,27 @@ export class ProfilePreferencesRepository {
 		await this.writeJsonObject(profileId, SERIES_SPECIALS_POLICIES_KEY, policies);
 
 		return policies;
+	}
+
+	/** Effective Next Up rules of this profile; the stored JSON is validated field by field. */
+	async getNextUpRules({ profileId }: { profileId: string }): Promise<NextUpRules> {
+		return normalizeNextUpRules(await this.readJsonObject(profileId, NEXT_UP_RULES_KEY));
+	}
+
+	/** Replaces the whole rule set; an all-default set prunes the stored override. */
+	async setNextUpRules({ profileId, rules }: { profileId: string; rules: NextUpRules }): Promise<NextUpRules> {
+		const effective = normalizeNextUpRules(rules);
+		if (
+			effective.rejectedSeriesIds.length === 0 &&
+			effective.rewatchSeriesIds.length === 0 &&
+			effective.maxAgeDays === DEFAULT_NEXT_UP_RULES.maxAgeDays
+		) {
+			await this.deleteMany({ profileId, keys: [NEXT_UP_RULES_KEY] });
+		} else {
+			await this.setMany({ profileId, entries: [{ key: NEXT_UP_RULES_KEY, value: JSON.stringify(effective) }] });
+		}
+
+		return effective;
 	}
 
 	private async readJsonObject(profileId: string, key: string): Promise<Record<string, unknown>> {
