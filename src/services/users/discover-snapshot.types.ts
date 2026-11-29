@@ -2,7 +2,7 @@ import type { DiscoverResponse } from "@reelvault/sdk/common";
 import { HOUR } from "@/config/server/server.constants";
 
 /** Bumped when the on-disk layout changes; older files are treated as a miss. */
-export const DISCOVER_SNAPSHOT_VERSION = 3;
+export const DISCOVER_SNAPSHOT_VERSION = 4;
 
 /** Every snapshot file name starts with this, so pruning cannot touch other cache files. */
 export const DISCOVER_SNAPSHOT_PREFIX = "discover-";

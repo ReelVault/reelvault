@@ -1,7 +1,9 @@
 import type { MetadataWithRelation } from "@reelvault/sdk";
 import type { DiscoverResponse } from "@reelvault/sdk/common";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { discoverRepository } from "@/repositories/discover.repository";
 import { findDislikedMetadataIds, findMetadataTitles } from "@/repositories/discover-recommendations.reader";
+import { withNewContentFields } from "@/repositories/metadata/new-content.mapper";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { toMap } from "@/utils/array.utils";
 import { createLogger } from "@/utils/logger.utils";
@@ -100,6 +102,20 @@ export async function buildDiscoverFallback(profileId: string, globals: Discover
 	};
 }
 
+/** Discover rows come from several readers; the card call-outs must be present on every section. */
+function decorateDiscoverRows(rows: MetadataWithRelation[], windowDays: number): MetadataWithRelation[] {
+	return rows.map((row) => {
+		const source = row as { createdAt?: Date | string; latestMediaCreatedAt?: Date | string | null };
+		const createdAt = source.createdAt instanceof Date ? source.createdAt : new Date(source.createdAt ?? 0);
+		const latest = source.latestMediaCreatedAt;
+		let latestMediaCreatedAt: Date | null = null;
+		if (latest instanceof Date) latestMediaCreatedAt = latest;
+		else if (typeof latest === "string") latestMediaCreatedAt = new Date(latest);
+
+		return withNewContentFields(row, { ...row, createdAt, latestMediaCreatedAt }, windowDays);
+	});
+}
+
 /** Builds the full max-size view for one profile. */
 export async function buildDiscoverFullView(
 	profileId: string,
@@ -156,14 +172,17 @@ export async function buildDiscoverFullView(
 		counts: { hydrated: missingEnriched.length, served: servedEntries.length },
 	});
 
+	const windowDays = systemSettingsStore.get("catalog.newContentWindowDays");
+	const decorate = (rows: MetadataWithRelation[]) => decorateDiscoverRows(rows, windowDays);
+
 	return {
-		recentlyAddedMovies: shared.recentlyAddedMovies,
-		recentlyAddedShows: shared.recentlyAddedShows,
-		recommendations: hydrate(slate),
-		recommendedMovies: hydrate(slateByType.movie),
-		recommendedShows: hydrate(slateByType.tv_show),
+		recentlyAddedMovies: decorate(shared.recentlyAddedMovies),
+		recentlyAddedShows: decorate(shared.recentlyAddedShows),
+		recommendations: decorate(hydrate(slate)),
+		recommendedMovies: decorate(hydrate(slateByType.movie)),
+		recommendedShows: decorate(hydrate(slateByType.tv_show)),
 		recommendationReasons: [...reasonsById.values()].filter((reason) => enrichedMap.has(reason.metadataId)),
-		trending: buildTrending(trending, recentlyAddedAll, DISCOVER_VIEW_LIMIT, enrichedMap),
+		trending: decorate(buildTrending(trending, recentlyAddedAll, DISCOVER_VIEW_LIMIT, enrichedMap)),
 	};
 }
 
