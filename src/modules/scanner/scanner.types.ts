@@ -1,6 +1,7 @@
 import type { CreateMediaFile } from "@reelvault/sdk/common";
 import type { ScanFindingReason } from "@/integrations/drizzle-orm/constants/scan-findings.constants";
 import type { ChapterMarkerDraft } from "./probe/chapters-to-markers.utils";
+import type { ChapterRowDraft } from "./probe/chapters-to-rows.utils";
 
 export type LibraryType = "movie" | "tv_show";
 
@@ -19,9 +20,10 @@ export interface AdditionalEpisodeTarget {
 	episodeId: string;
 }
 
-/** Processed file enriched with chapter-derived markers — NOT part of CreateMediaFile. */
+/** Processed file enriched with chapter-derived markers and the full chapter list — NOT part of CreateMediaFile. */
 export interface ProcessedMediaFileWithMarkers extends ProcessedMediaFile {
 	automaticMarkers?: ChapterMarkerDraft[];
+	chapters?: ChapterRowDraft[];
 	/** Remaining episodes of a range file — each gets its own media-file row sharing the same physical file. */
 	additionalTargets?: AdditionalEpisodeTarget[];
 }

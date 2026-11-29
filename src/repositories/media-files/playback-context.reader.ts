@@ -16,12 +16,17 @@ const markerColumns = getTableColumns(schema.mediaMarkers);
 const markerKeys = Object.keys(markerColumns);
 const markerRevive = { booleanKeys: booleanKeysOf(markerColumns), dateKeys: dateKeysOf(markerColumns) };
 const { selectList: markerSelectList, pairs: markerPairs } = aliasedColumns(markerColumns, "marker_");
+const chapterColumns = getTableColumns(schema.mediaChapters);
+const chapterKeys = Object.keys(chapterColumns);
+const chapterRevive = { booleanKeys: booleanKeysOf(chapterColumns), dateKeys: dateKeysOf(chapterColumns) };
+const { selectList: chapterSelectList, pairs: chapterPairs } = aliasedColumns(chapterColumns, "chapter_");
 
 /**
- * Playback view bootstrap: the media file, its relation graph, its markers, the
- * owning metadata root row and (for episode files) the episode with its media
- * files come back from one statement. `markers` keeps the `findByMediaFileId`
- * order (start seconds, index order for ties); the episode rides the episode
+ * Playback view bootstrap: the media file, its relation graph, its markers and
+ * chapters, the owning metadata root row and (for episode files) the episode
+ * with its media files come back from one statement. `markers` keeps the
+ * `findByMediaFileId` order (start seconds, index order for ties) and `chapters`
+ * keeps playback order; the episode rides the episode
  * bundle's left-join shape, so its row and file array parse with the shared
  * reader. Without the bundle the view reads all of it in five round trips.
  */
@@ -38,6 +43,12 @@ export const preparedPlaybackContext = createPreparedQuery((client: MediaRelatio
 				sql`${schema.mediaMarkers} WHERE ${schema.mediaMarkers.mediaFileId} = ${schema.mediaFiles.id}`,
 				schema.mediaMarkers.startSeconds,
 			),
+			chapters: orderedJsonArray(
+				chapterSelectList,
+				chapterPairs,
+				sql`${schema.mediaChapters} WHERE ${schema.mediaChapters.mediaFileId} = ${schema.mediaFiles.id}`,
+				schema.mediaChapters.chapterIndex,
+			),
 			...mediaFileRelationsJson,
 		})
 		.from(schema.mediaFiles)
@@ -53,6 +64,7 @@ export interface PlaybackContext {
 	metadata: typeof schema.metadata.$inferSelect | undefined;
 	episode: ReturnType<typeof parseEpisodeWithMediaFiles> | undefined;
 	markers: Array<typeof schema.mediaMarkers.$inferSelect>;
+	chapters: Array<typeof schema.mediaChapters.$inferSelect>;
 }
 
 /** Reads the bootstrap statement back into its parts; `undefined` when the file or its library row is gone. */
@@ -75,5 +87,6 @@ export async function findPlaybackContext(mediaFileId: string): Promise<Playback
 		metadata: row.root?.id ? row.root : undefined,
 		episode,
 		markers: parseJsonRelationArray<typeof schema.mediaMarkers.$inferSelect>(row.markers, markerKeys, markerRevive),
+		chapters: parseJsonRelationArray<typeof schema.mediaChapters.$inferSelect>(row.chapters, chapterKeys, chapterRevive),
 	};
 }

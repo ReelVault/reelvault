@@ -1,10 +1,12 @@
 import { basename } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { mapChaptersToMarkers } from "@/modules/scanner/probe/chapters-to-markers.utils";
+import { mapChaptersToRows } from "@/modules/scanner/probe/chapters-to-rows.utils";
 import { mapMediaFileData } from "@/modules/scanner/probe/media-probe.mapper";
 import { videoParser } from "@/modules/scanner/probe/video-parser.service";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { mediaMarkersRepository } from "@/repositories/media-markers.repository";
+import { replaceChapters } from "@/services/media/media-files/chapters.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertFound, toDomainError } from "@/utils/domain.errors";
 import { getFileStats } from "@/utils/file.utils";
@@ -24,7 +26,7 @@ export const mediaFileTechnicalRefreshWorker = createWorkerDefinition<{ mediaFil
 
 // ─── Task Function ────────────────────────────────────────────────────────────
 
-async function refreshMediaFileTechnicalData(mediaFileId: string, context: ApplicationContext = {}) {
+export async function refreshMediaFileTechnicalData(mediaFileId: string, context: ApplicationContext = {}) {
 	try {
 		context.signal?.throwIfAborted();
 		const mediaFile = await mediaRepository.findForTechnicalRefresh(mediaFileId);
@@ -72,6 +74,10 @@ async function refreshMediaFileTechnicalData(mediaFileId: string, context: Appli
 			})),
 			{ source: "automatic" },
 		);
+
+		// A full chapter list replaces the prior rows; a file that lost its
+		// chapters clears them without touching manual or plugin markers.
+		await replaceChapters(mediaFileId, mapChaptersToRows(probe.chapters ?? []));
 
 		// Built-in trickplay: regenerate previews after the technical revision changed.
 		if (serverConfig.trickplay.enabled && serverConfig.trickplay.autoOnRefresh) {

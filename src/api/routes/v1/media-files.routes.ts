@@ -30,6 +30,7 @@ import {
 	PaginatedResponseSchema,
 	ROUTE_ERRORS,
 } from "@/api/schemas/common.schema";
+import { MediaChapterSchema } from "@/api/schemas/media-chapters.schema";
 import { MediaFileArtifactParams, MediaFileIdParams, OperationIdParams } from "@/api/schemas/route-params.schema";
 import { assertRouteMediaAccess } from "@/api/utils/access-context.utils";
 import { actorContext } from "@/api/utils/audit-context.utils";
@@ -213,6 +214,21 @@ export const mediaFilesRoutes = new Elysia({
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, ...BinaryResponseSchema },
 			detail: {
 				description: "Read an artifact through the server without exposing its storage path.",
+			},
+		},
+	)
+	.get(
+		"/:mediaFileId/chapters",
+		async ({ params, user, profile }) => {
+			await assertRouteMediaAccess({ user, profile }, params.mediaFileId);
+
+			return await mediaService.listChapters(params.mediaFileId);
+		},
+		{
+			params: MediaFileIdParams,
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: t.Array(MediaChapterSchema, { maxItems: 500 }) },
+			detail: {
+				description: "List the container chapters of a media file in playback order, separate from intro/credits markers.",
 			},
 		},
 	)

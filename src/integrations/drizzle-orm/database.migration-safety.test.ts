@@ -80,4 +80,39 @@ describe("migration schema compatibility", () => {
 			name: "playback_events",
 		});
 	});
+
+	test("the media chapters table keeps its columns and indexes across repeated migrations", () => {
+		const factory = createFactory("chapters-schema");
+		const first = factory.migrate();
+
+		const columns = factory.sqlite.query("PRAGMA table_info(media_chapters)").all() as Array<{ name: string }>;
+		const indexes = factory.sqlite
+			.query("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'media_chapters' ORDER BY name")
+			.all() as Array<{ name: string }>;
+
+		expect(columns.map((column) => column.name)).toEqual([
+			"id",
+			"media_file_id",
+			"title",
+			"start_seconds",
+			"end_seconds",
+			"chapter_index",
+			"created_at",
+			"updated_at",
+		]);
+		expect(indexes.map((index) => index.name)).toEqual([
+			"media_chapters_media_file_index_idx",
+			"media_chapters_media_file_start_idx",
+			"sqlite_autoindex_media_chapters_1",
+		]);
+
+		const second = factory.migrate();
+
+		expect(second.applied).toBe(first.applied);
+		expect(
+			factory.sqlite
+				.query("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'media_chapters' ORDER BY name")
+				.all() as Array<{ name: string }>,
+		).toEqual(indexes);
+	});
 });

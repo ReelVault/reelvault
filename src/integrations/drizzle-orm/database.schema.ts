@@ -13,6 +13,7 @@ import * as keywords from "./schemas/keywords.schema";
 import * as libraries from "./schemas/libraries.schema";
 import * as libraryProviderSettings from "./schemas/library-provider-settings.schema";
 import * as mediaArtifacts from "./schemas/media-artifacts.schema";
+import * as mediaChapters from "./schemas/media-chapters.schema";
 import * as mediaFileIngestState from "./schemas/media-file-ingest-state.schema";
 import * as mediaFiles from "./schemas/media-files.schema";
 import * as mediaMarkers from "./schemas/media-markers.schema";
@@ -65,6 +66,7 @@ export const schema = {
 	...mediaArtifacts,
 	...mediaFileIngestState,
 	...mediaFiles,
+	...mediaChapters,
 	...mediaMarkers,
 	...mediaStats,
 	...metadata,

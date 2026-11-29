@@ -5,6 +5,7 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { segmentService } from "@/modules/streaming/segments/segment.service";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
+import { mediaChaptersRepository } from "@/repositories/media-chapters.repository";
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
@@ -119,6 +120,120 @@ test("the playback view response carries segment modes and decisions", async () 
 	const body = (await response.json()) as { segmentModes: Record<string, string>; segments: Array<Record<string, unknown>> };
 	expect(body.segmentModes.intro).toBe("ask");
 	expect(body.segments).toEqual([{ markerId: "marker-intro", type: "intro", mode: "ask", autoSkip: false, offer: true }]);
+});
+
+test("the playback view response carries the selected file's chapters", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-with-chapters.mkv");
+	await mediaChaptersRepository.replaceChaptersForMediaFile(mediaFileId, [{ title: "Opening", startSeconds: 0, endSeconds: 90, index: 0 }]);
+
+	const response = await app.handle(
+		new Request(`http://localhost/playback-sessions/view/${mediaFileId}`, {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { chapters: Array<Record<string, unknown>> };
+	expect(body.chapters).toEqual([
+		{
+			id: (await mediaChaptersRepository.findByMediaFileId(mediaFileId))[0]?.id,
+			title: "Opening",
+			startSeconds: 0,
+			endSeconds: 90,
+			index: 0,
+		},
+	]);
+});
+
+test("the playback view response has no chapters field when the file has none", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-without-chapters.mkv");
+
+	const response = await app.handle(
+		new Request(`http://localhost/playback-sessions/view/${mediaFileId}`, {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as Record<string, unknown>;
+	expect("chapters" in body).toBe(false);
+});
+
+function stubCreatedSession(): void {
+	stubs.push(
+		stubMethod(sessionLifecycleService, "createPlaybackSession", () =>
+			Promise.resolve({
+				operationId: "operation-1",
+				mode: "direct-stream",
+				sessionId: "session-1",
+				reasons: { video: { code: "direct" }, audio: { code: "direct" } },
+				audioStreamIndex: null,
+				subtitleLanguage: null,
+				subtitlesEnabled: false,
+				forcedSubtitlesOnly: false,
+				subtitleId: null,
+				subtitleStreamIndex: null,
+				subtitleType: null,
+				segmentModes: {
+					intro: "ask",
+					credits: "ask",
+					recap: "ask",
+					preview: "ask",
+					chapter: "ask",
+					highlight: "ask",
+				},
+			}),
+		),
+	);
+}
+
+function createSessionRequest(mediaFileId: string, idempotencyKey: string): Request {
+	return new Request("http://localhost/playback-sessions", {
+		method: "POST",
+		headers: {
+			authorization: "Bearer test",
+			"x-profile-id": "profile-1",
+			"content-type": "application/json",
+			"idempotency-key": idempotencyKey,
+		},
+		body: JSON.stringify({ mediaFileId }),
+	});
+}
+
+test("playback session creation returns the selected file's chapters", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-session-chapters.mkv");
+	await mediaChaptersRepository.replaceChaptersForMediaFile(mediaFileId, [
+		{ title: "Chapter one", startSeconds: 0, endSeconds: 120, index: 0 },
+	]);
+	stubCreatedSession();
+
+	const response = await app.handle(createSessionRequest(mediaFileId, "chapters-key-1"));
+
+	expect(response.status).toBe(201);
+	const body = (await response.json()) as { chapters: Array<Record<string, unknown>> };
+	expect(body.chapters).toEqual([
+		{
+			id: (await mediaChaptersRepository.findByMediaFileId(mediaFileId))[0]?.id,
+			title: "Chapter one",
+			startSeconds: 0,
+			endSeconds: 120,
+			index: 0,
+		},
+	]);
+});
+
+test("playback session creation has no chapters field when the file has none", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-session-no-chapters.mkv");
+	stubCreatedSession();
+
+	const response = await app.handle(createSessionRequest(mediaFileId, "no-chapters-key-1"));
+
+	expect(response.status).toBe(201);
+	expect("chapters" in ((await response.json()) as Record<string, unknown>)).toBe(false);
 });
 
 test("playback session creation rejects a missing idempotency key", async () => {

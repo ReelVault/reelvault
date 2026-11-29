@@ -11,7 +11,9 @@ import type {
 	SelectFields,
 } from "@reelvault/sdk/common";
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { type PublicMediaChapter, toPublicChapters } from "@/integrations/drizzle-orm/utils/media-chapter.mapper";
 import { toPublicMarker } from "@/integrations/drizzle-orm/utils/media-marker.mapper";
+import { mediaChaptersRepository } from "@/repositories/media-chapters.repository";
 import { mediaRepository, type PlaybackContext } from "@/repositories/media-files.repository";
 import { type MediaMarkerListQuery, mediaMarkersRepository } from "@/repositories/media-markers.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
@@ -45,12 +47,13 @@ export async function getById<F extends string>(
 	});
 }
 
-/** Playback view payload: the file, its markers, its root metadata row and its episode, read in one statement. */
+/** Playback view payload: the file, its markers and chapters, its root metadata row and its episode, read in one statement. */
 export interface PlaybackContextData {
 	mediaFile: MediaFileWithRelation;
 	metadata: PlaybackContext["metadata"];
 	episode: EpisodeWithRelations | undefined;
 	markers: MediaMarker[];
+	chapters: PublicMediaChapter[];
 }
 
 /** The playback view's bootstrap read — one statement instead of file + markers + root metadata + episode. */
@@ -64,6 +67,7 @@ export async function getPlaybackContext(mediaFileId: string): Promise<PlaybackC
 			metadata: context.metadata,
 			episode: context.episode,
 			markers: context.markers.map((item) => toPublicMarker(item)),
+			chapters: toPublicChapters(context.chapters),
 		};
 	});
 }
@@ -99,6 +103,15 @@ export async function listMarkers(mediaFileId: string, options?: { skipExistsChe
 		const markers = await mediaMarkersRepository.findByMediaFileId(mediaFileId);
 
 		return markers.map((item) => toPublicMarker(item));
+	});
+}
+
+/** Container chapters of one file in playback order; distinct from intro/credits markers. */
+export async function listChapters(mediaFileId: string, options?: { skipExistsCheck?: boolean }): Promise<PublicMediaChapter[]> {
+	return await runSafely(mediaFilesLog, "listChapters", async () => {
+		if (!options?.skipExistsCheck) await assertMediaFileExists(mediaFileId);
+
+		return toPublicChapters(await mediaChaptersRepository.findByMediaFileId(mediaFileId));
 	});
 }
 

@@ -1,5 +1,6 @@
 import type { PlaybackViewResponse } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
+import type { PublicMediaChapter } from "@/integrations/drizzle-orm/utils/media-chapter.mapper";
 import { decideSegments, type SegmentDecision, type SegmentModes } from "@/modules/streaming/decisions/segment-decision.resolver";
 import { toPublicSubtitle } from "@/modules/subtitles/subtitle.mapper";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
@@ -11,21 +12,25 @@ import { runSafely } from "@/utils/safe-execute.utils";
 import { mediaService } from "./media-files/media-files.service";
 import { resolveEffectivePlaybackPreferences, selectCompatibleProgress } from "./playback-view.utils";
 
+/** The SDK playback view plus the server-only chapter list and segment decisions. */
+export type PlaybackViewWithChapters = PlaybackViewResponse & {
+	/** Absent when the file has no container chapters. */
+	chapters?: PublicMediaChapter[] | undefined;
+	segments: SegmentDecision[];
+	segmentModes: SegmentModes;
+};
+
 export const playbackViewService = {
 	serviceName: "PlaybackViewService",
 	logger: createLogger("PlaybackViewService"),
 
-	async getPlaybackView(
-		mediaFileId: string,
-		profileId?: string,
-		actionContext?: ResourceActionContext,
-	): Promise<PlaybackViewResponse & { segments: SegmentDecision[]; segmentModes: SegmentModes }> {
+	async getPlaybackView(mediaFileId: string, profileId?: string, actionContext?: ResourceActionContext): Promise<PlaybackViewWithChapters> {
 		return await runSafely(playbackViewService, "getPlaybackView", async () => {
 			assertProfileId(profileId);
 			// One statement carries the file, its relation graph, its markers, the
 			// root metadata row and (for episode files) the episode with its media
 			// files — the detail-page relation load (10 queries) would be pure waste.
-			const { mediaFile, metadata, episode, markers } = await mediaService.getPlaybackContext(mediaFileId);
+			const { mediaFile, metadata, episode, markers, chapters } = await mediaService.getPlaybackContext(mediaFileId);
 			assertFound(metadata, "Metadata", mediaFile.metadataId);
 
 			const subtitles = mediaFile.subtitles.map(toPublicSubtitle);
@@ -62,6 +67,7 @@ export const playbackViewService = {
 					metadata,
 					episode: episode ?? null,
 					markers,
+					...(chapters.length > 0 ? { chapters } : {}),
 					segments: segmentDecision.segments,
 					segmentModes: segmentDecision.modes,
 					subtitles,

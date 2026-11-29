@@ -5,6 +5,20 @@ CREATE TABLE `download_pins` (
 	CONSTRAINT `fk_download_pins_download_id_downloads_id_fk` FOREIGN KEY (`download_id`) REFERENCES `downloads`(`id`) ON DELETE CASCADE
 );
 --> statement-breakpoint
+CREATE TABLE `media_chapters` (
+	`id` text PRIMARY KEY,
+	`media_file_id` text NOT NULL,
+	`title` text,
+	`start_seconds` real NOT NULL,
+	`end_seconds` real NOT NULL,
+	`chapter_index` integer NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_media_chapters_media_file_id_media_files_id_fk` FOREIGN KEY (`media_file_id`) REFERENCES `media_files`(`id`) ON DELETE CASCADE,
+	CONSTRAINT "media_chapters_range_check" CHECK("start_seconds" >= 0 AND "end_seconds" >= "start_seconds"),
+	CONSTRAINT "media_chapters_index_check" CHECK("chapter_index" >= 0)
+);
+--> statement-breakpoint
 CREATE TABLE `playback_events` (
 	`id` text PRIMARY KEY,
 	`profile_id` text NOT NULL,
@@ -33,6 +47,8 @@ ALTER TABLE `worker_operations` ADD `analyzed_files` integer DEFAULT 0 NOT NULL;
 ALTER TABLE `worker_operations` ADD `changed_files` integer DEFAULT 0 NOT NULL;--> statement-breakpoint
 ALTER TABLE `worker_operations` ADD `skipped_files` integer DEFAULT 0 NOT NULL;--> statement-breakpoint
 ALTER TABLE `worker_operations` ADD `failed_files` integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+CREATE INDEX `media_chapters_media_file_start_idx` ON `media_chapters` (`media_file_id`,`start_seconds`);--> statement-breakpoint
+CREATE INDEX `media_chapters_media_file_index_idx` ON `media_chapters` (`media_file_id`,`chapter_index`);--> statement-breakpoint
 CREATE INDEX `media_file_audio_streams_codec_file_idx` ON `media_file_audio_streams` (`codec_name`,`media_file_id`);--> statement-breakpoint
 CREATE INDEX `media_file_audio_streams_language_file_idx` ON `media_file_audio_streams` (`language`,`media_file_id`);--> statement-breakpoint
 CREATE INDEX `media_file_video_streams_codec_file_idx` ON `media_file_video_streams` (`codec_name`,`media_file_id`);--> statement-breakpoint

@@ -107,6 +107,7 @@ function relationsGroupOne(r: RelationsHelpers) {
 			playbackEvents: r.many.playbackEvents(),
 			playbackProgress: r.many.playbackProgress(),
 			markers: r.many.mediaMarkers(),
+			chapters: r.many.mediaChapters(),
 			downloads: r.many.downloads(),
 		},
 		mediaFileIngestState: {
@@ -123,6 +124,9 @@ function relationsGroupTwo(r: RelationsHelpers) {
 	return {
 		mediaMarkers: {
 			mediaFile: r.one.mediaFiles({ from: r.mediaMarkers.mediaFileId, to: r.mediaFiles.id }),
+		},
+		mediaChapters: {
+			mediaFile: r.one.mediaFiles({ from: r.mediaChapters.mediaFileId, to: r.mediaFiles.id }),
 		},
 		mediaFileVideoStreams: {
 			mediaFile: r.one.mediaFiles({ from: r.mediaFileVideoStreams.mediaFileId, to: r.mediaFiles.id }),

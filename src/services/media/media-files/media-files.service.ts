@@ -3,7 +3,16 @@ import { reassign } from "./maintenance/reassign.service";
 import { refresh, refreshAll, refreshMany, update } from "./maintenance/refresh.service";
 import { deleteMany, deleteOne } from "./maintenance/remove.service";
 import { deleteMarkers, exportMarkers, importMarkers, setMarkers } from "./markers.service";
-import { getAll, getArtifact, getById, getPlaybackContext, listAllMarkers, listArtifacts, listMarkers } from "./queries.reader";
+import {
+	getAll,
+	getArtifact,
+	getById,
+	getPlaybackContext,
+	listAllMarkers,
+	listArtifacts,
+	listChapters,
+	listMarkers,
+} from "./queries.reader";
 import { scan } from "./scan.service";
 
 /**
@@ -17,6 +26,7 @@ export const mediaService = {
 	listArtifacts,
 	getArtifact,
 	listMarkers,
+	listChapters,
 	listAllMarkers,
 	exportMarkers,
 	importMarkers,

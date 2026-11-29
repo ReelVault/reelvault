@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "3408bac3-1dfc-4016-bb3a-65f577365130",
+	"id": "937b09de-f34f-4b67-80f0-79f0183277f6",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -106,6 +106,10 @@
 		},
 		{
 			"name": "media_artifacts",
+			"entityType": "tables"
+		},
+		{
+			"name": "media_chapters",
 			"entityType": "tables"
 		},
 		{
@@ -2177,6 +2181,86 @@
 			"name": "updated_at",
 			"entityType": "columns",
 			"table": "media_artifacts"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "id",
+			"entityType": "columns",
+			"table": "media_chapters"
+		},
+		{
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "media_file_id",
+			"entityType": "columns",
+			"table": "media_chapters"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "title",
+			"entityType": "columns",
+			"table": "media_chapters"
+		},
+		{
+			"type": "real",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "start_seconds",
+			"entityType": "columns",
+			"table": "media_chapters"
+		},
+		{
+			"type": "real",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "end_seconds",
+			"entityType": "columns",
+			"table": "media_chapters"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "chapter_index",
+			"entityType": "columns",
+			"table": "media_chapters"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "created_at",
+			"entityType": "columns",
+			"table": "media_chapters"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "updated_at",
+			"entityType": "columns",
+			"table": "media_chapters"
 		},
 		{
 			"type": "text",
@@ -6572,6 +6656,17 @@
 			"onUpdate": "NO ACTION",
 			"onDelete": "CASCADE",
 			"nameExplicit": false,
+			"name": "fk_media_chapters_media_file_id_media_files_id_fk",
+			"entityType": "fks",
+			"table": "media_chapters"
+		},
+		{
+			"columns": ["media_file_id"],
+			"tableTo": "media_files",
+			"columnsTo": ["id"],
+			"onUpdate": "NO ACTION",
+			"onDelete": "CASCADE",
+			"nameExplicit": false,
 			"name": "fk_media_file_ingest_state_media_file_id_media_files_id_fk",
 			"entityType": "fks",
 			"table": "media_file_ingest_state"
@@ -7555,6 +7650,13 @@
 			"nameExplicit": false,
 			"name": "media_artifacts_pk",
 			"table": "media_artifacts",
+			"entityType": "pks"
+		},
+		{
+			"columns": ["id"],
+			"nameExplicit": false,
+			"name": "media_chapters_pk",
+			"table": "media_chapters",
 			"entityType": "pks"
 		},
 		{
@@ -8585,6 +8687,42 @@
 			"name": "media_artifacts_stable_key_idx",
 			"entityType": "indexes",
 			"table": "media_artifacts"
+		},
+		{
+			"columns": [
+				{
+					"value": "media_file_id",
+					"isExpression": false
+				},
+				{
+					"value": "start_seconds",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "media_chapters_media_file_start_idx",
+			"entityType": "indexes",
+			"table": "media_chapters"
+		},
+		{
+			"columns": [
+				{
+					"value": "media_file_id",
+					"isExpression": false
+				},
+				{
+					"value": "chapter_index",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "media_chapters_media_file_index_idx",
+			"entityType": "indexes",
+			"table": "media_chapters"
 		},
 		{
 			"columns": [
@@ -11257,6 +11395,18 @@
 			"name": "library_paths_metadata_storage_mode_check",
 			"entityType": "checks",
 			"table": "library_paths"
+		},
+		{
+			"value": "\"start_seconds\" >= 0 AND \"end_seconds\" >= \"start_seconds\"",
+			"name": "media_chapters_range_check",
+			"entityType": "checks",
+			"table": "media_chapters"
+		},
+		{
+			"value": "\"chapter_index\" >= 0",
+			"name": "media_chapters_index_check",
+			"entityType": "checks",
+			"table": "media_chapters"
 		},
 		{
 			"value": "\"index\" >= 0\n\t\t\t\t\tAND \"channels\" > 0\n\t\t\t\t\tAND (\"sample_rate\" IS NULL OR \"sample_rate\" > 0)\n\t\t\t\t\tAND (\"bit_rate\" IS NULL OR \"bit_rate\" >= 0)",

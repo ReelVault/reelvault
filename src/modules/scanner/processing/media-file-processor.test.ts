@@ -135,7 +135,10 @@ describe("mediaFileProcessor.process processed movies", () => {
 				Promise.resolve({
 					streams: [],
 					format: { duration: "90.000" },
-					chapters: [{ start_time: "00:00:00.000", end_time: "00:01:30.000", tags: { title: "Intro" } }],
+					chapters: [
+						{ start_time: "00:00:00.000", end_time: "00:01:30.000", tags: { title: "Intro" } },
+						{ start_time: "00:01:30.000", end_time: "00:02:00.000", tags: { title: "Scene two" } },
+					],
 				}),
 			),
 		);
@@ -154,6 +157,11 @@ describe("mediaFileProcessor.process processed movies", () => {
 		});
 		const markers = result && !("skipReason" in result) ? result.automaticMarkers : undefined;
 		expect(markers?.[0]).toMatchObject({ type: "intro", startSeconds: 0, endSeconds: 90, label: "Intro" });
+		const chapters = result && !("skipReason" in result) ? result.chapters : undefined;
+		expect(chapters).toEqual([
+			{ title: "Intro", startSeconds: 0, endSeconds: 90, index: 0 },
+			{ title: "Scene two", startSeconds: 90, endSeconds: 120, index: 1 },
+		]);
 	});
 
 	test("a lookup that skips the duplicate check does not share a run that performs it", async () => {

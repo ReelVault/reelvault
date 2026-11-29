@@ -1,6 +1,7 @@
 import { serverConfig } from "@/config/server/server.config";
 import type { SkippedMediaFile } from "@/modules/scanner/scanner.types";
 import { mediaMarkersRepository } from "@/repositories/media-markers.repository";
+import { replaceChapters } from "@/services/media/media-files/chapters.service";
 import { assertFound, toDomainError } from "@/utils/domain.errors";
 import { CATALOG_LIST_PATH_PREFIXES, invalidateResponseBodiesForPathPrefixes } from "@/utils/response-body.cache";
 import type { ApplicationContext } from "@/utils/task-context.types";
@@ -95,8 +96,8 @@ export async function ingestMediaFileTask(
 			return await recordIngestSkip(data, mediaFile, context, dependencies);
 		}
 
-		// Chapter markers are NOT part of CreateMediaFile — strip before insert.
-		const { automaticMarkers, ...createData } = mediaFile;
+		// Chapter markers and the full chapter list are NOT part of CreateMediaFile — strip before insert.
+		const { automaticMarkers, chapters, ...createData } = mediaFile;
 		// awaits: sequential — the scan finding is cleared only once the file row exists, so a failed insert keeps it
 		const { mediaFile: createdMediaFile, created } = await dependencies.createMediaFile({
 			libraryId: data.libraryId,
@@ -144,6 +145,10 @@ export async function ingestMediaFileTask(
 				{ source: "automatic" },
 			);
 		}
+
+		// The chapter list is a separate first-class entity, not an intro/credits marker.
+		// A probed file always carries a list (possibly empty), so a retry also clears stale rows.
+		if (chapters) await replaceChapters(createdMediaFile.id, chapters);
 
 		// awaits: sequential — subtitles are imported before trickplay is queued for the file
 		await importIngestSubtitles(createdMediaFile.id, data.filePath, dependencies);

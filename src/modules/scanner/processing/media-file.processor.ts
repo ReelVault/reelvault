@@ -6,6 +6,7 @@ import { recognizeWithPluginHooks } from "@/modules/recognition/recognition.serv
 import type { RecognitionResult } from "@/modules/recognition/recognition.types";
 import { episodeRangeTargets, extractPathProviderIds } from "@/modules/recognition/utils/recognition.utils";
 import { type ChapterMarkerDraft, mapChaptersToMarkers } from "@/modules/scanner/probe/chapters-to-markers.utils";
+import { type ChapterRowDraft, mapChaptersToRows } from "@/modules/scanner/probe/chapters-to-rows.utils";
 import { mapMediaFileData } from "@/modules/scanner/probe/media-probe.mapper";
 import { videoParser } from "@/modules/scanner/probe/video-parser.service";
 import type {
@@ -29,6 +30,7 @@ interface ProbeAndMapResult {
 	stats: Awaited<ReturnType<typeof getFileStats>>;
 	mediaFileData: ReturnType<typeof mapMediaFileData> | null;
 	markers?: ChapterMarkerDraft[] | undefined;
+	chapters?: ChapterRowDraft[] | undefined;
 }
 
 export interface ProcessRunOptions {
@@ -126,6 +128,7 @@ class MediaFileProcessor {
 			stats,
 			mediaFileData,
 			...(tech ? { markers: mapChaptersToMarkers(tech.chapters ?? []) } : {}),
+			...(tech ? { chapters: mapChaptersToRows(tech.chapters ?? []) } : {}),
 		};
 	}
 
@@ -166,6 +169,7 @@ class MediaFileProcessor {
 			fileName,
 			...(probe.mediaFileData ?? createEmptyMediaFileData()),
 			...(probe.markers ? { automaticMarkers: probe.markers } : {}),
+			...(probe.chapters ? { chapters: probe.chapters } : {}),
 			isEnabled: true,
 			size: probe.stats?.size ?? probe.mediaFileData?.size ?? null,
 			sourceMtimeMs: probe.stats ? Math.floor(probe.stats.mtimeMs) : null,

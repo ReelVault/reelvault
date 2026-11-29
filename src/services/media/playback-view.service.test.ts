@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { mediaChaptersRepository } from "@/repositories/media-chapters.repository";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
-import { insertSeriesEpisode } from "../../../tests/helpers/media.fixture";
+import { insertMovieMediaFile, insertSeriesEpisode } from "../../../tests/helpers/media.fixture";
 import {
 	insertMediaFiles,
 	insertMediaMarkers,
@@ -159,6 +160,37 @@ describe("playback view service: segment decisions", () => {
 			highlight: "ask",
 		});
 		expect(view.segments).toEqual([{ markerId: "marker-intro", type: "intro", mode: "ask", autoSkip: false, offer: true }]);
+	});
+});
+
+describe("playback view service: chapters", () => {
+	test("includes the selected file's chapters in playback order", async () => {
+		const mediaFileId = await insertMovieMediaFile(db.client(), "/media/view-with-chapters.mkv");
+		await mediaChaptersRepository.replaceChaptersForMediaFile(mediaFileId, [
+			{ title: "Second", startSeconds: 600, endSeconds: 1200, index: 1 },
+			{ title: "First", startSeconds: 0, endSeconds: 600, index: 0 },
+		]);
+		const stored = await mediaChaptersRepository.findByMediaFileId(mediaFileId);
+
+		const view = await playbackViewService.getPlaybackView(mediaFileId, "profile-1");
+
+		expect(view.chapters).toEqual(
+			stored.map((row) => ({
+				id: row.id,
+				title: row.title,
+				startSeconds: row.startSeconds,
+				endSeconds: row.endSeconds,
+				index: row.chapterIndex,
+			})),
+		);
+	});
+
+	test("omits chapters when the file has none", async () => {
+		const mediaFileId = await insertMovieMediaFile(db.client(), "/media/view-without-chapters.mkv");
+
+		const view = await playbackViewService.getPlaybackView(mediaFileId, "profile-1");
+
+		expect("chapters" in view).toBe(false);
 	});
 });
 
