@@ -21,7 +21,12 @@ import { METADATA_FACET_NAMES, type MetadataFacetName } from "@/repositories/met
 import type { MetadataGroupBy } from "@/repositories/metadata/grouping.reader";
 import type { MetadataPage } from "@/repositories/metadata/queries.reader";
 import { type MetadataRootRow, metadataRepository } from "@/repositories/metadata.repository";
-import type { ProfileScopedBooleanFilter, ProfileScopedDateFilter, ProfileScopedStatusFilter } from "@/repositories/metadata-filters.utils";
+import type {
+	MetadataRepositoryFilters,
+	ProfileScopedBooleanFilter,
+	ProfileScopedDateFilter,
+	ProfileScopedStatusFilter,
+} from "@/repositories/metadata-filters.utils";
 import { searchGlobal as searchGlobalIndex } from "@/repositories/metadata-search.reader";
 import { playbackRepository } from "@/repositories/playback.repository";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
@@ -40,6 +45,7 @@ import { clamp } from "@/utils/math.utils";
 import { assertPaginationMode } from "@/utils/pagination.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { coerceBoolean } from "@/utils/type.utils";
+import { defaultFacetCache, defaultFacetCacheKey } from "./facets.cache";
 
 const PROFILE_SCOPED_FILTERS = ["watchedStatus", "userRating", "watchlist", "lastWatchedFrom", "lastWatchedTo"] as const;
 
@@ -190,19 +196,21 @@ export async function getFacets(query?: MetadataFilters & FacetQuery, viewerProf
 		const lastWatchedFrom = composeProfileScopedDate(viewerProfileId, query?.lastWatchedFrom);
 		const lastWatchedTo = composeProfileScopedDate(viewerProfileId, query?.lastWatchedTo);
 
-		return await metadataRepository.findFacets(
-			{
-				...clientFilters,
-				hasMediaFiles: query?.hasMediaFiles ?? true,
-				viewerProfileId,
-				...(watchedStatus ? { watchedStatus } : {}),
-				...(userRating ? { userRating } : {}),
-				...(inWatchlist ? { watchlist: inWatchlist } : {}),
-				...(lastWatchedFrom ? { lastWatchedFrom } : {}),
-				...(lastWatchedTo ? { lastWatchedTo } : {}),
-			},
-			facets,
+		const filters: MetadataRepositoryFilters = {
+			...clientFilters,
+			hasMediaFiles: query?.hasMediaFiles ?? true,
 			viewerProfileId,
+			...(watchedStatus ? { watchedStatus } : {}),
+			...(userRating ? { userRating } : {}),
+			...(inWatchlist ? { watchlist: inWatchlist } : {}),
+			...(lastWatchedFrom ? { lastWatchedFrom } : {}),
+			...(lastWatchedTo ? { lastWatchedTo } : {}),
+		};
+		const isDefaultSet = facets.length === DEFAULT_FACETS.length && facets.every((name, index) => name === DEFAULT_FACETS[index]);
+		if (!isDefaultSet) return await metadataRepository.findFacets(filters, facets, viewerProfileId);
+
+		return await defaultFacetCache.getOrSet(defaultFacetCacheKey(filters, viewerProfileId), () =>
+			metadataRepository.findFacets(filters, facets, viewerProfileId),
 		);
 	});
 }

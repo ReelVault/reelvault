@@ -1,4 +1,5 @@
 import type { ProfileInsights, WrappedInsights } from "@reelvault/sdk/common";
+import { clearDefaultFacetCacheForProfile } from "@/services/catalog/metadata/records/facets.cache";
 import { MemoryCache } from "@/utils/memory.cache";
 import { invalidateProfileResponseBodies } from "@/utils/response-body.cache";
 import { discoverService } from "./discover.service";
@@ -96,9 +97,10 @@ export function clearProfileInsights(profileId: string): void {
 	wrappedInsightsCache.clearProfile(profileId);
 }
 
-/** Drops every profile-scoped cache after a write: discover view, insights and cached response bodies. */
+/** Drops every profile-scoped cache after a write: discover view, insights, facets and cached response bodies. */
 export function invalidateProfileCaches(profileId: string): void {
 	discoverService.clearCache(profileId);
 	clearProfileInsights(profileId);
+	clearDefaultFacetCacheForProfile(profileId);
 	invalidateProfileResponseBodies(profileId);
 }

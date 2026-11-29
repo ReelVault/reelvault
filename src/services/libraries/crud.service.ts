@@ -15,6 +15,7 @@ import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { deleteWithArtifacts } from "@/services/artifacts/delete-with-artifacts";
 import { libraryActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
+import { clearDefaultFacetCache } from "@/services/catalog/metadata/records/facets.cache";
 import { invalidateIngestLibrary } from "@/services/libraries/ingest-library.cache";
 import { librariesLog } from "@/services/libraries/libraries.logger";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
@@ -25,6 +26,12 @@ import { mapConcurrent } from "@/utils/promise.utils";
 import { invalidateResponseBodiesForPathPrefixes } from "@/utils/response-body.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { LIBRARY_WRITE_PATH_PREFIXES, normalizeMetadataLanguage } from "./shared.utils";
+
+/** A library write changes the library facet counts and the cached catalog lists. */
+function invalidateLibraryCaches(): void {
+	invalidateResponseBodiesForPathPrefixes(LIBRARY_WRITE_PATH_PREFIXES);
+	clearDefaultFacetCache();
+}
 
 /**
  * A typo in a source path would otherwise create a library that silently
@@ -147,7 +154,7 @@ export async function createLibrary<F extends string>(
 			librariesLog.logger,
 		);
 
-		invalidateResponseBodiesForPathPrefixes(LIBRARY_WRITE_PATH_PREFIXES);
+		invalidateLibraryCaches();
 		await libraryWatcherService.syncWatchers();
 
 		return library;
@@ -196,7 +203,7 @@ export async function updateLibrary<F extends string>(
 			librariesLog.logger,
 		);
 
-		invalidateResponseBodiesForPathPrefixes(LIBRARY_WRITE_PATH_PREFIXES);
+		invalidateLibraryCaches();
 		await libraryWatcherService.syncWatchers();
 
 		return result;
@@ -216,7 +223,7 @@ export async function deleteLibrary(libraryId: string, context?: AdminAuditConte
 			before: library,
 			invalidate: async () => {
 				await forgetLibraryCaches(libraryId);
-				invalidateResponseBodiesForPathPrefixes(LIBRARY_WRITE_PATH_PREFIXES);
+				invalidateLibraryCaches();
 				await libraryWatcherService.syncWatchers();
 			},
 			context,

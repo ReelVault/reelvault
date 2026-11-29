@@ -20,6 +20,7 @@ import { Elysia, t } from "elysia";
 import { LIBRARY_REFRESH_WINDOW_MS } from "@/api/api.constants";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
+import { cached } from "@/api/middleware/response-cache.middleware";
 import {
 	BinaryResponseSchema,
 	ClampedNumeric,
@@ -88,6 +89,9 @@ export const mediaFilesRoutes = new Elysia({
 	.get("/", async ({ query }) => await mediaService.getAll(query), {
 		query: listQuerySchema({ filters: MediaFileFiltersSchema, sorting: MediaFileSortingSchema }),
 		response: { ...ROUTE_ERRORS.AUTH, 200: "media-files.paginated.schema" },
+		// Bursty browse traffic repeats the same page seconds apart; the key already
+		// carries the session and profile, and catalog/media writes flush it.
+		...cached({ maxAge: 10, private: true }),
 		detail: {
 			description: "Retrieve a paginated list of media files with extensive filtering by library, metadata, and technical properties.",
 		},
