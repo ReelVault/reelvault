@@ -5,7 +5,9 @@ import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
 import { ClampedNumeric, commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { UpcomingPageSchema, UpcomingQuerySchema } from "@/api/schemas/discover.schema";
 import { discoverService } from "@/services/users/discover.service";
+import { getUpcomingPage } from "@/services/users/discover-upcoming.service";
 
 export const discoverRoutes = new Elysia({
 	prefix: "/discover",
@@ -29,5 +31,14 @@ export const discoverRoutes = new Elysia({
 		...cached({ maxAge: 60, private: true }),
 		detail: {
 			description: "Retrieve items for the home dashboard, including recently added movies and TV shows.",
+		},
+	})
+	.get("/upcoming", ({ query, request }) => getUpcomingPage(query, request.signal), {
+		rateLimit: routeLimit("discover-upcoming", 30),
+		query: UpcomingQuerySchema,
+		response: { ...ROUTE_ERRORS.VALIDATED, 200: UpcomingPageSchema },
+		detail: {
+			description:
+				"Paginated calendar of movies and episodes with release or air dates in a UTC date range, limited to libraries with media for the title.",
 		},
 	});

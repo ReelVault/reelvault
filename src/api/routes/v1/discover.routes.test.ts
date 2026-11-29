@@ -1,0 +1,289 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import { Elysia } from "elysia";
+import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
+import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { profilesRepository } from "@/repositories/profiles.repository";
+import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
+import {
+	insertEpisodes,
+	insertLibraries,
+	insertMediaFiles,
+	insertMetadata,
+	insertProfiles,
+	insertSeasons,
+	insertUsers,
+} from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { discoverRoutes } from "./discover.routes";
+
+interface Card {
+	id: string;
+	type: string;
+	title: string;
+	subtitle: string | null;
+	imagePath: string | null;
+	year: number | null;
+	airDate: string | null;
+	seasonNumber: number | null;
+	episodeNumber: number | null;
+	absoluteNumber: number | null;
+	available: boolean;
+}
+
+interface PageBody {
+	data: Card[];
+	page: number;
+	limit: number;
+	total: number;
+	totalPages: number;
+	hasMore: boolean;
+	code?: string;
+}
+
+const app = new Elysia({ prefix: "/v1" }).use(domainErrorsMiddleware).use(discoverRoutes);
+const db = useTestDatabase();
+const stubs: Array<{ restore(): void }> = [];
+
+function signIn(userId = "user-1"): void {
+	stubs.push(stubSignedInSession(userId));
+}
+
+async function get(path: string): Promise<{ status: number; body: PageBody }> {
+	const response = await app.handle(
+		new Request(`http://localhost${path}`, { headers: { authorization: "Bearer test", "x-profile-id": "profile-1" } }),
+	);
+
+	return { status: response.status, body: (await response.json()) as PageBody };
+}
+
+async function seedLibrary(id: string, type: "movies" | "tv_shows"): Promise<void> {
+	await insertLibraries(db.client(), { id, name: id, type });
+}
+
+async function seedMovie(id: string, title: string, releaseDate: string, libraryId: string): Promise<void> {
+	await insertMetadata(db.client(), { id, stableKey: `movie:${id}`, title, type: "movie", releaseDate });
+	await db
+		.client()
+		.insert(schema.movies)
+		.values({ id: `movie-row-${id}`, stableKey: `movie:${id}`, metadataId: id });
+	await insertMediaFiles(db.client(), {
+		libraryId,
+		metadataId: id,
+		movieId: `movie-row-${id}`,
+		fileName: `${id}.mkv`,
+		filePath: `/movies/${id}.mkv`,
+	});
+}
+
+interface EpisodeSeed {
+	id: string;
+	title: string;
+	airDate: string;
+	episodeNumber: number;
+	seasonNumber?: number;
+	absoluteNumber?: number;
+	file?: boolean;
+	libraryId?: string;
+}
+
+async function seedSeries(id: string, title: string, libraryId: string, episodes: EpisodeSeed[]): Promise<void> {
+	await insertMetadata(db.client(), { id, stableKey: `show:${id}`, title, type: "tv_show", releaseDate: "2019-01-01" });
+	for (const episode of episodes) {
+		const seasonId = `season-${id}-${episode.seasonNumber ?? 1}`;
+		const existing = await db.client().select({ id: schema.seasons.id }).from(schema.seasons).where(eq(schema.seasons.id, seasonId));
+		if (existing.length === 0) {
+			await insertSeasons(db.client(), {
+				id: seasonId,
+				stableKey: `season:${id}:${episode.seasonNumber ?? 1}`,
+				metadataId: id,
+				seasonNumber: episode.seasonNumber ?? 1,
+			});
+		}
+		await insertEpisodes(db.client(), {
+			id: episode.id,
+			stableKey: `episode:${episode.id}`,
+			seasonId,
+			title: episode.title,
+			airDate: episode.airDate,
+			episodeNumber: episode.episodeNumber,
+			absoluteNumber: episode.absoluteNumber,
+		});
+		if (episode.file) {
+			await insertMediaFiles(db.client(), {
+				libraryId: episode.libraryId ?? libraryId,
+				metadataId: id,
+				episodeId: episode.id,
+				fileName: `${episode.id}.mkv`,
+				filePath: `/tv/${episode.id}.mkv`,
+			});
+		}
+	}
+}
+
+beforeEach(async () => {
+	clearRateLimitBuckets();
+	profilesRepository.invalidateCached("profile-1");
+	await insertUsers(db.client(), [
+		{ id: "user-1", name: "Ada", email: "ada@example.test", emailVerified: true },
+		{ id: "user-2", name: "Bob", email: "bob@example.test", emailVerified: true },
+	]);
+	await insertProfiles(db.client(), [
+		{ id: "profile-1", userId: "user-1", name: "Main" },
+		{ id: "profile-2", userId: "user-2", name: "Other" },
+	]);
+	await seedLibrary("lib-1", "movies");
+	await seedLibrary("lib-2", "tv_shows");
+});
+
+afterEach(() => {
+	for (const stub of stubs.splice(0)) stub.restore();
+	profilesRepository.invalidateCached("profile-1");
+	clearRateLimitBuckets();
+});
+
+test("refuses an anonymous calendar request", async () => {
+	const { status, body } = await get("/v1/discover/upcoming?from=2026-12-01&to=2026-12-31");
+
+	expect(status).toBe(401);
+	expect(body.code).toBe("auth.session_invalid");
+});
+
+test("returns release and air dates inside a literal range", async () => {
+	signIn();
+	await seedMovie("movie-in", "Interior", "2026-12-10", "lib-1");
+	await seedMovie("movie-out", "December Later", "2026-12-31", "lib-1");
+	await seedSeries("show-in", "Serial", "lib-1", [
+		{ id: "ep-in", title: "Premiere", airDate: "2026-12-20", seasonNumber: 2, episodeNumber: 3, absoluteNumber: 15, file: true },
+	]);
+
+	const { status, body } = await get("/v1/discover/upcoming?from=2026-12-01&to=2026-12-30");
+
+	expect(status).toBe(200);
+	expect(body.data.map((item) => item.id)).toEqual(["movie-in", "ep-in"]);
+	expect(body.data[1]).toEqual({
+		id: "ep-in",
+		type: "episode",
+		title: "Premiere",
+		subtitle: "Serial",
+		imagePath: null,
+		year: 2019,
+		airDate: "2026-12-20",
+		seasonNumber: 2,
+		episodeNumber: 3,
+		absoluteNumber: 15,
+		available: true,
+	});
+});
+
+test("includes titles on both inclusive range boundaries", async () => {
+	signIn();
+	await seedMovie("movie-before", "Before", "2026-11-30", "lib-1");
+	await seedMovie("movie-start", "First", "2026-12-01", "lib-1");
+	await seedMovie("movie-end", "Last", "2026-12-31", "lib-1");
+
+	const { status, body } = await get("/v1/discover/upcoming?from=2026-12-01&to=2026-12-31");
+
+	expect(status).toBe(200);
+	expect(body.data.map((item) => item.title)).toEqual(["First", "Last"]);
+});
+
+test("scopes the calendar to the requested library", async () => {
+	signIn();
+	await seedMovie("movie-a", "Library A", "2026-12-02", "lib-1");
+	await seedMovie("movie-b", "Library B", "2026-12-03", "lib-2");
+	await seedSeries("show-a", "Show A", "lib-1", [
+		{ id: "ep-a", title: "A1", airDate: "2026-12-04", episodeNumber: 1, file: true },
+		{ id: "ep-orphan", title: "Orphan", airDate: "2026-12-05", episodeNumber: 2 },
+	]);
+	// A series with no file in any library must not contribute episodes.
+	await seedSeries("show-ghost", "Ghost", "lib-1", [{ id: "ep-ghost", title: "Ghost", airDate: "2026-12-06", episodeNumber: 1 }]);
+
+	const scoped = await get("/v1/discover/upcoming?from=2026-12-01&to=2026-12-31&libraryId=lib-1");
+	const all = await get("/v1/discover/upcoming?from=2026-12-01&to=2026-12-31&type=episode");
+
+	expect(scoped.status).toBe(200);
+	expect(scoped.body.data.map((item) => item.id)).toEqual(["movie-a", "ep-a", "ep-orphan"]);
+	expect(all.status).toBe(200);
+	expect(all.body.data.map((item) => item.id)).toEqual(["ep-a", "ep-orphan"]);
+});
+
+test("marks an episode as unavailable when only its series has a file", async () => {
+	signIn();
+	await seedSeries("show-future", "Future Show", "lib-1", [
+		{ id: "ep-present", title: "Here", airDate: "2026-11-01", episodeNumber: 1, file: true },
+		{ id: "ep-future", title: "Not Here", airDate: "2026-12-15", episodeNumber: 2 },
+	]);
+
+	const { status, body } = await get("/v1/discover/upcoming?from=2026-12-01&to=2026-12-31&type=episode");
+
+	expect(status).toBe(200);
+	expect(body.data).toEqual([
+		{
+			id: "ep-future",
+			type: "episode",
+			title: "Not Here",
+			subtitle: "Future Show",
+			imagePath: null,
+			year: 2019,
+			airDate: "2026-12-15",
+			seasonNumber: 1,
+			episodeNumber: 2,
+			absoluteNumber: null,
+			available: false,
+		},
+	]);
+});
+
+test("pages the calendar by date with the id as tiebreaker", async () => {
+	signIn();
+	await seedMovie("cal-c", "Third", "2026-12-01", "lib-1");
+	await seedMovie("cal-a", "First", "2026-12-01", "lib-1");
+	await seedMovie("cal-b", "Second", "2026-12-01", "lib-1");
+
+	const { status, body } = await get("/v1/discover/upcoming?from=2026-12-01&to=2026-12-31&limit=2&page=2");
+
+	expect(status).toBe(200);
+	expect(body).toMatchObject({ page: 2, limit: 2, total: 3, totalPages: 2, hasMore: false });
+	expect(body.data.map((item) => item.id)).toEqual(["cal-c"]);
+});
+
+test("returns an empty page for a range without dates", async () => {
+	signIn();
+	await seedMovie("movie-in", "Interior", "2026-12-10", "lib-1");
+
+	const { status, body } = await get("/v1/discover/upcoming?from=2030-01-01&to=2030-01-31");
+
+	expect(status).toBe(200);
+	expect(body).toMatchObject({ data: [], page: 1, limit: 20, total: 0, totalPages: 0, hasMore: false });
+});
+
+test("rejects inverted, overlong and impossible date ranges", async () => {
+	signIn();
+
+	const inverted = await get("/v1/discover/upcoming?from=2026-12-31&to=2026-12-01");
+	const overlong = await get("/v1/discover/upcoming?from=2026-01-01&to=2027-12-31");
+	const impossible = await get("/v1/discover/upcoming?from=2026-13-01&to=2026-12-31");
+
+	expect(inverted.status).toBe(400);
+	expect(inverted.body.code).toBe("validation.invalid_date_range");
+	expect(overlong.status).toBe(400);
+	expect(overlong.body.code).toBe("validation.invalid_date_range");
+	expect(impossible.status).toBe(400);
+	expect(impossible.body.code).toBe("validation.invalid_date");
+});
+
+test("filters the calendar by title type", async () => {
+	signIn();
+	await seedMovie("movie-in", "Interior", "2026-12-10", "lib-1");
+	await seedSeries("show-in", "Serial", "lib-1", [{ id: "ep-in", title: "Premiere", airDate: "2026-12-20", episodeNumber: 1, file: true }]);
+
+	const movies = await get("/v1/discover/upcoming?from=2026-12-01&to=2026-12-31&type=movie");
+	const episodes = await get("/v1/discover/upcoming?from=2026-12-01&to=2026-12-31&type=episode");
+
+	expect(movies.status).toBe(200);
+	expect(movies.body.data.map((item) => item.id)).toEqual(["movie-in"]);
+	expect(episodes.status).toBe(200);
+	expect(episodes.body.data.map((item) => item.id)).toEqual(["ep-in"]);
+});
