@@ -149,6 +149,7 @@ class DatabaseBackupService {
 	 * every retained file. Admin listings still verify in full.
 	 */
 	async getLatestBackupSummary(): Promise<{ createdAt: string; status: BackupManifestStatus } | null> {
+		// awaits: sequential — the backups directory exists before it is read
 		await createDirectory(serverConfig.paths.backups);
 		const entries = await readdir(serverConfig.paths.backups, { withFileTypes: true });
 		let latest: { path: string; mtimeMs: number } | undefined;
