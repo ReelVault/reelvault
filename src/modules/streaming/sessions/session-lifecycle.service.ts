@@ -14,6 +14,7 @@ import type { PlaybackSessionInput, SessionReleaseOutcome, TerminatedSessionEntr
 import { liveSessionsRepository } from "@/repositories/live-sessions.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
+import { episodeQueueService, type SessionQueue } from "@/services/playback/episode-queue.service";
 import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
@@ -29,7 +30,7 @@ import { findSameTitleSession } from "./session-reclaim.resolver";
 import { assertSafeId, parseCapabilities, toPlaybackSessionInput } from "./session-request.mapper";
 import { isAdminTerminationReason, resolveSessionAccess } from "./stream-access.guard";
 
-type SessionWithSegmentModes = PlaybackSession & { segmentModes: SegmentModes };
+type SessionWithSegmentModes = PlaybackSession & { segmentModes: SegmentModes; queue: SessionQueue };
 
 export interface SessionLifecycleRuntime {
 	isProfileTerminatedRecently(profileId: string, mediaFileId: string, windowMs?: number): { reason: string } | null;
@@ -246,7 +247,9 @@ export class SessionLifecycleService {
 	}): Promise<SessionWithSegmentModes> {
 		const { runtime, publisher } = this.dependencies;
 		const { file, decision, videoCodec, audioStream, subtitle, playbackPreferences, segmentModes } = selected;
+		// awaits: sequential — the queue is resolved from the reserved session's title before any stream side effect
 		await this.reserveSlot(sessionId, profileId, file.id, userId);
+		const queue = await episodeQueueService.getSessionQueue(file.metadataId, file.episodeId, profileId);
 
 		let createdOperationId: string | undefined;
 		try {
@@ -295,6 +298,7 @@ export class SessionLifecycleService {
 				sessionId,
 				reasons: decision.reasons ?? { video: { code: "unknown" }, audio: { code: "unknown" } },
 				segmentModes,
+				queue,
 				audioStreamIndex: audioStream?.index ?? null,
 				...subtitleFields(subtitle, playbackPreferences),
 				heartbeatIntervalMs: serverConstants.stream.heartbeatIntervalMs,

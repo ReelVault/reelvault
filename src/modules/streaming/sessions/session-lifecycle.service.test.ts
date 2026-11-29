@@ -5,9 +5,11 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { SOFTWARE_HWACCEL } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
+import { SeriesPreferencesService } from "@/services/playback/series-preferences.service";
 import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
+import { insertEpisodes, insertLibraries, insertMediaFiles, insertMetadata, insertSeasons } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { type ServiceDependencies, SessionLifecycleService } from "./session-lifecycle.service";
 
@@ -80,6 +82,24 @@ async function seedOtherVersion(metadataId: string, filePath: string): Promise<s
 	if (!inserted) throw new Error("Expected the other version to be inserted");
 
 	return inserted.id;
+}
+
+/** A three-episode series: the first file is the one a session starts from. */
+async function seedSeriesFiles(): Promise<void> {
+	const client = db.client();
+	await insertLibraries(client, { id: "lib-tv", name: "TV", type: "tv_shows" });
+	await insertMetadata(client, { id: "show-queue", stableKey: "show-queue", title: "Show", type: "tv_show", releaseDate: "2026-01-01" });
+	await insertSeasons(client, { id: "season-queue", stableKey: "season-queue", metadataId: "show-queue", seasonNumber: 1 });
+	await insertEpisodes(client, [
+		{ id: "queue-e1", stableKey: "queue-e1", seasonId: "season-queue", episodeNumber: 1 },
+		{ id: "queue-e2", stableKey: "queue-e2", seasonId: "season-queue", episodeNumber: 2 },
+		{ id: "queue-e3", stableKey: "queue-e3", seasonId: "season-queue", episodeNumber: 3 },
+	]);
+	await insertMediaFiles(client, [
+		{ id: "queue-mf1", libraryId: "lib-tv", metadataId: "show-queue", episodeId: "queue-e1", filePath: "/tv/e1.mkv", fileName: "e1.mkv" },
+		{ id: "queue-mf2", libraryId: "lib-tv", metadataId: "show-queue", episodeId: "queue-e2", filePath: "/tv/e2.mkv", fileName: "e2.mkv" },
+		{ id: "queue-mf3", libraryId: "lib-tv", metadataId: "show-queue", episodeId: "queue-e3", filePath: "/tv/e3.mkv", fileName: "e3.mkv" },
+	]);
 }
 
 /**
@@ -384,6 +404,24 @@ describe("session lifecycle selection and reclaim", () => {
 		expect(calls.releasedSessions).toEqual(["older"]);
 		expect(calls.registered).toHaveLength(1);
 		expect(session.heartbeatIntervalMs).toBe(10_000);
+	});
+
+	test("an idempotent replay keeps the queue position resolved at creation", async () => {
+		await seedViewer();
+		await seedSeriesFiles();
+		await profilePreferencesRepository.reset({ profileId: "profile-1" });
+		const { service } = createService();
+
+		const first = await service.createPlaybackSession({ mediaFileId: "queue-mf1" }, "profile-1", "idem-queue", "user-1");
+		await new SeriesPreferencesService(profilePreferencesRepository).setEpisodeOrder(
+			"show-queue",
+			{ mode: "manual", episodeIds: ["queue-e3", "queue-e2", "queue-e1"] },
+			"profile-1",
+		);
+		const replay = await service.createPlaybackSession({ mediaFileId: "queue-mf1" }, "profile-1", "idem-queue", "user-1");
+
+		expect(first.queue).toEqual({ position: 1, total: 3 });
+		expect(replay.queue).toEqual({ position: 1, total: 3 });
 	});
 
 	test("at the session limit, a profile streaming only other titles is still refused", async () => {

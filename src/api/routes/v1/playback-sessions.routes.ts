@@ -4,6 +4,7 @@ import {
 	IdempotencyKeyHeadersSchema,
 	MyPlaybackSessionsResponseSchema,
 	PlaybackSessionSchema,
+	PlaybackViewResponseSchema,
 	StreamHeartbeatResponseSchema,
 	StreamSeekResponseSchema,
 	TranscodeProgressResponseSchema,
@@ -12,6 +13,7 @@ import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { BinaryResponseSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { SessionQueueResponseSchema } from "@/api/schemas/episode-navigation.schema";
 import { MediaChaptersResponseSchema } from "@/api/schemas/media-chapters.schema";
 import { PlaybackViewWithTechnicalStreamsSchema } from "@/api/schemas/media-file-technical.schema";
 import { PlaybackDiagnosticsWithColorRangeSchema } from "@/api/schemas/playback-diagnostics.schema";
@@ -102,7 +104,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 				...ROUTE_ERRORS.VALIDATED_ADMIN,
 				409: "error.response",
 				429: "error.response",
-				201: t.Composite([PlaybackSessionSchema, SessionSegmentModesSchema, MediaChaptersResponseSchema, SubtitleDelayFieldSchema]),
+				201: t.Composite([SessionQueueResponseSchema, SessionSegmentModesSchema, MediaChaptersResponseSchema, SubtitleDelayFieldSchema]),
 			},
 			detail: { description: "Create one idempotent, profile-owned HLS playback session." },
 		},

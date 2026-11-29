@@ -32,6 +32,7 @@ import {
 	PaginationSchema,
 	ROUTE_ERRORS,
 } from "@/api/schemas/common.schema";
+import { UpNextQuerySchema, UpNextResponseSchema } from "@/api/schemas/episode-navigation.schema";
 import { MetadataIdParams } from "@/api/schemas/route-params.schema";
 import { DetailsViewWithSpecialsResponseSchema } from "@/api/schemas/series-preferences.schema";
 import { manualViewingBodySchema, titleHistoryQuerySchema, titleHistoryResponseSchema } from "@/api/schemas/title-history.schema";
@@ -41,6 +42,7 @@ import { withEtagResponse } from "@/api/utils/etag.utils";
 import { IMAGE_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
+import { episodeQueueService } from "@/services/playback/episode-queue.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { titleHistoryService } from "@/services/users/title-history.service";
 
@@ -157,6 +159,22 @@ export const metadataRoutes = new Elysia({
 			}),
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
 			detail: { description: "Upload, optimize and activate a custom poster or backdrop." },
+		},
+	)
+	.get(
+		"/:metadataId/up-next",
+		async ({ params, query, profile }) => ({
+			data: await episodeQueueService.getUpNext(params.metadataId, requireProfileId(profile), query.limit ?? 5),
+		}),
+		{
+			rateLimit: routeLimit("metadata-up-next", 30),
+			params: MetadataIdParams,
+			query: UpNextQuerySchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: UpNextResponseSchema },
+			detail: {
+				description:
+					"Next 3–5 episodes of a series in the profile's effective order, starting at the resumed or first unwatched episode; specials and Next Up rules apply.",
+			},
 		},
 	)
 	.get(

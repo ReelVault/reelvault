@@ -180,6 +180,7 @@ function stubCreatedSession(): void {
 				subtitleId: null,
 				subtitleStreamIndex: null,
 				subtitleType: null,
+				queue: { position: 2, total: 5 },
 				segmentModes: {
 					intro: "ask",
 					credits: "ask",
