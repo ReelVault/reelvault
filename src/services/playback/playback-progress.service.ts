@@ -32,7 +32,7 @@ import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { trimAndFilter, unique } from "@/utils/array.utils";
 import { assertFound, assertProfileId, DomainError, errorMessage } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
-import { invalidateProfileResponseBodies } from "@/utils/response-body.cache";
+import { invalidateProfileResponseBodies, invalidateProgressResponseBodies } from "@/utils/response-body.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { buildContinueWatching, type ContinueWatchingCard, type ContinueWatchingQuery } from "./continue-watching.builder";
 import { resolveEpisodeOrdering } from "./episode-order";
@@ -98,6 +98,7 @@ export interface ProfilePreferencesRepo {
 	getSeriesSpecialsPolicies(input: { profileId: string }): Promise<Record<string, SpecialsPolicy>>;
 	getSeriesEpisodeOrders(input: { profileId: string }): Promise<Record<string, EpisodeOrdering>>;
 	getNextUpRules(input: { profileId: string }): Promise<NextUpRules>;
+	getSmartPlayPreferences: typeof defaultProfilePreferencesRepository.getSmartPlayPreferences;
 }
 
 export interface PlaybackProgressPublisherDependency {
@@ -219,9 +220,11 @@ class PlaybackProgressService {
 			});
 
 			// A finished title changes recommendations, insights and "wrapped" — their caches are per profile, and
-			// that invalidation also drops the profile's response bodies. Otherwise only the bodies go stale.
+			// that invalidation also drops the profile's response bodies. A terminal stop changes the whole
+			// progress surface; an ordinary heartbeat only changes the progress-bearing bodies.
 			if (completesTitle) invalidateProfileCaches(profileId);
-			else invalidateProfileResponseBodies(profileId);
+			else if (context?.eventKind) invalidateProfileResponseBodies(profileId);
+			else invalidateProgressResponseBodies(profileId);
 
 			return { success: true };
 		});
@@ -576,10 +579,8 @@ class PlaybackProgressService {
 			// The batch statement carries the watchlist flags for the same id list.
 			// Only a failed batch falls back to the separate watchlist read, so an
 			// outage still reports flags for suggestion-less cards (previous behavior).
-			const [specialsPolicies, rules, episodeOrders, batch] = await Promise.all([
-				this.dependencies.profilePreferencesRepository.getSeriesSpecialsPolicies({ profileId }),
-				this.dependencies.profilePreferencesRepository.getNextUpRules({ profileId }),
-				this.dependencies.profilePreferencesRepository.getSeriesEpisodeOrders({ profileId }),
+			const [preferences, batch] = await Promise.all([
+				this.dependencies.profilePreferencesRepository.getSmartPlayPreferences({ profileId }),
 				this.dependencies.playbackRepository.findSmartPlayBatchData(ids, profileId).catch((error: unknown) => {
 					this.logger.warn("Smart-play batch read failed — reading the watchlist flags separately", { error: errorMessage(error) });
 
@@ -604,9 +605,9 @@ class PlaybackProgressService {
 				}
 
 				const { metadataId } = entry;
-				const policy = resolveSpecialsPolicy(specialsPolicies, metadataId);
-				const order = resolveEpisodeOrdering(episodeOrders, metadataId, entry.data.metadata.numberingMode);
-				const options = { metadataId, specialsPolicy: policy, nextUpRules: rules, episodeOrder: order };
+				const policy = resolveSpecialsPolicy(preferences.policies, metadataId);
+				const order = resolveEpisodeOrdering(preferences.episodeOrders, metadataId, entry.data.metadata.numberingMode);
+				const options = { metadataId, specialsPolicy: policy, nextUpRules: preferences.rules, episodeOrder: order };
 				suggestionByMetadataId.set(metadataId, computeSmartPlay(entry.data, options).suggestion);
 			}
 

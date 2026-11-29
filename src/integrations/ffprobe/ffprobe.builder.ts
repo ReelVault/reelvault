@@ -1,6 +1,8 @@
 import { serverConfig } from "@/config/server/server.config";
-import { systemResourcesService } from "@/config/system-resources.service";
+import { HOUR } from "@/config/server/server.constants";
+import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import { type SpawnCollectOptions, type SpawnCollectResult, spawnAndCollect } from "@/integrations/ffmpeg/ffmpeg.process-runner";
+import { MIB } from "@/utils/bytes.utils";
 import { DomainError, errorMessage } from "@/utils/domain.errors";
 import { fileVersionSignature } from "@/utils/file.utils";
 import { MemoryCache } from "@/utils/memory.cache";
@@ -8,11 +10,15 @@ import { createSemaphore, raceWithAbort } from "@/utils/promise.utils";
 import { isRecord } from "@/utils/type.utils";
 import type { FFProbePacket, FFProbeResult } from "./ffprobe.types";
 
-// Full FFProbeResult rows are 5-50 KB — size scales with installed RAM.
-const ffprobeCache = new MemoryCache<unknown>({
-	name: "ffprobe",
-	maxSize: systemResourcesService.getRamScaled(100, 250, 2000),
-});
+// Heap cost of a parsed probe, estimated from its parts: a stream has ~48 JSON
+// fields, a chapter ~8, a packet ~4, and each field's key and value occupy ~96
+// bytes. Measuring with JSON.stringify on every insert would cost more than the
+// probe itself on an analysis sweep.
+const PROBE_FIELD_BYTES = 96;
+const PROBE_ENTRY_OVERHEAD_BYTES = 512;
+const PROBE_STREAM_FIELDS = 48;
+const PROBE_CHAPTER_FIELDS = 8;
+const PROBE_PACKET_FIELDS = 4;
 
 // One probe-process budget for every ffprobe caller (scanner, keyframe seek,
 // capability checks). Acquired inside the cached loader, so a caller that aborts
@@ -35,6 +41,52 @@ function isFFProbePacket(value: unknown): value is FFProbePacket {
 function isFFProbePacketList(value: unknown): value is { packets: FFProbePacket[] } {
 	return isRecord(value) && Array.isArray(value.packets) && value.packets.every(isFFProbePacket);
 }
+
+export function ffprobeCacheBudgets(resources: Pick<SystemResourcesService, "getRamScaled">): { maxWeight: number; maxSize: number } {
+	return {
+		// 8 MiB per GiB: 16 MiB at 2 GiB, 64 MiB at 8 GiB, 96 MiB at 32 GiB.
+		maxWeight: resources.getRamScaled(8 * MIB, 16 * MIB, 96 * MIB),
+		maxSize: resources.getRamScaled(100, 250, 2000),
+	};
+}
+
+export function weighFFProbeResult(value: unknown): number {
+	if (isFFProbePacketList(value)) {
+		return PROBE_ENTRY_OVERHEAD_BYTES + value.packets.length * PROBE_PACKET_FIELDS * PROBE_FIELD_BYTES;
+	}
+	if (isFFProbeResult(value)) {
+		const chapters = isRecord(value) && Array.isArray(value.chapters) ? value.chapters.length : 0;
+
+		return (
+			PROBE_ENTRY_OVERHEAD_BYTES +
+			value.streams.length * PROBE_STREAM_FIELDS * PROBE_FIELD_BYTES +
+			chapters * PROBE_CHAPTER_FIELDS * PROBE_FIELD_BYTES
+		);
+	}
+
+	return PROBE_ENTRY_OVERHEAD_BYTES;
+}
+
+export interface FFProbeCacheOptions {
+	readonly resources?: Pick<SystemResourcesService, "getRamScaled">;
+	readonly maxWeight?: number;
+	readonly maxSize?: number;
+}
+
+/** Cached parsed probes. The cache key carries the file signature, so a TTL only retires unused entries. */
+export function createFFProbeCache(options: FFProbeCacheOptions = {}): MemoryCache<unknown> {
+	const budgets = ffprobeCacheBudgets(options.resources ?? systemResourcesService);
+
+	return new MemoryCache<unknown>({
+		name: "ffprobe",
+		ttlMs: HOUR,
+		maxSize: options.maxSize ?? budgets.maxSize,
+		maxWeight: options.maxWeight ?? budgets.maxWeight,
+		weigh: weighFFProbeResult,
+	});
+}
+
+const ffprobeCache = createFFProbeCache();
 
 export function clearFFProbeCache(): void {
 	ffprobeCache.clear();

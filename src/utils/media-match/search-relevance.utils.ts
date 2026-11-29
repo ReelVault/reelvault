@@ -27,13 +27,18 @@ export function titlePrefixPatterns(term: string): string[] {
 	return [...variants].map((variant) => `${variant}*`);
 }
 
+/** The term normalized once, so a candidate loop does not repeat the same fold. */
+export function prepareSearchNeedle(term: string): string {
+	return normalizeSearchText(term);
+}
+
 /**
  * How closely a title matches a search term, as a tier where lower is better:
  * exact, whole query at the start, query inside the first word, query starting
  * a later word, query inside a later word, or no literal occurrence at all.
+ * The needle is prepared once per search, not once per candidate.
  */
-export function titleSearchRelevance(term: string, title: string): number {
-	const needle = normalizeSearchText(term);
+export function titleSearchRelevancePrepared(needle: string, title: string): number {
 	const haystack = normalizeSearchText(title);
 	if (!needle) return 5;
 	if (haystack === needle) return 0;
@@ -54,4 +59,8 @@ export function titleSearchRelevance(term: string, title: string): number {
 	}
 
 	return best;
+}
+
+export function titleSearchRelevance(term: string, title: string): number {
+	return titleSearchRelevancePrepared(prepareSearchNeedle(term), title);
 }

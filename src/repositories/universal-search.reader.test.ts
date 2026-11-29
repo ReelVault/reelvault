@@ -157,3 +157,99 @@ describe("universal search paging", () => {
 		expect(page).toMatchObject({ data: [], page: 4, limit: 2, total: 5, totalPages: 3, hasMore: false });
 	});
 });
+
+describe("universal search response parity", () => {
+	async function seedParityCatalog() {
+		await insertMetadata(db.client(), [
+			{ id: "md-matrix", stableKey: "movie:matrix", title: "Matrix", type: "movie", releaseDate: "1999-03-31", popularity: 5 },
+			{
+				id: "md-matrix-show",
+				stableKey: "tv:matrix-show",
+				title: "Matrix Show",
+				type: "tv_show",
+				releaseDate: "2001-01-01",
+				popularity: 5,
+			},
+			{ id: "md-star-wars", stableKey: "movie:star-wars", title: "Star Wars", type: "movie", releaseDate: "1977-05-25", popularity: 5 },
+		]);
+		await insertPeople(db.client(), [{ id: "person-1", stableKey: "person:matrix-director", name: "Matrix Director", popularity: 5 }]);
+		await db.client().insert(schema.collections).values({ id: "collection-1", stableKey: "collection:matrix", name: "Matrix Collection" });
+		await insertGenres(db.client(), [
+			{ id: "genre-1", stableKey: "genre:matrix", name: "Matrix Genre" },
+			{ id: "genre-2", stableKey: "genre:star", name: "Star Genre" },
+		]);
+		await insertKeywords(db.client(), [{ id: "keyword-1", stableKey: "keyword:matrix", name: "Matrix Keyword" }]);
+		await insertCompanies(db.client(), [{ id: "company-1", stableKey: "company:matrix", name: "Matrix Studios" }]);
+	}
+
+	test.each([
+		{
+			label: "first page of a multi-page result",
+			input: { q: "matrix", page: 1, limit: 3, types: undefined },
+			expected: {
+				data: [
+					{ type: "movie", id: "md-matrix", title: "Matrix", subtitle: "1999", year: 1999, score: 1 },
+					{ type: "tv_show", id: "md-matrix-show", title: "Matrix Show", subtitle: "2001", year: 2001, score: 0.9 },
+					{ type: "person", id: "person-1", title: "Matrix Director", score: 0.9 },
+				],
+				page: 1,
+				limit: 3,
+				total: 7,
+				totalPages: 3,
+				hasMore: true,
+			},
+		},
+		{
+			label: "second page of a multi-page result",
+			input: { q: "matrix", page: 2, limit: 3, types: undefined },
+			expected: {
+				data: [
+					{ type: "collection", id: "collection-1", title: "Matrix Collection", score: 0.9 },
+					{ type: "genre", id: "genre-1", title: "Matrix Genre", score: 0.9 },
+					{ type: "keyword", id: "keyword-1", title: "Matrix Keyword", score: 0.9 },
+				],
+				page: 2,
+				limit: 3,
+				total: 7,
+				totalPages: 3,
+				hasMore: true,
+			},
+		},
+		{
+			label: "page past the end keeps the total",
+			input: { q: "matrix", page: 4, limit: 3, types: undefined },
+			expected: { data: [], page: 4, limit: 3, total: 7, totalPages: 3, hasMore: false },
+		},
+		{
+			label: "type-filtered result",
+			input: { q: "star", page: 1, limit: 10, types: ["genre", "movie"] as const },
+			expected: {
+				data: [
+					{ type: "movie", id: "md-star-wars", title: "Star Wars", subtitle: "1977", year: 1977, score: 0.9 },
+					{ type: "genre", id: "genre-2", title: "Star Genre", score: 0.9 },
+				],
+				page: 1,
+				limit: 10,
+				total: 2,
+				totalPages: 1,
+				hasMore: false,
+			},
+		},
+		{
+			label: "query with no hits",
+			input: { q: "zzz", page: 1, limit: 10, types: undefined },
+			expected: { data: [], page: 1, limit: 10, total: 0, totalPages: 0, hasMore: false },
+		},
+	])("returns the whole response for $label", async ({ input, expected }) => {
+		await seedParityCatalog();
+
+		const page = await searchUniversal({
+			q: input.q,
+			page: input.page,
+			limit: input.limit,
+			types: input.types ? [...input.types] : undefined,
+		});
+
+		expect(page).toEqual({ ...expected, data: [...expected.data] });
+	});
+});

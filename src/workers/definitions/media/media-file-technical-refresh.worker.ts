@@ -32,23 +32,37 @@ export async function refreshMediaFileTechnicalData(mediaFileId: string, context
 		const mediaFile = await mediaRepository.findForTechnicalRefresh(mediaFileId);
 		assertFound(mediaFile, "MediaFile", mediaFileId);
 
-		const [probe, stats] = await Promise.all([videoParser.probe(mediaFile.filePath, context.signal), getFileStats(mediaFile.filePath)]);
+		// Stat before probing: an unchanged source needs neither ffprobe nor a
+		// technical-data write, and a refresh-all pass touches every file.
+		const stats = await getFileStats(mediaFile.filePath);
 		// A failed probe (corrupt file) or a file that vanished between enqueue and
 		// run is an expected anomaly — keep the existing technical data instead of
 		// failing the job; the scanner's removal detection owns deletions.
-		if (!(probe && stats?.isFile())) {
+		const skipUnreadable = (probeSucceeded: boolean, fileExists: boolean) => {
 			context.logger?.warn("Technical refresh skipped — source unreadable, keeping existing technical data", {
 				mediaFileId,
 				filePath: mediaFile.filePath,
-				probeSucceeded: probe !== null,
-				fileExists: stats?.isFile() === true,
+				probeSucceeded,
+				fileExists,
 			});
 
-			return { mediaFileId, skipped: true as const };
+			return { mediaFileId, skipped: true as const, reason: "unreadable" as const };
+		};
+		if (!stats?.isFile()) {
+			return skipUnreadable(false, false);
+		}
+
+		const sourceMtimeMs = Math.floor(stats.mtimeMs);
+		if (mediaFile.size === stats.size && mediaFile.sourceMtimeMs === sourceMtimeMs) {
+			return { mediaFileId, skipped: true as const, reason: "unchanged" as const };
+		}
+
+		const probe = await videoParser.probe(mediaFile.filePath, context.signal);
+		if (!probe) {
+			return skipUnreadable(false, true);
 		}
 
 		const data = mapMediaFileData(basename(mediaFile.filePath), probe);
-		const sourceMtimeMs = Math.floor(stats.mtimeMs);
 		const previousAudioKeys = mediaFile.audioStreams.map((s) => `${s.index}:${s.codecName}:${s.language ?? ""}`).join("|");
 		const newAudioKeys = data.audioStreams.map((s) => `${s.index}:${s.codecName}:${s.language ?? ""}`).join("|");
 		const audioChanged = previousAudioKeys !== newAudioKeys;

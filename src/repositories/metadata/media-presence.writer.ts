@@ -48,21 +48,25 @@ export async function refreshLatestMediaCreatedAt(metadataIds: readonly string[]
 	});
 }
 
+/** The titles that need a stamp: NULL in the index, with a file to derive it from. */
+function missingPresenceStamp(client: DatabaseTransaction) {
+	return and(
+		isNull(schema.metadata.latestMediaCreatedAt),
+		exists(client.select({ one: sql`1` }).from(schema.mediaFiles).where(eq(schema.mediaFiles.metadataId, schema.metadata.id))),
+	);
+}
+
 /**
- * One-time (idempotent) fill for databases created before the column existed.
- * Rows that legitimately have no media files stay NULL and are skipped on the
- * next boot; only titles that still have files and a NULL stamp are written.
+ * Idempotent fill for databases created before the column existed. The indexed
+ * `LIMIT 1` probe keeps later boots from issuing a write statement when no
+ * title needs a stamp; the repair is unchanged when one does.
  */
 export async function backfillLatestMediaCreatedAt(tx?: DatabaseTransaction): Promise<void> {
 	const client = databaseFactory.getClient({ tx });
+	const missing = missingPresenceStamp(client);
 
-	await client
-		.update(schema.metadata)
-		.set({ latestMediaCreatedAt: presenceStampExpression() })
-		.where(
-			and(
-				isNull(schema.metadata.latestMediaCreatedAt),
-				exists(client.select({ one: sql`1` }).from(schema.mediaFiles).where(eq(schema.mediaFiles.metadataId, schema.metadata.id))),
-			),
-		);
+	const [drift] = await client.select({ one: sql`1` }).from(schema.metadata).where(missing).limit(1);
+	if (!drift) return;
+
+	await client.update(schema.metadata).set({ latestMediaCreatedAt: presenceStampExpression() }).where(missing);
 }

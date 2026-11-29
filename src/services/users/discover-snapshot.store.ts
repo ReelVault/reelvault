@@ -4,7 +4,7 @@ import { type DiscoverResponse, DiscoverResponseSchema } from "@reelvault/sdk/co
 import { Value } from "@sinclair/typebox/value";
 import { serverConfig } from "@/config/server/server.config";
 import { HOUR } from "@/config/server/server.constants";
-import { systemResourcesService } from "@/config/system-resources.service";
+import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import { MIB } from "@/utils/bytes.utils";
 import { createHash } from "@/utils/crypto.utils";
 import { createDirectory, directoryExists } from "@/utils/directory.utils";
@@ -22,8 +22,21 @@ import {
 } from "./discover-snapshot.types";
 
 const DATE_TAG = "__rvDiscoverDate";
-const MEMORY_BYTE_CAP = 16 * MIB;
+/** A serialized view occupies roughly three times its JSON bytes once parsed into objects and Dates. */
+const MEMORY_HEAP_FACTOR = 3;
+
+export function weighDiscoverSnapshot(view: DiscoverResponse): number {
+	return Buffer.byteLength(serializeView(view), "utf8") * MEMORY_HEAP_FACTOR;
+}
 const SHRINK_LIMITS = [25, 10, 5, 1] as const;
+
+export function snapshotCacheBudgets(resources: Pick<SystemResourcesService, "getRamScaled">): { maxWeight: number; maxSize: number } {
+	return {
+		// 2 MiB per GiB: 4 MiB at 2 GiB, 16 MiB at 8 GiB and above.
+		maxWeight: resources.getRamScaled(2 * MIB, 4 * MIB, 16 * MIB),
+		maxSize: resources.getRamScaled(1, 4, 16),
+	};
+}
 
 /**
  * Dates stay Dates across a JSON round-trip. `JSON.stringify` calls `toJSON`
@@ -94,6 +107,12 @@ function parseSnapshotFile(raw: string, profileId: string): DiscoverSnapshotFile
  * never a request failure. Staleness is a flag, not a deletion, so invalidation
  * never blocks a write path with filesystem work.
  */
+export interface DiscoverSnapshotStoreOptions {
+	readonly resources?: Pick<SystemResourcesService, "getRamScaled">;
+	readonly maxWeight?: number;
+	readonly maxSize?: number;
+}
+
 export class DiscoverSnapshotStore {
 	private readonly logger = createLogger("DiscoverSnapshotStore");
 	private readonly memory: MemoryCache<{ view: DiscoverResponse; generatedAt: number }>;
@@ -101,13 +120,14 @@ export class DiscoverSnapshotStore {
 	private allProfilesDirty = false;
 	private directoryProvider: () => string;
 
-	constructor(directoryProvider: () => string = () => serverConfig.paths.cache) {
+	constructor(directoryProvider: () => string = () => serverConfig.paths.cache, options: DiscoverSnapshotStoreOptions = {}) {
 		this.directoryProvider = directoryProvider;
+		const budgets = snapshotCacheBudgets(options.resources ?? systemResourcesService);
 		this.memory = new MemoryCache<{ view: DiscoverResponse; generatedAt: number }>({
 			ttlMs: -1,
-			maxSize: systemResourcesService.getRamScaled(8, 16, 64),
-			maxWeight: MEMORY_BYTE_CAP,
-			weigh: (value) => Buffer.byteLength(serializeView(value.view), "utf8"),
+			maxSize: options.maxSize ?? budgets.maxSize,
+			maxWeight: options.maxWeight ?? budgets.maxWeight,
+			weigh: (value) => weighDiscoverSnapshot(value.view),
 			name: "discover.snapshots",
 		});
 	}

@@ -1,4 +1,4 @@
-import { systemResourcesService } from "@/config/system-resources.service";
+import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import { KIB, MIB } from "@/utils/bytes.utils";
 import { MemoryCache } from "@/utils/memory.cache";
 
@@ -22,10 +22,13 @@ export const ETAG_BODY_CACHE_TTL_MS = 10_000;
  * ~2,800 pages — a 512-entry count cap held only ~11 MB and thrashed on wider browse patterns.
  */
 const RESPONSE_BODY_CACHE_BYTES_PER_GB = 2 * MIB;
-const RESPONSE_BODY_CACHE_MIN_TOTAL_BYTES = 32 * MIB;
-const RESPONSE_BODY_CACHE_MAX_TOTAL_BYTES = 256 * MIB;
+const RESPONSE_BODY_CACHE_MIN_TOTAL_BYTES = 16 * MIB;
+const RESPONSE_BODY_CACHE_MAX_TOTAL_BYTES = 128 * MIB;
+/** The body and each compressed variant live on the heap as UTF-16/byte arrays. */
+const RESPONSE_BODY_HEAP_FACTOR = 2;
 /** Entry-count safety net for many small bodies; the byte budget is the real limit. */
 const RESPONSE_BODY_CACHE_MAX_ENTRIES = 8192;
+
 /** How often expired bodies are swept out; a sweep runs from a write, so no timer is needed. */
 const RESPONSE_BODY_CACHE_SWEEP_MS = 60_000;
 
@@ -64,6 +67,39 @@ function removeFromProfileIndex(key: string): void {
 	if (keys.size === 0) profileKeyIndex.delete(profileId);
 }
 
+export function weighResponseBody(entry: CachedResponseBody): number {
+	let encodedBytes = 0;
+	for (const variant of entry.encoded.values()) encodedBytes += variant.byteLength;
+
+	return (Buffer.byteLength(entry.body, "utf8") + encodedBytes) * RESPONSE_BODY_HEAP_FACTOR;
+}
+
+export function responseBodyCacheBudget(resources: Pick<SystemResourcesService, "getRamScaled">): number {
+	return resources.getRamScaled(RESPONSE_BODY_CACHE_BYTES_PER_GB, RESPONSE_BODY_CACHE_MIN_TOTAL_BYTES, RESPONSE_BODY_CACHE_MAX_TOTAL_BYTES);
+}
+
+export interface ResponseBodyCacheOptions {
+	readonly resources?: Pick<SystemResourcesService, "getRamScaled">;
+	readonly maxWeight?: number;
+}
+
+/** Body cache with injectable sizing, so eviction is testable without a large host. */
+export function createResponseBodyCache(options: ResponseBodyCacheOptions = {}): MemoryCache<CachedResponseBody> {
+	return new MemoryCache<CachedResponseBody>({
+		// Each route keeps its own max-age: the expiry is stored per entry, and the sweep drops expired bodies that are never read again.
+		expiresAt: (entry) => entry.expiresAt,
+		sweepIntervalMs: RESPONSE_BODY_CACHE_SWEEP_MS,
+		maxSize: RESPONSE_BODY_CACHE_MAX_ENTRIES,
+		maxWeight: options.maxWeight ?? responseBodyCacheBudget(options.resources ?? systemResourcesService),
+		weigh: weighResponseBody,
+		name: "api.responseBody",
+		// Keep the per-profile index honest across LRU evictions.
+		onEvict: (key) => {
+			removeFromProfileIndex(key);
+		},
+	});
+}
+
 /**
  * Cross-request body cache shared by the response-cache middleware (route-level
  * `cache` macro) and withEtagResponse() aggregations. Serving a repeat request
@@ -74,25 +110,7 @@ function removeFromProfileIndex(key: string): void {
  * Write paths invalidate through invalidateResponseBodies()/
  * invalidateProfileResponseBodies().
  */
-const responseBodyCache = new MemoryCache<CachedResponseBody>({
-	// Each route keeps its own max-age: the expiry is stored per entry, and the sweep drops expired bodies that are never read again.
-	expiresAt: (entry) => entry.expiresAt,
-	sweepIntervalMs: RESPONSE_BODY_CACHE_SWEEP_MS,
-	maxSize: RESPONSE_BODY_CACHE_MAX_ENTRIES,
-	maxWeight: systemResourcesService.getRamScaled(
-		RESPONSE_BODY_CACHE_BYTES_PER_GB,
-		RESPONSE_BODY_CACHE_MIN_TOTAL_BYTES,
-		RESPONSE_BODY_CACHE_MAX_TOTAL_BYTES,
-	),
-	// Uncompressed body length. Compressed variants are memoized later and not charged; for a
-	// catalog list page each is only about 5–10% of the body (br ≈ 1.2 KB, gzip ≈ 2.2 KB at 22.5 KB).
-	weigh: (entry) => entry.body.length,
-	name: "api.responseBody",
-	// Keep the per-profile index honest across LRU evictions.
-	onEvict: (key) => {
-		removeFromProfileIndex(key);
-	},
-});
+const responseBodyCache = createResponseBodyCache();
 
 /**
  * Path+query+identity key. The cookie (session), resolved profile id and
@@ -208,4 +226,29 @@ export function invalidateProfileResponseBodies(profileId: string): void {
 		responseBodyCache.delete(key);
 	}
 	profileKeyIndex.delete(profileId);
+}
+
+/** Bodies a progress heartbeat can change; a plain browse page must survive it. */
+const PROGRESS_RESPONSE_PATH_PREFIXES: readonly string[] = [
+	"/v1/me/continue-watching",
+	"/v1/me/playback-progress",
+	"/v1/me/playback-suggestions",
+	"/v1/me/watch-statuses",
+	"/v1/playback-sessions/view/",
+	"/v1/metadata/",
+];
+
+/**
+ * Drops only the profile's progress-bearing bodies after a non-terminal
+ * heartbeat. The old full profile flush evicted every browse/search body for
+ * the same profile on every 10 s heartbeat.
+ */
+export function invalidateProgressResponseBodies(profileId: string): void {
+	const keys = profileKeyIndex.get(profileId);
+	if (!keys) return;
+
+	for (const key of keys) {
+		const path = keySegment(key, 0) ?? "";
+		if (PROGRESS_RESPONSE_PATH_PREFIXES.some((prefix) => path.startsWith(prefix))) responseBodyCache.delete(key);
+	}
 }

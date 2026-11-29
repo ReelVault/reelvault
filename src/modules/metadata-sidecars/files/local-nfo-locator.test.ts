@@ -120,6 +120,32 @@ describe("locateLocalNfoChain", () => {
 		expect(chain.seasonDocument).toBeUndefined();
 		expect(chain.seriesDocument).toBe(join(series, "tvshow.reelvault.nfo"));
 	});
+});
+
+describe("locateLocalNfoChain name matching and caching", () => {
+	test("matches a mixed-case NFO only when names are case-insensitive", async () => {
+		const dir = join(root, "Case Film (2026)");
+		mkdirSync(dir, { recursive: true });
+		const video = join(dir, "case.film.mkv");
+		writeFileSync(video, "x");
+		writeFileSync(join(dir, "CASE.FILM.NFO"), "x");
+
+		expect((await locateLocalNfoChain(video, "movie", { caseInsensitive: true })).movieDocument).toBe(join(dir, "case.film.nfo"));
+		expect((await locateLocalNfoChain(video, "movie", { caseInsensitive: false })).movieDocument).toBeUndefined();
+	});
+
+	test("retries a directory whose listing failed instead of caching it as empty", async () => {
+		const dir = join(root, "Late Directory (2026)");
+		const video = join(dir, "late.mkv");
+
+		expect((await locateLocalNfoChain(video, "movie")).movieDocument).toBeUndefined();
+
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(video, "x");
+		writeFileSync(join(dir, "movie.nfo"), "x");
+
+		expect((await locateLocalNfoChain(video, "movie")).movieDocument).toBe(join(dir, "movie.nfo"));
+	});
 
 	test("serves a deleted sidecar from the directory cache until it is invalidated", async () => {
 		const dir = join(root, "Cached Movie (2026)");

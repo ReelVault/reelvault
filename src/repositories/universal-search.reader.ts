@@ -287,17 +287,22 @@ export function searchUniversal({ q, types, page, limit }: UniversalSearchInput)
 	if (branches.length === 0) return Promise.resolve(emptyPage(page, limit));
 
 	const union = sql.join(branches, sql` union all `);
-	const countQuery = sql`select count(*) as total from (${union}) as hits`;
+	// The window count sees every union row before the outer LIMIT/OFFSET, so
+	// one statement counts and pages the same traversal instead of running it twice.
+	const countedUnion = sql`select hits.*, count(*) over () as total from (${union}) as hits`;
 	const pageQuery = sql`select
-		type, id, title, subtitle, imagePath, year, ${scoreExpression()} as score
-		from (${union}) as hits
+		type, id, title, subtitle, imagePath, year, ${scoreExpression()} as score, total
+		from (${countedUnion}) as counted
 		order by rankGroup, rankTier, rankSource, rankSecondary, rankType, id
 		limit ${limit} offset ${(page - 1) * limit}`;
 	const client = databaseFactory.getClient();
-	// SQLite is synchronous; the two statements reuse the same union and need no aggregation.
-	const counts = client.all<{ total: number }>(countQuery);
-	const rows = client.all<HitRow>(pageQuery);
-	const total = counts[0]?.total ?? 0;
+	const rows = client.all<HitRow & { total: number }>(pageQuery);
+	// A page past the end has no row to carry the count; probe it only then.
+	let total = rows[0]?.total ?? 0;
+	if (rows.length === 0) {
+		const counts = client.all<{ total: number }>(sql`select count(*) as total from (${union}) as hits`);
+		total = counts[0]?.total ?? 0;
+	}
 	const totalPages = Math.ceil(total / limit);
 
 	return Promise.resolve({

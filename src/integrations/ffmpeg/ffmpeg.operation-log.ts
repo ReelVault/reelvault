@@ -1,10 +1,29 @@
-import fs, { mkdirSync } from "node:fs";
+import fs from "node:fs";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { errorMessage } from "@/utils/domain.errors";
 import { currentLogDate } from "@/utils/logging/file-archive.utils";
 
 const UNSAFE_ID_REGEX = /[^a-zA-Z0-9_-]/g;
+/** Dated directories already created this process — one mkdir per day, not one per session/seek. */
+const createdDirectories = new Set<string>();
+
+/**
+ * Creates the dated log directory at most once per process. The first call of a
+ * day stays synchronous so the stream opened below can never race the mkdir and
+ * drop its first lines.
+ */
+function ensureLogDirectory(directory: string): void {
+	if (createdDirectories.has(directory)) return;
+
+	try {
+		fs.mkdirSync(directory, { recursive: true });
+		createdDirectories.add(directory);
+	} catch {
+		// Best-effort; the stream's error handler still swallows write failures.
+		// An unsuccessful mkdir is not cached, so the next log can retry.
+	}
+}
 
 /** The operation id as it appears in a log file name: characters outside `[a-zA-Z0-9_-]` become `_`. */
 export function operationLogSegment(operationId: string): string {
@@ -28,13 +47,7 @@ export class FfmpegOperationLog {
 
 	constructor(options: FfmpegOperationLogOptions) {
 		const dateDirectory = join(options.logsDirectory ?? serverConfig.paths.logs, "ffmpeg", currentLogDate());
-		// Synchronous create before the stream opens: a fire-and-forget mkdir raced
-		// the first write and silently dropped the first log of each day (ENOENT).
-		try {
-			mkdirSync(dateDirectory, { recursive: true });
-		} catch {
-			// Best-effort; the stream's error handler still swallows write failures.
-		}
+		ensureLogDirectory(dateDirectory);
 
 		const modePrefix = options.mode === "transcode" ? "FFmpeg.Transcode" : "FFmpeg.DirectStream";
 		const dateStr = new Date(this.startedAt).toISOString().replace("T", "_").replaceAll(":", "-").slice(0, 19);
@@ -59,10 +72,6 @@ export class FfmpegOperationLog {
 
 	writeStderr(text: string): void {
 		this.writeLine(`[stderr] ${text.trimEnd()}`);
-	}
-
-	writeProgress(text: string): void {
-		this.writeLine(`[progress] ${text.trimEnd()}`);
 	}
 
 	finish(exitCode: number | null, signalCode: NodeJS.Signals | number | null, error?: unknown): Promise<void> {

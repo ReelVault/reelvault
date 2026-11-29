@@ -1,11 +1,12 @@
 import type { FieldsConfig, MetadataWithRelation, SelectFields } from "@reelvault/sdk/common";
 import { eq, inArray, type SQL, sql } from "drizzle-orm";
 import { MINUTE } from "@/config/server/server.constants";
-import { systemResourcesService } from "@/config/system-resources.service";
+import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { pluckValidIds, toMap } from "@/utils/array.utils";
+import { MIB } from "@/utils/bytes.utils";
 import { MemoryCache } from "@/utils/memory.cache";
 import { isNotNullish } from "@/utils/type.utils";
 import { findCrewRoleWeights } from "./discover-recommendations.reader";
@@ -17,11 +18,41 @@ import { findCrewRoleWeights } from "./discover-recommendations.reader";
  * write an atomic invalidation, including a load that raced the write.
  */
 const SIMILAR_IDS_TTL_MS = 10 * MINUTE;
-const similarIdsCache = new MemoryCache<{ ids: string[]; total: number }>({
-	ttlMs: SIMILAR_IDS_TTL_MS,
-	maxSize: systemResourcesService.getRamScaled(128, 512, 2048),
-	name: "metadata.similarIds",
-});
+/** A cached id is a UUID string plus its array slot; the rest covers the page object. */
+const SIMILAR_ID_BYTES = 96;
+const SIMILAR_PAGE_OVERHEAD_BYTES = 256;
+
+export function weighSimilarIds(page: { ids: string[]; total: number }): number {
+	return page.ids.length * SIMILAR_ID_BYTES + SIMILAR_PAGE_OVERHEAD_BYTES;
+}
+
+export function similarIdsCacheBudgets(resources: Pick<SystemResourcesService, "getRamScaled">): { maxWeight: number; maxSize: number } {
+	return {
+		// 2 MiB per GiB: 4 MiB at 2 GiB, 16 MiB at 8 GiB, 32 MiB at 32 GiB.
+		maxWeight: resources.getRamScaled(2 * MIB, 4 * MIB, 32 * MIB),
+		maxSize: resources.getRamScaled(128, 512, 2048),
+	};
+}
+
+export interface SimilarIdsCacheOptions {
+	readonly resources?: Pick<SystemResourcesService, "getRamScaled">;
+	readonly maxWeight?: number;
+	readonly maxSize?: number;
+}
+
+export function createSimilarIdsCache(options: SimilarIdsCacheOptions = {}): MemoryCache<{ ids: string[]; total: number }> {
+	const budgets = similarIdsCacheBudgets(options.resources ?? systemResourcesService);
+
+	return new MemoryCache<{ ids: string[]; total: number }>({
+		ttlMs: SIMILAR_IDS_TTL_MS,
+		maxSize: options.maxSize ?? budgets.maxSize,
+		maxWeight: options.maxWeight ?? budgets.maxWeight,
+		weigh: weighSimilarIds,
+		name: "metadata.similarIds",
+	});
+}
+
+const similarIdsCache = createSimilarIdsCache();
 
 let similarGeneration = 0;
 

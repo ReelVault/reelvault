@@ -78,8 +78,13 @@ function mergeDelta(target: MediaStatsDelta, source: MediaStatsDelta): void {
 	target.qualityCount += source.qualityCount;
 }
 
-/** True after the boot backfill created the catalog row; before that reads and writes use the live scan. */
-export async function hasCatalogMediaStats(tx?: DatabaseTransaction): Promise<boolean> {
+/**
+ * Presence of the one summary row. `undefined` means no boot has initialized it
+ * yet (or the database was replaced), so callers fall back to the cheap read.
+ */
+let catalogStatsPresent: boolean | undefined;
+
+async function readCatalogMediaStatsPresence(tx?: DatabaseTransaction): Promise<boolean> {
 	const client = databaseFactory.getClient({ tx });
 	const rows = await client
 		.select({ id: schema.catalogMediaStats.id })
@@ -88,6 +93,28 @@ export async function hasCatalogMediaStats(tx?: DatabaseTransaction): Promise<bo
 		.limit(1);
 
 	return rows.length > 0;
+}
+
+/** True after the boot backfill created the catalog row; before that reads and writes use the live scan. */
+export async function hasCatalogMediaStats(tx?: DatabaseTransaction): Promise<boolean> {
+	if (catalogStatsPresent !== undefined) return catalogStatsPresent;
+
+	return await readCatalogMediaStatsPresence(tx);
+}
+
+/** Pins the boot answer once, so per-write delta checks no longer re-read the row. */
+export async function initializeCatalogMediaStatsCache(): Promise<void> {
+	catalogStatsPresent = await readCatalogMediaStatsPresence();
+}
+
+/** A rebuild creates the summary; the write is committed before this runs. */
+export function markCatalogMediaStatsPresent(): void {
+	catalogStatsPresent = true;
+}
+
+/** Forgets the answer after the database file is replaced by a restore. */
+export function resetCatalogMediaStatsCache(): void {
+	catalogStatsPresent = undefined;
 }
 
 export async function getCatalogMediaStats(tx?: DatabaseTransaction): Promise<CatalogMediaStats | undefined> {
@@ -229,6 +256,7 @@ export async function rebuildMediaStats(tx?: DatabaseTransaction): Promise<void>
 		);
 		await rebuildCatalogFromLibraries(runTx);
 	});
+	if (!tx) markCatalogMediaStatsPresent();
 }
 
 /** Recomputes the global row from the per-library rows (used after a library deletion). */
@@ -255,4 +283,6 @@ export async function rebuildCatalogFromLibraries(tx?: DatabaseTransaction): Pro
 				qualityCount: sql`excluded.quality_count`,
 			},
 		});
+	// A caller-owned transaction has not committed yet; its owner invalidates the cache.
+	if (!tx) markCatalogMediaStatsPresent();
 }

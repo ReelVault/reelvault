@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
+import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { playbackRepository } from "@/repositories/playback.repository";
 import { playbackEventsRepository } from "@/repositories/playback-events.repository";
@@ -544,6 +545,22 @@ describe("playback progress service: dismissed continue watching", () => {
 });
 
 describe("playback progress service: smart play batch", () => {
+	/** One client acquisition per statement in this read-only path: the batch plus the preference read. */
+	async function withCountedClientCalls<T>(work: () => Promise<T>): Promise<{ result: T; calls: number }> {
+		const original = databaseFactory.getClient.bind(databaseFactory);
+		let calls = 0;
+		const stub = stubMethod(databaseFactory, "getClient", (options: Parameters<typeof databaseFactory.getClient>[0]) => {
+			calls++;
+
+			return original(options);
+		});
+		try {
+			return { result: await work(), calls };
+		} finally {
+			stub.restore();
+		}
+	}
+
 	test("batches smart play with watchlist flags and maps per-id repository data", async () => {
 		const fileId = await seedMovie();
 		await seedWatchlist("meta-1");
@@ -557,6 +574,27 @@ describe("playback progress service: smart play batch", () => {
 			inWatchlist: true,
 		});
 		expect(result.suggestions[1]).toEqual({ metadataId: "meta-2", suggestion: null, inWatchlist: false });
+	});
+
+	test("reads one preference set alongside the batch statement", async () => {
+		const fileId = await seedMovie();
+		// A preference write invalidates the cache so the measured read is cold.
+		await profilePreferencesRepository.setSeriesSpecialsPolicy({
+			profileId: "profile-1",
+			metadataId: "meta-1",
+			policy: "seasonZero",
+		});
+
+		const { result, calls } = await withCountedClientCalls(async () => await createService().getSmartPlayBatch(["meta-1"], "profile-1"));
+
+		expect(calls).toBe(2);
+		expect(result.suggestions).toEqual([
+			{
+				metadataId: "meta-1",
+				suggestion: { type: "new", mediaFileId: fileId, seriesTitle: "meta-1", year: 2020 },
+				inWatchlist: false,
+			},
+		]);
 	});
 
 	test("reads watchlist flags from the batch statement instead of a separate watchlist query", async () => {

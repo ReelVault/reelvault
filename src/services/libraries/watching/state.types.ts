@@ -14,6 +14,10 @@ export interface PendingScanState {
 	timer: unknown;
 	/** The first event of this quiet-window burst; bounds how long a continuous writer can defer a scan. */
 	firstEventAt: number;
+	/** Concrete files changed in this burst. Empty means the path must be scanned in full. */
+	changedPaths: Set<string>;
+	/** A directory-level event or a burst too large to track: fall back to the full path scan. */
+	ambiguous: boolean;
 }
 
 /** A library path the filesystem watcher cannot cover; surfaced to admins once per episode. */
@@ -48,7 +52,11 @@ export interface LibraryWatcherState {
 	 * Scan trigger registered by `librariesService` at construction. Avoids a
 	 * direct import back into `libraries.service` (import cycle).
 	 */
-	scanPathFn?: ((libraryId: string, pathId: string) => Promise<unknown>) | undefined;
+	/**
+	 * Changed paths are optional: no concrete file (or an ambiguous burst) means
+	 * the whole library path must be scanned as before.
+	 */
+	scanPathFn?: ((libraryId: string, pathId: string, changedPaths?: string[]) => Promise<unknown>) | undefined;
 	/** Whole-library scan trigger used by the periodic rescan. */
 	scanLibraryFn?: ((libraryId: string) => Promise<unknown>) | undefined;
 }

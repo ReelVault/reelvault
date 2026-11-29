@@ -15,6 +15,8 @@ interface ScanRequest {
 	libraryId: string;
 	paths: string[];
 	pathId?: string;
+	/** Concrete files to diff when the watcher knows what changed; absent means a full path scan. */
+	changedPaths?: string[] | undefined;
 }
 
 async function triggerLibraryScan(data: ScanRequest, dedupeKey: string) {
@@ -41,7 +43,10 @@ async function queueCatchUpScan(data: ScanRequest, dedupeKey: string, operationI
 		const catchUpKey = `${dedupeKey}${LIBRARY_SCAN_CATCH_UP_SUFFIX}`;
 		if (await workerService.findActiveItem(LIBRARY_SCAN_WORKER_ID, catchUpKey)) return;
 
-		await enqueueLibraryScan(data, { operationId }, catchUpKey);
+		// A catch-up for a changed-path trigger must walk the whole path: it is the
+		// fallback when a later burst cannot be merged into an already running job.
+		const catchUpData = data.changedPaths === undefined ? data : { libraryId: data.libraryId, paths: data.paths, pathId: data.pathId };
+		await enqueueLibraryScan(catchUpData, { operationId }, catchUpKey);
 		librariesLog.logger.info("Scan already running — queued a catch-up scan for the latest disk state", {
 			libraryId: data.libraryId,
 			dedupeKey,
@@ -119,15 +124,16 @@ export async function cancelLibraryScans(libraryId: string, context?: AdminAudit
 	});
 }
 
-export async function scanLibraryPath(libraryId: string, pathId: string, context?: AdminAuditContext) {
+export async function scanLibraryPath(libraryId: string, pathId: string, context?: AdminAuditContext, changedPaths?: string[]) {
 	return await runSafely(librariesLog, "scanPath", async () => {
 		const library = await getLibraryForScan(libraryId, { fields: "id,paths.id,paths.path,paths.isActive" });
 
 		const path = library.paths.find((item) => item.id === pathId && item.isActive);
 		assertFound(path, "Library path", pathId);
 
+		const hasChanges = changedPaths !== undefined && changedPaths.length > 0;
 		const result = await triggerLibraryScan(
-			{ libraryId: library.id, paths: [path.path], pathId: path.id },
+			{ libraryId: library.id, paths: [path.path], pathId: path.id, ...(hasChanges ? { changedPaths } : {}) },
 			buildLibraryScanDedupeKey(library.id, path.id),
 		);
 

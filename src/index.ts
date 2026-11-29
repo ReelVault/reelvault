@@ -16,7 +16,12 @@ import { streamingManager } from "./modules/streaming/runtime/streaming.manager"
 import { registerStreamingLifecycle } from "./modules/streaming/runtime/streaming.runtime";
 import { pluginManager } from "./plugins/lifecycle/plugin.manager";
 import { onNotificationChannelFailure } from "./plugins/runtime/notification-channel.registry";
-import { hasCatalogMediaStats, rebuildMediaStats } from "./repositories/media-stats.repository";
+import {
+	hasCatalogMediaStats,
+	initializeCatalogMediaStatsCache,
+	rebuildMediaStats,
+	resetCatalogMediaStatsCache,
+} from "./repositories/media-stats.repository";
 import { backfillLatestMediaCreatedAt } from "./repositories/metadata/media-presence.writer";
 import { backfillHasPoster } from "./repositories/metadata/poster-presence.writer";
 import { backfillRatingValue } from "./repositories/metadata/rating-value.writer";
@@ -73,7 +78,9 @@ async function flushLogsBounded(): Promise<void> {
 function registerLibraryWatchers(): void {
 	logger.info("Initializing library watchers...");
 	// A watched change rescans the path; the periodic fallback rescans the whole library.
-	libraryWatcherService.registerScanner((libraryId, pathId) => librariesService.scanPath(libraryId, pathId));
+	libraryWatcherService.registerScanner((libraryId, pathId, changedPaths) =>
+		librariesService.scanPath(libraryId, pathId, undefined, changedPaths),
+	);
 	libraryWatcherService.registerLibraryScanner((libraryId) => librariesService.scan(libraryId));
 	// Watcher startup stats every configured path. A dead mount used to delay
 	// `app.listen` by 15 s per path; let the HTTP listener come up first and
@@ -83,10 +90,15 @@ function registerLibraryWatchers(): void {
 
 /** Seeds the media-stats summary once; after this boot every media-file write keeps it current. */
 async function buildMediaStatsIfMissing(): Promise<void> {
-	if (await hasCatalogMediaStats()) return;
+	// A restore swaps the database before the restart: never carry the old file's answer over.
+	resetCatalogMediaStatsCache();
+	if (!(await hasCatalogMediaStats())) {
+		logger.info("Building media statistics summary...");
+		await rebuildMediaStats();
+	}
 
-	logger.info("Building media statistics summary...");
-	await rebuildMediaStats();
+	// Pin the answer once so per-write delta checks skip their catalog probe.
+	await initializeCatalogMediaStatsCache();
 }
 
 /** Creates the data directories, applies migrations and seeds the state the first request reads. */

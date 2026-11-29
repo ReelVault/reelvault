@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { isIgnoredRelativePath } from "@/modules/scanner/disk/file.scanner";
 import { serverRescueService } from "@/system/server-rescue.service";
@@ -12,6 +12,9 @@ interface WatchedTarget {
 	pathId: string;
 	rootPath: string;
 }
+
+/** A burst larger than this is cheaper to resolve with one full path scan. */
+export const MAX_WATCHER_CHANGED_PATHS = 256;
 
 /**
  * Entry point for fs events. A burst of changes re-arms one debounce timer per
@@ -33,6 +36,7 @@ export function handleFsEvent(state: LibraryWatcherState, target: WatchedTarget,
 		filename: filename ?? "(unknown)",
 	});
 
+	const changedPath = filename === null ? undefined : resolve(join(target.rootPath, filename));
 	const scanKey = `${target.libraryId}:${target.pathId}`;
 	const existing = state.pendingScans.get(scanKey);
 	if (existing) {
@@ -48,10 +52,17 @@ export function handleFsEvent(state: LibraryWatcherState, target: WatchedTarget,
 	const firstEventAt = existing?.firstEventAt ?? now;
 	const delayMs = Math.min(quietMs, Math.max(0, firstEventAt + maxDeferralMs - now));
 
-	state.pendingScans.set(scanKey, {
-		timer: armScanTimer(state, scanKey, target, delayMs),
-		firstEventAt,
-	});
+	const pending = existing ?? { timer: undefined, firstEventAt: now, changedPaths: new Set<string>(), ambiguous: false };
+	if (changedPath === undefined) {
+		// No concrete file: a directory-level event or a rename whose old path is
+		// unknown. Only a walk of the library path can resolve it.
+		pending.ambiguous = true;
+	} else if (!pending.ambiguous) {
+		if (pending.changedPaths.size >= MAX_WATCHER_CHANGED_PATHS) pending.ambiguous = true;
+		else pending.changedPaths.add(changedPath);
+	}
+	pending.timer = armScanTimer(state, scanKey, target, delayMs);
+	state.pendingScans.set(scanKey, pending);
 }
 
 function armScanTimer(state: LibraryWatcherState, scanKey: string, target: WatchedTarget, delayMs: number): unknown {
@@ -69,6 +80,7 @@ async function fireScan(state: LibraryWatcherState, scanKey: string, target: Wat
 	if (!pending) return;
 
 	const { libraryId, pathId, rootPath } = target;
+	const changedPaths = pending.ambiguous || pending.changedPaths.size === 0 ? undefined : [...pending.changedPaths];
 
 	if (state.isShuttingDown || !serverConfig.scanning.autoWatcherEnabled) {
 		state.clock.clearTimeout(pending.timer);
@@ -122,7 +134,7 @@ async function fireScan(state: LibraryWatcherState, scanKey: string, target: Wat
 	});
 
 	try {
-		await state.scanPathFn?.(libraryId, pathId);
+		await state.scanPathFn?.(libraryId, pathId, changedPaths);
 	} catch (error) {
 		state.logger.error("Failed to automatically scan library path after changes settled", error, {
 			libraryId,

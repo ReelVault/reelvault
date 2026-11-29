@@ -156,9 +156,9 @@ export class PlaylistWaiter {
 			}
 
 			// The playlist is written one segment at a time (seconds apart), so a
-			// 100 ms poll catches a new segment promptly while doing ~5× fewer stat
-			// calls than the previous 20 ms tick over the 2 s cushion window.
-			await sleep(100);
+			// 250 ms poll still catches a new segment promptly while doing ~8×
+			// fewer reads than the original 20 ms tick over the 2 s cushion window.
+			await sleep(250);
 		}
 
 		if (this.store.get(sessionId)) this.cushionedSessions.add(sessionId);

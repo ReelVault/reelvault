@@ -1,8 +1,9 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
+import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 
 export interface TransferProgressRow {
 	id: string;
@@ -39,6 +40,17 @@ export interface NewHistoryRow {
 	durationWatched: number | null;
 	isFullWatch: boolean;
 	watchedAt: Date;
+}
+
+/** Assigns a different literal to every row id of one chunk in a single statement. */
+function caseById(
+	column: SQLiteColumn,
+	idColumn: SQLiteColumn,
+	rows: ReadonlyArray<{ id: string; value: string | number | boolean | Date | null }>,
+) {
+	const cases = rows.map((row) => sql`WHEN ${row.id} THEN ${row.value}`);
+
+	return sql`CASE ${idColumn} ${sql.join(cases, sql` `)} ELSE ${column} END`;
 }
 
 export async function findSeries(metadataId: string, tx?: DatabaseTransaction) {
@@ -143,13 +155,31 @@ export async function updateProgressRows(
 	now: Date,
 	tx?: DatabaseTransaction,
 ): Promise<void> {
+	if (rows.length === 0) return;
+
 	const client = databaseFactory.getClient({ tx });
-	for (const row of rows) {
-		await client
+	await forEachChunked(rows, (chunk) => {
+		const values = <T extends keyof NewProgressRow>(field: T) => chunk.map((row) => ({ id: row.id, value: row.values[field] }));
+		const completed = values("completed").map((row) => ({ id: row.id, value: row.value ? 1 : 0 }));
+
+		return client
 			.update(schema.playbackProgress)
-			.set({ ...row.values, updatedAt: now })
-			.where(eq(schema.playbackProgress.id, row.id));
-	}
+			.set({
+				mediaFileId: caseById(schema.playbackProgress.mediaFileId, schema.playbackProgress.id, values("mediaFileId")),
+				position: caseById(schema.playbackProgress.position, schema.playbackProgress.id, values("position")),
+				duration: caseById(schema.playbackProgress.duration, schema.playbackProgress.id, values("duration")),
+				completed: caseById(schema.playbackProgress.completed, schema.playbackProgress.id, completed),
+				audioStreamIndex: caseById(schema.playbackProgress.audioStreamIndex, schema.playbackProgress.id, values("audioStreamIndex")),
+				subtitleId: caseById(schema.playbackProgress.subtitleId, schema.playbackProgress.id, values("subtitleId")),
+				updatedAt: now,
+			})
+			.where(
+				inArray(
+					schema.playbackProgress.id,
+					chunk.map((row) => row.id),
+				),
+			);
+	});
 }
 
 export async function insertHistoryRows(
@@ -182,13 +212,30 @@ export async function updateHistoryRows(
 	now: Date,
 	tx?: DatabaseTransaction,
 ): Promise<void> {
+	if (rows.length === 0) return;
+
 	const client = databaseFactory.getClient({ tx });
-	for (const row of rows) {
-		await client
+	await forEachChunked(rows, (chunk) => {
+		const values = <T extends keyof NewHistoryRow>(field: T) => chunk.map((row) => ({ id: row.id, value: row.values[field] }));
+		const fullWatch = values("isFullWatch").map((row) => ({ id: row.id, value: row.value ? 1 : 0 }));
+		const watchedAt = values("watchedAt").map((row) => ({ id: row.id, value: Math.floor(row.value.getTime() / 1000) }));
+
+		return client
 			.update(schema.watchedHistory)
-			.set({ ...row.values, updatedAt: now })
-			.where(eq(schema.watchedHistory.id, row.id));
-	}
+			.set({
+				mediaFileId: caseById(schema.watchedHistory.mediaFileId, schema.watchedHistory.id, values("mediaFileId")),
+				durationWatched: caseById(schema.watchedHistory.durationWatched, schema.watchedHistory.id, values("durationWatched")),
+				isFullWatch: caseById(schema.watchedHistory.isFullWatch, schema.watchedHistory.id, fullWatch),
+				watchedAt: caseById(schema.watchedHistory.watchedAt, schema.watchedHistory.id, watchedAt),
+				updatedAt: now,
+			})
+			.where(
+				inArray(
+					schema.watchedHistory.id,
+					chunk.map((row) => row.id),
+				),
+			);
+	});
 }
 
 export async function deleteProgressRows(profileId: string, ids: readonly string[], tx?: DatabaseTransaction): Promise<void> {

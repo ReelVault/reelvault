@@ -42,14 +42,18 @@ export async function refreshRatingValue(metadataIds: readonly string[], tx?: Da
 }
 
 /**
- * One-time (idempotent) fill for databases created before the column existed.
- * Only rows that disagree with their rating rows are written, so later boots
- * leave the table untouched.
+ * Idempotent fill for databases created before the column existed. The `LIMIT 1`
+ * probe keeps later boots from issuing a write statement when every stored value
+ * agrees with its rating rows; the repair is unchanged when one does not.
  */
 export async function backfillRatingValue(tx?: DatabaseTransaction): Promise<void> {
 	const client = databaseFactory.getClient({ tx });
+	const drift = driftExpression();
 
-	await client.update(schema.metadata).set({ ratingValue: ratingValueExpression() }).where(driftExpression());
+	const [row] = await client.select({ one: sql`1` }).from(schema.metadata).where(drift).limit(1);
+	if (!row) return;
+
+	await client.update(schema.metadata).set({ ratingValue: ratingValueExpression() }).where(drift);
 }
 
 /** Titles whose stored value disagrees with their live rating rows, for `db:check`. */

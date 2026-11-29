@@ -1,4 +1,4 @@
-import { and, count, eq, exists, type SQL, sql } from "drizzle-orm";
+import { and, count, eq, exists, getTableColumns, type SQL, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -15,6 +15,14 @@ export interface QualifyingPage extends QualifyingScope {
 	offset: number;
 }
 
+export type QualifyingCollectionRow = typeof schema.collections.$inferSelect;
+
+export interface QualifyingCollectionPage {
+	rows: QualifyingCollectionRow[];
+	/** Total qualifying rows, read from the window function rather than a second statement. */
+	total: number;
+}
+
 /**
  * Collections whose metadata-item count meets `minItems`. The previous
  * grouped join counted every junction row of the whole catalog; probing for
@@ -22,7 +30,7 @@ export interface QualifyingPage extends QualifyingScope {
  * stops after `minItems` entries per collection — O(collections × minItems)
  * instead of O(junction rows).
  */
-function qualifyingCollections({ where, minItems, tx }: QualifyingScope) {
+function qualifyingWhere({ where, minItems, tx }: QualifyingScope): SQL | undefined {
 	const client = databaseFactory.getClient({ tx });
 	const minimumCount = Math.max(minItems, 1);
 	// EXISTS only asks for one row, so `LIMIT minimumCount` alone matched every
@@ -37,13 +45,16 @@ function qualifyingCollections({ where, minItems, tx }: QualifyingScope) {
 			.offset(minimumCount - 1),
 	);
 
-	return client.select().from(schema.collections).where(and(where, qualifies));
+	return and(where, qualifies);
 }
 
 /** Total collections meeting the `minItems` threshold, computed in SQL (no id materialization). */
 export async function countQualifyingCollections(scope: QualifyingScope): Promise<number> {
-	const subquery = qualifyingCollections(scope).as("qualifying_collections");
-	const [row] = await databaseFactory.getClient({ tx: scope.tx }).select({ value: count() }).from(subquery);
+	const [row] = await databaseFactory
+		.getClient({ tx: scope.tx })
+		.select({ value: count() })
+		.from(schema.collections)
+		.where(qualifyingWhere(scope));
 
 	return row?.value ?? 0;
 }
@@ -54,8 +65,42 @@ export async function countQualifyingCollections(scope: QualifyingScope): Promis
  * them by id (one statement less per page).
  */
 export async function findQualifyingCollectionRows({ orderBy, limit, offset, ...scope }: QualifyingPage) {
-	const base = qualifyingCollections(scope);
+	const client = databaseFactory.getClient({ tx: scope.tx });
+	const base = client.select().from(schema.collections).where(qualifyingWhere(scope));
 	const ordered = orderBy ? base.orderBy(orderBy) : base;
 
 	return await ordered.limit(limit).offset(offset);
+}
+
+/**
+ * Page rows and the qualifying total in one statement. `count(*) over()` sees
+ * every row after WHERE but before LIMIT/OFFSET, so the total costs no extra
+ * scan on a page that has rows. An off-the-end page has no row to carry the
+ * window value, so only that rare case falls back to the COUNT query.
+ */
+export async function findQualifyingCollectionPage({
+	orderBy,
+	limit,
+	offset,
+	...scope
+}: QualifyingPage): Promise<QualifyingCollectionPage> {
+	const client = databaseFactory.getClient({ tx: scope.tx });
+	const base = client
+		.select({
+			...getTableColumns(schema.collections),
+			total: sql<number>`count(*) over()`.as("total"),
+		})
+		.from(schema.collections)
+		.where(qualifyingWhere(scope));
+	const ordered = orderBy ? base.orderBy(orderBy) : base;
+	const rows = await ordered.limit(limit).offset(offset);
+	const total = rows[0]?.total;
+
+	if (total === undefined) {
+		if (offset === 0) return { rows: [], total: 0 };
+
+		return { rows: [], total: await countQualifyingCollections(scope) };
+	}
+
+	return { rows: rows.map(({ total: _total, ...row }) => row), total };
 }

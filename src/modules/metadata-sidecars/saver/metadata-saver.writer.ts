@@ -1,5 +1,6 @@
 import { dirname } from "node:path";
 import { invalidateLocalNfoDirectoryCache } from "@/modules/metadata-sidecars/files/local-nfo.locator";
+import { invalidateSidecarDocumentCache } from "@/modules/metadata-sidecars/files/local-sidecar-document.cache";
 import type { SidecarFormatRegistry } from "@/modules/metadata-sidecars/formats/sidecar-format.registry";
 import type {
 	SidecarFlavor,
@@ -116,6 +117,7 @@ export class RegistrySidecarMetadataWriter implements SidecarMetadataWriter {
 		// The locator's per-directory listing is only refreshed after a successful
 		// write, so a rejected write cannot make a phantom sidecar visible.
 		invalidateLocalNfoDirectoryCache(dirname(documentPath));
+		invalidateSidecarDocumentCache(documentPath);
 
 		return result;
 	}

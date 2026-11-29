@@ -39,9 +39,25 @@ function foldNonDecomposingLetters(value: string): string {
 }
 const TITLE_PUNCTUATION = /[.'".,:()[\]\-_/]+/g;
 
+const NORMALIZE_FUZZY_CACHE_SIZE = 2048;
+const NORMALIZE_FUZZY_CACHE_NAME = "normalize-fuzzy";
+// Pure function, so a cached result is always the right result. Search ranks
+// many titles per keystroke and the same titles recur across searches.
+const normalizeFuzzyCache = new MemoryCache<string>({
+	ttlMs: -1,
+	maxSize: NORMALIZE_FUZZY_CACHE_SIZE,
+	name: NORMALIZE_FUZZY_CACHE_NAME,
+});
+
 /** Lowercases and folds diacritics/ligatures so titles compare across languages and spellings. */
 export function normalizeForFuzzy(value: string): string {
-	return stripDiacritics(foldNonDecomposingLetters(value).toLowerCase());
+	const cached = normalizeFuzzyCache.get(value);
+	if (cached !== null) return cached;
+
+	const normalized = stripDiacritics(foldNonDecomposingLetters(value).toLowerCase());
+	normalizeFuzzyCache.set(value, normalized);
+
+	return normalized;
 }
 
 /** The words of a space-separated value, each once. */

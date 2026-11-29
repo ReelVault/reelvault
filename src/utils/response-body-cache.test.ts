@@ -1,17 +1,22 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { SystemResourcesService } from "@/config/system-resources.service";
+import { MIB } from "@/utils/bytes.utils";
 import { cacheRegistrySnapshot } from "@/utils/memory-cache/cache-registry.registry";
 import {
 	CATALOG_LIST_PATH_PREFIXES,
 	type CachedResponseBody,
+	createResponseBodyCache,
 	getCachedResponseBody,
 	invalidateProfileResponseBodies,
 	invalidateResponseBodies,
 	invalidateResponseBodiesForPathPrefixes,
+	responseBodyCacheBudget,
 	responseBodyCacheTtlMs,
 	responseBodyEpoch,
 	responseCacheKey,
 	setCachedResponseBody,
 	setEtagResponseBody,
+	weighResponseBody,
 } from "./response-body.cache";
 
 /** Fixed instant for tests that assert a stored expiry. */
@@ -150,6 +155,43 @@ describe("catalog list flushes", () => {
 
 		for (const path of catalogLists) expect(getCachedResponseBody(cacheKey(path))).toBeUndefined();
 		expect(getCachedResponseBody(cacheKey("/v1/profiles"))).toEqual(profiles);
+	});
+});
+
+describe("response body byte budget", () => {
+	test("charges compressed variants alongside the uncompressed body", () => {
+		const body = "x".repeat(100);
+		const withVariants: CachedResponseBody = {
+			etag: "e",
+			body,
+			expiresAt: Date.now() + 60_000,
+			encoded: new Map([["gzip", new Uint8Array(200)]]),
+		};
+
+		expect(weighResponseBody(withVariants)).toBe(600);
+		expect(weighResponseBody({ ...withVariants, encoded: new Map() })).toBe(200);
+	});
+
+	test("evicts the oldest body once compressed variants spend the byte budget", () => {
+		const cache = createResponseBodyCache({ maxWeight: 1000 });
+		const body = "x".repeat(100);
+		const variants = (name: string) => new Map([[name, new Uint8Array(200)]]);
+		cache.set("first", { etag: "first", body, expiresAt: Date.now() + 60_000, encoded: variants("gzip") });
+		const second = { etag: "second", body, expiresAt: Date.now() + 60_000, encoded: variants("br") };
+		cache.set("second", second);
+
+		expect(cache.get("first")).toBeNull();
+		expect(cache.get("second")?.etag).toBe("second");
+		cache.destroy();
+	});
+
+	test("clamps the per-GiB policy to 16 and 128 MiB", () => {
+		const budget = (gib: number) => responseBodyCacheBudget(new SystemResourcesService({ totalMemoryKiB: () => gib * MIB }));
+
+		expect(budget(2)).toBe(16_777_216);
+		expect(budget(8)).toBe(16_777_216);
+		expect(budget(32)).toBe(67_108_864);
+		expect(budget(64)).toBe(134_217_728);
 	});
 });
 

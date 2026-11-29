@@ -225,10 +225,10 @@ function playbackOperationCases(sidecar: SidecarFixture): OperationCase[] {
 		},
 		{
 			// The batch statement carries the media files, the profile's progress,
-			// the title rows, the seasons/episodes arrays for series ids and the
-			// watchlist flags, so a movie batch is one statement.
+			// the title rows, the seasons/episodes arrays and the watchlist flags;
+			// the one additional read is the coalesced smart-play preferences.
 			name: `playbackProgressService.getSmartPlayBatch (${BATCH_SIZE} ids)`,
-			target: 1,
+			target: 2,
 			run: () => playbackProgressService.getSmartPlayBatch(BATCH_IDS, PROFILE_ID),
 		},
 		{

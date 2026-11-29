@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { ProfilePreferencesRepository } from "@/repositories/profile-preferences.repository";
+import { ProfilePreferencesRepository, type SmartPlayPreferences } from "@/repositories/profile-preferences.repository";
+import { stubMethod } from "../../tests/helpers/method-stub.helper";
 import { selectProfilePreferenceOverrides } from "../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
 
@@ -244,5 +245,84 @@ describe("profilePreferencesRepository: continue watching pins", () => {
 
 		expect(await repository.getContinueWatchingPins({ profileId: "p-one" })).toEqual([]);
 		expect(await repository.getContinueWatchingPins({ profileId: "p-two" })).toEqual(["meta-b"]);
+	});
+});
+
+describe("profilePreferencesRepository: concurrent smart-play reads", () => {
+	const profileId = "p-concurrent";
+	const expected: SmartPlayPreferences = {
+		policies: { "meta-1": "seasonZero" },
+		rules: { rejectedSeriesIds: ["meta-3"], maxAgeDays: 7, rewatchSeriesIds: [] },
+		episodeOrders: {
+			"meta-4": { mode: "absolute", episodeIds: [] },
+			"meta-5": { mode: "manual", episodeIds: ["ep-2"] },
+		},
+	};
+
+	beforeEach(async () => {
+		await seedProfile(profileId);
+		await databaseFactory
+			.getClient()
+			.insert(schema.profilePreferenceOverrides)
+			.values([
+				{ profileId, key: "seriesSpecialsPolicies", value: '{"meta-1":"seasonZero","meta-2":"unknown"}' },
+				{ profileId, key: "nextUpRules", value: '{"rejectedSeriesIds":["meta-3"],"maxAgeDays":7,"rewatchSeriesIds":[]}' },
+				{
+					profileId,
+					key: "seriesEpisodeOrders",
+					value: '{"meta-4":{"mode":"absolute","episodeIds":["ep-1"]},"meta-5":{"mode":"manual","episodeIds":["ep-2"]}}',
+				},
+			]);
+	});
+
+	/** Counts client acquisitions, which is one SELECT per repository read (no write occurs here). */
+	async function withCountedReads<T>(work: () => Promise<T>): Promise<{ result: T; calls: number }> {
+		const original = databaseFactory.getClient.bind(databaseFactory);
+		let calls = 0;
+		const stub = stubMethod(databaseFactory, "getClient", (options: Parameters<typeof databaseFactory.getClient>[0]) => {
+			calls++;
+
+			return original(options);
+		});
+		try {
+			return { result: await work(), calls };
+		} finally {
+			stub.restore();
+		}
+	}
+
+	test("coalesces three concurrent preference getters into one cold-cache read", async () => {
+		const repository = createRepository();
+		const { result, calls } = await withCountedReads(async () =>
+			Promise.all([
+				repository.getSeriesSpecialsPolicies({ profileId }),
+				repository.getNextUpRules({ profileId }),
+				repository.getSeriesEpisodeOrders({ profileId }),
+			]),
+		);
+
+		expect(calls).toBe(1);
+		expect(result).toEqual([expected.policies, expected.rules, expected.episodeOrders]);
+	});
+
+	test("parses all three smart-play preference sets from one cached read", async () => {
+		const repository = createRepository();
+		await repository.getSmartPlayPreferences({ profileId });
+
+		const { result, calls } = await withCountedReads(async () => await repository.getSmartPlayPreferences({ profileId }));
+
+		expect(calls).toBe(0);
+		expect(result).toEqual(expected);
+	});
+
+	test("reads the stored policy again after a profile write invalidates the cache", async () => {
+		const repository = createRepository();
+		await repository.getSmartPlayPreferences({ profileId });
+		await repository.setSeriesSpecialsPolicy({ profileId, metadataId: "meta-1", policy: "hidden" });
+
+		const { result, calls } = await withCountedReads(async () => await repository.getSmartPlayPreferences({ profileId }));
+
+		expect(calls).toBe(1);
+		expect(result).toEqual({ ...expected, policies: { "meta-1": "hidden" } });
 	});
 });

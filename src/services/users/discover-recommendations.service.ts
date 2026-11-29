@@ -1,5 +1,6 @@
 import type { MetadataType } from "@reelvault/sdk/common";
 import { HOUR } from "@/config/server/server.constants";
+import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import {
 	findRecommendationCandidates,
 	findRecommendationCensus,
@@ -11,11 +12,17 @@ import {
 	type RecommendationSeedRow,
 } from "@/repositories/discover-recommendations.reader";
 import { groupBy } from "@/utils/array.utils";
+import { MIB } from "@/utils/bytes.utils";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { clamp, roundTo } from "@/utils/math.utils";
 import { MemoryCache } from "@/utils/memory.cache";
-import type { RecommendationFeatureKind, RecommendationFeatureRef, RecommendationFeatureStats } from "@/utils/recommendation-feature.utils";
+import type {
+	RecommendationFeatureKind,
+	RecommendationFeatureRef,
+	RecommendationFeatureRow,
+	RecommendationFeatureStats,
+} from "@/utils/recommendation-feature.utils";
 import {
 	RECOMMENDATION_CANDIDATE_FEATURE_DF_MAX_SHARE,
 	RECOMMENDATION_CANDIDATE_LIMIT,
@@ -71,49 +78,108 @@ interface CachedItemVector {
 	generation: number;
 }
 
-/** Vectors depend only on the feature census, so one profile's work serves every other profile. */
-const recommendationItemVectorCache = new MemoryCache<CachedItemVector>({
-	ttlMs: HOUR,
-	maxSize: 5000,
-	name: "recommendation.item-vectors",
-});
+const VECTOR_SLOT_BYTES = 96;
+const VECTOR_ENTRY_OVERHEAD_BYTES = 256;
 
-/** Crew jobs the census found informative; every other job is left out of vectors and candidates. */
+export function weighRecommendationItemVector(cached: CachedItemVector): number {
+	return VECTOR_ENTRY_OVERHEAD_BYTES + (cached.vector.features.size + cached.vector.weights.size) * VECTOR_SLOT_BYTES;
+}
+
+export function itemVectorCacheBudgets(resources: Pick<SystemResourcesService, "getRamScaled">) {
+	return { maxWeight: resources.getRamScaled(8 * MIB, 16 * MIB, 128 * MIB), maxSize: 5000 };
+}
+
+export interface ItemVectorCacheOptions {
+	readonly resources?: Pick<SystemResourcesService, "getRamScaled">;
+	readonly maxWeight?: number;
+	readonly maxSize?: number;
+}
+
+export function createRecommendationItemVectorCache(options: ItemVectorCacheOptions = {}): MemoryCache<CachedItemVector> {
+	const budgets = itemVectorCacheBudgets(options.resources ?? systemResourcesService);
+
+	return new MemoryCache<CachedItemVector>({
+		ttlMs: HOUR,
+		maxSize: options.maxSize ?? budgets.maxSize,
+		maxWeight: options.maxWeight ?? budgets.maxWeight,
+		weigh: weighRecommendationItemVector,
+		name: "recommendation.item-vectors",
+	});
+}
+
+const recommendationItemVectorCache = createRecommendationItemVectorCache();
+
 function creditRolesOf(stats: RecommendationFeatureStats): string[] {
 	return [...(stats.roleWeights?.keys() ?? [])];
 }
 
-/**
- * Item vectors for `ids`. An entry is valid only for the census generation it
- * was built with, so a new census rebuilds entries one id at a time on demand
- * instead of dropping the whole cache. `generation` comes from the same census
- * snapshot as `stats`, so the two never disagree within one request.
- */
-function loadVectors(ids: readonly string[], stats: RecommendationFeatureStats, generation: number): Map<string, RecommendationItemVector> {
-	const missing = ids.filter((id) => {
-		const cached = recommendationItemVectorCache.get(id);
-		return !cached || cached.generation !== generation;
-	});
-	const rowsByMetadata = groupBy(findRecommendationFeatureRows(missing, creditRolesOf(stats)), (row) => row.metadataId);
-	const vectors = new Map<string, RecommendationItemVector>();
+export interface VectorLoaderDependencies {
+	readonly cache: MemoryCache<CachedItemVector>;
+	readonly findRows: (ids: readonly string[], creditRoles: readonly string[]) => RecommendationFeatureRow[];
+}
 
+/** A mostly-stale cache is cheaper to rebuild than to reconcile id by id. */
+function retireStaleVectors(cache: MemoryCache<CachedItemVector>, generation: number): void {
+	const all = cache.values();
+	if (all.filter((entry) => entry.generation !== generation).length * 4 > all.length) cache.clear();
+}
+
+/** One lookup per id; a stale entry found on the way is dropped. */
+function readVectorCache(cache: MemoryCache<CachedItemVector>, ids: readonly string[], generation: number) {
+	const cachedById = new Map<string, CachedItemVector>();
+	const missing: string[] = [];
 	for (const id of ids) {
-		const cached = recommendationItemVectorCache.get(id);
+		const cached = cache.get(id);
 		if (cached?.generation === generation) {
-			vectors.set(id, cached.vector);
+			cachedById.set(id, cached);
 			continue;
 		}
-
-		const rows = rowsByMetadata.get(id) ?? [];
-		if (rows.length === 0) continue;
-
-		const vector = buildRecommendationItemVector(id, rows, stats);
-		recommendationItemVectorCache.set(id, { vector, generation });
-		vectors.set(id, vector);
+		if (cached) cache.delete(id);
+		missing.push(id);
 	}
 
-	return vectors;
+	return { cachedById, missing };
 }
+
+/** Loads vectors for `ids` under one census generation, clearing a mostly-stale cache. */
+export function createVectorLoader(dependencies: VectorLoaderDependencies) {
+	let seenGeneration = -1;
+
+	return function loadVectors(
+		ids: readonly string[],
+		stats: RecommendationFeatureStats,
+		generation: number,
+	): Map<string, RecommendationItemVector> {
+		if (seenGeneration !== generation) {
+			seenGeneration = generation;
+			retireStaleVectors(dependencies.cache, generation);
+		}
+
+		const uniqueIds = [...new Set(ids)];
+		const { cachedById, missing } = readVectorCache(dependencies.cache, uniqueIds, generation);
+		const rowsByMetadata = groupBy(dependencies.findRows(missing, creditRolesOf(stats)), (row) => row.metadataId);
+		const vectors = new Map<string, RecommendationItemVector>();
+
+		for (const id of uniqueIds) {
+			const cached = cachedById.get(id);
+			if (cached) {
+				vectors.set(id, cached.vector);
+				continue;
+			}
+
+			const rows = rowsByMetadata.get(id) ?? [];
+			if (rows.length === 0) continue;
+
+			const vector = buildRecommendationItemVector(id, rows, stats);
+			dependencies.cache.set(id, { vector, generation });
+			vectors.set(id, vector);
+		}
+
+		return vectors;
+	};
+}
+
+const loadVectors = createVectorLoader({ cache: recommendationItemVectorCache, findRows: findRecommendationFeatureRows });
 
 function selectProfileFeatures(profile: RecommendationTasteProfile, stats: RecommendationFeatureStats): RecommendationFeatureRef[] {
 	const byKind = new Map<RecommendationFeatureKind, WeightedRecommendationFeature[]>();

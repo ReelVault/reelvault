@@ -35,6 +35,27 @@ function writeWebVttToLastArg(args: string[]): Promise<void> {
 	return writeFile(outputPath, WEBVTT_BODY, "utf8");
 }
 
+/** Writes a distinct body to each `-f webvtt` output of a multi-track invocation. */
+async function writeWebVttOutputs(args: string[], bodies: ReadonlyArray<string | undefined>): Promise<void> {
+	const outputs: string[] = [];
+	for (let index = 0; index + 2 < args.length; index++) {
+		if (args[index] === "-f" && args[index + 1] === "webvtt") {
+			const outputPath = args[index + 2];
+			if (outputPath) outputs.push(outputPath);
+		}
+	}
+
+	// An undefined body models a stream ffmpeg could not write.
+	await Promise.all(
+		outputs.map(async (outputPath, index) => {
+			const body = bodies[index];
+			if (body === undefined) return;
+
+			await writeFile(outputPath, body, "utf8");
+		}),
+	);
+}
+
 function createExtractor(options: HarnessOptions = {}) {
 	const ffmpegCalls: string[][] = [];
 	const extractor = new SubtitleExtractorService({
@@ -110,11 +131,17 @@ describe("SubtitleExtractorService FFmpeg extraction", () => {
 		const ffmpegArgs = ffmpegCalls[0];
 		if (!ffmpegArgs) throw new Error("FFmpeg argv should be captured");
 
-		expect(ffmpegArgs.slice(0, 10)).toEqual([
+		expect(ffmpegArgs.slice(0, 16)).toEqual([
 			"-nostdin",
 			"-loglevel",
 			"error",
 			"-y",
+			"-analyzeduration",
+			"20M",
+			"-probesize",
+			"20M",
+			"-threads",
+			"1",
 			"-i",
 			"/media/movie.mkv",
 			"-map",
@@ -122,7 +149,7 @@ describe("SubtitleExtractorService FFmpeg extraction", () => {
 			"-f",
 			"webvtt",
 		]);
-		expect(ffmpegArgs).toHaveLength(11);
+		expect(ffmpegArgs).toHaveLength(17);
 
 		const tempArg = ffmpegArgs.at(-1);
 		expect(tempArg).toStartWith(join(subtitlesDir, "sub-ok.vtt"));
@@ -148,6 +175,68 @@ describe("SubtitleExtractorService FFmpeg extraction", () => {
 		const { extractor } = createExtractor({ runFfmpeg: async () => ({ exitCode: 0, stderr: "" }) });
 
 		expect(await extractor.extractToVtt("sub-empty", "/media/movie.mkv", 2)).toBeNull();
+		expect(await tmpLeftovers()).toEqual([]);
+	});
+});
+
+describe("SubtitleExtractorService batched extraction", () => {
+	test("extracts three tracks of one file in one spawn with the right bytes per cache path", async () => {
+		const bodies = ["WEBVTT\n\nfirst", "WEBVTT\n\nsecond", "WEBVTT\n\nthird"];
+		const { extractor, ffmpegCalls } = createExtractor({
+			runFfmpeg: async (args) => {
+				await writeWebVttOutputs(args, bodies);
+
+				return { exitCode: 0, stderr: "" };
+			},
+		});
+
+		const results = await extractor.extractBatchToVtt("/media/movie.mkv", [
+			{ subtitleId: "track-a", streamIndex: 2 },
+			{ subtitleId: "track-b", streamIndex: 5 },
+			{ subtitleId: "track-c", streamIndex: 7 },
+		]);
+
+		expect(ffmpegCalls).toHaveLength(1);
+		const args = ffmpegCalls[0];
+		if (!args) throw new Error("FFmpeg argv should be captured");
+		expect(args.filter((arg) => arg === "-map")).toHaveLength(3);
+		expect(args.filter((arg) => arg === "webvtt")).toHaveLength(3);
+		expect(args).toContain("0:2");
+		expect(args).toContain("0:5");
+		expect(args).toContain("0:7");
+
+		expect(results.map((result) => result.status)).toEqual(["extracted", "extracted", "extracted"]);
+		expect(await readFile(join(subtitlesDir, "track-a.vtt"), "utf8")).toBe("WEBVTT\n\nfirst");
+		expect(await readFile(join(subtitlesDir, "track-b.vtt"), "utf8")).toBe("WEBVTT\n\nsecond");
+		expect(await readFile(join(subtitlesDir, "track-c.vtt"), "utf8")).toBe("WEBVTT\n\nthird");
+		expect(await tmpLeftovers()).toEqual([]);
+	});
+
+	test("a failed output is reported for its track without dropping the others", async () => {
+		const bodies = ["WEBVTT\n\nfirst", undefined, "WEBVTT\n\nthird"];
+		const { extractor, ffmpegCalls } = createExtractor({
+			runFfmpeg: async (args) => {
+				await writeWebVttOutputs(args, bodies);
+
+				return { exitCode: 1, stderr: "stream 5 failed" };
+			},
+		});
+
+		const results = await extractor.extractBatchToVtt("/media/movie.mkv", [
+			{ subtitleId: "good-a", streamIndex: 2 },
+			{ subtitleId: "bad", streamIndex: 5 },
+			{ subtitleId: "good-c", streamIndex: 7 },
+		]);
+
+		expect(ffmpegCalls).toHaveLength(1);
+		expect(results.map(({ subtitleId, status, content }) => ({ subtitleId, status, hasContent: content !== null }))).toEqual([
+			{ subtitleId: "good-a", status: "extracted", hasContent: true },
+			{ subtitleId: "bad", status: "failed", hasContent: false },
+			{ subtitleId: "good-c", status: "extracted", hasContent: true },
+		]);
+		expect(await readFile(join(subtitlesDir, "good-a.vtt"), "utf8")).toBe("WEBVTT\n\nfirst");
+		expect(await readFile(join(subtitlesDir, "good-c.vtt"), "utf8")).toBe("WEBVTT\n\nthird");
+		expect(await readdir(subtitlesDir)).not.toContain("bad.vtt");
 		expect(await tmpLeftovers()).toEqual([]);
 	});
 });

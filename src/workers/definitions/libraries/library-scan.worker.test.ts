@@ -24,6 +24,8 @@ interface TestHarness {
 	ingested: string[];
 	refreshed: string[];
 	progress: ScanProgress[];
+	changedPathScans: Array<readonly string[] | undefined>;
+	getPruneCount(): number;
 	enqueueFailure: Error;
 }
 
@@ -45,6 +47,8 @@ function createHarness(options?: {
 	const ingested: string[] = [];
 	const refreshed: string[] = [];
 	const progress: ScanProgress[] = [];
+	const changedPathScans: Array<readonly string[] | undefined> = [];
+	let prunes = 0;
 	const library: LocalLibraryWithRelations = {
 		id: "library-1",
 		name: "Movies",
@@ -62,8 +66,9 @@ function createHarness(options?: {
 	let ingestCalls = 0;
 	const dependencies: LibraryScanTaskDependencies = {
 		findLibrary: () => Promise.resolve(library),
-		scanPaths: (_libraryId, type, paths) => {
+		scanPaths: (_libraryId, type, paths, _signal, changedPaths) => {
 			events.push(`scan:${type}:${paths.join(",")}`);
+			changedPathScans.push(changedPaths);
 			const scanResult = options?.scanResult ?? { filePaths: [], newFilePaths: [], changedMediaFileIds: [], removedFilePaths: [] };
 
 			return Promise.resolve({ ...scanResult, unchangedFilePaths: scanResult.unchangedFilePaths ?? [] });
@@ -114,9 +119,24 @@ function createHarness(options?: {
 		},
 		filterBlockedPaths: (libraryId, paths) => scanBlockedPathsRepository.filterUnblocked(libraryId, paths),
 		countFailedFiles: () => Promise.resolve(options?.failedFileCount ?? 0),
+		pruneScanFindings: () => {
+			prunes++;
+
+			return Promise.resolve();
+		},
 	};
 
-	return { dependencies, events, checkpoints, ingested, refreshed, progress, enqueueFailure };
+	return {
+		dependencies,
+		events,
+		checkpoints,
+		ingested,
+		refreshed,
+		progress,
+		changedPathScans,
+		getPruneCount: () => prunes,
+		enqueueFailure,
+	};
 }
 
 afterEach(() => {
@@ -691,5 +711,50 @@ describe("library scan deadline", () => {
 			expect(progress.at(-1)?.phase).toBe("completed");
 			expect(ingested).toEqual(["/media/a.mkv"]);
 		}
+	});
+});
+
+describe("library scan watcher changes", () => {
+	const watcherScanResult = {
+		filePaths: ["/media/new.mkv", "/media/changed.mkv", "/media/same.mkv"],
+		newFilePaths: ["/media/new.mkv"],
+		changedMediaFileIds: ["media-changed"],
+		unchangedFilePaths: ["/media/same.mkv"],
+		removedFilePaths: [],
+	};
+
+	test("enqueues only the changed files even when the configured mode is full", async () => {
+		const { dependencies, ingested, refreshed, changedPathScans } = createHarness({ mode: "full", scanResult: watcherScanResult });
+
+		const result = await scanLibraryTask(
+			{ libraryId: "library-1", paths: ["/media"], changedPaths: ["/media/new.mkv"] },
+			{ correlationId: "scan-watcher" },
+			dependencies,
+		);
+
+		expect(result.summary).toEqual({ total: 3, analyzed: 2, changed: 2, skipped: 1 });
+		expect(ingested).toEqual(["/media/new.mkv"]);
+		expect(refreshed).toEqual(["media-changed"]);
+		expect(changedPathScans).toEqual([["/media/new.mkv"]]);
+	});
+
+	test("leaves untouched findings alone during a changed-path scan", async () => {
+		const { dependencies, getPruneCount } = createHarness({ scanResult: watcherScanResult });
+
+		await scanLibraryTask(
+			{ libraryId: "library-1", paths: ["/media"], changedPaths: ["/media/new.mkv"] },
+			{ correlationId: "scan-watcher-findings" },
+			dependencies,
+		);
+
+		expect(getPruneCount()).toBe(0);
+	});
+
+	test("keeps pruning stale findings on a full path scan", async () => {
+		const { dependencies, getPruneCount } = createHarness({ scanResult: watcherScanResult });
+
+		await scanLibraryTask({ libraryId: "library-1", paths: ["/media"] }, { correlationId: "scan-full-findings" }, dependencies);
+
+		expect(getPruneCount()).toBe(1);
 	});
 });

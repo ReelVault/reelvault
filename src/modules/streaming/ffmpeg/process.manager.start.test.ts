@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
-import { rm } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PlaybackDecision, StreamingSession, TranscodeConfig } from "@reelvault/sdk/common";
@@ -38,6 +38,26 @@ mockModuleWithRealExports("@/integrations/ffmpeg/ffmpeg.process", {
 	},
 });
 mockModuleWithRealExports("@/integrations/ffmpeg/ffmpeg.capabilities", { getEffectiveHwaccel: () => ({ type: "nvenc" }) });
+
+const tempDirOps = { checked: 0, deleted: 0 };
+mockModuleWithRealExports("@/utils/directory.utils", {
+	directoryExists: async (path: string) => {
+		tempDirOps.checked += 1;
+		try {
+			await stat(path);
+
+			return true;
+		} catch {
+			return false;
+		}
+	},
+	deleteTemporaryDirectory: async (path: string) => {
+		tempDirOps.deleted += 1;
+		await rm(path, { recursive: true, force: true });
+
+		return true;
+	},
+});
 
 const { ProcessManager } = await import("./process.manager");
 
@@ -78,6 +98,8 @@ let activeStub: MethodStub | undefined;
 beforeEach(() => {
 	processCalls.killed.length = 0;
 	processCalls.waited.length = 0;
+	tempDirOps.checked = 0;
+	tempDirOps.deleted = 0;
 	onStart = undefined;
 });
 
@@ -177,6 +199,48 @@ describe("ProcessManager.startSession", () => {
 
 		expect(processCalls.killed).toContain(previous);
 		expect(session.process).toBe(fakeProcess);
+	});
+});
+
+describe("ProcessManager.startSession temp directory", () => {
+	test("leaves a brand-new session's temp directory untouched apart from creating it", async () => {
+		const { manager, store } = createManager();
+		const session = registerSession(store, "fresh");
+		await mkdir(session.tempDir, { recursive: true });
+		await writeFile(join(session.tempDir, "leftover-seg.m4s"), "old");
+
+		await manager.startSession({
+			sessionId: "fresh",
+			session,
+			inputPath: "/media/fresh.mkv",
+			decision: decision(),
+			startTime: 0,
+			timelineStart: 0,
+		});
+
+		expect(await readFile(join(session.tempDir, "leftover-seg.m4s"), "utf8")).toBe("old");
+		expect(tempDirOps.checked).toBe(0);
+		expect(tempDirOps.deleted).toBe(0);
+	});
+
+	test("wipes a seek restart's temp directory exactly once", async () => {
+		const { manager, store } = createManager();
+		const session = registerSession(store, "restart-wipe", 1);
+		await mkdir(session.tempDir, { recursive: true });
+		await writeFile(join(session.tempDir, "stale-seg.m4s"), "old");
+
+		await manager.startSession({
+			sessionId: "restart-wipe",
+			session,
+			inputPath: "/media/restart-wipe.mkv",
+			decision: decision(),
+			startTime: 0,
+			timelineStart: 0,
+		});
+
+		expect(tempDirOps.deleted).toBe(1);
+		expect(tempDirOps.checked).toBe(1);
+		await expect(readFile(join(session.tempDir, "stale-seg.m4s"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
 	});
 });
 

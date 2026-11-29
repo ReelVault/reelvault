@@ -27,6 +27,19 @@ export const SYNC_COMPRESSION_MAX_BYTES = 128 * 1024;
  */
 export const FAST_GZIP_MAX_BYTES = 128 * 1024;
 
+/**
+ * Zstandard is cheaper than brotli at a similar ratio, but the synchronous
+ * helper still blocks the event loop. Keep the sync path for bodies up to
+ * 256 KB and hand larger ones to the async form.
+ */
+export const SYNC_ZSTD_MAX_BYTES = 256 * 1024;
+
+/**
+ * Level 3 is zstd's default and keeps the frame window well under the 8 MB
+ * ceiling HTTP zstd content must respect (RFC 9659), without a window option.
+ */
+const ZSTD_LEVEL = 3;
+
 export function resolveBrotliParams(speedFactor: number): { quality: number; lgwin: number } {
 	if (speedFactor < SLOW_CORE_FACTOR) return { quality: SLOW_BROTLI_QUALITY, lgwin: SLOW_BROTLI_LGWIN };
 
@@ -41,7 +54,7 @@ function currentBrotliParams(): { quality: number; lgwin: number } {
 	return brotliParams;
 }
 
-type CompressionEncoding = "br" | "gzip" | "deflate";
+type CompressionEncoding = "br" | "gzip" | "deflate" | "zstd";
 type NegotiatedEncoding = CompressionEncoding | "none";
 type SizeClass = "fast" | "large";
 
@@ -94,13 +107,17 @@ function parseAcceptEncoding(acceptEncoding: string, preferGzip: boolean): Compr
 		if (token === "br") return "br";
 		if (token === "gzip") return "gzip";
 		if (token === "deflate") return "deflate";
+		if (token === "zstd") return "zstd";
 
 		return null;
 	}
 
 	const accepted = parseAcceptedTokens(acceptEncoding);
 
+	// Small bodies prefer gzip's sync path, then zstd's; large bodies prefer
+	// zstd's better speed/ratio trade over brotli and gzip.
 	if (preferGzip && accepted.has("gzip")) return "gzip";
+	if (accepted.has("zstd")) return "zstd";
 	if (accepted.has("br")) return "br";
 	if (accepted.has("gzip")) return "gzip";
 	if (accepted.has("deflate")) return "deflate";
@@ -172,18 +189,24 @@ function compressSync(input: Buffer, encoding: CompressionEncoding): Buffer<Arra
 	// is typed more widely, so narrow it once here.
 	if (!(input.buffer instanceof ArrayBuffer)) return undefined;
 	const bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
-	const level = bunCompressionLevel(serverConfig.compression.gzipLevel);
+	if (encoding === "zstd") return toResponseBytes(Bun.zstdCompressSync(bytes, { level: ZSTD_LEVEL }));
 
+	const level = bunCompressionLevel(serverConfig.compression.gzipLevel);
 	if (encoding === "gzip") return toResponseBytes(Bun.gzipSync(bytes, { level }));
 
 	return wrapRawDeflate(Bun.deflateSync(bytes, { level }), bytes);
 }
 
 export function compressBuffer(input: Buffer, encoding: CompressionEncoding): Promise<Buffer<ArrayBuffer>> {
-	if (input.byteLength <= SYNC_COMPRESSION_MAX_BYTES) {
+	// Zstd's sync helper is fast enough to keep on bigger bodies than zlib's,
+	// but a large one would still stall the loop — use its async form there.
+	const syncCeiling = encoding === "zstd" ? SYNC_ZSTD_MAX_BYTES : SYNC_COMPRESSION_MAX_BYTES;
+	if (input.byteLength <= syncCeiling) {
 		const sync = compressSync(input, encoding);
 		if (sync) return Promise.resolve(sync);
 	}
+
+	if (encoding === "zstd") return Bun.zstdCompress(input, { level: ZSTD_LEVEL }).then(toResponseBytes);
 
 	return new Promise((resolve, reject) => {
 		const cb = (error: Error | null, result: Buffer) => (error ? reject(error) : resolve(toResponseBytes(result)));

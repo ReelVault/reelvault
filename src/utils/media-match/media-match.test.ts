@@ -1,10 +1,47 @@
 import { describe, expect, test } from "bun:test";
-import { boundedLevenshtein, fuzzyTitleDistance } from "./fuzzy.matcher";
+import { bigramDice, writeBigramCodes } from "./bigram.utils";
+import { boundedLevenshtein, fuzzyTitleDistance, fuzzyTitleDistancePrepared, prepareFuzzyQuery } from "./fuzzy.matcher";
 import { extractYear, normalizeForFuzzy, normalizeTitle } from "./normalize.utils";
 import { generateQueryVariants } from "./query-variants.utils";
-import { pickBestMatch, rankCandidates } from "./ranking.utils";
+import { pickBestMatch, pickBestMatchFromScored, rankCandidates } from "./ranking.utils";
 import { isSequelMismatch, prepareTitleCached, scoreCandidate } from "./score.constants";
-import { normalizeSearchText, titlePrefixPatterns, titleSearchRelevance } from "./search-relevance.utils";
+import {
+	normalizeSearchText,
+	prepareSearchNeedle,
+	titlePrefixPatterns,
+	titleSearchRelevance,
+	titleSearchRelevancePrepared,
+} from "./search-relevance.utils";
+
+/** Independent multiset-intersection Dice coefficient — the value the hash table must reproduce. */
+function referenceBigramDice(a: readonly number[], b: readonly number[]): number {
+	if (a.length === 0 || b.length === 0) return 0;
+
+	const counts = new Map<number, number>();
+	for (const code of b) counts.set(code, (counts.get(code) ?? 0) + 1);
+
+	let matches = 0;
+	for (const code of a) {
+		const count = counts.get(code) ?? 0;
+		if (count > 0) {
+			counts.set(code, count - 1);
+			matches++;
+		}
+	}
+
+	return (2 * matches) / (a.length + b.length);
+}
+
+function seededRandom(seed: number): () => number {
+	let state = seed >>> 0;
+	return () => {
+		state = (state + 0x6d2b79f5) >>> 0;
+		let value = Math.imul(state ^ (state >>> 15), 1 | state);
+		value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
+
+		return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+	};
+}
 
 describe("normalizeForFuzzy", () => {
 	test("lowercases and strips diacritics like the FTS tokenizer", () => {
@@ -65,6 +102,13 @@ describe("fuzzyTitleDistance", () => {
 
 	test("rejects candidates beyond the threshold", () => {
 		expect(fuzzyTitleDistance("abcd", "A Quiet Place", 1)).toBeNull();
+	});
+
+	test("scores every candidate from one prepared query", () => {
+		const prepared = prepareFuzzyQuery("żółć", 1);
+
+		expect(fuzzyTitleDistancePrepared(prepared, "Żółć żeberka")).toBe(0);
+		expect(fuzzyTitleDistancePrepared(prepared, "A Quiet Place")).toBeNull();
 	});
 });
 
@@ -321,6 +365,14 @@ describe("titleSearchRelevance", () => {
 	test("puts a title with no literal occurrence in the last tier", () => {
 		expect(titleSearchRelevance("dom", "Matrix")).toBe(5);
 	});
+
+	test("ranks every candidate from one prepared needle", () => {
+		const needle = prepareSearchNeedle("  Żółć! ");
+
+		expect(titleSearchRelevancePrepared(needle, "Żółć 2")).toBe(1);
+		expect(titleSearchRelevancePrepared(needle, "Zolcik")).toBe(2);
+		expect(titleSearchRelevancePrepared(needle, "Matrix")).toBe(5);
+	});
 });
 
 describe("extractYear", () => {
@@ -338,4 +390,55 @@ describe("extractYear", () => {
 		expect(extractYear("abcd")).toBeUndefined();
 		expect(extractYear("0000")).toBeUndefined();
 	});
+});
+
+test("pins Dice values for duplicated bigrams and the one-character fallback", () => {
+	const aa: number[] = [];
+	const aaa: number[] = [];
+	const one: number[] = [];
+	const other: number[] = [];
+	writeBigramCodes("aa", aa);
+	writeBigramCodes("aaa", aaa);
+	writeBigramCodes("a", one);
+	writeBigramCodes("b", other);
+
+	expect(bigramDice(aa, aaa)).toBe(2 / 3);
+	expect(bigramDice(one, one)).toBe(1);
+	expect(bigramDice(one, other)).toBe(0);
+});
+
+test("matches the multiset Dice value over random, duplicate and empty titles", () => {
+	const random = seededRandom(20261129);
+	const alphabet = "abc -";
+	const makeTitle = () => {
+		const length = Math.floor(random() * 12);
+		let value = "";
+		for (let index = 0; index < length; index++) value += alphabet[Math.floor(random() * alphabet.length)];
+
+		return value;
+	};
+	const pairs: Array<[string, string]> = [
+		["", "ab"],
+		["a", "a"],
+		["a", "b"],
+		["aa", "aaa"],
+		...Array.from({ length: 300 }, () => [makeTitle(), makeTitle()] as [string, string]),
+	];
+
+	for (const [left, right] of pairs) {
+		const codesA: number[] = [];
+		const codesB: number[] = [];
+		writeBigramCodes(left, codesA);
+		writeBigramCodes(right, codesB);
+
+		expect(bigramDice(codesA, codesB)).toBe(referenceBigramDice(codesA, codesB));
+		expect(bigramDice(codesB, codesA)).toBe(referenceBigramDice(codesB, codesA));
+	}
+});
+
+test("keeps the first candidate when two pre-scored candidates tie exactly", () => {
+	const tie = (title: string) => ({ item: { title }, score: 0.75, titleScore: 1, yearScore: 0.5, popularityScore: 0 });
+	const best = pickBestMatchFromScored([tie("First"), tie("Second")], 0.45);
+
+	expect(best?.item.title).toBe("First");
 });

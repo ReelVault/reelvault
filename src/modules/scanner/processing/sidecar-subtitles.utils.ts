@@ -1,19 +1,50 @@
 import { dirname, join } from "node:path";
-import { systemResourcesService } from "@/config/system-resources.service";
 import { subtitlesRepository } from "@/repositories/subtitles.repository";
-import { listDirectoryEntriesCached } from "@/utils/directory.utils";
-import { fileExists } from "@/utils/file.utils";
+import { type DirectoryEntry, listDirectoryEntriesCached } from "@/utils/directory.utils";
 import { LANGUAGE_TAG_PATTERN } from "@/utils/language.utils";
 import { getExtension, getFileNameWithoutExt } from "@/utils/path.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
 
 export const SIDECAR_SUBTITLE_EXTENSIONS = new Set(["srt", "ass", "ssa"]);
 
-async function readDirectoryEntries(directory: string): Promise<string[]> {
-	const entries = await listDirectoryEntriesCached(directory);
-	if (!entries) return [];
+type SubtitleIndex = ReadonlyMap<string, readonly DirectoryEntry[]>;
 
-	return entries.map((entry) => entry.name);
+/**
+ * The index lives exactly as long as the cached listing it was built from: a
+ * refreshed listing is a new array and gets a new index. Registration is by
+ * lower-cased, dot-delimited prefix of every subtitle stem, so one lookup with
+ * the video's base name replaces a walk over every entry in the directory.
+ */
+const subtitleIndexes = new WeakMap<DirectoryEntry[], SubtitleIndex>();
+
+function buildSubtitleIndex(entries: DirectoryEntry[]): SubtitleIndex {
+	const index = new Map<string, DirectoryEntry[]>();
+	for (const entry of entries) {
+		if (!(entry.isFile && SIDECAR_SUBTITLE_EXTENSIONS.has(getExtension(entry.name).slice(1)))) continue;
+
+		const stem = getFileNameWithoutExt(entry.name).toLowerCase();
+		let prefix = stem;
+		while (prefix.length > 0) {
+			const bucket = index.get(prefix);
+			if (bucket) bucket.push(entry);
+			else index.set(prefix, [entry]);
+
+			const dot = prefix.lastIndexOf(".");
+			if (dot === -1) break;
+			prefix = prefix.slice(0, dot);
+		}
+	}
+
+	return index;
+}
+
+function subtitleIndexFor(entries: DirectoryEntry[]): SubtitleIndex {
+	let index = subtitleIndexes.get(entries);
+	if (!index) {
+		index = buildSubtitleIndex(entries);
+		subtitleIndexes.set(entries, index);
+	}
+
+	return index;
 }
 
 export interface SidecarSubtitleCandidate {
@@ -73,15 +104,19 @@ function parseSidecarSubtitleNameFromBase(base: string, fileName: string): Parse
 export async function findSidecarSubtitles(videoFilePath: string): Promise<SidecarSubtitleCandidate[]> {
 	const directory = dirname(videoFilePath);
 	const baseLower = getFileNameWithoutExt(videoFilePath).toLowerCase();
-	const entries = await readDirectoryEntries(directory);
+	const entries = await listDirectoryEntriesCached(directory);
+	if (!entries) return [];
+
+	const matches = subtitleIndexFor(entries).get(baseLower);
+	if (!matches) return [];
 
 	const candidates: SidecarSubtitleCandidate[] = [];
-	for (const entry of entries) {
-		const parsed = parseSidecarSubtitleNameFromBase(baseLower, entry);
+	for (const entry of matches) {
+		const parsed = parseSidecarSubtitleNameFromBase(baseLower, entry.name);
 		if (!parsed) continue;
 
 		candidates.push({
-			filePath: join(directory, entry),
+			filePath: join(directory, entry.name),
 			language: parsed.language ?? "und",
 			format: parsed.extension,
 			isDefault: parsed.isDefault,
@@ -90,17 +125,11 @@ export async function findSidecarSubtitles(videoFilePath: string): Promise<Sidec
 		});
 	}
 
-	// One stat per candidate, bounded: a directory can hold thousands of subtitle
-	// files and an unbounded fan-out would open that many file handles at once.
-	const existing = await mapConcurrent(candidates, systemResourcesService.getIoConcurrency(), async (candidate) =>
-		(await fileExists(candidate.filePath)) ? candidate : null,
-	);
-
-	// The directory listing is cached for a short TTL — a subtitle deleted within
-	// that window must not be imported as a dangling row.
-	return existing
-		.filter((candidate): candidate is SidecarSubtitleCandidate => candidate !== null)
-		.toSorted((a, b) => a.filePath.localeCompare(b.filePath));
+	// No per-candidate stat: `isFile` came from the cached listing and the parse
+	// above is the authoritative base-name match. A subtitle removed within the
+	// listing TTL can still be discovered, but the import stays idempotent and
+	// the next refresh of the listing drops it.
+	return candidates.toSorted((a, b) => a.filePath.localeCompare(b.filePath));
 }
 
 /**

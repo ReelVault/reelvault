@@ -41,7 +41,7 @@ export class LibraryWatcherService {
 		};
 	}
 
-	registerScanner(fn: (libraryId: string, pathId: string) => Promise<unknown>): void {
+	registerScanner(fn: (libraryId: string, pathId: string, changedPaths?: string[]) => Promise<unknown>): void {
 		this.state.scanPathFn = fn;
 	}
 

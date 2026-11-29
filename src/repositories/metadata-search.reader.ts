@@ -6,8 +6,8 @@ import { filterLike, filterStartsWith } from "@/integrations/drizzle-orm/query/p
 import { metadataImageOn, posterImagesOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
 import { toMap } from "@/utils/array.utils";
 import { ftsMatchQuery } from "@/utils/media-match/fts-query.utils";
-import { fuzzyTitleDistance } from "@/utils/media-match/fuzzy.matcher";
-import { titlePrefixPatterns, titleSearchRelevance } from "@/utils/media-match/search-relevance.utils";
+import { fuzzyTitleDistancePrepared, prepareFuzzyQuery } from "@/utils/media-match/fuzzy.matcher";
+import { prepareSearchNeedle, titlePrefixPatterns, titleSearchRelevancePrepared } from "@/utils/media-match/search-relevance.utils";
 import { isNullish } from "@/utils/type.utils";
 import { titleMatchFilter } from "./metadata-filters.utils";
 
@@ -46,29 +46,35 @@ interface TitleCandidate {
  * term. bm25 can bury an exact title in the FTS top-N, so these rows keep the
  * pool fair; the diacritic-aware ordering still happens in JS.
  */
-async function findTitlePrefixCandidates(
+export async function findTitlePrefixCandidates(
 	client: ReturnType<typeof databaseFactory.getClient>,
 	searchTerm: string,
 	limit: number,
 ): Promise<TitleCandidate[]> {
+	const patterns = titlePrefixPatterns(searchTerm);
+	if (patterns.length === 0) return [];
+
 	const projection = {
 		id: schema.metadata.id,
 		title: schema.metadata.title,
 		type: schema.metadata.type,
 		originalTitle: schema.metadata.originalTitle,
 	};
-	const pages = await Promise.all(
-		titlePrefixPatterns(searchTerm).map((pattern) =>
-			client
-				.select(projection)
-				.from(schema.metadata)
-				.where(sql`${schema.metadata.title} GLOB ${pattern}`)
-				.orderBy(schema.metadata.title)
-				.limit(limit),
-		),
-	);
+	// One OR over the case variants: SQLite turns it into a multi-index OR, so
+	// most patterns seek the title index instead of scanning the catalog.
+	const rows = await client
+		.select(projection)
+		.from(schema.metadata)
+		.where(
+			sql.join(
+				patterns.map((pattern) => sql`${schema.metadata.title} GLOB ${pattern}`),
+				sql` or `,
+			),
+		)
+		.orderBy(schema.metadata.title)
+		.limit(limit);
 
-	return [...new Map(pages.flat().map((row) => [row.id, row])).values()];
+	return [...new Map(rows.map((row) => [row.id, row])).values()];
 }
 
 interface PosterInfo {
@@ -98,6 +104,7 @@ function attachPosters<T extends { id: string }>(items: T[], posters: Map<string
 export async function searchGlobal({ term, limit }: { term: string; limit: number }): Promise<GlobalSearchResponse> {
 	const searchTerm = term.trim();
 	if (!searchTerm) return { titles: [], people: [], collections: [], genres: [] };
+	const needle = prepareSearchNeedle(searchTerm);
 
 	const client = databaseFactory.getClient();
 	// Titles and people go through the trigger-maintained FTS5 index instead
@@ -125,8 +132,8 @@ export async function searchGlobal({ term, limit }: { term: string; limit: numbe
 			row,
 			index,
 			tier: Math.min(
-				titleSearchRelevance(searchTerm, row.title),
-				row.originalTitle ? titleSearchRelevance(searchTerm, row.originalTitle) : 5,
+				titleSearchRelevancePrepared(needle, row.title),
+				row.originalTitle ? titleSearchRelevancePrepared(needle, row.originalTitle) : 5,
 			),
 		}))
 		.toSorted((left, right) => left.tier - right.tier || left.index - right.index)
@@ -273,10 +280,11 @@ async function fuzzyTitleSearch(
 	}
 
 	const maxDistance = Math.max(2, Math.floor(token.length / 4));
+	const prepared = prepareFuzzyQuery(token, maxDistance);
 	const exactIds = new Set(exactMatches.map((match) => match.id));
 	const scored: Array<(typeof candidates)[number] & { distance: number }> = [];
 	for (const candidate of candidates) {
-		const distance = fuzzyTitleDistance(token, candidate.title, maxDistance);
+		const distance = fuzzyTitleDistancePrepared(prepared, candidate.title);
 		if (distance !== null && !exactIds.has(candidate.id)) {
 			scored.push({ ...candidate, distance });
 		}

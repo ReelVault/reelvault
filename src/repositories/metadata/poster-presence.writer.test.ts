@@ -6,6 +6,7 @@ import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.
 import { DatabaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { removeTreeSync } from "@/utils/directory.utils";
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { backfillHasPoster, findHasPosterDrift, refreshHasPoster } from "./poster-presence.writer";
 
@@ -67,6 +68,35 @@ describe("backfillHasPoster", () => {
 
 		expect(storedHasPoster("m-with")).toBe(1);
 		expect(storedHasPoster("m-without")).toBe(0);
+		expect(storedHasPoster("m-stale")).toBe(0);
+	});
+
+	test("skips the UPDATE statement when every flag matches its poster rows", async () => {
+		await insertMetadata(["m-with", "m-without"]);
+		await insertArtwork("m-with", "img-1", "poster");
+		await backfillHasPoster();
+
+		const sqlite = db.sqlite();
+		const originalQuery = sqlite.query.bind(sqlite);
+		const queries = stubMethod(sqlite, "query", (sql: string) => originalQuery(sql));
+		try {
+			await backfillHasPoster();
+		} finally {
+			queries.restore();
+		}
+
+		expect(queries.calls.filter(([sql]) => String(sql).toLowerCase().startsWith("update"))).toEqual([]);
+	});
+
+	test("repairs a title whose flag drifted after a clean boot", async () => {
+		await insertMetadata(["m-with", "m-stale"]);
+		await insertArtwork("m-with", "img-1", "poster");
+		await backfillHasPoster();
+		await db.sqlite().run("UPDATE metadata SET has_poster = 1 WHERE id = 'm-stale'");
+
+		await backfillHasPoster();
+
+		expect(storedHasPoster("m-with")).toBe(1);
 		expect(storedHasPoster("m-stale")).toBe(0);
 	});
 });

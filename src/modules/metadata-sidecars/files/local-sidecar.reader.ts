@@ -2,6 +2,9 @@ import type { ExternalIdentifiers } from "@reelvault/sdk/plugin";
 import { metadataSidecarsService } from "@/modules/metadata-sidecars/metadata-sidecars.service";
 import type { CanonicalSidecarDocument } from "@/modules/metadata-sidecars/sidecar.types";
 import { locateLocalNfoChain } from "./local-nfo.locator";
+import { invalidateSidecarDocumentCache, readCachedSidecarDocument } from "./local-sidecar-document.cache";
+
+export { invalidateSidecarDocumentCache };
 
 /**
  * Identity + descriptive payload distilled from the NFO documents next to a
@@ -78,5 +81,5 @@ export async function readSidecarMetadataHint(videoPath: string, kind: "movie" |
 }
 
 async function readDocument(documentPath: string): Promise<CanonicalSidecarDocument | undefined> {
-	return (await metadataSidecarsService.readDocument(documentPath)) ?? undefined;
+	return await readCachedSidecarDocument(documentPath, () => metadataSidecarsService.readDocument(documentPath));
 }

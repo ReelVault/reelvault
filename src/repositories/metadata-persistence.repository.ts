@@ -1,11 +1,12 @@
 import type { ProviderEpisodeResult, ProviderMetadataResult, ProviderSeasonResult } from "@reelvault/sdk/plugin";
-import { and, eq, ne, or } from "drizzle-orm";
+import { and, eq, inArray, ne, or } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
 import { toMetadataValues } from "@/integrations/drizzle-orm/utils/metadata-values.mapper";
-import { createProviderStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
+import { createLocalStableKey, createProviderStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
 import { collectionRepository } from "@/repositories/collections.repository";
 import { companiesRepository } from "@/repositories/companies.repository";
 import { episodesRepository } from "@/repositories/episodes.repository";
@@ -17,6 +18,7 @@ import { metadataExternalIdsRepository } from "@/repositories/metadata-external-
 import { metadataMergeRepository } from "@/repositories/metadata-merge.repository";
 import { peopleRepository } from "@/repositories/people.repository";
 import { seasonsRepository } from "@/repositories/seasons.repository";
+import { unique } from "@/utils/array.utils";
 import { clamp } from "@/utils/math.utils";
 import { isValidRating } from "@/utils/media-metadata.utils";
 
@@ -209,10 +211,48 @@ class MetadataPersistenceRepository {
 	async replaceKeywords(metadataId: string, names: readonly string[], tx?: DatabaseTransaction): Promise<void> {
 		await runInTransaction(tx, async (runTx) => {
 			await metadataRepository.deleteKeywords({ where: eq(schema.metadataKeywords.metadataId, metadataId), tx: runTx });
-			for (const name of names) {
-				const keyword = await keywordsRepository.findOrCreateByName({ name, values: { name }, tx: runTx });
-				if (keyword) await metadataRepository.insertKeywords({ values: [{ metadataId, keywordId: keyword.id }], tx: runTx });
+			const distinctNames = unique(names);
+			if (distinctNames.length === 0) return;
+
+			const client = databaseFactory.getClient({ tx: runTx });
+			const now = new Date();
+			// One INSERT ... ON CONFLICT DO NOTHING RETURNING per chunk creates the
+			// missing keyword rows; the stable key mirrors findOrCreateByName's.
+			const inserted = await mapChunked(distinctNames, (chunk) =>
+				client
+					.insert(schema.keywords)
+					.values(
+						chunk.map((name) => ({
+							id: Bun.randomUUIDv7(),
+							stableKey: createLocalStableKey({ namespace: "keyword", value: name }),
+							name,
+							createdAt: now,
+							updatedAt: now,
+						})),
+					)
+					.onConflictDoNothing()
+					.returning({ id: schema.keywords.id, name: schema.keywords.name }),
+			);
+
+			const createdNames = new Set(inserted.map((row) => row.name));
+			const missingNames = distinctNames.filter((name) => !createdNames.has(name));
+			let existing = inserted;
+			if (missingNames.length > 0) {
+				existing = await mapChunked(missingNames, (chunk) =>
+					client
+						.select({ id: schema.keywords.id, name: schema.keywords.name })
+						.from(schema.keywords)
+						.where(inArray(schema.keywords.name, chunk)),
+				);
 			}
+
+			const idsByName = new Map([...inserted, ...existing].map((row) => [row.name, row.id]));
+			const junctionRows = distinctNames.flatMap((name) => {
+				const keywordId = idsByName.get(name);
+
+				return keywordId ? [{ metadataId, keywordId }] : [];
+			});
+			await forEachChunked(junctionRows, (chunk) => metadataRepository.insertKeywords({ values: chunk, tx: runTx }));
 		});
 	}
 

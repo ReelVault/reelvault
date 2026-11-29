@@ -1,5 +1,9 @@
-import { describe, expect, test } from "bun:test";
-import { FFProbeBuilder } from "./ffprobe.builder";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { SystemResourcesService } from "@/config/system-resources.service";
+import { MIB } from "@/utils/bytes.utils";
+import { createFFProbeCache, FFProbeBuilder, ffprobeCacheBudgets, weighFFProbeResult } from "./ffprobe.builder";
+
+afterEach(() => setSystemTime());
 
 /** A probe process that answers with a fixed stdout. */
 function probeAnswering(stdout: string) {
@@ -72,5 +76,44 @@ describe("FFProbeBuilder", () => {
 			category: "internal",
 			code: "ffprobe_invalid_output",
 		});
+	});
+});
+
+describe("ffprobe cache budget", () => {
+	test("charges streams, chapters and packets to the cached probe", () => {
+		expect(weighFFProbeResult({ format: {}, streams: [] })).toBe(512);
+		expect(weighFFProbeResult({ format: {}, streams: [{}, {}] })).toBe(512 + 2 * 48 * 96);
+		expect(weighFFProbeResult({ packets: [{ pts_time: "1", flags: "K__" }] })).toBe(512 + 4 * 96);
+	});
+
+	test("evicts the oldest probe once the byte budget is spent and keeps the newest one", () => {
+		const cache = createFFProbeCache({ maxWeight: 1000, maxSize: -1 });
+		const second = { format: { duration: "20" }, streams: [{ codec_type: "video" }] };
+		cache.set("first", { format: { duration: "10" }, streams: [{ codec_type: "video" }] });
+		cache.set("second", second);
+
+		expect(cache.get("first")).toBeNull();
+		expect(cache.get("second")).toEqual(second);
+		cache.destroy();
+	});
+
+	test("sizes the byte budget from installed RAM", () => {
+		const budgets = (gib: number) => ffprobeCacheBudgets(new SystemResourcesService({ totalMemoryKiB: () => gib * MIB }));
+
+		expect(budgets(2)).toEqual({ maxWeight: 16 * MIB, maxSize: 250 });
+		expect(budgets(8)).toEqual({ maxWeight: 64 * MIB, maxSize: 800 });
+		expect(budgets(32)).toEqual({ maxWeight: 96 * MIB, maxSize: 2000 });
+	});
+
+	test("expires a cached probe after one hour", () => {
+		const now = new Date("2026-01-01T00:00:00.000Z").getTime();
+		setSystemTime(new Date(now));
+		const cache = createFFProbeCache();
+		cache.set("probe", { format: { duration: "1" }, streams: [] });
+
+		setSystemTime(new Date(now + 60 * 60_000 + 1));
+
+		expect(cache.get("probe")).toBeNull();
+		cache.destroy();
 	});
 });

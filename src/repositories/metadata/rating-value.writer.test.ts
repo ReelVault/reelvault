@@ -7,6 +7,7 @@ import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.
 import { DatabaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { removeTreeSync } from "@/utils/directory.utils";
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { backfillRatingValue, findRatingValueDrift, refreshRatingValue } from "./rating-value.writer";
 
@@ -102,6 +103,34 @@ describe("refreshRatingValue", () => {
 });
 
 describe("backfillRatingValue", () => {
+	test("skips the UPDATE statement when every stored value matches its ratings", async () => {
+		await insertTitle("m-rated");
+		await insertRating("m-rated", "imdb", 8, 10, 1);
+		await backfillRatingValue();
+
+		const sqlite = db.sqlite();
+		const originalQuery = sqlite.query.bind(sqlite);
+		const queries = stubMethod(sqlite, "query", (sql: string) => originalQuery(sql));
+		try {
+			await backfillRatingValue();
+		} finally {
+			queries.restore();
+		}
+
+		expect(queries.calls.filter(([sql]) => String(sql).toLowerCase().startsWith("update"))).toEqual([]);
+	});
+
+	test("repairs a title whose stored value drifted after a clean boot", async () => {
+		await insertTitle("m-rated");
+		await insertRating("m-rated", "imdb", 8, 10, 1);
+		await backfillRatingValue();
+		await db.sqlite().run("UPDATE metadata SET rating_value = 5 WHERE id = 'm-rated'");
+
+		await backfillRatingValue();
+
+		expect(await storedRatingValue("m-rated")).toBe(8);
+	});
+
 	test("corrects stale values, clears ratings that no longer exist and leaves the rest alone", async () => {
 		await insertTitle("m-stale");
 		await insertTitle("m-extra");

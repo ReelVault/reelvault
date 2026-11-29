@@ -2,9 +2,10 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { $, spawn } from "bun";
+import { $, sleep, spawn } from "bun";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { ffmpegProcessTracker } from "@/integrations/ffmpeg/ffmpeg.process-tracker";
+import { playlistFileCache } from "@/modules/streaming/playlist/playlist.cache";
 import { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
 import { createMockPlaybackDecision } from "@/modules/streaming/streaming.helper";
@@ -81,6 +82,41 @@ describe("playlist waiter", () => {
 		// The playlist already carries the target segments, so the waiter must not
 		// sit out the cushion window.
 		expect(Date.now() - started).toBeLessThan(CUSHION_MS / 2);
+	});
+
+	test("returns on two segments with only a few reads of the growing playlist", async () => {
+		const { waiter, dir } = createWaiter("cushion-polls", { session: { exitCode: null } });
+		await mkdir(dir, { recursive: true });
+		const playlistPath = join(dir, "playlist.m3u8");
+		await writeFile(playlistPath, "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:4.0,\nseg_0.m4s\n");
+		const cushion = stubMethod(systemResourcesService, "scaledTimeoutMs", () => CUSHION_MS);
+		const originalRead = playlistFileCache.read.bind(playlistFileCache);
+		let reads = 0;
+		const readSpy = stubMethod(
+			playlistFileCache,
+			"read",
+			(sessionId: string, playlistPath: string, segmentDuration: number, generation?: number) => {
+				reads += 1;
+
+				return originalRead(sessionId, playlistPath, segmentDuration, generation);
+			},
+		);
+		const started = Date.now();
+
+		try {
+			const waiting = waiter.waitForPlaylist("s1", 60_000, () => Promise.resolve(false));
+			// The playlist is appended one segment at a time. The second segment
+			// lands inside the 2 s cushion, before the poll deadline.
+			await sleep(700);
+			await writeFile(playlistPath, "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:4.0,\nseg_0.m4s\n#EXTINF:4.0,\nseg_1.m4s\n");
+			await waiting;
+		} finally {
+			readSpy.restore();
+			cushion.restore();
+		}
+
+		expect(reads).toBeLessThanOrEqual(5);
+		expect(Date.now() - started).toBeLessThan(CUSHION_MS);
 	});
 
 	test("throws when the playlist is missing and no session or reservation exists", async () => {

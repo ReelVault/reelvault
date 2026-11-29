@@ -5,7 +5,12 @@ import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
-import { buildSingleFrameExtractionCommand, buildSpriteTileCommand } from "@/integrations/ffmpeg/ffmpeg.frame-extract";
+import {
+	buildBatchedFrameExtractionCommand,
+	buildPlaceholderFrameCommand,
+	buildSingleFrameExtractionCommand,
+	buildSpriteTileCommand,
+} from "@/integrations/ffmpeg/ffmpeg.frame-extract";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { isStorageBudgetError, resolveCoreArtifactsBudgetBytes } from "@/modules/artifacts/artifacts-budget.utils";
 import { isCoreTrickplayArtifact, TRICKPLAY_ARTIFACT_KIND } from "@/modules/trickplay/trickplay-artifacts.utils";
@@ -34,6 +39,8 @@ const CONTENT_TYPE_VTT = "text/vtt";
 /** One frame is a small, bounded read; 30 s is already generous on slow storage (60 s after the slow-core scale). */
 const TRICKPLAY_FRAME_TIMEOUT_MS = MINUTE / 2;
 const TRICKPLAY_FRAME_ATTEMPTS = 2;
+/** Five seeks per process: a fifth of the old spawns, still far from a 25-decoder grid. */
+const TRICKPLAY_FRAME_BATCH_SIZE = 5;
 /** Laying out the already-extracted tiles is cheap; this bounds a wedged filter. */
 const TRICKPLAY_TILE_TIMEOUT_MS = 5 * MINUTE;
 /** A black tile keeps the sprite usable when one frame cannot be read. */
@@ -63,6 +70,11 @@ interface TrickplayLayout {
 	tilesPerSprite: number;
 }
 
+interface TrickplayFrame {
+	timeMs: number;
+	framePath: string;
+}
+
 /** One generation run: the source file, the scratch dir its sprites are staged in, and the frame timing. */
 interface TrickplayJob {
 	mediaFileId: string;
@@ -73,6 +85,7 @@ interface TrickplayJob {
 	durationSeconds: number;
 	effectiveInterval: number;
 	peakChildRssBytes: number;
+	placeholder?: Promise<Uint8Array> | undefined;
 	/** The old previews this run replaces; the budget may count their bytes as reclaimed. */
 	previousArtifactIds: string[];
 	previousArtifactBytes: number;
@@ -380,10 +393,10 @@ class TrickplayService {
 	 * Renders each timestamp chunk into one WebP sprite sheet and stores it as a
 	 * core trickplay artifact.
 	 *
-	 * Each grid is built from single-frame reads instead of opening one decoder
-	 * per seek inside a single ffmpeg process. A grid used to hold 25 decoders
-	 * at once, which multiplied the memory peak by the tile count and turned one
-	 * seek per tile into 25 concurrent random reads on the library disk.
+	 * Each grid is built from short batches of seeks instead of opening one
+	 * decoder per tile inside a single ffmpeg process. A grid used to hold 25
+	 * decoders at once, which multiplied the memory peak by the tile count and
+	 * turned one seek per tile into 25 concurrent random reads on the library disk.
 	 */
 	private async extractSprites(
 		job: TrickplayJob,
@@ -458,11 +471,16 @@ class TrickplayService {
 		}
 
 		try {
+			const frames = chunkTimeMs.map((timeMs, frameIndex) => ({
+				timeMs,
+				framePath: join(framesDir, `frame_${String(frameIndex).padStart(4, "0")}.webp`),
+			}));
+			const batches = chunk(frames, TRICKPLAY_FRAME_BATCH_SIZE);
 			let successfulFrames = 0;
 			await mapConcurrent(
-				chunkTimeMs,
+				batches,
 				systemResourcesService.getTrickplayFrameConcurrency(),
-				async (timeMs, frameIndex) => {
+				async (batch) => {
 					throwIfAborted(signal);
 					if (storageHealthService.isFileBlocked(job.filePath)) {
 						throw new DomainError("internal", "Storage marked degraded while reading trickplay frames", {
@@ -470,17 +488,13 @@ class TrickplayService {
 						});
 					}
 
-					const framePath = join(framesDir, `frame_${String(frameIndex).padStart(4, "0")}.webp`);
-					const extracted = await this.extractFrame(job, timeMs, framePath, signal);
-					if (extracted) {
-						successfulFrames++;
+					const extracted = await this.extractFrameBatch(job, batch, signal);
+					for (const [index, frame] of batch.entries()) {
+						const ok = extracted[index] === true;
+						if (ok) successfulFrames++;
+						else await this.writePlaceholderFrame(job, frame.framePath, signal);
 						hooks?.onProgress?.();
-
-						return;
 					}
-
-					await this.writePlaceholderFrame(job, framePath, signal);
-					hooks?.onProgress?.();
 				},
 				signal,
 			);
@@ -518,83 +532,85 @@ class TrickplayService {
 		}
 	}
 
-	/** Reads one timestamp, retrying a transient read before a placeholder is used. */
-	private async extractFrame(job: TrickplayJob, timeMs: number, framePath: string, signal: AbortSignal): Promise<boolean> {
-		const { layout } = job;
-		let lastReason: StorageFailureReason = "frame_error";
+	/** Reads a batch of consecutive timestamps in one process, retrying only the failed outputs. */
+	private async extractFrameBatch(job: TrickplayJob, batch: readonly TrickplayFrame[], signal: AbortSignal): Promise<boolean[]> {
+		const extracted: boolean[] = batch.map(() => false);
+		try {
+			const command = buildBatchedFrameExtractionCommand({
+				inputPath: job.filePath,
+				frames: batch.map(({ timeMs, framePath }) => ({ timeMs, outputPath: framePath })),
+				width: job.layout.tileWidth,
+				height: job.layout.tileHeight,
+				format: "webp",
+			});
+			await this.runFfmpeg(job, command, systemResourcesService.scaledTimeoutMs(TRICKPLAY_FRAME_TIMEOUT_MS * batch.length), signal);
+			// One failing output makes ffmpeg exit non-zero while its siblings are
+			// still written, so each output is judged by the frame it produced.
+			for (const [index, frame] of batch.entries()) extracted[index] = file(frame.framePath).size > 0;
+		} catch (error) {
+			if (signal.aborted) throw error;
 
-		for (let attempt = 1; attempt <= TRICKPLAY_FRAME_ATTEMPTS; attempt++) {
+			this.logger.warn("Trickplay batch extraction threw", { mediaFileId: job.mediaFileId, error: errorMessage(error) });
+		}
+
+		for (const [index, frame] of batch.entries()) {
+			if (extracted[index] === true) continue;
+
+			extracted[index] = await this.retryFrame(job, frame, signal);
+		}
+
+		return extracted;
+	}
+
+	private async retryFrame(job: TrickplayJob, frame: TrickplayFrame, signal: AbortSignal): Promise<boolean> {
+		let lastReason: StorageFailureReason = "frame_error";
+		for (let attempt = 2; attempt <= TRICKPLAY_FRAME_ATTEMPTS; attempt++) {
 			throwIfAborted(signal);
 			try {
-				const command = buildSingleFrameExtractionCommand({
-					inputPath: job.filePath,
-					timeMs,
-					width: layout.tileWidth,
-					height: layout.tileHeight,
-					format: "webp",
-					outputPath: framePath,
-				});
-				const result = await this.runFfmpeg(job, command, systemResourcesService.scaledTimeoutMs(TRICKPLAY_FRAME_TIMEOUT_MS), signal);
-
-				if (result.exitCode === 0 && file(framePath).size > 0) return true;
-
-				if (result.exitCode === 0) {
-					this.logger.warn("Trickplay frame is empty", { mediaFileId: job.mediaFileId, timeMs, attempt });
-				} else {
-					lastReason = "frame_error";
-					this.logger.warn("Trickplay frame extraction failed", {
-						mediaFileId: job.mediaFileId,
-						timeMs,
-						attempt,
-						exitCode: result.exitCode,
-						stderr: result.stderr.slice(-1_000),
-					});
-				}
+				const result = await this.runFfmpeg(
+					job,
+					buildSingleFrameExtractionCommand({
+						inputPath: job.filePath,
+						timeMs: frame.timeMs,
+						width: job.layout.tileWidth,
+						height: job.layout.tileHeight,
+						format: "webp",
+						outputPath: frame.framePath,
+					}),
+					systemResourcesService.scaledTimeoutMs(TRICKPLAY_FRAME_TIMEOUT_MS),
+					signal,
+				);
+				if (result.exitCode === 0 && file(frame.framePath).size > 0) return true;
 			} catch (error) {
 				if (signal.aborted) throw error;
 
 				lastReason = error instanceof DomainError && error.code === "ffmpeg.timeout" ? "frame_timeout" : "frame_error";
-				this.logger.warn("Trickplay frame extraction threw", {
-					mediaFileId: job.mediaFileId,
-					timeMs,
-					attempt,
-					error: errorMessage(error),
-				});
 			}
-
-			await deleteFile(framePath);
+			await deleteFile(frame.framePath);
 		}
-
 		storageHealthService.recordFailure(job.filePath, lastReason);
-
 		return false;
 	}
 
 	/** A black tile keeps the rest of the sprite usable when one frame is unreadable. */
 	private async writePlaceholderFrame(job: TrickplayJob, framePath: string, signal: AbortSignal): Promise<void> {
-		const { layout } = job;
-		const command = [
-			"-hide_banner",
-			"-loglevel",
-			"error",
-			"-f",
-			"lavfi",
-			"-i",
-			`color=c=black:s=${layout.tileWidth}x${layout.tileHeight}:d=1`,
-			"-frames:v",
-			"1",
-			"-c:v",
-			"libwebp",
-			"-y",
-			framePath,
-		];
-		const result = await this.runFfmpeg(job, command, TRICKPLAY_PLACEHOLDER_TIMEOUT_MS, signal);
+		throwIfAborted(signal);
+		// One render per job; concurrent failures share the same bytes.
+		job.placeholder ??= this.renderPlaceholder(job, signal);
+		await Bun.write(framePath, await job.placeholder);
+	}
 
-		if (result.exitCode !== 0 || file(framePath).size === 0) {
+	private async renderPlaceholder(job: TrickplayJob, signal: AbortSignal): Promise<Uint8Array> {
+		const placeholderPath = join(job.tempDir, "placeholder.webp");
+		const command = buildPlaceholderFrameCommand(job.layout.tileWidth, job.layout.tileHeight, placeholderPath);
+		const result = await this.runFfmpeg(job, command, TRICKPLAY_PLACEHOLDER_TIMEOUT_MS, signal);
+		if (result.exitCode !== 0 || file(placeholderPath).size === 0) {
 			throw new DomainError("internal", `Trickplay placeholder frame failed: ${result.stderr.slice(-500)}`, {
 				code: "trickplay_placeholder_failed",
 			});
 		}
+
+		return new Uint8Array(await file(placeholderPath).arrayBuffer());
 	}
 
 	/** Runs one ffmpeg command with its output discarded and records the child's peak memory. */

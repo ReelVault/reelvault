@@ -1,9 +1,10 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { mkdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { metadataSidecarsService } from "@/modules/metadata-sidecars/metadata-sidecars.service";
 import { removeTreeSync } from "@/utils/directory.utils";
-import { readSidecarMetadataHint } from "./local-sidecar.reader";
+import { invalidateSidecarDocumentCache, readSidecarMetadataHint } from "./local-sidecar.reader";
 
 const root = join(tmpdir(), `reelvault-nfo-hint-${process.pid}`);
 const movieDir = join(root, "Backrooms (2026)");
@@ -62,6 +63,10 @@ afterAll(() => {
 	removeTreeSync(root);
 });
 
+beforeEach(() => {
+	invalidateSidecarDocumentCache();
+});
+
 describe("readSidecarMetadataHint", () => {
 	test("reads the movie document including the underscore imdb_id variant", async () => {
 		const hint = await readSidecarMetadataHint(join(movieDir, "Backrooms.2026.mkv"), "movie");
@@ -90,5 +95,77 @@ describe("readSidecarMetadataHint", () => {
 		writeFileSync(join(root, "lonely.mkv"), "x");
 
 		await expect(readSidecarMetadataHint(join(root, "lonely.mkv"), "movie")).resolves.toBeUndefined();
+	});
+});
+
+describe("sidecar document caching", () => {
+	test("parses the shared series and season NFO once across a season of episodes", async () => {
+		const seriesDir = join(root, "cached-season");
+		const episodesDir = join(seriesDir, "Season 02");
+		mkdirSync(episodesDir, { recursive: true });
+		const seriesNfo = join(seriesDir, "tvshow.nfo");
+		const seasonNfo = join(episodesDir, "season02.nfo");
+		writeFileSync(seriesNfo, "<tvshow><title>Shared Show</title><imdbid>tt2222222</imdbid></tvshow>");
+		writeFileSync(seasonNfo, "<season><title>Shared Season</title></season>");
+		for (let episode = 1; episode <= 12; episode++) {
+			writeFileSync(join(episodesDir, `e${episode}.nfo`), `<episodedetails><title>Episode ${episode}</title></episodedetails>`);
+		}
+
+		const readSpy = spyOn(metadataSidecarsService, "readDocument");
+		try {
+			const hints = await Promise.all(
+				Array.from({ length: 12 }, (_, index) => readSidecarMetadataHint(join(episodesDir, `e${index + 1}.mkv`), "tv_show")),
+			);
+
+			expect(hints.map((hint) => hint?.title)).toEqual(Array.from({ length: 12 }, () => "Shared Show"));
+			expect(hints.map((hint) => hint?.seasonName)).toEqual(Array.from({ length: 12 }, () => "Shared Season"));
+			expect(hints[11]?.episodeName).toBe("Episode 12");
+
+			const readsPerPath = new Map<string, number>();
+			for (const [documentPath] of readSpy.mock.calls) readsPerPath.set(documentPath, (readsPerPath.get(documentPath) ?? 0) + 1);
+			expect(readsPerPath.get(seriesNfo)).toBe(1);
+			expect(readsPerPath.get(seasonNfo)).toBe(1);
+			expect(readsPerPath.get(join(episodesDir, "e12.nfo"))).toBe(1);
+		} finally {
+			readSpy.mockRestore();
+		}
+	});
+
+	test("reflects a rewritten NFO once its version signature changes", async () => {
+		const seriesDir = join(root, "rewritten-nfo");
+		const episodesDir = join(seriesDir, "Season 01");
+		mkdirSync(episodesDir, { recursive: true });
+		const seriesNfo = join(seriesDir, "tvshow.nfo");
+		writeFileSync(seriesNfo, "<tvshow><title>Before Rewrite</title></tvshow>");
+		const video = join(episodesDir, "e01.mkv");
+
+		expect((await readSidecarMetadataHint(video, "tv_show"))?.title).toBe("Before Rewrite");
+
+		writeFileSync(seriesNfo, "<tvshow><title>After Rewrite</title></tvshow>");
+		const later = new Date(1_800_000_000_000);
+		utimesSync(seriesNfo, later, later);
+
+		expect((await readSidecarMetadataHint(video, "tv_show"))?.title).toBe("After Rewrite");
+	});
+
+	test("serves a rewritten NFO after invalidation even when its signature is unchanged", async () => {
+		const seriesDir = join(root, "invalidated-nfo");
+		const episodesDir = join(seriesDir, "Season 01");
+		mkdirSync(episodesDir, { recursive: true });
+		const seriesNfo = join(seriesDir, "tvshow.nfo");
+		writeFileSync(seriesNfo, "<tvshow><title>Before Edit</title></tvshow>");
+		const video = join(episodesDir, "e01.mkv");
+
+		expect((await readSidecarMetadataHint(video, "tv_show"))?.title).toBe("Before Edit");
+
+		// Same byte length and the same pinned mtime: the cache key does not change.
+		const { mtimeMs } = statSync(seriesNfo);
+		writeFileSync(seriesNfo, "<tvshow><title>After Edit!</title></tvshow>");
+		const pinned = new Date(mtimeMs);
+		utimesSync(seriesNfo, pinned, pinned);
+
+		expect((await readSidecarMetadataHint(video, "tv_show"))?.title).toBe("Before Edit");
+		invalidateSidecarDocumentCache(seriesNfo);
+		expect((await readSidecarMetadataHint(video, "tv_show"))?.title).toBe("After Edit!");
 	});
 });

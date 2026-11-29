@@ -125,11 +125,16 @@ describe("direct-stream strategy input args", () => {
 		spies.length = 0;
 	});
 
+	let progressRegistrations = 0;
+	let statsDisabled = 0;
+
 	async function captureInputArgs(overrides: { startTime?: number | undefined } = {}): Promise<string[]> {
 		const root = mkdtempSync(join(tmpdir(), "reelvault-direct-args-"));
 		const inputPath = join(root, "input.mkv");
 		writeFileSync(inputPath, "");
 		let inputArgs: string[] = [];
+		progressRegistrations = 0;
+		statsDisabled = 0;
 		const fakeProcess = spawn({ cmd: [process.execPath, "-e", "process.exit(0)"], stdout: "ignore", stderr: "pipe" });
 
 		class CapturingBuilder extends FFmpegBuilder {
@@ -157,6 +162,13 @@ describe("direct-stream strategy input args", () => {
 				return this;
 			}
 			override onProgress() {
+				progressRegistrations += 1;
+
+				return this;
+			}
+			override withoutStats() {
+				statsDisabled += 1;
+
 				return this;
 			}
 			override onExit() {
@@ -198,5 +210,12 @@ describe("direct-stream strategy input args", () => {
 
 		expect(args[seekIndex + 1]).toBe("30");
 		expect(args[seekIndex + 2]).toBe("-noaccurate_seek");
+	});
+
+	test("registers no encode-progress callback and disables stats for a copy-only remux", async () => {
+		await captureInputArgs();
+
+		expect(progressRegistrations).toBe(0);
+		expect(statsDisabled).toBe(1);
 	});
 });

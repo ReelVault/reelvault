@@ -3,6 +3,7 @@ import { MINUTE } from "@/config/server/server.constants";
 import { RESTART_CAPPED_WORKER_IDS } from "@/config/worker-ids.utils";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { workerJobRepository } from "@/repositories/worker.repository";
+import { cancelRunningWithSchedule } from "@/repositories/worker-jobs/claims.writer";
 import type { WorkerItem } from "@/repositories/worker-jobs/shared.types";
 import { type WorkerExecutionRecord, workerSchedulesRepository } from "@/repositories/worker-schedules.repository";
 import { adminFailureNotificationService } from "@/services/admin/admin-failure-notification.service";
@@ -211,13 +212,9 @@ export class WorkerExecutionPoolService {
 	): Promise<void> {
 		if (await this.handleAbortAfterCompletion(item, exec, startedAt, durationMs)) return;
 
-		// awaits: sequential — the job is completed before its schedule run is recorded
-		await workerJobRepository.complete(item.id, this.runnerId, JSON.stringify(result ?? null), item.claimToken ?? undefined);
-		await this.recordScheduleExecution(item.workerId, {
-			status: "completed",
-			startedAt,
-			completedAt: new Date(),
-			durationMs,
+		await workerJobRepository.complete(item.id, this.runnerId, JSON.stringify(result ?? null), item.claimToken ?? undefined, {
+			workerId: item.workerId,
+			execution: { status: "completed", startedAt, completedAt: new Date(), durationMs },
 		});
 		realtimeService.broadcastToAdmins("worker:job:completed", {
 			jobId: item.id,
@@ -260,16 +257,13 @@ export class WorkerExecutionPoolService {
 				attempt: item.attempts,
 				error: errorMsg,
 			});
-			await Promise.all([
-				workerJobRepository.fail(item.id, this.runnerId, errorMsg, item.claimToken ?? undefined, details),
-				this.recordScheduleExecution(item.workerId, {
-					status: "failed",
-					startedAt,
-					completedAt: new Date(),
-					durationMs,
-					error: errorMsg,
-				}),
-			]);
+			await workerJobRepository.fail(item.id, this.runnerId, errorMsg, item.claimToken ?? undefined, {
+				details,
+				schedule: {
+					workerId: item.workerId,
+					execution: { status: "failed", startedAt, completedAt: new Date(), durationMs, error: errorMsg },
+				},
+			});
 			adminFailureNotificationService.notifyWorkerFailed(details);
 		}
 	}
@@ -388,16 +382,21 @@ export class WorkerExecutionPoolService {
 	private async failAbandonedExecution(exec: ActiveExecution, message: string): Promise<void> {
 		const completedAt = new Date();
 		const details = buildAbandonedWorkerFailureDetails(exec.item, exec.abortReason);
-		const failed = await workerJobRepository.fail(exec.item.id, this.runnerId, message, exec.item.claimToken ?? undefined, details);
+		const failed = await workerJobRepository.fail(exec.item.id, this.runnerId, message, exec.item.claimToken ?? undefined, {
+			details,
+			schedule: {
+				workerId: exec.workerId,
+				execution: {
+					status: "failed",
+					startedAt: new Date(exec.startedAt),
+					completedAt,
+					durationMs: completedAt.getTime() - exec.startedAt,
+					error: message,
+				},
+			},
+		});
 		if (!failed) return;
 
-		await this.recordScheduleExecution(exec.workerId, {
-			status: "failed",
-			startedAt: new Date(exec.startedAt),
-			completedAt,
-			durationMs: completedAt.getTime() - exec.startedAt,
-			error: message,
-		});
 		adminFailureNotificationService.notifyWorkerFailed(details);
 	}
 
@@ -440,16 +439,17 @@ export class WorkerExecutionPoolService {
 		}
 
 		if (controllerSignalAborted && reason === "cancel") {
-			await Promise.all([
-				workerJobRepository.cancelRunning(item.id, item.claimToken ?? undefined),
-				this.recordScheduleExecution(item.workerId, {
-					status: "cancelled",
-					startedAt,
-					completedAt: new Date(),
-					durationMs,
-					...(errorMsg ? { error: errorMsg } : {}),
-				}),
-			]);
+			const execution: WorkerExecutionRecord = {
+				status: "cancelled",
+				startedAt,
+				completedAt: new Date(),
+				durationMs,
+				...(errorMsg ? { error: errorMsg } : {}),
+			};
+			const cancelled = await cancelRunningWithSchedule(item.id, item.claimToken ?? undefined, { workerId: item.workerId, execution });
+			// A force-release may have cancelled the row first. The handler path still owns
+			// the stats record, so fall back to the best-effort write in that lost race.
+			if (!cancelled) await this.recordScheduleExecution(item.workerId, execution);
 
 			return true;
 		}

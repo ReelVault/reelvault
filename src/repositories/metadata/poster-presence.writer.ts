@@ -21,14 +21,18 @@ export async function refreshHasPoster(metadataIds: readonly string[], tx?: Data
 }
 
 /**
- * One-time (idempotent) fill for databases created before the column existed.
- * Only rows that disagree with their poster rows are written, so later boots
- * leave the table untouched.
+ * Idempotent fill for databases created before the column existed. The `LIMIT 1`
+ * probe keeps later boots from issuing a write statement when every flag agrees
+ * with its poster rows; the repair is unchanged when one does not.
  */
 export async function backfillHasPoster(tx?: DatabaseTransaction): Promise<void> {
 	const client = databaseFactory.getClient({ tx });
+	const drift = ne(schema.metadata.hasPoster, posterExpression());
 
-	await client.update(schema.metadata).set({ hasPoster: posterExpression() }).where(ne(schema.metadata.hasPoster, posterExpression()));
+	const [row] = await client.select({ one: sql`1` }).from(schema.metadata).where(drift).limit(1);
+	if (!row) return;
+
+	await client.update(schema.metadata).set({ hasPoster: posterExpression() }).where(drift);
 }
 
 /** Titles whose stored flag disagrees with the live poster rows, for `db:check`. */

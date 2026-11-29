@@ -1,5 +1,13 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { systemResourcesService } from "@/config/system-resources.service";
+import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { buildDownloadOutputArgs, ffmpegTimeToSeconds, resolveDownloadQuality } from "./download-quality.utils";
+
+const activeStubs: Array<{ restore(): void }> = [];
+
+afterEach(() => {
+	for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
+});
 
 describe("ffmpegTimeToSeconds", () => {
 	test("parses HH:MM:SS.xx progress timestamps", () => {
@@ -15,19 +23,42 @@ describe("ffmpegTimeToSeconds", () => {
 
 describe("buildDownloadOutputArgs", () => {
 	test("original stream-copies with faststart and no re-encode", () => {
-		const args = buildDownloadOutputArgs("original", 600);
-		expect(args).toContain("-c");
-		expect(args).toContain("copy");
-		expect(args).toContain("+faststart");
-		expect(args).not.toContain("libx264");
+		activeStubs.push(stubMethod(systemResourcesService, "getFfmpegThreads", () => 3));
+
+		expect(buildDownloadOutputArgs("original", 600)).toEqual(["-map", "0:v:0", "-map", "0:a:0?", "-c", "copy", "-movflags", "+faststart"]);
 	});
 
-	test("re-encode presets scale, cap bitrate and faststart", () => {
-		const args = buildDownloadOutputArgs("720p-mobile", 600);
-		const vfIndex = args.indexOf("-vf");
-		expect(args[vfIndex + 1]).toContain("scale=1280:720");
-		expect(args).toContain("2500k");
-		expect(args).toContain("+faststart");
+	test("re-encode scales, caps bitrate, keeps duration and pins the thread budget", () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getFfmpegThreads", () => 3));
+
+		expect(buildDownloadOutputArgs("720p-mobile", 600)).toEqual([
+			"-map",
+			"0:v:0",
+			"-map",
+			"0:a:0?",
+			"-vf",
+			"scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2:black",
+			"-c:v",
+			"libx264",
+			"-threads",
+			"3",
+			"-preset",
+			"veryfast",
+			"-b:v",
+			"2500k",
+			"-maxrate",
+			"3125k",
+			"-bufsize",
+			"5000k",
+			"-c:a",
+			"aac",
+			"-b:a",
+			"192k",
+			"-movflags",
+			"+faststart",
+			"-t",
+			"600",
+		]);
 	});
 });
 

@@ -35,8 +35,11 @@ const fakeSubprocess = {
 	},
 } as unknown as Subprocess;
 
+let progressRegistrations = 0;
+
 /** A builder that records nothing and starts no process. */
 function stubFfmpegBuilder(onInputArgs?: (args: string[]) => void, onOutputArgs?: (args: string[]) => void): void {
+	progressRegistrations = 0;
 	const builder = {
 		inputArgs: (args: string[]) => {
 			onInputArgs?.(args);
@@ -53,7 +56,11 @@ function stubFfmpegBuilder(onInputArgs?: (args: string[]) => void, onOutputArgs?
 		purpose: () => builder,
 		label: () => builder,
 		onError: () => builder,
-		onProgress: () => builder,
+		onProgress: () => {
+			progressRegistrations += 1;
+
+			return builder;
+		},
 		onExit: () => builder,
 		run: () => fakeSubprocess,
 	};
@@ -171,6 +178,22 @@ describe("transcode strategy", () => {
 		});
 
 		expect(captured[captured.indexOf("-ss") + 1]).toBe("30");
+	});
+
+	test("registers the encode-progress callback for a transcode", async () => {
+		const root = mkdtempSync(join(tmpdir(), "reelvault-transcode-progress-"));
+		const input = join(root, "input.mkv");
+		writeFileSync(input, "not-a-real-media-file");
+		stubFfmpegBuilder();
+
+		await new TranscodeStrategy(config).startSession({
+			sessionId: "s7",
+			inputPath: input,
+			outputDir: join(root, "out"),
+			decision: createMockPlaybackDecision({ mode: "transcode" }),
+		});
+
+		expect(progressRegistrations).toBe(1);
 	});
 });
 

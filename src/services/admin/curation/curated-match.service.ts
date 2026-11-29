@@ -156,7 +156,7 @@ export async function curatedIngest(input: CuratedIngestInput): Promise<{ mediaF
 		});
 
 		const result = await ingestMediaFileTask(
-			{ libraryId: input.libraryId, libraryType, filePath: input.filePath },
+			{ libraryId: input.libraryId, libraryType, filePath: input.filePath, fromFinding: true },
 			{},
 			{
 				...defaultDependencies,

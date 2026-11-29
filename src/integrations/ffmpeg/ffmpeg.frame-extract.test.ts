@@ -1,5 +1,11 @@
 import { describe, expect, it } from "bun:test";
-import { buildFrameExtractionCommand, buildSingleFrameExtractionCommand, buildSpriteTileCommand } from "./ffmpeg.frame-extract";
+import {
+	buildBatchedFrameExtractionCommand,
+	buildFrameExtractionCommand,
+	buildPlaceholderFrameCommand,
+	buildSingleFrameExtractionCommand,
+	buildSpriteTileCommand,
+} from "./ffmpeg.frame-extract";
 
 describe("frame extraction commands", () => {
 	it("builds a WebP frame command that seeks to the requested time and scales to the width", () => {
@@ -159,6 +165,113 @@ describe("single frame extraction commands", () => {
 			"mjpeg",
 			"-y",
 			"/tmp/frames/frame_0000.jpg",
+		]);
+	});
+});
+
+describe("batched frame extraction commands", () => {
+	it("maps every seek to its own single-threaded output", () => {
+		expect(
+			buildBatchedFrameExtractionCommand({
+				inputPath: "/library/movie.mkv",
+				frames: [
+					{ timeMs: 5_000, outputPath: "/tmp/frames/frame_0000.webp" },
+					{ timeMs: 15_000, outputPath: "/tmp/frames/frame_0001.webp" },
+				],
+				width: 320,
+				height: 180,
+				format: "webp",
+			}),
+		).toEqual([
+			"-hide_banner",
+			"-loglevel",
+			"error",
+			"-y",
+			"-threads",
+			"1",
+			"-ss",
+			"5.000",
+			"-i",
+			"/library/movie.mkv",
+			"-threads",
+			"1",
+			"-ss",
+			"15.000",
+			"-i",
+			"/library/movie.mkv",
+			"-map",
+			"0:v:0",
+			"-frames:v",
+			"1",
+			"-vf",
+			"scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2:black",
+			"-c:v",
+			"libwebp",
+			"/tmp/frames/frame_0000.webp",
+			"-map",
+			"1:v:0",
+			"-frames:v",
+			"1",
+			"-vf",
+			"scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2:black",
+			"-c:v",
+			"libwebp",
+			"/tmp/frames/frame_0001.webp",
+		]);
+	});
+
+	it("applies hardware decode arguments to each input", () => {
+		const command = buildBatchedFrameExtractionCommand({
+			inputPath: "/library/movie.mkv",
+			frames: [{ timeMs: 5_000, outputPath: "/tmp/frames/frame_0000.webp" }],
+			width: 320,
+			height: 180,
+			format: "webp",
+			hwDecodeArgs: ["-hwaccel", "vaapi"],
+		});
+
+		expect(command).toEqual([
+			"-hide_banner",
+			"-loglevel",
+			"error",
+			"-y",
+			"-hwaccel",
+			"vaapi",
+			"-threads",
+			"1",
+			"-ss",
+			"5.000",
+			"-i",
+			"/library/movie.mkv",
+			"-map",
+			"0:v:0",
+			"-frames:v",
+			"1",
+			"-vf",
+			"scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2:black",
+			"-c:v",
+			"libwebp",
+			"/tmp/frames/frame_0000.webp",
+		]);
+	});
+});
+
+describe("placeholder frame commands", () => {
+	it("renders one black WebP at the tile size", () => {
+		expect(buildPlaceholderFrameCommand(320, 180, "/tmp/placeholder.webp")).toEqual([
+			"-hide_banner",
+			"-loglevel",
+			"error",
+			"-f",
+			"lavfi",
+			"-i",
+			"color=c=black:s=320x180:d=1",
+			"-frames:v",
+			"1",
+			"-c:v",
+			"libwebp",
+			"-y",
+			"/tmp/placeholder.webp",
 		]);
 	});
 });

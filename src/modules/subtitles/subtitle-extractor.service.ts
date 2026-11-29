@@ -6,11 +6,11 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { createDirectory } from "@/utils/directory.utils";
-import { fileExists, withTempPath } from "@/utils/file.utils";
+import { createTempPath, deleteFile, fileExists } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { createInFlightCache } from "@/utils/memory.cache";
-import { createSemaphore, withTimeout } from "@/utils/promise.utils";
-import { buildWebVttExtractionArgs } from "./extract/ffmpeg-args.builder";
+import { createSemaphore, detachCatching, withTimeout } from "@/utils/promise.utils";
+import { buildWebVttBatchExtractionArgs } from "./extract/ffmpeg-args.builder";
 import type { SubtitleContent } from "./subtitle-content.resolver";
 import { subtitleVttPath } from "./subtitle-path.utils";
 
@@ -33,6 +33,22 @@ const defaultDependencies: ServiceDependencies = {
 	subtitlesPath: () => serverConfig.paths.subtitles,
 	getConcurrency: () => systemResourcesService.getHeavySubprocessConcurrency(),
 };
+
+export interface SubtitleExtractionTrack {
+	subtitleId: string;
+	streamIndex: number;
+}
+
+/** Per-output outcome: one failed stream never discards the streams written beside it. */
+export interface SubtitleExtractionResult {
+	subtitleId: string;
+	status: "extracted" | "failed";
+	content: SubtitleContent | null;
+}
+
+function failedExtraction(subtitleId: string): SubtitleExtractionResult {
+	return { subtitleId, status: "failed", content: null };
+}
 
 export class SubtitleExtractorService {
 	readonly serviceName = "SubtitleExtractorService";
@@ -61,67 +77,153 @@ export class SubtitleExtractorService {
 			return null;
 		}
 
-		if (!(mediaFilePath && (await this.dependencies.mediaFileExists(mediaFilePath)))) {
-			this.logger.warn("Media file does not exist for subtitle extraction", { subtitleId, mediaFilePath });
+		const results = await this.extractBatchToVtt(mediaFilePath, [{ subtitleId, streamIndex }], signal);
 
-			return null;
+		return results[0]?.content ?? null;
+	}
+
+	/**
+	 * Demux one media file once for all of its text tracks. Each track keeps its
+	 * own cache path, temp output and in-flight promise, so a failed output is
+	 * reported only for that subtitle and concurrent callers still dedupe.
+	 */
+	async extractBatchToVtt(
+		mediaFilePath: string,
+		tracks: readonly SubtitleExtractionTrack[],
+		signal?: AbortSignal,
+	): Promise<SubtitleExtractionResult[]> {
+		throwIfAborted(signal);
+		if (tracks.length === 0) return [];
+
+		if (!(await this.dependencies.mediaFileExists(mediaFilePath))) {
+			this.logger.warn("Media file does not exist for subtitle extraction", { mediaFilePath });
+
+			return tracks.map((track) => failedExtraction(track.subtitleId));
 		}
 
-		const cacheFilePath = subtitleVttPath(this.dependencies.subtitlesPath(), subtitleId);
-		const cachedFile = file(cacheFilePath);
+		const cachedResults = new Map<string, SubtitleExtractionResult>();
+		const waits = new Map<string, Promise<SubtitleContent | null>>();
+		const resolvers = new Map<string, (content: SubtitleContent | null) => void>();
+		const toExtract: SubtitleExtractionTrack[] = [];
 
-		if (await fileExists(cacheFilePath)) {
-			return { contentType: "text/vtt", file: cachedFile };
+		for (const track of tracks) {
+			if (typeof track.streamIndex !== "number" || track.streamIndex < 0) {
+				this.logger.warn("Invalid stream index for embedded subtitle extraction", {
+					subtitleId: track.subtitleId,
+					streamIndex: track.streamIndex,
+				});
+				cachedResults.set(track.subtitleId, failedExtraction(track.subtitleId));
+				continue;
+			}
+
+			const cacheFilePath = subtitleVttPath(this.dependencies.subtitlesPath(), track.subtitleId);
+			if (await fileExists(cacheFilePath)) {
+				cachedResults.set(track.subtitleId, {
+					subtitleId: track.subtitleId,
+					status: "extracted",
+					content: { contentType: "text/vtt", file: file(cacheFilePath) },
+				});
+				continue;
+			}
+
+			const inFlight = this.inFlightExtractions.peekPending(track.subtitleId);
+			if (inFlight) {
+				waits.set(track.subtitleId, inFlight);
+				continue;
+			}
+
+			let resolve!: (content: SubtitleContent | null) => void;
+			const pending = new Promise<SubtitleContent | null>((_resolve) => {
+				resolve = _resolve;
+			});
+			detachCatching(
+				this.inFlightExtractions.getOrRun(track.subtitleId, () => pending),
+				() => {
+					// The per-track result below reports extraction failures.
+				},
+			);
+			waits.set(track.subtitleId, pending);
+			resolvers.set(track.subtitleId, resolve);
+			toExtract.push(track);
 		}
 
-		// The shared extraction runs on its own lifetime — an aborted requester must
-		// not cancel ffmpeg out from under other clients waiting on the same track.
-		// The result is cached on disk either way, so completing is always useful.
-		return await this.inFlightExtractions.getOrRun(
-			subtitleId,
-			async () =>
-				await this.extractionSemaphore.run(async () => await this.runExtraction(subtitleId, mediaFilePath, streamIndex, cacheFilePath)),
+		if (toExtract.length > 0) {
+			let extracted: Map<string, SubtitleExtractionResult>;
+			try {
+				extracted = await this.extractionSemaphore.run(async () => await this.runBatchExtraction(mediaFilePath, toExtract));
+			} catch (error) {
+				this.logger.error("Error during subtitle extraction", error, { mediaFilePath });
+				extracted = new Map(toExtract.map((track) => [track.subtitleId, failedExtraction(track.subtitleId)]));
+			}
+
+			for (const track of toExtract) {
+				resolvers.get(track.subtitleId)?.(extracted.get(track.subtitleId)?.content ?? null);
+			}
+		}
+
+		return await Promise.all(
+			tracks.map(async (track) => {
+				const cached = cachedResults.get(track.subtitleId);
+				if (cached) return cached;
+
+				const content = await waits.get(track.subtitleId);
+
+				return content ? { subtitleId: track.subtitleId, status: "extracted" as const, content } : failedExtraction(track.subtitleId);
+			}),
 		);
 	}
 
-	private async runExtraction(
-		subtitleId: string,
+	private async runBatchExtraction(
 		mediaFilePath: string,
-		streamIndex: number,
-		cacheFilePath: string,
-	): Promise<SubtitleContent | null> {
+		tracks: readonly SubtitleExtractionTrack[],
+	): Promise<Map<string, SubtitleExtractionResult>> {
+		const outputs = tracks.map((track) => {
+			const cacheFilePath = subtitleVttPath(this.dependencies.subtitlesPath(), track.subtitleId);
+
+			return { track, cacheFilePath, tempFilePath: createTempPath(cacheFilePath, ".tmp") };
+		});
+		const results = new Map<string, SubtitleExtractionResult>();
+
 		try {
-			return await withTempPath(cacheFilePath, ".tmp", async (tempFilePath) => {
-				// awaits: sequential — the output directory exists before ffmpeg writes into it
-				await createDirectory(this.dependencies.subtitlesPath());
-				const result = await this.dependencies.runFfmpeg(buildWebVttExtractionArgs(mediaFilePath, streamIndex, tempFilePath));
+			// awaits: sequential — the output directory exists before ffmpeg writes into it
+			await createDirectory(this.dependencies.subtitlesPath());
+			const runResult = await this.dependencies.runFfmpeg(
+				buildWebVttBatchExtractionArgs(
+					mediaFilePath,
+					outputs.map((output) => ({ streamIndex: output.track.streamIndex, outputFilePath: output.tempFilePath })),
+				),
+			);
 
-				if (result.exitCode !== 0) {
-					this.logger.error("FFmpeg failed to extract subtitle stream", new Error(result.stderr), {
-						subtitleId,
-						mediaFilePath,
-						streamIndex,
-						stderr: result.stderr,
-					});
+			if (runResult.exitCode !== 0) {
+				this.logger.error("FFmpeg failed to extract subtitle streams", new Error(runResult.stderr), {
+					mediaFilePath,
+					streamIndexes: tracks.map((track) => track.streamIndex),
+					stderr: runResult.stderr,
+				});
+			}
 
-					return null;
+			for (const output of outputs) {
+				if (!(await fileExists(output.tempFilePath))) {
+					results.set(output.track.subtitleId, failedExtraction(output.track.subtitleId));
+					continue;
 				}
 
-				if (!(await fileExists(tempFilePath))) {
-					this.logger.error("Extracted subtitle file was not created", undefined, { subtitleId, tempFilePath });
-
-					return null;
-				}
-
-				await rename(tempFilePath, cacheFilePath);
-
-				return { contentType: "text/vtt", file: file(cacheFilePath) };
-			});
+				await rename(output.tempFilePath, output.cacheFilePath);
+				results.set(output.track.subtitleId, {
+					subtitleId: output.track.subtitleId,
+					status: "extracted",
+					content: { contentType: "text/vtt", file: file(output.cacheFilePath) },
+				});
+			}
 		} catch (error) {
-			this.logger.error("Error during subtitle extraction", error, { subtitleId, mediaFilePath, streamIndex });
+			this.logger.error("Error during batched subtitle extraction", error, { mediaFilePath });
 
-			return null;
+			for (const output of outputs) results.set(output.track.subtitleId, failedExtraction(output.track.subtitleId));
+		} finally {
+			for (const output of outputs) await deleteFile(output.tempFilePath);
 		}
+
+		return results;
 	}
 
 	/**

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import {
 	deleteTemporaryDirectory,
 	directoryExists,
 	listDirectoryEntries,
+	listDirectoryEntriesCached,
 	readDirectoryEntries,
 	removeTree,
 	scanFiles,
@@ -29,6 +30,26 @@ describe("directory entries", () => {
 			]);
 			expect(await listDirectoryEntries(join(root, "missing"))).toBeUndefined();
 		} finally {
+			await removeTree(root);
+		}
+	});
+});
+
+describe("listDirectoryEntriesCached", () => {
+	test("reads a directory once across repeated lookups", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-listing-cache-"));
+		const fsPromises = await import("node:fs/promises");
+		const readdirSpy = spyOn(fsPromises, "readdir");
+		try {
+			await writeFile(join(root, "episode.mkv"), "x");
+
+			await listDirectoryEntriesCached(root);
+			const second = await listDirectoryEntriesCached(root);
+
+			expect(second).toEqual([{ name: "episode.mkv", isFile: true, isDirectory: false }]);
+			expect(readdirSpy.mock.calls.filter(([path]) => path === root)).toHaveLength(1);
+		} finally {
+			readdirSpy.mockRestore();
 			await removeTree(root);
 		}
 	});

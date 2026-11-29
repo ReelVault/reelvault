@@ -7,7 +7,7 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { isMissingFile } from "./domain.errors";
 import { statWithTimeout } from "./file.utils";
 import { createLogger } from "./logger.utils";
-import { MemoryCache } from "./memory.cache";
+import { createInFlightCache, MemoryCache } from "./memory.cache";
 import { isVideoFile } from "./path.utils";
 import { mapConcurrent, PromiseTimeoutError, withTimeout } from "./promise.utils";
 
@@ -64,27 +64,42 @@ export async function listDirectoryEntries(directory: string): Promise<Directory
 /**
  * A season pack is read once per episode — the sidecar documents, the
  * subtitles — so the listing was read from disk again for every episode of the
- * same season. The entries are cached for a few seconds: a file dropped in
+ * same season. A library holds thousands of directories, which made the old
+ * 5s/64-entry cache miss almost every lookup. The entries now live for a full
+ * minute with a budget sized for that many directories. A file dropped in
  * mid-scan is picked up by the next scan or refresh (the imports are
  * idempotent).
  */
-const DIRECTORY_LISTING_TTL_MS = 5_000;
+const DIRECTORY_LISTING_TTL_MS = 60_000;
+const DIRECTORY_LISTING_MAX_SIZE = 2_048;
+const DIRECTORY_LISTING_MAX_WEIGHT_BYTES = 8 * 1024 * 1024;
 const directoryListingCache = new MemoryCache<DirectoryEntry[]>({
 	ttlMs: DIRECTORY_LISTING_TTL_MS,
-	maxSize: 64,
+	maxSize: DIRECTORY_LISTING_MAX_SIZE,
+	maxWeight: DIRECTORY_LISTING_MAX_WEIGHT_BYTES,
+	weigh: (entries) => {
+		let bytes = 0;
+		for (const entry of entries) bytes += entry.name.length;
+
+		return bytes;
+	},
 	name: "directory-listings",
 });
 
 /**
  * The entries of a directory, or undefined when it cannot be read — the caller
  * decides whether an unreadable directory is an empty one or an error. The
- * listing is cached for a few seconds.
+ * listing is cached for the directory listing TTL.
  */
+const directoryListingLoads = createInFlightCache<DirectoryEntry[] | undefined>();
+
 export async function listDirectoryEntriesCached(directory: string): Promise<DirectoryEntry[] | undefined> {
 	const cached = directoryListingCache.get(directory);
 	if (cached) return cached;
 
-	const result = await listDirectoryEntries(directory);
+	// Concurrent episodes of the same season share one readdir instead of each
+	// starting their own before the first listing lands in the cache.
+	const result = await directoryListingLoads.getOrRun(directory, async () => await listDirectoryEntries(directory));
 	if (result !== undefined) directoryListingCache.set(directory, result);
 
 	return result;

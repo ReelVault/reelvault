@@ -293,11 +293,7 @@ export async function getDetailsView(
 		let rules: NextUpRules = DEFAULT_NEXT_UP_RULES;
 		let episodeOrders: Record<string, EpisodeOrdering> = {};
 		if (profileId) {
-			[policies, rules, episodeOrders] = await Promise.all([
-				profilePreferencesRepository.getSeriesSpecialsPolicies({ profileId }),
-				profilePreferencesRepository.getNextUpRules({ profileId }),
-				profilePreferencesRepository.getSeriesEpisodeOrders({ profileId }),
-			]);
+			({ policies, rules, episodeOrders } = await profilePreferencesRepository.getSmartPlayPreferences({ profileId }));
 		}
 		const specialsPolicy = resolveSpecialsPolicy(policies, metadataId);
 		const episodeOrder = resolveEpisodeOrdering(episodeOrders, metadataId, metadata.numberingMode);

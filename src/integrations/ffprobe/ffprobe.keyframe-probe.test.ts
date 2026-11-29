@@ -1,6 +1,14 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
+import { SystemResourcesService } from "@/config/system-resources.service";
+import { MIB } from "@/utils/bytes.utils";
 import { FFProbeBuilder } from "./ffprobe.builder";
-import { findKeyframeBefore, pickLastKeyframePackets } from "./ffprobe.keyframe-probe";
+import {
+	createKeyframeCache,
+	findKeyframeBefore,
+	keyframeCacheBudgets,
+	pickLastKeyframePackets,
+	weighKeyframePackets,
+} from "./ffprobe.keyframe-probe";
 import { ffProbeService } from "./ffprobe.service";
 
 afterEach(() => {
@@ -105,5 +113,32 @@ describe("findKeyframeBefore", () => {
 
 		expect(await findKeyframeBefore("/media/start-of-file.mkv", 0)).toBeNull();
 		expect(create).not.toHaveBeenCalled();
+	});
+});
+
+describe("keyframe cache budget", () => {
+	it("charges each packet and the bucket overhead", () => {
+		expect(weighKeyframePackets([packet("1.0", "K__")])).toBe(512 + 160);
+		expect(weighKeyframePackets([])).toBe(512);
+	});
+
+	it("evicts the oldest packet list once the byte budget is spent and keeps the newest one", () => {
+		const cache = createKeyframeCache({ maxWeight: 1000, maxSize: -1 });
+		const packets = (count: number) => Array.from({ length: count }, () => packet("1.000000", "K__"));
+		const second = packets(2);
+		cache.set("first", packets(5));
+		cache.set("second", second);
+
+		expect(cache.get("first")).toBeNull();
+		expect(cache.get("second")).toEqual(second);
+		cache.destroy();
+	});
+
+	it("sizes the byte budget from installed RAM", () => {
+		const budgets = (gib: number) => keyframeCacheBudgets(new SystemResourcesService({ totalMemoryKiB: () => gib * MIB }));
+
+		expect(budgets(2)).toEqual({ maxWeight: 8 * MIB, maxSize: 150 });
+		expect(budgets(8)).toEqual({ maxWeight: 32 * MIB, maxSize: 240 });
+		expect(budgets(32)).toEqual({ maxWeight: 128 * MIB, maxSize: 600 });
 	});
 });

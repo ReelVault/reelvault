@@ -69,7 +69,15 @@ export class ProcessManager {
 		if (operationId) session.operationId = operationId;
 
 		signal?.throwIfAborted();
-		await this.ensureTempDirectory(session.tempDir);
+		if (isRestart) {
+			// A seek/restart writes into a directory that already held segments:
+			// wipe it so the new playlist cannot serve stale ones.
+			await this.ensureTempDirectory(session.tempDir);
+		} else {
+			// A brand-new session id owns a fresh path; the startup sweep is the
+			// backstop for anything left behind by a crashed process.
+			await createDirectory(session.tempDir);
+		}
 
 		const strategy = this.strategies[decision.mode];
 		signal?.throwIfAborted();

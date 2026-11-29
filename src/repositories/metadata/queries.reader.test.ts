@@ -1,0 +1,191 @@
+import { beforeEach, describe, expect, test } from "bun:test";
+import { asc, desc, eq, type SQL, type SQLWrapper } from "drizzle-orm";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import {
+	keysetExpressionRowValueWhere,
+	keysetRowValueWhere,
+	type SortValueCursor,
+} from "@/integrations/drizzle-orm/query/keyset/keyset-cursor.utils";
+import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
+import { metadataQueryMap } from "@/repositories/metadata-filters.utils";
+import { insertMetadata } from "../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { findPage, type MetadataPage } from "./queries.reader";
+
+const db = useTestDatabase();
+
+// The count cache is process-wide; another file's page can seed the same signature.
+beforeEach(clearCountCache);
+
+const TITLES = [
+	{ id: "m-1", title: "Alpha", sortTitle: null },
+	{ id: "m-2", title: "alpha", sortTitle: null },
+	{ id: "m-3", title: "Ąłatwy", sortTitle: null },
+	{ id: "m-4", title: "Beta", sortTitle: "Aardvark" },
+	{ id: "m-5", title: "Beta", sortTitle: "aardvark" },
+	{ id: "m-6", title: "Zebra", sortTitle: "Ąski" },
+] as const;
+
+/** Duplicates, ASCII case ties, Polish letters and NULL sort overrides in one catalog. */
+async function seedTitles(): Promise<void> {
+	const base = Date.UTC(2026, 0, 1);
+	await insertMetadata(
+		db.client(),
+		TITLES.map((row, index) => ({
+			id: row.id,
+			stableKey: row.id,
+			title: row.title,
+			sortTitle: row.sortTitle,
+			type: "movie" as const,
+			releaseDate: `2001-01-0${index + 1}`,
+			createdAt: new Date(base + index * 1_000),
+		})),
+	);
+}
+
+async function walkPages(sortBy: "title" | "sortTitle", sortOrder: "asc" | "desc", limit = 2) {
+	const ids: string[] = [];
+	const hasMoreFlags: boolean[] = [];
+	let cursor: string | undefined;
+	for (let pageNumber = 0; pageNumber < 10; pageNumber++) {
+		const page = await findPage({ limit, sortBy, sortOrder, ...(cursor ? { cursor } : {}) });
+		ids.push(...page.data.map((row) => row.id));
+		hasMoreFlags.push(page.hasMore);
+		expect(page.page).toBe(1);
+		expect(page.total).toBe(6);
+		cursor = page.nextCursor;
+		if (!cursor) break;
+	}
+
+	return { ids, hasMoreFlags };
+}
+
+function explainSeekPlan(where: SQL, sortColumn: SQLWrapper, order: "asc" | "desc"): string {
+	const query = db
+		.client()
+		.select({ id: schema.metadata.id })
+		.from(schema.metadata)
+		.where(where)
+		.orderBy(order === "asc" ? asc(sortColumn) : desc(sortColumn), order === "asc" ? asc(schema.metadata.id) : desc(schema.metadata.id))
+		.toSQL();
+
+	return db
+		.sqlite()
+		.query(`EXPLAIN QUERY PLAN ${query.sql}`)
+		.all(...query.params.map(String))
+		.map((row) => String((row as { detail: unknown }).detail))
+		.join(" ");
+}
+
+describe("metadata keyset title pagination", () => {
+	test.each([
+		["title", "asc", ["m-1", "m-4", "m-5", "m-6", "m-2", "m-3"]],
+		["title", "desc", ["m-3", "m-2", "m-6", "m-5", "m-4", "m-1"]],
+		["sortTitle", "asc", ["m-4", "m-5", "m-1", "m-2", "m-6", "m-3"]],
+		["sortTitle", "desc", ["m-3", "m-6", "m-2", "m-1", "m-5", "m-4"]],
+	] as const)("walks every title by %s %s with no duplicates or skips", async (sortBy, sortOrder, expected) => {
+		await seedTitles();
+
+		const { ids, hasMoreFlags } = await walkPages(sortBy, sortOrder);
+
+		expect(ids).toEqual([...expected]);
+		expect(hasMoreFlags).toEqual([true, true, false]);
+	});
+
+	test("keeps numbered pages on offset paging for title sorting", async () => {
+		await seedTitles();
+
+		const first = await findPage({ limit: 2, page: 1, sortBy: "title", sortOrder: "asc" });
+		const second = await findPage({ limit: 2, page: 2, sortBy: "title", sortOrder: "asc" });
+
+		expect(first.data.map((row) => row.id)).toEqual(["m-1", "m-4"]);
+		expect(second.data.map((row) => row.id)).toEqual(["m-5", "m-6"]);
+		expect(second.page).toBe(2);
+		expect(second.nextCursor).toBeUndefined();
+	});
+
+	test("refuses a title cursor on page two", async () => {
+		await seedTitles();
+		const first = await findPage({ limit: 2, sortBy: "title", sortOrder: "asc" });
+		const cursor = first.nextCursor;
+		if (!cursor) throw new Error("first title page did not return nextCursor");
+
+		await expect(findPage({ limit: 2, page: 2, sortBy: "title", sortOrder: "asc", cursor })).rejects.toMatchObject({
+			category: "validation",
+			code: "validation.pagination_mode_conflict",
+		});
+	});
+
+	test("refuses a title cursor on another sort or order", async () => {
+		await seedTitles();
+		const first = await findPage({ limit: 2, sortBy: "title", sortOrder: "asc" });
+		const cursor = first.nextCursor;
+		if (!cursor) throw new Error("first title page did not return nextCursor");
+
+		await expect(findPage({ limit: 2, sortBy: "sortTitle", sortOrder: "asc", cursor })).rejects.toMatchObject({
+			category: "validation",
+			code: "validation.pagination_mode_conflict",
+		});
+		await expect(findPage({ limit: 2, sortBy: "title", sortOrder: "desc", cursor })).rejects.toMatchObject({
+			category: "validation",
+			code: "validation.pagination_mode_conflict",
+		});
+	});
+
+	test("keeps the traversal exact when rows are deleted and inserted between pages", async () => {
+		await seedTitles();
+		const first = await findPage({ limit: 2, sortBy: "title", sortOrder: "asc" });
+		const cursor = first.nextCursor;
+		if (!cursor) throw new Error("first title page did not return nextCursor");
+
+		await db.client().delete(schema.metadata).where(eq(schema.metadata.id, "m-4"));
+		await db.client().delete(schema.metadata).where(eq(schema.metadata.id, "m-6"));
+		await insertMetadata(db.client(), {
+			id: "m-7",
+			stableKey: "m-7",
+			title: "Gamma",
+			type: "movie",
+			releaseDate: "2007-01-01",
+			createdAt: new Date(Date.UTC(2026, 0, 2)),
+		});
+
+		const ids = first.data.map((row) => row.id);
+		let next: string | undefined = cursor;
+		for (let pageNumber = 0; pageNumber < 10 && next; pageNumber++) {
+			const page: MetadataPage<(typeof first.data)[number]> = await findPage<string>({
+				limit: 2,
+				sortBy: "title",
+				sortOrder: "asc",
+				cursor: next,
+			});
+			ids.push(...page.data.map((row) => row.id));
+			next = page.nextCursor;
+		}
+
+		expect(ids).toEqual(["m-1", "m-4", "m-5", "m-7", "m-2", "m-3"]);
+	});
+});
+
+describe("metadata keyset seek plans", () => {
+	test("seeks the title index instead of scanning it", () => {
+		const cursor: SortValueCursor = { sortValue: "Beta", id: "m-4" };
+		const where = keysetRowValueWhere(metadataQueryMap.orderBy.title, schema.metadata.id, cursor, "asc");
+
+		const plan = explainSeekPlan(where, metadataQueryMap.orderBy.title, "asc");
+
+		expect(plan).toContain("SEARCH metadata USING COVERING INDEX metadata_title_id_idx");
+		expect(plan).not.toContain("SCAN");
+		expect(plan).not.toContain("TEMP B-TREE");
+	});
+
+	test("seeks the sortTitle expression index instead of scanning it", () => {
+		const cursor: SortValueCursor = { sortValue: "Beta", id: "m-4" };
+		const where = keysetExpressionRowValueWhere(metadataQueryMap.orderBy.sortTitle, schema.metadata.id, cursor, "desc");
+
+		const plan = explainSeekPlan(where, metadataQueryMap.orderBy.sortTitle, "desc");
+
+		expect(plan).toContain("SEARCH metadata USING INDEX metadata_sort_title_nocase_id_idx");
+		expect(plan).not.toContain("SCAN");
+		expect(plan).not.toContain("TEMP B-TREE");
+	});
+});

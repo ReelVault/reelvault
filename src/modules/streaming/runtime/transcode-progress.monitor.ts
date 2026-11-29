@@ -88,20 +88,36 @@ export class TranscodeProgressMonitor {
 		}
 	}
 
-	/** ffmpeg stats line — updates the session entity and (throttled) the operation percent. */
-	async onFfmpegProgress(sessionId: string, progress: FFmpegProgress): Promise<void> {
+	/**
+	 * Synchronous side of a stats line: records the session's live position and
+	 * reports whether its percent is due for an operation write. Reading the same
+	 * last-write map here lets a caller skip the detached promise on throttled
+	 * lines; `writeOperationProgress` still re-checks before writing.
+	 */
+	shouldWriteProgress(sessionId: string, progress: FFmpegProgress): boolean {
 		const store = this.store;
 		const session = store?.get(sessionId);
-		if (!(store && session) || session.state === "ending") return;
+		if (!(store && session) || session.state === "ending") return false;
 
 		const positionMs = parseTimeToMs(progress.time);
-		if (positionMs === null) return;
+		if (positionMs === null) return false;
 
-		const percent =
-			session.durationMs !== null && session.durationMs > 0 ? clamp(Math.round((positionMs / session.durationMs) * 100), 0, 100) : null;
+		const percent = this.percentFor(session, positionMs);
 		store.setTranscodeProgress(sessionId, { positionMs, percent, speed: progress.speed });
+		if (percent === null || !session.operationId) return false;
 
-		await this.writeOperationProgress(session, percent);
+		return this.isWriteDue(sessionId, percent);
+	}
+
+	/** ffmpeg stats line — updates the session entity and (throttled) the operation percent. */
+	async onFfmpegProgress(sessionId: string, progress: FFmpegProgress): Promise<void> {
+		if (!this.shouldWriteProgress(sessionId, progress)) return;
+
+		const session = this.store?.get(sessionId);
+		const positionMs = parseTimeToMs(progress.time);
+		if (!(session && positionMs !== null)) return;
+
+		await this.writeOperationProgress(session, this.percentFor(session, positionMs));
 	}
 
 	/**
@@ -154,18 +170,29 @@ export class TranscodeProgressMonitor {
 		}
 	}
 
+	private percentFor(session: StreamingSession, positionMs: number): number | null {
+		if (session.durationMs === null || session.durationMs <= 0) return null;
+
+		return clamp(Math.round((positionMs / session.durationMs) * 100), 0, 100);
+	}
+
+	/** Same percent means nothing to persist; a changed one is throttled to one write per second — except 100, which must always land. */
+	private isWriteDue(sessionId: string, percent: number): boolean {
+		const last = this.lastWrites.get(sessionId);
+		if (!last) return true;
+		if (last.percent === percent) return false;
+
+		return percent === 100 || Date.now() - last.at >= PROGRESS_WRITE_MIN_INTERVAL_MS;
+	}
+
 	private async writeOperationProgress(session: StreamingSession, percent: number | null): Promise<void> {
 		if (percent === null || !session.operationId) return;
 
-		const last = this.lastWrites.get(session.id);
-		// Same percent means nothing to persist; a changed one is throttled to one
-		// write per second — except 100, which must always land.
-		if (last?.percent === percent) return;
+		// Second check: a sibling callback may have claimed the slot between the
+		// caller's synchronous check and this write.
+		if (!this.isWriteDue(session.id, percent)) return;
 
-		const now = Date.now();
-		if (last && now - last.at < PROGRESS_WRITE_MIN_INTERVAL_MS && percent !== 100) return;
-
-		this.lastWrites.set(session.id, { at: now, percent });
+		this.lastWrites.set(session.id, { at: Date.now(), percent });
 		try {
 			await this.dependencies.updateOperationProgress(session.operationId, percent);
 		} catch {

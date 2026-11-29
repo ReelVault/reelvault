@@ -95,6 +95,7 @@ interface Harness {
 	service: LibraryWatcherService;
 	clock: ManualClock;
 	scanCalls: ScanCall[];
+	changedPathScans: Array<string[] | undefined>;
 	notifierCalls: WatcherFailureInfo[];
 	cleanup(): void;
 }
@@ -109,8 +110,10 @@ function createHarness(options: { cooldownSeconds?: number; rescue?: () => boole
 		return Promise.resolve();
 	});
 	const scanCalls: ScanCall[] = [];
-	service.registerScanner((libraryId, pathId) => {
+	const changedPathScans: Array<string[] | undefined> = [];
+	service.registerScanner((libraryId, pathId, changedPaths) => {
 		scanCalls.push({ libraryId, pathId });
+		changedPathScans.push(changedPaths);
 
 		return Promise.resolve({ success: true, operationId: "op-1", status: "pending" });
 	});
@@ -125,6 +128,7 @@ function createHarness(options: { cooldownSeconds?: number; rescue?: () => boole
 		service,
 		clock,
 		scanCalls,
+		changedPathScans,
 		notifierCalls,
 		cleanup() {
 			service.shutdown();
@@ -512,6 +516,52 @@ describe("LibraryWatcherService periodic reconcile", () => {
 			await clock.advance(MINUTE + 1);
 			await service.runReconcileTick();
 			expect(getReconcileCount()).toBe(baseline + 2);
+		} finally {
+			cleanup();
+		}
+	});
+});
+
+describe("LibraryWatcherService changed-path reporting", () => {
+	test("passes the concrete files of a burst to the scan trigger", async () => {
+		const { service, clock, changedPathScans, scanCalls, cleanup } = createHarness();
+		try {
+			service.handleFsEvent("lib-1", "path-1", "/media/movies", "change", "first.mkv");
+			service.handleFsEvent("lib-1", "path-1", "/media/movies", "rename", "season/second.mkv");
+
+			await clock.advance(2000);
+
+			expect(scanCalls).toEqual([{ libraryId: "lib-1", pathId: "path-1" }]);
+			expect(changedPathScans).toEqual([["/media/movies/first.mkv", "/media/movies/season/second.mkv"]]);
+		} finally {
+			cleanup();
+		}
+	});
+
+	test("asks for a full path scan when an event has no concrete file", async () => {
+		const { service, clock, changedPathScans, cleanup } = createHarness();
+		try {
+			service.handleFsEvent("lib-1", "path-1", "/media/movies", "rename", null);
+			service.handleFsEvent("lib-1", "path-1", "/media/movies", "change", "first.mkv");
+
+			await clock.advance(2000);
+
+			expect(changedPathScans).toEqual([undefined]);
+		} finally {
+			cleanup();
+		}
+	});
+
+	test("asks for a full path scan after 257 changed files in one burst", async () => {
+		const { service, clock, changedPathScans, cleanup } = createHarness();
+		try {
+			for (let index = 0; index < 257; index++) {
+				service.handleFsEvent("lib-1", "path-1", "/media/movies", "change", `file-${index}.mkv`);
+			}
+
+			await clock.advance(2000);
+
+			expect(changedPathScans).toEqual([undefined]);
 		} finally {
 			cleanup();
 		}

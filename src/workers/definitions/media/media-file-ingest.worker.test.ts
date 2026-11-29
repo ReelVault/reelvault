@@ -186,10 +186,15 @@ describe("media-file-ingest worker", () => {
 		};
 
 		await expect(
-			ingestMediaFileTask({ libraryId: "library-1", libraryType: "movie", filePath: "/media/movie.mkv" }, {}, dependencies, {
-				operationId: "operation-1",
-				taskId: "ingest-1",
-			}),
+			ingestMediaFileTask(
+				{ libraryId: "library-1", libraryType: "movie", filePath: "/media/movie.mkv", fromFinding: true },
+				{},
+				dependencies,
+				{
+					operationId: "operation-1",
+					taskId: "ingest-1",
+				},
+			),
 		).resolves.toMatchObject({ mediaFileId: "media-1", created: true, analysisTaskId: "analysis-1" });
 
 		expect(calls).toEqual([
@@ -215,10 +220,45 @@ describe("media-file-ingest worker: scan finding on failure", () => {
 		};
 
 		await expect(
-			ingestMediaFileTask({ libraryId: "library-1", libraryType: "movie", filePath: "/media/movie.mkv" }, {}, dependencies),
+			ingestMediaFileTask(
+				{ libraryId: "library-1", libraryType: "movie", filePath: "/media/movie.mkv", fromFinding: true },
+				{},
+				dependencies,
+			),
 		).rejects.toMatchObject({ category: "internal", code: "media_file.insert_failed" });
 
-		expect(harness.calls).not.toContain("clearFinding");
+		expect(harness.calls).toEqual([]);
+	});
+});
+
+describe("media-file-ingest worker: fresh ingest", () => {
+	test("leaves an unrelated scan finding untouched when no finding backed the ingest", async () => {
+		const findings = new Map([["library-1:/media/other.mkv", "no_metadata_match"]]);
+		const deleted: string[] = [];
+		const dependencies: MediaFileIngestTaskDependencies = {
+			findLibrary: () => Promise.resolve(createMockLibrary({ id: "library-1" })),
+			processFile: () => Promise.resolve(createMockProcessedFile({ metadataId: "metadata-1" })),
+			upsertScanFinding: () => Promise.resolve(),
+			deleteScanFinding: (libraryId, filePath) => {
+				deleted.push(`${libraryId}:${filePath}`);
+
+				return Promise.resolve();
+			},
+			createMediaFile: () => Promise.resolve({ mediaFile: { id: "media-1" }, created: true }),
+			findMediaByPaths: () => Promise.resolve([]),
+			saveSidecars: () => Promise.resolve(),
+			emitMediaDiscovered: () => Promise.resolve(),
+			emitMediaIdentified: () => Promise.resolve(),
+			enqueueAnalysis: () => Promise.resolve({ id: "analysis-1" }),
+			enqueueTrickplayGeneration: () => Promise.resolve({ id: "trickplay-1" }),
+		};
+
+		await expect(
+			ingestMediaFileTask({ libraryId: "library-1", libraryType: "movie", filePath: "/media/movie.mkv" }, {}, dependencies),
+		).resolves.toMatchObject({ mediaFileId: "media-1", created: true });
+
+		expect(deleted).toEqual([]);
+		expect([...findings.entries()]).toEqual([["library-1:/media/other.mkv", "no_metadata_match"]]);
 	});
 });
 
@@ -314,11 +354,16 @@ describe("media-file-ingest worker: retry completes missing side effects", () =>
 		};
 
 		await expect(
-			ingestMediaFileTask({ libraryId: "library-1", libraryType: "movie", filePath: "/media/movie.mkv" }, {}, dependencies, {
-				operationId: "operation-1",
-				taskId: "ingest-1",
-				attempt: 2,
-			}),
+			ingestMediaFileTask(
+				{ libraryId: "library-1", libraryType: "movie", filePath: "/media/movie.mkv", fromFinding: true },
+				{},
+				dependencies,
+				{
+					operationId: "operation-1",
+					taskId: "ingest-1",
+					attempt: 2,
+				},
+			),
 		).resolves.toMatchObject({ mediaFileId: "media-1", created: false, analysisTaskId: "analysis-1" });
 
 		expect(calls).toEqual(["clearFinding", "sidecars", "markSidecar", "discovered", "markDiscovered"]);
@@ -330,7 +375,11 @@ describe("media-file-ingest worker: completion order per episode target", () => 
 		const { calls, discovered, identified, dependencies } = createMultiEpisodeHarness();
 
 		await expect(
-			ingestMediaFileTask({ libraryId: "library-1", libraryType: "tv_show", filePath: "/media/show.mkv" }, {}, dependencies),
+			ingestMediaFileTask(
+				{ libraryId: "library-1", libraryType: "tv_show", filePath: "/media/show.mkv", fromFinding: true },
+				{},
+				dependencies,
+			),
 		).resolves.toMatchObject({ mediaFileId: "media-metadata-1", created: true, analysisTaskId: "analysis-media-metadata-1" });
 
 		expect(calls).toEqual([
@@ -375,7 +424,11 @@ describe("media-file-ingest worker: completion order per episode target", () => 
 		const { calls, dependencies } = createMultiEpisodeHarness("metadata-3");
 
 		await expect(
-			ingestMediaFileTask({ libraryId: "library-1", libraryType: "tv_show", filePath: "/media/show.mkv" }, {}, dependencies),
+			ingestMediaFileTask(
+				{ libraryId: "library-1", libraryType: "tv_show", filePath: "/media/show.mkv", fromFinding: true },
+				{},
+				dependencies,
+			),
 		).resolves.toMatchObject({ mediaFileId: "media-metadata-1", created: true, analysisTaskId: "analysis-media-metadata-1" });
 
 		expect(calls).toEqual([

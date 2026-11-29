@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { DAY } from "@/config/server/server.constants";
+import { SystemResourcesService } from "@/config/system-resources.service";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearRecommendationFeatureStats } from "@/repositories/discover-recommendations.reader";
+import { MIB } from "@/utils/bytes.utils";
+import type { RecommendationFeatureRow, RecommendationFeatureStats } from "@/utils/recommendation-feature.utils";
 import {
 	insertEpisodes,
 	insertGenres,
@@ -16,7 +19,14 @@ import {
 	type TestClient,
 } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { buildRecommendations } from "./discover-recommendations.service";
+import {
+	buildRecommendations,
+	createRecommendationItemVectorCache,
+	createVectorLoader,
+	itemVectorCacheBudgets,
+	weighRecommendationItemVector,
+} from "./discover-recommendations.service";
+import type { WeightedRecommendationFeature } from "./recommendations/recommendation-vector.builder";
 
 const db = useTestDatabase();
 
@@ -1246,5 +1256,97 @@ describe("content-based recommendations for the reported binge profile", () => {
 		expect(result.slateByType.tv_show.every((entry) => entry.candidate.type === "tv_show")).toBe(true);
 		// A shows-only profile gets no padded movie row; any movie there earned its place.
 		expect(result.slateByType.movie.every((entry) => entry.qualifies)).toBe(true);
+	});
+});
+
+describe("item vector cache budget", () => {
+	const stats: RecommendationFeatureStats = {
+		totalTitles: 10,
+		documentFrequency: new Map([["genre\u0000genre-x", 2]]),
+		globalMeanRating: 7,
+	};
+	const row = (metadataId: string): RecommendationFeatureRow => ({ metadataId, kind: "genre", id: "genre-x", label: "Drama" });
+	const feature: WeightedRecommendationFeature = {
+		...row("a"),
+		key: "genre\u0000genre-x",
+		idf: 1,
+		specificity: 1,
+		concentration: 1,
+		roleWeight: 1,
+		weight: 1,
+	};
+	const cachedVector = (metadataId: string, generation: number) => ({
+		vector: {
+			metadataId,
+			weights: new Map([
+				["genre\u0000genre-x", 1],
+				["genre\u0000genre-y", 1],
+			]),
+			norm: 1,
+			features: new Map([["genre\u0000genre-x", feature]]),
+		},
+		generation,
+	});
+
+	test("charges both feature maps to the cached vector", () => {
+		expect(weighRecommendationItemVector(cachedVector("a", 1))).toBe(256 + 3 * 96);
+	});
+
+	test("evicts the oldest vector once the byte budget is spent and keeps the newest one", () => {
+		const cache = createRecommendationItemVectorCache({ maxWeight: 500, maxSize: -1 });
+		const second = cachedVector("b", 1);
+		cache.set("a", cachedVector("a", 1));
+		cache.set("b", second);
+
+		expect(cache.get("a")).toBeNull();
+		expect(cache.get("b")).toEqual(second);
+		cache.destroy();
+	});
+
+	test("sizes the byte budget from installed RAM", () => {
+		const budgets = (gib: number) => itemVectorCacheBudgets(new SystemResourcesService({ totalMemoryKiB: () => gib * MIB }));
+
+		expect(budgets(2)).toEqual({ maxWeight: 16 * MIB, maxSize: 5000 });
+		expect(budgets(8)).toEqual({ maxWeight: 64 * MIB, maxSize: 5000 });
+		expect(budgets(32)).toEqual({ maxWeight: 128 * MIB, maxSize: 5000 });
+	});
+
+	test("looks up each distinct id once when loading vectors", () => {
+		const cache = createRecommendationItemVectorCache({ maxSize: -1 });
+		const findRows = () => [];
+		const load = createVectorLoader({ cache, findRows });
+
+		load(["a", "b", "a"], stats, 1);
+		const { hits, misses } = cache.stats();
+
+		expect(hits + misses).toBe(2);
+		cache.destroy();
+	});
+
+	test("clears the cache when a generation bump finds mostly stale vectors", () => {
+		const cache = createRecommendationItemVectorCache({ maxSize: -1 });
+		for (const id of ["a", "b", "c", "d"]) cache.set(id, cachedVector(id, 1));
+		const findRows = (ids: readonly string[]) => ids.map(row);
+		const load = createVectorLoader({ cache, findRows });
+
+		load(["a"], stats, 2);
+
+		expect(cache.size).toBe(1);
+		expect(cache.get("a")?.generation).toBe(2);
+		cache.destroy();
+	});
+
+	test("drops only the touched stale vector when few entries are stale", () => {
+		const cache = createRecommendationItemVectorCache({ maxSize: -1 });
+		for (const id of ["a", "b", "c", "d"]) cache.set(id, cachedVector(id, 2));
+		cache.set("stale", cachedVector("stale", 1));
+		const findRows = (ids: readonly string[]) => ids.map(row);
+		const load = createVectorLoader({ cache, findRows });
+
+		load(["stale"], stats, 2);
+
+		expect(cache.size).toBe(5);
+		expect(cache.get("stale")?.generation).toBe(2);
+		cache.destroy();
 	});
 });

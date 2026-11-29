@@ -84,11 +84,23 @@ export abstract class BaseStreamingStrategy implements StreamingStrategy {
 		// Held so the exit callback can hand the monitor the exact process: an exit
 		// from a replaced process must not close the operation of a newer one.
 		const handle: { process?: Subprocess } = {};
-		const subprocess = ffMpegService
-			.create()
-			.inputArgs(inputArgs)
-			.input(inputPath)
-			.outputArgs(outputArgs)
+		const builder = ffMpegService.create().inputArgs(inputArgs).input(inputPath).outputArgs(outputArgs);
+
+		if (mode === "direct-stream") {
+			// A `-c copy` remux has no encoder progress to monitor. The operation
+			// still opens and closes through the process-attached/exit callbacks.
+			builder.withoutStats();
+		} else {
+			builder.onProgress((progress) => {
+				// The synchronous check records the session position and avoids a
+				// detached promise for lines the throttle would drop anyway.
+				if (!transcodeProgressMonitor.shouldWriteProgress(sessionId, progress)) return;
+
+				detach(transcodeProgressMonitor.onFfmpegProgress(sessionId, progress));
+			});
+		}
+
+		const subprocess = builder
 			// The worker operation id is what diagnostics/admin show; fall back to
 			// the session id only for sessions without an operation.
 			.withOperationLog({ operationId: operationId ?? sessionId, mode, inputPath })
@@ -101,7 +113,6 @@ export abstract class BaseStreamingStrategy implements StreamingStrategy {
 					this.logger.debug("FFmpeg reported stderr error during intentional stop", { sessionId });
 				else this.logger.error(errorLogMessage, err, { sessionId });
 			})
-			.onProgress((progress) => detach(transcodeProgressMonitor.onFfmpegProgress(sessionId, progress)))
 			.onExit((process, exitCode, signalCode, error) => {
 				const intentional = ffmpegProcessTracker.isIntentionalKill(sessionId);
 				ffmpegProcessTracker.clearIntentionalKill(sessionId);

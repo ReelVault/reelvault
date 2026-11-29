@@ -217,7 +217,7 @@ export async function enqueueIngestWork(
 	if (enqueueBatch) {
 		enqueueChunk = (chunk) =>
 			enqueueBatch(
-				chunk.map((filePath) => ({ libraryId: data.libraryId, libraryType, filePath })),
+				chunk.map((filePath) => ({ libraryId: data.libraryId, libraryType, filePath, fromFinding: true })),
 				taskScheduling,
 			);
 	}
@@ -229,7 +229,8 @@ export async function enqueueIngestWork(
 				state.ingestCursor = cursor;
 			},
 			batch: enqueueChunk,
-			item: (filePath) => dependencies.enqueueMediaFileIngest({ libraryId: data.libraryId, libraryType, filePath }, taskScheduling),
+			item: (filePath) =>
+				dependencies.enqueueMediaFileIngest({ libraryId: data.libraryId, libraryType, filePath, fromFinding: true }, taskScheduling),
 			persist: () => persistScanCursors(state, data.libraryId, dependencies, context),
 		},
 		context,

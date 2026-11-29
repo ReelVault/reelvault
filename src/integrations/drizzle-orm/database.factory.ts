@@ -304,7 +304,9 @@ export class DatabaseFactory {
 		const stats = this.sqlite.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_stat1'").get();
 		if (stats) return;
 
-		this.sqlite.run("ANALYZE");
+		// Same bounded sample as every other analyze path: a full ANALYZE of an
+		// existing large catalog blocked boot for hundreds of milliseconds.
+		this.analyzeConnection(this.sqlite);
 	}
 
 	/** Number of migrations recorded as applied; 0 when the journal does not exist yet. */

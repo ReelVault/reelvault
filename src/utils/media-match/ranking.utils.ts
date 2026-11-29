@@ -53,17 +53,30 @@ export function pickBestMatch<T extends MatchCandidate>(
 ): ScoredCandidate<T> | undefined {
 	const query = prepareTitleCached(title);
 
+	return pickBestMatchFromScored(
+		candidates.map((item) => scoreCandidate(query, item, year)),
+		minScore,
+	);
+}
+
+/**
+ * Runs the best/runner-up selection over candidates that are already scored. Callers merging
+ * several provider queries score each candidate once and reuse that score on every pass.
+ */
+export function pickBestMatchFromScored<T extends MatchCandidate>(
+	scored: Iterable<ScoredCandidate<T>>,
+	minScore: number,
+): ScoredCandidate<T> | undefined {
 	// Single pass for best + runner-up (O(n)); `rankCandidates` keeps the full sort
 	// for callers that need the whole order.
 	let best: ScoredCandidate<T> | undefined;
 	let runnerUp: ScoredCandidate<T> | undefined;
-	for (const item of candidates) {
-		const scored = scoreCandidate(query, item, year);
-		if (!best || compareScored(scored, best) < 0) {
+	for (const candidate of scored) {
+		if (!best || compareScored(candidate, best) < 0) {
 			runnerUp = best;
-			best = scored;
-		} else if (!runnerUp || compareScored(scored, runnerUp) < 0) {
-			runnerUp = scored;
+			best = candidate;
+		} else if (!runnerUp || compareScored(candidate, runnerUp) < 0) {
+			runnerUp = candidate;
 		}
 	}
 

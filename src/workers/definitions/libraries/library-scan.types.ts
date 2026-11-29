@@ -11,6 +11,8 @@ export interface LibraryScanData {
 	libraryId: string;
 	paths?: string[] | undefined;
 	pathId?: string | undefined;
+	/** Concrete files reported by the watcher; omitted for full/manual/scheduled scans. */
+	changedPaths?: string[] | undefined;
 }
 
 export interface LibraryScanResults {
@@ -75,6 +77,7 @@ export interface LibraryScanTaskDependencies {
 		type: LibraryType,
 		paths: string[],
 		signal?: AbortSignal,
+		changedPaths?: readonly string[],
 	): Promise<{
 		filePaths: string[];
 		newFilePaths: string[];
@@ -108,7 +111,9 @@ export interface LibraryScanTaskDependencies {
 	updateCheckpointCursors?(libraryId: string, cursors: { ingestCursor: number; refreshCursor: number }): Promise<void>;
 	deleteCheckpoint(libraryId: string): Promise<void>;
 	/** Drops findings for files inside the scanned roots that this scan no longer sees. */
-	pruneScanFindings?(libraryId: string, scannedFilePaths: readonly string[], scannedRoots: readonly string[]): Promise<void>;
+	pruneScanFindings?:
+		| ((libraryId: string, scannedFilePaths: readonly string[], scannedRoots: readonly string[]) => Promise<void>)
+		| undefined;
 	/** Removes curator-blocked paths from the files a scan would ingest. */
 	filterBlockedPaths?(libraryId: string, filePaths: readonly string[]): Promise<string[]>;
 	/** Persists the phase and counters on the scan's worker operation. */

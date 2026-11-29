@@ -1,7 +1,7 @@
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { generateQueryVariants } from "@/utils/media-match/query-variants.utils";
-import { pickBestMatch } from "@/utils/media-match/ranking.utils";
-import type { MatchCandidate } from "@/utils/media-match/score.constants";
+import { pickBestMatchFromScored } from "@/utils/media-match/ranking.utils";
+import { type MatchCandidate, prepareTitleCached, type ScoredCandidate, scoreCandidate } from "@/utils/media-match/score.constants";
 
 export type SearchCandidate = MatchCandidate & { externalId: string };
 
@@ -16,14 +16,20 @@ export async function searchWithVariants<T extends SearchCandidate>(
 	year: number | undefined,
 ): Promise<T[]> {
 	const merged = new Map<string, T>();
+	// Title, year and candidate fields never change during this call, so a score
+	// computed when a candidate first appears stays valid for every later pass.
+	const scored = new Map<string, ScoredCandidate<T>>();
+	const query = prepareTitleCached(title);
 	for (const variant of generateQueryVariants(title)) {
 		const results = await searchOne(variant);
 		for (const result of results ?? []) {
-			if (!merged.has(result.externalId)) merged.set(result.externalId, result);
+			if (!merged.has(result.externalId)) {
+				merged.set(result.externalId, result);
+				scored.set(result.externalId, scoreCandidate(query, result, year));
+			}
 		}
 
-		const candidates = [...merged.values()];
-		const best = pickBestMatch(candidates, title, year, systemSettingsStore.get("metadata.minMatchScore"));
+		const best = pickBestMatchFromScored(scored.values(), systemSettingsStore.get("metadata.minMatchScore"));
 		if (best && best.score >= 0.88) break;
 	}
 

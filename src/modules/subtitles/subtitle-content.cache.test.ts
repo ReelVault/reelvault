@@ -80,4 +80,23 @@ describe("subtitle content cache", () => {
 		expect(await (await cache.getOrSet("sub-256", 100, load(256))).file.text()).toBe("WEBVTT\n256-257\n");
 		expect(await (await cache.getOrSet("sub-0", 100, load(0))).file.text()).toBe("WEBVTT\n0-258\n");
 	});
+
+	test("charges UTF-16 heap bytes and evicts the oldest payload at the byte cap", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-subtitle-budget-"));
+		const cache = new SubtitleContentCache({ maxBytes: 180 });
+		caches.push(cache);
+		// Each file is 60 bytes on disk and 120 bytes on the heap; two do not fit in 180.
+		const first = await contentAt(directory, "budget-first", "a".repeat(60));
+		const second = await contentAt(directory, "budget-second", "b".repeat(60));
+
+		try {
+			await cache.getOrSet("budget-0", 1, async () => first);
+			await cache.getOrSet("budget-1", 1, async () => second);
+
+			const reloaded = await cache.getOrSet("budget-0", 1, async () => second);
+			expect(await reloaded.file.text()).toBe("b".repeat(60));
+		} finally {
+			await rm(directory, { recursive: true, force: true });
+		}
+	});
 });

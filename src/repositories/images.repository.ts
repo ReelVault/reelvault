@@ -213,17 +213,31 @@ const overrides = {
 			image,
 			async (tx) => await findMetadataForImage(metadataId, tx),
 			async (_metadata, persisted, tx) => {
-				const previous = await databaseFactory
-					.getClient({ tx })
-					.select({ imageId: schema.metadataImages.imageId })
-					.from(schema.metadataImages)
-					.where(and(eq(schema.metadataImages.metadataId, metadataId), eq(schema.metadataImages.imageType, type)));
-				await metadataRepository.deleteImages({
-					where: and(eq(schema.metadataImages.metadataId, metadataId), eq(schema.metadataImages.imageType, type)),
-					tx,
-				});
-				await metadataRepository.insertImages({ values: { metadataId, imageId: persisted.id, imageType: type }, tx });
-				await refreshHasPoster([metadataId], tx);
+				const client = databaseFactory.getClient({ tx });
+				// The join table's PK is (metadata_id, image_type, image_id), not
+				// (metadata_id, image_type): an upsert on the slot key alone does
+				// not exist. DELETE … RETURNING both clears the slot and yields the
+				// previous image ids in one statement; the insert then upserts on
+				// the real PK so replaying the same image stays a no-op. Do not
+				// switch this to UPDATE … RETURNING: SQLite returns the *new*
+				// image id, and the previous id is what the stale-row purge needs.
+				const previous = await client
+					.delete(schema.metadataImages)
+					.where(and(eq(schema.metadataImages.metadataId, metadataId), eq(schema.metadataImages.imageType, type)))
+					.returning({ imageId: schema.metadataImages.imageId });
+
+				await client
+					.insert(schema.metadataImages)
+					.values({ metadataId, imageId: persisted.id, imageType: type })
+					.onConflictDoUpdate({
+						target: [schema.metadataImages.metadataId, schema.metadataImages.imageType, schema.metadataImages.imageId],
+						set: { imageId: persisted.id },
+					});
+
+				// Only a first poster changes the stored flag: poster→poster swaps
+				// keep it set and other slots never touch it. Poster removal is
+				// handled by deleteAndReturn.
+				if (type === "poster" && previous.length === 0) await refreshHasPoster([metadataId], tx);
 
 				return previous.map((row) => row.imageId);
 			},
@@ -391,24 +405,26 @@ async function replaceOwnerImage<TOwner>(
  */
 async function deleteImageIfUnreferenced(imageId: string, tx: DatabaseTransaction): Promise<void> {
 	const client = databaseFactory.getClient({ tx });
-	// One EXISTS probe per referencing table instead of five round-trips per image.
-	const [row] = await client
-		.select({
-			referenced: sql<number>`CASE WHEN (
-				EXISTS(SELECT 1 FROM ${schema.metadataImages} WHERE ${schema.metadataImages.imageId} = ${imageId})
-				OR EXISTS(SELECT 1 FROM ${schema.seasons} WHERE ${schema.seasons.imageId} = ${imageId})
-				OR EXISTS(SELECT 1 FROM ${schema.episodes} WHERE ${schema.episodes.imageId} = ${imageId})
-				OR EXISTS(SELECT 1 FROM ${schema.people} WHERE ${schema.people.imageId} = ${imageId})
-				OR EXISTS(SELECT 1 FROM ${schema.companies} WHERE ${schema.companies.imageId} = ${imageId})
-				OR EXISTS(SELECT 1 FROM ${schema.profiles} WHERE ${schema.profiles.avatarUrl} = ${AVATAR_URL_IMAGE_PREFIX} || ${imageId})
-			) THEN 1 ELSE 0 END`,
-		})
-		.from(schema.images)
-		.where(eq(schema.images.id, imageId))
-		.limit(1);
-	if (row?.referenced) return;
+	// The five reference probes ride the DELETE: an image still pointed at by
+	// an owner (including another metadata slot) is left untouched, an
+	// unreferenced one is removed in one statement. Dropping this guard deletes
+	// images that other owners still display.
+	await client
+		.delete(schema.images)
+		.where(and(eq(schema.images.id, imageId), sql`NOT (${isImageReferenced(imageId)})`))
+		.returning({ id: schema.images.id });
+}
 
-	await client.delete(schema.images).where(eq(schema.images.id, imageId));
+/** One EXISTS probe per referencing table instead of five round-trips per image. */
+function isImageReferenced(imageId: string) {
+	return sql`(
+		EXISTS(SELECT 1 FROM ${schema.metadataImages} WHERE ${schema.metadataImages.imageId} = ${imageId})
+		OR EXISTS(SELECT 1 FROM ${schema.seasons} WHERE ${schema.seasons.imageId} = ${imageId})
+		OR EXISTS(SELECT 1 FROM ${schema.episodes} WHERE ${schema.episodes.imageId} = ${imageId})
+		OR EXISTS(SELECT 1 FROM ${schema.people} WHERE ${schema.people.imageId} = ${imageId})
+		OR EXISTS(SELECT 1 FROM ${schema.companies} WHERE ${schema.companies.imageId} = ${imageId})
+		OR EXISTS(SELECT 1 FROM ${schema.profiles} WHERE ${schema.profiles.avatarUrl} = ${AVATAR_URL_IMAGE_PREFIX} || ${imageId})
+	)`;
 }
 
 async function findSeasonOwnedBy(metadataId: string, seasonId: string, tx?: DatabaseTransaction) {
@@ -483,29 +499,41 @@ async function upsertImage(image: PersistedImageInput, tx?: DatabaseTransaction)
 }
 
 async function upsertImageOnce(image: PersistedImageInput, tx: DatabaseTransaction) {
-	const { sourceHash: _sourceHash, ...values } = image;
 	const optimizationVersion = serverConstants.images.currentOptimizationVersion;
+	const values = {
+		localPath: image.localPath,
+		contentType: image.contentType,
+		width: image.width,
+		height: image.height,
+		fileSize: image.fileSize,
+		optimizationVersion,
+	};
 	const client = databaseFactory.getClient({ tx });
-	const [existing] = await client
-		.select({ id: images.table.id })
-		.from(images.table)
-		.where(or(eq(images.table.stableKey, image.stableKey), eq(images.table.localPath, image.localPath)))
-		.limit(1);
 
-	if (existing) {
+	try {
+		const [persisted] = await client
+			.insert(images.table)
+			.values({ ...values, stableKey: image.stableKey })
+			.onConflictDoUpdate({
+				target: images.table.stableKey,
+				set: { ...values, stableKey: image.stableKey, updatedAt: new Date() },
+			})
+			.returning();
+		if (persisted) return persisted;
+	} catch (error) {
+		// `local_path` is unique too: a different stable key owning this path
+		// rejects the insert. Resolve that row and update it in place, as before.
+		const [byPath] = await client.select().from(images.table).where(eq(images.table.localPath, image.localPath)).limit(1);
+		if (!byPath || byPath.stableKey === image.stableKey) throw error;
+
 		const [updated] = await client
 			.update(images.table)
-			.set({ ...values, optimizationVersion, updatedAt: new Date() })
-			.where(eq(images.table.id, existing.id))
+			.set({ ...values, stableKey: image.stableKey, updatedAt: new Date() })
+			.where(eq(images.table.id, byPath.id))
 			.returning();
 		if (updated) return updated;
+		throw error;
 	}
 
-	const [persisted] = await client
-		.insert(images.table)
-		.values({ ...values, optimizationVersion })
-		.returning();
-	if (!persisted) throw new DomainError("internal", `Failed to save image: ${image.localPath}`, { code: "images.save_failed" });
-
-	return persisted;
+	throw new DomainError("internal", `Failed to save image: ${image.localPath}`, { code: "images.save_failed" });
 }

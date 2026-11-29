@@ -11,6 +11,8 @@ export interface MediaFileIngestData {
 	libraryId: string;
 	libraryType: LibraryType;
 	filePath: string;
+	/** Set when the ingest retries a recorded scan finding; only then may the finding be cleared. */
+	fromFinding?: boolean | undefined;
 }
 
 export interface MediaFileIngestResult {

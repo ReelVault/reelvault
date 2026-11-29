@@ -80,3 +80,43 @@ describe("bounded embedded subtitle pre-extraction", () => {
 		expect(extractedIds).toEqual([]);
 	});
 });
+
+describe("batched embedded subtitle pre-extraction", () => {
+	test("groups text tracks of one media file into a single batch and skips bitmap tracks", async () => {
+		const batches: Array<{ mediaFilePath: string; ids: string[]; streamIndexes: number[] }> = [];
+		const { dependencies } = harness(
+			[
+				{ id: "a", mediaFileId: "file-1", streamIndex: 2, format: "subrip" },
+				{ id: "b", mediaFileId: "file-1", streamIndex: 5, format: "subrip" },
+				{ id: "c", mediaFileId: "file-2", streamIndex: 3, format: "mov_text" },
+				{ id: "d", mediaFileId: "file-1", streamIndex: 7, format: "hdmv_pgs_subtitle" },
+			],
+			{
+				extractBatch: (mediaFilePath, tracks) => {
+					batches.push({
+						mediaFilePath,
+						ids: tracks.map((track) => track.subtitleId),
+						streamIndexes: tracks.map((track) => track.streamIndex),
+					});
+
+					return Promise.resolve(tracks.map((track) => ({ subtitleId: track.subtitleId, status: "extracted" as const, content: null })));
+				},
+			},
+		);
+
+		const result = await preExtractTextSubtitles(dependencies);
+
+		expect(batches).toHaveLength(2);
+		expect(batches.find((batch) => batch.mediaFilePath === "/media/file-1.mkv")).toEqual({
+			mediaFilePath: "/media/file-1.mkv",
+			ids: ["a", "b"],
+			streamIndexes: [2, 5],
+		});
+		expect(batches.find((batch) => batch.mediaFilePath === "/media/file-2.mkv")).toEqual({
+			mediaFilePath: "/media/file-2.mkv",
+			ids: ["c"],
+			streamIndexes: [3],
+		});
+		expect(result).toEqual({ extracted: 3, skipped: 1 });
+	});
+});

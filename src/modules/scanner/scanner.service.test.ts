@@ -1,15 +1,20 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, stat, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { mediaRepository } from "@/repositories/media-files.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { removeTree } from "@/utils/directory.utils";
+import { getFileStats } from "@/utils/file.utils";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { scannerService } from "./scanner.service";
+import { fileScannerService } from "./disk/file.scanner";
+import { removalGuard } from "./disk/removal.guard";
+import { staleArtifactCleaner } from "./processing/stale-artifact.cleaner";
+import { ScannerService, scannerService } from "./scanner.service";
 
 const db = useTestDatabase();
 const stubs: Array<{ restore(): void }> = [];
@@ -120,6 +125,50 @@ async function insertEpisodeFile(client: TestClient, show: Show, filePath: strin
 		episodeId: episode.id,
 		filePath,
 		fileName: basename(filePath),
+	});
+}
+
+interface ScanCounters {
+	stats: string[];
+	pageScans: number;
+	fullWalks: number;
+	pathQueries: number;
+	optimizations: number;
+}
+
+function emptyCounters(): ScanCounters {
+	return { stats: [], pageScans: 0, fullWalks: 0, pathQueries: 0, optimizations: 0 };
+}
+
+/** Real database and disk, with the expensive boundaries counted at the seams. */
+function countingScanner(counters: ScanCounters): ScannerService {
+	return new ScannerService({
+		findStatsPage: async (libraryId, cursor, limit) => {
+			counters.pageScans++;
+
+			return await mediaRepository.findStatsByLibraryIdPage(libraryId, cursor, limit);
+		},
+		findStatsByPaths: async (libraryId, filePaths) => {
+			counters.pathQueries++;
+
+			return await mediaRepository.findByLibraryAndPaths({ libraryId, filePaths });
+		},
+		statChangedPath: async (filePath) => {
+			counters.stats.push(filePath);
+			const fileStat = await getFileStats(filePath);
+
+			return fileStat === null ? null : { size: fileStat.size, mtimeMs: fileStat.mtimeMs, isFile: fileStat.isFile() };
+		},
+		discover: async (paths, signal) => {
+			counters.fullWalks++;
+
+			return await fileScannerService.scanWithStatsMap({ paths, signal });
+		},
+		guard: removalGuard,
+		cleaner: staleArtifactCleaner,
+		optimizeDatabase: () => {
+			counters.optimizations++;
+		},
 	});
 }
 
@@ -257,5 +306,110 @@ describe("ScannerService.scanPaths range files", () => {
 		const result = await scannerService.scanPaths(show.libraryId, "tv_show", [libraryRoot]);
 
 		expect(result.newFilePaths).toEqual([]);
+	});
+});
+
+describe("ScannerService.scanChangedPaths", () => {
+	test("re-probes one changed file without walking or paging the library", async () => {
+		const client = db.client();
+		const changed = await writeVideo("changed.mkv");
+		await writeVideo("untouched.mkv");
+		const mediaFileId = await insertRow(client, changed, "movie-a", await ingestedStats(changed));
+		const libraryId = await libraryIdOf(client, mediaFileId);
+		await client.update(schema.mediaFiles).set({ size: 999 }).where(eq(schema.mediaFiles.id, mediaFileId));
+		const counters = emptyCounters();
+
+		const result = await countingScanner(counters).scanChangedPaths(libraryId, "movie", [libraryRoot], [changed]);
+
+		expect(result.filePaths).toEqual([changed]);
+		expect(result.changedMediaFileIds).toEqual([mediaFileId]);
+		expect(result.newFilePaths).toEqual([]);
+		expect(counters.stats).toEqual([changed]);
+		expect(counters.fullWalks).toBe(0);
+		expect(counters.pageScans).toBe(0);
+		expect(counters.pathQueries).toBe(1);
+		expect(counters.optimizations).toBe(1);
+	});
+
+	test("reports only a brand-new changed file as ingest work", async () => {
+		const client = db.client();
+		const known = await writeVideo("known.mkv");
+		const newFile = await writeVideo("new.mkv");
+		const knownId = await insertRow(client, known, "movie-known", await ingestedStats(known));
+		const libraryId = await libraryIdOf(client, knownId);
+		const counters = emptyCounters();
+
+		const result = await countingScanner(counters).scanChangedPaths(libraryId, "movie", [libraryRoot], [newFile]);
+
+		expect(result.newFilePaths).toEqual([newFile]);
+		expect(result.changedMediaFileIds).toEqual([]);
+		expect(result.filePaths).toEqual([newFile]);
+		expect(counters.stats).toEqual([newFile]);
+		expect(counters.fullWalks).toBe(0);
+		expect(await remainingMediaIds(client, libraryId)).toEqual([knownId]);
+	});
+
+	test("skips database maintenance when a watched file did not change", async () => {
+		const client = db.client();
+		const filePath = await writeVideo("same.mkv");
+		const mediaFileId = await insertRow(client, filePath, "movie-a", await ingestedStats(filePath));
+		const libraryId = await libraryIdOf(client, mediaFileId);
+		const counters = emptyCounters();
+
+		const result = await countingScanner(counters).scanChangedPaths(libraryId, "movie", [libraryRoot], [filePath]);
+
+		expect(result.changedMediaFileIds).toEqual([]);
+		expect(result.newFilePaths).toEqual([]);
+		expect(result.unchangedFilePaths).toEqual([filePath]);
+		expect(counters.optimizations).toBe(0);
+	});
+
+	test("purges a deleted changed file through the removal guard", async () => {
+		const client = db.client();
+		const filePath = await writeVideo("gone.mkv");
+		const mediaFileId = await insertRow(client, filePath, "movie-a", await ingestedStats(filePath));
+		const libraryId = await libraryIdOf(client, mediaFileId);
+		await unlink(filePath);
+		const counters = emptyCounters();
+
+		const result = await countingScanner(counters).scanChangedPaths(libraryId, "movie", [libraryRoot], [filePath]);
+
+		expect(result.removedFilePaths).toEqual([filePath]);
+		expect(await remainingMediaIds(client, libraryId)).toEqual([]);
+		expect(counters.stats).toEqual([filePath]);
+		expect(counters.fullWalks).toBe(0);
+	});
+
+	test("walks the whole path when a changed path turns out to be a directory", async () => {
+		const client = db.client();
+		const newFile = await writeVideo("new.mkv");
+		const known = await writeVideo("known.mkv");
+		const knownId = await insertRow(client, known, "movie-known", await ingestedStats(known));
+		const libraryId = await libraryIdOf(client, knownId);
+		const directory = join(libraryRoot, "season");
+		await mkdir(directory);
+		const counters = emptyCounters();
+
+		const result = await countingScanner(counters).scanChangedPaths(libraryId, "movie", [libraryRoot], [directory]);
+
+		expect(counters.stats).toEqual([directory]);
+		expect(counters.fullWalks).toBe(1);
+		expect(result.newFilePaths).toEqual([newFile]);
+	});
+
+	test("walks the whole path when more than 256 files changed", async () => {
+		const client = db.client();
+		const newFile = await writeVideo("new.mkv");
+		const known = await writeVideo("known.mkv");
+		const knownId = await insertRow(client, known, "movie-known", await ingestedStats(known));
+		const libraryId = await libraryIdOf(client, knownId);
+		const counters = emptyCounters();
+		const paths = Array.from({ length: 257 }, (_, index) => join(libraryRoot, `file-${index}.mkv`));
+
+		const result = await countingScanner(counters).scanChangedPaths(libraryId, "movie", [libraryRoot], paths);
+
+		expect(counters.stats).toEqual([]);
+		expect(counters.fullWalks).toBe(1);
+		expect(result.newFilePaths).toEqual([newFile]);
 	});
 });

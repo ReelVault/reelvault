@@ -23,13 +23,35 @@ export interface LocalNfoChain {
 	readonly episodeDocument?: string | undefined;
 }
 
+export interface LocalNfoLookupOptions {
+	/** Overrides the platform default; lets tests exercise both name-matching modes anywhere. */
+	readonly caseInsensitive?: boolean | undefined;
+}
+
+interface DirectoryNames {
+	readonly exact: Set<string>;
+	readonly folded: Set<string>;
+}
+
 const MAX_SERIES_LOOKUP_DEPTH = 3;
 const DIRECTORY_CACHE_TTL_MS = 60_000;
 const DIRECTORY_CACHE_MAX_ENTRIES = 512;
+/** ~4 MiB of UTF-16 name data on top of the 512-directory entry cap. */
+const DIRECTORY_CACHE_MAX_WEIGHT_BYTES = 4 * 1024 * 1024;
+/** Windows and macOS resolve names case-insensitively; Linux does not. */
+const CASE_INSENSITIVE_FILE_NAMES = process.platform === "win32" || process.platform === "darwin";
 /** One readdir per directory replaces the 13 per-candidate stats a video used to cost. */
-const directoryEntries = new MemoryCache<Set<string>>({
+const directoryEntries = new MemoryCache<DirectoryNames>({
 	ttlMs: DIRECTORY_CACHE_TTL_MS,
 	maxSize: DIRECTORY_CACHE_MAX_ENTRIES,
+	maxWeight: DIRECTORY_CACHE_MAX_WEIGHT_BYTES,
+	weigh: (names) => {
+		let bytes = 0;
+		for (const name of names.exact) bytes += name.length * 2;
+		for (const name of names.folded) bytes += name.length * 2;
+
+		return bytes;
+	},
 	name: "local-nfo-directories",
 });
 
@@ -39,32 +61,36 @@ export function invalidateLocalNfoDirectoryCache(directory?: string): void {
 	else directoryEntries.delete(directory);
 }
 
-/** Names of the files in `directory`, cached for the TTL. Missing/unreadable directories hold no sidecars. */
-async function listDirectoryNames(directory: string): Promise<Set<string>> {
+/**
+ * Names of the files in `directory`, cached for the TTL. A failed readdir
+ * returns undefined for this call only — a transient EACCES/ENOENT must not
+ * poison the cache with an empty listing for the whole TTL.
+ */
+async function listDirectoryNames(directory: string): Promise<DirectoryNames | undefined> {
 	const cached = directoryEntries.get(directory);
 	if (cached !== null) return cached;
 
-	let names: Set<string>;
+	let names: string[];
 	try {
-		names = new Set(await readdir(directory, { withFileTypes: false }));
+		names = await readdir(directory, { withFileTypes: false });
 	} catch {
-		names = new Set<string>();
+		return undefined;
 	}
-	directoryEntries.set(directory, names);
+	const listing: DirectoryNames = {
+		exact: new Set(names),
+		folded: new Set(names.map((name) => name.toLowerCase())),
+	};
+	directoryEntries.set(directory, listing);
 
-	return names;
+	return listing;
 }
 
-async function hasDirectoryEntry(candidate: string): Promise<boolean> {
-	let names: Set<string> | undefined;
-	try {
-		names = await listDirectoryNames(dirname(candidate));
-	} catch {
-		// A cache failure must not hide a sidecar that is actually on disk.
-	}
+async function hasDirectoryEntry(candidate: string, caseInsensitive: boolean): Promise<boolean> {
+	const names = await listDirectoryNames(dirname(candidate));
 	if (names === undefined) return await fileExists(candidate);
 
-	return names.has(basename(candidate));
+	const name = basename(candidate);
+	return caseInsensitive ? names.folded.has(name.toLowerCase()) : names.exact.has(name);
 }
 
 /**
@@ -75,21 +101,29 @@ async function hasDirectoryEntry(candidate: string): Promise<boolean> {
  * fallback when no standard document exists. All candidates are optional — a
  * file without sidecars yields an empty chain.
  */
-export async function locateLocalNfoChain(videoPath: string, kind: "movie" | "tv_show"): Promise<LocalNfoChain> {
+export async function locateLocalNfoChain(
+	videoPath: string,
+	kind: "movie" | "tv_show",
+	options?: LocalNfoLookupOptions,
+): Promise<LocalNfoChain> {
 	const directory = dirname(videoPath);
 	const baseName = getFileNameWithoutExt(videoPath);
 	const lowerBaseName = baseName.toLowerCase();
+	const caseInsensitive = options?.caseInsensitive ?? CASE_INSENSITIVE_FILE_NAMES;
 
 	if (kind === "movie") {
 		return {
-			movieDocument: await firstExisting([
-				join(directory, `${baseName}.nfo`),
-				join(directory, `${lowerBaseName}.nfo`),
-				join(directory, MOVIE_NFO),
-				join(directory, `${baseName}${REELVAULT_SNAPSHOT_SUFFIX}`),
-				join(directory, `${lowerBaseName}${REELVAULT_SNAPSHOT_SUFFIX}`),
-				join(directory, REELVAULT_MOVIE_NFO),
-			]),
+			movieDocument: await firstExisting(
+				[
+					join(directory, `${baseName}.nfo`),
+					join(directory, `${lowerBaseName}.nfo`),
+					join(directory, MOVIE_NFO),
+					join(directory, `${baseName}${REELVAULT_SNAPSHOT_SUFFIX}`),
+					join(directory, `${lowerBaseName}${REELVAULT_SNAPSHOT_SUFFIX}`),
+					join(directory, REELVAULT_MOVIE_NFO),
+				],
+				caseInsensitive,
+			),
 		};
 	}
 
@@ -98,36 +132,42 @@ export async function locateLocalNfoChain(videoPath: string, kind: "movie" | "tv
 	const paddedReelvaultSeasonName = seasonNumber === undefined ? undefined : seasonFileName(seasonNumber, REELVAULT_SEASON_SUFFIX);
 
 	return {
-		episodeDocument: await firstExisting([
-			join(directory, `${baseName}.nfo`),
-			join(directory, `${lowerBaseName}.nfo`),
-			join(directory, `${baseName}${REELVAULT_SNAPSHOT_SUFFIX}`),
-			join(directory, `${lowerBaseName}${REELVAULT_SNAPSHOT_SUFFIX}`),
-		]),
-		seasonDocument: await firstExisting([
-			...(paddedSeasonName ? [join(directory, paddedSeasonName)] : []),
-			join(directory, UNPADDED_SEASON_NFO),
-			...(paddedReelvaultSeasonName ? [join(directory, paddedReelvaultSeasonName)] : []),
-		]),
-		seriesDocument: await findUpwards(directory, [SERIES_NFO, REELVAULT_SERIES_NFO]),
+		episodeDocument: await firstExisting(
+			[
+				join(directory, `${baseName}.nfo`),
+				join(directory, `${lowerBaseName}.nfo`),
+				join(directory, `${baseName}${REELVAULT_SNAPSHOT_SUFFIX}`),
+				join(directory, `${lowerBaseName}${REELVAULT_SNAPSHOT_SUFFIX}`),
+			],
+			caseInsensitive,
+		),
+		seasonDocument: await firstExisting(
+			[
+				...(paddedSeasonName ? [join(directory, paddedSeasonName)] : []),
+				join(directory, UNPADDED_SEASON_NFO),
+				...(paddedReelvaultSeasonName ? [join(directory, paddedReelvaultSeasonName)] : []),
+			],
+			caseInsensitive,
+		),
+		seriesDocument: await findUpwards(directory, [SERIES_NFO, REELVAULT_SERIES_NFO], caseInsensitive),
 	};
 }
 
-async function firstExisting(candidates: string[]): Promise<string | undefined> {
+async function firstExisting(candidates: string[], caseInsensitive: boolean): Promise<string | undefined> {
 	for (const candidate of candidates) {
-		if (await hasDirectoryEntry(candidate)) return candidate;
+		if (await hasDirectoryEntry(candidate, caseInsensitive)) return candidate;
 	}
 
 	return undefined;
 }
 
 /** Nearest ancestor directory containing any of `fileNames` (first name wins per level). */
-async function findUpwards(startDirectory: string, fileNames: readonly string[]): Promise<string | undefined> {
+async function findUpwards(startDirectory: string, fileNames: readonly string[], caseInsensitive: boolean): Promise<string | undefined> {
 	let directory = startDirectory;
 	for (let depth = 0; depth < MAX_SERIES_LOOKUP_DEPTH; depth++) {
 		for (const fileName of fileNames) {
 			const candidate = join(directory, fileName);
-			if (await hasDirectoryEntry(candidate)) return candidate;
+			if (await hasDirectoryEntry(candidate, caseInsensitive)) return candidate;
 		}
 
 		const parent = dirname(directory);

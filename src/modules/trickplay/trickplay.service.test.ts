@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import { truncate } from "node:fs/promises";
+import { readdir, truncate } from "node:fs/promises";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
@@ -28,6 +28,11 @@ const DURATION_SECONDS = 600;
 const activeStubs: Array<{ restore(): void }> = [];
 let ffmpegCommands: string[][] = [];
 
+/** Every WebP target in a command — a batch command writes one per input seek. */
+function webpOutputs(args: readonly string[]): string[] {
+	return args.filter((arg) => arg.endsWith(".webp") && !arg.startsWith("-") && !arg.includes("%"));
+}
+
 beforeEach(() => {
 	mediaArtifactsService.invalidateByteTotals();
 	trickplayRepository.clearStatsCache();
@@ -37,9 +42,9 @@ beforeEach(() => {
 	activeStubs.push(
 		stubMethod(ffMpegService, "runToCompletion", async (args: string[]) => {
 			ffmpegCommands.push(args);
-			const outputPath = args.at(-1);
-			if (!outputPath) throw new Error("The ffmpeg command has no output path");
-			await Bun.write(outputPath, new Uint8Array(SPRITE_BYTES));
+			const outputs = webpOutputs(args);
+			if (outputs.length === 0) throw new Error("The ffmpeg command has no output path");
+			for (const path of outputs) await Bun.write(path, new Uint8Array(SPRITE_BYTES));
 
 			return { exitCode: 0, stderr: "" };
 		}),
@@ -141,12 +146,10 @@ describe("trickplayService.generateForMediaFile", () => {
 		await trickplayService.generateForMediaFile(mediaFileId);
 
 		// The grids render concurrently, so the first command is not necessarily
-		// the first grid's — look the first frame of grid zero up by its path.
-		const firstFrame = ffmpegCommands.find((command) => {
-			const outputPath = command.at(-1) ?? "";
-
-			return outputPath.includes("frames_0") && outputPath.endsWith("frame_0000.webp");
-		});
+		// the first grid's — look the first frame of grid zero up by its output.
+		const firstFrame = ffmpegCommands.find((command) =>
+			webpOutputs(command).some((path) => path.includes("frames_0") && path.endsWith("frame_0000.webp")),
+		);
 		expect(firstFrame?.[firstFrame.indexOf("-ss") + 1]).toBe("5.000");
 	});
 });
@@ -169,9 +172,7 @@ describe("trickplayService.generateForMediaFile: sprites and budget", () => {
 				peakInFlight = Math.max(peakInFlight, inFlight);
 				await Bun.sleep(5);
 				inFlight--;
-				const outputPath = args.at(-1);
-				if (!outputPath) throw new Error("The ffmpeg command has no output path");
-				await Bun.write(outputPath, new Uint8Array(SPRITE_BYTES));
+				for (const path of webpOutputs(args)) await Bun.write(path, new Uint8Array(SPRITE_BYTES));
 
 				return { exitCode: 0, stderr: "" };
 			}),
@@ -283,17 +284,20 @@ describe("trickplayService.generateForMediaFile: failures and skips", () => {
 		let failedFrameCalls = 0;
 		activeStubs.push(
 			stubMethod(ffMpegService, "runToCompletion", async (args: string[]) => {
-				const outputPath = args.at(-1);
-				if (!outputPath) throw new Error("The ffmpeg command has no output path");
+				const outputs = webpOutputs(args);
+				if (outputs.length === 0) throw new Error("The ffmpeg command has no output path");
 				const isPlaceholder = args.includes("lavfi");
-				const isFirstFrame = outputPath.includes("frames_0") && outputPath.endsWith("frame_0000.webp");
-				if (!isPlaceholder && isFirstFrame && failedFrameCalls < 2) {
+				const unreadable = outputs.filter((path) => path.includes("frames_0") && path.endsWith("frame_0000.webp"));
+				if (!isPlaceholder && unreadable.length > 0 && failedFrameCalls < 2) {
 					failedFrameCalls++;
+					for (const path of outputs) {
+						if (!unreadable.includes(path)) await Bun.write(path, new Uint8Array(SPRITE_BYTES));
+					}
 
 					return { exitCode: 1, stderr: "unreadable frame" };
 				}
 
-				await Bun.write(outputPath, new Uint8Array(SPRITE_BYTES));
+				for (const path of outputs) await Bun.write(path, new Uint8Array(SPRITE_BYTES));
 
 				return { exitCode: 0, stderr: "" };
 			}),
@@ -409,6 +413,150 @@ describe("trickplayAdminService.deletePreviews", () => {
 		const withoutPreviews = await seedMediaFile("without", DURATION_SECONDS);
 
 		await expect(trickplayAdminService.deletePreviews(["missing", withoutPreviews])).resolves.toEqual({ mediaFiles: 0, artifacts: 0 });
+	});
+});
+
+const PLACEHOLDER_BYTES = new Uint8Array([0x50, 0x4c, 0x48, 0x00, 0xff]);
+
+interface FakeFfmpeg {
+	spawns: string[][];
+	frameBytes: Map<string, Uint8Array>;
+	placeholderSpawns: number;
+}
+
+async function fakePlaceholderCommand(fake: FakeFfmpeg, args: readonly string[]): Promise<void> {
+	fake.placeholderSpawns++;
+	const placeholderPath = webpOutputs(args)[0];
+	if (!placeholderPath) throw new Error("The placeholder command has no output path");
+
+	await Bun.write(placeholderPath, PLACEHOLDER_BYTES);
+}
+
+/** The tile command reads back the frames production staged, so the test observes the bytes it wrote. */
+async function fakeTileCommand(fake: FakeFfmpeg, args: readonly string[]): Promise<void> {
+	const spritePath = args.at(-1);
+	if (!spritePath?.endsWith(".webp")) throw new Error("The tile command has no output path");
+	const jobDir = spritePath.slice(0, spritePath.lastIndexOf("/"));
+	for (const entry of await readdir(jobDir)) {
+		if (!entry.startsWith("frames_")) continue;
+
+		for (const name of await readdir(join(jobDir, entry))) {
+			if (!name.endsWith(".webp")) continue;
+
+			const path = join(jobDir, entry, name);
+			fake.frameBytes.set(path, new Uint8Array(await Bun.file(path).arrayBuffer()));
+		}
+	}
+	await Bun.write(spritePath, new Uint8Array(SPRITE_BYTES));
+}
+
+async function fakeFrameCommand(args: readonly string[], unreadable: readonly string[]) {
+	const outputs = webpOutputs(args);
+	const missing = outputs.filter((path) => unreadable.some((suffix) => path.endsWith(suffix)));
+	for (const path of outputs) {
+		if (missing.includes(path)) continue;
+
+		await Bun.write(path, new Uint8Array(SPRITE_BYTES));
+	}
+
+	return { exitCode: missing.length === 0 ? 0 : 1, stderr: missing.length === 0 ? "" : "unreadable frame" };
+}
+
+/** Writes every output a command names, recording placeholder and tile reads. */
+function installFakeFfmpeg(unreadable: readonly string[]): FakeFfmpeg {
+	const fake: FakeFfmpeg = { spawns: [], frameBytes: new Map(), placeholderSpawns: 0 };
+	activeStubs.push(
+		stubMethod(ffMpegService, "runToCompletion", async (args: string[]) => {
+			fake.spawns.push(args);
+			if (webpOutputs(args).length === 0) throw new Error("The ffmpeg command has no output path");
+			if (args.includes("lavfi")) {
+				await fakePlaceholderCommand(fake, args);
+
+				return { exitCode: 0, stderr: "" };
+			}
+			if (args.some((arg) => arg.startsWith("tile=layout="))) {
+				await fakeTileCommand(fake, args);
+
+				return { exitCode: 0, stderr: "" };
+			}
+
+			return await fakeFrameCommand(args, unreadable);
+		}),
+	);
+
+	return fake;
+}
+
+function bytesAt(fake: FakeFfmpeg, suffix: string): Uint8Array | undefined {
+	return [...fake.frameBytes].find(([path]) => path.endsWith(suffix))?.[1];
+}
+
+describe("trickplayService.generateForMediaFile: batched extraction", () => {
+	test("spawns one ffmpeg per five frames with five outputs instead of one per frame", async () => {
+		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
+		const fake = installFakeFfmpeg([]);
+
+		const result = await trickplayService.generateForMediaFile(mediaFileId);
+
+		const batches = fake.spawns.filter((args) => args.includes("-map"));
+		// 600 s at a 10 s interval is 60 cues; each grid pads its last chunk to
+		// 25 tiles, so 75 frames are staged: 15 batches of five, plus three tiles.
+		expect(batches).toHaveLength(15);
+		expect(batches.flatMap(webpOutputs)).toHaveLength(75);
+		expect(fake.spawns).toHaveLength(18);
+		expect(fake.placeholderSpawns).toBe(0);
+		expect(result).toEqual({ mediaFileId, frames: 60, sprites: 3 });
+	});
+
+	test("keeps the four readable frames when one output in a batch is unreadable", async () => {
+		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
+		const fake = installFakeFfmpeg([join("frames_0", "frame_0000.webp")]);
+
+		const result = await trickplayService.generateForMediaFile(mediaFileId);
+
+		expect(result).toEqual({ mediaFileId, frames: 60, sprites: 3 });
+		const retries = fake.spawns.filter(
+			(args) =>
+				args.filter((arg) => arg === "-i").length === 1 && !args.includes("lavfi") && !args.some((arg) => arg.startsWith("tile=layout=")),
+		);
+		expect(retries).toHaveLength(1);
+		expect(bytesAt(fake, "frames_0/frame_0000.webp")).toEqual(PLACEHOLDER_BYTES);
+		expect(bytesAt(fake, "frames_0/frame_0001.webp")).toEqual(new Uint8Array(SPRITE_BYTES));
+	});
+});
+
+describe("trickplayService.generateForMediaFile: placeholder reuse and output parity", () => {
+	test("copies one rendered placeholder to every failed frame", async () => {
+		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
+		const fake = installFakeFfmpeg([join("frames_0", "frame_0000.webp"), join("frames_1", "frame_0007.webp")]);
+
+		await trickplayService.generateForMediaFile(mediaFileId);
+
+		expect([bytesAt(fake, "frames_0/frame_0000.webp"), bytesAt(fake, "frames_1/frame_0007.webp")]).toEqual([
+			PLACEHOLDER_BYTES,
+			PLACEHOLDER_BYTES,
+		]);
+		expect(fake.placeholderSpawns).toBe(1);
+	});
+
+	test("stores the same VTT and sprite bytes for a short file", async () => {
+		const mediaFileId = await seedMediaFile("short", 25);
+		installFakeFfmpeg([]);
+
+		const result = await trickplayService.generateForMediaFile(mediaFileId);
+
+		expect(result).toEqual({ mediaFileId, frames: 2, sprites: 1 });
+		const cues = await cueTrack(mediaFileId);
+		const firstUrl = cues.split("\n")[3]?.split("#xywh=")[0];
+		if (!firstUrl) throw new Error("Expected a sprite URL in the first cue");
+		expect(cues.replaceAll(firstUrl, "<sprite>")).toBe(
+			"WEBVTT\n\n00:00:00.000 --> 00:00:12.500\n<sprite>#xywh=0,0,320,180\n\n00:00:12.500 --> 00:00:25.000\n<sprite>#xywh=320,0,320,180\n",
+		);
+		const sprite = (await storedArtifacts(mediaFileId)).find((artifact) => artifact.contentType === "image/webp");
+		if (!sprite) throw new Error("Expected a sprite artifact");
+		const stored = await mediaArtifactsService.findFile(mediaFileId, sprite.id);
+		if (!stored) throw new Error("Expected the stored sprite");
+		expect(new Uint8Array(await stored.file.arrayBuffer())).toEqual(new Uint8Array(SPRITE_BYTES));
 	});
 });
 

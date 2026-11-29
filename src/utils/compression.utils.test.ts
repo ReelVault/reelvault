@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import { serverConfig } from "@/config/server/server.config";
 import { SLOW_CORE_FACTOR } from "@/config/system-resources/budgets.utils";
-import { compressBuffer, FAST_GZIP_MAX_BYTES, negotiateEncoding, resolveBrotliParams } from "./compression.utils";
+import { compressBuffer, FAST_GZIP_MAX_BYTES, negotiateEncoding, resolveBrotliParams, SYNC_ZSTD_MAX_BYTES } from "./compression.utils";
 
 describe("negotiateEncoding", () => {
 	test("prefers brotli regardless of header order", () => {
@@ -17,9 +17,14 @@ describe("negotiateEncoding", () => {
 	});
 
 	test("returns null for no known encoding", () => {
-		expect(negotiateEncoding("zstd")).toBe(null);
 		expect(negotiateEncoding("")).toBe(null);
 		expect(negotiateEncoding("identity")).toBe(null);
+	});
+
+	test("a zstd-only client negotiates zstd at either size", () => {
+		expect(negotiateEncoding("zstd")).toBe("zstd");
+		expect(negotiateEncoding("ZSTD", 1_024)).toBe("zstd");
+		expect(negotiateEncoding("zstd", SYNC_ZSTD_MAX_BYTES + 1)).toBe("zstd");
 	});
 
 	test("honours q=0 refusals and only matches exact tokens", () => {
@@ -27,18 +32,26 @@ describe("negotiateEncoding", () => {
 		expect(negotiateEncoding("gzip;q=0")).toBe(null);
 		expect(negotiateEncoding("br; q=0, gzip; q=0.5")).toBe("gzip");
 		expect(negotiateEncoding("x-gzip")).toBe(null);
+		expect(negotiateEncoding("x-zstd")).toBe(null);
+	});
+
+	test("a q=0 zstd refusal falls back to the next advertised encoding", () => {
+		expect(negotiateEncoding("zstd;q=0, br")).toBe("br");
+		expect(negotiateEncoding("zstd; q=0, gzip")).toBe("gzip");
+		expect(negotiateEncoding("gzip, deflate, br, zstd;q=0")).toBe("br");
+		expect(negotiateEncoding("gzip, deflate, br, zstd;q=0", 1_024)).toBe("gzip");
 	});
 
 	test("keeps the same encoding for a header after a burst of other headers", () => {
 		const browser = "gzip, deflate, br, zstd";
-		expect(negotiateEncoding(browser)).toBe("br");
-		expect(negotiateEncoding(browser)).toBe("br");
+		expect(negotiateEncoding(browser)).toBe("zstd");
+		expect(negotiateEncoding(browser)).toBe("zstd");
 
 		// Far more distinct headers than the memo holds, so `browser` is evicted and re-parsed.
 		for (let index = 0; index < 200; index++) {
 			expect(negotiateEncoding(`x-${index}, gzip`)).toBe("gzip");
 		}
-		expect(negotiateEncoding(browser)).toBe("br");
+		expect(negotiateEncoding(browser)).toBe("zstd");
 		expect(negotiateEncoding("br;q=0, gzip")).toBe("gzip");
 	});
 
@@ -50,12 +63,19 @@ describe("negotiateEncoding", () => {
 });
 
 describe("size-aware negotiation", () => {
-	test("a browser offering br and gzip gets gzip for small bodies and br for large ones", () => {
+	test("a browser offering br, gzip and zstd gets gzip for small bodies and zstd for large ones", () => {
 		const browser = "gzip, deflate, br, zstd";
 		expect(negotiateEncoding(browser, 1_024)).toBe("gzip");
 		expect(negotiateEncoding(browser, FAST_GZIP_MAX_BYTES)).toBe("gzip");
-		expect(negotiateEncoding(browser, FAST_GZIP_MAX_BYTES + 1)).toBe("br");
-		expect(negotiateEncoding(browser)).toBe("br");
+		expect(negotiateEncoding(browser, FAST_GZIP_MAX_BYTES + 1)).toBe("zstd");
+		expect(negotiateEncoding(browser)).toBe("zstd");
+	});
+
+	test("a client without zstd keeps the old br and gzip preference", () => {
+		const oldBrowser = "gzip, deflate, br";
+		expect(negotiateEncoding(oldBrowser, 1_024)).toBe("gzip");
+		expect(negotiateEncoding(oldBrowser, FAST_GZIP_MAX_BYTES + 1)).toBe("br");
+		expect(negotiateEncoding(oldBrowser)).toBe("br");
 	});
 
 	test("a single accepted encoding keeps its encoding at either size", () => {
@@ -107,6 +127,19 @@ describe("compressBuffer", () => {
 	test("deflate output decompresses to the original payload", async () => {
 		const compressed = await compressBuffer(payload, "deflate");
 		expect(inflateSync(compressed).equals(payload)).toBe(true);
+	});
+
+	test("zstd output is an RFC 8878 frame that decompresses to the original payload", async () => {
+		const compressed = await compressBuffer(payload, "zstd");
+		expect([...compressed.subarray(0, 4)]).toEqual([0x28, 0xb5, 0x2f, 0xfd]);
+		expect(Bun.zstdDecompressSync(compressed).equals(payload)).toBe(true);
+	});
+
+	test("bodies above the zstd sync ceiling round-trip through the async path", async () => {
+		const aboveCeiling = Buffer.alloc(SYNC_ZSTD_MAX_BYTES + 1, "x");
+
+		const compressed = await compressBuffer(aboveCeiling, "zstd");
+		expect(Bun.zstdDecompressSync(compressed).equals(aboveCeiling)).toBe(true);
 	});
 
 	test("small deflate output keeps the zlib envelope required by Content-Encoding", async () => {

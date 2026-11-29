@@ -88,7 +88,7 @@ export async function ingestMediaFileTask(
 			libraryPaths: library.paths.map((path) => path.path),
 		});
 		if (!mediaFile) {
-			await dependencies.deleteScanFinding(data.libraryId, data.filePath);
+			if (data.fromFinding) await dependencies.deleteScanFinding(data.libraryId, data.filePath);
 
 			return { libraryId: data.libraryId, filePath: data.filePath, mediaFileId: null, created: false };
 		}
@@ -99,12 +99,11 @@ export async function ingestMediaFileTask(
 
 		// Chapter markers and the full chapter list are NOT part of CreateMediaFile — strip before insert.
 		const { automaticMarkers, chapters, ...createData } = mediaFile;
-		// awaits: sequential — the scan finding is cleared only once the file row exists, so a failed insert keeps it
 		const { mediaFile: createdMediaFile, created } = await dependencies.createMediaFile({
 			libraryId: data.libraryId,
 			...createData,
 		});
-		await dependencies.deleteScanFinding(data.libraryId, data.filePath);
+		if (data.fromFinding) await dependencies.deleteScanFinding(data.libraryId, data.filePath);
 
 		if (created) {
 			// A new title must not stay hidden behind a cached catalog list until its

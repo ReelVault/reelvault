@@ -4,7 +4,13 @@ const HASH_LOAD_FACTOR = 4;
 let hashCapacity = 256;
 let hashKeys = new Int32Array(hashCapacity);
 let hashCounts = new Int32Array(hashCapacity);
-let hashUsed = new Uint8Array(hashCapacity);
+/**
+ * Epoch stamp of each slot: a slot belongs to the current comparison only when
+ * its stamp equals `hashEpoch`. This replaces the per-comparison `hashUsed.fill(0)`,
+ * which touched every slot even when the comparison used only a handful.
+ */
+let hashEpochs = new Uint32Array(hashCapacity);
+let hashEpoch = 1;
 
 /** Encodes adjacent non-space code-unit pairs into 32-bit codes, without substring allocation. */
 export function writeBigramCodes(value: string, out: number[]): void {
@@ -30,7 +36,7 @@ export function bigramDice(codesA: readonly number[], codesB: readonly number[])
 
 	ensureHashCapacity(codesA.length + codesB.length);
 	const mask = hashCapacity - 1;
-	hashUsed.fill(0);
+	nextHashEpoch();
 
 	for (const code of codesB) bigramHashInsert(code, mask);
 
@@ -49,7 +55,20 @@ function ensureHashCapacity(needed: number): void {
 	hashCapacity = capacity;
 	hashKeys = new Int32Array(capacity);
 	hashCounts = new Int32Array(capacity);
-	hashUsed = new Uint8Array(capacity);
+	// A fresh table has all-zero stamps, so the epoch restarts from one.
+	hashEpochs = new Uint32Array(capacity);
+	hashEpoch = 1;
+}
+
+/** Advances the generation, clearing stale stamps only when the 32-bit epoch would wrap. */
+function nextHashEpoch(): void {
+	if (hashEpoch === 0xffffffff) {
+		hashEpochs.fill(0);
+		hashEpoch = 1;
+		return;
+	}
+
+	hashEpoch += 1;
 }
 
 function hashCode(code: number, mask: number): number {
@@ -59,15 +78,15 @@ function hashCode(code: number, mask: number): number {
 function bigramHashInsert(code: number, mask: number): void {
 	let index = hashCode(code, mask);
 	for (;;) {
-		if ((hashUsed[index] ?? 0) === 0) {
-			hashUsed[index] = 1;
+		if (hashEpochs[index] !== hashEpoch) {
+			hashEpochs[index] = hashEpoch;
 			hashKeys[index] = code;
 			hashCounts[index] = 1;
 
 			return;
 		}
 
-		if ((hashKeys[index] ?? 0) === code) {
+		if (hashKeys[index] === code) {
 			hashCounts[index] = (hashCounts[index] ?? 0) + 1;
 
 			return;
@@ -81,9 +100,9 @@ function bigramHashInsert(code: number, mask: number): void {
 function bigramHashConsume(code: number, mask: number): boolean {
 	let index = hashCode(code, mask);
 	for (;;) {
-		if ((hashUsed[index] ?? 0) === 0) return false;
+		if (hashEpochs[index] !== hashEpoch) return false;
 
-		if ((hashKeys[index] ?? 0) === code) {
+		if (hashKeys[index] === code) {
 			const count = hashCounts[index] ?? 0;
 			if (count <= 0) return false;
 

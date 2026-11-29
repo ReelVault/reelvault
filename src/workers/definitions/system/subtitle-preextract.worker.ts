@@ -17,6 +17,7 @@ const defaultDependencies: SubtitlePreExtractionDependencies = {
 	hasCachedVtt: async (subtitleId) => await fileExists(subtitleVttPath(serverConfig.paths.subtitles, subtitleId)),
 	extract: async (subtitleId, mediaFilePath, streamIndex, signal) =>
 		await subtitleExtractorService.extractToVtt(subtitleId, mediaFilePath, streamIndex, signal),
+	extractBatch: async (mediaFilePath, tracks, signal) => await subtitleExtractorService.extractBatchToVtt(mediaFilePath, tracks, signal),
 	cachedVttBytes: async () => {
 		const files = await scanFilesWithStats(serverConfig.paths.subtitles, [".vtt"], 1);
 

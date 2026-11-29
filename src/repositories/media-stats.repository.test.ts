@@ -1,11 +1,22 @@
-import { describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { librariesRepository } from "@/repositories/libraries.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
-import { getCatalogMediaStats, getLibraryMediaStats, rebuildMediaStats } from "@/repositories/media-stats.repository";
+import {
+	applyMediaFileSizeDelta,
+	getCatalogMediaStats,
+	getLibraryMediaStats,
+	initializeCatalogMediaStatsCache,
+	rebuildMediaStats,
+	resetCatalogMediaStatsCache,
+} from "@/repositories/media-stats.repository";
+import { stubMethod } from "../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
 
 const db = useTestDatabase();
+
+// Each test gets a fresh database, so the boot-time presence cache must start empty.
+beforeEach(() => resetCatalogMediaStatsCache());
 
 async function seedTargets(): Promise<void> {
 	const client = db.client();
@@ -132,6 +143,50 @@ describe("media statistics summary writes", () => {
 		});
 		const libraryStats = await getLibraryMediaStats(["lib-1"]);
 		expect(libraryStats.get("lib-1")).toEqual({ fileCount: 0, totalSize: 0 });
+	});
+});
+
+describe("catalog summary presence cache", () => {
+	test("leaves deltas out until the boot rebuild creates the summary", async () => {
+		await seedTargets();
+		await createMovieFile();
+		await applyMediaFileSizeDelta("lib-1", 500);
+
+		expect(await getCatalogMediaStats()).toBeUndefined();
+
+		await rebuildMediaStats();
+
+		expect(await getCatalogMediaStats()).toEqual({
+			fileCount: 1,
+			totalSize: 1_000,
+			movieCount: 1,
+			episodeCount: 0,
+			qualityCount: 0,
+		});
+	});
+
+	test("applies deltas after a rebuild without re-reading the summary row", async () => {
+		await seedTargets();
+		await createMovieFile();
+		await rebuildMediaStats();
+		await initializeCatalogMediaStatsCache();
+
+		const sqlite = db.sqlite();
+		const originalQuery = sqlite.query.bind(sqlite);
+		const queries = stubMethod(sqlite, "query", (sql: string) => originalQuery(sql));
+		try {
+			await applyMediaFileSizeDelta("lib-1", 500);
+		} finally {
+			queries.restore();
+		}
+
+		const presenceSelects = queries.calls.filter(([sql]) => {
+			const statement = String(sql).toLowerCase();
+
+			return statement.startsWith("select") && statement.includes("catalog_media_stats");
+		});
+		expect(presenceSelects).toEqual([]);
+		expect(await getCatalogMediaStats()).toMatchObject({ fileCount: 1, totalSize: 1_500 });
 	});
 });
 

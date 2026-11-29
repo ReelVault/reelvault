@@ -65,6 +65,44 @@ function parseSubtitleDelays(raw: string | undefined): Record<string, number> {
 	return delays;
 }
 
+function parseJsonObject(raw: string | undefined): Record<string, unknown> {
+	const parsed = safeParseJson(raw);
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+
+	const result: Record<string, unknown> = {};
+	for (const [field, value] of Object.entries(parsed)) result[field] = value;
+
+	return result;
+}
+
+function parseSeriesSpecialsPolicies(raw: string | undefined): Record<string, SpecialsPolicy> {
+	const policies: Record<string, SpecialsPolicy> = {};
+	for (const [metadataId, policy] of Object.entries(parseJsonObject(raw))) {
+		if (isSpecialsPolicy(policy)) policies[metadataId] = policy;
+	}
+
+	return policies;
+}
+
+function parseSeriesEpisodeOrders(raw: string | undefined): Record<string, EpisodeOrdering> {
+	const orders: Record<string, EpisodeOrdering> = {};
+	for (const [metadataId, value] of Object.entries(parseJsonObject(raw))) {
+		if (isRecord(value)) orders[metadataId] = normalizeEpisodeOrdering(value);
+	}
+
+	return orders;
+}
+
+function parseNextUpRules(raw: string | undefined): NextUpRules {
+	return normalizeNextUpRules(parseJsonObject(raw));
+}
+
+export interface SmartPlayPreferences {
+	policies: Record<string, SpecialsPolicy>;
+	rules: NextUpRules;
+	episodeOrders: Record<string, EpisodeOrdering>;
+}
+
 /** Blank audio/subtitle language (or fallback list) means "cleared" — stored as null and never persisted. */
 const NULLABLE_LANGUAGE_KEYS = new Set<string>(["audioLanguage", "subtitleLanguage", "subtitleFallbackLanguages"]);
 
@@ -116,11 +154,15 @@ export class ProfilePreferencesRepository {
 		profileId: string;
 		tx?: DatabaseTransaction | undefined;
 	}): Promise<ProfilePreferenceOverrideRows> {
-		if (!tx) {
-			const cached = this.cache.get(profileId);
-			if (cached) return cached;
-		}
+		// A transaction reads its own uncommitted rows, so it must not join or
+		// populate the cross-request cache. Outside a transaction, getOrSet
+		// coalesces concurrent cold-cache readers onto one SELECT.
+		if (tx) return await this.loadOverrides(profileId, tx);
 
+		return await this.cache.getOrSet(profileId, () => this.loadOverrides(profileId));
+	}
+
+	private async loadOverrides(profileId: string, tx?: DatabaseTransaction): Promise<ProfilePreferenceOverrideRows> {
 		const rows = await this.database
 			.getClient({ tx })
 			.select({ key: this.table.key, value: this.table.value })
@@ -129,8 +171,6 @@ export class ProfilePreferencesRepository {
 
 		const overrides: ProfilePreferenceOverrideRows = {};
 		for (const row of rows) overrides[row.key] = row.value;
-
-		if (!tx) this.cache.set(profileId, overrides);
 
 		return overrides;
 	}
@@ -176,13 +216,9 @@ export class ProfilePreferencesRepository {
 
 	/** Specials policy of every series this profile has chosen explicitly, keyed by metadata id. */
 	async getSeriesSpecialsPolicies({ profileId }: { profileId: string }): Promise<Record<string, SpecialsPolicy>> {
-		const raw = await this.readJsonObject(profileId, SERIES_SPECIALS_POLICIES_KEY);
-		const policies: Record<string, SpecialsPolicy> = {};
-		for (const [metadataId, policy] of Object.entries(raw)) {
-			if (isSpecialsPolicy(policy)) policies[metadataId] = policy;
-		}
+		const raw = await this.listByProfileId({ profileId });
 
-		return policies;
+		return parseSeriesSpecialsPolicies(raw[SERIES_SPECIALS_POLICIES_KEY]);
 	}
 
 	/** Stores one series policy; the default removes the entry so the profile keeps inheriting future defaults. */
@@ -209,13 +245,9 @@ export class ProfilePreferencesRepository {
 
 	/** Effective episode ordering of every series this profile has configured explicitly. */
 	async getSeriesEpisodeOrders({ profileId }: { profileId: string }): Promise<Record<string, EpisodeOrdering>> {
-		const raw = await this.readJsonObject(profileId, SERIES_EPISODE_ORDERS_KEY);
-		const orders: Record<string, EpisodeOrdering> = {};
-		for (const [metadataId, value] of Object.entries(raw)) {
-			if (isRecord(value)) orders[metadataId] = normalizeEpisodeOrdering(value);
-		}
+		const raw = await this.listByProfileId({ profileId });
 
-		return orders;
+		return parseSeriesEpisodeOrders(raw[SERIES_EPISODE_ORDERS_KEY]);
 	}
 
 	/** Stores one series order; a default airing order removes the entry so future defaults still apply. */
@@ -244,7 +276,20 @@ export class ProfilePreferencesRepository {
 
 	/** Effective Next Up rules of this profile; the stored JSON is validated field by field. */
 	async getNextUpRules({ profileId }: { profileId: string }): Promise<NextUpRules> {
-		return normalizeNextUpRules(await this.readJsonObject(profileId, NEXT_UP_RULES_KEY));
+		const raw = await this.listByProfileId({ profileId });
+
+		return parseNextUpRules(raw[NEXT_UP_RULES_KEY]);
+	}
+
+	/** The three smart-play preference sets, parsed from a single read of the overrides. */
+	async getSmartPlayPreferences({ profileId }: { profileId: string }): Promise<SmartPlayPreferences> {
+		const raw = await this.listByProfileId({ profileId });
+
+		return {
+			policies: parseSeriesSpecialsPolicies(raw[SERIES_SPECIALS_POLICIES_KEY]),
+			rules: parseNextUpRules(raw[NEXT_UP_RULES_KEY]),
+			episodeOrders: parseSeriesEpisodeOrders(raw[SERIES_EPISODE_ORDERS_KEY]),
+		};
 	}
 
 	/** Replaces the whole rule set; an all-default set prunes the stored override. */
@@ -299,17 +344,6 @@ export class ProfilePreferencesRepository {
 		else delays.series = updated;
 
 		return delays;
-	}
-
-	private async readJsonObject(profileId: string, key: string): Promise<Record<string, unknown>> {
-		const raw = await this.listByProfileId({ profileId });
-		const parsed = safeParseJson(raw[key]);
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-
-		const result: Record<string, unknown> = {};
-		for (const [field, value] of Object.entries(parsed)) result[field] = value;
-
-		return result;
 	}
 
 	private async writeJsonObject(profileId: string, key: string, value: Record<string, unknown>): Promise<void> {

@@ -166,7 +166,7 @@ async function compressBrotliQuality2(input: Buffer): Promise<Buffer> {
 }
 
 /** Pre-change negotiateEncoding: Set + split for every header, single token included. */
-function negotiateEncodingOld(acceptEncoding: string): ReturnType<typeof negotiateEncoding> {
+function negotiateEncodingOld(acceptEncoding: string): "br" | "gzip" | "deflate" | null {
 	if (!acceptEncoding) return null;
 
 	const accepted = new Set<string>();

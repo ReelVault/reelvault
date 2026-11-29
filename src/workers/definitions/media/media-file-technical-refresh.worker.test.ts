@@ -5,6 +5,9 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { FFProbeResult } from "@/integrations/ffprobe/ffprobe.types";
 import { videoParser } from "@/modules/scanner/probe/video-parser.service";
 import { mediaChaptersRepository } from "@/repositories/media-chapters.repository";
+import { mediaRepository } from "@/repositories/media-files.repository";
+import { mediaMarkersRepository } from "@/repositories/media-markers.repository";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { getFileStats as actualGetFileStats } from "@/utils/file.utils";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
@@ -19,19 +22,81 @@ mockModuleWithRealExports("@/utils/file.utils", {
 	getFileStats: (path: string) => statsImpl(path),
 });
 
+let trickplayEnqueues = 0;
+mockModuleWithRealExports("@/workers/definitions/media/trickplay-generate.worker", {
+	enqueueTrickplayGenerationForLibrary: () => {
+		trickplayEnqueues++;
+		return Promise.resolve(undefined);
+	},
+});
+
+let chapterWrites = 0;
+
 const db = useTestDatabase();
 const stubs: MethodStub[] = [];
+const realReplaceTechnicalData = mediaRepository.replaceTechnicalData.bind(mediaRepository);
+const realReplaceMarkers = mediaMarkersRepository.replaceMarkersForMediaFile.bind(mediaMarkersRepository);
+const realReplaceChapters = mediaChaptersRepository.replaceChaptersForMediaFile.bind(mediaChaptersRepository);
+let technicalWrites = 0;
+let markerWrites = 0;
+const published: Array<{ event: string; payload: unknown }> = [];
 
 function probe(chapters?: FFProbeResult["chapters"]): FFProbeResult {
 	return { streams: [], format: { duration: "3600", size: "1000", bit_rate: "5000" }, chapters };
 }
 
-function stubProbe(result: FFProbeResult): void {
-	stubs.push(stubMethod(videoParser, "probe", () => Promise.resolve(result)));
+function probeWithStreams(): FFProbeResult {
+	return {
+		format: { format_name: "matroska", duration: "3600", size: "1000", bit_rate: "5000" },
+		streams: [
+			{ codec_type: "video", index: 0, codec_name: "h264", width: 1280, height: 720 },
+			{ codec_type: "audio", index: 1, codec_name: "aac", channels: 2 },
+			{ codec_type: "subtitle", index: 2, codec_name: "subrip" },
+		],
+	};
+}
+
+function stubProbe(result: FFProbeResult): MethodStub {
+	const stub = stubMethod(videoParser, "probe", () => Promise.resolve(result));
+	stubs.push(stub);
+
+	return stub;
+}
+
+async function setStoredRevision(mediaFileId: string, size: number, sourceMtimeMs: number): Promise<void> {
+	await db.client().update(schema.mediaFiles).set({ size, sourceMtimeMs }).where(eq(schema.mediaFiles.id, mediaFileId));
 }
 
 beforeEach(() => {
 	statsImpl = () => Promise.resolve({ size: 1000, mtimeMs: 1234, isFile: () => true });
+	technicalWrites = 0;
+	markerWrites = 0;
+	chapterWrites = 0;
+	trickplayEnqueues = 0;
+	published.length = 0;
+	stubs.push(
+		stubMethod(mediaRepository, "replaceTechnicalData", (...args: Parameters<typeof realReplaceTechnicalData>) => {
+			technicalWrites++;
+			return realReplaceTechnicalData(...args);
+		}),
+	);
+	stubs.push(
+		stubMethod(mediaMarkersRepository, "replaceMarkersForMediaFile", (...args: Parameters<typeof realReplaceMarkers>) => {
+			markerWrites++;
+			return realReplaceMarkers(...args);
+		}),
+	);
+	stubs.push(
+		stubMethod(mediaChaptersRepository, "replaceChaptersForMediaFile", (...args: Parameters<typeof realReplaceChapters>) => {
+			chapterWrites++;
+			return realReplaceChapters(...args);
+		}),
+	);
+	stubs.push(
+		stubMethod(pluginEventBus, "publish", (...args: Parameters<typeof pluginEventBus.publish>) => {
+			published.push({ event: args[0], payload: args[1] });
+		}),
+	);
 	systemSettingsStore.setRuntimeValue("trickplay.enabled", false);
 });
 
@@ -121,5 +186,60 @@ describe("technical refresh of stream flags", () => {
 		expect(subtitle?.machineTranslated).toBe(false);
 		expect(subtitle?.foreignPartsOnly).toBe(true);
 		expect(subtitle?.fps).toBe(null);
+	});
+});
+
+describe("technical refresh change detection", () => {
+	test("returns unchanged without probing or writing when the stored size and mtime match the file", async () => {
+		const mediaFileId = await insertMovieMediaFile(db.client(), "/media/unchanged.mkv");
+		await setStoredRevision(mediaFileId, 1000, 1234);
+		const probeStub = stubProbe(probe());
+
+		const result = await refreshMediaFileTechnicalData(mediaFileId);
+
+		expect(result).toEqual({ mediaFileId, skipped: true, reason: "unchanged" });
+		expect(probeStub.calls).toEqual([]);
+		expect({ technicalWrites, markerWrites, chapterWrites, trickplayEnqueues }).toEqual({
+			technicalWrites: 0,
+			markerWrites: 0,
+			chapterWrites: 0,
+			trickplayEnqueues: 0,
+		});
+		expect(published).toEqual([]);
+	});
+
+	const staleRevisions: Array<[string, number, number]> = [
+		["mtime", 1000, 1000],
+		["size", 900, 1234],
+	];
+	test.each(staleRevisions)("probes and rewrites once when the stored %s is stale", async (_field, storedSize, storedMtime) => {
+		const mediaFileId = await insertMovieMediaFile(db.client(), "/media/stale.mkv");
+		await setStoredRevision(mediaFileId, storedSize, storedMtime);
+		const probeStub = stubProbe(probeWithStreams());
+		systemSettingsStore.setRuntimeValue("trickplay.enabled", true);
+		systemSettingsStore.setRuntimeValue("trickplay.autoOnRefresh", true);
+
+		const result = await refreshMediaFileTechnicalData(mediaFileId);
+
+		expect(result).toEqual({ mediaFileId, videoStreams: 1, audioStreams: 1, subtitles: 1 });
+		expect(probeStub.calls).toHaveLength(1);
+		expect({ technicalWrites, markerWrites, chapterWrites, trickplayEnqueues }).toEqual({
+			technicalWrites: 1,
+			markerWrites: 1,
+			chapterWrites: 1,
+			trickplayEnqueues: 1,
+		});
+		expect(published).toEqual([
+			{
+				event: "media.file.technical-data-updated",
+				payload: { mediaFileId, size: 1000, sourceMtimeMs: 1234, audioChanged: true },
+			},
+		]);
+		const [row] = await db
+			.client()
+			.select({ size: schema.mediaFiles.size, sourceMtimeMs: schema.mediaFiles.sourceMtimeMs })
+			.from(schema.mediaFiles)
+			.where(eq(schema.mediaFiles.id, mediaFileId));
+		expect(row).toEqual({ size: 1000, sourceMtimeMs: 1234 });
 	});
 });

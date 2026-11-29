@@ -2,7 +2,7 @@ import type { Subprocess } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { createLogger } from "@/utils/logger.utils";
 import { detach } from "@/utils/promise.utils";
-import { FFMPEG_GLOBAL_ARGS } from "./ffmpeg.args";
+import { FFMPEG_GLOBAL_ARGS, FFMPEG_NO_STATS_ARGS } from "./ffmpeg.args";
 import { FfmpegOperationLog, type FfmpegOperationLogOptions } from "./ffmpeg.operation-log";
 import type { FfmpegProcessPurpose } from "./ffmpeg.process-tracker";
 import { runTracked } from "./ffmpeg.spawn.utils";
@@ -23,7 +23,7 @@ export class FFmpegBuilder {
 	// `warning` keeps errors/warnings visible while dropping ffmpeg's per-run info
 	// block; `-stats` still emits the progress line the monitor parses, so the
 	// operation log for a long playback is far smaller without losing progress.
-	private readonly globalArgs: string[] = [...FFMPEG_GLOBAL_ARGS];
+	private globalArgs: string[] = [...FFMPEG_GLOBAL_ARGS];
 	private readonly _inputArgs: string[] = [];
 	private inputPath?: string | undefined;
 	private readonly _outputArgs: string[] = [];
@@ -58,6 +58,13 @@ export class FFmpegBuilder {
 
 	outputArgs(args: string[]) {
 		this._outputArgs.push(...args);
+
+		return this;
+	}
+
+	/** A copy-only remux has no encoder progress: drop `-stats` and its stderr line. */
+	withoutStats() {
+		this.globalArgs = [...FFMPEG_NO_STATS_ARGS];
 
 		return this;
 	}
@@ -218,10 +225,9 @@ export class FFmpegBuilder {
 		}
 
 		const progress = this.parseProgress(line);
-		if (progress) {
-			this.operationLog?.writeProgress(line);
-			this._onProgress?.(progress);
-		}
+		// The operation log already mirrors this stderr chunk verbatim; adding a
+		// `[progress]` copy would write every stats line twice.
+		if (progress) this._onProgress?.(progress);
 	}
 
 	private finishOperationLog(): void {

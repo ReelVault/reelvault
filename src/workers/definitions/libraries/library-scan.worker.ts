@@ -50,7 +50,10 @@ export type {
 
 const defaultDependencies: LibraryScanTaskDependencies = {
 	findLibrary: (libraryId) => librariesRepository.findWithPaths(libraryId),
-	scanPaths: (libraryId, type, paths, signal) => scannerService.scanPaths(libraryId, type, paths, signal),
+	scanPaths: (libraryId, type, paths, signal, changedPaths) =>
+		changedPaths && changedPaths.length > 0
+			? scannerService.scanChangedPaths(libraryId, type, paths, changedPaths, signal)
+			: scannerService.scanPaths(libraryId, type, paths, signal),
 	getScanMode: () => serverConfig.scanning.scanMode,
 	enqueueMediaFileIngest: (data, options) => enqueueMediaFileIngest(data, options ?? {}),
 	enqueueMediaFileRefresh: (mediaFileId, options) => mediaFileRefreshService.queue(mediaFileId, options),
@@ -132,6 +135,15 @@ function buildScanResult(input: {
 	};
 }
 
+/** A watcher scan diffs only its changed subset; pruning would purge findings for untouched files. */
+function changedScanDependencies(dependencies: LibraryScanTaskDependencies, changedPaths: readonly string[]): LibraryScanTaskDependencies {
+	return {
+		...dependencies,
+		scanPaths: (libraryId, type, paths, signal) => dependencies.scanPaths(libraryId, type, paths, signal, changedPaths),
+		pruneScanFindings: undefined,
+	};
+}
+
 async function runScanLibraryTask(
 	data: LibraryScanData,
 	context: ApplicationContext,
@@ -165,14 +177,20 @@ async function runScanLibraryTask(
 		const pathsSignature = pathsToScan.join("\n");
 		const libraryType: LibraryType = library.type === "local_videos" ? "local_video" : mapLibraryType(library.type);
 
+		const changedPaths = data.changedPaths !== undefined && data.changedPaths.length > 0 ? data.changedPaths : undefined;
+		let scanDependencies = dependencies;
+		if (changedPaths !== undefined) scanDependencies = changedScanDependencies(dependencies, changedPaths);
+
 		state = await resolveScanWorkload(
 			data,
 			{ operationId, libraryType, pathsToScan, pathsSignature, checkDeadline },
 			scanContext,
-			dependencies,
+			scanDependencies,
 			progress,
 		);
-		const mode = dependencies.getScanMode();
+		// Watcher-triggered work is always incremental: a configured "full" mode
+		// must not re-probe every unchanged file in the library.
+		const mode = changedPaths === undefined ? dependencies.getScanMode() : "incremental";
 		// A full scan re-probes every discovered file; an incremental scan relies on
 		// the size/mtime diff and re-probes only new and changed files.
 		const isFull = mode === "full";

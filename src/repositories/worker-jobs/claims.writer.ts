@@ -5,6 +5,9 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { workerOperationRepository } from "@/repositories/worker-operation.repository";
+import { type WorkerExecutionRecord, workerSchedulesRepository } from "@/repositories/worker-schedules.repository";
+import { errorMessage } from "@/utils/domain.errors";
+import { createLogger } from "@/utils/logger.utils";
 import { cancelPending, cascadeCancel, terminalizeRunning } from "./cancellation.writer";
 import { loadParentStatuses } from "./intake.repository";
 import {
@@ -204,20 +207,60 @@ export async function updateProgress(id: string, progressPercent: number, claimT
 	});
 }
 
-/**
- * Terminalizes a running job in one transaction: the guarded update and the
- * operation bookkeeping that follows it. `complete`, `retry` and `fail` differ
- * only in the values they write and in what the operation records afterwards.
- */
-async function terminalizeJob(
-	job: { id: string; runnerId: string; claimToken?: string | undefined },
-	values: SQLiteUpdateSetSource<typeof items>,
-	afterUpdated: (updatedJob: { operationId: string | null }, tx: DatabaseTransaction) => Promise<void>,
-): Promise<boolean> {
-	return await databaseFactory.transaction(async (tx) => await terminalizeRunning(tx, { ...job, values, afterUpdated }));
+const workerJobsLog = createLogger("WorkerJobsClaims");
+
+/** Schedule stats written alongside the job's terminal transition. */
+export interface ScheduleFold {
+	workerId: string;
+	execution: WorkerExecutionRecord;
 }
 
-export async function complete(id: string, runnerId: string, result: string, claimToken?: string): Promise<boolean> {
+/** Options that travel with a permanent failure beyond the raw error text. */
+export interface FailOptions {
+	details?: WorkerFailureDetails | undefined;
+	schedule?: ScheduleFold | undefined;
+}
+
+/**
+ * Record the run's schedule stats inside the terminal transaction. The nested
+ * transaction is a savepoint, so a failed stats write rolls back only the stats
+ * — the job outcome still commits and the hot path pays no second BEGIN/COMMIT.
+ */
+async function recordScheduleExecution({ workerId, execution }: ScheduleFold): Promise<void> {
+	try {
+		await databaseFactory.transaction(async (tx) => await workerSchedulesRepository.updateExecution(workerId, execution, tx));
+	} catch (error) {
+		workerJobsLog.warn("Worker schedule update failed — task result unaffected", { workerId, error: errorMessage(error) });
+	}
+}
+
+/**
+ * Terminalizes a running job in one transaction: the guarded update, the
+ * operation bookkeeping that follows it and the schedule stats. `complete`,
+ * `retry`, `fail` and cancellation differ only in the values they write and in
+ * what the operation records afterwards.
+ */
+async function terminalizeJob(
+	job: { id: string; runnerId?: string; claimToken?: string | undefined },
+	values: SQLiteUpdateSetSource<typeof items>,
+	afterUpdated: (updatedJob: { operationId: string | null }, tx: DatabaseTransaction) => Promise<void>,
+	schedule?: ScheduleFold,
+): Promise<boolean> {
+	return await databaseFactory.transaction(async (tx) => {
+		const terminalized = await terminalizeRunning(tx, { ...job, values, afterUpdated });
+		if (terminalized && schedule) await recordScheduleExecution(schedule);
+
+		return terminalized;
+	});
+}
+
+export async function complete(
+	id: string,
+	runnerId: string,
+	result: string,
+	claimToken?: string,
+	schedule?: ScheduleFold,
+): Promise<boolean> {
 	const now = new Date();
 
 	return await terminalizeJob(
@@ -236,6 +279,7 @@ export async function complete(id: string, runnerId: string, result: string, cla
 				await workerOperationRepository.markJobFinished(updatedJob.operationId, "completed", now, tx);
 			}
 		},
+		schedule,
 	);
 }
 
@@ -267,14 +311,9 @@ export async function retry(id: string, runnerId: string, runAt: Date, error: st
  * migration is not needed to give administrators the safe error code and interpolation
  * values alongside the raw diagnostic text in `error`.
  */
-export async function fail(
-	id: string,
-	runnerId: string,
-	error: string,
-	claimToken?: string,
-	details?: WorkerFailureDetails,
-): Promise<boolean> {
+export async function fail(id: string, runnerId: string, error: string, claimToken?: string, options?: FailOptions): Promise<boolean> {
 	const now = new Date();
+	const { details, schedule } = options ?? {};
 
 	return await terminalizeJob(
 		{ id, runnerId, claimToken },
@@ -293,6 +332,23 @@ export async function fail(
 
 			await cascadeCancel(tx, [id], now);
 		},
+		schedule,
+	);
+}
+
+/** Cancels a running job and records its schedule stats in the same terminal transaction. */
+export async function cancelRunningWithSchedule(id: string, claimToken: string | undefined, schedule: ScheduleFold): Promise<boolean> {
+	const now = new Date();
+
+	return await terminalizeJob(
+		{ id, claimToken },
+		{ status: "cancelled", ...RELEASE_CLAIM, completedAt: now, updatedAt: now },
+		async (updatedJob, tx) => {
+			if (updatedJob.operationId) {
+				await workerOperationRepository.markJobFinished(updatedJob.operationId, "cancelled", now, tx);
+			}
+		},
+		schedule,
 	);
 }
 

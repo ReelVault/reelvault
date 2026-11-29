@@ -61,7 +61,7 @@ function responseBodyBytes(responseValue: unknown) {
 
 /**
  * Response Compression Middleware.
- * Compresses responses using the best available encoding (br > gzip > deflate).
+ * Compresses responses with the best negotiated encoding (zstd, br, gzip, deflate).
  *
  * Skips responses that are:
  * - Already compressed (Content-Encoding set)

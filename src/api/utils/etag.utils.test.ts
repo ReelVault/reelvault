@@ -77,6 +77,27 @@ describe("withEtagResponse", () => {
 		expect(response.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
 	});
 
+	test("a zstd-only client gets a zstd body that round-trips", async () => {
+		const bigPayload = { text: "reelvault".repeat(400) };
+		const response = await withEtagResponse(makeRequest({ "accept-encoding": "zstd" }), setHeaders(), () => Promise.resolve(bigPayload));
+
+		expect(response.headers.get("Content-Encoding")).toBe("zstd");
+		const body = Bun.zstdDecompressSync(new Uint8Array(await response.arrayBuffer())).toString("utf-8");
+		expect(JSON.parse(body)).toEqual(bigPayload);
+	});
+
+	test("a browser offering br, gzip and zstd gets gzip below the fast-gzip ceiling and zstd above it", async () => {
+		const small = await withEtagResponse(makeRequest({ "accept-encoding": "gzip, deflate, br, zstd" }), setHeaders(), () =>
+			Promise.resolve({ text: "reelvault".repeat(400) }),
+		);
+		const large = await withEtagResponse(makeRequest({ "accept-encoding": "gzip, deflate, br, zstd" }), setHeaders(), () =>
+			Promise.resolve({ text: "reelvault".repeat(15_000) }),
+		);
+
+		expect(small.headers.get("Content-Encoding")).toBe("gzip");
+		expect(large.headers.get("Content-Encoding")).toBe("zstd");
+	});
+
 	test("a browser offering br and gzip gets gzip below the fast-gzip ceiling", async () => {
 		const text = "reelvault".repeat(400);
 		const response = await withEtagResponse(makeRequest({ "accept-encoding": "gzip, deflate, br" }), setHeaders(), () =>
@@ -109,6 +130,31 @@ describe("withEtagResponse body cache", () => {
 
 		const secondBody = brotliDecompressSync(new Uint8Array(await second.arrayBuffer()));
 		expect(JSON.parse(secondBody.toString())).toEqual({ text: "reelvault".repeat(400), run: 1 });
+	});
+
+	test("cached zstd variants are reused on repeat requests", async () => {
+		let run = 0;
+		const payload = () => ({ text: "reelvault".repeat(400), run: ++run });
+		const options = { profileId: "profile-zstd" };
+
+		const first = await withEtagResponse(
+			makeRequest({ "accept-encoding": "zstd" }),
+			setHeaders(),
+			() => Promise.resolve(payload()),
+			options,
+		);
+		const second = await withEtagResponse(
+			makeRequest({ "accept-encoding": "zstd" }),
+			setHeaders(),
+			() => Promise.resolve(payload()),
+			options,
+		);
+
+		expect(run).toBe(1);
+		expect(first.headers.get("Content-Encoding")).toBe("zstd");
+		expect(second.headers.get("Content-Encoding")).toBe("zstd");
+		const body = Bun.zstdDecompressSync(new Uint8Array(await second.arrayBuffer())).toString("utf-8");
+		expect(JSON.parse(body)).toEqual({ text: "reelvault".repeat(400), run: 1 });
 	});
 
 	test("304 revalidation answers from the cache without running the loader", async () => {

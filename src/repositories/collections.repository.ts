@@ -28,14 +28,14 @@ import {
 	resolveSortOrder,
 } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
-import { cachedCount, filterSignature } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
+
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
 import { loadNamedRelation } from "@/integrations/drizzle-orm/utils/named-relation.reader";
 import { createLocalStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
 import { groupBy, toMap, unique } from "@/utils/array.utils";
-import { countQualifyingCollections, findQualifyingCollectionRows } from "./collections/listing.reader";
+import { findQualifyingCollectionPage } from "./collections/listing.reader";
 import { loadMetadataPreviews } from "./collections/previews.reader";
 import { defineFindByIdForRead, type ReadByIdParams } from "./find-by-id-for-read.utils";
 import { metadataRepository } from "./metadata.repository";
@@ -82,24 +82,16 @@ const overrides = {
 		}
 		const minItems = filters?.minItems ?? systemSettingsStore.get("collections.minimalToShow");
 
-		// Page ids come back already ordered/limited from SQL — the previous version
-		// loaded EVERY qualifying collection id and passed them all into an `inArray`.
-		// Count and page ids share the same grouped subquery and are independent.
-		// The count is cached per (filters, minItems) for 10 s — the same staleness
-		// contract as every other paginated list — because metadata writes flush the
-		// response-body cache and every page would otherwise re-run the group-by.
-		const [total, pageRows] = await Promise.all([
-			cachedCount("collections", { filters: filterSignature(filters, collectionQueryMap.filters), minItems }, () =>
-				countQualifyingCollections({ where, minItems }),
-			),
-			findQualifyingCollectionRows({
-				where,
-				minItems,
-				orderBy,
-				limit: pagination.limit,
-				offset: pagination.offset,
-			}),
-		]);
+		// Page rows and the qualifying total share one statement; the window count
+		// sees the filtered set before LIMIT/OFFSET.
+		const page = await findQualifyingCollectionPage({
+			where,
+			minItems,
+			orderBy,
+			limit: pagination.limit,
+			offset: pagination.offset,
+		});
+		const { rows: pageRows, total } = page;
 		if (total === 0) return buildPageResponse({ total: 0, pagination, data: [] });
 		if (pageRows.length === 0) return buildPageResponse({ total, pagination, data: [] });
 

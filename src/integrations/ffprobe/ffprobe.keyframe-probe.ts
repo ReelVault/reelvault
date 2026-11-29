@@ -1,3 +1,6 @@
+import { MINUTE } from "@/config/server/server.constants";
+import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
+import { MIB } from "@/utils/bytes.utils";
 import { fileVersionSignature } from "@/utils/file.utils";
 import { MemoryCache } from "@/utils/memory.cache";
 import { ffProbeService } from "./ffprobe.service";
@@ -6,12 +9,49 @@ import type { FFProbePacket } from "./ffprobe.types";
 const PROBE_WINDOW_SECONDS = 15;
 const PTS_EPSILON = 0.001;
 
+// Heap cost of one cached packet: two short strings plus their headers and an
+// array slot. The per-list overhead covers the array and its cache entry.
+const PACKET_BYTES = 160;
+const BUCKET_OVERHEAD_BYTES = 512;
+
 // Scrubbing re-seeks around the same positions. Probe once per 8 s bucket and
 // keep the packet list: every target in that bucket answers from it, and a
 // bucket containing no keyframes is cached as an empty list (a miss is repeatable).
 // The exact-target filter below still bounds each answer to its own look-back.
 const KEYFRAME_BUCKET_SECONDS = 8;
-const keyframeCache = new MemoryCache<FFProbePacket[]>({ ttlMs: 30 * 60_000, maxSize: 2000, name: "keyframes" });
+
+export function keyframeCacheBudgets(resources: Pick<SystemResourcesService, "getRamScaled">): { maxWeight: number; maxSize: number } {
+	return {
+		// 4 MiB per GiB: 8 MiB at 2 GiB, 32 MiB at 8 GiB, 128 MiB at 32 GiB.
+		maxWeight: resources.getRamScaled(4 * MIB, 8 * MIB, 128 * MIB),
+		maxSize: resources.getRamScaled(30, 150, 600),
+	};
+}
+
+export function weighKeyframePackets(packets: FFProbePacket[]): number {
+	return packets.length * PACKET_BYTES + BUCKET_OVERHEAD_BYTES;
+}
+
+export interface KeyframeCacheOptions {
+	readonly resources?: Pick<SystemResourcesService, "getRamScaled">;
+	readonly maxWeight?: number;
+	readonly maxSize?: number;
+}
+
+/** The packet-list cache; injectable so a test can bound it without touching host RAM. */
+export function createKeyframeCache(options: KeyframeCacheOptions = {}): MemoryCache<FFProbePacket[]> {
+	const budgets = keyframeCacheBudgets(options.resources ?? systemResourcesService);
+
+	return new MemoryCache<FFProbePacket[]>({
+		ttlMs: 10 * MINUTE,
+		maxSize: options.maxSize ?? budgets.maxSize,
+		maxWeight: options.maxWeight ?? budgets.maxWeight,
+		weigh: weighKeyframePackets,
+		name: "keyframes",
+	});
+}
+
+const keyframeCache = createKeyframeCache();
 
 /**
  * Returns the last keyframe packet with pts_time <= limit (small tolerance for

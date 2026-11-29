@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import type { WorkerDefinition } from "@reelvault/sdk/common";
 import { eq } from "drizzle-orm";
+import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { type WorkerItem, workerJobRepository } from "@/repositories/worker.repository";
 import { DomainError } from "@/utils/domain.errors";
@@ -97,6 +98,35 @@ async function waitForNotifications() {
 	return await adminNotifications();
 }
 
+type TransactionFn = typeof databaseFactory.transaction;
+type TransactionMock = TransactionFn & {
+	getMockImplementation(): TransactionFn | undefined;
+	mockImplementation(impl: TransactionFn): void;
+};
+
+/** Counts top-level transactions while `work` runs; a nested savepoint is not a new transaction. */
+async function withTopLevelTransactionCount<T>(work: () => Promise<T>): Promise<{ result: T; count: number }> {
+	const mock = databaseFactory.transaction as TransactionMock;
+	const delegate = mock.getMockImplementation();
+	if (!delegate) throw new Error("The test database must spy on databaseFactory.transaction");
+	let depth = 0;
+	let count = 0;
+	mock.mockImplementation(async (callback, options) => {
+		if (depth === 0) count++;
+		depth++;
+		try {
+			return await delegate(callback, options);
+		} finally {
+			depth--;
+		}
+	});
+	try {
+		return { result: await work(), count };
+	} finally {
+		mock.mockImplementation(delegate);
+	}
+}
+
 describe("worker execution pool: outcomes", () => {
 	test("completes a job, stores its result, records the run, and frees the slot", async () => {
 		await insertPendingJob(3);
@@ -116,6 +146,38 @@ describe("worker execution pool: outcomes", () => {
 		expect(await scheduleRow()).toMatchObject({ lastStatus: "completed" });
 		expect(pool.totalRunningCount).toBe(0);
 		expect(freed).toBe(1);
+	});
+
+	test("commits a completed job and its schedule run in one terminal transaction", async () => {
+		setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+		await insertPendingJob(3);
+		await db.client().insert(schema.workerSchedules).values({
+			id: "schedule-1",
+			workerId: WORKER_ID,
+			triggers: [],
+			isEnabled: true,
+			lastStatus: "failed",
+			lastDurationMs: 99,
+		});
+
+		const item = await claimJob();
+		const { count } = await withTopLevelTransactionCount(async () => {
+			pool.start(
+				makeDefinition(() => ({ ok: true })),
+				item,
+			);
+			await pool.drain();
+		});
+
+		expect(count).toBe(1);
+		expect(await jobRow()).toMatchObject({ status: "completed", result: '{"ok":true}' });
+		expect(await scheduleRow()).toMatchObject({
+			lastStatus: "completed",
+			lastRunAt: new Date("2026-01-01T00:00:00.000Z"),
+			lastCompletedAt: new Date("2026-01-01T00:00:00.000Z"),
+			lastDurationMs: 0,
+			lastError: null,
+		});
 	});
 
 	test("retries a failed job after its backoff while attempts remain", async () => {
@@ -201,6 +263,41 @@ describe("worker execution pool: failure details", () => {
 		expect(payload).not.toContain("hunter2");
 		expect(payload).not.toContain("/srv/");
 		expect(payload).not.toContain("SELECT");
+	});
+});
+
+describe("worker execution pool: schedule write failures", () => {
+	const REJECT_SCHEDULE_WRITES =
+		"CREATE TRIGGER worker_schedules_reject BEFORE INSERT ON worker_schedules BEGIN SELECT RAISE(ABORT, 'forced schedule failure'); END";
+
+	test("keeps a completed job when its schedule stats cannot be written", async () => {
+		await insertPendingJob(3);
+		db.sqlite().run(REJECT_SCHEDULE_WRITES);
+
+		pool.start(
+			makeDefinition(() => ({ ok: true })),
+			await claimJob(),
+		);
+		await pool.drain();
+
+		expect(await jobRow()).toMatchObject({ status: "completed", result: '{"ok":true}' });
+		expect(await scheduleRow()).toBeUndefined();
+	});
+
+	test("keeps a permanently failed job when its schedule stats cannot be written", async () => {
+		await insertPendingJob(1);
+		db.sqlite().run(REJECT_SCHEDULE_WRITES);
+
+		pool.start(
+			makeDefinition(() => {
+				throw new Error("boom");
+			}),
+			await claimJob(),
+		);
+		await pool.drain();
+
+		expect(await jobRow()).toMatchObject({ status: "failed", error: "boom" });
+		expect(await scheduleRow()).toBeUndefined();
 	});
 });
 

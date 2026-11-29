@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +7,7 @@ import { clearRecommendationFeatureStats } from "@/repositories/discover-recomme
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { insertGenres, insertProfiles, insertUsers } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { DiscoverSnapshotStore } from "./discover-snapshot.store";
+import { DiscoverSnapshotStore, weighDiscoverSnapshot } from "./discover-snapshot.store";
 import { DISCOVER_SNAPSHOT_MAX_BYTES, DISCOVER_SNAPSHOT_PREFIX } from "./discover-snapshot.types";
 import { buildDiscoverFullView } from "./discover-view.builder";
 
@@ -47,6 +47,7 @@ beforeEach(async () => {
 
 afterEach(() => {
 	rmSync(directory, { recursive: true, force: true });
+	setSystemTime();
 });
 
 function snapshotPath(profileId: string): string {
@@ -124,5 +125,26 @@ describe("DiscoverSnapshotStore", () => {
 		expect(pruned).toBe(1);
 		expect(await store.get("profile-1")).not.toBeNull();
 		expect(readdirSync(directory)).toHaveLength(1);
+	});
+
+	test("evicts the oldest snapshot once the in-memory byte cap is exceeded", async () => {
+		const now = new Date("2026-01-01T00:00:00.000Z").getTime();
+		setSystemTime(new Date(now));
+		const view = await buildDiscoverFullView("profile-1");
+		const enlarged = {
+			...view,
+			recentlyAddedMovies: view.recentlyAddedMovies.map((item) => ({ ...item, overview: "x".repeat(20_000) })),
+		};
+		const capped = new DiscoverSnapshotStore(() => directory, { maxWeight: 1000, maxSize: -1 });
+		await capped.put("profile-1", enlarged, false, now - 10_000);
+		await capped.put("profile-2", enlarged, false, now - 5_000);
+
+		// The one title grows by 20,000 serialized bytes and three times as much heap.
+		const bigger = {
+			...enlarged,
+			recentlyAddedMovies: enlarged.recentlyAddedMovies.map((item) => ({ ...item, overview: "x".repeat(40_000) })),
+		};
+		expect(weighDiscoverSnapshot(bigger) - weighDiscoverSnapshot(enlarged)).toBe(60_000);
+		expect(capped.agesMs()).toEqual([5_000]);
 	});
 });

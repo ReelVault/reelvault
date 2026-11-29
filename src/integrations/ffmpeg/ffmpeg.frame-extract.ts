@@ -80,6 +80,70 @@ export function buildSingleFrameExtractionCommand({
 	});
 }
 
+/** One black WebP frame, rendered once and copied to every frame that could not be read. */
+export function buildPlaceholderFrameCommand(width: number, height: number, outputPath: string): string[] {
+	return [
+		...FFMPEG_QUIET_ARGS,
+		"-f",
+		"lavfi",
+		"-i",
+		`color=c=black:s=${width}x${height}:d=1`,
+		"-frames:v",
+		"1",
+		"-c:v",
+		"libwebp",
+		"-y",
+		outputPath,
+	];
+}
+
+interface BatchedFrameExtractionInput {
+	inputPath: string;
+	frames: ReadonlyArray<{ timeMs: number; outputPath: string }>;
+	width: number;
+	height: number;
+	format: FrameImageFormat;
+	hwDecodeArgs?: string[] | undefined;
+}
+
+/**
+ * Several seeks and their WebP outputs in one ffmpeg process. Each input keeps
+ * `-threads 1` and its own `-ss`, so a batch runs a few single-threaded
+ * decoders instead of the 25 decoders a whole grid used to open at once.
+ * Outputs map their input explicitly: ffmpeg's automatic mapping would feed
+ * every input into every output.
+ */
+export function buildBatchedFrameExtractionCommand({
+	inputPath,
+	frames,
+	width,
+	height,
+	format,
+	hwDecodeArgs,
+}: BatchedFrameExtractionInput): string[] {
+	const inputs = frames.flatMap(({ timeMs }) => [
+		...(hwDecodeArgs ?? []),
+		"-threads",
+		"1",
+		"-ss",
+		(timeMs / 1000).toFixed(3),
+		"-i",
+		inputPath,
+	]);
+	const filterArgs = ["-vf", buildFitPadFilter(width, height)];
+	const outputs = frames.flatMap(({ outputPath }, index) => [
+		"-map",
+		`${index}:v:0`,
+		"-frames:v",
+		"1",
+		...filterArgs,
+		...codecArguments(format),
+		outputPath,
+	]);
+
+	return [...FFMPEG_QUIET_ARGS, "-y", ...inputs, ...outputs];
+}
+
 export function buildSpriteTileCommand(
 	framesInputPattern: string,
 	columns: number,

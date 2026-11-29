@@ -52,12 +52,21 @@ function nextDistanceRow(v0: number[], v1: number[], sCharCode: number, t: strin
 	return rowMinimum;
 }
 
+/** The folded query token and its distance budget, prepared once per search. */
+export interface PreparedFuzzyQuery {
+	readonly query: string;
+	readonly maxDistance: number;
+}
+
+export function prepareFuzzyQuery(queryToken: string, maxDistance: number): PreparedFuzzyQuery {
+	return { query: normalizeForFuzzy(queryToken), maxDistance };
+}
+
 /**
- * Best distance between the (single) query token and any word of the title.
+ * Best distance between the (single) prepared query token and any word of the title.
  * `null` means the title cannot match within the accepted distance.
  */
-export function fuzzyTitleDistance(queryToken: string, title: string, maxDistance: number): number | null {
-	const query = normalizeForFuzzy(queryToken);
+export function fuzzyTitleDistancePrepared({ query, maxDistance }: PreparedFuzzyQuery, title: string): number | null {
 	if (!query) return null;
 
 	const words = normalizeForFuzzy(title).split(WHITESPACE_COLLAPSE).filter(Boolean);
@@ -79,4 +88,8 @@ export function fuzzyTitleDistance(queryToken: string, title: string, maxDistanc
 	}
 
 	return best;
+}
+
+export function fuzzyTitleDistance(queryToken: string, title: string, maxDistance: number): number | null {
+	return fuzzyTitleDistancePrepared(prepareFuzzyQuery(queryToken, maxDistance), title);
 }

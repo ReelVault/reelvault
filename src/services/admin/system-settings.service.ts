@@ -44,6 +44,12 @@ interface SystemSettingItemView {
 	lastModifiedBy?: string | null;
 }
 
+/** The rows read at init, pinned to the store revision they were loaded with. */
+interface CachedSettingRows {
+	revision: number;
+	rowsByKey: Map<string, SystemSettingRow>;
+}
+
 class SystemSettingsService {
 	readonly serviceName = "SystemSettingsService";
 	readonly logger = createLogger("SystemSettingsService");
@@ -52,6 +58,7 @@ class SystemSettingsService {
 	// Dedupes concurrent init() calls: without it two parallel requests
 	// would run repository.list() + populateCache() twice before the first init() finished.
 	private initPromise: Promise<void> | null = null;
+	private rowsCache: CachedSettingRows | null = null;
 
 	init(): Promise<void> {
 		if (this.isInitialized) return Promise.resolve();
@@ -65,6 +72,9 @@ class SystemSettingsService {
 		try {
 			const rows = await systemSettingsRepository.list();
 			this.populateCache(rows);
+			// The init rows are exactly what getAll() needs for rowMeta — keep them
+			// instead of reading the table a second time on the first dashboard load.
+			this.rowsCache = { revision: systemSettingsStore.revision, rowsByKey: toMap(rows, (row) => row.key) };
 			this.isInitialized = true;
 			this.logger.info("System settings initialized from database", { count: rows.length });
 		} catch (error) {
@@ -92,9 +102,21 @@ class SystemSettingsService {
 		return systemSettingsStore.get(key);
 	}
 
-	async getAll(): Promise<Record<SettingGroup, SystemSettingItemView[]>> {
-		await this.init();
+	/** Rows for rowMeta: reuse the init read until a write changes the store, then reload. */
+	private async rowsForMetadata(): Promise<Map<string, SystemSettingRow>> {
+		const revision = systemSettingsStore.revision;
+		if (this.rowsCache?.revision === revision) return this.rowsCache.rowsByKey;
+
 		const rowsByKey = toMap(await systemSettingsRepository.list(), (row) => row.key);
+		this.rowsCache = { revision, rowsByKey };
+
+		return rowsByKey;
+	}
+
+	async getAll(): Promise<Record<SettingGroup, SystemSettingItemView[]>> {
+		// awaits: sequential — init must load the store before row metadata is read from it
+		await this.init();
+		const rowsByKey = await this.rowsForMetadata();
 
 		const grouped: Record<SettingGroup, SystemSettingItemView[]> = {
 			resources: [],

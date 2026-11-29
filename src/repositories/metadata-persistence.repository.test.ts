@@ -1,11 +1,49 @@
-import { expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { eq, inArray } from "drizzle-orm";
+import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { removeTreeSync } from "@/utils/directory.utils";
 import { insertEpisodes, insertMetadata } from "../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../tests/helpers/test-database.helper";
 import { metadataPersistenceRepository } from "./metadata-persistence.repository";
 
-const db = useTestDatabase();
+/** Test database with statement counting enabled, for the write-batching assertions. */
+function useCountedTestDatabase() {
+	let factory: DatabaseFactory | undefined;
+	let tempDir = "";
+	let spies: Array<{ mockRestore(): void }> = [];
+	const current = (): DatabaseFactory => {
+		if (!factory) throw new Error("The test database is only available inside a test");
+
+		return factory;
+	};
+
+	beforeEach(() => {
+		tempDir = mkdtempSync(join(tmpdir(), "rv-test-db-"));
+		factory = new DatabaseFactory(join(tempDir, "test.sqlite"), { queryStats: true });
+		factory.migrate();
+		spies = [
+			spyOn(databaseFactory, "getClient").mockImplementation((options) => current().getClient(options)),
+			spyOn(databaseFactory, "transaction").mockImplementation((callback, options) => current().transaction(callback, options)),
+		];
+	});
+
+	afterEach(() => {
+		for (const spy of spies.splice(0)) spy.mockRestore();
+		factory = undefined;
+		removeTreeSync(tempDir);
+	});
+
+	return {
+		client: () => current().getClient(),
+		statements: () => current().getQueryStats().queryCount,
+		reset: () => current().resetQueryStats(),
+	};
+}
+
+const db = useCountedTestDatabase();
 
 async function insertMovie(): Promise<string> {
 	const [row] = await db
@@ -176,4 +214,33 @@ test("a regular episode that shares a number with a special is reported as newly
 	});
 
 	expect(result?.episodeCreated).toBe(true);
+});
+
+test("replacing thirty tags links each distinct name once in three statements", async () => {
+	const metadataId = await insertMovie();
+	const names = Array.from({ length: 30 }, (_, index) => `tag-${String(index).padStart(2, "0")}`);
+	await db.client().insert(schema.keywords).values({ id: "keyword-old", stableKey: "keyword:local:old-tag", name: "old-tag" });
+	await db.client().insert(schema.metadataKeywords).values({ metadataId, keywordId: "keyword-old" });
+
+	db.reset();
+	await metadataPersistenceRepository.replaceKeywords(metadataId, [...names, "tag-00", "tag-07"]);
+	const statements = db.statements();
+
+	const keywordRows = await db
+		.client()
+		.select({ name: schema.keywords.name })
+		.from(schema.keywords)
+		.where(inArray(schema.keywords.name, ["old-tag", ...names]))
+		.orderBy(schema.keywords.name);
+	const linkedNames = await db
+		.client()
+		.select({ name: schema.keywords.name })
+		.from(schema.metadataKeywords)
+		.innerJoin(schema.keywords, eq(schema.metadataKeywords.keywordId, schema.keywords.id))
+		.where(eq(schema.metadataKeywords.metadataId, metadataId))
+		.orderBy(schema.keywords.name);
+
+	expect(keywordRows.map((row) => row.name)).toEqual(["old-tag", ...names]);
+	expect(linkedNames.map((row) => row.name)).toEqual(names);
+	expect(statements).toBe(3);
 });

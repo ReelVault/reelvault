@@ -1,3 +1,4 @@
+import { systemResourcesService } from "@/config/system-resources.service";
 import { DOWNLOAD_QUALITIES, type DownloadQuality } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { buildFitPadFilter } from "@/integrations/ffmpeg/ffmpeg.filters";
 import { buildStreamMapArgs } from "@/integrations/ffmpeg/ffmpeg.hls-muxer";
@@ -55,6 +56,8 @@ export function buildDownloadOutputArgs(quality: DownloadQuality, sourceDuration
 		buildFitPadFilter(spec.width, spec.height),
 		"-c:v",
 		"libx264",
+		"-threads",
+		String(systemResourcesService.getFfmpegThreads()),
 		"-preset",
 		"veryfast",
 		"-b:v",

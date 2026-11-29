@@ -1,7 +1,55 @@
-import { describe, expect, test } from "bun:test";
-import { searchWithVariants } from "./query-variants.service";
+import { afterEach, describe, expect, test } from "bun:test";
+import { pickBestMatch } from "@/utils/media-match/ranking.utils";
+import { scoreCandidate } from "@/utils/media-match/score.constants";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
+import { type SearchCandidate, searchWithVariants } from "./query-variants.service";
 
 const LONG_TITLE = "Obscure Movie: A Long Subtitle";
+const SIX_VARIANT_TITLE = "The Matrix: Reloaded Directors Cut & Extended (2003) -";
+// Captured before the module mock below; the import binding is live and would recurse.
+const realScoreCandidate = scoreCandidate;
+let scoreCalls = 0;
+
+function candidate(externalId: string, title: string, releaseDate?: string, popularity?: number, voteCount?: number): SearchCandidate {
+	return { externalId, title, releaseDate, popularity, voteCount };
+}
+
+/** The previous algorithm: re-score every merged candidate after each variant. */
+function oldSearchWithVariants(batches: ReadonlyArray<readonly SearchCandidate[]>, title: string, year: number) {
+	const merged = new Map<string, SearchCandidate>();
+	let bestId: string | undefined;
+	let acceptedVariant: number | undefined;
+	const before = scoreCalls;
+	let queried = 0;
+	for (const batch of batches) {
+		queried++;
+		for (const result of batch) {
+			if (!merged.has(result.externalId)) merged.set(result.externalId, result);
+		}
+
+		const best = pickBestMatch([...merged.values()], title, year, 0.45);
+		if (best) {
+			bestId = best.item.externalId;
+			if (best.score >= 0.88) {
+				acceptedVariant = queried;
+				break;
+			}
+		}
+	}
+
+	return {
+		acceptedVariant,
+		bestId,
+		queriedVariants: queried,
+		order: [...merged.keys()],
+		scoreCalls: scoreCalls - before,
+	};
+}
+
+afterEach(() => {
+	restoreModuleMocks();
+	scoreCalls = 0;
+});
 
 describe("searchWithVariants", () => {
 	test("keeps the first occurrence of a result that a later variant returns again", async () => {
@@ -85,5 +133,48 @@ describe("searchWithVariants", () => {
 
 		expect(queries).toHaveLength(2);
 		expect(result.map((item) => item.externalId)).toEqual(["weak", "strong"]);
+	});
+});
+
+describe("searchWithVariants score reuse", () => {
+	test("scores each unique candidate once across six variants and keeps the full re-score decision", async () => {
+		mockModuleWithRealExports("@/utils/media-match/score.constants", {
+			scoreCandidate: (...args: Parameters<typeof realScoreCandidate>) => {
+				scoreCalls++;
+
+				return realScoreCandidate(...args);
+			},
+		});
+
+		const batches = [
+			[candidate("first", "Unrelated Film One"), candidate("second", "Unrelated Film Two")],
+			[candidate("second", "Unrelated Film Two"), candidate("third", "The Matrix Reloaded", "2003-05-15")],
+			[candidate("fourth", "A Different Movie", "1999-01-01")],
+			[candidate("third", "The Matrix Reloaded", "2003-05-15"), candidate("fifth", "Another Movie")],
+			[candidate("sixth", "Irrelevant Title", "2010-01-01")],
+			[candidate("hit", SIX_VARIANT_TITLE, "2003-01-01", 100, 10000)],
+		];
+
+		const old = oldSearchWithVariants(batches, SIX_VARIANT_TITLE, 2003);
+		expect(old.acceptedVariant).toBe(6);
+		expect(old.bestId).toBe("hit");
+		expect(old.scoreCalls).toBe(27);
+
+		scoreCalls = 0;
+		let queriedVariants = 0;
+		const result = await searchWithVariants(
+			() => {
+				const batch = batches[queriedVariants] ?? [];
+				queriedVariants++;
+
+				return Promise.resolve(batch);
+			},
+			SIX_VARIANT_TITLE,
+			2003,
+		);
+
+		expect(queriedVariants).toBe(old.queriedVariants);
+		expect(result.map((item) => item.externalId)).toEqual(old.order);
+		expect(scoreCalls).toBe(7);
 	});
 });
