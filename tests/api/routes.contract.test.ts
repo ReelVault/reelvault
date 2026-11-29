@@ -93,10 +93,11 @@ describe("route table", () => {
 			.filter((endpoint) => !routes.some((route) => route.method === endpoint.method && sameShape(route.path, endpoint.path)))
 			.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
-		// @reelvault/sdk calls 311 endpoints (308 after the duplicate playback command
-		// method was removed, plus GET /me/watch-statuses, GET /bootstrap, GET /search
-		// and GET /metadata/facets); a scan that found none would pass vacuously.
-		expect(endpoints.length).toBe(311);
+		// @reelvault/sdk calls 313 endpoints (308 after the duplicate playback command
+		// method was removed, plus GET /me/watch-statuses, GET /bootstrap, GET /search,
+		// GET /metadata/facets and the two Continue Watching pin endpoints);
+		// a scan that found none would pass vacuously.
+		expect(endpoints.length).toBe(313);
 		expect(missing).toEqual([]);
 	});
 });
