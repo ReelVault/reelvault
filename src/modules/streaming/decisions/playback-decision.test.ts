@@ -245,6 +245,55 @@ test("a bitrate cap defeats HDR passthrough and keeps the tonemap", () => {
 	expect(decision).toMatchObject({ mode: "transcode", videoTranscode: true, tonemap: true });
 });
 
+describe("per-device HDR delivery", () => {
+	const hdrFile = {
+		videoCodec: "hevc",
+		audioCodec: "aac",
+		videoPixelFormat: "yuv420p10le",
+		videoColorTransfer: "smpte2084",
+	};
+	const hdrCapable = { videoCodecs: ["h265", "h265-10bit"], audioCodecs: ["aac"], hdrTransfers: ["smpte2084"] };
+
+	test("delivers HDR untouched to a device that probes the source transfer", () => {
+		const decision = decidePlaybackMode(hdrFile, hdrCapable);
+		expect(decision.hdrStatus).toBe("direct");
+		expect(decision.hdrPassthrough).toBe(true);
+		expect(decision.reasons?.video.params).toMatchObject({ hdrStatus: "direct", hdr: "HDR10" });
+	});
+
+	test("tone-maps HDR for a device without an HDR render path", () => {
+		const decision = decidePlaybackMode(hdrFile, { videoCodecs: ["h265", "h265-10bit"], audioCodecs: ["aac"] });
+		expect(decision).toMatchObject({ mode: "transcode", tonemap: true, hdrStatus: "unsupportedDevice" });
+		expect(decision.hdrPassthrough).toBeUndefined();
+		expect(decision.reasons?.video.params).toMatchObject({ hdrStatus: "unsupportedDevice", toneMapped: true });
+	});
+
+	test("tone-maps HDR when the device asks for SDR despite probing HDR support", () => {
+		const decision = decidePlaybackMode(hdrFile, hdrCapable, undefined, { forceSdr: true });
+		expect(decision).toMatchObject({ mode: "transcode", tonemap: true, hdrStatus: "toneMapped" });
+		expect(decision.hdrPassthrough).toBeUndefined();
+		expect(decision.reasons?.video.params).toMatchObject({ hdrStatus: "toneMapped", toneMapped: true });
+	});
+
+	test("reports unsupportedDevice when neither HDR nor tone mapping is available", () => {
+		const decision = decidePlaybackMode(hdrFile, { videoCodecs: ["h265", "h265-10bit"], audioCodecs: ["aac"] }, undefined, {
+			toneMapAvailable: false,
+		});
+		expect(decision).toMatchObject({ tonemap: false, hdrStatus: "unsupportedDevice" });
+		expect(decision.reasons?.video.params).toMatchObject({ hdrStatus: "unsupportedDevice", toneMapped: false });
+	});
+
+	test("leaves an SDR source untouched with no HDR status claim", () => {
+		const decision = decidePlaybackMode(
+			{ videoCodec: "h264", audioCodec: "aac", videoPixelFormat: "yuv420p" },
+			{ videoCodecs: ["h264"], audioCodecs: ["aac"], hdrTransfers: ["smpte2084"] },
+		);
+		expect(decision).toMatchObject({ mode: "direct-stream", hdrStatus: "direct" });
+		expect(decision.tonemap).toBeUndefined();
+		expect(decision.reasons?.video.params).toMatchObject({ hdrStatus: "direct" });
+	});
+});
+
 describe("network quality profiles", () => {
 	const file = { videoCodec: "h264", audioCodec: "aac", bitRate: 8_000_000 };
 	const capabilities = { videoCodecs: ["h264"], audioCodecs: ["aac"] };

@@ -1,8 +1,9 @@
-import type { CreatePlaybackSession, PlaybackDecision, PlaybackSession } from "@reelvault/sdk/common";
+import type { PlaybackDecision, PlaybackSession } from "@reelvault/sdk/common";
 import { serverConstants } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/ffmpeg.capabilities";
 import { assertFFMpegAvailable } from "@/integrations/ffmpeg/ffmpeg.environment";
+import type { HdrStatus } from "@/modules/streaming/decisions/playback-decision.resolver";
 import type { NetworkQualityProfile } from "@/modules/streaming/decisions/quality-profile.resolver";
 import { resolveSegmentModes, type SegmentModes } from "@/modules/streaming/decisions/segment-decision.resolver";
 import { type PlaybackSelection, resolveSessionSelection } from "@/modules/streaming/decisions/session-selection.resolver";
@@ -10,7 +11,12 @@ import { resolveSoftwareTranscodeLimit, usesSoftwareVideoEncode } from "@/module
 import type { SessionAccessInfo } from "@/modules/streaming/runtime/session-state/session.store";
 import type { StreamInitData } from "@/modules/streaming/runtime/stream.initializer";
 import { streamingManager as streamingRuntimeService } from "@/modules/streaming/runtime/streaming.manager";
-import type { PlaybackSessionInput, SessionReleaseOutcome, TerminatedSessionEntry } from "@/modules/streaming/streaming.types";
+import type {
+	CreatePlaybackSessionWithHdr,
+	PlaybackSessionInput,
+	SessionReleaseOutcome,
+	TerminatedSessionEntry,
+} from "@/modules/streaming/streaming.types";
 import { liveSessionsRepository } from "@/repositories/live-sessions.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
@@ -30,7 +36,7 @@ import { findSameTitleSession } from "./session-reclaim.resolver";
 import { assertSafeId, parseCapabilities, toPlaybackSessionInput } from "./session-request.mapper";
 import { isAdminTerminationReason, resolveSessionAccess } from "./stream-access.guard";
 
-type SessionWithSegmentModes = PlaybackSession & { segmentModes: SegmentModes; queue: SessionQueue };
+type SessionWithSegmentModes = PlaybackSession & { segmentModes: SegmentModes; queue: SessionQueue; hdrStatus: HdrStatus };
 
 export interface SessionLifecycleRuntime {
 	isProfileTerminatedRecently(profileId: string, mediaFileId: string, windowMs?: number): { reason: string } | null;
@@ -83,7 +89,7 @@ export class SessionLifecycleService {
 	}
 
 	async createPlaybackSession(
-		body: CreatePlaybackSession,
+		body: CreatePlaybackSessionWithHdr,
 		profileId: string | undefined,
 		idempotencyKey: string,
 		userId?: string,
@@ -297,6 +303,7 @@ export class SessionLifecycleService {
 				mode: decision.mode,
 				sessionId,
 				reasons: decision.reasons ?? { video: { code: "unknown" }, audio: { code: "unknown" } },
+				hdrStatus: decision.hdrStatus,
 				segmentModes,
 				queue,
 				audioStreamIndex: audioStream?.index ?? null,

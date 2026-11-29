@@ -1,5 +1,4 @@
 import {
-	CreatePlaybackSessionSchema,
 	HeartbeatBodySchema,
 	IdempotencyKeyHeadersSchema,
 	MyPlaybackSessionsResponseSchema,
@@ -15,6 +14,7 @@ import { SessionQueueResponseSchema } from "@/api/schemas/episode-navigation.sch
 import { MediaChaptersResponseSchema } from "@/api/schemas/media-chapters.schema";
 import { PlaybackViewWithTechnicalStreamsSchema } from "@/api/schemas/media-file-technical.schema";
 import { PlaybackDiagnosticsWithColorRangeSchema } from "@/api/schemas/playback-diagnostics.schema";
+import { CreatePlaybackSessionWithHdrSchema, SessionHdrStatusSchema } from "@/api/schemas/playback-session.schema";
 import { MediaFileIdParams, SessionIdParams, SessionSegmentParams } from "@/api/schemas/route-params.schema";
 import { SegmentDecisionViewSchema, SessionSegmentModesSchema } from "@/api/schemas/segment-decision.schema";
 import { SubtitleDelayFieldSchema } from "@/api/schemas/subtitle-delay.schema";
@@ -96,13 +96,19 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		},
 		{
 			rateLimit: routeLimit("playback-session", 30),
-			body: CreatePlaybackSessionSchema,
+			body: CreatePlaybackSessionWithHdrSchema,
 			headers: IdempotencyKeyHeadersSchema,
 			response: {
 				...ROUTE_ERRORS.VALIDATED_ADMIN,
 				409: "error.response",
 				429: "error.response",
-				201: t.Composite([SessionQueueResponseSchema, SessionSegmentModesSchema, MediaChaptersResponseSchema, SubtitleDelayFieldSchema]),
+				201: t.Composite([
+					SessionQueueResponseSchema,
+					SessionSegmentModesSchema,
+					MediaChaptersResponseSchema,
+					SubtitleDelayFieldSchema,
+					SessionHdrStatusSchema,
+				]),
 			},
 			detail: { description: "Create one idempotent, profile-owned HLS playback session." },
 		},

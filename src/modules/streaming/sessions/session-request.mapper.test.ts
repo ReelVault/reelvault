@@ -55,6 +55,17 @@ describe("session request mapper", () => {
 		expect(parseCapabilities({ hdrTransfers: "hlg-junk" }).hdrTransfers).toEqual([]);
 	});
 
+	test("toPlaybackSessionInput keeps the per-device force-SDR hint", () => {
+		const request: CreatePlaybackSession & { forceSdr?: boolean } = {
+			mediaFileId: "file-1",
+			videoCodecs: ["h265"],
+			hdrTransfers: ["smpte2084"],
+			forceSdr: true,
+		};
+		expect(toPlaybackSessionInput(request).forceSdr).toBe(true);
+		expect(toPlaybackSessionInput({ mediaFileId: "file-1" }).forceSdr).toBeUndefined();
+	});
+
 	test("toPlaybackSessionInput joins hdrTransfers as a comma list", () => {
 		const request: CreatePlaybackSession = {
 			mediaFileId: "file-1",

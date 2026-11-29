@@ -2,6 +2,7 @@ import type { PlaybackDiagnostics, TranscodeProgressResponse } from "@reelvault/
 import { serverConfig } from "@/config/server/server.config";
 import { calculateBufferProgress } from "@/modules/streaming/buffer/hls-buffer.utils";
 import { defaultFindForStreamingDuration, defaultRequireSession } from "@/modules/streaming/contracts.utils";
+import type { HdrStatus } from "@/modules/streaming/decisions/playback-decision.resolver";
 import { streamingManager as streamingRuntimeService } from "@/modules/streaming/runtime/streaming.manager";
 import type { HlsBufferAnalysis, RequireSession } from "@/modules/streaming/streaming.types";
 import { selectDefaultOrFirstStream } from "@/modules/streaming/utils/stream-selection.utils";
@@ -44,7 +45,10 @@ export interface DiagnosticsMediaFile {
 		| undefined;
 }
 
-export type DiagnosticsWithColorRange = PlaybackDiagnostics & { source: PlaybackDiagnostics["source"] & { colorRange: string | null } };
+export type DiagnosticsWithColorRange = PlaybackDiagnostics & {
+	source: PlaybackDiagnostics["source"] & { colorRange: string | null };
+	session: (NonNullable<PlaybackDiagnostics["session"]> & { hdrStatus: HdrStatus }) | null;
+};
 
 export interface ServiceDependencies {
 	requireSession: RequireSession;
@@ -158,6 +162,7 @@ function sessionDiagnostics(sessionDiag: SessionDiagnostics) {
 		hwaccel: sessionDiag.hwaccel,
 		tonemapped: sessionDiag.tonemapped,
 		toneMapMethod: sessionDiag.toneMapMethod,
+		hdrStatus: sessionDiag.hdrStatus,
 		reasons: sessionDiag.reasons,
 		startTime: sessionDiag.startTime,
 		startedAt: sessionDiag.startedAt,

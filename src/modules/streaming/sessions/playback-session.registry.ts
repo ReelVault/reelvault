@@ -94,6 +94,7 @@ export function fingerprintPlaybackSession(body: Record<string, unknown>): strin
 	const videoCodecs = normalizeCodecs(body.videoCodecs).join(",");
 	const audioCodecs = normalizeCodecs(body.audioCodecs).join(",");
 	const hdrTransfers = normalizeCodecs(body.hdrTransfers).join(",");
+	const forceSdr = fingerprintValue(body.forceSdr);
 	const maxBitrate = fingerprintValue(body.maxBitrate);
 	const audioStreamIndex = fingerprintValue(body.audioStreamIndex);
 	const audioLanguage = normalizeString(body.audioLanguage);
@@ -101,7 +102,7 @@ export function fingerprintPlaybackSession(body: Record<string, unknown>): strin
 	const subtitlesEnabled = fingerprintValue(body.subtitlesEnabled);
 	const forcedSubtitlesOnly = fingerprintValue(body.forcedSubtitlesOnly);
 
-	return `${mediaFileId}|${videoCodecs}|${audioCodecs}|${hdrTransfers}|${maxBitrate}|${audioStreamIndex}|${audioLanguage}|${subtitleLanguage}|${subtitlesEnabled}|${forcedSubtitlesOnly}`;
+	return `${mediaFileId}|${videoCodecs}|${audioCodecs}|${hdrTransfers}|${forceSdr}|${maxBitrate}|${audioStreamIndex}|${audioLanguage}|${subtitleLanguage}|${subtitlesEnabled}|${forcedSubtitlesOnly}`;
 }
 
 /** Stringifies scalar fingerprint fields; non-scalar values collapse to the empty sentinel. */

@@ -1,4 +1,4 @@
-import type { ClientCapabilities, PlaybackDecision } from "@reelvault/sdk/common";
+import type { ClientCapabilities } from "@reelvault/sdk/common";
 import { resolveToneMapConfig } from "@/integrations/ffmpeg/ffmpeg.capabilities";
 import type {
 	AudioStream,
@@ -9,7 +9,7 @@ import type {
 } from "@/modules/streaming/streaming.types";
 import { selectDefaultOrFirstStream } from "@/modules/streaming/utils/stream-selection.utils";
 import { isNullish } from "@/utils/type.utils";
-import { decidePlaybackMode } from "./playback-decision.resolver";
+import { decidePlaybackMode, type StreamingDecision } from "./playback-decision.resolver";
 import { resolveQualityProfile } from "./quality-profile.resolver";
 import { resolvePlaybackPreferences, selectPreferredAudioStream, selectPreferredSubtitle } from "./stream-preferences.resolver";
 
@@ -58,7 +58,7 @@ export interface PlaybackSelection {
 	videoCodec: string | null;
 	audioStream: (AudioStream & { channels?: number }) | undefined;
 	subtitle: Subtitle | undefined;
-	decision: PlaybackDecision;
+	decision: StreamingDecision;
 	playbackPreferences: ReturnType<typeof resolvePlaybackPreferences>;
 }
 
@@ -137,6 +137,8 @@ export function resolveSessionSelection(input: SessionSelectionInput): PlaybackS
 	const qualityProfile = resolveQualityProfile(capabilitiesQuery.network ?? "wan");
 	const decision = decidePlaybackMode(decisionInfo, decisionCapabilities, effectiveAudioStream?.index, {
 		toneMapAvailable: resolveToneMapConfig().method !== "none",
+		// A profile-level SDR preference is a force too: it hides the client's HDR paths.
+		forceSdr: capabilitiesQuery.forceSdr === true || preferences?.hdrMode === "toneMapToSdr",
 		videoStreamIndex: videoStream?.index,
 		qualityProfile,
 	});

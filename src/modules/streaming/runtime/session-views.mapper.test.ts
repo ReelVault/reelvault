@@ -32,6 +32,21 @@ describe("session diagnostics view", () => {
 		expect(diagnostics.reasons.video).toEqual({ code: "video.bitrate_limit", params: { bitrateKbps: 2500, limitKbps: 2500 } });
 	});
 
+	test("reports the negotiated HDR status instead of inferring it from tone mapping", () => {
+		const session = createSession();
+		session.decision = createMockPlaybackDecision({
+			tonemap: true,
+			reasons: {
+				video: { code: "video.transcode_hdr", params: { hdrStatus: "toneMapped", toneMapped: true } },
+				audio: { code: "audio.copy" },
+			},
+		});
+
+		const diagnostics = buildSessionDiagnostics(session, { hwaccel: SOFTWARE_HWACCEL, toneMapMethod: "none" });
+
+		expect(diagnostics.hdrStatus).toBe("toneMapped");
+	});
+
 	test("reports encode seconds to two decimals and tonemapping as negotiated", () => {
 		const session = createSession();
 		session.transcodePositionMs = 12_345;

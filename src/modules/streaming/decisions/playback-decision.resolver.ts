@@ -9,6 +9,26 @@ const TEN_BIT_PIXEL_FORMAT_REGEX = /(?:10)(?:le|be)$|p010/i;
 const TWELVE_BIT_PIXEL_FORMAT_REGEX = /(?:12)(?:le|be)$|p016/i;
 const HIGH_TEN_H264_PROFILE_REGEX = /high\s*10/i;
 
+export const HDR_STATUS_VALUES = ["toneMapped", "direct", "unsupportedDevice"] as const;
+export type HdrStatus = (typeof HDR_STATUS_VALUES)[number];
+
+export function isHdrStatus(value: unknown): value is HdrStatus {
+	return typeof value === "string" && (HDR_STATUS_VALUES as readonly string[]).includes(value);
+}
+
+/**
+ * `direct` — no HDR transformation (SDR source or untouched HDR passthrough).
+ * `toneMapped` — the device can render HDR but asked for SDR, and a filter runs.
+ * `unsupportedDevice` — the device has no HDR render path, so it receives SDR
+ * (tone-mapped when a filter is available, explicitly uncorrected when not).
+ */
+function resolveHdrStatus(video: VideoVerdict, forceSdr: boolean, tonemap: boolean): HdrStatus {
+	if (!video.isHdr || video.hdrPassthrough) return "direct";
+	if (forceSdr && tonemap) return "toneMapped";
+
+	return "unsupportedDevice";
+}
+
 function buildCodecSet(codecs: readonly string[]): Set<string> {
 	return new Set(codecs.map((codec) => codec.toLowerCase()));
 }
@@ -52,7 +72,7 @@ interface VideoVerdict {
 // qualifies through its HDR10-compatible base layer (smpte2084); profile 5's
 // IPTPQc2 base is unviewable once remux strips the RPU, so it always
 // transcodes no matter what the client reports.
-function judgeVideo(file: MediaFileInfo, videoCodec: string | null, capabilities: ClientCapabilities): VideoVerdict {
+function judgeVideo(file: MediaFileInfo, videoCodec: string | null, capabilities: ClientCapabilities, forceSdr: boolean): VideoVerdict {
 	const videoCodecSet = buildCodecSet(capabilities.videoCodecs);
 	const pixelFormat = file.videoPixelFormat ?? "";
 	const isTwelveBit = TWELVE_BIT_PIXEL_FORMAT_REGEX.test(pixelFormat);
@@ -66,7 +86,8 @@ function judgeVideo(file: MediaFileInfo, videoCodec: string | null, capabilities
 	const hdrLabel = resolveHdrLabel(file.doviProfile, hdrTransfer);
 	const clientHdrTransfers = new Set(capabilities.hdrTransfers ?? []);
 	const passthroughTransfer = resolvePassthroughTransfer(file.doviProfile, hdrTransfer);
-	const hdrPassthrough = isHdr && passthroughTransfer !== null && clientHdrTransfers.has(passthroughTransfer);
+	// A per-session force-SDR request overrides even a probed HDR render path.
+	const hdrPassthrough = isHdr && !forceSdr && passthroughTransfer !== null && clientHdrTransfers.has(passthroughTransfer);
 	const videoOk = (!videoCodec || videoCodecSet.has(videoCodec)) && !bitDepthUnsupported && !isHighTenH264 && (!isHdr || hdrPassthrough);
 
 	return { videoOk, isHdr, hdrTransfer, hdrLabel, hdrPassthrough, isHighTenH264, isTwelveBit, bitDepthUnsupported };
@@ -224,6 +245,8 @@ function planBitrate(
 export interface PlaybackDecisionOptions {
 	/** False when no HDR→SDR tone-mapping filter is usable, so an HDR transcode cannot tone-map. */
 	toneMapAvailable?: boolean;
+	/** Per-session/device request to deliver SDR even when the client probes an HDR render path. */
+	forceSdr?: boolean | undefined;
 	/** Global ffmpeg stream index of the video track the decision was made for. */
 	videoStreamIndex?: number | undefined;
 	/** Network quality profile chosen for this request, including an unconfigured (0 kbps) one. */
@@ -234,6 +257,8 @@ export interface PlaybackDecisionOptions {
 export type StreamingDecision = PlaybackDecision & {
 	readonly videoStreamIndex?: number | undefined;
 	readonly qualityProfile?: NetworkQualityProfile | undefined;
+	/** Mirrored in `reasons.video.params.hdrStatus` so the session response and diagnostics agree. */
+	readonly hdrStatus: HdrStatus;
 };
 
 interface PlanInput {
@@ -251,9 +276,15 @@ interface TranscodeInput extends PlanInput {
 	profileDowngrade: ProfileDowngrade | null;
 	bitrateLimitKbps: number | null;
 	toneMapAvailable: boolean;
+	forceSdr: boolean;
 }
 
-function directStreamDecision({ file, audioStreamIndex, videoCodec, audioCodec, video }: PlanInput): PlaybackDecision {
+/** Puts the negotiated HDR outcome on the video reason so diagnostics can report it verbatim. */
+function withHdrStatus(part: PlaybackReasonPart, hdrStatus: HdrStatus): PlaybackReasonPart {
+	return { ...part, params: { ...part.params, hdrStatus } };
+}
+
+function directStreamDecision({ file, audioStreamIndex, videoCodec, audioCodec, video }: PlanInput): StreamingDecision {
 	const displayVideoCodec = videoCodec ?? "?";
 	const displayAudioCodec = audioCodec ?? "?";
 	const { hdrPassthrough, hdrLabel } = video;
@@ -270,18 +301,22 @@ function directStreamDecision({ file, audioStreamIndex, videoCodec, audioCodec, 
 			? `Remuxing to fMP4 HLS (video:${displayVideoCodec} ${hdrLabel} passthrough + audio:${displayAudioCodec} copied)`
 			: `Remuxing to fMP4 HLS (video:${displayVideoCodec} + audio:${displayAudioCodec} copied)`,
 		reasons: {
-			video: hdrPassthrough
-				? { code: "video.copy_hdr", params: { codec: videoCodec, hdr: hdrLabel } }
-				: { code: "video.copy", params: { codec: videoCodec } },
+			video: withHdrStatus(
+				hdrPassthrough
+					? { code: "video.copy_hdr", params: { codec: videoCodec, hdr: hdrLabel } }
+					: { code: "video.copy", params: { codec: videoCodec } },
+				"direct",
+			),
 			audio: { code: "audio.copy", params: { codec: audioCodec } },
 		},
+		hdrStatus: "direct",
 		formatName: file.formatName,
 		durationSeconds: file.durationSeconds,
 		sourceFps: file.sourceFps,
 	};
 }
 
-function transcodeDecision(input: TranscodeInput): PlaybackDecision {
+function transcodeDecision(input: TranscodeInput): StreamingDecision {
 	const {
 		file,
 		audioStreamIndex,
@@ -294,6 +329,7 @@ function transcodeDecision(input: TranscodeInput): PlaybackDecision {
 		profileDowngrade,
 		bitrateLimitKbps,
 		toneMapAvailable,
+		forceSdr,
 	} = input;
 	const displayVideoCodec = videoCodec ?? "?";
 	const displayAudioCodec = audioCodec ?? "?";
@@ -311,16 +347,20 @@ function transcodeDecision(input: TranscodeInput): PlaybackDecision {
 	}
 	const audioReason = audioTranscode ? `audio:${displayAudioCodec} → AAC` : `audio:${displayAudioCodec} copied`;
 
-	const videoPart: PlaybackReasonPart = videoReasonPart({
-		video,
-		videoTranscode,
-		videoCodec,
-		depth: depthSuffix,
-		videoBitrateKbps,
-		toneMapAvailable: tonemap,
-		profileDowngrade,
-		bitrateLimitKbps,
-	});
+	const hdrStatus = resolveHdrStatus(video, forceSdr, tonemap);
+	const videoPart: PlaybackReasonPart = withHdrStatus(
+		videoReasonPart({
+			video,
+			videoTranscode,
+			videoCodec,
+			depth: depthSuffix,
+			videoBitrateKbps,
+			toneMapAvailable: tonemap,
+			profileDowngrade,
+			bitrateLimitKbps,
+		}),
+		hdrStatus,
+	);
 	const audioReasonPart: PlaybackReasonPart = audioTranscode
 		? { code: "audio.transcode", params: { codec: audioCodec } }
 		: { code: "audio.copy", params: { codec: audioCodec } };
@@ -337,6 +377,7 @@ function transcodeDecision(input: TranscodeInput): PlaybackDecision {
 		audioChannels: file.audioChannels,
 		reason: `${videoReason}; ${audioReason}`,
 		reasons: { video: videoPart, audio: audioReasonPart },
+		hdrStatus,
 		formatName: file.formatName,
 		durationSeconds: file.durationSeconds,
 		sourceFps: file.sourceFps,
@@ -354,11 +395,11 @@ export function decidePlaybackMode(
 	file: MediaFileInfo,
 	capabilities: ClientCapabilities,
 	audioStreamIndex?: number,
-	{ toneMapAvailable = true, videoStreamIndex, qualityProfile }: PlaybackDecisionOptions = {},
+	{ toneMapAvailable = true, forceSdr = false, videoStreamIndex, qualityProfile }: PlaybackDecisionOptions = {},
 ): StreamingDecision {
 	const videoCodec = normalizeCodec(file.videoCodec, VIDEO_CODEC_MAP);
 	const audioCodec = normalizeCodec(file.audioCodec, AUDIO_CODEC_MAP);
-	const video = judgeVideo(file, videoCodec, capabilities);
+	const video = judgeVideo(file, videoCodec, capabilities, forceSdr);
 	const audioOk = !audioCodec || buildCodecSet(capabilities.audioCodecs).has(audioCodec);
 	const audioTranscode = !audioOk;
 
@@ -387,6 +428,7 @@ export function decidePlaybackMode(
 			profileDowngrade,
 			bitrateLimitKbps,
 			toneMapAvailable,
+			forceSdr,
 		});
 	}
 

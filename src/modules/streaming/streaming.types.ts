@@ -1,9 +1,12 @@
-import type { MetadataType, PlaybackDecision, SmartPlaySuggestionSchema } from "@reelvault/sdk/common";
+import type { CreatePlaybackSession, MetadataType, PlaybackDecision, SmartPlaySuggestionSchema } from "@reelvault/sdk/common";
 import type { Static } from "@sinclair/typebox";
 import type { Subprocess } from "bun";
 import type { EpisodeOrdering, NextUpRules, SpecialsPolicy } from "@/config/playback-rules.config";
 import type { NetworkQualityProfile } from "./decisions/quality-profile.resolver";
 import type { SessionAccessInfo } from "./runtime/session-state/session.store";
+
+/** SDK create-session body plus the additive per-device SDR hint accepted locally. */
+export type CreatePlaybackSessionWithHdr = CreatePlaybackSession & { forceSdr?: boolean | undefined };
 
 export interface PlaybackSessionInput {
 	/** Network class stamped from the trusted client IP; drives the quality profile. */
@@ -12,6 +15,8 @@ export interface PlaybackSessionInput {
 	audioCodecs?: string | undefined;
 	maxBitrate?: number | undefined;
 	hdrTransfers?: string | undefined;
+	/** Per-device request to receive SDR even when the client probes an HDR render path. */
+	forceSdr?: boolean | undefined;
 	audioStreamIndex?: number | undefined;
 	audioLanguage?: string | undefined;
 	subtitleLanguage?: string | undefined;

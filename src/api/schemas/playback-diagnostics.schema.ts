@@ -1,11 +1,15 @@
 import { PlaybackDiagnosticsSchema } from "@reelvault/sdk/common";
 import { t } from "elysia";
+import { HdrStatusSchema } from "./playback-session.schema";
 
-/** The source's color range is a server-side field, outside the published diagnostics contract. */
+const SessionSchema = PlaybackDiagnosticsSchema.properties.session.anyOf[0];
+
+/** Server-side fields outside the published diagnostics contract: color range and negotiated HDR status. */
 export const PlaybackDiagnosticsWithColorRangeSchema = t.Object({
 	...PlaybackDiagnosticsSchema.properties,
 	source: t.Object({
 		...PlaybackDiagnosticsSchema.properties.source.properties,
 		colorRange: t.Union([t.String(), t.Null()]),
 	}),
+	session: t.Union([t.Object({ ...SessionSchema.properties, hdrStatus: HdrStatusSchema }), t.Null()]),
 });

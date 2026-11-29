@@ -1,7 +1,7 @@
-import { type CreatePlaybackSession, DEFAULT_BROWSER_CAPABILITIES } from "@reelvault/sdk/common";
+import { DEFAULT_BROWSER_CAPABILITIES } from "@reelvault/sdk/common";
 import { HDR_TRANSFER_ALLOWLIST } from "@/modules/streaming/decisions/codec-maps.constants";
 import type { NetworkQualityProfile } from "@/modules/streaming/decisions/quality-profile.resolver";
-import type { PlaybackSessionInput } from "@/modules/streaming/streaming.types";
+import type { CreatePlaybackSessionWithHdr, PlaybackSessionInput } from "@/modules/streaming/streaming.types";
 import { normalizeStringList } from "@/modules/streaming/utils/string-list.utils";
 import { DomainError } from "@/utils/domain.errors";
 
@@ -40,13 +40,14 @@ export function parseCapabilities(query: {
 	};
 }
 
-export function toPlaybackSessionInput(body: CreatePlaybackSession, network?: NetworkQualityProfile): PlaybackSessionInput {
+export function toPlaybackSessionInput(body: CreatePlaybackSessionWithHdr, network?: NetworkQualityProfile): PlaybackSessionInput {
 	return {
 		network,
 		videoCodecs: body.videoCodecs?.join(","),
 		audioCodecs: body.audioCodecs?.join(","),
 		maxBitrate: body.maxBitrate ?? undefined,
 		hdrTransfers: body.hdrTransfers?.join(","),
+		forceSdr: body.forceSdr ?? undefined,
 		audioStreamIndex: body.audioStreamIndex ?? undefined,
 		audioLanguage: body.audioLanguage ?? undefined,
 		subtitleLanguage: body.subtitleLanguage ?? undefined,

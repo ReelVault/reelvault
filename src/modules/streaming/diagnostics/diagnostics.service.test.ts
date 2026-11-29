@@ -89,6 +89,7 @@ async function createService(
 						audioEncoder: "copy",
 						tonemapped: true,
 						toneMapMethod: "zscale",
+						hdrStatus: "direct",
 						reasons: { video: { code: "codec" }, audio: { code: "direct" } },
 						targetVideoBitrateKbps: 8000,
 						hwaccel: "none",

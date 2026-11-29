@@ -173,6 +173,7 @@ function stubCreatedSession(): void {
 				mode: "direct-stream",
 				sessionId: "session-1",
 				reasons: { video: { code: "direct" }, audio: { code: "direct" } },
+				hdrStatus: "direct",
 				audioStreamIndex: null,
 				subtitleLanguage: null,
 				subtitlesEnabled: false,

@@ -3,11 +3,11 @@ import { fingerprintPlaybackSession, PlaybackSessionIdempotencyRegistry } from "
 
 describe("PlaybackSessionIdempotencyRegistry", () => {
 	test("normalizes the media id case and the codec lists before fingerprinting", () => {
-		// The fingerprint is "<media file id>|<video codecs>|<audio codecs>|<hdr transfers>|<max bitrate>|
+		// The fingerprint is "<media file id>|<video codecs>|<audio codecs>|<hdr transfers>|<force sdr>|<max bitrate>|
 		// <audio stream index>|<audio language>|<subtitle language>|<subtitles enabled>|<forced subtitles only>",
 		// with the ids lowercased and the codec and HDR lists trimmed, deduped and sorted.
 		expect(fingerprintPlaybackSession({ mediaFileId: "Media-1", videoCodecs: ["AV1", " h264", "av1"], audioCodecs: ["AAC"] })).toBe(
-			"media-1|av1,h264|aac|||||||",
+			"media-1|av1,h264|aac||||||||",
 		);
 	});
 
@@ -18,6 +18,16 @@ describe("PlaybackSessionIdempotencyRegistry", () => {
 		expect(() =>
 			registry.execute("profile-1", "key-hdr", { mediaFileId: "file-1", hdrTransfers: ["arib-std-b67"] }, async () => "session-2"),
 		).toThrow(expect.objectContaining({ category: "conflict", code: "stream.idempotency_conflict" }));
+		await expect(first).resolves.toBe("session-1");
+	});
+
+	test("rejects a retry that flips the force-SDR hint", async () => {
+		const registry = new PlaybackSessionIdempotencyRegistry();
+		const first = registry.execute("profile-1", "key-sdr", { mediaFileId: "file-1", forceSdr: true }, async () => "session-1");
+
+		expect(() => registry.execute("profile-1", "key-sdr", { mediaFileId: "file-1", forceSdr: false }, async () => "session-2")).toThrow(
+			expect.objectContaining({ category: "conflict", code: "stream.idempotency_conflict" }),
+		);
 		await expect(first).resolves.toBe("session-1");
 	});
 

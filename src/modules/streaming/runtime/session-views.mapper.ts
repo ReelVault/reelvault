@@ -2,6 +2,7 @@ import type { PlaybackMode, SessionLifecycleState, StreamingSession } from "@ree
 import type { DetectedHwaccel } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import type { ToneMappingMethod } from "@/integrations/ffmpeg/capabilities/tone-mapping.resolver";
 import { getEffectiveHwaccel, getToneMappingMethod } from "@/integrations/ffmpeg/ffmpeg.capabilities";
+import { type HdrStatus, isHdrStatus } from "@/modules/streaming/decisions/playback-decision.resolver";
 import { resolveStreamEncoders } from "@/modules/streaming/diagnostics/encoder-map.resolver";
 import { serializeDate } from "@/utils/time.utils";
 
@@ -30,6 +31,8 @@ export interface ProfileSessionView {
 export function buildSessionDiagnostics(session: StreamingSession, environment: StreamEnvironment | undefined) {
 	const effectiveHw = environment?.hwaccel ?? getEffectiveHwaccel();
 	const { videoEncoder, audioEncoder } = resolveStreamEncoders(session.decision, effectiveHw);
+	const reportedHdr = session.decision.reasons?.video.params?.hdrStatus;
+	const hdrStatus: HdrStatus = isHdrStatus(reportedHdr) ? reportedHdr : "direct";
 
 	return {
 		mode: session.mode,
@@ -42,6 +45,7 @@ export function buildSessionDiagnostics(session: StreamingSession, environment: 
 		hwaccel: effectiveHw.type,
 		tonemapped: session.decision.tonemap ?? false,
 		toneMapMethod: environment?.toneMapMethod ?? getToneMappingMethod(),
+		hdrStatus,
 		reasons: session.decision.reasons ?? { video: { code: "unknown" }, audio: { code: "unknown" } },
 		audioStreamIndex: session.decision.audioStreamIndex,
 		startTime: session.startTime,
