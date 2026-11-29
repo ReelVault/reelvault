@@ -13,6 +13,8 @@ export interface AdminAuditContext {
 	permissions?: readonly Permission[] | undefined;
 	requestId?: string | undefined;
 	headers?: Headers | undefined;
+	/** Set when a plugin capability performs the write; flattened into the audit's resource name. */
+	sourcePluginId?: string | undefined;
 }
 
 /** One audited change with the context of the caller. */

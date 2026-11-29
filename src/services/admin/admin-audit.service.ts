@@ -45,12 +45,14 @@ type AdminAuditRow = Awaited<ReturnType<AdminAuditRepository["findMany"]>>["data
 function toAuditInsert(record: AdminAuditRecord): AdminAuditInsert {
 	const context = record.context;
 
+	const pluginName = context?.sourcePluginId ? `plugin:${context.sourcePluginId}` : undefined;
+
 	return {
 		action: record.action,
 		resourceType: record.resourceType,
 		resourceId: record.resourceId,
-		resourceName: record.resourceName,
-		summary: record.summary,
+		resourceName: pluginName ?? record.resourceName,
+		summary: pluginName ?? record.summary,
 		before: record.before,
 		after: record.after,
 		actorUserId: context?.actorUserId,

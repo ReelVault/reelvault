@@ -20,6 +20,7 @@ import { streamingManager } from "@/modules/streaming/runtime/streaming.manager"
 import { createProvider, createSubtitleProvider } from "@/plugins/lifecycle/plugin-entities.fixture";
 import { dispatchNotificationToChannels, registerNotificationChannel } from "@/plugins/runtime/notification-channel.registry";
 import type { PluginHookName } from "@/system/extensions/plugin.hooks";
+import { pluginWriteBus } from "@/system/extensions/plugin.write";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertUsers, selectNotifications } from "../../../../tests/helpers/rows.fixture";
@@ -40,6 +41,10 @@ class ScopeSpy implements PluginScopeApi {
 
 	declarePlaybackCapability(): void {
 		this.capabilities.add("playbackAuthorize");
+	}
+
+	declareCapability(name: PluginCapabilityName): void {
+		this.capabilities.add(name);
 	}
 
 	hasCapability(name: PluginCapabilityName): boolean {
@@ -159,6 +164,7 @@ function useHostFixtures(): void {
 
 	afterEach(() => {
 		scope.cleanupNotificationChannels();
+		pluginWriteBus.offPlugin("org.reelvault.hosted");
 		for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
 	});
 }
@@ -273,6 +279,38 @@ describe("createPluginHost", () => {
 			code: "download.unsupported_protocol",
 		});
 		expect(scope.used).toEqual(["httpFetch"]);
+	});
+});
+
+describe("plugin write host capabilities", () => {
+	useHostFixtures();
+
+	test("write slots are absent when the manifest does not declare them", () => {
+		expect(Object.keys(host.metadataWrite ?? {})).toEqual([]);
+		expect(Object.keys(host.mediaWrite ?? {})).toEqual([]);
+	});
+
+	test("declared write capabilities expose their host methods", () => {
+		scope.declareCapability("metadataWrite");
+		scope.declareCapability("mediaWrite");
+		const writeHost = makeHost(scope);
+
+		expect(Object.keys(writeHost.metadataWrite ?? {})).toEqual(["update", "setUserRating", "setTags", "setWatched"]);
+		expect(Object.keys(writeHost.mediaWrite ?? {})).toEqual(["move", "rename", "delete"]);
+	});
+
+	test("disabling a plugin unregisters its write slots", async () => {
+		scope.declareCapability("metadataWrite");
+		scope.declareCapability("mediaWrite");
+		const writeHost = makeHost(scope);
+		pluginWriteBus.offPlugin("org.reelvault.hosted");
+
+		await expect(writeHost.metadataWrite?.setTags("meta-1", ["tag"])).rejects.toMatchObject({
+			code: "plugin.write_unavailable",
+		});
+		await expect(writeHost.mediaWrite?.rename("file-1", "renamed.mkv")).rejects.toMatchObject({
+			code: "plugin.write_unavailable",
+		});
 	});
 });
 

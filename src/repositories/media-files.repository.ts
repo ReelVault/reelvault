@@ -55,6 +55,7 @@ import {
 	replaceTechnicalData,
 	setDefault,
 	updateAndRead,
+	updatePaths,
 } from "./media-files/writes.writer";
 
 export type { PlaybackContext } from "./media-files/playback-context.reader";
@@ -77,6 +78,7 @@ const overrides = {
 	findPage,
 	findByIdForRead,
 	updateAndRead,
+	updatePaths,
 	deleteAndGetCleanup,
 	reassign,
 	findIdByFilePath,

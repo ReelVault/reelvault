@@ -1,5 +1,5 @@
 import type { CreateWatchedHistory } from "@reelvault/sdk/common";
-import { and, eq, gte, lt } from "drizzle-orm";
+import { and, eq, gte, inArray, lt } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -96,6 +96,18 @@ export async function deleteViewing(profileId: string, historyId: string): Promi
 	});
 
 	return rows.length > 0;
+}
+
+/** Deletes every listed viewing of a profile in one statement, for bulk title unwatch. */
+export async function deleteViewings(profileId: string, historyIds: readonly string[], tx?: DatabaseTransaction): Promise<number> {
+	if (historyIds.length === 0) return 0;
+
+	const rows = await watchedHistory.deleteReturning({
+		where: and(eq(schema.watchedHistory.profileId, profileId), inArray(schema.watchedHistory.id, [...historyIds])),
+		tx,
+	});
+
+	return rows.length;
 }
 
 /** Records many plays that end now in one insert (bulk "mark watched"). */

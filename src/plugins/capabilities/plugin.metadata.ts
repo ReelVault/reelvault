@@ -24,6 +24,8 @@ export const pluginMetadataService = {
 			tagline: metadata.tagline ?? undefined,
 			releaseDate: metadata.releaseDate,
 			status: metadata.status ?? undefined,
+			// The catalog stores the content rating in its free-text status field.
+			contentRating: metadata.status ?? undefined,
 			externalIds: metadata.providers.map((provider) => ({
 				providerId: provider.name,
 				entityType: metadata.type,

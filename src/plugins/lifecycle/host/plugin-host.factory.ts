@@ -7,11 +7,14 @@ import { pluginFfmpegService } from "@/plugins/capabilities/plugin.ffmpeg";
 import { guardedPluginFetch } from "@/plugins/capabilities/plugin.http";
 import { pluginMarkersService } from "@/plugins/capabilities/plugin.markers";
 import { pluginMediaService } from "@/plugins/capabilities/plugin.media";
+import { pluginMediaWriteService } from "@/plugins/capabilities/plugin.media-write";
 import { pluginMetadataService } from "@/plugins/capabilities/plugin.metadata";
+import { pluginMetadataWriteService } from "@/plugins/capabilities/plugin.metadata-write";
 import { pluginStorageService } from "@/plugins/capabilities/plugin.storage";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { notificationsService } from "@/services/notifications/notifications.service";
 import { PLUGIN_HOOK_NAMES } from "@/system/extensions/plugin.hooks";
+import { pluginWriteBus } from "@/system/extensions/plugin.write";
 import { pickDefined } from "@/utils/type.utils";
 import type { PluginScopeApi } from "./plugin.scope";
 
@@ -48,6 +51,64 @@ function buildMetadataCapability(scope: PluginScopeApi): PluginHost["metadata"] 
 			withCapability(scope, "metadataRead", () => pluginMetadataService.findByExternalId(providerId, externalId, type)),
 		findManyByExternalIds: async (providerId, externalIds, type) =>
 			withCapability(scope, "metadataRead", () => pluginMetadataService.findManyByExternalIds(providerId, externalIds, type)),
+	};
+}
+
+function buildMetadataWriteCapability(pluginId: string, scope: PluginScopeApi): PluginHost["metadataWrite"] {
+	if (!scope.hasCapability("metadataWrite")) return undefined;
+
+	pluginWriteBus.register(pluginId, ["metadataWrite"]);
+	const gate = () => {
+		scope.useCapability("metadataWrite");
+		pluginWriteBus.assertActive(pluginId, "metadataWrite");
+	};
+
+	return {
+		update: async (metadataId, patch) => {
+			gate();
+
+			return await pluginMetadataWriteService.update(pluginId, metadataId, patch);
+		},
+		setUserRating: async (update) => {
+			gate();
+			await pluginMetadataWriteService.setUserRating(pluginId, update);
+		},
+		setTags: async (metadataId, tags) => {
+			gate();
+			await pluginMetadataWriteService.setTags(pluginId, metadataId, tags);
+		},
+		setWatched: async (update) => {
+			gate();
+			await pluginMetadataWriteService.setWatched(pluginId, update);
+		},
+	};
+}
+
+function buildMediaWriteCapability(pluginId: string, scope: PluginScopeApi): PluginHost["mediaWrite"] {
+	if (!scope.hasCapability("mediaWrite")) return undefined;
+
+	pluginWriteBus.register(pluginId, ["mediaWrite"]);
+	const gate = () => {
+		scope.useCapability("mediaWrite");
+		pluginWriteBus.assertActive(pluginId, "mediaWrite");
+	};
+
+	return {
+		move: async (mediaFileId, targetDirectory) => {
+			gate();
+
+			return await pluginMediaWriteService.move(pluginId, mediaFileId, targetDirectory);
+		},
+		rename: async (mediaFileId, fileName) => {
+			gate();
+
+			return await pluginMediaWriteService.rename(pluginId, mediaFileId, fileName);
+		},
+		delete: async (mediaFileId, options) => {
+			gate();
+
+			return await pluginMediaWriteService.delete(pluginId, mediaFileId, options);
+		},
 	};
 }
 
@@ -258,7 +319,9 @@ export function createPluginHost(
 		logger,
 		config,
 		media: buildMediaCapability(scope),
+		mediaWrite: buildMediaWriteCapability(pluginId, scope),
 		metadata: buildMetadataCapability(scope),
+		metadataWrite: buildMetadataWriteCapability(pluginId, scope),
 		artifacts: buildArtifactsCapability(pluginId, scope),
 		ffmpeg: buildFfmpegCapability(scope),
 		providers: buildProvidersCapability(scope),

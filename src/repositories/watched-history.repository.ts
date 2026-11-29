@@ -3,6 +3,7 @@ import {
 	clearForProfile,
 	countAll,
 	deleteViewing,
+	deleteViewings,
 	isWatched,
 	pruneOlderThan,
 	recordPlay,
@@ -11,6 +12,7 @@ import {
 } from "./watched-history/history.repository";
 import { findInsightAggregates, findInsightRelations } from "./watched-history/insights.reader";
 import { findWatchedPage } from "./watched-history/listing.reader";
+import { findViewingsForTitle } from "./watched-history/title-history.reader";
 
 export const watchedHistoryRepository = {
 	countAll,
@@ -30,6 +32,10 @@ export const watchedHistoryRepository = {
 	recordViewing,
 	/** Deletes one of the profile's own viewing rows. */
 	deleteViewing,
+	/** Deletes every listed viewing of one profile in one statement. */
+	deleteViewings,
+	/** Every viewing of one title by the profile, for a title-wide unwatch. */
+	findViewingsForTitle,
 	clearForProfile,
 	pruneOlderThan,
 };

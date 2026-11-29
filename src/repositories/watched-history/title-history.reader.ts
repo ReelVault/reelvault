@@ -45,6 +45,25 @@ export async function findMediaFileForTitle(
 	return row;
 }
 
+/** Every viewing of a title by one profile, for clearing the whole watched state. */
+export async function findViewingsForTitle(
+	profileId: string,
+	metadataId: string,
+): Promise<Array<{ id: string; mediaFileId: string; watchedAt: Date; durationWatched: number | null; isFullWatch: boolean }>> {
+	return await databaseFactory
+		.getClient()
+		.select({
+			id: schema.watchedHistory.id,
+			mediaFileId: schema.watchedHistory.mediaFileId,
+			watchedAt: schema.watchedHistory.watchedAt,
+			durationWatched: schema.watchedHistory.durationWatched,
+			isFullWatch: schema.watchedHistory.isFullWatch,
+		})
+		.from(schema.watchedHistory)
+		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.watchedHistory.mediaFileId))
+		.where(and(eq(schema.watchedHistory.profileId, profileId), eq(schema.mediaFiles.metadataId, metadataId)));
+}
+
 /** A viewing row owned by the profile and attached to this title, for scoped removal. */
 export async function findViewingForTitle(
 	profileId: string,

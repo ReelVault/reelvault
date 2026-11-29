@@ -205,6 +205,17 @@ class MetadataPersistenceRepository {
 		await metadataRepository.linkProviders(metadataId, type, [{ name: providerName, externalId }]);
 	}
 
+	/** Replaces a title's whole tag (keyword) set with plain local names, in one transaction. */
+	async replaceKeywords(metadataId: string, names: readonly string[], tx?: DatabaseTransaction): Promise<void> {
+		await runInTransaction(tx, async (runTx) => {
+			await metadataRepository.deleteKeywords({ where: eq(schema.metadataKeywords.metadataId, metadataId), tx: runTx });
+			for (const name of names) {
+				const keyword = await keywordsRepository.findOrCreateByName({ name, values: { name }, tx: runTx });
+				if (keyword) await metadataRepository.insertKeywords({ values: [{ metadataId, keywordId: keyword.id }], tx: runTx });
+			}
+		});
+	}
+
 	async createSeasonAndEpisode({
 		metadataId,
 		metadataStableKey,

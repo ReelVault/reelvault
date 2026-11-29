@@ -26,6 +26,7 @@ import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { type ErasedPluginHandler, pluginEventBus } from "@/system/extensions/plugin.events";
 import { type PluginCandidateHook, type PluginHookName, pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
+import { pluginWriteBus } from "@/system/extensions/plugin.write";
 import { DomainError, errorMessage } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
@@ -330,6 +331,7 @@ export class PluginScope {
 
 	async cleanup(): Promise<void> {
 		for (const unsubscribe of this.unsubscribers.toReversed()) unsubscribe();
+		if (this.pluginId) pluginWriteBus.offPlugin(this.pluginId);
 
 		await removePluginRuntime(this.runtimeDirectory);
 		this.runtimeDirectory = undefined;

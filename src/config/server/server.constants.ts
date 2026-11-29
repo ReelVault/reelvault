@@ -263,6 +263,8 @@ export const serverConstants = {
 			hookTimeoutMs: 5_000,
 			/** Plugin HTTP route handlers run arbitrary code; the request must still answer. */
 			routeTimeoutMs: 30_000,
+			/** Metadata and media writes go through core services; one must not hold a caller forever. */
+			writeTimeoutMs: 10_000,
 		},
 		// Per-plugin flood guard for the notifications capability — a buggy plugin
 		// must not bury the user's notification feed (0 would disable creation).

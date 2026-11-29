@@ -60,6 +60,12 @@ export async function updateAndRead<F extends string>(mediaFileId: string, body:
 	return await findByPrimaryId({ primaryId: mediaFileId, fields });
 }
 
+/** Points one media file row at a new path after a host-authorized move or rename. */
+export async function updatePaths(mediaFileId: string, filePath: string, fileName: string): Promise<void> {
+	await mediaFiles.update({ primaryId: mediaFileId, values: { filePath, fileName } });
+	forgetStreamingDurations([mediaFileId]);
+}
+
 /** Deletes the media file rows matching `where`, subtracts them from the library and catalog stats, and returns them. */
 export async function removeMediaFileRows(
 	where: SQL | undefined,

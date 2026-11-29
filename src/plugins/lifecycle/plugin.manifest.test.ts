@@ -41,6 +41,13 @@ describe("plugin manifest", () => {
 		expect(resolvePluginEntry("/plugins/example", validManifest)).toBe("/plugins/example/dist/index.js");
 	});
 
+	it("accepts the metadata and media write capabilities in a manifest", () => {
+		const manifest = { ...validManifest, capabilities: ["metadataWrite", "mediaWrite"] };
+
+		validatePluginManifest(manifest);
+		expect(manifest.capabilities).toEqual(["metadataWrite", "mediaWrite"]);
+	});
+
 	it("rejects a manifest that declares an unsupported capability", () => {
 		expect(() => validatePluginManifest({ ...validManifest, capabilities: ["rawDatabase"] })).toThrow(
 			expect.objectContaining({

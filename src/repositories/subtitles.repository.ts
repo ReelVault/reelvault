@@ -2,7 +2,6 @@ import type {
 	CreateSubtitleRequest,
 	PaginatedResponse,
 	PaginationQuery,
-	SelectFields,
 	SubtitleEntity,
 	SubtitleFilters,
 	SubtitleSorting,

@@ -86,6 +86,7 @@ interface TitleHistoryService extends SafeExecuteContext {
 		profileId: string | undefined,
 		context?: AdminAuditContext,
 	): Promise<{ success: true }>;
+	clearViewings(metadataId: string, profileId: string | undefined, context?: AdminAuditContext): Promise<{ removed: number }>;
 }
 
 export const titleHistoryService: TitleHistoryService = {
@@ -196,6 +197,39 @@ export const titleHistoryService: TitleHistoryService = {
 			invalidateProfileCaches(profileId);
 
 			return { success: true };
+		});
+	},
+
+	/** Marks a title unwatched for the profile by removing every viewing row it holds. */
+	async clearViewings(metadataId, profileId, context) {
+		return await runSafely(titleHistoryService, "clearViewings", async () => {
+			assertProfileId(profileId);
+			if (!(await titleExists(metadataId))) throw titleNotFound(metadataId);
+
+			const rows = await watchedHistoryRepository.findViewingsForTitle(profileId, metadataId);
+			await watchedHistoryRepository.deleteViewings(
+				profileId,
+				rows.map((row) => row.id),
+			);
+			recordAuditSafe(
+				{
+					action: "delete",
+					resourceType: "watched_history",
+					resourceId: metadataId,
+					before: rows.map((row) => ({
+						id: row.id,
+						mediaFileId: row.mediaFileId,
+						watchedAt: row.watchedAt.toISOString(),
+						durationWatched: row.durationWatched,
+						isFullWatch: row.isFullWatch,
+					})),
+					context,
+				},
+				titleHistoryService.logger,
+			);
+			invalidateProfileCaches(profileId);
+
+			return { removed: rows.length };
 		});
 	},
 };

@@ -2,6 +2,7 @@ import { linkProvider, rematch } from "./providers/provider-link.service";
 import { getImageOptions, refreshImages, refreshImagesMany, selectImage, uploadImage } from "./records/images.service";
 import { getAll, getById, getDetailsView, getFacets, getRootsById, getSimilar, getStatuses, searchGlobal } from "./records/reads.reader";
 import { deleteMany, deleteOne, deleteOrphans } from "./records/remove.service";
+import { setTags } from "./records/tags.writer";
 import { create, mergeMetadata, update } from "./records/writes.writer";
 
 /**
@@ -24,6 +25,8 @@ export const metadataService = {
 	getDetailsView,
 	create,
 	update,
+	/** Replaces a title's complete tag (keyword) set with normalized names. */
+	setTags,
 	rematch,
 	/** Links one more provider and re-aggregates by priority; unlike `rematch`, the primary provider stays. */
 	linkProvider,
