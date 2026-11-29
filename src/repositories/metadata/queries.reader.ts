@@ -57,6 +57,18 @@ import {
 	preparedFindRootsById,
 } from "./shared.utils";
 
+/** The host-owned content rating of one title; `undefined` when the id is gone. */
+export async function findContentRating(metadataId: string): Promise<string | null | undefined> {
+	const [row] = await databaseFactory
+		.getClient()
+		.select({ contentRating: schema.metadata.contentRating })
+		.from(schema.metadata)
+		.where(eq(schema.metadata.id, metadataId))
+		.limit(1);
+
+	return row?.contentRating;
+}
+
 /** Distinct non-empty `status` values in the catalog, sorted, for the status filter. */
 export async function findDistinctStatuses(): Promise<string[]> {
 	const rows = await databaseFactory

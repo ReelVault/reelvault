@@ -29,6 +29,8 @@ export const metadata = sqliteTable(
 		originalTitle: text("original_title"),
 		overview: text("overview"),
 		tagline: text("tagline"),
+		/** Content/advisory rating (e.g. `TV-MA`), distinct from the provider's release `status`. */
+		contentRating: text("content_rating"),
 
 		type: text("type", { enum: ["movie", "tv_show"] }).notNull(),
 		status: text("status"),

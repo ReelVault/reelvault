@@ -248,3 +248,35 @@ test("includeDismissed=false keeps the default continue watching set", async () 
 	expect(body.data).toHaveLength(1);
 	expect(body.data[0]).toMatchObject({ metadata: { id: "meta-default" }, pinned: false });
 });
+
+test("GET /me/ratings exposes the exact 0-10 value additively", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await insertMovieMediaFile(client(), "/media/rated.mkv", "meta-rated");
+	await client().insert(schema.userRatings).values({ profileId: "profile-1", metadataId: "meta-rated", rating: 2, ratingValue: 8.5 });
+
+	const response = await app.handle(
+		new Request("http://localhost/me/ratings", { headers: { authorization: "Bearer test", "x-profile-id": "profile-1" } }),
+	);
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { data: Array<{ metadataId: string; rating: number; ratingValue: number | null }> };
+	expect(body.data).toMatchObject([{ metadataId: "meta-rated", rating: 2, ratingValue: 8.5 }]);
+});
+
+test("GET /me/playback-progress exposes the title's exact rating value additively", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await insertMovieMediaFile(client(), "/media/rated-progress.mkv", "meta-rated-progress");
+	await client()
+		.insert(schema.userRatings)
+		.values({ profileId: "profile-1", metadataId: "meta-rated-progress", rating: 1, ratingValue: 6.25 });
+
+	const response = await app.handle(
+		new Request("http://localhost/me/playback-progress/meta-rated-progress", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { ratingValue: number | null };
+	expect(body.ratingValue).toBe(6.25);
+});

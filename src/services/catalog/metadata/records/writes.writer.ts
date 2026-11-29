@@ -37,9 +37,12 @@ export async function create<F extends string>(
 	});
 }
 
+/** `contentRating` is written by the plugin host; the SDK update contract does not carry it yet. */
+export type MetadataUpdateBody = UpdateMetadata & { contentRating?: string | null | undefined };
+
 export async function update<F extends string>(
 	metadataId: string,
-	body: UpdateMetadata,
+	body: MetadataUpdateBody,
 	query?: FieldsQuery<F>,
 	context?: AdminAuditContext,
 ): Promise<SelectFields<MetadataWithRelation, F>> {

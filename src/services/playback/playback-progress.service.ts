@@ -36,6 +36,7 @@ import { invalidateProfileResponseBodies } from "@/utils/response-body.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { buildContinueWatching, type ContinueWatchingCard, type ContinueWatchingQuery } from "./continue-watching.builder";
 import { resolveEpisodeOrdering } from "./episode-order";
+import { loadMetadataState } from "./metadata-state-rating.utils";
 import { isNextUpRejected } from "./next-up-rules.policy";
 import { computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
 import { PlaybackProgressPublisher } from "./playback-progress.publisher";
@@ -482,12 +483,10 @@ class PlaybackProgressService {
 		});
 	}
 
-	async getPlaybackProgress(metadataId: string, profileId?: string): Promise<MetadataPlaybackProgress> {
-		return await runSafely(this, "getPlaybackProgress", async () => {
-			const data = await this.loadProgressAndSmartPlayData(metadataId, profileId);
-
-			return computePlaybackProgress(data);
-		});
+	async getPlaybackProgress(metadataId: string, profileId?: string) {
+		return await runSafely(this, "getPlaybackProgress", () =>
+			loadMetadataState(metadataId, profileId, () => this.loadProgressAndSmartPlayData(metadataId, profileId)),
+		);
 	}
 
 	async getContinueWatching(profileId?: string, limit = 12, query: ContinueWatchingQuery = {}): Promise<{ data: ContinueWatchingCard[] }> {

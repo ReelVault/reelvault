@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "26c109dc-5cdd-4768-9471-a67e66843e9c",
+	"id": "e9e650c5-44cb-4c07-a02e-4c0b2fdb8d38",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -3224,6 +3224,16 @@
 		},
 		{
 			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "content_rating",
+			"entityType": "columns",
+			"table": "metadata"
+		},
+		{
+			"type": "text",
 			"notNull": true,
 			"autoincrement": false,
 			"default": null,
@@ -5629,6 +5639,16 @@
 			"default": null,
 			"generated": null,
 			"name": "rating",
+			"entityType": "columns",
+			"table": "user_ratings"
+		},
+		{
+			"type": "real",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "rating_value",
 			"entityType": "columns",
 			"table": "user_ratings"
 		},

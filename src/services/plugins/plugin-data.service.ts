@@ -51,6 +51,7 @@ export const pluginMediaData = {
 
 export const pluginMetadataData = {
 	findById: <F extends string>(params: PrimaryIdReadParams<F>) => metadataRepository.findById(params),
+	findContentRating: (metadataId: string) => metadataRepository.findContentRating(metadataId),
 	findByProviderExternalIds: (...args: Parameters<typeof metadataRepository.findByProviderExternalIds>) =>
 		metadataRepository.findByProviderExternalIds(...args),
 };

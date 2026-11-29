@@ -1,9 +1,10 @@
-import type { MetadataItem, UpdateMetadata } from "@reelvault/sdk/common";
+import type { MetadataItem } from "@reelvault/sdk/common";
 import type { PluginMetadataPatch, PluginUserRatingUpdate, PluginWatchedUpdate } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
+import type { MetadataUpdateBody } from "@/services/catalog/metadata/records/writes.writer";
 import { titleHistoryService } from "@/services/users/title-history.service";
 import { userRatingsService } from "@/services/users/user-ratings.service";
 import { watchedHistoryService } from "@/services/users/watched-history.service";
@@ -63,8 +64,8 @@ function nullableText(value: unknown): string | null {
 /**
  * Validates the six-field patch allow-list and delegates to the same metadata
  * service an admin edit uses, so hooks, cache invalidation and audit are shared.
- * `contentRating` maps to the catalog's free-text status field — there is no
- * separate content-rating column and no migration is part of this change.
+ * `contentRating` is stored in its own column, independent of the provider's
+ * release `status`.
  */
 async function updateMetadata(pluginId: string, metadataId: string, patch: PluginMetadataPatch): Promise<MetadataItem> {
 	return await timeBoxed(async () => {
@@ -72,7 +73,7 @@ async function updateMetadata(pluginId: string, metadataId: string, patch: Plugi
 		const keys = Object.keys(safe);
 		if (keys.length === 0) throw invalid("plugin.metadata.patch_empty");
 
-		const body: UpdateMetadata = {};
+		const body: MetadataUpdateBody = {};
 		for (const key of keys) {
 			if (!PATCH_KEYS.has(key)) throw invalid("plugin.metadata.patch_field_invalid");
 			const value = (safe as Record<string, unknown>)[key];
@@ -95,7 +96,7 @@ async function updateMetadata(pluginId: string, metadataId: string, patch: Plugi
 					body.tagline = nullableText(value);
 					break;
 				case "contentRating":
-					body.status = nullableText(value);
+					body.contentRating = nullableText(value);
 					break;
 				default:
 					throw invalid("plugin.metadata.patch_field_invalid");
@@ -105,7 +106,7 @@ async function updateMetadata(pluginId: string, metadataId: string, patch: Plugi
 		await metadataService.update(
 			requireId(metadataId),
 			body,
-			{ fields: "id,title,originalTitle,overview,tagline,releaseDate,status" },
+			{ fields: "id,title,originalTitle,overview,tagline,releaseDate,contentRating" },
 			context(pluginId),
 		);
 
@@ -117,10 +118,10 @@ async function updateMetadata(pluginId: string, metadataId: string, patch: Plugi
 	});
 }
 
-/** Converts the SDK's 0–10 scale onto the server's existing profile rating scale. */
-function toStoredRating(rating: number): 0 | 1 | 2 {
-	if (rating <= 0) return 0;
-	if (rating < 5) return 1;
+/** Buckets the exact 0–10 value onto the existing profile like/dislike scale. */
+function toRatingBucket(rating: number): 0 | 1 | 2 {
+	if (rating < 4) return 0;
+	if (rating < 7) return 1;
 
 	return 2;
 }
@@ -136,14 +137,14 @@ async function setUserRating(pluginId: string, input: PluginUserRatingUpdate): P
 		}
 
 		if (rating === null) await userRatingsService.delete(metadataId, profileId);
-		else await userRatingsService.rate({ metadataId, rating: toStoredRating(rating) }, profileId);
+		else await userRatingsService.rate({ metadataId, rating: toRatingBucket(rating), ratingValue: rating }, profileId);
 
 		recordAuditSafe(
 			{
 				action: "update",
 				resourceType: "user_rating",
 				resourceId: metadataId,
-				after: { metadataId, profileId, rating },
+				after: { metadataId, profileId, rating: rating === null ? null : toRatingBucket(rating), ratingValue: rating },
 				context: context(pluginId),
 			},
 			logger,

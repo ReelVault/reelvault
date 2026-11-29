@@ -47,6 +47,19 @@ describe("pluginMetadataService.get", () => {
 		);
 	});
 
+	test("reads the content rating from its own column, separately from status", async () => {
+		const client = db.client();
+		await insertMovieMediaFile(client, "/media/movie.mkv", "meta-1");
+		await client
+			.update(schema.metadata)
+			.set({ contentRating: "TV-MA", status: "Returning Series" })
+			.where(eq(schema.metadata.id, "meta-1"));
+
+		const result = await pluginMetadataService.get("meta-1");
+
+		expect(result).toMatchObject({ contentRating: "TV-MA", status: "Returning Series" });
+	});
+
 	test("preserves empty provider strings instead of dropping them", async () => {
 		const client = db.client();
 		await insertMovieMediaFile(client, "/media/movie.mkv", "meta-1");

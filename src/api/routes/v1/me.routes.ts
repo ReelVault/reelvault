@@ -65,6 +65,13 @@ import { MAX_STATUSES_IDS, watchlistService } from "@/services/users/watchlist.s
 import { splitCommaList } from "@/utils/array.utils";
 import { DomainError } from "@/utils/domain.errors";
 
+/** Additive fields served before the SDK contract carries them. */
+const UserRatingWithValueSchema = t.Composite([UserRatingSchema, t.Object({ ratingValue: t.Optional(t.Nullable(t.Number())) })]);
+const MetadataPlaybackProgressWithRatingSchema = t.Composite([
+	MetadataPlaybackProgressSchema,
+	t.Object({ ratingValue: t.Optional(t.Nullable(t.Number())) }),
+]);
+
 /** The comma-separated title ids of a batch status read; more than the cap is refused with `code`. */
 function statusIds(ids: string, code: string): string[] {
 	const metadataIds = splitCommaList(ids);
@@ -105,8 +112,8 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		"me.watchedHistory.sync.body": CreateWatchedHistorySchema,
 		"me.watchedHistory.isWatched.response": t.Object({ watched: t.Boolean() }),
 
-		"me.userRating.schema": ProjectedResponseSchema(UserRatingSchema),
-		"me.userRatings.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(UserRatingSchema)),
+		"me.userRating.schema": ProjectedResponseSchema(UserRatingWithValueSchema),
+		"me.userRatings.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(UserRatingWithValueSchema)),
 		"me.userRating.create.body": CreateUserRatingSchema,
 	})
 	// The profile picker calls `GET /me` before a profile is selected, so this
@@ -175,7 +182,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		async ({ params, profile }) => await playbackProgressService.getPlaybackProgress(params.metadataId, requireProfileId(profile)),
 		{
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: MetadataPlaybackProgressSchema },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: MetadataPlaybackProgressWithRatingSchema },
 			...cached({ maxAge: 10, private: true }),
 			detail: {
 				description:

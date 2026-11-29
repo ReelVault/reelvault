@@ -40,12 +40,14 @@ CREATE TABLE `playback_events` (
 --> statement-breakpoint
 ALTER TABLE `media_file_audio_streams` ADD `is_visual_impaired` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `media_file_video_streams` ADD `color_range` text;--> statement-breakpoint
+ALTER TABLE `metadata` ADD `content_rating` text;--> statement-breakpoint
 ALTER TABLE `metadata` ADD `has_poster` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `metadata` ADD `rating_value` real;--> statement-breakpoint
 ALTER TABLE `profiles` ADD `kids` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `subtitles` ADD `machine_translated` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `subtitles` ADD `foreign_parts_only` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `subtitles` ADD `fps` real;--> statement-breakpoint
+ALTER TABLE `user_ratings` ADD `rating_value` real;--> statement-breakpoint
 ALTER TABLE `worker_operations` ADD `scan_phase` text;--> statement-breakpoint
 ALTER TABLE `worker_operations` ADD `total_files` integer DEFAULT 0 NOT NULL;--> statement-breakpoint
 ALTER TABLE `worker_operations` ADD `analyzed_files` integer DEFAULT 0 NOT NULL;--> statement-breakpoint

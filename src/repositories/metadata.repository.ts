@@ -12,6 +12,7 @@ import {
 	findByIdForRead,
 	findByProviderExternalIds,
 	findByTitleAndType,
+	findContentRating,
 	findDistinctStatuses,
 	findExistingIds,
 	findFirst,
@@ -78,6 +79,7 @@ const overrides = {
 	deleteRatings: metadataRatings.delete,
 
 	findDistinctStatuses,
+	findContentRating,
 	findFacets: readMetadataFacets,
 	findIdsPage,
 	findMany,

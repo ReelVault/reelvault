@@ -9,10 +9,13 @@ export const pluginMetadataService = {
 	logger: createLogger("PluginMetadataService"),
 
 	async get(metadataId: string): Promise<MetadataItem | null> {
-		const metadata = await pluginMetadataData.findById({
-			primaryId: metadataId,
-			fields: parseFields({ fields: "id,type,title,originalTitle,overview,tagline,releaseDate,status,providers" }),
-		});
+		const [metadata, contentRating] = await Promise.all([
+			pluginMetadataData.findById({
+				primaryId: metadataId,
+				fields: parseFields({ fields: "id,type,title,originalTitle,overview,tagline,releaseDate,status,providers" }),
+			}),
+			pluginMetadataData.findContentRating(metadataId),
+		]);
 		if (!metadata) return null;
 
 		return {
@@ -24,8 +27,7 @@ export const pluginMetadataService = {
 			tagline: metadata.tagline ?? undefined,
 			releaseDate: metadata.releaseDate,
 			status: metadata.status ?? undefined,
-			// The catalog stores the content rating in its free-text status field.
-			contentRating: metadata.status ?? undefined,
+			contentRating: contentRating ?? undefined,
 			externalIds: metadata.providers.map((provider) => ({
 				providerId: provider.name,
 				entityType: metadata.type,

@@ -1,12 +1,4 @@
-import type {
-	FieldsQuery,
-	PaginatedResponse,
-	PaginationQuery,
-	SelectFields,
-	UserRating,
-	UserRatingFilters,
-	UserRatingSorting,
-} from "@reelvault/sdk/common";
+import type { FieldsQuery, PaginationQuery, UserRating, UserRatingFilters, UserRatingSorting } from "@reelvault/sdk/common";
 import { userRatingsRepository } from "@/repositories/user-ratings.repository";
 import { assertFound, assertProfileId } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
@@ -15,14 +7,20 @@ import { runSafely } from "@/utils/safe-execute.utils";
 import { invalidateProfileCaches } from "./cache-invalidation.cache";
 import { assertMetadataExists } from "./metadata-existence.utils";
 
+/** The SDK DTO plus the exact 0–10 value written alongside the derived 0–2 bucket. */
+type UserRatingWithValue = UserRating & { ratingValue: number | null };
+
+interface RateBody {
+	metadataId: string;
+	rating: number;
+	ratingValue?: number | null | undefined;
+}
+
 export const userRatingsService = {
 	serviceName: "UserRatingsService",
 	logger: createLogger("UserRatingsService"),
 
-	async getRatings<F extends string>(
-		query?: PaginationQuery & FieldsQuery<F> & UserRatingFilters & UserRatingSorting,
-		profileId?: string,
-	): Promise<PaginatedResponse<SelectFields<UserRating, F>>> {
+	async getRatings<F extends string>(query?: PaginationQuery & FieldsQuery<F> & UserRatingFilters & UserRatingSorting, profileId?: string) {
 		return await runSafely(userRatingsService, "getRatings", async () => {
 			assertProfileId(profileId);
 
@@ -30,14 +28,19 @@ export const userRatingsService = {
 		});
 	},
 
-	async rate(body: { metadataId: string; rating: number }, profileId?: string): Promise<UserRating> {
+	async rate(body: RateBody, profileId?: string): Promise<UserRatingWithValue> {
 		return await runSafely(userRatingsService, "rate", async () => {
 			assertProfileId(profileId);
 
 			// awaits: sequential — the catalog id is checked before the rating is written
 			await assertMetadataExists([body.metadataId]);
 
-			const result = await userRatingsRepository.upsert({ profileId, metadataId: body.metadataId, rating: body.rating });
+			const result = await userRatingsRepository.upsert({
+				profileId,
+				metadataId: body.metadataId,
+				rating: body.rating,
+				ratingValue: body.ratingValue,
+			});
 			assertFound(result, "UserRating", body.metadataId);
 			invalidateProfileCaches(profileId);
 

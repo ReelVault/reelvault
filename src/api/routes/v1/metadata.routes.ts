@@ -12,7 +12,6 @@ import {
 	MetadataImageTypeSchema,
 	MetadataSortingSchema,
 	MetadataStatusesResponseSchema,
-	MetadataWithRelationSchema,
 	ProjectedResponseSchema,
 	RematchMetadataSchema,
 	SelectMetadataImageSchema,
@@ -38,6 +37,7 @@ import {
 	UpNextQuerySchema,
 	UpNextResponseSchema,
 } from "@/api/schemas/episode-navigation.schema";
+import { metadataWithRelationAndContentRatingSchema } from "@/api/schemas/metadata-write-fields.schema";
 import { EpisodeIdParams, MetadataIdParams } from "@/api/schemas/route-params.schema";
 import { DetailsViewWithSpecialsResponseSchema } from "@/api/schemas/series-preferences.schema";
 import { manualViewingBodySchema, titleHistoryQuerySchema, titleHistoryResponseSchema } from "@/api/schemas/title-history.schema";
@@ -78,8 +78,8 @@ export const metadataRoutes = new Elysia({
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.model({
-		"metadata.schema": ProjectedResponseSchema(MetadataWithRelationSchema),
-		"metadata.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(MetadataWithRelationSchema)),
+		"metadata.schema": ProjectedResponseSchema(metadataWithRelationAndContentRatingSchema),
+		"metadata.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(metadataWithRelationAndContentRatingSchema)),
 		"metadata.details-view": DetailsViewWithSpecialsResponseSchema,
 		"metadata.create.body": CreateMetadataSchema,
 		"metadata.update.body": UpdateMetadataSchema,

@@ -17,6 +17,11 @@ import { findMetadataProvider, logger, metadataProviders, metadataTable, normali
 /** The scalar values a metadata row is written with. */
 type MetadataInsertValues = Parameters<typeof metadataTable.findOrCreate>[0]["values"];
 
+/** `contentRating` is a host/plugin field with no SDK create/update contract yet. */
+type MetadataUpdateValues = (CreateMetadata | Partial<CreateMetadata>) & {
+	contentRating?: string | null | undefined;
+};
+
 /**
  * A season/episode sync reported fallback-language content for this title —
  * raise the series-level flag so the admin missing-translation filter finds
@@ -94,7 +99,7 @@ export async function createAndRead<F extends string>(
 
 export async function updateAndRead<F extends string>(
 	metadataId: string,
-	values: CreateMetadata | Partial<CreateMetadata>,
+	values: MetadataUpdateValues,
 	query?: FieldsQuery<F>,
 ): Promise<SelectFields<MetadataWithRelation, F> | undefined> {
 	const { fields } = parseStandardQuery(query);
