@@ -6,9 +6,9 @@ import { workerJobRepository } from "@/repositories/worker.repository";
 import { workerSchedulesRepository } from "@/repositories/worker-schedules.repository";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../tests/helpers/worker-runtime.helper";
 import { setWorkerRuntime } from "./worker.runtime";
 import { WorkerQueueService } from "./worker-queue.service";
-import { createMockWorkerRuntime, restoreWorkerRuntime } from "./worker-runtime.helper";
 import { WorkerSchedulerService } from "./worker-scheduler.service";
 
 // Schedules, queued jobs, operations and last-run records run against the migrated test database.

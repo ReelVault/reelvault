@@ -8,8 +8,8 @@ import { ffmpegProcessTracker } from "@/integrations/ffmpeg/ffmpeg.process-track
 import { playlistFileCache } from "@/modules/streaming/playlist/playlist.cache";
 import { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
-import { createMockPlaybackDecision } from "@/modules/streaming/streaming.helper";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { PlaylistWaiter } from "./playlist.waiter";
 
 const root = join(tmpdir(), `reelvault-playlist-waiter-${Date.now()}`);

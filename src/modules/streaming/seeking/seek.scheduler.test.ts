@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { sleep } from "bun";
-import { createMockPlaybackDecision } from "@/modules/streaming/streaming.helper";
 import { DomainError } from "@/utils/domain.errors";
+import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { SeekScheduler } from "./seek.scheduler";
 
 const decision = createMockPlaybackDecision({ mode: "transcode" });

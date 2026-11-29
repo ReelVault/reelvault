@@ -7,9 +7,9 @@ import type { PlaybackDecision, StreamingSession, TranscodeConfig } from "@reelv
 import { type Subprocess, spawn } from "bun";
 import { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
-import { createMockPlaybackDecision } from "@/modules/streaming/streaming.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
+import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 
 const root = join(tmpdir(), `reelvault-process-manager-start-${randomUUID()}`);
 const processCalls = { killed: [] as Subprocess[], waited: [] as Subprocess[] };

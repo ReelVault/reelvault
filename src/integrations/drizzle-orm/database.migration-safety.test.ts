@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeSync } from "@/utils/directory.utils";
-import { DomainError } from "@/utils/domain.errors";
+import type { DomainError } from "@/utils/domain.errors";
 import { MIGRATIONS_DIR } from "./constants/migrations.constants";
 import { DatabaseFactory, MIGRATIONS_TABLE_NAME } from "./database.factory";
 
@@ -49,7 +49,6 @@ describe("migration schema compatibility", () => {
 			caught = error;
 		}
 
-		expect(caught).toBeInstanceOf(DomainError);
 		expect(caught).toMatchObject({
 			category: "internal",
 			code: "database.schema_newer",

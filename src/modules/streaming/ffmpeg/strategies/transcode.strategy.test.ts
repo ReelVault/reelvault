@@ -5,8 +5,8 @@ import { join } from "node:path";
 import type { Subprocess } from "bun";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
-import { createMockPlaybackDecision } from "@/modules/streaming/streaming.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../../tests/helpers/module-mock.helper";
+import { createMockPlaybackDecision } from "../../../../../tests/helpers/streaming.helper";
 import { TranscodeStrategy } from "./transcode.strategy";
 
 const config = {

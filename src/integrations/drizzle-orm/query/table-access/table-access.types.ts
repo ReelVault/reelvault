@@ -54,9 +54,6 @@ export interface TableUpdateParams<TTable extends DatabaseTables> extends TableW
 	values: TableUpdateSet<TTable>;
 }
 
-/** The rows a write removes. */
-export type TableDeleteParams = TableWriteTarget;
-
 export interface TableAccess<TTable extends DatabaseTables> extends TableAccessBase<TTable> {
 	query: (tx?: DatabaseTransaction) => DatabaseType["query"][TTable];
 	selectMany: (params?: SelectManyParams) => Promise<Array<TableSelect<TTable>>>;
@@ -101,8 +98,8 @@ export interface TableAccess<TTable extends DatabaseTables> extends TableAccessB
 		fields?: FieldsConfig<F> | undefined;
 		tx?: DatabaseTransaction | undefined;
 	}) => Promise<SelectFields<TableSelect<TTable>, F> | undefined>;
-	delete: (params: TableDeleteParams) => Promise<void>;
-	deleteReturning: (params: TableDeleteParams) => Promise<Array<TableSelect<TTable>>>;
+	delete: (params: TableWriteTarget) => Promise<void>;
+	deleteReturning: (params: TableWriteTarget) => Promise<Array<TableSelect<TTable>>>;
 	deleteAndReturn: (params: { primaryId: string; tx?: DatabaseTransaction | undefined }) => Promise<TableSelect<TTable> | undefined>;
 	findByIds: <F extends string>(params: {
 		ids: readonly string[];

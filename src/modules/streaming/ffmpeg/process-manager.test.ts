@@ -7,7 +7,7 @@ import type { TranscodeConfig } from "@reelvault/sdk/common";
 import { $, spawn } from "bun";
 import { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
-import { createMockPlaybackDecision } from "@/modules/streaming/streaming.helper";
+import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { ProcessManager } from "./process.manager";
 
 const root = join(tmpdir(), `reelvault-process-manager-${randomUUID()}`);

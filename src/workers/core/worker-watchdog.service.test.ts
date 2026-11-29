@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { workerJobRepository } from "@/repositories/worker.repository";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../tests/helpers/worker-runtime.helper";
 import { setWorkerRuntime } from "./worker.runtime";
-import { createMockWorkerRuntime, restoreWorkerRuntime } from "./worker-runtime.helper";
 import { WorkerWatchdogService } from "./worker-watchdog.service";
 
 // Orphan recovery runs against the migrated test database.

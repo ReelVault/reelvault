@@ -35,14 +35,6 @@ describe("JellyfinFormatAdapter episode documents", () => {
 		expect(escaping?.artwork.thumbnail).toBeUndefined();
 	});
 
-	test("classifies an NFO by the root it carries and rejects malformed XML", async () => {
-		expect(await adapter.read({ documentPath: "/media/s01e01.nfo", content: "<movie><title>T</title></movie>" })).toMatchObject({
-			mediaKind: "movie",
-			title: "T",
-		});
-		expect(await adapter.read({ documentPath: "/media/s01e01.nfo", content: "<episodedetails><title>broken</episodedetails>" })).toBeNull();
-	});
-
 	test("reads Plex-style identifiers and the art poster thumbnail", async () => {
 		const document = await adapter.read({
 			documentPath: "/media/Show/Season 01/s01e01.nfo",

@@ -19,9 +19,6 @@ import type { CatalogImageType } from "@/utils/image-storage.utils";
 import { MemoryCache } from "@/utils/memory.cache";
 import { normalizePath } from "@/utils/path.utils";
 
-/** The artwork slot of a metadata entry — the DB enum also carries logo and thumbnail. */
-export type MetadataImageType = CatalogImageType;
-
 /** A processed image file ready to be stored under its stable key. */
 export interface PersistedImageInput {
 	localPath: string;
@@ -202,7 +199,7 @@ const overrides = {
 		return { localPaths, imageIds };
 	},
 
-	async getMetadataTarget(metadataId: string, type: MetadataImageType): Promise<ImageOwnerTarget> {
+	async getMetadataTarget(metadataId: string, type: CatalogImageType): Promise<ImageOwnerTarget> {
 		const [metadata, currentLocalPath] = await Promise.all([
 			findMetadataForImage(metadataId),
 			getImageRepository().findMetadataImagePath(metadataId, type),
@@ -211,7 +208,7 @@ const overrides = {
 		return { ownerStableKey: metadata.stableKey, currentLocalPath };
 	},
 
-	async replaceMetadataImage(metadataId: string, type: MetadataImageType, image: PersistedImageInput) {
+	async replaceMetadataImage(metadataId: string, type: CatalogImageType, image: PersistedImageInput) {
 		await replaceOwnerImage(
 			image,
 			async (tx) => await findMetadataForImage(metadataId, tx),
@@ -340,7 +337,7 @@ const overrides = {
 		return replaced;
 	},
 
-	async findMetadataImagePath(metadataId: string, imageType: MetadataImageType, tx?: DatabaseTransaction) {
+	async findMetadataImagePath(metadataId: string, imageType: CatalogImageType, tx?: DatabaseTransaction) {
 		const [row] = await databaseFactory
 			.getClient({ tx })
 			.select({ localPath: schema.images.localPath })

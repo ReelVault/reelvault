@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
 import { DomainError } from "@/utils/domain.errors";
+import { createTestBackup, type TestBackup } from "../../../../tests/helpers/backup-targets.fixture";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
-import { createTestBackup, type TestBackup } from "./backup-targets.fixture";
 import { backupTargetsService } from "./backup-targets.service";
 import { BACKUP_TARGETS_SETTING_KEY } from "./backup-targets.validator";
 

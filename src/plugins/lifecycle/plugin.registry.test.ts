@@ -8,7 +8,7 @@ import type {
 	ReelVaultPlugin,
 	SubtitleProvider,
 } from "@reelvault/sdk/plugin";
-import { createProvider, createSubtitleProvider } from "@/plugins/lifecycle/plugin-entities.fixture";
+import { createProvider, createSubtitleProvider } from "../../../tests/helpers/plugin-entities.fixture";
 import { PluginRegistry } from "./plugin.registry";
 
 const plugin: ReelVaultPlugin = { setup: async () => undefined };

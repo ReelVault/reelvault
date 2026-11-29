@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { SystemResourcesService } from "@/config/system-resources.service";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { MIB } from "@/utils/bytes.utils";
+import { budgetsFromMemory } from "../../tests/helpers/budgets.helper";
 import { insertMovieMediaFile } from "../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
 import { metadataRepository } from "./metadata.repository";
@@ -79,10 +79,10 @@ describe("similar ids cache budget", () => {
 	});
 
 	test("sizes the byte budget from installed RAM", () => {
-		const budgets = (gib: number) => similarIdsCacheBudgets(new SystemResourcesService({ totalMemoryKiB: () => gib * MIB }));
-
-		expect(budgets(2)).toEqual({ maxWeight: 4 * MIB, maxSize: 512 });
-		expect(budgets(8)).toEqual({ maxWeight: 16 * MIB, maxSize: 1024 });
-		expect(budgets(32)).toEqual({ maxWeight: 32 * MIB, maxSize: 2048 });
+		expect(budgetsFromMemory(similarIdsCacheBudgets, [2, 8, 32])).toEqual([
+			{ maxWeight: 4 * MIB, maxSize: 512 },
+			{ maxWeight: 16 * MIB, maxSize: 1024 },
+			{ maxWeight: 32 * MIB, maxSize: 2048 },
+		]);
 	});
 });

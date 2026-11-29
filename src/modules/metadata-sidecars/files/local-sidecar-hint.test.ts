@@ -1,15 +1,15 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { metadataSidecarsService } from "@/modules/metadata-sidecars/metadata-sidecars.service";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { useTempDir } from "../../../../tests/helpers/temp-dir.helper";
 import { invalidateSidecarDocumentCache, readSidecarMetadataHint } from "./local-sidecar.reader";
 
-const root = join(tmpdir(), `reelvault-nfo-hint-${process.pid}`);
-const movieDir = join(root, "Backrooms (2026)");
-const seriesDir = join(root, "Alien Earth (2025)");
-const seasonDir = join(seriesDir, "Season 01");
+const tempDir = useTempDir("reelvault-nfo-hint-");
+let root: string;
+let movieDir: string;
+let seriesDir: string;
+let seasonDir: string;
 
 const MOVIE_NFO = `<movie>
 	<title>Backrooms</title>
@@ -45,7 +45,11 @@ const EPISODE_NFO = `<episodedetails>
 	<thumb>e03-thumb.jpg</thumb>
 </episodedetails>`;
 
-beforeAll(() => {
+beforeEach(() => {
+	root = tempDir();
+	movieDir = join(root, "Backrooms (2026)");
+	seriesDir = join(root, "Alien Earth (2025)");
+	seasonDir = join(seriesDir, "Season 01");
 	mkdirSync(movieDir, { recursive: true });
 	mkdirSync(seasonDir, { recursive: true });
 	writeFileSync(join(movieDir, "movie.nfo"), MOVIE_NFO);
@@ -57,13 +61,6 @@ beforeAll(() => {
 	writeFileSync(join(seasonDir, "season01-poster.jpg"), "x");
 	writeFileSync(join(seasonDir, "e03.nfo"), EPISODE_NFO);
 	writeFileSync(join(seasonDir, "e03-thumb.jpg"), "x");
-});
-
-afterAll(() => {
-	removeTreeSync(root);
-});
-
-beforeEach(() => {
 	invalidateSidecarDocumentCache();
 });
 

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { ProcessManager } from "@/modules/streaming/ffmpeg/process.manager";
-import { createMockPlaybackDecision } from "@/modules/streaming/streaming.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { streamingManager } from "./streaming.manager";
 
 const sessionIds: string[] = [];

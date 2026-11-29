@@ -99,6 +99,20 @@ test("Jellyfin season adapter reads the aired date when premiered is absent", as
 	expect(document).toMatchObject({ mediaKind: "season", title: "Season Two", releaseDate: "2020-02-09" });
 });
 
+test.each([
+	["movie", "movie"],
+	["tvshow", "series"],
+	["season", "season"],
+	["episodedetails", "episode"],
+])("Jellyfin classifies an %s root as %s regardless of the file name", async (root, mediaKind) => {
+	const document = await new JellyfinFormatAdapter().read({
+		documentPath: "/media/unrelated.nfo",
+		content: `<${root}><title>T</title></${root}>`,
+	});
+
+	expect(document).toMatchObject({ mediaKind, title: "T" });
+});
+
 test("Jellyfin adapter declines the app's own .reelvault.nfo snapshots", async () => {
 	const adapter = new JellyfinFormatAdapter();
 

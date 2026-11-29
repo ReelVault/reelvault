@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { MetadataProvider } from "@reelvault/sdk/plugin";
-import { createProvider } from "@/plugins/lifecycle/plugin-entities.fixture";
+import { createProvider } from "../../../../tests/helpers/plugin-entities.fixture";
 import { PluginEntityTable } from "./plugin-entity.registry";
 
 describe("PluginEntityTable", () => {

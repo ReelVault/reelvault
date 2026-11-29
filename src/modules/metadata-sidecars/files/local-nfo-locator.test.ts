@@ -1,16 +1,20 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { useTempDir } from "../../../../tests/helpers/temp-dir.helper";
 import { invalidateLocalNfoDirectoryCache, locateLocalNfoChain } from "./local-nfo.locator";
 
-const root = join(tmpdir(), `reelvault-nfo-locator-${process.pid}`);
-const movieDir = join(root, "Backrooms (2026)");
-const seriesDir = join(root, "Alien Earth (2025)");
-const seasonDir = join(seriesDir, "Season 01");
+const tempDir = useTempDir("reelvault-nfo-locator-");
+let root: string;
+let movieDir: string;
+let seriesDir: string;
+let seasonDir: string;
 
-beforeAll(() => {
+beforeEach(() => {
+	root = tempDir();
+	movieDir = join(root, "Backrooms (2026)");
+	seriesDir = join(root, "Alien Earth (2025)");
+	seasonDir = join(seriesDir, "Season 01");
 	mkdirSync(movieDir, { recursive: true });
 	mkdirSync(seasonDir, { recursive: true });
 	writeFileSync(join(movieDir, "backrooms.2026.mkv"), "x");
@@ -19,14 +23,7 @@ beforeAll(() => {
 	writeFileSync(join(seasonDir, "season01.nfo"), "x");
 	writeFileSync(join(seasonDir, "E01.nfo"), "x");
 	writeFileSync(join(seasonDir, "E01.mkv"), "x");
-});
-
-afterEach(() => {
 	invalidateLocalNfoDirectoryCache();
-});
-
-afterAll(() => {
-	removeTreeSync(root);
 });
 
 describe("locateLocalNfoChain", () => {
@@ -66,7 +63,6 @@ describe("locateLocalNfoChain", () => {
 
 		expect(chain.seasonDocument).toBe(join(seasonTwoDir, "season.nfo"));
 		expect(chain.seriesDocument).toBe(join(seriesDir, "tvshow.nfo"));
-		removeTreeSync(seasonTwoDir);
 	});
 
 	test("finds no movie document when the folder holds no sidecars", async () => {
@@ -87,7 +83,6 @@ describe("locateLocalNfoChain", () => {
 		writeFileSync(join(dir, "movie.nfo"), "x");
 		invalidateLocalNfoDirectoryCache(dir);
 		expect((await locateLocalNfoChain(join(dir, "own.format.mkv"), "movie")).movieDocument).toBe(join(dir, "movie.nfo"));
-		removeTreeSync(dir);
 	});
 
 	test("reads reelvault series, season and episode snapshots", async () => {
@@ -104,7 +99,6 @@ describe("locateLocalNfoChain", () => {
 		expect(chain.episodeDocument).toBe(join(season, "E01.reelvault.nfo"));
 		expect(chain.seasonDocument).toBe(join(season, "season01-reelvault.nfo"));
 		expect(chain.seriesDocument).toBe(join(series, "tvshow.reelvault.nfo"));
-		removeTreeSync(series);
 	});
 
 	test("finds the only present document among all thirteen episode candidates", async () => {

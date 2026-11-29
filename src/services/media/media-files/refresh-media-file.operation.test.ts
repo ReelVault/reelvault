@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { createMockWorkerItem } from "@/workers/core/worker-runtime.helper";
+import { createMockWorkerItem } from "../../../../tests/helpers/worker-runtime.helper";
 import { type MediaFileRefreshOperationDependencies, MediaFileRefreshService } from "./refresh-media-file.operation";
 
 describe("media file refresh operation", () => {

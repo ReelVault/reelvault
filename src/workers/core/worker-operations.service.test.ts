@@ -5,10 +5,10 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { workerOperationRepository } from "@/repositories/worker-operation.repository";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../tests/helpers/worker-runtime.helper";
 import { setWorkerRuntime } from "./worker.runtime";
 import { workerOperationsService } from "./worker-operations.service";
 import { WorkerQueueService } from "./worker-queue.service";
-import { createMockWorkerRuntime, restoreWorkerRuntime } from "./worker-runtime.helper";
 
 // Operations, jobs and the resumed queue run against the migrated test database. The pool (running
 // worker threads) stays a no-op. Stubbed: the operation list in the stuck-operation test only. A

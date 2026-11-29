@@ -9,15 +9,21 @@ import type {
 	MediaFileIngestTaskDependencies,
 } from "./media-file-ingest.types";
 
-type Deps = MediaFileIngestTaskDependencies;
-
-export async function importIngestSubtitles(mediaFileId: string, filePath: string, dependencies: Deps): Promise<void> {
+export async function importIngestSubtitles(
+	mediaFileId: string,
+	filePath: string,
+	dependencies: MediaFileIngestTaskDependencies,
+): Promise<void> {
 	if (dependencies.importSidecarSubtitles) {
 		await dependencies.importSidecarSubtitles(mediaFileId, filePath);
 	}
 }
 
-export async function enqueueTrickplayIfEnabled(mediaFileId: string, libraryId: string, dependencies: Deps): Promise<void> {
+export async function enqueueTrickplayIfEnabled(
+	mediaFileId: string,
+	libraryId: string,
+	dependencies: MediaFileIngestTaskDependencies,
+): Promise<void> {
 	if (serverConfig.trickplay.enabled && serverConfig.trickplay.autoOnRefresh) {
 		await dependencies.enqueueTrickplayGeneration(mediaFileId, libraryId);
 	}
@@ -27,7 +33,11 @@ function correlationIdFor(input: IngestCompletionInput, target: IngestTarget): s
 	return input.context.correlationId ?? input.orchestration.operationId ?? target.mediaFileId;
 }
 
-async function saveIngestSidecars(target: IngestTarget, input: IngestCompletionInput, dependencies: Deps): Promise<void> {
+async function saveIngestSidecars(
+	target: IngestTarget,
+	input: IngestCompletionInput,
+	dependencies: MediaFileIngestTaskDependencies,
+): Promise<void> {
 	await dependencies.saveSidecars(input.library, [
 		{
 			filePath: input.data.filePath,
@@ -38,7 +48,11 @@ async function saveIngestSidecars(target: IngestTarget, input: IngestCompletionI
 	]);
 }
 
-async function emitIngestDiscovered(target: IngestTarget, input: IngestCompletionInput, dependencies: Deps): Promise<void> {
+async function emitIngestDiscovered(
+	target: IngestTarget,
+	input: IngestCompletionInput,
+	dependencies: MediaFileIngestTaskDependencies,
+): Promise<void> {
 	await dependencies.emitMediaDiscovered({
 		libraryId: input.data.libraryId,
 		mediaFileId: target.mediaFileId,
@@ -46,7 +60,11 @@ async function emitIngestDiscovered(target: IngestTarget, input: IngestCompletio
 	});
 }
 
-async function emitIngestIdentified(target: IngestTarget, input: IngestCompletionInput, dependencies: Deps): Promise<void> {
+async function emitIngestIdentified(
+	target: IngestTarget,
+	input: IngestCompletionInput,
+	dependencies: MediaFileIngestTaskDependencies,
+): Promise<void> {
 	await dependencies.emitMediaIdentified({
 		mediaFileId: target.mediaFileId,
 		metadataId: target.metadataId,
@@ -56,7 +74,11 @@ async function emitIngestIdentified(target: IngestTarget, input: IngestCompletio
 }
 
 /** Enqueues the follow-up analysis every completed ingest needs; returns its task id. */
-async function enqueueCompletionAnalysis(target: IngestTarget, input: IngestCompletionInput, dependencies: Deps): Promise<string> {
+async function enqueueCompletionAnalysis(
+	target: IngestTarget,
+	input: IngestCompletionInput,
+	dependencies: MediaFileIngestTaskDependencies,
+): Promise<string> {
 	const analysisTask = await dependencies.enqueueAnalysis(
 		{
 			libraryId: input.data.libraryId,
@@ -80,7 +102,11 @@ function ingestCompletionResult(input: IngestCompletionInput, created: boolean, 
 }
 
 /** Reruns only the post-create side effects a crashed prior attempt may have left unfinished. */
-async function repairIngestSideEffects(target: IngestTarget, input: IngestCompletionInput, dependencies: Deps): Promise<void> {
+async function repairIngestSideEffects(
+	target: IngestTarget,
+	input: IngestCompletionInput,
+	dependencies: MediaFileIngestTaskDependencies,
+): Promise<void> {
 	let progress: Awaited<ReturnType<NonNullable<typeof dependencies.readIngestProgress>>> | undefined;
 	if (dependencies.readIngestProgress) {
 		progress = await dependencies.readIngestProgress(target.mediaFileId);
@@ -101,14 +127,22 @@ async function repairIngestSideEffects(target: IngestTarget, input: IngestComple
 }
 
 /** Repairs a retried target, then enqueues its analysis. Deduped by media file, so re-running after a crash is safe. */
-async function completeRetryTarget(target: IngestTarget, input: IngestCompletionInput, dependencies: Deps): Promise<string> {
+async function completeRetryTarget(
+	target: IngestTarget,
+	input: IngestCompletionInput,
+	dependencies: MediaFileIngestTaskDependencies,
+): Promise<string> {
 	await repairIngestSideEffects(target, input, dependencies);
 
 	return await enqueueCompletionAnalysis(target, input, dependencies);
 }
 
 /** The side effects a first-time ingest publishes: sidecar, discovered and identified events. */
-async function publishFreshIngest(target: IngestTarget, input: IngestCompletionInput, dependencies: Deps): Promise<void> {
+async function publishFreshIngest(
+	target: IngestTarget,
+	input: IngestCompletionInput,
+	dependencies: MediaFileIngestTaskDependencies,
+): Promise<void> {
 	// awaits: sequential — each event and mark follows the step that produced it
 	await saveIngestSidecars(target, input, dependencies);
 	await dependencies.markSidecarWritten?.(target.mediaFileId);
@@ -118,14 +152,20 @@ async function publishFreshIngest(target: IngestTarget, input: IngestCompletionI
 }
 
 /** Retry completion: a crashed prior attempt may have left side effects unfinished. */
-export async function completeRetryIngest(input: IngestCompletionInput, dependencies: Deps): Promise<MediaFileIngestResult> {
+export async function completeRetryIngest(
+	input: IngestCompletionInput,
+	dependencies: MediaFileIngestTaskDependencies,
+): Promise<MediaFileIngestResult> {
 	const analysisTaskId = await completeRetryTarget(input.target, input, dependencies);
 
 	return ingestCompletionResult(input, false, analysisTaskId);
 }
 
 /** First-attempt completion: persist sidecars, emit plugin events, enqueue analysis. */
-export async function completeFreshIngest(input: IngestCompletionInput, dependencies: Deps): Promise<MediaFileIngestResult> {
+export async function completeFreshIngest(
+	input: IngestCompletionInput,
+	dependencies: MediaFileIngestTaskDependencies,
+): Promise<MediaFileIngestResult> {
 	await publishFreshIngest(input.target, input, dependencies);
 	// File counts/size in the library stats cache changed.
 	librariesRepository.clearStatsCache();
@@ -136,7 +176,11 @@ export async function completeFreshIngest(input: IngestCompletionInput, dependen
 }
 
 /** Post-create side effects every additional target row needs on a first ingest. */
-async function completeAdditionalTarget(target: IngestTarget, input: IngestCompletionInput, dependencies: Deps): Promise<void> {
+async function completeAdditionalTarget(
+	target: IngestTarget,
+	input: IngestCompletionInput,
+	dependencies: MediaFileIngestTaskDependencies,
+): Promise<void> {
 	// awaits: sequential — each follow-up step is queued only after the step before it has finished
 	await importIngestSubtitles(target.mediaFileId, input.data.filePath, dependencies);
 	await enqueueTrickplayIfEnabled(target.mediaFileId, input.data.libraryId, dependencies);
@@ -149,7 +193,7 @@ export async function ingestAdditionalTargets(
 	targets: ReadonlyArray<Omit<IngestTarget, "mediaFileId">>,
 	createData: Omit<MediaFileCreateData, "libraryId">,
 	input: IngestCompletionInput,
-	dependencies: Deps,
+	dependencies: MediaFileIngestTaskDependencies,
 ): Promise<void> {
 	const { data, context, orchestration } = input;
 

@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { createMockPlaybackDecision } from "@/modules/streaming/streaming.helper";
 import { workerOperationRepository } from "@/repositories/worker-operation.repository";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { SessionStore } from "./session-state/session.store";
 import { parseTimeToMs, TranscodeProgressMonitor } from "./transcode-progress.monitor";

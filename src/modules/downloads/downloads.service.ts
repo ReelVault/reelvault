@@ -45,8 +45,6 @@ const ORPHAN_SWEEP_BATCH_SIZE = 500;
 const DOWNLOADS_PAGE_DEFAULT_LIMIT = 20;
 const DOWNLOADS_PAGE_MAX_LIMIT = 100;
 
-export type DownloadsPageQuery = AdminDownloadJobsQuery;
-
 export interface DownloadsListQuery {
 	page?: number | undefined;
 	limit?: number | undefined;
@@ -332,7 +330,7 @@ class DownloadsService {
 	}
 
 	/** One page of every profile's downloads for the admin overview, with the counts per status for its counters. */
-	async listAllPage(query: DownloadsPageQuery, permissions?: readonly Permission[]) {
+	async listAllPage(query: AdminDownloadJobsQuery, permissions?: readonly Permission[]) {
 		assertDateRange(query.from, query.to);
 
 		const pagination = resolvePageParams(query, { defaultLimit: 50 });

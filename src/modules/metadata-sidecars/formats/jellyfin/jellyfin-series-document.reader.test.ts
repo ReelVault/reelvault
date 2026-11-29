@@ -23,12 +23,4 @@ describe("JellyfinFormatAdapter series documents", () => {
 			artwork: { backdrop: { path: "/media/Show/fanart.jpg" } },
 		});
 	});
-
-	test("classifies an NFO by the root it carries and rejects malformed XML", async () => {
-		expect(await adapter.read({ documentPath: "/media/Show/tvshow.nfo", content: "<movie><title>T</title></movie>" })).toMatchObject({
-			mediaKind: "movie",
-			title: "T",
-		});
-		expect(await adapter.read({ documentPath: "/media/Show/tvshow.nfo", content: "<tvshow><title>broken</tvshow>" })).toBeNull();
-	});
 });

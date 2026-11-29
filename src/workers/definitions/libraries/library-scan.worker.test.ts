@@ -9,8 +9,8 @@ import type { ScanCheckpoint } from "@/repositories/scan-state.repository";
 import type { ScanProgress } from "@/repositories/worker-operation/scan-progress.types";
 import type { LocalLibraryWithRelations } from "@/utils/library.types";
 import { setWorkerRuntime } from "@/workers/core/worker.runtime";
-import { createMockWorkerRuntime, restoreWorkerRuntime } from "@/workers/core/worker-runtime.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../../tests/helpers/worker-runtime.helper";
 import { enqueueLibraryScan, type LibraryScanTaskDependencies, libraryScanWorker, scanLibraryTask } from "./library-scan.worker";
 
 // Queued jobs are written to the migrated test database and read back. The worker runtime is
