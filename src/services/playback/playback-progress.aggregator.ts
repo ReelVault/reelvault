@@ -1,13 +1,16 @@
 import type { MetadataPlaybackProgress, PlaybackProgressItem } from "@reelvault/sdk/common";
+import { DEFAULT_SPECIALS_POLICY } from "@/config/playback-rules.config";
 import type {
 	PlaybackProgressComputeData,
 	SmartPlay,
 	SmartPlayComputeData,
+	SmartPlayOptions,
 	SmartPlaySuggestion,
 } from "@/modules/streaming/streaming.types";
 import { groupBy, toMap } from "@/utils/array.utils";
 import { getPlaybackItemStatus } from "./playback-status.reader";
 import { selectEpisodeSmartPlay, selectMovieSmartPlay, smartPlayDisplayByFileId, withSmartPlayDisplay } from "./smart-play.resolver";
+import { countSpecials, isSpecialEpisode, nextUpEpisodes } from "./specials-policy";
 
 type ProgressByMediaFile = Map<string, PlaybackProgressItem>;
 
@@ -106,9 +109,11 @@ function isRegularEpisode(episode: { episodeType?: string | null | undefined }):
 	return (episode.episodeType ?? "regular") === "regular";
 }
 
-export function computeSmartPlay(data: SmartPlayComputeData): SmartPlay {
+export function computeSmartPlay(data: SmartPlayComputeData, options: SmartPlayOptions = {}): SmartPlay {
 	const { metadata, mediaFiles, progressRows, seasons = [], episodes } = data;
 	const numberingMode = metadata.numberingMode ?? null;
+	const policy = options.specialsPolicy ?? DEFAULT_SPECIALS_POLICY;
+	const specialsCount = countSpecials(episodes);
 
 	const normalizedMediaFiles = mediaFiles.map((mediaFile) => ({
 		id: mediaFile.id,
@@ -137,11 +142,11 @@ export function computeSmartPlay(data: SmartPlayComputeData): SmartPlay {
 	if (metadata.type === "movie") {
 		const movieMediaFiles = normalizedMediaFiles.filter((mf) => mf.movieId !== null);
 
-		return labelled(selectMovieSmartPlay(movieMediaFiles, normalizedProgressRows[0]));
+		return { ...labelled(selectMovieSmartPlay(movieMediaFiles, normalizedProgressRows[0])), specialsCount };
 	}
 
 	if (!seasons[0]) {
-		return { suggestion: null };
+		return { suggestion: null, specialsCount };
 	}
 
 	const seasonNumberById = toMap(
@@ -154,11 +159,12 @@ export function computeSmartPlay(data: SmartPlayComputeData): SmartPlay {
 		if (item.completed && item.episodeId) watchedEpisodeIds.add(item.episodeId);
 	}
 
-	const regularEpisodes: Array<{ id: string; seasonId: string; episodeNumber: number; absoluteNumber: number | null }> = [];
-	for (const ep of episodes) {
-		if (!(isRegularEpisode(ep) && ep.seasonId) || ep.episodeNumber === undefined) continue;
+	const specialIds = new Set(episodes.filter((episode) => isSpecialEpisode(episode)).map((episode) => episode.id));
+	const playableEpisodes: Array<{ id: string; seasonId: string; episodeNumber: number; absoluteNumber: number | null }> = [];
+	for (const ep of nextUpEpisodes(episodes, policy)) {
+		if (!ep.seasonId || ep.episodeNumber === undefined) continue;
 
-		regularEpisodes.push({
+		playableEpisodes.push({
 			id: ep.id,
 			seasonId: ep.seasonId,
 			episodeNumber: ep.episodeNumber,
@@ -166,13 +172,19 @@ export function computeSmartPlay(data: SmartPlayComputeData): SmartPlay {
 		});
 	}
 
-	const episodeSmartInput = regularEpisodes.map((episode) => ({
-		id: episode.id,
-		seasonNumber: seasonNumberById.get(episode.seasonId) ?? Number.MAX_SAFE_INTEGER,
-		episodeNumber: episode.episodeNumber,
-		absoluteNumber: episode.absoluteNumber,
-	}));
-	return labelled(
-		selectEpisodeSmartPlay(episodeSmartInput, normalizedMediaFiles, watchedEpisodeIds, normalizedProgressRows, numberingMode),
-	);
+	const episodeSmartInput = playableEpisodes.map((episode) => {
+		const seasonNumber =
+			policy === "seasonZero" && specialIds.has(episode.id) ? 0 : (seasonNumberById.get(episode.seasonId) ?? Number.MAX_SAFE_INTEGER);
+
+		return {
+			id: episode.id,
+			seasonNumber,
+			episodeNumber: episode.episodeNumber,
+			absoluteNumber: episode.absoluteNumber,
+		};
+	});
+	return {
+		...labelled(selectEpisodeSmartPlay(episodeSmartInput, normalizedMediaFiles, watchedEpisodeIds, normalizedProgressRows, numberingMode)),
+		specialsCount,
+	};
 }

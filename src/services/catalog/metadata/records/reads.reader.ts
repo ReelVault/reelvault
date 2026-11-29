@@ -14,6 +14,7 @@ import type {
 	SeasonWithEpisodes,
 	SelectFields,
 } from "@reelvault/sdk/common";
+import type { SpecialsPolicy } from "@/config/playback-rules.config";
 import type { SmartPlay } from "@/modules/streaming/streaming.types";
 import { episodesRepository } from "@/repositories/episodes.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
@@ -22,6 +23,7 @@ import { type MetadataRootRow, metadataRepository } from "@/repositories/metadat
 import type { ProfileScopedBooleanFilter, ProfileScopedDateFilter, ProfileScopedStatusFilter } from "@/repositories/metadata-filters.utils";
 import { searchGlobal as searchGlobalIndex } from "@/repositories/metadata-search.reader";
 import { playbackRepository } from "@/repositories/playback.repository";
+import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
 import { seasonsRepository } from "@/repositories/seasons.repository";
 import { userRatingsRepository } from "@/repositories/user-ratings.repository";
 import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
@@ -29,6 +31,7 @@ import { watchlistRepository } from "@/repositories/watchlist.repository";
 import { metadataActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
+import { countSpecials, listedEpisodes, resolveSpecialsPolicy } from "@/services/playback/specials-policy";
 import { groupBy } from "@/utils/array.utils";
 import { assertFound, DomainError, errorMessage } from "@/utils/domain.errors";
 import { clamp } from "@/utils/math.utils";
@@ -235,7 +238,7 @@ export async function getDetailsView(
 	metadataId: string,
 	profileId?: string,
 	actionContext?: ResourceActionContext,
-): Promise<MetadataDetailsViewResponse> {
+): Promise<MetadataDetailsViewResponse & { specialsCount: number }> {
 	return await runSafely(metadataLog, "getDetailsView", async () => {
 		const metadata = await metadataRepository.findByIdForRead(metadataId);
 		assertFound(metadata, "Metadata", metadataId);
@@ -266,6 +269,9 @@ export async function getDetailsView(
 			progressRowsPromise = Promise.resolve([]);
 		}
 
+		let policies: Record<string, SpecialsPolicy> = {};
+		if (profileId) policies = await profilePreferencesRepository.getSeriesSpecialsPolicies({ profileId });
+		const specialsPolicy = resolveSpecialsPolicy(policies, metadataId);
 		const [seasonsResult, episodesResult, mediaFilesResult, inWatchlist, ratingRecord, isWatchedRecord, progressRows] = await Promise.all([
 			isTv ? seasonsRepository.findByMetadataId(metadataId) : Promise.resolve([]),
 			isTv ? episodesRepository.findByMetadataIdProjected(metadataId) : Promise.resolve([]),
@@ -279,7 +285,7 @@ export async function getDetailsView(
 		]);
 
 		const mediaFilesByEpisodeId = groupBy(mediaFilesResult, (m) => m.episodeId);
-		const enrichedEpisodes = episodesResult.map((ep) => ({
+		const enrichedEpisodes = listedEpisodes(episodesResult, specialsPolicy).map((ep) => ({
 			...ep,
 			mediaFiles: mediaFilesByEpisodeId.get(ep.id) ?? [],
 		}));
@@ -303,13 +309,16 @@ export async function getDetailsView(
 
 		let smartPlay: SmartPlay | null = null;
 		if (profileId) {
-			smartPlay = playbackProgressService.computeSmartPlay({
-				metadata,
-				mediaFiles: mediaFilesResult,
-				progressRows,
-				seasons: seasonsResult,
-				episodes: episodesResult,
-			});
+			smartPlay = playbackProgressService.computeSmartPlay(
+				{
+					metadata,
+					mediaFiles: mediaFilesResult,
+					progressRows,
+					seasons: seasonsResult,
+					episodes: episodesResult,
+				},
+				{ specialsPolicy },
+			);
 		}
 
 		return withActions(
@@ -324,6 +333,7 @@ export async function getDetailsView(
 					progress,
 				},
 				smartPlay: smartPlay?.suggestion ?? null,
+				specialsCount: countSpecials(episodesResult),
 			},
 			actionContext && metadataActions({ ...actionContext, mediaFiles: mediaFilesResult }),
 		);

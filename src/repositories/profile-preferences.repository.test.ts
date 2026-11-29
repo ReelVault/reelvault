@@ -98,6 +98,49 @@ describe("profilePreferencesRepository", () => {
 	});
 });
 
+describe("profilePreferencesRepository: series specials policies", () => {
+	test("defaults to separate and stores only explicit policies as JSON", async () => {
+		await seedProfile("p-specials");
+		const repository = createRepository();
+
+		expect(await repository.getSeriesSpecialsPolicies({ profileId: "p-specials" })).toEqual({});
+
+		await repository.setSeriesSpecialsPolicy({ profileId: "p-specials", metadataId: "meta-1", policy: "seasonZero" });
+
+		expect(await repository.getSeriesSpecialsPolicies({ profileId: "p-specials" })).toEqual({ "meta-1": "seasonZero" });
+		expect(await selectProfilePreferenceOverrides(databaseFactory.getClient())).toEqual([
+			expect.objectContaining({ profileId: "p-specials", key: "seriesSpecialsPolicies", value: '{"meta-1":"seasonZero"}' }),
+		]);
+
+		await repository.setSeriesSpecialsPolicy({ profileId: "p-specials", metadataId: "meta-1", policy: "hidden" });
+		expect(await repository.getSeriesSpecialsPolicies({ profileId: "p-specials" })).toEqual({ "meta-1": "hidden" });
+
+		await repository.setSeriesSpecialsPolicy({ profileId: "p-specials", metadataId: "meta-1", policy: "separate" });
+		expect(await repository.listByProfileId({ profileId: "p-specials" })).toEqual({});
+	});
+
+	test("keeps each profile's policies separate", async () => {
+		await seedProfile("p-a");
+		await seedProfile("p-b");
+		const repository = createRepository();
+		await repository.setSeriesSpecialsPolicy({ profileId: "p-a", metadataId: "meta-1", policy: "hidden" });
+		await repository.setSeriesSpecialsPolicy({ profileId: "p-b", metadataId: "meta-1", policy: "seasonZero" });
+
+		expect(await repository.getSeriesSpecialsPolicies({ profileId: "p-a" })).toEqual({ "meta-1": "hidden" });
+		expect(await repository.getSeriesSpecialsPolicies({ profileId: "p-b" })).toEqual({ "meta-1": "seasonZero" });
+	});
+
+	test("ignores unknown stored policies", async () => {
+		await seedProfile("p-invalid");
+		await databaseFactory
+			.getClient()
+			.insert(schema.profilePreferenceOverrides)
+			.values({ profileId: "p-invalid", key: "seriesSpecialsPolicies", value: '{"meta-1":"unknown"}' });
+
+		expect(await createRepository().getSeriesSpecialsPolicies({ profileId: "p-invalid" })).toEqual({});
+	});
+});
+
 describe("profilePreferencesRepository: continue watching pins", () => {
 	test("stores pinned title ids as JSON without changing the preference contract", async () => {
 		await seedProfile("p-pins");

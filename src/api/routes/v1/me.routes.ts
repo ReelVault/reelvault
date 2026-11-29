@@ -8,7 +8,6 @@ import {
 	ProfileInsightsSchema,
 	ProjectedResponseSchema,
 	SessionResponseSchema,
-	SmartPlayResponseSchema,
 	StreamPrefsSchema,
 	UpdatePlaybackProgressSchema,
 	UserRatingFiltersSchema,
@@ -46,11 +45,17 @@ import {
 } from "@/api/schemas/common.schema";
 import { continueWatchingQuerySchema, continueWatchingResponseSchema } from "@/api/schemas/continue-watching.schema";
 import { MediaFileIdParams, MetadataIdParams } from "@/api/schemas/route-params.schema";
+import {
+	SeriesSpecialsResponseSchema,
+	SmartPlayWithSpecialsResponseSchema,
+	SpecialsPolicySchema,
+} from "@/api/schemas/series-preferences.schema";
 import { hydratedWatchlistPaginatedSchema, watchlistPaginatedSchema, watchlistResponseSchema } from "@/api/schemas/watchlist.schema";
 import { assertRouteMediaAccess, assertRouteMediaAccessMany, requireProfileId } from "@/api/utils/access-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { authService } from "@/services/auth/auth.service";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
+import { seriesPreferencesService } from "@/services/playback/series-preferences.service";
 import { historyExportService } from "@/services/users/history-export.service";
 import { userRatingsService } from "@/services/users/user-ratings.service";
 import { watchedHistoryService } from "@/services/users/watched-history.service";
@@ -79,6 +84,8 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		"me.watchlist.paginated.schema": watchlistPaginatedSchema,
 		"me.watchlist.hydrated.paginated.schema": hydratedWatchlistPaginatedSchema,
 		"me.playback-suggestions.batch.response": BatchSmartPlayResponseSchema,
+		"me.playback-suggestions.response": SmartPlayWithSpecialsResponseSchema,
+		"me.series-specials.response": SeriesSpecialsResponseSchema,
 		"me.watchlist.toggle.body": CreateWatchlistSchema,
 		"me.watchlist.toggle.response": t.Object({ added: t.Boolean() }),
 		"me.watchlist.bulk.body": WatchlistBulkBodySchema,
@@ -240,8 +247,31 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		async ({ params, profile }) => await playbackProgressService.getSmartPlay(params.metadataId, requireProfileId(profile)),
 		{
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: SmartPlayResponseSchema },
-			detail: { description: "Get smart play / next episode playback suggestion." },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "me.playback-suggestions.response" },
+			detail: { description: "Get smart play / next episode playback suggestion and the title's specials count." },
+		},
+	)
+	.get(
+		"/series-preferences/:metadataId",
+		async ({ params, profile }) => await seriesPreferencesService.getSpecialsSettings(params.metadataId, requireProfileId(profile)),
+		{
+			params: MetadataIdParams,
+			response: { ...ROUTE_ERRORS.AUTH, 200: "me.series-specials.response" },
+			detail: { description: "Get the active profile's specials policy and count for one series." },
+		},
+	)
+	.put(
+		"/series-preferences/:metadataId",
+		async ({ params, body, profile }) =>
+			await seriesPreferencesService.setSpecialsPolicy(params.metadataId, body.policy, requireProfileId(profile)),
+		{
+			params: MetadataIdParams,
+			body: t.Object({ policy: SpecialsPolicySchema }),
+			response: { ...ROUTE_ERRORS.AUTH, 200: "me.series-specials.response" },
+			detail: {
+				description:
+					"Set how the active profile shows a series' specials: `separate` (default), `seasonZero` or `hidden`. Returns the effective policy and specials count.",
+			},
 		},
 	)
 

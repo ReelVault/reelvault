@@ -1,5 +1,6 @@
 import type { ProfilePreferences, UpdateProfilePreferences } from "@reelvault/sdk/common";
 import { and, eq, inArray, sql } from "drizzle-orm";
+import { DEFAULT_SPECIALS_POLICY, isSpecialsPolicy, type SpecialsPolicy } from "@/config/playback-rules.config";
 import { profileDefaultPreferences } from "@/config/profile-default-preferences.config";
 import {
 	isProfilePreferenceKey,
@@ -14,6 +15,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { unique } from "@/utils/array.utils";
+import { safeParseJson } from "@/utils/json.utils";
 import { MemoryCache } from "@/utils/memory.cache";
 
 const preferences = defineTableAccess("profilePreferenceOverrides", { primaryKeyColumn: "profileId" });
@@ -21,6 +23,9 @@ const preferences = defineTableAccess("profilePreferenceOverrides", { primaryKey
 /** Pinned continue-watching titles live in the preference overrides as JSON, outside the published preference contract. */
 const CONTINUE_WATCHING_PINS_KEY = "continueWatchingPins";
 const continueWatchingPinsCodec = createValueCodecs().stringArray();
+
+/** Per-series specials policies live beside the pins, outside the published preference contract. */
+const SERIES_SPECIALS_POLICIES_KEY = "seriesSpecialsPolicies";
 
 const OVERRIDES_CACHE_TTL_MS = 5 * MINUTE;
 const OVERRIDES_CACHE_MAX_ENTRIES = 500;
@@ -134,6 +139,60 @@ export class ProfilePreferencesRepository {
 			profileId,
 			entries: [{ key: CONTINUE_WATCHING_PINS_KEY, value: continueWatchingPinsCodec.serialize(updated) }],
 		});
+	}
+
+	/** Specials policy of every series this profile has chosen explicitly, keyed by metadata id. */
+	async getSeriesSpecialsPolicies({ profileId }: { profileId: string }): Promise<Record<string, SpecialsPolicy>> {
+		const raw = await this.readJsonObject(profileId, SERIES_SPECIALS_POLICIES_KEY);
+		const policies: Record<string, SpecialsPolicy> = {};
+		for (const [metadataId, policy] of Object.entries(raw)) {
+			if (isSpecialsPolicy(policy)) policies[metadataId] = policy;
+		}
+
+		return policies;
+	}
+
+	/** Stores one series policy; the default removes the entry so the profile keeps inheriting future defaults. */
+	async setSeriesSpecialsPolicy({
+		profileId,
+		metadataId,
+		policy,
+	}: {
+		profileId: string;
+		metadataId: string;
+		policy: SpecialsPolicy;
+	}): Promise<Record<string, SpecialsPolicy>> {
+		const stored = await this.getSeriesSpecialsPolicies({ profileId });
+		const policies: Record<string, SpecialsPolicy> = {};
+		for (const [id, value] of Object.entries(stored)) {
+			if (id !== metadataId) policies[id] = value;
+		}
+		if (policy !== DEFAULT_SPECIALS_POLICY) policies[metadataId] = policy;
+
+		await this.writeJsonObject(profileId, SERIES_SPECIALS_POLICIES_KEY, policies);
+
+		return policies;
+	}
+
+	private async readJsonObject(profileId: string, key: string): Promise<Record<string, unknown>> {
+		const raw = await this.listByProfileId({ profileId });
+		const parsed = safeParseJson(raw[key]);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+
+		const result: Record<string, unknown> = {};
+		for (const [field, value] of Object.entries(parsed)) result[field] = value;
+
+		return result;
+	}
+
+	private async writeJsonObject(profileId: string, key: string, value: Record<string, unknown>): Promise<void> {
+		if (Object.keys(value).length === 0) {
+			await this.deleteMany({ profileId, keys: [key] });
+
+			return;
+		}
+
+		await this.setMany({ profileId, entries: [{ key, value: JSON.stringify(value) }] });
 	}
 
 	/**

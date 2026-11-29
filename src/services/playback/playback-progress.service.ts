@@ -6,16 +6,16 @@ import type {
 	WatchStateBulk,
 	WatchStateBulkResult,
 	WatchStateScope,
-	WatchStatus,
 	WatchStatusesResponse,
 } from "@reelvault/sdk/common";
+import type { SpecialsPolicy } from "@/config/playback-rules.config";
 import type {
 	PlaybackProgressComputeData,
 	SmartPlay,
 	SmartPlayComputeData,
+	SmartPlayOptions,
 	SmartPlaySuggestion,
 } from "@/modules/streaming/streaming.types";
-import { isCompleted, normalizePlaybackPosition } from "@/modules/streaming/utils/playback-position.utils";
 import { playbackRepository as defaultPlaybackRepository } from "@/repositories/playback.repository";
 import {
 	playbackEventsRepository as defaultPlaybackEventsRepository,
@@ -37,7 +37,9 @@ import { runSafely } from "@/utils/safe-execute.utils";
 import { buildContinueWatching, type ContinueWatchingCard, type ContinueWatchingQuery } from "./continue-watching.builder";
 import { computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
 import { PlaybackProgressPublisher } from "./playback-progress.publisher";
+import { normalizeStreamPrefLanguage, resolveProgressState, resolveTracks, toWatchStatus } from "./progress.utils";
 import { selectNextEpisodeFileInSeries, smartPlayDisplayByFileId, withSmartPlayDisplay } from "./smart-play.resolver";
+import { nextUpEpisodes, resolveSpecialsPolicy } from "./specials-policy";
 
 export type PlaybackProgressRepo = Pick<
 	typeof defaultPlaybackRepository,
@@ -48,7 +50,6 @@ export type PlaybackProgressRepo = Pick<
 	| "findMediaFileWithMetadata"
 	| "findContinueWatchingData"
 	| "findPlaybackProgressAndSmartPlayData"
-	| "findSmartPlayData"
 	| "findSmartPlayBatchData"
 	| "deleteProgress"
 	| "deleteMetadataProgress"
@@ -62,24 +63,6 @@ export type WatchlistRepo = Pick<typeof defaultWatchlistRepository, "findWatchli
 
 /** Hard cap for the batch smart-play endpoint (guards giant query strings). */
 const MAX_BATCH_IDS = 50;
-
-/**
- * The card badge of a title, decided like its title page: a series is watched only
- * when every episode is. Only an in-progress title carries a percentage — the
- * playhead of a movie, the share of watched episodes of a series.
- */
-function toWatchStatus(metadataId: string, progress: MetadataPlaybackProgress | null): WatchStatus {
-	if (progress?.status !== "in_progress") return { metadataId, status: progress?.status ?? "unwatched", progressPercent: null };
-
-	let progressPercent: number | null = null;
-	if (progress.progress && progress.progress.duration > 0) {
-		progressPercent = Math.round((progress.progress.position / progress.progress.duration) * 100);
-	} else if (progress.totalEpisodes > 0) {
-		progressPercent = Math.round((progress.completedEpisodes / progress.totalEpisodes) * 100);
-	}
-
-	return { metadataId, status: "in_progress", progressPercent: progressPercent === null ? null : Math.min(progressPercent, 100) };
-}
 
 /** One file prepared for the bulk watch-state write. */
 interface BulkWatchUpdate {
@@ -109,6 +92,7 @@ export interface ProfilePreferencesRepo {
 	getEffective(input: { profileId: string }): Promise<{ continueWatchingMinutes: number; watchlistAutoRemoveWatched: boolean }>;
 	getContinueWatchingPins(input: { profileId: string }): Promise<string[]>;
 	setContinueWatchingPin(input: { profileId: string; metadataId: string; pinned: boolean }): Promise<void>;
+	getSeriesSpecialsPolicies(input: { profileId: string }): Promise<Record<string, SpecialsPolicy>>;
 }
 
 export interface PlaybackProgressPublisherDependency {
@@ -139,36 +123,6 @@ const defaultDependencies: ServiceDependencies = {
 	publisher: new PlaybackProgressPublisher(),
 	runTransaction: (work) => unitOfWorkRepository.run(work),
 };
-
-/** Normalizes a stream-track language: blank values clear the stored preference. */
-function normalizeStreamPrefLanguage(value: string | null | undefined): string | null {
-	const trimmed = value?.trim() ?? "";
-
-	return trimmed.length > 0 ? trimmed : null;
-}
-
-/** Tracks not named in this write stay as the profile last chose them. */
-function resolveTracks(
-	body: UpdatePlaybackProgress,
-	existingProgress: { audioStreamIndex?: number | null; subtitleId?: string | null } | undefined,
-): { audioStreamIndex: number | null | undefined; subtitleId: string | null | undefined } {
-	return {
-		audioStreamIndex: body.audioStreamIndex === undefined ? existingProgress?.audioStreamIndex : body.audioStreamIndex,
-		subtitleId: body.subtitleId === undefined ? existingProgress?.subtitleId : body.subtitleId,
-	};
-}
-
-/** The position and completion state a progress write resolves to. */
-function resolveProgressState(body: UpdatePlaybackProgress, duration: number): { position: number; completed: boolean } {
-	// "Mark watched" writes MAX_SAFE_INTEGER; a file with no known duration
-	// cannot satisfy the ratio check, so honor the explicit intent instead of
-	// storing a bogus position and leaving the row incomplete.
-	const requestedPosition = body.position ?? 0;
-	const explicitComplete = requestedPosition >= Number.MAX_SAFE_INTEGER && duration <= 0;
-	const position = explicitComplete ? 0 : normalizePlaybackPosition(requestedPosition, duration);
-
-	return { position, completed: explicitComplete || isCompleted(position, duration) };
-}
 
 class PlaybackProgressService {
 	readonly serviceName = "PlaybackProgressService";
@@ -469,8 +423,8 @@ class PlaybackProgressService {
 		return computePlaybackProgress(data);
 	}
 
-	computeSmartPlay(data: SmartPlayComputeData): SmartPlay {
-		return computeSmartPlay(data);
+	computeSmartPlay(data: SmartPlayComputeData, options: SmartPlayOptions = {}): SmartPlay {
+		return computeSmartPlay(data, options);
 	}
 
 	/**
@@ -485,12 +439,17 @@ class PlaybackProgressService {
 		currentEpisode?: { id: string; seasonId: string },
 	): Promise<{ progress: MetadataPlaybackProgress; smartPlay: SmartPlay; nextEpisode: SmartPlaySuggestion | null }> {
 		return await runSafely(this, "getPlaybackOverview", async () => {
-			const data = await this.loadProgressAndSmartPlayData(metadataId, profileId);
+			assertProfileId(profileId);
+			const [data, policies] = await Promise.all([
+				this.loadProgressAndSmartPlayData(metadataId, profileId),
+				this.dependencies.profilePreferencesRepository.getSeriesSpecialsPolicies({ profileId }),
+			]);
+			const policy = resolveSpecialsPolicy(policies, metadataId);
 
 			let nextEpisode: SmartPlaySuggestion | null = null;
 			if (currentEpisode) {
 				const nextFileId = selectNextEpisodeFileInSeries(
-					data.episodes,
+					nextUpEpisodes(data.episodes, policy),
 					data.seasons,
 					data.mediaFiles,
 					currentEpisode,
@@ -510,7 +469,7 @@ class PlaybackProgressService {
 
 			return {
 				progress: computePlaybackProgress(data),
-				smartPlay: computeSmartPlay(data),
+				smartPlay: computeSmartPlay(data, { specialsPolicy: policy }),
 				nextEpisode,
 			};
 		});
@@ -528,12 +487,13 @@ class PlaybackProgressService {
 		return await runSafely(this, "getContinueWatching", async () => {
 			const { playbackRepository, profilePreferencesRepository } = this.dependencies;
 			assertProfileId(profileId);
-			const [data, preferences, pinnedIds] = await Promise.all([
+			const [data, preferences, pinnedIds, specialsPolicies] = await Promise.all([
 				playbackRepository.findContinueWatchingData(profileId, limit),
 				profilePreferencesRepository.getEffective({ profileId }),
 				profilePreferencesRepository.getContinueWatchingPins({ profileId }),
+				profilePreferencesRepository.getSeriesSpecialsPolicies({ profileId }),
 			]);
-			const options = { sort: query, pinnedIds, includeDismissed: query.includeDismissed ?? false };
+			const options = { sort: query, pinnedIds, includeDismissed: query.includeDismissed ?? false, specialsPolicies };
 
 			return { data: buildContinueWatching(data, limit, preferences.continueWatchingMinutes * 60, options) };
 		});
@@ -551,17 +511,13 @@ class PlaybackProgressService {
 
 	async getSmartPlay(metadataId: string, profileId?: string): Promise<SmartPlay> {
 		return await runSafely(this, "getSmartPlay", async () => {
-			const data = await this.loadTitleProgressData(metadataId, profileId, (resolvedProfileId) =>
-				this.dependencies.playbackRepository.findSmartPlayData(metadataId, resolvedProfileId),
-			);
+			assertProfileId(profileId);
+			const [data, policies] = await Promise.all([
+				this.loadProgressAndSmartPlayData(metadataId, profileId),
+				this.dependencies.profilePreferencesRepository.getSeriesSpecialsPolicies({ profileId }),
+			]);
 
-			return computeSmartPlay({
-				metadata: data.metadata,
-				mediaFiles: data.mediaFiles,
-				progressRows: data.progress,
-				seasons: data.seasons,
-				episodes: data.episodes,
-			});
+			return computeSmartPlay(data, { specialsPolicy: resolveSpecialsPolicy(policies, metadataId) });
 		});
 	}
 
@@ -604,15 +560,17 @@ class PlaybackProgressService {
 			assertProfileId(profileId);
 			const ids = unique(trimAndFilter(metadataIds)).slice(0, MAX_BATCH_IDS);
 			if (ids.length === 0) return { suggestions: [] };
-
 			// The batch statement carries the watchlist flags for the same id list.
 			// Only a failed batch falls back to the separate watchlist read, so an
 			// outage still reports flags for suggestion-less cards (previous behavior).
-			const batch = await this.dependencies.playbackRepository.findSmartPlayBatchData(ids, profileId).catch((error: unknown) => {
-				this.logger.warn("Smart-play batch read failed — reading the watchlist flags separately", { error: errorMessage(error) });
+			const [specialsPolicies, batch] = await Promise.all([
+				this.dependencies.profilePreferencesRepository.getSeriesSpecialsPolicies({ profileId }),
+				this.dependencies.playbackRepository.findSmartPlayBatchData(ids, profileId).catch((error: unknown) => {
+					this.logger.warn("Smart-play batch read failed — reading the watchlist flags separately", { error: errorMessage(error) });
 
-				return null;
-			});
+					return null;
+				}),
+			]);
 			let watchlisted: Set<string>;
 			if (batch) {
 				watchlisted = new Set(batch.filter((entry) => entry.inWatchlist).map((entry) => entry.metadataId));
@@ -623,9 +581,16 @@ class PlaybackProgressService {
 					return new Set<string>();
 				});
 			}
-			const suggestionByMetadataId = new Map(
-				(batch ?? []).map((entry) => [entry.metadataId, entry.data ? computeSmartPlay(entry.data).suggestion : null]),
-			);
+			const suggestionByMetadataId = new Map<string, SmartPlaySuggestion | null>();
+			for (const entry of batch ?? []) {
+				if (!entry.data) {
+					suggestionByMetadataId.set(entry.metadataId, null);
+					continue;
+				}
+
+				const policy = resolveSpecialsPolicy(specialsPolicies, entry.metadataId);
+				suggestionByMetadataId.set(entry.metadataId, computeSmartPlay(entry.data, { specialsPolicy: policy }).suggestion);
+			}
 
 			return {
 				suggestions: ids.map((metadataId) => ({

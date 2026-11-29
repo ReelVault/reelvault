@@ -91,8 +91,8 @@ const fileRevive: RelationJsonKeys = { booleanKeys: booleanKeysOf(fileColumns), 
 const backdropRevive: RelationJsonKeys = { booleanKeys: booleanKeysOf(backdropColumns), dateKeys: dateKeysOf(backdropColumns) };
 
 /**
- * The continue-watching dependent reads — title rows, media files, regular
- * seasons/episodes and backdrops — are keyed by the same metadata id list, so
+ * The continue-watching dependent reads — title rows, media files, seasons,
+ * episodes and backdrops — are keyed by the same metadata id list, so
  * they come back as JSON columns of one statement (four round trips → one).
  * The arrays carry the columns the old statements returned; timestamps and the
  * file's `isDefault` flag are revived after parsing.
@@ -105,7 +105,9 @@ const preparedContinueWatchingDetails = createPreparedQuery((client: PlaybackRel
 				fileColumns,
 				sql`${schema.mediaFiles} WHERE ${schema.mediaFiles.metadataId} IN ${metadataIdsJsonTable}`,
 			),
-			...seasonsAndEpisodesJson(sql`IN ${metadataIdsJsonTable}`, true),
+			// Specials are loaded too: the builder keeps or drops them per the
+			// profile's series policy instead of hard-coding one policy here.
+			...seasonsAndEpisodesJson(sql`IN ${metadataIdsJsonTable}`, false),
 			backdrops: relationJsonArrayOver(
 				backdropColumns,
 				sql`${schema.metadataImages} JOIN ${schema.images} ON ${metadataImageOn} WHERE ${schema.metadataImages.metadataId} IN ${metadataIdsJsonTable} AND ${schema.metadataImages.imageType} = 'backdrop'`,

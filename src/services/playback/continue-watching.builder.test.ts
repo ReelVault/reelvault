@@ -14,6 +14,78 @@ function createData(overrides: Partial<ContinueWatchingData> = {}): ContinueWatc
 	};
 }
 
+describe("continue watching specials policy", () => {
+	const data: ContinueWatchingData = {
+		progressRows: [
+			{
+				mediaFileId: "file-special",
+				metadataId: "meta-series",
+				movieId: null,
+				episodeId: "ep-special",
+				position: 300,
+				duration: 1200,
+				completed: false,
+				audioStreamIndex: null,
+				subtitleId: null,
+				updatedAt: new Date("2026-01-02T00:00:00Z"),
+			},
+		],
+		metadataList: [
+			{
+				id: "meta-series",
+				title: "Series",
+				type: "tv_show",
+				numberingMode: null,
+				addedAt: new Date("2026-01-01T00:00:00Z"),
+			},
+		],
+		mediaFiles: [
+			{
+				id: "file-special",
+				metadataId: "meta-series",
+				movieId: null,
+				episodeId: "ep-special",
+				duration: 1200,
+				isDefault: true,
+				updatedAt: new Date("2026-01-01T00:00:00Z"),
+			},
+		],
+		seasons: [
+			{ id: "season-0", metadataId: "meta-series", seasonNumber: 0 },
+			{ id: "season-1", metadataId: "meta-series", seasonNumber: 1 },
+		],
+		episodes: [
+			{
+				id: "ep-special",
+				seasonId: "season-0",
+				episodeNumber: 1,
+				absoluteNumber: null,
+				title: "Holiday special",
+				episodeType: "special",
+			},
+		],
+		backdrops: [],
+	};
+
+	test("leaves a special out of continue watching under the default policy", () => {
+		expect(buildContinueWatching(data, 12)).toEqual([]);
+	});
+
+	test("resumes a special in season 0 under the seasonZero policy", () => {
+		const items = buildContinueWatching(data, 12, 0, { specialsPolicies: { "meta-series": "seasonZero" } });
+
+		expect(items).toHaveLength(1);
+		expect(items[0]).toMatchObject({
+			mediaFileId: "file-special",
+			episode: { seasonNumber: 0, episodeNumber: 1, title: "Holiday special" },
+		});
+	});
+
+	test("leaves a special out of continue watching under the hidden policy", () => {
+		expect(buildContinueWatching(data, 12, 0, { specialsPolicies: { "meta-series": "hidden" } })).toEqual([]);
+	});
+});
+
 describe("continue watching builder", () => {
 	test("returns no items without progress rows", () => {
 		expect(buildContinueWatching(createData(), 12)).toEqual([]);

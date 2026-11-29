@@ -151,6 +151,18 @@ export async function findProgressRows(metadataId: string, profileId: string) {
 	return await preparedProgressRows(databaseFactory.getClient()).execute({ metadataId, profileId });
 }
 
+/** Number of special rows a series has, independent of the viewer's display policy. */
+export async function countSpecialEpisodes(metadataId: string): Promise<number> {
+	const rows = await databaseFactory
+		.getClient()
+		.select({ id: schema.episodes.id })
+		.from(schema.episodes)
+		.innerJoin(schema.seasons, eq(schema.seasons.id, schema.episodes.seasonId))
+		.where(and(eq(schema.seasons.metadataId, metadataId), eq(schema.episodes.episodeType, "special")));
+
+	return rows.length;
+}
+
 /**
  * Smart-play source data of one title: its media files, the profile's progress, the
  * title row (type + numbering mode) and, for series, the seasons and episodes — all
@@ -228,10 +240,9 @@ export async function findSmartPlayBatchData(metadataIds: readonly string[], pro
 	// Grouped once: scanning the whole list per metadata id was quadratic in
 	// the batch size.
 	const seasonsByMetadataId = groupBy(seasons, (season) => season.metadataId);
-	const episodesByMetadataId = groupBy(
-		episodes.filter((episode) => episode.episodeType === "regular"),
-		(episode) => seasonMetadataId.get(episode.seasonId),
-	);
+	// Specials stay in the batch data so smart play can apply each series'
+	// profile-scoped policy; progress totals still ignore them.
+	const episodesByMetadataId = groupBy(episodes, (episode) => seasonMetadataId.get(episode.seasonId));
 
 	return ids.map((metadataId) => {
 		const inWatchlist = watchlistedIds.has(metadataId);

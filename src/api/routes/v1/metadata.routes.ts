@@ -7,7 +7,6 @@ import {
 	FacetResultsSchema,
 	GlobalSearchResponseSchema,
 	LinkMetadataProviderSchema,
-	MetadataDetailsViewResponseSchema,
 	MetadataFiltersSchema,
 	MetadataImageOptionSchema,
 	MetadataImageTypeSchema,
@@ -34,6 +33,7 @@ import {
 	ROUTE_ERRORS,
 } from "@/api/schemas/common.schema";
 import { MetadataIdParams } from "@/api/schemas/route-params.schema";
+import { DetailsViewWithSpecialsResponseSchema } from "@/api/schemas/series-preferences.schema";
 import { manualViewingBodySchema, titleHistoryQuerySchema, titleHistoryResponseSchema } from "@/api/schemas/title-history.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
 import { actorContext } from "@/api/utils/audit-context.utils";
@@ -73,7 +73,7 @@ export const metadataRoutes = new Elysia({
 	.model({
 		"metadata.schema": ProjectedResponseSchema(MetadataWithRelationSchema),
 		"metadata.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(MetadataWithRelationSchema)),
-		"metadata.details-view": MetadataDetailsViewResponseSchema,
+		"metadata.details-view": DetailsViewWithSpecialsResponseSchema,
 		"metadata.create.body": CreateMetadataSchema,
 		"metadata.update.body": UpdateMetadataSchema,
 		"metadata.statuses": MetadataStatusesResponseSchema,

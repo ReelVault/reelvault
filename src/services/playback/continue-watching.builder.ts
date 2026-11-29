@@ -1,10 +1,12 @@
 import type { ContinueWatchingItem, ContinueWatchingSortBy, ContinueWatchingSortOrder } from "@reelvault/sdk/common";
+import type { SpecialsPolicy } from "@/config/playback-rules.config";
 import type { ContinueWatchingData } from "@/modules/streaming/streaming.types";
 import { computeProgressPercent } from "@/modules/streaming/utils/playback-position.utils";
 import { groupBy, toMap } from "@/utils/array.utils";
 import { clamp } from "@/utils/math.utils";
 import { isProgressCompleted, latestProgressByEpisode } from "./progress.utils";
 import { compareEpisodes, findMostRecentProgress, nextEpisodeAfter, selectPreferredMediaFile } from "./smart-play.resolver";
+import { nextUpEpisodes, resolveSpecialsPolicy } from "./specials-policy";
 
 export interface ContinueWatchingSort {
 	sortBy?: ContinueWatchingSortBy | undefined;
@@ -19,6 +21,7 @@ export interface ContinueWatchingOptions {
 	sort?: ContinueWatchingSort | undefined;
 	pinnedIds?: readonly string[] | undefined;
 	includeDismissed?: boolean | undefined;
+	specialsPolicies?: Readonly<Record<string, SpecialsPolicy>> | undefined;
 }
 
 /** The SDK card now carries both the pin state and the optional dismissal stamp. */
@@ -169,6 +172,7 @@ interface TvCandidateIndexes {
 	episodesBySeasonId: Map<string, EpisodeRow[]>;
 	seasonById: Map<string, SeasonRow>;
 	episodeProgressMap: ReadonlyMap<string, ProgressRow>;
+	specialsPolicies: Readonly<Record<string, SpecialsPolicy>>;
 }
 
 function buildTvCandidate(
@@ -178,10 +182,13 @@ function buildTvCandidate(
 	minPositionSeconds: number,
 	ctx: CandidateContext,
 ): ContinueCandidate | null {
-	const { mediaFilesByMetadataId, seasonsByMetadataId, episodesBySeasonId, seasonById, episodeProgressMap } = indexes;
+	const { mediaFilesByMetadataId, seasonsByMetadataId, episodesBySeasonId, seasonById, episodeProgressMap, specialsPolicies } = indexes;
 	const metaFiles = mediaFilesByMetadataId.get(metadataId) ?? [];
 	const metaSeasons = seasonsByMetadataId.get(metadataId) ?? [];
-	const metaEpisodes = metaSeasons.flatMap((s) => episodesBySeasonId.get(s.id) ?? []);
+	const metaEpisodes = nextUpEpisodes(
+		metaSeasons.flatMap((s) => episodesBySeasonId.get(s.id) ?? []),
+		resolveSpecialsPolicy(specialsPolicies, metadataId),
+	);
 	const filesByEpisodeId = groupBy(metaFiles, (file) => file.episodeId);
 
 	const playableEpisodes = metaEpisodes
@@ -281,7 +288,7 @@ export function buildContinueWatching(
 	options: ContinueWatchingOptions = {},
 ): ContinueWatchingCard[] {
 	const { progressRows, metadataList, mediaFiles, seasons, episodes, backdrops } = data;
-	const { sort, pinnedIds, includeDismissed = false } = options;
+	const { sort, pinnedIds, includeDismissed = false, specialsPolicies = {} } = options;
 
 	if (progressRows.length === 0) {
 		return [];
@@ -329,7 +336,7 @@ export function buildContinueWatching(
 		const tvCandidateResult = buildTvCandidate(
 			meta,
 			metadataId,
-			{ mediaFilesByMetadataId, seasonsByMetadataId, episodesBySeasonId, seasonById, episodeProgressMap },
+			{ mediaFilesByMetadataId, seasonsByMetadataId, episodesBySeasonId, seasonById, episodeProgressMap, specialsPolicies },
 			minPositionSeconds,
 			ctx,
 		);

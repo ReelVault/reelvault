@@ -151,6 +151,64 @@ describe("computeSmartPlay", () => {
 	});
 });
 
+describe("computeSmartPlay specials policy", () => {
+	const series = {
+		metadata: { type: "tv_show" },
+		mediaFiles: [
+			{ id: "file-special", movieId: null, episodeId: "ep-special", isDefault: false, updatedAt: new Date(1000) },
+			{ id: "file-1", movieId: null, episodeId: "ep-1", isDefault: false, updatedAt: new Date(1000) },
+		],
+		progressRows: [],
+		seasons: [
+			{ id: "season-0", seasonNumber: 0 },
+			{ id: "season-1", seasonNumber: 1 },
+		],
+		episodes: [
+			{ id: "ep-special", seasonId: "season-0", episodeNumber: 1, episodeType: "special" },
+			{ id: "ep-1", seasonId: "season-1", episodeNumber: 1, episodeType: "regular" },
+		],
+	};
+
+	test("starts with the first regular episode under the default separate policy", () => {
+		expect(computeSmartPlay(series)).toMatchObject({ suggestion: { type: "new", mediaFileId: "file-1" }, specialsCount: 1 });
+	});
+
+	test("starts with season 0 under the seasonZero policy", () => {
+		expect(computeSmartPlay(series, { specialsPolicy: "seasonZero" })).toMatchObject({
+			suggestion: { type: "new", mediaFileId: "file-special", seasonNumber: 0 },
+			specialsCount: 1,
+		});
+	});
+
+	test("keeps specials out of next up but counts them under the hidden policy", () => {
+		expect(computeSmartPlay(series, { specialsPolicy: "hidden" })).toMatchObject({
+			suggestion: { type: "new", mediaFileId: "file-1" },
+			specialsCount: 1,
+		});
+	});
+
+	test("orders a played special before its following regular episode under seasonZero", () => {
+		const result = computeSmartPlay(
+			{
+				...series,
+				progressRows: [
+					{
+						mediaFileId: "file-special",
+						episodeId: "ep-special",
+						position: 1200,
+						duration: 1200,
+						completed: true,
+						updatedAt: new Date(2000),
+					},
+				],
+			},
+			{ specialsPolicy: "seasonZero" },
+		);
+
+		expect(result.suggestion).toMatchObject({ type: "next_episode", mediaFileId: "file-1" });
+	});
+});
+
 describe("computeSmartPlay display metadata", () => {
 	test("tv: labels the next episode with its season, number, title, series and year", () => {
 		const result = computeSmartPlay({

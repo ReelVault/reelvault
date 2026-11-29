@@ -1,6 +1,7 @@
 import type { MetadataType, PlaybackDecision, SmartPlaySuggestionSchema } from "@reelvault/sdk/common";
 import type { Static } from "@sinclair/typebox";
 import type { Subprocess } from "bun";
+import type { SpecialsPolicy } from "@/config/playback-rules.config";
 import type { NetworkQualityProfile } from "./decisions/quality-profile.resolver";
 import type { SessionAccessInfo } from "./runtime/session-state/session.store";
 
@@ -74,6 +75,11 @@ export interface PlaybackPreferencesInput {
 
 export interface SmartPlay {
 	suggestion: SmartPlaySuggestion | null;
+	specialsCount: number;
+}
+
+export interface SmartPlayOptions {
+	specialsPolicy?: SpecialsPolicy | undefined;
 }
 
 export type SmartPlaySuggestion = Static<typeof SmartPlaySuggestionSchema>;
