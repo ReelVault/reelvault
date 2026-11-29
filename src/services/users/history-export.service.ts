@@ -4,6 +4,7 @@ import { toCsvLine } from "@/utils/csv.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute.utils";
+import { parseDateRangeBound } from "@/utils/time.utils";
 
 /** Literal CSV header: every export has these ten columns in this order. */
 export const HISTORY_EXPORT_CSV_HEADER = "title,type,year,season,episode,watchedAt,position,duration,completed,source";
@@ -34,12 +35,12 @@ function parseFormat(format: string | undefined): "csv" | "json" {
 function parseBound(value: string | undefined, field: "from" | "to"): Date | undefined {
 	if (value === undefined) return undefined;
 
-	const time = Date.parse(value);
-	if (Number.isNaN(time)) {
+	const date = parseDateRangeBound(value, field);
+	if (Number.isNaN(date.getTime())) {
 		throw new DomainError("validation", "Invalid history export date", { code: "history.export.invalid_date", params: { field } });
 	}
 
-	return new Date(time);
+	return date;
 }
 
 function exportFilename(profileId: string, format: "csv" | "json", now: Date): string {

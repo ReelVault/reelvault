@@ -13,6 +13,7 @@ import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { assertProfileId, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute.utils";
+import { parseDateRangeBound } from "@/utils/time.utils";
 import { invalidateProfileCaches } from "./cache-invalidation.cache";
 
 /** Recent viewings of one title plus the counters a title page shows. */
@@ -58,12 +59,13 @@ function entryNotFound(historyId: string): DomainError {
 	});
 }
 
-function parseDate(value: string | undefined, code: string): Date | undefined {
+/** A query bound expands a date-only value to the whole UTC day. */
+function parseDate(value: string | undefined, code: string, bound?: "from" | "to"): Date | undefined {
 	if (value === undefined) return undefined;
-	const time = Date.parse(value);
-	if (Number.isNaN(time)) throw new DomainError("validation", "Invalid date", { code });
+	const date = bound ? parseDateRangeBound(value, bound) : new Date(value);
+	if (Number.isNaN(date.getTime())) throw new DomainError("validation", "Invalid date", { code });
 
-	return new Date(time);
+	return date;
 }
 
 function watchedDate(value: string | undefined): Date {
@@ -106,8 +108,8 @@ export const titleHistoryService: TitleHistoryService = {
 			assertProfileId(profileId);
 			if (!(await titleExists(metadataId))) throw titleNotFound(metadataId);
 
-			const from = parseDate(query.from, "history.title.invalid_date");
-			const to = parseDate(query.to, "history.title.invalid_date");
+			const from = parseDate(query.from, "history.title.invalid_date", "from");
+			const to = parseDate(query.to, "history.title.invalid_date", "to");
 			if (from && to && from > to) {
 				throw new DomainError("validation", "Invalid history date range", { code: "history.title.invalid_date_range" });
 			}

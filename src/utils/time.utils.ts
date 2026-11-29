@@ -1,3 +1,4 @@
+import { DAY } from "@/config/server/server.constants";
 import { DomainError } from "./domain.errors";
 
 /**
@@ -12,6 +13,25 @@ export function parseDateBound(value: string, field: string): Date {
 	}
 
 	return date;
+}
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Parses one date filter bound. A `YYYY-MM-DD` value spans the whole UTC day so
+ * `to=2025-03-05` includes viewings later that day; timestamps stay exact. An
+ * unparsable value returns an invalid `Date` for the caller to reject with its
+ * own stable error code.
+ */
+export function parseDateRangeBound(value: string, bound: "from" | "to"): Date {
+	if (DATE_ONLY.test(value)) {
+		const midnight = Date.parse(`${value}T00:00:00.000Z`);
+		// Date.parse rolls impossible days over; a round-trip keeps the code stable for them.
+		if (Number.isNaN(midnight) || new Date(midnight).toISOString().slice(0, 10) !== value) return new Date(Number.NaN);
+		return new Date(bound === "from" ? midnight : midnight + DAY - 1);
+	}
+
+	return new Date(value);
 }
 
 /** Rejects an inverted date window before either bound reaches SQL. */

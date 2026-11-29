@@ -107,6 +107,49 @@ test("streams a JSON attachment for format=json", async () => {
 	]);
 });
 
+test("includes a viewing later on a date-only export bound", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(db.client(), "/media/late.mkv", "movie-late");
+	await db
+		.client()
+		.insert(schema.watchedHistory)
+		.values({
+			id: "h-late",
+			profileId: "profile-1",
+			mediaFileId,
+			watchedAt: new Date("2025-03-05T20:00:00.000Z"),
+			durationWatched: 600,
+			isFullWatch: true,
+		});
+
+	const response = await app.handle(new Request("http://localhost/me/history/export?format=json&to=2025-03-05", { headers: AUTH_HEADERS }));
+
+	expect(response.status).toBe(200);
+	expect(JSON.parse(await response.text())).toEqual([
+		{
+			title: "movie-late",
+			type: "movie",
+			year: "2020",
+			season: null,
+			episode: null,
+			watchedAt: "2025-03-05T20:00:00.000Z",
+			position: 600,
+			duration: null,
+			completed: true,
+			source: "history",
+		},
+	]);
+});
+
+test("refuses an invalid export date with a stable code", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+
+	const response = await app.handle(new Request("http://localhost/me/history/export?to=not-a-date", { headers: AUTH_HEADERS }));
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "history.export.invalid_date" });
+});
+
 test("refuses an unsupported format with a stable code", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 

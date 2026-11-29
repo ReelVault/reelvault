@@ -232,6 +232,25 @@ test("filters by inclusive dates and pages with a bounded limit", async () => {
 	expect(capped.body.limit).toBe(50);
 });
 
+test("includes viewings later on a date-only to bound", async () => {
+	signIn();
+
+	const { status, body } = await get("/v1/metadata/movie-a/history?from=2025-03-05&to=2025-03-05");
+
+	expect(status).toBe(200);
+	expect(body.data.map((row) => row.id)).toEqual(["h-mid"]);
+	expect(body.playCount).toBe(1);
+});
+
+test("rejects an invalid title history date bound with a stable code", async () => {
+	signIn();
+
+	const { status, body } = await get("/v1/metadata/movie-a/history?from=not-a-date");
+
+	expect(status).toBe(400);
+	expect(body.code).toBe("history.title.invalid_date");
+});
+
 test("ignores title-level profile and user overrides in the query string", async () => {
 	signIn("user-2");
 
