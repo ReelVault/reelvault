@@ -1,8 +1,10 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { realtimeService } from "@/modules/realtime/realtime.service";
+import { notificationsRepository } from "@/repositories/notifications.repository";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
-import { getCachedResponseBody, responseCacheKey, setCachedResponseBody } from "@/utils/response-body.cache";
+import { getCachedResponseBody, responseBodyEpoch, responseCacheKey, setCachedResponseBody } from "@/utils/response-body.cache";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import {
@@ -37,6 +39,30 @@ afterEach(() => {
 
 async function storedNotifications() {
 	return await selectNotifications(db.client());
+}
+
+/** Counts the INSERTs and preference SELECTs a fan-out issues against SQLite. */
+function trackFanoutSql(): { counts: { inserts: number; preferenceSelects: number }; restore: () => void } {
+	const originalQuery = Database.prototype.query;
+	const counts = { inserts: 0, preferenceSelects: 0 };
+	const querySpy = spyOn(Database.prototype, "query").mockImplementation(function (this: Database, sql: string) {
+		if (sql.includes('insert into "notifications"')) counts.inserts++;
+		if (sql.includes("profile_preferences_overrides")) counts.preferenceSelects++;
+
+		return originalQuery.call(this, sql);
+	} as typeof originalQuery);
+
+	return { counts, restore: () => querySpy.mockRestore() };
+}
+
+async function insertFiveAdmins(): Promise<string[]> {
+	const ids = ["admin-1", "admin-2", "admin-3", "admin-4", "admin-5"];
+	await insertUsers(
+		db.client(),
+		ids.slice(2).map((id) => ({ id, name: id, email: `${id}@example.com`, emailVerified: true, role: "admin" })),
+	);
+
+	return ids;
 }
 
 describe("notificationsService read-state flips", () => {
@@ -158,20 +184,127 @@ describe("notificationsService.createForAdministrators", () => {
 		);
 	});
 
-	test("a failing recipient does not stop the others and its error is rethrown", async () => {
-		const quota = new Error("quota");
-		const realCreate = notificationsService.create.bind(notificationsService);
-		// Forces the first recipient's write to fail; every other write goes through the real create.
+	test("passes every administrator to the batched fan-out and propagates its error", async () => {
+		const failure = new Error("fan-out failed");
+		const stub = stubMethod(notificationsService, "createForUsers", () => Promise.reject(failure));
+		stubs.push(stub);
+
+		await expect(notificationsService.createForAdministrators({ type: "bug-report", title: "Subtitles drift" })).rejects.toBe(failure);
+		expect(stub.calls[0]?.[0]).toEqual(["admin-1", "admin-2"]);
+	});
+});
+
+describe("notificationsService.createForUsers", () => {
+	test("stores five administrators' notifications with one insert and one flush, without a preference query", async () => {
+		const ids = await insertFiveAdmins();
+		const sql = trackFanoutSql();
+		const epochBefore = responseBodyEpoch();
+		let notified: number;
+		try {
+			notified = await notificationsService.createForUsers(ids, { type: "update_available", title: "Update", data: {} });
+		} finally {
+			sql.restore();
+		}
+
+		expect(notified).toBe(5);
+		expect(sql.counts).toEqual({ inserts: 1, preferenceSelects: 0 });
+		expect(responseBodyEpoch()).toBe(epochBefore + 1);
+		expect((await storedNotifications()).map((row) => row.userId).toSorted()).toEqual(ids.toSorted());
+	});
+
+	test("two hundred forty events flush bodies once per event, not once per recipient", async () => {
+		const ids = await insertFiveAdmins();
+		const epochBefore = responseBodyEpoch();
+		const sql = trackFanoutSql();
+		try {
+			for (let event = 0; event < 240; event++) {
+				await notificationsService.createForUsers(ids, { type: "update_available", title: `Event ${event}`, data: { event } });
+			}
+		} finally {
+			sql.restore();
+		}
+
+		expect(responseBodyEpoch() - epochBefore).toBe(240);
+		expect(sql.counts.inserts).toBe(240);
+		expect(await storedNotifications()).toHaveLength(1200);
+	});
+
+	test("a failing recipient insert leaves the other recipients stored and rethrows", async () => {
+		const ids = await insertFiveAdmins();
+		const batchFailure = new Error("batch insert failed");
+		const rowFailure = new Error("admin-1 insert failed");
+		const realCreate = notificationsRepository.create.bind(notificationsRepository);
+		stubs.push(stubMethod(notificationsRepository, "createBatch", () => Promise.reject(batchFailure)));
 		stubs.push(
-			stubMethod(notificationsService, "create", (...args: Parameters<typeof realCreate>) => {
-				if (args[0].userId === "admin-1") return Promise.reject(quota);
+			stubMethod(notificationsRepository, "create", (...args: Parameters<typeof realCreate>) => {
+				if (args[0].userId === "admin-1") return Promise.reject(rowFailure);
 
 				return realCreate(...args);
 			}),
 		);
 
-		await expect(notificationsService.createForAdministrators({ type: "bug-report", title: "Subtitles drift" })).rejects.toBe(quota);
-		expect((await storedNotifications()).map((row) => row.userId)).toEqual(["admin-2"]);
+		await expect(notificationsService.createForUsers(ids, { type: "update_available", title: "Notice", data: {} })).rejects.toBe(
+			batchFailure,
+		);
+		expect((await storedNotifications()).map((row) => row.userId).toSorted()).toEqual(["admin-2", "admin-3", "admin-4", "admin-5"]);
+	});
+
+	test("an account-level fan-out is delivered even when one of the user's profiles mutes the type", async () => {
+		const ids = await insertFiveAdmins();
+		await insertProfiles(db.client(), { id: "admin-1-profile", userId: "admin-1", name: "Default" });
+		await profilePreferencesRepository.applyUpdate({ profileId: "admin-1-profile", body: { mutedNotificationTypes: "system" } });
+		const sendToUser = stubMethod(realtimeService, "sendToUser", () => 1);
+		stubs.push(sendToUser);
+
+		await notificationsService.createForUsers(ids, { type: "update_available", title: "Notice", data: {} });
+
+		expect(sendToUser.calls.map((call) => call[0])).toEqual(ids);
+		expect((await storedNotifications()).map((row) => row.userId).toSorted()).toEqual(ids.toSorted());
+	});
+
+	test("a profile-scoped fan-out mutes only the addressed profile and reads its override once", async () => {
+		await insertProfiles(db.client(), [
+			{ id: "admin-1-muted", userId: "admin-1", name: "Muted" },
+			{ id: "admin-1-open", userId: "admin-1", name: "Open" },
+		]);
+		await profilePreferencesRepository.applyUpdate({ profileId: "admin-1-muted", body: { mutedNotificationTypes: "system" } });
+		const sendToProfile = stubMethod(realtimeService, "sendToProfile", () => 1);
+		stubs.push(sendToProfile);
+		const sql = trackFanoutSql();
+		try {
+			await notificationsService.createForUsers(["admin-1"], {
+				type: "update_available",
+				title: "Notice",
+				data: {},
+				profileId: "admin-1-muted",
+			});
+		} finally {
+			sql.restore();
+		}
+
+		expect(sendToProfile.calls).toEqual([]);
+		expect(sql.counts).toEqual({ inserts: 1, preferenceSelects: 1 });
+		expect((await storedNotifications()).map((row) => row.profileId)).toEqual(["admin-1-muted"]);
+
+		await notificationsService.createForUsers(["admin-1"], {
+			type: "update_available",
+			title: "Notice",
+			data: {},
+			profileId: "admin-1-open",
+		});
+
+		expect(sendToProfile.calls.map((call) => call[0])).toEqual(["admin-1-open"]);
+	});
+
+	test("drops the recipient's cached account notification body and reads the stored row", async () => {
+		const ids = await insertFiveAdmins();
+		const key = responseCacheKey({ pathWithQuery: "/v1/notifications", cookie: "admin-1-session", profileId: "", auth: "", apiKey: "" });
+		setCachedResponseBody(key, { etag: "stale", body: "[]", expiresAt: Date.now() + 60_000, encoded: new Map() });
+
+		await notificationsService.createForUsers(ids, { type: "update_available", title: "Notice", data: {} });
+
+		expect(getCachedResponseBody(key)).toBeUndefined();
+		expect((await notificationsService.getAll("admin-1")).map((notification) => notification.title)).toEqual(["Notice"]);
 	});
 });
 

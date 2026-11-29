@@ -33,6 +33,7 @@ import { firstRunSetupService } from "./services/auth/setup/first-run-setup.serv
 import { librariesService } from "./services/libraries/libraries.service";
 import { libraryWatcherService } from "./services/libraries/watching/library-watcher.service";
 import { reportChannelFailureToAdministrators } from "./services/notifications/notifications.service";
+import { heartbeatService } from "./services/playback/heartbeat.service";
 import { scheduleStartupUpdateCheck } from "./services/updates/update-check.service";
 import { updateHistoryService } from "./services/updates/update-history.service";
 import { updateInstallService } from "./services/updates/update-install.service";
@@ -261,6 +262,15 @@ const shutdownSteps: ShutdownStep[] = [
 		message: "Closing streaming sessions...",
 		run: () => streamingManager.shutdown(),
 		timeoutMs: SHUTDOWN_STREAMING_STEP_MS,
+	},
+	// Heartbeat positions are coalesced in memory, so the last one of a session
+	// exists only here until this step writes it. It runs before the database
+	// closes and after streaming, whose session-end events flush their own.
+	{
+		name: "playback-progress",
+		message: "Flushing playback progress...",
+		run: () => heartbeatService.shutdown(),
+		timeoutMs: SHUTDOWN_FAST_STEP_MS,
 	},
 	// Realtime next: app.stop() waits for open sockets to drain, and a connected
 	// events WebSocket never closes on its own — stopping the server before telling

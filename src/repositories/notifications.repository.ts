@@ -110,6 +110,36 @@ const overrides = {
 		});
 	},
 
+	/**
+	 * One profile's muted-notification override per user, for a fan-out addressed to that profile.
+	 * One `IN` query per chunk, not one query per recipient; account-level fan-outs skip it entirely.
+	 */
+	async findMutePreferencesByUserIds(userIds: readonly string[], profileId: string): Promise<Map<string, string>> {
+		const result = new Map<string, string>();
+		if (userIds.length === 0) return result;
+
+		const rows = await mapChunked(
+			[...userIds],
+			async (idChunk) =>
+				await databaseFactory
+					.getClient()
+					.select({ userId: schema.profiles.userId, value: schema.profilePreferenceOverrides.value })
+					.from(schema.profiles)
+					.innerJoin(
+						schema.profilePreferenceOverrides,
+						and(
+							eq(schema.profilePreferenceOverrides.profileId, schema.profiles.id),
+							eq(schema.profilePreferenceOverrides.key, "mutedNotificationTypes"),
+						),
+					)
+					.where(and(inArray(schema.profiles.userId, idChunk), eq(schema.profiles.id, profileId))),
+		);
+
+		for (const row of rows) result.set(row.userId, row.value);
+
+		return result;
+	},
+
 	async findForRecipient(userId: string, profileId?: string, unreadOnly = false, limit = 50, excludedTypes: readonly string[] = []) {
 		const where = recipientConditions({ userId, profileId, unreadOnly, excludedTypes });
 

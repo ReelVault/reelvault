@@ -52,43 +52,52 @@ export class SqliteOfflineCatalogRebuildService implements OfflineCatalogRebuild
 
 		return await withTempPath(outputDatabasePath, ".tmp", async (temporaryPath) => {
 			const database = new Database(temporaryPath);
-			await this.schemaBuilder.createSchema(database);
-			database.run("PRAGMA foreign_keys = ON");
-			for (const library of libraries) {
-				const now = Date.now();
-				database.run(
-					"INSERT INTO libraries (id, name, type, metadata_storage_mode, created_at, updated_at) VALUES (?, ?, ?, 'database', ?, ?)",
-					[library.id, library.id, library.type, now, now],
-				);
-				for (const path of library.paths) {
-					const libraryPathId = crypto.randomUUID();
-					const pathNow = Date.now();
+			try {
+				await this.schemaBuilder.createSchema(database);
+				// SQLite ignores foreign_keys changes inside a transaction.
+				database.run("PRAGMA foreign_keys = ON");
+				database.run("BEGIN");
+				for (const library of libraries) {
+					const now = Date.now();
 					database.run(
-						"INSERT INTO library_paths (id, library_id, stable_key, path, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)",
-						[libraryPathId, library.id, libraryPathId, resolve(path), pathNow, pathNow],
+						"INSERT INTO libraries (id, name, type, metadata_storage_mode, created_at, updated_at) VALUES (?, ?, ?, 'database', ?, ?)",
+						[library.id, library.id, library.type, now, now],
 					);
-					const tree = await this.treeWalker.collect(path);
-					let result: Awaited<ReturnType<typeof this.moviesImporter.import>>;
-					if (library.type === "movies") {
-						result = await this.moviesImporter.import(database, library.id, path, tree, skipped);
-					} else {
-						result = await this.seriesImporter.import(database, library.id, path, tree, skipped);
+					for (const path of library.paths) {
+						const libraryPathId = crypto.randomUUID();
+						const pathNow = Date.now();
+						database.run(
+							"INSERT INTO library_paths (id, library_id, stable_key, path, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)",
+							[libraryPathId, library.id, libraryPathId, resolve(path), pathNow, pathNow],
+						);
+						const tree = await this.treeWalker.collect(path);
+						let result: Awaited<ReturnType<typeof this.moviesImporter.import>>;
+						if (library.type === "movies") {
+							result = await this.moviesImporter.import(database, library.id, path, tree, skipped);
+						} else {
+							result = await this.seriesImporter.import(database, library.id, path, tree, skipped);
+						}
+						importedMovies += result.entries;
+						importedMediaFiles += result.mediaFiles;
 					}
-					importedMovies += result.entries;
-					importedMediaFiles += result.mediaFiles;
 				}
+
+				// The importers write media rows directly, so seed the maintained
+				// presence stamp before the rebuilt catalog can be served.
+				database.run(RECOMPUTE_PRESENCE_STAMP_SQL);
+				database.run("COMMIT");
+
+				const foreignKeyErrors = database.query("PRAGMA foreign_key_check").all();
+				if (foreignKeyErrors.length > 0)
+					throw new DomainError("internal", `Offline rebuild foreign key validation failed: ${JSON.stringify(foreignKeyErrors)}`, {
+						code: "database.foreign_key_violation",
+					});
+			} catch (error) {
+				if (database.inTransaction) database.run("ROLLBACK");
+				throw error;
+			} finally {
+				database.close();
 			}
-
-			// The importers write media rows directly, so seed the maintained
-			// presence stamp before the rebuilt catalog can be served.
-			database.run(RECOMPUTE_PRESENCE_STAMP_SQL);
-
-			const foreignKeyErrors = database.query("PRAGMA foreign_key_check").all();
-			database.close();
-			if (foreignKeyErrors.length > 0)
-				throw new DomainError("internal", `Offline rebuild foreign key validation failed: ${JSON.stringify(foreignKeyErrors)}`, {
-					code: "database.foreign_key_violation",
-				});
 
 			databaseMaintenanceRepository.shutdownIfConfiguredDatabasePath(outputDatabasePath);
 			await rename(temporaryPath, outputDatabasePath);

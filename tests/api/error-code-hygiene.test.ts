@@ -31,7 +31,7 @@ const ALLOWANCES: Record<string, { count: number; reason: string }> = {
 	"services/admin/backup-targets/s3-target.adapter.ts": { count: 1, reason: "cause of a coded DomainError" },
 	"services/admin/backup-targets/sftp-target.adapter.ts": { count: 1, reason: "cause of a coded DomainError" },
 	// A non-Error throw from one admin is rethrown after every other admin is tried.
-	"services/notifications/notifications.service.ts": { count: 1, reason: "exotic throw normalization, never a response" },
+	"services/notifications/notification-fanout.service.ts": { count: 1, reason: "exotic throw normalization, never a response" },
 	// Abort fallbacks in bounded filesystem/promise primitives; callers map them to domain codes.
 	"utils/directory.utils.ts": { count: 1, reason: "abort fallback in a bounded directory read" },
 	"utils/promise.utils.ts": { count: 7, reason: "abort fallbacks in shared promise primitives" },

@@ -5,7 +5,6 @@ import {
 	type RealtimeEventName,
 	type RealtimePayload,
 } from "@reelvault/sdk/common";
-import { usersRepository } from "@/repositories/users.repository";
 import { createLogger } from "@/utils/logger.utils";
 import { RecurringTimer } from "@/utils/recurring-timer.utils";
 import { ClientConnection } from "./connection/client.connection";
@@ -90,35 +89,35 @@ export class RealtimeService {
 		}
 
 		const currentSeq = this.seq;
-		const marker = (type: "resync.complete" | "resync.reset", reason?: "gap"): string =>
-			JSON.stringify({
-				type,
-				version: REALTIME_SCHEMA_VERSION,
-				seq: currentSeq,
-				...(reason ? { reason } : {}),
-				occurredAt: new Date(this.now()).toISOString(),
-			});
 
 		if (!Number.isInteger(request.since) || request.since < 0 || request.since > currentSeq || this.isGapTooOld(request.since)) {
 			connection.resyncPending = false;
-			connection.drainQueuedWhileResyncing();
-			this.sendOne(connection, marker("resync.reset", "gap"));
+			connection.clearQueuedWhileResyncing();
+			this.sendOne(connection, this.resyncFrame("resync.reset", currentSeq, "gap"));
 
 			return;
 		}
 
 		connection.resyncPending = true;
+		connection.lastReplayedSeq = request.since;
 		const authorized = this.authorizedScopes(connection);
 		// Snapshot: a send handler may emit a new event, which belongs to the live
 		// side of the replay boundary, not to the replay itself.
 		const snapshotLength = this.replayBuffer.length;
 		for (let index = 0; index < snapshotLength; index++) {
+			// An overflow during replay already reset the client; nothing else in
+			// this replay may be sent or the client would see a partial stream.
+			if (!connection.isResyncPending) return;
 			const event = this.replayBuffer[index];
 			if (!event || event.seq <= request.since || !authorized.has(event.scope)) continue;
+			connection.lastReplayedSeq = event.seq;
 			this.sendOne(connection, event.serialized);
 		}
 
-		this.sendOne(connection, marker("resync.complete"));
+		if (!connection.isResyncPending) return;
+
+		this.sendOne(connection, this.resyncFrame("resync.complete", currentSeq));
+		connection.lastReplayedSeq = currentSeq;
 		this.flushResyncQueue(connection);
 	}
 
@@ -198,15 +197,13 @@ export class RealtimeService {
 	/**
 	 * System-level events (rescue state, resource alerts) carry no user data but
 	 * are admin-panel material — non-admin connections must not receive them.
+	 * The handshake flag resolves roles once per socket instead of once per event;
+	 * the promise keeps the runtime listeners' await valid.
 	 */
-	async sendToAdmins<E extends RealtimeEventName>(type: E, payload: RealtimePayload<E>): Promise<void> {
-		if (this.registry.count() === 0) return;
+	sendToAdmins<E extends RealtimeEventName>(type: E, payload: RealtimePayload<E>): Promise<void> {
+		this.broadcastToAdmins(type, payload);
 
-		const connections = [...this.registry.getAll()];
-		const adminIds = await usersRepository.findAdminIdsByUserIds(connections.map((connection) => connection.userId));
-		const adminConnections = connections.filter((connection) => adminIds.has(connection.userId));
-
-		this.sendToConnections(adminConnections, type, payload, "admin");
+		return Promise.resolve();
 	}
 
 	sendToSession<E extends RealtimeEventName>(sessionId: string, type: E, payload: RealtimePayload<E>): void {
@@ -218,10 +215,8 @@ export class RealtimeService {
 	}
 
 	/**
-	 * Admin-only fan-out without the DB round-trip `sendToAdmins` needs: the admin
-	 * flag is resolved at the handshake. Used for high-frequency worker progress
-	 * and completion frames, which non-admin phones/TVs have no use for; a role
-	 * change takes effect on the next reconnect.
+	 * Admin-only fan-out from the handshake flag, without a role lookup per event.
+	 * A role change takes effect on the next reconnect.
 	 */
 	broadcastToAdmins<E extends RealtimeEventName>(type: E, payload: RealtimePayload<E>): void {
 		if (this.registry.count() === 0) return;
@@ -264,6 +259,17 @@ export class RealtimeService {
 		for (const conn of this.registry.getAll()) {
 			conn.close(1001, "Server shutdown");
 		}
+	}
+
+	/** Control frames use the same wire shape as before; only `seq` varies by caller. */
+	private resyncFrame(type: "resync.complete" | "resync.reset", seq: number, reason?: "gap"): string {
+		return JSON.stringify({
+			type,
+			version: REALTIME_SCHEMA_VERSION,
+			seq,
+			...(reason ? { reason } : {}),
+			occurredAt: new Date(this.now()).toISOString(),
+		});
 	}
 
 	private serializeMessage<E extends RealtimeEventName>(type: E, payload: RealtimePayload<E>, scope: RealtimeScope): string {
@@ -332,12 +338,25 @@ export class RealtimeService {
 	}
 
 	private flushResyncQueue(connection: ClientConnection): void {
+		// Read through a closure: a send may reset the client re-entrantly, and a
+		// direct property check is narrowed to `true` for the rest of the loop.
+		const stillPending = (): boolean => connection.isResyncPending;
 		// Sends can emit new events re-entrantly; keep draining so those events
 		// are delivered after the replay instead of being dropped or duplicated.
-		while (connection.pendingLiveCount > 0) {
-			for (const message of connection.drainQueuedWhileResyncing()) this.sendOne(connection, message);
+		while (stillPending() && connection.pendingLiveCount > 0) {
+			for (const message of connection.drainQueuedWhileResyncing()) {
+				this.sendOne(connection, message);
+				if (!stillPending()) return;
+			}
 		}
 		connection.resyncPending = false;
+	}
+
+	private resetResyncQueue(connection: ClientConnection): void {
+		connection.clearQueuedWhileResyncing();
+		connection.resyncPending = false;
+		this.logger.warn("Realtime resync queue overflow; resetting client", { connectionId: connection.connectionId });
+		this.sendOne(connection, this.resyncFrame("resync.reset", connection.lastReplayedSeq, "gap"));
 	}
 
 	private disconnectWhere(connections: ClientConnection[], reason: string): number {
@@ -356,7 +375,7 @@ export class RealtimeService {
 		let delivered = 0;
 		for (const conn of connections) {
 			if (conn.resyncPending) {
-				conn.queueWhileResyncing(message);
+				if (!conn.queueWhileResyncing(message)) this.resetResyncQueue(conn);
 				continue;
 			}
 			if (this.sendOne(conn, message)) delivered++;

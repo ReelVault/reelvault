@@ -107,7 +107,10 @@ if (serverConfig.api.openapi.enabled) {
 				})
 				.mapResponse(async ({ path, request, responseValue }) => {
 					let generated: Response | undefined;
-					if (request.method === "GET" && path === specPath && isRecord(responseValue) && !serializedSpec) {
+					// A spec request that races route registration can see an empty document;
+					// caching it would keep `/openapi/json` at `{}` for the process lifetime.
+					const isPublishedSpec = isRecord(responseValue) && isRecord(responseValue.paths) && Object.keys(responseValue.paths).length > 0;
+					if (request.method === "GET" && path === specPath && isPublishedSpec && !serializedSpec) {
 						const body = JSON.stringify(responseValue);
 						serializedSpec = { body, etag: `"${createHash("sha256").update(body).digest("hex")}"`, encoded: new Map() };
 						generated = await respond(request, serializedSpec);

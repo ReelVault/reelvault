@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import type { WorkerDefinition } from "@reelvault/sdk/common";
 import { eq } from "drizzle-orm";
-import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { type WorkerItem, workerJobRepository } from "@/repositories/worker.repository";
 import { DomainError } from "@/utils/domain.errors";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { withTopLevelTransactionCount } from "../../../tests/helpers/transaction-count.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
 import { WorkerExecutionPoolService } from "./worker-pool.service";
 
@@ -96,35 +96,6 @@ async function waitForNotifications() {
 	await waitFor(async () => (await adminNotifications()).length > 0);
 
 	return await adminNotifications();
-}
-
-type TransactionFn = typeof databaseFactory.transaction;
-type TransactionMock = TransactionFn & {
-	getMockImplementation(): TransactionFn | undefined;
-	mockImplementation(impl: TransactionFn): void;
-};
-
-/** Counts top-level transactions while `work` runs; a nested savepoint is not a new transaction. */
-async function withTopLevelTransactionCount<T>(work: () => Promise<T>): Promise<{ result: T; count: number }> {
-	const mock = databaseFactory.transaction as TransactionMock;
-	const delegate = mock.getMockImplementation();
-	if (!delegate) throw new Error("The test database must spy on databaseFactory.transaction");
-	let depth = 0;
-	let count = 0;
-	mock.mockImplementation(async (callback, options) => {
-		if (depth === 0) count++;
-		depth++;
-		try {
-			return await delegate(callback, options);
-		} finally {
-			depth--;
-		}
-	});
-	try {
-		return { result: await work(), count };
-	} finally {
-		mock.mockImplementation(delegate);
-	}
 }
 
 describe("worker execution pool: outcomes", () => {

@@ -21,6 +21,7 @@ import { notificationCoalescer } from "./notification-coalescer.service";
 import type { CoalesceItem } from "./notification-coalescer.types";
 import { type BufferedNotification, type DigestNotification, NotificationDeliveryBuffer } from "./notification-delivery.buffer";
 import { type DeliveryDecision, decideDeliveryAction, readNotificationDeliverySettings } from "./notification-delivery.policy";
+import { createForRecipientsFanout, createUserNotificationFanout, type FanoutRecipient } from "./notification-fanout.service";
 import { parseMutedNotificationTypes } from "./notification-mute.utils";
 
 // Clients poll unread-count on an interval; a short TTL absorbs the poll storm
@@ -402,6 +403,25 @@ class NotificationsService {
 		else invalidateResponseBodies();
 	}
 
+	/** One invalidation per fan-out event: account bodies in one flush, profile bodies by indexed profile. */
+	private invalidateForBatch(recipients: readonly FanoutRecipient[]): void {
+		const profiles = new Set<string>();
+		let accountScoped = false;
+		for (const recipient of recipients) {
+			unreadCountCache.delete(unreadCountKey(recipient.userId, recipient.profileId));
+			if (recipient.profileId) profiles.add(recipient.profileId);
+			else accountScoped = true;
+		}
+
+		if (accountScoped) {
+			invalidateResponseBodies();
+
+			return;
+		}
+
+		for (const profileId of profiles) invalidateProfileResponseBodies(profileId);
+	}
+
 	async notifyNewEpisode(input: {
 		metadataId: string;
 		showTitle: string;
@@ -479,56 +499,16 @@ class NotificationsService {
 		recipients: Array<{ userId: string; profileId: string }>,
 		notification: { type: string; title: string; link: string; data: Record<string, unknown> },
 	): Promise<void> {
-		const now = new Date();
-		const items = recipients.map((recipient) => ({
-			userId: recipient.userId,
-			profileId: recipient.profileId,
-			type: notification.type,
-			// Text is rendered by the frontend from `type` + `data`; the server
-			// persists only a stable key and the interpolation values.
-			title: notification.title,
-			message: null,
-			link: notification.link,
-			data: notification.data,
-			createdAt: now,
-			updatedAt: now,
-		}));
-		const ids = await notificationsRepository.createBatch(items);
-		for (const recipient of recipients) {
-			this.invalidateFor(recipient.userId, recipient.profileId);
-		}
-
-		for (let i = 0; i < ids.length; i++) {
-			const recipient = recipients[i];
-			const notifId = ids[i];
-			if (!(recipient && notifId)) continue;
-
-			const event: NotificationEvent = {
-				id: notifId,
-				userId: recipient.userId,
-				profileId: recipient.profileId,
-				type: notification.type,
-				title: notification.title,
-				message: null,
-				link: notification.link,
-				data: notification.data,
-				sourcePluginId: null,
-			};
-			const muted = await this.mutedTypesFor(recipient.profileId);
-			const decision = decideDeliveryAction({
-				type: notification.type,
-				mutedTypes: muted,
-				settings: readNotificationDeliverySettings(),
-				now: new Date(),
-			});
-			if (decision.action === "drop") continue;
-			if (decision.action === "deliver") {
-				this.deliverNow(event, muted);
-				continue;
-			}
-
-			this.enqueueDelayed(event, undefined, decision);
-		}
+		await createForRecipientsFanout(
+			{
+				mutedTypesFor: (profileId) => this.mutedTypesFor(profileId),
+				deliverNow: (event, mutedTypes) => this.deliverNow(event, mutedTypes),
+				enqueueDelayed: (event, sourcePluginId, decision) => this.enqueueDelayed(event, sourcePluginId, decision),
+				invalidateFor: (userId, profileId) => this.invalidateFor(userId, profileId),
+			},
+			recipients,
+			notification,
+		);
 	}
 
 	/**
@@ -578,6 +558,26 @@ class NotificationsService {
 		});
 	}
 
+	/** Fan-out shares the ownership, quota, delivery and invalidation rules of a single create. */
+	async createForUsers(
+		userIds: readonly string[],
+		notification: Omit<CreateNotification, "userId">,
+		options?: { sourcePluginId?: string | undefined; skipOwnershipCheck?: boolean | undefined },
+	): Promise<number> {
+		return await createUserNotificationFanout(
+			{
+				assertProfileBelongsToUser: (userId, profileId) => this.assertProfileBelongsToUser(userId, profileId),
+				assertPluginNotificationQuota: (pluginId) => this.assertPluginNotificationQuota(pluginId),
+				deliverNow: (event, mutedTypes) => this.deliverNow(event, mutedTypes),
+				enqueueDelayed: (event, sourcePluginId, decision) => this.enqueueDelayed(event, sourcePluginId, decision),
+				invalidateForBatch: (recipients) => this.invalidateForBatch(recipients),
+			},
+			userIds,
+			notification,
+			options,
+		);
+	}
+
 	/**
 	 * Sends the same notification to every administrator. A recipient that fails does not stop the others; the
 	 * first failure is rethrown once every administrator has been tried. Returns how many administrators were
@@ -588,17 +588,12 @@ class NotificationsService {
 		options?: { sourcePluginId?: string | undefined; skipOwnershipCheck?: boolean | undefined },
 	): Promise<number> {
 		const admins = await usersRepository.findAllAdministrators();
-		let firstFailure: Error | undefined;
-		for (const admin of admins) {
-			try {
-				await this.create({ ...notification, userId: admin.id }, options);
-			} catch (error) {
-				firstFailure ??= error instanceof Error ? error : new Error(String(error));
-			}
-		}
-		if (firstFailure) throw firstFailure;
 
-		return admins.length;
+		return await this.createForUsers(
+			admins.map((admin) => admin.id),
+			notification,
+			options,
+		);
 	}
 }
 

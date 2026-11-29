@@ -4,10 +4,27 @@ import { realtimeService } from "@/modules/realtime/realtime.service";
 import { defaultRequireSession } from "@/modules/streaming/contracts.utils";
 import { streamingManager as streamingRuntimeService } from "@/modules/streaming/runtime/streaming.manager";
 import type { RequireSession } from "@/modules/streaming/streaming.types";
-import { playbackProgressService } from "@/services/playback/playback-progress.service";
+import { isCompleted } from "@/modules/streaming/utils/playback-position.utils";
+import { type PlaybackCompletionContext, playbackProgressService } from "@/services/playback/playback-progress.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { createLogger } from "@/utils/logger.utils";
+import { detach } from "@/utils/promise.utils";
 import { isFiniteNumber, isNullish } from "@/utils/type.utils";
+
+/**
+ * Resume state is persisted at most once per window per session. The realtime
+ * progress frame is still emitted on every heartbeat, so the UI keeps its
+ * 10-second cadence while the database sees 2 writes/minute/session.
+ *
+ * This is deliberately wall-clock and not scaled by the CPU speed factor: it
+ * bounds how much playback a user can lose on a crash, which must not depend
+ * on the host.
+ */
+export const PROGRESS_PERSIST_WINDOW_MS = 30_000;
+
+/** A jump this large (or a backwards jump beyond the tolerance) is a seek, not playback. */
+export const POSITION_DISCONTINUITY_SECONDS = 30;
+const BACKWARD_POSITION_TOLERANCE_SECONDS = 1;
 
 type PauseTransition = "paused" | "resumed";
 type TransitionEvent = "playback.paused" | "playback.resumed";
@@ -22,6 +39,27 @@ interface HeartbeatProgress {
 	isAutomated?: boolean | null;
 }
 
+/** The latest unpersisted position of one session, with everything needed to write it later. */
+interface PendingProgress {
+	sessionId: string;
+	fileId: string;
+	profileId: string;
+	body: HeartbeatProgress;
+	userId: string | undefined;
+	isAutomated: boolean | undefined;
+	lastPersistedAtMs: number;
+	lastPosition: number;
+}
+
+interface CommitProgressInput {
+	sessionId: string;
+	mediaFileId: string;
+	profileId: string;
+	progress: HeartbeatProgress | undefined;
+	userId: string | undefined;
+	transition: PauseTransition | undefined;
+}
+
 interface ServiceDependencies {
 	requireSession: RequireSession;
 	keepAlive: (sessionId: string) => void;
@@ -30,6 +68,13 @@ interface ServiceDependencies {
 	sendSessionEvent?: (sessionId: string, event: RealtimeEventName, payload: unknown) => void;
 	recordPosition?: (sessionId: string, positionSeconds: number | undefined, paused: boolean | null) => PauseTransition | undefined;
 	publishTransition?: (event: TransitionEvent, payload: PluginEventInput<"playback.paused">) => void;
+	/** Test seam for the wall clock; the production default is `Date.now`. */
+	now?: () => number;
+	/** Bounds the pending map to the number of live sessions. */
+	activeSessionCount?: () => number;
+	isSessionActive?: (sessionId: string) => boolean;
+	/** Registered on the first pending write, so importing this module adds no bus handler. */
+	registerSessionEndFlush?: ((flush: (sessionId: string) => Promise<void>) => () => void) | undefined;
 }
 
 const defaultDependencies: ServiceDependencies = {
@@ -45,6 +90,13 @@ const defaultDependencies: ServiceDependencies = {
 		if (event === "playback.paused") pluginEventBus.publish("playback.paused", payload);
 		else pluginEventBus.publish("playback.resumed", payload);
 	},
+	now: () => Date.now(),
+	activeSessionCount: () => streamingRuntimeService.getActiveSessions(),
+	isSessionActive: (sessionId) => streamingRuntimeService.isSessionActive(sessionId),
+	registerSessionEndFlush: (flush) =>
+		pluginEventBus.on("heartbeat-progress", "playback.session.ended", ({ sessionId }) => {
+			detach(flush(sessionId));
+		}),
 };
 
 /** The pause/resume payload is identical for both events; only the event name differs. */
@@ -73,6 +125,8 @@ export class HeartbeatService {
 	readonly logger = createLogger("HeartbeatService");
 
 	private readonly dependencies: ServiceDependencies;
+	private readonly pending = new Map<string, PendingProgress>();
+	private sessionEndUnsubscribe: (() => void) | undefined;
 
 	constructor(dependencies: ServiceDependencies = defaultDependencies) {
 		this.dependencies = dependencies;
@@ -84,7 +138,14 @@ export class HeartbeatService {
 		keepAlive(sessionId);
 
 		const transition = this.recordTransition(sessionId, progress);
-		const committed = await this.commitProgress(sessionId, access.mediaFileId, access.profileId, progress, userId);
+		const committed = await this.commitProgress({
+			sessionId,
+			mediaFileId: access.mediaFileId,
+			profileId: access.profileId,
+			progress,
+			userId,
+			transition,
+		});
 		if (transition && committed) this.emitTransition(sessionId, access, transition, progress, userId);
 
 		const paused = progress?.isPaused ?? null;
@@ -122,29 +183,106 @@ export class HeartbeatService {
 		return recordPosition(sessionId, isFiniteNumber(position) ? position : undefined, paused);
 	}
 
-	/** A startup heartbeat at 0 must not overwrite the resume point. */
-	private async commitProgress(
-		sessionId: string,
-		mediaFileId: string,
-		profileId: string,
-		progress: HeartbeatProgress | undefined,
-		userId: string | undefined,
-	): Promise<boolean> {
-		const { updatePlaybackProgress } = this.dependencies;
-		if (!isFiniteNumber(progress?.position) || progress.position <= 0) return true;
+	/**
+	 * A startup heartbeat at 0 must not overwrite the resume point. Ordinary
+	 * heartbeats coalesce into one write per window; pause, seek, completion and
+	 * a failed session lookup write immediately so the resume point stays fresh.
+	 */
+	private async commitProgress(input: CommitProgressInput): Promise<boolean> {
+		const { sessionId, mediaFileId, profileId, progress, userId, transition } = input;
+		const { updatePlaybackProgress, now } = this.dependencies;
+		const position = progress?.position;
+		if (!isFiniteNumber(position) || position <= 0) {
+			// A pause heartbeat with no position still flushes the last known one.
+			if (transition === "paused") await this.flushSession(sessionId);
+
+			return true;
+		}
+
+		await this.prunePending();
+
+		const at = now?.() ?? Date.now();
+		const pending = this.pending.get(sessionId);
+		const discontinuous = pending ? isPositionDiscontinuity(pending.lastPosition, position) : false;
+		const completed = isFiniteNumber(progress?.duration) && isCompleted(position, progress.duration);
+		const mustWrite =
+			transition === "paused" || discontinuous || completed || !pending || at - pending.lastPersistedAtMs >= PROGRESS_PERSIST_WINDOW_MS;
+
+		const entry: PendingProgress = {
+			sessionId,
+			fileId: mediaFileId,
+			profileId,
+			body: progress ?? {},
+			userId,
+			isAutomated: isAutomatedOf(progress),
+			lastPersistedAtMs: pending?.lastPersistedAtMs ?? at,
+			lastPosition: position,
+		};
+		this.pending.set(sessionId, entry);
+		this.ensureSessionEndFlush();
+
+		if (!mustWrite) return true;
 
 		try {
-			await updatePlaybackProgress(mediaFileId, progress, profileId, {
-				sessionId,
-				...(userId ? { userId } : {}),
-				...(isAutomatedOf(progress) === undefined ? {} : { isAutomated: isAutomatedOf(progress) }),
-			});
+			await updatePlaybackProgress(mediaFileId, progress ?? {}, profileId, progressContext(entry));
+			// Only a committed write moves the window forward. A failed one is
+			// retried by the next heartbeat with the newer position.
+			entry.lastPersistedAtMs = at;
+			if (completed) this.pending.delete(sessionId);
 
 			return true;
 		} catch (error) {
 			this.logger.error("Heartbeat progress write failed", error, { sessionId });
 
 			return false;
+		}
+	}
+
+	/** Flushes one session's latest position; called on pause, session end and shutdown. */
+	async flushSession(sessionId: string): Promise<void> {
+		const pending = this.pending.get(sessionId);
+		if (!pending) return;
+
+		this.pending.delete(sessionId);
+		try {
+			await this.dependencies.updatePlaybackProgress(pending.fileId, pending.body, pending.profileId, progressContext(pending));
+		} catch (error) {
+			// Keep the value so a later heartbeat or shutdown can retry the flush.
+			this.pending.set(sessionId, pending);
+			this.logger.error("Flushing pending heartbeat progress failed", error, { sessionId });
+		}
+	}
+
+	/** Flushes every pending position before the database closes. */
+	async flushAll(): Promise<void> {
+		for (const sessionId of new Set(this.pending.keys())) await this.flushSession(sessionId);
+	}
+
+	async shutdown(): Promise<void> {
+		await this.flushAll();
+		this.sessionEndUnsubscribe?.();
+		this.sessionEndUnsubscribe = undefined;
+	}
+
+	private ensureSessionEndFlush(): void {
+		const { registerSessionEndFlush } = this.dependencies;
+		if (!registerSessionEndFlush || this.sessionEndUnsubscribe) return;
+
+		this.sessionEndUnsubscribe = registerSessionEndFlush((sessionId) => this.flushSession(sessionId));
+	}
+
+	/** Keeps pending progress bounded by the live session count and flushes sessions that already ended. */
+	private async prunePending(): Promise<void> {
+		const { activeSessionCount, isSessionActive } = this.dependencies;
+		for (const sessionId of new Set(this.pending.keys())) {
+			if (isSessionActive?.(sessionId) === false) await this.flushSession(sessionId);
+		}
+
+		const limit = activeSessionCount?.() ?? this.pending.size;
+		while (this.pending.size > limit) {
+			const oldest = this.pending.keys().next().value;
+			if (!oldest) break;
+			await this.flushSession(oldest);
 		}
 	}
 
@@ -176,6 +314,18 @@ export class HeartbeatService {
 
 function isAutomatedOf(progress: HeartbeatProgress | undefined): boolean | undefined {
 	return progress?.isAutomated ?? undefined;
+}
+
+function isPositionDiscontinuity(previous: number, next: number): boolean {
+	return next < previous - BACKWARD_POSITION_TOLERANCE_SECONDS || next > previous + POSITION_DISCONTINUITY_SECONDS;
+}
+
+function progressContext(pending: PendingProgress): PlaybackCompletionContext {
+	return {
+		sessionId: pending.sessionId,
+		...(pending.userId ? { userId: pending.userId } : {}),
+		...(pending.isAutomated === undefined ? {} : { isAutomated: pending.isAutomated }),
+	};
 }
 
 export const heartbeatService = new HeartbeatService();

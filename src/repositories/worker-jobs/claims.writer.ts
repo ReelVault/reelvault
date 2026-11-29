@@ -8,6 +8,7 @@ import { workerOperationRepository } from "@/repositories/worker-operation.repos
 import { type WorkerExecutionRecord, workerSchedulesRepository } from "@/repositories/worker-schedules.repository";
 import { errorMessage } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
+import { isNotNullish } from "@/utils/type.utils";
 import { cancelPending, cascadeCancel, terminalizeRunning } from "./cancellation.writer";
 import { loadParentStatuses } from "./intake.repository";
 import {
@@ -75,30 +76,6 @@ export async function claimNextBatchMany(entries: ReadonlyArray<{ input: ClaimNe
 	);
 }
 
-/** Claims one candidate row; the row is only claimed while it is still pending. */
-async function claimCandidate(
-	tx: DatabaseTransaction,
-	candidate: { id: string },
-	input: ClaimNextInput,
-	now: Date,
-): Promise<WorkerItem | undefined> {
-	const [claimed] = await tx
-		.update(items)
-		.set({
-			status: "running",
-			attempts: sql`${items.attempts} + 1`,
-			runnerId: input.runnerId,
-			claimToken: crypto.randomUUID(),
-			leaseUntil: new Date(now.getTime() + input.timeoutMs),
-			startedAt: now,
-			updatedAt: now,
-		})
-		.where(and(eq(items.id, candidate.id), eq(items.status, "pending")))
-		.returning();
-
-	return claimed;
-}
-
 /** Why a candidate cannot be claimed, or null when it can. */
 function claimBlocker(
 	candidate: { operationId?: string | null; dependsOnJobId?: string | null },
@@ -153,11 +130,10 @@ async function claimRunnableItems(tx: DatabaseTransaction, input: ClaimNextInput
 		cancelledOperationIds = cancelledRows.map((row) => row.id);
 	}
 	const cancelledOperations = new Set(cancelledOperationIds);
-	const startedByOperation = new Map<string, number>();
+	const claimable: Array<{ id: string; operationId: string | null }> = [];
 
-	const claimedItems: WorkerItem[] = [];
 	for (const candidate of candidates) {
-		if (claimedItems.length >= max) break;
+		if (claimable.length >= max) break;
 
 		const blocker = claimBlocker(candidate, parentStatuses, cancelledOperations);
 		if (blocker === "cancelled" || blocker === "parent-failed") {
@@ -171,22 +147,52 @@ async function claimRunnableItems(tx: DatabaseTransaction, input: ClaimNextInput
 
 		if (runningCount >= concurrency) break;
 
-		const claimed = await claimCandidate(tx, candidate, input, now);
-		if (!claimed) continue;
-
-		// Subsequent claims in this transaction must see the new running row.
+		// Count the rows this pass will claim before the single UPDATE runs.
 		runningCount++;
+		claimable.push({ id: candidate.id, operationId: candidate.operationId });
+	}
+
+	if (claimable.length === 0) return [];
+
+	// Every consumer of a claim token scopes it by job id (and runner id), so
+	// one token for the batch cannot let a stale attempt touch a sibling job.
+	const claimToken = crypto.randomUUID();
+	const claimedRows = await tx
+		.update(items)
+		.set({
+			status: "running",
+			attempts: sql`${items.attempts} + 1`,
+			runnerId: input.runnerId,
+			claimToken,
+			leaseUntil: new Date(now.getTime() + input.timeoutMs),
+			startedAt: now,
+			updatedAt: now,
+		})
+		.where(
+			and(
+				inArray(
+					items.id,
+					claimable.map((candidate) => candidate.id),
+				),
+				eq(items.status, "pending"),
+			),
+		)
+		.returning();
+
+	// `UPDATE ... RETURNING` has no guaranteed order; restore candidate order.
+	const claimedById = new Map(claimedRows.map((row) => [row.id, row]));
+	const claimedItems = claimable.map((candidate) => claimedById.get(candidate.id)).filter((row) => isNotNullish(row));
+	const startedByOperation = new Map<string, number>();
+	for (const claimed of claimedItems) {
 		if (claimed.operationId) {
 			startedByOperation.set(claimed.operationId, (startedByOperation.get(claimed.operationId) ?? 0) + 1);
 		}
-
-		claimedItems.push(claimed);
 	}
 
 	// One counter update per operation instead of one per claimed job.
-	for (const [operationId, amount] of startedByOperation) {
-		await workerOperationRepository.markJobStarted(operationId, now, tx, amount);
-	}
+	await applyOperationCounts(startedByOperation, (operationId, amount) =>
+		workerOperationRepository.markJobStarted(operationId, now, tx, amount),
+	);
 
 	return claimedItems;
 }
@@ -226,7 +232,7 @@ export interface FailOptions {
  * transaction is a savepoint, so a failed stats write rolls back only the stats
  * — the job outcome still commits and the hot path pays no second BEGIN/COMMIT.
  */
-async function recordScheduleExecution({ workerId, execution }: ScheduleFold): Promise<void> {
+export async function terminalizeSchedule({ workerId, execution }: ScheduleFold): Promise<void> {
 	try {
 		await databaseFactory.transaction(async (tx) => await workerSchedulesRepository.updateExecution(workerId, execution, tx));
 	} catch (error) {
@@ -248,7 +254,7 @@ async function terminalizeJob(
 ): Promise<boolean> {
 	return await databaseFactory.transaction(async (tx) => {
 		const terminalized = await terminalizeRunning(tx, { ...job, values, afterUpdated });
-		if (terminalized && schedule) await recordScheduleExecution(schedule);
+		if (terminalized && schedule) await terminalizeSchedule(schedule);
 
 		return terminalized;
 	});

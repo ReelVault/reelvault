@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { usersRepository } from "@/repositories/users.repository";
+import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { RealtimeService } from "./realtime.service";
 
 /**
@@ -31,12 +33,14 @@ const FIXED_NOW = 1_700_000_000_000;
 const FIXED_TIMESTAMP = "2023-11-14T22:13:20.000Z";
 
 let service: RealtimeService;
+const activeStubs: MethodStub[] = [];
 
 beforeEach(() => {
 	service = new RealtimeService();
 });
 
 afterEach(() => {
+	for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
 	service.shutdown();
 });
 
@@ -420,5 +424,191 @@ describe("RealtimeService session disconnect", () => {
 		expect(second.closes.map((close) => close.code)).toEqual([4001]);
 		expect(other.closes).toEqual([]);
 		expect(service.getConnectedCount()).toBe(1);
+	});
+});
+
+describe("RealtimeService replay order", () => {
+	test("replays ten missed events in sequence order before the completion marker", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		for (let index = 1; index <= 10; index++) {
+			service.sendToProfile("profile-1", "notification:created", { id: `n${index}` });
+		}
+
+		const replay = recordingSocket();
+		service.register({
+			connectionId: "conn-ten",
+			userId: "user-1",
+			profileId: "profile-1",
+			socket: replay.socket,
+			resync: { since: 0 },
+		});
+
+		const frames = replay.messages.map((message) => JSON.parse(message));
+		expect(frames.map((frame: { type: string; seq: number }) => `${frame.type}:${frame.seq}`)).toEqual([
+			"notification:created:1",
+			"notification:created:2",
+			"notification:created:3",
+			"notification:created:4",
+			"notification:created:5",
+			"notification:created:6",
+			"notification:created:7",
+			"notification:created:8",
+			"notification:created:9",
+			"notification:created:10",
+			"resync.complete:10",
+		]);
+	});
+});
+
+describe("RealtimeService resync queue overflow", () => {
+	test("sends one reset from the last replayed sequence after 2,000 queued frames are exceeded", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		service.broadcast("system:ping", {});
+
+		const replay = recordingSocket();
+		const send = replay.socket.send;
+		let burstSent = false;
+		replay.socket.send = (message: string) => {
+			const result = send(message);
+			if (!burstSent && JSON.parse(message).type === "system:ping") {
+				burstSent = true;
+				// 2,001 live events arrive while the replay is in progress. The
+				// 2,001st crosses the message bound and must reset the client.
+				for (let index = 0; index < 2_001; index++) service.broadcast("system:ping", {});
+			}
+
+			return result;
+		};
+
+		service.register({
+			connectionId: "conn-count",
+			userId: "user-1",
+			socket: replay.socket,
+			resync: { since: 0 },
+		});
+
+		const frames = replay.messages.map((message) => JSON.parse(message));
+		expect(frames.filter((frame: { type: string }) => frame.type === "resync.reset")).toEqual([
+			{ type: "resync.reset", version: 1, seq: 1, reason: "gap", occurredAt: FIXED_TIMESTAMP },
+		]);
+		expect(messageTypes(replay.messages)).toEqual(["system:ping", "resync.reset"]);
+	});
+
+	test("sends one reset from the last replayed sequence after the queued frames pass 8 MiB", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		service.broadcast("system:ping", {});
+
+		const replay = recordingSocket();
+		const send = replay.socket.send;
+		let burstSent = false;
+		replay.socket.send = (message: string) => {
+			const result = send(message);
+			if (!burstSent && JSON.parse(message).type === "system:ping") {
+				burstSent = true;
+				// The envelope carries both `data` and `payload`, so a 5 MiB
+				// payload serializes to about 10 MiB — past the queue's byte cap.
+				service.broadcast("notification:created", { id: "x".repeat(5 * 1024 * 1024) });
+			}
+
+			return result;
+		};
+
+		service.register({
+			connectionId: "conn-bytes",
+			userId: "user-1",
+			socket: replay.socket,
+			resync: { since: 0 },
+		});
+
+		const frames = replay.messages.map((message) => JSON.parse(message));
+		expect(frames.filter((frame: { type: string }) => frame.type === "resync.reset")).toEqual([
+			{ type: "resync.reset", version: 1, seq: 1, reason: "gap", occurredAt: FIXED_TIMESTAMP },
+		]);
+		expect(messageTypes(replay.messages)).toEqual(["system:ping", "resync.reset"]);
+	});
+
+	test("delivers live frames normally after a reset cleared the queue", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		service.broadcast("system:ping", {});
+
+		const replay = recordingSocket();
+		const send = replay.socket.send;
+		let burstSent = false;
+		replay.socket.send = (message: string) => {
+			const result = send(message);
+			if (!burstSent && JSON.parse(message).type === "system:ping") {
+				burstSent = true;
+				for (let index = 0; index < 2_001; index++) service.broadcast("system:ping", {});
+			}
+
+			return result;
+		};
+
+		service.register({
+			connectionId: "conn-after-reset",
+			userId: "user-1",
+			socket: replay.socket,
+			resync: { since: 0 },
+		});
+		service.broadcast("notification:created", { id: "after-reset" });
+
+		const frames = replay.messages.map((message) => JSON.parse(message));
+		expect(frames.at(-1)).toMatchObject({ type: "notification:created", seq: 2_003, data: { id: "after-reset" } });
+		expect(frames.filter((frame: { type: string }) => frame.type === "resync.reset")).toHaveLength(1);
+	});
+});
+
+describe("RealtimeService admin fan-out", () => {
+	test("sends a system event to admin sockets without a role lookup", async () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		const lookup = stubMethod(usersRepository, "findAdminIdsByUserIds", () => {
+			throw new Error("role lookup on the live admin path");
+		});
+		activeStubs.push(lookup);
+		const admin = recordingSocket();
+		const viewer = recordingSocket();
+		service.register({ connectionId: "conn-admin", userId: "user-admin", isAdmin: true, socket: admin.socket });
+		service.register({ connectionId: "conn-viewer", userId: "user-viewer", socket: viewer.socket });
+
+		await service.sendToAdmins("system.rescue_state", { state: "low" });
+
+		expect(admin.messages.map((message) => JSON.parse(message))).toEqual([
+			{
+				version: 1,
+				type: "system.rescue_state",
+				seq: 1,
+				timestamp: FIXED_TIMESTAMP,
+				data: { state: "low" },
+				payload: { state: "low" },
+				occurredAt: FIXED_TIMESTAMP,
+			},
+		]);
+		expect(viewer.messages).toEqual([]);
+		expect(lookup.calls).toEqual([]);
+	});
+
+	test("leaves a revoked admin socket off system events", async () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		const lookup = stubMethod(usersRepository, "findAdminIdsByUserIds", () => new Set<string>());
+		activeStubs.push(lookup);
+		const revoked = recordingSocket();
+		const active = recordingSocket();
+		service.register({
+			connectionId: "conn-revoked",
+			userId: "user-revoked",
+			sessionId: "auth-revoked",
+			isAdmin: true,
+			socket: revoked.socket,
+		});
+		service.register({ connectionId: "conn-active", userId: "user-active", isAdmin: true, socket: active.socket });
+
+		expect(service.disconnectAuthSession("auth-revoked")).toBe(1);
+		await service.sendToAdmins("system.resource_alert", { code: "cpu" });
+
+		expect(revoked.messages).toEqual([]);
+		expect(active.messages.map((message) => JSON.parse(message))).toMatchObject([
+			{ type: "system.resource_alert", seq: 1, data: { code: "cpu" } },
+		]);
+		expect(lookup.calls).toEqual([]);
 	});
 });

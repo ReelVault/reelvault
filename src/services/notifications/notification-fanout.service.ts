@@ -1,0 +1,283 @@
+import type { CreateNotification } from "@reelvault/sdk/common";
+import { notificationsRepository } from "@/repositories/notifications.repository";
+import { type DeliveryDecision, decideDeliveryAction, readNotificationDeliverySettings } from "./notification-delivery.policy";
+import { parseMutedNotificationTypes } from "./notification-mute.utils";
+
+/** A fan-out recipient with its delivery preferences already loaded. */
+export interface FanoutRecipient {
+	userId: string;
+	profileId?: string | undefined;
+	mutedTypes: string[];
+}
+
+/** The service operations a fan-out reuses, injected to keep the notification service small. */
+export interface FanoutHooks {
+	assertProfileBelongsToUser(userId: string, profileId?: string): Promise<void>;
+	assertPluginNotificationQuota(pluginId: string): Promise<void>;
+	deliverNow(event: FanoutEvent, mutedTypes: readonly string[]): void;
+	enqueueDelayed(event: FanoutEvent, sourcePluginId: string | null | undefined, decision: DeliveryDecision): void;
+	invalidateForBatch(recipients: readonly FanoutRecipient[]): void;
+}
+
+/** One created notification as seen by plugin listeners, channels and realtime clients. */
+export interface FanoutEvent {
+	id: string;
+	userId: string;
+	profileId?: string | undefined;
+	type: string;
+	title: string;
+	message: string | null;
+	link: string | null;
+	data: Record<string, unknown>;
+	sourcePluginId?: string | null | undefined;
+}
+
+type NotificationRow = Parameters<typeof notificationsRepository.create>[0];
+interface FanoutOptions {
+	sourcePluginId?: string | undefined;
+	skipOwnershipCheck?: boolean | undefined;
+}
+
+interface PreparedFanout {
+	rows: NotificationRow[];
+	recipients: FanoutRecipient[];
+	firstFailure?: Error | undefined;
+}
+
+interface InsertedFanout {
+	created: Array<{ id: string; recipient: FanoutRecipient }>;
+	firstFailure?: Error | undefined;
+}
+
+function asError(error: unknown): Error {
+	return error instanceof Error ? error : new Error(String(error));
+}
+
+/** Validates each recipient and builds the rows for one batched INSERT. */
+async function prepareFanout(
+	hooks: FanoutHooks,
+	userIds: readonly string[],
+	notification: Omit<CreateNotification, "userId">,
+	options: FanoutOptions | undefined,
+): Promise<PreparedFanout> {
+	const profileId = notification.profileId ?? undefined;
+	// Account-level notifications have no profile to mute them; the single create()
+	// path behaves the same way and must not be made stricter here.
+	let preferences = new Map<string, string>();
+	if (profileId !== undefined) {
+		preferences = await notificationsRepository.findMutePreferencesByUserIds(userIds, profileId);
+	}
+	const rows: NotificationRow[] = [];
+	const recipients: FanoutRecipient[] = [];
+	let firstFailure: Error | undefined;
+	const now = new Date();
+
+	for (const userId of userIds) {
+		try {
+			if (!options?.skipOwnershipCheck) await hooks.assertProfileBelongsToUser(userId, profileId);
+			rows.push({
+				userId,
+				profileId: profileId ?? null,
+				type: notification.type,
+				title: notification.title,
+				message: notification.message ?? null,
+				data: notification.data ?? {},
+				link: notification.link ?? null,
+				sourcePluginId: options?.sourcePluginId ?? null,
+				createdAt: now,
+				updatedAt: now,
+			});
+			recipients.push({
+				userId,
+				...(profileId === undefined ? {} : { profileId }),
+				mutedTypes: profileId === undefined ? [] : parseMutedNotificationTypes(preferences.get(userId)),
+			});
+		} catch (error) {
+			firstFailure ??= asError(error);
+		}
+	}
+
+	return { rows, recipients, ...(firstFailure === undefined ? {} : { firstFailure }) };
+}
+
+/** Inserts the batch, falling back to one statement per row so a bad row cannot discard the rest. */
+async function insertFanout(rows: readonly NotificationRow[], recipients: readonly FanoutRecipient[]): Promise<InsertedFanout> {
+	const created: InsertedFanout["created"] = [];
+	if (rows.length === 0) return { created };
+
+	let firstFailure: Error | undefined;
+	try {
+		const ids = await notificationsRepository.createBatch([...rows]);
+		for (let i = 0; i < ids.length; i++) {
+			const id = ids[i];
+			const recipient = recipients[i];
+			if (id && recipient) created.push({ id, recipient });
+		}
+
+		return { created };
+	} catch (error) {
+		firstFailure = asError(error);
+	}
+
+	// A multi-row INSERT is atomic: retry each recipient so one failing insert
+	// leaves the others stored, as the per-recipient path does.
+	for (let i = 0; i < rows.length; i++) {
+		const row = rows[i];
+		const recipient = recipients[i];
+		if (!(row && recipient)) continue;
+
+		try {
+			created.push({ id: await notificationsRepository.create(row), recipient });
+		} catch {
+			// The batch failure above is the first one; keep its identity for the caller.
+		}
+	}
+
+	return { created, firstFailure };
+}
+
+/** Applies the delivery policy to every stored notification with its recipient's preferences. */
+function dispatchFanout(
+	hooks: FanoutHooks,
+	created: InsertedFanout["created"],
+	notification: Omit<CreateNotification, "userId">,
+	options: FanoutOptions | undefined,
+): Error | undefined {
+	let firstFailure: Error | undefined;
+	const settings = readNotificationDeliverySettings();
+
+	for (const { id, recipient } of created) {
+		try {
+			const event: FanoutEvent = {
+				id,
+				userId: recipient.userId,
+				profileId: recipient.profileId,
+				type: notification.type,
+				title: notification.title,
+				message: notification.message ?? null,
+				data: notification.data ?? {},
+				link: notification.link ?? null,
+				sourcePluginId: options?.sourcePluginId ?? null,
+			};
+			const decision = decideDeliveryAction({
+				type: notification.type,
+				sourcePluginId: options?.sourcePluginId ?? null,
+				mutedTypes: recipient.mutedTypes,
+				settings,
+				now: new Date(),
+			});
+			if (decision.action === "drop") continue;
+			if (decision.action === "deliver") {
+				hooks.deliverNow(event, recipient.mutedTypes);
+				continue;
+			}
+
+			hooks.enqueueDelayed(event, options?.sourcePluginId ?? null, decision);
+		} catch (error) {
+			firstFailure ??= asError(error);
+		}
+	}
+
+	return firstFailure;
+}
+
+/** Collaborators the new-episode fan-out reuses from the notification service. */
+export interface RecipientFanoutHooks {
+	mutedTypesFor(profileId?: string): Promise<string[]>;
+	deliverNow(event: FanoutEvent, mutedTypes: readonly string[]): void;
+	enqueueDelayed(event: FanoutEvent, sourcePluginId: string | null | undefined, decision: DeliveryDecision): void;
+	invalidateFor(userId: string, profileId?: string): void;
+}
+
+/** Stores one new-episode notification per recipient and emits the same live events for singles and digests. */
+export async function createForRecipientsFanout(
+	hooks: RecipientFanoutHooks,
+	recipients: Array<{ userId: string; profileId: string }>,
+	notification: { type: string; title: string; link: string; data: Record<string, unknown> },
+): Promise<void> {
+	const now = new Date();
+	const items = recipients.map((recipient) => ({
+		userId: recipient.userId,
+		profileId: recipient.profileId,
+		type: notification.type,
+		// Text is rendered by the frontend from `type` + `data`; the server
+		// persists only a stable key and the interpolation values.
+		title: notification.title,
+		message: null,
+		link: notification.link,
+		data: notification.data,
+		createdAt: now,
+		updatedAt: now,
+	}));
+	const ids = await notificationsRepository.createBatch(items);
+	for (const recipient of recipients) hooks.invalidateFor(recipient.userId, recipient.profileId);
+
+	for (let i = 0; i < ids.length; i++) {
+		const recipient = recipients[i];
+		const notifId = ids[i];
+		if (!(recipient && notifId)) continue;
+
+		const event: FanoutEvent = {
+			id: notifId,
+			userId: recipient.userId,
+			profileId: recipient.profileId,
+			type: notification.type,
+			title: notification.title,
+			message: null,
+			link: notification.link,
+			data: notification.data,
+			sourcePluginId: null,
+		};
+		const muted = await hooks.mutedTypesFor(recipient.profileId);
+		const decision = decideDeliveryAction({
+			type: notification.type,
+			mutedTypes: muted,
+			settings: readNotificationDeliverySettings(),
+			now: new Date(),
+		});
+		if (decision.action === "drop") continue;
+		if (decision.action === "deliver") {
+			hooks.deliverNow(event, muted);
+			continue;
+		}
+
+		hooks.enqueueDelayed(event, undefined, decision);
+	}
+}
+
+/**
+ * Stores one notification for every user through a single batched INSERT, one preference
+ * query and one response-body invalidation per event. A failing recipient does not stop the
+ * others; the first failure is rethrown after every user was tried.
+ */
+export async function createUserNotificationFanout(
+	hooks: FanoutHooks,
+	userIds: readonly string[],
+	notification: Omit<CreateNotification, "userId">,
+	options: FanoutOptions | undefined,
+): Promise<number> {
+	const ids = [...new Set(userIds)];
+	let firstFailure: Error | undefined;
+
+	if (options?.sourcePluginId) {
+		try {
+			await hooks.assertPluginNotificationQuota(options.sourcePluginId);
+		} catch (error) {
+			firstFailure = asError(error);
+		}
+	}
+
+	if (firstFailure) {
+		throw firstFailure;
+	}
+
+	const prepared = await prepareFanout(hooks, ids, notification, options);
+	const inserted = await insertFanout(prepared.rows, prepared.recipients);
+	hooks.invalidateForBatch(prepared.recipients);
+	const dispatchFailure = dispatchFanout(hooks, inserted.created, notification, options);
+
+	firstFailure = prepared.firstFailure ?? inserted.firstFailure ?? dispatchFailure;
+	if (firstFailure) throw firstFailure;
+
+	return inserted.created.length;
+}

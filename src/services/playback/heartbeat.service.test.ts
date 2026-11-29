@@ -1,15 +1,23 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { SessionLifecycleState } from "@reelvault/sdk/common";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
+import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
+import { insertProfiles, insertUsers, selectPlaybackProgress, updateMediaFileDuration } from "../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { HeartbeatService } from "./heartbeat.service";
+import { playbackProgressService } from "./playback-progress.service";
 
 const order: string[] = [];
+const db = useTestDatabase();
 
 function createService(
 	options: {
 		progressWriteFails?: boolean;
 		sessionState?: { state: SessionLifecycleState; generation: number };
 		transition?: "paused" | "resumed";
+		activeSessionCount?: () => number;
+		isSessionActive?: (sessionId: string) => boolean;
+		registerSessionEndFlush?: (flush: (sessionId: string) => Promise<void>) => () => void;
 	} = {},
 ) {
 	const calls = {
@@ -18,6 +26,7 @@ function createService(
 		sessionEvents: [] as Array<{ sessionId: string; event: string; payload: unknown }>,
 		positions: [] as Array<{ sessionId: string; position: number | undefined; paused: boolean | null }>,
 	};
+	let nowMs = 0;
 	const service = new HeartbeatService({
 		requireSession: () => ({ mediaFileId: "file-1", profileId: "profile-1" }),
 		keepAlive: (sessionId) => {
@@ -44,9 +53,19 @@ function createService(
 			if (event === "playback.paused") pluginEventBus.publish("playback.paused", payload);
 			else pluginEventBus.publish("playback.resumed", payload);
 		},
+		now: () => nowMs,
+		activeSessionCount: options.activeSessionCount ?? (() => 100),
+		isSessionActive: options.isSessionActive ?? (() => true),
+		registerSessionEndFlush: options.registerSessionEndFlush,
 	});
 
-	return { service, calls };
+	return {
+		service,
+		calls,
+		advanceTo: (ms: number) => {
+			nowMs = ms;
+		},
+	};
 }
 
 describe("heartbeat service", () => {
@@ -195,5 +214,213 @@ describe("playback pause and resume events", () => {
 		await service.execute("s-failed", { position: 10, isPaused: true });
 
 		expect(received).toEqual([]);
+	});
+});
+
+describe("heartbeat progress persistence throttle", () => {
+	test("coalesces three heartbeats at 0/10/20 s into one write and three realtime frames", async () => {
+		const { service, calls, advanceTo } = createService();
+
+		const samples = [
+			[0, 10],
+			[10, 20],
+			[20, 30],
+		] as const;
+		for (const [seconds, position] of samples) {
+			advanceTo(seconds * 1000);
+			await service.execute("s-throttle", { position, duration: 1000 });
+		}
+
+		expect(calls.progressUpdates.map((call) => call.progress)).toEqual([{ position: 10, duration: 1000 }]);
+		expect(calls.sessionEvents.map((call) => call.payload)).toEqual([
+			{ sessionId: "s-throttle", position: 10, duration: 1000 },
+			{ sessionId: "s-throttle", position: 20, duration: 1000 },
+			{ sessionId: "s-throttle", position: 30, duration: 1000 },
+		]);
+	});
+
+	test("persists the next position when the 30 s window closes", async () => {
+		const { service, calls, advanceTo } = createService();
+
+		advanceTo(0);
+		await service.execute("s-window", { position: 10 });
+		advanceTo(10_000);
+		await service.execute("s-window", { position: 20 });
+		advanceTo(30_000);
+		await service.execute("s-window", { position: 30 });
+
+		expect(calls.progressUpdates.map((call) => call.progress)).toEqual([{ position: 10 }, { position: 30 }]);
+	});
+
+	test("a pause heartbeat writes its position immediately", async () => {
+		const { service, calls, advanceTo } = createService({ transition: "paused" });
+
+		advanceTo(0);
+		await service.execute("s-pause-write", { position: 10 });
+		advanceTo(10_000);
+		await service.execute("s-pause-write", { position: 20, isPaused: true });
+
+		expect(calls.progressUpdates.map((call) => call.progress)).toEqual([{ position: 10 }, { position: 20, isPaused: true }]);
+	});
+
+	test("a seek discontinuity writes immediately", async () => {
+		const { service, calls, advanceTo } = createService();
+
+		advanceTo(0);
+		await service.execute("s-seek", { position: 100 });
+		advanceTo(10_000);
+		await service.execute("s-seek", { position: 20 });
+
+		expect(calls.progressUpdates.map((call) => call.progress)).toEqual([{ position: 100 }, { position: 20 }]);
+	});
+
+	test("100 sessions at a 10 s cadence write 200 progress rows per minute, not 600", async () => {
+		const { service, calls, advanceTo } = createService();
+
+		for (const seconds of [0, 10, 20, 30, 40, 50]) {
+			advanceTo(seconds * 1000);
+			await Promise.all(
+				Array.from({ length: 100 }, (_, index) => service.execute(`session-${index}`, { position: seconds + 10, duration: 1000 })),
+			);
+		}
+
+		expect(calls.sessionEvents).toHaveLength(600);
+		expect(calls.progressUpdates).toHaveLength(200);
+	});
+});
+
+async function seedFile(): Promise<string> {
+	await insertUsers(db.client(), { id: "user-1", name: "Alice", email: "alice@example.test", emailVerified: true });
+	await insertProfiles(db.client(), { id: "profile-1", userId: "user-1", name: "Main" });
+	const fileId = await insertMovieMediaFile(db.client(), "/media/movie-1/movie.mkv", "movie-1");
+	await updateMediaFileDuration(db.client(), fileId, 1000);
+
+	return fileId;
+}
+
+function createRealService(fileId: string, onSessionEnd?: (flush: (sessionId: string) => Promise<void>) => void) {
+	let nowMs = 0;
+	const service = new HeartbeatService({
+		requireSession: () => ({ mediaFileId: fileId, profileId: "profile-1" }),
+		keepAlive: () => {
+			// no-op in a unit test
+		},
+		getSessionState: () => ({ state: "active", generation: 1 }),
+		updatePlaybackProgress: (progressFileId, body, profileId, context) =>
+			playbackProgressService.updatePlaybackProgress(progressFileId, body, profileId, context),
+		sendSessionEvent: () => {
+			// no-op in a unit test
+		},
+		now: () => nowMs,
+		activeSessionCount: () => 1,
+		isSessionActive: () => true,
+		registerSessionEndFlush: onSessionEnd
+			? (flush) => {
+					onSessionEnd(flush);
+					return () => {
+						// no unsubscribe needed in a unit test
+					};
+				}
+			: undefined,
+	});
+
+	return {
+		service,
+		advanceTo: (ms: number) => {
+			nowMs = ms;
+		},
+	};
+}
+
+async function storedPositions(): Promise<number[]> {
+	return (await selectPlaybackProgress(db.client())).map((row) => row.position);
+}
+
+/** Real database assertions: the throttle must not lose the latest resume position. */
+describe("heartbeat progress persistence with the real progress service", () => {
+	test("the stored resume point lags by at most one 30 s window", async () => {
+		const fileId = await seedFile();
+		const { service, advanceTo } = createRealService(fileId);
+
+		advanceTo(0);
+		await service.execute("s-db", { position: 90, duration: 1000 });
+		expect(await storedPositions()).toEqual([90]);
+		advanceTo(10_000);
+		await service.execute("s-db", { position: 100, duration: 1000 });
+		expect(await storedPositions()).toEqual([90]);
+		advanceTo(20_000);
+		await service.execute("s-db", { position: 110, duration: 1000 });
+		expect(await storedPositions()).toEqual([90]);
+		advanceTo(30_000);
+		await service.execute("s-db", { position: 120, duration: 1000 });
+		expect(await storedPositions()).toEqual([120]);
+	});
+
+	test("a completed transition is persisted without waiting for the window", async () => {
+		const fileId = await seedFile();
+		const { service, advanceTo } = createRealService(fileId);
+
+		advanceTo(0);
+		await service.execute("s-complete", { position: 100, duration: 1000 });
+		advanceTo(10_000);
+		await service.execute("s-complete", { position: 900, duration: 1000 });
+
+		const rows = await selectPlaybackProgress(db.client());
+		expect(rows.map((row) => row.position)).toEqual([900]);
+		expect(rows.map((row) => row.completed)).toEqual([true]);
+	});
+});
+
+describe("heartbeat pending position flush", () => {
+	test("a session end flushes the last pending position and clears it", async () => {
+		const fileId = await seedFile();
+		let onEnd: ((sessionId: string) => Promise<void>) | undefined;
+		const { service, advanceTo } = createRealService(fileId, (flush) => {
+			onEnd = flush;
+		});
+
+		advanceTo(0);
+		await service.execute("s-end", { position: 90, duration: 1000 });
+		advanceTo(10_000);
+		await service.execute("s-end", { position: 100, duration: 1000 });
+		expect(await storedPositions()).toEqual([90]);
+
+		await onEnd?.("s-end");
+		expect(await storedPositions()).toEqual([100]);
+
+		await service.flushSession("s-end");
+		expect(await storedPositions()).toEqual([100]);
+	});
+
+	test("shutdown flushes every pending position before the database closes", async () => {
+		const fileOne = await seedFile();
+		const fileTwo = await insertMovieMediaFile(db.client(), "/media/movie-2/movie.mkv", "movie-2");
+		const service = new HeartbeatService({
+			requireSession: (sessionId) => ({
+				mediaFileId: sessionId === "s-one" ? fileOne : fileTwo,
+				profileId: "profile-1",
+			}),
+			keepAlive: () => {
+				// no-op in a unit test
+			},
+			getSessionState: () => ({ state: "active", generation: 1 }),
+			updatePlaybackProgress: (progressFileId, body, profileId, context) =>
+				playbackProgressService.updatePlaybackProgress(progressFileId, body, profileId, context),
+			now: () => 0,
+			activeSessionCount: () => 2,
+			isSessionActive: () => true,
+		});
+
+		await service.execute("s-one", { position: 90 });
+		await service.execute("s-one", { position: 95 });
+		await service.execute("s-two", { position: 180 });
+		await service.execute("s-two", { position: 185 });
+		expect((await storedPositions()).toSorted((a, b) => a - b)).toEqual([90, 180]);
+
+		await service.shutdown();
+		expect((await storedPositions()).toSorted((a, b) => a - b)).toEqual([95, 185]);
+
+		await service.flushAll();
+		expect((await storedPositions()).toSorted((a, b) => a - b)).toEqual([95, 185]);
 	});
 });

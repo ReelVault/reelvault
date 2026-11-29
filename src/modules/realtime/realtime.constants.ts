@@ -27,3 +27,10 @@ export const WS_CLOSE_POLICY_VIOLATION = 1008;
 /** Bounded replay window: the newest events and nothing older than five minutes. */
 export const RESYNC_BUFFER_MAX_EVENTS = 500;
 export const RESYNC_BUFFER_MAX_AGE_MS = 5 * 60_000;
+
+/**
+ * Ceilings for live frames held for one connection while its resync replay runs.
+ * Past either bound the queue is dropped and the client is told to refetch state.
+ */
+export const RESYNC_LIVE_QUEUE_MAX_MESSAGES = 2_000;
+export const RESYNC_LIVE_QUEUE_MAX_BYTES = 8 * 1024 * 1024;

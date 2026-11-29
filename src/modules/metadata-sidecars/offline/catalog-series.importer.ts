@@ -10,16 +10,6 @@ import { type CatalogDirectoryNode, findDocumentsByNames, findMatchingFiles } fr
 /** Two files that name the same season and episode: the first one is imported, the rest are recorded. */
 const DUPLICATE_EPISODE_REASON = "season and episode number already imported; file skipped";
 
-function hasEpisodeNumber(database: Database, seasonId: string, episodeNumber: number): boolean {
-	return (
-		database
-			.query<{ id: string }, [string, number]>(
-				"SELECT id FROM episodes WHERE season_id = ? AND type = 'regular' AND episode_number = ? LIMIT 1",
-			)
-			.get(seasonId, episodeNumber) !== null
-	);
-}
-
 export class CatalogSeriesImporter extends CatalogImporter {
 	protected buildImportOptions(
 		database: Database,
@@ -39,6 +29,9 @@ export class CatalogSeriesImporter extends CatalogImporter {
 				const metadataId = crypto.randomUUID();
 				const seriesDirectory = dirname(documentPath);
 				insertMetadataRow(database, { id: metadataId, type: "tv_show", document, now });
+				// Each series gets fresh ids, so no episode can predate this import.
+				// Remembering the keys we inserted replaces a SELECT per episode.
+				const importedEpisodes = new Set<string>();
 				let mediaFiles = 0;
 				for (const videoPath of findMatchingFiles(tree, seriesDirectory, (path) => isVideoFile(path))) {
 					const episode = parseEpisode(basename(videoPath));
@@ -49,10 +42,12 @@ export class CatalogSeriesImporter extends CatalogImporter {
 						"INSERT OR IGNORE INTO seasons (id, stable_key, metadata_id, season_number, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
 						[seasonId, seasonId, metadataId, episode.season, now, now],
 					);
-					if (hasEpisodeNumber(database, seasonId, episode.number)) {
+					const episodeKey = `${seasonId}:${episode.number}`;
+					if (importedEpisodes.has(episodeKey)) {
 						skipped.push({ path: videoPath, reason: DUPLICATE_EPISODE_REASON });
 						continue;
 					}
+					importedEpisodes.add(episodeKey);
 					const episodeId = crypto.randomUUID();
 					database.run(
 						"INSERT INTO episodes (id, stable_key, season_id, type, episode_number, title, created_at, updated_at) VALUES (?, ?, ?, 'regular', ?, ?, ?, ?)",

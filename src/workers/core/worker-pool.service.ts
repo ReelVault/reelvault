@@ -3,7 +3,7 @@ import { MINUTE } from "@/config/server/server.constants";
 import { RESTART_CAPPED_WORKER_IDS } from "@/config/worker-ids.utils";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { workerJobRepository } from "@/repositories/worker.repository";
-import { cancelRunningWithSchedule } from "@/repositories/worker-jobs/claims.writer";
+import { cancelRunningWithSchedule, type ScheduleFold } from "@/repositories/worker-jobs/claims.writer";
 import type { WorkerItem } from "@/repositories/worker-jobs/shared.types";
 import { type WorkerExecutionRecord, workerSchedulesRepository } from "@/repositories/worker-schedules.repository";
 import { adminFailureNotificationService } from "@/services/admin/admin-failure-notification.service";
@@ -13,6 +13,7 @@ import { createLogger } from "@/utils/logger.utils";
 import { detach } from "@/utils/promise.utils";
 import { buildAbandonedWorkerFailureDetails, buildWorkerFailureDetails } from "@/workers/utils/worker-failure.utils";
 import { getRetryDelay } from "@/workers/utils/worker-policy.utils";
+import { WorkerTerminalBatcher } from "./worker-terminal-batcher";
 
 interface ActiveExecution {
 	workerId: string;
@@ -46,6 +47,12 @@ const DEFAULT_DRAIN_TIMEOUT_MS = 10_000;
 const DEFAULT_WORKER_TIMEOUT_MS = 5 * MINUTE;
 /** Handlers report progress per processed item; DB writes are throttled to this cadence. */
 const PROGRESS_WRITE_MIN_INTERVAL_MS = 1_000;
+
+interface TerminalBatchingOptions {
+	maxSize?: number | undefined;
+	flushWindowMs?: number | undefined;
+}
+
 export class WorkerExecutionPoolService {
 	readonly serviceName = "WorkerExecutionPoolService";
 	readonly logger = createLogger("WorkerExecutionPoolService");
@@ -55,10 +62,12 @@ export class WorkerExecutionPoolService {
 	private runnerId = "default-runner";
 	private onSlotFreedCallback?: (() => void) | undefined;
 	private readonly forceReleaseGraceMs: number;
+	private readonly terminalBatcher: WorkerTerminalBatcher;
 
-	/** The grace period is injectable so a stuck handler can be verified without waiting ten seconds. */
-	constructor(forceReleaseGraceMs: number = FORCE_RELEASE_GRACE_MS) {
+	/** The grace period and batch limits are injectable so both can be verified without waiting. */
+	constructor(forceReleaseGraceMs: number = FORCE_RELEASE_GRACE_MS, batching: TerminalBatchingOptions = {}) {
 		this.forceReleaseGraceMs = forceReleaseGraceMs;
+		this.terminalBatcher = new WorkerTerminalBatcher((message, error, context) => this.logger.error(message, error, context), batching);
 	}
 
 	setRunnerId(runnerId: string): void {
@@ -212,10 +221,24 @@ export class WorkerExecutionPoolService {
 	): Promise<void> {
 		if (await this.handleAbortAfterCompletion(item, exec, startedAt, durationMs)) return;
 
-		await workerJobRepository.complete(item.id, this.runnerId, JSON.stringify(result ?? null), item.claimToken ?? undefined, {
+		const outcome = {
 			workerId: item.workerId,
-			execution: { status: "completed", startedAt, completedAt: new Date(), durationMs },
-		});
+			execution: { status: "completed" as const, startedAt, completedAt: new Date(), durationMs },
+		};
+		if (item.operationId) {
+			this.terminalBatcher.enqueue({
+				kind: "completed",
+				id: item.id,
+				operationId: item.operationId,
+				runnerId: this.runnerId,
+				claimToken: item.claimToken ?? undefined,
+				result: JSON.stringify(result ?? null),
+				now: outcome.execution.completedAt,
+				schedule: outcome,
+			});
+		} else {
+			await workerJobRepository.complete(item.id, this.runnerId, JSON.stringify(result ?? null), item.claimToken ?? undefined, outcome);
+		}
 		realtimeService.broadcastToAdmins("worker:job:completed", {
 			jobId: item.id,
 			workerId: item.workerId,
@@ -235,6 +258,9 @@ export class WorkerExecutionPoolService {
 		if (await this.handleAbortAfterCompletion(item, exec, startedAt, durationMs, errorMsg)) return;
 
 		if (item.attempts < item.maxAttempts) {
+			// A requeue is a terminal-kind boundary: earlier completions of this
+			// operation must not share a transaction with it.
+			await this.terminalBatcher.flush(item.operationId ?? undefined);
 			const delayMs = getRetryDelay({
 				attempts: item.attempts,
 				backoffType: item.backoffType,
@@ -257,13 +283,25 @@ export class WorkerExecutionPoolService {
 				attempt: item.attempts,
 				error: errorMsg,
 			});
-			await workerJobRepository.fail(item.id, this.runnerId, errorMsg, item.claimToken ?? undefined, {
-				details,
-				schedule: {
-					workerId: item.workerId,
-					execution: { status: "failed", startedAt, completedAt: new Date(), durationMs, error: errorMsg },
-				},
-			});
+			const schedule: ScheduleFold = {
+				workerId: item.workerId,
+				execution: { status: "failed", startedAt, completedAt: new Date(), durationMs, error: errorMsg },
+			};
+			if (item.operationId) {
+				this.terminalBatcher.enqueue({
+					kind: "failed",
+					id: item.id,
+					operationId: item.operationId,
+					runnerId: this.runnerId,
+					claimToken: item.claimToken ?? undefined,
+					error: errorMsg,
+					details,
+					now: schedule.execution.completedAt,
+					schedule,
+				});
+			} else {
+				await workerJobRepository.fail(item.id, this.runnerId, errorMsg, item.claimToken ?? undefined, { details, schedule });
+			}
 			adminFailureNotificationService.notifyWorkerFailed(details);
 		}
 	}
@@ -281,6 +319,12 @@ export class WorkerExecutionPoolService {
 			}
 
 			this.onSlotFreedCallback?.();
+
+			// No other live execution of this operation can add to its batch.
+			const operationId = exec.item.operationId;
+			if (operationId && ![...this.running.values()].some((other) => other.item.operationId === operationId)) {
+				detach(this.terminalBatcher.flush(operationId));
+			}
 		}
 	}
 
@@ -337,6 +381,7 @@ export class WorkerExecutionPoolService {
 		const { id } = exec.item;
 		const claimToken = exec.item.claimToken ?? undefined;
 		try {
+			await this.terminalBatcher.flush(exec.item.operationId ?? undefined);
 			if (exec.abortReason === "cancel") {
 				await workerJobRepository.cancelRunning(id, claimToken);
 
@@ -416,6 +461,7 @@ export class WorkerExecutionPoolService {
 
 		const reason = exec.abortReason;
 		const controllerSignalAborted = exec.controller.signal.aborted;
+		await this.terminalBatcher.flush(item.operationId ?? undefined);
 
 		if (controllerSignalAborted && (reason === "rescue" || reason === "shutdown")) {
 			if (this.isRestartExhausted(item)) {
@@ -520,18 +566,27 @@ export class WorkerExecutionPoolService {
 	 * awaited.
 	 */
 	async drain(timeoutMs = DEFAULT_DRAIN_TIMEOUT_MS, workerIds?: readonly string[]): Promise<void> {
+		// Intake stops first: pending outcomes are committed before the shutdown
+		// deadline starts, and any outcome that settles during the drain is
+		// committed again below.
+		await this.terminalBatcher.flush();
+
 		const ids = workerIds ? new Set(workerIds) : null;
 		const inflight = [...this.running.values()].filter((exec) => !ids || ids.has(exec.workerId)).map((exec) => exec.promise);
-		if (inflight.length === 0) return;
+		if (inflight.length > 0) {
+			// Bounded: a handler that ignores the abort must not stall shutdown until the
+			// global force-exit timer.
+			await Promise.race([
+				Promise.allSettled(inflight),
+				new Promise<void>((resolve) => {
+					const timer = setTimeout(resolve, timeoutMs);
+					timer.unref();
+				}),
+			]);
+		}
 
-		// Bounded: a handler that ignores the abort must not stall shutdown until the
-		// global force-exit timer.
-		await Promise.race([
-			Promise.allSettled(inflight),
-			new Promise<void>((resolve) => {
-				const timer = setTimeout(resolve, timeoutMs);
-				timer.unref();
-			}),
-		]);
+		// awaits: sequential — claim the buffered outcomes before waiting on flushes a timer already started.
+		await this.terminalBatcher.flush();
+		await Promise.allSettled(this.terminalBatcher.activeFlushes);
 	}
 }

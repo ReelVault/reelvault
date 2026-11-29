@@ -1,4 +1,8 @@
-import { WS_CLOSE_TRY_AGAIN_LATER } from "@/modules/realtime/realtime.constants";
+import {
+	RESYNC_LIVE_QUEUE_MAX_BYTES,
+	RESYNC_LIVE_QUEUE_MAX_MESSAGES,
+	WS_CLOSE_TRY_AGAIN_LATER,
+} from "@/modules/realtime/realtime.constants";
 import type { ClientConnectionInput, RealtimeSocket } from "@/modules/realtime/realtime.types";
 
 /** Bun `send` sentinel: the message was dropped because the socket buffer is full. */
@@ -19,7 +23,10 @@ export class ClientConnection {
 	private consecutiveDrops = 0;
 	/** While replaying, live events are queued instead of sent — see RealtimeService.resync. */
 	resyncPending = false;
+	/** Highest sequence the client is known to have received from the current replay. */
+	lastReplayedSeq = 0;
 	private readonly queuedLive: string[] = [];
+	private queuedLiveBytes = 0;
 	lastActiveAt: number;
 
 	constructor(input: ClientConnectionInput) {
@@ -66,16 +73,47 @@ export class ClientConnection {
 		}
 	}
 
-	queueWhileResyncing(serializedMessage: string): void {
+	/**
+	 * Holds a live frame until the replay finishes. `false` means either bound was
+	 * exceeded and the queue was cleared: the caller must reset the client instead
+	 * of delivering a partial stream.
+	 */
+	queueWhileResyncing(serializedMessage: string): boolean {
+		const bytes = Buffer.byteLength(serializedMessage, "utf8");
+		if (this.queuedLive.length >= RESYNC_LIVE_QUEUE_MAX_MESSAGES || this.queuedLiveBytes + bytes > RESYNC_LIVE_QUEUE_MAX_BYTES) {
+			this.clearQueuedWhileResyncing();
+
+			return false;
+		}
+
 		this.queuedLive.push(serializedMessage);
+		this.queuedLiveBytes += bytes;
+
+		return true;
 	}
 
 	drainQueuedWhileResyncing(): string[] {
+		this.queuedLiveBytes = 0;
+
 		return this.queuedLive.splice(0);
+	}
+
+	clearQueuedWhileResyncing(): void {
+		this.queuedLive.length = 0;
+		this.queuedLiveBytes = 0;
+	}
+
+	/** Read through a getter so re-entrant resets are visible to the replay loop. */
+	get isResyncPending(): boolean {
+		return this.resyncPending;
 	}
 
 	get pendingLiveCount(): number {
 		return this.queuedLive.length;
+	}
+
+	get pendingLiveBytes(): number {
+		return this.queuedLiveBytes;
 	}
 
 	close(code = 1000, reason = "Normal closure"): void {
