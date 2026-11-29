@@ -1,8 +1,9 @@
-import type { CreateMediaFile, LibraryWithRelations } from "@reelvault/sdk/common";
+import type { LibraryWithRelations } from "@reelvault/sdk/common";
 import type { PluginEventInput } from "@reelvault/sdk/plugin";
 import type { ScanFindingReason } from "@/integrations/drizzle-orm/constants/scan-findings.constants";
 import type { ProcessRunOptions } from "@/modules/scanner/processing/media-file.processor";
 import type { ProcessedMediaFileWithMarkers, SkippedMediaFile } from "@/modules/scanner/scanner.types";
+import type { MediaFileCreateData } from "@/repositories/media-files/shared.utils";
 import type { ApplicationContext, TaskSchedulingOptions } from "@/utils/task-context.types";
 import type { MediaFileAnalysisData } from "@/workers/definitions/media/media-file-analysis.worker";
 
@@ -37,7 +38,7 @@ export interface MediaFileIngestTaskDependencies {
 	): Promise<ProcessedMediaFileWithMarkers | SkippedMediaFile | null>;
 	upsertScanFinding(finding: { libraryId: string; filePath: string; fileName: string; reason: ScanFindingReason }): Promise<void>;
 	deleteScanFinding(libraryId: string, filePath: string): Promise<void>;
-	createMediaFile(data: CreateMediaFile): Promise<{ mediaFile: { id: string }; created: boolean }>;
+	createMediaFile(data: MediaFileCreateData): Promise<{ mediaFile: { id: string }; created: boolean }>;
 	importSidecarSubtitles?(mediaFileId: string, videoFilePath: string): Promise<number>;
 	findMediaByPaths(
 		libraryId: string,

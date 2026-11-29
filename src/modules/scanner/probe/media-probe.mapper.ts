@@ -1,6 +1,7 @@
 import type { CreateMediaFile } from "@reelvault/sdk/common";
 import type { FFProbeResult, FFProbeStream, FfprobeAudioStream, VideoStream } from "@/integrations/ffprobe/ffprobe.types";
 import { selectDefaultOrFirstStream } from "@/modules/streaming/utils/stream-selection.utils";
+import type { MediaFileVideoStreamWrite } from "@/repositories/media-files/shared.utils";
 import { escapeRegex } from "@/utils/http.utils";
 import {
 	EDITION_TAGS,
@@ -10,10 +11,10 @@ import {
 	SOURCE_TAGS,
 } from "@/utils/release-tags.constants";
 
-type MediaFileTechnicalData = Pick<
-	CreateMediaFile,
-	"formatName" | "duration" | "size" | "bitRate" | "videoStreams" | "audioStreams" | "subtitles"
->;
+type MediaFileTechnicalData = Omit<
+	Pick<CreateMediaFile, "formatName" | "duration" | "size" | "bitRate" | "videoStreams" | "audioStreams" | "subtitles">,
+	"videoStreams"
+> & { videoStreams: MediaFileVideoStreamWrite[] };
 type MediaFileTagData = Pick<CreateMediaFile, "source" | "edition" | "qualityTag">;
 
 interface CompiledFileTagDefinition {
@@ -57,22 +58,7 @@ export function mapMediaProbe(tech: FFProbeResult): MediaFileTechnicalData {
 
 	for (const stream of tech.streams) {
 		if (isUsableVideoStream(stream)) {
-			const doviRecord = stream.side_data_list?.find((sideData) => sideData.side_data_type === "DOVI configuration record");
-			videoStreams.push({
-				index: stream.index,
-				codecName: stream.codec_name,
-				codecLongName: stream.codec_long_name ?? null,
-				profile: stream.profile ?? null,
-				height: stream.height,
-				width: stream.width,
-				pixelFormat: stream.pix_fmt ?? null,
-				colorTransfer: stream.color_transfer ?? null,
-				colorPrimaries: stream.color_primaries ?? null,
-				colorSpace: stream.color_space ?? null,
-				doviProfile: doviRecord?.dv_profile ?? null,
-				frameRate: stream.avg_frame_rate ?? null,
-				...mapSharedStreamFields(stream),
-			});
+			videoStreams.push(mapVideoStream(stream));
 		} else if (isUsableAudioStream(stream)) {
 			audioStreams.push({
 				index: stream.index,
@@ -105,6 +91,28 @@ export function mapMediaProbe(tech: FFProbeResult): MediaFileTechnicalData {
 		videoStreams,
 		audioStreams,
 		subtitles,
+	};
+}
+
+/** The technical fields of one playable video stream, including the probed luma range. */
+function mapVideoStream(stream: VideoStream): MediaFileVideoStreamWrite {
+	const doviRecord = stream.side_data_list?.find((sideData) => sideData.side_data_type === "DOVI configuration record");
+
+	return {
+		index: stream.index,
+		codecName: stream.codec_name,
+		codecLongName: stream.codec_long_name ?? null,
+		profile: stream.profile ?? null,
+		height: stream.height,
+		width: stream.width,
+		pixelFormat: stream.pix_fmt ?? null,
+		colorRange: stream.color_range ?? null,
+		colorTransfer: stream.color_transfer ?? null,
+		colorPrimaries: stream.color_primaries ?? null,
+		colorSpace: stream.color_space ?? null,
+		doviProfile: doviRecord?.dv_profile ?? null,
+		frameRate: stream.avg_frame_rate ?? null,
+		...mapSharedStreamFields(stream),
 	};
 }
 

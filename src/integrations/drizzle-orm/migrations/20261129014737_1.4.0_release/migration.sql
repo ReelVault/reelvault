@@ -38,6 +38,7 @@ CREATE TABLE `playback_events` (
 	CONSTRAINT "playback_events_kind_check" CHECK("event_kind" in ('start', 'pause', 'resume', 'stop', 'complete'))
 );
 --> statement-breakpoint
+ALTER TABLE `media_file_video_streams` ADD `color_range` text;--> statement-breakpoint
 ALTER TABLE `metadata` ADD `has_poster` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `metadata` ADD `rating_value` real;--> statement-breakpoint
 ALTER TABLE `profiles` ADD `kids` integer DEFAULT false NOT NULL;--> statement-breakpoint

@@ -1,5 +1,6 @@
 import type { CreateMediaFile } from "@reelvault/sdk/common";
 import type { ScanFindingReason } from "@/integrations/drizzle-orm/constants/scan-findings.constants";
+import type { MediaFileVideoStreamWrite } from "@/repositories/media-files/shared.utils";
 import type { ChapterMarkerDraft } from "./probe/chapters-to-markers.utils";
 import type { ChapterRowDraft } from "./probe/chapters-to-rows.utils";
 
@@ -11,7 +12,9 @@ export interface SkippedMediaFile {
 	fileName: string;
 }
 
-export type ProcessedMediaFile = Omit<CreateMediaFile, "libraryId">;
+export type ProcessedMediaFile = Omit<CreateMediaFile, "libraryId" | "videoStreams"> & {
+	videoStreams: MediaFileVideoStreamWrite[];
+};
 
 /** Identity of an additional episode covered by a multi-episode file (S01E01-E02). */
 export interface AdditionalEpisodeTarget {

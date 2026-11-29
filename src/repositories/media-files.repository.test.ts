@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { metadataRepository } from "@/repositories/metadata.repository";
@@ -154,6 +155,7 @@ const VIDEO_STREAM = {
 	codecLongName: null,
 	profile: null,
 	pixelFormat: null,
+	colorRange: null,
 	colorTransfer: null,
 	colorPrimaries: null,
 	colorSpace: null,
@@ -177,6 +179,76 @@ const AUDIO_STREAM = {
 	isForced: false,
 	isCommentary: false,
 };
+
+describe("media file video color range", () => {
+	test("stored a probed full range on the ingested stream row", async () => {
+		await seedTargets();
+
+		const created = await mediaRepository.createWithStreams({
+			libraryId: "lib-1",
+			metadataId: "meta-movie-1",
+			movieId: "movie-1",
+			episodeId: null,
+			filePath: "/media/full-range.mkv",
+			fileName: "full-range.mkv",
+			formatName: "matroska",
+			duration: 3_600,
+			size: 1_000,
+			bitRate: null,
+			source: null,
+			edition: null,
+			qualityTag: null,
+			sourceMtimeMs: null,
+			isEnabled: true,
+			videoStreams: [{ ...VIDEO_STREAM, index: 0, codecName: "h264", width: 1920, height: 1080, colorRange: "pc" }],
+			audioStreams: [],
+		});
+
+		const [row] = await db
+			.client()
+			.select({ colorRange: schema.mediaFileVideoStreams.colorRange })
+			.from(schema.mediaFileVideoStreams)
+			.where(eq(schema.mediaFileVideoStreams.mediaFileId, created.mediaFile.id));
+		expect(row?.colorRange).toBe("pc");
+	});
+
+	test("a refresh replaces the stored color range with the new probe value", async () => {
+		await seedTargets();
+		await insertMovieFile("file-1", "movie-1");
+		await db.client().insert(schema.mediaFileVideoStreams).values({
+			mediaFileId: "file-1",
+			index: 0,
+			codecName: "h264",
+			width: 1920,
+			height: 1080,
+			colorRange: "tv",
+		});
+
+		await mediaRepository.replaceTechnicalData({
+			mediaFileId: "file-1",
+			size: 1_000,
+			sourceMtimeMs: 1,
+			data: {
+				formatName: "matroska",
+				duration: 3_600,
+				bitRate: null,
+				source: null,
+				edition: null,
+				qualityTag: null,
+				videoStreams: [{ ...VIDEO_STREAM, index: 0, codecName: "hevc", width: 3840, height: 2160, colorRange: "pc" }],
+				audioStreams: [],
+				subtitles: [],
+			},
+		});
+
+		const [row] = await db
+			.client()
+			.select({ colorRange: schema.mediaFileVideoStreams.colorRange })
+			.from(schema.mediaFileVideoStreams)
+			.where(eq(schema.mediaFileVideoStreams.mediaFileId, "file-1"));
+		expect(row?.colorRange).toBe("pc");
+	});
+});
 
 describe("mediaRepository.replaceTechnicalData", () => {
 	test("keeps the stored streams when the database rejects a new video stream", async () => {

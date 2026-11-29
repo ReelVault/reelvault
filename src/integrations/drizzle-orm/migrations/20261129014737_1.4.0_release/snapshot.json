@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "937b09de-f34f-4b67-80f0-79f0183277f6",
+	"id": "7e39ddc2-8629-49fe-88a8-b7473e55a125",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -2519,6 +2519,16 @@
 			"default": null,
 			"generated": null,
 			"name": "pixel_format",
+			"entityType": "columns",
+			"table": "media_file_video_streams"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "color_range",
 			"entityType": "columns",
 			"table": "media_file_video_streams"
 		},

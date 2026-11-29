@@ -1,6 +1,6 @@
-import type { CreateMediaFile } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { librariesRepository } from "@/repositories/libraries.repository";
+import type { MediaFileCreateData } from "@/repositories/media-files/shared.utils";
 import { errorMessage } from "@/utils/domain.errors";
 import type {
 	IngestCompletionInput,
@@ -147,7 +147,7 @@ async function completeAdditionalTarget(target: IngestTarget, input: IngestCompl
 /** Creates the extra rows of a multi-episode file; a new row is completed, an existing one is repaired on a retry. */
 export async function ingestAdditionalTargets(
 	targets: ReadonlyArray<Omit<IngestTarget, "mediaFileId">>,
-	createData: Omit<CreateMediaFile, "libraryId">,
+	createData: Omit<MediaFileCreateData, "libraryId">,
 	input: IngestCompletionInput,
 	dependencies: Deps,
 ): Promise<void> {

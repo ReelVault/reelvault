@@ -26,6 +26,7 @@ async function seedMediaFile(duration: number | null): Promise<string> {
 		width: 1920,
 		height: 1080,
 		pixelFormat: "yuv420p",
+		colorRange: "pc",
 		frameRate: "24/1",
 	});
 	await client.insert(schema.mediaFileAudioStreams).values([
@@ -124,6 +125,7 @@ describe("diagnostics service", () => {
 			width: 1920,
 			height: 1080,
 			aspectRatio: "1920:1080",
+			colorRange: "pc",
 			audioStreamIndex: 2,
 			audioCodec: "ac3",
 			audioLanguage: "eng",

@@ -16,6 +16,7 @@ const technicalProbe: FFProbeResult = {
 			height: 2160,
 			pix_fmt: "yuv420p10le",
 			color_transfer: "smpte2084",
+			color_range: "tv",
 			color_primaries: "bt2020",
 			color_space: "bt2020nc",
 			side_data_list: [{ side_data_type: "DOVI configuration record", dv_profile: 8, dv_level: 6 }],
@@ -64,6 +65,7 @@ describe("mapMediaProbe", () => {
 					height: 2160,
 					pixelFormat: "yuv420p10le",
 					colorTransfer: "smpte2084",
+					colorRange: "tv",
 					colorPrimaries: "bt2020",
 					colorSpace: "bt2020nc",
 					doviProfile: 8,
@@ -103,6 +105,25 @@ describe("mapMediaProbe", () => {
 				},
 			],
 		});
+	});
+
+	test("maps a full-range probe to the video stream's color range", () => {
+		const probe: FFProbeResult = {
+			format: { format_name: "matroska", duration: "120", size: "12345", bit_rate: "8000000" },
+			streams: [
+				{
+					codec_type: "video",
+					index: 0,
+					codec_name: "h264",
+					width: 1920,
+					height: 1080,
+					color_range: "pc",
+					disposition: { default: 1, forced: 0 },
+				},
+			],
+		};
+
+		expect(mapMediaProbe(probe).videoStreams[0]?.colorRange).toBe("pc");
 	});
 
 	test("preserves audio streams when ffprobe omits their channel layout", () => {
@@ -183,6 +204,7 @@ describe("mapMediaProbe cover art streams", () => {
 				height: 1080,
 				pixelFormat: "yuv420p",
 				colorTransfer: null,
+				colorRange: null,
 				colorPrimaries: null,
 				colorSpace: null,
 				doviProfile: null,

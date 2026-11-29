@@ -95,6 +95,7 @@ export const mediaFileVideoStreams = sqliteTable(
 		width: integer("width").notNull(),
 		height: integer("height").notNull(),
 		pixelFormat: text("pixel_format"),
+		colorRange: text("color_range"),
 		colorTransfer: text("color_transfer"),
 		colorPrimaries: text("color_primaries"),
 		colorSpace: text("color_space"),

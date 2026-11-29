@@ -3,7 +3,6 @@ import {
 	HeartbeatBodySchema,
 	IdempotencyKeyHeadersSchema,
 	MyPlaybackSessionsResponseSchema,
-	PlaybackDiagnosticsSchema,
 	PlaybackSessionSchema,
 	PlaybackViewResponseSchema,
 	StreamHeartbeatResponseSchema,
@@ -15,6 +14,7 @@ import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { BinaryResponseSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { MediaChaptersResponseSchema } from "@/api/schemas/media-chapters.schema";
+import { PlaybackDiagnosticsWithColorRangeSchema } from "@/api/schemas/playback-diagnostics.schema";
 import { MediaFileIdParams, SessionIdParams, SessionSegmentParams } from "@/api/schemas/route-params.schema";
 import { SegmentDecisionViewSchema, SessionSegmentModesSchema } from "@/api/schemas/segment-decision.schema";
 import { assertRouteMediaAccess, assertRouteSessionAccess } from "@/api/utils/access-context.utils";
@@ -186,7 +186,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		},
 		{
 			params: SessionIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: PlaybackDiagnosticsSchema },
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: PlaybackDiagnosticsWithColorRangeSchema },
 			detail: { description: "Buffer and segment diagnostics for the active session." },
 		},
 	)

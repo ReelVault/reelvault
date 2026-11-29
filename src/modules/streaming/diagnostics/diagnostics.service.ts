@@ -27,6 +27,7 @@ export interface DiagnosticsMediaFile {
 				height?: number | null | undefined;
 				frameRate?: string | null | undefined;
 				pixelFormat?: string | null | undefined;
+				colorRange?: string | null | undefined;
 		  }>
 		| undefined;
 	audioStreams?:
@@ -42,6 +43,8 @@ export interface DiagnosticsMediaFile {
 		  }>
 		| undefined;
 }
+
+export type DiagnosticsWithColorRange = PlaybackDiagnostics & { source: PlaybackDiagnostics["source"] & { colorRange: string | null } };
 
 export interface ServiceDependencies {
 	requireSession: RequireSession;
@@ -124,6 +127,7 @@ function videoSourceFields(stream: DiagnosticsMediaFile["videoStreams"] extends 
 		aspectRatio: stream ? `${stream.width ?? "?"}:${stream.height ?? "?"}` : null,
 		frameRate: stream?.frameRate ?? null,
 		pixelFormat: stream?.pixelFormat ?? null,
+		colorRange: stream?.colorRange ?? null,
 	};
 }
 
@@ -194,7 +198,7 @@ export class DiagnosticsService {
 		this.dependencies = dependencies;
 	}
 
-	async getDiagnostics(sessionId: string): Promise<PlaybackDiagnostics> {
+	async getDiagnostics(sessionId: string): Promise<DiagnosticsWithColorRange> {
 		const { requireSession, findForStreamingDiagnostics, getBuffer, getSessionDiagnostics, isSessionActive, segmentDurationSeconds } =
 			this.dependencies;
 		const access = requireSession(sessionId);

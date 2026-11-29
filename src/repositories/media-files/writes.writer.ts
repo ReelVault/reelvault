@@ -19,6 +19,7 @@ import { hasEntry } from "@/utils/array.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { findByLibraryAndPaths, findByPrimaryId, findCleanupData, findCleanupDataByMediaFileIds } from "./queries.reader";
 import {
+	type MediaFileCreateData,
 	mediaFileAudioStreams,
 	mediaFileSubtitles,
 	mediaFiles,
@@ -229,7 +230,7 @@ export async function deleteByLibraryAndPathsAndGetCleanup(libraryId: string, fi
  * can batch several inserts into a single commit instead of paying a transaction/fsync cost per row.
  * When no `tx` is given, behaves exactly as before and opens its own transaction.
  */
-export async function createWithStreams(data: CreateMediaFile, tx?: DatabaseTransaction) {
+export async function createWithStreams(data: MediaFileCreateData, tx?: DatabaseTransaction) {
 	const { videoStreams, audioStreams, subtitles = [], ...mediaFileValues } = data;
 
 	return await runInTransaction(tx, async (runTx) => {

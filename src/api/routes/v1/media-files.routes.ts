@@ -8,12 +8,10 @@ import {
 	MediaFileAuditStatusSchema,
 	MediaFileFiltersSchema,
 	MediaFileSortingSchema,
-	MediaFileWithRelationSchema,
 	MediaMarkerFiltersSchema,
 	MediaMarkerSchema,
 	OperationQueuedResponseSchema,
 	PlaybackArtifactSchema,
-	ProjectedResponseSchema,
 	ReassignMediaFileSchema,
 	SetMediaMarkersSchema,
 	UpdateMediaFileSchema,
@@ -31,6 +29,7 @@ import {
 	ROUTE_ERRORS,
 } from "@/api/schemas/common.schema";
 import { MediaChapterSchema } from "@/api/schemas/media-chapters.schema";
+import { MediaFileWithColorRangeSchema } from "@/api/schemas/media-file-color-range.schema";
 import { MediaFileArtifactParams, MediaFileIdParams, OperationIdParams } from "@/api/schemas/route-params.schema";
 import { assertRouteMediaAccess } from "@/api/utils/access-context.utils";
 import { actorContext } from "@/api/utils/audit-context.utils";
@@ -47,9 +46,9 @@ export const mediaFilesRoutes = new Elysia({
 	.use(commonModel)
 	.use(authMiddleware)
 	.model({
-		// Keep requested relation fields (e.g. audioStreams) in the serialized response.
-		"media-file.schema": ProjectedResponseSchema(MediaFileWithRelationSchema),
-		"media-files.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(MediaFileWithRelationSchema)),
+		// Keep requested relation fields (e.g. audioStreams, colorRange) in the serialized response.
+		"media-file.schema": MediaFileWithColorRangeSchema,
+		"media-files.paginated.schema": PaginatedResponseSchema(MediaFileWithColorRangeSchema),
 		"media-files.create.body": CreateMediaFileSchema,
 		"media-files.update.body": UpdateMediaFileSchema,
 		"media-files.reassign.body": ReassignMediaFileSchema,

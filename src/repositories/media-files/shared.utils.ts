@@ -370,10 +370,18 @@ export const mediaFileQueryMap: QueryMap<MediaFileFilters, MediaFileSorting> = {
 	defaults: { sortBy: "createdAt", sortOrder: "desc" },
 };
 
-export type TechnicalMediaFileData = Pick<
-	CreateMediaFile,
-	"formatName" | "duration" | "bitRate" | "source" | "edition" | "qualityTag" | "videoStreams" | "audioStreams" | "subtitles"
->;
+/** A probed video stream carries `color_range`, which is not part of the published create contract. */
+export type MediaFileVideoStreamWrite = CreateMediaFile["videoStreams"][number] & { colorRange: string | null };
+
+export type MediaFileCreateData = Omit<CreateMediaFile, "videoStreams"> & { videoStreams: MediaFileVideoStreamWrite[] };
+
+export type TechnicalMediaFileData = Omit<
+	Pick<
+		CreateMediaFile,
+		"formatName" | "duration" | "bitRate" | "source" | "edition" | "qualityTag" | "videoStreams" | "audioStreams" | "subtitles"
+	>,
+	"videoStreams"
+> & { videoStreams: MediaFileVideoStreamWrite[] };
 
 export const streamingDurationCache = new MemoryCache<{ id: string; duration: number | null }>({
 	ttlMs: 30 * MINUTE,

@@ -49,6 +49,8 @@ export interface VideoStream {
 	pix_fmt?: string | undefined;
 	/** HDR marker: `smpte2084` (HDR10/PQ), `arib-std-b67` (HLG). */
 	color_transfer?: string | undefined;
+	/** Luma range: `tv` (limited), `pc` (full) or `unknown`. */
+	color_range?: string | undefined;
 	color_primaries?: string | undefined;
 	color_space?: string | undefined;
 	level?: number | undefined;
