@@ -248,3 +248,16 @@ test("list route narrows titles by SDK resolution and stream-language filters", 
 	const body = (await response.json()) as { data: Array<{ id: string }> };
 	expect(body.data.map((row) => row.id)).toEqual(["m-match"]);
 });
+
+test("similar answers 404 for an unknown title", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(
+		new Request("http://localhost/metadata/00000000-0000-4000-8000-000000000000/similar", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(404);
+	expect((await response.json()).code).toBe("entity.not_found");
+});

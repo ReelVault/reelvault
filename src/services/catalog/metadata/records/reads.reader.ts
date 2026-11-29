@@ -39,6 +39,7 @@ import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { orderEpisodes, resolveEpisodeOrdering } from "@/services/playback/episode-order";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
 import { countSpecials, listedEpisodes, resolveSpecialsPolicy } from "@/services/playback/specials-policy";
+import { assertMetadataExists } from "@/services/users/metadata-existence.utils";
 import { groupBy } from "@/utils/array.utils";
 import { assertFound, DomainError, errorMessage } from "@/utils/domain.errors";
 import { clamp } from "@/utils/math.utils";
@@ -373,5 +374,9 @@ export async function getSimilar<F extends string>(
 	query?: PaginationQuery & FieldsQuery<F>,
 	source?: SelectFields<MetadataWithRelation, string>,
 ): Promise<PaginatedResponse<SelectFields<MetadataWithRelation, F>>> {
-	return await runSafely(metadataLog, "getSimilar", () => metadataRepository.findSimilarPage(metadataId, query, source));
+	return await runSafely(metadataLog, "getSimilar", async () => {
+		await assertMetadataExists([metadataId]);
+
+		return await metadataRepository.findSimilarPage(metadataId, query, source);
+	});
 }
