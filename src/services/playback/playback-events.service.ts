@@ -19,10 +19,6 @@ export interface PlaybackSessionEnd {
  * session lifecycle uses it to record the terminal event of an ended session.
  */
 export const playbackEventsService = {
-	listByProfile: playbackEventsRepository.listByProfile,
-	listByTitle: playbackEventsRepository.listByTitle,
-	count: playbackEventsRepository.count,
-
 	/**
 	 * Records the one terminal event of a session that ended without a progress
 	 * write carrying completion. The session id is the idempotency guard: a stop

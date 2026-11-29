@@ -79,10 +79,6 @@ class DiscoverService {
 	private lastEnqueueAt = 0;
 	private enqueuerOverride: (() => Promise<void>) | undefined;
 
-	async getDiscoverView(query: DiscoverQuery, profileId?: string): Promise<DiscoverResponse> {
-		return (await this.getDiscoverViewWithMeta(query, profileId)).view;
-	}
-
 	/** Same view plus a staleness bit the route exposes as `X-Discover-Stale: 1`. */
 	async getDiscoverViewWithMeta(query: DiscoverQuery, profileId?: string): Promise<DiscoverViewResult> {
 		assertProfileId(profileId);

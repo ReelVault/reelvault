@@ -1,4 +1,9 @@
-import type { ContinueWatchingItem, ContinueWatchingSortBy, ContinueWatchingSortOrder } from "@reelvault/sdk/common";
+import type {
+	ContinueWatchingItem,
+	ContinueWatchingSortBy,
+	ContinueWatchingSorting,
+	ContinueWatchingSortOrder,
+} from "@reelvault/sdk/common";
 import type { EpisodeOrdering, SpecialsPolicy } from "@/config/playback-rules.config";
 import type { ContinueWatchingData } from "@/modules/streaming/streaming.types";
 import { computeProgressPercent } from "@/modules/streaming/utils/playback-position.utils";
@@ -9,27 +14,18 @@ import { isProgressCompleted, latestProgressByEpisode } from "./progress.utils";
 import { findMostRecentProgress, nextEpisodeAfter, selectPreferredMediaFile } from "./smart-play.resolver";
 import { nextUpEpisodes, resolveSpecialsPolicy } from "./specials-policy";
 
-export interface ContinueWatchingSort {
-	sortBy?: ContinueWatchingSortBy | undefined;
-	sortOrder?: ContinueWatchingSortOrder | undefined;
-}
-
-export interface ContinueWatchingQuery extends ContinueWatchingSort {
-	includeDismissed?: boolean | undefined;
-}
+/** SDK optional fields do not include `undefined`; callers pass parsed query values that may be absent. */
+export type LooseOptional<T> = { [K in keyof T]?: T[K] | undefined };
 
 export interface ContinueWatchingOptions {
-	sort?: ContinueWatchingSort | undefined;
+	sort?: LooseOptional<ContinueWatchingSorting> | undefined;
 	pinnedIds?: readonly string[] | undefined;
 	includeDismissed?: boolean | undefined;
 	specialsPolicies?: Readonly<Record<string, SpecialsPolicy>> | undefined;
 	episodeOrders?: Readonly<Record<string, EpisodeOrdering>> | undefined;
 }
 
-/** The SDK card now carries both the pin state and the optional dismissal stamp. */
-export type ContinueWatchingCard = ContinueWatchingItem;
-
-type ContinueCandidate = ContinueWatchingCard & { updatedAt: Date; addedAt: number };
+type ContinueCandidate = ContinueWatchingItem & { updatedAt: Date; addedAt: number };
 
 type ProgressRow = ContinueWatchingData["progressRows"][0];
 type MetadataRow = ContinueWatchingData["metadataList"][0];
@@ -54,7 +50,7 @@ function compareText(left: string, right: string): -1 | 0 | 1 {
 	return 0;
 }
 
-function resolveSortOrder(sort: ContinueWatchingSort): ContinueWatchingSortOrder {
+function resolveSortOrder(sort: LooseOptional<ContinueWatchingSorting>): ContinueWatchingSortOrder {
 	if (sort.sortOrder) return sort.sortOrder;
 
 	return sort.sortBy === "title" ? "asc" : "desc";
@@ -298,7 +294,7 @@ export function buildContinueWatching(
 	limit: number,
 	minPositionSeconds = 0,
 	options: ContinueWatchingOptions = {},
-): ContinueWatchingCard[] {
+): ContinueWatchingItem[] {
 	const { progressRows, metadataList, mediaFiles, seasons, episodes, backdrops } = data;
 	const { sort, pinnedIds, includeDismissed = false, specialsPolicies = {}, episodeOrders = {} } = options;
 

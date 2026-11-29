@@ -1,4 +1,5 @@
-import { createPageResponse, type PageResponseWithHasMore, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import type { AddTitleHistoryEntry, TitleHistoryQuery, TitleHistoryResponse } from "@reelvault/sdk/common";
+import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { unitOfWorkRepository } from "@/repositories/unit-of-work.repository";
 import { findTitleHistoryPage, type TitleHistoryEntry } from "@/repositories/watched-history/history-export.reader";
 import { findMediaFileForTitle, findViewingForTitle, titleExists } from "@/repositories/watched-history/title-history.reader";
@@ -11,29 +12,11 @@ import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute.utils";
 import { parseDateRangeBound } from "@/utils/time.utils";
 import { invalidateProfileCaches } from "./cache-invalidation.cache";
 
-/** Recent viewings of one title plus the counters a title page shows. */
-export type TitleHistoryResponse = PageResponseWithHasMore<TitleHistoryEntry> & {
-	playCount: number;
-	firstPlayedAt: string | null;
-	lastPlayedAt: string | null;
-};
+/** SDK optional fields do not include `undefined`; callers pass parsed values that may be absent. */
+type LooseOptional<T> = { [K in keyof T]?: T[K] | undefined };
 
-export interface TitleHistoryQuery {
-	page?: number | undefined;
-	limit?: number | undefined;
-	from?: string | undefined;
-	to?: string | undefined;
-	includeEpisodes?: boolean | undefined;
-}
-
-export interface ManualViewingBody {
-	/** Omitted means the title's default (or oldest) media file. */
-	mediaFileId?: string | undefined;
-	/** Optional episode the viewing belongs to; must belong to the same title. */
-	episodeId?: string | undefined;
-	/** ISO date or date-only string; omitted means now. */
-	watchedAt?: string | undefined;
-}
+/** The SDK response with the repository's required entry fields the API response pins. */
+type TitleHistoryResult = Omit<TitleHistoryResponse, "data"> & { data: TitleHistoryEntry[] };
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 50;
@@ -73,10 +56,10 @@ function watchedDate(value: string | undefined): Date {
 }
 
 interface TitleHistoryService extends SafeExecuteContext {
-	getHistory(metadataId: string, profileId: string | undefined, query: TitleHistoryQuery): Promise<TitleHistoryResponse>;
+	getHistory(metadataId: string, profileId: string | undefined, query: LooseOptional<TitleHistoryQuery>): Promise<TitleHistoryResult>;
 	addViewing(
 		metadataId: string,
-		body: ManualViewingBody,
+		body: LooseOptional<AddTitleHistoryEntry>,
 		profileId: string | undefined,
 		context?: AdminAuditContext,
 	): Promise<{ success: true }>;
@@ -93,7 +76,11 @@ export const titleHistoryService: TitleHistoryService = {
 	serviceName: "TitleHistoryService",
 	logger: createLogger("TitleHistoryService"),
 
-	async getHistory(metadataId: string, profileId: string | undefined, query: TitleHistoryQuery): Promise<TitleHistoryResponse> {
+	async getHistory(
+		metadataId: string,
+		profileId: string | undefined,
+		query: LooseOptional<TitleHistoryQuery>,
+	): Promise<TitleHistoryResult> {
 		return await runSafely(titleHistoryService, "getHistory", async () => {
 			assertProfileId(profileId);
 			if (!(await titleExists(metadataId))) throw titleNotFound(metadataId);
@@ -126,7 +113,7 @@ export const titleHistoryService: TitleHistoryService = {
 
 	async addViewing(
 		metadataId: string,
-		body: ManualViewingBody,
+		body: LooseOptional<AddTitleHistoryEntry>,
 		profileId: string | undefined,
 		context?: AdminAuditContext,
 	): Promise<{ success: true }> {
