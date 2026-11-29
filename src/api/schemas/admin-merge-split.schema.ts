@@ -62,3 +62,63 @@ export const MetadataMergeResultSchema = t.Object({
 	counts: MergeCountsSchema,
 	conflicts: t.Array(MergeConflictSchema),
 });
+
+export const MetadataSplitBodySchema = t.Object({
+	mode: t.Union([t.Literal("library"), t.Literal("folder")]),
+	pathPrefix: t.Optional(t.String({ minLength: 1 })),
+});
+
+const SplitGroupSchema = t.Object({
+	key: t.String(),
+	label: t.String(),
+	grouping: t.Union([t.Literal("library"), t.Literal("provider"), t.Literal("folder")]),
+	title: t.String(),
+	fileIds: t.Array(t.String()),
+	providerIds: t.Record(t.String(), t.String()),
+	keepsOriginal: t.Boolean(),
+});
+
+const SplitConflictSchema = t.Object({
+	groupKey: t.String(),
+	kind: t.Union([t.Literal("shared_season"), t.Literal("title_suffixed")]),
+	detail: t.String(),
+	resolution: t.Union([t.Literal("kept_on_original"), t.Literal("suffixed")]),
+});
+
+const SplitCountsSchema = t.Object({
+	groupsFound: t.Integer(),
+	groupsCreated: t.Integer(),
+	mediaFilesMoved: t.Integer(),
+	mediaFilesKept: t.Integer(),
+	seasonsMoved: t.Integer(),
+	episodesMoved: t.Integer(),
+	moviesCreated: t.Integer(),
+	collectionsCopied: t.Integer(),
+	providerRatingsCopied: t.Integer(),
+	watchlistCopied: t.Integer(),
+	userRatingsCopied: t.Integer(),
+	progressMoved: t.Integer(),
+	historyMoved: t.Integer(),
+	providerIdsCreated: t.Integer(),
+});
+
+export const MetadataSplitPreviewSchema = t.Object({
+	dryRun: t.Literal(true),
+	metadataId: t.String(),
+	mode: t.Union([t.Literal("library"), t.Literal("folder")]),
+	summary: t.String(),
+	counts: SplitCountsSchema,
+	groups: t.Array(SplitGroupSchema),
+	conflicts: t.Array(SplitConflictSchema),
+});
+
+export const MetadataSplitResultSchema = t.Object({
+	applied: t.Literal(true),
+	metadataId: t.String(),
+	mode: t.Union([t.Literal("library"), t.Literal("folder")]),
+	summary: t.String(),
+	counts: SplitCountsSchema,
+	groups: t.Array(SplitGroupSchema),
+	newMetadataIds: t.Array(t.String()),
+	conflicts: t.Array(SplitConflictSchema),
+});
