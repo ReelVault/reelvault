@@ -1,15 +1,18 @@
-import { ContinueWatchingItemSchema } from "@reelvault/sdk/common";
+import { ContinueWatchingResponseSchema, ContinueWatchingSortingSchema } from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { ClampedNumeric } from "./common.schema";
 
-/** Server-side sorting of the continue-watching row; `pinned` groups pinned titles ahead of the rest. */
-export const continueWatchingQuerySchema = t.Object({
-	limit: t.Optional(ClampedNumeric(1, 50)),
-	sortBy: t.Optional(t.Union([t.Literal("lastWatched"), t.Literal("title"), t.Literal("addedAt"), t.Literal("pinned")])),
-	sortOrder: t.Optional(t.Union([t.Literal("asc"), t.Literal("desc")])),
-});
+/**
+ * `GET /me/continue-watching`: the SDK sort contract, the existing clamped page
+ * size and the paused-title flag. The SDK response already types `pinned` and
+ * `dismissedAt`, so no local response shape is needed.
+ */
+export const continueWatchingQuerySchema = t.Composite([
+	ContinueWatchingSortingSchema,
+	t.Object({
+		limit: t.Optional(ClampedNumeric(1, 50)),
+		includeDismissed: t.Optional(t.Boolean()),
+	}),
+]);
 
-/** The SDK item plus the profile's pin state; no SDK contract change is needed for the flag. */
-export const continueWatchingResponseSchema = t.Object({
-	data: t.Array(t.Composite([ContinueWatchingItemSchema, t.Object({ pinned: t.Boolean() })])),
-});
+export { ContinueWatchingResponseSchema as continueWatchingResponseSchema };

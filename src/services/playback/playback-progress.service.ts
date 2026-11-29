@@ -34,7 +34,7 @@ import { assertFound, assertProfileId, DomainError, errorMessage } from "@/utils
 import { createLogger } from "@/utils/logger.utils";
 import { invalidateProfileResponseBodies } from "@/utils/response-body.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
-import { buildContinueWatching, type ContinueWatchingCard, type ContinueWatchingSort } from "./continue-watching.builder";
+import { buildContinueWatching, type ContinueWatchingCard, type ContinueWatchingQuery } from "./continue-watching.builder";
 import { computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
 import { PlaybackProgressPublisher } from "./playback-progress.publisher";
 import { selectNextEpisodeFileInSeries, smartPlayDisplayByFileId, withSmartPlayDisplay } from "./smart-play.resolver";
@@ -524,7 +524,7 @@ class PlaybackProgressService {
 		});
 	}
 
-	async getContinueWatching(profileId?: string, limit = 12, sort: ContinueWatchingSort = {}): Promise<{ data: ContinueWatchingCard[] }> {
+	async getContinueWatching(profileId?: string, limit = 12, query: ContinueWatchingQuery = {}): Promise<{ data: ContinueWatchingCard[] }> {
 		return await runSafely(this, "getContinueWatching", async () => {
 			const { playbackRepository, profilePreferencesRepository } = this.dependencies;
 			assertProfileId(profileId);
@@ -533,12 +533,12 @@ class PlaybackProgressService {
 				profilePreferencesRepository.getEffective({ profileId }),
 				profilePreferencesRepository.getContinueWatchingPins({ profileId }),
 			]);
+			const options = { sort: query, pinnedIds, includeDismissed: query.includeDismissed ?? false };
 
-			return { data: buildContinueWatching(data, limit, preferences.continueWatchingMinutes * 60, { sort, pinnedIds }) };
+			return { data: buildContinueWatching(data, limit, preferences.continueWatchingMinutes * 60, options) };
 		});
 	}
 
-	/** Pins are per profile and keep their place after playback/dismissal writes. */
 	async setContinueWatchingPin(metadataId: string, pinned: boolean, profileId?: string): Promise<{ success: true }> {
 		return await runSafely(this, "setContinueWatchingPin", async () => {
 			assertProfileId(profileId);

@@ -4,6 +4,7 @@ import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middlewar
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
+import { invalidateResponseBodies } from "@/utils/response-body.cache";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
@@ -18,6 +19,8 @@ const stubs: MethodStub[] = [];
 const unregisterPolicies: Array<() => void> = [];
 
 beforeEach(async () => {
+	// Each test gets a fresh database, so cached bodies from an earlier test must not be served.
+	invalidateResponseBodies();
 	// The auth hot path caches profile rows process-wide; a fresh per-test database must not read a copy another test left behind.
 	profilesRepository.invalidateCached("profile-1");
 	profilesRepository.invalidateCached("profile-2");
@@ -159,4 +162,76 @@ test("pin and unpin change only the active profile's continue watching response"
 	const unpinned = await app.handle(new Request("http://localhost/me/continue-watching/pins/meta-pinned", { method: "DELETE", headers }));
 	expect(unpinned.status).toBe(200);
 	expect(await read("profile-1")).toMatchObject({ metadata: { id: "meta-pinned" }, pinned: false });
+});
+
+test("continue watching lists a paused title with its stamp only when includeDismissed is set", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const headers = { authorization: "Bearer test", "x-profile-id": "profile-1" };
+	const progress = {
+		position: 400,
+		duration: 1000,
+		completed: false,
+		audioStreamIndex: null,
+		subtitleId: null,
+	};
+	const pausedFile = await insertMovieMediaFile(client(), "/media/paused.mp4", "meta-paused");
+	await insertPlaybackProgress(client(), {
+		...progress,
+		profileId: "profile-1",
+		mediaFileId: pausedFile,
+		updatedAt: new Date("2026-01-02T00:00:00Z"),
+		dismissedAt: new Date("2026-01-03T04:05:06Z"),
+	});
+	const activeFile = await insertMovieMediaFile(client(), "/media/active.mp4", "meta-active");
+	await insertPlaybackProgress(client(), {
+		...progress,
+		profileId: "profile-1",
+		mediaFileId: activeFile,
+		updatedAt: new Date("2026-01-04T00:00:00Z"),
+	});
+
+	const read = async (query: string) => {
+		const response = await app.handle(new Request(`http://localhost/me/continue-watching${query}`, { headers }));
+
+		expect(response.status).toBe(200);
+		const body = (await response.json()) as {
+			data: Array<{ metadata: { id: string }; pinned: boolean; dismissedAt?: string | null }>;
+		};
+
+		return body.data;
+	};
+
+	const visible = await read("");
+	expect(visible).toHaveLength(1);
+	expect(visible[0]).toMatchObject({ metadata: { id: "meta-active" }, pinned: false });
+	expect(visible[0]).not.toHaveProperty("dismissedAt");
+
+	const withPaused = await read("?includeDismissed=true");
+	expect(withPaused.map((item) => item.metadata.id)).toEqual(["meta-active", "meta-paused"]);
+	expect(withPaused[1]).toMatchObject({ pinned: false, dismissedAt: "2026-01-03T04:05:06.000Z" });
+});
+
+test("includeDismissed=false keeps the default continue watching set", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const fileId = await insertMovieMediaFile(client(), "/media/default.mp4", "meta-default");
+	await insertPlaybackProgress(client(), {
+		profileId: "profile-1",
+		mediaFileId: fileId,
+		position: 400,
+		duration: 1000,
+		completed: false,
+		audioStreamIndex: null,
+		subtitleId: null,
+	});
+
+	const response = await app.handle(
+		new Request("http://localhost/me/continue-watching?includeDismissed=false", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { data: Array<{ metadata: { id: string }; pinned: boolean }> };
+	expect(body.data).toHaveLength(1);
+	expect(body.data[0]).toMatchObject({ metadata: { id: "meta-default" }, pinned: false });
 });

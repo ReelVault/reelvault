@@ -619,7 +619,7 @@ describe("continue watching builder: low progress after a completed episode", ()
 });
 
 /** Three in-progress movies with independent watched and library-added dates. */
-function sortedMovies(dismissedId?: string): ContinueWatchingData {
+function sortedMovies(dismissedId?: string, resumedId?: string): ContinueWatchingData {
 	const titles = [
 		{ id: "meta-c", title: "Charlie", watched: "2026-01-04T00:00:00Z", added: "2026-01-01T00:00:00Z" },
 		{ id: "meta-a", title: "Alpha", watched: "2026-01-02T00:00:00Z", added: "2026-01-04T00:00:00Z" },
@@ -637,7 +637,7 @@ function sortedMovies(dismissedId?: string): ContinueWatchingData {
 			completed: false,
 			audioStreamIndex: null,
 			subtitleId: null,
-			updatedAt: new Date(watched),
+			updatedAt: new Date(id === resumedId ? "2026-01-06T00:00:00Z" : watched),
 			...(id === dismissedId ? { dismissedAt: new Date("2026-01-05T00:00:00Z") } : {}),
 		})),
 		metadataList: titles.map(({ id, title, added }) => ({
@@ -742,5 +742,58 @@ describe("continue watching builder: server-side sorting", () => {
 		const items = buildContinueWatching(sortedMovies("meta-c"), 12, 0, { sort: { sortBy: "title" } });
 
 		expect(ids(items)).toEqual(["meta-a", "meta-b"]);
+	});
+});
+
+describe("continue watching builder: dismissed titles", () => {
+	test("hides a paused title by default", () => {
+		expect(ids(buildContinueWatching(sortedMovies("meta-c"), 12))).toEqual(["meta-b", "meta-a"]);
+	});
+
+	test("includes a paused title with its literal ISO stamp when asked", () => {
+		const items = buildContinueWatching(sortedMovies("meta-c"), 12, 0, { includeDismissed: true });
+
+		expect(ids(items)).toEqual(["meta-c", "meta-b", "meta-a"]);
+		expect(items[0]).toMatchObject({ metadata: { id: "meta-c" }, dismissedAt: "2026-01-05T00:00:00.000Z" });
+		expect(items[1]).not.toHaveProperty("dismissedAt");
+		expect(items[2]).not.toHaveProperty("dismissedAt");
+	});
+
+	test("sorts paused titles by the requested key alongside the rest", () => {
+		const data = sortedMovies("meta-c");
+
+		expect(ids(buildContinueWatching(data, 12, 0, { sort: { sortBy: "title" }, includeDismissed: true }))).toEqual([
+			"meta-a",
+			"meta-b",
+			"meta-c",
+		]);
+		expect(ids(buildContinueWatching(data, 12, 0, { sort: { sortBy: "addedAt", sortOrder: "asc" }, includeDismissed: true }))).toEqual([
+			"meta-c",
+			"meta-b",
+			"meta-a",
+		]);
+	});
+
+	test("keeps a pinned paused title first with both flags set", () => {
+		const items = buildContinueWatching(sortedMovies("meta-c"), 12, 0, {
+			sort: { sortBy: "title" },
+			pinnedIds: ["meta-c"],
+			includeDismissed: true,
+		});
+
+		expect(ids(items)).toEqual(["meta-c", "meta-a", "meta-b"]);
+		expect(items[0]).toMatchObject({ pinned: true, dismissedAt: "2026-01-05T00:00:00.000Z" });
+		expect(items.map((item) => item.pinned)).toEqual([true, false, false]);
+	});
+
+	test("applies the same limit after adding paused titles", () => {
+		expect(ids(buildContinueWatching(sortedMovies("meta-c"), 2, 0, { includeDismissed: true }))).toEqual(["meta-c", "meta-b"]);
+	});
+
+	test("does not stamp a title that was played after its dismissal", () => {
+		const items = buildContinueWatching(sortedMovies("meta-c", "meta-c"), 12, 0, { includeDismissed: true });
+
+		expect(items[0]).toMatchObject({ metadata: { id: "meta-c" } });
+		expect(items[0]).not.toHaveProperty("dismissedAt");
 	});
 });

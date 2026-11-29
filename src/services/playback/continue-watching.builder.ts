@@ -1,4 +1,4 @@
-import type { ContinueWatchingItem } from "@reelvault/sdk/common";
+import type { ContinueWatchingItem, ContinueWatchingSortBy, ContinueWatchingSortOrder } from "@reelvault/sdk/common";
 import type { ContinueWatchingData } from "@/modules/streaming/streaming.types";
 import { computeProgressPercent } from "@/modules/streaming/utils/playback-position.utils";
 import { groupBy, toMap } from "@/utils/array.utils";
@@ -6,21 +6,23 @@ import { clamp } from "@/utils/math.utils";
 import { isProgressCompleted, latestProgressByEpisode } from "./progress.utils";
 import { compareEpisodes, findMostRecentProgress, nextEpisodeAfter, selectPreferredMediaFile } from "./smart-play.resolver";
 
-export type ContinueWatchingSortBy = "lastWatched" | "title" | "addedAt" | "pinned";
-export type ContinueWatchingSortOrder = "asc" | "desc";
-
 export interface ContinueWatchingSort {
 	sortBy?: ContinueWatchingSortBy | undefined;
 	sortOrder?: ContinueWatchingSortOrder | undefined;
 }
 
+export interface ContinueWatchingQuery extends ContinueWatchingSort {
+	includeDismissed?: boolean | undefined;
+}
+
 export interface ContinueWatchingOptions {
 	sort?: ContinueWatchingSort | undefined;
 	pinnedIds?: readonly string[] | undefined;
+	includeDismissed?: boolean | undefined;
 }
 
-/** The response card adds the profile's pin state to the published SDK item. */
-export type ContinueWatchingCard = ContinueWatchingItem & { pinned: boolean };
+/** The SDK card now carries both the pin state and the optional dismissal stamp. */
+export type ContinueWatchingCard = ContinueWatchingItem;
 
 type ContinueCandidate = ContinueWatchingCard & { updatedAt: Date; addedAt: number };
 
@@ -246,11 +248,30 @@ function latestDismissals(progressRows: ContinueWatchingData["progressRows"]): M
 	return latest;
 }
 
-/** A dismissed title stays hidden until progress is written after the dismissal. */
-function isDismissed(candidate: ContinueCandidate, dismissedAtByMetadataId: ReadonlyMap<string, number>): boolean {
+/** A dismissed title stays hidden until progress is written after the dismissal; the stamp is exposed as ISO text. */
+function dismissalStamp(candidate: ContinueCandidate, dismissedAtByMetadataId: ReadonlyMap<string, number>): string | undefined {
 	const dismissedAt = dismissedAtByMetadataId.get(candidate.metadata.id);
+	if (dismissedAt === undefined || candidate.updatedAt.getTime() > dismissedAt) return undefined;
 
-	return dismissedAt !== undefined && candidate.updatedAt.getTime() <= dismissedAt;
+	return new Date(dismissedAt).toISOString();
+}
+
+/** Paused titles join the list only when asked, and then carry their ISO dismissal stamp. */
+function selectCandidates(
+	candidates: ContinueCandidate[],
+	dismissedAtByMetadataId: ReadonlyMap<string, number>,
+	includeDismissed: boolean,
+): ContinueCandidate[] {
+	let selected: ContinueCandidate[];
+	if (includeDismissed) selected = [...candidates];
+	else selected = candidates.filter((candidate) => dismissalStamp(candidate, dismissedAtByMetadataId) === undefined);
+
+	for (const candidate of selected) {
+		const stamp = dismissalStamp(candidate, dismissedAtByMetadataId);
+		if (stamp !== undefined) candidate.dismissedAt = stamp;
+	}
+
+	return selected;
 }
 
 export function buildContinueWatching(
@@ -260,6 +281,7 @@ export function buildContinueWatching(
 	options: ContinueWatchingOptions = {},
 ): ContinueWatchingCard[] {
 	const { progressRows, metadataList, mediaFiles, seasons, episodes, backdrops } = data;
+	const { sort, pinnedIds, includeDismissed = false } = options;
 
 	if (progressRows.length === 0) {
 		return [];
@@ -281,7 +303,7 @@ export function buildContinueWatching(
 	const episodeProgressMap = latestProgressByEpisode(progressRows);
 
 	const dismissedAtByMetadataId = latestDismissals(progressRows);
-	const pinnedIds = new Set(options.pinnedIds ?? []);
+	const pinned = new Set(pinnedIds ?? []);
 	const candidates: ContinueCandidate[] = [];
 
 	for (const [metadataId, mProgressRows] of progressByMetadataId) {
@@ -293,7 +315,7 @@ export function buildContinueWatching(
 			backdropId: backdrop?.imageId ?? null,
 			backdropUpdatedAt: backdrop?.updatedAt ?? null,
 			addedAt: meta.addedAt?.getTime() ?? 0,
-			pinned: pinnedIds.has(metadataId),
+			pinned: pinned.has(metadataId),
 		};
 
 		if (meta.type === "movie") {
@@ -314,13 +336,12 @@ export function buildContinueWatching(
 		if (tvCandidateResult) candidates.push(tvCandidateResult);
 	}
 
-	const visible = candidates.filter((candidate) => !isDismissed(candidate, dismissedAtByMetadataId));
-	const sort = options.sort ?? {};
-	const sortBy = sort.sortBy ?? "lastWatched";
-	const direction = resolveSortOrder(sort) === "asc" ? 1 : -1;
-	visible.sort((a, b) => compareCandidates(a, b, sortBy, direction));
+	const selected = selectCandidates(candidates, dismissedAtByMetadataId, includeDismissed);
+	const sortBy = sort?.sortBy ?? "lastWatched";
+	const direction = resolveSortOrder(sort ?? {}) === "asc" ? 1 : -1;
+	selected.sort((a, b) => compareCandidates(a, b, sortBy, direction));
 
 	const clampedLimit = clamp(limit, 1, 50);
 
-	return visible.slice(0, clampedLimit).map(({ updatedAt: _, addedAt: __, ...item }) => item);
+	return selected.slice(0, clampedLimit).map(({ updatedAt: _, addedAt: __, ...item }) => item);
 }

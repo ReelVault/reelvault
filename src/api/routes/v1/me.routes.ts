@@ -117,6 +117,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			await playbackProgressService.getContinueWatching(requireProfileId(profile), query.limit, {
 				sortBy: query.sortBy,
 				sortOrder: query.sortOrder,
+				includeDismissed: query.includeDismissed,
 			}),
 		{
 			query: continueWatchingQuerySchema,
@@ -124,7 +125,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			...cached({ maxAge: 10, private: true }),
 			detail: {
 				description:
-					"Retrieve items to continue watching for the active profile. `sortBy` accepts lastWatched (default), title, addedAt or pinned; `sortOrder` accepts asc or desc. Pinned titles are always listed first and carry `pinned: true`.",
+					"Retrieve items to continue watching for the active profile. `sortBy` accepts lastWatched (default), title, addedAt or pinned; `sortOrder` accepts asc or desc. Pinned titles are always listed first and carry `pinned: true`. `includeDismissed=true` adds paused titles with their `dismissedAt` stamp.",
 			},
 		},
 	)

@@ -506,6 +506,43 @@ describe("playback progress service: continue watching sorting", () => {
 	});
 });
 
+describe("playback progress service: dismissed continue watching", () => {
+	const dismissedAt = new Date("2026-01-03T04:05:06Z");
+	const beforeDismissal = new Date("2026-01-02T00:00:00Z");
+
+	test("hides a dismissed title by default and returns its literal stamp on request", async () => {
+		const fileId = await seedMovie();
+		await seedProgress(fileId, { position: 600, dismissedAt, updatedAt: beforeDismissal });
+		const service = createService();
+
+		expect((await service.getContinueWatching("profile-1", 12)).data).toEqual([]);
+
+		const { data } = await service.getContinueWatching("profile-1", 12, { includeDismissed: true });
+		expect(data).toHaveLength(1);
+		expect(data[0]).toMatchObject({ metadata: { id: "meta-1" }, pinned: false, dismissedAt: "2026-01-03T04:05:06.000Z" });
+	});
+
+	test("keeps a pinned dismissal in one profile out of the other profile's cards", async () => {
+		const fileId = await seedMovie();
+		await insertProfiles(db.client(), { id: "profile-2", userId: "user-1", name: "Bob" });
+		await seedProgress(fileId, { position: 600, dismissedAt, updatedAt: beforeDismissal });
+		await seedProgress(fileId, {
+			position: 600,
+			profileId: "profile-2",
+			updatedAt: new Date("2026-01-04T00:00:00Z"),
+		});
+		const service = createService();
+		await service.setContinueWatchingPin("meta-1", true, "profile-1");
+
+		const first = await service.getContinueWatching("profile-1", 12, { includeDismissed: true });
+		const second = await service.getContinueWatching("profile-2", 12, { includeDismissed: true });
+
+		expect(first.data[0]).toMatchObject({ pinned: true, dismissedAt: "2026-01-03T04:05:06.000Z" });
+		expect(second.data[0]).toMatchObject({ metadata: { id: "meta-1" }, pinned: false });
+		expect(second.data[0]).not.toHaveProperty("dismissedAt");
+	});
+});
+
 describe("playback progress service: smart play batch", () => {
 	test("batches smart play with watchlist flags and maps per-id repository data", async () => {
 		const fileId = await seedMovie();
