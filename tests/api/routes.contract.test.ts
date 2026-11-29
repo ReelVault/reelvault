@@ -93,11 +93,9 @@ describe("route table", () => {
 			.filter((endpoint) => !routes.some((route) => route.method === endpoint.method && sameShape(route.path, endpoint.path)))
 			.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
-		// @reelvault/sdk calls 317 endpoints (308 after the duplicate playback command
-		// method was removed, plus GET /me/watch-statuses, GET /bootstrap, GET /search,
-		// GET /metadata/facets, two Continue Watching pins, three title-history calls
-		// and PUT /me/ratings/:metadataId); a scan that found none would pass vacuously.
-		expect(endpoints.length).toBe(317);
+		// @reelvault/sdk calls 384 endpoints. The number guards against a vacuous
+		// scan: if the SDK source ever stops being parsed, this assertion fails.
+		expect(endpoints.length).toBe(384);
 		expect(missing).toEqual([]);
 	});
 });
