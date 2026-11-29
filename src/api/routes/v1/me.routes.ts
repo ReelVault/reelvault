@@ -36,7 +36,6 @@ import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.mid
 import { cached } from "@/api/middleware/response-cache.middleware";
 import {
 	BinaryResponseSchema,
-	ClampedNumeric,
 	commonModel,
 	cursorListQuerySchema,
 	FieldsSchema,
