@@ -1114,6 +1114,10 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 ### Fixes
 
+- **A deleted image cannot reappear from the read cache.** A read that races the delete transaction no longer re-caches the row after it is removed.
+- **A replaced playback session is released promptly and never after shutdown.** The grace timer belongs to the streaming manager, so shutdown cancels it instead of letting it write after the database closes.
+- **Cancelling a playback or trickplay request stops the underlying ffmpeg work.** Subtitle extraction now passes the caller's abort signal through to the process boundary.
+- **Full and changed-path library scans agree on which files still exist.** Both paths now use one diff accumulator.
 - **Log and backup files can no longer be read or deleted through symlinks that leave their folders.** The resolved real path is checked again before access, so a link planted in the logs or backups folder cannot reach a file elsewhere on disk.
 - **Subtitle downloads reject files that are not subtitles.** The served content type comes from the file bytes rather than the stored header, so HTML and mislabelled files are refused while SRT, WebVTT and ASS keep working.
 - **File probes on logs, backups and subtitles use bounded stat calls.** A stalled filesystem can no longer hold a request open indefinitely.
