@@ -44,3 +44,57 @@ test("POST /libraries accepts a local videos library and reports its type", asyn
 	const body = (await response.json()) as { type: string; name: string };
 	expect(body).toMatchObject({ name: "Home videos", type: "local_videos" });
 });
+
+function postLibrary(path: string, body: object): Promise<Response> {
+	return app.handle(
+		new Request("http://localhost/libraries", {
+			method: "POST",
+			headers: { authorization: "Bearer test", "content-type": "application/json" },
+			body: JSON.stringify({ name: "Movies", type: "movies", paths: [{ path }], ...body }),
+		}),
+	);
+}
+
+test("POST /libraries stores a scan timeout and GET /libraries/:id returns it", async () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-timeout-route-"));
+	tempDirs.push(root);
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+
+	const created = await postLibrary(root, { name: "Timed movies", scanTimeoutMinutes: 30 });
+	expect(created.status).toBe(200);
+	const { id } = (await created.json()) as { id: string };
+
+	const detail = await app.handle(new Request(`http://localhost/libraries/${id}`, { headers: { authorization: "Bearer test" } }));
+	expect(detail.status).toBe(200);
+	expect(((await detail.json()) as { scanTimeoutMinutes: number | null }).scanTimeoutMinutes).toBe(30);
+});
+
+test("a library created without a scan timeout reads back as null and PATCH accepts zero", async () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-timeout-default-"));
+	tempDirs.push(root);
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+
+	const created = await postLibrary(root, { name: "Default movies" });
+	expect(created.status).toBe(200);
+	const { id, scanTimeoutMinutes: initial } = (await created.json()) as { id: string; scanTimeoutMinutes: number | null };
+	expect(initial).toBeNull();
+
+	const patched = await app.handle(
+		new Request(`http://localhost/libraries/${id}`, {
+			method: "PATCH",
+			headers: { authorization: "Bearer test", "content-type": "application/json" },
+			body: JSON.stringify({ scanTimeoutMinutes: 0 }),
+		}),
+	);
+	expect(patched.status).toBe(200);
+	expect(((await patched.json()) as { scanTimeoutMinutes: number | null }).scanTimeoutMinutes).toBe(0);
+});
+
+test("POST /libraries refuses scan timeouts outside zero to 1440 minutes", async () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-timeout-bounds-"));
+	tempDirs.push(root);
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+
+	expect((await postLibrary(root, { name: "Too long", scanTimeoutMinutes: 1441 })).status).toBe(400);
+	expect((await postLibrary(root, { name: "Negative", scanTimeoutMinutes: -1 })).status).toBe(400);
+});

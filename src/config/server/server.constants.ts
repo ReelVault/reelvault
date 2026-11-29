@@ -16,6 +16,10 @@ export const RECOMMENDED_FFMPEG_MAJOR = 6;
 /** Queue priority for library scans: interactive work runs before bulk jobs (lower runs first, default 0). */
 export const LIBRARY_SCAN_PRIORITY = -5;
 
+/** Per-library scan deadline bounds in minutes; `null` or `0` keeps the server's stall-guard behavior. */
+export const SCAN_TIMEOUT_MIN_MINUTES = 0;
+export const SCAN_TIMEOUT_MAX_MINUTES = 1440;
+
 /** Hard body ceiling for image uploads; `images.maxUploadBytes` (a live setting) is enforced in the service. */
 export const IMAGE_UPLOAD_MAX_SIZE = "512m";
 

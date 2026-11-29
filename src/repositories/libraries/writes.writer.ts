@@ -63,7 +63,15 @@ export async function update(caches: LibraryStatsCaches, { primaryId, values, tx
 export async function create<F extends string>(
 	caches: LibraryStatsCaches,
 	{
-		values: { name, type, metadataStorageMode = "database", sidecarFlavor = "reelvault", metadataLanguage = null, paths },
+		values: {
+			name,
+			type,
+			metadataStorageMode = "database",
+			sidecarFlavor = "reelvault",
+			metadataLanguage = null,
+			scanTimeoutMinutes = null,
+			paths,
+		},
 		fields,
 		tx,
 	}: LibraryCreateParams<F>,
@@ -77,6 +85,7 @@ export async function create<F extends string>(
 				metadataStorageMode,
 				sidecarFlavor,
 				metadataLanguage,
+				scanTimeoutMinutes,
 			},
 			onConflict: "doNothing",
 			tx: activeTx,

@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "25d43110-95da-41f4-b078-e12df4d61a47",
+	"id": "2a50da62-4047-481a-a335-390f44bfc5e6",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -1953,6 +1953,16 @@
 			"default": null,
 			"generated": null,
 			"name": "metadata_language",
+			"entityType": "columns",
+			"table": "libraries"
+		},
+		{
+			"type": "integer",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "scan_timeout_minutes",
 			"entityType": "columns",
 			"table": "libraries"
 		},
@@ -11547,6 +11557,12 @@
 		{
 			"value": "\"sidecar_flavor\" IN ('reelvault', 'kodi')",
 			"name": "libraries_sidecar_flavor_check",
+			"entityType": "checks",
+			"table": "libraries"
+		},
+		{
+			"value": "\"scan_timeout_minutes\" IS NULL OR (\"scan_timeout_minutes\" >= 0 AND \"scan_timeout_minutes\" <= 1440)",
+			"name": "libraries_scan_timeout_minutes_check",
 			"entityType": "checks",
 			"table": "libraries"
 		},

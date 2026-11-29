@@ -70,4 +70,20 @@ describe("DatabaseFactory.migrate", () => {
 
 		expect(factory.sqlite.query("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
 	});
+
+	test("re-applying the real migrations keeps the library scan-timeout column", () => {
+		const factory = new DatabaseFactory(join(root, "scan-timeout.sqlite"));
+		created.push(factory);
+		const first = factory.migrate();
+		expect(factory.migrate().applied).toBe(first.applied);
+
+		factory.sqlite.run(
+			"INSERT INTO `libraries` (`id`, `name`, `type`, `created_at`, `updated_at`) VALUES ('library-1', 'Movies', 'movies', 0, 0)",
+		);
+		factory.sqlite.run("UPDATE `libraries` SET `scan_timeout_minutes` = 30 WHERE `id` = 'library-1'");
+
+		expect(factory.sqlite.query("SELECT scan_timeout_minutes AS scanTimeoutMinutes FROM libraries WHERE id = 'library-1'").get()).toEqual({
+			scanTimeoutMinutes: 30,
+		});
+	});
 });

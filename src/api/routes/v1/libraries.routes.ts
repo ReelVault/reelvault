@@ -70,7 +70,7 @@ export const librariesRoutes = new Elysia({
 		response: { ...ROUTE_ERRORS.ADMIN, 200: LibraryScanProgressWithCountersResponseSchema },
 		detail: {
 			description:
-				"Each library with a queued or running scan, its phase and its per-file counters. The percent is null while the scan discovers files; afterwards it is the share of the enqueued work already handed to the queues.",
+				"Each library with a queued or running scan, its phase and its per-file counters. A library-level deadline ends the scan in `timed_out` with the counters reached so far. The percent is null while the scan discovers files; afterwards it is the share of the enqueued work already handed to the queues.",
 		},
 	})
 	.get("/health", async () => await librariesService.getHealth(), {
@@ -241,7 +241,8 @@ export const librariesRoutes = new Elysia({
 			params: LibraryIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 202: OperationQueuedResponseSchema },
 			detail: {
-				description: "Manually trigger a scan of the library's paths to discover new media files.",
+				description:
+					"Manually trigger a scan of the library's paths. A positive `scanTimeoutMinutes` caps the run; null or zero uses the server default. On timeout the operation ends in `timed_out`, already queued ingest jobs continue, and the next scan resumes the unfinished enqueue phase.",
 			},
 		},
 	)

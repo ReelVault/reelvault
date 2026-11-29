@@ -18,6 +18,9 @@ export const libraries = sqliteTable(
 		// Per-library metadata language override (ISO code like "pl" or "en-US");
 		// NULL = providers use their own configured language.
 		metadataLanguage: text("metadata_language"),
+		// Per-library scan deadline in minutes; NULL or 0 keeps the server default.
+		// Bounds mirror SCAN_TIMEOUT_MIN/MAX_MINUTES in the API schema.
+		scanTimeoutMinutes: integer("scan_timeout_minutes"),
 
 		...timestampColumns,
 	},
@@ -26,6 +29,10 @@ export const libraries = sqliteTable(
 		check("libraries_type_check", sql`${t.type} IN ('movies', 'tv_shows', 'local_videos')`),
 		check("libraries_metadata_storage_mode_check", sql`${t.metadataStorageMode} IN ('database', 'sidecar', 'database_and_sidecar')`),
 		check("libraries_sidecar_flavor_check", sql`${t.sidecarFlavor} IN ('reelvault', 'kodi')`),
+		check(
+			"libraries_scan_timeout_minutes_check",
+			sql`${t.scanTimeoutMinutes} IS NULL OR (${t.scanTimeoutMinutes} >= 0 AND ${t.scanTimeoutMinutes} <= 1440)`,
+		),
 	],
 );
 

@@ -12,6 +12,7 @@ export const ScanPhaseSchema = t.Union([
 	t.Literal("completed"),
 	t.Literal("failed"),
 	t.Literal("cancelled"),
+	t.Literal("timed_out"),
 ]);
 
 export const ScanCountersSchema = t.Object({

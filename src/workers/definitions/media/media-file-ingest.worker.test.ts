@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { LibraryWithRelations } from "@reelvault/sdk/common";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import type { ProcessedMediaFileWithMarkers } from "@/modules/scanner/scanner.types";
 import { DomainError } from "@/utils/domain.errors";
+import type { LocalLibraryWithRelations } from "@/utils/library.types";
 import type { MediaFileIngestTaskDependencies } from "./media-file-ingest/media-file-ingest.types";
 import { ingestMediaFileTask } from "./media-file-ingest.worker";
 
@@ -14,7 +14,7 @@ beforeEach(() => {
 
 afterEach(() => systemSettingsStore.clearRuntimeValues());
 
-function createMockLibrary(overrides: Partial<LibraryWithRelations> = {}): LibraryWithRelations {
+function createMockLibrary(overrides: Partial<LocalLibraryWithRelations> = {}): LocalLibraryWithRelations {
 	return {
 		id: "library-1",
 		name: "Movies",
@@ -22,6 +22,7 @@ function createMockLibrary(overrides: Partial<LibraryWithRelations> = {}): Libra
 		metadataStorageMode: "database",
 		sidecarFlavor: "reelvault",
 		metadataLanguage: null,
+		scanTimeoutMinutes: null,
 		paths: [],
 		mediaFiles: [],
 		createdAt: new Date(),

@@ -47,6 +47,7 @@ CREATE TABLE `scan_blocked_paths` (
 	CONSTRAINT `fk_scan_blocked_paths_library_id_libraries_id_fk` FOREIGN KEY (`library_id`) REFERENCES `libraries`(`id`) ON DELETE CASCADE
 );
 --> statement-breakpoint
+ALTER TABLE `libraries` ADD `scan_timeout_minutes` integer;--> statement-breakpoint
 ALTER TABLE `media_file_audio_streams` ADD `is_visual_impaired` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `media_file_video_streams` ADD `color_range` text;--> statement-breakpoint
 ALTER TABLE `metadata` ADD `content_rating` text;--> statement-breakpoint
@@ -72,11 +73,13 @@ CREATE TABLE `__new_libraries` (
 	`metadata_storage_mode` text DEFAULT 'database' NOT NULL,
 	`sidecar_flavor` text DEFAULT 'reelvault' NOT NULL,
 	`metadata_language` text,
+	`scan_timeout_minutes` integer,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	CONSTRAINT "libraries_type_check" CHECK("type" IN ('movies', 'tv_shows', 'local_videos')),
 	CONSTRAINT "libraries_metadata_storage_mode_check" CHECK("metadata_storage_mode" IN ('database', 'sidecar', 'database_and_sidecar')),
-	CONSTRAINT "libraries_sidecar_flavor_check" CHECK("sidecar_flavor" IN ('reelvault', 'kodi'))
+	CONSTRAINT "libraries_sidecar_flavor_check" CHECK("sidecar_flavor" IN ('reelvault', 'kodi')),
+	CONSTRAINT "libraries_scan_timeout_minutes_check" CHECK("scan_timeout_minutes" IS NULL OR ("scan_timeout_minutes" >= 0 AND "scan_timeout_minutes" <= 1440))
 );
 --> statement-breakpoint
 INSERT INTO `__new_libraries`(`id`, `name`, `type`, `metadata_storage_mode`, `sidecar_flavor`, `metadata_language`, `created_at`, `updated_at`) SELECT `id`, `name`, `type`, `metadata_storage_mode`, `sidecar_flavor`, `metadata_language`, `created_at`, `updated_at` FROM `libraries`;--> statement-breakpoint

@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import type { LibraryWithRelations } from "@reelvault/sdk/common";
+import type { Logger } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
-import { LIBRARY_SCAN_PRIORITY } from "@/config/server/server.constants";
+import { LIBRARY_SCAN_PRIORITY, MINUTE } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { scanBlockedPathsRepository } from "@/repositories/scan-blocked-paths.repository";
 import type { ScanCheckpoint } from "@/repositories/scan-state.repository";
 import type { ScanProgress } from "@/repositories/worker-operation/scan-progress.types";
+import type { LocalLibraryWithRelations } from "@/utils/library.types";
 import { setWorkerRuntime } from "@/workers/core/worker.runtime";
 import { createMockWorkerRuntime, restoreWorkerRuntime } from "@/workers/core/worker-runtime.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -37,19 +38,21 @@ function createHarness(options?: {
 	mode?: "full" | "incremental";
 	failIngestAt?: number;
 	failedFileCount?: number;
+	scanTimeoutMinutes?: number | null | undefined;
 }): TestHarness {
 	const events: string[] = [];
 	const checkpoints = new Map<string, ScanCheckpoint>();
 	const ingested: string[] = [];
 	const refreshed: string[] = [];
 	const progress: ScanProgress[] = [];
-	const library: LibraryWithRelations = {
+	const library: LocalLibraryWithRelations = {
 		id: "library-1",
 		name: "Movies",
 		type: "movies",
 		metadataStorageMode: "database",
 		sidecarFlavor: "reelvault",
 		metadataLanguage: null,
+		scanTimeoutMinutes: options?.scanTimeoutMinutes ?? null,
 		createdAt: new Date(0),
 		updatedAt: new Date(0),
 		paths: [],
@@ -120,6 +123,19 @@ afterEach(() => {
 	restoreWorkerRuntime();
 	systemSettingsStore.clearRuntimeValues();
 });
+
+function warningLogger(warnings: Array<{ message: string; meta?: Record<string, unknown> | undefined }>): Logger {
+	return {
+		trace: () => undefined,
+		debug: () => undefined,
+		info: () => undefined,
+		warn: (message, meta) => warnings.push({ message, meta }),
+		error: () => undefined,
+		fatal: () => undefined,
+		child: () => warningLogger(warnings),
+		time: () => () => undefined,
+	};
+}
 
 describe("library scan queue priority", () => {
 	test("a library scan is stored as a pending job at the library scan priority, deduped per library", async () => {
@@ -559,5 +575,121 @@ describe("library scan phase and counters", () => {
 			scanLibraryTask({ libraryId: "library-1" }, { correlationId: "scan-cancelled", signal: controller.signal }, dependencies),
 		).rejects.toMatchObject({ code: "internal" });
 		expect(progress).toEqual([{ phase: "cancelled", totalFiles: 0, analyzedFiles: 0, changedFiles: 0, skippedFiles: 0, failedFiles: 0 }]);
+	});
+});
+
+describe("library scan deadline", () => {
+	test("stops a slow discovery at the deadline with literal elapsed time and counters", async () => {
+		const { dependencies, events, progress } = createHarness({ scanTimeoutMinutes: 10 });
+		let clock = 1_000_000;
+		dependencies.now = () => clock;
+		dependencies.scanPaths = () => {
+			clock += 10 * MINUTE;
+
+			return Promise.reject(new Error("discovery was still running at the deadline"));
+		};
+		const warnings: Array<{ message: string; meta?: Record<string, unknown> | undefined }> = [];
+
+		const result = await scanLibraryTask(
+			{ libraryId: "library-1" },
+			{ correlationId: "scan-timeout-discovery", logger: warningLogger(warnings) },
+			dependencies,
+		);
+
+		expect(result).toMatchObject({
+			libraryId: "library-1",
+			scannedFiles: 0,
+			timedOut: true,
+			elapsedMs: 600_000,
+			summary: { total: 0, analyzed: 0, changed: 0, skipped: 0 },
+		});
+		expect(progress.at(-1)).toEqual({
+			phase: "timed_out",
+			totalFiles: 0,
+			analyzedFiles: 0,
+			changedFiles: 0,
+			skippedFiles: 0,
+			failedFiles: 0,
+		});
+		expect(events).toContain("completed:errors=1");
+		expect(warnings).toHaveLength(1);
+		expect(warnings[0]).toMatchObject({ message: "Library scan reached its per-library deadline" });
+		expect(warnings[0]?.meta).toMatchObject({ scanTimeoutMinutes: 10, elapsedMs: 600_000, phase: "timed_out" });
+	});
+
+	test("stops enqueueing at the deadline and keeps the checkpoint for already queued work", async () => {
+		const filePaths = Array.from({ length: 501 }, (_, index) => `/media/${index}.mkv`);
+		const { dependencies, checkpoints, events, ingested, progress } = createHarness({
+			scanResult: { filePaths, newFilePaths: filePaths, changedMediaFileIds: [], removedFilePaths: [] },
+			scanTimeoutMinutes: 5,
+		});
+		let clock = 2_000_000;
+		dependencies.now = () => clock;
+		dependencies.enqueueMediaFileIngestBatch = (entries) => {
+			for (const entry of entries) ingested.push(entry.filePath);
+			clock += 5 * MINUTE;
+
+			return Promise.resolve({ id: "ingest-batch" });
+		};
+
+		const result = await scanLibraryTask(
+			{ libraryId: "library-1", paths: ["/media"] },
+			{ correlationId: "scan-timeout-enqueue" },
+			dependencies,
+		);
+
+		// One 500-file chunk reached the queue; the 501st file was never enqueued,
+		// and nothing cancelled the work that was already handed over.
+		expect(result).toMatchObject({ timedOut: true, elapsedMs: 300_000, scannedFiles: 501, createdFiles: 500 });
+		expect(ingested).toHaveLength(500);
+		expect(progress.at(-1)).toEqual({
+			phase: "timed_out",
+			totalFiles: 501,
+			analyzedFiles: 501,
+			changedFiles: 500,
+			skippedFiles: 1,
+			failedFiles: 0,
+		});
+		expect(checkpoints.get("library-1")).toMatchObject({
+			pathsSignature: "/media",
+			ingestCursor: 500,
+			refreshCursor: 0,
+		});
+		expect(events).not.toContain("checkpoint-cleared");
+		expect(events).toContain("completed:errors=1");
+	});
+
+	test("treats null and zero timeouts as the unbounded server default", async () => {
+		for (const scanTimeoutMinutes of [null, 0]) {
+			const { dependencies, progress, ingested } = createHarness({
+				scanResult: {
+					filePaths: ["/media/a.mkv"],
+					newFilePaths: ["/media/a.mkv"],
+					changedMediaFileIds: [],
+					removedFilePaths: [],
+				},
+				scanTimeoutMinutes,
+			});
+			let clock = 3_000_000;
+			dependencies.now = () => clock;
+			dependencies.scanPaths = (_libraryId, _type) => {
+				clock += 10 * MINUTE;
+
+				return Promise.resolve({
+					filePaths: ["/media/a.mkv"],
+					newFilePaths: ["/media/a.mkv"],
+					changedMediaFileIds: [],
+					unchangedFilePaths: [],
+					removedFilePaths: [],
+				});
+			};
+
+			const result = await scanLibraryTask({ libraryId: "library-1", paths: ["/media"] }, { correlationId: "scan-default" }, dependencies);
+
+			expect(result).toMatchObject({ scannedFiles: 1, createdFiles: 1 });
+			expect(result.timedOut).toBeUndefined();
+			expect(progress.at(-1)?.phase).toBe("completed");
+			expect(ingested).toEqual(["/media/a.mkv"]);
+		}
 	});
 });
