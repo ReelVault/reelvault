@@ -29,20 +29,28 @@ The SDK is published **from `sdk/`** (`@reelvault/sdk`), never by copying `dist/
 
 ## Version alignment
 
-| Surface            | Source of truth                                                      | 1.4.0 requirement                                                                                |
-| ------------------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Server binary      | `package.json` `version` → `SERVER_VERSION`                          | `1.4.0`; `bootstrap.server.version` and health report it.                                        |
-| HTTP/JSON contract | `API_CONTRACT_VERSION` in `src/config/version.constants.ts`          | `1.4.0`; sent in `/health` and `/bootstrap`.                                                     |
-| Minimum web build  | `MIN_WEB_VERSION` in `bootstrap.service.ts`                          | `1.4.0`; the client checks it before trusting new payload fields.                                |
-| SDK                | `sdk/package.json` `version`                                         | `1.4.0` published; exact pins in server, website, plugins and template.                          |
-| Website            | `website/package.json` `version`                                     | `1.4.0`; web release `release.json` matches the archive.                                         |
-| Plugins / template | each plugin's `package.json` SDK pin and manifest `minServerVersion` | Compatible with `1.4.0`; boot floor rechecked by `PluginLoader`.                                 |
-| Installer / Docker | `installer` tag and pins                                             | Tag `v1.4.0`, never `latest` for a pinned component; bundle names carry server and web versions. |
+| Surface            | Source of truth                                                      | 1.4.0 requirement                                                                                            |
+| ------------------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Server binary      | `package.json` `version` → `SERVER_VERSION`                          | `1.4.0`; `bootstrap.server.version` and health report it.                                                    |
+| HTTP/JSON contract | `API_CONTRACT_VERSION` in `src/config/version.constants.ts`          | `1.4.0`; sent in `/health` and `/bootstrap`.                                                                 |
+| Minimum web build  | `MIN_WEB_VERSION` in `bootstrap.service.ts`                          | `1.4.0`; the client checks it before trusting new payload fields.                                            |
+| SDK                | `sdk/package.json` `version`                                         | `1.4.0` published; consumer ranges aligned (server/website `^1.4.0`, plugin/template `^1.3.0` admits 1.4.0). |
+| Website            | `website/package.json` `version`                                     | `1.4.0`; web release `release.json` matches the archive.                                                     |
+| Plugins / template | each plugin's `package.json` SDK pin and manifest `minServerVersion` | Compatible with `1.4.0`; boot floor rechecked by `PluginLoader`.                                             |
+| Installer / Docker | `installer` tag and pins                                             | Tag `v1.4.0`, never `latest` for a pinned component; bundle names carry server and web versions.             |
 
-At the time this guide was written the package versions were still pre-release (server `1.3.9`,
-SDK `1.3.2`, web `1.3.6`) while the API contract constant was already `1.4.0`. That mismatch is
-expected during the wave work and is closed by the integrator at the gate, not by agents editing
-versions early.
+Note: the consumer semver range is `^1.4.0` in both the server and the website; a fresh
+`bun install --frozen-lockfile` fails until `@reelvault/sdk@1.4.0` is published and both lockfiles
+are refreshed.
+
+The server, website and SDK packages are all at `1.4.0`, the API contract constant is `1.4.0`, and
+the website's `reelvault.metadata.minServerVersion` is `1.4.0`, so the earlier pre-release version
+mismatch is closed. Publication is the remaining step: both `bun.lock` files still resolve the last
+published SDK, `@reelvault/sdk@1.3.2`, while the consumer manifests now declare `^1.4.0`. In order:
+(1) publish `@reelvault/sdk@1.4.0` from `sdk/` through the tag-driven gate above; (2) run
+`bun install` from the server root and from `website/` so each consumer resolves `^1.4.0` and
+rewrites its `bun.lock`; (3) re-run `bun install --frozen-lockfile`, the consumer gates and the
+contract parity checks.
 
 `/v1` stays. Compatibility aliases from the 1.4.0 vocabulary (`Title`, `MediaFile`, `Viewing`, …)
 remain in 1.4.x and are removed only in 2.0.0. Error responses keep `statusCode`/`code`/`params`
