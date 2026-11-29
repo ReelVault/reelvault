@@ -3,15 +3,19 @@ import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
 import { createMediaFileProcessor, type MetadataMatch } from "@/modules/scanner/processing/media-file.processor";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { moviesRepository } from "@/repositories/movies.repository";
+import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { processTVShowMetadata } from "@/services/catalog/metadata/process/entries.service";
 import { resolveLocalTVShow } from "@/services/catalog/metadata/process/lookup.service";
 import type { MetadataProcessState } from "@/services/catalog/metadata/process/shared.types";
-import type { CreatedProviderMetadata } from "@/services/catalog/metadata/providers/metadata-create.utils";
+import { type CreatedProviderMetadata, createFromProvider } from "@/services/catalog/metadata/providers/metadata-create.utils";
+import { invalidateReadCaches } from "@/services/catalog/metadata/records/read-caches.utils";
 import { getLibraryForScan } from "@/services/libraries/crud.service";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { mapLibraryType } from "@/utils/media-metadata.utils";
 import { createInFlightCache } from "@/utils/memory.cache";
+import { normalizeForMatching } from "@/utils/release-tags.constants";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { defaultDependencies } from "@/workers/definitions/media/media-file-ingest/dependencies.utils";
 import type { MediaFileIngestTaskDependencies } from "@/workers/definitions/media/media-file-ingest/media-file-ingest.types";
@@ -63,6 +67,37 @@ export function assertMetadataForLibrary(metadata: CuratedMetadata, libraryType:
 		code: "admin.curation.foreign_metadata",
 		params: { metadataId: metadata.id, libraryType },
 	});
+}
+
+/** Minimal offline title: deterministic external id so two imports of the same name reuse it. */
+export async function createMinimalMetadata(
+	type: "movie" | "tv_show",
+	title: string,
+	context?: AdminAuditContext,
+): Promise<CuratedMetadata> {
+	const externalId = `manual:${normalizeForMatching(title).replaceAll(" ", "-") || "untitled"}`;
+	const created = await createFromProvider({
+		type,
+		providerName: "manual",
+		providerMetadata: { externalId, title, releaseDate: "" },
+		matchScore: 1,
+		providers: [{ providerId: "manual", externalId }],
+	});
+
+	invalidateReadCaches();
+	pluginEventBus.publish("metadata.saved", { metadataId: created.metadataId });
+	recordAuditSafe(
+		{
+			action: "create",
+			resourceType: "metadata",
+			resourceId: created.metadataId,
+			after: { title, type, externalId },
+			context,
+		},
+		curatorLog.logger,
+	);
+
+	return await getCuratedMetadata(created.metadataId);
 }
 
 async function resolveMatch(metadata: CuratedMetadata, parsed: MediaIdentity): Promise<MetadataMatch | undefined> {

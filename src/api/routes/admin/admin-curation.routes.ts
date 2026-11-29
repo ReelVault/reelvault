@@ -4,6 +4,7 @@ import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { bulkMatchFindings, listFindings, setBlockedPaths } from "@/services/admin/curation/curation.service";
+import { importFinding } from "@/services/admin/curation/import.service";
 import { adminShell } from "./admin-shell.routes";
 
 const ReasonSchema = t.Union([
@@ -61,8 +62,8 @@ const ItemResultSchema = t.Object({
 
 /**
  * Curator endpoints over scan findings: a server-paged report, a bounded bulk
- * match to one title, and blocked paths that future scans skip. All actions
- * return one outcome per selected path and are audited.
+ * match to one title, a manual import that keeps the finding, and blocked paths
+ * that future scans skip. Mutations are audited.
  */
 export const adminCurationRoutes = adminShell({ tags: ["Admin"] })
 	.get("/curation/findings", async ({ query }) => await listFindings(query), {
@@ -90,6 +91,28 @@ export const adminCurationRoutes = adminShell({ tags: ["Admin"] })
 			},
 		},
 	)
+	.post("/curation/import", async ({ body, user, request }) => await importFinding({ ...body, context: actorContext({ user, request }) }), {
+		rateLimit: routeLimit("admin-curation-import", 20),
+		body: t.Object({
+			libraryId: t.String({ minLength: 1, maxLength: 128 }),
+			filePath: t.String({ minLength: 1, maxLength: 1024 }),
+			metadataId: t.Optional(t.String({ minLength: 1, maxLength: 128 })),
+			title: t.Optional(t.String({ minLength: 1, maxLength: 300 })),
+		}),
+		response: {
+			...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND,
+			409: "error.response",
+			200: t.Object({
+				metadataId: t.String(),
+				mediaFileId: t.Union([t.String(), t.Null()]),
+				created: t.Boolean(),
+			}),
+		},
+		detail: {
+			description:
+				"Import an unmatched file as a playable media file through the normal ingest and probe path, using an existing metadata id or creating a minimal title. The finding is kept until it is matched; an existing file at the path is refused.",
+		},
+	})
 	.post(
 		"/curation/block",
 		async ({ body, user, request }) => await setBlockedPaths({ ...body, context: actorContext({ user, request }) }),

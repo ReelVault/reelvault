@@ -1,12 +1,20 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
 import { auth } from "@/integrations/better-auth/better-auth.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import type { FFProbeResult } from "@/integrations/ffprobe/ffprobe.types";
+import { videoParser } from "@/modules/scanner/probe/video-parser.service";
+import { defaultDependencies } from "@/workers/definitions/media/media-file-ingest/dependencies.utils";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { adminCurationRoutes } from "./admin-curation.routes";
+
+mockModuleWithRealExports("@/utils/file.utils", {
+	getFileStats: () => Promise.resolve({ size: 12_345, mtimeMs: 1234.7 }),
+});
 
 const db = useTestDatabase();
 const app = new Elysia({ prefix: "/admin" }).use(domainErrorsMiddleware).use(adminCurationRoutes);
@@ -35,6 +43,15 @@ beforeEach(async () => {
 		reason: "no_metadata_match",
 	});
 	stubs.push(
+		stubMethod(videoParser, "probe", () =>
+			Promise.resolve({ streams: [], format: { duration: "90.000", bit_rate: "5000000" } } satisfies FFProbeResult),
+		),
+		stubMethod(defaultDependencies, "saveSidecars", () => Promise.resolve()),
+		stubMethod(defaultDependencies, "emitMediaDiscovered", () => Promise.resolve()),
+		stubMethod(defaultDependencies, "emitMediaIdentified", () => Promise.resolve()),
+		stubMethod(defaultDependencies, "enqueueAnalysis", () => Promise.resolve({ id: "analysis-1" })),
+		stubMethod(defaultDependencies, "enqueueTrickplayGeneration", () => Promise.resolve()),
+		stubMethod(defaultDependencies, "importSidecarSubtitles", () => Promise.resolve(0)),
 		stubMethod(auth.api, "getSession", async () => ({
 			user: {
 				id: "curator-admin",
@@ -53,6 +70,10 @@ beforeEach(async () => {
 
 afterEach(() => {
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
+});
+
+afterAll(() => {
+	restoreModuleMocks();
 });
 
 async function request(path: string, body?: object): Promise<Response> {
@@ -105,6 +126,19 @@ describe("admin curation routes", () => {
 			results: [{ id: "/media/Alpha.mkv", ok: true, mediaFileId: null }],
 		});
 		expect(await db.client().select().from(schema.mediaFiles)).toEqual([]);
+	});
+
+	test("imports an unmatched file and refuses a second import at the same path", async () => {
+		const body = { libraryId: "lib-1", filePath: "/media/Alpha.mkv", metadataId: "meta-1" };
+
+		const created = await request("/curation/import", body);
+		expect(created.status).toBe(200);
+		expect(await created.json()).toMatchObject({ metadataId: "meta-1", created: true });
+		expect(await db.client().select().from(schema.scanFindings)).toHaveLength(1);
+
+		const duplicate = await request("/curation/import", body);
+		expect(duplicate.status).toBe(409);
+		expect((await duplicate.json()).code).toBe("admin.curation.duplicate_path");
 	});
 
 	test("previews a block without writing it", async () => {
