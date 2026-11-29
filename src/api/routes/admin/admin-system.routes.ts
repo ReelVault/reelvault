@@ -59,6 +59,9 @@ const AuditListQuerySchema = t.Composite([
 /** The resource-history window both resource routes accept. */
 const ResourceHistoryHours = t.Optional(ClampedNumeric(1, RESOURCE_HISTORY_MAX_HOURS, { default: 24 }));
 
+/** Set on a stats response served from the stale snapshot while it revalidates. */
+const STATS_STALE_HEADER = "X-Admin-Stats-Stale";
+
 export const adminSystemRoutes = adminShell({ tags: ["Admin"] })
 	.model({
 		"admin.refreshMetadata": RefreshMetadataSchema,
@@ -77,12 +80,21 @@ export const adminSystemRoutes = adminShell({ tags: ["Admin"] })
 			description: "Browse directories on the server filesystem for library configuration.",
 		},
 	})
-	.get("/stats", async () => await adminService.stats(), {
-		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.stats" },
-		detail: {
-			description: "Retrieve runtime server information: memory usage, uptime, active streaming sessions, and queue health.",
+	.get(
+		"/stats",
+		async ({ set }) => {
+			const { value, stale } = await adminService.statsWithFreshness();
+			if (stale) set.headers[STATS_STALE_HEADER] = "1";
+
+			return value;
 		},
-	})
+		{
+			response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.stats" },
+			detail: {
+				description: "Retrieve runtime server information: memory usage, uptime, active streaming sessions, and queue health.",
+			},
+		},
+	)
 	.get("/cache-stats", async () => await adminService.cacheStats(), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminCacheStatsSchema },
 		detail: {

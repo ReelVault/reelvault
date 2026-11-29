@@ -3,6 +3,7 @@ import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { auth } from "@/integrations/better-auth/better-auth.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { adminService } from "@/services/admin/admin.service";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertAdminAuditLogs, insertResourceMetrics } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -40,6 +41,21 @@ beforeEach(async () => {
 afterEach(() => {
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
 	setSystemTime();
+});
+
+test("a stats response served from the stale snapshot carries the stale header", async () => {
+	const realStats = adminService.statsWithFreshness.bind(adminService);
+	stubs.push(
+		stubMethod(adminService, "statsWithFreshness", async () => ({
+			value: (await realStats()).value,
+			stale: true,
+		})),
+	);
+
+	const response = await app.handle(new Request("http://localhost/admin/stats", { headers }));
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("X-Admin-Stats-Stale")).toBe("1");
 });
 
 test("resource history export answers with an attachment carrying the sampled row", async () => {

@@ -1,12 +1,15 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
+import { adminStatsRepository } from "@/repositories/admin-stats.repository";
 import { DomainError } from "@/utils/domain.errors";
+import { workerService } from "@/workers/worker.service";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { adminService } from "./admin.service";
 
 const stubs: Array<{ restore(): void }> = [];
 afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
+	setSystemTime();
 });
 
 describe("adminService.setPluginsEnabled", () => {
@@ -40,5 +43,74 @@ describe("adminService.setPluginCspEnabled", () => {
 
 		// The plugin is not loaded in this test, so the status lookup comes back empty and the method reports it.
 		await expect(adminService.setPluginCspEnabled("org.example.csp", false)).rejects.toMatchObject({ code: "plugin.not_found" });
+	});
+});
+
+describe("adminService.stats stale-while-revalidate", () => {
+	test("serves the stale snapshot on every poll until one background refresh replaces it", async () => {
+		const now = Date.parse("2026-01-01T12:00:00.000Z");
+		setSystemTime(new Date(now));
+		let releaseRefresh: (() => void) | undefined;
+		const refreshGate = new Promise<void>((resolve) => {
+			releaseRefresh = resolve;
+		});
+		let metadataReads = 0;
+		const row = (total: number) => ({
+			totalCount: total,
+			moviesCount: 0,
+			tvShowsCount: 0,
+			lowConfidenceCount: 0,
+			missingTranslationCount: 0,
+		});
+		stubs.push(
+			stubMethod(adminStatsRepository, "getMetadataStats", async () => {
+				metadataReads++;
+
+				return metadataReads === 1 ? row(1) : await refreshGate.then(() => row(2));
+			}),
+			stubMethod(adminStatsRepository, "getMediaStats", () =>
+				Promise.resolve({
+					totalFiles: 0,
+					totalSize: 0,
+					moviesCount: 0,
+					episodesCount: 0,
+					withQualityCount: 0,
+				}),
+			),
+			stubMethod(adminStatsRepository, "getMarkerStats", () =>
+				Promise.resolve({
+					totalCount: 0,
+					introsCount: 0,
+					creditsCount: 0,
+					highlightsCount: 0,
+					fromPluginsCount: 0,
+				}),
+			),
+			stubMethod(workerService, "getStats", () => Promise.resolve([])),
+		);
+
+		const initial = await adminService.statsWithFreshness();
+		expect(initial.stale).toBe(false);
+		expect(initial.value.metadata?.totalCount).toBe(1);
+		expect(metadataReads).toBe(1);
+
+		setSystemTime(new Date(now + 31_000));
+		const first = await adminService.statsWithFreshness();
+		const refresh = adminService.peekStatsRefresh();
+		const second = await adminService.statsWithFreshness();
+		expect(first.stale).toBe(true);
+		expect(first.value.metadata?.totalCount).toBe(1);
+		expect(second.stale).toBe(true);
+		expect(second.value.metadata?.totalCount).toBe(1);
+		if (!refresh) throw new Error("Expected a background refresh");
+		expect(adminService.peekStatsRefresh()).toBe(refresh);
+		expect(metadataReads).toBe(1);
+
+		releaseRefresh?.();
+		await refresh;
+		const afterRefresh = await adminService.statsWithFreshness();
+		expect(afterRefresh.stale).toBe(false);
+		expect(afterRefresh.value.metadata?.totalCount).toBe(2);
+		expect(metadataReads).toBe(2);
 	});
 });

@@ -1,14 +1,31 @@
 import { getHeapStatistics } from "node:v8";
-import type { AdminCacheStats, AdminStats } from "@reelvault/sdk/common";
+import type { AdminCacheStats, AdminStats, WorkerQueueStats } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { adminStatsRepository } from "@/repositories/admin-stats.repository";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { measureDirectory } from "@/system/server-data.utils";
 import { createLogger } from "@/utils/logger.utils";
+import { MemoryCache } from "@/utils/memory.cache";
 import { workerService } from "@/workers/worker.service";
 
 const statsLogger = createLogger("AdminStats");
+
+/**
+ * Worker queue counts come from a GROUP BY over every worker job. They move on
+ * their own short window so a dashboard refresh never has to scan them again.
+ */
+const WORKER_STATS_CACHE_TTL_MS = 10_000;
+const workerStatsCache = new MemoryCache<WorkerQueueStats[]>({
+	ttlMs: WORKER_STATS_CACHE_TTL_MS,
+	maxSize: 1,
+	name: "admin-worker-stats",
+});
+
+/** Drops the cached worker counters so the next stats read rescans the queue. */
+export function clearWorkerStatsCache(): void {
+	workerStatsCache.clear();
+}
 
 function sumWorkerCounters(queues: Array<{ active: number; waiting: number; completed: number; failed: number }>) {
 	const total = { active: 0, waiting: 0, completed: 0, failed: 0 };
@@ -26,11 +43,13 @@ function sumWorkerCounters(queues: Array<{ active: number; waiting: number; comp
 export async function computeStats(): Promise<AdminStats> {
 	const activeSessions = sessionLifecycleService.getActiveSessions();
 	const [workerQueues, mediaRow, metadataRow, markersRow] = await Promise.all([
-		workerService.getStats().catch((error: unknown) => {
-			statsLogger.warn("Could not read worker statistics for the dashboard", { error });
+		workerStatsCache
+			.getOrSet("stats", () => workerService.getStats())
+			.catch((error: unknown) => {
+				statsLogger.warn("Could not read worker statistics for the dashboard", { error });
 
-			return [];
-		}),
+				return [];
+			}),
 		adminStatsRepository.getMediaStats(),
 		adminStatsRepository.getMetadataStats(),
 		adminStatsRepository.getMarkerStats(),
