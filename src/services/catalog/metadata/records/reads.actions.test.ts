@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { seedTitle } from "../../../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
-import { getDetailsView } from "./reads.reader";
+import { getDetailsView } from "./details.reader";
 
 const db = useTestDatabase();
 

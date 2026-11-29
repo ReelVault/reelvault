@@ -1,13 +1,8 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { playbackRepository } from "@/repositories/playback.repository";
-import { playbackEventsRepository } from "@/repositories/playback-events.repository";
-import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
-import { profileStreamPrefsRepository } from "@/repositories/profile-stream-prefs.repository";
 import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
-import { watchlistRepository } from "@/repositories/watchlist.repository";
-import { PlaybackProgressService } from "@/services/playback/playback-progress.service";
+import { createPlaybackProgressService } from "@/services/playback/playback-progress.service";
 import { seedTitle } from "../helpers/media.fixture";
 import { useTestDatabase } from "../helpers/test-database.helper";
 
@@ -18,14 +13,8 @@ afterEach(() => {
 	for (const spy of spies.splice(0)) spy.mockRestore();
 });
 
-function createService(): PlaybackProgressService {
-	return new PlaybackProgressService({
-		playbackRepository,
-		playbackEventsRepository,
-		watchedHistoryRepository,
-		profileStreamPrefsRepository,
-		profilePreferencesRepository,
-		watchlistRepository,
+function createService() {
+	return createPlaybackProgressService({
 		publisher: { publishUpdate: () => undefined },
 		runTransaction: (work) => databaseFactory.transaction(work),
 	});

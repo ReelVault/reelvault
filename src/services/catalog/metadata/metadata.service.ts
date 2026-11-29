@@ -1,6 +1,7 @@
 import { linkProvider, rematch } from "./providers/provider-link.service";
+import { getAll, getById, getFacets, getRootsById, getSimilar, getStatuses, searchGlobal } from "./records/catalog-reads.reader";
+import { getDetailsView } from "./records/details.reader";
 import { getImageOptions, refreshImages, refreshImagesMany, selectImage, uploadImage } from "./records/images.service";
-import { getAll, getById, getDetailsView, getFacets, getRootsById, getSimilar, getStatuses, searchGlobal } from "./records/reads.reader";
 import { deleteMany, deleteOne, deleteOrphans } from "./records/remove.service";
 import { setTags } from "./records/tags.writer";
 import { create, mergeMetadata, update } from "./records/writes.writer";

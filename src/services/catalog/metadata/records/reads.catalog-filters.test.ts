@@ -3,7 +3,7 @@ import type { MetadataFilters } from "@reelvault/sdk/common";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
-import { getAll } from "./reads.reader";
+import { getAll } from "./catalog-reads.reader";
 
 const db = useTestDatabase();
 

@@ -1,0 +1,223 @@
+import type {
+	CursorPaginationQuery,
+	FacetQuery,
+	FacetResults,
+	FieldsQuery,
+	MetadataFilters,
+	MetadataSorting,
+	MetadataWithRelation,
+	PaginatedResponse,
+	PaginationQuery,
+	SelectFields,
+} from "@reelvault/sdk/common";
+import { METADATA_FACET_NAMES, type MetadataFacetName } from "@/repositories/metadata/facets.reader";
+import type { MetadataGroupBy } from "@/repositories/metadata/grouping.reader";
+import type { MetadataPage } from "@/repositories/metadata/queries.reader";
+import { type MetadataRootRow, metadataRepository } from "@/repositories/metadata.repository";
+import type {
+	MetadataRepositoryFilters,
+	ProfileScopedBooleanFilter,
+	ProfileScopedDateFilter,
+	ProfileScopedStatusFilter,
+} from "@/repositories/metadata-filters.utils";
+import { searchGlobal as searchGlobalIndex } from "@/repositories/metadata-search.reader";
+import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
+import { assertMetadataExists } from "@/services/users/metadata-existence.utils";
+import { assertFound, DomainError } from "@/utils/domain.errors";
+import { clamp } from "@/utils/math.utils";
+import { assertPaginationMode } from "@/utils/pagination.utils";
+import { runSafely } from "@/utils/safe-execute.utils";
+import { coerceBoolean } from "@/utils/type.utils";
+import { defaultFacetCache, defaultFacetCacheKey } from "./facets.cache";
+
+const PROFILE_SCOPED_FILTERS = ["watchedStatus", "userRating", "watchlist", "lastWatchedFrom", "lastWatchedTo"] as const;
+
+/** Dropping a profile-scoped filter would silently return the whole catalog. */
+function assertProfileForFilters(query: MetadataFilters | undefined, viewerProfileId: string | undefined): void {
+	if (viewerProfileId) return;
+	const field = PROFILE_SCOPED_FILTERS.find((name) => query?.[name] !== undefined);
+	if (field) {
+		throw new DomainError("validation", "A profile is required for this catalog filter", {
+			code: "catalog.profile_required",
+			params: { field },
+		});
+	}
+}
+
+/** Profile-scoped filters never take the profile from the query string — the
+ * service pairs it with the value into a typed filter the repository consumes. */
+function composeProfileScopedFilter(
+	viewerProfileId: string | undefined,
+	status: string | undefined,
+): ProfileScopedStatusFilter | undefined {
+	return viewerProfileId && status ? { profileId: viewerProfileId, status } : undefined;
+}
+
+function composeProfileScopedBoolean(
+	viewerProfileId: string | undefined,
+	flag: boolean | string | undefined,
+): ProfileScopedBooleanFilter | undefined {
+	return viewerProfileId && flag !== undefined ? { profileId: viewerProfileId, enabled: coerceBoolean(flag) } : undefined;
+}
+
+function composeProfileScopedDate(viewerProfileId: string | undefined, date: string | undefined): ProfileScopedDateFilter | undefined {
+	return viewerProfileId && date ? { profileId: viewerProfileId, date } : undefined;
+}
+
+type RepositoryFilterViewKeys = "fields" | "cursor" | "sortBy" | "sortOrder" | "unwatchedFirst" | "groupBy" | "foldersFirst";
+
+/** The single query-to-repository translation shared by list and facet reads. */
+function toRepositoryFilters<F extends string>(
+	query: (CatalogListQuery<F> & FacetQuery) | undefined,
+	viewerProfileId: string | undefined,
+): MetadataRepositoryFilters & Pick<CatalogListQuery<F>, RepositoryFilterViewKeys> {
+	const {
+		watchedStatus: _clientWatchedStatus,
+		userRating: _clientUserRating,
+		watchlist: _clientWatchlist,
+		lastWatchedFrom: _clientLastWatchedFrom,
+		lastWatchedTo: _clientLastWatchedTo,
+		facets: _clientFacets,
+		...clientFilters
+	} = query ?? {};
+	const watchedStatus = composeProfileScopedFilter(viewerProfileId, query?.watchedStatus);
+	const userRating = composeProfileScopedFilter(viewerProfileId, query?.userRating);
+	const inWatchlist = composeProfileScopedBoolean(viewerProfileId, query?.watchlist);
+	const lastWatchedFrom = composeProfileScopedDate(viewerProfileId, query?.lastWatchedFrom);
+	const lastWatchedTo = composeProfileScopedDate(viewerProfileId, query?.lastWatchedTo);
+
+	return {
+		...clientFilters,
+		hasMediaFiles: query?.hasMediaFiles ?? true,
+		viewerProfileId,
+		...(watchedStatus ? { watchedStatus } : {}),
+		...(userRating ? { userRating } : {}),
+		...(inWatchlist ? { watchlist: inWatchlist } : {}),
+		...(lastWatchedFrom ? { lastWatchedFrom } : {}),
+		...(lastWatchedTo ? { lastWatchedTo } : {}),
+	};
+}
+
+export async function getStatuses(): Promise<{ statuses: string[] }> {
+	return { statuses: await metadataRepository.findDistinctStatuses() };
+}
+
+export async function searchGlobal(query: string, limit = 6) {
+	return await runSafely(metadataLog, "searchGlobal", async () => {
+		const term = query.trim();
+		const safeLimit = clamp(limit, 1, 20);
+		if (term.length < 2) return { titles: [], people: [], collections: [], genres: [] };
+
+		return await searchGlobalIndex({ term, limit: safeLimit });
+	});
+}
+
+type CatalogListQuery<F extends string> = CursorPaginationQuery &
+	FieldsQuery<F> &
+	MetadataFilters &
+	MetadataSorting & {
+		unwatchedFirst?: boolean | undefined;
+		groupBy?: MetadataGroupBy | undefined;
+		foldersFirst?: boolean | undefined;
+	};
+
+export async function getAll<F extends string>(
+	query?: CatalogListQuery<F>,
+	viewerProfileId?: string,
+): Promise<MetadataPage<SelectFields<MetadataWithRelation, F>>> {
+	return await runSafely(metadataLog, "getAll", async () => {
+		assertPaginationMode(query ?? {});
+		assertProfileForFilters(query, viewerProfileId);
+
+		return await metadataRepository.findPage(toRepositoryFilters(query, viewerProfileId));
+	});
+}
+
+const DEFAULT_FACETS: readonly MetadataFacetName[] = ["genre", "decade", "library", "watched", "rating", "hasPoster"];
+const MAX_FACETS = 10;
+
+const FACET_NAME_SET = new Set<string>(METADATA_FACET_NAMES);
+
+function isFacetName(value: string): value is MetadataFacetName {
+	return FACET_NAME_SET.has(value);
+}
+
+function normalizeFacets(value: FacetQuery["facets"]): MetadataFacetName[] {
+	let supplied: string[] | undefined;
+	if (Array.isArray(value)) {
+		supplied = value;
+	} else if (value) {
+		supplied = value
+			.split(",")
+			.map((name) => name.trim())
+			.filter((name) => name.length > 0);
+	}
+	const requested = supplied ?? [...DEFAULT_FACETS];
+	if (requested.length > MAX_FACETS) {
+		throw new DomainError("validation", "Too many facets requested", {
+			code: "validation.too_many_facets",
+			params: { max: MAX_FACETS },
+		});
+	}
+
+	const names: MetadataFacetName[] = [];
+	for (const name of requested) {
+		if (!isFacetName(name)) {
+			throw new DomainError("validation", "Unknown facet", { code: "validation.invalid_facet", params: { facet: name } });
+		}
+		names.push(name);
+	}
+
+	return names;
+}
+
+/** Counts for the requested facets, each over every list filter except its own. */
+export async function getFacets(query?: MetadataFilters & FacetQuery, viewerProfileId?: string): Promise<FacetResults> {
+	return await runSafely(metadataLog, "getFacets", async () => {
+		assertProfileForFilters(query, viewerProfileId);
+		const facets = normalizeFacets(query?.facets);
+		const filters: MetadataRepositoryFilters = toRepositoryFilters(query, viewerProfileId);
+		const isDefaultSet = facets.length === DEFAULT_FACETS.length && facets.every((name, index) => name === DEFAULT_FACETS[index]);
+		if (!isDefaultSet) return await metadataRepository.findFacets(filters, facets, viewerProfileId);
+
+		return await defaultFacetCache.getOrSet(defaultFacetCacheKey(filters, viewerProfileId), () =>
+			metadataRepository.findFacets(filters, facets, viewerProfileId),
+		);
+	});
+}
+
+export async function getById<F extends string>(
+	metadataId: string,
+	query?: FieldsQuery<F>,
+): Promise<SelectFields<MetadataWithRelation, F>> {
+	return await runSafely(metadataLog, "getById", async () => {
+		const metadata = await metadataRepository.findByIdForRead(metadataId, query);
+
+		assertFound(metadata, "Metadata", metadataId);
+
+		return metadata;
+	});
+}
+
+/**
+ * Flat metadata row without any relation queries. Use for composite views
+ * whose contract only carries the root row (playback view) — getById would
+ * run the full detail-page relation load for nothing.
+ */
+export async function getRootsById(metadataId: string): Promise<MetadataRootRow | undefined> {
+	return await runSafely(metadataLog, "getRootsById", async () => {
+		return await metadataRepository.findRootsById(metadataId);
+	});
+}
+
+export async function getSimilar<F extends string>(
+	metadataId: string,
+	query?: PaginationQuery & FieldsQuery<F>,
+	source?: SelectFields<MetadataWithRelation, string>,
+): Promise<PaginatedResponse<SelectFields<MetadataWithRelation, F>>> {
+	return await runSafely(metadataLog, "getSimilar", async () => {
+		await assertMetadataExists([metadataId]);
+
+		return await metadataRepository.findSimilarPage(metadataId, query, source);
+	});
+}

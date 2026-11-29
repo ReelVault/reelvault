@@ -1,7 +1,7 @@
 import type { ProfileInsights, WrappedInsights } from "@reelvault/sdk/common";
 import { clearDefaultFacetCacheForProfile } from "@/services/catalog/metadata/records/facets.cache";
 import { MemoryCache } from "@/utils/memory.cache";
-import { invalidateProfileResponseBodies } from "@/utils/response-body.cache";
+import { invalidateProfileResponseBodies, invalidateProgressResponseBodies } from "@/utils/response-body.cache";
 import { discoverService } from "./discover.service";
 
 const INSIGHTS_CACHE_TTL_MS = 30_000;
@@ -97,8 +97,24 @@ export function clearProfileInsights(profileId: string): void {
 	wrappedInsightsCache.clearProfile(profileId);
 }
 
-/** Drops every profile-scoped cache after a write: discover view, insights, facets and cached response bodies. */
-export function invalidateProfileCaches(profileId: string): void {
+/** How much a profile write can stale. `progress` fits a heartbeat, `bodies` a preference change, `full` a finished title. */
+export type ProfileInvalidationScope = "full" | "bodies" | "progress";
+
+/**
+ * The single post-commit invalidation entry point for profile writes.
+ * Every caller reaches the profile-scoped caches through this function, so the
+ * set of caches a write touches is decided in one place.
+ */
+export function invalidateProfileCaches(profileId: string, scope: ProfileInvalidationScope = "full"): void {
+	if (scope === "progress") {
+		invalidateProgressResponseBodies(profileId);
+		return;
+	}
+	if (scope === "bodies") {
+		invalidateProfileResponseBodies(profileId);
+		return;
+	}
+
 	discoverService.markStale(profileId);
 	clearProfileInsights(profileId);
 	clearDefaultFacetCacheForProfile(profileId);

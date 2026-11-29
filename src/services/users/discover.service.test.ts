@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { DiscoverQuery } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { DAY } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -30,6 +31,10 @@ let enqueueCalls = 0;
 async function countedEnqueue(): Promise<void> {
 	await Promise.resolve();
 	enqueueCalls++;
+}
+
+async function getView(query: DiscoverQuery, profileId?: string) {
+	return (await discoverService.getDiscoverViewWithMeta(query, profileId)).view;
 }
 
 /** Builds snapshots the way the scheduled worker does, then asserts against the served view. */
@@ -106,7 +111,7 @@ afterEach(() => {
 
 describe("DiscoverService", () => {
 	test("throws UnauthorizedError when profileId is missing", async () => {
-		await expect(discoverService.getDiscoverView({ limit: 10 }, undefined)).rejects.toMatchObject({
+		await expect(getView({ limit: 10 }, undefined)).rejects.toMatchObject({
 			category: "unauthorized",
 			code: "auth.profile_required",
 		});
@@ -121,7 +126,7 @@ describe("DiscoverService", () => {
 		await rate("profile-1", "meta-hated", 0);
 
 		await warmSnapshots();
-		const result = await discoverService.getDiscoverView({ limit: 10 }, "profile-1");
+		const result = await getView({ limit: 10 }, "profile-1");
 
 		expect(result.recommendations.map((item) => item.id)).toEqual(["meta-liked"]);
 		expect(result.trending.map((item) => item.id)).toEqual(["meta-liked"]);
@@ -140,7 +145,7 @@ describe("DiscoverService", () => {
 		await linkGenre(show.metadataId, "Crime");
 
 		await warmSnapshots();
-		const result = await discoverService.getDiscoverView({ limit: 1 }, "profile-1");
+		const result = await getView({ limit: 1 }, "profile-1");
 		const served = [...result.recommendations, ...(result.recommendedMovies ?? []), ...(result.recommendedShows ?? [])];
 		const reasonIds = new Set(result.recommendationReasons?.map((reason) => reason.metadataId));
 
@@ -155,7 +160,7 @@ describe("DiscoverService", () => {
 		await seedMovie("meta-b", 20);
 
 		await warmSnapshots();
-		const result = await discoverService.getDiscoverView({ limit: 1 }, "profile-1");
+		const result = await getView({ limit: 1 }, "profile-1");
 
 		expect(result.recentlyAddedMovies).toHaveLength(1);
 		expect(result.recentlyAddedShows).toHaveLength(0);
@@ -168,7 +173,7 @@ describe("DiscoverService", () => {
 		await watch(popular, 1);
 
 		await warmSnapshots();
-		const result = await discoverService.getDiscoverView({ limit: 10 }, "profile-1");
+		const result = await getView({ limit: 10 }, "profile-1");
 
 		expect(result.trending.map((item) => item.id)).toEqual(["meta-hot", "meta-popular"]);
 	});
@@ -230,8 +235,8 @@ describe("DiscoverService snapshot serving", () => {
 		await rate("profile-2", "meta-good", 0);
 		await warmSnapshots();
 
-		const first = await discoverService.getDiscoverView({ limit: 10 }, "profile-1");
-		const second = await discoverService.getDiscoverView({ limit: 10 }, "profile-2");
+		const first = await getView({ limit: 10 }, "profile-1");
+		const second = await getView({ limit: 10 }, "profile-2");
 
 		expect(first.recommendations.map((item) => item.id)).toEqual(["meta-good"]);
 		expect(second.recommendations.map((item) => item.id)).toEqual(["meta-bad"]);
@@ -241,7 +246,7 @@ describe("DiscoverService snapshot serving", () => {
 		systemSettingsStore.setRuntimeValue("discover.recommendationRefreshHours", 0);
 		await seedMovie("meta-a", 50);
 
-		await discoverService.getDiscoverView({ limit: 10 }, "profile-1");
+		await getView({ limit: 10 }, "profile-1");
 
 		expect(enqueueCalls).toBe(0);
 	});
@@ -252,7 +257,7 @@ describe("DiscoverService projections", () => {
 		await seedMovie("meta-a", 50);
 		await warmSnapshots();
 
-		const view = await discoverService.getDiscoverView({ limit: 10 }, "profile-1");
+		const view = await getView({ limit: 10 }, "profile-1");
 
 		expect(Object.keys(view)).toEqual([
 			"recentlyAddedMovies",
@@ -269,7 +274,7 @@ describe("DiscoverService projections", () => {
 		await seedMovie("meta-a", 50);
 		await warmSnapshots();
 
-		const view = await discoverService.getDiscoverView({ limit: 10, sections: ["trending", "recentlyAddedMovies"] }, "profile-1");
+		const view = await getView({ limit: 10, sections: ["trending", "recentlyAddedMovies"] }, "profile-1");
 
 		expect(Object.keys(view)).toEqual(["recentlyAddedMovies", "recommendationReasons", "trending"]);
 		expect(view.recentlyAddedMovies.map((item) => item.id)).toEqual(["meta-a"]);
@@ -292,7 +297,7 @@ describe("DiscoverService projections", () => {
 		await seedRecommendableMovie();
 		await warmSnapshots();
 
-		const view = await discoverService.getDiscoverView({ limit: 10, fields: "id,title" }, "profile-1");
+		const view = await getView({ limit: 10, fields: "id,title" }, "profile-1");
 
 		const sections = [
 			view.recentlyAddedMovies,
@@ -310,7 +315,7 @@ describe("DiscoverService projections", () => {
 		await seedRecommendableMovie();
 		await warmSnapshots();
 
-		const view = await discoverService.getDiscoverView({ limit: 10, sections: ["recommendations"], fields: "id,title" }, "profile-1");
+		const view = await getView({ limit: 10, sections: ["recommendations"], fields: "id,title" }, "profile-1");
 
 		expect(Object.keys(view.recommendations[0] ?? {})).toEqual(["id", "title"]);
 		expect(view.recommendations[0]?.id).toBe("meta-liked");
@@ -323,7 +328,7 @@ describe("DiscoverService projections", () => {
 		await seedRecommendableMovie();
 		await warmSnapshots();
 
-		const view = await discoverService.getDiscoverView({ limit: 10, sections: ["recommendedShows"] }, "profile-1");
+		const view = await getView({ limit: 10, sections: ["recommendedShows"] }, "profile-1");
 
 		expect(view.recommendedShows).toEqual([]);
 		expect(view.recommendationReasons).toEqual([]);
@@ -332,9 +337,9 @@ describe("DiscoverService projections", () => {
 	test("a projected read does not strip fields from the cached snapshot", async () => {
 		await seedRecommendableMovie();
 		await warmSnapshots();
-		await discoverService.getDiscoverView({ limit: 10, sections: ["recommendations"], fields: "id" }, "profile-1");
+		await getView({ limit: 10, sections: ["recommendations"], fields: "id" }, "profile-1");
 
-		const full = await discoverService.getDiscoverView({ limit: 10, sections: ["recommendations"] }, "profile-1");
+		const full = await getView({ limit: 10, sections: ["recommendations"] }, "profile-1");
 
 		expect(full.recommendations[0]).toMatchObject({ id: "meta-liked", title: "meta-liked", type: "movie" });
 	});

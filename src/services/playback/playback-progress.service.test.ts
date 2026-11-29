@@ -1,13 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { playbackRepository } from "@/repositories/playback.repository";
-import { playbackEventsRepository } from "@/repositories/playback-events.repository";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
-import { profileStreamPrefsRepository } from "@/repositories/profile-stream-prefs.repository";
 import { unitOfWorkRepository } from "@/repositories/unit-of-work.repository";
-import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
 import { watchlistRepository } from "@/repositories/watchlist.repository";
 import { discoverService } from "@/services/users/discover.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
@@ -32,7 +28,7 @@ import {
 } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import type { PlaybackProgressUpdateEvent } from "./playback-progress.publisher";
-import { PlaybackProgressService } from "./playback-progress.service";
+import { createPlaybackProgressService } from "./playback-progress.service";
 
 // Progress, history, stream prefs, watchlist and profile preferences go through the real
 // repositories against the migrated test database. Stubbed: the realtime publisher (the
@@ -42,14 +38,8 @@ const db = useTestDatabase();
 const stubs: Array<{ restore(): void }> = [];
 let published: PlaybackProgressUpdateEvent[] = [];
 
-function createService(): PlaybackProgressService {
-	return new PlaybackProgressService({
-		playbackRepository,
-		playbackEventsRepository,
-		watchedHistoryRepository,
-		profileStreamPrefsRepository,
-		profilePreferencesRepository,
-		watchlistRepository,
+function createService() {
+	return createPlaybackProgressService({
 		publisher: {
 			publishUpdate: (event) => {
 				published.push(event);
@@ -437,17 +427,6 @@ describe("playback progress service: reads and language preferences", () => {
 		]);
 	});
 
-	test("computes an in-progress status for a partly watched movie", () => {
-		const progress = createService().computePlaybackProgress({
-			metadata: { type: "movie" },
-			mediaFiles: [{ id: "file-1", movieId: "movie-1", episodeId: null }],
-			progressRows: [{ mediaFileId: "file-1", position: 600, duration: 1200, completed: false, updatedAt: new Date() }],
-			episodes: [],
-		});
-
-		expect(progress.status).toBe("in_progress");
-	});
-
 	test("requires an authenticated profile", async () => {
 		const failure: unknown = await createService()
 			.updatePlaybackProgress("file-1", { position: 10 })
@@ -480,67 +459,19 @@ describe("playback progress service: reads and language preferences", () => {
 	});
 });
 
-describe("playback progress service: continue watching sorting", () => {
-	test("reads the profile's pins and applies the requested sort to the cards", async () => {
-		const titles = [
-			{ id: "zebra", watched: "2026-01-02T00:00:00Z", added: "2026-01-04T00:00:00Z" },
-			{ id: "alpha", watched: "2026-01-04T00:00:00Z", added: "2026-01-01T00:00:00Z" },
-			{ id: "bravo", watched: "2026-01-03T00:00:00Z", added: "2026-01-02T00:00:00Z" },
-		];
-		for (const { id, watched, added } of titles) {
-			const fileId = await seedMovie(id);
-			await seedProgress(fileId, { position: 600, updatedAt: new Date(watched) });
-			await db
-				.client()
-				.update(schema.metadata)
-				.set({ latestMediaCreatedAt: new Date(added) })
-				.where(eq(schema.metadata.id, id));
-		}
-
-		const service = createService();
-		await service.setContinueWatchingPin("bravo", true, "profile-1");
-
-		const { data } = await service.getContinueWatching("profile-1", 12, { sortBy: "title" });
-
-		expect(data.map((item) => item.metadata.id)).toEqual(["bravo", "alpha", "zebra"]);
-		expect(data.map((item) => item.pinned)).toEqual([true, false, false]);
-	});
-});
-
-describe("playback progress service: dismissed continue watching", () => {
-	const dismissedAt = new Date("2026-01-03T04:05:06Z");
-	const beforeDismissal = new Date("2026-01-02T00:00:00Z");
-
-	test("hides a dismissed title by default and returns its literal stamp on request", async () => {
+describe("playback progress service: continue watching wiring", () => {
+	test("forwards the stored pin and the include-dismissed flag to the builder", async () => {
 		const fileId = await seedMovie();
-		await seedProgress(fileId, { position: 600, dismissedAt, updatedAt: beforeDismissal });
-		const service = createService();
-
-		expect((await service.getContinueWatching("profile-1", 12)).data).toEqual([]);
-
-		const { data } = await service.getContinueWatching("profile-1", 12, { includeDismissed: true });
-		expect(data).toHaveLength(1);
-		expect(data[0]).toMatchObject({ metadata: { id: "meta-1" }, pinned: false, dismissedAt: "2026-01-03T04:05:06.000Z" });
-	});
-
-	test("keeps a pinned dismissal in one profile out of the other profile's cards", async () => {
-		const fileId = await seedMovie();
-		await insertProfiles(db.client(), { id: "profile-2", userId: "user-1", name: "Bob" });
-		await seedProgress(fileId, { position: 600, dismissedAt, updatedAt: beforeDismissal });
-		await seedProgress(fileId, {
-			position: 600,
-			profileId: "profile-2",
-			updatedAt: new Date("2026-01-04T00:00:00Z"),
-		});
+		const dismissedAt = new Date("2026-01-03T04:05:06Z");
+		await seedProgress(fileId, { position: 600, dismissedAt, updatedAt: new Date("2026-01-02T00:00:00Z") });
 		const service = createService();
 		await service.setContinueWatchingPin("meta-1", true, "profile-1");
 
-		const first = await service.getContinueWatching("profile-1", 12, { includeDismissed: true });
-		const second = await service.getContinueWatching("profile-2", 12, { includeDismissed: true });
+		expect((await service.getContinueWatching("profile-1", 12)).data).toEqual([]);
+		const { data } = await service.getContinueWatching("profile-1", 12, { includeDismissed: true });
 
-		expect(first.data[0]).toMatchObject({ pinned: true, dismissedAt: "2026-01-03T04:05:06.000Z" });
-		expect(second.data[0]).toMatchObject({ metadata: { id: "meta-1" }, pinned: false });
-		expect(second.data[0]).not.toHaveProperty("dismissedAt");
+		expect(data).toHaveLength(1);
+		expect(data[0]).toMatchObject({ metadata: { id: "meta-1" }, pinned: true });
 	});
 });
 

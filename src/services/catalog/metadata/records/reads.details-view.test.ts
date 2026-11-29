@@ -15,7 +15,7 @@ import {
 	insertSeasons,
 	insertUsers,
 } from "../../../../../tests/helpers/rows.fixture";
-import { getDetailsView } from "./reads.reader";
+import { getDetailsView } from "./details.reader";
 
 /** Statement counts need the timing proxy enabled at construction time. */
 function useCountedTestDatabase() {

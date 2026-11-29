@@ -1,4 +1,11 @@
-import type { FieldsQuery, PaginationQuery, UserRating, UserRatingFilters, UserRatingSorting } from "@reelvault/sdk/common";
+import type {
+	CreateUserRatingRequest,
+	FieldsQuery,
+	PaginationQuery,
+	UserRating,
+	UserRatingFilters,
+	UserRatingSorting,
+} from "@reelvault/sdk/common";
 import { userRatingsRepository } from "@/repositories/user-ratings.repository";
 import { assertFound, assertProfileId, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
@@ -7,15 +14,6 @@ import { isNotNullish } from "@/utils/type.utils";
 
 import { invalidateProfileCaches } from "./cache-invalidation.cache";
 import { assertMetadataExists } from "./metadata-existence.utils";
-
-/** The SDK DTO plus the exact 0–10 value written alongside the derived 0–2 bucket. */
-type UserRatingWithValue = UserRating & { ratingValue: number | null };
-
-interface RateBody {
-	metadataId: string;
-	rating?: number | null | undefined;
-	ratingValue?: number | null | undefined;
-}
 
 /** Buckets the exact 0–10 value onto the profile's 0–2 like scale. */
 export function toRatingBucket(value: number): 0 | 1 | 2 {
@@ -37,7 +35,7 @@ export const userRatingsService = {
 		});
 	},
 
-	async rate(body: RateBody, profileId?: string): Promise<UserRatingWithValue> {
+	async rate(body: CreateUserRatingRequest, profileId?: string): Promise<UserRating> {
 		return await runSafely(userRatingsService, "rate", async () => {
 			assertProfileId(profileId);
 
