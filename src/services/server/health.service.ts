@@ -8,7 +8,6 @@ import { mediaRepository } from "@/repositories/media-files.repository";
 import { getMemoryInfo } from "@/system/resource-allocator/host-metrics.reader";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { MIB } from "@/utils/bytes.utils";
-import { errorMessage } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { MemoryCache } from "@/utils/memory.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
@@ -16,6 +15,17 @@ import { runSafely } from "@/utils/safe-execute.utils";
 const HEALTH_CACHE_TTL_MS = 10_000;
 /** Orchestrator readiness probes arrive far more often than health dashboards. */
 export const READY_CACHE_TTL_MS = 1_000;
+
+/**
+ * Health responses are public, so they state only that a subsystem failed.
+ * The raw error stays in the logs, where diagnostics belong.
+ */
+const UNAVAILABLE_MESSAGES = {
+	database: "Database is unavailable",
+	ffmpeg: "FFmpeg binary is unavailable",
+	disk: "Disk status is unavailable",
+	memory: "Memory status is unavailable",
+} as const;
 
 function resourceStatusFromUsage(name: string, usedPercent: number, freeLabel: string): SubsystemStatus {
 	if (usedPercent >= 95) return { name, status: "unavailable", message: `Only ${freeLabel} (${usedPercent}% used)` };
@@ -36,6 +46,12 @@ class HealthService {
 	clearCaches(): void {
 		this.cache.clear();
 		this.readyCache.clear();
+	}
+
+	private unavailable(subsystem: keyof typeof UNAVAILABLE_MESSAGES, error: unknown): SubsystemStatus {
+		this.logger.warn("Health probe failed", { subsystem, error });
+
+		return { name: subsystem, status: "unavailable", message: UNAVAILABLE_MESSAGES[subsystem] };
 	}
 
 	check(options?: { fresh?: boolean }): Promise<HealthStatus> {
@@ -88,14 +104,14 @@ class HealthService {
 
 			return { name: "database", status: "healthy" };
 		} catch (error) {
-			return { name: "database", status: "unavailable", message: errorMessage(error) };
+			return this.unavailable("database", error);
 		}
 	}
 
 	private checkFFmpeg(): SubsystemStatus {
 		const available = ffMpegService.isAvailable();
 		if (!available) {
-			return { name: "ffmpeg", status: "unavailable", message: `Binary not found at: ${serverConfig.ffmpeg.path}` };
+			return { name: "ffmpeg", status: "unavailable", message: UNAVAILABLE_MESSAGES.ffmpeg };
 		}
 
 		return { name: "ffmpeg", status: "healthy" };
@@ -117,7 +133,7 @@ class HealthService {
 
 			return resourceStatusFromUsage("disk", usedPercent, `${freeGb.toFixed(1)} GB free`);
 		} catch (error) {
-			return { name: "disk", status: "unavailable", message: errorMessage(error) };
+			return this.unavailable("disk", error);
 		}
 	}
 
@@ -135,7 +151,7 @@ class HealthService {
 
 			return resourceStatusFromUsage("memory", mem.percent, `${freeMb} MB free`);
 		} catch (error) {
-			return { name: "memory", status: "unavailable", message: errorMessage(error) };
+			return this.unavailable("memory", error);
 		}
 	}
 }

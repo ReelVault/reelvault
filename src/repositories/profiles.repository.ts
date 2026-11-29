@@ -160,10 +160,9 @@ const overrides = {
 		return updated;
 	},
 
-	async deleteOwned({ profileId, userId, tx }: { profileId: string; userId: string; tx?: DatabaseTransaction }): Promise<void> {
+	async deleteOwned({ profileId, userId }: { profileId: string; userId: string }): Promise<void> {
 		await getProfilesRepository().delete({
 			where: and(eq(profiles.table.userId, userId), eq(profiles.table.id, profileId)),
-			tx,
 		});
 		profileCache.delete(profileId);
 	},

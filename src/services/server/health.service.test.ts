@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
+import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { healthService, READY_CACHE_TTL_MS } from "./health.service";
@@ -57,5 +58,34 @@ test("a readiness probe after the TTL sees a changed database", async () => {
 		expect(refreshed.subsystems[0]).toMatchObject({ name: "database", status: "unavailable" });
 	} finally {
 		ping.restore();
+	}
+});
+
+test("a missing FFmpeg binary is reported without the configured binary path", async () => {
+	const ffmpeg = stubMethod(ffMpegService, "isAvailable", () => false);
+
+	try {
+		const status = await healthService.check({ fresh: true });
+
+		expect(status.subsystems.find((subsystem) => subsystem.name === "ffmpeg")?.message).toBe("FFmpeg binary is unavailable");
+	} finally {
+		ffmpeg.restore();
+	}
+});
+
+test("a failing database probe returns a stable message and logs the raw error", async () => {
+	const raw = new Error("SQLITE_CANTOPEN: cannot open /home/operator/private/reelvault.sqlite");
+	const ping = stubMethod(mediaRepository, "ping", () => Promise.reject(raw));
+	const warn = stubMethod(healthService.logger, "warn", () => undefined);
+
+	try {
+		const status = await healthService.checkReady();
+
+		expect(status.subsystems[0]).toMatchObject({ name: "database", status: "unavailable", message: "Database is unavailable" });
+		expect(warn.calls).toHaveLength(1);
+		expect(warn.calls[0]?.[1]).toMatchObject({ error: raw });
+	} finally {
+		ping.restore();
+		warn.restore();
 	}
 });
