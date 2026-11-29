@@ -23,7 +23,7 @@ type ListQuery<F, S> = PaginationQuery & CursorQuery & FieldsQuery & IncludeQuer
 - No bare array for a growing list. `hasMore` exists for offset pagination too: `page < totalPages`.
 - `total` is a number by default; `null` is allowed only in cursor mode with count explicitly disabled.
 - `nextCursor` is opaque and carries a unique tiebreaker.
-- `page` + `cursor` together do **not** currently produce a conflict error. On the keyset-capable sorts (`GET /v1/metadata` with `createdAt` descending and `GET /v1/me/watched-history` with the default `watchedAt` descending) the cursor wins silently, the requested `page`/`offset` is ignored and the response reports `page: 1`. On sorts or routes without keyset support the cursor is refused with `400 validation.cursor_not_supported`. A `400 validation.pagination_mode_conflict` for `cursor` + `page > 1` is planned with the audit-fix work; it is **not implemented in the current code**.
+- `page` + `cursor` together: a cursor with `page > 1` is refused with **`400 validation.pagination_mode_conflict`** (`assertPaginationMode()` in `pagination.utils.ts`, enforced by the catalog and watched-history reads). `page: 1` or an omitted `page` alongside a cursor is allowed — it is the first cursor page. On sorts or routes without a keyset implementation a cursor is still refused with `400 validation.cursor_not_supported`.
 - `limit` defaults to the `api.pagination.defaultLimit` system setting (20 out of the box) with per-resource overrides (24 for universal search and Continue Watching, 50 for several admin listings), max 500 (`serverConstants.api.pagination.maxLimit`); `page` max 100000 (`maxPage`).
 - `fields` max 2048 characters; `include` and `facets` max 10 names. ID-list caps vary: the shared SDK `IdListSchema` and bulk refresh/delete accept up to 50, while batch watch-status requests accept up to 500 (`MAX_STATUSES_IDS` in `watchlist.service.ts`; the same 500 cap applies to bulk watch-state and several notification/playback DTOs). `/me/playback-suggestions` trims to 50 ids.
 
@@ -39,12 +39,14 @@ Shared primitives: `idList`, `boolean`, `dateRange`, `numberRange`, `enum`, `enu
 
 Every filter has a `description` and one entry in the resource's SQL filter map. A test asserts `schemaKeys === mapKeys` so no schema filter lacks a handler and no handler is unreachable. Each filter has a query-plan test: no `SCAN` or `TEMP B-TREE` for an exposed filter. `q` has defined columns per resource; title search uses FTS with a candidate cap, never `LIKE '%...%'`.
 
+Profile-scoped catalog filters (`watchedStatus`, `userRating`, `watchlist`, `lastWatchedFrom`, `lastWatchedTo`) require a selected profile. Without one the request is refused with **`400 catalog.profile_required`** and `params.field` naming the filter, rather than silently dropping the filter and returning the unfiltered catalog. The profile id always comes from the session, never from the query string.
+
 ## Sort, fields, facets
 
 - `sortBy` is per resource, `sortOrder` is `asc | desc`, and `id` is the deterministic tiebreaker. Keyed/cursor pagination only for sorts with a keyset implementation.
 - `fields` is projection; `include` requests computed blocks (`state`, `actions`) and heavy relations. A projection lists every field its consumer reads.
 - `facets` returns counts plus an `exhaustive` flag; a facet excludes its own filter.
-- `GET /catalog/filter-options` returns values and global counts. There is no service-level cache: `getCatalogFilterOptions()` recomputes on a miss. The route caches the response for **60 seconds** (`cached({ maxAge: 60, private: true })` in `catalog.routes.ts`) and catalog writes/scans invalidate that cached body via the `/v1/catalog` path prefix.
+- `GET /catalog/filter-options` returns values and global counts. There is no service-level cache: `getCatalogFilterOptions()` recomputes on a miss. The route caches the response for **60 seconds** (`cached({ maxAge: 60, private: true })` in `catalog.routes.ts`) and catalog writes/scans invalidate that cached body via the `/v1/catalog` path prefix. These two expensive reads have a dedicated per-route budget of **30 requests per minute** (`routeLimit("catalog-filter-options", 30)` and `routeLimit("metadata-facets", 30)`); exceeding it returns `429 rate_limit.exceeded` with a `retry-after` header.
 
 ## Errors
 
