@@ -1,7 +1,9 @@
+import { DEFAULT_EPISODE_ORDERING, type EpisodeOrdering } from "@/config/playback-rules.config";
 import type { SmartPlaySuggestion } from "@/modules/streaming/streaming.types";
 import { groupBy, toMap } from "@/utils/array.utils";
 import { extractYear } from "@/utils/media-match/normalize.utils";
 import { isNullish } from "@/utils/type.utils";
+import { orderEpisodes } from "./episode-order";
 import { isProgressCompleted, latestProgressByEpisode } from "./progress.utils";
 
 /** Optional display fields a client can use to label a smart-play suggestion. */
@@ -173,34 +175,33 @@ export function selectNextEpisodeFile<E extends { id: string }, F extends { id: 
  * of each later season in season order. Episodes are ordered by (seasonNumber,
  * episodeNumber) — the old row read's order; episodes without files stay in it
  * so the immediate next episode is still "no file" (which falls through to
- * later seasons) rather than skipping ahead within the season.
+ * later seasons) rather than skipping ahead within the season. The caller passes
+ * the profile's episode order (including the title's numbering-mode fallback).
  */
 export function selectNextEpisodeFileInSeries(
 	episodes: readonly EpisodeWithSeason[],
 	seasons: readonly Season[],
 	mediaFiles: readonly MediaFile[],
 	current: { id: string; seasonId: string },
-	numberingMode?: string | null,
+	ordering: EpisodeOrdering = DEFAULT_EPISODE_ORDERING,
 ): string | null {
-	const useAbsolute = numberingMode === "absolute";
 	const seasonNumberById = toMap(
 		seasons,
 		(season) => season.id,
 		(season) => season.seasonNumber,
 	);
-	const ordered: Array<{ episode: EpisodeWithSeason; seasonNumber: number }> = [];
+	const seasonEpisodes: Array<EpisodeWithSeason & { seasonNumber: number }> = [];
 	for (const episode of episodes) {
 		const seasonNumber = seasonNumberById.get(episode.seasonId);
-		if (seasonNumber !== undefined) ordered.push({ episode, seasonNumber });
+		if (seasonNumber !== undefined) seasonEpisodes.push({ ...episode, seasonNumber });
 	}
-
-	ordered.sort((left, right) => compareEpisodes(orderKeyOf(left), orderKeyOf(right), useAbsolute));
+	const ordered = orderEpisodes(seasonEpisodes, ordering);
 
 	const filesByEpisode = groupBy(mediaFiles, (mediaFile) => mediaFile.episodeId);
 	const filesOf = (episode: EpisodeWithSeason): readonly MediaFile[] => filesByEpisode.get(episode.id) ?? [];
 
 	const nextFile = selectNextEpisodeFile(
-		ordered.filter((entry) => entry.episode.seasonId === current.seasonId).map((entry) => entry.episode),
+		ordered.filter((entry) => entry.seasonId === current.seasonId),
 		current.id,
 		filesOf,
 	);
@@ -208,12 +209,12 @@ export function selectNextEpisodeFileInSeries(
 
 	// The current episode must be part of the show data for the later-season
 	// fallback: without it there is no season number to compare against.
-	const currentEntry = ordered.find((entry) => entry.episode.id === current.id);
+	const currentEntry = ordered.find((entry) => entry.id === current.id);
 	if (!currentEntry) return null;
 
 	const firstEpisodeBySeason = new Map<number, EpisodeWithSeason>();
 	for (const entry of ordered) {
-		if (!firstEpisodeBySeason.has(entry.seasonNumber)) firstEpisodeBySeason.set(entry.seasonNumber, entry.episode);
+		if (!firstEpisodeBySeason.has(entry.seasonNumber)) firstEpisodeBySeason.set(entry.seasonNumber, entry);
 	}
 
 	for (const seasonNumber of [...firstEpisodeBySeason.keys()].toSorted((left, right) => left - right)) {
@@ -243,13 +244,14 @@ export function selectEpisodeSmartPlay(
 	mediaFiles: readonly MediaFile[],
 	watchedEpisodeIds: ReadonlySet<string>,
 	progress: readonly PlaybackProgress[],
-	numberingMode?: string | null,
+	ordering: EpisodeOrdering = DEFAULT_EPISODE_ORDERING,
 ): SmartPlaySuggestion | undefined {
 	const filesByEpisode = groupBy(mediaFiles, (mediaFile) => mediaFile.episodeId);
 
-	const useAbsolute = numberingMode === "absolute";
-	const playableEpisodes = episodes.filter((episode) => filesByEpisode.has(episode.id));
-	playableEpisodes.sort((left, right) => compareEpisodes(left, right, useAbsolute));
+	const playableEpisodes = orderEpisodes(
+		episodes.filter((episode) => filesByEpisode.has(episode.id)),
+		ordering,
+	);
 	if (playableEpisodes.length === 0) return undefined;
 
 	const progressByEpisode = latestProgressByEpisode(progress, (item, episodeId) => {
@@ -296,28 +298,4 @@ function continueSuggestion(progress: PlaybackProgress): SmartPlaySuggestion | u
 		...(progress.audioStreamIndex === undefined ? {} : { audioStreamIndex: progress.audioStreamIndex }),
 		...(progress.subtitleId === undefined ? {} : { subtitleId: progress.subtitleId }),
 	};
-}
-
-function orderKeyOf(entry: { episode: EpisodeWithSeason; seasonNumber: number }) {
-	return {
-		seasonNumber: entry.seasonNumber,
-		episodeNumber: entry.episode.episodeNumber,
-		absoluteNumber: entry.episode.absoluteNumber ?? null,
-	};
-}
-
-/** Episode order for smart play and continue watching; absolute (anime) numbering orders by the absolute number. */
-export function compareEpisodes(
-	left: { seasonNumber: number; episodeNumber: number; absoluteNumber?: number | null },
-	right: { seasonNumber: number; episodeNumber: number; absoluteNumber?: number | null },
-	useAbsolute: boolean,
-): number {
-	if (useAbsolute) {
-		// Absolute (anime) ordering; episodes without a number sort last.
-		const leftAbsolute = left.absoluteNumber ?? Number.MAX_SAFE_INTEGER;
-		const rightAbsolute = right.absoluteNumber ?? Number.MAX_SAFE_INTEGER;
-		if (leftAbsolute !== rightAbsolute) return leftAbsolute - rightAbsolute;
-	}
-
-	return left.seasonNumber - right.seasonNumber || left.episodeNumber - right.episodeNumber;
 }

@@ -1,6 +1,34 @@
 import { describe, expect, test } from "bun:test";
 import { computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
 
+const animeSeries = {
+	metadata: { type: "tv_show", numberingMode: "absolute" },
+	mediaFiles: ["ep-1", "ep-2", "ep-3", "ep-4"].map((episodeId) => ({
+		id: `file-${episodeId.slice(-1)}`,
+		movieId: null,
+		episodeId,
+		isDefault: false,
+		updatedAt: new Date("2026-01-01T00:00:00Z"),
+	})),
+	progressRows: [
+		{
+			mediaFileId: "file-1",
+			episodeId: "ep-1",
+			position: 1200,
+			duration: 1200,
+			completed: true,
+			updatedAt: new Date("2026-01-02T00:00:00Z"),
+		},
+	],
+	seasons: [{ id: "season-1", seasonNumber: 1 }],
+	episodes: [
+		{ id: "ep-1", seasonId: "season-1", episodeNumber: 1, absoluteNumber: 4, episodeType: "regular" },
+		{ id: "ep-2", seasonId: "season-1", episodeNumber: 2, absoluteNumber: 3, episodeType: "regular" },
+		{ id: "ep-3", seasonId: "season-1", episodeNumber: 3, absoluteNumber: 2, episodeType: "regular" },
+		{ id: "ep-4", seasonId: "season-1", episodeNumber: 4, absoluteNumber: 1, episodeType: "regular" },
+	],
+};
+
 describe("computePlaybackProgress", () => {
 	test("movie: derives status from the newest progress row and fills fileProgress", () => {
 		const result = computePlaybackProgress({
@@ -361,5 +389,58 @@ describe("computeSmartPlay display metadata", () => {
 			year: 1995,
 		});
 		expect(result.suggestion?.episodeTitle).toBeUndefined();
+	});
+});
+
+describe("computeSmartPlay episode order", () => {
+	test("airing follows season and episode numbers", () => {
+		const result = computeSmartPlay(animeSeries, { episodeOrder: { mode: "airing", episodeIds: [] } });
+
+		expect(result.suggestion).toMatchObject({ type: "next_episode", mediaFileId: "file-2" });
+	});
+
+	test("dvd follows the stored season and episode numbers", () => {
+		const result = computeSmartPlay(animeSeries, { episodeOrder: { mode: "dvd", episodeIds: [] } });
+
+		expect(result.suggestion).toMatchObject({ type: "next_episode", mediaFileId: "file-2" });
+	});
+
+	test("absolute next up follows absolute number, not season number", () => {
+		const result = computeSmartPlay(animeSeries, { episodeOrder: { mode: "absolute", episodeIds: [] } });
+
+		expect(result.suggestion).toMatchObject({ type: "next_episode", mediaFileId: "file-4" });
+	});
+
+	test("absolute order resumes the next absolute number after the watched one", () => {
+		const result = computeSmartPlay(
+			{
+				...animeSeries,
+				progressRows: [
+					{
+						mediaFileId: "file-4",
+						episodeId: "ep-4",
+						position: 1200,
+						duration: 1200,
+						completed: true,
+						updatedAt: new Date("2026-01-02T00:00:00Z"),
+					},
+				],
+			},
+			{ episodeOrder: { mode: "absolute", episodeIds: [] } },
+		);
+
+		expect(result.suggestion).toMatchObject({ type: "next_episode", mediaFileId: "file-3" });
+	});
+
+	test("manual order decides the next episode after the watched one", () => {
+		const result = computeSmartPlay(animeSeries, { episodeOrder: { mode: "manual", episodeIds: ["ep-1", "ep-4", "ep-2", "ep-3"] } });
+
+		expect(result.suggestion).toMatchObject({ type: "next_episode", mediaFileId: "file-4" });
+	});
+
+	test("an unconfigured absolute-numbered anime keeps its numbering behavior", () => {
+		const result = computeSmartPlay(animeSeries);
+
+		expect(result.suggestion).toMatchObject({ type: "next_episode", mediaFileId: "file-4" });
 	});
 });

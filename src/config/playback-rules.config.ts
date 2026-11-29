@@ -31,3 +31,42 @@ export function normalizeNextUpRules(raw: Readonly<Record<string, unknown>> | Ne
 		rewatchSeriesIds: stringIds(raw.rewatchSeriesIds),
 	};
 }
+
+/** How a profile orders one series' episodes. `dvd` uses the stored season/episode numbers (no separate DVD column exists). */
+export const EPISODE_ORDER_MODES = ["airing", "dvd", "absolute", "manual"] as const;
+export type EpisodeOrderMode = (typeof EPISODE_ORDER_MODES)[number];
+export const DEFAULT_EPISODE_ORDER_MODE: EpisodeOrderMode = "airing";
+
+export interface EpisodeOrdering {
+	mode: EpisodeOrderMode;
+	/** Explicit order for `manual`; empty for the other modes. */
+	episodeIds: string[];
+}
+
+export const DEFAULT_EPISODE_ORDERING: EpisodeOrdering = { mode: DEFAULT_EPISODE_ORDER_MODE, episodeIds: [] };
+
+/** Stored values are untrusted JSON; unknown modes fall back to the default. */
+export function isEpisodeOrderMode(value: unknown): value is EpisodeOrderMode {
+	return typeof value === "string" && (EPISODE_ORDER_MODES as readonly string[]).includes(value);
+}
+
+/** Keeps a clean id list only for manual mode; ids not in the series are ignored when the order is applied. */
+export function normalizeEpisodeOrdering(raw: Readonly<Record<string, unknown>> | EpisodeOrdering): EpisodeOrdering {
+	const mode = isEpisodeOrderMode(raw.mode) ? raw.mode : DEFAULT_EPISODE_ORDER_MODE;
+	if (mode !== "manual") return { mode, episodeIds: [] };
+
+	const seen = new Set<string>();
+	const episodeIds: string[] = [];
+	for (const id of stringIds(raw.episodeIds)) {
+		if (seen.has(id)) continue;
+		seen.add(id);
+		episodeIds.push(id);
+	}
+
+	return { mode, episodeIds };
+}
+
+/** A title without a stored preference keeps its existing numbering-mode behavior. */
+export function defaultOrderingFor(numberingMode?: string | null): EpisodeOrdering {
+	return numberingMode === "absolute" ? { mode: "absolute", episodeIds: [] } : DEFAULT_EPISODE_ORDERING;
+}

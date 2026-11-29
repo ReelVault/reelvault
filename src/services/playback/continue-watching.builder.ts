@@ -1,11 +1,12 @@
 import type { ContinueWatchingItem, ContinueWatchingSortBy, ContinueWatchingSortOrder } from "@reelvault/sdk/common";
-import type { SpecialsPolicy } from "@/config/playback-rules.config";
+import type { EpisodeOrdering, SpecialsPolicy } from "@/config/playback-rules.config";
 import type { ContinueWatchingData } from "@/modules/streaming/streaming.types";
 import { computeProgressPercent } from "@/modules/streaming/utils/playback-position.utils";
 import { groupBy, toMap } from "@/utils/array.utils";
 import { clamp } from "@/utils/math.utils";
+import { orderEpisodes, resolveEpisodeOrdering } from "./episode-order";
 import { isProgressCompleted, latestProgressByEpisode } from "./progress.utils";
-import { compareEpisodes, findMostRecentProgress, nextEpisodeAfter, selectPreferredMediaFile } from "./smart-play.resolver";
+import { findMostRecentProgress, nextEpisodeAfter, selectPreferredMediaFile } from "./smart-play.resolver";
 import { nextUpEpisodes, resolveSpecialsPolicy } from "./specials-policy";
 
 export interface ContinueWatchingSort {
@@ -22,6 +23,7 @@ export interface ContinueWatchingOptions {
 	pinnedIds?: readonly string[] | undefined;
 	includeDismissed?: boolean | undefined;
 	specialsPolicies?: Readonly<Record<string, SpecialsPolicy>> | undefined;
+	episodeOrders?: Readonly<Record<string, EpisodeOrdering>> | undefined;
 }
 
 /** The SDK card now carries both the pin state and the optional dismissal stamp. */
@@ -173,6 +175,7 @@ interface TvCandidateIndexes {
 	seasonById: Map<string, SeasonRow>;
 	episodeProgressMap: ReadonlyMap<string, ProgressRow>;
 	specialsPolicies: Readonly<Record<string, SpecialsPolicy>>;
+	episodeOrders: Readonly<Record<string, EpisodeOrdering>>;
 }
 
 function buildTvCandidate(
@@ -182,7 +185,15 @@ function buildTvCandidate(
 	minPositionSeconds: number,
 	ctx: CandidateContext,
 ): ContinueCandidate | null {
-	const { mediaFilesByMetadataId, seasonsByMetadataId, episodesBySeasonId, seasonById, episodeProgressMap, specialsPolicies } = indexes;
+	const {
+		mediaFilesByMetadataId,
+		seasonsByMetadataId,
+		episodesBySeasonId,
+		seasonById,
+		episodeProgressMap,
+		specialsPolicies,
+		episodeOrders,
+	} = indexes;
 	const metaFiles = mediaFilesByMetadataId.get(metadataId) ?? [];
 	const metaSeasons = seasonsByMetadataId.get(metadataId) ?? [];
 	const metaEpisodes = nextUpEpisodes(
@@ -191,11 +202,12 @@ function buildTvCandidate(
 	);
 	const filesByEpisodeId = groupBy(metaFiles, (file) => file.episodeId);
 
-	const playableEpisodes = metaEpisodes
-		.filter((ep) => filesByEpisodeId.has(ep.id))
-		.map((ep) => ({ ...ep, seasonNumber: seasonById.get(ep.seasonId)?.seasonNumber ?? 0 }));
-	const useAbsolute = meta.numberingMode === "absolute";
-	playableEpisodes.sort((a, b) => compareEpisodes(a, b, useAbsolute));
+	const playableEpisodes = orderEpisodes(
+		metaEpisodes
+			.filter((ep) => filesByEpisodeId.has(ep.id))
+			.map((ep) => ({ ...ep, seasonNumber: seasonById.get(ep.seasonId)?.seasonNumber ?? 0 })),
+		resolveEpisodeOrdering(episodeOrders, metadataId, meta.numberingMode),
+	);
 
 	if (playableEpisodes.length === 0) return null;
 
@@ -288,7 +300,7 @@ export function buildContinueWatching(
 	options: ContinueWatchingOptions = {},
 ): ContinueWatchingCard[] {
 	const { progressRows, metadataList, mediaFiles, seasons, episodes, backdrops } = data;
-	const { sort, pinnedIds, includeDismissed = false, specialsPolicies = {} } = options;
+	const { sort, pinnedIds, includeDismissed = false, specialsPolicies = {}, episodeOrders = {} } = options;
 
 	if (progressRows.length === 0) {
 		return [];
@@ -336,7 +348,7 @@ export function buildContinueWatching(
 		const tvCandidateResult = buildTvCandidate(
 			meta,
 			metadataId,
-			{ mediaFilesByMetadataId, seasonsByMetadataId, episodesBySeasonId, seasonById, episodeProgressMap, specialsPolicies },
+			{ mediaFilesByMetadataId, seasonsByMetadataId, episodesBySeasonId, seasonById, episodeProgressMap, specialsPolicies, episodeOrders },
 			minPositionSeconds,
 			ctx,
 		);

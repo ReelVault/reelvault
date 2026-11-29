@@ -1,7 +1,7 @@
 import type { MetadataType, PlaybackDecision, SmartPlaySuggestionSchema } from "@reelvault/sdk/common";
 import type { Static } from "@sinclair/typebox";
 import type { Subprocess } from "bun";
-import type { NextUpRules, SpecialsPolicy } from "@/config/playback-rules.config";
+import type { EpisodeOrdering, NextUpRules, SpecialsPolicy } from "@/config/playback-rules.config";
 import type { NetworkQualityProfile } from "./decisions/quality-profile.resolver";
 import type { SessionAccessInfo } from "./runtime/session-state/session.store";
 
@@ -82,6 +82,7 @@ export interface SmartPlayOptions {
 	metadataId?: string | undefined;
 	specialsPolicy?: SpecialsPolicy | undefined;
 	nextUpRules?: NextUpRules | undefined;
+	episodeOrder?: EpisodeOrdering | undefined;
 	/** Injected so age-limit boundaries can be tested with literal dates. */
 	now?: Date | undefined;
 }

@@ -163,6 +163,37 @@ export async function countSpecialEpisodes(metadataId: string): Promise<number> 
 	return rows.length;
 }
 
+/** Every episode of a series with the numbers needed to validate and order it. */
+export async function findEpisodeOrderRows(metadataId: string): Promise<{
+	numberingMode: string | null;
+	rows: Array<{
+		id: string;
+		seasonId: string;
+		seasonNumber: number;
+		episodeNumber: number;
+		absoluteNumber: number | null;
+	}>;
+}> {
+	const client = databaseFactory.getClient();
+	const [metadataRows, episodeRows] = await Promise.all([
+		client.select({ numberingMode: schema.metadata.numberingMode }).from(schema.metadata).where(eq(schema.metadata.id, metadataId)),
+		client
+			.select({
+				id: schema.episodes.id,
+				seasonId: schema.episodes.seasonId,
+				seasonNumber: schema.seasons.seasonNumber,
+				episodeNumber: schema.episodes.episodeNumber,
+				absoluteNumber: schema.episodes.absoluteNumber,
+			})
+			.from(schema.episodes)
+			.innerJoin(schema.seasons, eq(schema.seasons.id, schema.episodes.seasonId))
+			.where(eq(schema.seasons.metadataId, metadataId))
+			.orderBy(schema.seasons.seasonNumber, schema.episodes.episodeNumber),
+	]);
+
+	return { numberingMode: metadataRows[0]?.numberingMode ?? null, rows: episodeRows };
+}
+
 /**
  * Smart-play source data of one title: its media files, the profile's progress, the
  * title row (type + numbering mode) and, for series, the seasons and episodes — all

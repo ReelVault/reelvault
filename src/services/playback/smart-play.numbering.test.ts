@@ -19,10 +19,16 @@ describe("next episode order follows the show's numbering", () => {
 	const current = { id: "ep-b", seasonId: "s-1" };
 
 	test("a seasonal show continues with the episode after it in season order", () => {
-		expect(selectNextEpisodeFileInSeries(episodes, seasons, mediaFiles, current, "seasonal")).toBe("f-c");
+		expect(selectNextEpisodeFileInSeries(episodes, seasons, mediaFiles, current, { mode: "airing", episodeIds: [] })).toBe("f-c");
 	});
 
 	test("an absolute-numbered show has no later episode once its last absolute number is reached", () => {
-		expect(selectNextEpisodeFileInSeries(episodes, seasons, mediaFiles, current, "absolute")).toBeNull();
+		expect(selectNextEpisodeFileInSeries(episodes, seasons, mediaFiles, current, { mode: "absolute", episodeIds: [] })).toBeNull();
+	});
+
+	test("a manual order picks the episode placed after the current one", () => {
+		const ordering = { mode: "manual" as const, episodeIds: ["ep-b", "ep-a", "ep-c"] };
+
+		expect(selectNextEpisodeFileInSeries(episodes, seasons, mediaFiles, current, ordering)).toBe("f-a");
 	});
 });

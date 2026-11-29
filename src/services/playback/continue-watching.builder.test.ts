@@ -294,6 +294,58 @@ describe("continue watching builder: absolute numbering", () => {
 	});
 });
 
+describe("continue watching builder: manual episode order", () => {
+	const data = createData({
+		progressRows: [
+			{
+				mediaFileId: "file-1",
+				metadataId: "meta-1",
+				movieId: null,
+				episodeId: "ep-1",
+				position: 1200,
+				duration: 1200,
+				completed: true,
+				audioStreamIndex: null,
+				subtitleId: null,
+				updatedAt: new Date("2026-01-02T00:00:00Z"),
+			},
+		],
+		metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
+		mediaFiles: ["ep-1", "ep-2", "ep-3"].map((episodeId) => ({
+			id: `file-${episodeId.slice(-1)}`,
+			metadataId: "meta-1",
+			movieId: null,
+			episodeId,
+			duration: 1200,
+			isDefault: true,
+			updatedAt: new Date("2026-01-01T00:00:00Z"),
+		})),
+		seasons: [{ id: "season-1", metadataId: "meta-1", seasonNumber: 1 }],
+		episodes: ["ep-1", "ep-2", "ep-3"].map((id) => ({
+			id,
+			seasonId: "season-1",
+			episodeNumber: Number(id.at(-1)),
+			absoluteNumber: null,
+			title: `Episode ${id.at(-1)}`,
+			episodeType: "regular",
+		})),
+	});
+
+	test("uses airing order without a stored order", () => {
+		const items = buildContinueWatching(data, 12);
+
+		expect(items[0]).toMatchObject({ mediaFileId: "file-2", episode: { title: "Episode 2" } });
+	});
+
+	test("recommends the episode the profile placed after the completed one", () => {
+		const items = buildContinueWatching(data, 12, 0, {
+			episodeOrders: { "meta-1": { mode: "manual", episodeIds: ["ep-1", "ep-3", "ep-2"] } },
+		});
+
+		expect(items[0]).toMatchObject({ mediaFileId: "file-3", episode: { title: "Episode 3" } });
+	});
+});
+
 describe("continue watching builder: next episode after completion", () => {
 	test("recommends the next episode when the active one is completed", () => {
 		const items = buildContinueWatching(

@@ -1,5 +1,11 @@
 import type { MetadataPlaybackProgress, PlaybackProgressItem } from "@reelvault/sdk/common";
-import { DEFAULT_NEXT_UP_RULES, DEFAULT_SPECIALS_POLICY, type SpecialsPolicy } from "@/config/playback-rules.config";
+import {
+	DEFAULT_NEXT_UP_RULES,
+	DEFAULT_SPECIALS_POLICY,
+	defaultOrderingFor,
+	type EpisodeOrdering,
+	type SpecialsPolicy,
+} from "@/config/playback-rules.config";
 import type {
 	PlaybackProgressComputeData,
 	SmartPlay,
@@ -8,6 +14,7 @@ import type {
 	SmartPlaySuggestion,
 } from "@/modules/streaming/streaming.types";
 import { groupBy, toMap } from "@/utils/array.utils";
+import { orderEpisodes } from "./episode-order";
 import { isNextUpRejected, selectNextUpProgress } from "./next-up-rules.policy";
 import { getPlaybackItemStatus } from "./playback-status.reader";
 import { selectEpisodeSmartPlay, selectMovieSmartPlay, smartPlayDisplayByFileId, withSmartPlayDisplay } from "./smart-play.resolver";
@@ -115,6 +122,7 @@ export function computeSmartPlay(data: SmartPlayComputeData, options: SmartPlayO
 	const numberingMode = metadata.numberingMode ?? null;
 	const policy = options.specialsPolicy ?? DEFAULT_SPECIALS_POLICY;
 	const rules = options.nextUpRules ?? DEFAULT_NEXT_UP_RULES;
+	const ordering = options.episodeOrder ?? defaultOrderingFor(numberingMode);
 	const specialsCount = countSpecials(episodes);
 	if (options.metadataId && metadata.type === "tv_show" && isNextUpRejected(rules, options.metadataId)) {
 		return { suggestion: null, specialsCount };
@@ -159,7 +167,7 @@ export function computeSmartPlay(data: SmartPlayComputeData, options: SmartPlayO
 		if (item.completed && item.episodeId) everWatchedIds.add(item.episodeId);
 	}
 
-	const episodeSmartInput = episodeSmartInputOf(episodes, seasons, policy);
+	const episodeSmartInput = episodeSmartInputOf(episodes, seasons, policy, ordering);
 	const allEpisodesWatched = episodeSmartInput.length > 0 && episodeSmartInput.every((episode) => everWatchedIds.has(episode.id));
 	const nextUpProgress = selectNextUpProgress({
 		rules,
@@ -174,7 +182,7 @@ export function computeSmartPlay(data: SmartPlayComputeData, options: SmartPlayO
 	}
 
 	return {
-		...labelled(selectEpisodeSmartPlay(episodeSmartInput, normalizedMediaFiles, watchedEpisodeIds, nextUpProgress, numberingMode)),
+		...labelled(selectEpisodeSmartPlay(episodeSmartInput, normalizedMediaFiles, watchedEpisodeIds, nextUpProgress, ordering)),
 		specialsCount,
 	};
 }
@@ -184,6 +192,7 @@ function episodeSmartInputOf(
 	episodes: SmartPlayComputeData["episodes"],
 	seasons: NonNullable<SmartPlayComputeData["seasons"]>,
 	policy: SpecialsPolicy,
+	ordering: EpisodeOrdering,
 ): Array<{ id: string; seasonNumber: number; episodeNumber: number; absoluteNumber: number | null }> {
 	const seasonNumberById = toMap(
 		seasons,
@@ -206,5 +215,5 @@ function episodeSmartInputOf(
 		});
 	}
 
-	return input;
+	return orderEpisodes(input, ordering);
 }

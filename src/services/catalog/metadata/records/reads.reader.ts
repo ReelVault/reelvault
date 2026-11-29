@@ -14,7 +14,7 @@ import type {
 	SeasonWithEpisodes,
 	SelectFields,
 } from "@reelvault/sdk/common";
-import { DEFAULT_NEXT_UP_RULES, type NextUpRules, type SpecialsPolicy } from "@/config/playback-rules.config";
+import { DEFAULT_NEXT_UP_RULES, type EpisodeOrdering, type NextUpRules, type SpecialsPolicy } from "@/config/playback-rules.config";
 import type { SmartPlay } from "@/modules/streaming/streaming.types";
 import { episodesRepository } from "@/repositories/episodes.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
@@ -30,6 +30,7 @@ import { watchedHistoryRepository } from "@/repositories/watched-history.reposit
 import { watchlistRepository } from "@/repositories/watchlist.repository";
 import { metadataActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
+import { orderEpisodes, resolveEpisodeOrdering } from "@/services/playback/episode-order";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
 import { countSpecials, listedEpisodes, resolveSpecialsPolicy } from "@/services/playback/specials-policy";
 import { groupBy } from "@/utils/array.utils";
@@ -271,13 +272,16 @@ export async function getDetailsView(
 
 		let policies: Record<string, SpecialsPolicy> = {};
 		let rules: NextUpRules = DEFAULT_NEXT_UP_RULES;
+		let episodeOrders: Record<string, EpisodeOrdering> = {};
 		if (profileId) {
-			[policies, rules] = await Promise.all([
+			[policies, rules, episodeOrders] = await Promise.all([
 				profilePreferencesRepository.getSeriesSpecialsPolicies({ profileId }),
 				profilePreferencesRepository.getNextUpRules({ profileId }),
+				profilePreferencesRepository.getSeriesEpisodeOrders({ profileId }),
 			]);
 		}
 		const specialsPolicy = resolveSpecialsPolicy(policies, metadataId);
+		const episodeOrder = resolveEpisodeOrdering(episodeOrders, metadataId, metadata.numberingMode);
 		const [seasonsResult, episodesResult, mediaFilesResult, inWatchlist, ratingRecord, isWatchedRecord, progressRows] = await Promise.all([
 			isTv ? seasonsRepository.findByMetadataId(metadataId) : Promise.resolve([]),
 			isTv ? episodesRepository.findByMetadataIdProjected(metadataId) : Promise.resolve([]),
@@ -300,7 +304,7 @@ export async function getDetailsView(
 		const episodesBySeason = groupBy(enrichedEpisodes, (ep) => ep.seasonId);
 		const seasonsWithEpisodes: SeasonWithEpisodes[] = seasonsResult.map((season) => ({
 			...season,
-			episodes: episodesBySeason.get(season.id) ?? [],
+			episodes: orderEpisodes(episodesBySeason.get(season.id) ?? [], episodeOrder),
 		}));
 
 		let progress: MetadataPlaybackProgress | null = null;
@@ -323,7 +327,7 @@ export async function getDetailsView(
 					seasons: seasonsResult,
 					episodes: episodesResult,
 				},
-				{ metadataId, specialsPolicy, nextUpRules: rules },
+				{ metadataId, specialsPolicy, nextUpRules: rules, episodeOrder },
 			);
 		}
 

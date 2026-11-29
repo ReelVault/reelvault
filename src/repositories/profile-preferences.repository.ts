@@ -1,10 +1,13 @@
 import type { ProfilePreferences, UpdateProfilePreferences } from "@reelvault/sdk/common";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import {
+	DEFAULT_EPISODE_ORDER_MODE,
 	DEFAULT_NEXT_UP_RULES,
 	DEFAULT_SPECIALS_POLICY,
+	type EpisodeOrdering,
 	isSpecialsPolicy,
 	type NextUpRules,
+	normalizeEpisodeOrdering,
 	normalizeNextUpRules,
 	type SpecialsPolicy,
 } from "@/config/playback-rules.config";
@@ -24,6 +27,7 @@ import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access
 import { unique } from "@/utils/array.utils";
 import { safeParseJson } from "@/utils/json.utils";
 import { MemoryCache } from "@/utils/memory.cache";
+import { isRecord } from "@/utils/type.utils";
 
 const preferences = defineTableAccess("profilePreferenceOverrides", { primaryKeyColumn: "profileId" });
 
@@ -31,8 +35,9 @@ const preferences = defineTableAccess("profilePreferenceOverrides", { primaryKey
 const CONTINUE_WATCHING_PINS_KEY = "continueWatchingPins";
 const continueWatchingPinsCodec = createValueCodecs().stringArray();
 
-/** Per-series specials policies and Next Up rules live beside the pins, outside the published preference contract. */
+/** Per-series specials policies, episode orders and Next Up rules live beside the pins, outside the published preference contract. */
 const SERIES_SPECIALS_POLICIES_KEY = "seriesSpecialsPolicies";
+const SERIES_EPISODE_ORDERS_KEY = "seriesEpisodeOrders";
 const NEXT_UP_RULES_KEY = "nextUpRules";
 
 const OVERRIDES_CACHE_TTL_MS = 5 * MINUTE;
@@ -180,6 +185,41 @@ export class ProfilePreferencesRepository {
 		await this.writeJsonObject(profileId, SERIES_SPECIALS_POLICIES_KEY, policies);
 
 		return policies;
+	}
+
+	/** Effective episode ordering of every series this profile has configured explicitly. */
+	async getSeriesEpisodeOrders({ profileId }: { profileId: string }): Promise<Record<string, EpisodeOrdering>> {
+		const raw = await this.readJsonObject(profileId, SERIES_EPISODE_ORDERS_KEY);
+		const orders: Record<string, EpisodeOrdering> = {};
+		for (const [metadataId, value] of Object.entries(raw)) {
+			if (isRecord(value)) orders[metadataId] = normalizeEpisodeOrdering(value);
+		}
+
+		return orders;
+	}
+
+	/** Stores one series order; a default airing order removes the entry so future defaults still apply. */
+	async setSeriesEpisodeOrder({
+		profileId,
+		metadataId,
+		ordering,
+	}: {
+		profileId: string;
+		metadataId: string;
+		ordering: EpisodeOrdering;
+	}): Promise<Record<string, EpisodeOrdering>> {
+		const stored = await this.getSeriesEpisodeOrders({ profileId });
+		const orders: Record<string, EpisodeOrdering> = {};
+		for (const [id, value] of Object.entries(stored)) {
+			if (id !== metadataId) orders[id] = value;
+		}
+
+		const effective = normalizeEpisodeOrdering(ordering);
+		if (effective.mode !== DEFAULT_EPISODE_ORDER_MODE || effective.episodeIds.length > 0) orders[metadataId] = effective;
+
+		await this.writeJsonObject(profileId, SERIES_EPISODE_ORDERS_KEY, orders);
+
+		return orders;
 	}
 
 	/** Effective Next Up rules of this profile; the stored JSON is validated field by field. */

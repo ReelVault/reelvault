@@ -46,6 +46,8 @@ import {
 import { continueWatchingQuerySchema, continueWatchingResponseSchema } from "@/api/schemas/continue-watching.schema";
 import { MediaFileIdParams, MetadataIdParams } from "@/api/schemas/route-params.schema";
 import {
+	EpisodeOrderBodySchema,
+	SeriesEpisodeOrderResponseSchema,
 	SeriesSpecialsResponseSchema,
 	SmartPlayWithSpecialsResponseSchema,
 	SpecialsPolicySchema,
@@ -86,6 +88,8 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		"me.playback-suggestions.batch.response": BatchSmartPlayResponseSchema,
 		"me.playback-suggestions.response": SmartPlayWithSpecialsResponseSchema,
 		"me.series-specials.response": SeriesSpecialsResponseSchema,
+		"me.series-order.body": EpisodeOrderBodySchema,
+		"me.series-order.response": SeriesEpisodeOrderResponseSchema,
 		"me.watchlist.toggle.body": CreateWatchlistSchema,
 		"me.watchlist.toggle.response": t.Object({ added: t.Boolean() }),
 		"me.watchlist.bulk.body": WatchlistBulkBodySchema,
@@ -271,6 +275,33 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			detail: {
 				description:
 					"Set how the active profile shows a series' specials: `separate` (default), `seasonZero` or `hidden`. Returns the effective policy and specials count.",
+			},
+		},
+	)
+	.get(
+		"/series-preferences/:metadataId/order",
+		async ({ params, profile }) => await seriesPreferencesService.getOrderSettings(params.metadataId, requireProfileId(profile)),
+		{
+			params: MetadataIdParams,
+			response: { ...ROUTE_ERRORS.AUTH, 200: "me.series-order.response" },
+			detail: { description: "Get the active profile's effective episode order for one series." },
+		},
+	)
+	.put(
+		"/series-preferences/:metadataId/order",
+		async ({ params, body, profile }) =>
+			await seriesPreferencesService.setEpisodeOrder(
+				params.metadataId,
+				{ mode: body.mode, episodeIds: body.episodeIds ?? [] },
+				requireProfileId(profile),
+			),
+		{
+			params: MetadataIdParams,
+			body: "me.series-order.body",
+			response: { ...ROUTE_ERRORS.AUTH, 200: "me.series-order.response" },
+			detail: {
+				description:
+					"Set the active profile's episode order: `airing` (default), `dvd`, `absolute` or `manual` with an explicit `episodeIds` list. Returns the effective order.",
 			},
 		},
 	)
