@@ -7,6 +7,7 @@ import { realtimeService } from "@/modules/realtime/realtime.service";
 import { scannerService } from "@/modules/scanner/scanner.service";
 import { librariesRepository } from "@/repositories/libraries.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
+import { scanBlockedPathsRepository } from "@/repositories/scan-blocked-paths.repository";
 import { scanFindingsRepository } from "@/repositories/scan-findings.repository";
 import { type ScanCheckpoint, scanStateRepository } from "@/repositories/scan-state.repository";
 import { EMPTY_SCAN_PROGRESS, type ScanProgress } from "@/repositories/worker-operation/scan-progress.types";
@@ -91,6 +92,8 @@ export interface LibraryScanTaskDependencies {
 	deleteCheckpoint(libraryId: string): Promise<void>;
 	/** Drops findings for files inside the scanned roots that this scan no longer sees. */
 	pruneScanFindings?(libraryId: string, scannedFilePaths: readonly string[], scannedRoots: readonly string[]): Promise<void>;
+	/** Removes curator-blocked paths from the files a scan would ingest. */
+	filterBlockedPaths?(libraryId: string, filePaths: readonly string[]): Promise<string[]>;
 	/** Persists the phase and counters on the scan's worker operation. */
 	updateScanProgress(operationId: string, progress: ScanProgress): Promise<void>;
 	/** Files currently recorded as un-ingestable for this library — the scan's failed count. */
@@ -120,6 +123,7 @@ const defaultDependencies: LibraryScanTaskDependencies = {
 	deleteCheckpoint: (libraryId) => scanStateRepository.delete(libraryId),
 	pruneScanFindings: (libraryId, scannedFilePaths, scannedRoots) =>
 		scanFindingsRepository.pruneStale(libraryId, scannedFilePaths, scannedRoots),
+	filterBlockedPaths: (libraryId, filePaths) => scanBlockedPathsRepository.filterUnblocked(libraryId, filePaths),
 	updateScanProgress: (operationId, progress) => workerOperationRepository.writeScanProgress(operationId, progress),
 	countFailedFiles: (libraryId) => Promise.resolve(scanFindingsRepository.listWithCounts(libraryId).counts.active),
 };
@@ -170,6 +174,8 @@ interface ScanEnqueueState {
 	pathsSignature: string;
 	scannedFiles: number;
 	filePaths: string[];
+	/** Full scans ingest every discovered path, minus the curator's blocks. */
+	ingestFilePaths: string[];
 	newFilePaths: string[];
 	changedMediaFileIds: string[];
 	unchangedFilePaths: string[];
@@ -237,6 +243,14 @@ async function resolveScanWorkload(
 
 	const scanResult = await dependencies.scanPaths(data.libraryId, libraryType, pathsToScan, context.signal);
 	context.signal?.throwIfAborted();
+	let ingestFilePaths = scanResult.filePaths;
+	let newFilePaths = scanResult.newFilePaths;
+	if (dependencies.filterBlockedPaths) {
+		[ingestFilePaths, newFilePaths] = await Promise.all([
+			dependencies.filterBlockedPaths(data.libraryId, scanResult.filePaths),
+			dependencies.filterBlockedPaths(data.libraryId, scanResult.newFilePaths),
+		]);
+	}
 	// awaits: sequential — findings are pruned before the checkpoint is saved
 	await dependencies.pruneScanFindings?.(data.libraryId, scanResult.filePaths, pathsToScan);
 	const failedFiles = await dependencies.countFailedFiles(data.libraryId);
@@ -255,14 +269,14 @@ async function resolveScanWorkload(
 	await dependencies.saveCheckpoint(data.libraryId, {
 		pathsSignature,
 		scannedFiles: scanResult.filePaths.length,
-		newFilePaths: scanResult.newFilePaths,
+		newFilePaths,
 		changedMediaFileIds: scanResult.changedMediaFileIds,
 		ingestCursor: 0,
 		refreshCursor: 0,
 	});
 	// Workload is now known — re-arm the stall guard for the enqueue phase.
 	context.extendTimeout?.(
-		ENQUEUE_TIMEOUT_FLOOR_MS + (scanResult.newFilePaths.length + scanResult.changedMediaFileIds.length) * ENQUEUE_TIMEOUT_PER_ITEM_MS,
+		ENQUEUE_TIMEOUT_FLOOR_MS + (newFilePaths.length + scanResult.changedMediaFileIds.length) * ENQUEUE_TIMEOUT_PER_ITEM_MS,
 	);
 
 	return {
@@ -270,7 +284,8 @@ async function resolveScanWorkload(
 		pathsSignature,
 		scannedFiles: totalFiles,
 		filePaths: scanResult.filePaths,
-		newFilePaths: scanResult.newFilePaths,
+		ingestFilePaths,
+		newFilePaths,
 		changedMediaFileIds: scanResult.changedMediaFileIds,
 		unchangedFilePaths: scanResult.unchangedFilePaths,
 		removedFilePaths: scanResult.removedFilePaths,
@@ -430,7 +445,7 @@ async function runScanLibraryTask(
 		// A full scan re-probes every discovered file; an incremental scan relies on
 		// the size/mtime diff and re-probes only new and changed files.
 		const isFull = mode === "full";
-		const ingestTargets = isFull ? state.filePaths : state.newFilePaths;
+		const ingestTargets = isFull ? state.ingestFilePaths : state.newFilePaths;
 		const refreshTargets = isFull ? [] : state.changedMediaFileIds;
 		state.progressTotal = ingestTargets.length + refreshTargets.length;
 		// awaits: sequential — the enqueue steps run in order; the digest is reported only after the checkpoint is cleared

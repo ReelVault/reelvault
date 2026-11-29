@@ -1,11 +1,12 @@
 import type { ScanFindingStatus } from "@reelvault/sdk/common";
-import { and, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import type { ScanFindingReason } from "@/integrations/drizzle-orm/constants/scan-findings.constants";
 import { type DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
+import { isBlockedPath, scanBlockedPathsRepository } from "@/repositories/scan-blocked-paths.repository";
 import { isSubpath } from "@/utils/path.utils";
 
 const scanFindingsAccess = defineTableAccess("scanFindings", { primaryKeyColumn: "libraryId" });
@@ -21,6 +22,22 @@ export interface ScanFindingItem {
 	filePath: string;
 	fileName: string;
 	reason: ScanFindingReason;
+}
+
+export interface CurationFindingsQuery {
+	libraryId?: string | undefined;
+	status?: "active" | "ignored" | "all" | undefined;
+	reason?: ScanFindingReason | undefined;
+	q?: string | undefined;
+	blocked?: boolean | undefined;
+	page: number;
+	limit: number;
+}
+
+export interface CurationFindingItem extends ScanFindingItem {
+	libraryId: string;
+	status: "active" | "ignored";
+	blocked: boolean;
 }
 
 export class ScanFindingsRepository {
@@ -140,6 +157,66 @@ export class ScanFindingsRepository {
 		}
 
 		return { items, counts: { active, ignored }, libraryExists };
+	}
+
+	/**
+	 * Curator list: server-side paging, status/reason/library filters and a
+	 * substring search over the path and name. `blocked` is a correlated probe
+	 * on the blocked-path table, so filtering never loads the whole block list.
+	 */
+	async findCurationPage(query: CurationFindingsQuery): Promise<{ data: CurationFindingItem[]; total: number }> {
+		const conditions: SQL[] = [];
+		if (query.libraryId) conditions.push(eq(this.table.libraryId, query.libraryId));
+		if (query.status === "active") conditions.push(isNull(this.table.ignoredAt));
+		else if (query.status === "ignored") conditions.push(isNotNull(this.table.ignoredAt));
+		if (query.reason) conditions.push(eq(this.table.reason, query.reason));
+		if (query.q) {
+			conditions.push(
+				sql`(instr(lower(${this.table.fileName}), lower(${query.q})) > 0 OR instr(lower(${this.table.filePath}), lower(${query.q})) > 0)`,
+			);
+		}
+
+		const blocked = sql`exists (select 1 from ${schema.scanBlockedPaths} where ${schema.scanBlockedPaths.libraryId} = ${this.table.libraryId} and (${schema.scanBlockedPaths.path} = ${this.table.filePath} or instr(${this.table.filePath}, ${schema.scanBlockedPaths.path} || '/') = 1))`;
+		if (query.blocked === true) conditions.push(blocked);
+		if (query.blocked === false) conditions.push(sql`not ${blocked}`);
+
+		const where = conditions.length > 0 ? and(...conditions) : undefined;
+		const client = this.database.getClient();
+		const [rows, total] = await Promise.all([
+			client
+				.select({
+					libraryId: this.table.libraryId,
+					filePath: this.table.filePath,
+					fileName: this.table.fileName,
+					reason: this.table.reason,
+					ignored: this.table.ignoredAt,
+				})
+				.from(this.table)
+				.where(where)
+				.orderBy(this.table.libraryId, this.table.filePath)
+				.limit(query.limit)
+				.offset((query.page - 1) * query.limit),
+			client.$count(this.table, where),
+		]);
+
+		const blockedByLibrary = new Map<string, string[]>();
+		await Promise.all(
+			[...new Set(rows.map((row) => row.libraryId))].map(async (libraryId) => {
+				blockedByLibrary.set(libraryId, await scanBlockedPathsRepository.list(libraryId));
+			}),
+		);
+
+		return {
+			data: rows.map((row) => ({
+				libraryId: row.libraryId,
+				filePath: row.filePath,
+				fileName: row.fileName,
+				reason: row.reason,
+				status: row.ignored === null ? "active" : "ignored",
+				blocked: isBlockedPath(row.filePath, blockedByLibrary.get(row.libraryId) ?? []),
+			})),
+			total,
+		};
 	}
 
 	async findByPath(libraryId: string, filePath: string): Promise<ScanFindingItem | null> {

@@ -4,6 +4,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { LIBRARY_SCAN_PRIORITY } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { scanBlockedPathsRepository } from "@/repositories/scan-blocked-paths.repository";
 import type { ScanCheckpoint } from "@/repositories/scan-state.repository";
 import type { ScanProgress } from "@/repositories/worker-operation/scan-progress.types";
 import { setWorkerRuntime } from "@/workers/core/worker.runtime";
@@ -103,6 +104,7 @@ function createHarness(options?: {
 
 			return Promise.resolve();
 		},
+		filterBlockedPaths: (libraryId, paths) => scanBlockedPathsRepository.filterUnblocked(libraryId, paths),
 		countFailedFiles: () => Promise.resolve(options?.failedFileCount ?? 0),
 	};
 
@@ -135,6 +137,23 @@ describe("library scan queue priority", () => {
 });
 
 describe("library scan application task", () => {
+	test("skips curator-blocked paths before enqueueing ingest", async () => {
+		const { dependencies, ingested } = createHarness({
+			scanResult: {
+				filePaths: ["/media/blocked/a.mkv", "/media/keep.mkv"],
+				newFilePaths: ["/media/blocked/a.mkv", "/media/keep.mkv"],
+				changedMediaFileIds: [],
+				removedFilePaths: [],
+			},
+		});
+		await db.client().insert(schema.libraries).values({ id: "library-1", name: "Movies", type: "movies" });
+		await db.client().insert(schema.scanBlockedPaths).values({ libraryId: "library-1", path: "/media/blocked" });
+
+		await scanLibraryTask({ libraryId: "library-1", paths: ["/media"] }, { correlationId: "scan-blocked" }, dependencies);
+
+		expect(ingested).toEqual(["/media/keep.mkv"]);
+	});
+
 	test("keeps scan orchestration independent from worker runtime", async () => {
 		const { dependencies, events } = createHarness();
 

@@ -38,6 +38,15 @@ CREATE TABLE `playback_events` (
 	CONSTRAINT "playback_events_kind_check" CHECK("event_kind" in ('start', 'pause', 'resume', 'stop', 'complete'))
 );
 --> statement-breakpoint
+CREATE TABLE `scan_blocked_paths` (
+	`library_id` text NOT NULL,
+	`path` text NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `scan_blocked_paths_pk` PRIMARY KEY(`library_id`, `path`),
+	CONSTRAINT `fk_scan_blocked_paths_library_id_libraries_id_fk` FOREIGN KEY (`library_id`) REFERENCES `libraries`(`id`) ON DELETE CASCADE
+);
+--> statement-breakpoint
 ALTER TABLE `media_file_audio_streams` ADD `is_visual_impaired` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `media_file_video_streams` ADD `color_range` text;--> statement-breakpoint
 ALTER TABLE `metadata` ADD `content_rating` text;--> statement-breakpoint
@@ -77,6 +86,7 @@ CREATE INDEX `playback_events_media_file_idx` ON `playback_events` (`media_file_
 CREATE INDEX `playback_events_created_idx` ON `playback_events` (`created_at`);--> statement-breakpoint
 CREATE UNIQUE INDEX `playback_events_session_terminal_uidx` ON `playback_events` (`session_id`) WHERE "playback_events"."event_kind" in ('stop', 'complete');--> statement-breakpoint
 CREATE INDEX `playback_progress_profile_completed_media_idx` ON `playback_progress` (`profile_id`,`completed`,`media_file_id`);--> statement-breakpoint
+CREATE INDEX `scan_blocked_paths_library_path_idx` ON `scan_blocked_paths` (`library_id`,`path`);--> statement-breakpoint
 CREATE INDEX `subtitles_language_media_file_idx` ON `subtitles` (`language`,`media_file_id`);--> statement-breakpoint
 CREATE INDEX `user_ratings_metadata_profile_rating_idx` ON `user_ratings` (`metadata_id`,`profile_id`,`rating`);--> statement-breakpoint
 CREATE UNIQUE INDEX `history_profile_media_day_manual_uidx` ON `watched_history` (`profile_id`,`media_file_id`,date("watched_at", 'unixepoch')) WHERE "watched_history"."is_manual" = 1 AND "watched_history"."media_file_id" IS NOT NULL;

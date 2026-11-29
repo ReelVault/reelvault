@@ -34,6 +34,7 @@ import * as profileStreamPrefs from "./schemas/profile-stream-prefs.schema";
 import * as profiles from "./schemas/profiles.schema";
 import * as providers from "./schemas/providers.schema";
 import * as resourceMetrics from "./schemas/resource-metrics.schema";
+import * as scanBlockedPaths from "./schemas/scan-blocked-paths.schema";
 import * as scanFindings from "./schemas/scan-findings.schema";
 import * as scanState from "./schemas/scan-state.schema";
 import * as seasons from "./schemas/seasons.schema";
@@ -90,6 +91,7 @@ export const schema = {
 	...worker,
 	...workerOperations,
 	...workerSchedules,
+	...scanBlockedPaths,
 	...scanFindings,
 	...scanState,
 	...seasons,

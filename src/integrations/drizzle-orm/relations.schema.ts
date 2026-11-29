@@ -74,6 +74,7 @@ function relationsGroupOne(r: RelationsHelpers) {
 			mediaFiles: r.many.mediaFiles(),
 			mediaStats: r.one.libraryMediaStats(),
 			providerSettings: r.many.libraryProviderSettings(),
+			scanBlockedPaths: r.many.scanBlockedPaths(),
 			scanFindings: r.many.scanFindings(),
 			scanState: r.one.scanState(),
 		},
@@ -85,6 +86,9 @@ function relationsGroupOne(r: RelationsHelpers) {
 		},
 		libraryProviderSettings: {
 			library: r.one.libraries({ from: r.libraryProviderSettings.libraryId, to: r.libraries.id }),
+		},
+		scanBlockedPaths: {
+			library: r.one.libraries({ from: r.scanBlockedPaths.libraryId, to: r.libraries.id }),
 		},
 		scanFindings: {
 			library: r.one.libraries({ from: r.scanFindings.libraryId, to: r.libraries.id }),
