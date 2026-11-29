@@ -8,12 +8,15 @@ import { profilesRepository } from "@/repositories/profiles.repository";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import {
 	insertEpisodes,
+	insertGenres,
 	insertLibraries,
 	insertMediaFiles,
 	insertMetadata,
+	insertPlaybackProgress,
 	insertProfiles,
 	insertSeasons,
 	insertUsers,
+	insertWatchedHistory,
 } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { discoverRoutes } from "./discover.routes";
@@ -42,6 +45,12 @@ interface PageBody {
 	code?: string;
 }
 
+interface PickBody extends Card {
+	reason?: string;
+	source?: string;
+	code?: string;
+}
+
 const app = new Elysia({ prefix: "/v1" }).use(domainErrorsMiddleware).use(discoverRoutes);
 const db = useTestDatabase();
 const stubs: Array<{ restore(): void }> = [];
@@ -50,31 +59,43 @@ function signIn(userId = "user-1"): void {
 	stubs.push(stubSignedInSession(userId));
 }
 
-async function get(path: string): Promise<{ status: number; body: PageBody }> {
+async function get(path: string, profileId = "profile-1"): Promise<{ status: number; body: PageBody }> {
 	const response = await app.handle(
-		new Request(`http://localhost${path}`, { headers: { authorization: "Bearer test", "x-profile-id": "profile-1" } }),
+		new Request(`http://localhost${path}`, { headers: { authorization: "Bearer test", "x-profile-id": profileId } }),
 	);
 
 	return { status: response.status, body: (await response.json()) as PageBody };
+}
+
+async function getPick(path: string, profileId = "profile-1"): Promise<{ status: number; body: PickBody }> {
+	const response = await app.handle(
+		new Request(`http://localhost${path}`, { headers: { authorization: "Bearer test", "x-profile-id": profileId } }),
+	);
+
+	return { status: response.status, body: (await response.json()) as PickBody };
 }
 
 async function seedLibrary(id: string, type: "movies" | "tv_shows"): Promise<void> {
 	await insertLibraries(db.client(), { id, name: id, type });
 }
 
-async function seedMovie(id: string, title: string, releaseDate: string, libraryId: string): Promise<void> {
+async function seedMovie(id: string, title: string, releaseDate: string, libraryId: string): Promise<string> {
 	await insertMetadata(db.client(), { id, stableKey: `movie:${id}`, title, type: "movie", releaseDate });
 	await db
 		.client()
 		.insert(schema.movies)
 		.values({ id: `movie-row-${id}`, stableKey: `movie:${id}`, metadataId: id });
-	await insertMediaFiles(db.client(), {
+	const [file] = await insertMediaFiles(db.client(), {
 		libraryId,
 		metadataId: id,
 		movieId: `movie-row-${id}`,
 		fileName: `${id}.mkv`,
 		filePath: `/movies/${id}.mkv`,
 	});
+
+	if (file === undefined) throw new Error("Expected the media file insert to return a row");
+
+	return file.id;
 }
 
 interface EpisodeSeed {
@@ -125,6 +146,7 @@ async function seedSeries(id: string, title: string, libraryId: string, episodes
 beforeEach(async () => {
 	clearRateLimitBuckets();
 	profilesRepository.invalidateCached("profile-1");
+	profilesRepository.invalidateCached("profile-2");
 	await insertUsers(db.client(), [
 		{ id: "user-1", name: "Ada", email: "ada@example.test", emailVerified: true },
 		{ id: "user-2", name: "Bob", email: "bob@example.test", emailVerified: true },
@@ -140,6 +162,7 @@ beforeEach(async () => {
 afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
 	profilesRepository.invalidateCached("profile-1");
+	profilesRepository.invalidateCached("profile-2");
 	clearRateLimitBuckets();
 });
 
@@ -286,4 +309,146 @@ test("filters the calendar by title type", async () => {
 	expect(movies.body.data.map((item) => item.id)).toEqual(["movie-in"]);
 	expect(episodes.status).toBe(200);
 	expect(episodes.body.data.map((item) => item.id)).toEqual(["ep-in"]);
+});
+
+test("refuses an anonymous random request", async () => {
+	const { status, body } = await getPick("/v1/discover/random?type=movie");
+
+	expect(status).toBe(401);
+	expect(body.code).toBe("auth.session_invalid");
+});
+
+test("returns one playable card with a reason and source", async () => {
+	signIn();
+	await seedMovie("pick-movie", "Pick Me", "2020-01-01", "lib-1");
+
+	const { status, body } = await getPick("/v1/discover/random?type=movie");
+
+	expect(status).toBe(200);
+	expect(body).toEqual({
+		id: "pick-movie",
+		type: "movie",
+		title: "Pick Me",
+		subtitle: null,
+		imagePath: null,
+		year: 2020,
+		airDate: "2020-01-01",
+		seasonNumber: null,
+		episodeNumber: null,
+		absoluteNumber: null,
+		available: true,
+		reason: "random",
+		source: "library",
+	});
+});
+
+test("filters the random pick by title type", async () => {
+	signIn();
+	await seedMovie("pick-movie", "Pick Me", "2020-01-01", "lib-1");
+	await seedSeries("pick-show", "Pick Show", "lib-1", [
+		{ id: "pick-episode", title: "Pilot", airDate: "2021-02-03", episodeNumber: 1, file: true },
+	]);
+
+	const movie = await getPick("/v1/discover/random?type=movie");
+	const episode = await getPick("/v1/discover/random?type=episode");
+
+	expect(movie.status).toBe(200);
+	expect(movie.body).toMatchObject({ id: "pick-movie", type: "movie" });
+	expect(episode.status).toBe(200);
+	expect(episode.body).toMatchObject({ id: "pick-episode", type: "episode", title: "Pilot", subtitle: "Pick Show", available: true });
+});
+
+test("only picks titles with media in the requested library", async () => {
+	signIn();
+	await seedMovie("pick-movie", "Pick Me", "2020-01-01", "lib-1");
+	await insertMetadata(db.client(), {
+		id: "no-file-movie",
+		stableKey: "movie:no-file",
+		title: "No File",
+		type: "movie",
+		releaseDate: "2020-01-01",
+	});
+
+	const anyLibrary = await getPick("/v1/discover/random?type=movie");
+	const otherLibrary = await getPick("/v1/discover/random?type=movie&libraryId=lib-2");
+
+	expect(anyLibrary.status).toBe(200);
+	expect(anyLibrary.body.id).toBe("pick-movie");
+	expect(otherLibrary.status).toBe(404);
+	expect(otherLibrary.body.code).toBe("discover.random.no_candidates");
+});
+
+test("excludes a title in the profile's watched history from unwatched picks", async () => {
+	signIn();
+	const fileId = await seedMovie("watched-movie", "Watched", "2020-01-01", "lib-1");
+	await insertWatchedHistory(db.client(), {
+		id: "history-1",
+		profileId: "profile-1",
+		mediaFileId: fileId,
+		watchedAt: new Date("2026-01-02T00:00:00.000Z"),
+		durationWatched: 600,
+		isFullWatch: true,
+	});
+
+	const { status, body } = await getPick("/v1/discover/random?type=movie&unwatched=true");
+
+	expect(status).toBe(404);
+	expect(body.code).toBe("discover.random.no_candidates");
+});
+
+test("excludes a title with saved progress from unwatched picks", async () => {
+	signIn();
+	const fileId = await seedMovie("progress-movie", "In Progress", "2020-01-01", "lib-1");
+	await insertPlaybackProgress(db.client(), {
+		id: "progress-1",
+		profileId: "profile-1",
+		mediaFileId: fileId,
+		position: 120,
+		duration: 600,
+	});
+
+	const { status, body } = await getPick("/v1/discover/random?type=movie&unwatched=true");
+
+	expect(status).toBe(404);
+	expect(body.code).toBe("discover.random.no_candidates");
+});
+
+test("scopes watched exclusion to the active profile", async () => {
+	signIn("user-2");
+	const fileId = await seedMovie("watched-movie", "Watched", "2020-01-01", "lib-1");
+	await insertWatchedHistory(db.client(), {
+		id: "history-1",
+		profileId: "profile-1",
+		mediaFileId: fileId,
+		watchedAt: new Date("2026-01-02T00:00:00.000Z"),
+		durationWatched: 600,
+		isFullWatch: true,
+	});
+
+	const { status, body } = await getPick("/v1/discover/random?type=movie&unwatched=true", "profile-2");
+
+	expect(status).toBe(200);
+	expect(body).toMatchObject({ id: "watched-movie", reason: "unwatched", source: "library" });
+});
+
+test("filters the random pick by genre", async () => {
+	signIn();
+	await seedMovie("tagged-movie", "Tagged", "2020-01-01", "lib-1");
+	await seedMovie("untagged-movie", "Untagged", "2020-01-02", "lib-1");
+	await insertGenres(db.client(), { id: "genre-1", stableKey: "genre:one", name: "One" });
+	await db.client().insert(schema.metadataGenres).values({ metadataId: "tagged-movie", genreId: "genre-1" });
+
+	const { status, body } = await getPick("/v1/discover/random?type=movie&genreId=genre-1");
+
+	expect(status).toBe(200);
+	expect(body.id).toBe("tagged-movie");
+});
+
+test("returns a stable not-found code when no title qualifies", async () => {
+	signIn();
+
+	const { status, body } = await getPick("/v1/discover/random?type=movie&unwatched=true");
+
+	expect(status).toBe(404);
+	expect(body.code).toBe("discover.random.no_candidates");
 });

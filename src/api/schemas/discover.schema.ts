@@ -28,3 +28,18 @@ export const UpcomingQuerySchema = t.Object({
 });
 
 export const UpcomingPageSchema = PageResponseSchema(DiscoverCardSchema);
+
+export const RandomPickQuerySchema = t.Object({
+	type: t.Optional(t.Union([t.Literal("movie"), t.Literal("episode"), t.Literal("any")])),
+	unwatched: t.Optional(t.Boolean()),
+	libraryId: t.Optional(t.String({ minLength: 1, maxLength: 256 })),
+	genreId: t.Optional(t.String({ minLength: 1, maxLength: 256 })),
+});
+
+export const RandomPickSchema = t.Composite([
+	DiscoverCardSchema,
+	t.Object({
+		reason: t.Union([t.Literal("random"), t.Literal("unwatched")]),
+		source: t.Literal("library"),
+	}),
+]);

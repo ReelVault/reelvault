@@ -5,8 +5,10 @@ import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
 import { ClampedNumeric, commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { UpcomingPageSchema, UpcomingQuerySchema } from "@/api/schemas/discover.schema";
+import { RandomPickQuerySchema, RandomPickSchema, UpcomingPageSchema, UpcomingQuerySchema } from "@/api/schemas/discover.schema";
+import { requireProfileId } from "@/api/utils/access-context.utils";
 import { discoverService } from "@/services/users/discover.service";
+import { pickRandom } from "@/services/users/discover-random.service";
 import { getUpcomingPage } from "@/services/users/discover-upcoming.service";
 
 export const discoverRoutes = new Elysia({
@@ -40,5 +42,14 @@ export const discoverRoutes = new Elysia({
 		detail: {
 			description:
 				"Paginated calendar of movies and episodes with release or air dates in a UTC date range, limited to libraries with media for the title.",
+		},
+	})
+	.get("/random", ({ query, profile, request }) => pickRandom(query, requireProfileId(profile), request.signal), {
+		rateLimit: routeLimit("discover-random", 30),
+		query: RandomPickQuerySchema,
+		response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: RandomPickSchema },
+		detail: {
+			description:
+				"Pick one playable title or episode from accessible libraries, optionally excluding what the active profile has watched.",
 		},
 	});

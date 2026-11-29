@@ -3,8 +3,14 @@ import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { throwIfAborted } from "@/utils/cancellation.utils";
-
-const IMAGE_PATH_PREFIX = "/v1/images/";
+import {
+	type DiscoverCardRow,
+	imagePath,
+	mediaFileExists,
+	metadataPoster,
+	type RawDiscoverCardRow,
+	toDiscoverCard,
+} from "./discover-card.reader";
 
 export interface UpcomingQuery {
 	/** Inclusive UTC day, `YYYY-MM-DD`. */
@@ -17,54 +23,8 @@ export interface UpcomingQuery {
 	limit: number;
 }
 
-export interface UpcomingItem {
-	id: string;
-	type: "movie" | "episode";
-	title: string;
-	subtitle: string | null;
-	imagePath: string | null;
-	year: number | null;
-	airDate: string | null;
-	seasonNumber: number | null;
-	episodeNumber: number | null;
-	absoluteNumber: number | null;
-	available: boolean;
-}
-
-interface RawUpcomingRow {
-	id: string;
-	type: "movie" | "episode";
-	title: string;
-	subtitle: string | null;
-	imagePath: string | null;
-	year: number | null;
-	airDate: string | null;
-	seasonNumber: number | null;
-	episodeNumber: number | null;
-	absoluteNumber: number | null;
-	available: number;
+interface RawUpcomingRow extends RawDiscoverCardRow {
 	total: number;
-}
-
-function imagePath(imageId: SQL): SQL {
-	return sql`case when ${imageId} is null then null else ${IMAGE_PATH_PREFIX} || ${imageId} end`;
-}
-
-function metadataPoster(metadataId: SQLiteColumn): SQL {
-	return imagePath(
-		sql`(select mi.image_id from ${schema.metadataImages} mi
-			where mi.metadata_id = ${metadataId} and mi.image_type = 'poster' limit 1)`,
-	);
-}
-
-/** A title is in scope only when a file in an accessible library carries it. */
-function mediaFileExists(target: SQL, libraryId: string | undefined): SQL {
-	const library = libraryId === undefined ? sql`` : sql`and ${schema.mediaFiles.libraryId} = ${libraryId}`;
-
-	return sql`exists (
-		select 1 from ${schema.mediaFiles}
-		where ${target} and ${schema.mediaFiles.isEnabled} = 1 ${library}
-	)`;
 }
 
 function dateInRange(date: SQLiteColumn, query: UpcomingQuery): SQL {
@@ -128,28 +88,12 @@ function episodeBranch(query: UpcomingQuery): SQL {
 	`;
 }
 
-function toItem(row: RawUpcomingRow): UpcomingItem {
-	return {
-		id: row.id,
-		type: row.type,
-		title: row.title,
-		subtitle: row.subtitle,
-		imagePath: row.imagePath,
-		year: row.year,
-		airDate: row.airDate,
-		seasonNumber: row.seasonNumber,
-		episodeNumber: row.episodeNumber,
-		absoluteNumber: row.absoluteNumber,
-		available: row.available === 1,
-	};
-}
-
 /**
  * The calendar unions two differently keyed sources (movie metadata and episode
  * rows) and needs one SQL-side sort and LIMIT across both, so the branches are
  * assembled with Drizzle's `sql` template rather than two separate queries.
  */
-export function findUpcoming(query: UpcomingQuery, signal?: AbortSignal): { items: UpcomingItem[]; total: number } {
+export function findUpcoming(query: UpcomingQuery, signal?: AbortSignal): { items: DiscoverCardRow[]; total: number } {
 	throwIfAborted(signal);
 
 	const branches: SQL[] = [];
@@ -181,5 +125,5 @@ export function findUpcoming(query: UpcomingQuery, signal?: AbortSignal): { item
 
 	const first = rows[0];
 
-	return { items: rows.map((row) => toItem(row)), total: first?.total ?? 0 };
+	return { items: rows.map((row) => toDiscoverCard(row)), total: first?.total ?? 0 };
 }
