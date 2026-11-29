@@ -139,7 +139,7 @@ export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 		rateLimit: routeLimit("admin-db-optimize", 5),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: SuccessResponseSchema },
 		detail: {
-			description: "Refresh SQLite's planner statistics (PRAGMA optimize).",
+			description: "Merge FTS index segments and refresh SQLite's planner statistics (PRAGMA optimize).",
 		},
 	})
 	.post(

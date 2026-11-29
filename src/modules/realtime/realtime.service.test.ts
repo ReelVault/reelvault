@@ -46,6 +46,37 @@ afterEach(() => {
 });
 
 describe("RealtimeService delivery", () => {
+	test("skips the heartbeat clock read while no client is connected", () => {
+		const originalNow = Date.now;
+		let clockReads = 0;
+		Date.now = () => {
+			clockReads++;
+
+			return FIXED_NOW;
+		};
+
+		try {
+			service.runStaleSweep();
+			expect(clockReads).toBe(0);
+
+			const client = recordingSocket();
+			service.register({
+				connectionId: "conn-sweep",
+				userId: "user-1",
+				profileId: "profile-1",
+				sessionId: "session-1",
+				socket: client.socket,
+			});
+			const beforeSweep = clockReads;
+			service.runStaleSweep();
+			// One read builds the heartbeat, the delivered send refreshes liveness.
+			expect(clockReads - beforeSweep).toBe(2);
+			expect(messageTypes(client.messages)).toEqual(["ping"]);
+		} finally {
+			Date.now = originalNow;
+		}
+	});
+
 	test("delivers user, profile and broadcast messages only to the connections they target", () => {
 		const user1 = recordingSocket();
 		const user2 = recordingSocket();

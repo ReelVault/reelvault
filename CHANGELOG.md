@@ -1176,6 +1176,10 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 ### Performance
 
+- **Cold recommendation census avoids two crew temp B-trees** — role weights read the existing covering crew index in job order and count titles in memory, and credit document frequency counts distinct titles in one grouped pass. Kept weights and per-person counts are unchanged; on the 819 MB catalog the cold census p50 went **~525 → 340 ms** and role weights **279 → 183 ms** with the `GROUP BY` temp B-tree removed.
+- **Media metadata endpoints stop double-reading** — markers, chapters and artifacts use the rows they already fetched as the existence proof, adding the 404 lookup only for an empty result: **2 → 1 statements** on the populated path. Admin diagnostics reuses the log tail it already read (**2 → 1**), and upcoming date filters now bound the release-date index instead of applying `substr` to every row.
+- **Small hosts keep more headroom** — provider result caches scale to **14 MiB at 2 GB / 56 MiB at 8 GB** (was 25/100 MB by count only), the image-variant cache drops from a fixed 96 MiB to **24 MiB at 2 GB**, and audit reports gain a **4 MiB** byte cap. Catalog writes now invalidate the admin stats snapshot through a cycle-free hook.
+- **FTS optimize runs only when it can merge** — the three `optimize` statements are gated on at least three index segments (the real 819 MB catalog has one per index, so startup/cleanup issues **0** instead of three no-op statements); the admin optimize route keeps an explicit force path.
 - **Built web assets ship precompressed** — clients that accept brotli get the Vite sidecar: the main stylesheet goes **292,185 → 30,279 B** and the main script **179,223 → 46,186 B** on the wire, with gzip as the fallback. Range requests keep using the original bytes, and conditional requests validate the negotiated encoding.
 
 - **Faster Discover cold start** — a 50,000-title catalog with cold caches now serves **6.1 → 8.1 req/s** at c=1, with p50 **165.7 → 124.44 ms** and p95 **172.42 → 130.63 ms**.

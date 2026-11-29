@@ -1,6 +1,7 @@
 import { markRecommendationFeatureCensusDirty } from "@/repositories/discover-recommendations.reader";
 import { clearSimilarIdsCache } from "@/repositories/metadata-recommendations.reader";
 import { discoverService } from "@/services/users/discover.service";
+import { notifyCatalogWrite } from "@/system/extensions/catalog-write.events";
 import { invalidateResponseBodies } from "@/utils/response-body.cache";
 import { clearDefaultFacetCache } from "./facets.cache";
 
@@ -11,6 +12,9 @@ export function invalidateReadCaches(): void {
 	clearDefaultFacetCache();
 	markRecommendationFeatureCensusDirty();
 	discoverService.markAllStale();
+	// Admin stats are computed from catalog tables; the composition root wires
+	// their invalidation here so the catalog layer never imports the admin layer.
+	notifyCatalogWrite();
 }
 
 /** For writes that cannot change recommendation traits: artwork still needs to refresh on the page. */

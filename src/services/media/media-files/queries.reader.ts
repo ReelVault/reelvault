@@ -27,6 +27,21 @@ export async function assertMediaFileExists(mediaFileId: string): Promise<void> 
 	assertExists(mediaFileExists, "MediaFile", mediaFileId);
 }
 
+/**
+ * Rows already prove the file exists, so a populated result needs no existence
+ * query. Only an empty result needs the extra read to tell "no markers" from a
+ * missing file (which stays a 404).
+ */
+async function assertFileForEmptyResult(
+	mediaFileId: string,
+	rows: readonly unknown[],
+	skipExistsCheck: boolean | undefined,
+): Promise<void> {
+	if (rows.length > 0 || skipExistsCheck) return;
+
+	await assertMediaFileExists(mediaFileId);
+}
+
 export async function getAll<F extends string>(
 	query?: PaginationQuery & FieldsQuery<F> & MediaFileFilters & MediaFileSorting,
 ): Promise<PaginatedResponse<SelectFields<MediaFileWithRelation, F>>> {
@@ -74,9 +89,10 @@ export async function getPlaybackContext(mediaFileId: string): Promise<PlaybackC
 
 export async function listArtifacts(mediaFileId: string, options?: { skipExistsCheck?: boolean }): Promise<PlaybackArtifact[]> {
 	return await runSafely(mediaFilesLog, "listArtifacts", async () => {
-		if (!options?.skipExistsCheck) await assertMediaFileExists(mediaFileId);
+		const artifacts = await mediaArtifactsService.list(mediaFileId);
+		await assertFileForEmptyResult(mediaFileId, artifacts, options?.skipExistsCheck);
 
-		return await mediaArtifactsService.list(mediaFileId);
+		return artifacts;
 	});
 }
 
@@ -98,9 +114,8 @@ export async function getArtifact(mediaFileId: string, artifactId: string): Prom
 
 export async function listMarkers(mediaFileId: string, options?: { skipExistsCheck?: boolean }): Promise<MediaMarker[]> {
 	return await runSafely(mediaFilesLog, "listMarkers", async () => {
-		if (!options?.skipExistsCheck) await assertMediaFileExists(mediaFileId);
-
 		const markers = await mediaMarkersRepository.findByMediaFileId(mediaFileId);
+		await assertFileForEmptyResult(mediaFileId, markers, options?.skipExistsCheck);
 
 		return markers.map((item) => toPublicMarker(item));
 	});
@@ -109,9 +124,10 @@ export async function listMarkers(mediaFileId: string, options?: { skipExistsChe
 /** Container chapters of one file in playback order; distinct from intro/credits markers. */
 export async function listChapters(mediaFileId: string, options?: { skipExistsCheck?: boolean }): Promise<PublicMediaChapter[]> {
 	return await runSafely(mediaFilesLog, "listChapters", async () => {
-		if (!options?.skipExistsCheck) await assertMediaFileExists(mediaFileId);
+		const chapters = await mediaChaptersRepository.findByMediaFileId(mediaFileId);
+		await assertFileForEmptyResult(mediaFileId, chapters, options?.skipExistsCheck);
 
-		return toPublicChapters(await mediaChaptersRepository.findByMediaFileId(mediaFileId));
+		return toPublicChapters(chapters);
 	});
 }
 

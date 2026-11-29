@@ -2,8 +2,17 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { write } from "bun";
-import { getCachedImageVariant, imageVariantEtag, invalidateImageVariants, rememberImageVariant } from "./image-variant.cache";
+import { file as bunFile, write } from "bun";
+import { SystemResourcesService } from "@/config/system-resources.service";
+import { MIB } from "@/utils/bytes.utils";
+import {
+	createImageVariantCache,
+	getCachedImageVariant,
+	imageVariantCacheBudget,
+	imageVariantEtag,
+	invalidateImageVariants,
+	rememberImageVariant,
+} from "./image-variant.cache";
 
 const usedIds: string[] = [];
 
@@ -48,6 +57,33 @@ describe("image variant response cache", () => {
 
 		expect(getCachedImageVariant(key)).toBeUndefined();
 		await rm(join(path, ".."), { recursive: true, force: true });
+	});
+
+	test("scales the descriptor byte budget with installed memory", () => {
+		const at2GiB = new SystemResourcesService({ totalMemoryKiB: () => 2 * 1_024 * 1_024 });
+		const at8GiB = new SystemResourcesService({ totalMemoryKiB: () => 8 * 1_024 * 1_024 });
+
+		expect(imageVariantCacheBudget(at2GiB)).toBe(24 * MIB);
+		expect(imageVariantCacheBudget(at8GiB)).toBe(96 * MIB);
+	});
+
+	test("evicts an older descriptor once the byte budget is spent", async () => {
+		const { path } = await variantFile("img-byte-bound");
+		await write(path, new Uint8Array(16));
+		const cache = createImageVariantCache({ maxWeight: 20 });
+		const descriptor = (byteLength: number) => ({
+			file: bunFile(path),
+			contentType: "image/webp",
+			etag: '"fixed"',
+			lastModifiedMs: 0,
+			byteLength,
+		});
+
+		cache.set("first", descriptor(16));
+		cache.set("second", descriptor(16));
+
+		expect(cache.get("first")).toBeNull();
+		expect(cache.get("second")?.byteLength).toBe(16);
 	});
 
 	test("bounds the descriptor cache to 512 variants", async () => {

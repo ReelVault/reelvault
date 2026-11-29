@@ -46,7 +46,9 @@ export const cleanupDatabaseWorker = defineMaintenanceWorker({
 		// worker-claim queries pick a type index + TEMP B-TREE sort instead of the
 		// composite indexes, degrading with catalog/backlog size. Both run table by
 		// table with a yield in between so maintenance never freezes HTTP.
-		// awaits: sequential — analyze and FTS optimize run one after another on the same database
+		// awaits: sequential — analyze and FTS optimize run one after another on the same database.
+		// optimizeFts() reads the FTS segment counts first and skips the three merge
+		// writes when every index already has a single merged segment.
 		await databaseFactory.analyzeChunked();
 		await databaseFactory.optimizeFts();
 

@@ -1,7 +1,9 @@
 import { type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
+import { DAY } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { throwIfAborted } from "@/utils/cancellation.utils";
+import { formatDateOnly } from "@/utils/time.utils";
 import {
 	buildDiscoverEpisodeBranch,
 	buildDiscoverMovieBranch,
@@ -22,10 +24,15 @@ export interface UpcomingQuery {
 	limit: number;
 }
 
+/**
+ * Bounds are normalized `YYYY-MM-DD` days. A half-open range on the raw column
+ * keeps the same day-inclusive semantics while letting SQLite bound the scan
+ * with the `release_date` / `air_date` indexes, which `substr(date, 1, 10)` could not.
+ */
 function dateInRange(date: SQLiteColumn, query: UpcomingQuery): SQL {
-	const day = sql`substr(${date}, 1, 10)`;
+	const exclusiveTo = formatDateOnly(new Date(Date.parse(`${query.to}T00:00:00.000Z`) + DAY), "utc");
 
-	return sql`${day} >= ${query.from} and ${day} <= ${query.to}`;
+	return sql`${date} >= ${query.from} and ${date} < ${exclusiveTo}`;
 }
 
 function movieBranch(query: UpcomingQuery): SQL {

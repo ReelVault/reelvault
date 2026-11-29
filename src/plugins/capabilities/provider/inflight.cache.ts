@@ -1,5 +1,6 @@
 import type { ProviderDiscoveryResult, ProviderResultGenre } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
+import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import type { AggregatedMetadata } from "@/plugins/capabilities/metadata-aggregator.service";
 import type {
 	ProviderDetails,
@@ -7,9 +8,16 @@ import type {
 	ProviderPersonDetails,
 	ProviderSeasonDetails,
 } from "@/plugins/capabilities/provider.service";
+import { MIB } from "@/utils/bytes.utils";
 import { MemoryCache } from "@/utils/memory.cache";
+import { estimateJsonHeapBytes } from "@/utils/memory-cache/heap-weight.utils";
 
 const PROVIDER_CACHE_COUNT = 7;
+
+/** Per-cache byte budget: 1 MiB per GiB, 2 MiB at 2 GiB and 8 MiB at 8 GiB. */
+export function providerCacheByteBudget(resources: Pick<SystemResourcesService, "getRamScaled">): number {
+	return resources.getRamScaled(MIB, MIB, 8 * MIB);
+}
 
 /**
  * Every provider-scoped result cache shares one TTL and one total entry budget,
@@ -17,13 +25,24 @@ const PROVIDER_CACHE_COUNT = 7;
  * generation, so priority changes and reloads miss the cache naturally.
  */
 export class ProviderResultCaches {
-	readonly details = new MemoryCache<ProviderDetails[]>({ ...providerCacheOptions(), name: "provider-details" });
-	readonly aggregatedDetails = new MemoryCache<AggregatedMetadata>({ ...providerCacheOptions(), name: "provider-aggregated-details" });
-	readonly season = new MemoryCache<ProviderSeasonDetails[]>({ ...providerCacheOptions(), name: "provider-season" });
-	readonly episode = new MemoryCache<ProviderEpisodeDetails[]>({ ...providerCacheOptions(), name: "provider-episode" });
-	readonly person = new MemoryCache<ProviderPersonDetails[]>({ ...providerCacheOptions(), name: "provider-person" });
-	readonly discovery = new MemoryCache<ProviderDiscoveryResult>({ ...providerCacheOptions(), name: "provider-discovery" });
-	readonly genres = new MemoryCache<ProviderResultGenre[]>({ ...providerCacheOptions(), name: "provider-genres" });
+	readonly details: MemoryCache<ProviderDetails[]>;
+	readonly aggregatedDetails: MemoryCache<AggregatedMetadata>;
+	readonly season: MemoryCache<ProviderSeasonDetails[]>;
+	readonly episode: MemoryCache<ProviderEpisodeDetails[]>;
+	readonly person: MemoryCache<ProviderPersonDetails[]>;
+	readonly discovery: MemoryCache<ProviderDiscoveryResult>;
+	readonly genres: MemoryCache<ProviderResultGenre[]>;
+
+	constructor(resources: Pick<SystemResourcesService, "getRamScaled"> = systemResourcesService) {
+		const options = providerCacheOptions(resources);
+		this.details = new MemoryCache<ProviderDetails[]>({ ...options, name: "provider-details" });
+		this.aggregatedDetails = new MemoryCache<AggregatedMetadata>({ ...options, name: "provider-aggregated-details" });
+		this.season = new MemoryCache<ProviderSeasonDetails[]>({ ...options, name: "provider-season" });
+		this.episode = new MemoryCache<ProviderEpisodeDetails[]>({ ...options, name: "provider-episode" });
+		this.person = new MemoryCache<ProviderPersonDetails[]>({ ...options, name: "provider-person" });
+		this.discovery = new MemoryCache<ProviderDiscoveryResult>({ ...options, name: "provider-discovery" });
+		this.genres = new MemoryCache<ProviderResultGenre[]>({ ...options, name: "provider-genres" });
+	}
 
 	destroyAll(): void {
 		this.details.destroy();
@@ -36,12 +55,17 @@ export class ProviderResultCaches {
 	}
 }
 
-function providerCacheOptions() {
+function providerCacheOptions(resources: Pick<SystemResourcesService, "getRamScaled">) {
 	return {
 		// TTL captured at construction; server restart applies TTL setting changes.
 		ttlMs: serverConfig.plugins.providers.detailsCacheTtlMs,
 		// The server setting is a total across these caches, not a per-cache limit.
 		maxSize: Math.max(1, Math.floor(serverConfig.plugins.providers.detailsCacheMaxSize / PROVIDER_CACHE_COUNT)),
+		// Entries count alone cannot bound provider payloads: one details payload
+		// carries overview strings of tens of kB. Cap the heap too, so a low-RAM
+		// host cannot be pushed into swap by a few large provider results.
+		maxWeight: providerCacheByteBudget(resources),
+		weigh: estimateJsonHeapBytes,
 		// A provider that never answers must release the in-flight entry so a
 		// later lookup can retry instead of joining the same dead promise.
 		loadTimeoutMs: serverConfig.plugins.providers.requestTimeoutMs,

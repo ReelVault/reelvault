@@ -12,7 +12,7 @@ import {
 	parseLogBound,
 	plainLogLineMatches,
 } from "./filter.utils";
-import { LOG_MAX_PARSED_LINES, LOG_TAIL_BYTES } from "./shared.types";
+import { LOG_MAX_PARSED_LINES, LOG_TAIL_BYTES, type LogTailEntry } from "./shared.types";
 import { readLogTailLines } from "./tail.utils";
 
 /** The filters one log-window read applies to every line. */
@@ -41,17 +41,22 @@ function buildLogWindowFilter({
 	};
 }
 
+/** A caller that already holds the bounded window does not read it a second time. */
+async function resolveTail(query: AdminLogsQuery | undefined, tail: LogTailEntry | undefined): Promise<LogTailEntry> {
+	return tail ?? (await readLogTailLines(firstId(query?.fileId)));
+}
+
 /**
  * Newest-first filtered page of one bounded log tail. The tail reader never
  * loads an unbounded file; filtering happens while walking that window and the
  * page is sliced from matching lines, so every entry before the page is still
  * counted and no post-filtering can shift the page.
  */
-export async function getLogs(query?: AdminLogsQuery): Promise<AdminLogsPage> {
+export async function getLogs(query?: AdminLogsQuery, tail?: LogTailEntry): Promise<AdminLogsPage> {
 	assertDateRange(query?.from, query?.to);
 
 	const fields = parseFields({ fields: query?.fields });
-	const { lines, parsed, lowerLines, readOffset } = await readLogTailLines(firstId(query?.fileId));
+	const { lines, parsed, lowerLines, readOffset } = await resolveTail(query, tail);
 	const maxLines = Math.min(lines.length, LOG_MAX_PARSED_LINES);
 	const parsedEntries: AdminLogEntry[] = [];
 

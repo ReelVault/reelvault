@@ -83,7 +83,8 @@ class DatabaseMaintenanceService {
 	}
 
 	async optimize(): Promise<{ success: true }> {
-		return await runSafely(this, "optimize", () => {
+		return await runSafely(this, "optimize", async () => {
+			await databaseMaintenanceRepository.optimizeFts();
 			databaseMaintenanceRepository.optimize();
 			this.logger.info("Database optimize finished");
 

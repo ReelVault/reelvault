@@ -91,9 +91,11 @@ function buildActivityView(stats: AdminStats): unknown {
 export async function collectDiagnosticsData(signal?: AbortSignal): Promise<DiagnosticsInput> {
 	throwIfAborted(signal);
 
-	const [tail, errorPage, stats] = await Promise.all([
-		readLogTailLines(),
-		adminLogsService.getLogs({ level: "warn,error,fatal", limit: DIAGNOSTICS_ERROR_ENTRIES }),
+	// One bounded tail read serves both the raw log lines and the filtered error
+	// entries; reading it twice stat and parse the same 2 MiB window on each call.
+	const tail = await readLogTailLines();
+	const [errorPage, stats] = await Promise.all([
+		adminLogsService.getLogs({ level: "warn,error,fatal", limit: DIAGNOSTICS_ERROR_ENTRIES }, tail),
 		adminService.stats(),
 	]);
 	throwIfAborted(signal);

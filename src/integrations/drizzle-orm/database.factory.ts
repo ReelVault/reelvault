@@ -14,6 +14,7 @@ import { withTimeout } from "@/utils/promise.utils";
 import { isRecord } from "@/utils/type.utils";
 import { MIGRATIONS_DIR } from "./constants/migrations.constants";
 import type { DatabaseTransaction, DatabaseType } from "./database.types";
+import { FTS_OPTIMIZE_INDEXES, needsFtsOptimize } from "./fts-optimize.utils";
 import { createQueuedWriteClient } from "./query/write-queue.utils";
 import { DatabaseQueryLogger, instrumentSqliteClient } from "./query-logger.logger";
 import { relations } from "./relations.schema";
@@ -67,12 +68,8 @@ const DATABASE_BACKUP_TIMEOUT_MS = 10 * 60_000;
 /** The journal table Drizzle creates to record applied migrations. */
 export const MIGRATIONS_TABLE_NAME = "__drizzle_migrations";
 
-/** Statements that merge the FTS5 segment b-trees. Kept together so the chunked runner stays in sync. */
-const FTS_OPTIMIZE_STATEMENTS: readonly string[] = [
-	"INSERT INTO metadata_fts(metadata_fts) VALUES('optimize')",
-	"INSERT INTO people_fts(people_fts) VALUES('optimize')",
-	"INSERT INTO metadata_title_trigram(metadata_title_trigram) VALUES('optimize')",
-];
+/** FTS5's special `optimize` insert cannot be expressed through Drizzle; the names come from the fixed index list. */
+const FTS_OPTIMIZE_STATEMENTS: readonly string[] = FTS_OPTIMIZE_INDEXES.map((name) => `INSERT INTO ${name}(${name}) VALUES('optimize')`);
 
 /** SQLite identifiers are double-quoted; an embedded quote is doubled. */
 function quoteIdentifier(identifier: string): string {
@@ -279,7 +276,12 @@ export class DatabaseFactory {
 	 * Each index is merged under the write lock with a yield between them; an FTS
 	 * merge is a write and must not wait behind SQLite's own busy handler.
 	 */
-	async optimizeFts(): Promise<void> {
+	async optimizeFts(options: { force?: boolean } = {}): Promise<boolean> {
+		// The shadow tables are not in the Drizzle schema: raw SQL is required to
+		// read the FTS5 segment ids. Idle indexes already have one merged segment,
+		// so skip the three writes until real growth is visible.
+		if (!(options.force || this.shouldOptimizeFts())) return false;
+
 		for (const statement of FTS_OPTIMIZE_STATEMENTS) {
 			// awaits: sequential — yields to the event loop between database writes so requests are not starved
 			await this.runWrite(() => {
@@ -289,6 +291,25 @@ export class DatabaseFactory {
 			});
 			await sleep(0);
 		}
+
+		return true;
+	}
+
+	/** Exact FTS5 segment counts, one entry per index. Used by the daily gate and diagnostics. */
+	readFtsSegmentCounts(): Record<string, number> {
+		const counts: Record<string, number> = {};
+		for (const name of FTS_OPTIMIZE_INDEXES) {
+			// Raw SQL: FTS5 shadow tables have no Drizzle schema binding.
+			const row = this.sqlite.query(`SELECT count(DISTINCT segid) AS count FROM "${name}_idx"`).get();
+			counts[name] = isRecord(row) && typeof row.count === "number" ? row.count : 0;
+		}
+
+		return counts;
+	}
+
+	/** True when at least one index accumulated enough segments to justify a merge. */
+	shouldOptimizeFts(): boolean {
+		return needsFtsOptimize(this.readFtsSegmentCounts());
 	}
 
 	/**

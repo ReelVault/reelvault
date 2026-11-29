@@ -1,5 +1,6 @@
 import { file as bunFile } from "bun";
 import { MINUTE } from "@/config/server/server.constants";
+import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import { MIB } from "@/utils/bytes.utils";
 import { createHash } from "@/utils/crypto.utils";
 import { MemoryCache } from "@/utils/memory.cache";
@@ -11,7 +12,6 @@ import { MemoryCache } from "@/utils/memory.cache";
  * request neither re-stats the file nor rebuilds a response body. Entries are
  * bounded by bytes, because the disk cache can hold far more than we want in RAM.
  */
-const VARIANT_CACHE_MAX_BYTES = 96 * MIB;
 const VARIANT_CACHE_MAX_ENTRIES = 512;
 const VARIANT_CACHE_TTL_MS = 30 * MINUTE;
 
@@ -28,13 +28,23 @@ export function imageVariantEtag(variantKey: string): string {
 	return `"${createHash("sha256").update(variantKey).digest("hex").slice(0, 32)}"`;
 }
 
-const variants = new MemoryCache<CachedImageVariant>({
-	ttlMs: VARIANT_CACHE_TTL_MS,
-	maxSize: VARIANT_CACHE_MAX_ENTRIES,
-	maxWeight: VARIANT_CACHE_MAX_BYTES,
-	weigh: (entry) => entry.byteLength,
-	name: "images.binaryVariant",
-});
+/** 12 MiB per GiB: 24 MiB at 2 GiB, 96 MiB at 8 GiB and above. */
+export function imageVariantCacheBudget(resources: Pick<SystemResourcesService, "getRamScaled">): number {
+	return resources.getRamScaled(12 * MIB, 24 * MIB, 96 * MIB);
+}
+
+/** Injectable so a test can bound the byte budget without touching host RAM. */
+export function createImageVariantCache(options: { resources?: Pick<SystemResourcesService, "getRamScaled">; maxWeight?: number } = {}) {
+	return new MemoryCache<CachedImageVariant>({
+		ttlMs: VARIANT_CACHE_TTL_MS,
+		maxSize: VARIANT_CACHE_MAX_ENTRIES,
+		maxWeight: options.maxWeight ?? imageVariantCacheBudget(options.resources ?? systemResourcesService),
+		weigh: (entry) => entry.byteLength,
+		name: "images.binaryVariant",
+	});
+}
+
+const variants = createImageVariantCache();
 
 /** Builds a descriptor with one stat; only called after the variant is on disk. */
 export function rememberImageVariant(variantKey: string, path: string, contentType: string): CachedImageVariant {

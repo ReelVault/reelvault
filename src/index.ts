@@ -25,6 +25,7 @@ import {
 import { backfillLatestMediaCreatedAt } from "./repositories/metadata/media-presence.writer";
 import { backfillHasPoster } from "./repositories/metadata/poster-presence.writer";
 import { backfillRatingValue } from "./repositories/metadata/rating-value.writer";
+import { adminService } from "./services/admin/admin.service";
 import { adminFailureNotificationService } from "./services/admin/admin-failure-notification.service";
 import { migrateWithBackup } from "./services/admin/migration-safety.service";
 import { systemSettingsService } from "./services/admin/system-settings.service";
@@ -37,6 +38,7 @@ import { heartbeatService } from "./services/playback/heartbeat.service";
 import { scheduleStartupUpdateCheck } from "./services/updates/update-check.service";
 import { updateHistoryService } from "./services/updates/update-history.service";
 import { updateInstallService } from "./services/updates/update-install.service";
+import { registerCatalogWriteInvalidation } from "./system/extensions/catalog-write.events";
 import { resourceAllocator } from "./system/resource-allocator.service";
 import { cleanupStartupDirectories, ensureDataDirectories } from "./system/server-data.utils";
 import { serverRescueService } from "./system/server-rescue.service";
@@ -175,6 +177,10 @@ async function checkDependencies(): Promise<void> {
 function registerRuntimeProviders(): void {
 	// Streaming lifecycle callbacks must be configured before any session can start.
 	registerStreamingLifecycle();
+
+	// Admin stats aggregate catalog tables. The catalog write path only knows the
+	// extension seam, so it cannot import the admin service that owns the cache.
+	registerCatalogWriteInvalidation(() => adminService.invalidateStatsCache());
 
 	logger.info("Initializing resource allocator...");
 	resourceAllocator.registerActiveStreamsProvider(() => streamingManager.getActiveSessions());

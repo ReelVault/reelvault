@@ -57,6 +57,31 @@ describe("crew credits without assumed job names", () => {
 		expect(stats.documentFrequency.get("credit\u0000director-person")).toBe(2);
 	});
 
+	test("counts a person once per title when two kept jobs credit them", async () => {
+		const client = db.client();
+		await insertPeople(client, { id: "one-role", stableKey: "one-role", name: "One Role" });
+		await insertPeople(client, { id: "two-roles", stableKey: "two-roles", name: "Two Roles" });
+		for (const id of ["show-0", "show-1"]) {
+			await insertMetadata(client, {
+				id,
+				stableKey: id,
+				title: id,
+				type: "tv_show",
+				releaseDate: "2020-01-01",
+				latestMediaCreatedAt: new Date("2026-01-01"),
+			});
+		}
+		await insertMetadataCrew(client, { metadataId: "show-0", personId: "one-role", job: "Director", department: "Crew" });
+		await insertMetadataCrew(client, { metadataId: "show-1", personId: "one-role", job: "Director", department: "Crew" });
+		await insertMetadataCrew(client, { metadataId: "show-0", personId: "two-roles", job: "Director", department: "Crew" });
+		await insertMetadataCrew(client, { metadataId: "show-0", personId: "two-roles", job: "Writer", department: "Crew" });
+
+		const stats = findRecommendationFeatureStats();
+
+		expect(stats.documentFrequency.get("credit\u0000one-role")).toBe(2);
+		expect(stats.documentFrequency.get("credit\u0000two-roles")).toBe(1);
+	});
+
 	test("leaves out a job that only one title in five credits", async () => {
 		const client = db.client();
 		await seedShows(client);

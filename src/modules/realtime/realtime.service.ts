@@ -411,24 +411,32 @@ export class RealtimeService {
 		return false;
 	}
 
+	/** One heartbeat pass, public so a test can drive it with a pinned clock. */
+	runStaleSweep(): void {
+		const connections = [...this.registry.getAll()];
+		// An idle server has no sockets to keep alive: skip the timestamp and
+		// heartbeat serialization on every stale-sweep tick.
+		if (connections.length === 0) return;
+
+		const now = Date.now();
+		const heartbeat = JSON.stringify({ type: "ping", occurredAt: new Date(now).toISOString() });
+		for (const conn of connections) {
+			const wasStale = now - conn.lastActiveAt > CLIENT_STALE_TIMEOUT_MS;
+			// A server heartbeat makes liveness depend on the socket, not on
+			// the client implementing an app-level ping. A delivered heartbeat
+			// refreshes `lastActiveAt`; a dead peer fails or stays dropped.
+			const outcome = conn.safeSend(heartbeat);
+			if (outcome === "closed" || (wasStale && outcome === "dropped")) {
+				this.logger.debug("Reaping stale realtime client connection", { connectionId: conn.connectionId });
+				conn.close(1000, "Stale heartbeat");
+				this.unregister(conn.connectionId);
+			}
+		}
+	}
+
 	private startStaleSweep(): void {
 		this.sweepTimer = new RecurringTimer(
-			() => {
-				const now = Date.now();
-				const heartbeat = JSON.stringify({ type: "ping", occurredAt: new Date(now).toISOString() });
-				for (const conn of this.registry.getAll()) {
-					const wasStale = now - conn.lastActiveAt > CLIENT_STALE_TIMEOUT_MS;
-					// A server heartbeat makes liveness depend on the socket, not on
-					// the client implementing an app-level ping. A delivered heartbeat
-					// refreshes `lastActiveAt`; a dead peer fails or stays dropped.
-					const outcome = conn.safeSend(heartbeat);
-					if (outcome === "closed" || (wasStale && outcome === "dropped")) {
-						this.logger.debug("Reaping stale realtime client connection", { connectionId: conn.connectionId });
-						conn.close(1000, "Stale heartbeat");
-						this.unregister(conn.connectionId);
-					}
-				}
-			},
+			() => this.runStaleSweep(),
 			STALE_SWEEP_INTERVAL_MS,
 			(error) => {
 				this.logger.error("Stale realtime sweep failed", error);

@@ -1,5 +1,5 @@
 import type { MetadataType } from "@reelvault/sdk/common";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { HOUR } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -367,18 +367,34 @@ export function findRecommendationFeatureStats(): RecommendationFeatureStats {
 	return findRecommendationCensus().stats;
 }
 
-interface RawRoleRow {
-	metadataId: string;
-	job: string;
-	n: number;
-}
-
 interface RoleGroup {
 	type: MetadataType;
 	job: string;
 	titles: number;
 	credits: number;
 	typeTitles: number;
+}
+
+/** Counts each title of the current job once, both per job and per title type. */
+function countJobTitles(
+	job: string | undefined,
+	titles: ReadonlyMap<string, MetadataType>,
+	groups: Map<string, RoleGroup>,
+	typeTitleIds: Map<MetadataType, Set<string>>,
+): void {
+	if (job === undefined) return;
+
+	for (const [metadataId, type] of titles) {
+		let ids = typeTitleIds.get(type);
+		if (ids === undefined) {
+			ids = new Set();
+			typeTitleIds.set(type, ids);
+		}
+		ids.add(metadataId);
+
+		const group = groups.get(`${type}\u0000${job}`);
+		if (group !== undefined) group.titles += 1;
+	}
 }
 
 /** Weight of every crew job worth keeping, computed per title type and kept at its best type. */
@@ -390,27 +406,28 @@ function readCrewRoleWeights(client: ReturnType<typeof databaseFactory.getClient
 			.all()
 			.map((row): [string, MetadataType] => [row.id, row.type]),
 	);
-	// Grouping the credits first avoids materializing the joined crew rows once
-	// for the per-type totals and a second time for the per-job totals.
-	const rows = client.all<RawRoleRow>(sql`
-		SELECT ${schema.metadataCrew.metadataId} AS metadataId,
-			${schema.metadataCrew.job} AS job,
-			COUNT(*) AS n
-		FROM ${schema.metadataCrew}
-		GROUP BY ${schema.metadataCrew.metadataId}, ${schema.metadataCrew.job}
-	`);
+	// `metadata_crew_job_person_metadata_idx` covers this order, so the credits
+	// arrive grouped by job without the temp B-tree a SQL GROUP BY needs on a
+	// 477k-row catalog. Within a job, titles are deduplicated in memory.
+	const credits = client
+		.select({ job: schema.metadataCrew.job, metadataId: schema.metadataCrew.metadataId })
+		.from(schema.metadataCrew)
+		.orderBy(asc(schema.metadataCrew.job), asc(schema.metadataCrew.personId), asc(schema.metadataCrew.metadataId))
+		.all();
 	const groups = new Map<string, RoleGroup>();
 	const typeTitleIds = new Map<MetadataType, Set<string>>();
-	for (const row of rows) {
+	const titles = new Map<string, MetadataType>();
+	let job: string | undefined;
+	for (const row of credits) {
 		const type = types.get(row.metadataId);
 		if (type === undefined) continue;
 
-		let ids = typeTitleIds.get(type);
-		if (ids === undefined) {
-			ids = new Set();
-			typeTitleIds.set(type, ids);
+		if (row.job !== job) {
+			countJobTitles(job, titles, groups, typeTitleIds);
+			titles.clear();
+			job = row.job;
 		}
-		ids.add(row.metadataId);
+		titles.set(row.metadataId, type);
 
 		const key = `${type}\u0000${row.job}`;
 		let group = groups.get(key);
@@ -418,9 +435,9 @@ function readCrewRoleWeights(client: ReturnType<typeof databaseFactory.getClient
 			group = { type, job: row.job, titles: 0, credits: 0, typeTitles: 0 };
 			groups.set(key, group);
 		}
-		group.titles += 1;
-		group.credits += row.n;
+		group.credits += 1;
 	}
+	countJobTitles(job, titles, groups, typeTitleIds);
 
 	const weights = new Map<string, number>();
 	for (const group of groups.values()) {
@@ -476,13 +493,14 @@ function readRecommendationFeatureStats(): RecommendationFeatureStats {
 			FROM ${schema.metadataCast}
 			GROUP BY ${schema.metadataCast.personId}
 			UNION ALL
-			SELECT 'credit' AS kind, person_id AS id, COUNT(*) AS df
-			FROM (
-				SELECT DISTINCT ${schema.metadataCrew.personId} AS person_id, ${schema.metadataCrew.metadataId} AS metadata_id
-				FROM ${schema.metadataCrew}
-				WHERE ${schema.metadataCrew.job} IN (SELECT value FROM json_each(${rolesJson}))
-			)
-			GROUP BY person_id
+			-- The crew PK already makes (metadata, person, job) unique, so one
+			-- COUNT(DISTINCT metadata_id) per person replaces a DISTINCT over
+			-- every matching credit followed by a second GROUP BY temp B-tree.
+			SELECT 'credit' AS kind, ${schema.metadataCrew.personId} AS id,
+				COUNT(DISTINCT ${schema.metadataCrew.metadataId}) AS df
+			FROM ${schema.metadataCrew}
+			WHERE ${schema.metadataCrew.job} IN (SELECT value FROM json_each(${rolesJson}))
+			GROUP BY ${schema.metadataCrew.personId}
 			UNION ALL
 			SELECT 'collection' AS kind, ${schema.metadataCollections.collectionId} AS id,
 				COUNT(*) AS df

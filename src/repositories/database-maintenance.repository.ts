@@ -214,4 +214,9 @@ export const databaseMaintenanceRepository = {
 	optimize(): void {
 		databaseFactory.optimize();
 	},
+
+	/** Admin-triggered FTS merge: bypasses the daily idle gate because the user asked for it. */
+	async optimizeFts(): Promise<void> {
+		await databaseFactory.optimizeFts({ force: true });
+	},
 };
