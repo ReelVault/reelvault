@@ -33,9 +33,10 @@ import {
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
-import { rateLimitMiddleware } from "@/api/middleware/rate-limit.middleware";
+import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
 import {
+	BinaryResponseSchema,
 	ClampedNumeric,
 	commonModel,
 	cursorListQuerySchema,
@@ -48,8 +49,10 @@ import {
 import { MediaFileIdParams, MetadataIdParams } from "@/api/schemas/route-params.schema";
 import { hydratedWatchlistPaginatedSchema, watchlistPaginatedSchema, watchlistResponseSchema } from "@/api/schemas/watchlist.schema";
 import { assertRouteMediaAccess, assertRouteMediaAccessMany, requireProfileId } from "@/api/utils/access-context.utils";
+import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { authService } from "@/services/auth/auth.service";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
+import { historyExportService } from "@/services/users/history-export.service";
 import { userRatingsService } from "@/services/users/user-ratings.service";
 import { watchedHistoryService } from "@/services/users/watched-history.service";
 import { MAX_STATUSES_IDS, watchlistService } from "@/services/users/watchlist.service";
@@ -317,6 +320,37 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	)
 
 	// --- WATCHED HISTORY ---
+	.get(
+		"/history/export",
+		async ({ query, profile, request }) => {
+			const exported = await historyExportService.createExport({
+				profileId: requireProfileId(profile),
+				format: query.format,
+				from: query.from,
+				to: query.to,
+				signal: request.signal,
+			});
+
+			return attachmentResponse(exported.body, {
+				filename: exported.filename,
+				contentType: exported.contentType,
+				headers: { "Cache-Control": "private, no-store" },
+			});
+		},
+		{
+			query: t.Object({
+				format: t.Optional(t.String({ maxLength: 32 })),
+				from: t.Optional(t.String({ maxLength: 64 })),
+				to: t.Optional(t.String({ maxLength: 64 })),
+			}),
+			rateLimit: routeLimit("me-history-export", 5),
+			response: { ...ROUTE_ERRORS.VALIDATED, ...BinaryResponseSchema },
+			detail: {
+				description:
+					"Stream the active profile's watch history as CSV (default) or JSON, newest first. Optional ISO `from`/`to` bounds are inclusive. Completion events already present in watched history are not repeated.",
+			},
+		},
+	)
 	.get("/watched-history", async ({ query, profile }) => await watchedHistoryService.getAll(query, requireProfileId(profile)), {
 		query: cursorListQuerySchema({ filters: WatchedHistoryFiltersSchema, sorting: WatchedHistorySortingSchema }),
 		response: { ...ROUTE_ERRORS.AUTH, 200: "me.watchedHistory.paginated.schema" },

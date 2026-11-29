@@ -1,0 +1,139 @@
+import { type HistoryExportRow, streamHistoryExportRows } from "@/repositories/watched-history/history-export.reader";
+import { throwIfAborted } from "@/utils/cancellation.utils";
+import { toCsvLine } from "@/utils/csv.utils";
+import { DomainError } from "@/utils/domain.errors";
+import { createLogger } from "@/utils/logger.utils";
+import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute.utils";
+
+/** Literal CSV header: every export has these ten columns in this order. */
+export const HISTORY_EXPORT_CSV_HEADER = "title,type,year,season,episode,watchedAt,position,duration,completed,source";
+
+const CONTENT_TYPES = { csv: "text/csv; charset=utf-8", json: "application/json" } as const;
+
+export interface HistoryExportOptions {
+	profileId: string;
+	format?: string | undefined;
+	from?: string | undefined;
+	to?: string | undefined;
+	signal?: AbortSignal | undefined;
+}
+
+export interface HistoryExport {
+	body: ReadableStream<Uint8Array>;
+	contentType: string;
+	filename: string;
+}
+
+function parseFormat(format: string | undefined): "csv" | "json" {
+	if (format === undefined) return "csv";
+	if (format === "csv" || format === "json") return format;
+
+	throw new DomainError("validation", "Unsupported history export format", { code: "history.export.invalid_format" });
+}
+
+function parseBound(value: string | undefined, field: "from" | "to"): Date | undefined {
+	if (value === undefined) return undefined;
+
+	const time = Date.parse(value);
+	if (Number.isNaN(time)) {
+		throw new DomainError("validation", "Invalid history export date", { code: "history.export.invalid_date", params: { field } });
+	}
+
+	return new Date(time);
+}
+
+function exportFilename(profileId: string, format: "csv" | "json", now: Date): string {
+	const profile =
+		profileId
+			.replaceAll(/[^A-Za-z0-9_-]+/g, "-")
+			.replaceAll(/^-+|-+$/g, "")
+			.slice(0, 64) || "profile";
+
+	return `reelvault-history-${profile}-${now.toISOString().slice(0, 10)}.${format}`;
+}
+
+function csvLine(row: HistoryExportRow): string {
+	return toCsvLine([
+		row.title,
+		row.type,
+		row.year,
+		row.season,
+		row.episode,
+		row.watchedAt,
+		row.position,
+		row.duration,
+		row.completed,
+		row.source,
+	]);
+}
+
+/**
+ * Writes one row per stream chunk. The header (CSV) or the opening bracket
+ * (JSON) is written on the first pull, so an empty export still has a valid body.
+ */
+export function createExportStream(
+	rows: AsyncIterable<HistoryExportRow>,
+	format: "csv" | "json",
+	signal?: AbortSignal,
+): ReadableStream<Uint8Array> {
+	const iterator = rows[Symbol.asyncIterator]();
+	const encoder = new TextEncoder();
+	let first = true;
+
+	return new ReadableStream<Uint8Array>({
+		async pull(controller) {
+			throwIfAborted(signal);
+			if (first) {
+				if (format === "csv") controller.enqueue(encoder.encode(`${HISTORY_EXPORT_CSV_HEADER}\n`));
+				if (format === "json") controller.enqueue(encoder.encode("["));
+			}
+			await nextRow(controller);
+		},
+		async cancel() {
+			await iterator.return?.();
+		},
+	});
+
+	async function nextRow(controller: ReadableStreamDefaultController<Uint8Array>): Promise<void> {
+		let result: IteratorResult<HistoryExportRow>;
+		try {
+			result = await iterator.next();
+		} catch (error) {
+			throw new DomainError("internal", "Could not read watch history", { code: "history.export.failed", cause: error });
+		}
+
+		if (result.done) {
+			if (format === "json") controller.enqueue(encoder.encode(first ? "]" : "\n]"));
+			controller.close();
+			return;
+		}
+
+		const text = format === "csv" ? `${csvLine(result.value)}\n` : `${first ? "\n" : ",\n"}${JSON.stringify(result.value)}`;
+		controller.enqueue(encoder.encode(text));
+		first = false;
+	}
+}
+
+export const historyExportService: SafeExecuteContext & { createExport: (options: HistoryExportOptions) => Promise<HistoryExport> } = {
+	serviceName: "HistoryExportService",
+	logger: createLogger("HistoryExportService"),
+
+	async createExport(options) {
+		return await runSafely(historyExportService, "createExport", () => {
+			const format = parseFormat(options.format);
+			const from = parseBound(options.from, "from");
+			const to = parseBound(options.to, "to");
+			if (from && to && from > to) {
+				throw new DomainError("validation", "Invalid history export date range", { code: "history.export.invalid_date_range" });
+			}
+
+			const rows = streamHistoryExportRows({ profileId: options.profileId, from, to, signal: options.signal });
+
+			return {
+				body: createExportStream(rows, format, options.signal),
+				contentType: CONTENT_TYPES[format],
+				filename: exportFilename(options.profileId, format, new Date()),
+			};
+		});
+	},
+};
