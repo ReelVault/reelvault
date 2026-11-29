@@ -82,15 +82,7 @@ const MetadataListQuerySchema = t.Composite([
 ]);
 
 /** Group counts travel with the page so the client never groups a full catalog list itself. */
-const CatalogGroupSchema = t.Object({
-	key: t.String(),
-	label: t.String(),
-	count: t.Integer({ minimum: 0 }),
-});
-
-const MetadataListSchema = PageResponseSchema(ProjectedResponseSchema(metadataWithRelationAndContentRatingSchema), {
-	groups: t.Optional(t.Array(CatalogGroupSchema)),
-});
+const MetadataListSchema = PageResponseSchema(ProjectedResponseSchema(metadataWithRelationAndContentRatingSchema));
 
 export const metadataRoutes = new Elysia({
 	prefix: "/metadata",

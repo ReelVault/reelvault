@@ -190,7 +190,7 @@ export type MetadataListQuery<F extends string = string> = CursorPaginationQuery
 		foldersFirst?: boolean | undefined;
 	};
 
-export type MetadataPage<T> = CursorPaginatedResponse<T> & { groups?: CatalogGroup[] | undefined };
+export type MetadataPage<T> = CursorPaginatedResponse<T> & { groups?: CatalogGroup[] };
 
 interface OrderByOptions {
 	usesCreatedAtCursorOrder: boolean;
