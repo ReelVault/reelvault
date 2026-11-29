@@ -1,5 +1,4 @@
 import type {
-	CursorPaginatedResponse,
 	CursorPaginationQuery,
 	FacetQuery,
 	FacetResults,
@@ -19,6 +18,8 @@ import type { SmartPlay } from "@/modules/streaming/streaming.types";
 import { episodesRepository } from "@/repositories/episodes.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { METADATA_FACET_NAMES, type MetadataFacetName } from "@/repositories/metadata/facets.reader";
+import type { MetadataGroupBy } from "@/repositories/metadata/grouping.reader";
+import type { MetadataPage } from "@/repositories/metadata/queries.reader";
 import { type MetadataRootRow, metadataRepository } from "@/repositories/metadata.repository";
 import type { ProfileScopedBooleanFilter, ProfileScopedDateFilter, ProfileScopedStatusFilter } from "@/repositories/metadata-filters.utils";
 import { searchGlobal as searchGlobalIndex } from "@/repositories/metadata-search.reader";
@@ -91,12 +92,16 @@ export async function searchGlobal(query: string, limit = 6) {
 type CatalogListQuery<F extends string> = CursorPaginationQuery &
 	FieldsQuery<F> &
 	MetadataFilters &
-	MetadataSorting & { unwatchedFirst?: boolean | undefined };
+	MetadataSorting & {
+		unwatchedFirst?: boolean | undefined;
+		groupBy?: MetadataGroupBy | undefined;
+		foldersFirst?: boolean | undefined;
+	};
 
 export async function getAll<F extends string>(
 	query?: CatalogListQuery<F>,
 	viewerProfileId?: string,
-): Promise<CursorPaginatedResponse<SelectFields<MetadataWithRelation, F>>> {
+): Promise<MetadataPage<SelectFields<MetadataWithRelation, F>>> {
 	return await runSafely(metadataLog, "getAll", async () => {
 		assertPaginationMode(query ?? {});
 		assertProfileForFilters(query, viewerProfileId);

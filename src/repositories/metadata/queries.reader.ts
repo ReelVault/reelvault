@@ -36,6 +36,7 @@ import { selectManyWithFields } from "@/integrations/drizzle-orm/query/table-acc
 import { cachedCount, filterSignature } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { findFirstProviderLinkFor } from "@/integrations/drizzle-orm/utils/provider-link.reader";
 import { defineFindByIdForRead } from "@/repositories/find-by-id-for-read.utils";
+import { type CatalogGroup, groupOrderBy, type MetadataGroupBy, readOptionalGroups } from "@/repositories/metadata/grouping.reader";
 import {
 	buildCollectionOrderBy,
 	buildWatchedStatusFilter,
@@ -179,20 +180,36 @@ export function applyGenreMode(filters: MetadataRepositoryFilters | undefined): 
 	return { ...filters, genreIds: { ids: filters.genreIds, mode: "all" }, genreMode: undefined };
 }
 
-/** A list request may put the active profile's unwatched titles before its watched ones. */
+/** List-only view options; none of them is a filter, so they never reach the where builder. */
 export type MetadataListQuery<F extends string = string> = CursorPaginationQuery &
 	FieldsQuery<F> &
 	MetadataRepositoryFilters &
-	MetadataSorting & { unwatchedFirst?: boolean | undefined };
+	MetadataSorting & {
+		unwatchedFirst?: boolean | undefined;
+		groupBy?: MetadataGroupBy | undefined;
+		foldersFirst?: boolean | undefined;
+	};
+
+export type MetadataPage<T> = CursorPaginatedResponse<T> & { groups?: CatalogGroup[] | undefined };
+
+interface OrderByOptions {
+	usesCreatedAtCursorOrder: boolean;
+	sorting: MetadataSorting | undefined;
+	collectionIds: string | undefined;
+	viewerProfileId: string | undefined;
+	unwatchedProfileId: string | undefined;
+	groupOrder: SQL | undefined;
+}
 
 /** ORDER BY for offset and cursor pages; both share the keyset order for createdAt. */
-function resolveOrderBy(
-	usesCreatedAtCursorOrder: boolean,
-	sorting: MetadataSorting | undefined,
-	collectionIds: string | undefined,
-	viewerProfileId: string | undefined,
-	unwatchedProfileId: string | undefined,
-): SQL | undefined {
+function resolveOrderBy({
+	usesCreatedAtCursorOrder,
+	sorting,
+	collectionIds,
+	viewerProfileId,
+	unwatchedProfileId,
+	groupOrder,
+}: OrderByOptions): SQL | undefined {
 	let ordered: SQL | undefined;
 	if (usesCreatedAtCursorOrder) {
 		ordered = sql`${desc(schema.metadata.createdAt)}, ${desc(schema.metadata.id)}`;
@@ -207,23 +224,34 @@ function resolveOrderBy(
 		if (baseOrderBy) ordered = withTiebreaker(baseOrderBy, schema.metadata.id, resolveSortOrder(sorting, metadataQueryMap.defaults));
 	}
 	if (!ordered) return undefined;
-	if (!unwatchedProfileId) return ordered;
 
-	const unwatched = buildWatchedStatusFilter({ profileId: unwatchedProfileId, status: "unwatched" });
-	return unwatched ? sql`case when ${unwatched} then 0 else 1 end, ${ordered}` : ordered;
+	const prefixes: SQL[] = [];
+	if (groupOrder) prefixes.push(groupOrder);
+	if (unwatchedProfileId) {
+		const unwatched = buildWatchedStatusFilter({ profileId: unwatchedProfileId, status: "unwatched" });
+		if (unwatched) prefixes.push(sql`case when ${unwatched} then 0 else 1 end`);
+	}
+
+	return prefixes.length > 0 ? sql`${sql.join(prefixes, sql`, `)}, ${ordered}` : ordered;
 }
 
 export async function findPage<F extends string>(
 	query?: MetadataListQuery<F>,
-): Promise<CursorPaginatedResponse<SelectFields<MetadataWithRelation, F>>> {
+): Promise<MetadataPage<SelectFields<MetadataWithRelation, F>>> {
 	const { pagination, fields, sorting, filters: rawFilters } = parseWithFilters<F, MetadataRepositoryFilters, MetadataSorting>(query);
 	const filters = applyGenreMode(rawFilters);
 	const where = buildWhereConditions(filters, metadataQueryMap.filters);
 	// Descending createdAt is the one ordering the keyset cursor serves. A page
 	// numbered request without a cursor still uses offset paging, otherwise page
 	// 2 and later would keep repeating the first page.
+	const groupBy = query?.groupBy ?? "none";
+	const foldersFirst = query?.foldersFirst === true;
+	const groupOrder = groupOrderBy(groupBy, foldersFirst);
 	const unwatchedProfileId = query?.unwatchedFirst === true ? filters?.viewerProfileId : undefined;
-	const usesCreatedAtCursorOrder = !unwatchedProfileId && usesCreatedAtCursorOrdering(query, sorting);
+	// Grouping and folder order replace the createdAt keyset order, so neither
+	// may be served by a cursor page.
+	const hasCustomOrder = unwatchedProfileId !== undefined || groupOrder !== undefined;
+	const usesCreatedAtCursorOrder = !hasCustomOrder && usesCreatedAtCursorOrdering(query, sorting);
 	const cursorMode = usesCreatedAtCursorOrder && (query?.cursor !== undefined || pagination.page <= 1);
 
 	const cursor = decodeCursorFor(query?.cursor, cursorMode, "Pagination cursor requires descending createdAt sorting");
@@ -233,7 +261,14 @@ export async function findPage<F extends string>(
 		combinedWhere = where ? and(where, cursorWhere) : cursorWhere;
 	}
 
-	const orderBy = resolveOrderBy(usesCreatedAtCursorOrder, sorting, filters?.collectionIds, filters?.viewerProfileId, unwatchedProfileId);
+	const orderBy = resolveOrderBy({
+		usesCreatedAtCursorOrder,
+		sorting,
+		collectionIds: filters?.collectionIds,
+		viewerProfileId: filters?.viewerProfileId,
+		unwatchedProfileId,
+		groupOrder,
+	});
 
 	const requiredFields: Array<keyof typeof metadataColumns> | undefined = cursorMode ? ["createdAt"] : undefined;
 	const findManyArgs = {
@@ -245,26 +280,33 @@ export async function findPage<F extends string>(
 		fields,
 	};
 	const countPromise = cachedCount("metadata", filterSignature(filters, metadataQueryMap.filters), () => metadataTable.count({ where }));
+	const groupsPromise = readOptionalGroups(where, groupBy);
 
 	if (cursorMode) {
-		const [total, keysetResult] = await Promise.all([countPromise, findManyWithCursor(findManyArgs)]);
-		const response = createPageResponse({
-			total,
-			pagination: { ...pagination, page: 1, offset: 0 },
-			data: keysetResult.data,
-		});
+		const [total, keysetResult, groups] = await Promise.all([countPromise, findManyWithCursor(findManyArgs), groupsPromise]);
+		const response = {
+			...createPageResponse({
+				total,
+				pagination: { ...pagination, page: 1, offset: 0 },
+				data: keysetResult.data,
+			}),
+			...(groups ? { groups } : {}),
+		};
 		if (keysetResult.data.length < pagination.limit || !keysetResult.cursor) return response;
 
 		return { ...response, nextCursor: encodeCursor(keysetResult.cursor) };
 	}
 
-	const [total, data] = await Promise.all([countPromise, findMany(findManyArgs)]);
+	const [total, data, groups] = await Promise.all([countPromise, findMany(findManyArgs), groupsPromise]);
 
-	return createPageResponse({
-		total,
-		pagination,
-		data,
-	});
+	return {
+		...createPageResponse({
+			total,
+			pagination,
+			data,
+		}),
+		...(groups ? { groups } : {}),
+	};
 }
 
 export const findByIdForRead = defineFindByIdForRead<MetadataWithRelation>((params) => findById(params));

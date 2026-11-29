@@ -12,6 +12,7 @@ import {
 	MetadataImageTypeSchema,
 	MetadataSortingSchema,
 	MetadataStatusesResponseSchema,
+	PageResponseSchema,
 	ProjectedResponseSchema,
 	RematchMetadataSchema,
 	SelectMetadataImageSchema,
@@ -27,7 +28,6 @@ import {
 	commonModel,
 	cursorListQuerySchema,
 	FieldsSchema,
-	PaginatedResponseSchema,
 	PaginationSchema,
 	ROUTE_ERRORS,
 } from "@/api/schemas/common.schema";
@@ -76,8 +76,23 @@ const MetadataFacetsQuerySchema = t.Composite([
  */
 const MetadataListQuerySchema = t.Composite([
 	cursorListQuerySchema({ filters: MetadataFiltersSchema, sorting: MetadataSortingSchema }),
-	t.Object({ unwatchedFirst: t.Optional(t.Boolean()) }),
+	t.Object({
+		unwatchedFirst: t.Optional(t.Boolean()),
+		groupBy: t.Optional(t.Union([t.Literal("decade"), t.Literal("genre"), t.Literal("none")])),
+		foldersFirst: t.Optional(t.Boolean()),
+	}),
 ]);
+
+/** Group counts travel with the page so the client never groups a full catalog list itself. */
+const CatalogGroupSchema = t.Object({
+	key: t.String(),
+	label: t.String(),
+	count: t.Integer({ minimum: 0 }),
+});
+
+const MetadataListSchema = PageResponseSchema(ProjectedResponseSchema(metadataWithRelationAndContentRatingSchema), {
+	groups: t.Optional(t.Array(CatalogGroupSchema)),
+});
 
 export const metadataRoutes = new Elysia({
 	prefix: "/metadata",
@@ -88,7 +103,7 @@ export const metadataRoutes = new Elysia({
 	.use(rateLimitMiddleware)
 	.model({
 		"metadata.schema": ProjectedResponseSchema(metadataWithRelationAndContentRatingSchema),
-		"metadata.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(metadataWithRelationAndContentRatingSchema)),
+		"metadata.paginated.schema": MetadataListSchema,
 		"metadata.details-view": DetailsViewWithSpecialsResponseSchema,
 		"metadata.create.body": CreateMetadataSchema,
 		"metadata.update.body": UpdateMetadataSchema,
@@ -102,7 +117,8 @@ export const metadataRoutes = new Elysia({
 		response: { ...ROUTE_ERRORS.AUTH, 200: "metadata.paginated.schema" },
 		...cached({ maxAge: 60, private: true }),
 		detail: {
-			description: "Retrieve a paginated list of metadata entries for movies and TV shows with advanced filtering.",
+			description:
+				"Retrieve a paginated list of metadata entries for movies and TV shows. `q` is the existing FTS5 prefix/title search; `groupBy=decade|genre` returns whole-result group counts in `groups` and orders the page by group, and `foldersFirst=true` orders by library path before the requested sort.",
 		},
 	})
 	.get("/facets", async ({ query, profile }) => await metadataService.getFacets(query, profile?.id), {
