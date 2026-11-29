@@ -1069,6 +1069,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Quality profiles and downgrade reasons** — playback decisions select a LAN or WAN quality profile and report a dedicated reason when a bitrate cap forces a lower quality.
 - **Specials and Next Up rules** — a profile can keep specials apart, in season zero or hidden, and exclude series from Next Up, cap how far back it looks, or mark a series as being rewatched.
 - **Per-series episode ordering** — a series can be ordered by air date, DVD numbering, absolute numbering or a manual episode list, and that order is used by episode lists, Continue Watching and up-next suggestions.
+- **Tri-state audio language preference** — a profile can keep its language, always use the file's original/default track, or pin a language per title. `pinned` remains the default and keeps the previous per-title → profile → server order; `profile` ignores a per-title choice, and `original` ignores both. An explicit stream choice for one session still wins.
 - **Audio-description and subtitle flags** — subtitle and stream projections expose probed audio-description and subtitle flags, so clients can label described and subtitle tracks without inferring them from codec metadata.
 - **Video color range** — media files store and expose each video stream's color range, including in playback diagnostics.
 - **Subtitle delay per file and series** — a saved subtitle delay can be set for one media file or for a whole series and is carried into the playback view and newly created sessions.
