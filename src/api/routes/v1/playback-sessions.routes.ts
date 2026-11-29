@@ -3,8 +3,6 @@ import {
 	HeartbeatBodySchema,
 	IdempotencyKeyHeadersSchema,
 	MyPlaybackSessionsResponseSchema,
-	PlaybackSessionSchema,
-	PlaybackViewResponseSchema,
 	StreamHeartbeatResponseSchema,
 	StreamSeekResponseSchema,
 	TranscodeProgressResponseSchema,
