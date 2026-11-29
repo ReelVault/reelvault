@@ -91,6 +91,7 @@ DROP INDEX IF EXISTS `media_files_file_name_idx`;--> statement-breakpoint
 DROP INDEX IF EXISTS `metadata_type_created_idx`;--> statement-breakpoint
 DROP INDEX IF EXISTS `metadata_type_title_idx`;--> statement-breakpoint
 DROP INDEX IF EXISTS `subtitles_media_file_idx`;--> statement-breakpoint
+DROP INDEX IF EXISTS `worker_jobs_created_at_idx`;--> statement-breakpoint
 DROP INDEX IF EXISTS `people_name_idx`;--> statement-breakpoint
 CREATE UNIQUE INDEX `libraries_unique` ON `libraries` (`name`,`type`);--> statement-breakpoint
 CREATE INDEX `media_chapters_media_file_start_idx` ON `media_chapters` (`media_file_id`,`start_seconds`);--> statement-breakpoint
@@ -118,4 +119,5 @@ CREATE INDEX `playback_progress_profile_completed_media_idx` ON `playback_progre
 CREATE INDEX `scan_blocked_paths_library_path_idx` ON `scan_blocked_paths` (`library_id`,`path`);--> statement-breakpoint
 CREATE INDEX `subtitles_language_media_file_idx` ON `subtitles` (`language`,`media_file_id`);--> statement-breakpoint
 CREATE INDEX `user_ratings_metadata_profile_rating_idx` ON `user_ratings` (`metadata_id`,`profile_id`,`rating`);--> statement-breakpoint
-CREATE UNIQUE INDEX `history_profile_media_day_manual_uidx` ON `watched_history` (`profile_id`,`media_file_id`,date("watched_at", 'unixepoch')) WHERE "watched_history"."is_manual" = 1 AND "watched_history"."media_file_id" IS NOT NULL;
+CREATE UNIQUE INDEX `history_profile_media_day_manual_uidx` ON `watched_history` (`profile_id`,`media_file_id`,date("watched_at", 'unixepoch')) WHERE "watched_history"."is_manual" = 1 AND "watched_history"."media_file_id" IS NOT NULL;--> statement-breakpoint
+CREATE INDEX `worker_jobs_created_at_id_idx` ON `worker_jobs` (`created_at`,`id`);

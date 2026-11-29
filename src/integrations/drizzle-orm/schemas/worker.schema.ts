@@ -65,9 +65,9 @@ export const workerJobs = sqliteTable(
 		index("worker_jobs_running_lease_idx").on(table.leaseUntil).where(sql`${table.status} = 'running'`),
 		// cascadeCancel resolves dependents recursively by dependsOnJobId + status
 		index("worker_jobs_depends_idx").on(table.dependsOnJobId, table.status),
-		// Admin jobs list sorts newest-first across all statuses — without a bare
-		// created_at index every page full-scans and temp-sorts the jobs table.
-		index("worker_jobs_created_at_idx").on(table.createdAt),
+		// Admin jobs list sorts newest-first across all statuses; the id tiebreak
+		// keeps the last page key seekable instead of a temp sort of the page.
+		index("worker_jobs_created_at_id_idx").on(table.createdAt, table.id),
 		check("worker_jobs_status_check", sql`${table.status} IN ('pending', 'running', 'completed', 'failed', 'cancelled')`),
 		check("worker_jobs_backoff_check", sql`${table.backoffType} IN ('fixed', 'exponential')`),
 		check(

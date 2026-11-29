@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "262741ba-76d8-425b-afe8-6be32f901f72",
+	"id": "a8cdb510-e7b5-4fe0-9996-afa1c78384bc",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -11357,12 +11357,16 @@
 				{
 					"value": "created_at",
 					"isExpression": false
+				},
+				{
+					"value": "id",
+					"isExpression": false
 				}
 			],
 			"isUnique": false,
 			"where": null,
 			"origin": "manual",
-			"name": "worker_jobs_created_at_idx",
+			"name": "worker_jobs_created_at_id_idx",
 			"entityType": "indexes",
 			"table": "worker_jobs"
 		},
