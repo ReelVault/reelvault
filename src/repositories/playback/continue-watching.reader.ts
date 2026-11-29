@@ -51,6 +51,7 @@ const metadataColumns = {
 	title: schema.metadata.title,
 	type: schema.metadata.type,
 	numberingMode: schema.metadata.numberingMode,
+	addedAt: schema.metadata.latestMediaCreatedAt,
 };
 
 const fileColumns = {
@@ -69,7 +70,9 @@ const backdropColumns = {
 	imageUpdatedAt: schema.images.updatedAt,
 };
 
-export type ContinueWatchingMetadata = Pick<typeof schema.metadata.$inferSelect, "id" | "title" | "type" | "numberingMode">;
+export type ContinueWatchingMetadata = Pick<typeof schema.metadata.$inferSelect, "id" | "title" | "type" | "numberingMode"> & {
+	addedAt: typeof schema.metadata.$inferSelect.latestMediaCreatedAt;
+};
 export type ContinueWatchingFile = Pick<
 	typeof schema.mediaFiles.$inferSelect,
 	"id" | "metadataId" | "movieId" | "episodeId" | "duration" | "isDefault" | "updatedAt"
@@ -83,6 +86,7 @@ export interface ContinueWatchingBackdrop {
 const metadataKeys = Object.keys(metadataColumns);
 const fileKeys = Object.keys(fileColumns);
 const backdropKeys = Object.keys(backdropColumns);
+const metadataRevive: RelationJsonKeys = { booleanKeys: [], dateKeys: dateKeysOf(metadataColumns) };
 const fileRevive: RelationJsonKeys = { booleanKeys: booleanKeysOf(fileColumns), dateKeys: dateKeysOf(fileColumns) };
 const backdropRevive: RelationJsonKeys = { booleanKeys: booleanKeysOf(backdropColumns), dateKeys: dateKeysOf(backdropColumns) };
 
@@ -140,7 +144,7 @@ export async function findContinueWatchingData(profileId: string, limit = 24) {
 
 	return {
 		progressRows,
-		metadataList: parseJsonRelationArray<ContinueWatchingMetadata>(details.metadataList, metadataKeys, noRevive),
+		metadataList: parseJsonRelationArray<ContinueWatchingMetadata>(details.metadataList, metadataKeys, metadataRevive),
 		mediaFiles: parseJsonRelationArray<ContinueWatchingFile>(details.mediaFiles, fileKeys, fileRevive),
 		seasons: parseJsonRelationArray<SeasonRow>(details.seasons, seasonKeys, noRevive),
 		episodes: parseJsonRelationArray<EpisodeRow>(details.episodes, episodeKeys, noRevive),

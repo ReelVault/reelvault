@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { playbackRepository } from "@/repositories/playback.repository";
 import { playbackEventsRepository } from "@/repositories/playback-events.repository";
@@ -128,10 +129,18 @@ async function seedSeries(): Promise<[string, string]> {
 
 async function seedProgress(
 	fileId: string,
-	values: { position: number; completed?: boolean; audioStreamIndex?: number; subtitleId?: string; dismissedAt?: Date },
+	values: {
+		position: number;
+		completed?: boolean;
+		audioStreamIndex?: number;
+		subtitleId?: string;
+		dismissedAt?: Date;
+		updatedAt?: Date;
+		profileId?: string;
+	},
 ): Promise<void> {
 	await insertPlaybackProgress(db.client(), {
-		profileId: "profile-1",
+		profileId: values.profileId ?? "profile-1",
 		mediaFileId: fileId,
 		position: values.position,
 		duration: 1000,
@@ -139,6 +148,7 @@ async function seedProgress(
 		audioStreamIndex: values.audioStreamIndex ?? null,
 		subtitleId: values.subtitleId ?? null,
 		dismissedAt: values.dismissedAt ?? null,
+		updatedAt: values.updatedAt,
 	});
 }
 
@@ -395,7 +405,13 @@ describe("playback progress service: reads and language preferences", () => {
 			stubMethod(playbackRepository, "findContinueWatchingData", () =>
 				Promise.resolve({
 					progressRows,
-					metadataList: progressRows.map((row) => ({ id: row.metadataId, title: row.metadataId, type: "movie" as const })),
+					metadataList: progressRows.map((row) => ({
+						id: row.metadataId,
+						title: row.metadataId,
+						type: "movie" as const,
+						numberingMode: null,
+						addedAt: row.updatedAt,
+					})),
 					mediaFiles: [],
 					seasons: [],
 					episodes: [],
@@ -460,6 +476,33 @@ describe("playback progress service: reads and language preferences", () => {
 		await createService().updatePlaybackProgress(fileId, { position: 100 }, "profile-1");
 
 		expect(await selectProfileStreamPrefs(db.client())).toHaveLength(0);
+	});
+});
+
+describe("playback progress service: continue watching sorting", () => {
+	test("reads the profile's pins and applies the requested sort to the cards", async () => {
+		const titles = [
+			{ id: "zebra", watched: "2026-01-02T00:00:00Z", added: "2026-01-04T00:00:00Z" },
+			{ id: "alpha", watched: "2026-01-04T00:00:00Z", added: "2026-01-01T00:00:00Z" },
+			{ id: "bravo", watched: "2026-01-03T00:00:00Z", added: "2026-01-02T00:00:00Z" },
+		];
+		for (const { id, watched, added } of titles) {
+			const fileId = await seedMovie(id);
+			await seedProgress(fileId, { position: 600, updatedAt: new Date(watched) });
+			await db
+				.client()
+				.update(schema.metadata)
+				.set({ latestMediaCreatedAt: new Date(added) })
+				.where(eq(schema.metadata.id, id));
+		}
+
+		const service = createService();
+		await service.setContinueWatchingPin("bravo", true, "profile-1");
+
+		const { data } = await service.getContinueWatching("profile-1", 12, { sortBy: "title" });
+
+		expect(data.map((item) => item.metadata.id)).toEqual(["bravo", "alpha", "zebra"]);
+		expect(data.map((item) => item.pinned)).toEqual([true, false, false]);
 	});
 });
 

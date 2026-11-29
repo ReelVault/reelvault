@@ -1,6 +1,5 @@
 import {
 	BatchSmartPlayResponseSchema,
-	ContinueWatchingResponseSchema,
 	CreateUserRatingSchema,
 	CreateWatchedHistorySchema,
 	CreateWatchlistSchema,
@@ -46,6 +45,7 @@ import {
 	PaginationSchema,
 	ROUTE_ERRORS,
 } from "@/api/schemas/common.schema";
+import { continueWatchingQuerySchema, continueWatchingResponseSchema } from "@/api/schemas/continue-watching.schema";
 import { MediaFileIdParams, MetadataIdParams } from "@/api/schemas/route-params.schema";
 import { hydratedWatchlistPaginatedSchema, watchlistPaginatedSchema, watchlistResponseSchema } from "@/api/schemas/watchlist.schema";
 import { assertRouteMediaAccess, assertRouteMediaAccessMany, requireProfileId } from "@/api/utils/access-context.utils";
@@ -114,12 +114,38 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	// --- PLAYBACK & CONTINUE WATCHING ---
 	.get(
 		"/continue-watching",
-		async ({ query, profile }) => await playbackProgressService.getContinueWatching(requireProfileId(profile), query.limit),
+		async ({ query, profile }) =>
+			await playbackProgressService.getContinueWatching(requireProfileId(profile), query.limit, {
+				sortBy: query.sortBy,
+				sortOrder: query.sortOrder,
+			}),
 		{
-			query: t.Object({ limit: t.Optional(ClampedNumeric(1, 50)) }),
-			response: { ...ROUTE_ERRORS.AUTH, 200: ContinueWatchingResponseSchema },
+			query: continueWatchingQuerySchema,
+			response: { ...ROUTE_ERRORS.AUTH, 200: continueWatchingResponseSchema },
 			...cached({ maxAge: 10, private: true }),
-			detail: { description: "Retrieve items to continue watching for the active profile." },
+			detail: {
+				description:
+					"Retrieve items to continue watching for the active profile. `sortBy` accepts lastWatched (default), title, addedAt or pinned; `sortOrder` accepts asc or desc. Pinned titles are always listed first and carry `pinned: true`.",
+			},
+		},
+	)
+	.put(
+		"/continue-watching/pins/:metadataId",
+		async ({ params, profile }) => await playbackProgressService.setContinueWatchingPin(params.metadataId, true, requireProfileId(profile)),
+		{
+			params: MetadataIdParams,
+			response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
+			detail: { description: "Pin a title to the top of Continue Watching for the active profile." },
+		},
+	)
+	.delete(
+		"/continue-watching/pins/:metadataId",
+		async ({ params, profile }) =>
+			await playbackProgressService.setContinueWatchingPin(params.metadataId, false, requireProfileId(profile)),
+		{
+			params: MetadataIdParams,
+			response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
+			detail: { description: "Remove a title from the active profile's Continue Watching pins." },
 		},
 	)
 	.delete(

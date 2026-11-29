@@ -8,13 +8,19 @@ import {
 	type ProfilePreferenceKey,
 } from "@/config/profile-preferences.definitions";
 import { MINUTE } from "@/config/server/server.constants";
+import { createValueCodecs } from "@/config/value-codecs.utils";
 import { type DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
+import { unique } from "@/utils/array.utils";
 import { MemoryCache } from "@/utils/memory.cache";
 
 const preferences = defineTableAccess("profilePreferenceOverrides", { primaryKeyColumn: "profileId" });
+
+/** Pinned continue-watching titles live in the preference overrides as JSON, outside the published preference contract. */
+const CONTINUE_WATCHING_PINS_KEY = "continueWatchingPins";
+const continueWatchingPinsCodec = createValueCodecs().stringArray();
 
 const OVERRIDES_CACHE_TTL_MS = 5 * MINUTE;
 const OVERRIDES_CACHE_MAX_ENTRIES = 500;
@@ -96,6 +102,38 @@ export class ProfilePreferencesRepository {
 		const overrides = await this.listByProfileId({ profileId, tx });
 
 		return mergePreferenceOverrides(profileId, overrides);
+	}
+
+	/** Pinned title ids of this profile; the JSON value is stored alongside its other preference overrides. */
+	async getContinueWatchingPins({ profileId }: { profileId: string }): Promise<string[]> {
+		const raw = await this.listByProfileId({ profileId });
+
+		return continueWatchingPinsCodec.parse(raw[CONTINUE_WATCHING_PINS_KEY] ?? "") ?? [];
+	}
+
+	/** Adds or removes one title from this profile's pins, pruning the key when the list empties. */
+	async setContinueWatchingPin({
+		profileId,
+		metadataId,
+		pinned,
+	}: {
+		profileId: string;
+		metadataId: string;
+		pinned: boolean;
+	}): Promise<void> {
+		const current = await this.getContinueWatchingPins({ profileId });
+		const updated = pinned ? unique([...current, metadataId]) : current.filter((id) => id !== metadataId);
+
+		if (updated.length === 0) {
+			await this.deleteMany({ profileId, keys: [CONTINUE_WATCHING_PINS_KEY] });
+
+			return;
+		}
+
+		await this.setMany({
+			profileId,
+			entries: [{ key: CONTINUE_WATCHING_PINS_KEY, value: continueWatchingPinsCodec.serialize(updated) }],
+		});
 	}
 
 	/**

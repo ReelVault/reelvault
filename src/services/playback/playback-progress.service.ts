@@ -1,6 +1,5 @@
 import type {
 	BatchSmartPlayResponse,
-	ContinueWatchingItem,
 	MetadataPlaybackProgress,
 	StreamPrefs,
 	UpdatePlaybackProgress,
@@ -35,7 +34,7 @@ import { assertFound, assertProfileId, DomainError, errorMessage } from "@/utils
 import { createLogger } from "@/utils/logger.utils";
 import { invalidateProfileResponseBodies } from "@/utils/response-body.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
-import { buildContinueWatching } from "./continue-watching.builder";
+import { buildContinueWatching, type ContinueWatchingCard, type ContinueWatchingSort } from "./continue-watching.builder";
 import { computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
 import { PlaybackProgressPublisher } from "./playback-progress.publisher";
 import { selectNextEpisodeFileInSeries, smartPlayDisplayByFileId, withSmartPlayDisplay } from "./smart-play.resolver";
@@ -108,6 +107,8 @@ export type ProfileStreamPrefsRepo = Pick<typeof defaultProfileStreamPrefsReposi
 
 export interface ProfilePreferencesRepo {
 	getEffective(input: { profileId: string }): Promise<{ continueWatchingMinutes: number; watchlistAutoRemoveWatched: boolean }>;
+	getContinueWatchingPins(input: { profileId: string }): Promise<string[]>;
+	setContinueWatchingPin(input: { profileId: string; metadataId: string; pinned: boolean }): Promise<void>;
 }
 
 export interface PlaybackProgressPublisherDependency {
@@ -523,16 +524,28 @@ class PlaybackProgressService {
 		});
 	}
 
-	async getContinueWatching(profileId?: string, limit = 12): Promise<{ data: ContinueWatchingItem[] }> {
+	async getContinueWatching(profileId?: string, limit = 12, sort: ContinueWatchingSort = {}): Promise<{ data: ContinueWatchingCard[] }> {
 		return await runSafely(this, "getContinueWatching", async () => {
-			const { playbackRepository } = this.dependencies;
+			const { playbackRepository, profilePreferencesRepository } = this.dependencies;
 			assertProfileId(profileId);
-			const [data, preferences] = await Promise.all([
+			const [data, preferences, pinnedIds] = await Promise.all([
 				playbackRepository.findContinueWatchingData(profileId, limit),
-				this.dependencies.profilePreferencesRepository.getEffective({ profileId }),
+				profilePreferencesRepository.getEffective({ profileId }),
+				profilePreferencesRepository.getContinueWatchingPins({ profileId }),
 			]);
 
-			return { data: buildContinueWatching(data, limit, preferences.continueWatchingMinutes * 60) };
+			return { data: buildContinueWatching(data, limit, preferences.continueWatchingMinutes * 60, { sort, pinnedIds }) };
+		});
+	}
+
+	/** Pins are per profile and keep their place after playback/dismissal writes. */
+	async setContinueWatchingPin(metadataId: string, pinned: boolean, profileId?: string): Promise<{ success: true }> {
+		return await runSafely(this, "setContinueWatchingPin", async () => {
+			assertProfileId(profileId);
+			await this.dependencies.profilePreferencesRepository.setContinueWatchingPin({ profileId, metadataId, pinned });
+			invalidateProfileResponseBodies(profileId);
+
+			return { success: true };
 		});
 	}
 

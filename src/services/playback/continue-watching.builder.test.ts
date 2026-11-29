@@ -36,7 +36,7 @@ describe("continue watching builder", () => {
 						updatedAt: new Date("2026-01-02T00:00:00Z"),
 					},
 				],
-				metadataList: [{ id: "meta-1", title: "Movie", type: "movie", numberingMode: null }],
+				metadataList: [{ id: "meta-1", title: "Movie", type: "movie", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
 				mediaFiles: [
 					{
 						id: "file-1",
@@ -83,7 +83,7 @@ describe("continue watching builder", () => {
 						updatedAt: new Date("2026-01-02T00:00:00Z"),
 					},
 				],
-				metadataList: [{ id: "meta-1", title: "Movie", type: "movie", numberingMode: null }],
+				metadataList: [{ id: "meta-1", title: "Movie", type: "movie", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
 			}),
 			12,
 		);
@@ -122,7 +122,7 @@ describe("continue watching builder: most recent active episode", () => {
 						updatedAt: new Date("2026-01-02T00:00:00Z"),
 					},
 				],
-				metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null }],
+				metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
 				mediaFiles: [
 					{
 						id: "file-1",
@@ -182,7 +182,9 @@ describe("continue watching builder: absolute numbering", () => {
 						updatedAt: new Date("2026-01-02T00:00:00Z"),
 					},
 				],
-				metadataList: [{ id: "meta-1", title: "Anime", type: "tv_show", numberingMode: "absolute" }],
+				metadataList: [
+					{ id: "meta-1", title: "Anime", type: "tv_show", numberingMode: "absolute", addedAt: new Date("2026-01-01T00:00:00Z") },
+				],
 				mediaFiles: [
 					{
 						id: "file-1",
@@ -238,7 +240,7 @@ describe("continue watching builder: next episode after completion", () => {
 						updatedAt: new Date("2026-01-02T00:00:00Z"),
 					},
 				],
-				metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null }],
+				metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
 				mediaFiles: [
 					{
 						id: "file-1",
@@ -296,6 +298,7 @@ describe("continue watching builder: next episode after completion", () => {
 			title: row.metadataId,
 			type: "movie" as const,
 			numberingMode: null,
+			addedAt: new Date("2026-01-01T00:00:00Z"),
 		}));
 		const mediaFiles = progressRows.map((row) => ({
 			id: row.mediaFileId,
@@ -332,7 +335,7 @@ describe("continue watching builder: completion threshold", () => {
 						updatedAt: new Date("2026-01-02T00:00:00Z"),
 					},
 				],
-				metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null }],
+				metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
 				mediaFiles: [
 					{
 						id: "file-1",
@@ -385,7 +388,7 @@ describe("continue watching builder: minimum position threshold", () => {
 		];
 		const data = createData({
 			progressRows,
-			metadataList: [{ id: "meta-1", title: "Movie", type: "movie", numberingMode: null }],
+			metadataList: [{ id: "meta-1", title: "Movie", type: "movie", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
 			mediaFiles: [
 				{
 					id: "file-1",
@@ -419,7 +422,7 @@ describe("continue watching builder: minimum position threshold", () => {
 					updatedAt: new Date("2026-01-03T00:00:00Z"),
 				},
 			],
-			metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null }],
+			metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
 			mediaFiles: [
 				{
 					id: "file-2",
@@ -456,7 +459,7 @@ describe("continue watching dismissal", () => {
 				updatedAt: new Date(updatedAt),
 				dismissedAt: dismissedAt ? new Date(dismissedAt) : null,
 			})),
-			metadataList: [{ id: "meta-1", title: "Movie", type: "movie", numberingMode: null }],
+			metadataList: [{ id: "meta-1", title: "Movie", type: "movie", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
 			mediaFiles: [
 				{
 					id: "file-1",
@@ -528,7 +531,7 @@ describe("continue watching builder: low progress after a completed episode", ()
 	function twoEpisodeShow(progressRows: ContinueWatchingData["progressRows"]): ContinueWatchingData {
 		return createData({
 			progressRows,
-			metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null }],
+			metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
 			mediaFiles: [
 				{
 					id: "file-1",
@@ -612,5 +615,132 @@ describe("continue watching builder: low progress after a completed episode", ()
 
 		expect(items).toHaveLength(1);
 		expect(items[0]).toMatchObject({ mediaFileId: "file-2", position: 0 });
+	});
+});
+
+/** Three in-progress movies with independent watched and library-added dates. */
+function sortedMovies(dismissedId?: string): ContinueWatchingData {
+	const titles = [
+		{ id: "meta-c", title: "Charlie", watched: "2026-01-04T00:00:00Z", added: "2026-01-01T00:00:00Z" },
+		{ id: "meta-a", title: "Alpha", watched: "2026-01-02T00:00:00Z", added: "2026-01-04T00:00:00Z" },
+		{ id: "meta-b", title: "Bravo", watched: "2026-01-03T00:00:00Z", added: "2026-01-02T00:00:00Z" },
+	];
+
+	return createData({
+		progressRows: titles.map(({ id, watched }) => ({
+			mediaFileId: `file-${id}`,
+			metadataId: id,
+			movieId: `movie-${id}`,
+			episodeId: null,
+			position: 300,
+			duration: 1000,
+			completed: false,
+			audioStreamIndex: null,
+			subtitleId: null,
+			updatedAt: new Date(watched),
+			...(id === dismissedId ? { dismissedAt: new Date("2026-01-05T00:00:00Z") } : {}),
+		})),
+		metadataList: titles.map(({ id, title, added }) => ({
+			id,
+			title,
+			type: "movie" as const,
+			numberingMode: null,
+			addedAt: new Date(added),
+		})),
+	});
+}
+
+function ids(items: Array<{ metadata: { id: string } }>): string[] {
+	return items.map((item) => item.metadata.id);
+}
+
+describe("continue watching builder: server-side sorting", () => {
+	test("keeps the most recently watched first when no sort is requested", () => {
+		const items = buildContinueWatching(sortedMovies(), 12);
+
+		expect(ids(items)).toEqual(["meta-c", "meta-b", "meta-a"]);
+		expect(items.map((item) => item.pinned)).toEqual([false, false, false]);
+	});
+
+	test("sorts titles alphabetically in ascending and descending order", () => {
+		const data = sortedMovies();
+
+		expect(ids(buildContinueWatching(data, 12, 0, { sort: { sortBy: "title" } }))).toEqual(["meta-a", "meta-b", "meta-c"]);
+		expect(ids(buildContinueWatching(data, 12, 0, { sort: { sortBy: "title", sortOrder: "desc" } }))).toEqual([
+			"meta-c",
+			"meta-b",
+			"meta-a",
+		]);
+	});
+
+	test("sorts by library add date in ascending and descending order", () => {
+		const data = sortedMovies();
+
+		expect(ids(buildContinueWatching(data, 12, 0, { sort: { sortBy: "addedAt" } }))).toEqual(["meta-a", "meta-b", "meta-c"]);
+		expect(ids(buildContinueWatching(data, 12, 0, { sort: { sortBy: "addedAt", sortOrder: "asc" } }))).toEqual([
+			"meta-c",
+			"meta-b",
+			"meta-a",
+		]);
+	});
+
+	test("sorts by last watched in ascending and descending order", () => {
+		const data = sortedMovies();
+
+		expect(ids(buildContinueWatching(data, 12, 0, { sort: { sortBy: "lastWatched" } }))).toEqual(["meta-c", "meta-b", "meta-a"]);
+		expect(ids(buildContinueWatching(data, 12, 0, { sort: { sortBy: "lastWatched", sortOrder: "asc" } }))).toEqual([
+			"meta-a",
+			"meta-b",
+			"meta-c",
+		]);
+	});
+
+	test("lists pinned titles first and marks only those titles as pinned", () => {
+		const items = buildContinueWatching(sortedMovies(), 12, 0, { pinnedIds: ["meta-a"] });
+
+		expect(ids(items)).toEqual(["meta-a", "meta-c", "meta-b"]);
+		expect(items.map((item) => item.pinned)).toEqual([true, false, false]);
+	});
+
+	test("sorts within the pinned group by the requested key", () => {
+		const items = buildContinueWatching(sortedMovies(), 12, 0, {
+			sort: { sortBy: "title" },
+			pinnedIds: ["meta-c", "meta-a"],
+		});
+
+		expect(ids(items)).toEqual(["meta-a", "meta-c", "meta-b"]);
+	});
+
+	test("breaks equal sort keys by title id in both directions", () => {
+		const tied = createData({
+			progressRows: ["meta-z", "meta-a"].map((id) => ({
+				mediaFileId: `file-${id}`,
+				metadataId: id,
+				movieId: `movie-${id}`,
+				episodeId: null,
+				position: 300,
+				duration: 1000,
+				completed: false,
+				audioStreamIndex: null,
+				subtitleId: null,
+				updatedAt: new Date("2026-01-04T00:00:00Z"),
+			})),
+			metadataList: ["meta-z", "meta-a"].map((id) => ({
+				id,
+				title: "Same",
+				type: "movie" as const,
+				numberingMode: null,
+				addedAt: new Date("2026-01-01T00:00:00Z"),
+			})),
+		});
+
+		expect(ids(buildContinueWatching(tied, 12))).toEqual(["meta-a", "meta-z"]);
+		expect(ids(buildContinueWatching(tied, 12, 0, { sort: { sortBy: "title", sortOrder: "desc" } }))).toEqual(["meta-a", "meta-z"]);
+	});
+
+	test("keeps dismissed titles hidden under title sorting", () => {
+		const items = buildContinueWatching(sortedMovies("meta-c"), 12, 0, { sort: { sortBy: "title" } });
+
+		expect(ids(items)).toEqual(["meta-a", "meta-b"]);
 	});
 });

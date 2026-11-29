@@ -125,7 +125,14 @@ export interface ContinueWatchingData {
 		updatedAt: Date;
 		dismissedAt?: Date | null | undefined;
 	}>;
-	metadataList: Array<{ id: string; title: string; type: MetadataType; numberingMode: "seasonal" | "absolute" | null }>;
+	metadataList: Array<{
+		id: string;
+		title: string;
+		type: MetadataType;
+		numberingMode: "seasonal" | "absolute" | null;
+		/** When the title was added to the library (`latestMediaCreatedAt`); null when it has no files. */
+		addedAt: Date | null;
+	}>;
 	mediaFiles: Array<{
 		id: string;
 		metadataId: string;

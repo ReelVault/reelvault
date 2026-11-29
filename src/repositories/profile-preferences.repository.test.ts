@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { ProfilePreferencesRepository } from "@/repositories/profile-preferences.repository";
+import { selectProfilePreferenceOverrides } from "../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
 
 useTestDatabase();
@@ -94,5 +95,52 @@ describe("profilePreferencesRepository", () => {
 
 		expect(preferences.autoplay).toBe(true);
 		expect(await repository.listByProfileId({ profileId: "p-rogue" })).toEqual({ autoplay: "true" });
+	});
+});
+
+describe("profilePreferencesRepository: continue watching pins", () => {
+	test("stores pinned title ids as JSON without changing the preference contract", async () => {
+		await seedProfile("p-pins");
+		const repository = createRepository();
+
+		await repository.setContinueWatchingPin({ profileId: "p-pins", metadataId: "meta-1", pinned: true });
+
+		expect(await repository.getContinueWatchingPins({ profileId: "p-pins" })).toEqual(["meta-1"]);
+		expect(await selectProfilePreferenceOverrides(databaseFactory.getClient())).toEqual([
+			expect.objectContaining({ profileId: "p-pins", key: "continueWatchingPins", value: '["meta-1"]' }),
+		]);
+		expect(await repository.getEffective({ profileId: "p-pins" })).not.toHaveProperty("continueWatchingPins");
+	});
+
+	test("unpin removes one id and prunes the key when the last pin goes", async () => {
+		await seedProfile("p-unpin");
+		const repository = createRepository();
+		await repository.setContinueWatchingPin({ profileId: "p-unpin", metadataId: "meta-1", pinned: true });
+		await repository.setContinueWatchingPin({ profileId: "p-unpin", metadataId: "meta-2", pinned: true });
+
+		await repository.setContinueWatchingPin({ profileId: "p-unpin", metadataId: "meta-1", pinned: false });
+
+		expect(await repository.getContinueWatchingPins({ profileId: "p-unpin" })).toEqual(["meta-2"]);
+		expect(await selectProfilePreferenceOverrides(databaseFactory.getClient())).toEqual([
+			expect.objectContaining({ profileId: "p-unpin", key: "continueWatchingPins", value: '["meta-2"]' }),
+		]);
+
+		await repository.setContinueWatchingPin({ profileId: "p-unpin", metadataId: "meta-2", pinned: false });
+
+		expect(await repository.getContinueWatchingPins({ profileId: "p-unpin" })).toEqual([]);
+		expect(await repository.listByProfileId({ profileId: "p-unpin" })).toEqual({});
+	});
+
+	test("keeps each profile's pins separate", async () => {
+		await seedProfile("p-one");
+		await seedProfile("p-two");
+		const repository = createRepository();
+		await repository.setContinueWatchingPin({ profileId: "p-one", metadataId: "meta-a", pinned: true });
+		await repository.setContinueWatchingPin({ profileId: "p-two", metadataId: "meta-b", pinned: true });
+
+		await repository.setContinueWatchingPin({ profileId: "p-one", metadataId: "meta-a", pinned: false });
+
+		expect(await repository.getContinueWatchingPins({ profileId: "p-one" })).toEqual([]);
+		expect(await repository.getContinueWatchingPins({ profileId: "p-two" })).toEqual(["meta-b"]);
 	});
 });

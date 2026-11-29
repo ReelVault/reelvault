@@ -6,7 +6,23 @@ import { clamp } from "@/utils/math.utils";
 import { isProgressCompleted, latestProgressByEpisode } from "./progress.utils";
 import { compareEpisodes, findMostRecentProgress, nextEpisodeAfter, selectPreferredMediaFile } from "./smart-play.resolver";
 
-type ContinueCandidate = ContinueWatchingItem & { updatedAt: Date };
+export type ContinueWatchingSortBy = "lastWatched" | "title" | "addedAt" | "pinned";
+export type ContinueWatchingSortOrder = "asc" | "desc";
+
+export interface ContinueWatchingSort {
+	sortBy?: ContinueWatchingSortBy | undefined;
+	sortOrder?: ContinueWatchingSortOrder | undefined;
+}
+
+export interface ContinueWatchingOptions {
+	sort?: ContinueWatchingSort | undefined;
+	pinnedIds?: readonly string[] | undefined;
+}
+
+/** The response card adds the profile's pin state to the published SDK item. */
+export type ContinueWatchingCard = ContinueWatchingItem & { pinned: boolean };
+
+type ContinueCandidate = ContinueWatchingCard & { updatedAt: Date; addedAt: number };
 
 type ProgressRow = ContinueWatchingData["progressRows"][0];
 type MetadataRow = ContinueWatchingData["metadataList"][0];
@@ -17,6 +33,42 @@ type MediaFileRow = ContinueWatchingData["mediaFiles"][0];
 interface CandidateContext {
 	backdropId: string | null;
 	backdropUpdatedAt: Date | null;
+	addedAt: number;
+	pinned: boolean;
+}
+
+/** Case-insensitive text order that does not depend on the server's locale. */
+function compareText(left: string, right: string): -1 | 0 | 1 {
+	const a = left.toLowerCase();
+	const b = right.toLowerCase();
+	if (a < b) return -1;
+	if (a > b) return 1;
+
+	return 0;
+}
+
+function resolveSortOrder(sort: ContinueWatchingSort): ContinueWatchingSortOrder {
+	if (sort.sortOrder) return sort.sortOrder;
+
+	return sort.sortBy === "title" ? "asc" : "desc";
+}
+
+/** Pinned titles always lead; within a pin group the chosen key and direction apply, with the id as a unique tiebreaker. */
+function compareCandidates(a: ContinueCandidate, b: ContinueCandidate, sortBy: ContinueWatchingSortBy, direction: number): number {
+	if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+
+	let comparison = 0;
+	if (sortBy === "title") comparison = compareText(a.metadata.title, b.metadata.title);
+	else if (sortBy === "addedAt") comparison = a.addedAt - b.addedAt;
+	else comparison = a.updatedAt.getTime() - b.updatedAt.getTime();
+	if (comparison !== 0) return comparison * direction;
+
+	const leftId = a.metadata.id;
+	const rightId = b.metadata.id;
+	if (leftId < rightId) return -1;
+	if (leftId > rightId) return 1;
+
+	return 0;
 }
 
 function movieCandidate(
@@ -32,6 +84,8 @@ function movieCandidate(
 		metadata: { id: meta.id, title: meta.title, type: "movie" },
 		backdropId: ctx.backdropId,
 		backdropUpdatedAt: ctx.backdropUpdatedAt,
+		addedAt: ctx.addedAt,
+		pinned: ctx.pinned,
 		episode: null,
 		position: movieProgress.position,
 		duration: movieProgress.duration,
@@ -54,6 +108,8 @@ function tvCandidate(
 		metadata: { id: meta.id, title: meta.title, type: "tv_show" },
 		backdropId: ctx.backdropId,
 		backdropUpdatedAt: ctx.backdropUpdatedAt,
+		addedAt: ctx.addedAt,
+		pinned: ctx.pinned,
 		episode: season
 			? {
 					title: episode.title,
@@ -88,6 +144,8 @@ function nextEpisodeCandidate(
 		metadata: { id: meta.id, title: meta.title, type: "tv_show" },
 		backdropId: ctx.backdropId,
 		backdropUpdatedAt: ctx.backdropUpdatedAt,
+		addedAt: ctx.addedAt,
+		pinned: ctx.pinned,
 		episode: nextSeason
 			? {
 					title: nextEp.title,
@@ -195,7 +253,12 @@ function isDismissed(candidate: ContinueCandidate, dismissedAtByMetadataId: Read
 	return dismissedAt !== undefined && candidate.updatedAt.getTime() <= dismissedAt;
 }
 
-export function buildContinueWatching(data: ContinueWatchingData, limit: number, minPositionSeconds = 0): ContinueWatchingItem[] {
+export function buildContinueWatching(
+	data: ContinueWatchingData,
+	limit: number,
+	minPositionSeconds = 0,
+	options: ContinueWatchingOptions = {},
+): ContinueWatchingCard[] {
 	const { progressRows, metadataList, mediaFiles, seasons, episodes, backdrops } = data;
 
 	if (progressRows.length === 0) {
@@ -218,6 +281,7 @@ export function buildContinueWatching(data: ContinueWatchingData, limit: number,
 	const episodeProgressMap = latestProgressByEpisode(progressRows);
 
 	const dismissedAtByMetadataId = latestDismissals(progressRows);
+	const pinnedIds = new Set(options.pinnedIds ?? []);
 	const candidates: ContinueCandidate[] = [];
 
 	for (const [metadataId, mProgressRows] of progressByMetadataId) {
@@ -225,7 +289,12 @@ export function buildContinueWatching(data: ContinueWatchingData, limit: number,
 		if (!meta) continue;
 
 		const backdrop = backdropByMetadataId.get(metadataId) ?? null;
-		const ctx: CandidateContext = { backdropId: backdrop?.imageId ?? null, backdropUpdatedAt: backdrop?.updatedAt ?? null };
+		const ctx: CandidateContext = {
+			backdropId: backdrop?.imageId ?? null,
+			backdropUpdatedAt: backdrop?.updatedAt ?? null,
+			addedAt: meta.addedAt?.getTime() ?? 0,
+			pinned: pinnedIds.has(metadataId),
+		};
 
 		if (meta.type === "movie") {
 			const movieProgress = mProgressRows.find((p) => p.movieId !== null) ?? mProgressRows[0];
@@ -246,9 +315,12 @@ export function buildContinueWatching(data: ContinueWatchingData, limit: number,
 	}
 
 	const visible = candidates.filter((candidate) => !isDismissed(candidate, dismissedAtByMetadataId));
-	visible.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+	const sort = options.sort ?? {};
+	const sortBy = sort.sortBy ?? "lastWatched";
+	const direction = resolveSortOrder(sort) === "asc" ? 1 : -1;
+	visible.sort((a, b) => compareCandidates(a, b, sortBy, direction));
 
 	const clampedLimit = clamp(limit, 1, 50);
 
-	return visible.slice(0, clampedLimit).map(({ updatedAt: _, ...item }) => item);
+	return visible.slice(0, clampedLimit).map(({ updatedAt: _, addedAt: __, ...item }) => item);
 }
