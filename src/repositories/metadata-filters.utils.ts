@@ -1,4 +1,4 @@
-import type { MetadataFilters, MetadataSorting } from "@reelvault/sdk/common";
+import { METADATA_RESOLUTION_VALUES, type MetadataFilters, type MetadataSorting } from "@reelvault/sdk/common";
 import {
 	and,
 	asc,
@@ -34,6 +34,7 @@ import {
 } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
+import { resolutionBucketExpression } from "@/repositories/media-files/filters.utils";
 import { ftsMatchQuery } from "@/utils/media-match/fts-query.utils";
 import { REVIEW_MATCH_SCORE } from "@/utils/media-match/score.constants";
 import { coerceBoolean, isFiniteNumber } from "@/utils/type.utils";
@@ -210,6 +211,42 @@ function buildDurationFilter(bound: "min" | "max", minutes: number): SQL | undef
 			.from(schema.mediaFiles)
 			.where(and(eq(schema.mediaFiles.metadataId, schema.metadata.id), durationCondition)),
 	);
+}
+
+type MetadataStreamTable = SQLiteTable & { mediaFileId: SQLiteColumn };
+
+/**
+ * EXISTS over a title's files and one of their stream tables. The probe enters
+ * through media_files.metadata_id and reaches the streams by media_file_id,
+ * both indexed paths.
+ */
+function metadataStreamExists(table: MetadataStreamTable, condition: SQL): SQL {
+	return exists(
+		databaseFactory
+			.getClient()
+			.select({ one: sql`1` })
+			.from(schema.mediaFiles)
+			.innerJoin(table, eq(table.mediaFileId, schema.mediaFiles.id))
+			.where(and(eq(schema.mediaFiles.metadataId, schema.metadata.id), condition)),
+	);
+}
+
+const RESOLUTION_BUCKETS: ReadonlySet<string> = new Set(METADATA_RESOLUTION_VALUES);
+
+/** The same bucket expression the resolution facet and the filter-options reader report. */
+function buildResolutionFilter(value: string): SQL {
+	const bucket = value.trim().toLowerCase();
+	if (!RESOLUTION_BUCKETS.has(bucket)) return sql`1 = 0`;
+
+	return metadataStreamExists(schema.mediaFileVideoStreams, eq(resolutionBucketExpression(schema.mediaFileVideoStreams.height), bucket));
+}
+
+/** Stream language codes come from ffprobe in mixed case, so compare lower-case. */
+function buildStreamLanguageFilter(table: MetadataStreamTable & { language: SQLiteColumn }, value: string): SQL {
+	const language = value.trim().toLowerCase();
+	if (language.length === 0) return sql`1 = 0`;
+
+	return metadataStreamExists(table, sql`lower(${table.language}) = ${language}`);
 }
 
 /** The media-file → playback-progress subquery the watched-state probes run over. */
@@ -483,6 +520,9 @@ export const metadataQueryMap: QueryMap<MetadataRepositoryFilters, MetadataSorti
 		personIds: (value: string) => buildPersonFilter(parseCommaSeparated(value)),
 		fileIds: (value: string) => buildRelationFilter("file", parseCommaSeparated(value)),
 		originCountry: (value: string) => filterEquals(schema.metadata.originCountry, value),
+		resolution: (value: string) => buildResolutionFilter(value),
+		audioLanguage: (value: string) => buildStreamLanguageFilter(schema.mediaFileAudioStreams, value),
+		subtitleLanguage: (value: string) => buildStreamLanguageFilter(schema.subtitles, value),
 	},
 	orderBy: {
 		title: schema.metadata.title,

@@ -73,6 +73,26 @@ async function seedProfilesAndHistory(): Promise<void> {
 	]);
 }
 
+/** Video and stream rows for the three files seeded above. */
+async function seedStreams(): Promise<void> {
+	const client = db.client();
+	await client.insert(schema.mediaFileVideoStreams).values([
+		{ mediaFileId: "f-1", index: 0, codecName: "h264", width: 1920, height: 1080 },
+		{ mediaFileId: "f-2", index: 0, codecName: "h264", width: 1280, height: 720 },
+		{ mediaFileId: "f-3", index: 0, codecName: "h264", width: 640, height: 360 },
+	]);
+	await client.insert(schema.mediaFileAudioStreams).values([
+		{ mediaFileId: "f-1", index: 0, codecName: "aac", channels: 2, language: "EN" },
+		{ mediaFileId: "f-2", index: 0, codecName: "aac", channels: 2, language: "de" },
+		{ mediaFileId: "f-3", index: 0, codecName: "aac", channels: 2, language: "en" },
+	]);
+	await client.insert(schema.subtitles).values([
+		{ mediaFileId: "f-1", language: "PL", format: "srt", type: "external", filePath: "/1.pl.srt" },
+		{ mediaFileId: "f-2", language: "en", format: "srt", type: "external", filePath: "/2.en.srt" },
+		{ mediaFileId: "f-3", language: "de", format: "srt", type: "external", filePath: "/3.de.srt" },
+	]);
+}
+
 describe("getAll profile-scoped catalog filters", () => {
 	test("watchlist uses the viewer profile even when the query names another one", async () => {
 		await seedProfilesAndHistory();
@@ -128,5 +148,41 @@ describe("getAll profile-scoped catalog filters", () => {
 
 		expect(first.data.map((row) => row.id)).toEqual(["m-1990"]);
 		expect(second.data.map((row) => row.id)).toEqual(["m-1999"]);
+	});
+});
+
+describe("getAll stream filters", () => {
+	test("resolution narrows titles without a profile", async () => {
+		await seedProfilesAndHistory();
+		await seedStreams();
+
+		const page = await getAll({ limit: 10, resolution: "1080p" });
+
+		expect(page.data.map((row) => row.id)).toEqual(["m-1990"]);
+	});
+
+	test("stream language filters narrow titles without a profile", async () => {
+		await seedProfilesAndHistory();
+		await seedStreams();
+
+		const audio = await getAll({ limit: 10, audioLanguage: "en" });
+		const subtitles = await getAll({ limit: 10, subtitleLanguage: "PL" });
+
+		expect(audio.data.map((row) => row.id)).toEqual(["m-1990", "m-2020"]);
+		expect(subtitles.data.map((row) => row.id)).toEqual(["m-1990"]);
+	});
+
+	test("stream filters stay independent of the viewer's watch state", async () => {
+		await seedProfilesAndHistory();
+		await seedStreams();
+		const query: MetadataFilters & { limit: number } = { limit: 10, resolution: "1080p", audioLanguage: "EN", subtitleLanguage: "pl" };
+
+		const unscoped = await getAll(query);
+		const first = await getAll({ ...query, watchedStatus: "watched" }, "p1");
+		const second = await getAll({ ...query, watchedStatus: "watched" }, "p2");
+
+		expect(unscoped.data.map((row) => row.id)).toEqual(["m-1990"]);
+		expect(first.data.map((row) => row.id)).toEqual(["m-1990"]);
+		expect(second.data.map((row) => row.id)).toEqual([]);
 	});
 });

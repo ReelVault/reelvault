@@ -43,10 +43,10 @@ const FACET_OWN_FILTERS: Record<MetadataFacetName, ReadonlyArray<keyof MetadataR
 	year: ["yearFrom", "yearTo"],
 	type: ["type"],
 	status: ["status", "statuses"],
-	// Stream-derived facets have no catalog filter yet; every supplied filter applies to them.
-	resolution: [],
-	subtitleLanguage: [],
-	audioLanguage: [],
+	// A stream facet drops its own selection so the other buckets stay countable.
+	resolution: ["resolution"],
+	subtitleLanguage: ["subtitleLanguage"],
+	audioLanguage: ["audioLanguage"],
 };
 
 interface FacetRow {

@@ -420,6 +420,79 @@ test("new facets drop their own selection but keep the other filters", async () 
 	expect(Object.keys(watched.body.resolution ?? {})).toEqual(["1080p"]);
 });
 
+test("resolution facet drops its own selection but honours the other filters", async () => {
+	signIn();
+	await seedProfilesAndCatalog();
+	await seedStreams();
+
+	const selected = await get("/v1/metadata/facets?facets=resolution&resolution=1080p", "profile-1");
+	const withOther = await get("/v1/metadata/facets?facets=resolution&resolution=1080p&hasPoster=true", "profile-1");
+
+	expect(selected.body.resolution).toMatchObject({
+		"480p": { count: 1 },
+		"720p": { count: 1 },
+		"1080p": { count: 1 },
+		"2160p": { count: 1 },
+		other: { count: 1 },
+	});
+	expect(withOther.body.resolution).toMatchObject({ "1080p": { count: 1 }, "2160p": { count: 1 }, other: { count: 1 } });
+	expect(Object.keys(withOther.body.resolution ?? {}).toSorted()).toEqual(["1080p", "2160p", "other"]);
+});
+
+test("audio language facet drops its own selection but honours the other filters", async () => {
+	signIn();
+	await seedProfilesAndCatalog();
+	await seedStreams();
+
+	const selected = await get("/v1/metadata/facets?facets=audioLanguage&audioLanguage=en", "profile-1");
+	const withOther = await get("/v1/metadata/facets?facets=audioLanguage&audioLanguage=en&hasPoster=true", "profile-1");
+
+	expect(selected.body.audioLanguage).toMatchObject({ en: { count: 2 }, de: { count: 2 }, pl: { count: 1 }, fr: { count: 1 } });
+	expect(withOther.body.audioLanguage).toMatchObject({ en: { count: 2 }, de: { count: 1 }, fr: { count: 1 } });
+	expect(Object.keys(withOther.body.audioLanguage ?? {}).toSorted()).toEqual(["de", "en", "fr"]);
+});
+
+test("subtitle language facet drops its own selection but honours the other filters", async () => {
+	signIn();
+	await seedProfilesAndCatalog();
+	await seedStreams();
+
+	const selected = await get("/v1/metadata/facets?facets=subtitleLanguage&subtitleLanguage=pl", "profile-1");
+	const withOther = await get("/v1/metadata/facets?facets=subtitleLanguage&subtitleLanguage=pl&hasPoster=true", "profile-1");
+
+	expect(selected.body.subtitleLanguage).toMatchObject({ en: { count: 2 }, pl: { count: 2 }, de: { count: 1 }, fr: { count: 1 } });
+	expect(withOther.body.subtitleLanguage).toMatchObject({ en: { count: 2 }, pl: { count: 1 } });
+	expect(Object.keys(withOther.body.subtitleLanguage ?? {}).toSorted()).toEqual(["en", "pl"]);
+});
+
+test("one stream filter still narrows the other stream facets", async () => {
+	signIn();
+	await seedProfilesAndCatalog();
+	await seedStreams();
+
+	const resolution = await get("/v1/metadata/facets?facets=resolution&audioLanguage=en", "profile-1");
+	const audio = await get("/v1/metadata/facets?facets=audioLanguage&subtitleLanguage=pl", "profile-1");
+
+	expect(resolution.body.resolution).toMatchObject({ "1080p": { count: 1 }, "2160p": { count: 1 } });
+	expect(Object.keys(resolution.body.resolution ?? {}).toSorted()).toEqual(["1080p", "2160p"]);
+	expect(audio.body.audioLanguage).toMatchObject({ en: { count: 1 }, pl: { count: 1 } });
+	expect(Object.keys(audio.body.audioLanguage ?? {}).toSorted()).toEqual(["en", "pl"]);
+});
+
+test("stream filters do not change whose watch state the watched facet counts", async () => {
+	signIn();
+	await seedProfilesAndCatalog();
+	await seedStreams();
+	const path = "/v1/metadata/facets?facets=watched&resolution=1080p&audioLanguage=en&subtitleLanguage=en";
+
+	const first = await get(path, "profile-1");
+	const second = await get(path, "profile-2");
+
+	expect(first.body.watched).toMatchObject({ watched: { count: 1 } });
+	expect(second.body.watched).toMatchObject({ unwatched: { count: 1 } });
+	expect(Object.keys(second.body.watched ?? {})).toEqual(["unwatched"]);
+});
+
 test("watched and language facets stay isolated between two profiles", async () => {
 	signIn();
 	await seedProfilesAndCatalog();

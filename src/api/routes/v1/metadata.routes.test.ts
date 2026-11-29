@@ -2,6 +2,7 @@ import { afterAll, beforeEach, expect, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import {
@@ -9,6 +10,7 @@ import {
 	insertLibraries,
 	insertMediaFiles,
 	insertMetadata,
+	insertMovies,
 	insertProfiles,
 	insertSeasons,
 	insertUsers,
@@ -172,4 +174,77 @@ test("progress is limited to 30 requests per minute", async () => {
 
 	expect(response.status).toBe(429);
 	expect((await response.json()) as { code: string }).toMatchObject({ code: "rate_limit.exceeded" });
+});
+
+test("list route narrows titles by SDK resolution and stream-language filters", async () => {
+	stubSignedInSession("user-1");
+	await insertLibraries(client(), { id: "lib-movies", name: "Movies", type: "movies" });
+	await insertMetadata(client(), [
+		{
+			id: "m-match",
+			stableKey: "m-match",
+			title: "Match",
+			type: "movie",
+			releaseDate: "2020-01-01",
+			latestMediaCreatedAt: new Date(1_000_000),
+		},
+		{
+			id: "m-other",
+			stableKey: "m-other",
+			title: "Other",
+			type: "movie",
+			releaseDate: "2021-01-01",
+			latestMediaCreatedAt: new Date(2_000_000),
+		},
+	]);
+	await insertMovies(client(), [
+		{ id: "movie-match", stableKey: "m-match", metadataId: "m-match" },
+		{ id: "movie-other", stableKey: "m-other", metadataId: "m-other" },
+	]);
+	await insertMediaFiles(client(), [
+		{
+			id: "mf-match",
+			libraryId: "lib-movies",
+			metadataId: "m-match",
+			movieId: "movie-match",
+			fileName: "match.mkv",
+			filePath: "/match.mkv",
+		},
+		{
+			id: "mf-other",
+			libraryId: "lib-movies",
+			metadataId: "m-other",
+			movieId: "movie-other",
+			fileName: "other.mkv",
+			filePath: "/other.mkv",
+		},
+	]);
+	await client()
+		.insert(schema.mediaFileVideoStreams)
+		.values([
+			{ mediaFileId: "mf-match", index: 0, codecName: "h264", width: 1920, height: 1080 },
+			{ mediaFileId: "mf-other", index: 0, codecName: "h264", width: 1280, height: 720 },
+		]);
+	await client()
+		.insert(schema.mediaFileAudioStreams)
+		.values([
+			{ mediaFileId: "mf-match", index: 0, codecName: "aac", channels: 2, language: "EN" },
+			{ mediaFileId: "mf-other", index: 0, codecName: "aac", channels: 2, language: "de" },
+		]);
+	await client()
+		.insert(schema.subtitles)
+		.values([
+			{ mediaFileId: "mf-match", language: "PL", format: "srt", type: "external", filePath: "/match.pl.srt" },
+			{ mediaFileId: "mf-other", language: "en", format: "srt", type: "external", filePath: "/other.en.srt" },
+		]);
+
+	const response = await app.handle(
+		new Request("http://localhost/metadata?resolution=1080p&audioLanguage=EN&subtitleLanguage=pl", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { data: Array<{ id: string }> };
+	expect(body.data.map((row) => row.id)).toEqual(["m-match"]);
 });
