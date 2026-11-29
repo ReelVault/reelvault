@@ -115,3 +115,5 @@ sdk/LICENSE
 sdk/*.tgz
 # Benchmark results, baselines and profiles (bun run benchmark)
 /benchmark-results
+
+node_modules
