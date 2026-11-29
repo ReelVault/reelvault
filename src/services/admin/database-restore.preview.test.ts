@@ -39,7 +39,9 @@ function service(activeStreams = 0): DatabaseRestoreService {
 	);
 }
 
-async function seedBackup(options: { futureTag?: boolean | undefined } = {}): Promise<string> {
+async function seedBackup(
+	options: { futureTag?: boolean | undefined; omitLastTag?: boolean | undefined; extraTag?: string | undefined } = {},
+): Promise<string> {
 	const client = db.client();
 	await client.insert(schema.libraries).values({ id: "lib-1", name: "Movies", type: "movies" });
 	await client.insert(schema.libraryPaths).values([
@@ -65,15 +67,22 @@ async function seedBackup(options: { futureTag?: boolean | undefined } = {}): Pr
 	const backupPath = join(backupsDir, BACKUP_NAME);
 	db.sqlite().run(`VACUUM INTO '${backupPath}'`);
 	const { tags, applied } = databaseMaintenanceRepository.getMigrationStatus();
-	const migrationTags = options.futureTag === true ? [...tags.slice(0, applied), "9999_future_release"] : tags.slice(0, applied);
-	if (options.futureTag === true) {
+	const appliedTags = tags.slice(0, applied);
+	let migrationTags = appliedTags;
+	if (options.futureTag === true) migrationTags = [...appliedTags, "9999_future_release"];
+	else if (options.omitLastTag === true) migrationTags = appliedTags.slice(0, -1);
+	else if (options.extraTag) migrationTags = [...appliedTags, options.extraTag];
+	if (options.futureTag === true || options.omitLastTag === true || options.extraTag) {
 		const snapshot = new Database(backupPath);
-		snapshot.run("INSERT INTO __drizzle_migrations (hash, created_at, name, applied_at) VALUES (?, ?, ?, ?)", [
-			"future-hash",
-			Date.now(),
-			"9999_future_release",
-			new Date().toISOString(),
-		]);
+		snapshot.run("DELETE FROM __drizzle_migrations");
+		for (const [index, tag] of migrationTags.entries()) {
+			snapshot.run("INSERT INTO __drizzle_migrations (hash, created_at, name, applied_at) VALUES (?, ?, ?, ?)", [
+				`hash-${index}`,
+				Date.now(),
+				tag,
+				new Date().toISOString(),
+			]);
+		}
 		snapshot.close();
 	}
 	await writeBackupManifest(backupPath, { migrationTags });
@@ -231,6 +240,33 @@ describe("DatabaseRestoreService.preview", () => {
 		await expect(
 			service().preview(fileName, backupsDir, "reelvault.sqlite", { pathRemap: [{ from: "old/movies", to: "/new" }] }),
 		).rejects.toMatchObject({ code: "database.restore_invalid_path_mapping", params: { reason: "not_absolute" } });
+	});
+});
+
+describe("DatabaseRestoreService.preview migration directions", () => {
+	test("labels a backup older than live as an upgrade with one pending migration", async () => {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const fileName = await seedBackup({ omitLastTag: true });
+
+		const preview = await service().preview(fileName, backupsDir, "reelvault.sqlite");
+
+		expect(preview.migration.direction).toBe("upgrade");
+		expect(preview.migration.pendingAfterRestore).toBe(1);
+	});
+
+	test("labels a backup newer than live as a downgrade without a downgrade migration", async () => {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const newestTag = databaseMaintenanceRepository.getMigrationStatus().tags.at(-1);
+		if (!newestTag) throw new Error("Expected an applied migration tag");
+		db.sqlite().run("DELETE FROM __drizzle_migrations WHERE name = ?", [newestTag]);
+		const fileName = await seedBackup({ extraTag: newestTag });
+
+		const preview = await service().preview(fileName, backupsDir, "reelvault.sqlite");
+
+		expect(preview.migration.direction).toBe("downgrade");
+		expect(preview.migration.pendingAfterRestore).toBe(0);
 	});
 });
 

@@ -36,7 +36,10 @@ export const AdminDatabaseRestorePreviewSchema = t.Object({
 	}),
 	tables: t.Array(t.Object({ table: t.String(), rows: t.Integer() })),
 	migration: t.Object({
-		direction: t.Union([t.Literal("upgrade"), t.Literal("downgrade"), t.Literal("same")]),
+		direction: t.Union([t.Literal("upgrade"), t.Literal("downgrade"), t.Literal("same")], {
+			description:
+				"`upgrade` means the backup's schema is older than live: after the restore the database is migrated forward to the current version. `downgrade` means the backup is newer than live; no downgrade migration is ever run.",
+		}),
 		backupApplied: t.Integer(),
 		liveApplied: t.Integer(),
 		liveTotal: t.Integer(),
