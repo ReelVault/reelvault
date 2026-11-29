@@ -46,6 +46,35 @@ describe("systemSettingsService scan mode", () => {
 	});
 });
 
+describe("systemSettingsService notification validation", () => {
+	test("refuses an unknown category in the server-wide opt-out list", async () => {
+		await expect(systemSettingsService.updateSettings({ "notifications.disabledCategories": ["library", "misc"] })).rejects.toMatchObject({
+			category: "validation",
+			code: "notifications.categories.invalid",
+			params: { categories: "misc" },
+		});
+
+		expect(await systemSettingsRepository.list()).toEqual([]);
+	});
+
+	test("refuses quiet hours with only one boundary or an empty window", async () => {
+		await expect(systemSettingsService.updateSettings({ "notifications.quietHoursStart": "22:00" })).rejects.toMatchObject({
+			code: "notifications.quiet_hours_invalid",
+		});
+		await expect(
+			systemSettingsService.updateSettings({ "notifications.quietHoursStart": "22:00", "notifications.quietHoursEnd": "22:00" }),
+		).rejects.toMatchObject({ code: "notifications.quiet_hours_invalid" });
+
+		expect(await systemSettingsRepository.list()).toEqual([]);
+	});
+
+	test("refuses a malformed time of day", async () => {
+		await expect(
+			systemSettingsService.updateSettings({ "notifications.quietHoursStart": "25:00", "notifications.quietHoursEnd": "06:00" }),
+		).rejects.toMatchObject({ code: "admin.settings.invalid_value", params: { key: "notifications.quietHoursStart" } });
+	});
+});
+
 describe("systemSettingsService log level", () => {
 	test("a stored log level applies to the running logger without a restart", async () => {
 		const previous = currentLogLevel();

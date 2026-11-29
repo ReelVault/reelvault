@@ -19,6 +19,7 @@ import { type SystemSettingRow, systemSettingsRepository } from "@/repositories/
 import { usersRepository } from "@/repositories/users.repository";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
+import { isKnownNotificationCategory } from "@/services/notifications/notification-categories";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { serverRescueService } from "@/system/server-rescue.service";
 import { toMap } from "@/utils/array.utils";
@@ -411,6 +412,16 @@ async function assertSettingAllowed(key: SystemSettingKey, parsedValue: unknown)
 			code: "auth.two_factor_requires_admin",
 		});
 	}
+
+	if (key === "notifications.disabledCategories") {
+		const invalid = Array.isArray(parsedValue) ? parsedValue.filter((item) => !isKnownNotificationCategory(String(item))) : [];
+		if (invalid.length > 0) {
+			throw new DomainError("validation", "Unknown notification category", {
+				code: "notifications.categories.invalid",
+				params: { categories: invalid.map(String).join(",") },
+			});
+		}
+	}
 }
 
 export const systemSettingsService = new SystemSettingsService();
@@ -449,6 +460,25 @@ function assertCrossFieldSettings(updates: Record<string, unknown>, afterValues:
 			throw new DomainError("validation", "maxSessionsPerUser must not exceed maxSessions", {
 				code: "settings.max_sessions_order",
 				params: { maxSessions, maxSessionsPerUser },
+			});
+		}
+	}
+
+	if (updatedKeys.has("notifications.quietHoursStart") || updatedKeys.has("notifications.quietHoursEnd")) {
+		const getEffectiveTime = (key: "notifications.quietHoursStart" | "notifications.quietHoursEnd"): string => {
+			const updated = afterValues.get(key);
+			if (typeof updated === "string") return updated;
+
+			const current = systemSettingsStore.get(key);
+
+			return typeof current === "string" ? current : "";
+		};
+		const start = getEffectiveTime("notifications.quietHoursStart");
+		const end = getEffectiveTime("notifications.quietHoursEnd");
+		if ((start === "") !== (end === "") || start === end) {
+			throw new DomainError("validation", "Quiet hours need two different times or no times at all", {
+				code: "notifications.quiet_hours_invalid",
+				params: { start, end },
 			});
 		}
 	}

@@ -2,6 +2,7 @@ import { DOWNLOADS_SETTINGS_DEFINITIONS } from "./definitions/downloads.definiti
 import { IMAGES_SETTINGS_DEFINITIONS } from "./definitions/images.definitions";
 import { MARKERS_SETTINGS_DEFINITIONS } from "./definitions/markers.definitions";
 import { NETWORK_SETTINGS_DEFINITIONS } from "./definitions/network.definitions";
+import { NOTIFICATIONS_SETTINGS_DEFINITIONS } from "./definitions/notifications.definitions";
 import { PATHS_SETTINGS_DEFINITIONS } from "./definitions/paths.definitions";
 import { PROFILES_SETTINGS_DEFINITIONS } from "./definitions/profiles.definitions";
 import { RESOURCES_SETTINGS_DEFINITIONS } from "./definitions/resources.definitions";
@@ -16,6 +17,7 @@ export const SYSTEM_SETTINGS = {
 	...IMAGES_SETTINGS_DEFINITIONS,
 	...MARKERS_SETTINGS_DEFINITIONS,
 	...NETWORK_SETTINGS_DEFINITIONS,
+	...NOTIFICATIONS_SETTINGS_DEFINITIONS,
 	...PATHS_SETTINGS_DEFINITIONS,
 	...PROFILES_SETTINGS_DEFINITIONS,
 	...RESOURCES_SETTINGS_DEFINITIONS,

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
 import { getCachedResponseBody, responseCacheKey, setCachedResponseBody } from "@/utils/response-body.cache";
@@ -31,6 +32,7 @@ beforeEach(async () => {
 
 afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
+	systemSettingsStore.clearRuntimeValues();
 });
 
 async function storedNotifications() {
@@ -195,6 +197,33 @@ describe("notificationsService new episode delivery", () => {
 		expect(sendToProfile.calls).toMatchObject([
 			["profile-1", "notification:created", { userId: "user-1", profileId: "profile-1", type: "new_episode", link: "/details/meta-1" }],
 		]);
+	});
+});
+
+describe("notificationsService delivery policy", () => {
+	test("a category opt-out drops live delivery for that category only", async () => {
+		systemSettingsStore.setRuntimeValue("notifications.disabledCategories", ["library"]);
+		const sendToUser = stubMethod(realtimeService, "sendToUser", () => 1);
+		stubs.push(sendToUser);
+
+		await notificationsService.create({ userId: "user-1", type: "new_episode", title: "New episode", data: {} });
+		await notificationsService.create({ userId: "user-1", type: "update_available", title: "Update", data: {} });
+
+		expect(sendToUser.calls.map((call) => (call[2] as { type: string }).type)).toEqual(["update_available"]);
+	});
+
+	test("a critical failure still reaches the user inside quiet hours with every category disabled", async () => {
+		systemSettingsStore.setRuntimeValues({
+			"notifications.disabledCategories": ["library", "playback", "system", "plugins", "security"],
+			"notifications.quietHoursStart": "00:00",
+			"notifications.quietHoursEnd": "23:59",
+		});
+		const sendToUser = stubMethod(realtimeService, "sendToUser", () => 1);
+		stubs.push(sendToUser);
+
+		await notificationsService.create({ userId: "user-1", type: "worker_failed", title: "Job failed", data: {} });
+
+		expect(sendToUser.calls.map((call) => (call[2] as { type: string }).type)).toEqual(["worker_failed"]);
 	});
 });
 

@@ -8,6 +8,27 @@ import {
 } from "./notification-coalescer.constants";
 import type { CoalesceItem, CoalesceOutcome } from "./notification-coalescer.types";
 
+export interface CoalesceSummary {
+	count: number;
+	counts: Record<string, number>;
+	sample: string[];
+}
+
+/** The digest shape shared by bulk-source coalescing and the delivery-window digest. */
+export function summarizeCoalescedItems(items: readonly CoalesceItem[]): CoalesceSummary {
+	const counts: Record<string, number> = {};
+	for (const item of items) {
+		const group = item.group ?? DEFAULT_COALESCE_GROUP;
+		counts[group] = (counts[group] ?? 0) + 1;
+	}
+
+	return {
+		count: items.length,
+		counts,
+		sample: items.slice(0, DIGEST_SAMPLE_LIMIT).map((item) => item.label),
+	};
+}
+
 /**
  * Server-side gate for bulk notification sources. One idempotency key (a scan, a
  * show) owns one quiet window; an item key already reported in that window is
@@ -52,18 +73,7 @@ export class NotificationCoalescer {
 		if (!first) return { status: "suppressed" };
 		if (fresh.length === 1) return { status: "single", item: first };
 
-		const counts: Record<string, number> = {};
-		for (const item of fresh) {
-			const group = item.group ?? DEFAULT_COALESCE_GROUP;
-			counts[group] = (counts[group] ?? 0) + 1;
-		}
-
-		return {
-			status: "digest",
-			count: fresh.length,
-			counts,
-			sample: fresh.slice(0, DIGEST_SAMPLE_LIMIT).map((item) => item.label),
-		};
+		return { status: "digest", ...summarizeCoalescedItems(fresh) };
 	}
 }
 

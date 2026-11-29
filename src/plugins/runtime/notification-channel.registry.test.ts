@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import type { OutgoingNotification, PluginNotificationChannel } from "@reelvault/sdk/plugin";
+import { systemSettingsStore } from "@/config/system-settings.store";
+import { notificationChannelLimiter } from "@/services/notifications/notification-channel-limit";
 import { waitFor } from "../../../tests/helpers/wait.helper";
 import { dispatchNotificationToChannels, onNotificationChannelFailure, registerNotificationChannel } from "./notification-channel.registry";
 
@@ -29,6 +31,9 @@ function registerChannel(pluginId: string, pluginChannel: PluginNotificationChan
 
 afterEach(() => {
 	for (const unsubscribe of unsubscribers.splice(0).toReversed()) unsubscribe();
+	systemSettingsStore.clearRuntimeValues();
+	notificationChannelLimiter.clear();
+	setSystemTime();
 });
 
 describe("notification channel registry", () => {
@@ -108,6 +113,37 @@ describe("notification channel registry", () => {
 		releaseSlow();
 		await dispatched;
 		expect(order).toEqual(["fast", "slow"]);
+	});
+});
+
+describe("notification channel hourly limits", () => {
+	test("drops a channel delivery once its hourly budget is spent", async () => {
+		systemSettingsStore.setRuntimeValue("notifications.channelLimitPerHour", 1);
+		const seen: OutgoingNotification[] = [];
+		registerChannel("plugin-budget", channel("limited", seen));
+
+		await dispatchNotificationToChannels({ ...sample, id: "n-1" });
+		await dispatchNotificationToChannels({ ...sample, id: "n-2" });
+
+		expect(seen.map((notification) => notification.id)).toEqual(["n-1"]);
+	});
+
+	test("sends one digest for dropped deliveries when the budget resets", async () => {
+		systemSettingsStore.setRuntimeValue("notifications.channelLimitPerHour", 1);
+		const seen: OutgoingNotification[] = [];
+		registerChannel("plugin-budget", channel("limited", seen));
+		setSystemTime(new Date(2026, 0, 1, 12, 0));
+
+		await dispatchNotificationToChannels({ ...sample, id: "n-1" });
+		await dispatchNotificationToChannels({ ...sample, id: "n-2", title: "Suppressed" });
+		setSystemTime(new Date(2026, 0, 1, 13, 0, 1));
+		await dispatchNotificationToChannels({ ...sample, id: "n-3" });
+
+		expect(seen.map((notification) => notification.id)).toEqual(["n-1", "n-3:digest", "n-3"]);
+		expect(seen[1]).toMatchObject({
+			type: "notification_digest",
+			data: { code: "notification.channel.digest", count: 1, sample: ["Suppressed"] },
+		});
 	});
 });
 

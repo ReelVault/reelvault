@@ -1,5 +1,11 @@
 import type { OutgoingNotification, PluginNotificationChannel } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
+import { systemSettingsStore } from "@/config/system-settings.store";
+import {
+	CHANNEL_DIGEST_CODE,
+	CHANNEL_RATE_LIMITED_CODE,
+	notificationChannelLimiter,
+} from "@/services/notifications/notification-channel-limit";
 import { DomainError, errorMessage } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { withTimeout } from "@/utils/promise.utils";
@@ -65,11 +71,38 @@ function reportChannelFailure(key: string, entry: { pluginId: string; channel: P
 export async function dispatchNotificationToChannels(notification: OutgoingNotification): Promise<void> {
 	if (channels.size === 0) return;
 
+	const limitPerHour = systemSettingsStore.get("notifications.channelLimitPerHour");
+	const now = new Date();
+
 	// Channels deliver in parallel, each under its own time limit: a slow endpoint neither
 	// holds up the channels after it nor keeps the dispatch open.
 	await Promise.all(
 		[...channels].map(async ([key, entry]) => {
+			const budget = notificationChannelLimiter.decide(key, notification.title, limitPerHour, now);
+			if (!budget.allowed) {
+				logger.info("Notification channel delivery dropped by its hourly limit", {
+					channelKey: key,
+					code: CHANNEL_RATE_LIMITED_CODE,
+				});
+
+				return;
+			}
+
 			try {
+				if (budget.digest) {
+					const digest: OutgoingNotification = {
+						...notification,
+						id: `${notification.id}:digest`,
+						type: "notification_digest",
+						title: "notification.digest",
+						data: { code: CHANNEL_DIGEST_CODE, count: budget.digest.count, sample: budget.digest.sample },
+					};
+					await withTimeout(
+						entry.channel.deliver(structuredClone(digest)),
+						serverConfig.plugins.notifications.channelDeliveryTimeoutMs,
+						`Notification channel ${key}`,
+					);
+				}
 				await withTimeout(
 					entry.channel.deliver(structuredClone(notification)),
 					serverConfig.plugins.notifications.channelDeliveryTimeoutMs,

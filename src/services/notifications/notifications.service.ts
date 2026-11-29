@@ -16,8 +16,11 @@ import { MemoryCache } from "@/utils/memory.cache";
 import { detach, detachCatching } from "@/utils/promise.utils";
 import { invalidateProfileResponseBodies, invalidateResponseBodies } from "@/utils/response-body.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
+import { categoryForNotification } from "./notification-categories";
 import { notificationCoalescer } from "./notification-coalescer.service";
 import type { CoalesceItem } from "./notification-coalescer.types";
+import { type BufferedNotification, type DigestNotification, NotificationDeliveryBuffer } from "./notification-delivery.buffer";
+import { type DeliveryDecision, decideDeliveryAction, readNotificationDeliverySettings } from "./notification-delivery.policy";
 import { parseMutedNotificationTypes } from "./notification-mute.utils";
 
 // Clients poll unread-count on an interval; a short TTL absorbs the poll storm
@@ -75,6 +78,19 @@ class NotificationsService {
 	readonly serviceName = "NotificationsService";
 	readonly logger = createLogger("NotificationsService");
 
+	private readonly deliveryBuffer: NotificationDeliveryBuffer;
+
+	constructor() {
+		this.deliveryBuffer = new NotificationDeliveryBuffer(
+			(digest) => {
+				detachCatching(this.publishDigest(digest), (error) => this.logger.warn("Could not deliver a notification digest", { error }));
+			},
+			(item) => {
+				detachCatching(this.deliverQueuedItem(item), (error) => this.logger.warn("Could not deliver a queued notification", { error }));
+			},
+		);
+	}
+
 	async create(
 		notification: CreateNotification,
 		options?: { skipOwnershipCheck?: boolean | undefined; sourcePluginId?: string | undefined },
@@ -113,19 +129,105 @@ class NotificationsService {
 				sourcePluginId,
 			};
 
-			this.emitNotificationCreated(event);
-			const realtimePayload = toRealtimePayload(event);
-
-			this.sendRealtimeCreated(notification, realtimePayload);
+			await this.publishWithPolicy(event, sourcePluginId);
 
 			return id;
 		});
+	}
+
+	/** Applies the opt-out, digest-window and quiet-hours policy before any live delivery. */
+	private async publishWithPolicy(event: NotificationEvent, sourcePluginId?: string | null): Promise<void> {
+		const muted = await this.mutedTypesFor(event.profileId);
+		const decision = decideDeliveryAction({
+			type: event.type,
+			sourcePluginId,
+			mutedTypes: muted,
+			settings: readNotificationDeliverySettings(),
+			now: new Date(),
+		});
+		if (decision.action === "drop") return;
+		if (decision.action === "deliver") {
+			this.deliverNow(event, muted);
+
+			return;
+		}
+
+		this.enqueueDelayed(event, sourcePluginId, decision);
+	}
+
+	private enqueueDelayed(event: NotificationEvent, sourcePluginId: string | null | undefined, decision: DeliveryDecision): void {
+		const item: BufferedNotification = {
+			id: event.id,
+			userId: event.userId,
+			...(event.profileId === undefined ? {} : { profileId: event.profileId }),
+			category: categoryForNotification(event.type, sourcePluginId),
+			type: event.type,
+			title: event.title,
+			message: event.message,
+			link: event.link,
+			data: event.data,
+			...(sourcePluginId === undefined ? {} : { sourcePluginId }),
+			itemKey: event.id,
+			label: event.title,
+		};
+		this.deliveryBuffer.enqueue(item, decision, new Date());
+	}
+
+	/** Immediate delivery: plugins, external channels and the realtime socket all see the same event. */
+	private deliverNow(event: NotificationEvent, mutedTypes: readonly string[]): void {
+		this.emitNotificationCreated(event);
+		this.sendRealtimeCreated(event, toRealtimePayload(event), mutedTypes);
+	}
+
+	/** Creates the coalesced digest row and publishes it without re-entering the policy. */
+	private async publishDigest(digest: DigestNotification): Promise<void> {
+		const id = await notificationsRepository.create({
+			userId: digest.userId,
+			profileId: digest.profileId ?? null,
+			type: digest.type,
+			title: digest.title,
+			message: null,
+			data: digest.data,
+			link: digest.link,
+			sourcePluginId: null,
+		});
+		this.invalidateFor(digest.userId, digest.profileId);
+
+		const event: NotificationEvent = {
+			id,
+			userId: digest.userId,
+			profileId: digest.profileId,
+			type: digest.type,
+			title: digest.title,
+			message: null,
+			link: digest.link,
+			data: digest.data,
+			sourcePluginId: null,
+		};
+		this.deliverNow(event, await this.mutedTypesFor(digest.profileId));
+	}
+
+	/** A quiet-hours item kept for later is delivered as its original notification. */
+	private async deliverQueuedItem(item: BufferedNotification): Promise<void> {
+		const event: NotificationEvent = {
+			id: item.id,
+			userId: item.userId,
+			profileId: item.profileId,
+			type: item.type,
+			title: item.title,
+			message: item.message,
+			link: item.link,
+			data: item.data,
+			sourcePluginId: item.sourcePluginId,
+		};
+		this.deliverNow(event, await this.mutedTypesFor(item.profileId));
 	}
 
 	/** Live delivery of a created notification: to its profile (unless muted there), or to the account. */
 	private sendRealtimeCreated(
 		recipient: { userId: string; profileId?: string | undefined; type: string },
 		payload: RealtimePayload<"notification:created">,
+		mutedTypes: readonly string[],
 	): void {
 		if (!recipient.profileId) {
 			realtimeService.sendToUser(recipient.userId, "notification:created", payload);
@@ -134,19 +236,17 @@ class NotificationsService {
 		}
 
 		// A muted type still exists for the profile's list and plugins; it just does not interrupt with a live event.
-		detachCatching(this.sendProfileRealtimeCreated(recipient.profileId, recipient.type, payload), (error) =>
-			this.logger.warn("Could not send the live notification event", { profileId: recipient.profileId, error }),
-		);
+		this.sendProfileRealtimeCreated(recipient.profileId, recipient.type, payload, mutedTypes);
 	}
 
 	/** Sends the live event to a profile, unless the profile muted that type. */
-	private async sendProfileRealtimeCreated(
+	private sendProfileRealtimeCreated(
 		profileId: string,
 		type: string,
 		payload: RealtimePayload<"notification:created">,
-	): Promise<void> {
-		const muted = await this.mutedTypesFor(profileId);
-		if (muted.includes(type)) return;
+		mutedTypes: readonly string[],
+	): void {
+		if (mutedTypes.includes(type)) return;
 
 		realtimeService.sendToProfile(profileId, "notification:created", payload);
 	}
@@ -403,7 +503,7 @@ class NotificationsService {
 			const notifId = ids[i];
 			if (!(recipient && notifId)) continue;
 
-			this.emitNotificationCreated({
+			const event: NotificationEvent = {
 				id: notifId,
 				userId: recipient.userId,
 				profileId: recipient.profileId,
@@ -412,19 +512,22 @@ class NotificationsService {
 				message: null,
 				link: notification.link,
 				data: notification.data,
+				sourcePluginId: null,
+			};
+			const muted = await this.mutedTypesFor(recipient.profileId);
+			const decision = decideDeliveryAction({
+				type: notification.type,
+				mutedTypes: muted,
+				settings: readNotificationDeliverySettings(),
+				now: new Date(),
 			});
-			this.sendRealtimeCreated(
-				{ userId: recipient.userId, profileId: recipient.profileId, type: notification.type },
-				{
-					id: notifId,
-					userId: recipient.userId,
-					profileId: recipient.profileId,
-					type: notification.type,
-					title: notification.title,
-					message: null,
-					link: notification.link,
-				},
-			);
+			if (decision.action === "drop") continue;
+			if (decision.action === "deliver") {
+				this.deliverNow(event, muted);
+				continue;
+			}
+
+			this.enqueueDelayed(event, undefined, decision);
 		}
 	}
 
