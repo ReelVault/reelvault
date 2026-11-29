@@ -9,6 +9,7 @@ import { buildSingleFrameExtractionCommand, buildSpriteTileCommand } from "@/int
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { isStorageBudgetError, resolveCoreArtifactsBudgetBytes } from "@/modules/artifacts/artifacts-budget.utils";
 import { isCoreTrickplayArtifact, TRICKPLAY_ARTIFACT_KIND } from "@/modules/trickplay/trickplay-artifacts.utils";
+import { StorageBudgetTracker } from "@/modules/trickplay/trickplay-budget.tracker";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { writeCoreArtifact } from "@/services/artifacts/core-artifacts.writer";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
@@ -146,6 +147,26 @@ class TrickplayService {
 	readonly serviceName = "TrickplayService";
 	readonly logger = createLogger("TrickplayService");
 
+	private readonly budget = new StorageBudgetTracker((skipped, details) =>
+		this.logger.warn("Trickplay generation skipped: artifact storage budget exhausted", { skipped, ...details }),
+	);
+
+	recordStorageBudgetSkip(details: Record<string, number> = {}): void {
+		this.budget.record(details);
+	}
+
+	flushStorageBudgetWarning(): void {
+		this.budget.flush();
+	}
+
+	isStorageBudgetExhausted(): boolean {
+		return this.budget.isExhausted();
+	}
+
+	resetStorageBudgetState(): void {
+		this.budget.reset();
+	}
+
 	async generateForMediaFile(
 		mediaFileId: string,
 		signal?: AbortSignal,
@@ -183,7 +204,7 @@ class TrickplayService {
 		const previousArtifactBytes = await mediaArtifactsService.getStoredBytesByIds(mediaFileId, previousArtifactIds);
 		// Stop before touching the previous generation when even dropping this
 		// file's own artifacts would not bring core storage back under budget.
-		if (await this.exceedsArtifactBudget(mediaFileId, previousArtifactBytes)) {
+		if (await this.exceedsArtifactBudget(previousArtifactBytes)) {
 			return { mediaFileId, frames: 0, sprites: 0, skipped: "storage-budget" };
 		}
 
@@ -289,7 +310,7 @@ class TrickplayService {
 			if (skipped === "storage-budget") {
 				// Running out of budget is a storage condition, not a generation
 				// failure — skip so the file is retried once space is freed.
-				this.logger.warn("Trickplay generation stopped: artifact storage budget reached", { mediaFileId });
+				this.recordStorageBudgetSkip();
 			}
 
 			if (skipped) return { mediaFileId, frames: 0, sprites: 0, skipped };
@@ -343,19 +364,14 @@ class TrickplayService {
 	}
 
 	/** Whether dropping this file's own artifacts would still leave core storage over budget. */
-	private async exceedsArtifactBudget(mediaFileId: string, existingBytes: number): Promise<boolean> {
+	private async exceedsArtifactBudget(existingBytes: number): Promise<boolean> {
 		const [budgetBytes, storedBytes] = await Promise.all([
 			resolveCoreArtifactsBudgetBytes(),
 			mediaArtifactsService.getStoredBytes(CORE_ARTIFACTS_OWNER),
 		]);
 		if (storedBytes - existingBytes < budgetBytes) return false;
 
-		this.logger.warn("Trickplay generation skipped: artifact storage budget exhausted", {
-			mediaFileId,
-			storedBytes,
-			existingBytes,
-			budgetBytes,
-		});
+		this.recordStorageBudgetSkip({ storedBytes, existingBytes, budgetBytes });
 
 		return true;
 	}

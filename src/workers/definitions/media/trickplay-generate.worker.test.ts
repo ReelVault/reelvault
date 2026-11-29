@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { WorkerDefinition } from "@reelvault/sdk";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { trickplayService } from "@/modules/trickplay/trickplay.service";
 import { getWorkerRuntime, setWorkerRuntime } from "@/workers/core/worker.runtime";
 import { WorkerQueueService } from "@/workers/core/worker-queue.service";
 import { createMockWorkerRuntime } from "@/workers/core/worker-runtime.helper";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { enqueueTrickplayGenerationForLibrary, trickplayGenerateWorker } from "./trickplay-generate.worker";
+import { enqueueTrickplayGenerationForLibrary, enqueueTrickplayGenerationMany, trickplayGenerateWorker } from "./trickplay-generate.worker";
 
 // Operations and jobs run against the migrated test database through the real queue. The worker
 // runtime's registry is the only fake: it decides which worker ids exist. The worker pool never runs anything.
@@ -13,6 +15,7 @@ const db = useTestDatabase();
 const definition: WorkerDefinition = { id: trickplayGenerateWorker.id, handler: async () => undefined };
 // The service singleton installs the production runtime at import; restore it so other files keep it.
 const previousRuntime = getWorkerRuntime();
+const stubs: Array<{ restore(): void }> = [];
 
 beforeEach(() => {
 	setWorkerRuntime({
@@ -22,6 +25,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	for (const stub of stubs.splice(0)) stub.restore();
 	setWorkerRuntime(previousRuntime);
 });
 
@@ -32,6 +36,17 @@ async function operationRows() {
 async function jobRows() {
 	return await db.client().select().from(schema.workerJobs);
 }
+
+describe("enqueueTrickplayGenerationMany", () => {
+	test("queues nothing for a pass while the storage budget is exhausted", async () => {
+		stubs.push(stubMethod(trickplayService, "isStorageBudgetExhausted", () => true));
+
+		const result = await enqueueTrickplayGenerationMany(["mf-1", "mf-2"]);
+
+		expect(result).toEqual({ operationId: undefined, items: [] });
+		expect(await operationRows()).toEqual([]);
+	});
+});
 
 describe("enqueueTrickplayGenerationForLibrary", () => {
 	test("opens a library operation and attaches the file's job to it", async () => {

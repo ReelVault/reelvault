@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { truncate } from "node:fs/promises";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
@@ -32,6 +32,7 @@ beforeEach(() => {
 	mediaArtifactsService.invalidateByteTotals();
 	trickplayRepository.clearStatsCache();
 	storageHealthService.reset();
+	trickplayService.resetStorageBudgetState();
 	ffmpegCommands = [];
 	activeStubs.push(
 		stubMethod(ffMpegService, "runToCompletion", async (args: string[]) => {
@@ -48,7 +49,9 @@ beforeEach(() => {
 afterEach(() => {
 	for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
 	storageHealthService.reset();
+	trickplayService.resetStorageBudgetState();
 	systemSettingsStore.deleteRuntimeValues(["trickplay.enabled", "system.artifacts.coreMaxStorageGb"]);
+	setSystemTime();
 });
 
 async function seedMediaFile(name: string, duration: number | null): Promise<string> {
@@ -406,5 +409,44 @@ describe("trickplayAdminService.deletePreviews", () => {
 		const withoutPreviews = await seedMediaFile("without", DURATION_SECONDS);
 
 		await expect(trickplayAdminService.deletePreviews(["missing", withoutPreviews])).resolves.toEqual({ mediaFiles: 0, artifacts: 0 });
+	});
+});
+
+describe("trickplay storage budget warnings", () => {
+	test("reports skipped files once per window instead of once per file", async () => {
+		const start = Date.parse("2026-01-01T12:00:00.000Z");
+		setSystemTime(new Date(start));
+		const warnings: Array<{ skipped?: number }> = [];
+		activeStubs.push(
+			stubMethod(trickplayService.logger, "warn", (message: string, meta?: { skipped?: number }) => {
+				if (message === "Trickplay generation skipped: artifact storage budget exhausted") warnings.push(meta ?? {});
+
+				return undefined;
+			}),
+		);
+		const first = await seedMediaFile("budget-first", DURATION_SECONDS);
+		const second = await seedMediaFile("budget-second", DURATION_SECONDS);
+		const filler = await seedMediaFile("budget-filler", DURATION_SECONDS);
+		await trickplayService.generateForMediaFile(first);
+		await trickplayService.generateForMediaFile(second);
+		// A third file fills the one GiB budget: neither target's own bytes can make room.
+		systemSettingsStore.setRuntimeValue("system.artifacts.coreMaxStorageGb", 1);
+		await storeArtifactOfSize(filler, GIB);
+
+		await trickplayService.generateForMediaFile(first);
+		await trickplayService.generateForMediaFile(second);
+		expect(warnings).toEqual([]);
+		expect(trickplayService.isStorageBudgetExhausted()).toBe(true);
+
+		trickplayService.flushStorageBudgetWarning();
+		expect(warnings).toHaveLength(1);
+		expect(warnings).toMatchObject([{ skipped: 2 }]);
+
+		setSystemTime(new Date(start + 5 * 60_000 + 1_000));
+		await trickplayService.generateForMediaFile(first);
+		trickplayService.flushStorageBudgetWarning();
+
+		expect(warnings).toHaveLength(2);
+		expect(warnings).toMatchObject([{ skipped: 2 }, { skipped: 1 }]);
 	});
 });

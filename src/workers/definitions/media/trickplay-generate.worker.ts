@@ -28,12 +28,12 @@ export const trickplayGenerateWorker = createWorkerDefinition<{ mediaFileId: str
 			});
 			if (result.skipped === "storage-degraded") {
 				logger.warn("Trickplay generation skipped: storage is degraded", { mediaFileId: data.mediaFileId });
-			} else if (result.skipped) {
-				// The generator already warns when the storage budget is the reason.
+			} else if (result.skipped && result.skipped !== "storage-budget") {
 				logger.info("Trickplay generation skipped", { mediaFileId: data.mediaFileId, reason: result.skipped });
-			} else {
+			} else if (result.skipped === undefined) {
 				logger.info("Trickplay generation finished", { ...result });
 			}
+			// Storage-budget skips are reported once per window by the generator.
 
 			await Bun.sleep(TRICKPLAY_JOB_COOLDOWN_MS);
 
@@ -96,6 +96,9 @@ export async function enqueueTrickplayGenerationMany(
 	mediaFileIds: readonly string[],
 ): Promise<{ operationId: string | undefined; items: WorkerItem[] }> {
 	if (mediaFileIds.length === 0) return { operationId: undefined, items: [] };
+	// A saturated budget cannot process this pass yet; the generator's periodic
+	// warning already reports why, so skip without queueing doomed jobs.
+	if (trickplayService.isStorageBudgetExhausted()) return { operationId: undefined, items: [] };
 
 	const { operationId, result: items } = await enqueueWithOperation(
 		{ type: trickplayGenerateWorker.id, reference: { type: "media-file", id: "all" } },
