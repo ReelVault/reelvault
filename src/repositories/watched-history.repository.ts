@@ -1,9 +1,10 @@
 import { findGlobalAnalytics, findTopPlayedMedia, findTopWatchedMedia } from "./watched-history/analytics.reader";
-import { clearForProfile, isWatched, pruneOlderThan, recordPlay, recordPlays } from "./watched-history/history.repository";
+import { clearForProfile, countAll, isWatched, pruneOlderThan, recordPlay, recordPlays } from "./watched-history/history.repository";
 import { findInsightAggregates, findInsightRelations } from "./watched-history/insights.reader";
 import { findWatchedPage } from "./watched-history/listing.reader";
 
 export const watchedHistoryRepository = {
+	countAll,
 	isWatched,
 	findPage: findWatchedPage,
 	/** Aggregated per (metadata, local day, hour) insight rows; see {@link findInsightAggregates}. */

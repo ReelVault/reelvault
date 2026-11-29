@@ -10,6 +10,7 @@ import { adminLiveSessionsRoutes } from "./admin-live-sessions.routes";
 import { adminLogsRoutes } from "./admin-logs.routes";
 import { adminNetworkRoutes } from "./admin-network.routes";
 import { adminPluginRoutes } from "./admin-plugin.routes";
+import { adminPreMajorRoutes } from "./admin-pre-major.routes";
 import { adminProcessesRoutes } from "./admin-processes.routes";
 import { adminSettingsRoutes } from "./admin-settings.routes";
 import { adminSidecarsRoutes } from "./admin-sidecars.routes";
@@ -39,6 +40,7 @@ export const adminRoutes = new Elysia({
 	.use(adminAnalyticsRoutes)
 	.use(adminApiKeysRoutes)
 	.use(adminNetworkRoutes)
+	.use(adminPreMajorRoutes)
 	.use(adminLiveSessionsRoutes)
 	.use(adminProcessesRoutes)
 	.use(adminUpdateRoutes);

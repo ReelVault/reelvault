@@ -5,6 +5,11 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { watchedHistory } from "./shared.schema";
 
+/** Total history rows, as a bounded SQL count for the pre-major report. */
+export async function countAll(): Promise<number> {
+	return await watchedHistory.count();
+}
+
 /** Whether the profile has any play of a title, whichever episode or file it was. */
 export async function isWatched(profileId: string, metadataId: string): Promise<boolean> {
 	const [history] = await databaseFactory
