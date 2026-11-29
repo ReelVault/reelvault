@@ -2,6 +2,7 @@ import {
 	HeartbeatBodySchema,
 	IdempotencyKeyHeadersSchema,
 	MyPlaybackSessionsResponseSchema,
+	SessionSegmentModesSchema,
 	StreamHeartbeatResponseSchema,
 	StreamSeekResponseSchema,
 	TranscodeProgressResponseSchema,
@@ -22,7 +23,6 @@ import {
 	SwitchPlaybackSessionResponseSchema,
 } from "@/api/schemas/playback-session.schema";
 import { MediaFileIdParams, SessionIdParams, SessionSegmentParams } from "@/api/schemas/route-params.schema";
-import { SegmentDecisionViewSchema, SessionSegmentModesSchema } from "@/api/schemas/segment-decision.schema";
 import { SubtitleDelayFieldSchema } from "@/api/schemas/subtitle-delay.schema";
 import { assertRouteMediaAccess, assertRouteSessionAccess, requireProfileId } from "@/api/utils/access-context.utils";
 import { withEtagResponse } from "@/api/utils/etag.utils";
@@ -70,12 +70,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			params: MediaFileIdParams,
 			response: {
 				...ROUTE_ERRORS.NOT_FOUND,
-				200: t.Composite([
-					PlaybackViewWithTechnicalStreamsSchema,
-					SegmentDecisionViewSchema,
-					MediaChaptersResponseSchema,
-					SubtitleDelayFieldSchema,
-				]),
+				200: PlaybackViewWithTechnicalStreamsSchema,
 			},
 			deduplicate: {},
 			detail: { description: "Get complete initial payload for starting playback (file, metadata, subtitles, markers, resume progress)." },

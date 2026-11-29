@@ -1,7 +1,6 @@
-import { CreatePlaybackSessionSchema } from "@reelvault/sdk/common";
+import { CreatePlaybackSessionSchema, SessionSegmentModesSchema } from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { SessionQueueResponseSchema } from "./episode-navigation.schema";
-import { SessionSegmentModesSchema } from "./segment-decision.schema";
 
 /**
  * Additive per-device SDR hint. `hdrTransfers` already carries HDR support —
