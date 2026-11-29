@@ -4,6 +4,7 @@ import {
 	BulkRefreshBodySchema,
 	BulkRefreshResultSchema,
 	CreateMetadataSchema,
+	EpisodeNeighborsResponseSchema,
 	FacetResultsSchema,
 	GlobalSearchResponseSchema,
 	LinkMetadataProviderSchema,
@@ -14,8 +15,11 @@ import {
 	PageResponseSchema,
 	ProjectedResponseSchema,
 	RematchMetadataSchema,
+	SeriesProgressResponseSchema,
 	SuccessResponseSchema,
 	UpdateMetadataSchema,
+	UpNextQuerySchema,
+	UpNextResponseSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
@@ -29,12 +33,6 @@ import {
 	PaginationSchema,
 	ROUTE_ERRORS,
 } from "@/api/schemas/common.schema";
-import {
-	EpisodeNeighborsResponseSchema,
-	SeriesProgressResponseSchema,
-	UpNextQuerySchema,
-	UpNextResponseSchema,
-} from "@/api/schemas/episode-navigation.schema";
 import { CatalogImageOptionSchema, CatalogImageTypeSchema, SelectCatalogImageSchema } from "@/api/schemas/metadata-image.schema";
 import { metadataWithRelationAndContentRatingSchema } from "@/api/schemas/metadata-write-fields.schema";
 import { EpisodeIdParams, MetadataIdParams } from "@/api/schemas/route-params.schema";

@@ -1,11 +1,19 @@
 import {
-	BulkRefreshItemSchema,
+	AutoDeletePreviewSchema,
+	BulkDownloadsBodySchema,
+	BulkDownloadsResponseSchema,
 	DownloadJobSchema,
-	DownloadQuotaSchema,
 	DownloadSeasonQueueResultSchema,
-	DownloadStatusSchema,
+	DownloadsListQuerySchema,
+	DownloadsListResponseSchema,
+	PinDownloadBodySchema,
+	PinDownloadResultSchema,
 	PrepareDownloadSchema,
 	QueueSeasonDownloadSchema,
+	SmartDownloadBodySchema,
+	SmartDownloadLimitQuerySchema,
+	SmartDownloadPlanSchema,
+	SmartDownloadQueueResponseSchema,
 	SuccessResponseSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
@@ -17,75 +25,6 @@ import { assertRouteMediaAccess, requireProfileId } from "@/api/utils/access-con
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { downloadsService } from "@/modules/downloads/downloads.service";
 import { getPermissions } from "@/services/auth/permission.service";
-
-/** The SDK job DTO predates pins and display fields; the list composes them server-side. */
-const DownloadsListItemSchema = t.Composite([
-	DownloadJobSchema,
-	t.Object({
-		pinned: t.Boolean(),
-		type: t.Union([t.Literal("movie"), t.Literal("series")]),
-		mediaType: t.Union([t.Literal("movie"), t.Literal("tv_show"), t.Null()]),
-		title: t.String(),
-		seasonNumber: t.Union([t.Integer(), t.Null()]),
-		episodeNumber: t.Union([t.Integer(), t.Null()]),
-		episodeTitle: t.Union([t.String(), t.Null()]),
-	}),
-]);
-const DownloadsListResponseSchema = t.Object({
-	page: t.Integer({ minimum: 1 }),
-	limit: t.Integer({ minimum: 1, maximum: 100 }),
-	total: t.Integer({ minimum: 0 }),
-	totalPages: t.Integer({ minimum: 0 }),
-	hasMore: t.Boolean(),
-	data: t.Array(DownloadsListItemSchema),
-	quota: DownloadQuotaSchema,
-});
-/** `fileName` is kept as an alias: the downloads manager already sends it as its name-sort key. */
-const DownloadsListQuerySchema = t.Object({
-	page: t.Optional(t.Integer({ minimum: 1 })),
-	limit: t.Optional(t.Integer({ minimum: 1 })),
-	status: t.Optional(DownloadStatusSchema),
-	type: t.Optional(t.Union([t.Literal("movie"), t.Literal("series")])),
-	sortBy: t.Optional(t.Union([t.Literal("createdAt"), t.Literal("title"), t.Literal("size"), t.Literal("status"), t.Literal("fileName")])),
-	sortOrder: t.Optional(t.Union([t.Literal("asc"), t.Literal("desc")])),
-	q: t.Optional(t.String({ minLength: 1, maxLength: 200 })),
-});
-const AutoDeletePreviewSchema = t.Object({
-	count: t.Integer({ minimum: 0 }),
-	retentionDays: t.Integer({ minimum: 0, maximum: 365 }),
-});
-const BulkDownloadsBodySchema = t.Object({
-	action: t.String({ minLength: 1, maxLength: 32 }),
-	jobIds: t.Array(t.String({ minLength: 1, maxLength: 64 })),
-});
-const BulkDownloadsResponseSchema = t.Object({ results: t.Array(BulkRefreshItemSchema) });
-const PinBodySchema = t.Object({ pinned: t.Boolean() });
-const PinResultSchema = t.Object({ success: t.Literal(true), pinned: t.Boolean() });
-
-const SmartDownloadEpisodeSchema = t.Object({
-	episodeId: t.String(),
-	mediaFileId: t.String(),
-	seasonNumber: t.Integer(),
-	episodeNumber: t.Integer(),
-});
-const SmartDownloadPlanSchema = t.Object({
-	metadataId: t.String(),
-	total: t.Integer({ minimum: 0 }),
-	downloaded: t.Integer({ minimum: 0 }),
-	remaining: t.Integer({ minimum: 0 }),
-	progress: t.String(),
-	queue: t.Array(SmartDownloadEpisodeSchema),
-});
-const SmartDownloadQueueResponseSchema = t.Object({
-	plan: SmartDownloadPlanSchema,
-	results: t.Array(BulkRefreshItemSchema),
-});
-const SmartDownloadLimitQuery = t.Object({ limit: t.Optional(t.Integer({ minimum: 1, maximum: 20 })) });
-const SmartDownloadBodySchema = t.Object({
-	metadataId: t.String({ minLength: 1, maxLength: 64 }),
-	quality: t.Optional(t.String()),
-	limit: t.Optional(t.Integer({ minimum: 1, maximum: 20 })),
-});
 
 export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downloads"] })
 	.use(commonModel)
@@ -162,7 +101,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 		{
 			rateLimit: routeLimit("downloads-smart-plan", 30),
 			params: MetadataIdParams,
-			query: SmartDownloadLimitQuery,
+			query: SmartDownloadLimitQuerySchema,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: SmartDownloadPlanSchema },
 			detail: {
 				description: "Preview a series' smart-download queue from its first unwatched episode, with downloaded/total progress.",
@@ -205,8 +144,8 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 		{
 			rateLimit: routeLimit("downloads-pin", 30),
 			params: JobIdParams,
-			body: PinBodySchema,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: PinResultSchema },
+			body: PinDownloadBodySchema,
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: PinDownloadResultSchema },
 			detail: { description: "Pin or unpin one of the calling profile's downloads; pinned downloads survive the watched sweep." },
 		},
 	)

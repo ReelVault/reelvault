@@ -1,4 +1,3 @@
-import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import {
 	MetadataMergeBodySchema,
 	MetadataMergePreviewSchema,
@@ -6,7 +5,8 @@ import {
 	MetadataSplitBodySchema,
 	MetadataSplitPreviewSchema,
 	MetadataSplitResultSchema,
-} from "@/api/schemas/admin-merge-split.schema";
+} from "@reelvault/sdk/common";
+import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { IdParams } from "@/api/schemas/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";

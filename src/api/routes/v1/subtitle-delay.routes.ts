@@ -1,13 +1,9 @@
+import { MediaSubtitleDelayResponseSchema, SeriesSubtitleDelayResponseSchema, SubtitleDelayBodySchema } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware } from "@/api/middleware/rate-limit.middleware";
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { MediaFileIdParams, MetadataIdParams } from "@/api/schemas/route-params.schema";
-import {
-	MediaSubtitleDelayResponseSchema,
-	SeriesSubtitleDelayResponseSchema,
-	SubtitleDelayBodySchema,
-} from "@/api/schemas/subtitle-delay.schema";
 import { assertRouteMediaAccess, requireProfileId } from "@/api/utils/access-context.utils";
 import { subtitleDelayService } from "@/services/playback/subtitle-delay.service";
 

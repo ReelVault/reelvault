@@ -1,8 +1,5 @@
 import type { BackupManifest } from "@/services/admin/backup-manifest.utils";
 
-/** The three offsite target kinds, in the order DEC-04 introduces them. */
-export type BackupTargetType = "local" | "s3" | "sftp";
-
 interface BackupTargetBase {
 	id: string;
 	enabled: boolean;

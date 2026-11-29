@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { DomainError } from "@/utils/domain.errors";
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/type.utils";
-import type { BackupTarget, BackupTargetType, RedactedBackupTarget } from "./backup-targets.types";
+import type { BackupTarget, RedactedBackupTarget } from "./backup-targets.types";
 
 /** The targets live in the settings table as JSON, so adding one needs no migration. */
 export const BACKUP_TARGETS_SETTING_KEY = "system.database.backupTargets";
@@ -161,6 +161,3 @@ export function redactSettingValue(key: string, value: unknown): unknown {
 		return BACKUP_TARGETS_DEFAULT_VALUE;
 	}
 }
-
-/** The target kinds a client may configure, exposed for the local API schema's bounds. */
-export const BACKUP_TARGET_TYPES: readonly BackupTargetType[] = ["local", "s3", "sftp"];

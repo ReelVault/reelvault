@@ -1,19 +1,18 @@
 import { ProjectedResponseSchema } from "@reelvault/sdk";
-import { DiscoverSectionSchema } from "@reelvault/sdk/common";
+import {
+	DiscoverSectionSchema,
+	RandomPickQuerySchema,
+	RandomPickSchema,
+	Top10QuerySchema,
+	UpcomingPageSchema,
+	UpcomingQuerySchema,
+} from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
 import { ClampedNumeric, commonModel, FieldsSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import {
-	DiscoverResponseWithNewContentSchema,
-	RandomPickQuerySchema,
-	RandomPickSchema,
-	Top10QuerySchema,
-	Top10ResponseSchema,
-	UpcomingPageSchema,
-	UpcomingQuerySchema,
-} from "@/api/schemas/discover.schema";
+import { DiscoverResponseWithNewContentSchema, Top10ResponseSchema } from "@/api/schemas/discover.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
 import { discoverService } from "@/services/users/discover.service";
 import { pickRandom } from "@/services/users/discover-random.service";

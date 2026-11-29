@@ -1,16 +1,20 @@
 import {
 	BatchSmartPlayResponseSchema,
 	ContinueWatchingResponseSchema,
+	CreateUserRatingSchema,
 	CreateWatchedHistorySchema,
 	CreateWatchlistSchema,
 	InsightsRangeSchema,
+	MetadataPlaybackProgressSchema,
 	PaginatedResponseSchema,
 	ProfileInsightsSchema,
 	ProjectedResponseSchema,
 	SessionResponseSchema,
 	StreamPrefsSchema,
 	UpdatePlaybackProgressSchema,
+	UpdateUserRatingSchema,
 	UserRatingFiltersSchema,
+	UserRatingSchema,
 	UserRatingSortingSchema,
 	WatchedHistoryFiltersSchema,
 	WatchedHistorySortingSchema,
@@ -50,12 +54,6 @@ import {
 	SmartPlayWithSpecialsResponseSchema,
 	SpecialsPolicySchema,
 } from "@/api/schemas/series-preferences.schema";
-import {
-	CreateUserRatingWithValueSchema,
-	MetadataPlaybackProgressWithRatingSchema,
-	UpdateUserRatingWithValueSchema,
-	UserRatingWithValueSchema,
-} from "@/api/schemas/user-rating.schema";
 import { hydratedWatchlistPaginatedSchema, watchlistPaginatedSchema, watchlistResponseSchema } from "@/api/schemas/watchlist.schema";
 import { assertRouteMediaAccess, assertRouteMediaAccessMany, requireProfileId } from "@/api/utils/access-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
@@ -109,10 +107,10 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		"me.watchedHistory.sync.body": CreateWatchedHistorySchema,
 		"me.watchedHistory.isWatched.response": t.Object({ watched: t.Boolean() }),
 
-		"me.userRating.schema": ProjectedResponseSchema(UserRatingWithValueSchema),
-		"me.userRatings.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(UserRatingWithValueSchema)),
-		"me.userRating.create.body": CreateUserRatingWithValueSchema,
-		"me.userRating.update.body": UpdateUserRatingWithValueSchema,
+		"me.userRating.schema": ProjectedResponseSchema(UserRatingSchema),
+		"me.userRatings.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(UserRatingSchema)),
+		"me.userRating.create.body": CreateUserRatingSchema,
+		"me.userRating.update.body": UpdateUserRatingSchema,
 	})
 	// The profile picker calls `GET /me` before a profile is selected, so this
 	// route requires a session but not a profile. Every route below the second
@@ -178,7 +176,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		async ({ params, profile }) => await playbackProgressService.getPlaybackProgress(params.metadataId, requireProfileId(profile)),
 		{
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: MetadataPlaybackProgressWithRatingSchema },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: MetadataPlaybackProgressSchema },
 			...cached({ maxAge: 10, private: true }),
 			detail: {
 				description:

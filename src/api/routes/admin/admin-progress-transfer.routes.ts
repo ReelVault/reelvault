@@ -1,9 +1,9 @@
-import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import {
 	SeriesProgressTransferBodySchema,
 	SeriesProgressTransferPreviewSchema,
 	SeriesProgressTransferResultSchema,
-} from "@/api/schemas/admin-progress-transfer.schema";
+} from "@reelvault/sdk/common";
+import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { UserIdParams } from "@/api/schemas/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";

@@ -1,7 +1,7 @@
 import {
 	type PlaybackCommand,
 	REALTIME_SCHEMA_VERSION,
-	type RealtimeEventMessage,
+	type RealtimeEnvelope,
 	type RealtimeEventName,
 	type RealtimePayload,
 } from "@reelvault/sdk/common";
@@ -278,7 +278,7 @@ export class RealtimeService {
 		const seq = ++this.seq;
 		const at = this.now();
 		const timestamp = new Date(at).toISOString();
-		const event: RealtimeEventMessage = {
+		const event: RealtimeEnvelope = {
 			version: REALTIME_SCHEMA_VERSION,
 			type,
 			seq,
