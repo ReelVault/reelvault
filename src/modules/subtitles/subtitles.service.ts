@@ -26,6 +26,7 @@ import { createLogger } from "@/utils/logger.utils";
 import { invalidateResponseBodies } from "@/utils/response-body.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { resolveSubtitleType, toPublicSubtitle } from "./subtitle.mapper";
+import { subtitleContentCache } from "./subtitle-content.cache";
 import { type SubtitleContent, subtitleContentResolver } from "./subtitle-content.resolver";
 import { subtitleExtractorService } from "./subtitle-extractor.service";
 import { subtitleFileCleaner } from "./subtitle-file.cleaner";
@@ -93,7 +94,7 @@ export class SubtitlesService {
 		return await runSafely(this, "getContent", async () => {
 			const info = await subtitleInfoCache.getOrSet(id);
 
-			return await subtitleContentResolver.resolve(id, info, signal);
+			return await subtitleContentCache.getOrSet(id, info.revision, () => subtitleContentResolver.resolve(id, info, signal));
 		});
 	}
 
@@ -150,6 +151,7 @@ export class SubtitlesService {
 			// Invalidate after the write: a concurrent read between an earlier
 			// invalidate and the commit would re-cache the old row for the full TTL.
 			await subtitleInfoCache.invalidateAndWait(id);
+			subtitleContentCache.invalidate(id);
 
 			// The extracted VTT is keyed only by the subtitle id, but its content
 			// depends on the stream/source/media file — drop it so the next content
@@ -199,6 +201,7 @@ export class SubtitlesService {
 			// A content read can load the row between the first invalidation and
 			// the delete; drop what that read cached after the row is gone.
 			await subtitleInfoCache.invalidateAndWait(id);
+			subtitleContentCache.invalidate(id);
 			invalidateResponseBodies();
 
 			return { success: true };

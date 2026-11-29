@@ -15,9 +15,11 @@ export interface SubtitleContentInfo {
 	filePath?: string | null | undefined;
 	/** The video the subtitle belongs to: the extraction source of an embedded track, the sidecar folder of an external one. */
 	mediaFilePath?: string | undefined;
+	/** Row revision: content derived from this info must not outlive an update. */
+	revision?: number | undefined;
 }
 
-type SubtitleInfoRow = Pick<SubtitleEntity, "type" | "mediaFileId" | "streamIndex" | "format" | "filePath">;
+type SubtitleInfoRow = Pick<SubtitleEntity, "type" | "mediaFileId" | "streamIndex" | "format" | "filePath" | "updatedAt">;
 
 interface ServiceDependencies {
 	findSubtitle: (id: string) => Promise<SubtitleInfoRow | null | undefined>;
@@ -70,6 +72,7 @@ export class SubtitleInfoCache {
 			format: subtitle.format,
 			filePath: subtitle.filePath,
 			mediaFilePath: mediaFilePath ?? undefined,
+			revision: subtitle.updatedAt.getTime(),
 		};
 	}
 }

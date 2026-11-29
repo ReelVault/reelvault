@@ -11,6 +11,7 @@ const BITMAP_SUBTITLE_FORMATS = new Set([
 	"dvb_subtitle",
 	"dvb_teletext",
 	"arib_caption",
+	"png",
 ]);
 
 export function isBitmapSubtitleFormat(format?: string | null): boolean {

@@ -21,10 +21,12 @@ import { KeyedMutex } from "@/utils/concurrency.utils";
 import { assertFound, toDomainError } from "@/utils/domain.errors";
 import type { LocalLibraryWithRelations } from "@/utils/library.types";
 import { mapLibraryType } from "@/utils/media-metadata.utils";
+import { detachCatching } from "@/utils/promise.utils";
 import type { ApplicationContext, TaskSchedulingOptions } from "@/utils/task-context.types";
 import type { MediaFileIngestData } from "@/workers/definitions/media/media-file-ingest/media-file-ingest.types";
 import { enqueueManyMediaFileIngest, enqueueMediaFileIngest } from "@/workers/definitions/media/media-file-ingest.worker";
 import { enqueueMediaFileRefreshBatch } from "@/workers/definitions/media/media-file-refresh-batch.service";
+import { enqueueSubtitlePreExtraction } from "@/workers/definitions/system/subtitle-preextract.worker";
 import { enqueueInBatches } from "@/workers/utils/batch-enqueue.utils";
 import { toApplicationContext } from "@/workers/utils/task-context.mapper";
 import { toTaskSchedulingOptions } from "@/workers/utils/task-scheduling.mapper";
@@ -75,6 +77,8 @@ export interface LibraryScanTaskDependencies {
 	/** Optional batched variants — used preferentially to avoid one INSERT per file. */
 	enqueueMediaFileIngestBatch?(entries: MediaFileIngestData[], options?: TaskSchedulingOptions): Promise<unknown>;
 	enqueueMediaFileRefreshBatch?(mediaFileIds: string[], options?: TaskSchedulingOptions, signal?: AbortSignal): Promise<unknown>;
+	/** Best-effort warm-up of text embedded subtitles once the scan has ingested its files. */
+	enqueueSubtitlePreExtraction: () => Promise<void>;
 	publishScanStarted(input: { libraryId: string; scanId: string; correlationId: string }): void;
 	emitScanCompleted(input: { libraryId: string; scanId: string; errors: number; correlationId: string }): void;
 	/** Pushes `library:scan:completed` to connected realtime clients (web/mobile UIs invalidate their catalog caches). */
@@ -114,6 +118,7 @@ const defaultDependencies: LibraryScanTaskDependencies = {
 
 		return enqueueMediaFileRefreshBatch(targets, options ?? {});
 	},
+	enqueueSubtitlePreExtraction,
 	publishScanStarted: (input) => pluginEventBus.publish("library.scan.started", input),
 	emitScanCompleted: (input) => pluginEventBus.publish("library.scan.completed", input),
 	notifyScanCompleted: (input) => realtimeService.broadcast("library:scan:completed", input),
@@ -464,6 +469,7 @@ async function runScanLibraryTask(
 		});
 		dependencies.emitScanCompleted({ libraryId: data.libraryId, scanId: operationId, errors: 0, correlationId: operationId });
 		dependencies.notifyScanCompleted({ libraryId: data.libraryId, libraryTitle: library.name });
+		detachCatching(dependencies.enqueueSubtitlePreExtraction());
 		const changed = state.newFilePaths.length + state.changedMediaFileIds.length;
 		const summary = {
 			total: state.scannedFiles,

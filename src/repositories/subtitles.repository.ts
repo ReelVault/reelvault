@@ -85,6 +85,25 @@ const overrides = {
 		return await preparedSubtitlesByMediaFile(databaseFactory.getClient({ tx })).execute({ mediaFileId });
 	},
 
+	/**
+	 * Text-embedded tracks for the bounded post-scan pre-extraction pass. The
+	 * plan is a scan of `subtitles` with a LIMIT stop (measured 0.1–1 ms on the
+	 * 28,765-row catalog), so a new index would add write cost without gain.
+	 */
+	async findEmbeddedCandidates(limit: number) {
+		return await databaseFactory
+			.getClient()
+			.select({
+				id: subtitles.table.id,
+				mediaFileId: subtitles.table.mediaFileId,
+				streamIndex: subtitles.table.streamIndex,
+				format: subtitles.table.format,
+			})
+			.from(subtitles.table)
+			.where(eq(subtitles.table.type, "embedded"))
+			.limit(limit);
+	},
+
 	/** Ids of every subtitle row — the orphan FileUtils/worker sweep compares extracted VTT files against it. */
 	async findAllIds(): Promise<Set<string>> {
 		const rows = await databaseFactory.getClient().select({ id: schema.subtitles.id }).from(schema.subtitles);

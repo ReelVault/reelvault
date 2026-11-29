@@ -13,8 +13,26 @@ async function seedSubtitles(): Promise<string> {
 	const client = db.client();
 	const mediaFileId = await insertMovieMediaFile(client, "/media/movie.mkv", "meta-1");
 	await client.insert(schema.subtitles).values([
-		{ id: "sub-1", mediaFileId, language: "eng", format: "subrip", type: "embedded", streamIndex: 2 },
-		{ id: "sub-2", mediaFileId, language: "pol", format: "srt", type: "external", filePath: "/subs/movie.pl.srt" },
+		{
+			id: "sub-1",
+			mediaFileId,
+			language: "eng",
+			format: "subrip",
+			type: "embedded",
+			streamIndex: 2,
+			createdAt: new Date(1_700_000_000_000),
+			updatedAt: new Date(1_700_000_000_000),
+		},
+		{
+			id: "sub-2",
+			mediaFileId,
+			language: "pol",
+			format: "srt",
+			type: "external",
+			filePath: "/subs/movie.pl.srt",
+			createdAt: new Date(1_700_000_000_000),
+			updatedAt: new Date(1_700_000_000_000),
+		},
 	]);
 
 	return mediaFileId;
@@ -31,6 +49,7 @@ describe("SubtitleInfoCache", () => {
 			format: "subrip",
 			filePath: null,
 			mediaFilePath: "/media/movie.mkv",
+			revision: 1_700_000_000_000,
 		});
 	});
 

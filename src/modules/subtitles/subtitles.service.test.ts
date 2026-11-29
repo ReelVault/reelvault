@@ -9,6 +9,7 @@ import { createDirectory } from "@/utils/directory.utils";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { subtitleContentCache } from "./subtitle-content.cache";
 import { subtitleExtractorService } from "./subtitle-extractor.service";
 import { subtitleInfoCache } from "./subtitle-info.cache";
 import { subtitleVttPath } from "./subtitle-path.utils";
@@ -24,6 +25,7 @@ beforeEach(() => {
 afterEach(async () => {
 	for (const stub of stubs.splice(0)) stub.restore();
 	await subtitleInfoCache.invalidateAndWait("sub-1");
+	subtitleContentCache.invalidate("sub-1");
 });
 
 async function seedMovie(): Promise<string> {
@@ -136,6 +138,70 @@ test("getContent resolves an embedded track through the info cache and extractio
 
 	expect(content.contentType).toBe("text/vtt");
 	expect(await content.file.text()).toBe("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nextracted:sub-1:/media/movie.mkv:2\n");
+});
+
+test("repeated content reads reuse the extracted payload for one row revision", async () => {
+	let extractions = 0;
+	stubs.push(
+		stubMethod(subtitleExtractorService, "extractToVtt", () => {
+			extractions++;
+
+			return Promise.resolve({ contentType: "text/vtt", file: new Blob([`WEBVTT\nextract-${extractions}\n`]) });
+		}),
+	);
+	const mediaFileId = await seedMovie();
+	await db
+		.client()
+		.insert(schema.subtitles)
+		.values({ id: "sub-1", mediaFileId, language: "eng", format: "subrip", type: "embedded", streamIndex: 2 });
+
+	const first = await subtitlesService.getContent("sub-1");
+	const second = await subtitlesService.getContent("sub-1");
+
+	expect(await first.file.text()).toBe("WEBVTT\nextract-1\n");
+	expect(await second.file.text()).toBe("WEBVTT\nextract-1\n");
+	expect(extractions).toBe(1);
+});
+
+test("a changed row revision replaces the cached payload even without an explicit content invalidation", async () => {
+	let extractions = 0;
+	stubs.push(
+		stubMethod(subtitleExtractorService, "extractToVtt", () => {
+			extractions++;
+
+			return Promise.resolve({ contentType: "text/vtt", file: new Blob([`WEBVTT\nextract-${extractions}\n`]) });
+		}),
+	);
+	const mediaFileId = await seedMovie();
+	await db
+		.client()
+		.insert(schema.subtitles)
+		.values({ id: "sub-1", mediaFileId, language: "eng", format: "subrip", type: "embedded", streamIndex: 2 });
+
+	expect(await (await subtitlesService.getContent("sub-1")).file.text()).toBe("WEBVTT\nextract-1\n");
+	await db
+		.client()
+		.update(schema.subtitles)
+		.set({ language: "de", updatedAt: new Date(1_800_000_000_000) })
+		.where(eq(schema.subtitles.id, "sub-1"));
+	await subtitleInfoCache.invalidateAndWait("sub-1");
+
+	expect(await (await subtitlesService.getContent("sub-1")).file.text()).toBe("WEBVTT\nextract-2\n");
+	expect(extractions).toBe(2);
+});
+
+test("delete drops the cached payload so the subtitle cannot be served afterwards", async () => {
+	stubExtraction();
+	const mediaFileId = await seedMovie();
+	await db
+		.client()
+		.insert(schema.subtitles)
+		.values({ id: "sub-1", mediaFileId, language: "eng", format: "subrip", type: "embedded", streamIndex: 2 });
+	await subtitlesService.getContent("sub-1");
+
+	await subtitlesService.delete("sub-1");
+
+	await expect(subtitlesService.getContent("sub-1")).rejects.toMatchObject({ category: "not_found", code: "entity.not_found" });
 });
 
 test("delete removes the row and its extracted VTT cache", async () => {

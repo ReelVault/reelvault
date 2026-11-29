@@ -35,6 +35,7 @@ const BUILT_IN_WORKERS = [
 	async () => (await import("./definitions/system/cleanup-orphan-images.worker")).cleanupOrphanImagesWorker,
 	async () => (await import("./definitions/system/cleanup-orphan-media-files.worker")).cleanupOrphanMediaFilesWorker,
 	async () => (await import("./definitions/system/cleanup-orphan-subtitles.worker")).cleanupOrphanSubtitlesWorker,
+	async () => (await import("./definitions/system/subtitle-preextract.worker")).subtitlePreExtractWorker,
 	async () => (await import("./definitions/system/cleanup-logs.worker")).cleanupLogsWorker,
 ] as const satisfies ReadonlyArray<() => Promise<WorkerDefinition>>;
 

@@ -81,6 +81,11 @@ function createHarness(options?: {
 
 			return Promise.resolve({ id: `refresh-${mediaFileId}` });
 		},
+		enqueueSubtitlePreExtraction: () => {
+			events.push("subtitle-preextract");
+
+			return Promise.resolve();
+		},
 		publishScanStarted: () => events.push("started"),
 		emitScanCompleted: (input) => {
 			events.push(`completed:errors=${input.errors}`);
@@ -180,6 +185,7 @@ describe("library scan application task", () => {
 			"checkpoint-cleared",
 			"completed:errors=0",
 			"notified:library-1:Movies",
+			"subtitle-preextract",
 		]);
 	});
 
@@ -227,6 +233,7 @@ describe("library scan application task", () => {
 			"checkpoint-cleared",
 			"completed:errors=0",
 			"notified:library-1:Movies",
+			"subtitle-preextract",
 		]);
 	});
 });
@@ -485,6 +492,7 @@ describe("library scan enqueue progress", () => {
 			"checkpoint-cleared",
 			"completed:errors=0",
 			"notified:library-1:Movies",
+			"subtitle-preextract",
 		]);
 		expect(checkpoints.has("library-1")).toBe(false);
 	});
