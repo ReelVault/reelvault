@@ -36,6 +36,7 @@ export async function recordPlay(
 			mediaFileId,
 			durationWatched,
 			isFullWatch,
+			isManual: false,
 			watchedAt: new Date(),
 		},
 		tx,
@@ -65,7 +66,7 @@ export async function recordViewing(values: ViewingRecord, tx?: DatabaseTransact
 	const client = databaseFactory.getClient({ tx });
 	const [created] = await client
 		.insert(schema.watchedHistory)
-		.values(values)
+		.values({ ...values, isManual: true })
 		.onConflictDoNothing()
 		.returning({ id: schema.watchedHistory.id });
 	if (created) return { id: created.id, created: true };
@@ -78,6 +79,7 @@ export async function recordViewing(values: ViewingRecord, tx?: DatabaseTransact
 			and(
 				eq(schema.watchedHistory.profileId, values.profileId),
 				eq(schema.watchedHistory.mediaFileId, values.mediaFileId),
+				eq(schema.watchedHistory.isManual, true),
 				gte(schema.watchedHistory.watchedAt, start),
 				lt(schema.watchedHistory.watchedAt, end),
 			),

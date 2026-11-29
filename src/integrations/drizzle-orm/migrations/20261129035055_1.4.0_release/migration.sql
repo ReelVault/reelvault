@@ -48,6 +48,7 @@ ALTER TABLE `subtitles` ADD `machine_translated` integer DEFAULT false NOT NULL;
 ALTER TABLE `subtitles` ADD `foreign_parts_only` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `subtitles` ADD `fps` real;--> statement-breakpoint
 ALTER TABLE `user_ratings` ADD `rating_value` real;--> statement-breakpoint
+ALTER TABLE `watched_history` ADD `is_manual` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `worker_operations` ADD `scan_phase` text;--> statement-breakpoint
 ALTER TABLE `worker_operations` ADD `total_files` integer DEFAULT 0 NOT NULL;--> statement-breakpoint
 ALTER TABLE `worker_operations` ADD `analyzed_files` integer DEFAULT 0 NOT NULL;--> statement-breakpoint
@@ -78,4 +79,4 @@ CREATE UNIQUE INDEX `playback_events_session_terminal_uidx` ON `playback_events`
 CREATE INDEX `playback_progress_profile_completed_media_idx` ON `playback_progress` (`profile_id`,`completed`,`media_file_id`);--> statement-breakpoint
 CREATE INDEX `subtitles_language_media_file_idx` ON `subtitles` (`language`,`media_file_id`);--> statement-breakpoint
 CREATE INDEX `user_ratings_metadata_profile_rating_idx` ON `user_ratings` (`metadata_id`,`profile_id`,`rating`);--> statement-breakpoint
-CREATE UNIQUE INDEX `history_profile_media_day_uidx` ON `watched_history` (`profile_id`,`media_file_id`,date("watched_at", 'unixepoch')) WHERE "watched_history"."media_file_id" IS NOT NULL;
+CREATE UNIQUE INDEX `history_profile_media_day_manual_uidx` ON `watched_history` (`profile_id`,`media_file_id`,date("watched_at", 'unixepoch')) WHERE "watched_history"."is_manual" = 1 AND "watched_history"."media_file_id" IS NOT NULL;

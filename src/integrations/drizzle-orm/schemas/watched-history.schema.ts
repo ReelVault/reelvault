@@ -13,6 +13,8 @@ export const watchedHistory = sqliteTable(
 
 		durationWatched: integer("duration_watched"),
 		isFullWatch: integer("is_full_watch", { mode: "boolean" }).notNull().default(false),
+		/** Manual entries are idempotent; playback repeats stay separate rows. */
+		isManual: integer("is_manual", { mode: "boolean" }).notNull().default(false),
 
 		watchedAt: integer("watched_at", { mode: "timestamp" }).notNull(),
 		...timestampColumns,
@@ -27,11 +29,12 @@ export const watchedHistory = sqliteTable(
 		index("history_media_file_idx").on(t.mediaFileId),
 		// global analytics filter only by watchedAt
 		index("history_watched_at_idx").on(t.watchedAt),
-		// `watched_at` is a Unix timestamp in seconds. One viewing per profile,
-		// file and UTC day makes manual entry idempotent under concurrent requests.
-		uniqueIndex("history_profile_media_day_uidx")
+		// `watched_at` is a Unix timestamp in seconds. One manual viewing per
+		// profile, file and UTC day makes entry idempotent under concurrent
+		// requests without collapsing legitimate same-day playback repeats.
+		uniqueIndex("history_profile_media_day_manual_uidx")
 			.on(t.profileId, t.mediaFileId, sql`date(${t.watchedAt}, 'unixepoch')`)
-			.where(sql`${t.mediaFileId} IS NOT NULL`),
+			.where(sql`${t.isManual} = 1 AND ${t.mediaFileId} IS NOT NULL`),
 		check("history_duration_check", sql`${t.durationWatched} IS NULL OR ${t.durationWatched} >= 0`),
 	],
 );

@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "e9e650c5-44cb-4c07-a02e-4c0b2fdb8d38",
+	"id": "3d3e7e54-d382-439b-bada-8129172bb990",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -5726,6 +5726,16 @@
 			"type": "integer",
 			"notNull": true,
 			"autoincrement": false,
+			"default": "false",
+			"generated": null,
+			"name": "is_manual",
+			"entityType": "columns",
+			"table": "watched_history"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
 			"default": null,
 			"generated": null,
 			"name": "watched_at",
@@ -10976,9 +10986,9 @@
 				}
 			],
 			"isUnique": true,
-			"where": "\"watched_history\".\"media_file_id\" IS NOT NULL",
+			"where": "\"watched_history\".\"is_manual\" = 1 AND \"watched_history\".\"media_file_id\" IS NOT NULL",
 			"origin": "manual",
-			"name": "history_profile_media_day_uidx",
+			"name": "history_profile_media_day_manual_uidx",
 			"entityType": "indexes",
 			"table": "watched_history"
 		},
