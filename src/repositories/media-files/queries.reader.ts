@@ -20,18 +20,23 @@ import {
 	assembleRelations,
 	audioStreamColumns,
 	canUseRelationBundle,
+	isFieldRequested,
 	type LoadedMediaFileRelations,
 	libraryColumns,
+	type MediaRelationClient,
 	mediaFileQueryMap,
 	mediaFiles,
 	parseMediaFileRelations,
 	parseMediaFileWithRelations,
+	preparedAudioStreamCounts,
 	preparedAudioStreams,
 	preparedLibraries,
 	preparedMediaFileRelations,
 	preparedMediaFileWithRelations,
+	preparedSubtitleCounts,
 	preparedSubtitles,
 	preparedVideoStreams,
+	type StreamCountRow,
 	subtitleColumns,
 	videoStreamColumns,
 } from "./shared.utils";
@@ -408,7 +413,31 @@ async function loadRelations<F extends string>(
 	const subtitles = await subtitlesQuery;
 	const libraries = await librariesQuery;
 
-	return assembleRelations(mediaFileRows, { videoStreams, audioStreams, subtitles, libraries });
+	const { audioCounts, subtitleCounts } = await loadStreamCounts(client, mediaFileIdsJson, fields);
+
+	return assembleRelations(mediaFileRows, { videoStreams, audioStreams, subtitles, libraries, audioCounts, subtitleCounts });
+}
+
+/**
+ * Grouped counts over the same id list — loading the stream rows instead would
+ * hydrate and serialize every track just to show a total. Never run when the
+ * field projection did not ask for that count.
+ */
+async function loadStreamCounts<F extends string>(
+	client: MediaRelationClient,
+	ids: string,
+	fields: FieldsConfig<F> | undefined,
+): Promise<{ audioCounts: StreamCountRow[] | undefined; subtitleCounts: StreamCountRow[] | undefined }> {
+	let audioCounts: StreamCountRow[] | undefined;
+	let subtitleCounts: StreamCountRow[] | undefined;
+	if (isFieldRequested(fields, "audioStreamCount")) {
+		audioCounts = await preparedAudioStreamCounts(client).execute({ ids });
+	}
+	if (isFieldRequested(fields, "subtitleCount")) {
+		subtitleCounts = await preparedSubtitleCounts(client).execute({ ids });
+	}
+
+	return { audioCounts, subtitleCounts };
 }
 
 /**

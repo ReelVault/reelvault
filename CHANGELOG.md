@@ -1027,6 +1027,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 ### Features
 
+- **Projected media-file track counts** — media-file reads accept `fields=audioStreamCount,subtitleCount` and answer each requested count with one grouped statement instead of loading and serializing the stream rows. Files with no tracks report zero, and responses that do not request a count are unchanged.
 - **Stable codes for background and plugin failures** — scans, media refresh, downloads, trickplay, image work, plugin route validation and timed-out jobs now report specific codes with safe parameters instead of a generic internal error, so clients can translate them.
 - **Kids profiles** — profiles can be marked as for kids. Switching out of a kids profile now requires the target profile's PIN or an unlock proof from an earlier visit, while switching between kids profiles keeps the normal PIN rule.
 

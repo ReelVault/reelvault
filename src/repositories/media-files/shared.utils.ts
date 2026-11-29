@@ -61,6 +61,25 @@ export const preparedSubtitles = createPreparedQuery((client: MediaRelationClien
 	client.select().from(schema.subtitles).where(inArray(schema.subtitles.mediaFileId, idListSubquery)).prepare(),
 );
 
+/** One grouped count per relation — list projections ask for totals, never the stream rows. */
+export const preparedAudioStreamCounts = createPreparedQuery((client: MediaRelationClient) =>
+	client
+		.select({ mediaFileId: schema.mediaFileAudioStreams.mediaFileId, count: sql<number>`count(*)` })
+		.from(schema.mediaFileAudioStreams)
+		.where(inArray(schema.mediaFileAudioStreams.mediaFileId, idListSubquery))
+		.groupBy(schema.mediaFileAudioStreams.mediaFileId)
+		.prepare(),
+);
+
+export const preparedSubtitleCounts = createPreparedQuery((client: MediaRelationClient) =>
+	client
+		.select({ mediaFileId: schema.subtitles.mediaFileId, count: sql<number>`count(*)` })
+		.from(schema.subtitles)
+		.where(inArray(schema.subtitles.mediaFileId, idListSubquery))
+		.groupBy(schema.subtitles.mediaFileId)
+		.prepare(),
+);
+
 export const preparedLibraries = createPreparedQuery((client: MediaRelationClient) =>
 	client.select().from(schema.libraries).where(inArray(schema.libraries.id, idListSubquery)).prepare(),
 );
@@ -71,6 +90,13 @@ export interface LoadedMediaFileRelations {
 	audioStreams: Array<typeof schema.mediaFileAudioStreams.$inferSelect>;
 	subtitles: Array<typeof schema.subtitles.$inferSelect>;
 	library: MediaFileWithRelation["library"];
+	audioStreamCount?: number;
+	subtitleCount?: number;
+}
+
+export interface StreamCountRow {
+	mediaFileId: string;
+	count: number;
 }
 
 /** Groups the loaded relation rows per media file. A file whose library is gone is left out of the result, but never silently. */
@@ -81,9 +107,11 @@ export function assembleRelations(
 		audioStreams: Array<typeof schema.mediaFileAudioStreams.$inferSelect>;
 		subtitles: Array<typeof schema.subtitles.$inferSelect>;
 		libraries: Array<MediaFileWithRelation["library"]>;
+		audioCounts?: StreamCountRow[] | undefined;
+		subtitleCounts?: StreamCountRow[] | undefined;
 	},
 ): Map<string, LoadedMediaFileRelations> {
-	const { videoStreams, audioStreams, subtitles, libraries } = loaded;
+	const { videoStreams, audioStreams, subtitles, libraries, audioCounts, subtitleCounts } = loaded;
 
 	const librariesById = toMap(libraries, (library) => library.id);
 	const libraryIdByMediaFileId = toMap(
@@ -103,6 +131,22 @@ export function assembleRelations(
 		subtitles.filter((item) => hasMediaFileId(item)),
 		(item) => item.mediaFileId,
 	);
+	let audioCountsByMediaFileId: Map<string, number> | undefined;
+	if (audioCounts) {
+		audioCountsByMediaFileId = toMap(
+			audioCounts,
+			(row) => row.mediaFileId,
+			(row) => row.count,
+		);
+	}
+	let subtitleCountsByMediaFileId: Map<string, number> | undefined;
+	if (subtitleCounts) {
+		subtitleCountsByMediaFileId = toMap(
+			subtitleCounts,
+			(row) => row.mediaFileId,
+			(row) => row.count,
+		);
+	}
 
 	const result = new Map<string, LoadedMediaFileRelations>();
 	for (const { id: mediaFileId } of mediaFileRows) {
@@ -121,6 +165,8 @@ export function assembleRelations(
 			audioStreams: audioByMediaFileId.get(mediaFileId) ?? [],
 			subtitles: subtitlesByMediaFileId.get(mediaFileId) ?? [],
 			library,
+			...(audioCountsByMediaFileId ? { audioStreamCount: audioCountsByMediaFileId.get(mediaFileId) ?? 0 } : {}),
+			...(subtitleCountsByMediaFileId ? { subtitleCount: subtitleCountsByMediaFileId.get(mediaFileId) ?? 0 } : {}),
 		});
 	}
 
@@ -245,7 +291,17 @@ export function parseMediaFileWithRelations(
 export function canUseRelationBundle<F extends string>(fields?: FieldsConfig<F>): boolean {
 	const projected = Object.values(fields?.relations ?? {}).some((relation) => relation.length > 0);
 
-	return !projected && includesField(fields, "videoStreams") && includesField(fields, "audioStreams") && includesField(fields, "subtitles");
+	return (
+		!(projected || isFieldRequested(fields, "audioStreamCount") || isFieldRequested(fields, "subtitleCount")) &&
+		includesField(fields, "videoStreams") &&
+		includesField(fields, "audioStreams") &&
+		includesField(fields, "subtitles")
+	);
+}
+
+/** Unlike `includesField`, an omitted field list does not implicitly request a projected count. */
+export function isFieldRequested<F extends string>(fields: FieldsConfig<F> | undefined, field: string): boolean {
+	return fields?.fields.includes(field) === true;
 }
 
 export interface MediaFileRelationsRow {
