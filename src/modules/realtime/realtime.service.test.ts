@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { usersRepository } from "@/repositories/users.repository";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
+import { RESYNC_BUFFER_MAX_BYTES } from "./realtime.constants";
 import { RealtimeService } from "./realtime.service";
 
 /**
@@ -312,6 +313,46 @@ describe("RealtimeService resync replay", () => {
 		expect(replay.messages).toEqual([]);
 		expect(replay.closes).toEqual([{ code: 1008, reason: "Resync scope rejected" }]);
 		expect(service.getConnectedCount()).toBe(0);
+	});
+});
+
+describe("RealtimeService replay byte cap", () => {
+	test("keeps a burst of large events under the byte cap and replays the retained tail in order", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		// Each frame carries the payload twice (current + legacy alias), so one
+		// megabyte of input serializes to roughly two megabytes on the wire.
+		const payload = "x".repeat(1024 * 1024);
+		for (let index = 1; index <= 6; index++) {
+			service.sendToProfile("profile-1", "notification:created", { id: `${index}:${payload}` });
+		}
+
+		const replay = recordingSocket();
+		service.register({
+			connectionId: "conn-bytes",
+			userId: "user-1",
+			profileId: "profile-1",
+			socket: replay.socket,
+			resync: { since: 3, scope: "profile:profile-1" },
+		});
+		const eventMessages = replay.messages.filter((message) => (JSON.parse(message) as { type: string }).type === "notification:created");
+		const events = eventMessages.map((message) => JSON.parse(message) as { type: string; seq: number });
+		const replayedBytes = eventMessages.reduce((sum, message) => sum + Buffer.byteLength(message, "utf8"), 0);
+
+		expect(events.map((frame) => frame.seq)).toEqual([4, 5, 6]);
+		expect(replayedBytes).toBeLessThanOrEqual(RESYNC_BUFFER_MAX_BYTES);
+
+		// A cursor before the retained tail is a gap: the byte cap really dropped
+		// the older frames instead of only shortening this one replay.
+		const tooOld = recordingSocket();
+		service.register({
+			connectionId: "conn-gap",
+			userId: "user-1",
+			profileId: "profile-1",
+			socket: tooOld.socket,
+			resync: { since: 0, scope: "profile:profile-1" },
+		});
+
+		expect(tooOld.messages.map((message) => (JSON.parse(message) as { type: string }).type)).toEqual(["resync.reset"]);
 	});
 });
 

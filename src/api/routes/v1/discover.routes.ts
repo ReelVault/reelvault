@@ -1,10 +1,10 @@
 import { ProjectedResponseSchema } from "@reelvault/sdk";
-import { DiscoverResponseSchema } from "@reelvault/sdk/common";
+import { DiscoverResponseSchema, DiscoverSectionSchema } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
-import { ClampedNumeric, commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { ClampedNumeric, commonModel, FieldsSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import {
 	RandomPickQuerySchema,
 	RandomPickSchema,
@@ -41,9 +41,13 @@ export const discoverRoutes = new Elysia({
 		},
 		{
 			rateLimit: routeLimit("discover", 30),
-			query: t.Object({
-				limit: t.Optional(ClampedNumeric(1, 50, { default: 10 })),
-			}),
+			query: t.Composite([
+				t.Object({
+					limit: t.Optional(ClampedNumeric(1, 50, { default: 10 })),
+					sections: t.Optional(t.Array(DiscoverSectionSchema, { minItems: 1, maxItems: 6 })),
+				}),
+				FieldsSchema,
+			]),
 			response: { ...ROUTE_ERRORS.AUTH, 200: "discover.response" },
 			// The service already caches the per-profile view for 60 s; this caches the
 			// rendered body on top so repeat views skip serialization/validation too.

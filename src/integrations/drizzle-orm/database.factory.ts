@@ -709,8 +709,8 @@ export class DatabaseFactory {
 		return typeof value === "number" ? value : 0;
 	}
 
-	/** Reapply the database-size-aware mmap to both connections after migrations grow the file. */
-	private refreshMmapSize(): void {
+	/** Reapply the database-size-aware mmap to both connections after the file grows or is replaced. */
+	refreshMmapSize(): void {
 		const mmapSize = this.resolveMmapSizeBytes();
 		this.sqlite.run(`PRAGMA mmap_size = ${mmapSize}`);
 		this.txSqlite?.run(`PRAGMA mmap_size = ${mmapSize}`);

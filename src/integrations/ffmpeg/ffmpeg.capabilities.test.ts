@@ -2,7 +2,13 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { parseEncoderNames } from "./capabilities/probe.utils";
-import { getEffectiveHwaccel, getFfmpegCapabilities, initializeFfmpegCapabilities } from "./ffmpeg.capabilities";
+import {
+	capabilityFingerprint,
+	type FfmpegCapabilities,
+	getEffectiveHwaccel,
+	getFfmpegCapabilities,
+	initializeFfmpegCapabilities,
+} from "./ffmpeg.capabilities";
 
 // Shaped after ffmpeg 7.1 output: nvenc/vaapi/amf carry the `D` flag
 // (direct rendering) while qsv does not — the old letter-based regex silently
@@ -100,5 +106,21 @@ describe("FFmpeg Capabilities & HW Transcoding Abstraction", () => {
 		const initialized = await initializeFfmpegCapabilities();
 
 		expect(getFfmpegCapabilities()).toBe(initialized);
+	});
+
+	it("fingerprints the binary and its effective configuration in a stable order", () => {
+		const capabilities: FfmpegCapabilities = {
+			version: "7.1",
+			filters: new Set(["zscale", "scale"]),
+			encoders: new Set(["libx264", "h264_nvenc"]),
+			hwaccels: new Set(["vaapi", "cuda"]),
+			detectedHwaccel: { type: "none", device: null, h264Encoder: "libx264", hevcEncoder: "libx265" },
+			verification: null,
+			toneMappingMethod: "zscale",
+		};
+
+		expect(capabilityFingerprint(capabilities)).toBe(
+			"version=7.1|encoders=h264_nvenc,libx264|hwaccels=cuda,vaapi|filters=scale,zscale|detected=none:-:libx264:libx265|toneMap=zscale",
+		);
 	});
 });

@@ -31,9 +31,12 @@ const exportStamps = new MemoryCache<{ sourceSignature: string; targetSignature:
 });
 
 type ReencodeImage = (input: Buffer | string, quality: ImageQuality, signal?: AbortSignal) => Promise<Buffer>;
+type VersionSignature = (path: string) => Promise<string>;
 
 interface SidecarArtworkExporterDependencies {
 	reencodeImage: ReencodeImage;
+	/** Injectable so a scan can count the stats an artwork export issues. */
+	versionSignature?: VersionSignature | undefined;
 }
 
 const defaultDependencies: SidecarArtworkExporterDependencies = {
@@ -132,7 +135,8 @@ export class SidecarArtworkExporter implements SidecarArtworkWriter {
 	}
 
 	private async exportFile(sourcePath: string, targetPath: string): Promise<string | undefined> {
-		const [sourceSignature, targetSignature] = await Promise.all([fileVersionSignature(sourcePath), fileVersionSignature(targetPath)]);
+		const versionSignature = this.dependencies.versionSignature ?? fileVersionSignature;
+		const [sourceSignature, targetSignature] = await Promise.all([versionSignature(sourcePath), versionSignature(targetPath)]);
 		const cached = exportStamps.get(targetPath);
 		// Both files untouched since the last export — nothing to re-encode.
 		if (cached && targetSignature !== "" && cached.sourceSignature === sourceSignature && cached.targetSignature === targetSignature) {

@@ -5,6 +5,7 @@ import { runHwaccelDecodeTest } from "@/integrations/ffmpeg/capabilities/verify.
 import {
 	getEffectiveHwaccel,
 	getFfmpegCapabilities,
+	getFfmpegCapabilityFingerprint,
 	getToneMappingMethod,
 	initializeFfmpegCapabilities,
 } from "@/integrations/ffmpeg/ffmpeg.capabilities";
@@ -13,10 +14,18 @@ import { createLogger } from "@/utils/logger.utils";
 
 const HARDWARE_ENCODER_PATTERN = /_(nvenc|vaapi|qsv|amf|videotoolbox)$/;
 
-/** Re-runs the FFmpeg probe and drops the cached FFprobe results, so a changed binary or setting takes effect. */
-export async function refreshFfmpegCapabilities(): Promise<void> {
+/**
+ * Re-runs the FFmpeg probe and drops the cached FFprobe results only when the
+ * binary or its effective configuration changed. An explicit refresh (`force`)
+ * always clears, so an admin action is never served stale probe data.
+ */
+export async function refreshFfmpegCapabilities(force = false): Promise<boolean> {
+	const before = getFfmpegCapabilityFingerprint();
 	await initializeFfmpegCapabilities();
-	clearFFProbeCache();
+	const changed = getFfmpegCapabilityFingerprint() !== before;
+	if (force || changed) clearFFProbeCache();
+
+	return force || changed;
 }
 
 /**
@@ -36,7 +45,7 @@ class AdminFfmpegCapabilitiesService {
 
 	/** Re-runs the full probe (encoders/hwaccels/test encode) and additionally runs a one-off decode test. */
 	async refreshCapabilities(): Promise<AdminFfmpegCapabilities> {
-		await refreshFfmpegCapabilities();
+		await refreshFfmpegCapabilities(true);
 
 		const effective = getEffectiveHwaccel();
 		const decodeTest = await runHwaccelDecodeTest(effective);

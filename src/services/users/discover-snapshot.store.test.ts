@@ -8,7 +8,7 @@ import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { insertGenres, insertProfiles, insertUsers } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { DiscoverSnapshotStore, weighDiscoverSnapshot } from "./discover-snapshot.store";
-import { DISCOVER_SNAPSHOT_MAX_BYTES, DISCOVER_SNAPSHOT_PREFIX } from "./discover-snapshot.types";
+import { DISCOVER_SNAPSHOT_INACTIVE_TTL_MS, DISCOVER_SNAPSHOT_MAX_BYTES, DISCOVER_SNAPSHOT_PREFIX } from "./discover-snapshot.types";
 import { buildDiscoverFullView } from "./discover-view.builder";
 
 const TITLE_PATTERN = /"title":"[^"]*"/;
@@ -125,6 +125,49 @@ describe("DiscoverSnapshotStore", () => {
 		expect(pruned).toBe(1);
 		expect(await store.get("profile-1")).not.toBeNull();
 		expect(readdirSync(directory)).toHaveLength(1);
+	});
+});
+
+describe("DiscoverSnapshotStore pruning", () => {
+	test("keeps a stale snapshot while its profile is still active", async () => {
+		const now = new Date("2026-02-01T00:00:00.000Z").getTime();
+		setSystemTime(new Date(now));
+		const view = await buildDiscoverFullView("profile-1");
+		await store.put("profile-1", view, false, now - DISCOVER_SNAPSHOT_INACTIVE_TTL_MS - 1);
+		store.markStale("profile-1");
+
+		await store.prune(["profile-1"]);
+
+		expect(store.agesMs()).toEqual([DISCOVER_SNAPSHOT_INACTIVE_TTL_MS + 1]);
+	});
+
+	test("sweeps snapshots of inactive profiles that are dirty or past the inactive TTL", async () => {
+		const now = new Date("2026-02-01T00:00:00.000Z").getTime();
+		setSystemTime(new Date(now));
+		const view = await buildDiscoverFullView("profile-1");
+		await store.put("profile-1", view, false, now);
+		await store.put("profile-2", view, false, now);
+		await store.put("deleted-profile", view, false, now - DISCOVER_SNAPSHOT_INACTIVE_TTL_MS - 1);
+		store.markStale("profile-2");
+
+		const pruned = await store.prune(["profile-1"]);
+
+		expect(pruned).toBe(2);
+		expect(await store.get("profile-1")).toMatchObject({ stale: false });
+		expect(await store.get("profile-2")).toBeNull();
+		expect(await store.get("deleted-profile")).toBeNull();
+	});
+
+	test("keeps a fresh snapshot for a profile absent from the active set", async () => {
+		const now = new Date("2026-02-01T00:00:00.000Z").getTime();
+		setSystemTime(new Date(now));
+		const view = await buildDiscoverFullView("profile-1");
+		await store.put("profile-1", view, false, now);
+		await store.put("profile-2", view, false, now);
+
+		await store.prune(["profile-1"]);
+
+		expect((await store.get("profile-2"))?.stale).toBe(false);
 	});
 
 	test("evicts the oldest snapshot once the in-memory byte cap is exceeded", async () => {

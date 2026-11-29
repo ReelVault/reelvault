@@ -55,6 +55,20 @@ const GlobalSearchQuerySchema = t.Object({
 	limit: t.Optional(ClampedNumeric(1, 20)),
 });
 
+/** Opt-in sections of the details view; the six named here are the whole contract. */
+const DetailsViewIncludeSchema = t.Union([
+	t.Literal("similar"),
+	t.Literal("collection"),
+	t.Literal("mediaFiles"),
+	t.Literal("seasons"),
+	t.Literal("smartPlay"),
+	t.Literal("userState"),
+]);
+const DetailsViewQuerySchema = t.Composite([
+	FieldsSchema,
+	t.Object({ include: t.Optional(t.Array(DetailsViewIncludeSchema, { minItems: 1, maxItems: 6 })) }),
+]);
+
 /**
  * List filters plus the bounded facet list. The names themselves are checked by the
  * service: SDK `NameListSchema` makes TypeBox throw a transform-decode error (a 500)
@@ -92,7 +106,7 @@ export const metadataRoutes = new Elysia({
 	.model({
 		"metadata.schema": ProjectedResponseSchema(metadataWithRelationAndContentRatingSchema),
 		"metadata.paginated.schema": MetadataListSchema,
-		"metadata.details-view": DetailsViewWithSpecialsResponseSchema,
+		"metadata.details-view": ProjectedResponseSchema(DetailsViewWithSpecialsResponseSchema),
 		"metadata.create.body": CreateMetadataSchema,
 		"metadata.update.body": UpdateMetadataSchema,
 		"metadata.statuses": MetadataStatusesResponseSchema,
@@ -223,7 +237,7 @@ export const metadataRoutes = new Elysia({
 	)
 	.get(
 		"/:metadataId/details-view",
-		async ({ params, profile, request, set, user }) =>
+		async ({ params, query, profile, request, set, user }) =>
 			withEtagResponse(
 				request,
 				set,
@@ -232,6 +246,7 @@ export const metadataRoutes = new Elysia({
 						params.metadataId,
 						profile?.id,
 						toResourceActionContext(user, profile, serverCapabilitiesService.get()),
+						query,
 					),
 				{
 					// The details view runs ~17 queries; options enable the shared body
@@ -242,11 +257,12 @@ export const metadataRoutes = new Elysia({
 			),
 		{
 			params: MetadataIdParams,
+			query: DetailsViewQuerySchema,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.details-view" },
 			deduplicate: {},
 			detail: {
 				description:
-					"Get full aggregated view of title metadata, seasons/episodes, media files, and active profile user state in one request.",
+					"Get full aggregated view of title metadata, seasons/episodes, media files, and active profile user state in one request. `fields` projects metadata and similar rows; `include` selects the sections to compute and return (all when omitted).",
 			},
 		},
 	)

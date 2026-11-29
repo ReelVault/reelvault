@@ -14,6 +14,7 @@ import {
 	MAX_REALTIME_CONNECTIONS,
 	MAX_REALTIME_CONNECTIONS_PER_USER,
 	RESYNC_BUFFER_MAX_AGE_MS,
+	RESYNC_BUFFER_MAX_BYTES,
 	RESYNC_BUFFER_MAX_EVENTS,
 	STALE_SWEEP_INTERVAL_MS,
 	WS_CLOSE_POLICY_VIOLATION,
@@ -28,6 +29,7 @@ export class RealtimeService {
 	private readonly registry = new ConnectionRegistry();
 	private readonly startedAt = Date.now();
 	private readonly replayBuffer: BufferedRealtimeEvent[] = [];
+	private replayBufferBytes = 0;
 	private readonly now: () => number;
 	private seq = 0;
 	private totalMessagesSent = 0;
@@ -288,6 +290,7 @@ export class RealtimeService {
 		};
 		const serialized = JSON.stringify(event);
 		this.replayBuffer.push({ seq, at, scope, serialized });
+		this.replayBufferBytes += Buffer.byteLength(serialized, "utf8");
 		this.trimReplayBuffer();
 
 		return serialized;
@@ -331,8 +334,14 @@ export class RealtimeService {
 	private trimReplayBuffer(): void {
 		const cutoff = this.now() - RESYNC_BUFFER_MAX_AGE_MS;
 		let oldest = this.replayBuffer[0];
-		while (oldest && (this.replayBuffer.length > RESYNC_BUFFER_MAX_EVENTS || oldest.at < cutoff)) {
-			this.replayBuffer.shift();
+		while (
+			oldest &&
+			(this.replayBuffer.length > RESYNC_BUFFER_MAX_EVENTS ||
+				oldest.at < cutoff ||
+				(this.replayBufferBytes > RESYNC_BUFFER_MAX_BYTES && this.replayBuffer.length > 1))
+		) {
+			const removed = this.replayBuffer.shift();
+			if (removed) this.replayBufferBytes -= Buffer.byteLength(removed.serialized, "utf8");
 			oldest = this.replayBuffer[0];
 		}
 	}

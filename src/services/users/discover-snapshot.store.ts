@@ -14,8 +14,10 @@ import { MemoryCache } from "@/utils/memory.cache";
 import { mapConcurrent } from "@/utils/promise.utils";
 import { isRecord } from "@/utils/type.utils";
 import {
+	DISCOVER_SNAPSHOT_INACTIVE_TTL_MS,
 	DISCOVER_SNAPSHOT_MAX_BYTES,
 	DISCOVER_SNAPSHOT_PREFIX,
+	DISCOVER_SNAPSHOT_SWEEP_MAX_ENTRIES,
 	DISCOVER_SNAPSHOT_VERSION,
 	type DiscoverSnapshot,
 	type DiscoverSnapshotFile,
@@ -124,7 +126,8 @@ export class DiscoverSnapshotStore {
 		this.directoryProvider = directoryProvider;
 		const budgets = snapshotCacheBudgets(options.resources ?? systemResourcesService);
 		this.memory = new MemoryCache<{ view: DiscoverResponse; generatedAt: number }>({
-			ttlMs: -1,
+			ttlMs: DISCOVER_SNAPSHOT_INACTIVE_TTL_MS,
+			sweepIntervalMs: HOUR,
 			maxSize: options.maxSize ?? budgets.maxSize,
 			maxWeight: options.maxWeight ?? budgets.maxWeight,
 			weigh: (value) => weighDiscoverSnapshot(value.view),
@@ -204,18 +207,31 @@ export class DiscoverSnapshotStore {
 		this.allProfilesDirty = false;
 	}
 
-	/** Removes snapshot files whose profile no longer has enough activity. Returns the removal count. */
-	async prune(activeProfileIds: readonly string[]): Promise<number> {
+	/**
+	 * Removes snapshot files whose profile no longer has enough activity.
+	 * In-memory entries of inactive profiles are swept when they are marked
+	 * dirty or older than the inactive TTL; fresh ones survive a sweep. Returns
+	 * the number of disk files removed.
+	 */
+	async prune(activeProfileIds: readonly string[], now = Date.now()): Promise<number> {
 		const directory = this.directoryProvider();
 		if (!(await directoryExists(directory))) return 0;
 
+		const active = new Set(activeProfileIds);
 		const keep = new Set(activeProfileIds.map((profileId) => this.fileName(profileId)));
 		const orphans = (await readdir(directory)).filter((name) => this.isSnapshotFile(name) && !keep.has(name));
 		await mapConcurrent(orphans, systemResourcesService.getIoConcurrency(), async (name) => {
 			await Bun.file(join(directory, name)).delete();
 		});
-		for (const profileId of this.memory.keys()) {
-			if (!keep.has(this.fileName(profileId))) this.memory.delete(profileId);
+
+		let swept = 0;
+		for (const [profileId, snapshot] of this.memory.entries()) {
+			if (active.has(profileId) || swept >= DISCOVER_SNAPSHOT_SWEEP_MAX_ENTRIES) continue;
+			if (!this.staleProfiles.has(profileId) && now - snapshot.generatedAt < DISCOVER_SNAPSHOT_INACTIVE_TTL_MS) continue;
+
+			this.memory.delete(profileId);
+			this.staleProfiles.delete(profileId);
+			swept++;
 		}
 
 		return orphans.length;

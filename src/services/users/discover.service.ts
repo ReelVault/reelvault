@@ -1,6 +1,7 @@
-import type { DiscoverResponse } from "@reelvault/sdk/common";
+import type { DiscoverQuery, DiscoverResponse, DiscoverSection } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { DAY } from "@/config/server/server.constants";
+import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { assertProfileId } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { clamp } from "@/utils/math.utils";
@@ -19,6 +20,57 @@ export interface DiscoverViewResult {
 	stale: boolean;
 }
 
+/** Canonical order keeps a section-only response stable regardless of query order. */
+const DISCOVER_SECTIONS: readonly DiscoverSection[] = [
+	"recentlyAddedMovies",
+	"recentlyAddedShows",
+	"recommendations",
+	"recommendedMovies",
+	"recommendedShows",
+	"trending",
+];
+
+type DiscoverRows = NonNullable<DiscoverResponse["recommendedMovies"]>;
+
+/** The default view keeps the three recommendation lists as the served-id source. */
+function servedDiscoverIds(sliced: Record<DiscoverSection, DiscoverRows>, requested?: Set<DiscoverSection>) {
+	const served = new Set<string>();
+	const sections: readonly DiscoverSection[] = requested ? DISCOVER_SECTIONS : ["recommendations", "recommendedMovies", "recommendedShows"];
+	for (const section of sections) {
+		if (requested && !requested.has(section)) continue;
+		for (const metadata of sliced[section]) served.add(metadata.id);
+	}
+
+	return served;
+}
+
+function buildDiscoverView(
+	full: DiscoverResponse,
+	sliced: Record<DiscoverSection, DiscoverRows>,
+	requested: Set<DiscoverSection> | undefined,
+	project: (rows: DiscoverRows) => DiscoverRows,
+): DiscoverResponse {
+	const rowsFor = (section: DiscoverSection, rows: DiscoverRows): DiscoverRows =>
+		requested === undefined || requested.has(section) ? project(rows) : [];
+	const served = servedDiscoverIds(sliced, requested);
+	const view: DiscoverResponse = {
+		recentlyAddedMovies: rowsFor("recentlyAddedMovies", sliced.recentlyAddedMovies),
+		recentlyAddedShows: rowsFor("recentlyAddedShows", sliced.recentlyAddedShows),
+		recommendations: rowsFor("recommendations", sliced.recommendations),
+		recommendedMovies: rowsFor("recommendedMovies", sliced.recommendedMovies),
+		recommendedShows: rowsFor("recommendedShows", sliced.recommendedShows),
+		recommendationReasons: (full.recommendationReasons ?? []).filter((reason) => served.has(reason.metadataId)),
+		trending: rowsFor("trending", sliced.trending),
+	};
+	if (requested) {
+		for (const section of DISCOVER_SECTIONS) {
+			if (!requested.has(section)) Reflect.deleteProperty(view, section);
+		}
+	}
+
+	return view;
+}
+
 class DiscoverService {
 	readonly serviceName = "DiscoverService";
 	readonly logger = createLogger("DiscoverService");
@@ -27,12 +79,12 @@ class DiscoverService {
 	private lastEnqueueAt = 0;
 	private enqueuerOverride: (() => Promise<void>) | undefined;
 
-	async getDiscoverView(query: { limit?: number }, profileId?: string): Promise<DiscoverResponse> {
+	async getDiscoverView(query: DiscoverQuery, profileId?: string): Promise<DiscoverResponse> {
 		return (await this.getDiscoverViewWithMeta(query, profileId)).view;
 	}
 
 	/** Same view plus a staleness bit the route exposes as `X-Discover-Stale: 1`. */
-	async getDiscoverViewWithMeta(query: { limit?: number }, profileId?: string): Promise<DiscoverViewResult> {
+	async getDiscoverViewWithMeta(query: DiscoverQuery, profileId?: string): Promise<DiscoverViewResult> {
 		assertProfileId(profileId);
 		const limit = clamp(query.limit ?? 10, 1, 50);
 		const { full, stale } = await this.loadFullView(profileId);
@@ -40,21 +92,21 @@ class DiscoverService {
 		const recommendations = full.recommendations.slice(0, limit);
 		const recommendedMovies = (full.recommendedMovies ?? []).slice(0, limit);
 		const recommendedShows = (full.recommendedShows ?? []).slice(0, limit);
-		// The three lists are sliced separately, so keep the reason of every title any of them still serves.
-		const servedIds = new Set([...recommendations, ...recommendedMovies, ...recommendedShows].map((metadata) => metadata.id));
-
-		return {
-			stale,
-			view: {
-				recentlyAddedMovies: full.recentlyAddedMovies.slice(0, limit),
-				recentlyAddedShows: full.recentlyAddedShows.slice(0, limit),
-				recommendations,
-				recommendedMovies,
-				recommendedShows,
-				recommendationReasons: (full.recommendationReasons ?? []).filter((reason) => servedIds.has(reason.metadataId)),
-				trending: full.trending.slice(0, limit),
-			},
+		const sliced: Record<DiscoverSection, NonNullable<DiscoverResponse["recommendedMovies"]>> = {
+			recentlyAddedMovies: full.recentlyAddedMovies.slice(0, limit),
+			recentlyAddedShows: full.recentlyAddedShows.slice(0, limit),
+			recommendations,
+			recommendedMovies,
+			recommendedShows,
+			trending: full.trending.slice(0, limit),
 		};
+
+		const fields = parseFields({ fields: query.fields });
+		const project = (rows: DiscoverRows): DiscoverRows => rows.map((row) => applyFields(row, fields));
+		const requested = query.sections ? new Set<DiscoverSection>(query.sections) : undefined;
+		const view = buildDiscoverView(full, sliced, requested, project);
+
+		return { stale, view };
 	}
 
 	/** Snapshot → cheap placeholder. Full builds never run on a request path. */

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { cachedCount, clearCountCache, filterSignature } from "./row-count.cache";
+import { SystemResourcesService } from "@/config/system-resources.service";
+import { MIB } from "@/utils/bytes.utils";
+import { cachedCount, clearCountCache, countCacheBudgets, createCountCache, filterSignature } from "./row-count.cache";
 
 describe("filterSignature", () => {
 	const filterMap = { title: () => undefined, genre: () => undefined };
@@ -50,5 +52,28 @@ describe("cachedCount", () => {
 		];
 
 		expect(totals).toEqual([3, 3, 7]);
+	});
+
+	test("derives byte and entry budgets from installed memory", () => {
+		const resources = (gib: number) => new SystemResourcesService({ totalMemoryKiB: () => gib * MIB });
+
+		expect(countCacheBudgets(resources(2))).toEqual({ maxWeight: 2 * MIB, maxSize: 250 });
+		expect(countCacheBudgets(resources(8))).toEqual({ maxWeight: 8 * MIB, maxSize: 512 });
+		expect(countCacheBudgets(resources(32))).toEqual({ maxWeight: 16 * MIB, maxSize: 2_000 });
+	});
+
+	test("evicts the oldest count once the byte budget is exceeded", async () => {
+		const cache = createCountCache({ maxWeight: 200, maxSize: -1 });
+		const count = async (value: number): Promise<number> => await Promise.resolve(value);
+
+		await cachedCount("budget", { status: "a" }, () => count(1), cache);
+		await cachedCount("budget", { status: "b" }, () => count(2), cache);
+		await cachedCount("budget", { status: "c" }, () => count(3), cache);
+
+		// Three 85-byte entries cannot fit in 200 bytes, so only the newest two remain.
+		expect(cache.stats().entries).toBe(2);
+		expect(cache.get('budget:{"status":"b"}')?.total).toBe(2);
+		expect(cache.get('budget:{"status":"c"}')?.total).toBe(3);
+		expect(await cachedCount("budget", { status: "a" }, () => count(9), cache)).toBe(9);
 	});
 });

@@ -16,7 +16,7 @@ import {
 	importIngestSubtitles,
 	ingestAdditionalTargets,
 } from "./media-file-ingest/completion.utils";
-import { defaultDependencies } from "./media-file-ingest/dependencies.utils";
+import { defaultDependencies, flushSidecarArtworkBatch } from "./media-file-ingest/dependencies.utils";
 import type {
 	IngestCompletionInput,
 	MediaFileIngestData,
@@ -165,6 +165,8 @@ export async function ingestMediaFileTask(
 
 		return await completeFreshIngest(input, dependencies);
 	} catch (error) {
+		// Shutdown cancels running tasks; never leave artwork queued behind a failed one.
+		await flushSidecarArtworkBatch();
 		throw toDomainError(error, `Media file ingest failed: ${data.filePath}`, "media.ingest_failed");
 	}
 }

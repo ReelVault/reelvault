@@ -246,3 +246,96 @@ describe("DiscoverService snapshot serving", () => {
 		expect(enqueueCalls).toBe(0);
 	});
 });
+
+describe("DiscoverService projections", () => {
+	test("keeps the default body's section order byte-stable", async () => {
+		await seedMovie("meta-a", 50);
+		await warmSnapshots();
+
+		const view = await discoverService.getDiscoverView({ limit: 10 }, "profile-1");
+
+		expect(Object.keys(view)).toEqual([
+			"recentlyAddedMovies",
+			"recentlyAddedShows",
+			"recommendations",
+			"recommendedMovies",
+			"recommendedShows",
+			"recommendationReasons",
+			"trending",
+		]);
+	});
+
+	test("returns only the requested sections in canonical order", async () => {
+		await seedMovie("meta-a", 50);
+		await warmSnapshots();
+
+		const view = await discoverService.getDiscoverView({ limit: 10, sections: ["trending", "recentlyAddedMovies"] }, "profile-1");
+
+		expect(Object.keys(view)).toEqual(["recentlyAddedMovies", "recommendationReasons", "trending"]);
+		expect(view.recentlyAddedMovies.map((item) => item.id)).toEqual(["meta-a"]);
+		expect(Object.keys(view.recentlyAddedMovies[0] ?? {}).includes("title")).toBe(true);
+		expect(view.trending.map((item) => item.id)).toEqual(["meta-a"]);
+		expect(view.recommendations).toBeUndefined();
+	});
+
+	async function seedRecommendableMovie(): Promise<void> {
+		const likedFile = await seedMovie("meta-liked", 80);
+		const seedFile = await seedMovie("meta-seed", 30);
+		await linkGenre("meta-liked", "Drama");
+		await linkGenre("meta-seed", "Comedy");
+		await watch(likedFile, 1);
+		await watch(seedFile, 1);
+		await rate("profile-1", "meta-seed", 0);
+	}
+
+	test("projects every section when fields is supplied without sections", async () => {
+		await seedRecommendableMovie();
+		await warmSnapshots();
+
+		const view = await discoverService.getDiscoverView({ limit: 10, fields: "id,title" }, "profile-1");
+
+		const sections = [
+			view.recentlyAddedMovies,
+			view.recentlyAddedShows,
+			view.recommendations,
+			view.recommendedMovies ?? [],
+			view.recommendedShows ?? [],
+			view.trending,
+		];
+		expect(sections.every((rows) => rows.every((row) => Object.keys(row).join(",") === "id,title"))).toBe(true);
+		expect(view.recentlyAddedMovies.map((row) => row.id).toSorted()).toEqual(["meta-liked", "meta-seed"]);
+	});
+
+	test("projects every served item while leaving recommendation reasons intact", async () => {
+		await seedRecommendableMovie();
+		await warmSnapshots();
+
+		const view = await discoverService.getDiscoverView({ limit: 10, sections: ["recommendations"], fields: "id,title" }, "profile-1");
+
+		expect(Object.keys(view.recommendations[0] ?? {})).toEqual(["id", "title"]);
+		expect(view.recommendations[0]?.id).toBe("meta-liked");
+		expect(view.recommendations[0]?.title).toBe("meta-liked");
+		expect((view.recommendationReasons ?? []).map((reason) => reason.metadataId)).toEqual(["meta-liked"]);
+		expect(Object.keys(view.recommendationReasons?.[0] ?? {})).toContain("kind");
+	});
+
+	test("drops reasons when no served section carries their titles", async () => {
+		await seedRecommendableMovie();
+		await warmSnapshots();
+
+		const view = await discoverService.getDiscoverView({ limit: 10, sections: ["recommendedShows"] }, "profile-1");
+
+		expect(view.recommendedShows).toEqual([]);
+		expect(view.recommendationReasons).toEqual([]);
+	});
+
+	test("a projected read does not strip fields from the cached snapshot", async () => {
+		await seedRecommendableMovie();
+		await warmSnapshots();
+		await discoverService.getDiscoverView({ limit: 10, sections: ["recommendations"], fields: "id" }, "profile-1");
+
+		const full = await discoverService.getDiscoverView({ limit: 10, sections: ["recommendations"] }, "profile-1");
+
+		expect(full.recommendations[0]).toMatchObject({ id: "meta-liked", title: "meta-liked", type: "movie" });
+	});
+});

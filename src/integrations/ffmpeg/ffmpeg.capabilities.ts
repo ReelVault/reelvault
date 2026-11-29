@@ -89,6 +89,33 @@ export function getFfmpegCapabilities(): FfmpegCapabilities {
 	return capabilities;
 }
 
+function sortedNames(names: ReadonlySet<string>): string {
+	return [...names].toSorted().join(",");
+}
+
+/**
+ * Stable identity of the probed binary and its effective configuration. Only a
+ * change here can change what FFprobe sees, so a re-probe with the same
+ * fingerprint keeps its cached probe results.
+ */
+export function capabilityFingerprint(probed: FfmpegCapabilities): string {
+	const hw = probed.detectedHwaccel;
+
+	return [
+		`version=${probed.version}`,
+		`encoders=${sortedNames(probed.encoders)}`,
+		`hwaccels=${sortedNames(probed.hwaccels)}`,
+		`filters=${sortedNames(probed.filters)}`,
+		`detected=${hw.type}:${hw.device ?? "-"}:${hw.h264Encoder}:${hw.hevcEncoder}`,
+		`toneMap=${capabilities.toneMappingMethod}`,
+	].join("|");
+}
+
+/** Fingerprint of the capabilities currently held by this process. */
+export function getFfmpegCapabilityFingerprint(): string {
+	return capabilityFingerprint(capabilities);
+}
+
 /**
  * The boot-verified accelerator. Both the explicit and the auto configuration
  * are decided by the test encode, so an unusable pinned accelerator reports software.

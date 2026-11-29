@@ -1,3 +1,4 @@
+import { SidecarArtworkBatch } from "@/modules/metadata-sidecars/saver/sidecar-artwork-batch.service";
 import { SidecarMetadataStorageService } from "@/modules/metadata-sidecars/sidecar-metadata-storage.service";
 import { sidecarMetadataWriter } from "@/modules/metadata-sidecars/sidecar-metadata-writer.runtime";
 import { createMediaFileProcessor } from "@/modules/scanner/processing/media-file.processor";
@@ -13,6 +14,20 @@ import { enqueueTrickplayGenerationForLibrary } from "@/workers/definitions/medi
 import type { MediaFileIngestTaskDependencies } from "./media-file-ingest.types";
 
 let mediaFileProcessor: ReturnType<typeof createMediaFileProcessor> | undefined;
+
+/**
+ * One bounded window of ingest completions shares an artwork pass. Each ingest
+ * task queues its file; a series/season poster or backdrop is then exported once
+ * for the whole window instead of once per episode.
+ */
+const sidecarArtworkBatch = new SidecarArtworkBatch({
+	save: async (library, mediaFiles) => await new SidecarMetadataStorageService(sidecarMetadataWriter).saveLibraryMedia(library, mediaFiles),
+});
+
+/** Flushes queued artwork on task failure and graceful shutdown. */
+export async function flushSidecarArtworkBatch(): Promise<void> {
+	await sidecarArtworkBatch.flush();
+}
 
 /** Built on first use: `MetadataProcess` sits in an import cycle, so it cannot be constructed at module scope. */
 function getMediaFileProcessor(): ReturnType<typeof createMediaFileProcessor> {
@@ -30,8 +45,10 @@ export const defaultDependencies: MediaFileIngestTaskDependencies = {
 	createMediaFile: (data) => mediaRepository.createWithStreams(data),
 	importSidecarSubtitles: (mediaFileId, videoFilePath) => importSidecarSubtitles(mediaFileId, videoFilePath),
 	findMediaByPaths: (libraryId, filePaths) => mediaRepository.findByLibraryAndPaths({ libraryId, filePaths }),
-	saveSidecars: async (library, mediaFiles) => {
-		await new SidecarMetadataStorageService(sidecarMetadataWriter).saveLibraryMedia(library, mediaFiles);
+	saveSidecars: (library, mediaFiles) => {
+		sidecarArtworkBatch.enqueue(library, mediaFiles);
+
+		return Promise.resolve();
 	},
 	emitMediaDiscovered: (input) => pluginEventBus.emit("media.file.discovered", input),
 	emitMediaIdentified: (input) => pluginEventBus.emit("media.file.identified", input),

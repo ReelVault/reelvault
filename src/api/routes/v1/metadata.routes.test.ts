@@ -261,3 +261,28 @@ test("similar answers 404 for an unknown title", async () => {
 	expect(response.status).toBe(404);
 	expect((await response.json()).code).toBe("entity.not_found");
 });
+
+test("details-view ETags distinguish projected responses", async () => {
+	stubSignedInSession("user-1");
+	const request = (query: string): Promise<Response> =>
+		app.handle(
+			new Request(`http://localhost/metadata/show-1/details-view${query}`, {
+				headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+			}),
+		);
+
+	const titled = await request("?fields=id,title");
+	const identified = await request("?fields=id");
+	const seasonsOnly = await request("?include=seasons");
+
+	expect(titled.status).toBe(200);
+	expect(identified.status).toBe(200);
+	expect(seasonsOnly.status).toBe(200);
+	expect(titled.headers.get("etag")).not.toBe(identified.headers.get("etag"));
+	expect(titled.headers.get("etag")).not.toBe(seasonsOnly.headers.get("etag"));
+
+	const body = (await titled.json()) as { metadata: Record<string, unknown> };
+	const seasonOnlyBody = (await seasonsOnly.json()) as Record<string, unknown>;
+	expect(Object.keys(body.metadata).toSorted()).toEqual(["id", "title"]);
+	expect(Object.keys(seasonOnlyBody).toSorted()).toEqual(["actions", "metadata", "seasons", "specialsCount"]);
+});

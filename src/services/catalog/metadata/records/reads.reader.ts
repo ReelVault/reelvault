@@ -1,8 +1,11 @@
 import type {
+	CollectionWithRelations,
 	CursorPaginationQuery,
+	DetailsViewSection,
 	FacetQuery,
 	FacetResults,
 	FieldsQuery,
+	MetadataDetailsViewQuery,
 	MetadataDetailsViewResponse,
 	MetadataFilters,
 	MetadataPlaybackProgress,
@@ -14,7 +17,9 @@ import type {
 	SelectFields,
 } from "@reelvault/sdk/common";
 import { DEFAULT_NEXT_UP_RULES, type EpisodeOrdering, type NextUpRules, type SpecialsPolicy } from "@/config/playback-rules.config";
+import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import type { SmartPlay } from "@/modules/streaming/streaming.types";
+import { collectionRepository } from "@/repositories/collections.repository";
 import { episodesRepository } from "@/repositories/episodes.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { METADATA_FACET_NAMES, type MetadataFacetName } from "@/repositories/metadata/facets.reader";
@@ -254,114 +259,231 @@ function degradeOnError<T>(read: Promise<T>, message: string, context: Record<st
 	});
 }
 
+/** Bounded related-title read for the opt-in `similar` section. */
+const DETAILS_SIMILAR_LIMIT = 12;
+
+interface DetailsReadSelection {
+	metadataId: string;
+	profileId: string | undefined;
+	isTv: boolean;
+	wantUserState: boolean;
+	wantSmartPlay: boolean;
+	wantFiles: boolean;
+	wantSeasons: boolean;
+}
+
+/** All aggregate reads that back the details view, skipped when their section is not requested. */
+async function loadDetailsReads(selection: DetailsReadSelection) {
+	const { metadataId, profileId, isTv, wantUserState, wantSmartPlay, wantFiles, wantSeasons } = selection;
+
+	let watchedState: Promise<boolean>;
+	if (profileId && wantUserState) {
+		watchedState = degradeOnError(
+			watchedHistoryRepository.isWatched(profileId, metadataId),
+			"Watched-state lookup failed — reporting as unwatched",
+			{ metadataId, profileId },
+			false,
+		);
+	} else {
+		watchedState = Promise.resolve(false);
+	}
+
+	let progressRowsPromise: Promise<Awaited<ReturnType<typeof playbackRepository.findProgressRows>>>;
+	if (profileId && (wantUserState || wantSmartPlay)) {
+		progressRowsPromise = degradeOnError(
+			playbackRepository.findProgressRows(metadataId, profileId),
+			"Playback progress lookup failed — reporting as no progress",
+			{ metadataId, profileId },
+			[],
+		);
+	} else {
+		progressRowsPromise = Promise.resolve([]);
+	}
+
+	let policies: Record<string, SpecialsPolicy> = {};
+	let rules: NextUpRules = DEFAULT_NEXT_UP_RULES;
+	let episodeOrders: Record<string, EpisodeOrdering> = {};
+	if (profileId) {
+		({ policies, rules, episodeOrders } = await profilePreferencesRepository.getSmartPlayPreferences({ profileId }));
+	}
+
+	const [seasons, episodes, mediaFiles, inWatchlist, ratingRecord, isWatchedRecord, progressRows] = await Promise.all([
+		wantSeasons && isTv ? seasonsRepository.findByMetadataId(metadataId) : Promise.resolve([]),
+		// The episodes are always read: `specialsCount` is a mandatory section.
+		isTv ? episodesRepository.findByMetadataIdProjected(metadataId) : Promise.resolve([]),
+		// Root rows only — the contract ships MediaFileSchema (no streams), so
+		// the per-batch stream/library relation loads would be pure waste.
+		wantFiles ? mediaRepository.findRootsByMetadataId(metadataId) : Promise.resolve([]),
+		profileId && wantUserState ? watchlistRepository.isWatchlisted(profileId, metadataId) : Promise.resolve(false),
+		profileId && wantUserState ? userRatingsRepository.findByProfileAndMetadata(profileId, metadataId) : Promise.resolve(null),
+		watchedState,
+		progressRowsPromise,
+	]);
+
+	return { seasons, episodes, mediaFiles, inWatchlist, ratingRecord, isWatchedRecord, progressRows, policies, rules, episodeOrders };
+}
+
+type DetailsReads = Awaited<ReturnType<typeof loadDetailsReads>>;
+
+/** Grouping and playback derivation shared by the `seasons`, `userState` and `smartPlay` sections. */
+function deriveDetailsProgress(
+	metadata: MetadataWithRelation,
+	reads: DetailsReads,
+	profileId: string | undefined,
+	wantUserState: boolean,
+	wantSmartPlay: boolean,
+) {
+	const specialsPolicy = resolveSpecialsPolicy(reads.policies, metadata.id);
+	const episodeOrder = resolveEpisodeOrdering(reads.episodeOrders, metadata.id, metadata.numberingMode);
+	const mediaFilesByEpisodeId = groupBy(reads.mediaFiles, (file) => file.episodeId);
+	const enrichedEpisodes = listedEpisodes(reads.episodes, specialsPolicy).map((episode) => ({
+		...episode,
+		mediaFiles: mediaFilesByEpisodeId.get(episode.id) ?? [],
+	}));
+
+	// `episodes` is empty for non-TV metadata, so no extra guard here.
+	const episodesBySeason = groupBy(enrichedEpisodes, (episode) => episode.seasonId);
+	const seasons: SeasonWithEpisodes[] = reads.seasons.map((season) => ({
+		...season,
+		episodes: orderEpisodes(episodesBySeason.get(season.id) ?? [], episodeOrder),
+	}));
+
+	let progress: MetadataPlaybackProgress | null = null;
+	if (profileId && wantUserState) {
+		progress = playbackProgressService.computePlaybackProgress({
+			metadata,
+			mediaFiles: reads.mediaFiles,
+			progressRows: reads.progressRows,
+			episodes: reads.episodes,
+		});
+	}
+
+	let smartPlay: SmartPlay | null = null;
+	if (profileId && wantSmartPlay) {
+		smartPlay = playbackProgressService.computeSmartPlay(
+			{
+				metadata,
+				mediaFiles: reads.mediaFiles,
+				progressRows: reads.progressRows,
+				seasons: reads.seasons,
+				episodes: reads.episodes,
+			},
+			{ metadataId: metadata.id, specialsPolicy, nextUpRules: reads.rules, episodeOrder },
+		);
+	}
+
+	return { seasons, progress, smartPlay };
+}
+
+type SimilarRows = PaginatedResponse<MetadataWithRelation>["data"];
+interface RelatedSections {
+	similar?: SimilarRows;
+	collection?: CollectionWithRelations | null;
+}
+type FullDetailsView = (MetadataDetailsViewResponse & { specialsCount: number }) & RelatedSections;
+
+/** `similar` and `collection` are opt-in reads; neither runs for the default view. */
+async function loadRelatedSections(
+	metadata: MetadataWithRelation,
+	fields: string | undefined,
+	wants: (section: DetailsViewSection) => boolean,
+): Promise<RelatedSections> {
+	const related: RelatedSections = {};
+	if (wants("similar")) {
+		const page = await metadataRepository.findSimilarPage(metadata.id, { limit: DETAILS_SIMILAR_LIMIT, fields }, metadata);
+		related.similar = page.data;
+	}
+	if (wants("collection") && metadata.collections[0]) {
+		related.collection = (await collectionRepository.findByIdForRead(metadata.collections[0].id)) ?? null;
+	}
+
+	return related;
+}
+
+interface AssembleDetailsInput {
+	metadata: MetadataWithRelation;
+	reads: DetailsReads;
+	derived: ReturnType<typeof deriveDetailsProgress>;
+	related: RelatedSections;
+	actionContext: ResourceActionContext | undefined;
+	fields: ReturnType<typeof parseFields>;
+	wants: (section: DetailsViewSection) => boolean;
+	wantUserState: boolean;
+	wantSmartPlay: boolean;
+	wantFiles: boolean;
+}
+
+/** Assembles the response in the historical key order so the default body stays byte-identical. */
+function assembleDetailsView(input: AssembleDetailsInput): FullDetailsView {
+	const { metadata, reads, derived, related, actionContext, fields, wants, wantFiles } = input;
+
+	const view: FullDetailsView = {
+		metadata: applyFields(metadata, fields),
+		mediaFiles: reads.mediaFiles,
+		seasons: derived.seasons,
+		userState: {
+			inWatchlist: reads.inWatchlist,
+			rating: reads.ratingRecord?.rating ?? null,
+			isWatched: reads.isWatchedRecord,
+			progress: derived.progress,
+		},
+		smartPlay: derived.smartPlay?.suggestion ?? null,
+		specialsCount: countSpecials(reads.episodes),
+	};
+	if (related.similar) view.similar = related.similar;
+	if (wants("collection")) view.collection = related.collection ?? null;
+	for (const section of ["mediaFiles", "seasons", "userState", "smartPlay"] as const) {
+		if (!wants(section)) Reflect.deleteProperty(view, section);
+	}
+
+	return withActions(view, actionContext && metadataActions({ ...actionContext, mediaFiles: wantFiles ? reads.mediaFiles : [] }));
+}
+
 export async function getDetailsView(
 	metadataId: string,
 	profileId?: string,
 	actionContext?: ResourceActionContext,
+	query?: MetadataDetailsViewQuery,
 ): Promise<MetadataDetailsViewResponse & { specialsCount: number }> {
 	return await runSafely(metadataLog, "getDetailsView", async () => {
 		const metadata = await metadataRepository.findByIdForRead(metadataId);
 		assertFound(metadata, "Metadata", metadataId);
 
-		const isTv = metadata.type === "tv_show";
+		// Without `include`, only the four historical sections are served: `similar`
+		// and `collection` are opt-in reads and never run on the default path.
+		const included = new Set<DetailsViewSection>(query?.include ?? ["mediaFiles", "seasons", "smartPlay", "userState"]);
+		const wants = (section: DetailsViewSection): boolean => included.has(section);
+		const wantUserState = wants("userState");
+		const wantSmartPlay = wants("smartPlay");
+		// Seasons carry episode media files, so a season read also needs the file rows.
+		const wantFiles = wants("mediaFiles") || wants("seasons") || wantUserState || wantSmartPlay;
+		const wantSeasons = wants("seasons") || wantSmartPlay;
+		const fields = parseFields({ fields: query?.fields });
 
-		let watchedState: Promise<boolean>;
-		if (profileId) {
-			watchedState = degradeOnError(
-				watchedHistoryRepository.isWatched(profileId, metadataId),
-				"Watched-state lookup failed — reporting as unwatched",
-				{ metadataId, profileId },
-				false,
-			);
-		} else {
-			watchedState = Promise.resolve(false);
-		}
+		const reads = await loadDetailsReads({
+			metadataId,
+			profileId,
+			isTv: metadata.type === "tv_show",
+			wantUserState,
+			wantSmartPlay,
+			wantFiles,
+			wantSeasons,
+		});
+		const derived = deriveDetailsProgress(metadata, reads, profileId, wantUserState, wantSmartPlay);
+		const related = await loadRelatedSections(metadata, query?.fields, wants);
 
-		let progressRowsPromise: Promise<Awaited<ReturnType<typeof playbackRepository.findProgressRows>>>;
-		if (profileId) {
-			progressRowsPromise = degradeOnError(
-				playbackRepository.findProgressRows(metadataId, profileId),
-				"Playback progress lookup failed — reporting as no progress",
-				{ metadataId, profileId },
-				[],
-			);
-		} else {
-			progressRowsPromise = Promise.resolve([]);
-		}
-
-		let policies: Record<string, SpecialsPolicy> = {};
-		let rules: NextUpRules = DEFAULT_NEXT_UP_RULES;
-		let episodeOrders: Record<string, EpisodeOrdering> = {};
-		if (profileId) {
-			({ policies, rules, episodeOrders } = await profilePreferencesRepository.getSmartPlayPreferences({ profileId }));
-		}
-		const specialsPolicy = resolveSpecialsPolicy(policies, metadataId);
-		const episodeOrder = resolveEpisodeOrdering(episodeOrders, metadataId, metadata.numberingMode);
-		const [seasonsResult, episodesResult, mediaFilesResult, inWatchlist, ratingRecord, isWatchedRecord, progressRows] = await Promise.all([
-			isTv ? seasonsRepository.findByMetadataId(metadataId) : Promise.resolve([]),
-			isTv ? episodesRepository.findByMetadataIdProjected(metadataId) : Promise.resolve([]),
-			// Root rows only — the contract ships MediaFileSchema (no streams), so
-			// the per-batch stream/library relation loads would be pure waste.
-			mediaRepository.findRootsByMetadataId(metadataId),
-			profileId ? watchlistRepository.isWatchlisted(profileId, metadataId) : Promise.resolve(false),
-			profileId ? userRatingsRepository.findByProfileAndMetadata(profileId, metadataId) : Promise.resolve(null),
-			watchedState,
-			progressRowsPromise,
-		]);
-
-		const mediaFilesByEpisodeId = groupBy(mediaFilesResult, (m) => m.episodeId);
-		const enrichedEpisodes = listedEpisodes(episodesResult, specialsPolicy).map((ep) => ({
-			...ep,
-			mediaFiles: mediaFilesByEpisodeId.get(ep.id) ?? [],
-		}));
-
-		// `episodesResult` is empty for non-TV metadata, so no extra guard here.
-		const episodesBySeason = groupBy(enrichedEpisodes, (ep) => ep.seasonId);
-		const seasonsWithEpisodes: SeasonWithEpisodes[] = seasonsResult.map((season) => ({
-			...season,
-			episodes: orderEpisodes(episodesBySeason.get(season.id) ?? [], episodeOrder),
-		}));
-
-		let progress: MetadataPlaybackProgress | null = null;
-		if (profileId) {
-			progress = playbackProgressService.computePlaybackProgress({
-				metadata,
-				mediaFiles: mediaFilesResult,
-				progressRows,
-				episodes: episodesResult,
-			});
-		}
-
-		let smartPlay: SmartPlay | null = null;
-		if (profileId) {
-			smartPlay = playbackProgressService.computeSmartPlay(
-				{
-					metadata,
-					mediaFiles: mediaFilesResult,
-					progressRows,
-					seasons: seasonsResult,
-					episodes: episodesResult,
-				},
-				{ metadataId, specialsPolicy, nextUpRules: rules, episodeOrder },
-			);
-		}
-
-		return withActions(
-			{
-				metadata,
-				mediaFiles: mediaFilesResult,
-				seasons: seasonsWithEpisodes,
-				userState: {
-					inWatchlist,
-					rating: ratingRecord?.rating ?? null,
-					isWatched: isWatchedRecord,
-					progress,
-				},
-				smartPlay: smartPlay?.suggestion ?? null,
-				specialsCount: countSpecials(episodesResult),
-			},
-			actionContext && metadataActions({ ...actionContext, mediaFiles: mediaFilesResult }),
-		);
+		return assembleDetailsView({
+			metadata,
+			reads,
+			derived,
+			related,
+			actionContext,
+			fields,
+			wants,
+			wantUserState,
+			wantSmartPlay,
+			wantFiles,
+		});
 	});
 }
 

@@ -27,6 +27,8 @@ export const WS_CLOSE_POLICY_VIOLATION = 1008;
 /** Bounded replay window: the newest events and nothing older than five minutes. */
 export const RESYNC_BUFFER_MAX_EVENTS = 500;
 export const RESYNC_BUFFER_MAX_AGE_MS = 5 * 60_000;
+/** Serialized bytes kept for replay: one oversized event stays, older ones are dropped past this cap. */
+export const RESYNC_BUFFER_MAX_BYTES = 8 * 1024 * 1024;
 
 /**
  * Ceilings for live frames held for one connection while its resync replay runs.
