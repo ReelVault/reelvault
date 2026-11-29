@@ -53,6 +53,7 @@ export const UNCATEGORIZED_WORKER_IDS: ReadonlySet<string> = new Set([
 	"clean-up-resource-metrics",
 	"clean-up-transcodes",
 	"clean-up-worker-history",
+	"downloads-auto-delete",
 	"downloads-process",
 	"library-errors-check",
 	"media-file-ingest",

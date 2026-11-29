@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "e47cff64-50f0-4e72-a336-b8ab5bd910bb",
+	"id": "abbf63b8-bc18-4d19-8a3a-ecfacbad2fd9",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -46,6 +46,10 @@
 		},
 		{
 			"name": "company_providers",
+			"entityType": "tables"
+		},
+		{
+			"name": "download_pins",
 			"entityType": "tables"
 		},
 		{
@@ -1183,6 +1187,36 @@
 			"name": "provider_id",
 			"entityType": "columns",
 			"table": "company_providers"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "download_id",
+			"entityType": "columns",
+			"table": "download_pins"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "created_at",
+			"entityType": "columns",
+			"table": "download_pins"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "updated_at",
+			"entityType": "columns",
+			"table": "download_pins"
 		},
 		{
 			"type": "text",
@@ -6345,6 +6379,17 @@
 			"table": "company_providers"
 		},
 		{
+			"columns": ["download_id"],
+			"tableTo": "downloads",
+			"columnsTo": ["id"],
+			"onUpdate": "NO ACTION",
+			"onDelete": "CASCADE",
+			"nameExplicit": false,
+			"name": "fk_download_pins_download_id_downloads_id_fk",
+			"entityType": "fks",
+			"table": "download_pins"
+		},
+		{
 			"columns": ["profile_id"],
 			"tableTo": "profiles",
 			"columnsTo": ["id"],
@@ -7440,6 +7485,13 @@
 			"nameExplicit": false,
 			"name": "companies_pk",
 			"table": "companies",
+			"entityType": "pks"
+		},
+		{
+			"columns": ["download_id"],
+			"nameExplicit": false,
+			"name": "download_pins_pk",
+			"table": "download_pins",
 			"entityType": "pks"
 		},
 		{

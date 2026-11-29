@@ -25,6 +25,7 @@ const BUILT_IN_WORKERS = [
 	async () => (await import("./definitions/streaming/stream-initialization.worker")).streamInitWorker,
 	async () => (await import("./definitions/media/trickplay-generate.worker")).trickplayGenerateWorker,
 	async () => (await import("./definitions/downloads/downloads-process.worker")).downloadsProcessWorker,
+	async () => (await import("./definitions/downloads/downloads-auto-delete.worker")).downloadsAutoDeleteWorker,
 	async () => (await import("./definitions/system/database-backup.worker")).databaseBackupWorker,
 	async () => (await import("./definitions/system/cleanup-database.worker")).cleanupDatabaseWorker,
 	async () => (await import("./definitions/system/cleanup-worker-history.worker")).cleanupWorkerHistoryWorker,

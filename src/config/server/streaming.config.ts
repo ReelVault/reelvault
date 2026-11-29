@@ -167,6 +167,9 @@ export const streamingConfig = {
 		get retentionDays() {
 			return systemSettingsStore.get("downloads.retentionDays");
 		},
+		get autoDeleteWatchedDays() {
+			return systemSettingsStore.get("downloads.autoDeleteWatchedDays");
+		},
 		get maxConcurrentPerProfile() {
 			return systemSettingsStore.get("downloads.maxConcurrentPerProfile");
 		},

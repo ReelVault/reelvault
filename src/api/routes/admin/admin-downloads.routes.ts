@@ -13,6 +13,8 @@ import { downloadsService } from "@/modules/downloads/downloads.service";
 import { getPermissions } from "@/services/auth/permission.service";
 import { adminShell } from "./admin-shell.routes";
 
+const AutoDeletePreviewSchema = t.Object({ count: t.Integer({ minimum: 0 }) });
+
 /** The admin download page keeps its status counters, but each job may be field-projected. */
 const ProjectedDownloadsResponseSchema = t.Object({
 	...AdminDownloadsResponseSchema.properties,
@@ -27,6 +29,11 @@ export const adminDownloadsRoutes = adminShell({ prefix: "/downloads", tags: ["A
 		detail: {
 			description: "Page through all users' download jobs (admin overview), optionally filtered by status, with the counts per status.",
 		},
+	})
+	.get("/auto-delete/preview", async () => await downloadsService.previewAutoDeleteWatched(), {
+		rateLimit: routeLimit("admin-downloads-auto-delete-preview", 30),
+		response: { ...ROUTE_ERRORS.ADMIN, 200: AutoDeletePreviewSchema },
+		detail: { description: "Count the finished downloads the daily watched-retention sweep would delete right now (admin)." },
 	})
 	.delete("/jobs/:jobId", async ({ params }) => await downloadsService.delete(params.jobId), {
 		rateLimit: routeLimit("admin-downloads-delete", 30),

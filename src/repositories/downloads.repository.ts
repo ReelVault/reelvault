@@ -1,8 +1,8 @@
 import type { AdminDownloadJobsQuery } from "@reelvault/sdk/common";
-import { and, asc, count, desc, eq, gte, inArray, lt, lte, ne, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, getTableColumns, gte, inArray, isNull, lt, lte, ne, sql } from "drizzle-orm";
 import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import type { schema } from "@/integrations/drizzle-orm/database.schema";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { anyOf, filterEquals, filterInArray, filterLike, parseIdList } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
@@ -59,6 +59,23 @@ export const downloadJobQueryMap: QueryMap<DownloadJobFilters, DownloadJobSortin
 /** Downloads of one profile in one state — `processing` runs now, `pending` waits for a slot. */
 async function countByProfileAndStatus(profileId: string, status: DownloadStatus): Promise<number> {
 	return await downloads.count({ where: and(eq(downloads.table.profileId, profileId), eq(downloads.table.status, status)) });
+}
+
+/** A completed download whose watch record finished at least `days` ago; the join key is profile + media file. */
+function watchedProgressJoin(days: number) {
+	const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+
+	return and(
+		eq(schema.playbackProgress.profileId, downloads.table.profileId),
+		eq(schema.playbackProgress.mediaFileId, downloads.table.mediaFileId),
+		eq(schema.playbackProgress.completed, true),
+		lte(schema.playbackProgress.updatedAt, cutoff),
+	);
+}
+
+/** Only finished, unpinned rows are candidates; a pin is a row in `download_pins`. */
+function autoDeleteCandidateWhere() {
+	return and(eq(downloads.table.status, "completed"), isNull(schema.downloadPins.downloadId));
 }
 
 const overrides = {
@@ -143,6 +160,64 @@ const overrides = {
 			.where(and(inArray(downloads.table.status, ["completed", "failed", "cancelled"]), lt(downloads.table.updatedAt, new Date(cutoff))))
 			.orderBy(asc(downloads.table.updatedAt))
 			.limit(limit);
+	},
+
+	/** Completed downloads whose watched record is older than the auto-delete window, oldest watch first. */
+	async findWatchedExpired(days: number, limit = 500): Promise<DownloadRow[]> {
+		return await databaseFactory
+			.getClient()
+			.select(getTableColumns(downloads.table))
+			.from(downloads.table)
+			.innerJoin(schema.playbackProgress, watchedProgressJoin(days))
+			.leftJoin(schema.downloadPins, eq(schema.downloadPins.downloadId, downloads.table.id))
+			.where(autoDeleteCandidateWhere())
+			.orderBy(asc(schema.playbackProgress.updatedAt), asc(downloads.table.id))
+			.limit(limit);
+	},
+
+	/** Preview count of the exact rows `findWatchedExpired` would delete, without a limit. */
+	async countWatchedExpired(days: number): Promise<number> {
+		const [row] = await databaseFactory
+			.getClient()
+			.select({ total: count() })
+			.from(downloads.table)
+			.innerJoin(schema.playbackProgress, watchedProgressJoin(days))
+			.leftJoin(schema.downloadPins, eq(schema.downloadPins.downloadId, downloads.table.id))
+			.where(autoDeleteCandidateWhere());
+
+		return row?.total ?? 0;
+	},
+
+	async pin(id: string): Promise<void> {
+		await databaseFactory.getClient().insert(schema.downloadPins).values({ downloadId: id }).onConflictDoNothing();
+	},
+
+	async unpin(id: string): Promise<void> {
+		await databaseFactory.getClient().delete(schema.downloadPins).where(eq(schema.downloadPins.downloadId, id));
+	},
+
+	async isPinned(id: string): Promise<boolean> {
+		const rows = await databaseFactory
+			.getClient()
+			.select({ downloadId: schema.downloadPins.downloadId })
+			.from(schema.downloadPins)
+			.where(eq(schema.downloadPins.downloadId, id))
+			.limit(1);
+
+		return rows.length > 0;
+	},
+
+	/** The pinned ids among `ids`, for projecting pin state onto a page of downloads. */
+	async findPinnedIds(ids: readonly string[]): Promise<Set<string>> {
+		if (ids.length === 0) return new Set();
+
+		const rows = await databaseFactory
+			.getClient()
+			.select({ downloadId: schema.downloadPins.downloadId })
+			.from(schema.downloadPins)
+			.where(inArray(schema.downloadPins.downloadId, [...ids]));
+
+		return new Set(rows.map((row) => row.downloadId));
 	},
 
 	async storageUsedByProfile(profileId: string): Promise<number> {

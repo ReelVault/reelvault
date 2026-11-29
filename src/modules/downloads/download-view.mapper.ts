@@ -16,12 +16,19 @@ export interface DownloadJobView {
 	fileName: string | null;
 	downloadUrl: string | null;
 	errorCode: string | null;
+	/** Pinned downloads are kept out of the watched-retention sweep. */
+	pinned: boolean;
 	createdAt: string;
 	updatedAt: string;
 	actions?: ResourceActions;
 }
 
-export function toDownloadView(row: DownloadRow, metadataId: string | null, permissions?: readonly Permission[]): DownloadJobView {
+export function toDownloadView(
+	row: DownloadRow,
+	metadataId: string | null,
+	permissions?: readonly Permission[],
+	pinned = false,
+): DownloadJobView {
 	const view: DownloadJobView = {
 		id: row.id,
 		mediaFileId: row.mediaFileId,
@@ -33,6 +40,7 @@ export function toDownloadView(row: DownloadRow, metadataId: string | null, perm
 		fileName: row.fileName,
 		downloadUrl: row.status === "completed" ? `/v1/downloads/${row.id}/file` : null,
 		errorCode: toErrorCode(row.errorText, "download.failed"),
+		pinned,
 		createdAt: row.createdAt.toISOString(),
 		updatedAt: row.updatedAt.toISOString(),
 	};

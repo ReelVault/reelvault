@@ -1,3 +1,10 @@
+CREATE TABLE `download_pins` (
+	`download_id` text PRIMARY KEY,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_download_pins_download_id_downloads_id_fk` FOREIGN KEY (`download_id`) REFERENCES `downloads`(`id`) ON DELETE CASCADE
+);
+--> statement-breakpoint
 CREATE TABLE `playback_events` (
 	`id` text PRIMARY KEY,
 	`profile_id` text NOT NULL,

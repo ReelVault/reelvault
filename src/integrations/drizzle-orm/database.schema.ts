@@ -3,6 +3,7 @@ import * as apiKeys from "./schemas/api-keys.schema";
 import * as auth from "./schemas/auth.schema";
 import * as collections from "./schemas/collections.schema";
 import * as companies from "./schemas/companies.schema";
+import * as downloadPins from "./schemas/download-pins.schema";
 import * as downloads from "./schemas/downloads.schema";
 import * as episodes from "./schemas/episodes.schema";
 import * as genres from "./schemas/genres.schema";
@@ -52,6 +53,7 @@ export const schema = {
 	...auth,
 	...collections,
 	...downloads,
+	...downloadPins,
 	...companies,
 	...episodes,
 	...genres,

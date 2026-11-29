@@ -32,8 +32,8 @@ const MAX_QUEUED_DOWNLOADS_PER_PROFILE = 200;
 /** Retention sweep cadence — first pass shortly after boot, then daily. */
 const RETENTION_SWEEP_FIRST_DELAY_MS = 60_000;
 const RETENTION_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
-/** Expired rows are fetched in pages of this size; a shorter page is the last one. */
-const EXPIRED_SWEEP_PAGE_SIZE = 500;
+/** Sweep rows are fetched in pages of this size; a shorter page is the last one. */
+const SWEEP_PAGE_SIZE = 500;
 /** Artifact directories are named after their download id, a UUID; anything else under the root is left alone. */
 const DOWNLOAD_ID_DIRECTORY_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ORPHAN_SWEEP_BATCH_SIZE = 500;
@@ -115,15 +115,15 @@ async function metadataIdsOf(rows: readonly DownloadRow[]): Promise<Map<string, 
 }
 
 async function toViews(rows: readonly DownloadRow[], permissions?: readonly Permission[]): Promise<DownloadJobView[]> {
-	const metadataIds = await metadataIdsOf(rows);
+	const [metadataIds, pinnedIds] = await Promise.all([metadataIdsOf(rows), downloadsRepository.findPinnedIds(rows.map((row) => row.id))]);
 
-	return rows.map((row) => toDownloadView(row, metadataIds.get(row.mediaFileId) ?? null, permissions));
+	return rows.map((row) => toDownloadView(row, metadataIds.get(row.mediaFileId) ?? null, permissions, pinnedIds.has(row.id)));
 }
 
 async function toView(row: DownloadRow, permissions?: readonly Permission[]): Promise<DownloadJobView> {
-	const metadataIds = await metadataIdsOf([row]);
+	const [metadataIds, pinned] = await Promise.all([metadataIdsOf([row]), downloadsRepository.isPinned(row.id)]);
 
-	return toDownloadView(row, metadataIds.get(row.mediaFileId) ?? null, permissions);
+	return toDownloadView(row, metadataIds.get(row.mediaFileId) ?? null, permissions, pinned);
 }
 
 /** The preferred media file per episode of the season. */
@@ -276,7 +276,10 @@ class DownloadsService {
 			downloadsRepository.findPage({ ...query, limit: pagination.limit, offset: pagination.offset }),
 			downloadsRepository.countByStatus(query),
 		]);
-		const metadataIds = await metadataIdsOf(result.data);
+		const [metadataIds, pinnedIds] = await Promise.all([
+			metadataIdsOf(result.data),
+			downloadsRepository.findPinnedIds(result.data.map((row) => row.id)),
+		]);
 		const fields = parseFields({ fields: query.fields });
 
 		const meta = buildAdminPagination({ total: result.total, page: pagination.page, limit: pagination.limit });
@@ -287,7 +290,7 @@ class DownloadsService {
 			data: result.data.map((row) =>
 				applyFields(
 					{
-						...toDownloadView(row, metadataIds.get(row.mediaFileId) ?? null, permissions),
+						...toDownloadView(row, metadataIds.get(row.mediaFileId) ?? null, permissions, pinnedIds.has(row.id)),
 						profileId: row.profileId,
 					},
 					fields,
@@ -436,31 +439,44 @@ class DownloadsService {
 		const retentionDays = serverConfig.downloads.retentionDays;
 		if (retentionDays <= 0) return { removed: 0 };
 
-		let removed = 0;
-		// Loop until a short page comes back — retention may span thousands of rows.
-		for (;;) {
-			const expired = await downloadsRepository.findExpired(retentionDays, EXPIRED_SWEEP_PAGE_SIZE);
-			if (expired.length === 0) break;
+		return await this.removePages(
+			(limit) => downloadsRepository.findExpired(retentionDays, limit),
+			"Retention sweep failed for a download",
+			"Retention sweep removed downloads",
+		);
+	}
 
-			let progressed = false;
-			for (const row of expired) {
-				// One EBUSY/EACCES must not abort the whole sweep.
-				try {
-					await removeDownload(row);
-					removed++;
-					progressed = true;
-				} catch (error) {
-					this.logger.warn("Retention sweep failed for a download", { downloadId: row.id, error: errorMessage(error) });
-				}
-			}
+	/**
+	 * Daily cleanup of finished downloads whose media file was fully watched at least
+	 * `downloads.autoDeleteWatchedDays` ago. Pinned rows and active jobs are never
+	 * candidates; 0 disables the sweep.
+	 */
+	async sweepAutoDeleteWatched(): Promise<{ removed: number }> {
+		const days = serverConfig.downloads.autoDeleteWatchedDays;
+		if (days <= 0) return { removed: 0 };
 
-			// No row could be removed → stop instead of re-fetching the same page forever.
-			if (!progressed || expired.length < EXPIRED_SWEEP_PAGE_SIZE) break;
-		}
+		return await this.removePages(
+			(limit) => downloadsRepository.findWatchedExpired(days, limit),
+			"Watched-download cleanup failed",
+			"Removed watched downloads",
+		);
+	}
 
-		if (removed > 0) this.logger.info("Retention sweep removed downloads", { removed });
+	/** Counts the downloads the watched-retention sweep would delete right now; 0 when disabled. */
+	async previewAutoDeleteWatched(): Promise<{ count: number }> {
+		const days = serverConfig.downloads.autoDeleteWatchedDays;
+		if (days <= 0) return { count: 0 };
 
-		return { removed };
+		return { count: await downloadsRepository.countWatchedExpired(days) };
+	}
+
+	/** A profile pins or unpins one of its own downloads; a foreign id reads as not found. */
+	async setPinnedForProfile(jobId: string, profileId: string, pinned: boolean): Promise<{ success: true }> {
+		await requireOwnedDownload(jobId, profileId);
+		if (pinned) await downloadsRepository.pin(jobId);
+		else await downloadsRepository.unpin(jobId);
+
+		return { success: true };
 	}
 
 	/**
@@ -510,6 +526,39 @@ class DownloadsService {
 		clearTimeout(this.retentionTimers.first);
 		clearInterval(this.retentionTimers.interval);
 		this.retentionTimers = undefined;
+	}
+
+	/** Removes candidate rows in bounded pages; one unremovable file must not abort the whole sweep. */
+	private async removePages(
+		fetchPage: (limit: number) => Promise<DownloadRow[]>,
+		failureMessage: string,
+		summaryMessage: string,
+	): Promise<{ removed: number }> {
+		let removed = 0;
+		// Loop until a short page comes back — the sweep may span thousands of rows.
+		for (;;) {
+			const rows = await fetchPage(SWEEP_PAGE_SIZE);
+			if (rows.length === 0) break;
+
+			let progressed = false;
+			for (const row of rows) {
+				// One EBUSY/EACCES must not abort the whole sweep.
+				try {
+					await removeDownload(row);
+					removed++;
+					progressed = true;
+				} catch (error) {
+					this.logger.warn(failureMessage, { downloadId: row.id, error: errorMessage(error) });
+				}
+			}
+
+			// No row could be removed → stop instead of re-fetching the same page forever.
+			if (!progressed || rows.length < SWEEP_PAGE_SIZE) break;
+		}
+
+		if (removed > 0) this.logger.info(summaryMessage, { removed });
+
+		return { removed };
 	}
 
 	/**

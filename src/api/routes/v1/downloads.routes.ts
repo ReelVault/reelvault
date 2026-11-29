@@ -16,13 +16,29 @@ import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { downloadsService } from "@/modules/downloads/downloads.service";
 import { getPermissions } from "@/services/auth/permission.service";
 
+/** The SDK job DTO predates pins, so the list composes the pin flag locally. */
+const MyDownloadsWithPinsResponseSchema = t.Object({
+	...MyDownloadsResponseSchema.properties,
+	data: t.Array(t.Composite([DownloadJobSchema, t.Object({ pinned: t.Boolean() })])),
+});
+const AutoDeletePreviewSchema = t.Object({ count: t.Integer({ minimum: 0 }) });
+const PinBodySchema = t.Object({ pinned: t.Boolean() });
+const PinResultSchema = t.Object({ success: t.Literal(true), pinned: t.Boolean() });
+
 export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downloads"] })
 	.use(commonModel)
 	.use(authMiddleware)
 	.guard({ auth: true, profileRequired: true })
 	.get("/", async ({ profile, user }) => await downloadsService.list(requireProfileId(profile), getPermissions(user)), {
-		response: { ...ROUTE_ERRORS.AUTH, 200: MyDownloadsResponseSchema },
-		detail: { description: "List the calling profile's offline downloads." },
+		response: { ...ROUTE_ERRORS.AUTH, 200: MyDownloadsWithPinsResponseSchema },
+		detail: { description: "List the calling profile's offline downloads, including their pin state." },
+	})
+	.get("/auto-delete/preview", async () => await downloadsService.previewAutoDeleteWatched(), {
+		rateLimit: routeLimit("downloads-auto-delete-preview", 30),
+		response: { ...ROUTE_ERRORS.AUTH, 200: AutoDeletePreviewSchema },
+		detail: {
+			description: "Count the finished downloads that the watched-retention sweep would delete right now.",
+		},
 	})
 	.post(
 		"/prepare",
@@ -62,6 +78,21 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 			params: JobIdParams,
 			response: { 200: t.Nullable(DownloadJobSchema), 404: "error.response" },
 			detail: { description: "Status of a single download job owned by the calling profile." },
+		},
+	)
+	.put(
+		"/:jobId/pin",
+		async ({ params, body, profile }) => {
+			await downloadsService.setPinnedForProfile(params.jobId, requireProfileId(profile), body.pinned);
+
+			return { success: true as const, pinned: body.pinned };
+		},
+		{
+			rateLimit: routeLimit("downloads-pin", 30),
+			params: JobIdParams,
+			body: PinBodySchema,
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: PinResultSchema },
+			detail: { description: "Pin or unpin one of the calling profile's downloads; pinned downloads survive the watched sweep." },
 		},
 	)
 	.get(

@@ -565,6 +565,102 @@ describe("DownloadsService.sweepExpired", () => {
 	});
 });
 
+describe("DownloadsService watched auto-delete", () => {
+	async function markWatched(fileId: string, watchedAt: Date, profileId = "profile-1"): Promise<void> {
+		await db.client().insert(schema.playbackProgress).values({
+			profileId,
+			mediaFileId: fileId,
+			position: 1_500,
+			duration: 1_500,
+			completed: true,
+			updatedAt: watchedAt,
+		});
+	}
+
+	test("deletes a finished download watched longer ago than the configured window", async () => {
+		systemSettingsStore.setRuntimeValue("downloads.autoDeleteWatchedDays", 14);
+		await insertDownload({ id: "dl-old", status: "completed", sizeBytes: 5 });
+		await markWatched("file-1", daysAgo(30));
+
+		expect(await downloadsService.sweepAutoDeleteWatched()).toEqual({ removed: 1 });
+		expect(await downloadsRepository.findById("dl-old")).toBeUndefined();
+	});
+
+	test("keeps a download whose watch finished inside the window", async () => {
+		systemSettingsStore.setRuntimeValue("downloads.autoDeleteWatchedDays", 14);
+		await insertDownload({ id: "dl-recent", status: "completed", sizeBytes: 5 });
+		await markWatched("file-1", daysAgo(2));
+
+		expect(await downloadsService.sweepAutoDeleteWatched()).toEqual({ removed: 0 });
+		expect(await downloadsRepository.findById("dl-recent")).toMatchObject({ id: "dl-recent" });
+	});
+
+	test("keeps pinned downloads and drops the pin when the download is deleted", async () => {
+		systemSettingsStore.setRuntimeValue("downloads.autoDeleteWatchedDays", 14);
+		await insertDownload({ id: "dl-pinned", status: "completed", sizeBytes: 5 });
+		await markWatched("file-1", daysAgo(30));
+		await downloadsService.setPinnedForProfile("dl-pinned", "profile-1", true);
+
+		expect(await downloadsService.sweepAutoDeleteWatched()).toEqual({ removed: 0 });
+		expect(await downloadsRepository.findById("dl-pinned")).toMatchObject({ id: "dl-pinned" });
+		expect((await downloadsService.list("profile-1")).data[0]).toMatchObject({ id: "dl-pinned", pinned: true });
+
+		await downloadsService.delete("dl-pinned");
+		expect(await db.client().select().from(schema.downloadPins)).toEqual([]);
+	});
+
+	test("keeps active downloads even when their watch record is old", async () => {
+		systemSettingsStore.setRuntimeValue("downloads.autoDeleteWatchedDays", 14);
+		await insertDownload({ id: "dl-active", status: "processing", sizeBytes: 5 });
+		await insertDownload({ id: "dl-waiting", status: "pending", mediaFileId: "file-2" });
+		await markWatched("file-1", daysAgo(30));
+		await markWatched("file-2", daysAgo(30));
+
+		expect(await downloadsService.sweepAutoDeleteWatched()).toEqual({ removed: 0 });
+		expect((await downloadsRepository.findByProfile("profile-1")).map((row) => row.id).toSorted()).toEqual(["dl-active", "dl-waiting"]);
+	});
+
+	test("0 disables both the sweep and the preview", async () => {
+		systemSettingsStore.setRuntimeValue("downloads.autoDeleteWatchedDays", 0);
+		await insertDownload({ id: "dl-old", status: "completed", sizeBytes: 5 });
+		await markWatched("file-1", daysAgo(30));
+
+		expect(await downloadsService.sweepAutoDeleteWatched()).toEqual({ removed: 0 });
+		expect(await downloadsService.previewAutoDeleteWatched()).toEqual({ count: 0 });
+		expect(await downloadsRepository.findById("dl-old")).toMatchObject({ id: "dl-old" });
+	});
+
+	test("the preview counts only old, watched, unpinned, finished downloads", async () => {
+		systemSettingsStore.setRuntimeValue("downloads.autoDeleteWatchedDays", 14);
+		await insertDownload({ id: "dl-old-1", status: "completed", sizeBytes: 5 });
+		await insertDownload({ id: "dl-old-2", status: "completed", sizeBytes: 5, mediaFileId: "file-2" });
+		await insertDownload({ id: "dl-pinned", status: "completed", sizeBytes: 5, mediaFileId: "file-3" });
+		await insertDownload({ id: "dl-recent", status: "completed", sizeBytes: 5, mediaFileId: "file-no-duration" });
+		await insertDownload({ id: "dl-active", status: "pending", mediaFileId: "file-bad" });
+		for (const fileId of ["file-1", "file-2", "file-3", "file-no-duration", "file-bad"]) {
+			await markWatched(fileId, fileId === "file-no-duration" ? daysAgo(1) : daysAgo(30));
+		}
+		await downloadsService.setPinnedForProfile("dl-pinned", "profile-1", true);
+
+		expect(await downloadsService.previewAutoDeleteWatched()).toEqual({ count: 2 });
+		expect(await downloadsService.sweepAutoDeleteWatched()).toEqual({ removed: 2 });
+		expect((await downloadsRepository.findByProfile("profile-1")).map((row) => row.id).toSorted()).toEqual([
+			"dl-active",
+			"dl-pinned",
+			"dl-recent",
+		]);
+	});
+
+	test("does not let a profile pin another profile's download", async () => {
+		await insertDownload({ id: "dl-1", status: "completed" });
+
+		await expect(downloadsService.setPinnedForProfile("dl-1", "profile-2", true)).rejects.toMatchObject({
+			code: "download_not_found",
+		});
+		expect(await downloadsRepository.isPinned("dl-1")).toBe(false);
+	});
+});
+
 describe("DownloadsService retry and quota", () => {
 	test("retrying a failed job queues a new one with the same file and quality and drops the old row", async () => {
 		await insertDownload({ id: "dl-1", status: "failed", quality: "1080p-high" });
