@@ -57,6 +57,8 @@ export const SYSTEM_SETTINGS_DEFINITIONS = {
 	"system.database.auditRetentionDays": creator.number("system.database.auditRetentionDays", 0, 3650, 180),
 	"system.database.backupRetentionCount": creator.number("system.database.backupRetentionCount", 1, 100, 7),
 	"system.database.backupUploadEnabled": creator.boolean("system.database.backupUploadEnabled", false),
+	// Offsite backup targets as JSON; the backup-targets service owns validation and secret redaction.
+	"system.database.backupTargets": creator.string("system.database.backupTargets", "[]"),
 
 	// Default look-back for the admin analytics dashboard when no explicit range
 	// is requested (the "all" view).

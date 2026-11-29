@@ -22,6 +22,7 @@ import {
 	inspectBackupManifest,
 	writeBackupManifest,
 } from "./backup-manifest.utils";
+import { backupTargetsService } from "./backup-targets/backup-targets.service";
 
 /** The first 16 bytes of every SQLite 3 database file. */
 const SQLITE_HEADER = new TextEncoder().encode("SQLite format 3\0");
@@ -90,6 +91,10 @@ class DatabaseBackupService {
 
 			this.heartbeat = { lastRunAt: now.toISOString(), lastSuccessAt: new Date().toISOString(), lastFailureAt: null };
 			adminFailureNotificationService.clearBackupAlerts();
+
+			// Offsite targets are best-effort: a remote failure is reported per target
+			// and never rolls back the verified local backup.
+			await backupTargetsService.replicate(backup);
 
 			return backup;
 		});

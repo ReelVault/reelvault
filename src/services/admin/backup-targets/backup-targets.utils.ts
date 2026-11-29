@@ -1,0 +1,36 @@
+import { DomainError } from "@/utils/domain.errors";
+
+/** Backup names are timestamped, so lexical order is chronological order. */
+export const BACKUP_FILE_PATTERN = /^reelvault_backup_.+\.sqlite$/;
+
+export function backupManifestName(fileName: string): string {
+	return `${fileName}.manifest.json`;
+}
+
+/** Joins a remote directory or object prefix with a file name, without doubling the separator. */
+export function joinRemoteDir(dir: string, name: string): string {
+	if (dir === "") return name;
+
+	return dir.endsWith("/") ? `${dir}${name}` : `${dir}/${name}`;
+}
+
+/**
+ * Keeps the newest `keepCount` copies and the newest verified copy whatever the
+ * count says. A verified copy is never eligible for deletion.
+ */
+export function selectBackupsToDelete(names: readonly string[], keepCount: number, newestVerified: string | null): string[] {
+	const newestFirst = [...names].toSorted().toReversed();
+	const keep = new Set(newestFirst.slice(0, Math.max(1, keepCount)));
+	if (newestVerified !== null && newestFirst.includes(newestVerified)) keep.add(newestVerified);
+
+	return newestFirst.filter((name) => !keep.has(name));
+}
+
+/** One stable error per target failure, independent of the transport that produced it. */
+export function targetError(code: string, message: string, id: string, cause?: unknown): DomainError {
+	let category: "not_found" | "validation" | "internal" = "internal";
+	if (code === "backup.target_not_found") category = "not_found";
+	if (code === "backup.target_invalid") category = "validation";
+
+	return new DomainError(category, message, { code, params: { id }, ...(cause === undefined ? {} : { cause }) });
+}

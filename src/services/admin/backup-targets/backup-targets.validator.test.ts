@@ -1,0 +1,82 @@
+import { expect, test } from "bun:test";
+import { DomainError } from "@/utils/domain.errors";
+import { BACKUP_TARGETS_SETTING_KEY, parseBackupTargets, redactSettingValue } from "./backup-targets.validator";
+
+const S3_JSON = JSON.stringify([
+	{
+		id: "offsite-s3",
+		type: "s3",
+		enabled: true,
+		retentionCount: 5,
+		endpoint: "https://s3.example.com",
+		bucket: "reelvault",
+		region: "eu-central-1",
+		accessKeyId: "public-key",
+		secretAccessKey: "super-secret-key",
+		prefix: "backups/",
+		pathStyle: true,
+	},
+]);
+
+function failureCode(run: () => unknown): string {
+	try {
+		run();
+	} catch (error) {
+		if (error instanceof DomainError) return error.code;
+	}
+
+	return "no_error";
+}
+
+test("accepts a local target with its own retention count", () => {
+	const targets = parseBackupTargets(
+		JSON.stringify([{ id: "nas", type: "local", dir: "/mnt/backups", retentionCount: 3 }]),
+		"/var/lib/reelvault/backups",
+	);
+
+	expect(targets).toEqual([{ id: "nas", type: "local", enabled: true, retentionCount: 3, dir: "/mnt/backups" }]);
+});
+
+test("rejects a local target that points at the live backups folder", () => {
+	expect(
+		failureCode(() =>
+			parseBackupTargets(JSON.stringify([{ id: "self", type: "local", dir: "/var/lib/reelvault/backups" }]), "/var/lib/reelvault/backups"),
+		),
+	).toBe("backup.target_invalid");
+});
+
+test("rejects an S3 target with no secret with a stable code", () => {
+	const raw = JSON.stringify([
+		{ id: "offsite", type: "s3", endpoint: "https://s3.example.com", bucket: "b", region: "r", accessKeyId: "key" },
+	]);
+
+	expect(failureCode(() => parseBackupTargets(raw, "/backups"))).toBe("backup.target_invalid");
+});
+
+test("rejects a malformed settings document with a stable code", () => {
+	expect(failureCode(() => parseBackupTargets("not-json", "/backups"))).toBe("backup.targets_invalid");
+});
+
+test("redacts S3 secrets from the generic settings view but keeps the target shape", () => {
+	const redacted = redactSettingValue(BACKUP_TARGETS_SETTING_KEY, S3_JSON) as string;
+	const parsed = JSON.parse(redacted) as Array<Record<string, unknown>>;
+
+	expect(parsed[0]).toMatchObject({
+		id: "offsite-s3",
+		type: "s3",
+		endpoint: "https://s3.example.com/",
+		bucket: "reelvault",
+		accessKeyId: "public-key",
+		secretAccessKey: "***",
+		retentionCount: 5,
+	});
+	expect(redacted.includes("super-secret-key")).toBe(false);
+});
+
+test("publishes an empty target list for a settings value that cannot be validated", () => {
+	expect(redactSettingValue(BACKUP_TARGETS_SETTING_KEY, '{"secret":"super-secret-key"}')).toBe("[]");
+});
+
+test("leaves unrelated settings untouched", () => {
+	expect(redactSettingValue("system.database.backupRetentionCount", "7")).toBe("7");
+});

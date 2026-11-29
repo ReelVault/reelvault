@@ -28,6 +28,7 @@ import { createLogger, setLogLevel } from "@/utils/logger.utils";
 import { invalidateResponseBodies } from "@/utils/response-body.cache";
 import { recordAuditSafe } from "./admin-audit.service";
 import { refreshFfmpegCapabilities } from "./admin-ffmpeg-capabilities.service";
+import { BACKUP_TARGETS_SETTING_KEY, parseBackupTargets, redactSettingValue } from "./backup-targets/backup-targets.validator";
 
 interface SystemSettingItemView {
 	key: string;
@@ -123,9 +124,9 @@ class SystemSettingsService {
 				key,
 				group: def.group,
 				type: def.type,
-				value,
+				value: redactSettingValue(key, value),
 				...rowMeta,
-				default: def.default,
+				default: redactSettingValue(key, def.default),
 				isCustom,
 				...(def.options ? { options: def.options } : {}),
 				...(def.min === undefined ? {} : { min: def.min }),
@@ -143,7 +144,7 @@ class SystemSettingsService {
 		await this.init();
 
 		const settings: Record<string, unknown> = {};
-		for (const key of SETTING_KEYS) settings[key] = systemSettingsStore.get(key);
+		for (const key of SETTING_KEYS) settings[key] = redactSettingValue(key, systemSettingsStore.get(key));
 
 		return { format: "reelvault.settings", formatVersion: 1, exportedAt: new Date().toISOString(), settings };
 	}
@@ -188,7 +189,7 @@ class SystemSettingsService {
 			await assertSettingAllowed(key, parsedValue);
 
 			// Record "before" only after successful parsing — the audit must contain real changes only.
-			beforeValues[key] = systemSettingsStore.getWithMeta(key).value;
+			beforeValues[key] = redactSettingValue(key, systemSettingsStore.getWithMeta(key).value);
 			afterValues.set(key, parsedValue);
 
 			// Saving the definition default drops the override instead of persisting it:
@@ -226,8 +227,8 @@ class SystemSettingsService {
 					resourceType: "system_settings",
 					resourceId: "system",
 					before: beforeValues,
-					// A Map serializes to `{}` — the audit trail must carry real values.
-					after: Object.fromEntries(afterValues),
+					// A Map serializes to `{}` — the audit trail must carry real values, with secrets masked.
+					after: Object.fromEntries([...afterValues].map(([key, value]) => [key, redactSettingValue(key, value)])),
 				},
 				"Updated system settings",
 				context,
@@ -245,7 +246,7 @@ class SystemSettingsService {
 		const beforeValues: Record<string, unknown> = {};
 		for (const key of keysToReset) {
 			const { value, isCustom } = systemSettingsStore.getWithMeta(key);
-			if (isCustom) beforeValues[key] = value;
+			if (isCustom) beforeValues[key] = redactSettingValue(key, value);
 		}
 
 		if (keysToReset.length > 0) {
@@ -395,6 +396,9 @@ function requiredSideEffects(keys: readonly SystemSettingKey[]): SettingsSideEff
 
 /** Per-key rules that reject a value before anything is persisted or mutated. */
 async function assertSettingAllowed(key: SystemSettingKey, parsedValue: unknown): Promise<void> {
+	// Target definitions are JSON; validate here so a bad document never reaches the replication worker.
+	if (key === BACKUP_TARGETS_SETTING_KEY) parseBackupTargets(parsedValue);
+
 	// A route budget override must name tunable buckets with whole numbers, or the limiter would ignore it silently.
 	if (key === "network.rateLimit.routeOverrides") {
 		const issues = rateLimitOverrideIssues(String(parsedValue));

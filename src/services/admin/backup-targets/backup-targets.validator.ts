@@ -1,0 +1,166 @@
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { serverConfig } from "@/config/server/server.config";
+import { DomainError } from "@/utils/domain.errors";
+import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/type.utils";
+import type { BackupTarget, BackupTargetType, RedactedBackupTarget } from "./backup-targets.types";
+
+/** The targets live in the settings table as JSON, so adding one needs no migration. */
+export const BACKUP_TARGETS_SETTING_KEY = "system.database.backupTargets";
+export const BACKUP_TARGETS_DEFAULT_VALUE = "[]";
+export const REDACTED_SECRET = "***";
+
+const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const DEFAULT_RETENTION_COUNT = 7;
+const MAX_RETENTION_COUNT = 100;
+
+function invalidTargets(): DomainError {
+	return new DomainError("validation", "Offsite backup targets must be a JSON array of valid targets", {
+		code: "backup.targets_invalid",
+	});
+}
+
+function invalidTarget(id: string): DomainError {
+	return new DomainError("validation", "Invalid offsite backup target", { code: "backup.target_invalid", params: { id } });
+}
+
+function targetId(value: unknown): string {
+	return isNonEmptyString(value) && value.length <= 64 ? value : "unknown";
+}
+
+function commonFields(value: Record<string, unknown>, id: string): { id: string; enabled: boolean; retentionCount: number } {
+	const enabled = value.enabled === undefined ? true : value.enabled;
+	const retentionCount = value.retentionCount === undefined ? DEFAULT_RETENTION_COUNT : value.retentionCount;
+	if (typeof enabled !== "boolean" || !isFiniteNumber(retentionCount) || !Number.isInteger(retentionCount)) throw invalidTarget(id);
+	if (retentionCount < 1 || retentionCount > MAX_RETENTION_COUNT) throw invalidTarget(id);
+
+	return { id, enabled, retentionCount };
+}
+
+function parseLocal(value: Record<string, unknown>, id: string, backupsDir: string): BackupTarget {
+	if (!isNonEmptyString(value.dir)) throw invalidTarget(id);
+	const dir = resolve(value.dir);
+	if (dir === resolve(backupsDir)) throw invalidTarget(id);
+
+	return { ...commonFields(value, id), type: "local", dir };
+}
+
+function parseS3(value: Record<string, unknown>, id: string): BackupTarget {
+	if (
+		!(
+			isNonEmptyString(value.endpoint) &&
+			isNonEmptyString(value.bucket) &&
+			isNonEmptyString(value.region) &&
+			isNonEmptyString(value.accessKeyId) &&
+			isNonEmptyString(value.secretAccessKey)
+		)
+	) {
+		throw invalidTarget(id);
+	}
+
+	let endpoint: URL;
+	try {
+		endpoint = new URL(value.endpoint);
+	} catch {
+		throw invalidTarget(id);
+	}
+	if ((endpoint.protocol !== "http:" && endpoint.protocol !== "https:") || endpoint.username || endpoint.password) throw invalidTarget(id);
+
+	const prefix = value.prefix === undefined ? "" : value.prefix;
+	const pathStyle = value.pathStyle === undefined ? true : value.pathStyle;
+	if (typeof prefix !== "string" || prefix.includes("\\") || typeof pathStyle !== "boolean") throw invalidTarget(id);
+
+	return {
+		...commonFields(value, id),
+		type: "s3",
+		endpoint: endpoint.href,
+		bucket: value.bucket,
+		region: value.region,
+		accessKeyId: value.accessKeyId,
+		secretAccessKey: value.secretAccessKey,
+		prefix,
+		pathStyle,
+	};
+}
+
+function parseSftp(value: Record<string, unknown>, id: string): BackupTarget {
+	const port = value.port === undefined ? 22 : value.port;
+	const knownHostsPath = value.knownHostsPath === undefined ? join(homedir(), ".ssh", "known_hosts") : value.knownHostsPath;
+	if (
+		!(isNonEmptyString(value.host) && isFiniteNumber(port) && Number.isInteger(port)) ||
+		port < 1 ||
+		port > 65_535 ||
+		!isNonEmptyString(value.username) ||
+		!isNonEmptyString(value.privateKeyPath) ||
+		!isNonEmptyString(value.remoteDir) ||
+		!isNonEmptyString(knownHostsPath)
+	) {
+		throw invalidTarget(id);
+	}
+
+	return {
+		...commonFields(value, id),
+		type: "sftp",
+		host: value.host,
+		port,
+		username: value.username,
+		privateKeyPath: value.privateKeyPath,
+		remoteDir: value.remoteDir,
+		knownHostsPath,
+	};
+}
+
+function parseTarget(value: unknown, backupsDir: string): BackupTarget {
+	if (!isRecord(value)) throw invalidTarget("unknown");
+	const id = targetId(value.id);
+	if (typeof value.id !== "string" || !ID_PATTERN.test(value.id)) throw invalidTarget(id);
+
+	const type = value.type;
+	if (type === "local") return parseLocal(value, id, backupsDir);
+	if (type === "s3") return parseS3(value, id);
+	if (type === "sftp") return parseSftp(value, id);
+
+	throw invalidTarget(id);
+}
+
+/** Validates the stored JSON. A single bad target rejects the whole document so a typo is never applied silently. */
+export function parseBackupTargets(raw: unknown, backupsDir: string = serverConfig.paths.backups): BackupTarget[] {
+	if (typeof raw !== "string") throw invalidTargets();
+
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		throw invalidTargets();
+	}
+	if (!Array.isArray(parsed)) throw invalidTargets();
+
+	const targets = parsed.map((item) => parseTarget(item, backupsDir));
+	if (new Set(targets.map((target) => target.id)).size !== targets.length) throw invalidTargets();
+
+	return targets;
+}
+
+/** Replaces every secret with a fixed marker; the shape and all non-secret fields stay intact. */
+export function redactBackupTarget(target: BackupTarget): RedactedBackupTarget {
+	if (target.type === "s3") return { ...target, secretAccessKey: REDACTED_SECRET };
+
+	return target;
+}
+
+/**
+ * Redacts one setting for any generic settings view or audit snapshot. An
+ * unparsable document is published as the empty default rather than echoed.
+ */
+export function redactSettingValue(key: string, value: unknown): unknown {
+	if (key !== BACKUP_TARGETS_SETTING_KEY || typeof value !== "string") return value;
+
+	try {
+		return JSON.stringify(parseBackupTargets(value).map((target) => redactBackupTarget(target)));
+	} catch {
+		return BACKUP_TARGETS_DEFAULT_VALUE;
+	}
+}
+
+/** The target kinds a client may configure, exposed for the local API schema's bounds. */
+export const BACKUP_TARGET_TYPES: readonly BackupTargetType[] = ["local", "s3", "sftp"];
