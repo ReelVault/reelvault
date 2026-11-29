@@ -18,8 +18,6 @@ export interface MediaFileAuditResult {
 	suspect: boolean;
 }
 
-export type MediaMatchAuditScanResult = ScanAndEnqueueResult;
-
 // ─── Worker Definitions ───────────────────────────────────────────────────────
 
 export const mediaFileAuditWorker = createWorkerDefinition<MediaFileAuditData>(
@@ -88,7 +86,7 @@ export const enqueueMediaFileAudit = mediaFileAuditEnqueue.enqueue;
 /** Batched variant of {@link enqueueMediaFileAudit} — one INSERT batch instead of one per file. */
 const enqueueMediaFileAuditMany = mediaFileAuditEnqueue.enqueueMany;
 
-export function scanMediaMatchAuditTask(context: ApplicationContext = {}): Promise<MediaMatchAuditScanResult> {
+export function scanMediaMatchAuditTask(context: ApplicationContext = {}): Promise<ScanAndEnqueueResult> {
 	return withDomainError(
 		"Media match audit scan failed",
 		() =>

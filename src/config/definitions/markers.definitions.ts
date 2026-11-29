@@ -1,4 +1,4 @@
-import { SystemSettingsCreator } from "@/config/system-settings.utils";
+import { defineSettings, SystemSettingsCreator } from "@/config/system-settings.utils";
 
 const creator = SystemSettingsCreator("markers");
 
@@ -12,9 +12,8 @@ export type SegmentMode = (typeof SEGMENT_MODES)[number];
 /** Empty means unset: fall back to the profile's existing autoSkip preferences. */
 const SEGMENT_MODE_SETTING_OPTIONS = ["", ...SEGMENT_MODES] as const;
 
-function segmentModeSetting(type: SegmentType) {
-	const key = `markers.segmentMode.${type}`;
-	return creator.enum(key, [...SEGMENT_MODE_SETTING_OPTIONS], "");
+function segmentModeSetting<T extends SegmentType>(type: T) {
+	return creator.enum(`markers.segmentMode.${type}`, [...SEGMENT_MODE_SETTING_OPTIONS], "");
 }
 
 /**
@@ -23,15 +22,15 @@ function segmentModeSetting(type: SegmentType) {
  * English defaults on purpose — the server ships no language-specific word
  * lists; extend these in the admin panel with your language's terms.
  */
-export const MARKERS_SETTINGS_DEFINITIONS = {
-	"markers.introKeywords": creator.stringArray("markers.introKeywords", ["intro", "opening", "op"]),
-	"markers.creditsKeywords": creator.stringArray("markers.creditsKeywords", ["credits", "credit", "ending", "outro"]),
-	"markers.recapKeywords": creator.stringArray("markers.recapKeywords", ["recap", "previously"]),
+export const MARKERS_SETTINGS_DEFINITIONS = defineSettings(
+	creator.stringArray("markers.introKeywords", ["intro", "opening", "op"]),
+	creator.stringArray("markers.creditsKeywords", ["credits", "credit", "ending", "outro"]),
+	creator.stringArray("markers.recapKeywords", ["recap", "previously"]),
 
-	"markers.segmentMode.intro": segmentModeSetting("intro"),
-	"markers.segmentMode.credits": segmentModeSetting("credits"),
-	"markers.segmentMode.recap": segmentModeSetting("recap"),
-	"markers.segmentMode.preview": segmentModeSetting("preview"),
-	"markers.segmentMode.chapter": segmentModeSetting("chapter"),
-	"markers.segmentMode.highlight": segmentModeSetting("highlight"),
-} as const;
+	segmentModeSetting("intro"),
+	segmentModeSetting("credits"),
+	segmentModeSetting("recap"),
+	segmentModeSetting("preview"),
+	segmentModeSetting("chapter"),
+	segmentModeSetting("highlight"),
+);

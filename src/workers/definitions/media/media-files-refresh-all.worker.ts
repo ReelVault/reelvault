@@ -8,8 +8,6 @@ import { defineWorkerEnqueue } from "@/workers/utils/worker-enqueue.utils";
 import { createWorkerDefinition, type WorkerEnqueueOptions } from "@/workers/worker.types";
 import { enqueueMediaFileRefreshBatch } from "./media-file-refresh-batch.service";
 
-export type MediaFilesRefreshAllResult = ScanAndEnqueueResult;
-
 export interface MediaFilesRefreshAllTaskDependencies {
 	scanAll(onPage: (rows: Array<{ id: string; metadataId: string }>) => Promise<void> | void): Promise<number>;
 	enqueueBatch: typeof enqueueMediaFileRefreshBatch;
@@ -33,7 +31,7 @@ export const mediaFilesRefreshAllWorker = createWorkerDefinition<Record<string, 
 export function refreshAllMediaFilesTask(
 	context: ApplicationContext,
 	dependencies: MediaFilesRefreshAllTaskDependencies = defaultDependencies,
-): Promise<MediaFilesRefreshAllResult> {
+): Promise<ScanAndEnqueueResult> {
 	return withDomainError(
 		"All media file refreshes failed",
 		async () =>

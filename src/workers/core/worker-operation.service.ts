@@ -1,4 +1,5 @@
 import { workerJobRepository } from "@/repositories/worker.repository";
+import { workerOperationRepository } from "@/repositories/worker-operation.repository";
 import { workerOperationsService } from "./worker-operations.service";
 
 interface WorkerOperationInput {
@@ -23,6 +24,30 @@ async function removeOperationBestEffort(operationId: string): Promise<void> {
 	await workerOperationsService.remove(operationId).catch(() => {
 		// intentionally empty
 	});
+}
+
+/**
+ * Rolls a failed enqueue back: cancels pending jobs, then either removes the
+ * operation or rebuilds its counters from the rows that survived. Both steps
+ * are best-effort so cleanup never masks the original error.
+ *
+ * awaits: sequential — pending jobs must be cancelled before the operation is
+ * repaired, or a poller can still claim a job whose operation is already gone.
+ */
+export async function rollbackOperation(operationId: string, options: { reconcile?: boolean } = {}): Promise<void> {
+	await workerJobRepository.cancelPendingByOperation(operationId).catch(() => {
+		// intentionally empty
+	});
+
+	if (options.reconcile) {
+		await workerOperationRepository.reconcileFromJobs(operationId).catch(() => {
+			// intentionally empty
+		});
+
+		return;
+	}
+
+	await removeOperationBestEffort(operationId);
 }
 
 /**
@@ -66,16 +91,10 @@ export async function enqueueWithOperation<T>(
 
 		return { operationId, result };
 	} catch (error) {
-		if (created) {
-			// A batch enqueue that failed midway may have inserted jobs referencing
-			// the operation we are about to remove — cancel them so nothing is
-			// orphaned (pending forever against a missing operation).
-			// awaits: sequential — pending jobs are cancelled before the operation is removed
-			await workerJobRepository.cancelPendingByOperation(operationId).catch(() => {
-				// intentionally empty
-			});
-			await removeOperationBestEffort(operationId);
-		}
+		// A batch enqueue that failed midway may have inserted jobs referencing
+		// the operation we are about to remove — rollback cancels them first so
+		// nothing is orphaned (pending forever against a missing operation).
+		if (created) await rollbackOperation(operationId);
 
 		throw error;
 	}
