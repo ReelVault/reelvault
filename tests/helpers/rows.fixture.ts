@@ -205,6 +205,10 @@ export async function selectEpisodes(client: TestClient) {
 	return await client.select().from(schema.episodes);
 }
 
+export async function insertMovies(client: TestClient, values: Insertable<typeof schema.movies>): Promise<Array<{ id: string }>> {
+	return await client.insert(schema.movies).values(rowsOf(values)).returning({ id: schema.movies.id });
+}
+
 export async function selectMovies(client: TestClient) {
 	return await client.select().from(schema.movies);
 }
