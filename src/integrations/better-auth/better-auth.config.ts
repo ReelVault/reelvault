@@ -43,9 +43,14 @@ export const auth = betterAuth({
 	baseURL: baseUrl,
 	session: {
 		expiresIn: readSessionLifetimeSeconds(),
+		// Active playback refreshes the session hourly and the short cookie
+		// cache refreshes before it lapses, so a long viewing session never
+		// reaches the browser without a valid cache mid-stream.
+		updateAge: 60 * 60,
 		cookieCache: {
 			enabled: true,
 			maxAge: 5 * 60,
+			refreshCache: true,
 		},
 	},
 	trustedOrigins: (request) => {
