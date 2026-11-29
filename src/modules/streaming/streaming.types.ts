@@ -76,6 +76,8 @@ export interface PlaybackPreferenceOverrides {
  * to the configured defaults in `resolvePlaybackPreferences`. */
 export interface PlaybackPreferencesInput {
 	audioLanguage: string | null;
+	/** How audio language is chosen; an absent value keeps the pinned behavior. */
+	audioLanguageMode?: "pinned" | "profile" | "original" | undefined;
 	subtitleLanguage: string | null;
 	subtitleFallbackLanguages?: string | null | undefined;
 	subtitlesEnabled: boolean;

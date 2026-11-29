@@ -12,6 +12,8 @@ export const SUBTITLE_BACKGROUND_OPTIONS = ["none", "semi", "solid"] as const;
 
 export const HDR_MODE_OPTIONS = ["auto", "toneMapToSdr"] as const;
 
+export const AUDIO_LANGUAGE_MODE_OPTIONS = ["pinned", "profile", "original"] as const;
+
 const codecs = createValueCodecs();
 const booleanCodec = codecs.boolean();
 
@@ -23,6 +25,7 @@ export const PROFILE_PREFERENCE_DEFINITIONS = {
 	autoSkipCredits: booleanCodec,
 	autoSkipRecap: booleanCodec,
 	audioLanguage: codecs.nullableString(),
+	audioLanguageMode: codecs.enum(AUDIO_LANGUAGE_MODE_OPTIONS),
 	subtitleLanguage: codecs.nullableString(),
 	subtitleFallbackLanguages: codecs.nullableString(),
 	mutedNotificationTypes: codecs.string(),

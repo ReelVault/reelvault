@@ -80,6 +80,21 @@ function findCompatibleStream<T extends AudioStream>(
 	return undefined;
 }
 
+/** The explicit session language stays above every mode; each mode then picks its own store. */
+function resolveAudioLanguage(
+	preferences: PlaybackPreferencesInput | null | undefined,
+	overrides: PlaybackPreferenceOverrides,
+	perTitle?: { audioLanguage?: string | null } | null,
+): string | null | undefined {
+	const defaults = serverConfig.profiles.defaultPreferences;
+	const mode = preferences?.audioLanguageMode ?? "pinned";
+
+	if (mode === "profile") return overrides.audioLanguage ?? preferences?.audioLanguage ?? defaults.audioLanguage;
+	if (mode === "original") return overrides.audioLanguage ?? null;
+
+	return overrides.audioLanguage ?? perTitle?.audioLanguage ?? preferences?.audioLanguage ?? defaults.audioLanguage;
+}
+
 export function resolvePlaybackPreferences(
 	preferences: PlaybackPreferencesInput | null | undefined,
 	overrides: PlaybackPreferenceOverrides,
@@ -88,7 +103,7 @@ export function resolvePlaybackPreferences(
 	const defaults = serverConfig.profiles.defaultPreferences;
 
 	return {
-		audioLanguage: overrides.audioLanguage ?? perTitle?.audioLanguage ?? preferences?.audioLanguage ?? defaults.audioLanguage,
+		audioLanguage: resolveAudioLanguage(preferences, overrides, perTitle),
 		subtitleLanguage:
 			overrides.subtitleLanguage ?? perTitle?.subtitleLanguage ?? preferences?.subtitleLanguage ?? defaults.subtitleLanguage,
 		subtitleFallbackLanguages: preferences?.subtitleFallbackLanguages ?? defaults.subtitleFallbackLanguages,

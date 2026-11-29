@@ -11,6 +11,8 @@ export function profileDefaultPreferences(): ProfilePreferenceDefaults {
 		autoSkipCredits: systemSettingsStore.get("profiles.defaultPreferences.autoSkipCredits"),
 		autoSkipRecap: systemSettingsStore.get("profiles.defaultPreferences.autoSkipRecap"),
 		audioLanguage: systemSettingsStore.get("profiles.defaultPreferences.audioLanguage") || null,
+		// Fixed default: an unconfigured profile keeps the per-title pin behavior of earlier releases.
+		audioLanguageMode: "pinned",
 		subtitleLanguage: systemSettingsStore.get("profiles.defaultPreferences.subtitleLanguage") || null,
 		subtitleFallbackLanguages: systemSettingsStore.get("profiles.defaultPreferences.subtitleFallbackLanguages") || null,
 		subtitlesEnabled: systemSettingsStore.get("profiles.defaultPreferences.subtitlesEnabled"),

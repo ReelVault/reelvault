@@ -68,6 +68,45 @@ test("profile preferences store an update and read it back for an authorized pro
 	expect(await get.json()).toMatchObject({ profileId: "profile-1", theme: "dark", audioLanguage: "pl" });
 });
 
+test("the audio language mode survives a save and a read of profile preferences", async () => {
+	signInAsUser1();
+
+	const patch = await app.handle(
+		new Request("http://localhost/profiles/profile-1/preferences", {
+			method: "PATCH",
+			headers: { "content-type": "application/json", authorization: "Bearer test" },
+			body: JSON.stringify({ audioLanguageMode: "original" }),
+		}),
+	);
+	expect(patch.status).toBe(200);
+	expect(((await patch.json()) as { audioLanguageMode: string }).audioLanguageMode).toBe("original");
+
+	const get = await app.handle(
+		new Request("http://localhost/profiles/profile-1/preferences", { headers: { authorization: "Bearer test" } }),
+	);
+
+	expect(get.status).toBe(200);
+	expect(((await get.json()) as { audioLanguageMode: string }).audioLanguageMode).toBe("original");
+});
+
+test("resetting preferences restores the pinned audio language mode", async () => {
+	signInAsUser1();
+	await app.handle(
+		new Request("http://localhost/profiles/profile-1/preferences", {
+			method: "PATCH",
+			headers: { "content-type": "application/json", authorization: "Bearer test" },
+			body: JSON.stringify({ audioLanguageMode: "profile" }),
+		}),
+	);
+
+	const reset = await app.handle(
+		new Request("http://localhost/profiles/profile-1/preferences", { method: "DELETE", headers: { authorization: "Bearer test" } }),
+	);
+
+	expect(reset.status).toBe(200);
+	expect(((await reset.json()) as { audioLanguageMode: string }).audioLanguageMode).toBe("pinned");
+});
+
 test("profile switch returns the unlock token in the body only for native shells", async () => {
 	signInAsUser1();
 	await client()

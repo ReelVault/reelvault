@@ -8,6 +8,13 @@ const streams = [
 	{ index: 2, codecName: "aac", language: null, isDefault: false },
 ];
 
+const basePlaybackPreferences = {
+	audioLanguage: null,
+	subtitleLanguage: null,
+	subtitlesEnabled: true,
+	forcedSubtitlesOnly: false,
+};
+
 const subtitle = (id: string, language: string, overrides: Partial<Subtitle> = {}): Subtitle => ({
 	id,
 	language,
@@ -163,6 +170,44 @@ describe("stream preferences: override precedence", () => {
 				{ audioLanguage: null, subtitleLanguage: null },
 			),
 		).toMatchObject({ audioLanguage: "en", subtitleLanguage: "pl" });
+	});
+
+	test("each audio mode picks its language with and without a saved per-title language", () => {
+		const profile = {
+			...basePlaybackPreferences,
+			audioLanguage: "en",
+		};
+		const perTitle = { audioLanguage: "de" };
+		const resolve = (mode?: "pinned" | "profile" | "original", saved?: { audioLanguage?: string | null } | null) =>
+			resolvePlaybackPreferences({ ...profile, ...(mode ? { audioLanguageMode: mode } : {}) }, {}, saved).audioLanguage;
+
+		expect(resolve()).toBe("en");
+		expect(resolve("pinned")).toBe("en");
+		expect(resolve("pinned", perTitle)).toBe("de");
+		expect(resolve("profile")).toBe("en");
+		expect(resolve("profile", perTitle)).toBe("en");
+		expect(resolve("original")).toBeNull();
+		expect(resolve("original", perTitle)).toBeNull();
+	});
+
+	test("an explicit session language wins in every audio mode", () => {
+		for (const mode of ["pinned", "profile", "original"] as const) {
+			const preferences = { ...basePlaybackPreferences, audioLanguage: "en", audioLanguageMode: mode };
+			expect(resolvePlaybackPreferences(preferences, { audioLanguage: "pl" }, { audioLanguage: "de" }).audioLanguage).toBe("pl");
+		}
+	});
+
+	test("original mode selects the default non-commentary track while an explicit index still wins", () => {
+		const tracks = [
+			{ index: 0, codecName: "aac", language: "pl", isDefault: false, isCommentary: true },
+			{ index: 1, codecName: "aac", language: "de", isDefault: true },
+			{ index: 2, codecName: "aac", language: "en", isDefault: false },
+		];
+		const preferences = { ...basePlaybackPreferences, audioLanguage: "en", audioLanguageMode: "original" as const };
+		const language = resolvePlaybackPreferences(preferences, {}, { audioLanguage: "pl" }).audioLanguage;
+
+		expect(selectPreferredAudioStream(tracks, language)?.index).toBe(1);
+		expect(selectPreferredAudioStream(tracks, language, 2)?.index).toBe(2);
 	});
 
 	test("defaults autoForcedSubtitles to enabled and preferHearingImpaired to disabled", () => {
