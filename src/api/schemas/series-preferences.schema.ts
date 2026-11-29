@@ -1,4 +1,10 @@
-import { MetadataDetailsViewResponseSchema, SmartPlayResponseSchema } from "@reelvault/sdk/common";
+import {
+	CollectionWithRelationsSchema,
+	MetadataDetailsViewResponseSchema,
+	MetadataWithRelationSchema,
+	ProjectedResponseSchema,
+	SmartPlayResponseSchema,
+} from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { metadataWithRelationAndContentRatingSchema } from "./metadata-write-fields.schema";
 
@@ -35,5 +41,8 @@ export const DetailsViewWithSpecialsResponseSchema = t.Composite([
 	t.Object({
 		metadata: metadataWithRelationAndContentRatingSchema,
 		specialsCount: t.Integer(),
+		// Opt-in related sections; omitted from the default response.
+		similar: t.Optional(t.Array(ProjectedResponseSchema(MetadataWithRelationSchema))),
+		collection: t.Optional(t.Union([ProjectedResponseSchema(CollectionWithRelationsSchema), t.Null()])),
 	}),
 ]);

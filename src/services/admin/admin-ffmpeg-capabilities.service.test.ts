@@ -24,7 +24,12 @@ mockModuleWithRealExports("@/integrations/ffmpeg/capabilities/probe.utils", {
 });
 mockModuleWithRealExports("@/integrations/ffprobe/ffprobe.builder", { clearFFProbeCache: () => clears++ });
 
-afterAll(() => restoreModuleMocks());
+afterAll(async () => {
+	restoreModuleMocks();
+	// Re-probe the real binary: the global capability snapshot is process-wide and
+	// other files must not inherit this file's fixture outputs.
+	await initializeFfmpegCapabilities();
+});
 
 beforeEach(async () => {
 	version = "7.1";

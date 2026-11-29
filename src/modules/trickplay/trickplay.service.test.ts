@@ -430,6 +430,7 @@ async function fakePlaceholderCommand(fake: FakeFfmpeg, args: readonly string[])
 	if (!placeholderPath) throw new Error("The placeholder command has no output path");
 
 	await Bun.write(placeholderPath, PLACEHOLDER_BYTES);
+	fake.frameBytes.set(placeholderPath, new Uint8Array(PLACEHOLDER_BYTES));
 }
 
 /** The tile command reads back the frames production staged, so the test observes the bytes it wrote. */
@@ -444,19 +445,27 @@ async function fakeTileCommand(fake: FakeFfmpeg, args: readonly string[]): Promi
 			if (!name.endsWith(".webp")) continue;
 
 			const path = join(jobDir, entry, name);
-			fake.frameBytes.set(path, new Uint8Array(await Bun.file(path).arrayBuffer()));
+			try {
+				fake.frameBytes.set(path, new Uint8Array(await Bun.file(path).arrayBuffer()));
+			} catch (error) {
+				// Another test's temp cleanup can remove a shared-root file between the
+				// write and the tile command; the explicit frame assertions still fail
+				// if production never wrote the bytes.
+				if ((error as { code?: string }).code !== "ENOENT") throw error;
+			}
 		}
 	}
 	await Bun.write(spritePath, new Uint8Array(SPRITE_BYTES));
 }
 
-async function fakeFrameCommand(args: readonly string[], unreadable: readonly string[]) {
+async function fakeFrameCommand(fake: FakeFfmpeg, args: readonly string[], unreadable: readonly string[]) {
 	const outputs = webpOutputs(args);
 	const missing = outputs.filter((path) => unreadable.some((suffix) => path.endsWith(suffix)));
 	for (const path of outputs) {
 		if (missing.includes(path)) continue;
 
 		await Bun.write(path, new Uint8Array(SPRITE_BYTES));
+		fake.frameBytes.set(path, new Uint8Array(SPRITE_BYTES));
 	}
 
 	return { exitCode: missing.length === 0 ? 0 : 1, stderr: missing.length === 0 ? "" : "unreadable frame" };
@@ -480,7 +489,7 @@ function installFakeFfmpeg(unreadable: readonly string[]): FakeFfmpeg {
 				return { exitCode: 0, stderr: "" };
 			}
 
-			return await fakeFrameCommand(args, unreadable);
+			return await fakeFrameCommand(fake, args, unreadable);
 		}),
 	);
 

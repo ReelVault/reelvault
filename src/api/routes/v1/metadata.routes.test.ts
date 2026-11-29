@@ -274,15 +274,20 @@ test("details-view ETags distinguish projected responses", async () => {
 	const titled = await request("?fields=id,title");
 	const identified = await request("?fields=id");
 	const seasonsOnly = await request("?include=seasons");
+	const related = await request("?include=similar,collection");
 
 	expect(titled.status).toBe(200);
 	expect(identified.status).toBe(200);
 	expect(seasonsOnly.status).toBe(200);
+	expect(related.status).toBe(200);
 	expect(titled.headers.get("etag")).not.toBe(identified.headers.get("etag"));
 	expect(titled.headers.get("etag")).not.toBe(seasonsOnly.headers.get("etag"));
 
 	const body = (await titled.json()) as { metadata: Record<string, unknown> };
 	const seasonOnlyBody = (await seasonsOnly.json()) as Record<string, unknown>;
+	const relatedBody = (await related.json()) as { similar: unknown[]; collection: unknown };
 	expect(Object.keys(body.metadata).toSorted()).toEqual(["id", "title"]);
 	expect(Object.keys(seasonOnlyBody).toSorted()).toEqual(["actions", "metadata", "seasons", "specialsCount"]);
+	expect(relatedBody.similar).toEqual([]);
+	expect(relatedBody.collection).toBeNull();
 });
