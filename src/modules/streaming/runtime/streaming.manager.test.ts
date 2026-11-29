@@ -132,3 +132,22 @@ describe("streaming session isolation", () => {
 		expect(streamingManager.getSessionAccess(sessionId)).toBeUndefined();
 	});
 });
+
+describe("streaming manager shutdown", () => {
+	test("cancels a pending switch-release timer", async () => {
+		let released = false;
+		// The control timer proves the wait outlasted the grace delay.
+		const control = new Promise<void>((resolve) => {
+			setTimeout(resolve, 20);
+		});
+		streamingManager.scheduleGraceRelease("session-grace-cancel", 1, async () => {
+			await Promise.resolve();
+			released = true;
+		});
+
+		await streamingManager.shutdown();
+		await control;
+
+		expect(released).toBe(false);
+	});
+});

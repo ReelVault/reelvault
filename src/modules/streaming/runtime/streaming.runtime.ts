@@ -1,5 +1,4 @@
 import { realtimeService } from "@/modules/realtime/realtime.service";
-import { playlistService } from "@/modules/streaming/playlist/playlist.service";
 import { liveSessionsRepository } from "@/repositories/live-sessions.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { toMap } from "@/utils/array.utils";
@@ -71,7 +70,6 @@ export function registerStreamingLifecycle(): void {
 			});
 			realtimeService.sendToProfile(profileId, "playback:session:ended", { sessionId, mediaFileId, reason });
 			realtimeService.dropPlaybackSession(sessionId);
-			playlistService.invalidate(sessionId);
 		},
 	});
 }

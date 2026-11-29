@@ -65,28 +65,41 @@ interface ScanDiff {
 	pathCounts: Map<string, number>;
 	removedAll: string[];
 	changedFiles: string[];
-	unchangedFilePaths: string[];
+	unchangedPaths: Set<string>;
 	existingCountInRoots: number;
 }
 
-/** Diffs the rows of the changed paths against the stats gathered for those paths only. */
-function diffChangedRows(rows: readonly ScanStatRow[], statsByPath: ReadonlyMap<string, ScannedFileEntry>): ScanDiff {
-	const pathCounts = new Map<string, number>();
-	const removedAll: string[] = [];
-	const changedFiles: string[] = [];
-	const unchangedPaths = new Set<string>();
+/** One diff accumulator shared by the full walk and the changed-path scan. */
+interface ScanDiffAccumulator {
+	diff: ScanDiff;
+	rootPrefixes: string[] | undefined;
+}
+
+function createDiffAccumulator(roots?: readonly string[]): ScanDiffAccumulator {
+	return {
+		diff: { pathCounts: new Map(), removedAll: [], changedFiles: [], unchangedPaths: new Set(), existingCountInRoots: 0 },
+		rootPrefixes: roots && roots.length > 0 ? rootPathPrefixes(roots) : undefined,
+	};
+}
+
+/** Adds one page of DB rows to the diff; without roots every row counts as existing. */
+function accumulateDiff(
+	accumulator: ScanDiffAccumulator,
+	rows: readonly ScanStatRow[],
+	statsByPath: ReadonlyMap<string, { size: number; mtimeMs: number }>,
+): void {
+	const { diff, rootPrefixes } = accumulator;
 	for (const row of rows) {
-		pathCounts.set(row.filePath, (pathCounts.get(row.filePath) ?? 0) + 1);
+		if (!rootPrefixes || isPathWithinRoots(row.filePath, rootPrefixes)) diff.existingCountInRoots++;
+		diff.pathCounts.set(row.filePath, (diff.pathCounts.get(row.filePath) ?? 0) + 1);
 		const diskStat = statsByPath.get(row.filePath);
 		if (!diskStat) {
-			removedAll.push(row.filePath);
+			diff.removedAll.push(row.filePath);
 			continue;
 		}
-		if (row.size !== diskStat.size || row.sourceMtimeMs !== diskStat.mtimeMs) changedFiles.push(row.id);
-		else unchangedPaths.add(row.filePath);
+		if (row.size !== diskStat.size || row.sourceMtimeMs !== diskStat.mtimeMs) diff.changedFiles.push(row.id);
+		else diff.unchangedPaths.add(row.filePath);
 	}
-
-	return { pathCounts, removedAll, changedFiles, unchangedFilePaths: [...unchangedPaths], existingCountInRoots: rows.length };
 }
 
 interface ServiceDependencies {
@@ -133,47 +146,20 @@ export class ScannerService {
 		statsByPath: ReadonlyMap<string, { size: number; mtimeMs: number }>,
 		roots: readonly string[],
 		signal?: AbortSignal,
-	): Promise<{
-		pathCounts: Map<string, number>;
-		removedAll: string[];
-		changedFiles: string[];
-		unchangedFilePaths: string[];
-		existingCountInRoots: number;
-	}> {
-		const pathCounts = new Map<string, number>();
-		const removedAll: string[] = [];
-		const changedFiles: string[] = [];
-		const unchangedPaths = new Set<string>();
+	): Promise<ScanDiff> {
 		// The mass-removal ratio must compare candidates with the rows under the
 		// scanned roots, not the whole library: a path-scoped scan of one small
 		// path could otherwise purge it while staying under the library-wide half.
-		const rootPrefixes = rootPathPrefixes(roots);
-		let existingCountInRoots = 0;
+		const accumulator = createDiffAccumulator(roots);
 		await collectKeysetPages({
 			pageSize: SCAN_DB_PAGE_SIZE,
 			beforePage: () => throwIfAborted(signal),
 			fetchPage: (cursor) => this.dependencies.findStatsPage(libraryId, cursor, SCAN_DB_PAGE_SIZE),
-			onPage: (rows) => {
-				for (const row of rows) {
-					if (isPathWithinRoots(row.filePath, rootPrefixes)) existingCountInRoots++;
-					pathCounts.set(row.filePath, (pathCounts.get(row.filePath) ?? 0) + 1);
-					const diskStat = statsByPath.get(row.filePath);
-					if (!diskStat) {
-						removedAll.push(row.filePath);
-						continue;
-					}
-
-					if (row.size !== diskStat.size || row.sourceMtimeMs !== diskStat.mtimeMs) {
-						changedFiles.push(row.id);
-					} else {
-						unchangedPaths.add(row.filePath);
-					}
-				}
-			},
+			onPage: (rows) => accumulateDiff(accumulator, rows, statsByPath),
 			betweenPages: () => sleep(0),
 		});
 
-		return { pathCounts, removedAll, changedFiles, unchangedFilePaths: [...unchangedPaths], existingCountInRoots };
+		return accumulator.diff;
 	}
 
 	async scanPaths(libraryId: string, type: LibraryType, paths?: string[], signal?: AbortSignal): Promise<LibraryScanResult> {
@@ -248,12 +234,14 @@ export class ScannerService {
 				if (ambiguous) return await this.scanPaths(libraryId, type, roots, signal);
 
 				const rows = await this.dependencies.findStatsByPaths(libraryId, effectivePaths);
+				const accumulator = createDiffAccumulator();
+				accumulateDiff(accumulator, rows, statsByPath);
 				return await this.finishScan({
 					libraryId,
 					type,
 					roots,
 					statsByPath,
-					diff: diffChangedRows(rows, statsByPath),
+					diff: accumulator.diff,
 					signal,
 					scanStartedAt,
 					// The untouched rows were seen on the last full scan, so they are
@@ -281,7 +269,7 @@ export class ScannerService {
 		filesOnDiskCount?: number | undefined;
 	}): Promise<LibraryScanResult> {
 		const { libraryId, type, roots, statsByPath, diff, signal, scanStartedAt } = input;
-		const { pathCounts, removedAll, changedFiles, unchangedFilePaths, existingCountInRoots } = diff;
+		const { pathCounts, removedAll, changedFiles, unchangedPaths, existingCountInRoots } = diff;
 		const newFiles = await collectNewFiles(statsByPath.keys(), type, pathCounts);
 
 		const removedCandidates = filterPathsWithinRoots(removedAll, roots);
@@ -354,7 +342,7 @@ export class ScannerService {
 			filePaths: [...statsByPath.keys()],
 			newFilePaths: newFiles,
 			changedMediaFileIds: changedFiles,
-			unchangedFilePaths,
+			unchangedFilePaths: [...unchangedPaths],
 			removedFilePaths,
 		};
 	}

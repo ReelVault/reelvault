@@ -20,7 +20,7 @@ interface FfmpegRunResult {
 }
 
 interface ServiceDependencies {
-	runFfmpeg: (args: string[]) => Promise<FfmpegRunResult>;
+	runFfmpeg: (args: string[], signal?: AbortSignal) => Promise<FfmpegRunResult>;
 	mediaFileExists: (path: string) => Promise<boolean>;
 	subtitlesPath: () => string;
 	getConcurrency: () => number;
@@ -28,7 +28,8 @@ interface ServiceDependencies {
 
 const defaultDependencies: ServiceDependencies = {
 	// A stalled decode on a dead mount must not hold the extraction permit forever.
-	runFfmpeg: (args) => ffMpegService.runToCompletion(args, { timeoutMs: systemResourcesService.scaledTimeoutMs(FFMPEG_TIMEOUT_MS) }),
+	runFfmpeg: (args, signal) =>
+		ffMpegService.runToCompletion(args, { timeoutMs: systemResourcesService.scaledTimeoutMs(FFMPEG_TIMEOUT_MS), signal }),
 	mediaFileExists: (path) => fileExists(path),
 	subtitlesPath: () => serverConfig.paths.subtitles,
 	getConcurrency: () => systemResourcesService.getHeavySubprocessConcurrency(),
@@ -150,7 +151,7 @@ export class SubtitleExtractorService {
 		if (toExtract.length > 0) {
 			let extracted: Map<string, SubtitleExtractionResult>;
 			try {
-				extracted = await this.extractionSemaphore.run(async () => await this.runBatchExtraction(mediaFilePath, toExtract));
+				extracted = await this.extractionSemaphore.run(async () => await this.runBatchExtraction(mediaFilePath, toExtract, signal));
 			} catch (error) {
 				this.logger.error("Error during subtitle extraction", error, { mediaFilePath });
 				extracted = new Map(toExtract.map((track) => [track.subtitleId, failedExtraction(track.subtitleId)]));
@@ -176,6 +177,7 @@ export class SubtitleExtractorService {
 	private async runBatchExtraction(
 		mediaFilePath: string,
 		tracks: readonly SubtitleExtractionTrack[],
+		signal?: AbortSignal,
 	): Promise<Map<string, SubtitleExtractionResult>> {
 		const outputs = tracks.map((track) => {
 			const cacheFilePath = subtitleVttPath(this.dependencies.subtitlesPath(), track.subtitleId);
@@ -192,6 +194,7 @@ export class SubtitleExtractorService {
 					mediaFilePath,
 					outputs.map((output) => ({ streamIndex: output.track.streamIndex, outputFilePath: output.tempFilePath })),
 				),
+				signal,
 			);
 
 			if (runResult.exitCode !== 0) {

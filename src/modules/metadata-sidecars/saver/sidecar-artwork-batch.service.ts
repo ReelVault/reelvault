@@ -49,7 +49,6 @@ export class SidecarArtworkBatch {
 	private readonly maxFiles: number;
 	private readonly flushWindowMs: number;
 	private readonly pending = new Map<SidecarStorageLibrary, PendingGroup>();
-	private readonly targets = new Set<string>();
 	private readonly targetWaits = new Map<string, Promise<void>>();
 	private readonly waiters = new Map<string, Waiter>();
 	private timer: Timer | undefined;
@@ -87,7 +86,6 @@ export class SidecarArtworkBatch {
 			const wait = Promise.withResolvers<void>();
 			this.targetWaits.set(key, wait.promise);
 			this.waiters.set(key, { resolve: wait.resolve, reject: wait.reject });
-			this.targets.add(key);
 			group.mediaFiles.push(file);
 			this.pendingCount++;
 			waits.push(wait.promise);
@@ -111,7 +109,6 @@ export class SidecarArtworkBatch {
 		const run = async (): Promise<void> => {
 			const groups = [...this.pending.values()];
 			this.pending.clear();
-			this.targets.clear();
 			this.pendingCount = 0;
 			if (this.timer !== undefined) {
 				clearTimeout(this.timer);

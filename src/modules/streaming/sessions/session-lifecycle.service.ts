@@ -70,6 +70,8 @@ export interface SessionLifecycleRuntime {
 	setSessionOperation(sessionId: string, operationId: string): void;
 	releaseSessionReservation(sessionId: string): void;
 	discardSession(sessionId: string): Promise<void>;
+	/** Defers teardown of the replaced session so in-flight segment requests can drain. */
+	scheduleGraceRelease(sessionId: string, delayMs: number, release: () => Promise<unknown>): void;
 }
 
 /** The session's boundaries: the stream-init enqueue, the live ffmpeg runtime, the plugin publish and the ffmpeg check. */
@@ -79,11 +81,7 @@ export interface ServiceDependencies {
 	publisher: (event: PlaybackSessionStartedEvent) => void;
 	assertEnvironment: typeof assertFFMpegAvailable;
 	authorizePlayback: typeof pluginPlaybackBus.authorize;
-	/** Defers teardown of the replaced session so in-flight segment requests can drain. */
-	scheduleSwitchRelease: (sessionId: string, delayMs: number, release: () => Promise<unknown>) => void;
 }
-
-const switchLogger = createLogger("SessionLifecycleService");
 
 const defaultDependencies: ServiceDependencies = {
 	enqueueStreamInit: (data, options) => enqueueStreamInit(data, options),
@@ -91,12 +89,6 @@ const defaultDependencies: ServiceDependencies = {
 	publisher: publishSessionStarted,
 	assertEnvironment: assertFFMpegAvailable,
 	authorizePlayback: (context) => pluginPlaybackBus.authorize(context),
-	scheduleSwitchRelease: (sessionId, delayMs, release) => {
-		setTimeout(
-			() => detachCatching(release(), (error) => switchLogger.error("Failed to release replaced playback session", error, { sessionId })),
-			delayMs,
-		);
-	},
 };
 
 export class SessionLifecycleService {
@@ -234,7 +226,7 @@ export class SessionLifecycleService {
 			});
 			created = true;
 			await runtime.waitForPlaylist(replacementId);
-			this.dependencies.scheduleSwitchRelease(sessionId, serverConstants.stream.switchReleaseGraceMs, async () => {
+			runtime.scheduleGraceRelease(sessionId, serverConstants.stream.switchReleaseGraceMs, async () => {
 				await runtime.releaseSession(sessionId, "superseded-by-switch");
 			});
 

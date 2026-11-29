@@ -44,12 +44,4 @@ export class StorageBudgetTracker {
 	isExhausted(): boolean {
 		return Date.now() - this.exhaustedAt < EXHAUSTED_TTL_MS;
 	}
-
-	reset(): void {
-		if (this.timer) clearTimeout(this.timer);
-		this.timer = null;
-		this.skipped = 0;
-		this.exhaustedAt = 0;
-		this.details = {};
-	}
 }

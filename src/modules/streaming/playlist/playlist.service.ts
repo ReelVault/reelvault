@@ -7,7 +7,7 @@ import { type PlaylistFileCache, playlistFileCache } from "./playlist.cache";
 
 interface ServiceDependencies {
 	runtime: Pick<typeof streamingRuntimeService, "keepAlive" | "waitForPlaylist" | "getFilePath" | "getSessionState">;
-	fileCache: Pick<PlaylistFileCache, "read" | "invalidate">;
+	fileCache: Pick<PlaylistFileCache, "read">;
 }
 
 const defaultDependencies: ServiceDependencies = {
@@ -53,10 +53,6 @@ export class PlaylistService {
 		}
 
 		return result.playlist;
-	}
-
-	invalidate(sessionId: string): void {
-		this.dependencies.fileCache.invalidate(sessionId);
 	}
 }
 
