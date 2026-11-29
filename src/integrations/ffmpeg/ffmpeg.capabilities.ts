@@ -107,7 +107,7 @@ export function capabilityFingerprint(probed: FfmpegCapabilities): string {
 		`hwaccels=${sortedNames(probed.hwaccels)}`,
 		`filters=${sortedNames(probed.filters)}`,
 		`detected=${hw.type}:${hw.device ?? "-"}:${hw.h264Encoder}:${hw.hevcEncoder}`,
-		`toneMap=${capabilities.toneMappingMethod}`,
+		`toneMap=${probed.toneMappingMethod}`,
 	].join("|");
 }
 

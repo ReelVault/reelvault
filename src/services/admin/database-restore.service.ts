@@ -2,7 +2,6 @@ import { statfsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { AdminDatabaseRestoreResponse } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
-import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
 import { type BackupManifestInspection, inspectBackupManifest } from "@/services/admin/backup-manifest.utils";
@@ -147,11 +146,6 @@ export class DatabaseRestoreService {
 
 			const stagedPath = `${dbPath}.restore`;
 			await Bun.write(stagedPath, Bun.file(validation.backup.filePath));
-			// The staged copy is promoted over the live database by the detached
-			// helper. Re-apply the file-size-aware mmap to both connections here so
-			// they keep the current sizing until the restart takes over.
-			databaseFactory.refreshMmapSize();
-
 			let preRestore: { fileName: string };
 			try {
 				if (validation.pathRemap.mappings.length > 0) {

@@ -122,5 +122,6 @@ describe("FFmpeg Capabilities & HW Transcoding Abstraction", () => {
 		expect(capabilityFingerprint(capabilities)).toBe(
 			"version=7.1|encoders=h264_nvenc,libx264|hwaccels=cuda,vaapi|filters=scale,zscale|detected=none:-:libx264:libx265|toneMap=zscale",
 		);
+		expect(capabilityFingerprint({ ...capabilities, toneMappingMethod: "none" })).not.toBe(capabilityFingerprint(capabilities));
 	});
 });

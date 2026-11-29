@@ -105,18 +105,4 @@ describe("DatabaseRestoreService.restore", () => {
 
 		expect(await restore(fileName)).toMatchObject({ success: true, manifestStatus: "valid", restoredFrom: fileName });
 	});
-
-	test("refreshes the database mmap after promoting the staged copy", async () => {
-		const fileName = await validBackup();
-		let refreshes = 0;
-		stubs.push(
-			stubMethod(databaseFactory, "refreshMmapSize", () => {
-				refreshes++;
-			}),
-		);
-
-		await restore(fileName);
-
-		expect(refreshes).toBe(1);
-	});
 });

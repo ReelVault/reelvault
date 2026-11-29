@@ -154,10 +154,12 @@ describe("SidecarArtworkBatch", () => {
 		try {
 			const fixture = await seedFixture(root);
 			const batch = batchFor(fixture);
-			for (const file of fixture.files) batch.enqueue(fixture.library, [file]);
+			const waits: Array<Promise<void>> = [];
+			for (const file of fixture.files) waits.push(batch.enqueue(fixture.library, [file]));
 
 			expect(batch.size).toBe(EPISODE_COUNT);
 			await batch.flush();
+			await Promise.all(waits);
 
 			const seriesDirectory = join(root, "show");
 			expect((await readdir(seriesDirectory)).toSorted()).toEqual(["Season 01", "fanart.jpg", "poster.jpg", "tvshow.reelvault.nfo"]);
@@ -178,13 +180,15 @@ describe("SidecarArtworkBatch", () => {
 		try {
 			const fixture = await seedFixture(root);
 			const firstBatch = batchFor(fixture);
-			for (const file of fixture.files) firstBatch.enqueue(fixture.library, [file]);
+			const firstWaits = fixture.files.map((file) => firstBatch.enqueue(fixture.library, [file]));
 			await firstBatch.flush();
+			await Promise.all(firstWaits);
 			const before = await jpegFiles(fixture);
 
 			const secondBatch = batchFor(fixture);
-			for (const file of fixture.files) secondBatch.enqueue(fixture.library, [file]);
+			const secondWaits = fixture.files.map((file) => secondBatch.enqueue(fixture.library, [file]));
 			await secondBatch.flush();
+			await Promise.all(secondWaits);
 
 			expect(await jpegFiles(fixture)).toEqual(before);
 			expect(fixture.encodes()).toBe(IMAGE_COUNT);
@@ -215,11 +219,17 @@ describe("SidecarArtworkBatch", () => {
 				movieId: null,
 				episodeId: null,
 			});
-			batch.enqueue({ ...library, paths: [{ path: root, metadataStorageMode: null }] }, [file(first)]);
-			batch.enqueue({ ...library, paths: [{ path: join(root, "other"), metadataStorageMode: null }] }, [file(failed)]);
-			batch.enqueue({ ...library, paths: [{ path: join(root, "next"), metadataStorageMode: null }] }, [file(last)]);
+			const waits = [
+				batch.enqueue({ ...library, paths: [{ path: root, metadataStorageMode: null }] }, [file(first)]),
+				// The failed group rejects its own waiter; the others must still settle.
+				batch
+					.enqueue({ ...library, paths: [{ path: join(root, "other"), metadataStorageMode: null }] }, [file(failed)])
+					.catch(() => undefined),
+				batch.enqueue({ ...library, paths: [{ path: join(root, "next"), metadataStorageMode: null }] }, [file(last)]),
+			];
 
 			await batch.flush();
+			await Promise.all(waits);
 
 			expect(await readFile(first, "utf8")).toBe(`jpeg-${first}`);
 			expect(await readFile(last, "utf8")).toBe(`jpeg-${last}`);
@@ -228,4 +238,33 @@ describe("SidecarArtworkBatch", () => {
 			await removeTree(root);
 		}
 	});
+});
+
+test("resolves the enqueue promise only after the batch has written the file", async () => {
+	let written = false;
+	const batch = new SidecarArtworkBatch({
+		save: () => {
+			written = true;
+
+			return Promise.resolve();
+		},
+		flushWindowMs: 60_000,
+	});
+	let settled = false;
+	const wait = batch.enqueue({ metadataStorageMode: "sidecar" as const, paths: [] }, [
+		{ filePath: "/tmp/never-written.mkv", metadataId: "series-1", movieId: null, episodeId: "episode-1" },
+	]);
+
+	const settledPromise = wait.then(() => {
+		settled = true;
+	});
+	expect(settled).toBe(false);
+	expect(written).toBe(false);
+
+	await batch.flush();
+	await wait;
+	await settledPromise;
+
+	expect(written).toBe(true);
+	expect(settled).toBe(true);
 });

@@ -94,7 +94,7 @@ test("fields project only metadata, leaving the other sections full", async () =
 	expect(view.mediaFiles[0]?.fileName).toBe("e1.mkv");
 });
 
-test("a similar-only TV view omits seasons and media files and skips their reads", async () => {
+test("a similar-only TV view omits seasons and media files but keeps playable actions", async () => {
 	db.reset();
 	const full = await getDetailsView("meta-series", "profile-1", actionContext);
 	const fullStatements = db.statements();
@@ -105,6 +105,7 @@ test("a similar-only TV view omits seasons and media files and skips their reads
 	expect(Object.keys(view)).toEqual(["metadata", "specialsCount", "similar", "actions"]);
 	expect(view.specialsCount).toBe(full.specialsCount);
 	expect((view as unknown as { similar: unknown[] }).similar).toEqual([]);
+	expect(view.actions?.play?.allowed).toBe(true);
 	expect(db.statements()).toBeLessThan(fullStatements);
 });
 

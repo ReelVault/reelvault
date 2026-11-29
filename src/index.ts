@@ -320,6 +320,17 @@ const shutdownSteps: ShutdownStep[] = [
 		run: () => workerService.shutdown(),
 		timeoutMs: SHUTDOWN_WORKERS_STEP_MS,
 	},
+	// Ingest completions queue sidecar artwork in a short batch; flush it after
+	// the workers stop, before the process can exit with files still queued.
+	{
+		name: "sidecar-artwork",
+		message: "Flushing sidecar artwork...",
+		run: async () => {
+			const { flushSidecarArtworkBatch } = await import("./workers/definitions/media/media-file-ingest/dependencies.utils");
+			await flushSidecarArtworkBatch();
+		},
+		timeoutMs: SHUTDOWN_FAST_STEP_MS,
+	},
 	// Retention sweeps query the database, so they stop before it closes.
 	{
 		name: "download-sweeps",

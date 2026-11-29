@@ -45,11 +45,7 @@ export const defaultDependencies: MediaFileIngestTaskDependencies = {
 	createMediaFile: (data) => mediaRepository.createWithStreams(data),
 	importSidecarSubtitles: (mediaFileId, videoFilePath) => importSidecarSubtitles(mediaFileId, videoFilePath),
 	findMediaByPaths: (libraryId, filePaths) => mediaRepository.findByLibraryAndPaths({ libraryId, filePaths }),
-	saveSidecars: (library, mediaFiles) => {
-		sidecarArtworkBatch.enqueue(library, mediaFiles);
-
-		return Promise.resolve();
-	},
+	saveSidecars: (library, mediaFiles) => sidecarArtworkBatch.enqueue(library, mediaFiles),
 	emitMediaDiscovered: (input) => pluginEventBus.emit("media.file.discovered", input),
 	emitMediaIdentified: (input) => pluginEventBus.emit("media.file.identified", input),
 	readIngestProgress: (mediaFileId) => mediaRepository.findIngestProgress(mediaFileId),

@@ -15,6 +15,11 @@ interface PendingGroup {
 	readonly mediaFiles: SidecarStorageMediaFile[];
 }
 
+interface Waiter {
+	resolve(): void;
+	reject(error: unknown): void;
+}
+
 export interface SidecarArtworkBatchOptions {
 	readonly save: SaveLibraryMedia;
 	readonly maxFiles?: number | undefined;
@@ -34,6 +39,9 @@ function artworkTargetKey(file: SidecarStorageMediaFile): string {
  * poster/backdrop exports across the whole batch; without it every ingest task
  * saves one file and only the export-stamp cache stands between a full scan and
  * tens of thousands of repeated stats and re-encodes.
+ *
+ * `enqueue` resolves only after the batch has written the file's artwork, so the
+ * caller's `markSidecarWritten` never runs ahead of the file write.
  */
 export class SidecarArtworkBatch {
 	private readonly logger = createLogger("SidecarArtworkBatch");
@@ -42,6 +50,8 @@ export class SidecarArtworkBatch {
 	private readonly flushWindowMs: number;
 	private readonly pending = new Map<SidecarStorageLibrary, PendingGroup>();
 	private readonly targets = new Set<string>();
+	private readonly targetWaits = new Map<string, Promise<void>>();
+	private readonly waiters = new Map<string, Waiter>();
 	private timer: Timer | undefined;
 	private flushing: Promise<void> | undefined;
 	private pendingCount = 0;
@@ -56,8 +66,8 @@ export class SidecarArtworkBatch {
 		return this.pendingCount;
 	}
 
-	/** Queues one file's sidecars without waiting for the disk write. */
-	enqueue(library: SidecarStorageLibrary, mediaFiles: readonly SidecarStorageMediaFile[]): void {
+	/** Queues one file's sidecars and resolves after the batch writes them. */
+	async enqueue(library: SidecarStorageLibrary, mediaFiles: readonly SidecarStorageMediaFile[]): Promise<void> {
 		if (mediaFiles.length === 0) return;
 
 		let group = this.pending.get(library);
@@ -65,24 +75,34 @@ export class SidecarArtworkBatch {
 			group = { library, mediaFiles: [] };
 			this.pending.set(library, group);
 		}
+		const waits: Array<Promise<void>> = [];
 		for (const file of mediaFiles) {
 			const key = artworkTargetKey(file);
-			if (this.targets.has(key)) continue;
+			const existing = this.targetWaits.get(key);
+			if (existing) {
+				waits.push(existing);
+				continue;
+			}
 
+			const wait = Promise.withResolvers<void>();
+			this.targetWaits.set(key, wait.promise);
+			this.waiters.set(key, { resolve: wait.resolve, reject: wait.reject });
 			this.targets.add(key);
 			group.mediaFiles.push(file);
 			this.pendingCount++;
+			waits.push(wait.promise);
 		}
 		if (this.pendingCount === 0) return;
 
-		if (this.timer === undefined) {
-			this.timer = setTimeout(() => detach(this.flush()), this.flushWindowMs);
-			this.timer.unref();
-		}
+		// Keep the timer referenced: a caller awaiting the batch must not let the
+		// event loop exit before the write it depends on.
+		this.timer ??= setTimeout(() => detach(this.flush()), this.flushWindowMs);
 		if (this.pendingCount >= this.maxFiles) detach(this.flush());
+
+		await Promise.all(waits);
 	}
 
-	/** Writes every queued group once; a failing group cannot drop the others. */
+	/** Writes every queued group once; a failing group rejects only its own waiters. */
 	async flush(): Promise<void> {
 		// Serialize flushes so a timer and an explicit shutdown never write the
 		// same target from two snapshots at once.
@@ -99,13 +119,16 @@ export class SidecarArtworkBatch {
 			}
 
 			for (const group of groups) {
+				const keys = group.mediaFiles.map(artworkTargetKey);
 				try {
 					await this.save(group.library, group.mediaFiles);
+					for (const key of keys) this.settle(key, undefined);
 				} catch (error) {
 					this.logger.warn("Sidecar artwork batch write failed", {
 						fileCount: group.mediaFiles.length,
 						error: errorMessage(error),
 					});
+					for (const key of keys) this.settle(key, error);
 				}
 			}
 		};
@@ -117,5 +140,14 @@ export class SidecarArtworkBatch {
 		} finally {
 			this.flushing = undefined;
 		}
+	}
+
+	private settle(key: string, error: unknown): void {
+		const waiter = this.waiters.get(key);
+		this.waiters.delete(key);
+		this.targetWaits.delete(key);
+		if (!waiter) return;
+		if (error === undefined) waiter.resolve();
+		else waiter.reject(error);
 	}
 }

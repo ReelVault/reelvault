@@ -456,7 +456,9 @@ export async function getDetailsView(
 		const wantUserState = wants("userState");
 		const wantSmartPlay = wants("smartPlay");
 		// Seasons carry episode media files, so a season read also needs the file rows.
-		const wantFiles = wants("mediaFiles") || wants("seasons") || wantUserState || wantSmartPlay;
+		// Actions are computed from the files even when the section is omitted:
+		// `play`/`download` must not report "no files" for a playable title.
+		const wantFiles = actionContext !== undefined || wants("mediaFiles") || wants("seasons") || wantUserState || wantSmartPlay;
 		const wantSeasons = wants("seasons") || wantSmartPlay;
 		const fields = parseFields({ fields: query?.fields });
 
