@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { DAY } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearRecommendationFeatureStats } from "@/repositories/discover-recommendations.reader";
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../tests/helpers/media.fixture";
@@ -45,7 +46,7 @@ async function watch(mediaFileId: string, times: number): Promise<void> {
 			profileId: "profile-2",
 			durationWatched: 120,
 			isFullWatch: false,
-			watchedAt: now,
+			watchedAt: new Date(now.getTime() - i * DAY),
 			createdAt: now,
 			updatedAt: now,
 		});

@@ -58,7 +58,7 @@ describe("database connection pragmas", () => {
 
 		// One row per analyzed index in the migrated schema (FTS shadow tables included).
 		const stats = factory.sqlite.query("SELECT count(*) AS count FROM sqlite_stat1").get() as Record<string, unknown> | null;
-		expect(stats?.count).toBe(16);
+		expect(stats?.count).toBe(17);
 		expect(pragmaValue(factory, "analysis_limit")).toBe(0);
 	});
 });

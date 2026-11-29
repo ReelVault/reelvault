@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "abbf63b8-bc18-4d19-8a3a-ecfacbad2fd9",
+	"id": "3408bac3-1dfc-4016-bb3a-65f577365130",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -10749,6 +10749,28 @@
 			"where": null,
 			"origin": "manual",
 			"name": "history_watched_at_idx",
+			"entityType": "indexes",
+			"table": "watched_history"
+		},
+		{
+			"columns": [
+				{
+					"value": "profile_id",
+					"isExpression": false
+				},
+				{
+					"value": "media_file_id",
+					"isExpression": false
+				},
+				{
+					"value": "date(\"watched_at\", 'unixepoch')",
+					"isExpression": true
+				}
+			],
+			"isUnique": true,
+			"where": "\"watched_history\".\"media_file_id\" IS NOT NULL",
+			"origin": "manual",
+			"name": "history_profile_media_day_uidx",
 			"entityType": "indexes",
 			"table": "watched_history"
 		},

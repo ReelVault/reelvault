@@ -307,17 +307,24 @@ test("records a manual viewing with the date and audits the durable row", async 
 	expect(JSON.parse(audit[0]?.afterJson ?? "null")).toMatchObject({ metadataId: "movie-a", watchedAt });
 });
 
-test("repeating a viewing on the same day and media file adds no row", async () => {
+test("concurrent identical manual viewings add one row and one audit entry", async () => {
 	signIn();
 	const body = { mediaFileId: movieFile, watchedAt: "2025-07-04T12:00:00.000Z" };
 
-	const first = await write("POST", "/v1/metadata/movie-a/history", body);
-	const second = await write("POST", "/v1/metadata/movie-a/history", body);
+	const results = await Promise.all([
+		write("POST", "/v1/metadata/movie-a/history", body),
+		write("POST", "/v1/metadata/movie-a/history", body),
+	]);
+	await Bun.sleep(0);
 	const rows = await selectWatchedHistory(client());
+	const audit = await selectAdminAuditLogs(client());
 
-	expect(first.body.success).toBe(true);
-	expect(second.body.success).toBe(true);
+	expect(results).toEqual([
+		{ status: 200, body: { success: true } },
+		{ status: 200, body: { success: true } },
+	]);
 	expect(rows.filter((row) => row.watchedAt.toISOString().startsWith("2025-07-04"))).toHaveLength(1);
+	expect(audit).toHaveLength(1);
 });
 
 test("records a manual viewing by episode alone on a series", async () => {

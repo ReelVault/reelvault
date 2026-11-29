@@ -120,9 +120,9 @@ test("catalog and history counts come from the seeded rows, without their paths"
 		.returning({ id: schema.profiles.id });
 	if (!profile) throw new Error("Expected the seeded profile");
 	await insertWatchedHistory(client, [
-		{ mediaFileId, profileId: profile.id, watchedAt: new Date(NOW - 3 * HOUR) },
-		{ mediaFileId, profileId: profile.id, watchedAt: new Date(NOW - 2 * HOUR) },
-		{ mediaFileId, profileId: profile.id, watchedAt: new Date(NOW - HOUR) },
+		{ mediaFileId, profileId: profile.id, watchedAt: new Date(NOW - 3 * DAY) },
+		{ mediaFileId, profileId: profile.id, watchedAt: new Date(NOW - 2 * DAY) },
+		{ mediaFileId, profileId: profile.id, watchedAt: new Date(NOW - DAY) },
 	]);
 	const service = createPreMajorChecklistService({
 		listBackups: async () => [{ createdAt: new Date(NOW - HOUR).toISOString(), manifestStatus: "valid" }],

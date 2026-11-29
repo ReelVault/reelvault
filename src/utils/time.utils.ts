@@ -34,6 +34,12 @@ export function parseDateRangeBound(value: string, bound: "from" | "to"): Date {
 	return new Date(value);
 }
 
+/** The UTC day containing a timestamp, as a half-open `[start, end)` range. */
+export function utcDayBounds(date: Date): { start: Date; end: Date } {
+	const start = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+	return { start: new Date(start), end: new Date(start + DAY) };
+}
+
 /** Rejects an inverted date window before either bound reaches SQL. */
 export function assertDateRange(from: string | undefined, to: string | undefined, fromField = "from", toField = "to"): void {
 	if (from && to && parseDateBound(from, fromField).getTime() > parseDateBound(to, toField).getTime()) {

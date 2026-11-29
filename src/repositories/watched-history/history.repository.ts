@@ -1,9 +1,10 @@
 import type { CreateWatchedHistory } from "@reelvault/sdk/common";
-import { and, eq, lt } from "drizzle-orm";
+import { and, eq, gte, lt } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { DomainError } from "@/utils/domain.errors";
+import { utcDayBounds } from "@/utils/time.utils";
 import { watchedHistory } from "./shared.schema";
 
 /** Total history rows, as a bounded SQL count for the pre-major report. */
@@ -50,12 +51,42 @@ export interface ViewingRecord {
 	watchedAt: Date;
 }
 
-/** Records a viewing at an explicit time, returning its id for the audit entry. */
-export async function recordViewing(values: ViewingRecord): Promise<string> {
-	const [created] = await watchedHistory.insertReturning({ values });
-	if (!created) throw new DomainError("internal", "Watched history insert returned no row");
+export interface RecordedViewing {
+	id: string;
+	created: boolean;
+}
 
-	return created.id;
+/**
+ * Records a viewing at an explicit time. The partial unique index on
+ * (profile, file, UTC day) settles concurrent duplicates: the loser gets the
+ * existing row back instead of a second insert.
+ */
+export async function recordViewing(values: ViewingRecord, tx?: DatabaseTransaction): Promise<RecordedViewing> {
+	const client = databaseFactory.getClient({ tx });
+	const [created] = await client
+		.insert(schema.watchedHistory)
+		.values(values)
+		.onConflictDoNothing()
+		.returning({ id: schema.watchedHistory.id });
+	if (created) return { id: created.id, created: true };
+
+	const { start, end } = utcDayBounds(values.watchedAt);
+	const [existing] = await client
+		.select({ id: schema.watchedHistory.id })
+		.from(schema.watchedHistory)
+		.where(
+			and(
+				eq(schema.watchedHistory.profileId, values.profileId),
+				eq(schema.watchedHistory.mediaFileId, values.mediaFileId),
+				gte(schema.watchedHistory.watchedAt, start),
+				lt(schema.watchedHistory.watchedAt, end),
+			),
+		)
+		.limit(1);
+	if (!existing)
+		throw new DomainError("internal", "Watched history insert conflicted without a row", { code: "history.entry.conflict_without_row" });
+
+	return { id: existing.id, created: false };
 }
 
 /** Deletes one of the profile's own viewing rows. */

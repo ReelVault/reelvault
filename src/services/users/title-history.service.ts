@@ -1,12 +1,7 @@
-import { DAY } from "@/config/server/server.constants";
 import { createPageResponse, type PageResponseWithHasMore, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { unitOfWorkRepository } from "@/repositories/unit-of-work.repository";
 import { findTitleHistoryPage, type TitleHistoryEntry } from "@/repositories/watched-history/history-export.reader";
-import {
-	findMediaFileForTitle,
-	findViewingForTitle,
-	hasViewingOnDay,
-	titleExists,
-} from "@/repositories/watched-history/title-history.reader";
+import { findMediaFileForTitle, findViewingForTitle, titleExists } from "@/repositories/watched-history/title-history.reader";
 import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
@@ -75,12 +70,6 @@ function watchedDate(value: string | undefined): Date {
 	}
 
 	return date;
-}
-
-/** Idempotency is per UTC day: a date-only entry and a timestamp on that day are the same viewing. */
-function dayBounds(date: Date): { start: Date; end: Date } {
-	const start = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
-	return { start: new Date(start), end: new Date(start + DAY) };
 }
 
 interface TitleHistoryService extends SafeExecuteContext {
@@ -152,27 +141,31 @@ export const titleHistoryService: TitleHistoryService = {
 				});
 			}
 
-			const { start, end } = dayBounds(watchedAt);
-			if (await hasViewingOnDay(profileId, mediaFile.id, start, end)) return { success: true };
-
-			const historyId = await watchedHistoryRepository.recordViewing({
-				profileId,
-				mediaFileId: mediaFile.id,
-				durationWatched: mediaFile.duration ?? 0,
-				isFullWatch: true,
-				watchedAt,
-			});
-			recordAuditSafe(
-				{
-					action: "create",
-					resourceType: "watched_history",
-					resourceId: historyId,
-					after: { metadataId, profileId, mediaFileId: mediaFile.id, watchedAt: watchedAt.toISOString(), isFullWatch: true },
-					context,
-				},
-				titleHistoryService.logger,
+			const recorded = await unitOfWorkRepository.run((tx) =>
+				watchedHistoryRepository.recordViewing(
+					{
+						profileId,
+						mediaFileId: mediaFile.id,
+						durationWatched: mediaFile.duration ?? 0,
+						isFullWatch: true,
+						watchedAt,
+					},
+					tx,
+				),
 			);
-			invalidateProfileCaches(profileId);
+			if (recorded.created) {
+				recordAuditSafe(
+					{
+						action: "create",
+						resourceType: "watched_history",
+						resourceId: recorded.id,
+						after: { metadataId, profileId, mediaFileId: mediaFile.id, watchedAt: watchedAt.toISOString(), isFullWatch: true },
+						context,
+					},
+					titleHistoryService.logger,
+				);
+				invalidateProfileCaches(profileId);
+			}
 
 			return { success: true };
 		});

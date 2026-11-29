@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, lt } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 
@@ -43,25 +43,6 @@ export async function findMediaFileForTitle(
 		.limit(1);
 
 	return row;
-}
-
-/** Whether this profile already viewed this file on the given UTC day. */
-export async function hasViewingOnDay(profileId: string, mediaFileId: string, start: Date, end: Date): Promise<boolean> {
-	const [row] = await databaseFactory
-		.getClient()
-		.select({ id: schema.watchedHistory.id })
-		.from(schema.watchedHistory)
-		.where(
-			and(
-				eq(schema.watchedHistory.profileId, profileId),
-				eq(schema.watchedHistory.mediaFileId, mediaFileId),
-				gte(schema.watchedHistory.watchedAt, start),
-				lt(schema.watchedHistory.watchedAt, end),
-			),
-		)
-		.limit(1);
-
-	return row !== undefined;
 }
 
 /** A viewing row owned by the profile and attached to this title, for scoped removal. */

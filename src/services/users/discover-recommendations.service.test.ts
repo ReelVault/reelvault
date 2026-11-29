@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { DAY } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearRecommendationFeatureStats } from "@/repositories/discover-recommendations.reader";
 import {
@@ -1161,11 +1162,14 @@ async function seedEpisodeFiles(client: TestClient, show: WatchedShow, libraryId
 }
 
 async function seedWatchRows(client: TestClient, show: WatchedShow, fileIds: readonly string[], nowMs: number): Promise<void> {
-	const watchedAt = shifted(show.lastWatched, WATCH_MAX, nowMs);
+	const latest = shifted(show.lastWatched, WATCH_MAX, nowMs);
 	for (let index = 0; index < show.watchRows; index += 1) {
 		const fileId = fileIds[index % show.watched];
 		if (!fileId) throw new Error("Expected a watched media file");
 
+		// The unique (profile, file, UTC day) index puts repeat viewings on later days.
+		const repeat = Math.floor(index / show.watched);
+		const watchedAt = new Date(latest.getTime() - repeat * DAY);
 		await insertWatchedHistory(client, {
 			id: crypto.randomUUID(),
 			mediaFileId: fileId,
@@ -1184,8 +1188,8 @@ async function seedWatchRows(client: TestClient, show: WatchedShow, fileIds: rea
 			profileId: PROFILE_ID,
 			metadataId: show.titleId,
 			rating: show.rating,
-			createdAt: watchedAt,
-			updatedAt: watchedAt,
+			createdAt: latest,
+			updatedAt: latest,
 		});
 	}
 }

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, integer, sqliteTable } from "drizzle-orm/sqlite-core";
+import { check, index, integer, sqliteTable, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { idColumn, tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { mediaFiles } from "./media-files.schema";
 import { profiles } from "./profiles.schema";
@@ -27,6 +27,11 @@ export const watchedHistory = sqliteTable(
 		index("history_media_file_idx").on(t.mediaFileId),
 		// global analytics filter only by watchedAt
 		index("history_watched_at_idx").on(t.watchedAt),
+		// `watched_at` is a Unix timestamp in seconds. One viewing per profile,
+		// file and UTC day makes manual entry idempotent under concurrent requests.
+		uniqueIndex("history_profile_media_day_uidx")
+			.on(t.profileId, t.mediaFileId, sql`date(${t.watchedAt}, 'unixepoch')`)
+			.where(sql`${t.mediaFileId} IS NOT NULL`),
 		check("history_duration_check", sql`${t.durationWatched} IS NULL OR ${t.durationWatched} >= 0`),
 	],
 );

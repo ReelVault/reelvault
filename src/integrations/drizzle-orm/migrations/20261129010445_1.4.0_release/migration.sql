@@ -54,4 +54,5 @@ CREATE INDEX `playback_events_created_idx` ON `playback_events` (`created_at`);-
 CREATE UNIQUE INDEX `playback_events_session_terminal_uidx` ON `playback_events` (`session_id`) WHERE "playback_events"."event_kind" in ('stop', 'complete');--> statement-breakpoint
 CREATE INDEX `playback_progress_profile_completed_media_idx` ON `playback_progress` (`profile_id`,`completed`,`media_file_id`);--> statement-breakpoint
 CREATE INDEX `subtitles_language_media_file_idx` ON `subtitles` (`language`,`media_file_id`);--> statement-breakpoint
-CREATE INDEX `user_ratings_metadata_profile_rating_idx` ON `user_ratings` (`metadata_id`,`profile_id`,`rating`);
+CREATE INDEX `user_ratings_metadata_profile_rating_idx` ON `user_ratings` (`metadata_id`,`profile_id`,`rating`);--> statement-breakpoint
+CREATE UNIQUE INDEX `history_profile_media_day_uidx` ON `watched_history` (`profile_id`,`media_file_id`,date("watched_at", 'unixepoch')) WHERE "watched_history"."media_file_id" IS NOT NULL;
