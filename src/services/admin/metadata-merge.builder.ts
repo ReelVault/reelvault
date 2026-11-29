@@ -1,0 +1,423 @@
+// awaits: sequential-file — each read narrows the rows the next read needs before the plan is built
+import { planTvShowMerge } from "@/repositories/metadata-merge.repository";
+import {
+	type CollectionRow,
+	countHistoryByMediaFiles,
+	countProgressByMediaFiles,
+	type ExternalIdRow,
+	findCollectionsByMetadata,
+	findEpisodesBySeasons,
+	findExternalIdsByMetadata,
+	findMediaFilesByMetadata,
+	findMetadataByIds,
+	findMoviesByMetadata,
+	findProviderLinksByMetadata,
+	findProviderRatingsByMetadata,
+	findSeasonsByMetadata,
+	findUserRatingsByMetadata,
+	findWatchlistByMetadata,
+	type MergeEpisode,
+	type MetadataSummary,
+	type ProfileMetadataRow,
+	type ProviderLinkRow,
+	type ProviderRatingRow,
+	type UserRatingRow,
+} from "@/repositories/metadata-merge-split.repository";
+import { DomainError } from "@/utils/domain.errors";
+import {
+	EMPTY_MERGE_COUNTS,
+	MERGE_MAX_SOURCES,
+	type MergeData,
+	type MergePlan,
+	type MetadataMergeInput,
+	type PartitionInput,
+	type PlanContext,
+	type SourcePlan,
+	type TvSourcePlan,
+	type WorkingState,
+} from "./metadata-merge.types";
+
+function assertValidInput(input: MetadataMergeInput): void {
+	if (input.sourceIds.length === 0) {
+		throw new DomainError("validation", "Merge needs at least one source", { code: "metadata.merge.no_sources" });
+	}
+	if (input.sourceIds.length > MERGE_MAX_SOURCES) {
+		throw new DomainError("validation", `Merge accepts at most ${MERGE_MAX_SOURCES} sources`, {
+			code: "metadata.merge.too_many_sources",
+			params: { limit: MERGE_MAX_SOURCES },
+		});
+	}
+	if (input.sourceIds.includes(input.targetId)) {
+		throw new DomainError("validation", "Target cannot be its own source", {
+			code: "metadata.merge.same_id",
+			params: { metadataId: input.targetId },
+		});
+	}
+	if (new Set(input.sourceIds).size !== input.sourceIds.length) {
+		throw new DomainError("validation", "The same source was listed twice", { code: "metadata.merge.duplicate_source" });
+	}
+}
+
+async function loadData(ids: readonly string[]): Promise<MergeData> {
+	const metadata = await findMetadataByIds(ids);
+	const mediaFiles = await findMediaFilesByMetadata(ids);
+	const seasons = await findSeasonsByMetadata(ids);
+	const episodes = await findEpisodesBySeasons(seasons.map((season) => season.id));
+	const movies = await findMoviesByMetadata(ids);
+	const externalIds = await findExternalIdsByMetadata(ids);
+	const providerLinks = await findProviderLinksByMetadata(ids);
+	const collections = await findCollectionsByMetadata(ids);
+	const providerRatings = await findProviderRatingsByMetadata(ids);
+	const watchlist = await findWatchlistByMetadata(ids);
+	const userRatings = await findUserRatingsByMetadata(ids);
+	const progress = await countProgressByMediaFiles(mediaFiles.map((file) => file.id));
+	const history = await countHistoryByMediaFiles(mediaFiles.map((file) => file.id));
+
+	return {
+		metadata,
+		mediaFiles,
+		seasons,
+		episodes,
+		movies,
+		externalIds,
+		providerLinks,
+		collections,
+		providerRatings,
+		watchlist,
+		userRatings,
+		progress,
+		history,
+	};
+}
+
+function assertTargetsAreValid(
+	target: MetadataSummary | undefined,
+	sourceIds: string[],
+	metadata: MetadataSummary[],
+): asserts target is MetadataSummary {
+	if (!target) {
+		throw new DomainError("not_found", "Target metadata not found", { code: "metadata.merge.foreign_target" });
+	}
+	for (const sourceId of sourceIds) {
+		const source = metadata.find((item) => item.id === sourceId);
+		if (!source) {
+			throw new DomainError("not_found", `Source metadata not found: ${sourceId}`, {
+				code: "metadata.merge.foreign_source",
+				params: { metadataId: sourceId },
+			});
+		}
+		if (source.type !== target.type) {
+			throw new DomainError("validation", "Cannot merge titles of different types", {
+				code: "metadata.merge.type_mismatch",
+				params: { metadataId: sourceId, type: target.type },
+			});
+		}
+	}
+}
+
+function episodeIdentity(episode: { episodeType: string; episodeNumber: number }): string {
+	return `${episode.episodeType}:${episode.episodeNumber}`;
+}
+
+function episodesConflict(source: MergeEpisode, target: MergeEpisode): boolean {
+	if (source.title !== null && target.title !== null && source.title !== target.title) return true;
+	if (source.airDate !== null && target.airDate !== null && source.airDate !== target.airDate) return true;
+
+	return false;
+}
+
+function assertNoEpisodeConflicts(
+	sourceId: string,
+	sourceSeasons: MergeData["seasons"],
+	targetSeasons: MergeData["seasons"],
+	episodes: MergeEpisode[],
+): void {
+	const targetSeasonsById = new Map(targetSeasons.map((season) => [season.id, season.seasonNumber]));
+	const targetBySlot = new Map<string, MergeEpisode>();
+	for (const episode of episodes) {
+		const seasonNumber = targetSeasonsById.get(episode.seasonId);
+		if (seasonNumber === undefined) continue;
+		targetBySlot.set(`${seasonNumber}:${episodeIdentity(episode)}`, episode);
+	}
+	const sourceSeasonsById = new Map(sourceSeasons.map((season) => [season.id, season.seasonNumber]));
+	for (const episode of episodes) {
+		const seasonNumber = sourceSeasonsById.get(episode.seasonId);
+		if (seasonNumber === undefined) continue;
+		const match = targetBySlot.get(`${seasonNumber}:${episodeIdentity(episode)}`);
+		if (match && episodesConflict(episode, match)) {
+			throw new DomainError("conflict", "Two titles hold different episodes at the same number", {
+				code: "metadata.merge.episode_conflict",
+				params: { sourceId, seasonNumber: String(seasonNumber), episodeNumber: String(episode.episodeNumber) },
+			});
+		}
+	}
+}
+
+function groupEpisodes(seasonIds: Iterable<string>, episodesBySeason: Map<string, MergeEpisode[]>): Map<string, MergeEpisode[]> {
+	const groups = new Map<string, MergeEpisode[]>();
+	for (const seasonId of seasonIds) groups.set(seasonId, [...(episodesBySeason.get(seasonId) ?? [])]);
+
+	return groups;
+}
+
+function planTvShows(target: MetadataSummary, sourceId: string, ctx: PlanContext): TvSourcePlan | null {
+	if (target.type !== "tv_show") return null;
+
+	const { data, working } = ctx;
+	const sourceSeasons = working.seasons.get(sourceId) ?? [];
+	const targetSeasons = working.seasons.get(target.id) ?? [];
+	const targetSeasonIds = new Set(targetSeasons.map((season) => season.id));
+	assertNoEpisodeConflicts(sourceId, sourceSeasons, targetSeasons, data.episodes);
+
+	const plan = planTvShowMerge(
+		sourceSeasons,
+		targetSeasons,
+		groupEpisodes(
+			sourceSeasons.map((season) => season.id),
+			working.episodesBySeason,
+		),
+		groupEpisodes(targetSeasonIds, working.episodesBySeason),
+	);
+	updateWorkingState(sourceId, target.id, plan, data, working);
+	ctx.counts.episodesDeduplicated += plan.deleteEpisodeIds.length;
+	for (const episodeIds of plan.movesByTargetSeason.values()) ctx.counts.episodesTransferred += episodeIds.length;
+	ctx.counts.seasonsTransferred += plan.transferSeasonIds.length;
+	for (const seasonId of plan.transferSeasonIds) ctx.counts.episodesTransferred += (working.episodesBySeason.get(seasonId) ?? []).length;
+
+	return {
+		repoints: [...plan.mediaFileRepoints].map(([targetEpisodeId, sourceEpisodeIds]) => ({ targetEpisodeId, sourceEpisodeIds })),
+		movesByTargetSeason: plan.movesByTargetSeason,
+		transferSeasonIds: plan.transferSeasonIds,
+		deleteEpisodeIds: plan.deleteEpisodeIds,
+		deleteSeasonIds: plan.deleteSeasonIds,
+	};
+}
+
+function updateWorkingState(
+	sourceId: string,
+	targetId: string,
+	plan: ReturnType<typeof planTvShowMerge>,
+	data: MergeData,
+	working: WorkingState,
+): void {
+	const movedSeasons = (working.seasons.get(sourceId) ?? []).filter((season) => plan.transferSeasonIds.includes(season.id));
+	working.seasons.set(targetId, [...(working.seasons.get(targetId) ?? []), ...movedSeasons]);
+	working.seasons.set(
+		sourceId,
+		(working.seasons.get(sourceId) ?? []).filter((season) => !plan.deleteSeasonIds.includes(season.id)),
+	);
+	for (const [targetSeasonId, episodeIds] of plan.movesByTargetSeason) {
+		const list = working.episodesBySeason.get(targetSeasonId) ?? [];
+		for (const episodeId of episodeIds) {
+			const episode = data.episodes.find((item) => item.id === episodeId);
+			if (episode) list.push(episode);
+		}
+		working.episodesBySeason.set(targetSeasonId, list);
+	}
+}
+
+function partition<T>(input: PartitionInput<T>): { move: T[]; duplicates: string[] } {
+	const move: T[] = [];
+	const duplicates: string[] = [];
+	for (const row of input.rows) {
+		const key = input.keyOf(row);
+		if (input.taken.has(key)) {
+			duplicates.push(key);
+			input.conflicts.push({ sourceId: input.sourceId, kind: input.kind, detail: key, resolution: "target_wins" });
+			input.counts[input.skippedField]++;
+		} else {
+			move.push(row);
+			input.taken.add(key);
+			input.counts[input.movedField]++;
+		}
+	}
+
+	return { move, duplicates };
+}
+
+interface Transfers {
+	externalIds: { move: ExternalIdRow[]; duplicates: string[] };
+	providerLinks: { move: ProviderLinkRow[]; duplicates: string[] };
+	collections: { move: CollectionRow[]; duplicates: string[] };
+	providerRatings: { move: ProviderRatingRow[]; duplicates: string[] };
+	watchlist: { move: ProfileMetadataRow[]; duplicates: string[] };
+	userRatings: { move: UserRatingRow[]; duplicates: string[] };
+}
+
+function planTransfers(sourceId: string, ctx: PlanContext): Transfers {
+	const { data, working } = ctx;
+	const base = { sourceId, conflicts: ctx.conflicts, counts: ctx.counts };
+
+	return {
+		externalIds: partition({
+			...base,
+			rows: data.externalIds.filter((row) => row.metadataId === sourceId),
+			keyOf: (row) => row.identifierType,
+			taken: working.takenExternalIds,
+			kind: "external_id",
+			movedField: "externalIdsMoved",
+			skippedField: "externalIdsSkipped",
+		}),
+		providerLinks: partition({
+			...base,
+			rows: data.providerLinks.filter((row) => row.metadataId === sourceId),
+			keyOf: (row) => row.providerId,
+			taken: working.takenProviders,
+			kind: "provider_link",
+			movedField: "providerLinksMoved",
+			skippedField: "providerLinksSkipped",
+		}),
+		collections: partition({
+			...base,
+			rows: data.collections.filter((row) => row.metadataId === sourceId),
+			keyOf: (row) => row.collectionId,
+			taken: working.takenCollections,
+			kind: "collection",
+			movedField: "collectionsMoved",
+			skippedField: "collectionsSkipped",
+		}),
+		providerRatings: partition({
+			...base,
+			rows: data.providerRatings.filter((row) => row.metadataId === sourceId),
+			keyOf: (row) => row.source,
+			taken: working.takenRatings,
+			kind: "provider_rating",
+			movedField: "providerRatingsMoved",
+			skippedField: "providerRatingsSkipped",
+		}),
+		watchlist: partition({
+			...base,
+			rows: data.watchlist.filter((row) => row.metadataId === sourceId),
+			keyOf: (row) => row.profileId,
+			taken: working.takenWatchlist,
+			kind: "watchlist",
+			movedField: "watchlistMoved",
+			skippedField: "watchlistSkipped",
+		}),
+		userRatings: partition({
+			...base,
+			rows: data.userRatings.filter((row) => row.metadataId === sourceId),
+			keyOf: (row) => row.profileId,
+			taken: working.takenUserRatings,
+			kind: "user_rating",
+			movedField: "userRatingsMoved",
+			skippedField: "userRatingsSkipped",
+		}),
+	};
+}
+
+function buildSourcePlan(target: MetadataSummary, sourceId: string, ctx: PlanContext): SourcePlan {
+	const tv = planTvShows(target, sourceId, ctx);
+	const transfers = planTransfers(sourceId, ctx);
+	const { data } = ctx;
+
+	return {
+		sourceId,
+		mediaFileIds: data.mediaFiles.filter((file) => file.metadataId === sourceId).map((file) => file.id),
+		movieId: data.movies.find((movie) => movie.metadataId === sourceId)?.id ?? null,
+		tv,
+		externalIds: transfers.externalIds.move,
+		providerLinks: transfers.providerLinks.move,
+		collections: transfers.collections.move,
+		providerRatings: transfers.providerRatings.move,
+		watchlist: transfers.watchlist.move,
+		watchlistDuplicates: transfers.watchlist.duplicates,
+		userRatings: transfers.userRatings.move,
+		userRatingDuplicates: transfers.userRatings.duplicates,
+	};
+}
+
+function createWorkingState(data: MergeData, target: MetadataSummary): WorkingState {
+	const seasons = new Map<string, MergeData["seasons"]>();
+	for (const season of data.seasons) {
+		const list = seasons.get(season.metadataId);
+		if (list) list.push(season);
+		else seasons.set(season.metadataId, [season]);
+	}
+	const episodesBySeason = new Map<string, MergeEpisode[]>();
+	for (const episode of data.episodes) {
+		const list = episodesBySeason.get(episode.seasonId);
+		if (list) list.push(episode);
+		else episodesBySeason.set(episode.seasonId, [episode]);
+	}
+
+	return {
+		seasons,
+		episodesBySeason,
+		takenExternalIds: new Set(data.externalIds.filter((row) => row.metadataId === target.id).map((row) => row.identifierType)),
+		takenProviders: new Set(data.providerLinks.filter((row) => row.metadataId === target.id).map((row) => row.providerId)),
+		takenCollections: new Set(data.collections.filter((row) => row.metadataId === target.id).map((row) => row.collectionId)),
+		takenRatings: new Set(data.providerRatings.filter((row) => row.metadataId === target.id).map((row) => row.source)),
+		takenWatchlist: new Set(data.watchlist.filter((row) => row.metadataId === target.id).map((row) => row.profileId)),
+		takenUserRatings: new Set(data.userRatings.filter((row) => row.metadataId === target.id).map((row) => row.profileId)),
+	};
+}
+
+function countAttachedRows(mediaFileIds: readonly string[], attached: Map<string, number>): number {
+	let total = 0;
+	for (const id of mediaFileIds) total += attached.get(id) ?? 0;
+
+	return total;
+}
+
+function hasNoChanges(counts: MergePlan["counts"]): boolean {
+	return (
+		counts.mediaFilesMoved === 0 &&
+		counts.episodesTransferred === 0 &&
+		counts.episodesDeduplicated === 0 &&
+		counts.seasonsTransferred === 0 &&
+		counts.externalIdsMoved === 0 &&
+		counts.providerLinksMoved === 0 &&
+		counts.collectionsMoved === 0 &&
+		counts.providerRatingsMoved === 0 &&
+		counts.watchlistMoved === 0 &&
+		counts.userRatingsMoved === 0
+	);
+}
+
+export async function buildMergePlan(input: MetadataMergeInput): Promise<MergePlan> {
+	assertValidInput(input);
+	const data = await loadData([input.targetId, ...input.sourceIds]);
+	const target = data.metadata.find((item) => item.id === input.targetId);
+	assertTargetsAreValid(target, input.sourceIds, data.metadata);
+	const ctx: PlanContext = { data, working: createWorkingState(data, target), conflicts: [], counts: { ...EMPTY_MERGE_COUNTS } };
+	const sourcePlans: SourcePlan[] = [];
+	for (const sourceId of input.sourceIds) sourcePlans.push(buildSourcePlan(target, sourceId, ctx));
+
+	const sourceFileIds = data.mediaFiles.filter((file) => input.sourceIds.includes(file.metadataId)).map((file) => file.id);
+	ctx.counts.sourcesProcessed = input.sourceIds.length;
+	ctx.counts.sourcesDeleted = input.sourceIds.length;
+	ctx.counts.mediaFilesMoved = sourceFileIds.length;
+	ctx.counts.progressMoved = countAttachedRows(sourceFileIds, data.progress);
+	ctx.counts.historyMoved = countAttachedRows(sourceFileIds, data.history);
+	if (hasNoChanges(ctx.counts)) {
+		throw new DomainError("validation", "The sources hold no data to merge", { code: "metadata.merge.no_op" });
+	}
+
+	return {
+		targetId: target.id,
+		targetTitle: target.title,
+		sourceIds: input.sourceIds,
+		counts: ctx.counts,
+		conflicts: ctx.conflicts,
+		sourcePlans,
+	};
+}
+
+export function mergeSummary(plan: MergePlan): string {
+	const counts = plan.counts;
+	const parts = [
+		`Merge ${plan.sourceIds.length} title${plan.sourceIds.length === 1 ? "" : "s"} into ${plan.targetTitle}`,
+		`${counts.mediaFilesMoved} media files follow their new owner`,
+		`${counts.progressMoved} progress and ${counts.historyMoved} history rows move with those files`,
+	];
+	if (counts.episodesTransferred > 0 || counts.episodesDeduplicated > 0) {
+		parts.push(`${counts.episodesTransferred} episodes transferred and ${counts.episodesDeduplicated} duplicates removed`);
+	}
+	if (counts.externalIdsSkipped + counts.collectionsSkipped + counts.providerRatingsSkipped > 0) {
+		parts.push("collisions keep the target's values");
+	}
+	parts.push(`${counts.sourcesDeleted} sources deleted`);
+
+	return `${parts.join("; ")}.`;
+}
