@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { Elysia } from "elysia";
@@ -22,12 +22,14 @@ const EXPORT_FILENAME_REGEX = /^attachment; filename="orphan-sidecars-\d{4}-\d{2
 
 let root: string;
 let secondRoot: string;
+let outsideRoot: string | undefined;
 
 beforeEach(async () => {
 	clearRateLimitBuckets();
 	invalidateOrphanSidecarReport();
 	root = await mkdtemp(join(tmpdir(), "rv-sidecars-route-"));
 	secondRoot = await mkdtemp(join(tmpdir(), "rv-sidecars-second-"));
+	outsideRoot = undefined;
 	const client = db.client();
 	await client.insert(schema.users).values({
 		id: "sidecars-admin",
@@ -66,6 +68,7 @@ afterEach(async () => {
 	invalidateOrphanSidecarReport();
 	await removeTree(root);
 	await removeTree(secondRoot);
+	if (outsideRoot) await removeTree(outsideRoot);
 });
 
 async function place(filePath: string, size = 3): Promise<void> {
@@ -335,6 +338,23 @@ describe("orphan sidecar move and export", () => {
 		});
 		expect(conflict.status).toBe(409);
 		expect(await conflict.json()).toMatchObject({ code: "sidecar.target_exists" });
+	});
+
+	test("refuses a move into a library symlink that resolves outside", async () => {
+		await place("extras/linked.nfo");
+		outsideRoot = await mkdtemp(join(tmpdir(), "rv-sidecars-outside-"));
+		await symlink(outsideRoot, join(root, "link"), "dir");
+
+		const response = await actionRequest("POST", "/sidecars/orphans/move", {
+			libraryId: "lib-1",
+			paths: ["extras/linked.nfo"],
+			targetFolder: "link",
+		});
+
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({ code: "sidecar.target_invalid" });
+		expect(await fileExists(join(outsideRoot, "linked.nfo"))).toBe(false);
+		expect(await fileExists(join(root, "extras/linked.nfo"))).toBe(true);
 	});
 
 	test("export returns the filtered report as a JSON attachment and audits the export", async () => {

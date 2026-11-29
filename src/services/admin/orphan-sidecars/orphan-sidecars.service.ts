@@ -7,7 +7,7 @@ import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { DomainError } from "@/utils/domain.errors";
 import { deleteFile, fileExists, statWithTimeout } from "@/utils/file.utils";
-import { isSubpath, resolveWithin } from "@/utils/path.utils";
+import { isSubpath, resolveConfinedRealPath, resolveWithin } from "@/utils/path.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { formatDateOnly } from "@/utils/time.utils";
 import { getOrphanSidecarReport, invalidateOrphanSidecarReport } from "./orphan-sidecars.detector";
@@ -120,28 +120,33 @@ async function resolveTargets(request: OrphanSidecarTargetRequest): Promise<Orph
 	return targets;
 }
 
-function resolveMoveTarget(libraryRoot: string, targetFolder: string, activeRoots: ReadonlyArray<{ path: string }>): string {
+function invalidTarget(targetFolder: string): DomainError {
+	return new DomainError("validation", `Move target escapes the library: ${targetFolder}`, {
+		code: "sidecar.target_invalid",
+		params: { target: targetFolder },
+	});
+}
+
+async function resolveMoveTarget(libraryRoot: string, targetFolder: string, activeRoots: ReadonlyArray<{ path: string }>): Promise<string> {
+	let target: string;
 	if (isAbsolute(targetFolder)) {
-		const target = resolve(targetFolder);
-		if (!activeRoots.some((root) => isSubpath(target, root.path))) {
-			throw new DomainError("validation", `Move target is not inside a library: ${targetFolder}`, {
-				code: "sidecar.target_invalid",
-				params: { target: targetFolder },
-			});
-		}
-
-		return target;
+		target = resolve(targetFolder);
+		if (!activeRoots.some((root) => isSubpath(target, root.path))) throw invalidTarget(targetFolder);
+	} else {
+		const within = resolveWithin(libraryRoot, targetFolder);
+		if (!within) throw invalidTarget(targetFolder);
+		target = within;
 	}
 
-	const target = resolveWithin(libraryRoot, targetFolder);
-	if (!target) {
-		throw new DomainError("validation", `Move target escapes the library: ${targetFolder}`, {
-			code: "sidecar.target_invalid",
-			params: { target: targetFolder },
-		});
-	}
+	// A link planted inside a library can point outside it; only the resolved
+	// real path is safe to stat and rename into.
+	const real = await resolveConfinedRealPath(
+		target,
+		activeRoots.map((root) => root.path),
+	);
+	if (real.status !== "confined") throw invalidTarget(targetFolder);
 
-	return target;
+	return real.path;
 }
 
 /** Admin use cases for the orphan NFO/sidecar report; the HTTP layer owns validation and the admin guard. */
@@ -211,7 +216,7 @@ export const orphanSidecarsService = {
 	): Promise<{ movedCount: number; targetFolder: string }> {
 		return await runSafely(orphanSidecarsLog, "moveOrphans", async () => {
 			const [targets, roots] = await Promise.all([resolveTargets(request), librariesRepository.findActiveLibraryPaths()]);
-			const target = resolveMoveTarget(targets[0]?.libraryRoot ?? "", request.targetFolder, roots);
+			const target = await resolveMoveTarget(targets[0]?.libraryRoot ?? "", request.targetFolder, roots);
 			let targetStats: Awaited<ReturnType<typeof statWithTimeout>>;
 			try {
 				targetStats = await statWithTimeout(target);
