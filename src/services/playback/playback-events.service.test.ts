@@ -37,6 +37,10 @@ async function storedEventIds(): Promise<string[]> {
 	return rows.map((row) => row.id).toSorted();
 }
 
+async function storedEvents() {
+	return await db.client().select().from(schema.playbackEvents);
+}
+
 describe("playback events retention", () => {
 	test("a retention of zero keeps every event", async () => {
 		await seedEvent("old", new Date("2020-01-01T00:00:00.000Z"));
@@ -56,5 +60,83 @@ describe("playback events retention", () => {
 
 		expect(deleted).toBe(1);
 		expect(await storedEventIds()).toEqual(["recent"]);
+	});
+});
+
+describe("playback events on session end", () => {
+	test("a stop mid-title writes one stop event with its position and duration", async () => {
+		await playbackEventsService.recordSessionEnd({
+			sessionId: "session-1",
+			profileId: "profile-1",
+			mediaFileId: fileId,
+			position: 600,
+			duration: 1000,
+			isAutomated: true,
+		});
+
+		expect(await storedEvents()).toEqual([
+			expect.objectContaining({
+				profileId: "profile-1",
+				mediaFileId: fileId,
+				metadataId: "meta-1",
+				sessionId: "session-1",
+				eventKind: "stop",
+				position: 600,
+				duration: 1000,
+				isAutomated: true,
+			}),
+		]);
+	});
+
+	test("a completed session writes complete only", async () => {
+		await playbackEventsService.recordSessionEnd({
+			sessionId: "session-1",
+			profileId: "profile-1",
+			mediaFileId: fileId,
+			position: 1000,
+			duration: 1000,
+		});
+
+		expect(await storedEvents()).toEqual([
+			expect.objectContaining({ sessionId: "session-1", eventKind: "complete", position: 1000, duration: 1000 }),
+		]);
+	});
+
+	test("a repeated stop keeps a single terminal event", async () => {
+		const stop = {
+			sessionId: "session-1",
+			profileId: "profile-1",
+			mediaFileId: fileId,
+			position: 600,
+			duration: 1000,
+		};
+
+		await playbackEventsService.recordSessionEnd(stop);
+		await playbackEventsService.recordSessionEnd(stop);
+
+		expect(await storedEvents()).toEqual([expect.objectContaining({ sessionId: "session-1", eventKind: "stop" })]);
+	});
+
+	test("a session end does not add a stop after the progress write completed the title", async () => {
+		await db.client().insert(schema.playbackEvents).values({
+			id: "complete-1",
+			profileId: "profile-1",
+			mediaFileId: fileId,
+			metadataId: "meta-1",
+			sessionId: "session-1",
+			eventKind: "complete",
+			position: 1000,
+			duration: 1000,
+		});
+
+		await playbackEventsService.recordSessionEnd({
+			sessionId: "session-1",
+			profileId: "profile-1",
+			mediaFileId: fileId,
+			position: 600,
+			duration: 1000,
+		});
+
+		expect(await storedEvents()).toEqual([expect.objectContaining({ id: "complete-1", eventKind: "complete" })]);
 	});
 });

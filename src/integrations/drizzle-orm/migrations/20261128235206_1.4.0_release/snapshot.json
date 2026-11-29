@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "339fa0ac-f104-43c7-aec3-63ea165b6adb",
+	"id": "6b2bc49b-8f48-48c8-86c6-c9ccd0277a41",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -198,6 +198,10 @@
 		},
 		{
 			"name": "person_providers",
+			"entityType": "tables"
+		},
+		{
+			"name": "playback_events",
 			"entityType": "tables"
 		},
 		{
@@ -3848,6 +3852,116 @@
 			"generated": null,
 			"name": "id",
 			"entityType": "columns",
+			"table": "playback_events"
+		},
+		{
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "profile_id",
+			"entityType": "columns",
+			"table": "playback_events"
+		},
+		{
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "media_file_id",
+			"entityType": "columns",
+			"table": "playback_events"
+		},
+		{
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "metadata_id",
+			"entityType": "columns",
+			"table": "playback_events"
+		},
+		{
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "session_id",
+			"entityType": "columns",
+			"table": "playback_events"
+		},
+		{
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "event_kind",
+			"entityType": "columns",
+			"table": "playback_events"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "0",
+			"generated": null,
+			"name": "position",
+			"entityType": "columns",
+			"table": "playback_events"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "0",
+			"generated": null,
+			"name": "duration",
+			"entityType": "columns",
+			"table": "playback_events"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "false",
+			"generated": null,
+			"name": "is_automated",
+			"entityType": "columns",
+			"table": "playback_events"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "created_at",
+			"entityType": "columns",
+			"table": "playback_events"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "updated_at",
+			"entityType": "columns",
+			"table": "playback_events"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "id",
+			"entityType": "columns",
 			"table": "playback_progress"
 		},
 		{
@@ -6727,6 +6841,39 @@
 			"onUpdate": "NO ACTION",
 			"onDelete": "CASCADE",
 			"nameExplicit": false,
+			"name": "fk_playback_events_profile_id_profiles_id_fk",
+			"entityType": "fks",
+			"table": "playback_events"
+		},
+		{
+			"columns": ["media_file_id"],
+			"tableTo": "media_files",
+			"columnsTo": ["id"],
+			"onUpdate": "NO ACTION",
+			"onDelete": "CASCADE",
+			"nameExplicit": false,
+			"name": "fk_playback_events_media_file_id_media_files_id_fk",
+			"entityType": "fks",
+			"table": "playback_events"
+		},
+		{
+			"columns": ["metadata_id"],
+			"tableTo": "metadata",
+			"columnsTo": ["id"],
+			"onUpdate": "NO ACTION",
+			"onDelete": "CASCADE",
+			"nameExplicit": false,
+			"name": "fk_playback_events_metadata_id_metadata_id_fk",
+			"entityType": "fks",
+			"table": "playback_events"
+		},
+		{
+			"columns": ["profile_id"],
+			"tableTo": "profiles",
+			"columnsTo": ["id"],
+			"onUpdate": "NO ACTION",
+			"onDelete": "CASCADE",
+			"nameExplicit": false,
 			"name": "fk_playback_progress_profile_id_profiles_id_fk",
 			"entityType": "fks",
 			"table": "playback_progress"
@@ -7359,6 +7506,13 @@
 			"nameExplicit": false,
 			"name": "people_pk",
 			"table": "people",
+			"entityType": "pks"
+		},
+		{
+			"columns": ["id"],
+			"nameExplicit": false,
+			"name": "playback_events_pk",
+			"table": "playback_events",
 			"entityType": "pks"
 		},
 		{
@@ -9775,6 +9929,84 @@
 					"isExpression": false
 				},
 				{
+					"value": "created_at",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "playback_events_profile_created_idx",
+			"entityType": "indexes",
+			"table": "playback_events"
+		},
+		{
+			"columns": [
+				{
+					"value": "metadata_id",
+					"isExpression": false
+				},
+				{
+					"value": "created_at",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "playback_events_metadata_created_idx",
+			"entityType": "indexes",
+			"table": "playback_events"
+		},
+		{
+			"columns": [
+				{
+					"value": "media_file_id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "playback_events_media_file_idx",
+			"entityType": "indexes",
+			"table": "playback_events"
+		},
+		{
+			"columns": [
+				{
+					"value": "created_at",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "playback_events_created_idx",
+			"entityType": "indexes",
+			"table": "playback_events"
+		},
+		{
+			"columns": [
+				{
+					"value": "session_id",
+					"isExpression": false
+				}
+			],
+			"isUnique": true,
+			"where": "\"playback_events\".\"event_kind\" in ('stop', 'complete')",
+			"origin": "manual",
+			"name": "playback_events_session_terminal_uidx",
+			"entityType": "indexes",
+			"table": "playback_events"
+		},
+		{
+			"columns": [
+				{
+					"value": "profile_id",
+					"isExpression": false
+				},
+				{
 					"value": "media_file_id",
 					"isExpression": false
 				}
@@ -10957,6 +11189,18 @@
 			"name": "people_numeric_values_check",
 			"entityType": "checks",
 			"table": "people"
+		},
+		{
+			"value": "\"position\" >= 0 AND \"duration\" >= 0",
+			"name": "playback_events_values_check",
+			"entityType": "checks",
+			"table": "playback_events"
+		},
+		{
+			"value": "\"event_kind\" in ('start', 'pause', 'resume', 'stop', 'complete')",
+			"name": "playback_events_kind_check",
+			"entityType": "checks",
+			"table": "playback_events"
 		},
 		{
 			"value": "\"position\" >= 0 AND \"duration\" >= 0",

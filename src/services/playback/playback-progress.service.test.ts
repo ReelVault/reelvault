@@ -669,4 +669,25 @@ describe("playback progress service: playback events", () => {
 
 		expect(await storedEvents()).toEqual([]);
 	});
+
+	test("a stop already recorded for the session prevents a completion event", async () => {
+		const fileId = await seedMovie();
+		await db.client().insert(schema.playbackEvents).values({
+			id: "stop-1",
+			profileId: "profile-1",
+			mediaFileId: fileId,
+			metadataId: "meta-1",
+			sessionId: "session-1",
+			eventKind: "stop",
+			position: 600,
+			duration: 1000,
+		});
+
+		await expect(
+			createService().updatePlaybackProgress(fileId, { position: 1000 }, "profile-1", { sessionId: "session-1" }),
+		).resolves.toEqual({ success: true });
+
+		expect(await storedEvents()).toEqual([expect.objectContaining({ id: "stop-1", eventKind: "stop" })]);
+		expect(await storedProgress()).toEqual([expect.objectContaining({ mediaFileId: fileId, completed: true })]);
+	});
 });

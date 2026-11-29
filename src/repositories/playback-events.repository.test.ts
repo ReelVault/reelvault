@@ -40,7 +40,12 @@ describe("playback events repository", () => {
 		await seedEvent({ id: "event-1", createdAt: new Date("2026-01-01T00:00:00.000Z"), sessionId: "session-1" });
 		await seedEvent({ id: "event-2", createdAt: new Date("2026-01-02T00:00:00.000Z"), sessionId: "session-2" });
 		await seedEvent({ id: "event-3", createdAt: new Date("2026-01-03T00:00:00.000Z"), sessionId: "session-3" });
-		await seedEvent({ profileId: "profile-2", id: "event-4", createdAt: new Date("2026-01-04T00:00:00.000Z") });
+		await seedEvent({
+			profileId: "profile-2",
+			id: "event-4",
+			sessionId: "session-4",
+			createdAt: new Date("2026-01-04T00:00:00.000Z"),
+		});
 
 		const firstPage = await listByProfile("profile-1", { limit: 2 });
 		expect(firstPage.data.map((event) => event.sessionId)).toEqual(["session-3", "session-2"]);

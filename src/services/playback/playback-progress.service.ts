@@ -119,7 +119,7 @@ export type RunTransaction = <T>(work: (tx: DatabaseTransaction | undefined) => 
 
 export interface ServiceDependencies {
 	playbackRepository: PlaybackProgressRepo;
-	playbackEventsRepository: Pick<typeof defaultPlaybackEventsRepository, "insert">;
+	playbackEventsRepository: Pick<typeof defaultPlaybackEventsRepository, "insert" | "hasTerminalEvent">;
 	watchedHistoryRepository: WatchedHistoryRepo;
 	profileStreamPrefsRepository: ProfileStreamPrefsRepo;
 	profilePreferencesRepository: ProfilePreferencesRepo;
@@ -223,8 +223,10 @@ class PlaybackProgressService {
 				}
 
 				// A terminal write adds exactly one event; ordinary heartbeats leave
-				// eventKind unset and, until the title completes, add nothing.
-				if (context && (context.eventKind || completesTitle)) {
+				// eventKind unset and, until the title completes, add nothing. The
+				// session check lives in this transaction so a session-end stop that
+				// committed first cannot make this completion a duplicate.
+				if (context && (context.eventKind || completesTitle) && !(await playbackEventsRepository.hasTerminalEvent(context.sessionId, tx))) {
 					await playbackEventsRepository.insert(
 						{
 							profileId,

@@ -1,3 +1,22 @@
+CREATE TABLE `playback_events` (
+	`id` text PRIMARY KEY,
+	`profile_id` text NOT NULL,
+	`media_file_id` text NOT NULL,
+	`metadata_id` text NOT NULL,
+	`session_id` text NOT NULL,
+	`event_kind` text NOT NULL,
+	`position` integer DEFAULT 0 NOT NULL,
+	`duration` integer DEFAULT 0 NOT NULL,
+	`is_automated` integer DEFAULT false NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_playback_events_profile_id_profiles_id_fk` FOREIGN KEY (`profile_id`) REFERENCES `profiles`(`id`) ON DELETE CASCADE,
+	CONSTRAINT `fk_playback_events_media_file_id_media_files_id_fk` FOREIGN KEY (`media_file_id`) REFERENCES `media_files`(`id`) ON DELETE CASCADE,
+	CONSTRAINT `fk_playback_events_metadata_id_metadata_id_fk` FOREIGN KEY (`metadata_id`) REFERENCES `metadata`(`id`) ON DELETE CASCADE,
+	CONSTRAINT "playback_events_values_check" CHECK("position" >= 0 AND "duration" >= 0),
+	CONSTRAINT "playback_events_kind_check" CHECK("event_kind" in ('start', 'pause', 'resume', 'stop', 'complete'))
+);
+--> statement-breakpoint
 ALTER TABLE `metadata` ADD `has_poster` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `metadata` ADD `rating_value` real;--> statement-breakpoint
 ALTER TABLE `profiles` ADD `kids` integer DEFAULT false NOT NULL;--> statement-breakpoint
@@ -15,6 +34,11 @@ CREATE INDEX `metadata_release_date_title_id_idx` ON `metadata` (`release_date`,
 CREATE INDEX `metadata_type_latest_media_title_id_idx` ON `metadata` (`type`,`latest_media_created_at`,`title`,`id`);--> statement-breakpoint
 CREATE INDEX `metadata_latest_media_title_id_idx` ON `metadata` (`latest_media_created_at`,`title`,`id`);--> statement-breakpoint
 CREATE INDEX `metadata_crew_job_person_metadata_idx` ON `metadata_crew` (`job`,`person_id`,`metadata_id`);--> statement-breakpoint
+CREATE INDEX `playback_events_profile_created_idx` ON `playback_events` (`profile_id`,`created_at`);--> statement-breakpoint
+CREATE INDEX `playback_events_metadata_created_idx` ON `playback_events` (`metadata_id`,`created_at`);--> statement-breakpoint
+CREATE INDEX `playback_events_media_file_idx` ON `playback_events` (`media_file_id`);--> statement-breakpoint
+CREATE INDEX `playback_events_created_idx` ON `playback_events` (`created_at`);--> statement-breakpoint
+CREATE UNIQUE INDEX `playback_events_session_terminal_uidx` ON `playback_events` (`session_id`) WHERE "playback_events"."event_kind" in ('stop', 'complete');--> statement-breakpoint
 CREATE INDEX `playback_progress_profile_completed_media_idx` ON `playback_progress` (`profile_id`,`completed`,`media_file_id`);--> statement-breakpoint
 CREATE INDEX `subtitles_language_media_file_idx` ON `subtitles` (`language`,`media_file_id`);--> statement-breakpoint
 CREATE INDEX `user_ratings_metadata_profile_rating_idx` ON `user_ratings` (`metadata_id`,`profile_id`,`rating`);

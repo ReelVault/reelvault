@@ -3,11 +3,14 @@ import { playlistService } from "@/modules/streaming/playlist/playlist.service";
 import { liveSessionsRepository } from "@/repositories/live-sessions.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { toMap } from "@/utils/array.utils";
-import { detach } from "@/utils/promise.utils";
+import { createLogger } from "@/utils/logger.utils";
+import { detach, detachCatching } from "@/utils/promise.utils";
 import { workerService } from "@/workers/worker.service";
 import { endedSessionHistory } from "./ended-session.history";
 import { recordInterruptedSession } from "./interrupted-session.recorder";
 import { streamingManager } from "./streaming.manager";
+
+const logger = createLogger("StreamingRuntime");
 
 let lifecycleRegistered = false;
 
@@ -42,6 +45,22 @@ export function registerStreamingLifecycle(): void {
 			endedSessionHistory.record({ sessionId, mediaFileId, profileId, reason, startedAt, operationId, endedAt: Date.now() });
 			detach(
 				recordInterruptedSession({ mediaFileId, profileId, reason, startedAt, playedSeconds, furthestPositionSeconds, durationSeconds }),
+			);
+			// The session has already committed its final progress; the session id
+			// guards against a repeated end writing a second terminal event.
+			detachCatching(
+				(async () => {
+					const { playbackEventsService } = await import("@/services/playback/playback-events.service");
+
+					await playbackEventsService.recordSessionEnd({
+						sessionId,
+						profileId,
+						mediaFileId,
+						position: furthestPositionSeconds,
+						duration: durationSeconds,
+					});
+				})(),
+				(error) => logger.error("Failed to record the terminal playback event", error, { sessionId }),
 			);
 			pluginEventBus.publish("playback.session.ended", { sessionId, mediaFileId, reason });
 			pluginEventBus.publish("playback.lifecycle.stopped", {

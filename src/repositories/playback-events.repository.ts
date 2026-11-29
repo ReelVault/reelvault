@@ -68,6 +68,18 @@ export async function count(): Promise<number> {
 	return row?.value ?? 0;
 }
 
+/** Whether the session already has its one terminal (stop or complete) event. */
+export async function hasTerminalEvent(sessionId: string, tx?: DatabaseTransaction): Promise<boolean> {
+	const [row] = await databaseFactory
+		.getClient({ tx })
+		.select({ id: schema.playbackEvents.id })
+		.from(schema.playbackEvents)
+		.where(and(eq(schema.playbackEvents.sessionId, sessionId), inArray(schema.playbackEvents.eventKind, ["stop", "complete"])))
+		.limit(1);
+
+	return row !== undefined;
+}
+
 /** Deletes rows older than `cutoff` in bounded batches, so a long retention sweep never holds a giant write. */
 export async function pruneOlderThan(cutoff: Date, batchSize = PRUNE_BATCH_SIZE): Promise<number> {
 	let deleted = 0;
@@ -102,5 +114,6 @@ export const playbackEventsRepository = {
 	listByProfile,
 	listByTitle,
 	count,
+	hasTerminalEvent,
 	pruneOlderThan,
 };
