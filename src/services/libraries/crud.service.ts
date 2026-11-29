@@ -41,9 +41,16 @@ function invalidateLibraryCaches(): void {
  * blocked the whole event loop, and a path whose storage does not answer is
  * reported separately from a path that is genuinely missing.
  */
-async function assertPathsExist(paths: CreateLibraryPath[]): Promise<void> {
+async function assertPathsExist(paths: CreateLibraryPath[], existingPaths: readonly string[] = []): Promise<void> {
+	// An unchanged path may be temporarily missing because its disk is not
+	// mounted yet. Refusing the whole edit would make the library unrenameable
+	// until the mount returns; only new or changed paths need to resolve now.
+	const existing = new Set(existingPaths.map((path) => resolve(path.trim())));
+
 	await mapConcurrent(paths, systemResourcesService.getIoConcurrency(), async (item) => {
 		const resolved = resolve(item.path.trim());
+		if (existing.has(resolved)) return;
+
 		const state = await checkFileExistence(resolved);
 
 		if (state === "missing") {
@@ -168,9 +175,8 @@ export async function updateLibrary<F extends string>(
 	context?: AdminAuditContext,
 ): Promise<SelectFields<LocalLibraryWithRelations, F>> {
 	return await runSafely(librariesLog, "update", async () => {
-		if (body.paths) await assertPathsExist(body.paths);
-
 		const before = await librariesRepository.findWithPaths(libraryId);
+		if (body.paths) await assertPathsExist(body.paths, before?.paths.map((path) => path.path) ?? []);
 		assertFound(before, "Library", libraryId);
 		// Renaming onto an existing (name, type) would otherwise die on the
 		// unique index as a raw 500.

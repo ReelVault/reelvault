@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { resolveLibraryLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
-import { insertLibraries } from "../../../tests/helpers/rows.fixture";
+import { insertLibraries, insertLibraryPaths } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { deleteLibrary, getLibraryById } from "./crud.service";
+import { deleteLibrary, getLibraryById, updateLibrary } from "./crud.service";
 
 const db = useTestDatabase();
 
@@ -41,5 +41,24 @@ describe("getLibraryById", () => {
 
 		expect(detail.actions).toEqual({ manage: { allowed: false, reason: "permission.denied" } });
 		expect(detail.name).toBe("Movies");
+	});
+});
+
+describe("updateLibrary paths", () => {
+	test("allows renaming while an unchanged root is not mounted, but still checks new roots", async () => {
+		const [library] = await insertLibraries(db.client(), { name: "Unmounted", type: "movies" });
+		if (!library) throw new Error("Expected the library insert to return a row");
+		await insertLibraryPaths(db.client(), { libraryId: library.id, stableKey: "unmounted:1", path: "/nonexistent/reelvault-unmounted" });
+
+		const updated = await updateLibrary(library.id, {
+			name: "Renamed while offline",
+			paths: [{ path: "/nonexistent/reelvault-unmounted" }],
+		});
+
+		expect(updated.name).toBe("Renamed while offline");
+
+		await expect(updateLibrary(library.id, { paths: [{ path: "/nonexistent/reelvault-new-root" }] })).rejects.toMatchObject({
+			code: "library.path_not_found",
+		});
 	});
 });
