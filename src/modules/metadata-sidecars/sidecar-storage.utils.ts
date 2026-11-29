@@ -4,7 +4,7 @@ import { readSeasonFolderNumber } from "@/modules/recognition/utils/recognition.
 import { writeFileIfChanged } from "@/utils/file.utils";
 import { isSubpath } from "@/utils/path.utils";
 import { suppressWatcherPath } from "@/utils/watcher-write-suppression.utils";
-import type { SidecarStorageLibrary } from "./sidecar.types";
+import type { SidecarStorageLibrary, SidecarWritePolicy } from "./sidecar.types";
 
 export interface PreparedStorageRoots {
 	readonly paths: SidecarStorageLibrary["paths"];
@@ -59,8 +59,15 @@ export function resolveSeriesDirectory(roots: PreparedStorageRoots, episodeDirec
 }
 
 /** Writes a sidecar file unless it already holds exactly `contents`, suppressing the watcher event for this process's own write. */
-export async function writeSidecarFileIfChanged(path: string, contents: string | Buffer | Uint8Array): Promise<boolean> {
+export async function writeSidecarFileIfChanged(
+	path: string,
+	contents: string | Buffer | Uint8Array,
+	policy?: SidecarWritePolicy,
+): Promise<boolean> {
 	suppressWatcherPath(path);
 
-	return await writeFileIfChanged(path, contents);
+	return await writeFileIfChanged(path, contents, {
+		noOverwrite: policy?.noOverwrite,
+		backupExisting: policy?.backupExisting,
+	});
 }

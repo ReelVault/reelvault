@@ -5,6 +5,7 @@ import { BinaryResponseSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schem
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { orphanSidecarsService } from "@/services/admin/orphan-sidecars/orphan-sidecars.service";
+import { sidecarRebuildService } from "@/services/admin/sidecar-rebuild/sidecar-rebuild.service";
 import { adminShell } from "./admin-shell.routes";
 
 const SidecarTypeSchema = t.Union([t.Literal("nfo"), t.Literal("subtitle"), t.Literal("artwork")]);
@@ -50,6 +51,22 @@ const DeleteOrphansBodySchema = t.Composite([
 ]);
 
 const MoveOrphansBodySchema = t.Composite([OrphanPathsSchema, t.Object({ targetFolder: t.String({ minLength: 1, maxLength: 1024 }) })]);
+
+/** A rebuild is scoped to one library or to at most 200 explicit titles; the service rejects both or neither. */
+const RebuildBodySchema = t.Object({
+	libraryId: t.Optional(t.String({ minLength: 1, maxLength: 128 })),
+	metadataIds: t.Optional(t.Array(t.String({ minLength: 1, maxLength: 128 }), { minItems: 1, maxItems: 200 })),
+	noOverwrite: t.Optional(t.Boolean()),
+});
+
+const RebuildSummarySchema = t.Object({
+	titles: t.Integer({ minimum: 0 }),
+	written: t.Integer({ minimum: 0 }),
+	skipped: t.Integer({ minimum: 0 }),
+	failed: t.Integer({ minimum: 0 }),
+	missingMediaPathCount: t.Integer({ minimum: 0 }),
+	missingMediaPaths: t.Array(t.String(), { maxItems: 20 }),
+});
 
 /**
  * Admin routes for the bounded orphan NFO/sidecar report. Detection scans only
@@ -114,4 +131,44 @@ export const adminSidecarsRoutes = adminShell({ tags: ["Admin"] })
 					"Move reported orphan sidecars into a folder inside an active library path, refusing traversal and existing destinations. The move is audited.",
 			},
 		},
-	);
+	)
+	.post("/sidecars/rebuild/dry-run", async ({ body }) => await sidecarRebuildService.dryRun(body), {
+		rateLimit: routeLimit("admin-sidecars-rebuild-dry-run", 20),
+		body: RebuildBodySchema,
+		response: {
+			...ROUTE_ERRORS.VALIDATED_ADMIN,
+			200: t.Object({
+				titleCount: t.Integer({ minimum: 0 }),
+				sidecarCount: t.Integer({ minimum: 0 }),
+				existingCount: t.Integer({ minimum: 0 }),
+				missingMediaPathCount: t.Integer({ minimum: 0 }),
+				missingMediaPaths: t.Array(t.String(), { maxItems: 20 }),
+			}),
+		},
+		detail: {
+			description:
+				"Count the managed NFO documents a rebuild would plan for a library or selected titles without writing to disk. Missing media paths are reported, not treated as an error.",
+		},
+	})
+	.post(
+		"/sidecars/rebuild",
+		async ({ body, user, request }) => await sidecarRebuildService.rebuild(body, actorContext({ user, request })),
+		{
+			rateLimit: routeLimit("admin-sidecars-rebuild", 10),
+			body: RebuildBodySchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: RebuildSummarySchema },
+			detail: {
+				description:
+					"Regenerate managed NFO documents from the database for a library or selected titles. Existing files are backed up as `.bak` unless `noOverwrite` is set; each run returns written, skipped and failed counts, and is audited.",
+			},
+		},
+	)
+	.post("/sidecars/save", async ({ body, user, request }) => await sidecarRebuildService.saveTitle(body, actorContext({ user, request })), {
+		rateLimit: routeLimit("admin-sidecars-save", 30),
+		body: t.Object({ metadataId: t.String({ minLength: 1, maxLength: 128 }), noOverwrite: t.Optional(t.Boolean()) }),
+		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: RebuildSummarySchema },
+		detail: {
+			description:
+				"Write the managed NFO documents of one title on demand from the database, using the same overwrite and `.bak` rules as a rebuild. The save is audited.",
+		},
+	});

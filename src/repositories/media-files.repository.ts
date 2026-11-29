@@ -41,6 +41,7 @@ import {
 	mediaFiles,
 	mediaFileVideoStreams,
 } from "./media-files/shared.utils";
+import { findSidecarRebuildRows } from "./media-files/sidecar-rebuild.reader";
 import {
 	createWithStreams,
 	deleteAndGetCleanup,
@@ -120,6 +121,7 @@ const overrides = {
 	findFileRowsPageForPlugins,
 	findIdsByMetadataIds,
 	findPlaybackContext,
+	findSidecarRebuildRows,
 };
 
 export const mediaRepository = defineRepository(mediaFiles, overrides);

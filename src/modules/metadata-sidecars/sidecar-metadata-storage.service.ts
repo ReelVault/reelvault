@@ -5,6 +5,8 @@ import { episodesRepository } from "@/repositories/episodes.repository";
 import { seasonsRepository } from "@/repositories/seasons.repository";
 import { toMap, unique } from "@/utils/array.utils";
 import { KeyedMutex } from "@/utils/concurrency.utils";
+import { createDirectory } from "@/utils/directory.utils";
+import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { getFileNameWithoutExt } from "@/utils/path.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
@@ -14,9 +16,12 @@ import type {
 	SidecarEpisodeRecord,
 	SidecarFlavor,
 	SidecarMetadataWriter,
+	SidecarSaveOptions,
+	SidecarSaveSummary,
 	SidecarSeasonRecord,
 	SidecarStorageLibrary,
 	SidecarStorageMediaFile,
+	SidecarWriteResult,
 } from "./sidecar.types";
 import { episodeSnapshot, seasonSnapshot } from "./sidecar-snapshot.builder";
 import { prepareStorageRoots, resolveMetadataStorageMode, resolveSeriesDirectory, usesSidecars } from "./sidecar-storage.utils";
@@ -50,6 +55,8 @@ interface SaveScope {
 	readonly writes: KeyedMutex;
 	readonly savedSeries: Set<string>;
 	readonly savedSeasons: Set<string>;
+	readonly options: SidecarSaveOptions;
+	readonly summary: SidecarSaveSummary;
 }
 
 function isEpisodeSaveTarget(target: SaveTarget): target is EpisodeSaveTarget {
@@ -94,12 +101,17 @@ export class SidecarMetadataStorageService {
 		this.artwork = artwork;
 	}
 
-	async saveLibraryMedia(library: SidecarStorageLibrary, mediaFiles: SidecarStorageMediaFile[]): Promise<void> {
+	async saveLibraryMedia(
+		library: SidecarStorageLibrary,
+		mediaFiles: SidecarStorageMediaFile[],
+		options: SidecarSaveOptions = {},
+	): Promise<SidecarSaveSummary> {
 		const storageRoots = prepareStorageRoots(library);
 		const sidecarFiles = mediaFiles.filter((mediaFile) =>
 			usesSidecars(resolveMetadataStorageMode(library, mediaFile.filePath, storageRoots)),
 		);
-		if (sidecarFiles.length === 0) return;
+		const summary: SidecarSaveSummary = { written: 0, skipped: 0 };
+		if (sidecarFiles.length === 0) return summary;
 
 		const rows = await loadSeriesRows(sidecarFiles);
 		const targets = await mapConcurrent(sidecarFiles, systemResourcesService.getIoConcurrency(), (mediaFile) =>
@@ -112,12 +124,16 @@ export class SidecarMetadataStorageService {
 			writes: new KeyedMutex(),
 			savedSeries: new Set<string>(),
 			savedSeasons: new Set<string>(),
+			options,
+			summary,
 		};
 		await mapConcurrent(
 			targets.filter((item) => isNotNullish(item)),
 			Math.max(1, Math.floor(systemResourcesService.getIoConcurrency() / 2)),
 			(target) => (isEpisodeSaveTarget(target) ? this.saveEpisodeTarget(target, scope) : this.saveMovieTarget(target, scope)),
 		);
+
+		return summary;
 	}
 
 	private resolveSaveTarget(mediaFile: SidecarStorageMediaFile, rows: SeriesRows): SaveTarget | null {
@@ -158,7 +174,14 @@ export class SidecarMetadataStorageService {
 		await this.writeAndExport(
 			scope,
 			`movie:${mediaFile.metadataId}:${movieDirectory}`,
-			async () => await this.writer.saveMovie({ metadataId: mediaFile.metadataId, movieDirectory, flavor: scope.flavor }),
+			movieDirectory,
+			async () =>
+				await this.writer.saveMovie({
+					metadataId: mediaFile.metadataId,
+					movieDirectory,
+					flavor: scope.flavor,
+					policy: scope.options.policy,
+				}),
 			async () => await this.artwork.saveTitleArtwork({ metadataId: mediaFile.metadataId, directory: movieDirectory }),
 		);
 	}
@@ -175,6 +198,7 @@ export class SidecarMetadataStorageService {
 		await this.writeAndExport(
 			scope,
 			`episode:${episode.id}:${episodeDirectory}`,
+			episodeDirectory,
 			async () =>
 				await this.writer.saveEpisode({
 					episodeId: episode.id,
@@ -182,6 +206,7 @@ export class SidecarMetadataStorageService {
 					videoBaseName: getFileNameWithoutExt(mediaFile.filePath),
 					snapshot: episodeSnapshot(episode),
 					flavor: scope.flavor,
+					policy: scope.options.policy,
 				}),
 			async () =>
 				await this.artwork.saveEpisodeArtwork({
@@ -200,7 +225,14 @@ export class SidecarMetadataStorageService {
 		await this.writeAndExport(
 			scope,
 			`series:${seriesKey}`,
-			async () => await this.writer.saveSeries({ metadataId: mediaFile.metadataId, seriesDirectory, flavor: scope.flavor }),
+			seriesDirectory,
+			async () =>
+				await this.writer.saveSeries({
+					metadataId: mediaFile.metadataId,
+					seriesDirectory,
+					flavor: scope.flavor,
+					policy: scope.options.policy,
+				}),
 			async () => await this.artwork.saveTitleArtwork({ metadataId: mediaFile.metadataId, directory: seriesDirectory }),
 		);
 	}
@@ -209,13 +241,23 @@ export class SidecarMetadataStorageService {
 	private async writeAndExport(
 		scope: SaveScope,
 		key: string,
-		write: () => Promise<unknown>,
+		directory: string,
+		write: () => Promise<SidecarWriteResult>,
 		exportArtwork: () => Promise<unknown>,
 	): Promise<void> {
 		await scope.writes.runExclusive(key, async () => {
-			// awaits: sequential — artwork is exported after the sidecar it belongs to is written
-			await write();
-			await exportArtwork();
+			if (scope.options.ensureDirectories === true && !(await createDirectory(directory))) {
+				throw new DomainError("internal", `Cannot create sidecar directory: ${directory}`, {
+					code: "sidecar.directory_unavailable",
+					params: { directory },
+				});
+			}
+
+			const result = await write();
+			if (result.writtenFiles.length > 0) scope.summary.written++;
+			else scope.summary.skipped++;
+
+			if (scope.options.skipArtwork !== true) await exportArtwork();
 		});
 	}
 
@@ -227,6 +269,7 @@ export class SidecarMetadataStorageService {
 		await this.writeAndExport(
 			scope,
 			`season:${seasonKey}`,
+			episodeDirectory,
 			async () =>
 				await this.writer.saveSeason({
 					seasonId: season.id,
@@ -234,6 +277,7 @@ export class SidecarMetadataStorageService {
 					seasonNumber: season.seasonNumber,
 					snapshot: seasonSnapshot(season),
 					flavor: scope.flavor,
+					policy: scope.options.policy,
 				}),
 			async () =>
 				await this.artwork.saveSeasonArtwork({

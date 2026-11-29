@@ -1,5 +1,5 @@
 import type { Stats } from "node:fs";
-import { chmod, rename } from "node:fs/promises";
+import { chmod, copyFile, rename } from "node:fs/promises";
 import { file as bunFile, write as bunWrite } from "bun";
 import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { MIB } from "@/utils/bytes.utils";
@@ -240,21 +240,39 @@ export async function writeFileAtomic(
 /** Above this size the unchanged-content check is skipped: reading a hostile huge target is worse than a rewrite. */
 const MAX_COMPARE_BYTES = 10 * MIB;
 
+export interface WriteFileIfChangedOptions {
+	readonly chmod?: number | undefined;
+	/** Refuse to replace an existing target; the caller decides how to report the skip. */
+	readonly noOverwrite?: boolean | undefined;
+	/** Keep one backup of the previous bytes at `<path>.bak` when they are replaced. */
+	readonly backupExisting?: boolean | undefined;
+}
+
 export async function writeFileIfChanged(
 	path: string,
 	content: string | Buffer | ArrayBuffer | Uint8Array,
-	options?: { chmod?: number | undefined },
+	options?: WriteFileIfChangedOptions,
 ): Promise<boolean> {
 	const incoming = toBuffer(content);
 	const existingStats = await getFileStats(path);
+	if (existingStats && options?.noOverwrite === true) return false;
 
 	// A missing or unreadable target is written; a huge one is replaced without
 	// buffering it first (atomic rename, not an in-place read/compare).
-	if (existingStats && existingStats.size <= MAX_COMPARE_BYTES) {
-		const existing = await bunFile(path)
-			.arrayBuffer()
-			.catch(() => null);
-		if (existing && Buffer.from(existing).equals(incoming)) return false;
+	if (existingStats) {
+		let previous: Buffer | undefined;
+		if (existingStats.size <= MAX_COMPARE_BYTES) {
+			const existing = await bunFile(path)
+				.arrayBuffer()
+				.catch(() => null);
+			if (existing) previous = Buffer.from(existing);
+			if (previous?.equals(incoming)) return false;
+		}
+
+		if (options?.backupExisting === true) {
+			if (previous) await writeFileAtomic(`${path}.bak`, previous);
+			else await copyFile(path, `${path}.bak`);
+		}
 	}
 
 	await writeFileAtomic(path, content, options);

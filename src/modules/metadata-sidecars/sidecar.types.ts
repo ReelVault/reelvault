@@ -79,9 +79,18 @@ export interface SidecarFormatInput {
 	readonly content?: string | undefined;
 }
 
+/** Write rules for an administrative rebuild or one-off save. Normal saves leave them unset. */
+export interface SidecarWritePolicy {
+	/** Keep the target byte-for-byte when it already exists. */
+	readonly noOverwrite?: boolean | undefined;
+	/** Copy the previous target to `<path>.bak` when its bytes are actually replaced. */
+	readonly backupExisting?: boolean | undefined;
+}
+
 export interface SidecarFormatOutput {
 	readonly documentPath: string;
 	readonly document: SidecarSnapshotDocument;
+	readonly policy?: SidecarWritePolicy | undefined;
 }
 
 export interface SidecarWriteResult {
@@ -96,8 +105,18 @@ export interface SidecarSnapshotResolver {
 }
 
 export interface SidecarMetadataWriter {
-	saveMovie(input: { metadataId: string; movieDirectory: string; flavor?: SidecarFlavor | undefined }): Promise<SidecarWriteResult>;
-	saveSeries(input: { metadataId: string; seriesDirectory: string; flavor?: SidecarFlavor | undefined }): Promise<SidecarWriteResult>;
+	saveMovie(input: {
+		metadataId: string;
+		movieDirectory: string;
+		flavor?: SidecarFlavor | undefined;
+		policy?: SidecarWritePolicy | undefined;
+	}): Promise<SidecarWriteResult>;
+	saveSeries(input: {
+		metadataId: string;
+		seriesDirectory: string;
+		flavor?: SidecarFlavor | undefined;
+		policy?: SidecarWritePolicy | undefined;
+	}): Promise<SidecarWriteResult>;
 	saveSeason(input: {
 		seasonId: string;
 		seasonDirectory: string;
@@ -105,6 +124,7 @@ export interface SidecarMetadataWriter {
 		flavor?: SidecarFlavor | undefined;
 		/** Prebuilt snapshot — spares the writer a re-fetch of the already-loaded row. */
 		snapshot?: SidecarSnapshotDocument | undefined;
+		policy?: SidecarWritePolicy | undefined;
 	}): Promise<SidecarWriteResult>;
 	saveEpisode(input: {
 		episodeId: string;
@@ -113,7 +133,23 @@ export interface SidecarMetadataWriter {
 		flavor?: SidecarFlavor | undefined;
 		/** Prebuilt snapshot — spares the writer a re-fetch of the already-loaded row. */
 		snapshot?: SidecarSnapshotDocument | undefined;
+		policy?: SidecarWritePolicy | undefined;
 	}): Promise<SidecarWriteResult>;
+}
+
+/** Options shared by an administrative sidecar rebuild and a manual single-title save. */
+export interface SidecarSaveOptions {
+	readonly policy?: SidecarWritePolicy | undefined;
+	/** A rebuild regenerates documents from the database; exported artwork is left alone. */
+	readonly skipArtwork?: boolean | undefined;
+	/** Offline rebuilds have no media on disk, so create the derived sidecar folders. */
+	readonly ensureDirectories?: boolean | undefined;
+}
+
+/** Outcome of one `saveLibraryMedia` run, counted per document write. */
+export interface SidecarSaveSummary {
+	written: number;
+	skipped: number;
 }
 
 export type SidecarDocumentReader = (documentPath: string) => Promise<CanonicalSidecarDocument | null>;

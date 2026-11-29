@@ -4,6 +4,7 @@ import type {
 	SidecarMetadataWriter,
 	SidecarSnapshotDocument,
 	SidecarSnapshotResolver,
+	SidecarWritePolicy,
 	SidecarWriteResult,
 } from "@/modules/metadata-sidecars/sidecar.types";
 import { DomainError } from "@/utils/domain.errors";
@@ -22,24 +23,33 @@ export class RegistrySidecarMetadataWriter implements SidecarMetadataWriter {
 		metadataId,
 		movieDirectory,
 		flavor = "reelvault",
+		policy,
 	}: {
 		metadataId: string;
 		movieDirectory: string;
 		flavor?: SidecarFlavor | undefined;
+		policy?: SidecarWritePolicy | undefined;
 	}): Promise<SidecarWriteResult> {
-		return await this.write(flavor, getSidecarPathPolicy(flavor).movie(movieDirectory), await this.snapshots.metadata(metadataId));
+		return await this.write(flavor, getSidecarPathPolicy(flavor).movie(movieDirectory), await this.snapshots.metadata(metadataId), policy);
 	}
 
 	async saveSeries({
 		metadataId,
 		seriesDirectory,
 		flavor = "reelvault",
+		policy,
 	}: {
 		metadataId: string;
 		seriesDirectory: string;
 		flavor?: SidecarFlavor | undefined;
+		policy?: SidecarWritePolicy | undefined;
 	}): Promise<SidecarWriteResult> {
-		return await this.write(flavor, getSidecarPathPolicy(flavor).series(seriesDirectory), await this.snapshots.metadata(metadataId));
+		return await this.write(
+			flavor,
+			getSidecarPathPolicy(flavor).series(seriesDirectory),
+			await this.snapshots.metadata(metadataId),
+			policy,
+		);
 	}
 
 	async saveSeason({
@@ -48,17 +58,20 @@ export class RegistrySidecarMetadataWriter implements SidecarMetadataWriter {
 		seasonNumber,
 		flavor = "reelvault",
 		snapshot,
+		policy,
 	}: {
 		seasonId: string;
 		seasonDirectory: string;
 		seasonNumber: number;
 		flavor?: SidecarFlavor | undefined;
 		snapshot?: SidecarSnapshotDocument | undefined;
+		policy?: SidecarWritePolicy | undefined;
 	}): Promise<SidecarWriteResult> {
 		return await this.write(
 			flavor,
 			getSidecarPathPolicy(flavor).season(seasonDirectory, seasonNumber),
 			snapshot ?? (await this.snapshots.season(seasonId)),
+			policy,
 		);
 	}
 
@@ -68,27 +81,35 @@ export class RegistrySidecarMetadataWriter implements SidecarMetadataWriter {
 		videoBaseName,
 		flavor = "reelvault",
 		snapshot,
+		policy,
 	}: {
 		episodeId: string;
 		episodeDirectory: string;
 		videoBaseName: string;
 		flavor?: SidecarFlavor | undefined;
 		snapshot?: SidecarSnapshotDocument | undefined;
+		policy?: SidecarWritePolicy | undefined;
 	}): Promise<SidecarWriteResult> {
 		return await this.write(
 			flavor,
 			getSidecarPathPolicy(flavor).episode(episodeDirectory, videoBaseName),
 			snapshot ?? (await this.snapshots.episode(episodeId)),
+			policy,
 		);
 	}
 
-	private async write(flavor: SidecarFlavor, documentPath: string, document: SidecarSnapshotDocument): Promise<SidecarWriteResult> {
+	private async write(
+		flavor: SidecarFlavor,
+		documentPath: string,
+		document: SidecarSnapshotDocument,
+		policy: SidecarWritePolicy | undefined,
+	): Promise<SidecarWriteResult> {
 		const adapter = this.registry.find(flavor);
 		if (!adapter?.write)
 			throw new DomainError("internal", `Sidecar format adapter is not registered for writing: ${flavor}`, {
 				code: "sidecar.adapter_not_registered",
 			});
 
-		return await adapter.write({ documentPath, document });
+		return await adapter.write({ documentPath, document, policy });
 	}
 }

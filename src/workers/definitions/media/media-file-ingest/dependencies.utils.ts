@@ -30,7 +30,9 @@ export const defaultDependencies: MediaFileIngestTaskDependencies = {
 	createMediaFile: (data) => mediaRepository.createWithStreams(data),
 	importSidecarSubtitles: (mediaFileId, videoFilePath) => importSidecarSubtitles(mediaFileId, videoFilePath),
 	findMediaByPaths: (libraryId, filePaths) => mediaRepository.findByLibraryAndPaths({ libraryId, filePaths }),
-	saveSidecars: (library, mediaFiles) => new SidecarMetadataStorageService(sidecarMetadataWriter).saveLibraryMedia(library, mediaFiles),
+	saveSidecars: async (library, mediaFiles) => {
+		await new SidecarMetadataStorageService(sidecarMetadataWriter).saveLibraryMedia(library, mediaFiles);
+	},
 	emitMediaDiscovered: (input) => pluginEventBus.emit("media.file.discovered", input),
 	emitMediaIdentified: (input) => pluginEventBus.emit("media.file.identified", input),
 	readIngestProgress: (mediaFileId) => mediaRepository.findIngestProgress(mediaFileId),

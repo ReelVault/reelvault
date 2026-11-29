@@ -44,7 +44,7 @@ export class ReelVaultFormatAdapter implements SidecarFormatAdapter {
 		};
 	}
 
-	async write({ documentPath, document }: SidecarFormatOutput): Promise<SidecarWriteResult> {
+	async write({ documentPath, document, policy }: SidecarFormatOutput): Promise<SidecarWriteResult> {
 		const contents = await writeXmlDocument({
 			rootName: "reelvault",
 			values: {
@@ -52,7 +52,7 @@ export class ReelVaultFormatAdapter implements SidecarFormatAdapter {
 				snapshot: JSON.stringify(document),
 			},
 		});
-		return await writeXmlIfChanged(documentPath, contents);
+		return await writeXmlIfChanged(documentPath, contents, policy);
 	}
 }
 

@@ -7,8 +7,8 @@ export class KodiFormatAdapter implements SidecarFormatAdapter {
 	readonly id = "kodi";
 	readonly capabilities = ["write"] as const;
 
-	async write({ documentPath, document }: SidecarFormatOutput): Promise<SidecarWriteResult> {
+	async write({ documentPath, document, policy }: SidecarFormatOutput): Promise<SidecarWriteResult> {
 		const contents = await writeXmlDocument(buildKodiDocument(documentPath, document));
-		return await writeXmlIfChanged(documentPath, contents);
+		return await writeXmlIfChanged(documentPath, contents, policy);
 	}
 }

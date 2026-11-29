@@ -1,4 +1,4 @@
-import type { SidecarWriteResult } from "@/modules/metadata-sidecars/sidecar.types";
+import type { SidecarWritePolicy, SidecarWriteResult } from "@/modules/metadata-sidecars/sidecar.types";
 import { writeSidecarFileIfChanged } from "@/modules/metadata-sidecars/sidecar-storage.utils";
 
 export interface XmlDocumentOutput {
@@ -34,8 +34,8 @@ export async function writeXmlDocument({ rootName, values }: XmlDocumentOutput):
  * same tvshow.nfo once per episode file) — skip the tmp+rename when the content
  * is already identical.
  */
-export async function writeXmlIfChanged(documentPath: string, contents: string): Promise<SidecarWriteResult> {
-	const written = await writeSidecarFileIfChanged(documentPath, contents);
+export async function writeXmlIfChanged(documentPath: string, contents: string, policy?: SidecarWritePolicy): Promise<SidecarWriteResult> {
+	const written = await writeSidecarFileIfChanged(documentPath, contents, policy);
 
 	return { documentPath, writtenFiles: written ? [documentPath] : [] };
 }
