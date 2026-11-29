@@ -31,13 +31,23 @@ indexes.
 
 All of these are **per profile**, keyed to the viewer's identity rather than the account:
 
-| Table                                  | Grain                | Purpose                                                                                                                      |
-| -------------------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `playback_progress`                    | profile × media file | Position, duration, `completed`, selected streams, `dismissedAt` (Continue Watching removal; later playback brings it back). |
-| `watched_history`                      | one watch event      | `mediaFileId`, `profileId`, `watchedAt`, `isFullWatch`, optional `durationWatched`; keyset-paginated for history.            |
-| `watchlist`                            | profile × metadata   | Link table for the viewer's list; queried server-side for filters and sorts.                                                 |
-| `user_ratings`                         | profile × metadata   | Viewer's rating (`0–2`) with a value check; separate from provider ratings.                                                  |
-| `collections` / `metadata_collections` | named, ordered set   | `sortMode` and per-title `sortOrder`; provider external ids live in `collection_providers`.                                  |
+| Table                                  | Grain                          | Purpose                                                                                                                      |
+| -------------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `playback_progress`                    | profile × media file           | Position, duration, `completed`, selected streams, `dismissedAt` (Continue Watching removal; later playback brings it back). |
+| `watched_history`                      | profile × media file × UTC day | `mediaFileId`, `profileId`, `watchedAt`, `isFullWatch`, optional `durationWatched`; keyset-paginated for history.            |
+| `watchlist`                            | profile × metadata             | Link table for the viewer's list; queried server-side for filters and sorts.                                                 |
+| `user_ratings`                         | profile × metadata             | Viewer's rating (`0–2`) with a value check; separate from provider ratings.                                                  |
+| `collections` / `metadata_collections` | named, ordered set             | `sortMode` and per-title `sortOrder`; provider external ids live in `collection_providers`.                                  |
+
+`watched_history` keeps **at most one row per profile, media file and UTC day** for both playback
+completion and manual entries. The partial unique index `history_profile_media_day_uidx` on
+`(profile_id, media_file_id, date(watched_at, 'unixepoch'))` makes a repeat on the same day
+idempotent; a rewatch on a later UTC day is a separate row. Both insert paths ignore conflicts, and
+the manual-entry path resolves the conflict to the existing row, so concurrent identical manual
+`POST /v1/metadata/:id/history` requests both answer `200` (`{ success: true }`) with a single
+stored row and a single audit entry. `playCount` on
+`GET /v1/metadata/:id/history` is therefore the number of recorded viewing rows in the requested
+range — recorded viewing days, not every playback start.
 
 `metadata_ratings` is different: it stores provider ratings (value, max, votes, source) for a
 title and feeds the denormalized summary below. Client DTOs expose the derived facts as `userState`
@@ -110,11 +120,12 @@ So an incremental scan of three discovered files with two changed ones reports
 - There is exactly **one unreleased migration folder**. Until the release is tagged, delete and
   regenerate that same folder for every further schema change. A tagged migration is frozen; the
   next schema change starts a new `<next-version>_release` folder.
-- The current 1.4.0 folder (`20261129004805_1.4.0_release`) creates `download_pins` and
+- The current 1.4.0 folder (`20261129010445_1.4.0_release`) creates `download_pins` and
   `playback_events` (with its indexes and a partial unique index on terminal events), adds
   `metadata.has_poster` and `metadata.rating_value`, `profiles.kids`, and the
   `worker_operations` scan counters (`scan_phase`, `total_files`, `analyzed_files`,
-  `changed_files`, `skipped_files`, `failed_files`), plus the query indexes. The
+  `changed_files`, `skipped_files`, `failed_files`), the partial unique index
+  `history_profile_media_day_uidx` on `watched_history`, plus the query indexes. The
   `has_poster`/`rating_value`/`latest_media_created_at` backfills run at boot, not in the
   migration SQL; `playback_events` has no backfill or drift check.
 - `bun run lint migrations` fails when the schema changed without a migration. `bun run db:check`
