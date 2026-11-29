@@ -45,42 +45,39 @@ export async function findMediaFileForTitle(
 	return row;
 }
 
-/** Every viewing of a title by one profile, for clearing the whole watched state. */
-export async function findViewingsForTitle(
-	profileId: string,
-	metadataId: string,
-): Promise<Array<{ id: string; mediaFileId: string; watchedAt: Date; durationWatched: number | null; isFullWatch: boolean }>> {
-	return await databaseFactory
+interface ViewingRow {
+	id: string;
+	mediaFileId: string;
+	watchedAt: Date;
+	durationWatched: number | null;
+	isFullWatch: boolean;
+}
+
+const viewingSelection = {
+	id: schema.watchedHistory.id,
+	mediaFileId: schema.watchedHistory.mediaFileId,
+	watchedAt: schema.watchedHistory.watchedAt,
+	durationWatched: schema.watchedHistory.durationWatched,
+	isFullWatch: schema.watchedHistory.isFullWatch,
+};
+
+/** The viewing rows always come through the media file, which is what scopes them to a title. */
+function viewingsOfTitle() {
+	return databaseFactory
 		.getClient()
-		.select({
-			id: schema.watchedHistory.id,
-			mediaFileId: schema.watchedHistory.mediaFileId,
-			watchedAt: schema.watchedHistory.watchedAt,
-			durationWatched: schema.watchedHistory.durationWatched,
-			isFullWatch: schema.watchedHistory.isFullWatch,
-		})
+		.select(viewingSelection)
 		.from(schema.watchedHistory)
-		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.watchedHistory.mediaFileId))
-		.where(and(eq(schema.watchedHistory.profileId, profileId), eq(schema.mediaFiles.metadataId, metadataId)));
+		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.watchedHistory.mediaFileId));
+}
+
+/** Every viewing of a title by one profile, for clearing the whole watched state. */
+export async function findViewingsForTitle(profileId: string, metadataId: string): Promise<ViewingRow[]> {
+	return await viewingsOfTitle().where(and(eq(schema.watchedHistory.profileId, profileId), eq(schema.mediaFiles.metadataId, metadataId)));
 }
 
 /** A viewing row owned by the profile and attached to this title, for scoped removal. */
-export async function findViewingForTitle(
-	profileId: string,
-	metadataId: string,
-	historyId: string,
-): Promise<{ id: string; mediaFileId: string; watchedAt: Date; durationWatched: number | null; isFullWatch: boolean } | undefined> {
-	const [row] = await databaseFactory
-		.getClient()
-		.select({
-			id: schema.watchedHistory.id,
-			mediaFileId: schema.watchedHistory.mediaFileId,
-			watchedAt: schema.watchedHistory.watchedAt,
-			durationWatched: schema.watchedHistory.durationWatched,
-			isFullWatch: schema.watchedHistory.isFullWatch,
-		})
-		.from(schema.watchedHistory)
-		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.watchedHistory.mediaFileId))
+export async function findViewingForTitle(profileId: string, metadataId: string, historyId: string): Promise<ViewingRow | undefined> {
+	const [row] = await viewingsOfTitle()
 		.where(
 			and(
 				eq(schema.watchedHistory.id, historyId),

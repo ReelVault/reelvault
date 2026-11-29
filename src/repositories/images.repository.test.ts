@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { imageRepository, type PersistedImageInput } from "./images.repository";
 
@@ -293,5 +294,53 @@ describe("imageRepository replacement write cost", () => {
 		expect(imageByPath(POSTER.localPath)?.id).toBe(shared.id);
 		expect(storedSlots("m-1")).toEqual([{ imageType: "poster", imageId: (imageByPath(REPLACEMENT_POSTER.localPath) as StoredImage).id }]);
 		expect(storedSlots("m-2")).toEqual([{ imageType: "poster", imageId: shared.id }]);
+	});
+});
+
+describe("imageRepository delete cache invalidation", () => {
+	test("a read racing the open delete transaction cannot re-cache the deleted row", async () => {
+		const id = "delete-cache-race";
+		await db
+			.client()
+			.insert(schema.images)
+			.values({
+				id,
+				stableKey: `stable-${id}`,
+				localPath: "/images/delete-cache-race.webp",
+				contentType: "image/webp",
+				width: 200,
+				height: 300,
+			});
+		expect(await imageRepository.findForFileRead(id)).toMatchObject({ localPath: "/images/delete-cache-race.webp" });
+
+		let signalDeleteStarted!: () => void;
+		const deleteStarted = new Promise<void>((resolve) => {
+			signalDeleteStarted = resolve;
+		});
+		// Created before the transaction, so its continuation runs outside the
+		// transaction's async context and reads the still-committed row.
+		const racingRead = (async () => {
+			await deleteStarted;
+			await imageRepository.findForFileRead(id);
+		})();
+
+		const originalTransaction = databaseFactory.transaction;
+		databaseFactory.transaction = async <T>(
+			callback: (tx: DatabaseTransaction) => Promise<T>,
+			options?: { immediate?: boolean },
+		): Promise<T> =>
+			await originalTransaction(async (tx) => {
+				const result = await callback(tx);
+				signalDeleteStarted();
+				await racingRead;
+				return result;
+			}, options);
+		try {
+			await imageRepository.deleteAndReturn(id);
+		} finally {
+			databaseFactory.transaction = originalTransaction;
+		}
+
+		expect(await imageRepository.findForFileRead(id)).toBeUndefined();
 	});
 });

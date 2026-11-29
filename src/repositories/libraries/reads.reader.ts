@@ -4,6 +4,7 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { createPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { filterEquals, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import type { PrimaryIdReadParams } from "@/integrations/drizzle-orm/query/primary-id.reader";
@@ -92,14 +93,7 @@ export async function findPage<F extends string>(
 	});
 	const start = (page - 1) * limit;
 
-	return {
-		data: sorted.slice(start, start + limit),
-		page,
-		limit,
-		total: all.total,
-		totalPages: Math.ceil(all.total / limit),
-		hasMore: start + limit < all.total,
-	};
+	return createPageResponse({ total: all.total, pagination: { page, limit, offset: start }, data: sorted.slice(start, start + limit) });
 }
 
 /**

@@ -3,6 +3,7 @@ import { inArray, type SQL, sql } from "drizzle-orm";
 import { type SQLiteColumn, type SQLiteTable, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { createPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { ftsMatchQuery } from "@/utils/media-match/fts-query.utils";
 import { normalizeSearchText, titlePrefixPatterns } from "@/utils/media-match/search-relevance.utils";
@@ -248,7 +249,7 @@ function toResult(row: HitRow): SearchResult {
 }
 
 function emptyPage(page: number, limit: number): UniversalSearchResponse {
-	return { data: [], page, limit, total: 0, totalPages: 0, hasMore: false };
+	return createPageResponse({ total: 0, pagination: { page, limit, offset: (page - 1) * limit }, data: [] });
 }
 
 /**
@@ -303,14 +304,7 @@ export function searchUniversal({ q, types, page, limit }: UniversalSearchInput)
 		const counts = client.all<{ total: number }>(sql`select count(*) as total from (${union}) as hits`);
 		total = counts[0]?.total ?? 0;
 	}
-	const totalPages = Math.ceil(total / limit);
-
-	return Promise.resolve({
-		data: rows.map((row) => toResult(row)),
-		page,
-		limit,
-		total,
-		totalPages,
-		hasMore: page < totalPages,
-	});
+	return Promise.resolve(
+		createPageResponse({ total, pagination: { page, limit, offset: (page - 1) * limit }, data: rows.map((row) => toResult(row)) }),
+	);
 }

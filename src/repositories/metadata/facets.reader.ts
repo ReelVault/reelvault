@@ -84,38 +84,54 @@ function whereForFacet(filters: MetadataRepositoryFilters, name: MetadataFacetNa
 const releaseYear = sql`case when ${schema.metadata.releaseDate} glob '[0-9][0-9][0-9][0-9]-*' then cast(substr(${schema.metadata.releaseDate}, 1, 4) as integer) end`;
 const decadeOfRelease = sql`${releaseYear} / 10 * 10`;
 
-async function genreFacet(where: SQL | undefined): Promise<FacetResult> {
+/** Distinct-title buckets reached through a junction from a named target table. */
+async function relationFacet({
+	junction,
+	junctionTarget,
+	junctionMetadata,
+	target,
+	where,
+}: {
+	junction: SQLiteTable;
+	junctionTarget: SQLiteColumn;
+	junctionMetadata: SQLiteColumn;
+	target: SQLiteTable & { id: SQLiteColumn; name: SQLiteColumn };
+	where: SQL | undefined;
+}): Promise<FacetResult> {
 	const rows = await databaseFactory
 		.getClient()
 		.select({
-			value: schema.genres.id,
-			label: schema.genres.name,
+			value: sql<string>`${target.id}`,
+			label: sql<string>`${target.name}`,
 			count: sql<number>`count(distinct ${schema.metadata.id})`,
 		})
-		.from(schema.genres)
-		.innerJoin(schema.metadataGenres, eq(schema.metadataGenres.genreId, schema.genres.id))
-		.innerJoin(schema.metadata, eq(schema.metadata.id, schema.metadataGenres.metadataId))
+		.from(target)
+		.innerJoin(junction, eq(junctionTarget, target.id))
+		.innerJoin(schema.metadata, eq(schema.metadata.id, junctionMetadata))
 		.where(where)
-		.groupBy(schema.genres.id, schema.genres.name);
+		.groupBy(target.id, target.name);
 
 	return toFacetResult(rows);
 }
 
-async function libraryFacet(where: SQL | undefined): Promise<FacetResult> {
-	const rows = await databaseFactory
-		.getClient()
-		.select({
-			value: schema.libraries.id,
-			label: schema.libraries.name,
-			count: sql<number>`count(distinct ${schema.metadata.id})`,
-		})
-		.from(schema.libraries)
-		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.libraryId, schema.libraries.id))
-		.innerJoin(schema.metadata, eq(schema.metadata.id, schema.mediaFiles.metadataId))
-		.where(where)
-		.groupBy(schema.libraries.id, schema.libraries.name);
+async function genreFacet(where: SQL | undefined): Promise<FacetResult> {
+	return await relationFacet({
+		junction: schema.metadataGenres,
+		junctionTarget: schema.metadataGenres.genreId,
+		junctionMetadata: schema.metadataGenres.metadataId,
+		target: schema.genres,
+		where,
+	});
+}
 
-	return toFacetResult(rows);
+async function libraryFacet(where: SQL | undefined): Promise<FacetResult> {
+	return await relationFacet({
+		junction: schema.mediaFiles,
+		junctionTarget: schema.mediaFiles.libraryId,
+		junctionMetadata: schema.mediaFiles.metadataId,
+		target: schema.libraries,
+		where,
+	});
 }
 
 async function expressionFacet(expression: SQL, where: SQL | undefined): Promise<FacetResult> {
@@ -178,20 +194,24 @@ async function statusFacet(where: SQL | undefined): Promise<FacetResult> {
 	return toFacetResult(rows);
 }
 
-async function hasPosterFacet(where: SQL | undefined): Promise<FacetResult> {
-	const [row] = await databaseFactory
-		.getClient()
-		.select({
-			withPoster: sql<number>`coalesce(sum(case when ${schema.metadata.hasPoster} then 1 else 0 end), 0)`,
-			withoutPoster: sql<number>`coalesce(sum(case when not ${schema.metadata.hasPoster} then 1 else 0 end), 0)`,
-		})
-		.from(schema.metadata)
-		.where(where);
+/** One row of conditional sums over the filtered titles, one bucket per condition. */
+async function conditionalFacet(where: SQL | undefined, conditions: Record<string, SQL>): Promise<FacetResult> {
+	const selection = Object.fromEntries(
+		Object.entries(conditions).map(([value, condition]) => [
+			value,
+			sql<number>`coalesce(sum(case when ${condition} then 1 else 0 end), 0)`,
+		]),
+	);
+	const [row] = await databaseFactory.getClient().select(selection).from(schema.metadata).where(where);
 
-	return toFacetResult([
-		{ value: "true", count: row?.withPoster ?? 0 },
-		{ value: "false", count: row?.withoutPoster ?? 0 },
-	]);
+	return toFacetResult(Object.keys(conditions).map((value) => ({ value, count: row?.[value] ?? 0 })));
+}
+
+async function hasPosterFacet(where: SQL | undefined): Promise<FacetResult> {
+	return await conditionalFacet(where, {
+		true: sql`${schema.metadata.hasPoster}`,
+		false: sql`not ${schema.metadata.hasPoster}`,
+	});
 }
 
 /** Watched counts are conditional probes over the filtered titles, never over other profiles. */
@@ -201,21 +221,7 @@ async function watchedFacet(where: SQL | undefined, profileId: string): Promise<
 	const unwatched = buildWatchedStatusFilter({ profileId, status: "unwatched" });
 	if (!(watched && inProgress && unwatched)) return {};
 
-	const [row] = await databaseFactory
-		.getClient()
-		.select({
-			watched: sql<number>`coalesce(sum(case when ${watched} then 1 else 0 end), 0)`,
-			inProgress: sql<number>`coalesce(sum(case when ${inProgress} then 1 else 0 end), 0)`,
-			unwatched: sql<number>`coalesce(sum(case when ${unwatched} then 1 else 0 end), 0)`,
-		})
-		.from(schema.metadata)
-		.where(where);
-
-	return toFacetResult([
-		{ value: "watched", count: row?.watched ?? 0 },
-		{ value: "in_progress", count: row?.inProgress ?? 0 },
-		{ value: "unwatched", count: row?.unwatched ?? 0 },
-	]);
+	return await conditionalFacet(where, { watched, in_progress: inProgress, unwatched });
 }
 
 /** Rating buckets are the viewer's own likes/dislikes, counted over the filtered titles. */
@@ -225,21 +231,7 @@ async function ratingFacet(where: SQL | undefined, profileId: string): Promise<F
 	const unrated = buildUserRatingFilter({ profileId, status: "unrated" });
 	if (!(liked && disliked && unrated)) return {};
 
-	const [row] = await databaseFactory
-		.getClient()
-		.select({
-			liked: sql<number>`coalesce(sum(case when ${liked} then 1 else 0 end), 0)`,
-			disliked: sql<number>`coalesce(sum(case when ${disliked} then 1 else 0 end), 0)`,
-			unrated: sql<number>`coalesce(sum(case when ${unrated} then 1 else 0 end), 0)`,
-		})
-		.from(schema.metadata)
-		.where(where);
-
-	return toFacetResult([
-		{ value: "liked", count: row?.liked ?? 0 },
-		{ value: "disliked", count: row?.disliked ?? 0 },
-		{ value: "unrated", count: row?.unrated ?? 0 },
-	]);
+	return await conditionalFacet(where, { liked, disliked, unrated });
 }
 
 async function readFacet(
