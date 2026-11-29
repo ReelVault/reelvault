@@ -10,6 +10,7 @@ import { resolvePluginDirectoryName } from "@/plugins/lifecycle/host/plugin-dire
 import { PluginLockfileStore } from "@/plugins/lifecycle/installer/lockfile.store";
 import { PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
+import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";
@@ -428,6 +429,8 @@ export class PluginLoader {
 
 	/** Drops a plugin from the registry, the directory index and its scope. */
 	private forget(pluginId: string, preserveFailure = false): void {
+		// A retained host object must not keep authenticating users after unload.
+		pluginAuthProviderBus.offPlugin(pluginId);
 		this.registry.unregister(pluginId, preserveFailure);
 		this.directoryIndex.delete(pluginId);
 		this.pluginScopes.delete(pluginId);

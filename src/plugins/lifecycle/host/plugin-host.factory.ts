@@ -13,6 +13,7 @@ import { pluginMetadataWriteService } from "@/plugins/capabilities/plugin.metada
 import { pluginStorageService } from "@/plugins/capabilities/plugin.storage";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { notificationsService } from "@/services/notifications/notifications.service";
+import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { PLUGIN_HOOK_NAMES } from "@/system/extensions/plugin.hooks";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";
 import { pickDefined } from "@/utils/type.utils";
@@ -230,6 +231,22 @@ function buildAccessCapability(pluginId: string, scope: PluginScopeApi): PluginH
 }
 
 /**
+ * The optional `authProvider` slot. A plugin registers an external identity
+ * source during setup; the host owns the session, and the provider bus drops
+ * every registration when the plugin unloads.
+ */
+function buildAuthProvidersCapability(pluginId: string, scope: PluginScopeApi): PluginHost["authProviders"] {
+	if (!scope.hasCapability("authProvider")) return undefined;
+
+	return {
+		register: (provider) =>
+			registerCapability(scope, "authProvider", () => {
+				pluginAuthProviderBus.register(pluginId, provider);
+			}),
+	};
+}
+
+/**
  * The optional `playbackAuthorize` slot. A plugin replaces `authorize` on this
  * object during setup to decide whether a session may start; `terminate` stays
  * host-owned so a plugin can end a running session through the streaming manager.
@@ -335,6 +352,7 @@ export function createPluginHost(
 		events: buildEventsCapability(pluginId, scope),
 		hooks: buildHooksCapability(pluginId, scope),
 		access: buildAccessCapability(pluginId, scope),
+		authProviders: buildAuthProvidersCapability(pluginId, scope),
 		playback: buildPlaybackCapability(pluginId, scope),
 		notifications: buildNotificationsCapability(pluginId, scope),
 		notificationChannels: buildNotificationChannelsCapability(scope),

@@ -15,8 +15,10 @@ import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { assertAuthRequestOrigin } from "@/api/middleware/auth-origin.guard";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { commonModel, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { PluginAuthProvidersResponseSchema, PluginLoginBodySchema } from "@/api/schemas/plugin-auth.schema";
 import { SessionIdParams } from "@/api/schemas/route-params.schema";
 import { authService } from "@/services/auth/auth.service";
+import { authPluginService } from "@/services/auth/plugin-auth.service";
 import { sessionsService } from "@/services/auth/sessions.service";
 import { quickConnectRoutes } from "./quick-connect.routes";
 
@@ -39,6 +41,8 @@ export const authRoutes = new Elysia({
 		"auth.change_password.response": ChangePasswordResponseSchema,
 		"auth.logout.response": LogoutResponseSchema,
 		"auth.session.response": SessionResponseSchema,
+		"auth.plugin_providers.response": PluginAuthProvidersResponseSchema,
+		"auth.plugin_login.body": PluginLoginBodySchema,
 	})
 	.post("/register", async ({ body, request }) => await authService.register(body, request), {
 		body: "auth.register.body",
@@ -58,6 +62,29 @@ export const authRoutes = new Elysia({
 		rateLimit: routeLimit("auth-login", 5),
 		detail: {
 			description: "Authenticate user and receive a session token.",
+		},
+	})
+	.get("/plugin-providers", () => authPluginService.listProviders(), {
+		rateLimit: routeLimit("auth-plugin-providers", 60),
+		response: { 200: "auth.plugin_providers.response", 500: "error.response" },
+		detail: {
+			description: "Public: the enabled external authentication providers contributed by plugins.",
+		},
+	})
+	.post("/plugin/:providerId/login", async ({ params, body, request }) => await authPluginService.login(params.providerId, body, request), {
+		body: "auth.plugin_login.body",
+		response: {
+			200: LoginResponseSchema,
+			...ROUTE_ERRORS.VALIDATED_NOT_FOUND,
+			403: "error.response",
+			429: "error.response",
+			500: "error.response",
+		},
+		// Anonymous callers carry an IP bucket; perParam splits it by provider so one
+		// provider cannot consume another's budget.
+		rateLimit: { ...routeLimit("auth-plugin-login", 5, ACCOUNT_SECURITY_WINDOW_MS), perParam: "providerId" },
+		detail: {
+			description: "Sign in through an enabled plugin authentication provider.",
 		},
 	})
 	.post(

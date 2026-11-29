@@ -3,6 +3,7 @@ import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { write } from "bun";
+import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { removeTree } from "@/utils/directory.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import type { PluginConfig } from "./plugin.config";
@@ -96,6 +97,43 @@ export default { async setup() { events.push(value); } };
 		await loader.reloadPlugin("org.reelvault.reloadable");
 
 		expect((globalThis as Record<string, unknown>)[reloadKey]).toEqual(["v1", "v2"]);
+	});
+});
+
+describe("plugin loader auth providers", () => {
+	test("unloading a plugin removes its registered auth providers", async () => {
+		const pluginsDirectory = await mkdtemp(join(tmpdir(), "reelvault-plugins-"));
+		temporaryDirectories.push(pluginsDirectory);
+		const pluginDirectory = join(pluginsDirectory, "identity");
+		await mkdir(pluginDirectory, { recursive: true });
+		await write(
+			join(pluginDirectory, "plugin.json"),
+			JSON.stringify({
+				id: "org.reelvault.identity",
+				name: "Identity fixture",
+				version: "1.0.0",
+				entry: "./index.mjs",
+				capabilities: ["authProvider"],
+			}),
+		);
+		await write(
+			join(pluginDirectory, "index.mjs"),
+			`export default { async setup(host) { await host.authProviders.register({ id: "loader-ldap", displayName: "LDAP", authenticate: async () => null }); } };\n`,
+		);
+
+		const registry = new PluginRegistry();
+		const config: Pick<PluginConfig, "load"> = { load: async () => ({}) };
+		const loader = new PluginLoader(config as PluginConfig, registry, pluginsDirectory);
+
+		try {
+			await loader.load("identity");
+			expect(pluginAuthProviderBus.get("loader-ldap")?.pluginId).toBe("org.reelvault.identity");
+
+			await loader.unloadPlugin("org.reelvault.identity");
+			expect(pluginAuthProviderBus.get("loader-ldap")).toBeUndefined();
+		} finally {
+			pluginAuthProviderBus.offPlugin("org.reelvault.identity");
+		}
 	});
 });
 

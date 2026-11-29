@@ -19,6 +19,7 @@ import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { createProvider, createSubtitleProvider } from "@/plugins/lifecycle/plugin-entities.fixture";
 import { dispatchNotificationToChannels, registerNotificationChannel } from "@/plugins/runtime/notification-channel.registry";
+import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import type { PluginHookName } from "@/system/extensions/plugin.hooks";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
@@ -311,6 +312,31 @@ describe("plugin write host capabilities", () => {
 		await expect(writeHost.mediaWrite?.rename("file-1", "renamed.mkv")).rejects.toMatchObject({
 			code: "plugin.write_unavailable",
 		});
+	});
+});
+
+describe("plugin auth provider host capability", () => {
+	useHostFixtures();
+
+	afterEach(() => pluginAuthProviderBus.offPlugin("org.reelvault.hosted"));
+
+	test("the auth slot is absent when the manifest does not declare authProvider", () => {
+		expect(host.authProviders).toBeUndefined();
+		expect(pluginAuthProviderBus.list()).toEqual([]);
+	});
+
+	test("a declared slot registers a provider under the plugin id after gating the capability", async () => {
+		scope.declareCapability("authProvider");
+		const declaredHost = makeHost(scope);
+
+		await declaredHost.authProviders?.register({
+			id: "ldap",
+			displayName: "Company LDAP",
+			authenticate: async () => ({ externalId: "ext-1" }),
+		});
+
+		expect(pluginAuthProviderBus.get("ldap")?.pluginId).toBe("org.reelvault.hosted");
+		expect(scope.used).toEqual(["authProvider"]);
 	});
 });
 
