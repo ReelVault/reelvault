@@ -1,5 +1,6 @@
 import type { FieldsConfig, MetadataWithRelation, SelectFields } from "@reelvault/sdk/common";
 import { eq, inArray, type SQL, sql } from "drizzle-orm";
+import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -10,20 +11,23 @@ import { isNotNullish } from "@/utils/type.utils";
 import { findCrewRoleWeights } from "./discover-recommendations.reader";
 
 /**
- * The "more like this" scoring pass (trait load + 5 correlated subqueries) is
- * the most expensive repository read and its result depends only on the source
- * title's traits — never on the viewer. Caching the ranked id page per
- * (metadataId, limit, offset) lets every profile share one computation. Bounded
- * by the route's client max-age (60 s); catalog changes surface within the TTL.
+ * The "more like this" scoring pass depends only on the source title's traits —
+ * never on the viewer — so every profile shares one ranked id page. The TTL
+ * outlives the client's 60 s max-age; a generation prefix makes every catalog
+ * write an atomic invalidation, including a load that raced the write.
  */
+const SIMILAR_IDS_TTL_MS = 10 * MINUTE;
 const similarIdsCache = new MemoryCache<{ ids: string[]; total: number }>({
-	ttlMs: 60_000,
+	ttlMs: SIMILAR_IDS_TTL_MS,
 	maxSize: systemResourcesService.getRamScaled(128, 512, 2048),
 	name: "metadata.similarIds",
 });
 
+let similarGeneration = 0;
+
 /** Drops the ranked id pages — call on metadata writes so similar lists refresh. */
 export function clearSimilarIdsCache(): void {
+	similarGeneration++;
 	similarIdsCache.clear();
 }
 
@@ -315,11 +319,14 @@ export async function getMoreLikeThis<F extends string>(
 	},
 ): Promise<{ total: number; data: Array<SelectFields<MetadataWithRelation, F>> }> {
 	const client = databaseFactory.getClient({ tx });
-
-	// The ranked id page is viewer-independent, so only the explicit `source`
-	// override path (which can carry different traits) skips the shared cache.
-	const cacheKey = `${metadataId}\u0000${limit}\u0000${offset}`;
-	let page = preFetchedSource ? null : similarIdsCache.get(cacheKey);
+	// The generation prefix retires a page the moment a catalog write clears the
+	// cache, so a load that started before the write cannot republish old traits.
+	// Traits (and therefore ranking) are viewer-independent; fields only shape
+	// the hydration below, which runs once per request.
+	const cacheKey = `${similarGeneration}\u0000${metadataId}\u0000${limit}\u0000${offset}`;
+	const shared = preFetchedSource === undefined && tx === undefined;
+	const cached = shared ? similarIdsCache.get(cacheKey) : undefined;
+	let page = cached;
 
 	if (!page) {
 		let source = preFetchedSource;
@@ -333,7 +340,7 @@ export async function getMoreLikeThis<F extends string>(
 		}
 
 		page = rankSimilarIds(client, metadataId, source, { limit, offset, tx });
-		if (!preFetchedSource) similarIdsCache.set(cacheKey, page);
+		if (shared) similarIdsCache.set(cacheKey, page);
 	}
 
 	const { ids, total } = page;

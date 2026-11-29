@@ -1,9 +1,10 @@
-import { bench, suiteArgs } from "benchkit";
+import { bench, fmtMs, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { episodesRepository } from "@/repositories/episodes.repository";
 import { librariesRepository } from "@/repositories/libraries.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { metadataRepository } from "@/repositories/metadata.repository";
+import { clearSimilarIdsCache } from "@/repositories/metadata-recommendations.reader";
 import { moviesRepository } from "@/repositories/movies.repository";
 import { peopleRepository } from "@/repositories/people.repository";
 import { playbackRepository } from "@/repositories/playback.repository";
@@ -107,3 +108,26 @@ bench(
 		}),
 	{ warmup: 5, iterations: args.iterations },
 );
+
+task("similar: cold and warm hydrated pages", async () => {
+	const query = { metadataId: MOVIE_ID, limit: 12, offset: 0 };
+	clearSimilarIdsCache();
+	const coldStartedAt = performance.now();
+	const cold = await metadataRepository.getMoreLikeThis(query);
+	const coldMs = performance.now() - coldStartedAt;
+	const warmLatencies: number[] = [];
+	for (let index = 0; index < 9; index++) {
+		const startedAt = performance.now();
+		const warm = await metadataRepository.getMoreLikeThis(query);
+		warmLatencies.push(performance.now() - startedAt);
+		if (warm.data[0]?.id !== cold.data[0]?.id) throw new Error("Cached page changed the ranked result");
+	}
+	const warm = summarizeLatencies(warmLatencies);
+	printTable(
+		"Similar titles (seeded catalog, one title, 12 results)",
+		["cold", "warm p50", "warm p95", "rows"],
+		[[fmtMs(coldMs), fmtMs(warm.p50Ms), fmtMs(warm.p95Ms), String(cold.data.length)]],
+	);
+
+	return { ok: cold.data.length === 12 && cold.total >= 12 };
+});
