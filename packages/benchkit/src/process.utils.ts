@@ -11,6 +11,8 @@ const DEFAULT_HEALTH_POLL_MS = 300;
 export interface ManagedProcess {
 	pid: number;
 	exited: Promise<number>;
+	/** Resolves once stdout/stderr have been drained to the log file (if any). */
+	logs: Promise<void>;
 	/** Kills the process and resolves once it is gone. */
 	stop(): Promise<void>;
 }
@@ -30,11 +32,13 @@ export interface ManagedProcessOptions {
  */
 export function spawnManagedProcess(options: ManagedProcessOptions): ManagedProcess {
 	const child = spawn({ cmd: options.cmd, cwd: options.cwd, env: options.env, stdout: "pipe", stderr: "pipe" });
-	if (options.logPath) detach(drainLogs(options.logPath, child));
+	const logs = options.logPath ? drainLogs(options.logPath, child) : Promise.resolve();
+	if (options.logPath) detach(logs);
 
 	return {
 		pid: child.pid,
 		exited: child.exited,
+		logs,
 		stop: async () => {
 			child.kill();
 			await child.exited;

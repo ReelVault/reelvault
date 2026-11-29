@@ -94,14 +94,18 @@ export function serverEnv(port: number, rootDir: string, webDist?: string): Reco
 		SETUP_TOKEN,
 		BETTER_AUTH_SECRET: AUTH_SECRET,
 		// The load test measures server throughput, not the abuse-protection limiter.
-		REELVAULT_RATE_LIMIT_GLOBAL_MAX: "1000000",
+		// The whole matrix sends well over a million requests from one socket IP;
+		// a 1e6/minute global bucket trips 429s halfway through a long run.
+		REELVAULT_RATE_LIMIT_GLOBAL_MAX: "1000000000",
 		REELVAULT_AUTH_RATE_LIMIT_ENABLED: "false",
 		REELVAULT_LOGIN_ACCOUNT_MAX_ATTEMPTS: "10000000",
 		REELVAULT_RATE_LIMIT_ROUTE_MULTIPLIER: "100000",
 		// Measure what ships: production defaults (no tracing, no query-logger
-		// proxy, no pretty-log worker). Override with NODE_ENV=development to
-		// reproduce pre-2026-09 baselines that ran with development overhead.
-		NODE_ENV: process.env.NODE_ENV ?? "production",
+		// proxy, no pretty-log worker). A repo .env can set NODE_ENV=development
+		// or an https public URL; neither belongs in a comparable HTTP run.
+		NODE_ENV: "production",
+		APP_SECURE: "false",
+		APP_PUBLIC_URL: `http://127.0.0.1:${port}`,
 	} satisfies Record<string, string>;
 }
 
@@ -330,7 +334,10 @@ export async function startBenchmarkServer(options: StartServerOptions = {}): Pr
 
 	const baseUrl = `http://127.0.0.1:${port}`;
 	try {
-		await waitForHealth(`${baseUrl}/v1/health`, { timeoutMs: STARTUP_TIMEOUT_MS, pollMs: HEALTH_POLL_MS });
+		// /v1/health is the full diagnostic probe: it returns 503 on a degraded
+		// subsystem (e.g. low disk) even while the API serves requests. /ready is
+		// the public, dependency-light probe the harness actually needs.
+		await waitForHealth(`${baseUrl}/v1/health/ready`, { timeoutMs: STARTUP_TIMEOUT_MS, pollMs: HEALTH_POLL_MS });
 		const cookie = await createAdminAndLogin(baseUrl);
 		const workerCount = options.workerCount ?? 1;
 		const workerCookies = await seedWorkerIdentities(rootDir, workerCount);
@@ -373,11 +380,19 @@ export async function startBenchmarkServer(options: StartServerOptions = {}): Pr
 				}
 
 				await serverProcess.stop();
+				await serverProcess.logs;
+				if (process.env.REELVAULT_BENCH_KEEP_LOG) {
+					await Bun.write(process.env.REELVAULT_BENCH_KEEP_LOG, await Bun.file(join(rootDir, "server.log")).text());
+				}
 				await removeTree(rootDir);
 			},
 		};
 	} catch (error) {
 		await serverProcess.stop();
+		await serverProcess.logs;
+		if (process.env.REELVAULT_BENCH_KEEP_LOG) {
+			await Bun.write(process.env.REELVAULT_BENCH_KEEP_LOG, await Bun.file(join(rootDir, "server.log")).text());
+		}
 		await removeTree(rootDir);
 		throw error;
 	}

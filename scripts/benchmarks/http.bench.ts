@@ -1,4 +1,6 @@
 import {
+	type BenchmarkArgs,
+	type HttpScenarioResult,
 	httpScenarioMetrics,
 	identityIndexFor,
 	printHttpResults,
@@ -9,15 +11,18 @@ import {
 	toScenarioEntries,
 	weightedMix,
 } from "benchkit";
+import { spawnSync } from "bun";
 import { assertColdCacheStats, fetchCacheStats } from "./lib/cache-integrity.utils";
 import { suiteServerFixture } from "./lib/server.fixture";
-import type { ManagedServer } from "./lib/server.launcher";
+import { type ManagedServer, repoRoot } from "./lib/server.launcher";
 
 interface ScenarioContext {
 	baseUrl: string;
 	cookies: readonly string[];
 	/** Admin session cookie — admin-only endpoints reject the worker identities. */
 	adminCookie: string;
+	/** Actual profile owned by the admin user (not a worker profile — those are a different user). */
+	adminProfileId: string;
 	profileIdFor: (workerIndex: number) => string;
 	imageId: string;
 	movieDetailId: string;
@@ -43,6 +48,16 @@ type RequestBuilder = (context: ScenarioContext, workerIndex: number, requestInd
 /** Fallback identity scheme used before a managed server provides real profiles. */
 const defaultProfileIdFor = (index: number): string => `profile-bench-${index}`;
 
+/** Simulated client identities; each gets its own signed session and profile. */
+const WORKER_IDENTITIES = 10;
+
+/** Commit of the server code this run actually exercises (recorded in the JSON result). */
+function currentCommit(): string {
+	const result = spawnSync({ cmd: ["git", "rev-parse", "--short", "HEAD"], cwd: repoRoot, stdout: "pipe", stderr: "pipe" });
+
+	return result.exitCode === 0 ? result.stdout.toString().trim() : "unknown";
+}
+
 function authHeaders(context: ScenarioContext, workerIndex: number, requestIndex: number, withProfile = false): RequestInit {
 	const identityIndex = identityIndexFor(workerIndex, requestIndex, context.cookies.length);
 	const cookie = context.cookies[identityIndex];
@@ -60,7 +75,10 @@ function authHeaders(context: ScenarioContext, workerIndex: number, requestIndex
 	return { headers };
 }
 
-const health: RequestBuilder = (context) => new Request(`${context.baseUrl}/v1/health`);
+// The full /v1/health probe returns 503 whenever any subsystem is degraded
+// (e.g. low disk on a shared runner), which would report 0 req/s here. /ready
+// is the public dependency-light probe the load harness needs.
+const health: RequestBuilder = (context) => new Request(`${context.baseUrl}/v1/health/ready`);
 
 const metadataList: RequestBuilder = (context, workerIndex, requestIndex) =>
 	new Request(`${context.baseUrl}/v1/metadata?limit=24&page=${(requestIndex % 20) + 1}`, authHeaders(context, workerIndex, requestIndex));
@@ -171,7 +189,9 @@ const filteredBrowse: RequestBuilder = (context, workerIndex, requestIndex) =>
 const adminHeaders = (context: ScenarioContext, profileId: string): RequestInit => ({
 	headers: {
 		cookie: context.adminCookie,
-		"x-profile-id": profileId,
+		// The admin session owns its own profile; worker profiles belong to the
+		// simulated clients and are rejected for that account.
+		"x-profile-id": context.adminProfileId || profileId,
 		...(context.noCache ? { "cache-control": "no-cache" } : {}),
 	},
 });
@@ -308,7 +328,7 @@ interface ScenarioDefinition {
 }
 
 const SCENARIOS: readonly ScenarioDefinition[] = [
-	{ name: "GET /v1/health (public baseline)", builder: health },
+	{ name: "GET /v1/health/ready (public baseline)", builder: health },
 	{ name: "GET /v1/metadata?limit=24 (catalog browse)", builder: metadataList },
 	{ name: "GET /v1/metadata?fields=... (projected browse)", builder: projectedBrowse },
 	{ name: "GET /v1/metadata?year+genre (filtered browse)", builder: filteredBrowse },
@@ -368,114 +388,211 @@ export const meta = { description: "HTTP API throughput & latency (browse, searc
 
 const args = suiteArgs();
 
-const serverFixture = suiteServerFixture(args);
+const serverFixture = suiteServerFixture(args, { workerCount: WORKER_IDENTITIES });
 
-task("http: scenarios", async () => {
-	let baseUrl = args.baseUrl;
-	let cookies: readonly string[] = [];
-	let profileIdFor: (index: number) => string = defaultProfileIdFor;
-	let imageId = "img-benchmark";
-	let movieDetailId = "meta-0000001";
-	let tvDetailId = "meta-0000000";
-	let mediaFileId = "mf-meta-0000001";
-	let adminCookie = "";
-	let libraryId = "lib-benchmark";
-	let seasonId = "season-0-0";
-	let episodeId = "ep-0-0-0";
-	let genreId = "genre-1";
-	let personId = "person-0";
-	let seededRows = args.rows;
-	let watchedHistoryCursor = "";
-	let managedServer: ManagedServer | undefined;
+const SESSION_COOKIE_PATTERN = /^(?:__Secure-|__Host-)?better-auth\.session_token=/;
 
-	if (baseUrl) {
-		console.log(`[http] targeting external server at ${baseUrl}`);
-	} else {
-		const managed = await serverFixture();
-		managedServer = managed;
-		baseUrl = managed.baseUrl;
-		cookies = managed.workerCookies;
-		profileIdFor = (idx) => managed.profileIdFor(idx);
-		imageId = managed.benchmarkImageId;
-		movieDetailId = managed.benchmarkMovieDetailId;
-		tvDetailId = managed.benchmarkTvDetailId;
-		mediaFileId = managed.benchmarkMediaFileId;
-		adminCookie = managed.cookie;
-		libraryId = managed.benchmarkLibraryId;
-		seasonId = managed.benchmarkSeasonId;
-		episodeId = managed.benchmarkEpisodeId;
-		genreId = managed.benchmarkGenreId;
-		personId = managed.benchmarkPersonId;
-		seededRows = managed.seededRows;
-		console.log(`[http] server ready with ${cookies.length} client identities and ${args.rows} catalog rows`);
+const BATCH_SUGGESTION_IDS = [
+	"meta-0000001",
+	"meta-0000000",
+	"meta-0000010",
+	"meta-0000020",
+	"meta-0000030",
+	"meta-0000040",
+	"meta-0000050",
+	"meta-0000060",
+	"meta-0000070",
+	"meta-0000080",
+	"meta-0000090",
+	"meta-0000100",
+].join(",");
 
-		// Resolve the watched-history cursor once, from the first worker identity.
-		const cursorResponse = await fetch(`${baseUrl}/v1/me/watched-history?limit=50`, {
-			headers: { cookie: cookies[0] ?? "", "x-profile-id": profileIdFor(0) },
-		});
-		if (cursorResponse.ok) {
-			const body: unknown = await cursorResponse.json();
-			const nextCursor: unknown = typeof body === "object" && body !== null ? (body as { nextCursor?: unknown }).nextCursor : undefined;
-			if (typeof nextCursor === "string") watchedHistoryCursor = nextCursor;
-		} else {
-			await cursorResponse.arrayBuffer();
-		}
-		console.log(`[http] watched-history cursor: ${watchedHistoryCursor ? "resolved" : "unavailable (first-page mode)"}`);
+/** Everything the request builders need from the server, before cache and cursor options are applied. */
+interface ContextSeed {
+	baseUrl: string;
+	cookies: readonly string[];
+	adminCookie: string;
+	adminProfileId: string;
+	profileIdFor: (workerIndex: number) => string;
+	imageId: string;
+	movieDetailId: string;
+	tvDetailId: string;
+	mediaFileId: string;
+	libraryId: string;
+	seasonId: string;
+	episodeId: string;
+	genreId: string;
+	personId: string;
+	seededRows: number;
+}
 
-		if (args.noCache) {
-			const namedCaches = assertColdCacheStats(await fetchCacheStats(managed, adminCookie), "before HTTP matrix");
-			console.log(`[http] cold-cache integrity: 0 hits, 0 entries across ${namedCaches} named caches`);
-		}
+function defaultSeed(runArgs: BenchmarkArgs): ContextSeed {
+	return {
+		baseUrl: runArgs.baseUrl ?? "",
+		cookies: [],
+		adminCookie: "",
+		adminProfileId: "",
+		profileIdFor: defaultProfileIdFor,
+		imageId: "img-benchmark",
+		movieDetailId: "meta-0000001",
+		tvDetailId: "meta-0000000",
+		mediaFileId: "mf-meta-0000001",
+		libraryId: "lib-benchmark",
+		seasonId: "season-0-0",
+		episodeId: "ep-0-0-0",
+		genreId: "genre-1",
+		personId: "person-0",
+		seededRows: runArgs.rows,
+	};
+}
+
+function makeContext(seed: ContextSeed, watchedHistoryCursor: string, noCache: boolean): ScenarioContext {
+	return { ...seed, noCache, watchedHistoryCursor, batchSuggestionIds: BATCH_SUGGESTION_IDS };
+}
+
+function assertSessions(seed: ContextSeed): void {
+	if (seed.cookies.length !== WORKER_IDENTITIES) {
+		throw new Error(`[http] expected ${WORKER_IDENTITIES} client identities, got ${seed.cookies.length}`);
+	}
+	for (const [index, cookie] of seed.cookies.entries()) {
+		if (!SESSION_COOKIE_PATTERN.test(cookie)) throw new Error(`[http] worker ${index} has no better-auth session cookie`);
+	}
+	if (!SESSION_COOKIE_PATTERN.test(seed.adminCookie)) {
+		throw new Error(`[http] admin has no better-auth session cookie (got "${seed.adminCookie.slice(0, 80)}")`);
+	}
+	if (!seed.adminProfileId) throw new Error("[http] admin profile id is missing");
+}
+
+async function resolveWatchedHistoryCursor(seed: ContextSeed): Promise<string> {
+	const response = await fetch(`${seed.baseUrl}/v1/me/watched-history?limit=50`, {
+		headers: { cookie: seed.cookies[0] ?? "", "x-profile-id": seed.profileIdFor(0) },
+	});
+	if (!response.ok) {
+		await response.arrayBuffer();
+
+		return "";
+	}
+	const body: unknown = await response.json();
+	const nextCursor: unknown = typeof body === "object" && body !== null ? (body as { nextCursor?: unknown }).nextCursor : undefined;
+
+	return typeof nextCursor === "string" ? nextCursor : "";
+}
+
+function managedSeed(managed: ManagedServer): ContextSeed {
+	return {
+		baseUrl: managed.baseUrl,
+		cookies: managed.workerCookies,
+		adminCookie: managed.cookie,
+		adminProfileId: managed.adminProfileId,
+		profileIdFor: (index) => managed.profileIdFor(index),
+		imageId: managed.benchmarkImageId,
+		movieDetailId: managed.benchmarkMovieDetailId,
+		tvDetailId: managed.benchmarkTvDetailId,
+		mediaFileId: managed.benchmarkMediaFileId,
+		libraryId: managed.benchmarkLibraryId,
+		seasonId: managed.benchmarkSeasonId,
+		episodeId: managed.benchmarkEpisodeId,
+		genreId: managed.benchmarkGenreId,
+		personId: managed.benchmarkPersonId,
+		seededRows: managed.seededRows,
+	};
+}
+
+async function managedContext(runArgs: BenchmarkArgs): Promise<{ context: ScenarioContext; managedServer: ManagedServer }> {
+	const managed = await serverFixture();
+	const seed = managedSeed(managed);
+	assertSessions(seed);
+	console.log(`[http] server ready with ${seed.cookies.length} client identities and ${seed.seededRows} catalog rows`);
+	console.log(`[http] server root ${managed.rootDir} (isolated temp DB), commit ${currentCommit()}`);
+
+	const cursor = await resolveWatchedHistoryCursor(seed);
+	console.log(`[http] watched-history cursor: ${cursor ? "resolved" : "unavailable (first-page mode)"}`);
+	if (runArgs.noCache) {
+		const namedCaches = assertColdCacheStats(await fetchCacheStats(managed, seed.adminCookie), "before HTTP matrix");
+		console.log(`[http] cold-cache integrity: 0 hits, 0 entries across ${namedCaches} named caches`);
 	}
 
-	const context: ScenarioContext = {
-		baseUrl,
-		cookies,
-		adminCookie,
-		profileIdFor,
-		imageId,
-		movieDetailId,
-		tvDetailId,
-		mediaFileId,
-		libraryId,
-		seasonId,
-		episodeId,
-		genreId,
-		personId,
-		seededRows,
-		noCache: args.noCache,
-		watchedHistoryCursor,
-		batchSuggestionIds: [
-			"meta-0000001",
-			"meta-0000000",
-			"meta-0000010",
-			"meta-0000020",
-			"meta-0000030",
-			"meta-0000040",
-			"meta-0000050",
-			"meta-0000060",
-			"meta-0000070",
-			"meta-0000080",
-			"meta-0000090",
-			"meta-0000100",
-		].join(","),
+	return { context: makeContext(seed, cursor, runArgs.noCache), managedServer: managed };
+}
+
+/** One request per scenario before measuring: a broken session must fail setup, not silently skew the matrix. */
+async function assertScenarioAccess(context: ScenarioContext, scenarios: readonly ScenarioDefinition[]): Promise<void> {
+	for (const scenario of scenarios) {
+		const response = await fetch(scenario.builder(context, 0, 0));
+		await response.arrayBuffer();
+		if (!response.ok) throw new Error(`[http] setup request failed for ${scenario.name}: HTTP ${response.status}`);
+	}
+
+	console.log(`[http] setup verified ${scenarios.length}/${scenarios.length} scenarios with worker + admin sessions`);
+}
+
+function logFirstFailures(): (response: Response) => boolean {
+	const logged = new Set<string>();
+
+	return (response) => {
+		if (!response.ok && logged.size < 20) {
+			const key = `${response.status} ${new URL(response.url).pathname}`;
+			if (!logged.has(key)) {
+				logged.add(key);
+				console.warn(`[http] non-2xx response: ${key}`);
+			}
+		}
+
+		return response.ok;
 	};
-	const scenarios = args.scenario ? SCENARIOS.filter((scenario) => scenario.name.includes(args.scenario ?? "")) : SCENARIOS;
-	const results = await runScenarioMatrix({
+}
+
+async function measureScenarios(
+	context: ScenarioContext,
+	scenarios: readonly ScenarioDefinition[],
+	runArgs: BenchmarkArgs,
+): Promise<HttpScenarioResult[]> {
+	return await runScenarioMatrix({
 		suite: "http",
 		unit: "req/s",
-		scenarios: toScenarioEntries(scenarios, context),
-		concurrency: args.concurrency,
-		warmupMs: args.warmupMs,
-		durationMs: args.durationMs,
+		scenarios: toScenarioEntries(scenarios, context, { accept: logFirstFailures() }),
+		concurrency: runArgs.concurrency,
+		warmupMs: runArgs.warmupMs,
+		durationMs: runArgs.durationMs,
 	});
+}
 
+function taskData(
+	results: readonly HttpScenarioResult[],
+	context: ScenarioContext,
+	runArgs: BenchmarkArgs,
+	managedServer: ManagedServer | undefined,
+) {
+	return {
+		metrics: httpScenarioMetrics(results),
+		scenarios: results,
+		run: {
+			commit: currentCommit(),
+			rows: context.seededRows,
+			concurrency: runArgs.concurrency,
+			warmupMs: runArgs.warmupMs,
+			durationMs: runArgs.durationMs,
+			workerIdentities: context.cookies.length,
+			serverRoot: managedServer?.rootDir ?? "",
+		},
+	};
+}
+
+task("http: scenarios", async () => {
+	const setup: { context: ScenarioContext; managedServer?: ManagedServer } = args.baseUrl
+		? { context: makeContext(defaultSeed(args), "", args.noCache) }
+		: await managedContext(args);
+	const scenarios = args.scenario ? SCENARIOS.filter((scenario) => scenario.name.includes(args.scenario ?? "")) : SCENARIOS;
+	if (setup.managedServer) await assertScenarioAccess(setup.context, scenarios);
+	if (args.baseUrl) console.log(`[http] targeting external server at ${args.baseUrl}`);
+
+	const results = await measureScenarios(setup.context, scenarios, args);
 	printHttpResults(results);
 
-	if (args.noCache && managedServer) {
-		const namedCaches = assertColdCacheStats(await fetchCacheStats(managedServer, adminCookie), "after HTTP matrix");
+	if (args.noCache && setup.managedServer) {
+		const namedCaches = assertColdCacheStats(await fetchCacheStats(setup.managedServer, setup.context.adminCookie), "after HTTP matrix");
 		console.log(`[http] cold-cache integrity after measurement: 0 hits, 0 entries across ${namedCaches} named caches`);
 	}
 
-	return { ok: true, data: { metrics: httpScenarioMetrics(results) } };
+	return { ok: true, data: taskData(results, setup.context, args, setup.managedServer) };
 });
