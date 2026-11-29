@@ -42,6 +42,7 @@ beforeEach(() => {
 afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
 	invalidateResponseBodies();
+	clearRateLimitBuckets();
 	profilesRepository.invalidateCached("profile-1");
 	profilesRepository.invalidateCached("profile-2");
 });
@@ -200,6 +201,19 @@ test("GET /v1/metadata/facets counts all default facets for the seeded catalog",
 		unrated: { value: "unrated", count: 2 },
 	});
 	expect(body.hasPoster).toMatchObject({ true: { value: "true", count: 2 }, false: { value: "false", count: 2 } });
+});
+
+test("caps facets reads at the per-route budget", async () => {
+	signIn();
+	await seedProfilesAndCatalog();
+	let lastStatus = 0;
+	for (let index = 0; index < 30; index += 1) lastStatus = (await get("/v1/metadata/facets", "profile-1")).status;
+
+	const exceeded = await get("/v1/metadata/facets", "profile-1");
+
+	expect(lastStatus).toBe(200);
+	expect(exceeded.status).toBe(429);
+	expect(exceeded.body.code).toBe("rate_limit.exceeded");
 });
 
 test("selecting a genre keeps the other genre buckets while other filters still apply", async () => {

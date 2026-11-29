@@ -35,6 +35,7 @@ beforeEach(() => {
 afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
 	invalidateResponseBodies();
+	clearRateLimitBuckets();
 });
 
 async function seedCatalog(): Promise<void> {
@@ -177,6 +178,19 @@ test("filter options refuse an anonymous caller", async () => {
 
 	expect(response.status).toBe(401);
 	expect(await response.json()).toMatchObject({ code: "auth.session_invalid" });
+});
+
+test("caps filter-options reads at the per-route budget", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await seedCatalog();
+	let lastStatus = 0;
+	for (let index = 0; index < 30; index += 1) lastStatus = (await app.handle(optionsRequest())).status;
+
+	const exceeded = await app.handle(optionsRequest());
+
+	expect(lastStatus).toBe(200);
+	expect(exceeded.status).toBe(429);
+	expect(await exceeded.json()).toMatchObject({ code: "rate_limit.exceeded" });
 });
 
 test("a second caller never receives options cached by the first caller", async () => {

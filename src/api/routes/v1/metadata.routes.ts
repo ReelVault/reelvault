@@ -90,6 +90,7 @@ export const metadataRoutes = new Elysia({
 		},
 	})
 	.get("/facets", async ({ query, profile }) => await metadataService.getFacets(query, profile?.id), {
+		rateLimit: routeLimit("metadata-facets", 30),
 		query: MetadataFacetsQuerySchema,
 		response: { ...ROUTE_ERRORS.VALIDATED, 200: FacetResultsSchema },
 		...cached({ maxAge: 60, private: true }),

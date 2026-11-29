@@ -1,6 +1,7 @@
 import { CatalogFilterOptionsSchema } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
+import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { getCatalogFilterOptions } from "@/services/catalog/catalog-filter-options.service";
@@ -8,8 +9,10 @@ import { getCatalogFilterOptions } from "@/services/catalog/catalog-filter-optio
 export const catalogRoutes = new Elysia({ prefix: "/catalog", tags: ["Catalog"] })
 	.use(commonModel)
 	.use(authMiddleware)
+	.use(rateLimitMiddleware)
 	.guard({ auth: true })
 	.get("/filter-options", async () => await getCatalogFilterOptions(), {
+		rateLimit: routeLimit("catalog-filter-options", 30),
 		response: { ...ROUTE_ERRORS.AUTH, 200: CatalogFilterOptionsSchema },
 		...cached({ maxAge: 60, private: true }),
 		detail: {
