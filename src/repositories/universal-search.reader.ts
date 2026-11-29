@@ -74,17 +74,25 @@ function wanted(types: ReadonlySet<SearchResultType> | undefined, type: SearchRe
 function imageExpression(imageId: SQLiteColumn | SQL | undefined): SQL {
 	if (!imageId) return sql`null`;
 
-	return sql`case when ${imageId} is null then null else ${IMAGE_PATH_PREFIX} || ${imageId} end`;
+	// Concatenating NULL yields NULL in SQLite, so this keeps the same null
+	// result without evaluating a correlated subquery twice per hit.
+	return sql`${IMAGE_PATH_PREFIX} || ${imageId}`;
 }
 
 function literalMatch(needle: string, column: SQLiteColumn): SQL {
 	return sql`lower(${column}) = lower(${needle})`;
 }
 
-/** GLOB is case-sensitive, so the prefix variants cover the capitalizations a user types. */
+/**
+ * GLOB is case-sensitive, so the prefix variants cover the capitalizations a user types.
+ * The column is used directly: wrapping it in coalesce would hide the prefix
+ * index from SQLite and turn every search into a full scan of people (283k rows
+ * in the production catalog). A NULL name cannot match a non-empty prefix, so
+ * dropping coalesce keeps the same result.
+ */
 function prefixMatch(patterns: readonly string[], column: SQLiteColumn): SQL {
 	return sql.join(
-		patterns.map((pattern) => sql`coalesce(${column}, '') GLOB ${pattern}`),
+		patterns.map((pattern) => sql`${column} GLOB ${pattern}`),
 		sql` or `,
 	);
 }
@@ -117,6 +125,29 @@ function prefixCondition(patterns: readonly string[], columns: readonly SQLiteCo
 	);
 }
 
+/** A title's poster is resolved only for the rows that survive paging. */
+function metadataPoster(metadataId: SQL): SQL {
+	return sql`(select mi.image_id from ${schema.metadataImages} mi
+		where mi.metadata_id = ${metadataId} and mi.image_type = 'poster' limit 1)`;
+}
+
+/** A collection has no image of its own; its poster comes from one of its titles. */
+function collectionPoster(collectionId: SQL): SQL {
+	return sql`(select mi.image_id from ${schema.metadataCollections} mc
+		join ${schema.metadataImages} mi on mi.metadata_id = mc.metadata_id and mi.image_type = 'poster'
+		where mc.collection_id = ${collectionId} limit 1)`;
+}
+
+/** The first cast role or crew job shown under a person's name. */
+function personRole(personId: SQL): SQL {
+	return sql`coalesce(
+		(select c.role from ${schema.metadataCast} c where c.person_id = ${personId}
+			order by c.sort_order, c.role limit 1),
+		(select cr.job from ${schema.metadataCrew} cr where cr.person_id = ${personId}
+			order by cr.job limit 1)
+	)`;
+}
+
 function scoreExpression(): SQL {
 	return sql`case
 		when rankTier = 0 then 1.0
@@ -125,6 +156,21 @@ function scoreExpression(): SQL {
 		when rankGroup <= 1 then round(1.0 / (1.0 + abs(rankSecondary)), 4)
 		else 0.7
 	end`;
+}
+
+function personFields(rankTier: SQL, rankSecondary: SQL, rankSource: number): SQL {
+	return sql`
+		${"person"} as type,
+		${schema.people.id} as id,
+		${schema.people.name} as title,
+		null as subtitle,
+		${imageExpression(schema.people.imageId)} as imagePath,
+		null as year,
+		1 as rankGroup,
+		${rankTier} as rankTier,
+		${rankSource} as rankSource,
+		${rankSecondary} as rankSecondary,
+		0 as rankType`;
 }
 
 /** One named-entity branch: exact/prefix/contains tiers within the entity's own rank group. */
@@ -165,8 +211,6 @@ function titleSources(
 	// Only the indexed title column drives the prefix seek; original-title
 	// prefixes stay in the FTS branch, which already searches that column.
 	const titlePrefix = prefixCondition(patterns, [schema.metadata.title]);
-	const posterId = sql`(select mi.image_id from ${schema.metadataImages} mi
-		where mi.metadata_id = ${schema.metadata.id} and mi.image_type = 'poster' limit 1)`;
 	const year = sql`case when ${schema.metadata.releaseDate} glob ${YEAR_PATTERN}
 		then cast(substr(${schema.metadata.releaseDate}, 1, 4) as integer) end`;
 	const fields = (rankTier: SQL, rankSecondary: SQL, rankSource: number): SQL => sql`
@@ -174,7 +218,7 @@ function titleSources(
 		${schema.metadata.id} as id,
 		${schema.metadata.title} as title,
 		substr(${schema.metadata.releaseDate}, 1, 4) as subtitle,
-		${imageExpression(posterId)} as imagePath,
+		null as imagePath,
 		${year} as year,
 		0 as rankGroup,
 		${rankTier} as rankTier,
@@ -208,31 +252,13 @@ function peopleSources(
 	const columns = [schema.people.name];
 	const tier = titleTier(needle, patterns, wordPatterns, columns);
 	const prefix = prefixCondition(patterns, columns);
-	const role = sql`coalesce(
-		(select c.role from ${schema.metadataCast} c where c.person_id = ${schema.people.id}
-			order by c.sort_order, c.role limit 1),
-		(select cr.job from ${schema.metadataCrew} cr where cr.person_id = ${schema.people.id}
-			order by cr.job limit 1)
-	)`;
-	const fields = (rankTier: SQL, rankSecondary: SQL, rankSource: number): SQL => sql`
-		${"person"} as type,
-		${schema.people.id} as id,
-		${schema.people.name} as title,
-		${role} as subtitle,
-		${imageExpression(schema.people.imageId)} as imagePath,
-		null as year,
-		1 as rankGroup,
-		${rankTier} as rankTier,
-		${rankSource} as rankSource,
-		${rankSecondary} as rankSecondary,
-		0 as rankType`;
 
 	return [
-		sql`select ${fields(sql`3`, sql`bm25(${peopleFts}, 1.0)`, 1)}
+		sql`select ${personFields(sql`3`, sql`bm25(${peopleFts}, 1.0)`, 1)}
 			from ${peopleFts}
 			join ${schema.people} on ${schema.people.id} = ${peopleFts.personId}
 			where ${peopleFts} match ${match} and not (${prefix})`,
-		sql`select ${fields(tier, sql`length(${schema.people.name})`, 0)}
+		sql`select ${personFields(tier, sql`length(${schema.people.name})`, 0)}
 			from ${schema.people}
 			where ${prefix}`,
 	];
@@ -269,13 +295,12 @@ export function searchUniversal({ q, types, page, limit }: UniversalSearchInput)
 	if (!needle || patterns.length === 0 || !match) return Promise.resolve(emptyPage(page, limit));
 
 	const selected = typeSet(types);
-	const collectionPoster = sql`(select mi.image_id from ${schema.metadataCollections} mc
-		join ${schema.metadataImages} mi on mi.metadata_id = mc.metadata_id and mi.image_type = 'poster'
-		where mc.collection_id = ${schema.collections.id} limit 1)`;
 	// Lookup tables have no FTS index; escaped LIKE scans them, but they stay
 	// small and the union is still counted and paged as a whole in SQL.
 	const namedSources: NamedSource[] = [
-		{ type: "collection", table: schema.collections, imageId: collectionPoster },
+		// Collection posters need a join through metadata_collections; the outer
+		// page query resolves them for the few rows it returns.
+		{ type: "collection", table: schema.collections },
 		{ type: "genre", table: schema.genres },
 		{ type: "keyword", table: schema.keywords },
 		{ type: "company", table: schema.companies, imageId: schema.companies.imageId, subtitle: schema.companies.originalName },
@@ -292,15 +317,23 @@ export function searchUniversal({ q, types, page, limit }: UniversalSearchInput)
 	// one statement counts and pages the same traversal instead of running it twice.
 	const countedUnion = sql`select hits.*, count(*) over () as total from (${union}) as hits`;
 	const pageQuery = sql`select
-		type, id, title, subtitle, imagePath, year, ${scoreExpression()} as score, total
-		from (${countedUnion}) as counted
-		order by rankGroup, rankTier, rankSource, rankSecondary, rankType, id
-		limit ${limit} offset ${(page - 1) * limit}`;
+		p.type as type, p.id as id, p.title as title,
+		case when p.type = 'person' then ${personRole(sql`p.id`)} else p.subtitle end as subtitle,
+		case
+			when p.type in ('movie', 'tv_show') then ${IMAGE_PATH_PREFIX} || (${metadataPoster(sql`p.id`)})
+			when p.type = 'collection' then ${IMAGE_PATH_PREFIX} || (${collectionPoster(sql`p.id`)})
+			else p.imagePath
+		end as imagePath,
+		p.year as year, ${scoreExpression()} as score, p.total as total
+		from (select counted.* from (${countedUnion}) as counted
+			order by rankGroup, rankTier, rankSource, rankSecondary, rankType, id
+			limit ${limit} offset ${(page - 1) * limit}) as p`;
 	const client = databaseFactory.getClient();
 	const rows = client.all<HitRow & { total: number }>(pageQuery);
 	// A page past the end has no row to carry the count; probe it only then.
+	// On page 1 an empty page means the union had no hits at all, so its total is 0.
 	let total = rows[0]?.total ?? 0;
-	if (rows.length === 0) {
+	if (rows.length === 0 && page > 1) {
 		const counts = client.all<{ total: number }>(sql`select count(*) as total from (${union}) as hits`);
 		total = counts[0]?.total ?? 0;
 	}

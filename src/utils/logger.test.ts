@@ -119,6 +119,18 @@ describe("CoalescingStream", () => {
 		expect(chunks.join("")).toBe(lines.join(""));
 		expect(chunks.length).toBeLessThan(lines.length);
 	});
+
+	it("batches pre-encoded lines passed to writeLine in arrival order", async () => {
+		const { chunks, target } = collector();
+		const stream = new CoalescingStream(target);
+		const line = Buffer.from("access\n");
+		stream.writeLine(line);
+		stream.writeLine(line);
+		stream.end();
+		await once(stream, "finish");
+
+		expect(chunks).toEqual(["access\naccess\n"]);
+	});
 });
 
 function write(stream: DailyRotatingStream, value: string): Promise<void> {

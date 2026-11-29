@@ -1,5 +1,6 @@
 import { type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
+import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import {
@@ -17,6 +18,20 @@ export interface RandomPickQuery {
 	genreId?: string | undefined;
 	unwatched: boolean;
 	profileId: string;
+}
+
+/** A probe that misses every filter falls back to the full candidate scan. */
+const MAX_RANDOM_PROBES = 24;
+
+interface RowidRange {
+	min: number;
+	max: number;
+	span: number;
+}
+
+interface RandomSource {
+	range: RowidRange;
+	branch: (rowid?: number) => SQL;
 }
 
 function genreFilter(metadataId: SQLiteColumn, genreId: string | undefined): SQL {
@@ -44,22 +59,23 @@ function unwatchedFilter(profileId: string, watchedFile: SQL): SQL {
 	`;
 }
 
-function movieBranch(query: RandomPickQuery): SQL {
+function movieBranch(query: RandomPickQuery, rowid?: number): SQL {
 	const playable = mediaFileExists(sql`${schema.mediaFiles.movieId} = ${schema.movies.id}`, query.libraryId);
 	const genre = genreFilter(schema.metadata.id, query.genreId);
 	let watched = sql``;
 	if (query.unwatched) {
 		watched = unwatchedFilter(query.profileId, sql`${schema.mediaFiles.metadataId} = ${schema.metadata.id}`);
 	}
+	const anchor = rowid === undefined ? sql`` : sql`and ${schema.metadata}.rowid = ${rowid}`;
 
 	return buildDiscoverMovieBranch({
-		where: sql`and ${playable} ${genre} ${watched}`,
+		where: sql`and ${playable} ${genre} ${watched} ${anchor}`,
 		available: sql`1`,
 		airDate: sql`${schema.metadata.releaseDate}`,
 	});
 }
 
-function episodeBranch(query: RandomPickQuery): SQL {
+function episodeBranch(query: RandomPickQuery, rowid?: number): SQL {
 	// A series is reachable only through a library file, and the pick itself needs a file to play.
 	const seriesInLibrary = mediaFileExists(sql`${schema.mediaFiles.metadataId} = ${schema.metadata.id}`, query.libraryId);
 	const playable = mediaFileExists(sql`${schema.mediaFiles.episodeId} = ${schema.episodes.id}`, query.libraryId);
@@ -68,23 +84,105 @@ function episodeBranch(query: RandomPickQuery): SQL {
 	if (query.unwatched) {
 		watched = unwatchedFilter(query.profileId, sql`${schema.mediaFiles.episodeId} = ${schema.episodes.id}`);
 	}
+	const anchor = rowid === undefined ? sql`` : sql`and ${schema.episodes}.rowid = ${rowid}`;
 
 	return buildDiscoverEpisodeBranch({
-		where: sql`and ${seriesInLibrary} and ${playable} ${genre} ${watched}`,
+		where: sql`and ${seriesInLibrary} and ${playable} ${genre} ${watched} ${anchor}`,
 		available: sql`1`,
 		airDate: sql`${schema.episodes.airDate}`,
 	});
 }
 
-/** Random picks are single rows, so the two branches are unioned and ordered in SQL. */
+/** min/max on a rowid b-tree are index seeks, not a scan of the catalog. */
+function readRowidRanges(): { movie: RowidRange | null; episode: RowidRange | null } {
+	const row = databaseFactory.getClient().get<{
+		movie_min: number | null;
+		movie_max: number | null;
+		episode_min: number | null;
+		episode_max: number | null;
+	}>(sql`
+		select
+			(select min(rowid) from ${schema.metadata}) as movie_min,
+			(select max(rowid) from ${schema.metadata}) as movie_max,
+			(select min(rowid) from ${schema.episodes}) as episode_min,
+			(select max(rowid) from ${schema.episodes}) as episode_max
+	`);
+
+	return {
+		movie: toRowidRange(row.movie_min, row.movie_max),
+		episode: toRowidRange(row.episode_min, row.episode_max),
+	};
+}
+
+function toRowidRange(min: number | null | undefined, max: number | null | undefined): RowidRange | null {
+	if (min === null || min === undefined || max === null || max === undefined) return null;
+
+	return { min, max, span: max - min + 1 };
+}
+
+interface RandomSources {
+	movie: RandomSource | null;
+	episode: RandomSource | null;
+}
+
+function randomSources(query: RandomPickQuery): RandomSources {
+	const ranges = readRowidRanges();
+	return {
+		movie:
+			(query.type === "movie" || query.type === "any") && ranges.movie !== null
+				? { range: ranges.movie, branch: (rowid) => movieBranch(query, rowid) }
+				: null,
+		episode:
+			(query.type === "episode" || query.type === "any") && ranges.episode !== null
+				? { range: ranges.episode, branch: (rowid) => episodeBranch(query, rowid) }
+				: null,
+	};
+}
+
+/** Choose between movies and episodes in proportion to their rowid spans. */
+function chooseSource(sources: RandomSources): RandomSource | null {
+	if (sources.movie === null) return sources.episode;
+	if (sources.episode === null) return sources.movie;
+
+	const total = sources.movie.range.span + sources.episode.range.span;
+
+	return Math.random() * total < sources.movie.range.span ? sources.movie : sources.episode;
+}
+
+function probe(source: RandomSource): DiscoverCardRow | null {
+	const rowid = source.range.min + Math.floor(Math.random() * source.range.span);
+	const { rows } = readCandidatePage({ branches: [source.branch(rowid)], order: sql`c.id`, limit: 1 });
+	const row = rows[0];
+
+	return row === undefined ? null : toDiscoverCard(row);
+}
+
+/**
+ * One card is picked by seeking a random rowid and checking the full filter on
+ * that row. Bounded misses fall back to the original union scan so a sparse
+ * candidate set still returns the same card set.
+ */
 export function findRandomPick(query: RandomPickQuery, signal?: AbortSignal): DiscoverCardRow | null {
 	throwIfAborted(signal);
 
-	const branches: SQL[] = [];
-	if (query.type === "movie" || query.type === "any") branches.push(movieBranch(query));
-	if (query.type === "episode" || query.type === "any") branches.push(episodeBranch(query));
-	if (branches.length === 0) return null;
+	const sources = randomSources(query);
+	if (sources.movie === null && sources.episode === null) return null;
 
+	for (let attempt = 0; attempt < MAX_RANDOM_PROBES; attempt++) {
+		throwIfAborted(signal);
+
+		const source = chooseSource(sources);
+		const card = source === null ? null : probe(source);
+		if (card !== null) {
+			throwIfAborted(signal);
+
+			return card;
+		}
+	}
+
+	const branches: SQL[] = [];
+	if (sources.movie !== null) branches.push(sources.movie.branch());
+	if (sources.episode !== null) branches.push(sources.episode.branch());
 	const { rows } = readCandidatePage({ branches, order: sql`random()`, limit: 1 });
 	const row = rows[0];
 

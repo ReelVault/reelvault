@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { insertPlaybackProgress, insertProfiles, insertUsers, insertWatchedHistory } from "../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
 import { findRandomPick } from "./discover-random.reader";
 import { findUpcoming } from "./discover-upcoming.reader";
@@ -109,6 +110,110 @@ describe("random discover cards", () => {
 			absoluteNumber: 9,
 			available: true,
 		});
+	});
+});
+
+describe("random pick filters", () => {
+	test("a random movie never picks a title without a playable file", async () => {
+		const client = db.client();
+		await seedLibrary(client);
+		for (let index = 0; index < 40; index++) {
+			await seedMovie(client, `rand-no-file-${index}`, "2020-01-01");
+		}
+		await seedMovie(client, "rand-playable", "2021-02-03");
+		await seedFile(client, "rand-playable-file", { metadataId: "rand-playable", movieId: "movie-rand-playable" });
+
+		const ids = Array.from({ length: 20 }, () => findRandomPick({ ...pick, type: "movie" })?.id);
+
+		expect(ids).toEqual(Array.from({ length: 20 }, () => "rand-playable"));
+	});
+
+	test("an unwatched pick excludes history and saved progress for the active profile", async () => {
+		const client = db.client();
+		await seedLibrary(client);
+		await insertUsers(client, { id: "rand-user", name: "Discover", email: "discover@example.com", emailVerified: true });
+		await insertProfiles(client, { id: pick.profileId, name: "Discover", userId: "rand-user" });
+		await seedMovie(client, "rand-history", "2020-01-01");
+		await seedMovie(client, "rand-progress", "2020-01-02");
+		await seedMovie(client, "rand-clean", "2020-01-03");
+		await seedFile(client, "rand-history-file", { metadataId: "rand-history", movieId: "movie-rand-history" });
+		await seedFile(client, "rand-progress-file", { metadataId: "rand-progress", movieId: "movie-rand-progress" });
+		await seedFile(client, "rand-clean-file", { metadataId: "rand-clean", movieId: "movie-rand-clean" });
+		await insertWatchedHistory(client, {
+			id: "rand-watched-history",
+			profileId: pick.profileId,
+			mediaFileId: "rand-history-file",
+			watchedAt: new Date("2026-01-02T00:00:00.000Z"),
+		});
+		await insertPlaybackProgress(client, {
+			id: "rand-progress-row",
+			profileId: pick.profileId,
+			mediaFileId: "rand-progress-file",
+			position: 60,
+			duration: 120,
+		});
+
+		const ids = Array.from({ length: 20 }, () => findRandomPick({ ...pick, type: "movie", unwatched: true })?.id);
+
+		expect(ids).toEqual(Array.from({ length: 20 }, () => "rand-clean"));
+	});
+
+	test("an episode pick honors the library and genre filters", async () => {
+		const client = db.client();
+		await seedLibrary(client);
+		await client.insert(schema.libraries).values({ id: "rand-other-lib", name: "Other", type: "tv_shows" });
+		await seedShow(client, "rand-tagged-show");
+		await seedShow(client, "rand-plain-show");
+		await seedEpisode(client, {
+			showId: "rand-tagged-show",
+			id: "rand-tagged-episode",
+			number: 1,
+			airDate: "2024-01-01",
+			title: "Tagged",
+		});
+		await seedEpisode(client, {
+			showId: "rand-plain-show",
+			id: "rand-plain-episode",
+			number: 1,
+			airDate: "2024-01-01",
+			title: "Plain",
+		});
+		await client.insert(schema.mediaFiles).values({
+			id: "rand-tagged-file",
+			libraryId: "rand-other-lib",
+			metadataId: "rand-tagged-show",
+			episodeId: "rand-tagged-episode",
+			fileName: "tagged.mkv",
+			filePath: "/tagged.mkv",
+		});
+		await seedFile(client, "rand-plain-file", { metadataId: "rand-plain-show", episodeId: "rand-plain-episode" });
+		await client.insert(schema.genres).values({ id: "rand-genre", stableKey: "rand-genre", name: "Tagged" });
+		await client.insert(schema.metadataGenres).values({ metadataId: "rand-tagged-show", genreId: "rand-genre" });
+
+		const ids = Array.from(
+			{ length: 20 },
+			() => findRandomPick({ ...pick, type: "episode", libraryId: "rand-other-lib", genreId: "rand-genre" })?.id,
+		);
+
+		expect(ids).toEqual(Array.from({ length: 20 }, () => "rand-tagged-episode"));
+	});
+
+	test("a sparse candidate set still picks through the full scan after probes miss", async () => {
+		const client = db.client();
+		await seedLibrary(client);
+		for (let index = 0; index < 40; index++) {
+			await seedMovie(client, `rand-scan-decoy-${index}`, "2020-01-01");
+		}
+		await seedMovie(client, "rand-scan-pick", "2021-02-03");
+		await seedFile(client, "rand-scan-file", { metadataId: "rand-scan-pick", movieId: "movie-rand-scan-pick" });
+		const random = spyOn(Math, "random").mockReturnValue(0);
+		try {
+			const card = findRandomPick({ ...pick, type: "movie" });
+
+			expect(card?.id).toBe("rand-scan-pick");
+		} finally {
+			random.mockRestore();
+		}
 	});
 });
 

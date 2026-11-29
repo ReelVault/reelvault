@@ -7,6 +7,7 @@ import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/
 import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { findOffsetPage } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
+import { filterSignature } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { readWorkerJobSummaryPage } from "@/repositories/worker-job.projection";
 import { workerOperationRepository } from "@/repositories/worker-operation.repository";
@@ -171,6 +172,8 @@ export async function listItems(
 		tiebreakerOrder: sortOrder,
 		findMany: async (page) => await readWorkerJobSummaryPage(databaseFactory.getClient(), page),
 		count: () => jobsAccess.count({ where }),
+		// Only filter values key the total; page, limit and sort must not trigger a new scan.
+		countKey: filterSignature(options, workerJobQueryMap.filters),
 	});
 
 	return { items: rows, total };

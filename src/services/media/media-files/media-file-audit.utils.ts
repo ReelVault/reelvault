@@ -10,27 +10,53 @@ import { mapLibraryType } from "@/utils/media-metadata.utils";
 
 const SEVERITY_WEIGHTS: Record<string, number> = { high: 3, low: 1, medium: 2 };
 
+export interface MediaAuditReportOptions {
+	/** Epoch seconds of the last completed audit; only rows touched since then are scanned. */
+	changedSinceSeconds?: number | null;
+	/** Called once per page with the number of rows scanned so far. */
+	onPage?: ((scanned: number) => Promise<void>) | undefined;
+}
+
 /**
- * Scans every media file and returns the full audit report. Shared by the
- * `/media-files/audit` queued worker and any in-process caller — pages the DB
- * scan and yields between pages so the event loop is never starved.
+ * Scans audit rows in pages through one set-based projection and returns the
+ * full report. Shared by the `/media-files/audit` queued worker and any
+ * in-process caller; yields between pages so the event loop is never starved.
  */
-export async function buildMediaFileAuditReport(): Promise<MediaFileAuditResponse> {
+export async function buildMediaFileAuditReport(options: MediaAuditReportOptions = {}): Promise<MediaFileAuditResponse> {
 	const suspects: MediaFileAuditItem[] = [];
+	let scanned = 0;
 	const totalFilesChecked = await mediaRepository.scanAuditRows(async (rows) => {
 		for (const row of rows) {
 			const suspect = auditMediaFileRow(row);
 			if (suspect) suspects.push(suspect);
 		}
 
+		scanned += rows.length;
+		// awaits: sequential — publish the page's progress before yielding to HTTP
+		await options.onPage?.(scanned);
 		await Bun.sleep(0);
-	});
+	}, options.changedSinceSeconds ?? null);
 
 	return {
 		totalFilesChecked,
 		suspectCount: suspects.length,
 		suspects: sortAuditSuspects(suspects),
 	};
+}
+
+/**
+ * Whether the catalog has changed since the last completed full audit. One
+ * aggregate over `media_files` (count + newest update), never a per-file read;
+ * an empty catalog and a never-completed audit both mean "no work needed".
+ */
+export async function catalogChangedSinceAudit(lastCompletedAt: Date | null): Promise<boolean> {
+	const revision = await mediaRepository.getCatalogAuditRevision();
+	if (revision.fileCount === 0) return false;
+	if (!lastCompletedAt) return true;
+
+	const completedSecond = Math.floor(lastCompletedAt.getTime() / 1000);
+
+	return revision.latestChangeSeconds !== null && revision.latestChangeSeconds >= completedSecond;
 }
 
 interface RecognizedIdentity {

@@ -1,4 +1,4 @@
-import { asc, eq, getTableColumns, gt, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, gt, gte, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -196,40 +196,54 @@ export async function findAuditRow(mediaFileId: string) {
 	return row;
 }
 
+/** The catalog fingerprint used to decide whether a full audit has work to do. */
+export interface CatalogAuditRevision {
+	fileCount: number;
+	/** Newest `media_files.updated_at`, in epoch seconds (the column's stored unit). */
+	latestChangeSeconds: number | null;
+}
+
+/** One set-based aggregate over the catalog — no per-file reads. */
+export async function getCatalogAuditRevision(): Promise<CatalogAuditRevision> {
+	const [row] = await databaseFactory
+		.getClient()
+		.select({
+			fileCount: sql<number>`count(*)`,
+			latestChangeSeconds: sql<number | null>`max(${schema.mediaFiles.updatedAt})`,
+		})
+		.from(schema.mediaFiles);
+
+	return {
+		fileCount: row?.fileCount ?? 0,
+		latestChangeSeconds: row?.latestChangeSeconds ?? null,
+	};
+}
+
 /**
  * Streams audit rows page-by-page to `onPage`, returning the total row count.
- * The caller can `await` between pages so a full-catalog audit never starves
+ * With `changedSinceSeconds`, only rows touched since the last completed audit
+ * are scanned. The caller can `await` between pages so an audit never starves
  * the event loop (SQLite is synchronous).
  */
-export async function scanAuditRows(onPage: (rows: MediaFileAuditRow[]) => Promise<void> | void): Promise<number> {
+export async function scanAuditRows(
+	onPage: (rows: MediaFileAuditRow[]) => Promise<void> | void,
+	changedSinceSeconds: number | null = null,
+): Promise<number> {
 	return await collectKeysetPages({
 		pageSize: AUDIT_ROW_PAGE_SIZE,
-		fetchPage: (cursor) => findAuditRowsPage(cursor),
+		fetchPage: (cursor) => findAuditRowsPage(cursor, changedSinceSeconds),
 		cursorOf: (rows) => rows.at(-1)?.mediaFileId,
 		onPage,
 	});
 }
 
-async function findAuditRowsPage(cursor?: string) {
+async function findAuditRowsPage(cursor: string | undefined, changedSinceSeconds: number | null) {
+	const changed = changedSinceSeconds === null ? undefined : gte(schema.mediaFiles.updatedAt, new Date(changedSinceSeconds * 1000));
 	return await auditRows(mediaFileAuditProjection)
 		.innerJoin(schema.libraries, eq(schema.mediaFiles.libraryId, schema.libraries.id))
 		.leftJoin(schema.episodes, eq(schema.mediaFiles.episodeId, schema.episodes.id))
 		.leftJoin(schema.seasons, eq(schema.episodes.seasonId, schema.seasons.id))
-		.where(cursor ? gt(schema.mediaFiles.id, cursor) : undefined)
+		.where(cursor ? and(changed, gt(schema.mediaFiles.id, cursor)) : changed)
 		.orderBy(asc(schema.mediaFiles.id))
 		.limit(AUDIT_ROW_PAGE_SIZE);
-}
-
-/** Streams audit ids page-by-page to `onPage`, returning the total. Never materializes the whole catalog. */
-export async function scanAuditRowIds(onPage: (ids: string[]) => Promise<void> | void): Promise<number> {
-	return await collectKeysetPages({
-		pageSize: AUDIT_ROW_PAGE_SIZE,
-		fetchPage: (cursor) =>
-			auditRows({ id: schema.mediaFiles.id })
-				.innerJoin(schema.libraries, eq(schema.mediaFiles.libraryId, schema.libraries.id))
-				.where(cursor ? gt(schema.mediaFiles.id, cursor) : undefined)
-				.orderBy(asc(schema.mediaFiles.id))
-				.limit(AUDIT_ROW_PAGE_SIZE),
-		onPage: (rows) => onPage(rows.map((row) => row.id)),
-	});
 }

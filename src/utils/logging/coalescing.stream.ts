@@ -46,6 +46,19 @@ export class CoalescingStream extends Writable {
 		this.scheduleFlush();
 	}
 
+	/**
+	 * Queues an already-encoded line without going through `Writable.write`.
+	 * The access logger batches each line once and hands the same Buffer to
+	 * every sink, so the per-sink `Buffer.from` and stream bookkeeping are pure
+	 * overhead. Ordering and the flush window are identical to `_write`.
+	 */
+	writeLine(line: Buffer): void {
+		if (this.destroyed || this.writableEnded || this.finalCallback) return;
+
+		this.pending.push(line);
+		this.scheduleFlush();
+	}
+
 	override _final(callback: (error?: Error | null) => void): void {
 		this.finalCallback = callback;
 		if (this.timer) {

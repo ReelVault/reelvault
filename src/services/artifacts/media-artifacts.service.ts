@@ -63,6 +63,12 @@ class MediaArtifactsService {
 	 * Invalidated on every delete path (the only way stored bytes shrink).
 	 */
 	private readonly ownerByteTotals = new MemoryCache<number>({ ttlMs: -1, maxSize: 64, name: "artifact-owner-totals" });
+	/** The admin storage overview groups the whole artifacts table; poll it at most once per short window. */
+	private readonly ownerKindCounts = new MemoryCache<Array<{ pluginId: string; kind: string; count: number }>>({
+		ttlMs: 10_000,
+		maxSize: 1,
+		name: "artifact-owner-kind-counts",
+	});
 	/** Per-owner write serialisation for the quota check-then-write window. */
 	private readonly writeLocks = new KeyedMutex();
 
@@ -159,6 +165,7 @@ class MediaArtifactsService {
 		// Only now are the bytes actually stored — a rejected or rolled-back write
 		// must not poison the cached total.
 		this.ownerByteTotals.set(ownerId, bytesAfterWrite);
+		this.ownerKindCounts.clear();
 
 		const publicArtifact = this.toPublicArtifact(storedArtifact);
 		pluginEventBus.publish("artifact.created", {
@@ -172,7 +179,7 @@ class MediaArtifactsService {
 
 	/** Artifact rows per owner and kind, for the admin overview. */
 	async countByOwnerAndKind(): Promise<Array<{ pluginId: string; kind: string; count: number }>> {
-		return await mediaArtifactsRepository.countByOwnerAndKind();
+		return await this.ownerKindCounts.getOrSet("counts", () => mediaArtifactsRepository.countByOwnerAndKind());
 	}
 
 	/** When scoped, an owner may only delete its own artifacts of that kind. */
@@ -255,6 +262,7 @@ class MediaArtifactsService {
 
 		// Stored bytes shrank — the cached totals are stale.
 		for (const artifact of matching) this.ownerByteTotals.delete(artifact.pluginId);
+		this.ownerKindCounts.clear();
 	}
 
 	async findFile(mediaFileId: string, artifactId: string): Promise<{ artifact: PlaybackArtifact; file: Blob } | null> {
@@ -295,6 +303,9 @@ class MediaArtifactsService {
 	 * rejected with a quota/budget error while the owner is under its limit.
 	 */
 	invalidateByteTotals(ownerIds?: readonly string[]): void {
+		// Every caller removes rows outside this service, so the overview's
+		// owner/kind counts moved too.
+		this.ownerKindCounts.clear();
 		if (!ownerIds) {
 			this.ownerByteTotals.clear();
 

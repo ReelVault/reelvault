@@ -26,6 +26,10 @@ import { adminShell } from "./admin-shell.routes";
 
 const databaseRestoreLogger = createLogger("AdminDatabaseRestore");
 
+/** The integrity check is cached; these headers make its age visible without changing the body. */
+const INTEGRITY_CHECKED_AT_HEADER = "X-Admin-Integrity-Checked-At";
+const INTEGRITY_STALE_HEADER = "X-Admin-Integrity-Stale";
+
 const restoreBody = t.Object({
 	fileName: t.String({ minLength: 1 }),
 	force: t.Optional(t.Boolean()),
@@ -113,13 +117,24 @@ export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 		response: { ...ROUTE_ERRORS.ADMIN, 200: DatabaseMigrationStatusSchema },
 		detail: { description: "Migration folders shipped with this server, and how many the database has applied." },
 	})
-	.get("/database/integrity", async () => await databaseMaintenanceService.checkIntegrity(), {
-		rateLimit: routeLimit("admin-db-integrity", 10),
-		response: { ...ROUTE_ERRORS.ADMIN, 200: t.Object({ ok: t.Boolean(), messages: t.Array(t.String()) }) },
-		detail: {
-			description: "Run SQLite's quick consistency check on the live database.",
+	.get(
+		"/database/integrity",
+		async ({ set }) => {
+			const { value, checkedAt, stale } = await databaseMaintenanceService.integrityWithFreshness();
+			set.headers[INTEGRITY_CHECKED_AT_HEADER] = checkedAt;
+			if (stale) set.headers[INTEGRITY_STALE_HEADER] = "1";
+
+			return value;
 		},
-	})
+		{
+			rateLimit: routeLimit("admin-db-integrity", 10),
+			response: { ...ROUTE_ERRORS.ADMIN, 200: t.Object({ ok: t.Boolean(), messages: t.Array(t.String()) }) },
+			detail: {
+				description:
+					"SQLite's quick consistency check on the live database, cached for a short window. `X-Admin-Integrity-Checked-At` reports when the result was produced; `X-Admin-Integrity-Stale: 1` marks an expired result being refreshed in the background.",
+			},
+		},
+	)
 	.post("/database/optimize", async () => await databaseMaintenanceService.optimize(), {
 		rateLimit: routeLimit("admin-db-optimize", 5),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: SuccessResponseSchema },

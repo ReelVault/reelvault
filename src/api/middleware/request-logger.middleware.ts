@@ -1,6 +1,6 @@
 import { Elysia, ElysiaCustomStatusResponse } from "elysia";
 import { getNormalizedPathname, getResponseStatus } from "@/utils/http.utils";
-import { createLogger, logAccessRecord } from "@/utils/logger.utils";
+import { createLogger, isInfoLevelEnabled, logAccessRecord } from "@/utils/logger.utils";
 
 const logger = createLogger("RequestLogger");
 
@@ -84,6 +84,9 @@ export const requestLoggerMiddleware = new Elysia({ name: "RequestLogger" })
 	.onAfterHandle({ as: "global" }, (context) => {
 		const { responseValue, set } = context;
 		const status = responseStatus(responseValue, set);
+		// Both the fast path and the pino fallback are info-level. Building a
+		// record nobody will write is pure work at warn/error.
+		if (!isInfoLevelEnabled()) return;
 		const meta = extractLogMeta(context, { status });
 		const message = `${String(meta.method)} ${String(meta.path)} → ${String(status)}`;
 		// Production JSON console logs through the access fast path; development

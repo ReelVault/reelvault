@@ -3,9 +3,16 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { MIB } from "@/utils/bytes.utils";
 import { budgetsFromMemory } from "../../tests/helpers/budgets.helper";
 import { insertMovieMediaFile } from "../../tests/helpers/media.fixture";
+import { insertMetadataCrew, insertPeople } from "../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
 import { metadataRepository } from "./metadata.repository";
-import { clearSimilarIdsCache, createSimilarIdsCache, similarIdsCacheBudgets, weighSimilarIds } from "./metadata-recommendations.reader";
+import {
+	clearSimilarIdsCache,
+	createSimilarIdsCache,
+	findSimilarSource,
+	similarIdsCacheBudgets,
+	weighSimilarIds,
+} from "./metadata-recommendations.reader";
 
 const db = useTestDatabase();
 
@@ -47,6 +54,21 @@ describe("similar titles cache", () => {
 
 		expect(idsOf(projected)).toEqual(idsOf(full));
 		expect(projected.data[0]?.title).toBe("meta-b");
+	});
+
+	test("the source read drops unweighted crew and pins the shared-trait order", async () => {
+		await seedSharedGenre();
+		await insertPeople(db.client(), { id: "p-1", name: "Director", stableKey: "p-1" });
+		await insertMetadataCrew(db.client(), [
+			{ metadataId: "meta-a", personId: "p-1", job: "job-without-census-weight", department: "Camera" },
+			{ metadataId: "meta-b", personId: "p-1", job: "job-without-census-weight", department: "Camera" },
+		]);
+
+		const source = findSimilarSource("meta-a");
+		expect(source?.crew).toEqual([]);
+		expect(source?.genres).toEqual([{ id: "g-action" }]);
+		expect(findSimilarSource("meta-missing")).toBeUndefined();
+		expect(idsOf(await metadataRepository.findSimilarPage("meta-a", { limit: 2 }))).toEqual(["meta-b"]);
 	});
 
 	test("a catalog write refreshes the ranking only after the cache is invalidated", async () => {

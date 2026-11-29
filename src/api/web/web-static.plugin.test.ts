@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
 import { Elysia } from "elysia";
 import { env } from "@/config/env.config";
 import { removeTreeSync } from "@/utils/directory.utils";
@@ -29,6 +30,16 @@ async function get(path: string, headers?: Record<string, string>): Promise<Resp
 	const init: RequestInit = headers ? { headers } : {};
 
 	return await testApp().handle(new Request(`http://localhost${path}`, init));
+}
+
+/** Seeds a fresh web root with one asset and the sidecars the build would write for it. */
+function seedAsset(name: string, identity: string, sidecars: { br?: boolean; gzip?: boolean }): void {
+	const root = seedWebRoot();
+	env.APP_WEB_DIST = root;
+	const assetPath = join(root, "assets", name);
+	writeFileSync(assetPath, identity);
+	if (sidecars.br) writeFileSync(`${assetPath}.br`, brotliCompressSync(identity));
+	if (sidecars.gzip) writeFileSync(`${assetPath}.gz`, gzipSync(identity));
 }
 
 afterEach(() => {
@@ -186,5 +197,136 @@ describe("webStaticPlugin ranges, errors and API routes", () => {
 
 		expect((await get("/")).status).toBe(404);
 		expect((await get("/setup")).status).toBe(404);
+	});
+});
+
+const CSS = ".card{color:#123456;background:#abcdef;padding:8px;margin:4px}\n".repeat(64);
+const JS = 'console.log("ReelVault");\n'.repeat(80);
+
+describe("webStaticPlugin precompressed sidecars", () => {
+	test("serves a brotli sidecar whose bytes decode to the original CSS", async () => {
+		seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+
+		const response = await get("/assets/app-Q1W2E3.css", { "Accept-Encoding": "br, gzip" });
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Encoding")).toBe("br");
+		expect(response.headers.get("Vary")).toContain("Accept-Encoding");
+		expect(response.headers.get("Content-Type")).toBe("text/css; charset=utf-8");
+		expect(response.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+		const bytes = Buffer.from(await response.arrayBuffer());
+		expect(response.headers.get("Content-Length")).toBe(String(bytes.length));
+		expect(response.headers.get("ETag")).toContain('-br"');
+		expect(brotliDecompressSync(bytes).toString()).toBe(CSS);
+		expect(bytes.length).toBeLessThan(Buffer.byteLength(CSS));
+	});
+
+	test("serves a gzip sidecar whose bytes decode to the original JS", async () => {
+		seedAsset("app-Q1W2E3.js", JS, { br: true, gzip: true });
+
+		const response = await get("/assets/app-Q1W2E3.js", { "Accept-Encoding": "gzip" });
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Encoding")).toBe("gzip");
+		expect(response.headers.get("Content-Type")).toBe("text/javascript; charset=utf-8");
+		expect(response.headers.get("ETag")).toContain('-gzip"');
+		const bytes = Buffer.from(await response.arrayBuffer());
+		expect(response.headers.get("Content-Length")).toBe(String(bytes.length));
+		expect(gunzipSync(bytes).toString()).toBe(JS);
+	});
+
+	test("serves identity bytes when the client accepts no encoding", async () => {
+		seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+
+		const response = await get("/assets/app-Q1W2E3.css");
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Encoding")).toBeNull();
+		expect(response.headers.get("Vary")).toContain("Accept-Encoding");
+		expect(await response.text()).toBe(CSS);
+	});
+});
+
+describe("webStaticPlugin conditional requests with sidecars", () => {
+	test("revalidates a brotli representation with its encoding-aware ETag", async () => {
+		seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+
+		const first = await get("/assets/app-Q1W2E3.css", { "Accept-Encoding": "br" });
+		const etag = first.headers.get("ETag");
+		expect(etag).toContain('-br"');
+
+		const second = await get("/assets/app-Q1W2E3.css", { "Accept-Encoding": "br", "If-None-Match": etag ?? "" });
+
+		expect(second.status).toBe(304);
+		expect(second.headers.get("ETag")).toBe(etag);
+		expect(second.headers.get("Content-Encoding")).toBe("br");
+		expect(second.headers.get("Vary")).toBe("Accept-Encoding");
+		expect(second.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+		expect(await second.text()).toBe("");
+	});
+
+	test("does not answer a brotli request with an identity validator", async () => {
+		seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+
+		const identity = await get("/assets/app-Q1W2E3.css");
+		const identityEtag = identity.headers.get("ETag");
+		const br = await get("/assets/app-Q1W2E3.css", { "Accept-Encoding": "br", "If-None-Match": identityEtag ?? "" });
+
+		expect(br.status).toBe(200);
+		expect(br.headers.get("Content-Encoding")).toBe("br");
+		expect(br.headers.get("ETag")).not.toBe(identityEtag);
+	});
+
+	test("uses identity bytes for a range even when a sidecar exists", async () => {
+		seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+
+		const response = await get("/assets/app-Q1W2E3.css", { "Accept-Encoding": "br", Range: "bytes=0-15" });
+
+		expect(response.status).toBe(206);
+		expect(response.headers.get("Content-Encoding")).toBeNull();
+		expect(response.headers.get("Content-Range")).toBe(`bytes 0-15/${Buffer.byteLength(CSS)}`);
+		expect(response.headers.get("Vary")).toContain("Accept-Encoding");
+		expect(await response.text()).toBe(CSS.slice(0, 16));
+	});
+
+	test("serves identity when the build wrote no sidecar", async () => {
+		seedAsset("app-Q1W2E3.css", CSS, { br: false, gzip: false });
+
+		const response = await get("/assets/app-Q1W2E3.css", { "Accept-Encoding": "br, gzip" });
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Encoding")).toBeNull();
+		expect(await response.text()).toBe(CSS);
+	});
+
+	test("falls back to gzip when brotli is accepted but its sidecar is missing", async () => {
+		seedAsset("app-Q1W2E3.css", CSS, { br: false, gzip: true });
+
+		const response = await get("/assets/app-Q1W2E3.css", { "Accept-Encoding": "br, gzip" });
+
+		expect(response.headers.get("Content-Encoding")).toBe("gzip");
+		expect(gunzipSync(Buffer.from(await response.arrayBuffer())).toString()).toBe(CSS);
+	});
+
+	test("falls back to gzip when brotli has q=0", async () => {
+		seedAsset("app-Q1W2E3.css", CSS, { br: true, gzip: true });
+
+		const response = await get("/assets/app-Q1W2E3.css", { "Accept-Encoding": "br;q=0, gzip" });
+
+		expect(response.headers.get("Content-Encoding")).toBe("gzip");
+		expect(gunzipSync(Buffer.from(await response.arrayBuffer())).toString()).toBe(CSS);
+	});
+
+	test("keeps the transformed app entry identity-encoded and no-cache", async () => {
+		env.APP_WEB_DIST = seedWebRoot();
+
+		const response = await get("/", { "Accept-Encoding": "br, gzip" });
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Encoding")).toBeNull();
+		expect(response.headers.get("Cache-Control")).toBe("no-cache");
+		const html = await response.text();
+		expect(html).toContain('meta name="reelvault-api-origin" content="same-origin"');
+		expect(html).toContain("ReelVault SPA");
 	});
 });

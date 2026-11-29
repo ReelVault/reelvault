@@ -196,6 +196,16 @@ function readRequestCredentials(request: Request): RequestCredentials {
 	return credentials;
 }
 
+interface IdentityKeyCache {
+	/** The effective profile id the cached keys were built with. */
+	profileId: string;
+	plain?: string | undefined;
+	withMethod?: string | undefined;
+}
+
+/** Dedup, response-cache and ETag paths ask for the same key several times per request. */
+const identityKeyCache = new WeakMap<Request, IdentityKeyCache>();
+
 /**
  * One identity-scoped request key for the response cache, ETags and request
  * dedup. The resolved profile id wins; without one the raw `x-profile-id`
@@ -206,13 +216,26 @@ export function requestIdentityKey(
 	options: { profileId?: string | undefined; includeMethod?: boolean | undefined } = {},
 ): string {
 	const credentials = readRequestCredentials(request);
+	const profileId = options.profileId ?? credentials.headerProfileId;
+	let cached = identityKeyCache.get(request);
+	if (!cached || cached.profileId !== profileId) {
+		cached = { profileId };
+		identityKeyCache.set(request, cached);
+	}
+
+	const slot = options.includeMethod ? "withMethod" : "plain";
+	const existing = cached[slot];
+	if (existing !== undefined) return existing;
+
 	const key = responseCacheKey({
 		pathWithQuery: pathWithQuery(request.url),
 		cookie: credentials.cookie,
-		profileId: options.profileId ?? credentials.headerProfileId,
+		profileId,
 		auth: credentials.authorization,
 		apiKey: credentials.apiKey,
 	});
+	const result = options.includeMethod ? `${request.method}:${key}` : key;
+	cached[slot] = result;
 
-	return options.includeMethod ? `${request.method}:${key}` : key;
+	return result;
 }

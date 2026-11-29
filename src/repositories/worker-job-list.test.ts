@@ -3,6 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { workerJobRepository } from "./worker.repository";
 
@@ -12,6 +13,7 @@ const spies: Array<{ mockRestore(): void }> = [];
 afterEach(() => {
 	for (const spy of spies.splice(0)) spy.mockRestore();
 	for (const dir of tempDirs.splice(0)) removeTreeSync(dir);
+	clearCountCache();
 });
 
 // A fresh migrated database per test, so the job table has its real columns.
@@ -47,6 +49,23 @@ describe("workerJobRepository.listItems", () => {
 		expect(lastPage.items.map((item) => item.id)).toEqual(["j1"]);
 		expect(firstPage.total).toBe(5);
 		expect(lastPage.total).toBe(5);
+	});
+
+	test("answers a repeated filter from the cached total without rescanning the jobs table", async () => {
+		const factory = createFactory();
+		insertJob(factory, "j1", "w-1", "failed", 1);
+		const filters = { status: "failed" as const, limit: 1, offset: 0 };
+
+		const first = await workerJobRepository.listItems(filters);
+		insertJob(factory, "j2", "w-1", "failed", 2);
+		const second = await workerJobRepository.listItems(filters);
+
+		// The page read is live, while the COUNT for this filter is served from the shared cache.
+		expect(first.total).toBe(1);
+		expect(second.total).toBe(1);
+		expect(second.items.map((item) => item.id)).toEqual(["j2"]);
+		const otherFilter = await workerJobRepository.listItems({ ...filters, status: "completed" });
+		expect(otherFilter.total).toBe(0);
 	});
 
 	test("filters by status and by worker before counting", async () => {

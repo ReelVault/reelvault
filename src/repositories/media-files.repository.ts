@@ -8,7 +8,7 @@ import {
 	findForSubtitleExtraction,
 	findForTechnicalRefresh,
 	findPlaybackSessionData,
-	scanAuditRowIds,
+	getCatalogAuditRevision,
 	scanAuditRows,
 } from "./media-files/playback.reader";
 import { findPlaybackContext } from "./media-files/playback-context.reader";
@@ -95,7 +95,7 @@ const overrides = {
 	deleteByLibraryAndPathsAndGetCleanup,
 	findAuditRow,
 	scanAuditRows,
-	scanAuditRowIds,
+	getCatalogAuditRevision,
 	createWithStreams,
 	markIngestSidecarWritten,
 	markIngestDiscoveredEmitted,

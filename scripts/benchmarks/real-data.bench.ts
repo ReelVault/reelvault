@@ -28,6 +28,45 @@ interface BenchContext {
 
 type RequestBuilder = (context: BenchContext, workerIndex: number, requestIndex: number) => Request;
 
+/**
+ * Fixed ids from the 819 MB production catalog copy. The similar page is the
+ * ranking regression pin: its ids and order must stay identical when the
+ * scoring, caching or hydration changes.
+ */
+const PINNED = {
+	movieId: "01a01119-3b3c-7449-a0ed-9a2b0655d6f4",
+	historyId: "01a03f91-6a97-74f6-a92c-7c3aef8652ee",
+	showId: "01a0f4b1-10b6-746c-a1b0-c93512d44dcc",
+	similarFields:
+		"id,type,title,releaseDate,rating,genres.id,genres.name,images.imageType,images.data.id,images.data.updatedAt,latestMediaCreatedAt,newContent",
+	similarIds: [
+		"01a01148-cb88-74d9-a311-13a11fba8f6b",
+		"01a01192-a47e-7608-9c36-eef878671b2b",
+		"01a01161-8f1b-704b-9a95-4d22cbeb67da",
+		"01a01159-a55f-70e7-ab6f-d04b2a89f877",
+		"01a011c7-3704-73ea-8932-d824b9402882",
+		"01a03f92-3504-7469-b0d6-8131d8825270",
+		"01a01137-2ac3-7559-ae22-32b1d4746874",
+		"01a20f04-05d5-7022-a619-df0ad590d551",
+		"01a20f03-ef99-7292-a98d-55bbd8a7d788",
+		"01a20f03-c9b9-74a3-bc2d-e274a117c09f",
+		"01a20f03-a2b7-75cb-8121-721a62294e72",
+		"01a204a2-2773-725e-82b2-a5cb5d9db19b",
+		"01a1ec7d-49b6-7558-a244-2dd433ecb0ff",
+		"01a1e14a-89db-734c-8169-070899252d15",
+		"01a1182a-9063-70ca-bb1f-4abf01cc69b3",
+		"01a1182a-6d41-7459-ac22-b051d7916404",
+		"01a03f93-29a6-7406-aec8-58c558d83fe2",
+		"01a03f92-a9ac-77d7-9b98-091dc51b0733",
+		"01a011cb-9c3f-74f4-8d01-5ce04cd01f5d",
+		"01a011c1-fa6b-7308-9289-c700d9dac740",
+		"01a011ab-5bc3-7109-b8e7-ef6f065a8c99",
+		"01a0119d-7265-75d9-bafb-967a6bf11204",
+		"01a01182-9b46-71b6-bc05-3a3b75d17e1e",
+		"01a01177-5d64-762a-9bd0-7edfc94668ff",
+	],
+} as const;
+
 function authHeaders(context: BenchContext, withProfile = false): RequestInit {
 	return {
 		headers: {
@@ -257,6 +296,25 @@ const HEADLINE_SCENARIOS: ReadonlyArray<readonly [string, RequestBuilder]> = [
 	["me: wrapped", (context) => new Request(`${context.baseUrl}/v1/me/watched-history/wrapped?year=2026`, authHeaders(context, true))],
 	["me: unread-count", (context) => new Request(`${context.baseUrl}/v1/notifications/unread-count`, authHeaders(context, true))],
 	["images: poster w=342", (context) => new Request(`${context.baseUrl}/v1/images/${context.imageId}?w=342`, authHeaders(context))],
+	// The five slow GETs, on the same real titles, with the website's projections.
+	[
+		"hot: similar (24 cards)",
+		(context) =>
+			new Request(
+				`${context.baseUrl}/v1/metadata/${PINNED.movieId}/similar?limit=24&fields=${PINNED.similarFields}`,
+				authHeaders(context, true),
+			),
+	],
+	[
+		"hot: title history",
+		(context) => new Request(`${context.baseUrl}/v1/metadata/${PINNED.historyId}/history?limit=24`, authHeaders(context, true)),
+	],
+	["hot: metadata by id", (context) => new Request(`${context.baseUrl}/v1/metadata/${PINNED.movieId}`, authHeaders(context, true))],
+	["hot: up-next", (context) => new Request(`${context.baseUrl}/v1/metadata/${PINNED.showId}/up-next`, authHeaders(context, true))],
+	[
+		"hot: series progress",
+		(context) => new Request(`${context.baseUrl}/v1/metadata/${PINNED.showId}/progress`, authHeaders(context, true)),
+	],
 ];
 
 /** Every supported GET variant worth timing — one line per route × query shape. */
@@ -394,6 +452,12 @@ if (args.baseUrl) {
 	task("real-data: scenarios", async () => {
 		console.log(`[real-data] targeting ${target} (noCache: ${args.noCache})`);
 		const context = await resolveContext({ baseUrl: target, noCache: args.noCache });
+		const ranked = await getJson(context, `/v1/metadata/${PINNED.movieId}/similar?limit=24&fields=${PINNED.similarFields}`, true);
+		const rankedIds = listItems(ranked).map((item) => fieldOf(item, "id"));
+		if (JSON.stringify(rankedIds) !== JSON.stringify(PINNED.similarIds)) {
+			throw new Error(`[real-data] similar ranking changed: ${rankedIds.join(",")}`);
+		}
+		console.log(`[real-data] pinned similar ranking ok (${rankedIds.length} ids)`);
 		// --scenario accepts a regex (e.g. "core:|me: watchlist") or a plain substring.
 		const scenarioFilter = args.scenario;
 		const scenarios = scenarioFilter

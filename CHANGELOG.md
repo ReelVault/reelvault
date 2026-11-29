@@ -1114,6 +1114,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 ### Fixes
 
+- **A scheduled media audit skips an unchanged catalog.** The full audit now checks the catalog's newest media-file update against the last completed run and queues no report job when nothing changed; when files did change, one bounded report job rescans only the affected rows in paged, set-based queries instead of queueing one job per file. An explicit audit request from the admin panel still scans the whole catalog.
 - **A deleted image cannot reappear from the read cache.** A read that races the delete transaction no longer re-caches the row after it is removed.
 - **A replaced playback session is released promptly and never after shutdown.** The grace timer belongs to the streaming manager, so shutdown cancels it instead of letting it write after the database closes.
 - **Cancelling a playback or trickplay request stops the underlying ffmpeg work.** Subtitle extraction now passes the caller's abort signal through to the process boundary.
@@ -1175,7 +1176,14 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 ### Performance
 
+- **Built web assets ship precompressed** — clients that accept brotli get the Vite sidecar: the main stylesheet goes **292,185 → 30,279 B** and the main script **179,223 → 46,186 B** on the wire, with gzip as the fallback. Range requests keep using the original bytes, and conditional requests validate the negotiated encoding.
+
 - **Faster Discover cold start** — a 50,000-title catalog with cold caches now serves **6.1 → 8.1 req/s** at c=1, with p50 **165.7 → 124.44 ms** and p95 **172.42 → 130.63 ms**.
+- **Random discovery seeks instead of scanning** — `GET /v1/discover/random` picks a random indexed rowid and checks the same playable/watched/genre/library filters on that one row, falling back to the full scan only when the bounded probes miss; on the 819 MB live catalog the p50 went **20.2 → 1.1 ms** by default, **39.7 → 1.0 ms** with `unwatched=true`, **213.1 → 0.8 ms** for episodes, **15.3 → 0.5 ms** for a genre and **13.2 → 0.8 ms** for a library.
+- **Universal search stops scanning people and decorating every hit** — prefix GLOBs use the indexed columns, poster/role subqueries run only for the returned page, and an empty first page skips the second count. On the real catalog: `star` **121.7 → 4.2 ms**, `star&types=movie` **3.8 → 0.44 ms`, typo `str` **241.6 → 46.6 ms**, and a no-match query **618.7 → 2.2 ms**, with the same ids and totals.
+- **Similar titles read one trait statement instead of three** — the title/existence/shared-trait read is one statement, and crew rows are filtered in SQL to the weighted jobs: **3 → 1 statement**, **1,099 → 108 trait rows**, and the live `/similar` p50 **41.6 → 2.3 ms** with the ranked ids unchanged (the website's card projection is 19.7 KB).
+- **Admin integrity and aggregate reads stop rescanning** — `database/integrity` caches one `quick_check` for a minute with stale-while-revalidate (**~5.2 s cold → 0.7 ms cached**), artifact stats use a 10 s cache, filtered worker totals reuse the count cache, and dashboard/dashboard-view share the existing aggregate snapshot.
+- **Request logging encodes one line and keys once** — the access logger builds a single shared `Buffer` for both sinks instead of letting each stream re-encode it, skips record building entirely below info level, and memoizes the identity key per request; a focused c=10 run showed **+27% health**, **+13% catalog browse**, **+7% movie detail** and **+8% mixed** throughput (indicative, host was shared).
 - **Indexed 1.4.0 queries** — new indexes back the catalog, media-file and history filters and sorts, so the exposed filters resolve through index lookups instead of scanning the table.
 - **Cheaper backup listings** — manifest verification results are reused when backups are listed, so a listing no longer rechecks every backup file.
 - **Metrics no longer hash every backup** — a scrape reads only the newest backup's manifest and size, so a cold `/metrics` no longer spends seconds checksumming retained files; state-changing paths still verify in full.

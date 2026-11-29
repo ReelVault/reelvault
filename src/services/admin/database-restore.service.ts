@@ -6,6 +6,7 @@ import { streamingManager } from "@/modules/streaming/runtime/streaming.manager"
 import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
 import { type BackupManifestInspection, inspectBackupManifest } from "@/services/admin/backup-manifest.utils";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
+import { databaseMaintenanceService } from "@/services/admin/database-maintenance.service";
 import { detachedSpawn } from "@/services/updates/install/restart.scheduler";
 import { requestApplicationRestart } from "@/system/shutdown.service";
 import { DomainError } from "@/utils/domain.errors";
@@ -170,6 +171,7 @@ export class DatabaseRestoreService {
 				'cd "$4" && exec ./start.sh',
 			].join("; ");
 
+			databaseMaintenanceService.invalidateIntegrityCache();
 			detachedSpawn("sh", ["-c", helperScript, "sh", String(process.pid), stagedPath, dbPath, cwd]);
 
 			this.logger.warn("Database restore scheduled — the server will restart", {

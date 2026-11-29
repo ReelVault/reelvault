@@ -28,8 +28,9 @@ export interface ScanAndEnqueueOptions<TId, T> {
 
 /**
  * Generic scan-and-enqueue pattern: fetch ids (or stream pages), map each to its
- * task payload, then batch-enqueue them. Shared by image-optimization-all,
- * media-match-audit-all, and media-files-refresh-all workers.
+ * task payload, then batch-enqueue them. Shared by image-optimization-all and
+ * media-files-refresh-all workers; the full media audit uses one bounded report
+ * job instead of a per-file fan-out.
  */
 export async function scanAndEnqueueTask<TId, T>({
 	context,

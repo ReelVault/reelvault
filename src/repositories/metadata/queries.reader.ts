@@ -509,7 +509,7 @@ export async function getLockedFields(metadataId: string, tx?: DatabaseTransacti
 export async function findSimilarPage<F extends string>(
 	metadataId: string,
 	query?: PaginationQuery & FieldsQuery<F>,
-	source?: SelectFields<MetadataWithRelation, string>,
+	source?: MoreLikeThisSource,
 ): Promise<PaginatedResponse<SelectFields<MetadataWithRelation, F>>> {
 	const { pagination, fields } = parseStandardQuery(query);
 	const { total, data } = await getMoreLikeThis({ metadataId, source, limit: pagination.limit, offset: pagination.offset, fields });

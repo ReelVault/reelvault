@@ -1,10 +1,10 @@
 import type { MediaFileAuditResponse } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { mediaRepository } from "@/repositories/media-files.repository";
-import { buildMediaFileAuditReport, isAuditSuspect } from "@/services/media/media-files/media-file-audit.utils";
+import { workerSchedulesRepository } from "@/repositories/worker-schedules.repository";
+import { buildMediaFileAuditReport, catalogChangedSinceAudit, isAuditSuspect } from "@/services/media/media-files/media-file-audit.utils";
 import { DomainError, withDomainError } from "@/utils/domain.errors";
 import type { ApplicationContext } from "@/utils/task-context.types";
-import { type ScanAndEnqueueResult, scanAndEnqueueTask } from "@/workers/utils/scan-and-enqueue.service";
 import { toApplicationContext } from "@/workers/utils/task-context.mapper";
 import { defineWorkerEnqueue } from "@/workers/utils/worker-enqueue.utils";
 import { createWorkerDefinition, type WorkerEnqueueOptions } from "@/workers/worker.types";
@@ -18,6 +18,21 @@ export interface MediaFileAuditResult {
 	suspect: boolean;
 }
 
+export interface MediaMatchAuditScanData {
+	/** A manual/category run audits once more even when the catalog is unchanged. */
+	force?: boolean;
+}
+
+export interface MediaFileAuditReportData {
+	changedSinceSeconds?: number | null;
+}
+
+export interface MediaMatchAuditScanResult {
+	requested: number;
+	queued: number;
+	skipped: boolean;
+}
+
 // ─── Worker Definitions ───────────────────────────────────────────────────────
 
 export const mediaFileAuditWorker = createWorkerDefinition<MediaFileAuditData>(
@@ -26,34 +41,46 @@ export const mediaFileAuditWorker = createWorkerDefinition<MediaFileAuditData>(
 	async (context) => await auditMediaFileTask({ mediaFileId: context.data.mediaFileId }, toApplicationContext(context)),
 );
 
-export const mediaMatchAuditScanWorker = createWorkerDefinition<Record<string, never>>(
+/**
+ * Full-catalog audit entry point. A scheduled run (weekly or a missed deadline
+ * at startup) checks the catalog revision before queueing anything; it queues
+ * one bounded report job, never one job per file.
+ */
+export const mediaMatchAuditScanWorker = createWorkerDefinition<MediaMatchAuditScanData, MediaMatchAuditScanResult>(
 	"media-match-audit-all",
 	() => serverConfig.workers.definitions.mediaMatchAuditScan,
-	async (context) => await scanMediaMatchAuditTask(toApplicationContext(context)),
-);
-
-/**
- * Full-catalog audit run as a single operation job. The route returns 202 and the
- * client polls `getAuditStatus`; the handler returns the whole report as its result.
- */
-export const mediaFileAuditReportWorker = createWorkerDefinition<Record<string, never>, MediaFileAuditResponse>(
-	"media-files-audit",
-	() => serverConfig.workers.definitions.mediaFileAuditReport,
-	async ({ signal }) => {
-		signal.throwIfAborted();
-
-		return await buildMediaFileAuditReport();
-	},
+	async (context) => await scanMediaMatchAuditTask({ force: context.data.force === true }, toApplicationContext(context)),
 	[{ id: "media-audit-weekly", type: "weekly", dayOfWeek: 0, timeOfDay: "04:30" }],
 );
 
-const mediaFileAuditReportEnqueue = defineWorkerEnqueue<Record<string, never>>(mediaFileAuditReportWorker.id, () => ({
+/** The single bounded report job: one set-based, paged pass over audit rows. */
+export const mediaFileAuditReportWorker = createWorkerDefinition<MediaFileAuditReportData, MediaFileAuditResponse>(
+	"media-files-audit",
+	() => serverConfig.workers.definitions.mediaFileAuditReport,
+	async ({ data, signal, updateProgress }) => {
+		signal.throwIfAborted();
+		const totalFiles = (await mediaRepository.getCatalogAuditRevision()).fileCount;
+
+		return await buildMediaFileAuditReport({
+			changedSinceSeconds: data.changedSinceSeconds ?? null,
+			onPage: async (scanned) => {
+				signal.throwIfAborted();
+				await updateProgress?.(Math.min(99, Math.floor((scanned * 100) / Math.max(totalFiles, 1))));
+			},
+		});
+	},
+);
+
+const mediaFileAuditReportEnqueue = defineWorkerEnqueue<MediaFileAuditReportData>(mediaFileAuditReportWorker.id, () => ({
 	dedupeKey: "media-files-audit:all",
 	reference: { type: "media-files", id: "all" },
 }));
 
-export function enqueueMediaFileAuditReport(options: WorkerEnqueueOptions = {}) {
-	return mediaFileAuditReportEnqueue.enqueue({}, options);
+export function enqueueMediaFileAuditReport(
+	options: WorkerEnqueueOptions = {},
+	data: MediaFileAuditReportData = {},
+): ReturnType<typeof mediaFileAuditReportEnqueue.enqueue> {
+	return mediaFileAuditReportEnqueue.enqueue(data, options);
 }
 
 // ─── Task Functions ───────────────────────────────────────────────────────────
@@ -81,23 +108,29 @@ const mediaFileAuditEnqueue = defineWorkerEnqueue<MediaFileAuditData>(mediaFileA
 	reference: { type: "media-file", id: data.mediaFileId },
 }));
 
+/** Targeted, single-file audit path — kept for per-file jobs and manual rechecks. */
 export const enqueueMediaFileAudit = mediaFileAuditEnqueue.enqueue;
 
-/** Batched variant of {@link enqueueMediaFileAudit} — one INSERT batch instead of one per file. */
-const enqueueMediaFileAuditMany = mediaFileAuditEnqueue.enqueueMany;
-
-export function scanMediaMatchAuditTask(context: ApplicationContext = {}): Promise<ScanAndEnqueueResult> {
+export function scanMediaMatchAuditTask(
+	data: MediaMatchAuditScanData = {},
+	context: ApplicationContext = {},
+): Promise<MediaMatchAuditScanResult> {
 	return withDomainError(
 		"Media match audit scan failed",
-		() =>
-			scanAndEnqueueTask<string, MediaFileAuditData>({
-				context,
-				label: "Media match audit tasks queued",
-				scanPages: (onPage) => mediaRepository.scanAuditRowIds(onPage),
-				toData: (mediaFileId) => ({ mediaFileId }),
-				enqueueItem: (data, options) => enqueueMediaFileAudit(data, options),
-				enqueueMany: (items, options) => enqueueMediaFileAuditMany(items, options),
-			}),
+		async () => {
+			context.signal?.throwIfAborted();
+
+			const lastCompletedAt = (await workerSchedulesRepository.getSchedule(mediaFileAuditReportWorker.id))?.lastCompletedAt ?? null;
+			if (!(data.force || (await catalogChangedSinceAudit(lastCompletedAt)))) {
+				context.logger?.info("Media match audit skipped — catalog unchanged since the last completed audit");
+				return { requested: 0, queued: 0, skipped: true };
+			}
+
+			const changedSinceSeconds = lastCompletedAt ? Math.floor(lastCompletedAt.getTime() / 1000) : null;
+			await enqueueMediaFileAuditReport({ operationId: context.operationId }, { changedSinceSeconds });
+
+			return { requested: 1, queued: 1, skipped: false };
+		},
 		"media.audit_scan_failed",
 	);
 }

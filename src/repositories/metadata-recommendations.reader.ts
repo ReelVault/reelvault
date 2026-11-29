@@ -96,20 +96,22 @@ type MoreLikeThisClient = ReturnType<typeof databaseFactory.getClient>;
  * Every table and column is interpolated from `schema`, so a rename fails at
  * compile time instead of drifting into a string literal.
  *
- * Loads a source title's shared traits in 2 statements (metadata row + one
- * junction UNION ALL) instead of "metadata row + 5 relation loads". SQLite is
- * single-threaded, so fewer synchronous statements per request directly raise
- * throughput under concurrency.
+ * Loads the source title row, its existence and its shared traits in one
+ * statement: the `meta` arm doubles as the 404 probe. Crew rows are narrowed
+ * to the jobs the scorer weights — a rich title can carry a thousand crew rows
+ * while only a handful have a score. SQLite is single-threaded, so fewer
+ * statements and fewer rows per request directly raise throughput.
  */
-async function loadSourceTraits(client: MoreLikeThisClient, metadataId: string): Promise<MoreLikeThisSource | undefined> {
-	const [metadataRow] = await client
-		.select({ type: schema.metadata.type })
-		.from(schema.metadata)
-		.where(eq(schema.metadata.id, metadataId))
-		.limit(1);
-	if (!metadataRow) return undefined;
-
+function loadSourceTraits(
+	client: MoreLikeThisClient,
+	metadataId: string,
+	roleWeights: ReadonlyMap<string, number>,
+): MoreLikeThisSource | undefined {
+	const jobs = [...roleWeights.keys()];
 	const traitRows = client.all<{ kind: string; id: string | null; extra: string | null; sortOrder: number | null }>(sql`
+		SELECT 'meta' AS kind, NULL AS id, ${schema.metadata.type} AS extra, NULL AS sortOrder
+		FROM ${schema.metadata} WHERE ${eq(schema.metadata.id, metadataId)}
+		UNION ALL
 		SELECT 'collection' AS kind, ${schema.metadataCollections.collectionId} AS id, NULL AS extra, NULL AS sortOrder
 		FROM ${schema.metadataCollections} WHERE ${schema.metadataCollections.metadataId} = ${metadataId}
 		UNION ALL
@@ -123,8 +125,15 @@ async function loadSourceTraits(client: MoreLikeThisClient, metadataId: string):
 		FROM ${schema.metadataCast} WHERE ${schema.metadataCast.metadataId} = ${metadataId}
 		UNION ALL
 		SELECT 'crew', ${schema.metadataCrew.personId}, ${schema.metadataCrew.job}, NULL
-		FROM ${schema.metadataCrew} WHERE ${schema.metadataCrew.metadataId} = ${metadataId}
+		FROM ${schema.metadataCrew}
+		WHERE ${schema.metadataCrew.metadataId} = ${metadataId} AND ${jobs.length > 0 ? inArray(schema.metadataCrew.job, jobs) : sql`0`}
 	`);
+
+	let type: MoreLikeThisSource["type"];
+	for (const row of traitRows) {
+		if (row.kind === "meta") type = row.extra === "movie" || row.extra === "tv_show" ? row.extra : null;
+	}
+	if (type === undefined) return undefined;
 
 	const collections: Array<{ id: string }> = [];
 	const genres: Array<{ id: string }> = [];
@@ -135,6 +144,8 @@ async function loadSourceTraits(client: MoreLikeThisClient, metadataId: string):
 		if (!row.id) continue;
 
 		switch (row.kind) {
+			case "meta":
+				break;
 			case "collection":
 				collections.push({ id: row.id });
 				break;
@@ -152,7 +163,14 @@ async function loadSourceTraits(client: MoreLikeThisClient, metadataId: string):
 		}
 	}
 
-	return { type: metadataRow.type, collections, genres, keywords, crew, cast };
+	return { type, collections, genres, keywords, crew, cast };
+}
+
+/** Source traits for the ranked list, also used as the route's 404 probe. */
+export function findSimilarSource(metadataId: string, tx?: DatabaseTransaction): MoreLikeThisSource | undefined {
+	const client = databaseFactory.getClient({ tx });
+
+	return loadSourceTraits(client, metadataId, findCrewRoleWeights(tx));
 }
 
 interface SimilarityTraits {
@@ -362,7 +380,7 @@ export async function getMoreLikeThis<F extends string>(
 	if (!page) {
 		let source = preFetchedSource;
 		if (!source) {
-			source = await loadSourceTraits(client, metadataId);
+			source = loadSourceTraits(client, metadataId, findCrewRoleWeights(tx));
 			if (!source) {
 				host.logger.warn("Metadata not found for recommendations", { metadataId });
 

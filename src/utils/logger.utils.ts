@@ -147,7 +147,7 @@ export function currentLogLevel(): LevelWithSilentOrString {
 /** pino's numeric level for `info` (RFC 5424), used to build access lines. */
 const ACCESS_LEVEL: number = pino.levels.values.info ?? 30;
 
-function infoLevelEnabled(): boolean {
+export function isInfoLevelEnabled(): boolean {
 	const value: number | undefined = pino.levels.values[currentLogLevel()];
 
 	return value !== undefined && value <= ACCESS_LEVEL;
@@ -169,9 +169,11 @@ export function logAccessRecord(message: string, meta: LogMeta): boolean {
 	const sinks = accessLineSinks;
 	if (!sinks) return false;
 
-	if (infoLevelEnabled()) {
-		const line = `${formatAccessLine(message, meta)}\n`;
-		for (const sink of sinks) sink.write(line);
+	if (isInfoLevelEnabled()) {
+		// One encode for all destinations: each sink used to run the string
+		// through Writable.write and allocate its own Buffer for the same bytes.
+		const line = Buffer.from(`${formatAccessLine(message, meta)}\n`);
+		for (const sink of sinks) sink.writeLine(line);
 	}
 
 	return true;

@@ -27,6 +27,20 @@ describe("requestIdentityKey", () => {
 		expect(headKey).toBe(`HEAD:${headerProfileKey}`);
 		expect(resolvedProfileKey).toBe("/v1/items?page=2\u0000session=abc\u0000profile-2\u0000Bearer token\u0000machine-key");
 	});
+
+	it("reuses the key built earlier in the same request for the same identity", () => {
+		const request = new Request(url, { headers });
+		const first = requestIdentityKey(request);
+		const repeated = requestIdentityKey(request, { profileId: "profile-1" });
+		const withMethod = requestIdentityKey(request, { includeMethod: true });
+
+		expect(first).toBe(headerProfileKey);
+		expect(repeated).toBe(headerProfileKey);
+		expect(withMethod).toBe(`GET:${headerProfileKey}`);
+		expect(requestIdentityKey(request, { profileId: "profile-2" })).toBe(
+			"/v1/items?page=2\u0000session=abc\u0000profile-2\u0000Bearer token\u0000machine-key",
+		);
+	});
 });
 
 describe("http.utils", () => {

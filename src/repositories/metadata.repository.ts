@@ -51,6 +51,7 @@ import {
 	setLockedFields,
 	updateAndRead,
 } from "./metadata/writes.writer";
+import { findSimilarSource } from "./metadata-recommendations.reader";
 
 /**
  * Facade over the metadata catalog. The behavior lives in `metadata/`, grouped
@@ -100,6 +101,7 @@ const overrides = {
 	updateAndRead,
 	deleteAndGetCleanup,
 	findSimilarPage,
+	findSimilarSource,
 	findFirst,
 	findById,
 	findOrCreateByIdentity,

@@ -22,7 +22,6 @@ import type {
 } from "@/repositories/metadata-filters.utils";
 import { searchGlobal as searchGlobalIndex } from "@/repositories/metadata-search.reader";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
-import { assertMetadataExists } from "@/services/users/metadata-existence.utils";
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { clamp } from "@/utils/math.utils";
 import { assertPaginationMode } from "@/utils/pagination.utils";
@@ -213,10 +212,11 @@ export async function getRootsById(metadataId: string): Promise<MetadataRootRow 
 export async function getSimilar<F extends string>(
 	metadataId: string,
 	query?: PaginationQuery & FieldsQuery<F>,
-	source?: SelectFields<MetadataWithRelation, string>,
 ): Promise<PaginatedResponse<SelectFields<MetadataWithRelation, F>>> {
 	return await runSafely(metadataLog, "getSimilar", async () => {
-		await assertMetadataExists([metadataId]);
+		// The source read doubles as the 404 probe, so no separate existence query.
+		const source = metadataRepository.findSimilarSource(metadataId);
+		assertFound(source, "Metadata", metadataId);
 
 		return await metadataRepository.findSimilarPage(metadataId, query, source);
 	});

@@ -32,6 +32,7 @@ class AdminService {
 	/** Last computed snapshot, kept after the TTL so a poll can be answered without recomputing. */
 	private staleStats: AdminStats | null = null;
 	private statsRefresh: Promise<void> | null = null;
+	private statsGeneration = 0;
 
 	/** Stats and whether they came from the stale snapshot. The dashboard and both admin routes share this cache. */
 	async statsWithFreshness(): Promise<{ value: AdminStats; stale: boolean }> {
@@ -56,6 +57,14 @@ class AdminService {
 		return this.statsRefresh;
 	}
 
+	/** Drops the shared dashboard/stats snapshot after a catalog write; session counts follow the short TTL. */
+	invalidateStatsCache(): void {
+		this.statsGeneration++;
+		this.statsCache.clear();
+		this.staleStats = null;
+		this.statsRefresh = null;
+	}
+
 	private async loadStats(): Promise<AdminStats> {
 		const loaded = await this.statsCache.getOrSet("stats", () => computeStats());
 		this.staleStats = loaded;
@@ -67,6 +76,7 @@ class AdminService {
 		if (this.statsRefresh) return;
 
 		this.logger.debug("Admin stats served stale; refreshing in the background");
+		const generation = this.statsGeneration;
 		const refresh = (async () => {
 			try {
 				// Hop through a macrotask so the synchronous aggregates run after the
@@ -77,6 +87,8 @@ class AdminService {
 					hop.unref();
 				});
 				const loaded = await computeStats();
+				if (generation !== this.statsGeneration) return;
+
 				this.statsCache.set("stats", loaded);
 				this.staleStats = loaded;
 			} finally {
