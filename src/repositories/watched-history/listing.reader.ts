@@ -1,7 +1,7 @@
 import type {
-	CursorPaginatedResponse,
 	CursorPaginationQuery,
 	FieldsQuery,
+	PaginatedResponse,
 	WatchedHistoryFilters,
 	WatchedHistorySorting,
 	WatchedHistoryWithRelations,
@@ -157,7 +157,7 @@ export async function findWatchedWithMedia(profileId: string, options: WatchedHi
 export async function findWatchedPage(
 	profileId: string,
 	query: CursorPaginationQuery & FieldsQuery & WatchedHistoryFilters & WatchedHistorySorting,
-): Promise<CursorPaginatedResponse<WatchedHistoryWithRelations>> {
+): Promise<PaginatedResponse<WatchedHistoryWithRelations>> {
 	const pagination = parsePagination(query);
 	const sortBy = query.sortBy ?? "watchedAt";
 	const sortOrder = query.sortOrder ?? "desc";

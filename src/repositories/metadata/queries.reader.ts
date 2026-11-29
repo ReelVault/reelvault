@@ -1,5 +1,4 @@
 import type {
-	CursorPaginatedResponse,
 	CursorPaginationQuery,
 	FieldsConfig,
 	FieldsQuery,
@@ -205,7 +204,7 @@ export type MetadataListQuery<F extends string = string> = CursorPaginationQuery
 		foldersFirst?: boolean | undefined;
 	};
 
-export type MetadataPage<T> = CursorPaginatedResponse<T> & { groups?: CatalogGroup[] };
+export type MetadataPage<T> = PaginatedResponse<T> & { groups?: CatalogGroup[] };
 
 interface OrderByOptions {
 	usesCreatedAtCursorOrder: boolean;

@@ -1,10 +1,10 @@
 import type {
 	CreateWatchedHistory,
-	CursorPaginatedResponse,
 	CursorPaginationQuery,
 	FieldsQuery,
 	GenreDistribution,
 	InsightsRange,
+	PaginatedResponse,
 	ProfileInsights,
 	SelectFields,
 	TopWatchedMedia,
@@ -53,7 +53,7 @@ export const watchedHistoryService = {
 	async getAll<F extends string>(
 		query: CursorPaginationQuery & FieldsQuery<F> & WatchedHistoryFilters & WatchedHistorySorting,
 		profileId?: string,
-	): Promise<CursorPaginatedResponse<SelectFields<WatchedHistoryWithRelations, F>>> {
+	): Promise<PaginatedResponse<SelectFields<WatchedHistoryWithRelations, F>>> {
 		return await runSafely(watchedHistoryService, "getAll", async () => {
 			assertProfileId(profileId);
 			assertPaginationMode(query);
