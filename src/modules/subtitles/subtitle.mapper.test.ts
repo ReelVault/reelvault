@@ -10,6 +10,9 @@ const embeddedRow = {
 	isDefault: false,
 	isForced: false,
 	isHearingImpaired: false,
+	machineTranslated: false,
+	foreignPartsOnly: false,
+	fps: null,
 	createdAt: new Date(0),
 	updatedAt: new Date(0),
 };
@@ -50,6 +53,9 @@ describe("toPublicSubtitle", () => {
 				isDefault: true,
 				isForced: false,
 				isHearingImpaired: false,
+				machineTranslated: true,
+				foreignPartsOnly: true,
+				fps: 23.976,
 				createdAt: new Date("2026-08-01T10:00:00.000Z"),
 				updatedAt: new Date("2026-08-01T11:00:00.000Z"),
 			}),
@@ -65,9 +71,33 @@ describe("toPublicSubtitle", () => {
 			isDefault: true,
 			isForced: false,
 			isHearingImpaired: false,
+			machineTranslated: true,
+			foreignPartsOnly: true,
+			fps: 23.976,
 			createdAt: "2026-08-01T10:00:00.000Z",
 			updatedAt: "2026-08-01T11:00:00.000Z",
 		});
+	});
+
+	test("falls back to false and null when a row has no probed flags", () => {
+		const mapped = toPublicSubtitle({
+			id: "sub-3",
+			mediaFileId: "file-1",
+			language: "en",
+			label: null,
+			format: "srt",
+			type: "external",
+			streamIndex: null,
+			isDefault: false,
+			isForced: false,
+			isHearingImpaired: false,
+			createdAt: new Date(0),
+			updatedAt: new Date(0),
+		});
+
+		expect(mapped.machineTranslated).toBe(false);
+		expect(mapped.foreignPartsOnly).toBe(false);
+		expect(mapped.fps).toBe(null);
 	});
 
 	test("passes through ISO strings and normalizes unknown types to external", () => {

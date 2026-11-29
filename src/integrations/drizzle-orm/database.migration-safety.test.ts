@@ -81,6 +81,26 @@ describe("migration schema compatibility", () => {
 		});
 	});
 
+	test("re-running migrations keeps the audio-description and subtitle flag columns", () => {
+		const factory = createFactory("stream-flags-schema");
+		const first = factory.migrate();
+		const columns = (table: string) =>
+			factory.sqlite.query(`PRAGMA table_info(${table})`).all() as Array<{ name: string; dflt_value: string | null }>;
+
+		const audioColumns = columns("media_file_audio_streams");
+		const subtitleColumns = columns("subtitles");
+		expect(audioColumns.find((column) => column.name === "is_visual_impaired")?.dflt_value).toBe("false");
+		expect(subtitleColumns.find((column) => column.name === "machine_translated")?.dflt_value).toBe("false");
+		expect(subtitleColumns.find((column) => column.name === "foreign_parts_only")?.dflt_value).toBe("false");
+		expect(subtitleColumns.find((column) => column.name === "fps")?.dflt_value).toBe(null);
+
+		const second = factory.migrate();
+
+		expect(second.applied).toBe(first.applied);
+		expect(columns("media_file_audio_streams")).toEqual(audioColumns);
+		expect(columns("subtitles")).toEqual(subtitleColumns);
+	});
+
 	test("the media chapters table keeps its columns and indexes across repeated migrations", () => {
 		const factory = createFactory("chapters-schema");
 		const first = factory.migrate();

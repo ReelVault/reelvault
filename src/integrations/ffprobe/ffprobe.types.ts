@@ -8,6 +8,8 @@ export interface FFProbeDisposition {
 	forced?: number | undefined;
 	hearing_impaired?: number | undefined;
 	visual_impaired?: number | undefined;
+	machine_translated?: number | undefined;
+	foreign_parts_only?: number | undefined;
 	clean_effects?: number | undefined;
 	attached_pic?: number | undefined;
 	timed_thumbnails?: number | undefined;

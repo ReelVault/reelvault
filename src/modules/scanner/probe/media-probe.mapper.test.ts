@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { FFProbeResult } from "@/integrations/ffprobe/ffprobe.types";
 import { mapMediaFileData, mapMediaProbe } from "./media-probe.mapper";
 
-/** A matroska file with HEVC video, an E-AC-3 commentary track and a hearing-impaired subtitle track. */
+/** A matroska file with HEVC video, an E-AC-3 commentary track, an AD track and flagged subtitles. */
 const technicalProbe: FFProbeResult = {
 	format: { format_name: "matroska", duration: "120.5", size: "12345", bit_rate: "8000000" },
 	streams: [
@@ -34,7 +34,7 @@ const technicalProbe: FFProbeResult = {
 			channel_layout: "5.1(side)",
 			sample_rate: "48000",
 			bit_rate: "768000",
-			disposition: { default: 0, forced: 1, comment: 1 },
+			disposition: { default: 0, forced: 1, comment: 1, visual_impaired: 1 },
 			tags: { language: "pol", title: "Lektor" },
 		},
 		{
@@ -42,7 +42,8 @@ const technicalProbe: FFProbeResult = {
 			index: 2,
 			codec_name: "subrip",
 			codec_long_name: "SubRip subtitle",
-			disposition: { default: 1, forced: 0, hearing_impaired: 1 },
+			disposition: { default: 1, forced: 0, hearing_impaired: 1, machine_translated: 1, foreign_parts_only: 1 },
+			avg_frame_rate: "25/1",
 			tags: { language: "pol", title: "Polski" },
 		},
 	],
@@ -91,6 +92,7 @@ describe("mapMediaProbe", () => {
 					isDefault: false,
 					isForced: true,
 					isCommentary: true,
+					isVisualImpaired: true,
 				},
 			],
 			subtitles: [
@@ -102,6 +104,9 @@ describe("mapMediaProbe", () => {
 					isDefault: true,
 					isForced: false,
 					isHearingImpaired: true,
+					machineTranslated: true,
+					foreignPartsOnly: true,
+					fps: 25,
 				},
 			],
 		});
@@ -157,8 +162,63 @@ describe("mapMediaProbe", () => {
 				isDefault: true,
 				isForced: false,
 				isCommentary: false,
+				isVisualImpaired: false,
 			},
 		]);
+	});
+});
+
+describe("mapMediaProbe stream flags", () => {
+	test("reads boolean flags from stream tags and a rational subtitle frame rate", () => {
+		const probe: FFProbeResult = {
+			format: { format_name: "matroska" },
+			streams: [
+				{
+					codec_type: "audio",
+					index: 0,
+					codec_name: "aac",
+					channels: 2,
+					tags: { visual_impaired: "true" },
+				},
+				{
+					codec_type: "subtitle",
+					index: 1,
+					codec_name: "subrip",
+					r_frame_rate: "24000/1001",
+					tags: { machine_translated: "1", foreign_parts_only: "true" },
+				},
+			],
+		};
+
+		const mapped = mapMediaProbe(probe);
+
+		expect(mapped.audioStreams[0]?.isVisualImpaired).toBe(true);
+		expect(mapped.subtitles[0]?.machineTranslated).toBe(true);
+		expect(mapped.subtitles[0]?.foreignPartsOnly).toBe(true);
+		expect(mapped.subtitles[0]?.fps).toBe(23.976023976023978);
+	});
+
+	test("defaults stream flags to false and an unknown frame rate to null", () => {
+		const probe: FFProbeResult = {
+			format: { format_name: "matroska" },
+			streams: [
+				{ codec_type: "audio", index: 0, codec_name: "aac", channels: 2, disposition: { visual_impaired: 0 } },
+				{
+					codec_type: "subtitle",
+					index: 1,
+					codec_name: "subrip",
+					disposition: { machine_translated: 0, foreign_parts_only: 0 },
+					avg_frame_rate: "0/0",
+				},
+			],
+		};
+
+		const mapped = mapMediaProbe(probe);
+
+		expect(mapped.audioStreams[0]?.isVisualImpaired).toBe(false);
+		expect(mapped.subtitles[0]?.machineTranslated).toBe(false);
+		expect(mapped.subtitles[0]?.foreignPartsOnly).toBe(false);
+		expect(mapped.subtitles[0]?.fps).toBe(null);
 	});
 });
 

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { check, index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { idColumn, tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { mediaFiles } from "./media-files.schema";
 
@@ -21,6 +21,9 @@ export const subtitles = sqliteTable(
 		isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
 		isForced: integer("is_forced", { mode: "boolean" }).notNull().default(false),
 		isHearingImpaired: integer("is_hearing_impaired", { mode: "boolean" }).notNull().default(false),
+		machineTranslated: integer("machine_translated", { mode: "boolean" }).notNull().default(false),
+		foreignPartsOnly: integer("foreign_parts_only", { mode: "boolean" }).notNull().default(false),
+		fps: real("fps"),
 
 		...timestampColumns,
 	},

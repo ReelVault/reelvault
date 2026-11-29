@@ -21,6 +21,13 @@ export function isTextExtractable(subtitle: { type: string; format: string }): b
 	return subtitle.type !== "embedded" || !isBitmapSubtitleFormat(subtitle.format);
 }
 
+/** The published subtitle contract plus the server-only probed flags. */
+export type PublicSubtitle = Subtitle & {
+	machineTranslated: boolean;
+	foreignPartsOnly: boolean;
+	fps: number | null;
+};
+
 export function toPublicSubtitle(subtitle: {
 	id: string;
 	mediaFileId: string;
@@ -32,9 +39,12 @@ export function toPublicSubtitle(subtitle: {
 	isDefault: boolean;
 	isForced: boolean;
 	isHearingImpaired: boolean;
+	machineTranslated?: boolean | undefined;
+	foreignPartsOnly?: boolean | undefined;
+	fps?: number | null | undefined;
 	createdAt: Date | string;
 	updatedAt: Date | string;
-}): Subtitle {
+}): PublicSubtitle {
 	return {
 		id: subtitle.id,
 		mediaFileId: subtitle.mediaFileId,
@@ -47,6 +57,9 @@ export function toPublicSubtitle(subtitle: {
 		isDefault: subtitle.isDefault,
 		isForced: subtitle.isForced,
 		isHearingImpaired: subtitle.isHearingImpaired,
+		machineTranslated: subtitle.machineTranslated ?? false,
+		foreignPartsOnly: subtitle.foreignPartsOnly ?? false,
+		fps: subtitle.fps ?? null,
 		createdAt: serializeDate(subtitle.createdAt),
 		updatedAt: serializeDate(subtitle.updatedAt),
 	};

@@ -7,7 +7,6 @@ import {
 	SubtitleProviderInfoSchema,
 	SubtitleProviderSearchRequestSchema,
 	SubtitleProviderSearchResponseSchema,
-	SubtitleSchema,
 	SubtitleSortingSchema,
 	UpdateSubtitleRequestSchema,
 } from "@reelvault/sdk/common";
@@ -16,6 +15,7 @@ import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { type CacheOptions, cacheControlFor, cached } from "@/api/middleware/response-cache.middleware";
 import { BinaryNotModifiedSchema, commonModel, PaginatedResponseSchema, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { SubtitleWithFlagsSchema } from "@/api/schemas/media-file-technical.schema";
 import { IdParams, ProviderIdParams } from "@/api/schemas/route-params.schema";
 import { assertRouteMediaAccess } from "@/api/utils/access-context.utils";
 import { binaryFileResponse } from "@/api/utils/binary-response.utils";
@@ -29,8 +29,8 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 	.use(commonModel)
 	.use(authMiddleware)
 	.model({
-		"subtitle.schema": SubtitleSchema,
-		"subtitles.paginated.schema": PaginatedResponseSchema(SubtitleSchema),
+		"subtitle.schema": SubtitleWithFlagsSchema,
+		"subtitles.paginated.schema": PaginatedResponseSchema(SubtitleWithFlagsSchema),
 		"subtitle.create.body": CreateSubtitleRequestSchema,
 		"subtitle.update.body": UpdateSubtitleRequestSchema,
 	})

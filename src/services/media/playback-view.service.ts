@@ -2,7 +2,7 @@ import type { PlaybackViewResponse } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import type { PublicMediaChapter } from "@/integrations/drizzle-orm/utils/media-chapter.mapper";
 import { decideSegments, type SegmentDecision, type SegmentModes } from "@/modules/streaming/decisions/segment-decision.resolver";
-import { toPublicSubtitle } from "@/modules/subtitles/subtitle.mapper";
+import { type PublicSubtitle, toPublicSubtitle } from "@/modules/subtitles/subtitle.mapper";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
 import { mediaFileActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
@@ -15,6 +15,8 @@ import { resolveEffectivePlaybackPreferences, selectCompatibleProgress } from ".
 
 /** The SDK playback view plus the server-only chapter list and segment decisions. */
 export type PlaybackViewWithChapters = PlaybackViewResponse & {
+	/** The probed subtitle flags are server-only extensions of the published subtitle contract. */
+	subtitles: PublicSubtitle[];
 	/** Effective subtitle shift in milliseconds for the active profile. */
 	subtitleDelayMs: number;
 	/** Absent when the file has no container chapters. */

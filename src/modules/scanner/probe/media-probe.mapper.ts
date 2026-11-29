@@ -1,7 +1,6 @@
-import type { CreateMediaFile } from "@reelvault/sdk/common";
 import type { FFProbeResult, FFProbeStream, FfprobeAudioStream, VideoStream } from "@/integrations/ffprobe/ffprobe.types";
 import { selectDefaultOrFirstStream } from "@/modules/streaming/utils/stream-selection.utils";
-import type { MediaFileVideoStreamWrite } from "@/repositories/media-files/shared.utils";
+import type { MediaFileSubtitleWrite, MediaFileVideoStreamWrite, TechnicalMediaFileData } from "@/repositories/media-files/shared.utils";
 import { escapeRegex } from "@/utils/http.utils";
 import {
 	EDITION_TAGS,
@@ -11,11 +10,13 @@ import {
 	SOURCE_TAGS,
 } from "@/utils/release-tags.constants";
 
-type MediaFileTechnicalData = Omit<
-	Pick<CreateMediaFile, "formatName" | "duration" | "size" | "bitRate" | "videoStreams" | "audioStreams" | "subtitles">,
-	"videoStreams"
-> & { videoStreams: MediaFileVideoStreamWrite[] };
-type MediaFileTagData = Pick<CreateMediaFile, "source" | "edition" | "qualityTag">;
+type MediaFileTechnicalData = Pick<TechnicalMediaFileData, "formatName" | "duration" | "bitRate"> & {
+	size: number;
+	videoStreams: TechnicalMediaFileData["videoStreams"];
+	audioStreams: TechnicalMediaFileData["audioStreams"];
+	subtitles: MediaFileSubtitleWrite[];
+};
+type MediaFileTagData = Pick<TechnicalMediaFileData, "source" | "edition" | "qualityTag">;
 
 interface CompiledFileTagDefinition {
 	value: string;
@@ -69,6 +70,7 @@ export function mapMediaProbe(tech: FFProbeResult): MediaFileTechnicalData {
 				sampleRate: parseOptionalInteger(stream.sample_rate),
 				...mapSharedStreamFields(stream),
 				isCommentary: stream.disposition?.comment === 1,
+				isVisualImpaired: hasProbeFlag(stream.disposition?.visual_impaired, stream.tags?.visual_impaired),
 			});
 		} else if (isSubtitleStream(stream)) {
 			subtitles.push({
@@ -79,6 +81,9 @@ export function mapMediaProbe(tech: FFProbeResult): MediaFileTechnicalData {
 				isDefault: stream.disposition?.default === 1,
 				isForced: stream.disposition?.forced === 1,
 				isHearingImpaired: stream.disposition?.hearing_impaired === 1,
+				machineTranslated: hasProbeFlag(stream.disposition?.machine_translated, stream.tags?.machine_translated),
+				foreignPartsOnly: hasProbeFlag(stream.disposition?.foreign_parts_only, stream.tags?.foreign_parts_only),
+				fps: parseFrameRate(stream.avg_frame_rate ?? stream.r_frame_rate),
 			});
 		}
 	}
@@ -154,6 +159,27 @@ function parseOptionalInteger(value: string | undefined): number | null {
 	const parsed = Number.parseInt(value ?? "", 10);
 
 	return Number.isNaN(parsed) ? null : parsed;
+}
+
+/** A flag can arrive as a numeric ffprobe disposition or as a boolean stream tag. */
+function hasProbeFlag(disposition: number | undefined, tag: string | undefined): boolean {
+	return disposition === 1 || tag === "1" || tag?.toLowerCase() === "true";
+}
+
+/** ffprobe reports frame rates as either a plain number or a rational like `24000/1001`. */
+function parseFrameRate(value: string | undefined): number | null {
+	if (!value) return null;
+
+	const parts = value.split("/");
+	if (parts.length > 2) return null;
+
+	const numerator = Number(parts[0]);
+	const denominator = parts[1] === undefined ? 1 : Number(parts[1]);
+	if (!(Number.isFinite(numerator) && Number.isFinite(denominator)) || denominator === 0) return null;
+
+	const fps = numerator / denominator;
+
+	return fps > 0 ? fps : null;
 }
 
 function findFirstDefinition(fileName: string, definitions: readonly CompiledFileTagDefinition[]): string | null {

@@ -141,6 +141,7 @@ export const mediaFileAudioStreams = sqliteTable(
 		isDefault: integer("is_default", { mode: "boolean" }).notNull().default(false),
 		isForced: integer("is_forced", { mode: "boolean" }).notNull().default(false),
 		isCommentary: integer("is_commentary", { mode: "boolean" }).notNull().default(false),
+		isVisualImpaired: integer("is_visual_impaired", { mode: "boolean" }).notNull().default(false),
 	},
 	(t) => [
 		primaryKey({ columns: [t.mediaFileId, t.index] }),

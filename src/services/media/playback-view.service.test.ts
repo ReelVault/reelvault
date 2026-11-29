@@ -347,3 +347,32 @@ describe("playback view service: latest compatible progress", () => {
 		expect(view.progress).toMatchObject({ mediaFileId: firstFile.id, position: 100 });
 	});
 });
+
+describe("playback view stream flags", () => {
+	test("exposes audio-description and subtitle flags in the playback view", async () => {
+		const mediaFileId = await insertMovieMediaFile(db.client(), "/media/view-flags.mkv", "movie-view-flags");
+		await db.client().insert(schema.mediaFileAudioStreams).values({
+			mediaFileId,
+			index: 0,
+			codecName: "aac",
+			channels: 2,
+			isCommentary: false,
+			isVisualImpaired: true,
+		});
+		await db.client().insert(schema.subtitles).values({
+			mediaFileId,
+			language: "en",
+			format: "subrip",
+			type: "embedded",
+			streamIndex: 1,
+			machineTranslated: true,
+			foreignPartsOnly: false,
+			fps: 24,
+		});
+
+		const view = await playbackViewService.getPlaybackView(mediaFileId, "profile-1");
+
+		expect(view.mediaFile.audioStreams[0]).toMatchObject({ isCommentary: false, isVisualImpaired: true });
+		expect(view.subtitles[0]).toMatchObject({ machineTranslated: true, foreignPartsOnly: false, fps: 24 });
+	});
+});

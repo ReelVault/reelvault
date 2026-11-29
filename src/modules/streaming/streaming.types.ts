@@ -41,6 +41,7 @@ export interface AudioStream {
 	title?: string | null | undefined;
 	isDefault: boolean;
 	isCommentary?: boolean | undefined;
+	isVisualImpaired?: boolean | undefined;
 	codecName: string;
 }
 
@@ -50,6 +51,9 @@ export interface Subtitle {
 	isDefault: boolean;
 	isForced: boolean;
 	isHearingImpaired?: boolean | undefined;
+	machineTranslated?: boolean | undefined;
+	foreignPartsOnly?: boolean | undefined;
+	fps?: number | null | undefined;
 	streamIndex: number | null;
 	type: "embedded" | "external";
 }

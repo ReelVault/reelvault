@@ -25,6 +25,9 @@ const subtitles = defineTableAccess("subtitles", {
 	primaryKeyColumn: "id",
 });
 
+/** The stored subtitle row including the probed flags added in 1.4.0, absent from the published entity. */
+export type SubtitleEntityWithFlags = typeof schema.subtitles.$inferSelect;
+
 type SubtitlesReadClient = ReturnType<typeof databaseFactory.getClient>;
 
 /** Fixed-shape per-file read: prepared once per connection instead of rebuilt per request. */
@@ -127,11 +130,11 @@ const overrides = {
 		return await subtitles.deleteAndReturn({ primaryId: id });
 	},
 
-	async findFirst<F extends string>(params: FindFirstReadParams<F>): Promise<SelectFields<SubtitleEntity, F> | undefined> {
+	async findFirst<F extends string>(params: FindFirstReadParams<F>): Promise<SelectFields<SubtitleEntityWithFlags, F> | undefined> {
 		return await selectFirstWithFields(subtitles, params);
 	},
 
-	async findByPrimaryId<F extends string>(params: PrimaryIdReadParams<F>): Promise<SelectFields<SubtitleEntity, F> | undefined> {
+	async findByPrimaryId<F extends string>(params: PrimaryIdReadParams<F>): Promise<SelectFields<SubtitleEntityWithFlags, F> | undefined> {
 		return await selectByPrimaryId(subtitles, (readParams) => getSubtitlesRepository().findFirst(readParams), params);
 	},
 

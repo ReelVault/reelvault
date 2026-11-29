@@ -373,15 +373,33 @@ export const mediaFileQueryMap: QueryMap<MediaFileFilters, MediaFileSorting> = {
 /** A probed video stream carries `color_range`, which is not part of the published create contract. */
 export type MediaFileVideoStreamWrite = CreateMediaFile["videoStreams"][number] & { colorRange: string | null };
 
-export type MediaFileCreateData = Omit<CreateMediaFile, "videoStreams"> & { videoStreams: MediaFileVideoStreamWrite[] };
+/** The audio-description flag lives on the stream row, outside the published create contract. */
+export type MediaFileAudioStreamWrite = CreateMediaFile["audioStreams"][number] & { isVisualImpaired?: boolean | undefined };
+
+/** The probed subtitle flags also live outside the published create contract. */
+export type MediaFileSubtitleWrite = NonNullable<CreateMediaFile["subtitles"]>[number] & {
+	machineTranslated?: boolean | undefined;
+	foreignPartsOnly?: boolean | undefined;
+	fps?: number | null | undefined;
+};
+
+export type MediaFileCreateData = Omit<CreateMediaFile, "videoStreams" | "audioStreams"> & {
+	videoStreams: MediaFileVideoStreamWrite[];
+	audioStreams: MediaFileAudioStreamWrite[];
+	subtitles?: MediaFileSubtitleWrite[] | undefined;
+};
 
 export type TechnicalMediaFileData = Omit<
 	Pick<
 		CreateMediaFile,
 		"formatName" | "duration" | "bitRate" | "source" | "edition" | "qualityTag" | "videoStreams" | "audioStreams" | "subtitles"
 	>,
-	"videoStreams"
-> & { videoStreams: MediaFileVideoStreamWrite[] };
+	"videoStreams" | "audioStreams" | "subtitles"
+> & {
+	videoStreams: MediaFileVideoStreamWrite[];
+	audioStreams: MediaFileAudioStreamWrite[];
+	subtitles?: MediaFileSubtitleWrite[] | undefined;
+};
 
 export const streamingDurationCache = new MemoryCache<{ id: string; duration: number | null }>({
 	ttlMs: 30 * MINUTE,
