@@ -611,6 +611,7 @@ export async function findRecentlyAddedByTypes(
 
 	const rowsById = toMap(await metadataTable.selectMany({ where: inArray(schema.metadata.id, ids) }), (row) => row.id);
 	const relations = await loadRelations(ids);
+	const windowDays = systemSettingsStore.get("catalog.newContentWindowDays");
 
 	for (const [index, type] of types.entries()) {
 		const group = idGroups[index] ?? [];
@@ -619,7 +620,7 @@ export async function findRecentlyAddedByTypes(
 			group.flatMap((id) => {
 				const row = rowsById.get(id);
 
-				return row ? [withRelations(row, relations.get(id))] : [];
+				return row ? [withNewContentFields(withRelations(row, relations.get(id)), row, windowDays)] : [];
 			}),
 		);
 	}
