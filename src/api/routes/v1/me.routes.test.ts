@@ -60,6 +60,19 @@ test("profile-scoped routes still require an active profile", async () => {
 	expect(await response.json()).toMatchObject({ code: "auth.profile_required" });
 });
 
+test("a watched-history cursor rejects a page beyond the first", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const headers = { authorization: "Bearer test", "x-profile-id": "profile-1" };
+	const cursor = "eyJjcmVhdGVkQXQiOjE3MzU2ODk2MDAwMDAsImlkIjoiaCJ9";
+
+	const conflict = await app.handle(new Request(`http://localhost/me/watched-history?cursor=${cursor}&page=3`, { headers }));
+	const firstPage = await app.handle(new Request(`http://localhost/me/watched-history?cursor=${cursor}&page=1`, { headers }));
+
+	expect(conflict.status).toBe(400);
+	expect(await conflict.json()).toMatchObject({ code: "validation.pagination_mode_conflict" });
+	expect(firstPage.status).toBe(200);
+});
+
 test("stream preferences are refused for a media file the stream-access policy denies", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	unregisterPolicies.push(

@@ -23,6 +23,7 @@ import { toTopWatchedMedia } from "@/services/users/top-media.mapper";
 import { maxBy } from "@/utils/array.utils";
 import { assertFound, assertProfileId } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
+import { assertPaginationMode } from "@/utils/pagination.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { clearProfileInsights, invalidateProfileCaches, profileInsightsCache, wrappedInsightsCache } from "./cache-invalidation.cache";
 
@@ -55,6 +56,7 @@ export const watchedHistoryService = {
 	): Promise<CursorPaginatedResponse<SelectFields<WatchedHistoryWithRelations, F>>> {
 		return await runSafely(watchedHistoryService, "getAll", async () => {
 			assertProfileId(profileId);
+			assertPaginationMode(query);
 
 			const page = await watchedHistoryRepository.findPage(profileId, query);
 			const fields = parseFields({ fields: query.fields });

@@ -203,6 +203,18 @@ test("GET /v1/metadata/facets counts all default facets for the seeded catalog",
 	expect(body.hasPoster).toMatchObject({ true: { value: "true", count: 2 }, false: { value: "false", count: 2 } });
 });
 
+test("refuses a profile-scoped facet filter when no profile is selected", async () => {
+	signIn();
+	await seedProfilesAndCatalog();
+
+	const filtered = await get("/v1/metadata/facets?watchedStatus=watched");
+	const plain = await get("/v1/metadata/facets");
+
+	expect(filtered.status).toBe(400);
+	expect(filtered.body.code).toBe("catalog.profile_required");
+	expect(plain.status).toBe(200);
+});
+
 test("caps facets reads at the per-route budget", async () => {
 	signIn();
 	await seedProfilesAndCatalog();

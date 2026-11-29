@@ -78,6 +78,32 @@ describe("getAll profile-scoped catalog filters", () => {
 		expect(page.data.map((row) => row.id)).toEqual(["m-1990"]);
 	});
 
+	test("refuses profile-scoped filters when no profile is selected", async () => {
+		await seedProfilesAndHistory();
+		const queries = [
+			{ watchedStatus: "watched" },
+			{ userRating: "liked" },
+			{ watchlist: true },
+			{ lastWatchedFrom: "1970-01-01T00:00:00.000Z" },
+			{ lastWatchedTo: "2000-01-01T00:00:00.000Z" },
+		] as const;
+
+		for (const query of queries) {
+			await expect(getAll({ ...query, limit: 10 })).rejects.toMatchObject({
+				category: "validation",
+				code: "catalog.profile_required",
+			});
+		}
+	});
+
+	test("keeps unscoped filters usable without a profile", async () => {
+		await seedProfilesAndHistory();
+
+		const page = await getAll({ limit: 10, type: "movie" });
+
+		expect(page.data.map((row) => row.id).toSorted()).toEqual(["m-1990", "m-1999", "m-2020"]);
+	});
+
 	test("lastWatchedFrom uses the viewer profile's history", async () => {
 		await seedProfilesAndHistory();
 		const query = { limit: 10, lastWatchedFrom: "1970-01-01T01:00:00.000Z" };

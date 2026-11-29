@@ -1,5 +1,18 @@
 import { serverConstants } from "@/config/server/server.constants";
 import { clamp } from "@/utils/math.utils";
+import { DomainError } from "./domain.errors";
+
+/**
+ * Cursor and offset pagination cannot be combined: past page one the two would
+ * silently resolve to one mode. `page=1` with a cursor is the same first page.
+ */
+export function assertPaginationMode(query: { cursor?: string | undefined; page?: number | undefined }): void {
+	if (query.cursor && (query.page ?? 1) > 1) {
+		throw new DomainError("validation", "Cursor and page cannot be combined", {
+			code: "validation.pagination_mode_conflict",
+		});
+	}
+}
 
 export interface PaginationBounds {
 	defaultLimit?: number | undefined;

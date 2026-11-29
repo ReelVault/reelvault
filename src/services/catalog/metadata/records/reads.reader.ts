@@ -32,8 +32,23 @@ import { playbackProgressService } from "@/services/playback/playback-progress.s
 import { groupBy } from "@/utils/array.utils";
 import { assertFound, DomainError, errorMessage } from "@/utils/domain.errors";
 import { clamp } from "@/utils/math.utils";
+import { assertPaginationMode } from "@/utils/pagination.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { coerceBoolean } from "@/utils/type.utils";
+
+const PROFILE_SCOPED_FILTERS = ["watchedStatus", "userRating", "watchlist", "lastWatchedFrom", "lastWatchedTo"] as const;
+
+/** Dropping a profile-scoped filter would silently return the whole catalog. */
+function assertProfileForFilters(query: MetadataFilters | undefined, viewerProfileId: string | undefined): void {
+	if (viewerProfileId) return;
+	const field = PROFILE_SCOPED_FILTERS.find((name) => query?.[name] !== undefined);
+	if (field) {
+		throw new DomainError("validation", "A profile is required for this catalog filter", {
+			code: "catalog.profile_required",
+			params: { field },
+		});
+	}
+}
 
 /** Profile-scoped filters never take the profile from the query string — the
  * service pairs it with the value into a typed filter the repository consumes. */
@@ -74,6 +89,8 @@ export async function getAll<F extends string>(
 	viewerProfileId?: string,
 ): Promise<CursorPaginatedResponse<SelectFields<MetadataWithRelation, F>>> {
 	return await runSafely(metadataLog, "getAll", async () => {
+		assertPaginationMode(query ?? {});
+		assertProfileForFilters(query, viewerProfileId);
 		const {
 			watchedStatus: _clientWatchedStatus,
 			userRating: _clientUserRating,
@@ -142,6 +159,7 @@ function normalizeFacets(value: FacetQuery["facets"]): MetadataFacetName[] {
 /** Counts for the requested facets, each over every list filter except its own. */
 export async function getFacets(query?: MetadataFilters & FacetQuery, viewerProfileId?: string): Promise<FacetResults> {
 	return await runSafely(metadataLog, "getFacets", async () => {
+		assertProfileForFilters(query, viewerProfileId);
 		const facets = normalizeFacets(query?.facets);
 		const {
 			watchedStatus: _clientWatchedStatus,
