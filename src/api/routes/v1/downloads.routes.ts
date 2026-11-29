@@ -1,8 +1,9 @@
 import {
 	BulkRefreshItemSchema,
 	DownloadJobSchema,
+	DownloadQuotaSchema,
 	DownloadSeasonQueueResultSchema,
-	MyDownloadsResponseSchema,
+	DownloadStatusSchema,
 	PrepareDownloadSchema,
 	QueueSeasonDownloadSchema,
 	SuccessResponseSchema,
@@ -17,12 +18,47 @@ import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { downloadsService } from "@/modules/downloads/downloads.service";
 import { getPermissions } from "@/services/auth/permission.service";
 
-/** The SDK job DTO predates pins, so the list composes the pin flag locally. */
-const MyDownloadsWithPinsResponseSchema = t.Object({
-	...MyDownloadsResponseSchema.properties,
-	data: t.Array(t.Composite([DownloadJobSchema, t.Object({ pinned: t.Boolean() })])),
+/** The SDK job DTO predates pins and display fields; the list composes them server-side. */
+const DownloadsListItemSchema = t.Composite([
+	DownloadJobSchema,
+	t.Object({
+		pinned: t.Boolean(),
+		type: t.Union([t.Literal("movie"), t.Literal("series")]),
+		mediaType: t.Union([t.Literal("movie"), t.Literal("tv_show"), t.Null()]),
+		title: t.String(),
+		seasonNumber: t.Union([t.Integer(), t.Null()]),
+		episodeNumber: t.Union([t.Integer(), t.Null()]),
+		episodeTitle: t.Union([t.String(), t.Null()]),
+	}),
+]);
+const DownloadsListResponseSchema = t.Object({
+	page: t.Integer({ minimum: 1 }),
+	limit: t.Integer({ minimum: 1, maximum: 100 }),
+	total: t.Integer({ minimum: 0 }),
+	totalPages: t.Integer({ minimum: 0 }),
+	hasMore: t.Boolean(),
+	data: t.Array(DownloadsListItemSchema),
+	quota: DownloadQuotaSchema,
 });
-const AutoDeletePreviewSchema = t.Object({ count: t.Integer({ minimum: 0 }) });
+/** `fileName` is kept as an alias: the downloads manager already sends it as its name-sort key. */
+const DownloadsListQuerySchema = t.Object({
+	page: t.Optional(t.Integer({ minimum: 1 })),
+	limit: t.Optional(t.Integer({ minimum: 1 })),
+	status: t.Optional(DownloadStatusSchema),
+	type: t.Optional(t.Union([t.Literal("movie"), t.Literal("series")])),
+	sortBy: t.Optional(t.Union([t.Literal("createdAt"), t.Literal("title"), t.Literal("size"), t.Literal("status"), t.Literal("fileName")])),
+	sortOrder: t.Optional(t.Union([t.Literal("asc"), t.Literal("desc")])),
+	q: t.Optional(t.String({ minLength: 1, maxLength: 200 })),
+});
+const AutoDeletePreviewSchema = t.Object({
+	count: t.Integer({ minimum: 0 }),
+	retentionDays: t.Integer({ minimum: 0, maximum: 365 }),
+});
+const BulkDownloadsBodySchema = t.Object({
+	action: t.String({ minLength: 1, maxLength: 32 }),
+	jobIds: t.Array(t.String({ minLength: 1, maxLength: 64 })),
+});
+const BulkDownloadsResponseSchema = t.Object({ results: t.Array(BulkRefreshItemSchema) });
 const PinBodySchema = t.Object({ pinned: t.Boolean() });
 const PinResultSchema = t.Object({ success: t.Literal(true), pinned: t.Boolean() });
 
@@ -55,9 +91,13 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 	.use(commonModel)
 	.use(authMiddleware)
 	.guard({ auth: true, profileRequired: true })
-	.get("/", async ({ profile, user }) => await downloadsService.list(requireProfileId(profile), getPermissions(user)), {
-		response: { ...ROUTE_ERRORS.AUTH, 200: MyDownloadsWithPinsResponseSchema },
-		detail: { description: "List the calling profile's offline downloads, including their pin state." },
+	.get("/", async ({ query, profile, user }) => await downloadsService.list(requireProfileId(profile), query, getPermissions(user)), {
+		query: DownloadsListQuerySchema,
+		response: { ...ROUTE_ERRORS.AUTH, 200: DownloadsListResponseSchema },
+		detail: {
+			description:
+				"Page through the calling profile's offline downloads, filtered by status/type/text and sorted server-side, with the storage quota and each job's pin and display state.",
+		},
 	})
 	.get("/auto-delete/preview", async () => await downloadsService.previewAutoDeleteWatched(), {
 		rateLimit: routeLimit("downloads-auto-delete-preview", 30),
@@ -93,6 +133,25 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 			detail: {
 				description:
 					"Queue every episode of a season for offline download. Each episode reports its own outcome. A season larger than the free storage is refused unless `force` is set.",
+			},
+		},
+	)
+	.post(
+		"/bulk",
+		async ({ body, user, profile }) =>
+			await downloadsService.bulk(
+				requireProfileId(profile),
+				body,
+				(mediaFileId) => assertRouteMediaAccess({ user, profile }, mediaFileId, "download"),
+				getPermissions(user),
+			),
+		{
+			rateLimit: routeLimit("downloads-bulk", 30),
+			body: BulkDownloadsBodySchema,
+			response: { ...ROUTE_ERRORS.AUTH, 429: "error.response", 200: BulkDownloadsResponseSchema },
+			detail: {
+				description:
+					"Cancel, retry or delete up to 50 of the calling profile's downloads in one bounded request. Each job reports its own outcome; the per-job routes remain available.",
 			},
 		},
 	)

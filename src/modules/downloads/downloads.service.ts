@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { AdminDownloadJobsQuery, BulkRefreshItem, Permission } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
+import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { type DownloadRow, downloadsRepository } from "@/repositories/downloads.repository";
@@ -25,7 +26,8 @@ import {
 } from "./download.runner";
 import { deleteDownloadFile, resolveDownloadFile } from "./download-files.utils";
 import { DEFAULT_DOWNLOAD_QUALITY, isDownloadQuality } from "./download-quality.utils";
-import { type DownloadJobView, toDownloadView } from "./download-view.mapper";
+import { type DownloadJobView, type DownloadListView, displayOf, toDownloadView } from "./download-view.mapper";
+import { runBulkDownloadAction } from "./downloads-bulk.service";
 import type { SmartDownloadPlan } from "./smart-downloads.planner";
 import { planSmartDownloadsForProfile, queueSmartDownloadsForProfile, type SmartDownloadBody } from "./smart-downloads.service";
 
@@ -39,8 +41,21 @@ const SWEEP_PAGE_SIZE = 500;
 /** Artifact directories are named after their download id, a UUID; anything else under the root is left alone. */
 const DOWNLOAD_ID_DIRECTORY_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ORPHAN_SWEEP_BATCH_SIZE = 500;
+/** A profile's download page is bounded independently of the system-wide pagination default. */
+const DOWNLOADS_PAGE_DEFAULT_LIMIT = 20;
+const DOWNLOADS_PAGE_MAX_LIMIT = 100;
 
 export type DownloadsPageQuery = AdminDownloadJobsQuery;
+
+export interface DownloadsListQuery {
+	page?: number | undefined;
+	limit?: number | undefined;
+	status?: DownloadStatus | undefined;
+	type?: "movie" | "series" | undefined;
+	sortBy?: "createdAt" | "title" | "size" | "status" | "fileName" | undefined;
+	sortOrder?: "asc" | "desc" | undefined;
+	q?: string | undefined;
+}
 
 interface SeasonFileCandidate {
 	mediaFileId: string;
@@ -114,12 +129,6 @@ async function metadataIdsOf(rows: readonly DownloadRow[]): Promise<Map<string, 
 		(identity) => identity.id,
 		(identity) => identity.metadataId,
 	);
-}
-
-async function toViews(rows: readonly DownloadRow[], permissions?: readonly Permission[]): Promise<DownloadJobView[]> {
-	const [metadataIds, pinnedIds] = await Promise.all([metadataIdsOf(rows), downloadsRepository.findPinnedIds(rows.map((row) => row.id))]);
-
-	return rows.map((row) => toDownloadView(row, metadataIds.get(row.mediaFileId) ?? null, permissions, pinnedIds.has(row.id)));
 }
 
 async function toView(row: DownloadRow, permissions?: readonly Permission[]): Promise<DownloadJobView> {
@@ -290,10 +299,36 @@ class DownloadsService {
 		});
 	}
 
-	async list(profileId: string, permissions?: readonly Permission[]): Promise<{ data: DownloadJobView[]; quota: StorageQuota }> {
-		const [rows, quota] = await Promise.all([downloadsRepository.findByProfile(profileId), getStorageQuota(profileId)]);
+	/** One filtered, sorted page of the profile's downloads plus the shared page envelope and its storage quota. */
+	async list(
+		profileId: string,
+		query: DownloadsListQuery = {},
+		permissions?: readonly Permission[],
+	): Promise<{
+		data: DownloadListView[];
+		quota: StorageQuota;
+		page: number;
+		limit: number;
+		total: number;
+		totalPages: number;
+		hasMore: boolean;
+	}> {
+		const pagination = resolvePageParams(query, { defaultLimit: DOWNLOADS_PAGE_DEFAULT_LIMIT, maxLimit: DOWNLOADS_PAGE_MAX_LIMIT });
+		const [result, quota] = await Promise.all([
+			downloadsRepository.findProfilePage({ ...query, profileId, limit: pagination.limit, offset: pagination.offset }),
+			getStorageQuota(profileId),
+		]);
+		const pinnedIds = await downloadsRepository.findPinnedIds(result.data.map((row) => row.id));
+		const meta = buildAdminPagination({ total: result.total, page: pagination.page, limit: pagination.limit });
 
-		return { data: await toViews(rows, permissions), quota };
+		return {
+			...meta,
+			data: result.data.map((row) => ({
+				...toDownloadView(row, row.metadataId, permissions, pinnedIds.has(row.id)),
+				...displayOf(row),
+			})),
+			quota,
+		};
 	}
 
 	/** One page of every profile's downloads for the admin overview, with the counts per status for its counters. */
@@ -376,6 +411,20 @@ class DownloadsService {
 		await this.delete(jobId);
 
 		return view;
+	}
+
+	/** Bulk actions reuse the per-job handlers through the bounded runner. */
+	async bulk(
+		profileId: string | undefined,
+		body: { action: string; jobIds: string[] },
+		assertAccess: (mediaFileId: string) => Promise<void>,
+		permissions?: readonly Permission[],
+	): Promise<{ results: BulkRefreshItem[] }> {
+		return await runSafely(this, "bulk", async () => {
+			assertDownloadsAvailable(profileId);
+
+			return await runBulkDownloadAction(profileId, body, this, assertAccess, permissions);
+		});
 	}
 
 	async cancel(downloadId: string): Promise<{ success: true }> {
@@ -491,12 +540,12 @@ class DownloadsService {
 		);
 	}
 
-	/** Counts the downloads the watched-retention sweep would delete right now; 0 when disabled. */
-	async previewAutoDeleteWatched(): Promise<{ count: number }> {
-		const days = serverConfig.downloads.autoDeleteWatchedDays;
-		if (days <= 0) return { count: 0 };
+	/** Counts the downloads the watched-retention sweep would delete right now, and reports the configured delay. */
+	async previewAutoDeleteWatched(): Promise<{ count: number; retentionDays: number }> {
+		const retentionDays = serverConfig.downloads.autoDeleteWatchedDays;
+		if (retentionDays <= 0) return { count: 0, retentionDays };
 
-		return { count: await downloadsRepository.countWatchedExpired(days) };
+		return { count: await downloadsRepository.countWatchedExpired(retentionDays), retentionDays };
 	}
 
 	/** A profile pins or unpins one of its own downloads; a foreign id reads as not found. */

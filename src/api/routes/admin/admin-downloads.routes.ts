@@ -13,7 +13,10 @@ import { downloadsService } from "@/modules/downloads/downloads.service";
 import { getPermissions } from "@/services/auth/permission.service";
 import { adminShell } from "./admin-shell.routes";
 
-const AutoDeletePreviewSchema = t.Object({ count: t.Integer({ minimum: 0 }) });
+const AutoDeletePreviewSchema = t.Object({
+	count: t.Integer({ minimum: 0 }),
+	retentionDays: t.Integer({ minimum: 0, maximum: 365 }),
+});
 
 /** The admin download page keeps its status counters, but each job may be field-projected. */
 const ProjectedDownloadsResponseSchema = t.Object({

@@ -626,7 +626,7 @@ describe("DownloadsService watched auto-delete", () => {
 		await markWatched("file-1", daysAgo(30));
 
 		expect(await downloadsService.sweepAutoDeleteWatched()).toEqual({ removed: 0 });
-		expect(await downloadsService.previewAutoDeleteWatched()).toEqual({ count: 0 });
+		expect(await downloadsService.previewAutoDeleteWatched()).toEqual({ count: 0, retentionDays: 0 });
 		expect(await downloadsRepository.findById("dl-old")).toMatchObject({ id: "dl-old" });
 	});
 
@@ -642,7 +642,7 @@ describe("DownloadsService watched auto-delete", () => {
 		}
 		await downloadsService.setPinnedForProfile("dl-pinned", "profile-1", true);
 
-		expect(await downloadsService.previewAutoDeleteWatched()).toEqual({ count: 2 });
+		expect(await downloadsService.previewAutoDeleteWatched()).toEqual({ count: 2, retentionDays: 14 });
 		expect(await downloadsService.sweepAutoDeleteWatched()).toEqual({ removed: 2 });
 		expect((await downloadsRepository.findByProfile("profile-1")).map((row) => row.id).toSorted()).toEqual([
 			"dl-active",
