@@ -1093,6 +1093,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Sidecar rebuild and save** — managed NFO documents can be rebuilt for a library or selected titles, or saved for one title on demand, with a dry run, `.bak` backups and a no-overwrite mode.
 - **Incremental scans and scan summaries** — scans can run in an incremental mode that reports analyzed, changed, skipped and failed files, and scan operations persist their phase and counters.
 - **Per-library scan deadlines** — a library can cap how long one scan may spend discovering and enqueueing files. When the deadline passes, the scan stops cleanly with a `timed_out` phase and the counters reached so far; already queued ingest jobs continue and the retained checkpoint lets the next scan resume without duplicates.
+- **New-title and new-episode badges** — catalog rows expose the newest media timestamp and whether a title is new or a series gained an episode. Administrators choose how many days the badge stays visible (`catalog.newContentWindowDays`, default 14, `0` disables it); movies are always reported as new titles, never as new episodes.
 - **Metadata and media write host capabilities** — plugins declaring `metadataWrite` or `mediaWrite` can update titles, ratings, tags and watch state and relocate media files, with host-enforced capability consent and audit context.
 - **Plugin authentication providers** — plugins declaring `authProvider` can register sign-in providers. A public endpoint lists only their ids and display names, and login maps a successful provider response to an existing user by email or stored external id with a per-provider rate limit. Accounts with two-factor authentication enabled are refused with `auth.two_factor_required` and must use the password plus TOTP flow.
 - **Offsite backup targets** — administrators can configure backup targets that replicate backups offsite; stored secrets are never returned by the target listing.
@@ -1145,6 +1146,8 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Resuming never starts in the end credits.** A saved position at or past the completion threshold now counts as finished, so playback restarts from zero and shows the next episode instead of replaying the credits.
 - **Switching profiles cannot serve the previous profile's cached progress.** Profile-scoped responses are keyed by the resolved profile as well as the session, so the new profile gets its own saved positions.
 - **A series' saved audio and subtitle languages win over the profile default.** A language chosen for a title now carries to its next episodes even when the profile sets a different language; clearing the saved choice restores the profile language.
+- **A library can be renamed while one of its disks is unmounted.** Unchanged roots are no longer existence-checked on update, so an offline mount does not block editing the name or type; newly added or changed roots are still checked.
+- **Long playback refreshes the session hourly.** Better Auth now extends an active session every hour instead of once a day, so a long viewing session cannot expire mid-play.
 
 #### Query, pagination & catalog
 
