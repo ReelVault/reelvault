@@ -1,4 +1,4 @@
-import { PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
+import { isPluginChecksum, PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
 import { MIB } from "@/utils/bytes.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { isValidSemver } from "@/utils/semver.utils";
@@ -16,7 +16,6 @@ export const PLUGIN_CATALOG_CATEGORIES = ["metadata", "subtitles", "automation",
 
 export type PluginCatalogCategory = (typeof PLUGIN_CATALOG_CATEGORIES)[number];
 
-const SHA256_PATTERN = /^sha256-[a-f0-9]{64}$/;
 const HTTPS_URL_PATTERN = /^https:\/\/\S+$/;
 const MAX_MANIFEST_BYTES = 5 * MIB;
 const MAX_PLUGINS = 500;
@@ -319,7 +318,7 @@ function assertReleaseFields(
 	if (!isHttpsUrl(downloadUrl)) throw fieldError(where("downloadUrl"), "must be an https URL");
 
 	const checksum = assertString(fields.checksum, where("checksum"), 71);
-	if (!SHA256_PATTERN.test(checksum)) throw fieldError(where("checksum"), "must be 'sha256-' followed by 64 hex digits");
+	if (!isPluginChecksum(checksum)) throw fieldError(where("checksum"), "must be 'sha256-' followed by 64 hex digits");
 
 	return { version, downloadUrl, checksum };
 }

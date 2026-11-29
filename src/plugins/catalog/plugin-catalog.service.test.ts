@@ -171,6 +171,83 @@ describe("pluginCatalogService.getCatalog", () => {
 	});
 });
 
+describe("pluginCatalogService.getCatalog response shape", () => {
+	test("returns the catalog row shape the admin API publishes", async () => {
+		const repositoryId = await seedRepository("repo-view", 0);
+		activeStubs.push(
+			stubMethod(pluginManager, "getInstalledRecords", () => Promise.resolve([installedRecord("org.example.view", "1.0.0")])),
+			stubMethod(pluginCatalogService, "fetchManifest", () =>
+				Promise.resolve({
+					manifest: {
+						apiVersion: 1,
+						name: "View",
+						plugins: [
+							{
+								id: "org.example.view",
+								name: "View Plugin",
+								version: "2.1.0",
+								category: "metadata",
+								description: "A catalog plugin",
+								homepage: "https://example.com/plugin",
+								iconUrl: "https://example.com/icon.png",
+								changelog: "initial",
+								capabilities: ["metadata"],
+								date: "2026-01-01",
+								minServerVersion: "1.0.0",
+								downloadUrl: "https://example.com/plugin.zip",
+								checksum: sha("2"),
+								versions: [
+									{
+										version: "1.0.0",
+										date: "2025-01-01",
+										changelog: "first",
+										minServerVersion: "0.9.0",
+										downloadUrl: "https://example.com/plugin-1.0.0.zip",
+										checksum: sha("3"),
+									},
+								],
+							},
+						],
+					},
+					fetchedAt: Date.now(),
+				}),
+			),
+		);
+
+		const catalog = await pluginCatalogService.getCatalog();
+
+		// The mapper spreads the manifest entry, so download details are present at
+		// runtime even though the SDK view omits them. Pin the whole wire shape.
+		const expected: unknown = {
+			plugins: [
+				{
+					id: "org.example.view",
+					name: "View Plugin",
+					version: "2.1.0",
+					category: "metadata",
+					description: "A catalog plugin",
+					homepage: "https://example.com/plugin",
+					iconUrl: "https://example.com/icon.png",
+					changelog: "initial",
+					capabilities: ["metadata"],
+					date: "2026-01-01",
+					minServerVersion: "1.0.0",
+					downloadUrl: "https://example.com/plugin.zip",
+					checksum: sha("2"),
+					versions: [{ version: "1.0.0", date: "2025-01-01", changelog: "first", minServerVersion: "0.9.0" }],
+					repositoryId,
+					repositoryName: "repo-view",
+					status: "update-available",
+					installedVersion: "1.0.0",
+				},
+			],
+			unavailableRepositories: [],
+		};
+
+		expect<unknown>(catalog).toEqual(expected);
+	});
+});
+
 describe("pluginCatalogService.updatablePluginIds", () => {
 	test("lists only the plugins that an enabled repository offers in a newer version", async () => {
 		await seedRepository("repo-main", 0);

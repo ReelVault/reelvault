@@ -7,7 +7,7 @@ export const scheduledTasksService = {
 		category: ScheduledTaskCategory;
 		defaultTriggers: TaskTrigger[];
 		run: () => Promise<string | undefined>;
-	}): Promise<void> {
+	}): void {
 		workerService.registerWorker({
 			id: task.id,
 			category: task.category,
@@ -18,8 +18,6 @@ export const scheduledTasksService = {
 				return { operationId: opId };
 			},
 		});
-
-		return Promise.resolve();
 	},
 
 	async unregisterByPlugin(pluginId: string): Promise<void> {

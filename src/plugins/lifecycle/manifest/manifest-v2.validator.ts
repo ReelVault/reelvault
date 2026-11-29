@@ -1,4 +1,5 @@
 import { PLUGIN_CAPABILITY_SET, type PluginManifest } from "@reelvault/sdk/plugin";
+import { isPluginChecksum } from "@/plugins/shared/plugin.constants";
 import { MIB } from "@/utils/bytes.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/type.utils";
@@ -13,7 +14,6 @@ const MAX_HOST_LENGTH = 253;
 /** Hosts are plain domains with an optional scheme and port — a path changes what a grant means. */
 const HOST_NAME_PATTERN = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i;
 const HOST_PROTOCOLS: ReadonlySet<string> = new Set(["http:", "https:"]);
-const SHA256_PATTERN = /^sha256-[a-f0-9]{64}$/;
 /** Base64url signature without padding; the digest algorithm is agreed with the catalog, not chosen here. */
 const SIGNATURE_PATTERN = /^[A-Za-z0-9_-]{32,512}$/;
 
@@ -32,8 +32,8 @@ export function validateManifestV2(value: Record<string, unknown>): void {
 	validatePermissions(value.permissions);
 	validateHosts(value.hosts);
 	validateQuotas(value.quotas);
-	validateDigest(value.checksum, "checksum", SHA256_PATTERN);
-	validateDigest(value.signature, "signature", SIGNATURE_PATTERN);
+	validateDigest(value.checksum, "checksum", isPluginChecksum);
+	validateDigest(value.signature, "signature", (signature) => SIGNATURE_PATTERN.test(signature));
 }
 
 /** Diagnostic rendering of an untrusted field; JSON keeps objects readable without `[object Object]`. */
@@ -167,9 +167,9 @@ function validateQuotas(value: unknown): void {
 	}
 }
 
-function validateDigest(value: unknown, field: "checksum" | "signature", pattern: RegExp): void {
+function validateDigest(value: unknown, field: "checksum" | "signature", isValid: (value: string) => boolean): void {
 	if (value === undefined) return;
-	if (typeof value !== "string" || !pattern.test(value))
+	if (typeof value !== "string" || !isValid(value))
 		throw new DomainError("validation", `Plugin manifest ${field} has an unsupported format`, {
 			code: `plugin.${field}_invalid`,
 			params: { field },

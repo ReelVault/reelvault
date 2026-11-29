@@ -223,7 +223,7 @@ export class PluginScope {
 		for (const task of this.scheduledTasks) {
 			const taskId = task.id.startsWith(`${pluginId}:`) ? task.id : `${pluginId}:${task.id}`;
 			try {
-				await scheduledTasksService.register({
+				scheduledTasksService.register({
 					id: taskId,
 					category: "plugins",
 					defaultTriggers: task.defaultTriggers ?? [],

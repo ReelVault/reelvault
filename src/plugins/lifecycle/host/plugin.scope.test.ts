@@ -254,7 +254,7 @@ describe("PluginScope job registration", () => {
 		// Both registrations leave the process into the global worker registry, so
 		// they are stubbed for the duration of each test and restored afterwards.
 		registerWorkerStub = stubMethod(workerService, "registerWorker", () => undefined);
-		registerTaskStub = stubMethod(scheduledTasksService, "register", () => Promise.resolve());
+		registerTaskStub = stubMethod(scheduledTasksService, "register", () => undefined);
 	});
 
 	afterEach(() => {

@@ -177,13 +177,9 @@ export const workerOperationsService = {
 			// Re-enqueue failed part-way: cancel what was inserted and rebuild the
 			// counters from the surviving rows, so the operation cannot sit pending
 			// with a total nothing will ever reach.
-			// awaits: sequential — pending jobs are cancelled before the operation is reconciled from them
-			await workerJobRepository.cancelPendingByOperation(id).catch(() => {
-				// best-effort rollback
-			});
-			await workerOperationRepository.reconcileFromJobs(id).catch(() => {
-				// best-effort rollback
-			});
+			// Lazy-loaded to avoid a static cycle with the enqueue helper's module.
+			const { rollbackOperation } = await import("./worker-operation.service");
+			await rollbackOperation(id, { reconcile: true });
 			throw error;
 		}
 

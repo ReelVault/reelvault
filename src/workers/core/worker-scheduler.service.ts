@@ -53,13 +53,11 @@ export class WorkerSchedulerService {
 	private lastEvaluatedAt?: Date | undefined;
 	private hasRunStartupTriggers = false;
 	private isEvaluating = false;
-	private readonly checkTimer = new RecurringTimer(async () => {
-		try {
-			await this.evaluateTriggers();
-		} catch (error) {
-			this.logger.error("Error evaluating scheduled triggers", error);
-		}
-	}, MINUTE);
+	private readonly checkTimer = new RecurringTimer(
+		() => this.evaluateTriggers(),
+		MINUTE,
+		(error) => this.logger.error("Error evaluating scheduled triggers", error),
+	);
 
 	async init(): Promise<void> {
 		this.logger.info("Initializing worker scheduler service...");

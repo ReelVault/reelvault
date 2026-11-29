@@ -1,5 +1,4 @@
-import type { SettingDefinition } from "@/config/system-settings.types";
-import { SystemSettingsCreator } from "@/config/system-settings.utils";
+import { defineSettings, type KeyedDefinition, SystemSettingsCreator } from "@/config/system-settings.utils";
 import { createValueCodecs } from "@/config/value-codecs.utils";
 
 const creator = SystemSettingsCreator("system");
@@ -8,7 +7,7 @@ const stringCodec = createValueCodecs().string();
 const TIME_OF_DAY = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** Empty means disabled; otherwise a local 24-hour `HH:MM` value. */
-function timeOfDaySetting(key: string): SettingDefinition<string> {
+function timeOfDaySetting<K extends string>(key: K): KeyedDefinition<K, string> {
 	return {
 		key,
 		group: "system",
@@ -29,10 +28,10 @@ function timeOfDaySetting(key: string): SettingDefinition<string> {
  * settings route contract is unchanged. Every control is off until configured:
  * digesting or delaying a notification can lose something important.
  */
-export const NOTIFICATIONS_SETTINGS_DEFINITIONS = {
-	"notifications.disabledCategories": creator.stringArray("notifications.disabledCategories", []),
-	"notifications.digestWindowMinutes": creator.number("notifications.digestWindowMinutes", 0, 1440, 0, { unit: "min" }),
-	"notifications.quietHoursStart": timeOfDaySetting("notifications.quietHoursStart"),
-	"notifications.quietHoursEnd": timeOfDaySetting("notifications.quietHoursEnd"),
-	"notifications.channelLimitPerHour": creator.number("notifications.channelLimitPerHour", 0, 1_000, 0),
-} as const;
+export const NOTIFICATIONS_SETTINGS_DEFINITIONS = defineSettings(
+	creator.stringArray("notifications.disabledCategories", []),
+	creator.number("notifications.digestWindowMinutes", 0, 1440, 0, { unit: "min" }),
+	timeOfDaySetting("notifications.quietHoursStart"),
+	timeOfDaySetting("notifications.quietHoursEnd"),
+	creator.number("notifications.channelLimitPerHour", 0, 1_000, 0),
+);

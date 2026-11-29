@@ -1,4 +1,13 @@
-import type { InstallCatalogPluginResponse, PluginValidationResult } from "@reelvault/sdk/common";
+import type {
+	InstallCatalogPluginBody,
+	InstallCatalogPluginResponse,
+	PluginCatalogEntry,
+	PluginCatalogInstallStatus,
+	PluginCatalogResult,
+	PluginCatalogVersion,
+	PluginRepository,
+	PluginValidationResult,
+} from "@reelvault/sdk/common";
 import { env } from "@/config/env.config";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { pluginCatalogRepositoryData } from "@/services/plugins/plugin-data.service";
@@ -14,7 +23,6 @@ import {
 	isHttpsUrl,
 	OFFICIAL_PLUGIN_REPOSITORY,
 	PLUGIN_CATALOG_MAX_MANIFEST_BYTES,
-	type PluginCatalogCategory,
 	type PluginCatalogManifest,
 	type PluginCatalogVersionEntry,
 	parsePluginCatalogManifest,
@@ -31,7 +39,7 @@ function catalogSource(repositoryId: string, pluginId: string, version: string):
 	return `catalog:${repositoryId}:${pluginId}@${version}`;
 }
 
-function toVersionView(entry: PluginCatalogVersionEntry): PluginCatalogVersionView {
+function toVersionView(entry: PluginCatalogVersionEntry): PluginCatalogVersion {
 	return {
 		version: entry.version,
 		...(entry.date ? { date: entry.date } : {}),
@@ -40,69 +48,11 @@ function toVersionView(entry: PluginCatalogVersionEntry): PluginCatalogVersionVi
 	};
 }
 
-export interface PluginRepositoryView {
-	id: string;
-	name: string;
-	url: string;
-	enabled: boolean;
-	hasToken: boolean;
-	lastRefreshedAt: string | null;
-	lastErrorCode: string | null;
-	createdAt: string;
-	updatedAt: string;
-}
-
-export type PluginCatalogInstallStatus = "available" | "installed" | "update-available";
-
-/** A previously published version as visible to admins — download details stay server-side. */
-export interface PluginCatalogVersionView {
-	version: string;
-	date?: string;
-	changelog?: string;
-	minServerVersion?: string;
-}
-
 /** Code for a repository whose manifest could not be read; the message stays in the server log. */
 const PLUGIN_REPOSITORY_UNAVAILABLE = "plugin.repository_unavailable";
 
-/** A catalog repository that could not be read, so its plugins are missing from the catalog. */
-export interface PluginCatalogUnavailableRepository {
-	repositoryId: string;
-	repositoryName: string;
-	errorCode: string;
-}
-
-/** The aggregated catalog plus the repositories that did not contribute to it. */
-export interface PluginCatalogView {
-	plugins: PluginCatalogEntryView[];
-	unavailableRepositories: PluginCatalogUnavailableRepository[];
-}
-
-export interface PluginCatalogEntryView {
-	id: string;
-	name: string;
-	version: string;
-	description?: string;
-	category: PluginCatalogCategory;
-	homepage?: string;
-	iconUrl?: string;
-	changelog?: string;
-	capabilities?: string[];
-	date?: string;
-	/** Oldest server release that can install this version — the install endpoint refuses older servers. */
-	minServerVersion?: string;
-	versions?: PluginCatalogVersionView[];
-	repositoryId: string;
-	repositoryName: string;
-	status: PluginCatalogInstallStatus;
-	installedVersion: string | null;
-}
-
-export interface InstallCatalogPluginInput {
-	repositoryId: string;
-	pluginId: string;
-	version?: string;
-}
+/** Compatibility name for the admin service; the catalog shape is owned by the SDK. */
+export type PluginCatalogView = PluginCatalogResult;
 
 type RepositoryRow = Awaited<ReturnType<typeof pluginCatalogRepositoryData.list>>[number];
 
@@ -128,7 +78,7 @@ class PluginCatalogService {
 		name: "plugin-catalog.manifests",
 	});
 
-	async listRepositories(): Promise<PluginRepositoryView[]> {
+	async listRepositories(): Promise<PluginRepository[]> {
 		// awaits: sequential — the official repository is ensured before the list is read
 		await this.ensureOfficialRepository();
 		const rows = await pluginCatalogRepositoryData.list();
@@ -136,7 +86,7 @@ class PluginCatalogService {
 		return rows.map((row) => this.toView(row));
 	}
 
-	async createRepository(values: { name: string; url: string; token?: string | null }): Promise<PluginRepositoryView> {
+	async createRepository(values: { name: string; url: string; token?: string | null }): Promise<PluginRepository> {
 		if (!isHttpsUrl(values.url))
 			throw new DomainError("validation", "Repository URL must be an https URL", { code: "plugin.repository_url_invalid" });
 
@@ -158,7 +108,7 @@ class PluginCatalogService {
 	async updateRepository(
 		id: string,
 		values: { name?: string; url?: string; token?: string | null; enabled?: boolean },
-	): Promise<PluginRepositoryView> {
+	): Promise<PluginRepository> {
 		await requireRepository(id);
 
 		if (values.url !== undefined && !isHttpsUrl(values.url))
@@ -193,7 +143,7 @@ class PluginCatalogService {
 		this.cache.delete(id);
 	}
 
-	async refreshRepository(id: string): Promise<PluginRepositoryView> {
+	async refreshRepository(id: string): Promise<PluginRepository> {
 		await this.fetchManifest(await requireRepository(id), { force: true });
 
 		return this.toView(await requireRepository(id));
@@ -213,7 +163,7 @@ class PluginCatalogService {
 	}
 
 	/** Aggregated catalog across all enabled repositories, annotated with install state. */
-	async getCatalog(): Promise<PluginCatalogView> {
+	async getCatalog(): Promise<PluginCatalogResult> {
 		await this.ensureOfficialRepository();
 		const rows = (await pluginCatalogRepositoryData.list()).filter((row) => row.enabled);
 		const records = await pluginManager.getInstalledRecords();
@@ -229,7 +179,7 @@ class PluginCatalogService {
 				try {
 					const { manifest } = await this.fetchManifest(row, { force: false });
 
-					const plugins = manifest.plugins.map((plugin): PluginCatalogEntryView => {
+					const plugins = manifest.plugins.map((plugin): PluginCatalogEntry => {
 						const installedVersion = installed.get(plugin.id) ?? null;
 
 						return {
@@ -250,7 +200,7 @@ class PluginCatalogService {
 					});
 
 					return {
-						plugins: [] as PluginCatalogEntryView[],
+						plugins: [] as PluginCatalogEntry[],
 						unavailable: {
 							repositoryId: row.id,
 							repositoryName: row.name,
@@ -267,7 +217,7 @@ class PluginCatalogService {
 		};
 	}
 
-	async installFromCatalog(input: InstallCatalogPluginInput): Promise<InstallCatalogPluginResponse> {
+	async installFromCatalog(input: InstallCatalogPluginBody): Promise<InstallCatalogPluginResponse> {
 		const row = await requireRepository(input.repositoryId);
 
 		const { manifest } = await this.fetchManifest(row, { force: false });
@@ -417,7 +367,7 @@ class PluginCatalogService {
 		return decryptSecret(row.tokenEncrypted, env.BETTER_AUTH_SECRET);
 	}
 
-	private toView(row: RepositoryRow): PluginRepositoryView {
+	private toView(row: RepositoryRow): PluginRepository {
 		return {
 			id: row.id,
 			name: row.name,

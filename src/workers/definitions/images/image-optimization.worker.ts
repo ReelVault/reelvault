@@ -16,8 +16,6 @@ export interface ImageOptimizationResult {
 	outcome: ImageOptimizationOutcome;
 }
 
-export type ImageOptimizationScanResult = ScanAndEnqueueResult;
-
 // ─── Worker Definitions ───────────────────────────────────────────────────────
 
 export const imageOptimizationWorker = createWorkerDefinition<ImageOptimizationData>(
@@ -80,7 +78,7 @@ export const enqueueImageOptimization = imageOptimizationEnqueue.enqueue;
 /** Batched variant of {@link enqueueImageOptimization} — one INSERT batch instead of one per image. */
 const enqueueImageOptimizationMany = imageOptimizationEnqueue.enqueueMany;
 
-export function scanImagesForOptimizationTask(context: ApplicationContext = {}): Promise<ImageOptimizationScanResult> {
+export function scanImagesForOptimizationTask(context: ApplicationContext = {}): Promise<ScanAndEnqueueResult> {
 	return withDomainError(
 		"Image optimization scan failed",
 		() =>
