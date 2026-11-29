@@ -311,6 +311,11 @@ function relationProjections<F extends string>(fields?: FieldsConfig<F>) {
 	return { videoProjection, audioProjection, libraryProjection, subtitleProjection };
 }
 
+/** Local videos are movies in the SDK media-file contract. */
+function toSdkLibraryRelation<T extends { id: string; type?: string }>(library: T): Omit<T, "type"> & { type: "movies" | "tv_shows" } {
+	return { ...library, type: library.type === "tv_shows" ? "tv_shows" : "movies" };
+}
+
 /**
  * Loads video/audio streams and the parent library for a set of media files.
  *
@@ -370,11 +375,21 @@ async function loadRelations<F extends string>(
 		audioStreamsQuery = Promise.resolve([]);
 	}
 
+	// The SDK media-file contract predates local videos: expose them as movies
+	// there, while the library endpoints keep reporting the real type.
 	let librariesQuery: PromiseLike<Array<MediaFileWithRelation["library"]>>;
 	if (libraryProjection) {
-		librariesQuery = client.select(libraryProjection).from(schema.libraries).where(inArray(schema.libraries.id, libraryIds));
+		librariesQuery = (async () => {
+			const rows = await client.select(libraryProjection).from(schema.libraries).where(inArray(schema.libraries.id, libraryIds));
+
+			return rows.map((row) => toSdkLibraryRelation(row));
+		})();
 	} else if (libraryIds.length > 0) {
-		librariesQuery = preparedLibraries(client).execute({ ids: libraryIdsJson });
+		librariesQuery = (async () => {
+			const rows = await preparedLibraries(client).execute({ ids: libraryIdsJson });
+
+			return rows.map((row) => toSdkLibraryRelation(row));
+		})();
 	} else {
 		librariesQuery = Promise.resolve([]);
 	}

@@ -1,15 +1,11 @@
 import { resolve } from "node:path";
 import type {
-	CreateLibrary,
 	CreateLibraryPath,
 	FieldsQuery,
-	LibraryFilters,
 	LibrarySorting,
-	LibraryWithRelations,
 	PaginatedResponse,
 	PaginationQuery,
 	SelectFields,
-	UpdateLibrary,
 } from "@reelvault/sdk/common";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { metadataProviderSettingsService } from "@/plugins/capabilities/metadata-provider-settings.service";
@@ -24,6 +20,7 @@ import { librariesLog } from "@/services/libraries/libraries.logger";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { checkFileExistence } from "@/utils/file.utils";
+import type { LocalCreateLibrary, LocalLibraryFilters, LocalLibraryWithRelations, LocalUpdateLibrary } from "@/utils/library.types";
 import { mapConcurrent } from "@/utils/promise.utils";
 import { invalidateResponseBodiesForPathPrefixes } from "@/utils/response-body.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
@@ -61,8 +58,8 @@ export async function getLibraryForScan<F extends string>(libraryId: string, que
 }
 
 export async function getAllLibraries<F extends string>(
-	query?: PaginationQuery & FieldsQuery<F> & LibrarySorting & LibraryFilters,
-): Promise<PaginatedResponse<SelectFields<LibraryWithRelations, F>>> {
+	query?: PaginationQuery & FieldsQuery<F> & LibrarySorting & LocalLibraryFilters,
+): Promise<PaginatedResponse<SelectFields<LocalLibraryWithRelations, F>>> {
 	return await runSafely(librariesLog, "getAll", async () => await librariesRepository.findPage(query));
 }
 
@@ -117,10 +114,10 @@ async function forgetLibraryCaches(libraryId: string): Promise<void> {
 }
 
 export async function createLibrary<F extends string>(
-	body: CreateLibrary,
+	body: LocalCreateLibrary,
 	query?: FieldsQuery<F>,
 	context?: AdminAuditContext,
-): Promise<SelectFields<LibraryWithRelations, F>> {
+): Promise<SelectFields<LocalLibraryWithRelations, F>> {
 	return await runSafely(librariesLog, "create", async () => {
 		await assertPathsExist(body.paths);
 		// Direct probe (not findPage) — the count cache would hide a library
@@ -159,10 +156,10 @@ export async function createLibrary<F extends string>(
 
 export async function updateLibrary<F extends string>(
 	libraryId: string,
-	body: UpdateLibrary,
+	body: LocalUpdateLibrary,
 	query?: FieldsQuery<F>,
 	context?: AdminAuditContext,
-): Promise<SelectFields<LibraryWithRelations, F>> {
+): Promise<SelectFields<LocalLibraryWithRelations, F>> {
 	return await runSafely(librariesLog, "update", async () => {
 		if (body.paths) await assertPathsExist(body.paths);
 

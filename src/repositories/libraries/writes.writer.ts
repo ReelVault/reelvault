@@ -1,25 +1,26 @@
-import type { CreateLibrary, FieldsConfig, FieldsQuery, LibraryWithRelations, SelectFields, UpdateLibrary } from "@reelvault/sdk/common";
+import type { FieldsConfig, FieldsQuery, SelectFields } from "@reelvault/sdk/common";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { parseStandardQuery } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
 import { hasEntry } from "@/utils/array.utils";
+import type { LocalCreateLibrary, LocalLibraryWithRelations, LocalUpdateLibrary } from "@/utils/library.types";
 import { replacePaths } from "./paths.writer";
 import { findById } from "./reads.reader";
 import { clearStatsCaches, type LibraryStatsCaches, libraries } from "./shared.types";
 
 export interface LibraryCreateParams<F extends string> {
-	values: CreateLibrary;
+	values: LocalCreateLibrary;
 	fields?: FieldsConfig<F> | undefined;
 	tx?: DatabaseTransaction | undefined;
 }
 
 export interface LibraryUpdateParams {
 	primaryId: string;
-	values: UpdateLibrary;
+	values: LocalUpdateLibrary;
 	tx?: DatabaseTransaction | undefined;
 }
 
-export async function createAndRead<F extends string>(caches: LibraryStatsCaches, body: CreateLibrary, query?: FieldsQuery<F>) {
+export async function createAndRead<F extends string>(caches: LibraryStatsCaches, body: LocalCreateLibrary, query?: FieldsQuery<F>) {
 	const { fields } = parseStandardQuery(query);
 
 	return await create(caches, { values: body, fields });
@@ -28,7 +29,7 @@ export async function createAndRead<F extends string>(caches: LibraryStatsCaches
 export async function updateAndRead<F extends string>(
 	caches: LibraryStatsCaches,
 	libraryId: string,
-	body: UpdateLibrary,
+	body: LocalUpdateLibrary,
 	query?: FieldsQuery<F>,
 ) {
 	const { fields } = parseStandardQuery(query);
@@ -66,9 +67,9 @@ export async function create<F extends string>(
 		fields,
 		tx,
 	}: LibraryCreateParams<F>,
-): Promise<SelectFields<LibraryWithRelations, F> | undefined> {
+): Promise<SelectFields<LocalLibraryWithRelations, F> | undefined> {
 	// Atomic: the library row and its paths must be created together.
-	const result = await runInTransaction(tx, async (activeTx): Promise<SelectFields<LibraryWithRelations, F> | undefined> => {
+	const result = await runInTransaction(tx, async (activeTx): Promise<SelectFields<LocalLibraryWithRelations, F> | undefined> => {
 		const [inserted] = await libraries.insertReturning({
 			values: {
 				name,

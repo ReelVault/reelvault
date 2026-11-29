@@ -29,7 +29,11 @@ export async function dashboardView(
 
 		return {
 			stats,
-			libraries: libraries.data,
+			// The SDK dashboard contract predates local videos; report them as movies there.
+			libraries: libraries.data.map((library) => ({
+				...library,
+				type: library.type === "tv_shows" ? "tv_shows" : "movies",
+			})),
 			operations,
 			audit,
 			logs,

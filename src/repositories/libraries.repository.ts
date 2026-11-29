@@ -1,19 +1,16 @@
-import type {
-	CreateLibrary,
-	FieldsQuery,
-	LibraryFilters,
-	LibrarySorting,
-	LibraryWithRelations,
-	PaginatedResponse,
-	PaginationQuery,
-	SelectFields,
-	UpdateLibrary,
-} from "@reelvault/sdk/common";
+import type { FieldsQuery, LibrarySorting, PaginatedResponse, PaginationQuery, SelectFields } from "@reelvault/sdk/common";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import type { PrimaryIdReadParams } from "@/integrations/drizzle-orm/query/primary-id.reader";
 import { defineRepository } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
 import type { MediaCleanupData } from "@/integrations/drizzle-orm/utils/media-cleanup.reader";
+import type {
+	LocalCreateLibrary,
+	LocalLibraryFilters,
+	LocalLibraryType,
+	LocalLibraryWithRelations,
+	LocalUpdateLibrary,
+} from "@/utils/library.types";
 import {
 	createFindByIdForRead,
 	findActiveLibraryPaths,
@@ -51,13 +48,13 @@ const overrides = {
 		return await findAllIds();
 	},
 
-	async findWithPaths(libraryId: string, tx?: DatabaseTransaction): Promise<LibraryWithRelations | undefined> {
+	async findWithPaths(libraryId: string, tx?: DatabaseTransaction): Promise<LocalLibraryWithRelations | undefined> {
 		return await findWithPaths(caches, libraryId, tx);
 	},
 
 	async findPage<F extends string>(
-		query?: PaginationQuery & FieldsQuery<F> & LibrarySorting & LibraryFilters,
-	): Promise<PaginatedResponse<SelectFields<LibraryWithRelations, F>>> {
+		query?: PaginationQuery & FieldsQuery<F> & LibrarySorting & LocalLibraryFilters,
+	): Promise<PaginatedResponse<SelectFields<LocalLibraryWithRelations, F>>> {
 		return await findPage(caches, query);
 	},
 
@@ -66,17 +63,17 @@ const overrides = {
 	 * through `findPage` — its `total` rides the 10 s count cache, which hides
 	 * freshly created duplicates and lets a duplicate slip through as 200.
 	 */
-	async hasNameConflict(name: string, type: "movies" | "tv_shows", excludeLibraryId?: string): Promise<boolean> {
+	async hasNameConflict(name: string, type: LocalLibraryType, excludeLibraryId?: string): Promise<boolean> {
 		return await hasNameConflict(name, type, excludeLibraryId);
 	},
 
-	async createAndRead<F extends string>(body: CreateLibrary, query?: FieldsQuery<F>) {
+	async createAndRead<F extends string>(body: LocalCreateLibrary, query?: FieldsQuery<F>) {
 		return await createAndRead(caches, body, query);
 	},
 
 	findByIdForRead: createFindByIdForRead(caches),
 
-	async updateAndRead<F extends string>(libraryId: string, body: UpdateLibrary, query?: FieldsQuery<F>) {
+	async updateAndRead<F extends string>(libraryId: string, body: LocalUpdateLibrary, query?: FieldsQuery<F>) {
 		return await updateAndRead(caches, libraryId, body, query);
 	},
 
@@ -88,11 +85,11 @@ const overrides = {
 		return await deleteWithDependents(caches, libraryId);
 	},
 
-	async findMany<F extends string>(params: ProjectedSelectParams<F>): Promise<Array<SelectFields<LibraryWithRelations, F>>> {
+	async findMany<F extends string>(params: ProjectedSelectParams<F>): Promise<Array<SelectFields<LocalLibraryWithRelations, F>>> {
 		return await findMany(caches, params);
 	},
 
-	async findById<F extends string>(params: PrimaryIdReadParams<F>): Promise<SelectFields<LibraryWithRelations, F> | undefined> {
+	async findById<F extends string>(params: PrimaryIdReadParams<F>): Promise<SelectFields<LocalLibraryWithRelations, F> | undefined> {
 		return await findById(caches, params);
 	},
 
@@ -101,7 +98,7 @@ const overrides = {
 	 * race and the (name, type) row already exists — the service turns that
 	 * into a 409 instead of pretending the caller created it.
 	 */
-	async create<F extends string>(params: LibraryCreateParams<F>): Promise<SelectFields<LibraryWithRelations, F> | undefined> {
+	async create<F extends string>(params: LibraryCreateParams<F>): Promise<SelectFields<LocalLibraryWithRelations, F> | undefined> {
 		return await create(caches, params);
 	},
 };

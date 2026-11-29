@@ -1,4 +1,4 @@
-import type { FieldsConfig, LibraryWithRelations, SelectFields } from "@reelvault/sdk/common";
+import type { FieldsConfig, SelectFields } from "@reelvault/sdk/common";
 import { inArray } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -6,6 +6,7 @@ import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.ty
 import { applyFields, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { buildMediaFileProjection } from "@/integrations/drizzle-orm/utils/media-file-projection.builder";
 import { groupBy } from "@/utils/array.utils";
+import type { LocalLibraryWithRelations } from "@/utils/library.types";
 import type { EnrichedLibraryPath, LibraryRelations, LibraryStats, LibraryStatsCaches } from "./shared.types";
 import { enrichPathsWithStats, loadLibraryStats } from "./stats.reader";
 
@@ -80,10 +81,10 @@ export function toLibraryWithRelations<F extends string>(
 	item: typeof schema.libraries.$inferSelect,
 	relations: LibraryRelations,
 	fields?: FieldsConfig<F>,
-): SelectFields<LibraryWithRelations, F> {
+): SelectFields<LocalLibraryWithRelations, F> {
 	const stats = relations.stats.get(item.id) ?? { totalMediaFiles: 0, totalSize: 0 };
 
-	return applyFields<LibraryWithRelations, F>(
+	return applyFields<LocalLibraryWithRelations, F>(
 		{
 			...item,
 			totalMediaFiles: stats.totalMediaFiles,

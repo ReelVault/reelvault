@@ -1,12 +1,4 @@
-import type {
-	FieldsQuery,
-	LibraryFilters,
-	LibrarySorting,
-	LibraryWithRelations,
-	PaginatedResponse,
-	PaginationQuery,
-	SelectFields,
-} from "@reelvault/sdk/common";
+import type { FieldsQuery, LibrarySorting, PaginatedResponse, PaginationQuery, SelectFields } from "@reelvault/sdk/common";
 import { and, eq, ne } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -18,10 +10,11 @@ import { selectManyWithFields } from "@/integrations/drizzle-orm/query/table-acc
 import { findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
 import { defineFindByIdForRead } from "@/repositories/find-by-id-for-read.utils";
+import type { LocalLibraryFilters, LocalLibraryType, LocalLibraryWithRelations } from "@/utils/library.types";
 import { loadRelations, toLibraryWithRelations } from "./relations.utils";
 import { type LibraryStatsCaches, libraries } from "./shared.types";
 
-const libraryQueryMap: QueryMap<LibraryFilters, LibrarySorting> = {
+const libraryQueryMap: QueryMap<LocalLibraryFilters, LibrarySorting> = {
 	filters: {
 		name: (value: string) => filterLike(schema.libraries.name, value),
 		type: (value: string) => filterEquals(schema.libraries.type, value),
@@ -60,14 +53,14 @@ export async function findWithPaths(
 	caches: LibraryStatsCaches,
 	libraryId: string,
 	tx?: DatabaseTransaction,
-): Promise<LibraryWithRelations | undefined> {
+): Promise<LocalLibraryWithRelations | undefined> {
 	return await findById<never>(caches, { primaryId: libraryId, tx });
 }
 
 export async function findPage<F extends string>(
 	caches: LibraryStatsCaches,
-	query?: PaginationQuery & FieldsQuery<F> & LibrarySorting & LibraryFilters,
-): Promise<PaginatedResponse<SelectFields<LibraryWithRelations, F>>> {
+	query?: PaginationQuery & FieldsQuery<F> & LibrarySorting & LocalLibraryFilters,
+): Promise<PaginatedResponse<SelectFields<LocalLibraryWithRelations, F>>> {
 	return await findPageWithQueryMap({
 		access: libraries,
 		queryMap: libraryQueryMap,
@@ -81,7 +74,7 @@ export async function findPage<F extends string>(
  * through `findPage` — its `total` rides the 10 s count cache, which hides
  * freshly created duplicates and lets a duplicate slip through as 200.
  */
-export async function hasNameConflict(name: string, type: "movies" | "tv_shows", excludeLibraryId?: string): Promise<boolean> {
+export async function hasNameConflict(name: string, type: LocalLibraryType, excludeLibraryId?: string): Promise<boolean> {
 	const conditions = [eq(schema.libraries.name, name), eq(schema.libraries.type, type)];
 	if (excludeLibraryId) conditions.push(ne(schema.libraries.id, excludeLibraryId));
 
@@ -92,13 +85,13 @@ export async function hasNameConflict(name: string, type: "movies" | "tv_shows",
 
 /** Binds the library stats caches to the shared read-by-id entry point. */
 export function createFindByIdForRead(caches: LibraryStatsCaches) {
-	return defineFindByIdForRead<LibraryWithRelations>((params) => findById(caches, params));
+	return defineFindByIdForRead<LocalLibraryWithRelations>((params) => findById(caches, params));
 }
 
 export async function findMany<F extends string>(
 	caches: LibraryStatsCaches,
 	{ fields, where, orderBy, limit, offset, tx }: ProjectedSelectParams<F>,
-): Promise<Array<SelectFields<LibraryWithRelations, F>>> {
+): Promise<Array<SelectFields<LocalLibraryWithRelations, F>>> {
 	const data = await selectManyWithFields(libraries, { fields, required: ["id"], where, orderBy, limit, offset, tx });
 	const relations = await loadRelations(
 		caches,
@@ -113,7 +106,7 @@ export async function findMany<F extends string>(
 export async function findById<F extends string>(
 	caches: LibraryStatsCaches,
 	{ primaryId, fields, tx }: PrimaryIdReadParams<F>,
-): Promise<SelectFields<LibraryWithRelations, F> | undefined> {
+): Promise<SelectFields<LocalLibraryWithRelations, F> | undefined> {
 	const library = await libraries.selectFirstById({ primaryId, tx });
 
 	if (!library) return undefined;

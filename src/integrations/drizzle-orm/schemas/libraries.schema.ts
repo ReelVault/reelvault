@@ -10,7 +10,7 @@ export const libraries = sqliteTable(
 		id: idColumn,
 
 		name: text("name").notNull(),
-		type: text("type", { enum: ["movies", "tv_shows"] }).notNull(),
+		type: text("type", { enum: ["movies", "tv_shows", "local_videos"] }).notNull(),
 		metadataStorageMode: text("metadata_storage_mode", { enum: metadataStorageModes }).notNull().default("database"),
 		sidecarFlavor: text("sidecar_flavor", { enum: ["reelvault", "kodi"] })
 			.notNull()
@@ -23,7 +23,7 @@ export const libraries = sqliteTable(
 	},
 	(t) => [
 		uniqueIndex("libraries_unique").on(t.name, t.type),
-		check("libraries_type_check", sql`${t.type} IN ('movies', 'tv_shows')`),
+		check("libraries_type_check", sql`${t.type} IN ('movies', 'tv_shows', 'local_videos')`),
 		check("libraries_metadata_storage_mode_check", sql`${t.metadataStorageMode} IN ('database', 'sidecar', 'database_and_sidecar')`),
 		check("libraries_sidecar_flavor_check", sql`${t.sidecarFlavor} IN ('reelvault', 'kodi')`),
 	],

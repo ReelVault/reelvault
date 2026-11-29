@@ -64,6 +64,26 @@ ALTER TABLE `worker_operations` ADD `analyzed_files` integer DEFAULT 0 NOT NULL;
 ALTER TABLE `worker_operations` ADD `changed_files` integer DEFAULT 0 NOT NULL;--> statement-breakpoint
 ALTER TABLE `worker_operations` ADD `skipped_files` integer DEFAULT 0 NOT NULL;--> statement-breakpoint
 ALTER TABLE `worker_operations` ADD `failed_files` integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+PRAGMA foreign_keys=OFF;--> statement-breakpoint
+CREATE TABLE `__new_libraries` (
+	`id` text PRIMARY KEY,
+	`name` text NOT NULL,
+	`type` text NOT NULL,
+	`metadata_storage_mode` text DEFAULT 'database' NOT NULL,
+	`sidecar_flavor` text DEFAULT 'reelvault' NOT NULL,
+	`metadata_language` text,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT "libraries_type_check" CHECK("type" IN ('movies', 'tv_shows', 'local_videos')),
+	CONSTRAINT "libraries_metadata_storage_mode_check" CHECK("metadata_storage_mode" IN ('database', 'sidecar', 'database_and_sidecar')),
+	CONSTRAINT "libraries_sidecar_flavor_check" CHECK("sidecar_flavor" IN ('reelvault', 'kodi'))
+);
+--> statement-breakpoint
+INSERT INTO `__new_libraries`(`id`, `name`, `type`, `metadata_storage_mode`, `sidecar_flavor`, `metadata_language`, `created_at`, `updated_at`) SELECT `id`, `name`, `type`, `metadata_storage_mode`, `sidecar_flavor`, `metadata_language`, `created_at`, `updated_at` FROM `libraries`;--> statement-breakpoint
+DROP TABLE `libraries`;--> statement-breakpoint
+ALTER TABLE `__new_libraries` RENAME TO `libraries`;--> statement-breakpoint
+PRAGMA foreign_keys=ON;--> statement-breakpoint
+CREATE UNIQUE INDEX `libraries_unique` ON `libraries` (`name`,`type`);--> statement-breakpoint
 CREATE INDEX `media_chapters_media_file_start_idx` ON `media_chapters` (`media_file_id`,`start_seconds`);--> statement-breakpoint
 CREATE INDEX `media_chapters_media_file_index_idx` ON `media_chapters` (`media_file_id`,`chapter_index`);--> statement-breakpoint
 CREATE INDEX `media_file_audio_streams_codec_file_idx` ON `media_file_audio_streams` (`codec_name`,`media_file_id`);--> statement-breakpoint

@@ -1,4 +1,4 @@
-import type { LibraryWithRelations } from "@reelvault/sdk/common";
+import type { LocalLibraryWithRelations } from "@/utils/library.types";
 import { MemoryCache } from "@/utils/memory.cache";
 
 /**
@@ -7,7 +7,7 @@ import { MemoryCache } from "@/utils/memory.cache";
  * re-queried the library (plus its stats aggregate) 5000 times. Invalidated by
  * the library service on update/delete.
  */
-const ingestLibraries = new MemoryCache<LibraryWithRelations>({
+const ingestLibraries = new MemoryCache<LocalLibraryWithRelations>({
 	ttlMs: 30_000,
 	maxSize: 16,
 	name: "ingest.library",
@@ -16,8 +16,8 @@ const ingestLibraries = new MemoryCache<LibraryWithRelations>({
 /** Reads a library through the ingest cache, loading and caching it on a miss. */
 export async function findIngestLibrary(
 	libraryId: string,
-	load: (libraryId: string) => Promise<LibraryWithRelations | undefined>,
-): Promise<LibraryWithRelations | undefined> {
+	load: (libraryId: string) => Promise<LocalLibraryWithRelations | undefined>,
+): Promise<LocalLibraryWithRelations | undefined> {
 	const cached = ingestLibraries.get(libraryId);
 	if (cached) return cached;
 

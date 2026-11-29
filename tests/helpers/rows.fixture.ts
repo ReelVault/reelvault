@@ -181,6 +181,10 @@ export async function insertMetadataProviders(client: TestClient, values: Insert
 	await client.insert(schema.metadataProviders).values(rowsOf(values));
 }
 
+export async function selectMetadataProviders(client: TestClient) {
+	return await client.select().from(schema.metadataProviders);
+}
+
 export async function insertProviders(client: TestClient, values: Insertable<typeof schema.providers>): Promise<Array<{ id: string }>> {
 	return await client.insert(schema.providers).values(rowsOf(values)).returning({ id: schema.providers.id });
 }

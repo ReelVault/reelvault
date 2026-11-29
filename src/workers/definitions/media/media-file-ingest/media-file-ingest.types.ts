@@ -1,15 +1,15 @@
-import type { LibraryWithRelations } from "@reelvault/sdk/common";
 import type { PluginEventInput } from "@reelvault/sdk/plugin";
 import type { ScanFindingReason } from "@/integrations/drizzle-orm/constants/scan-findings.constants";
 import type { ProcessRunOptions } from "@/modules/scanner/processing/media-file.processor";
-import type { ProcessedMediaFileWithMarkers, SkippedMediaFile } from "@/modules/scanner/scanner.types";
+import type { LibraryType, ProcessedMediaFileWithMarkers, SkippedMediaFile } from "@/modules/scanner/scanner.types";
 import type { MediaFileCreateData } from "@/repositories/media-files/shared.utils";
+import type { LocalLibraryWithRelations } from "@/utils/library.types";
 import type { ApplicationContext, TaskSchedulingOptions } from "@/utils/task-context.types";
 import type { MediaFileAnalysisData } from "@/workers/definitions/media/media-file-analysis.worker";
 
 export interface MediaFileIngestData {
 	libraryId: string;
-	libraryType: "movie" | "tv_show";
+	libraryType: LibraryType;
 	filePath: string;
 }
 
@@ -29,9 +29,9 @@ export interface MediaFileIngestOrchestration {
 }
 
 export interface MediaFileIngestTaskDependencies {
-	findLibrary(libraryId: string): Promise<LibraryWithRelations | undefined>;
+	findLibrary(libraryId: string): Promise<LocalLibraryWithRelations | undefined>;
 	processFile(
-		libraryType: "movie" | "tv_show",
+		libraryType: LibraryType,
 		filePath: string,
 		skipExistingLookup: boolean,
 		options?: ProcessRunOptions,
@@ -45,7 +45,7 @@ export interface MediaFileIngestTaskDependencies {
 		filePaths: string[],
 	): Promise<Array<{ filePath: string; metadataId: string; movieId: string | null; episodeId: string | null }>>;
 	saveSidecars(
-		library: LibraryWithRelations,
+		library: LocalLibraryWithRelations,
 		mediaFiles: Array<{ filePath: string; metadataId: string; movieId: string | null; episodeId: string | null }>,
 	): Promise<void>;
 	emitMediaDiscovered(input: PluginEventInput<"media.file.discovered">): Promise<void>;
@@ -69,7 +69,7 @@ export interface IngestTarget {
 /** State needed to finish an ingest after the media-file row exists. */
 export interface IngestCompletionInput {
 	data: MediaFileIngestData;
-	library: LibraryWithRelations;
+	library: LocalLibraryWithRelations;
 	target: IngestTarget;
 	context: ApplicationContext;
 	orchestration: MediaFileIngestOrchestration;

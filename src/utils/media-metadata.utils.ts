@@ -4,9 +4,9 @@
  * import each other, and they are not about types or arithmetic.
  */
 
-/** Maps a library type string (`"movies"` / `"tv"`) to the canonical media type. */
+/** Maps a library type string to the canonical media type; local videos are stored as unidentified movies. */
 export function mapLibraryType(libraryType: string): "movie" | "tv_show" {
-	return libraryType === "movies" ? "movie" : "tv_show";
+	return libraryType === "tv_shows" ? "tv_show" : "movie";
 }
 
 /**

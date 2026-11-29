@@ -85,6 +85,7 @@ export async function ingestMediaFileTask(
 			signal: context.signal,
 			scheduling: taskScheduling,
 			libraryId: data.libraryId,
+			libraryPaths: library.paths.map((path) => path.path),
 		});
 		if (!mediaFile) {
 			await dependencies.deleteScanFinding(data.libraryId, data.filePath);

@@ -1,10 +1,10 @@
-import type { LibraryWithRelations } from "@reelvault/sdk/common";
 import type { ScanMode } from "@/config/definitions/scanning.definitions";
 import { serverConfig } from "@/config/server/server.config";
 import { LIBRARY_SCAN_PRIORITY, MINUTE } from "@/config/server/server.constants";
 import { LIBRARY_SCAN_WORKER_ID } from "@/config/worker-ids.utils";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { scannerService } from "@/modules/scanner/scanner.service";
+import type { LibraryType } from "@/modules/scanner/scanner.types";
 import { librariesRepository } from "@/repositories/libraries.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { scanBlockedPathsRepository } from "@/repositories/scan-blocked-paths.repository";
@@ -19,6 +19,7 @@ import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { KeyedMutex } from "@/utils/concurrency.utils";
 import { assertFound, toDomainError } from "@/utils/domain.errors";
+import type { LocalLibraryWithRelations } from "@/utils/library.types";
 import { mapLibraryType } from "@/utils/media-metadata.utils";
 import type { ApplicationContext, TaskSchedulingOptions } from "@/utils/task-context.types";
 import type { MediaFileIngestData } from "@/workers/definitions/media/media-file-ingest/media-file-ingest.types";
@@ -54,10 +55,10 @@ export interface LibraryScanSchedule {
 }
 
 export interface LibraryScanTaskDependencies {
-	findLibrary(libraryId: string): Promise<LibraryWithRelations | undefined>;
+	findLibrary(libraryId: string): Promise<LocalLibraryWithRelations | undefined>;
 	scanPaths(
 		libraryId: string,
-		type: "movie" | "tv_show",
+		type: LibraryType,
 		paths: string[],
 		signal?: AbortSignal,
 	): Promise<{
@@ -190,7 +191,7 @@ interface ScanEnqueueState {
 
 interface ScanWork {
 	operationId: string;
-	libraryType: "movie" | "tv_show";
+	libraryType: LibraryType;
 	pathsToScan: string[];
 	pathsSignature: string;
 }
@@ -365,7 +366,7 @@ async function enqueueInChunks<T>(plan: ChunkPlan<T>, context: ApplicationContex
 async function enqueueIngestWork(
 	state: ScanEnqueueState,
 	data: LibraryScanData,
-	libraryType: "movie" | "tv_show",
+	libraryType: LibraryType,
 	scope: IngestScope,
 	targets: string[],
 ): Promise<void> {
@@ -432,7 +433,7 @@ async function runScanLibraryTask(
 
 		const pathsToScan = data.paths && data.paths.length > 0 ? data.paths : library.paths.map((p) => p.path);
 		const pathsSignature = pathsToScan.join("\n");
-		const libraryType = mapLibraryType(library.type);
+		const libraryType: LibraryType = library.type === "local_videos" ? "local_video" : mapLibraryType(library.type);
 
 		const state = await resolveScanWorkload(
 			data,

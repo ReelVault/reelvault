@@ -16,6 +16,7 @@ import type {
 	ProcessedMediaFileWithMarkers,
 	SkippedMediaFile,
 } from "@/modules/scanner/scanner.types";
+import { resolveLocalVideoTitle } from "@/modules/scanner/utils/local-video-title.utils";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { CancellationError, throwIfAborted } from "@/utils/cancellation.utils";
 import { DomainError, toDomainError } from "@/utils/domain.errors";
@@ -24,6 +25,7 @@ import { createLogger } from "@/utils/logger.utils";
 import { createInFlightCache } from "@/utils/memory.cache";
 import { normalizePath } from "@/utils/path.utils";
 import type { TaskSchedulingOptions } from "@/utils/task-context.types";
+import { ensureLocalVideoMetadata } from "./local-video-metadata.service";
 
 interface ProbeAndMapResult {
 	tech: Awaited<ReturnType<typeof videoParser.probe>>;
@@ -37,6 +39,8 @@ export interface ProcessRunOptions {
 	signal?: AbortSignal | undefined;
 	scheduling?: TaskSchedulingOptions | undefined;
 	libraryId?: string | undefined;
+	/** Library roots tell a file in a folder from one lying directly in a library. */
+	libraryPaths?: readonly string[] | undefined;
 }
 
 /** Identity the scanner needs from a metadata match. */
@@ -78,14 +82,14 @@ class MediaFileProcessor {
 	 * Sidecar-first: NFO documents next to the video carry a trustworthy
 	 * identity. Failure degrades to filename-parsed identity, never aborts.
 	 */
-	private async readSidecarHint(filePath: string, libraryType: LibraryType): Promise<SidecarMetadataHint | undefined> {
+	private async readSidecarHint(filePath: string, libraryType: "movie" | "tv_show"): Promise<SidecarMetadataHint | undefined> {
 		// A name is set on purpose, so the ids it names win over the NFO's.
 		const sidecar = await this.readNfoHint(filePath, libraryType);
 
 		return withPathIdentifiers(sidecar, extractPathProviderIds(titlePathParts(filePath, libraryType)));
 	}
 
-	private async readNfoHint(filePath: string, libraryType: LibraryType): Promise<SidecarMetadataHint | undefined> {
+	private async readNfoHint(filePath: string, libraryType: "movie" | "tv_show"): Promise<SidecarMetadataHint | undefined> {
 		try {
 			return await readSidecarMetadataHint(filePath, libraryType);
 		} catch (error) {
@@ -102,7 +106,7 @@ class MediaFileProcessor {
 		options: ProcessRunOptions = {},
 	): Promise<ProcessedMediaFileWithMarkers | SkippedMediaFile | null> {
 		// The flags change the result, so a call only shares a run started with the same ones.
-		const key = JSON.stringify([filePath, libraryType, skipExistingLookup, options.libraryId ?? null]);
+		const key = JSON.stringify([filePath, libraryType, skipExistingLookup, options.libraryId ?? null, options.libraryPaths ?? null]);
 
 		return await this.processingFiles.getOrRun(key, () => this.processOnce(libraryType, filePath, skipExistingLookup, options));
 	}
@@ -147,6 +151,22 @@ class MediaFileProcessor {
 		this.logger.warn("Failed to probe video — recording a scan finding and retrying on the next scan", { filePath });
 
 		return undefined;
+	}
+
+	/** Local videos skip recognition, NFO hints and providers: the file or folder name is the title. */
+	private async processLocalVideo(
+		filePath: string,
+		fileName: string,
+		signal: AbortSignal | undefined,
+		libraryPaths: readonly string[] | undefined,
+	): Promise<ProcessedMediaFileWithMarkers | SkippedMediaFile> {
+		const probe = await this.probeOrSkip(filePath, fileName, signal);
+		if (!probe) return { skipReason: "probe_failed", fileName };
+
+		const title = resolveLocalVideoTitle(filePath, libraryPaths);
+		const meta = await ensureLocalVideoMetadata(title);
+
+		return this.buildProcessedMediaFile({ ...meta, filePath, fileName, probe });
 	}
 
 	/** Shared shape of a processed file — identity fields plus the probed technical data. */
@@ -196,6 +216,10 @@ class MediaFileProcessor {
 			}
 
 			const fileName = basename(filePath);
+			if (libraryType === "local_video") {
+				return await this.processLocalVideo(filePath, fileName, signal, options.libraryPaths);
+			}
+
 			const recognition = await recognizeWithPluginHooks(filePath);
 			throwIfAborted(signal);
 			if (!recognition) {
@@ -345,7 +369,7 @@ type EmptyMediaFileData = Omit<
 >;
 
 /** The folders and file name that name the title: the file and its folder for a movie, the show folder too for an episode. */
-function titlePathParts(filePath: string, libraryType: LibraryType): readonly string[] {
+function titlePathParts(filePath: string, libraryType: "movie" | "tv_show"): readonly string[] {
 	const parts = normalizePath(filePath).split("/").filter(Boolean);
 
 	return parts.slice(libraryType === "movie" ? -2 : -3);

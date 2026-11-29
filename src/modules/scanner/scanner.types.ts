@@ -4,7 +4,7 @@ import type { MediaFileVideoStreamWrite } from "@/repositories/media-files/share
 import type { ChapterMarkerDraft } from "./probe/chapters-to-markers.utils";
 import type { ChapterRowDraft } from "./probe/chapters-to-rows.utils";
 
-export type LibraryType = "movie" | "tv_show";
+export type LibraryType = "movie" | "tv_show" | "local_video";
 
 /** A file the scan could not turn into a media file — recorded for the admin "needs attention" view. */
 export interface SkippedMediaFile {
