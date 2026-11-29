@@ -240,6 +240,19 @@ const overrides = {
 		return await countByProfileAndStatus(profileId, "pending");
 	},
 
+	/** Media files the profile already has a row for (any status) — a smart queue never duplicates them. */
+	async findExistingByProfileAndMedia(profileId: string, mediaFileIds: readonly string[]): Promise<Set<string>> {
+		if (mediaFileIds.length === 0) return new Set();
+
+		const rows = await databaseFactory
+			.getClient()
+			.select({ mediaFileId: downloads.table.mediaFileId })
+			.from(downloads.table)
+			.where(and(eq(downloads.table.profileId, profileId), inArray(downloads.table.mediaFileId, [...mediaFileIds])));
+
+		return new Set(rows.map((row) => row.mediaFileId));
+	},
+
 	/** True while the profile has this file waiting or running: a second copy of the same download would repeat the work. */
 	async hasActiveByProfileAndMedia(profileId: string, mediaFileId: string): Promise<boolean> {
 		return await downloads.isExists({

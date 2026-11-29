@@ -163,6 +163,19 @@ export async function findExistingIds(ids: readonly string[]): Promise<Set<strin
 	return await mediaFiles.findExistingIds(ids);
 }
 
+/** Source sizes of the given files, for size-aware planning before a download is queued. */
+export async function findSizesByIds(ids: readonly string[]): Promise<Map<string, number>> {
+	const rows = await mapChunked(ids, (chunkIds) =>
+		databaseFactory
+			.getClient()
+			.select({ id: schema.mediaFiles.id, size: schema.mediaFiles.size })
+			.from(schema.mediaFiles)
+			.where(inArray(schema.mediaFiles.id, chunkIds)),
+	);
+
+	return new Map(rows.map((row) => [row.id, row.size ?? 0]));
+}
+
 export async function findByPrimaryId<F extends string>({
 	primaryId,
 	fields,

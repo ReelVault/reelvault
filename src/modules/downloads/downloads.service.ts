@@ -26,6 +26,8 @@ import {
 import { deleteDownloadFile, resolveDownloadFile } from "./download-files.utils";
 import { DEFAULT_DOWNLOAD_QUALITY, isDownloadQuality } from "./download-quality.utils";
 import { type DownloadJobView, toDownloadView } from "./download-view.mapper";
+import type { SmartDownloadPlan } from "./smart-downloads.planner";
+import { planSmartDownloadsForProfile, queueSmartDownloadsForProfile, type SmartDownloadBody } from "./smart-downloads.service";
 
 /** Most downloads one profile may have waiting for a running slot; a request beyond it is refused. */
 const MAX_QUEUED_DOWNLOADS_PER_PROFILE = 200;
@@ -258,6 +260,33 @@ class DownloadsService {
 			}
 
 			return { results };
+		});
+	}
+
+	/** Previews the smart-download queue without enqueueing anything. */
+	async smartDownloadPlan(profileId: string | undefined, body: SmartDownloadBody): Promise<SmartDownloadPlan> {
+		return await runSafely(this, "smartDownloadPlan", async () => {
+			assertDownloadsAvailable(profileId);
+
+			return await planSmartDownloadsForProfile(profileId, body);
+		});
+	}
+
+	/** Plans the queue and enqueues it through the normal download runner. */
+	async queueSmartDownloads(
+		profileId: string | undefined,
+		body: SmartDownloadBody,
+		assertAccess: (mediaFileId: string) => Promise<void>,
+	): Promise<{ plan: SmartDownloadPlan; results: BulkRefreshItem[] }> {
+		return await runSafely(this, "queueSmartDownloads", async () => {
+			assertDownloadsAvailable(profileId);
+
+			return await queueSmartDownloadsForProfile(
+				profileId,
+				body,
+				assertAccess,
+				async (mediaFileId) => await this.prepare(profileId, mediaFileId, body.quality),
+			);
 		});
 	}
 

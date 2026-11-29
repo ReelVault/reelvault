@@ -1,4 +1,5 @@
 import {
+	BulkRefreshItemSchema,
 	DownloadJobSchema,
 	DownloadSeasonQueueResultSchema,
 	MyDownloadsResponseSchema,
@@ -10,7 +11,7 @@ import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { JobIdParams } from "@/api/schemas/route-params.schema";
+import { JobIdParams, MetadataIdParams } from "@/api/schemas/route-params.schema";
 import { assertRouteMediaAccess, requireProfileId } from "@/api/utils/access-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { downloadsService } from "@/modules/downloads/downloads.service";
@@ -24,6 +25,31 @@ const MyDownloadsWithPinsResponseSchema = t.Object({
 const AutoDeletePreviewSchema = t.Object({ count: t.Integer({ minimum: 0 }) });
 const PinBodySchema = t.Object({ pinned: t.Boolean() });
 const PinResultSchema = t.Object({ success: t.Literal(true), pinned: t.Boolean() });
+
+const SmartDownloadEpisodeSchema = t.Object({
+	episodeId: t.String(),
+	mediaFileId: t.String(),
+	seasonNumber: t.Integer(),
+	episodeNumber: t.Integer(),
+});
+const SmartDownloadPlanSchema = t.Object({
+	metadataId: t.String(),
+	total: t.Integer({ minimum: 0 }),
+	downloaded: t.Integer({ minimum: 0 }),
+	remaining: t.Integer({ minimum: 0 }),
+	progress: t.String(),
+	queue: t.Array(SmartDownloadEpisodeSchema),
+});
+const SmartDownloadQueueResponseSchema = t.Object({
+	plan: SmartDownloadPlanSchema,
+	results: t.Array(BulkRefreshItemSchema),
+});
+const SmartDownloadLimitQuery = t.Object({ limit: t.Optional(t.Integer({ minimum: 1, maximum: 20 })) });
+const SmartDownloadBodySchema = t.Object({
+	metadataId: t.String({ minLength: 1, maxLength: 64 }),
+	quality: t.Optional(t.String()),
+	limit: t.Optional(t.Integer({ minimum: 1, maximum: 20 })),
+});
 
 export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downloads"] })
 	.use(commonModel)
@@ -67,6 +93,36 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 			detail: {
 				description:
 					"Queue every episode of a season for offline download. Each episode reports its own outcome. A season larger than the free storage is refused unless `force` is set.",
+			},
+		},
+	)
+	.get(
+		"/smart/:metadataId/plan",
+		async ({ params, query, profile }) =>
+			await downloadsService.smartDownloadPlan(requireProfileId(profile), { metadataId: params.metadataId, limit: query.limit }),
+		{
+			rateLimit: routeLimit("downloads-smart-plan", 30),
+			params: MetadataIdParams,
+			query: SmartDownloadLimitQuery,
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: SmartDownloadPlanSchema },
+			detail: {
+				description: "Preview a series' smart-download queue from its first unwatched episode, with downloaded/total progress.",
+			},
+		},
+	)
+	.post(
+		"/smart",
+		async ({ body, user, profile }) =>
+			await downloadsService.queueSmartDownloads(requireProfileId(profile), body, (mediaFileId) =>
+				assertRouteMediaAccess({ user, profile }, mediaFileId, "download"),
+			),
+		{
+			rateLimit: routeLimit("downloads-smart-queue", 10),
+			body: SmartDownloadBodySchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 429: "error.response", 200: SmartDownloadQueueResponseSchema },
+			detail: {
+				description:
+					"Queue a bounded FIFO window of a series' remaining episodes for offline download, starting at the first unwatched one. Already downloaded episodes are skipped.",
 			},
 		},
 	)
