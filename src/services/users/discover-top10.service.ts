@@ -20,8 +20,8 @@ export interface Top10Item {
 
 export interface Top10Result {
 	window: Top10Window;
-	since: Date;
-	generatedAt: Date;
+	since: string;
+	generatedAt: string;
 	items: Top10Item[];
 }
 
@@ -30,7 +30,7 @@ async function getTop10(query: Top10Query, nowMs: number = Date.now()): Promise<
 	const ranking: Top10Ranking = await findTop10Ranking({ window: query.window, type: query.type, limit, nowMs });
 
 	if (ranking.rows.length === 0) {
-		return { window: query.window, since: ranking.since, generatedAt: new Date(nowMs), items: [] };
+		return { window: query.window, since: ranking.since.toISOString(), generatedAt: new Date(nowMs).toISOString(), items: [] };
 	}
 
 	// One batched card read covers the whole page, including its relations.
@@ -44,7 +44,7 @@ async function getTop10(query: Top10Query, nowMs: number = Date.now()): Promise<
 		items.push({ rank: items.length + 1, plays: row.plays, metadata });
 	}
 
-	return { window: query.window, since: ranking.since, generatedAt: new Date(nowMs), items };
+	return { window: query.window, since: ranking.since.toISOString(), generatedAt: new Date(nowMs).toISOString(), items };
 }
 
 export const discoverTop10Service = { getTop10 };

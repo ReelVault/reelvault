@@ -4,6 +4,7 @@ import {
 	RandomPickQuerySchema,
 	RandomPickSchema,
 	Top10QuerySchema,
+	Top10ResponseSchema,
 	UpcomingPageSchema,
 	UpcomingQuerySchema,
 } from "@reelvault/sdk/common";
@@ -12,7 +13,7 @@ import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
 import { ClampedNumeric, commonModel, FieldsSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { DiscoverResponseWithNewContentSchema, Top10ResponseSchema } from "@/api/schemas/discover.schema";
+import { DiscoverResponseWithNewContentSchema } from "@/api/schemas/discover.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
 import { discoverService } from "@/services/users/discover.service";
 import { pickRandom } from "@/services/users/discover-random.service";

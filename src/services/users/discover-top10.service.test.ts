@@ -58,8 +58,8 @@ test("an empty window returns an empty list with the window bounds", async () =>
 
 	expect(result).toEqual({
 		window: "week",
-		since: new Date("2026-01-08T12:00:00.000Z"),
-		generatedAt: new Date("2026-01-15T12:00:00.000Z"),
+		since: "2026-01-08T12:00:00.000Z",
+		generatedAt: "2026-01-15T12:00:00.000Z",
 		items: [],
 	});
 });
@@ -89,9 +89,9 @@ test("the week cutoff excludes older completes that the month window includes", 
 	const week = await discoverTop10Service.getTop10({ window: "week" }, NOW);
 	const month = await discoverTop10Service.getTop10({ window: "month" }, NOW);
 
-	expect(week.since.toISOString()).toBe("2026-01-08T12:00:00.000Z");
+	expect(week.since).toBe("2026-01-08T12:00:00.000Z");
 	expect(week.items.map((item) => item.metadata.id)).toEqual(["movie-recent"]);
-	expect(month.since.toISOString()).toBe("2025-12-16T12:00:00.000Z");
+	expect(month.since).toBe("2025-12-16T12:00:00.000Z");
 	expect(month.items.map((item) => item.metadata.id)).toEqual(["movie-older", "movie-recent"]);
 });
 
