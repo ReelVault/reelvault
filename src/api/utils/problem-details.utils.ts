@@ -1,4 +1,4 @@
-import type { ApiErrorResponse } from "@reelvault/sdk/common";
+import type { ApiProblemError } from "@reelvault/sdk/common";
 import { ERROR_CODE_PATTERN } from "@/utils/domain.errors";
 
 const PROBLEM_TYPE_BASE = "https://reelvault.org/problems";
@@ -50,29 +50,13 @@ const STATUS_DETAILS: Record<number, string> = {
 	500: "An unexpected error occurred.",
 };
 
-/** A JSON pointer into the body, or the name of a query/header/path parameter. */
-export interface ProblemErrorEntry {
-	pointer?: string | undefined;
-	parameter?: string | undefined;
-}
-
-/** The legacy envelope plus RFC 9457 members. The SDK type stays unchanged for compatibility. */
-export type ApiProblemResponse = ApiErrorResponse & {
-	type: string;
-	title: string;
-	status: number;
-	detail: string;
-	instance: string;
-	errors?: ProblemErrorEntry[] | undefined;
-};
-
 export interface ProblemDetails {
 	type: string;
 	title: string;
 	status: number;
 	detail: string;
 	instance: string;
-	errors?: ProblemErrorEntry[] | undefined;
+	errors?: ApiProblemError[];
 }
 
 /** Stable URI reference for a code; unrecognised or malformed codes get the RFC default. */
@@ -88,7 +72,7 @@ export function problemTypeFor(code: string): string {
 }
 
 /** Never derives `detail` from the thrown message: it is a log-only diagnostic. */
-export function problemDetails(status: number, code: string, instance: string, errors?: ProblemErrorEntry[]): ProblemDetails {
+export function problemDetails(status: number, code: string, instance: string, errors?: ApiProblemError[]): ProblemDetails {
 	const details: ProblemDetails = {
 		type: problemTypeFor(code),
 		title: STATUS_TITLES[status] ?? "Error",

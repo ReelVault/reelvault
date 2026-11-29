@@ -1,6 +1,7 @@
+import type { ApiErrorResponse, ApiProblemError } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { logRequestFailure } from "@/api/middleware/request-logger.middleware";
-import { type ApiProblemResponse, type ProblemErrorEntry, problemDetails } from "@/api/utils/problem-details.utils";
+import { problemDetails } from "@/api/utils/problem-details.utils";
 import { DomainError, type DomainErrorCategory, definedParams } from "@/utils/domain.errors";
 import { getNormalizedPathname } from "@/utils/http.utils";
 import { isRecord } from "@/utils/type.utils";
@@ -20,7 +21,7 @@ interface ElysiaMappedError {
 	status: number;
 	code: string;
 	details?: unknown;
-	errors?: ProblemErrorEntry[] | undefined;
+	errors?: ApiProblemError[];
 }
 
 /**
@@ -61,7 +62,7 @@ function mapElysiaError(error: unknown): ElysiaMappedError | undefined {
 
 interface ValidationProjection {
 	details?: Array<{ path: string; message: string }> | undefined;
-	errors?: ProblemErrorEntry[] | undefined;
+	errors?: ApiProblemError[];
 }
 
 const LEADING_SLASH = /^\//;
@@ -76,7 +77,7 @@ function projectValidationError(error: Record<string, unknown>): ValidationProje
 
 	const source = typeof error.type === "string" ? error.type : "";
 	const details: Array<{ path: string; message: string }> = [];
-	const errors: ProblemErrorEntry[] = [];
+	const errors: ApiProblemError[] = [];
 
 	for (const entry of error.all) {
 		if (!isRecord(entry)) continue;
@@ -89,7 +90,7 @@ function projectValidationError(error: Record<string, unknown>): ValidationProje
 		else errors.push({ parameter: path.replace(LEADING_SLASH, "") });
 	}
 
-	return { details: details.length > 0 ? details : undefined, errors: errors.length > 0 ? errors : undefined };
+	return { details: details.length > 0 ? details : undefined, ...(errors.length > 0 ? { errors } : {}) };
 }
 
 /** The standard error envelope — every branch answers with the same shape. */
@@ -101,14 +102,20 @@ function errorResponse(
 	extra?: {
 		params?: Record<string, string | number | boolean | null> | undefined;
 		details?: unknown;
-		errors?: ProblemErrorEntry[] | undefined;
+		errors?: ApiProblemError[] | undefined;
 	},
-): ApiProblemResponse {
-	const response: ApiProblemResponse = {
-		...problemDetails(status, code, instance, extra?.errors),
+): ApiErrorResponse {
+	const problem = problemDetails(status, code, instance, extra?.errors);
+	const response: ApiErrorResponse = {
+		type: problem.type,
+		title: problem.title,
+		status: problem.status,
+		detail: problem.detail,
+		instance: problem.instance,
 		statusCode: status,
 		code,
 	};
+	if (problem.errors) response.errors = problem.errors;
 	if (extra?.params) response.params = extra.params;
 	if (extra?.details !== undefined) response.details = extra.details;
 	if (requestId) response.requestId = requestId;
