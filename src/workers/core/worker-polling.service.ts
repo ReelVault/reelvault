@@ -36,6 +36,11 @@ export class WorkerPollingService {
 		return this.lastPollAt;
 	}
 
+	/** True while a poll is in flight; the watchdog uses it to keep checking a possibly wedged poll. */
+	get isPollInFlight(): boolean {
+		return this.isPolling;
+	}
+
 	start(): void {
 		if (this.isRunning) return;
 

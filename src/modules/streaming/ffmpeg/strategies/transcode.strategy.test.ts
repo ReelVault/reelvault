@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Subprocess } from "bun";
+import { systemResourcesService } from "@/config/system-resources.service";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { createMockPlaybackDecision } from "@/modules/streaming/streaming.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../../tests/helpers/module-mock.helper";
@@ -35,7 +36,7 @@ const fakeSubprocess = {
 } as unknown as Subprocess;
 
 /** A builder that records nothing and starts no process. */
-function stubFfmpegBuilder(onInputArgs?: (args: string[]) => void): void {
+function stubFfmpegBuilder(onInputArgs?: (args: string[]) => void, onOutputArgs?: (args: string[]) => void): void {
 	const builder = {
 		inputArgs: (args: string[]) => {
 			onInputArgs?.(args);
@@ -43,7 +44,11 @@ function stubFfmpegBuilder(onInputArgs?: (args: string[]) => void): void {
 			return builder;
 		},
 		input: () => builder,
-		outputArgs: () => builder,
+		outputArgs: (args: string[]) => {
+			onOutputArgs?.(args);
+
+			return builder;
+		},
 		withOperationLog: () => builder,
 		purpose: () => builder,
 		label: () => builder,
@@ -55,8 +60,11 @@ function stubFfmpegBuilder(onInputArgs?: (args: string[]) => void): void {
 	spyOn(ffMpegService, "create").mockReturnValue(builder as unknown as ReturnType<typeof ffMpegService.create>);
 }
 
+const spies: Array<{ mockRestore(): void }> = [];
+
 afterEach(() => {
 	spyOn(ffMpegService, "create").mockRestore();
+	for (const spy of spies.splice(0)) spy.mockRestore();
 });
 
 afterAll(() => {
@@ -163,5 +171,46 @@ describe("transcode strategy", () => {
 		});
 
 		expect(captured[captured.indexOf("-ss") + 1]).toBe("30");
+	});
+});
+
+describe("transcode strategy thread budget", () => {
+	test("omits -threads when neither stream is re-encoded", async () => {
+		const root = mkdtempSync(join(tmpdir(), "reelvault-transcode-copy-"));
+		const input = join(root, "input.mkv");
+		writeFileSync(input, "not-a-real-media-file");
+		let output: string[] = [];
+		stubFfmpegBuilder(undefined, (args) => {
+			output = args;
+		});
+
+		await new TranscodeStrategy(config).startSession({
+			sessionId: "s5",
+			inputPath: input,
+			outputDir: join(root, "out"),
+			decision: createMockPlaybackDecision({ mode: "transcode" }),
+		});
+
+		expect(output).not.toContain("-threads");
+	});
+
+	test("keeps a pinned -threads budget when video is re-encoded", async () => {
+		const root = mkdtempSync(join(tmpdir(), "reelvault-transcode-threads-"));
+		const input = join(root, "input.mkv");
+		writeFileSync(input, "not-a-real-media-file");
+		spies.push(spyOn(systemResourcesService, "getFfmpegThreads").mockReturnValue(2));
+		let output: string[] = [];
+		stubFfmpegBuilder(undefined, (args) => {
+			output = args;
+		});
+
+		await new TranscodeStrategy(config).startSession({
+			sessionId: "s6",
+			inputPath: input,
+			outputDir: join(root, "out"),
+			decision: createMockPlaybackDecision({ mode: "transcode", videoTranscode: true }),
+		});
+
+		expect(output.slice(0, 2)).toEqual(["-threads", "2"]);
 	});
 });

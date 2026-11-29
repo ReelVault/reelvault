@@ -6,7 +6,7 @@ import { sleep } from "bun";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { migrate as runMigrations } from "drizzle-orm/bun-sqlite/migrator";
 import { env } from "@/config/env.config";
-import { KIB, MIB } from "@/utils/bytes.utils";
+import { GIB, KIB, MIB } from "@/utils/bytes.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { clamp } from "@/utils/math.utils";
 import { getTotalMemoryKiB } from "@/utils/mem.utils";
@@ -27,6 +27,8 @@ export interface DatabaseFactoryOptions {
 	queryStats?: boolean | undefined;
 	/** Test seam: override detected total RAM (KiB) for pragma sizing. */
 	totalMemoryKiB?: number | undefined;
+	/** Test seam: override the measured database size (bytes) for mmap sizing. */
+	databaseSizeBytes?: number | undefined;
 }
 
 /**
@@ -35,6 +37,18 @@ export interface DatabaseFactoryOptions {
  * GROUP BY (vs +3 MB with FILE) — an OOM risk on a 1-2 GB NAS/Raspberry Pi.
  */
 const LOW_MEMORY_KIB = 2 * MIB;
+
+/**
+ * Bun's SQLite is built with `MAX_WORKER_THREADS=8`; the census queries gain
+ * from four but a second thread per connection is enough on small hosts.
+ */
+const HIGH_MEMORY_WORKER_THREADS = 4;
+const LOW_MEMORY_WORKER_THREADS = 2;
+
+/** A 64 MiB mmap floor, a 2 GiB ceiling, and 10% headroom over the database file. */
+const MIN_MMAP_BYTES = 64 * MIB;
+const MAX_MMAP_BYTES = 2 * GIB;
+const MMAP_DB_SIZE_FACTOR = 1.1;
 
 /**
  * SQLite samples an index instead of walking every row when `ANALYZE` runs with
@@ -115,6 +129,7 @@ export class DatabaseFactory {
 	private readonly path: string;
 	private readonly queryLogger: DatabaseQueryLogger;
 	private readonly memoryOverrideKiB: number | undefined;
+	private readonly databaseSizeOverrideBytes: number | undefined;
 	private txSqlite: Database | null = null;
 	private txDb: DatabaseType | null = null;
 	private readonly als = new AsyncLocalStorage<TransactionContext>();
@@ -131,6 +146,7 @@ export class DatabaseFactory {
 	constructor(path = join(env.ROOT_DIR, env.DB_FILE_NAME), options: DatabaseFactoryOptions = {}) {
 		this.path = path;
 		this.memoryOverrideKiB = options.totalMemoryKiB;
+		this.databaseSizeOverrideBytes = options.databaseSizeBytes;
 		this.queryLogger = new DatabaseQueryLogger({
 			// Dev always logs; production opts in via APP_SLOW_QUERY_LOG=true while
 			// diagnosing storage slowness (warn level, ≥100 ms statements only).
@@ -171,6 +187,9 @@ export class DatabaseFactory {
 		} finally {
 			this.sqlite.run("PRAGMA foreign_keys = ON");
 		}
+		// A freshly migrated database can be much larger than the file we opened;
+		// mmap_size is per connection, so refresh both without requiring a restart.
+		this.refreshMmapSize();
 		this.analyzeIfStatisticsMissing();
 		// Cheap stats refresh after schema/index changes; a no-op when the planner
 		// already has what it needs.
@@ -630,6 +649,7 @@ export class DatabaseFactory {
 		connection.run("PRAGMA journal_mode = WAL");
 		connection.run("PRAGMA synchronous = NORMAL");
 		connection.run("PRAGMA busy_timeout = 5000");
+		connection.run(`PRAGMA threads = ${this.resolveWorkerThreads()}`);
 		// Page cache scales with the machine: ~1.25% of RAM, 16-128 MiB per
 		// connection (2 MiB read of /proc/meminfo is not needed — MemTotal only).
 		connection.run(`PRAGMA cache_size = -${this.resolvePageCacheKiB()}`);
@@ -663,11 +683,51 @@ export class DatabaseFactory {
 		return totalKiB !== undefined && totalKiB > LOW_MEMORY_KIB ? "MEMORY" : "FILE";
 	}
 
-	/** 256 MiB of address space when RAM is plentiful, 64 MiB on small hosts. */
-	private resolveMmapSizeBytes(): 268_435_456 | 67_108_864 {
+	/** Worker threads for SQLite's parallel query paths; the pragma is per connection. */
+	private resolveWorkerThreads(): number {
 		const totalKiB = this.totalMemoryKiB();
 
-		return totalKiB !== undefined && totalKiB > LOW_MEMORY_KIB ? 268_435_456 : 67_108_864;
+		return totalKiB !== undefined && totalKiB > LOW_MEMORY_KIB ? HIGH_MEMORY_WORKER_THREADS : LOW_MEMORY_WORKER_THREADS;
+	}
+
+	/** Main database file size in bytes, with the test override applied. */
+	private databaseSizeBytes(): number {
+		if (this.databaseSizeOverrideBytes !== undefined) return this.databaseSizeOverrideBytes;
+
+		const pageCount = this.readPragmaNumber(this.sqlite, "page_count");
+		const pageSize = this.readPragmaNumber(this.sqlite, "page_size");
+
+		return pageCount * pageSize;
+	}
+
+	private readPragmaNumber(connection: Database, name: string): number {
+		const row: unknown = connection.query(`PRAGMA ${name}`).get();
+		const value = isRecord(row) ? Object.values(row)[0] : undefined;
+
+		return typeof value === "number" ? value : 0;
+	}
+
+	/** Reapply the database-size-aware mmap to both connections after migrations grow the file. */
+	private refreshMmapSize(): void {
+		const mmapSize = this.resolveMmapSizeBytes();
+		this.sqlite.run(`PRAGMA mmap_size = ${mmapSize}`);
+		this.txSqlite?.run(`PRAGMA mmap_size = ${mmapSize}`);
+	}
+
+	/**
+	 * Map the whole database plus 10% headroom when RAM allows, capped at 2 GiB
+	 * and an eighth of installed RAM. Small hosts keep a 64 MiB window so a
+	 * large catalog cannot reserve address space they do not have.
+	 */
+	private resolveMmapSizeBytes(): number {
+		const totalKiB = this.totalMemoryKiB();
+		if (totalKiB === undefined || totalKiB <= LOW_MEMORY_KIB) return MIN_MMAP_BYTES;
+
+		const ramCapBytes = Math.max(Math.floor((totalKiB * KIB) / 8), MIN_MMAP_BYTES);
+		const maxBytes = Math.min(MAX_MMAP_BYTES, ramCapBytes);
+		const desiredBytes = Math.floor(Math.max(this.databaseSizeBytes() * MMAP_DB_SIZE_FACTOR, MIN_MMAP_BYTES));
+
+		return clamp(desiredBytes, MIN_MMAP_BYTES, maxBytes);
 	}
 }
 

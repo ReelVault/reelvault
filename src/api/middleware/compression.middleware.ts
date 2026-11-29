@@ -77,12 +77,19 @@ export const compressionMiddleware = new Elysia({ name: "Compression" })
 		// Accept-Encoding parse entirely for them.
 		if (set.headers["content-encoding"] || responseValue instanceof Response) return undefined;
 
-		const encoding = negotiateEncoding(request.headers.get("accept-encoding") ?? "");
-		if (!encoding) return undefined;
+		// A client that accepts no encoding must not pay for body serialization:
+		// this hook runs before Elysia serializes the response.
+		const acceptEncoding = request.headers.get("accept-encoding") ?? "";
+		if (!negotiateEncoding(acceptEncoding)) return undefined;
 
 		const setContentType = set.headers["content-type"];
 		const body = responseBodyBytes(responseValue);
 		if (!body || body.bytes.byteLength < serverConfig.compression.minSizeBytes) return undefined;
+
+		// Negotiation needs the body size: small bodies prefer gzip's sync path
+		// even when the browser also offers brotli.
+		const encoding = negotiateEncoding(acceptEncoding, body.bytes.byteLength);
+		if (!encoding) return undefined;
 
 		const contentType = typeof setContentType === "string" && setContentType ? setContentType : body.defaultContentType;
 		if (!shouldCompress(contentType, body.bytes.byteLength)) return undefined;

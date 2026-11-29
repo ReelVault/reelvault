@@ -1,0 +1,35 @@
+import { describe, expect, test } from "bun:test";
+import { isHealthSummaryPath, isPublicHealthSummaryPath, isPublicV1GetPath } from "./route-classification.utils";
+
+describe("isPublicV1GetPath", () => {
+	test("exempts the user-independent GET endpoints", () => {
+		for (const path of ["/v1/health/live", "/v1/health/ready", "/v1/setup/status", "/v1/capabilities", "/v1/capabilities/"]) {
+			expect(isPublicV1GetPath(path)).toBe(true);
+		}
+	});
+
+	test("keeps admin and metrics endpoints authenticated", () => {
+		for (const path of ["/metrics", "/v1/setup", "/v1/capabilities/org.example", "/v1/admin/users"]) {
+			expect(isPublicV1GetPath(path)).toBe(false);
+		}
+	});
+});
+
+describe("isPublicHealthSummaryPath", () => {
+	test("exempts both spellings of the cached health summary", () => {
+		expect(isHealthSummaryPath("/v1/health")).toBe(true);
+		expect(isHealthSummaryPath("/v1/health/")).toBe(true);
+		expect(isPublicHealthSummaryPath("/v1/health", false)).toBe(true);
+		expect(isPublicHealthSummaryPath("/v1/health/", false)).toBe(true);
+	});
+
+	test("keeps fresh diagnostics authenticated", () => {
+		expect(isPublicHealthSummaryPath("/v1/health", true)).toBe(false);
+		expect(isPublicHealthSummaryPath("/v1/health/", true)).toBe(false);
+	});
+
+	test("does not exempt the liveness or readiness probes from the summary rule", () => {
+		expect(isPublicHealthSummaryPath("/v1/health/live", false)).toBe(false);
+		expect(isHealthSummaryPath("/metrics")).toBe(false);
+	});
+});

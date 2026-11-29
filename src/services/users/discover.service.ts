@@ -1,11 +1,9 @@
 import type { DiscoverResponse } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
-import { DAY, MINUTE } from "@/config/server/server.constants";
-import { systemResourcesService } from "@/config/system-resources.service";
+import { DAY } from "@/config/server/server.constants";
 import { assertProfileId } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { clamp } from "@/utils/math.utils";
-import { MemoryCache } from "@/utils/memory.cache";
 import { detachCatching } from "@/utils/promise.utils";
 import { discoverSnapshotStore } from "./discover-snapshot.store";
 import { buildDiscoverFallback, loadDiscoverGlobalData } from "./discover-view.builder";
@@ -25,12 +23,6 @@ class DiscoverService {
 	readonly serviceName = "DiscoverService";
 	readonly logger = createLogger("DiscoverService");
 
-	/** L1 hot requests skip the snapshot lookup entirely; correctness does not depend on it. */
-	private readonly cache = new MemoryCache<DiscoverResponse>({
-		ttlMs: MINUTE,
-		maxSize: systemResourcesService.getRamScaled(12, 25, 100),
-		name: "discover",
-	});
 	private refreshInFlight: Promise<void> | null = null;
 	private lastEnqueueAt = 0;
 	private enqueuerOverride: (() => Promise<void>) | undefined;
@@ -65,23 +57,17 @@ class DiscoverService {
 		};
 	}
 
-	/** L1 → snapshot → cheap placeholder. Full builds never run on a request path. */
+	/** Snapshot → cheap placeholder. Full builds never run on a request path. */
 	private async loadFullView(profileId: string): Promise<{ full: DiscoverResponse; stale: boolean }> {
-		const hot = this.cache.get(profileId);
-		if (hot) return { full: hot, stale: false };
-
 		const snapshot = await discoverSnapshotStore.get(profileId);
 		if (snapshot) {
 			if (Date.now() - snapshot.generatedAt > MAX_SNAPSHOT_AGE_MS) {
 				this.logger.warn("Discover snapshot is beyond the maximum age — serving the cheap fallback", { profileId });
-				const fallback = this.fallbackFromView(snapshot.view);
-				this.cache.set(profileId, fallback);
 				this.enqueueRefresh();
 
-				return { full: fallback, stale: true };
+				return { full: this.fallbackFromView(snapshot.view), stale: true };
 			}
 
-			this.cache.set(profileId, snapshot.view);
 			if (snapshot.stale) this.enqueueRefresh();
 
 			return { full: snapshot.view, stale: snapshot.stale };
@@ -92,7 +78,6 @@ class DiscoverService {
 		const globals = await loadDiscoverGlobalData();
 		const fallback = await buildDiscoverFallback(profileId, globals);
 		await discoverSnapshotStore.put(profileId, fallback, true);
-		this.cache.set(profileId, fallback);
 		this.enqueueRefresh();
 
 		return { full: fallback, stale: true };
@@ -109,32 +94,23 @@ class DiscoverService {
 		};
 	}
 
-	/** A profile write makes its cached view stale without deleting the snapshot a concurrent reader may need. */
+	/** A profile write makes its snapshot stale without deleting it from a concurrent reader. */
 	markStale(profileId: string): void {
 		discoverSnapshotStore.markStale(profileId);
-		this.cache.delete(profileId);
 		this.enqueueRefresh();
 	}
 
 	/** A catalog/library write marks every profile's snapshot dirty. */
 	markAllStale(): void {
-		this.cache.clear();
 		discoverSnapshotStore.clearMemory();
 		discoverSnapshotStore.markAllStale();
 		this.enqueueRefresh();
 	}
 
 	clearCache(profileId?: string): void {
-		if (profileId) {
-			// Cache keys are the profileId itself (not a `profileId:...` prefix).
-			this.cache.delete(profileId);
-			discoverSnapshotStore.clearMemory(profileId);
+		discoverSnapshotStore.clearMemory(profileId);
+		if (profileId) return;
 
-			return;
-		}
-
-		this.cache.clear();
-		discoverSnapshotStore.clearMemory();
 		this.lastEnqueueAt = 0;
 	}
 

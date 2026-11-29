@@ -25,8 +25,12 @@ export class WorkerWatchdogService {
 		} catch {
 			// Orphan recovery is fire-and-forget; failures are logged inside.
 		}
+		// Idle servers skip the 5 s check. A poll wedged while no job was running
+		// must still be detected, so the always-on recovery tick covers that case.
+		if (!this.hasActiveWork()) this.runHealthCheck();
 	}, MINUTE);
 	private getLastPollAtFn: () => number = () => Date.now();
+	private isPollInFlightFn: (() => boolean) | undefined;
 	private onStallDetectedFn: () => void = () => {
 		// intentionally empty
 	};
@@ -40,7 +44,13 @@ export class WorkerWatchdogService {
 		this.runnerId = runnerId;
 	}
 
-	registerPolling(options: { getLastPollAt: () => number; onStallDetected: () => void; onEscalated?: () => void }): void {
+	registerPolling(options: {
+		getLastPollAt: () => number;
+		onStallDetected: () => void;
+		onEscalated?: () => void;
+		/** Polling service hook: true while a poll is in flight (including a wedged one). */
+		isPollInFlight?: () => boolean;
+	}): void {
 		this.getLastPollAtFn = options.getLastPollAt;
 		this.onStallDetectedFn = options.onStallDetected;
 		this.onEscalatedFn =
@@ -48,6 +58,14 @@ export class WorkerWatchdogService {
 			(() => {
 				// intentionally empty
 			});
+		this.isPollInFlightFn = options.isPollInFlight;
+	}
+
+	/** No running job and no poll in flight means there is no stall to detect. */
+	private hasActiveWork(): boolean {
+		if (this.isPollInFlightFn?.() === true) return true;
+
+		return getWorkerRuntime().pool.totalRunningCount > 0;
 	}
 
 	start(): void {
@@ -74,6 +92,11 @@ export class WorkerWatchdogService {
 	private lastRecoveredAt: Date | undefined;
 
 	private checkHealth(): void {
+		if (!this.hasActiveWork()) return;
+		this.runHealthCheck();
+	}
+
+	private runHealthCheck(): void {
 		const now = Date.now();
 		const lastPollAt = this.getLastPollAtFn();
 		const elapsed = now - lastPollAt;

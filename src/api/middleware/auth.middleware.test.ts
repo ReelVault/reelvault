@@ -66,7 +66,14 @@ function probeApp() {
 		.get("/v1/images/*", () => ({ ok: true }))
 		.post("/v1/images/*", () => ({ ok: true }))
 		.get("/v1/plugins/ui/:pluginId/*", () => ({ ok: true }))
-		.get("/v1/plugins/ui/manifest", () => ({ ok: true }), { auth: true });
+		.get("/v1/plugins/ui/manifest", () => ({ ok: true }), { auth: true })
+		.get("/v1/health", ({ user }) => ({ role: user?.role ?? null }))
+		.get("/v1/health/live", () => ({ ok: true }))
+		.get("/v1/health/ready", () => ({ ok: true }))
+		.get("/v1/setup/status", () => ({ ok: true }))
+		.get("/v1/capabilities", () => ({ ok: true }))
+		.get("/v1/capabilities/", () => ({ ok: true }))
+		.get("/metrics", () => ({ ok: true }));
 }
 
 test("requests without auth credentials skip session verification entirely", async () => {
@@ -170,6 +177,54 @@ test("plugin UI assets are public while the UI manifest stays guarded", async ()
 	// The manifest is role-filtered, so it must reject anonymous requests.
 	const manifest = await probeApp().handle(new Request("http://localhost/v1/plugins/ui/manifest"));
 	expect(manifest.status).toBe(401);
+});
+
+test("public health, setup and capability GETs skip session verification", async () => {
+	let getSessionCalled = false;
+	auth.api.getSession = (() => {
+		getSessionCalled = true;
+
+		return Promise.resolve(null);
+	}) as typeof auth.api.getSession;
+
+	for (const path of [
+		"/v1/health",
+		"/v1/health/",
+		"/v1/health/live",
+		"/v1/health/ready",
+		"/v1/setup/status",
+		"/v1/capabilities",
+		"/v1/capabilities/",
+	]) {
+		const response = await probeApp().handle(new Request(`http://localhost${path}`, { headers: { cookie: "session_token=abc" } }));
+		expect(response.status).toBe(200);
+	}
+
+	expect(getSessionCalled).toBe(false);
+});
+
+test("a fresh health request authenticates the admin while the cached summary stays anonymous", async () => {
+	mockSession({ ...SESSION_USER, role: "admin" });
+
+	const fresh = await probeApp().handle(new Request("http://localhost/v1/health?fresh=true", { headers: { cookie: "session_token=abc" } }));
+	expect(await fresh.json()).toEqual({ role: "admin" });
+
+	const cached = await probeApp().handle(new Request("http://localhost/v1/health", { headers: { cookie: "session_token=abc" } }));
+	expect(await cached.json()).toEqual({ role: null });
+});
+
+test("metrics still verifies credentials", async () => {
+	let getSessionCalled = false;
+	auth.api.getSession = (() => {
+		getSessionCalled = true;
+
+		return Promise.resolve(null);
+	}) as typeof auth.api.getSession;
+
+	const response = await probeApp().handle(new Request("http://localhost/metrics", { headers: { cookie: "session_token=abc" } }));
+
+	expect(response.status).toBe(200);
+	expect(getSessionCalled).toBe(true);
 });
 
 test("an expired session yields an anonymous context", async () => {

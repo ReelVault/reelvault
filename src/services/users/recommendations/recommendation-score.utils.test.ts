@@ -4,7 +4,12 @@ import {
 	type RecommendationFeatureStats,
 	recommendationFeatureKey,
 } from "@/utils/recommendation-feature.utils";
-import { type RecommendationCandidate, recommendationSimilarityScale, scoreRecommendationCandidate } from "./recommendation-score.utils";
+import {
+	hasGenreFeature,
+	type RecommendationCandidate,
+	recommendationSimilarityScale,
+	scoreRecommendationCandidate,
+} from "./recommendation-score.utils";
 import type { RecommendationSeedVector, RecommendationTasteProfile } from "./recommendation-taste.builder";
 import { buildRecommendationItemVector, type RecommendationItemVector } from "./recommendation-vector.builder";
 
@@ -472,6 +477,52 @@ describe("genre and resemblance gates", () => {
 
 		expect(weakProfile.qualifies).toBeTrue();
 		expect(strongProfile.qualifies).toBeFalse();
+	});
+
+	test("keeps the genre gate closed for a profile with genres when the flag is precomputed", () => {
+		const drama = recommendationFeatureKey("genre", "drama");
+		const family = recommendationFeatureKey("genre", "family");
+		const tag = recommendationFeatureKey("keyword", "commanding");
+		const stats = catalogStats(
+			new Map([
+				[drama, 40],
+				[family, 40],
+				[tag, 2],
+			]),
+		);
+		const withGenre = buildRecommendationItemVector("profile", [feature("genre", "drama"), feature("keyword", "commanding")], stats);
+		const animated = buildRecommendationItemVector("animated", [feature("genre", "family"), feature("keyword", "commanding")], stats);
+		const watched = seedVector([
+			[tag, 0.9],
+			[drama, 0.4358898943540674],
+		]);
+		const genreProfile = profile(withGenre, { seedVectors: [watched] });
+
+		expect(hasGenreFeature(genreProfile)).toBe(true);
+		const result = scoreRecommendationCandidate(candidate(), animated, genreProfile, { ...CONTEXT, hasGenreFeature: true });
+
+		expect(result.sharedGenres).toBe(0);
+		expect(result.strongThemeCount).toBe(1);
+		expect(result.qualifies).toBeFalse();
+	});
+
+	test("skips the genre gate for a profile without genres when the flag is precomputed", () => {
+		const tag = recommendationFeatureKey("keyword", "commanding");
+		const stats = catalogStats(new Map([[tag, 2]]));
+		const withoutGenre = buildRecommendationItemVector("profile", [feature("keyword", "commanding")], stats);
+		const matching = buildRecommendationItemVector("candidate", [feature("keyword", "commanding")], stats);
+		const watched = seedVector([
+			[tag, 0.9],
+			["keyword\u0000other", 0.4358898943540674],
+		]);
+		const genrelessProfile = profile(withoutGenre, { seedVectors: [watched] });
+
+		expect(hasGenreFeature(genrelessProfile)).toBe(false);
+		const result = scoreRecommendationCandidate(candidate(), matching, genrelessProfile, { ...CONTEXT, hasGenreFeature: false });
+
+		expect(result.sharedGenres).toBe(0);
+		expect(result.strongThemeCount).toBe(1);
+		expect(result.qualifies).toBeTrue();
 	});
 
 	test("floors the similarity scale for a profile with only weak matches", () => {

@@ -21,7 +21,6 @@ export const people = sqliteTable(
 		...timestampColumns,
 	},
 	(t) => [
-		index("people_name_idx").on(t.name),
 		index("people_popularity_idx").on(t.popularity),
 		// The list page sorts by name and appends the id as a tiebreaker; the
 		// composite covers both.

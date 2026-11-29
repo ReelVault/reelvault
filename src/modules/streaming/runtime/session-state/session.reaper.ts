@@ -47,6 +47,7 @@ export class SessionReaper {
 	private readonly playlistWaiter: { invalidate(id: string): void; clear(): void };
 	private readonly implicitSeek: { invalidate(id: string): void };
 	private readonly softwareFallbackSessions: Set<string>;
+	private lastTerminationAt = 0;
 
 	constructor(deps: SessionReaperDeps) {
 		this.store = deps.store;
@@ -71,88 +72,101 @@ export class SessionReaper {
 		releaseSession: (sessionId: string, reason: string, shouldRelease?: (session: { lastActivity: number }) => boolean) => Promise<unknown>,
 	): void {
 		this.cleanupTimer = new RecurringTimer(
-			() => {
-				const now = Date.now();
-				// Read the timeout per tick so a runtime settings change applies without
-				// restarting the reaper (`cleanupInterval` still needs a restart — it is
-				// the timer period itself).
-				const timeout = config.inactivityTimeout();
-				const inactiveIds: string[] = [];
-				for (const session of this.store.values()) {
-					// `creating` sessions are governed by the reservation deadline below;
-					// `ending` sessions already have a release in flight.
-					if (session.state !== "active") continue;
-
-					// An in-flight seek/restart owns the session clock — it either
-					// completes (refreshing activity) or fails without side effects.
-					if (this.seeker.isSessionSeeking(session.id)) continue;
-
-					// A long segment wait (up to ~33 s) counts as activity even though it
-					// does not touch the clock while blocked.
-					if (config.isBusy?.(session.id)) continue;
-
-					if (now - session.lastActivity > timeout) inactiveIds.push(session.id);
-				}
-
-				if (inactiveIds.length > 0) {
-					detach(
-						(async () => {
-							try {
-								await mapConcurrent(inactiveIds, systemResourcesService.getHeavySubprocessConcurrency(), (id) =>
-									// Re-check freshness atomically at claim time: a heartbeat that arrived
-									// after this tick must cancel the release.
-									releaseSession(id, "inactivity-timeout", (session) => Date.now() - session.lastActivity > timeout),
-								);
-							} catch {
-								// releaseSession owns its error reporting; reaping must keep running.
-							}
-						})(),
-					);
-				}
-
-				// A `creating` session past the deadline with no process is stuck. Do NOT
-				// also require `reservations.isPending(id)`: a start failure releases the
-				// reservation while leaving the entity, so the session became invisible
-				// to both reaper branches and leaked until process restart.
-				const deadlineMs = systemResourcesService.scaledTimeoutMs(RESERVATION_DEADLINE_MS);
-				const candidates = this.store.findStaleReservations(now, deadlineMs).filter((id) => !this.store.isAttached(id));
-				if (candidates.length > 0) {
-					detach(
-						(async () => {
-							try {
-								// A queued stream-init job (heavy-subprocess concurrency is 1-2) can
-								// outlive the deadline under load — releasing then makes startSession 404.
-								const operationIds = candidates
-									.map((id) => this.store.get(id)?.operationId)
-									.filter((operationId): operationId is string => operationId !== undefined);
-								const activeOperations = await workerJobRepository.findActiveOperations(operationIds);
-								const staleIds = candidates.filter((id) => {
-									const operationId = this.store.get(id)?.operationId;
-
-									return !(operationId && activeOperations.has(operationId));
-								});
-
-								if (staleIds.length === 0) return;
-
-								this.logger.warn("Releasing session reservations stuck without a running process", { sessionIds: staleIds });
-								await mapConcurrent(staleIds, systemResourcesService.getHeavySubprocessConcurrency(), (id) =>
-									releaseSession(id, "reservation-deadline"),
-								);
-							} catch {
-								// releaseSession owns its error reporting; reaping must keep running.
-							}
-						})(),
-					);
-				}
-
-				this.store.cleanupTerminatedSessions(5 * MINUTE);
-			},
+			() => this.runReaperTick(Date.now(), config, releaseSession),
 			config.cleanupInterval,
 			(error) => {
 				this.logger.error("Streaming session reaper tick failed", error);
 			},
 		);
 		this.cleanupTimer.start();
+	}
+
+	/** Public so tests can drive one reconciliation with a pinned clock instead of waiting on the timer. */
+	runReaperTick(
+		now: number,
+		config: { inactivityTimeout: () => number; isBusy?: (sessionId: string) => boolean },
+		releaseSession: (sessionId: string, reason: string, shouldRelease?: (session: { lastActivity: number }) => boolean) => Promise<unknown>,
+	): void {
+		const sessions = this.store.values();
+		// An empty store has neither inactive sessions nor stale reservations;
+		// only the terminated-history sweep below still has work to do.
+		if (sessions.length > 0) {
+			// Read the timeout per tick so a runtime settings change applies without
+			// restarting the reaper (`cleanupInterval` still needs a restart — it is
+			// the timer period itself).
+			const timeout = config.inactivityTimeout();
+			const inactiveIds: string[] = [];
+			for (const session of sessions) {
+				// `creating` sessions are governed by the reservation deadline below;
+				// `ending` sessions already have a release in flight.
+				if (session.state !== "active") continue;
+
+				// An in-flight seek/restart owns the session clock — it either
+				// completes (refreshing activity) or fails without side effects.
+				if (this.seeker.isSessionSeeking(session.id)) continue;
+
+				// A long segment wait (up to ~33 s) counts as activity even though it
+				// does not touch the clock while blocked.
+				if (config.isBusy?.(session.id)) continue;
+
+				if (now - session.lastActivity > timeout) inactiveIds.push(session.id);
+			}
+
+			if (inactiveIds.length > 0) {
+				detach(
+					(async () => {
+						try {
+							await mapConcurrent(inactiveIds, systemResourcesService.getHeavySubprocessConcurrency(), (id) =>
+								// Re-check freshness atomically at claim time: a heartbeat that arrived
+								// after this tick must cancel the release.
+								releaseSession(id, "inactivity-timeout", (session) => Date.now() - session.lastActivity > timeout),
+							);
+						} catch {
+							// releaseSession owns its error reporting; reaping must keep running.
+						}
+					})(),
+				);
+			}
+
+			// A `creating` session past the deadline with no process is stuck. Do NOT
+			// also require `reservations.isPending(id)`: a start failure releases the
+			// reservation while leaving the entity, so the session became invisible
+			// to both reaper branches and leaked until process restart.
+			const deadlineMs = systemResourcesService.scaledTimeoutMs(RESERVATION_DEADLINE_MS);
+			const candidates = this.store.findStaleReservations(now, deadlineMs).filter((id) => !this.store.isAttached(id));
+			if (candidates.length > 0) {
+				detach(
+					(async () => {
+						try {
+							// A queued stream-init job (heavy-subprocess concurrency is 1-2) can
+							// outlive the deadline under load — releasing then makes startSession 404.
+							const operationIds = candidates
+								.map((id) => this.store.get(id)?.operationId)
+								.filter((operationId): operationId is string => operationId !== undefined);
+							const activeOperations = await workerJobRepository.findActiveOperations(operationIds);
+							const staleIds = candidates.filter((id) => {
+								const operationId = this.store.get(id)?.operationId;
+
+								return !(operationId && activeOperations.has(operationId));
+							});
+
+							if (staleIds.length === 0) return;
+
+							this.logger.warn("Releasing session reservations stuck without a running process", { sessionIds: staleIds });
+							await mapConcurrent(staleIds, systemResourcesService.getHeavySubprocessConcurrency(), (id) =>
+								releaseSession(id, "reservation-deadline"),
+							);
+						} catch {
+							// releaseSession owns its error reporting; reaping must keep running.
+						}
+					})(),
+				);
+			}
+		}
+
+		// The terminated map only shrinks: sweep it once a minute at most, not
+		// every tick of the inactivity timer.
+		if (now - this.lastTerminationAt >= MINUTE) this.store.cleanupTerminatedSessions(5 * MINUTE);
 	}
 
 	async finalizeRelease(
@@ -199,6 +213,7 @@ export class SessionReaper {
 			this.implicitSeek.invalidate(sessionId);
 			if (session) {
 				this.store.storeTerminated(sessionId, { mediaFileId: session.mediaFileId, profileId: session.profileId }, reason);
+				this.lastTerminationAt = Date.now();
 				// Lifecycle "ended" mirrors "started" (first successful process attach).
 				if (session.generation > 0) {
 					try {

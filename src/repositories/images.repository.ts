@@ -50,20 +50,35 @@ const IMAGE_FILE_CACHE_MAX_ENTRIES = 5000;
 
 const images = defineTableAccess("images", { primaryKeyColumn: "id" });
 
-const fileReadCache = new MemoryCache<{ localPath: string; contentType: string }>({
+export interface ImageFileRead {
+	localPath: string;
+	contentType: string;
+	width: number | null;
+	height: number | null;
+}
+
+const fileReadCache = new MemoryCache<ImageFileRead>({
 	ttlMs: IMAGE_FILE_CACHE_TTL_MS,
 	maxSize: IMAGE_FILE_CACHE_MAX_ENTRIES,
 	name: "image-file-read",
 });
 
 const overrides = {
-	async findForFileRead(imageId: string): Promise<{ localPath: string; contentType: string } | undefined> {
+	async findForFileRead(imageId: string): Promise<ImageFileRead | undefined> {
 		const cached = fileReadCache.get(imageId);
 		if (cached) return cached;
 
-		const result = await images.findById({ primaryId: imageId, fields: parseFields({ fields: "localPath,contentType" }) });
+		const result = await images.findById({
+			primaryId: imageId,
+			fields: parseFields({ fields: "localPath,contentType,width,height" }),
+		});
 		if (result?.localPath && result.contentType) {
-			const entry = { localPath: result.localPath, contentType: result.contentType };
+			const entry: ImageFileRead = {
+				localPath: result.localPath,
+				contentType: result.contentType,
+				width: result.width,
+				height: result.height,
+			};
 			fileReadCache.set(imageId, entry);
 
 			return entry;
@@ -149,6 +164,8 @@ const overrides = {
 		values: { width?: number | null; height?: number | null; fileSize?: number | null } = {},
 	) {
 		await images.update({ primaryId: imageId, values: { optimizationVersion: currentVersion, ...values } });
+		// The optimizer rewrites the file in place and may change its dimensions.
+		fileReadCache.delete(imageId);
 	},
 
 	async findAllImageStorageIdentifiers(tx?: DatabaseTransaction): Promise<{ localPaths: Set<string>; imageIds: Set<string> }> {
@@ -299,7 +316,8 @@ const overrides = {
 		// The auth hot path caches the profile for a few seconds; drop it only after the commit
 		// so a concurrent read cannot repopulate the cache with the old avatar.
 		profilesRepository.invalidateCached(profileId);
-		// Same for the replaced avatar file: it is forgotten only once the deletion has committed.
+		// Same for the upserted row and the replaced avatar file: both are forgotten only once the commit is done.
+		fileReadCache.delete(replaced.imageId);
 		if (staleImageId) fileReadCache.delete(staleImageId);
 
 		return replaced;
@@ -347,21 +365,22 @@ async function replaceOwnerImage<TOwner>(
 	loadOwner: (tx: DatabaseTransaction) => Promise<TOwner>,
 	applyImage: (owner: TOwner, persisted: typeof schema.images.$inferSelect, tx: DatabaseTransaction) => Promise<string[]>,
 ): Promise<void> {
-	const previousImageIds = await databaseFactory.transaction(
+	const { persistedId, staleImageIds } = await databaseFactory.transaction(
 		async (tx) => {
 			const owner = await loadOwner(tx);
 			const persisted = await upsertImage(image, tx);
-			const staleImageIds = await applyImage(owner, persisted, tx);
-			for (const staleImageId of staleImageIds) {
+			const appliedStaleImageIds = await applyImage(owner, persisted, tx);
+			for (const staleImageId of appliedStaleImageIds) {
 				if (staleImageId !== persisted.id) await deleteImageIfUnreferenced(staleImageId, tx);
 			}
 
-			return staleImageIds;
+			return { persistedId: persisted.id, staleImageIds: appliedStaleImageIds };
 		},
 		{ immediate: true },
 	);
-	// Dropped after the commit: a read inside the transaction would cache the row that is about to be deleted.
-	for (const imageId of previousImageIds) fileReadCache.delete(imageId);
+	// Dropped after the commit: a read inside the transaction would cache the row that is about to be deleted or updated.
+	fileReadCache.delete(persistedId);
+	for (const imageId of staleImageIds) fileReadCache.delete(imageId);
 }
 
 /**

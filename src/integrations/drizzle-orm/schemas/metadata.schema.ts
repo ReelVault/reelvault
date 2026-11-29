@@ -69,12 +69,10 @@ export const metadata = sqliteTable(
 	},
 	(t) => [
 		uniqueIndex("metadata_unique").on(t.title, t.type, t.releaseDate),
-		index("metadata_type_created_idx").on(t.type, t.createdAt),
 		uniqueIndex("metadata_stable_key_idx").on(t.stableKey),
 		index("metadata_created_id_idx").on(t.createdAt, t.id),
 		index("metadata_popularity_created_idx").on(t.popularity, t.createdAt),
 		index("metadata_type_popularity_created_idx").on(t.type, t.popularity, t.createdAt),
-		index("metadata_type_title_idx").on(t.type, t.title),
 		// Typed browse with sortBy=sortTitle previously had no matching index at all
 		// (the unfiltered expression index cannot serve a `type` filter).
 		index("metadata_type_sort_title_nocase_id_idx").on(t.type, sql`COALESCE(${t.sortTitle}, ${t.title}) COLLATE NOCASE`, t.id),

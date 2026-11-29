@@ -1,15 +1,17 @@
 import type { ImageQuery } from "@reelvault/sdk/common";
 import { file as bunFile } from "bun";
-import { imageRepository } from "@/repositories/images.repository";
+import { serverConfig } from "@/config/server/server.config";
+import { type ImageFileRead, imageRepository } from "@/repositories/images.repository";
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { deleteFile, fileExists } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
+import { parseImageRequest } from "./cache/image-request.parser";
 import { imageOptimizationService, type OptimizedImage } from "./image-optimization.service";
 import { invalidateImageVariants } from "./image-variant.cache";
 
 interface ServiceDependencies {
-	findForFileRead: (imageId: string) => Promise<{ localPath: string; contentType: string } | undefined>;
+	findForFileRead: (imageId: string) => Promise<ImageFileRead | undefined>;
 	deleteAndReturn: (imageId: string) => Promise<{ localPath: string } | undefined>;
 	fileExists: (path: string) => Promise<boolean>;
 	deleteFile: (path: string) => Promise<boolean>;
@@ -35,7 +37,9 @@ export class ImagesService {
 		this.dependencies = dependencies;
 	}
 
-	async getById(imageId: string): Promise<{ file: ReturnType<typeof bunFile>; localPath: string; contentType: string }> {
+	async getById(
+		imageId: string,
+	): Promise<{ file: ReturnType<typeof bunFile>; localPath: string; contentType: string; width: number | null; height: number | null }> {
 		return await runSafely(this, "getById", async () => {
 			const image = await this.dependencies.findForFileRead(imageId);
 			assertFound(image, "Image", imageId);
@@ -43,14 +47,15 @@ export class ImagesService {
 			if (!(await this.dependencies.fileExists(image.localPath)))
 				throw new DomainError("not_found", `Image file not found: ${imageId}`, { code: "images.not_found" });
 
-			return { file, localPath: image.localPath, contentType: image.contentType };
+			return { file, localPath: image.localPath, contentType: image.contentType, width: image.width, height: image.height };
 		});
 	}
 
 	async getOptimizedById(imageId: string, request: ImageQuery, signal?: AbortSignal) {
 		return await runSafely(this, "getOptimizedById", async () => {
 			const image = await this.getById(imageId);
-			if (request.width === undefined && request.height === undefined && request.quality === undefined) {
+			const noQuery = request.width === undefined && request.height === undefined && request.quality === undefined;
+			if (noQuery || isUnchangedWebpWidth(image, request)) {
 				return { file: image.file, contentType: image.contentType, options: null };
 			}
 
@@ -77,6 +82,18 @@ export class ImagesService {
 			return { success: true };
 		});
 	}
+}
+
+/**
+ * A WebP source requested at or above its own width leaves the pixels untouched:
+ * `withoutEnlargement` keeps the source size and a width-only request keeps the aspect ratio.
+ * The original bytes are already WebP, so re-encoding would only burn CPU and add a cache variant.
+ */
+function isUnchangedWebpWidth(image: { contentType: string; width: number | null }, request: ImageQuery): boolean {
+	if (request.width === undefined || request.height !== undefined || request.quality !== undefined) return false;
+	if (image.contentType !== "image/webp" || image.width === null) return false;
+
+	return parseImageRequest(request, serverConfig.images).width >= image.width;
 }
 
 export const imagesService = new ImagesService();

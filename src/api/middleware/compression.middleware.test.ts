@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import Elysia from "elysia";
+import { FAST_GZIP_MAX_BYTES } from "@/utils/compression.utils";
 import { compressionMiddleware } from "./compression.middleware";
 
 test("compresses large JSON responses with brotli when it is accepted", async () => {
-	const items = Array.from({ length: 100 }, (_, i) => ({ id: i, name: `Item ${i}` }));
+	const items = Array.from({ length: 200 }, (_, i) => ({ id: i, payload: `Item ${i} `.repeat(100) }));
 	const app = new Elysia().use(compressionMiddleware).get("/large-json", () => ({ items }));
 
 	const res = await app.handle(
@@ -20,6 +21,23 @@ test("compresses large JSON responses with brotli when it is accepted", async ()
 
 	const arrayBuffer = await res.arrayBuffer();
 	expect(JSON.parse(brotliDecompressSync(Buffer.from(arrayBuffer)).toString("utf-8"))).toEqual({ items });
+});
+
+test("prefers gzip for small JSON even when a browser offers br, and advertises it", async () => {
+	const items = Array.from({ length: 100 }, (_, i) => ({ id: i, name: `Item ${i}` }));
+	const app = new Elysia().use(compressionMiddleware).get("/small-json", () => ({ items }));
+
+	const res = await app.handle(
+		new Request("http://localhost/small-json", {
+			headers: { "accept-encoding": "gzip, deflate, br" },
+		}),
+	);
+
+	expect(res.status).toBe(200);
+	expect(res.headers.get("content-encoding")).toBe("gzip");
+	const arrayBuffer = await res.arrayBuffer();
+	expect(arrayBuffer.byteLength).toBeLessThan(FAST_GZIP_MAX_BYTES);
+	expect(JSON.parse(gunzipSync(Buffer.from(arrayBuffer)).toString("utf-8"))).toEqual({ items });
 });
 
 test("compresses large text responses with gzip when br is not accepted", async () => {

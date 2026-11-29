@@ -102,4 +102,30 @@ describe("imageRepository poster presence", () => {
 
 		expect(storedHasPoster("m-1")).toBe(1);
 	});
+
+	test("findForFileRead returns dimensions and refreshes them after optimization", async () => {
+		const id = "image-dimensions";
+		await db
+			.client()
+			.insert(schema.images)
+			.values({
+				id,
+				stableKey: `stable-${id}`,
+				localPath: "/images/dimensions.webp",
+				contentType: "image/webp",
+				width: 1000,
+				height: 1500,
+			});
+
+		expect(await imageRepository.findForFileRead(id)).toMatchObject({
+			localPath: "/images/dimensions.webp",
+			contentType: "image/webp",
+			width: 1000,
+			height: 1500,
+		});
+
+		await imageRepository.markImageOptimizationVersion(id, 2, { width: 640, height: 960, fileSize: 12_345 });
+
+		expect(await imageRepository.findForFileRead(id)).toMatchObject({ width: 640, height: 960 });
+	});
 });

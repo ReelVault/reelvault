@@ -2,8 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { HOUR } from "@/config/server/server.constants";
+import { HOUR, MINUTE } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { librariesRepository } from "@/repositories/libraries.repository";
 import { workerOperationRepository } from "@/repositories/worker-operation.repository";
 import { serverRescueService } from "@/system/server-rescue.service";
 import { removeTreeSync } from "@/utils/directory.utils";
@@ -449,6 +450,68 @@ describe("LibraryWatcherService periodic library rescan", () => {
 		try {
 			await expect(service.runScheduledScanIfDue()).resolves.toBeUndefined();
 			expect(libraryScanCalls).toEqual([]);
+		} finally {
+			cleanup();
+		}
+	});
+});
+
+describe("LibraryWatcherService periodic reconcile", () => {
+	function countReconciles(): () => number {
+		let calls = 0;
+		const original = librariesRepository.findActiveLibraryPaths.bind(librariesRepository);
+		stubs.push(
+			stubMethod(librariesRepository, "findActiveLibraryPaths", () => {
+				calls++;
+
+				return original();
+			}),
+		);
+
+		return () => calls;
+	}
+
+	test("a healthy watcher set gets no reconcile on steady-state ticks", async () => {
+		const tempDir = mkdtempSync(join(tmpdir(), "rv-test-watcher-reconcile-"));
+		const { service, cleanup } = createHarness();
+		const getReconcileCount = countReconciles();
+		await addLibraryPath("path-ok", "lib-1", tempDir);
+
+		try {
+			await service.syncWatchers();
+			expect(service.getUnwatchablePaths()).toEqual([]);
+			const baseline = getReconcileCount();
+
+			await service.runReconcileTick();
+			await service.runReconcileTick();
+
+			expect(getReconcileCount()).toBe(baseline);
+		} finally {
+			removeTreeSync(tempDir);
+			cleanup();
+		}
+	});
+
+	test("a failed mount is retried after the five-minute gate", async () => {
+		const { service, clock, cleanup } = createHarness();
+		const getReconcileCount = countReconciles();
+		await addLibraryPath("path-gone", "lib-1", resolve("/non/existent/rv-watcher-retry"));
+
+		try {
+			await service.syncWatchers();
+			expect(service.getUnwatchablePaths()).toHaveLength(1);
+			const baseline = getReconcileCount();
+
+			await service.runReconcileTick();
+			expect(getReconcileCount()).toBe(baseline + 1);
+
+			await clock.advance(4 * MINUTE);
+			await service.runReconcileTick();
+			expect(getReconcileCount()).toBe(baseline + 1);
+
+			await clock.advance(MINUTE + 1);
+			await service.runReconcileTick();
+			expect(getReconcileCount()).toBe(baseline + 2);
 		} finally {
 			cleanup();
 		}

@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "2a50da62-4047-481a-a335-390f44bfc5e6",
+	"id": "262741ba-76d8-425b-afe8-6be32f901f72",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -9171,34 +9171,6 @@
 				{
 					"value": "created_at",
 					"isExpression": false
-				}
-			],
-			"isUnique": false,
-			"where": null,
-			"origin": "manual",
-			"name": "media_files_created_at_idx",
-			"entityType": "indexes",
-			"table": "media_files"
-		},
-		{
-			"columns": [
-				{
-					"value": "file_name",
-					"isExpression": false
-				}
-			],
-			"isUnique": false,
-			"where": null,
-			"origin": "manual",
-			"name": "media_files_file_name_idx",
-			"entityType": "indexes",
-			"table": "media_files"
-		},
-		{
-			"columns": [
-				{
-					"value": "created_at",
-					"isExpression": false
 				},
 				{
 					"value": "id",
@@ -9429,24 +9401,6 @@
 		{
 			"columns": [
 				{
-					"value": "type",
-					"isExpression": false
-				},
-				{
-					"value": "created_at",
-					"isExpression": false
-				}
-			],
-			"isUnique": false,
-			"where": null,
-			"origin": "manual",
-			"name": "metadata_type_created_idx",
-			"entityType": "indexes",
-			"table": "metadata"
-		},
-		{
-			"columns": [
-				{
 					"value": "stable_key",
 					"isExpression": false
 				}
@@ -9513,24 +9467,6 @@
 			"where": null,
 			"origin": "manual",
 			"name": "metadata_type_popularity_created_idx",
-			"entityType": "indexes",
-			"table": "metadata"
-		},
-		{
-			"columns": [
-				{
-					"value": "type",
-					"isExpression": false
-				},
-				{
-					"value": "title",
-					"isExpression": false
-				}
-			],
-			"isUnique": false,
-			"where": null,
-			"origin": "manual",
-			"name": "metadata_type_title_idx",
 			"entityType": "indexes",
 			"table": "metadata"
 		},
@@ -10239,20 +10175,6 @@
 		{
 			"columns": [
 				{
-					"value": "name",
-					"isExpression": false
-				}
-			],
-			"isUnique": false,
-			"where": null,
-			"origin": "manual",
-			"name": "people_name_idx",
-			"entityType": "indexes",
-			"table": "people"
-		},
-		{
-			"columns": [
-				{
 					"value": "popularity",
 					"isExpression": false
 				}
@@ -10813,20 +10735,6 @@
 			"where": "\"subtitles\".\"type\" = 'embedded'",
 			"origin": "manual",
 			"name": "subtitles_embedded_unique",
-			"entityType": "indexes",
-			"table": "subtitles"
-		},
-		{
-			"columns": [
-				{
-					"value": "media_file_id",
-					"isExpression": false
-				}
-			],
-			"isUnique": false,
-			"where": null,
-			"origin": "manual",
-			"name": "subtitles_media_file_idx",
 			"entityType": "indexes",
 			"table": "subtitles"
 		},

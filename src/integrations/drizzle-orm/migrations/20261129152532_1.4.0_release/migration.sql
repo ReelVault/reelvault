@@ -86,6 +86,12 @@ INSERT INTO `__new_libraries`(`id`, `name`, `type`, `metadata_storage_mode`, `si
 DROP TABLE `libraries`;--> statement-breakpoint
 ALTER TABLE `__new_libraries` RENAME TO `libraries`;--> statement-breakpoint
 PRAGMA foreign_keys=ON;--> statement-breakpoint
+DROP INDEX IF EXISTS `media_files_created_at_idx`;--> statement-breakpoint
+DROP INDEX IF EXISTS `media_files_file_name_idx`;--> statement-breakpoint
+DROP INDEX IF EXISTS `metadata_type_created_idx`;--> statement-breakpoint
+DROP INDEX IF EXISTS `metadata_type_title_idx`;--> statement-breakpoint
+DROP INDEX IF EXISTS `subtitles_media_file_idx`;--> statement-breakpoint
+DROP INDEX IF EXISTS `people_name_idx`;--> statement-breakpoint
 CREATE UNIQUE INDEX `libraries_unique` ON `libraries` (`name`,`type`);--> statement-breakpoint
 CREATE INDEX `media_chapters_media_file_start_idx` ON `media_chapters` (`media_file_id`,`start_seconds`);--> statement-breakpoint
 CREATE INDEX `media_chapters_media_file_index_idx` ON `media_chapters` (`media_file_id`,`chapter_index`);--> statement-breakpoint

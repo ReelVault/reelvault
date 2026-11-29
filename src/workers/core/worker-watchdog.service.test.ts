@@ -12,11 +12,17 @@ const WORKER_ID = "watchdog-test";
 const HOUR_MS = 60 * 60 * 1000;
 
 const activeJobIds: string[] = [];
+let runningJobs = 0;
 
 function installRuntime(getActiveJobIds: () => string[] = () => [...activeJobIds]): void {
 	setWorkerRuntime(
 		createMockWorkerRuntime({
-			pool: { getActiveJobIds },
+			pool: {
+				get totalRunningCount() {
+					return runningJobs;
+				},
+				getActiveJobIds,
+			},
 		}),
 	);
 }
@@ -48,14 +54,20 @@ async function seedOrphanedJobs(ids: string[]): Promise<void> {
 beforeEach(() => {
 	installRuntime();
 	activeJobIds.length = 0;
+	runningJobs = 0;
 });
 
-function createWatchdog(lastPollAt: number, callbacks: { stall?: () => void; escalated?: () => void } = {}): WorkerWatchdogService {
+function createWatchdog(
+	lastPollAt: number,
+	callbacks: { stall?: () => void; escalated?: () => void } = {},
+	options: { pollInFlight?: boolean } = {},
+): WorkerWatchdogService {
 	const watchdog = new WorkerWatchdogService();
 	watchdog.registerPolling({
 		getLastPollAt: () => lastPollAt,
 		onStallDetected: () => callbacks.stall?.(),
 		onEscalated: () => callbacks.escalated?.(),
+		isPollInFlight: () => options.pollInFlight === true,
 	});
 
 	return watchdog;
@@ -78,7 +90,38 @@ describe("WorkerWatchdogService.checkHealth", () => {
 		expect(watchdog.getState().consecutiveFailures).toBe(0);
 	});
 
-	test("stalled polling nudges the poller and escalates after three consecutive stalls", () => {
+	test("an idle watchdog leaves the stall streak untouched", () => {
+		const stalls: number[] = [];
+		const watchdog = createWatchdog(Date.now() - 120_000, { stall: () => stalls.push(1) });
+
+		checkHealth(watchdog);
+		checkHealth(watchdog);
+
+		expect(stalls).toHaveLength(0);
+		expect(watchdog.getState().consecutiveFailures).toBe(0);
+	});
+
+	test("a poll in flight still escalates a stall with no running job", () => {
+		let escalations = 0;
+		const watchdog = createWatchdog(
+			Date.now() - 120_000,
+			{
+				escalated: () => {
+					escalations += 1;
+				},
+			},
+			{ pollInFlight: true },
+		);
+
+		checkHealth(watchdog);
+		checkHealth(watchdog);
+		checkHealth(watchdog);
+
+		expect(escalations).toBe(1);
+	});
+
+	test("a stalled running job nudges the poller and escalates after three consecutive stalls", () => {
+		runningJobs = 1;
 		const stalls: number[] = [];
 		let escalations = 0;
 		// Last poll far beyond any scaled threshold (≤ 2 × 15 s).
@@ -103,6 +146,7 @@ describe("WorkerWatchdogService.checkHealth", () => {
 	});
 
 	test("a recovered poll resets the streak, so escalation needs 3 fresh stalls", () => {
+		runningJobs = 1;
 		let lastPollAt = Date.now() - 120_000;
 		const watchdog = new WorkerWatchdogService();
 		watchdog.registerPolling({
@@ -196,5 +240,6 @@ describe("WorkerWatchdogService.recoverOrphaned", () => {
 afterEach(() => {
 	setSystemTime();
 	activeJobIds.length = 0;
+	runningJobs = 0;
 	restoreWorkerRuntime();
 });

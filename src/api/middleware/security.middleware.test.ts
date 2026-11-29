@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import Elysia from "elysia";
 import { env } from "@/config/env.config";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
+import { DomainError } from "@/utils/domain.errors";
+import { domainErrorsMiddleware } from "./domain-errors.middleware";
 import { responseCacheMiddleware } from "./response-cache.middleware";
 import { securityHeadersMiddleware } from "./security.middleware";
 
@@ -15,6 +17,43 @@ test("securityHeadersMiddleware sets default security headers", async () => {
 	expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
 	expect(res.headers.get("X-Frame-Options")).toBe("DENY");
 	expect(res.headers.get("Cache-Control")).toBe("no-store");
+});
+
+test("error responses carry the same security headers as a successful response", async () => {
+	const app = new Elysia()
+		.use(domainErrorsMiddleware)
+		.use(securityHeadersMiddleware)
+		.get("/probe", ({ query }) => {
+			if (query.case === "bad") throw new DomainError("validation", "Invalid input");
+			if (query.case === "broken") throw new Error("boom");
+
+			return { ok: true };
+		});
+
+	const [ok, badRequest, notFound, serverError] = await Promise.all([
+		app.handle(new Request("http://localhost/probe")),
+		app.handle(new Request("http://localhost/probe?case=bad")),
+		app.handle(new Request("http://localhost/missing")),
+		app.handle(new Request("http://localhost/probe?case=broken")),
+	]);
+
+	expect([ok.status, badRequest.status, notFound.status, serverError.status]).toEqual([200, 400, 404, 500]);
+
+	const guardedHeaders = [
+		"X-Content-Type-Options",
+		"X-Frame-Options",
+		"Content-Security-Policy",
+		"Referrer-Policy",
+		"Permissions-Policy",
+		"Cache-Control",
+	] as const;
+	const fromOk = guardedHeaders.map((header) => ok.headers.get(header));
+	for (const error of [badRequest, notFound, serverError]) {
+		expect(guardedHeaders.map((header) => error.headers.get(header))).toEqual(fromOk);
+	}
+	expect(badRequest.headers.get("X-Content-Type-Options")).toBe("nosniff");
+	expect(notFound.headers.get("X-Frame-Options")).toBe("DENY");
+	expect(serverError.headers.get("Cache-Control")).toBe("no-store");
 });
 
 test("securityHeadersMiddleware lets the host website frame plugin UI assets", async () => {

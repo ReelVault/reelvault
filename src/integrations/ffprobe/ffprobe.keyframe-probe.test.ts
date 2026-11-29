@@ -78,11 +78,13 @@ describe("findKeyframeBefore", () => {
 		expect(await findKeyframeBefore("/media/no-keyframe.mkv", 99.5)).toBeNull();
 	});
 
-	it("reuses one probe for nearby scrub targets in the same bucket", async () => {
+	it("reuses one probe across an 8 second bucket while keeping each target exact", async () => {
 		const create = spyOn(ffProbeService, "create").mockImplementation(() => probeOf([packet("98.0", "K__"), packet("101.5", "K__")]));
 
-		expect(await findKeyframeBefore("/media/bucket.mkv", 100.1)).toBe(98);
-		expect(await findKeyframeBefore("/media/bucket.mkv", 100.8)).toBe(98);
+		// Both targets fall in the [96, 104) bucket, but the earlier one must not
+		// receive the later target's keyframe.
+		expect(await findKeyframeBefore("/media/wide-bucket.mkv", 100.1)).toBe(98);
+		expect(await findKeyframeBefore("/media/wide-bucket.mkv", 103.8)).toBe(101.5);
 		expect(create).toHaveBeenCalledTimes(1);
 	});
 

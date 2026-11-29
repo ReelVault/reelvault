@@ -3,7 +3,15 @@ import { MetadataFiltersSchema, type MetadataResolutionFilter, MetadataSortingSc
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { buildWhereConditions } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { checkQueryMapCompleteness } from "../../tests/helpers/filter-map.helper";
-import { insertLibraries, insertMediaFiles, insertMetadata, insertMovies } from "../../tests/helpers/rows.fixture";
+import {
+	insertLibraries,
+	insertMediaFiles,
+	insertMetadata,
+	insertMovies,
+	insertPlaybackProgress,
+	insertProfiles,
+	insertUsers,
+} from "../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
 import { type MetadataRepositoryFilters, metadataQueryMap } from "./metadata-filters.utils";
 
@@ -201,5 +209,121 @@ describe("metadata stream filters", () => {
 
 		expect(await titleIdsFor({ resolution: "480p", hasPoster: true })).toEqual(["m-multi"]);
 		expect(await titleIdsFor({ audioLanguage: "en", hasPoster: true })).toEqual(["m-multi"]);
+	});
+});
+
+const WATCHED_TITLES = [
+	"both",
+	"completed-and-zero",
+	"fileless",
+	"in-progress-only",
+	"no-progress",
+	"other-profile",
+	"watched-only",
+	"zero-position",
+] as const;
+
+/** One completed title, one started title, and the edge cases each status must exclude. */
+async function seedWatchedCatalog(): Promise<void> {
+	const client = db.client();
+	await insertUsers(client, { id: "user-watched", name: "Viewer", email: "viewer@example.com", emailVerified: true });
+	await insertProfiles(client, [
+		{ id: "p1", userId: "user-watched", name: "Ann" },
+		{ id: "p2", userId: "user-watched", name: "Grace" },
+	]);
+	await insertLibraries(client, { id: "lib-watched", name: "Watched", type: "movies" });
+	await insertMetadata(
+		client,
+		WATCHED_TITLES.map((id) => ({
+			id,
+			stableKey: id,
+			title: id,
+			type: "movie",
+			releaseDate: "2020-01-01",
+			hasPoster: false,
+			latestMediaCreatedAt: new Date(1_000_000),
+		})),
+	);
+	await insertMovies(
+		client,
+		WATCHED_TITLES.filter((id) => id !== "fileless").map((id) => ({ id: `movie-${id}`, stableKey: id, metadataId: id })),
+	);
+
+	const linked = WATCHED_TITLES.filter((id) => id !== "fileless");
+	await insertMediaFiles(
+		client,
+		linked.flatMap((id) => {
+			const files = [
+				{
+					id: `f-${id}`,
+					libraryId: "lib-watched",
+					metadataId: id,
+					movieId: `movie-${id}`,
+					fileName: `${id}.mkv`,
+					filePath: `/films/${id}.mkv`,
+				},
+			];
+			if (id === "both") {
+				files.push({
+					id: "f-both-started",
+					libraryId: "lib-watched",
+					metadataId: id,
+					movieId: `movie-${id}`,
+					fileName: "both-started.mkv",
+					filePath: "/films/both-started.mkv",
+				});
+			}
+			if (id === "completed-and-zero") {
+				files.push({
+					id: "f-completed-and-zero-started",
+					libraryId: "lib-watched",
+					metadataId: id,
+					movieId: `movie-${id}`,
+					fileName: "completed-and-zero-started.mkv",
+					filePath: "/films/completed-and-zero-started.mkv",
+				});
+			}
+			return files;
+		}),
+	);
+
+	await insertPlaybackProgress(client, [
+		{ profileId: "p1", mediaFileId: "f-both", position: 100, duration: 100, completed: true },
+		{ profileId: "p1", mediaFileId: "f-both-started", position: 40, duration: 100, completed: false },
+		{ profileId: "p1", mediaFileId: "f-completed-and-zero", position: 100, duration: 100, completed: true },
+		{ profileId: "p1", mediaFileId: "f-completed-and-zero-started", position: 0, duration: 100, completed: false },
+		{ profileId: "p1", mediaFileId: "f-in-progress-only", position: 30, duration: 100, completed: false },
+		{ profileId: "p1", mediaFileId: "f-zero-position", position: 0, duration: 100, completed: false },
+		{ profileId: "p1", mediaFileId: "f-watched-only", position: 100, duration: 100, completed: true },
+		{ profileId: "p2", mediaFileId: "f-other-profile", position: 100, duration: 100, completed: true },
+	]);
+}
+
+describe("watched status filter", () => {
+	test("watched returns titles with a completed file", async () => {
+		await seedWatchedCatalog();
+
+		expect(await titleIdsFor({ watchedStatus: { profileId: "p1", status: "watched" } })).toEqual([
+			"both",
+			"completed-and-zero",
+			"watched-only",
+		]);
+	});
+
+	test("in_progress returns titles with a started but unfinished file", async () => {
+		await seedWatchedCatalog();
+
+		expect(await titleIdsFor({ watchedStatus: { profileId: "p1", status: "in_progress" } })).toEqual(["both", "in-progress-only"]);
+	});
+
+	test("unwatched returns titles without progress for the viewer profile", async () => {
+		await seedWatchedCatalog();
+
+		// zero-position has a progress row for p1, so it is not unwatched.
+		expect(await titleIdsFor({ watchedStatus: { profileId: "p1", status: "unwatched" } })).toEqual([
+			"fileless",
+			"no-progress",
+			"other-profile",
+		]);
 	});
 });

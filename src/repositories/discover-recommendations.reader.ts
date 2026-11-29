@@ -18,6 +18,7 @@ import {
 	recommendationFeatureKey,
 } from "@/utils/recommendation-feature.utils";
 import { isNotNullish } from "@/utils/type.utils";
+import { recommendationCensusStore } from "./recommendation-census.store";
 
 const censusLog = createLogger("RecommendationFeatureCensus");
 
@@ -59,6 +60,7 @@ let censusRefresh: Promise<void> | null = null;
 export function markRecommendationFeatureCensusDirty(): void {
 	censusDirty = true;
 	censusRevision += 1;
+	recommendationCensusStore.markDirty();
 }
 
 /** The in-flight refresh, if any, so a caller can await it without starting one. */
@@ -69,6 +71,7 @@ export function peekRecommendationCensusRefresh(): Promise<void> | null {
 /** Hard-clears the census and retires the generation its vectors were built with; crew weights stay. */
 export function clearRecommendationFeatureCensus(): void {
 	featureStatsCache.clear();
+	recommendationCensusStore.clear();
 	censusDirty = false;
 	censusGeneration += 1;
 }
@@ -79,9 +82,17 @@ export function clearRecommendationFeatureStats(): void {
 	roleWeightsCache.clear();
 }
 
+/** Persists a completed census without putting a second copy in memory. */
+function persistCensus(stats: RecommendationFeatureStats): void {
+	detachCatching(recommendationCensusStore.save(stats, Date.now()), (error) => {
+		censusLog.warn("Failed to persist recommendation census", { err: error });
+	});
+}
+
 /**
  * Serves the cached census immediately. A dirty cache triggers one single-flight
- * background refresh; an empty cache is read synchronously, as before.
+ * background refresh; a cold cache reads the persisted snapshot first and only
+ * builds synchronously when no usable snapshot exists.
  */
 export function findRecommendationCensus(): RecommendationCensus {
 	const cached = featureStatsCache.get("stats");
@@ -91,10 +102,24 @@ export function findRecommendationCensus(): RecommendationCensus {
 		return cached;
 	}
 
-	censusDirty = false;
+	const persisted = recommendationCensusStore.load();
 	censusGeneration += 1;
-	const snapshot: RecommendationCensus = { stats: readRecommendationFeatureStats(), generation: censusGeneration };
+	if (persisted) {
+		const snapshot: RecommendationCensus = { stats: persisted.stats, generation: censusGeneration };
+		featureStatsCache.set("stats", snapshot);
+		if (persisted.stale || censusDirty) {
+			censusDirty = true;
+			startCensusRefresh();
+		}
+
+		return snapshot;
+	}
+
+	censusDirty = false;
+	const stats = readRecommendationFeatureStats();
+	const snapshot: RecommendationCensus = { stats, generation: censusGeneration };
 	featureStatsCache.set("stats", snapshot);
+	persistCensus(stats);
 
 	return snapshot;
 }
@@ -116,6 +141,7 @@ function startCensusRefresh(): void {
 				const stats = readRecommendationFeatureStats();
 				censusGeneration += 1;
 				featureStatsCache.set("stats", { stats, generation: censusGeneration });
+				persistCensus(stats);
 				if (censusRevision === revisionAtStart) break;
 			}
 		} finally {
@@ -342,6 +368,13 @@ export function findRecommendationFeatureStats(): RecommendationFeatureStats {
 }
 
 interface RawRoleRow {
+	metadataId: string;
+	job: string;
+	n: number;
+}
+
+interface RoleGroup {
+	type: MetadataType;
 	job: string;
 	titles: number;
 	credits: number;
@@ -350,29 +383,52 @@ interface RawRoleRow {
 
 /** Weight of every crew job worth keeping, computed per title type and kept at its best type. */
 function readCrewRoleWeights(client: ReturnType<typeof databaseFactory.getClient>): Map<string, number> {
+	const types = new Map(
+		client
+			.select({ id: schema.metadata.id, type: schema.metadata.type })
+			.from(schema.metadata)
+			.all()
+			.map((row): [string, MetadataType] => [row.id, row.type]),
+	);
+	// Grouping the credits first avoids materializing the joined crew rows once
+	// for the per-type totals and a second time for the per-job totals.
 	const rows = client.all<RawRoleRow>(sql`
-		WITH typed AS (
-			SELECT ${schema.metadata.type} AS type, ${schema.metadataCrew.job} AS job, ${schema.metadataCrew.metadataId} AS metadata_id
-			FROM ${schema.metadataCrew}
-			INNER JOIN ${schema.metadata} ON ${schema.metadata.id} = ${schema.metadataCrew.metadataId}
-		),
-		type_totals AS (
-			SELECT type, COUNT(DISTINCT metadata_id) AS titles FROM typed GROUP BY type
-		)
-		SELECT typed.job AS job,
-			COUNT(DISTINCT typed.metadata_id) AS titles,
-			COUNT(*) AS credits,
-			type_totals.titles AS typeTitles
-		FROM typed
-		INNER JOIN type_totals ON type_totals.type = typed.type
-		GROUP BY typed.type, typed.job
+		SELECT ${schema.metadataCrew.metadataId} AS metadataId,
+			${schema.metadataCrew.job} AS job,
+			COUNT(*) AS n
+		FROM ${schema.metadataCrew}
+		GROUP BY ${schema.metadataCrew.metadataId}, ${schema.metadataCrew.job}
 	`);
-	const weights = new Map<string, number>();
+	const groups = new Map<string, RoleGroup>();
+	const typeTitleIds = new Map<MetadataType, Set<string>>();
 	for (const row of rows) {
-		const weight = crewRoleWeight(row.titles, row.typeTitles, row.credits);
+		const type = types.get(row.metadataId);
+		if (type === undefined) continue;
+
+		let ids = typeTitleIds.get(type);
+		if (ids === undefined) {
+			ids = new Set();
+			typeTitleIds.set(type, ids);
+		}
+		ids.add(row.metadataId);
+
+		const key = `${type}\u0000${row.job}`;
+		let group = groups.get(key);
+		if (group === undefined) {
+			group = { type, job: row.job, titles: 0, credits: 0, typeTitles: 0 };
+			groups.set(key, group);
+		}
+		group.titles += 1;
+		group.credits += row.n;
+	}
+
+	const weights = new Map<string, number>();
+	for (const group of groups.values()) {
+		group.typeTitles = typeTitleIds.get(group.type)?.size ?? 0;
+		const weight = crewRoleWeight(group.titles, group.typeTitles, group.credits);
 		if (weight < RECOMMENDATION_CREDIT_MIN_ROLE_WEIGHT) continue;
 
-		weights.set(row.job, Math.max(weights.get(row.job) ?? 0, weight));
+		weights.set(group.job, Math.max(weights.get(group.job) ?? 0, weight));
 	}
 
 	return weights;
@@ -401,14 +457,17 @@ function readRecommendationFeatureStats(): RecommendationFeatureStats {
 	const roleWeights = findCrewRoleWeights();
 	const rolesJson = JSON.stringify([...roleWeights.keys()]);
 
+	// Genre, keyword and collection junction PKs are (metadata_id, feature_id),
+	// so (feature, metadata) is unique and COUNT(*) is the document frequency.
+	// Cast's PK includes role, so a person can be billed twice on one title.
 	const rows = client.all<RawFeatureStatRow>(sql`
 			SELECT 'genre' AS kind, ${schema.metadataGenres.genreId} AS id,
-				COUNT(DISTINCT ${schema.metadataGenres.metadataId}) AS df
+				COUNT(*) AS df
 			FROM ${schema.metadataGenres}
 			GROUP BY ${schema.metadataGenres.genreId}
 			UNION ALL
 			SELECT 'keyword' AS kind, ${schema.metadataKeywords.keywordId} AS id,
-				COUNT(DISTINCT ${schema.metadataKeywords.metadataId}) AS df
+				COUNT(*) AS df
 			FROM ${schema.metadataKeywords}
 			GROUP BY ${schema.metadataKeywords.keywordId}
 			UNION ALL
@@ -426,7 +485,7 @@ function readRecommendationFeatureStats(): RecommendationFeatureStats {
 			GROUP BY person_id
 			UNION ALL
 			SELECT 'collection' AS kind, ${schema.metadataCollections.collectionId} AS id,
-				COUNT(DISTINCT ${schema.metadataCollections.metadataId}) AS df
+				COUNT(*) AS df
 			FROM ${schema.metadataCollections}
 			GROUP BY ${schema.metadataCollections.collectionId}
 		`);

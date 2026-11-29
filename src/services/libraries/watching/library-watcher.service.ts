@@ -1,3 +1,4 @@
+import { MINUTE } from "@/config/server/server.constants";
 import { createLogger } from "@/utils/logger.utils";
 import { detach } from "@/utils/promise.utils";
 import { handleFsEvent } from "./debounce.watcher";
@@ -10,12 +11,16 @@ import { defaultClock, type LibraryWatcherClock, WATCHER_RECONCILE_INTERVAL_MS }
 export type { WatcherFailureInfo } from "./state.types";
 export type { LibraryWatcherClock } from "./timing.utils";
 
+/** A watcher that failed to arm is retried at most once every five minutes. */
+const FAILURE_RETRY_GATE_MS = 5 * MINUTE;
+
 export class LibraryWatcherService {
 	readonly serviceName = "LibraryWatcherService";
 	readonly logger = createLogger("LibraryWatcherService");
 
 	private readonly state: LibraryWatcherState;
 	private reconcileTimer: ReturnType<typeof setInterval> | null = null;
+	private lastFailureRetryAt = 0;
 
 	constructor(
 		clock: LibraryWatcherClock = defaultClock,
@@ -51,16 +56,30 @@ export class LibraryWatcherService {
 		this.state.isInitialized = true;
 		this.logger.info("Initializing library watcher service...");
 		await this.syncWatchers();
-		// Periodically reconcile so a watcher lost to a transient mount failure or
-		// an fs error is re-armed without waiting for an admin to edit the library,
-		// and fire the periodic whole-library rescan when due.
+		// The periodic tick always runs the due-date library scan. Reconciling the
+		// watcher set is only needed when one failed to arm; library CRUD syncs it
+		// directly on every edit, so a healthy steady state does no full reconcile.
 		if (!this.reconcileTimer) {
 			this.reconcileTimer = setInterval(() => {
-				detach(this.syncWatchers());
-				detach(this.runScheduledScanIfDue());
+				detach(this.runReconcileTick());
 			}, WATCHER_RECONCILE_INTERVAL_MS);
 			this.reconcileTimer.unref();
 		}
+	}
+
+	/** Public so tests can drive the periodic reconcile with a manual clock. */
+	async runReconcileTick(): Promise<void> {
+		await this.runScheduledScanIfDue();
+		if (this.state.failures.size === 0) {
+			this.lastFailureRetryAt = 0;
+
+			return;
+		}
+
+		const now = this.state.clock.now();
+		if (now - this.lastFailureRetryAt < FAILURE_RETRY_GATE_MS) return;
+		this.lastFailureRetryAt = now;
+		await this.syncWatchers();
 	}
 
 	/** Public so tests can drive the periodic rescan with a manual clock. */

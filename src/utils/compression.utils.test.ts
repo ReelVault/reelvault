@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import { serverConfig } from "@/config/server/server.config";
 import { SLOW_CORE_FACTOR } from "@/config/system-resources/budgets.utils";
-import { compressBuffer, negotiateEncoding, resolveBrotliParams } from "./compression.utils";
+import { compressBuffer, FAST_GZIP_MAX_BYTES, negotiateEncoding, resolveBrotliParams } from "./compression.utils";
 
 describe("negotiateEncoding", () => {
 	test("prefers brotli regardless of header order", () => {
@@ -49,6 +49,38 @@ describe("negotiateEncoding", () => {
 	});
 });
 
+describe("size-aware negotiation", () => {
+	test("a browser offering br and gzip gets gzip for small bodies and br for large ones", () => {
+		const browser = "gzip, deflate, br, zstd";
+		expect(negotiateEncoding(browser, 1_024)).toBe("gzip");
+		expect(negotiateEncoding(browser, FAST_GZIP_MAX_BYTES)).toBe("gzip");
+		expect(negotiateEncoding(browser, FAST_GZIP_MAX_BYTES + 1)).toBe("br");
+		expect(negotiateEncoding(browser)).toBe("br");
+	});
+
+	test("a single accepted encoding keeps its encoding at either size", () => {
+		expect(negotiateEncoding("br", 1_024)).toBe("br");
+		expect(negotiateEncoding("gzip", FAST_GZIP_MAX_BYTES + 1)).toBe("gzip");
+		expect(negotiateEncoding("deflate", 1_024)).toBe("deflate");
+	});
+
+	test("q-value refusals keep the same outcome for small bodies", () => {
+		expect(negotiateEncoding("br;q=0, gzip", 1_024)).toBe("gzip");
+		expect(negotiateEncoding("gzip;q=0, br", 1_024)).toBe("br");
+		expect(negotiateEncoding("br;q=0, gzip;q=0", 1_024)).toBe(null);
+	});
+
+	test("memoization keeps the two size classes of one header distinct", () => {
+		const browser = "gzip, deflate, br";
+		for (let index = 0; index < 200; index++) {
+			expect(negotiateEncoding(`x-${index}, gzip`, 1_024)).toBe("gzip");
+			expect(negotiateEncoding(`x-${index}, br`, FAST_GZIP_MAX_BYTES + 1)).toBe("br");
+		}
+		expect(negotiateEncoding(browser, 1_024)).toBe("gzip");
+		expect(negotiateEncoding(browser, FAST_GZIP_MAX_BYTES + 1)).toBe("br");
+	});
+});
+
 describe("resolveBrotliParams", () => {
 	test("uses faster brotli settings on slow cores", () => {
 		expect(resolveBrotliParams(SLOW_CORE_FACTOR - 0.1)).toEqual({ quality: 2, lgwin: 16 });
@@ -75,5 +107,31 @@ describe("compressBuffer", () => {
 	test("deflate output decompresses to the original payload", async () => {
 		const compressed = await compressBuffer(payload, "deflate");
 		expect(inflateSync(compressed).equals(payload)).toBe(true);
+	});
+
+	test("small deflate output keeps the zlib envelope required by Content-Encoding", async () => {
+		const compressed = await compressBuffer(payload, "deflate");
+		expect(compressed[0]).toBe(0x78);
+		expect(compressed[1]).toBe(0x01);
+		expect(inflateSync(compressed).equals(payload)).toBe(true);
+	});
+
+	test("bodies below the sync ceiling round-trip through gzip and deflate", async () => {
+		const nearCeiling = Buffer.from("reelvault sync compression ".repeat(4_700));
+		expect(nearCeiling.byteLength).toBe(126_900);
+
+		const gzipResult = await compressBuffer(nearCeiling, "gzip");
+		const deflateResult = await compressBuffer(nearCeiling, "deflate");
+		expect(gunzipSync(gzipResult).equals(nearCeiling)).toBe(true);
+		expect(inflateSync(deflateResult).equals(nearCeiling)).toBe(true);
+	});
+
+	test("bodies above the sync ceiling still round-trip through the async path", async () => {
+		const aboveCeiling = Buffer.alloc(128 * 1024 + 1, "x");
+
+		const gzipResult = await compressBuffer(aboveCeiling, "gzip");
+		const deflateResult = await compressBuffer(aboveCeiling, "deflate");
+		expect(gunzipSync(gzipResult).equals(aboveCeiling)).toBe(true);
+		expect(inflateSync(deflateResult).equals(aboveCeiling)).toBe(true);
 	});
 });

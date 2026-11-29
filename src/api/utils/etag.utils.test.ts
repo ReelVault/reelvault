@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { brotliDecompressSync } from "node:zlib";
+import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { invalidateProfileResponseBodies, invalidateResponseBodies } from "@/utils/response-body.cache";
 import { withEtagResponse } from "./etag.utils";
 
@@ -75,6 +75,17 @@ describe("withEtagResponse", () => {
 
 		expect(response.headers.get("Content-Encoding")).toBe("br");
 		expect(response.headers.get("Content-Type")).toBe("application/json; charset=utf-8");
+	});
+
+	test("a browser offering br and gzip gets gzip below the fast-gzip ceiling", async () => {
+		const text = "reelvault".repeat(400);
+		const response = await withEtagResponse(makeRequest({ "accept-encoding": "gzip, deflate, br" }), setHeaders(), () =>
+			Promise.resolve({ text }),
+		);
+
+		expect(response.headers.get("Content-Encoding")).toBe("gzip");
+		const body = gunzipSync(new Uint8Array(await response.arrayBuffer())).toString("utf-8");
+		expect(body).toBe(`{"text":"${text}"}`);
 	});
 });
 

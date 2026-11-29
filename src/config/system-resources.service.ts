@@ -14,7 +14,6 @@ import {
 	ioConcurrency,
 	ramScaled,
 	relationQueryConcurrency,
-	SLOW_CORE_FACTOR,
 	softwareTranscodeConcurrency,
 	trickplayConcurrency,
 	workerAutoConcurrency,
@@ -47,6 +46,10 @@ export function scaleTimeoutMsForFactor(baseMs: number, speedFactor: number): nu
 }
 
 const METRICS_TTL_MS = 1500;
+/** A core this slow needs the cheapest WebP effort to stay within its time budget. */
+const VERY_SLOW_CORE_FACTOR = 0.35;
+/** At or above a modern core's speed the default effort is affordable. */
+const MODERN_CORE_FACTOR = 1;
 
 export class SystemResourcesService {
 	private cachedHardwareCores?: number | undefined;
@@ -176,10 +179,14 @@ export class SystemResourcesService {
 		return heavySubprocessConcurrency(this.getMetrics().capacity);
 	}
 
-	/** webp encoder effort: slow cores get faster (bigger) output for the same
-	 * wall-clock time on the inline image-optimization path. */
-	getImageEffort() {
-		return this.getSpeedFactor() < SLOW_CORE_FACTOR ? 4 : 5;
+	/** WebP encoder effort on the inline image-optimization path: the slower the
+	 * core, the cheaper the effort so the same wall-clock budget still holds. */
+	getImageEffort(): 2 | 4 | 5 {
+		const speedFactor = this.getSpeedFactor();
+		if (speedFactor <= VERY_SLOW_CORE_FACTOR) return 2;
+		if (speedFactor < MODERN_CORE_FACTOR) return 4;
+
+		return 5;
 	}
 
 	getWorkerPoolMaxConcurrent(): number {

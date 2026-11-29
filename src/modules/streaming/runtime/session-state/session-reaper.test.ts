@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { spawn } from "bun";
 import { SessionSeeker } from "@/modules/streaming/seeking/session.seeker";
 import { createMockPlaybackDecision } from "@/modules/streaming/streaming.helper";
+import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { SessionReaper } from "./session.reaper";
 import { SessionStore } from "./session.store";
 import { SessionReservationTracker } from "./session-reservation.tracker";
@@ -153,6 +154,64 @@ describe("session reaper", () => {
 			expect(await released.promise).toEqual({ sessionId: "s1", reason: "inactivity-timeout" });
 		} finally {
 			await reaper.shutdown(async () => "released");
+		}
+	});
+});
+
+describe("session reaper idle ticks", () => {
+	const noRelease = async (): Promise<string> => "released";
+
+	test("an empty store skips the inactivity and reservation scans", () => {
+		const { reaper, store } = createReaper();
+		const reservations = stubMethod(store, "findStaleReservations", () => []);
+		let timeoutReads = 0;
+		const config = {
+			inactivityTimeout: () => {
+				timeoutReads++;
+
+				return 60_000;
+			},
+		};
+
+		try {
+			reaper.runReaperTick(Date.now(), config, noRelease);
+
+			expect(timeoutReads).toBe(0);
+			expect(reservations.calls).toHaveLength(0);
+		} finally {
+			reservations.restore();
+		}
+	});
+
+	test("the terminated sweep waits a minute after the last termination", async () => {
+		const { reaper, store } = createReaper();
+		registration(store, "s1");
+		const callbacks = {
+			cancelOperation: async (): Promise<void> => {
+				/* intentionally empty */
+			},
+			onSessionStarted: (): void => {
+				/* intentionally empty */
+			},
+			onSessionEnded: (): void => {
+				/* intentionally empty */
+			},
+		};
+		await reaper.finalizeRelease("s1", "client-stop", { tempRootDir: "/tmp/none" }, callbacks);
+		const terminatedAt = Date.now();
+		const sweeps = stubMethod(store, "cleanupTerminatedSessions", () => {
+			/* intentionally empty */
+		});
+		const config = { inactivityTimeout: () => 60_000 };
+
+		try {
+			reaper.runReaperTick(terminatedAt + 30_000, config, noRelease);
+			expect(sweeps.calls).toHaveLength(0);
+
+			reaper.runReaperTick(terminatedAt + 61_000, config, noRelease);
+			expect(sweeps.calls).toHaveLength(1);
+		} finally {
+			sweeps.restore();
 		}
 	});
 });

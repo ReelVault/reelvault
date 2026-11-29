@@ -47,7 +47,7 @@ export async function buildJsonResponse(options: JsonResponseOptions): Promise<R
 		return notModifiedResponse(headers);
 	}
 
-	const encoding = negotiateEncoding(options.acceptEncoding);
+	const encoding = negotiateEncoding(options.acceptEncoding, Buffer.byteLength(options.body));
 	if (encoding && options.body.length >= serverConfig.compression.minSizeBytes) {
 		let compressed = options.encoded?.get(encoding);
 		if (!compressed) {

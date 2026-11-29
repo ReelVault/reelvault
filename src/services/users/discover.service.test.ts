@@ -188,7 +188,7 @@ describe("DiscoverService snapshot serving", () => {
 		expect((await discoverSnapshotStore.get("profile-1"))?.stale).toBe(true);
 	});
 
-	test("serves a stale snapshot without a second enqueue in the same burst", async () => {
+	test("serves repeated stale reads without a second enqueue in the same burst", async () => {
 		await seedMovie("meta-a", 50);
 		await rate("profile-1", "meta-a", 1);
 		await warmSnapshots();
@@ -199,7 +199,7 @@ describe("DiscoverService snapshot serving", () => {
 		const second = await discoverService.getDiscoverViewWithMeta({ limit: 10 }, "profile-1");
 
 		expect(first.stale).toBe(true);
-		expect(second.stale).toBe(false);
+		expect(second.stale).toBe(true);
 		expect(enqueueCalls).toBe(1);
 	});
 

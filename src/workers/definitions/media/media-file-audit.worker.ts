@@ -32,7 +32,6 @@ export const mediaMatchAuditScanWorker = createWorkerDefinition<Record<string, n
 	"media-match-audit-all",
 	() => serverConfig.workers.definitions.mediaMatchAuditScan,
 	async (context) => await scanMediaMatchAuditTask(toApplicationContext(context)),
-	[{ id: "media-audit-weekly", type: "weekly", dayOfWeek: 0, timeOfDay: "04:30" }],
 );
 
 /**
@@ -47,6 +46,7 @@ export const mediaFileAuditReportWorker = createWorkerDefinition<Record<string, 
 
 		return await buildMediaFileAuditReport();
 	},
+	[{ id: "media-audit-weekly", type: "weekly", dayOfWeek: 0, timeOfDay: "04:30" }],
 );
 
 const mediaFileAuditReportEnqueue = defineWorkerEnqueue<Record<string, never>>(mediaFileAuditReportWorker.id, () => ({

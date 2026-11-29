@@ -6,10 +6,11 @@ import type { FFProbePacket } from "./ffprobe.types";
 const PROBE_WINDOW_SECONDS = 15;
 const PTS_EPSILON = 0.001;
 
-// Scrubbing re-seeks around the same positions. Probe once per 2 s bucket and
+// Scrubbing re-seeks around the same positions. Probe once per 8 s bucket and
 // keep the packet list: every target in that bucket answers from it, and a
 // bucket containing no keyframes is cached as an empty list (a miss is repeatable).
-const KEYFRAME_BUCKET_SECONDS = 2;
+// The exact-target filter below still bounds each answer to its own look-back.
+const KEYFRAME_BUCKET_SECONDS = 8;
 const keyframeCache = new MemoryCache<FFProbePacket[]>({ ttlMs: 30 * 60_000, maxSize: 2000, name: "keyframes" });
 
 /**

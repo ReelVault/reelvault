@@ -1,0 +1,127 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { HOUR } from "@/config/server/server.constants";
+import { MIB } from "@/utils/bytes.utils";
+import type { RecommendationFeatureStats } from "@/utils/recommendation-feature.utils";
+import { RecommendationCensusStore } from "./recommendation-census.store";
+
+const FILE_NAME = "recommendation-census.v1.json";
+const NOW = 1_767_225_600_000;
+
+let directory: string;
+
+function censusStats(): RecommendationFeatureStats {
+	return {
+		totalTitles: 7,
+		documentFrequency: new Map([
+			["genre\u0000drama", 4],
+			["keyword\u0000neo-noir", 2],
+		]),
+		globalMeanRating: 6.75,
+		keywordConcentration: new Map([["keyword\u0000neo-noir", 0.5]]),
+		roleWeights: new Map([
+			["Director", 0.92],
+			["Writer", 0.31],
+		]),
+	};
+}
+
+beforeEach(() => {
+	directory = mkdtempSync(join(tmpdir(), "rv-census-"));
+});
+
+afterEach(() => {
+	rmSync(directory, { recursive: true, force: true });
+});
+
+describe("recommendation census disk store", () => {
+	test("round-trips every census field with literal values across instances", async () => {
+		const stats = censusStats();
+		await new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).save(stats, NOW);
+
+		const loaded = new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).load();
+
+		expect(loaded).toEqual({ stats, generatedAt: NOW, stale: false });
+
+		const file = JSON.parse(readFileSync(join(directory, FILE_NAME), "utf8")) as Record<string, unknown>;
+		expect(file.version).toBe(1);
+		expect(file.documentFrequency).toEqual([
+			["genre\u0000drama", 4],
+			["keyword\u0000neo-noir", 2],
+		]);
+		expect(file.roleWeights).toEqual([
+			["Director", 0.92],
+			["Writer", 0.31],
+		]);
+	});
+
+	test("treats a file written by another version as a miss", () => {
+		const file = {
+			version: 2,
+			generatedAt: NOW,
+			totalTitles: 7,
+			globalMeanRating: 6.75,
+			documentFrequency: [],
+			keywordConcentration: [],
+			roleWeights: [],
+		};
+		writeFileSync(join(directory, FILE_NAME), JSON.stringify(file));
+
+		expect(new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).load()).toBeNull();
+	});
+
+	test("treats corrupt JSON as a miss", () => {
+		writeFileSync(join(directory, FILE_NAME), "{not-json");
+
+		expect(new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).load()).toBeNull();
+	});
+
+	test("refuses to parse a snapshot larger than the byte cap", () => {
+		const path = join(directory, FILE_NAME);
+		writeFileSync(path, "{}");
+		truncateSync(path, 33 * MIB);
+
+		expect(new RecommendationCensusStore({ directory: () => directory, clock: () => NOW }).load()).toBeNull();
+	});
+
+	test("marks a snapshot at the census TTL boundary stale using the injected clock", async () => {
+		const generatedAt = NOW - 2 * HOUR;
+		let now = NOW;
+		const store = new RecommendationCensusStore({ directory: () => directory, clock: () => now });
+		await store.save(censusStats(), generatedAt);
+
+		expect(store.load()?.stale).toBe(true);
+
+		now = generatedAt + HOUR - 1;
+		expect(store.load()?.stale).toBe(false);
+
+		now = generatedAt + HOUR;
+		expect(store.load()?.stale).toBe(true);
+	});
+
+	test("invalidates a fresh snapshot with a dirty marker until the next save", async () => {
+		const store = new RecommendationCensusStore({ directory: () => directory, clock: () => NOW });
+		await store.save(censusStats(), NOW);
+		expect(store.load()?.stale).toBeFalse();
+
+		store.markDirty();
+		expect(store.load()?.stale).toBeTrue();
+
+		await store.save(censusStats(), NOW);
+		expect(store.load()?.stale).toBeFalse();
+
+		store.clear();
+		expect(store.load()).toBeNull();
+	});
+
+	test("clears the snapshot without throwing when it is absent", async () => {
+		const store = new RecommendationCensusStore({ directory: () => directory, clock: () => NOW });
+		await store.save(censusStats(), NOW);
+		store.clear();
+
+		expect(store.load()).toBeNull();
+		store.clear();
+	});
+});

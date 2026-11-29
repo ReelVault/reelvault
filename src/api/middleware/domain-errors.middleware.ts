@@ -1,6 +1,7 @@
 import type { ApiErrorResponse, ApiProblemError } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { logRequestFailure } from "@/api/middleware/request-logger.middleware";
+import { applySecurityHeaders, type SecurityHeaderSet } from "@/api/middleware/security-headers.utils";
 import { problemDetails } from "@/api/utils/problem-details.utils";
 import { DomainError, type DomainErrorCategory, definedParams } from "@/utils/domain.errors";
 import { getNormalizedPathname } from "@/utils/http.utils";
@@ -93,19 +94,26 @@ function projectValidationError(error: Record<string, unknown>): ValidationProje
 	return { details: details.length > 0 ? details : undefined, ...(errors.length > 0 ? { errors } : {}) };
 }
 
+interface ErrorResponseOptions {
+	status: number;
+	code: string;
+	requestId: string | undefined;
+	instance: string;
+	params?: Record<string, string | number | boolean | null> | undefined;
+	details?: unknown;
+	errors?: ApiProblemError[] | undefined;
+	request: Request;
+	set: SecurityHeaderSet;
+}
+
 /** The standard error envelope — every branch answers with the same shape. */
-function errorResponse(
-	status: number,
-	code: string,
-	requestId: string | undefined,
-	instance: string,
-	extra?: {
-		params?: Record<string, string | number | boolean | null> | undefined;
-		details?: unknown;
-		errors?: ApiProblemError[] | undefined;
-	},
-): ApiErrorResponse {
-	const problem = problemDetails(status, code, instance, extra?.errors);
+function errorResponse(options: ErrorResponseOptions): ApiErrorResponse {
+	// `onError` bypasses onAfterHandle, so the error response must apply the
+	// same security headers as a successful one.
+	applySecurityHeaders(options.request, options.set);
+
+	const { status, code, requestId, instance, params, details, errors } = options;
+	const problem = problemDetails(status, code, instance, errors);
 	const response: ApiErrorResponse = {
 		type: problem.type,
 		title: problem.title,
@@ -116,8 +124,8 @@ function errorResponse(
 		code,
 	};
 	if (problem.errors) response.errors = problem.errors;
-	if (extra?.params) response.params = extra.params;
-	if (extra?.details !== undefined) response.details = extra.details;
+	if (params) response.params = params;
+	if (details !== undefined) response.details = details;
 	if (requestId) response.requestId = requestId;
 
 	return response;
@@ -144,7 +152,7 @@ export const domainErrorsMiddleware = new Elysia({ name: "DomainErrors" }).onErr
 
 		logRequestFailure(logContext, { status, code: error.code, error });
 
-		return errorResponse(status, error.code, requestId, instance, { params, details: error.details });
+		return errorResponse({ status, code: error.code, requestId, instance, params, details: error.details, request, set });
 	}
 
 	const mapped = mapElysiaError(error);
@@ -153,7 +161,16 @@ export const domainErrorsMiddleware = new Elysia({ name: "DomainErrors" }).onErr
 
 		logRequestFailure(logContext, { status: mapped.status, code: mapped.code, error });
 
-		return errorResponse(mapped.status, mapped.code, requestId, instance, { details: mapped.details, errors: mapped.errors });
+		return errorResponse({
+			status: mapped.status,
+			code: mapped.code,
+			requestId,
+			instance,
+			details: mapped.details,
+			errors: mapped.errors,
+			request,
+			set,
+		});
 	}
 
 	// Last resort: a non-domain, non-Elysia error (typically a bug inside a
@@ -163,5 +180,5 @@ export const domainErrorsMiddleware = new Elysia({ name: "DomainErrors" }).onErr
 
 	logRequestFailure(logContext, { status: 500, code: "internal", error });
 
-	return errorResponse(500, "internal", requestId, instance);
+	return errorResponse({ status: 500, code: "internal", requestId, instance, request, set });
 });

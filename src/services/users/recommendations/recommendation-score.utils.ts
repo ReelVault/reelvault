@@ -204,7 +204,8 @@ function matchFeatures(profile: RecommendationTasteProfile, candidate: Recommend
 	};
 }
 
-function hasGenreFeature(profile: RecommendationTasteProfile): boolean {
+/** Whether the profile's evidence carries any genre at all, so the slate gate can be skipped for genre-less catalogs. */
+export function hasGenreFeature(profile: RecommendationTasteProfile): boolean {
 	for (const feature of profile.evidenceVector.features.values()) {
 		if (feature.kind === "genre") return true;
 	}
@@ -228,6 +229,8 @@ export interface RecommendationScoreContext {
 	meanRating: number;
 	/** The profile's similarity scale (`recommendationSimilarityScale`); the resemblance thresholds are shares of it. */
 	similarityScale: number;
+	/** Precomputed `hasGenreFeature(profile)`; a single-candidate caller may omit it. */
+	hasGenreFeature?: boolean | undefined;
 }
 
 export function scoreRecommendationCandidate(
@@ -249,7 +252,7 @@ export function scoreRecommendationCandidate(
 	// animated family film for a teen drama profile) look close to a watched one.
 	// Genres exist in every provider's taxonomy, so a title must share at least
 	// one with the profile; a catalog without genres skips the check.
-	const genreCompatible = match.sharedGenres > 0 || !hasGenreFeature(profile);
+	const genreCompatible = match.sharedGenres > 0 || !(context.hasGenreFeature ?? hasGenreFeature(profile));
 	const qualifies =
 		genreCompatible &&
 		hasMinorityEvidence &&

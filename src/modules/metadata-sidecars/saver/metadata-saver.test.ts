@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, readdir, readFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { locateLocalNfoChain } from "@/modules/metadata-sidecars/files/local-nfo.locator";
 import { KodiFormatAdapter } from "@/modules/metadata-sidecars/formats/kodi/kodi-format.adapter";
 import { ReelVaultFormatAdapter } from "@/modules/metadata-sidecars/formats/reelvault/reelvault-format.adapter";
 import { InMemorySidecarFormatRegistry } from "@/modules/metadata-sidecars/formats/sidecar-format.registry";
@@ -49,6 +50,42 @@ describe("RegistrySidecarMetadataWriter", () => {
 				mediaKind: "movie",
 				title: "metadata-1",
 			});
+		} finally {
+			await removeTree(directory);
+		}
+	});
+
+	test("saveMovie makes a freshly written document visible to an already primed lookup", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-saver-invalidate-"));
+		try {
+			const video = join(directory, "Movie.mkv");
+			await insertMovieMediaFile(db.client(), video, "metadata-1");
+			expect((await locateLocalNfoChain(video, "movie")).movieDocument).toBeUndefined();
+
+			const result = await createWriter().saveMovie({ metadataId: "metadata-1", movieDirectory: directory });
+
+			expect(result.documentPath).toBe(join(directory, "movie.reelvault.nfo"));
+			expect((await locateLocalNfoChain(video, "movie")).movieDocument).toBe(result.documentPath);
+		} finally {
+			await removeTree(directory);
+		}
+	});
+
+	test("a rejected save leaves the primed lookup unchanged", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-saver-no-invalidate-"));
+		try {
+			const video = join(directory, "Movie.mkv");
+			await insertMovieMediaFile(db.client(), video, "metadata-1");
+			expect((await locateLocalNfoChain(video, "movie")).movieDocument).toBeUndefined();
+			// Appears outside the writer while the cached listing still has no entry.
+			await writeFile(join(directory, "movie.reelvault.nfo"), "external");
+
+			await expect(createWriter().saveMovie({ metadataId: "missing", movieDirectory: directory })).rejects.toMatchObject({
+				category: "not_found",
+				code: "metadata.not_found",
+			});
+
+			expect((await locateLocalNfoChain(video, "movie")).movieDocument).toBeUndefined();
 		} finally {
 			await removeTree(directory);
 		}

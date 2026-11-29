@@ -53,9 +53,13 @@ export class TranscodeStrategy extends BaseStreamingStrategy {
 			// (filter chain) builders so both agree on whether tone-mapping will run.
 			const toneMap = resolveToneMapConfig();
 
+			// Copy-only paths have no encoder to parallelize; only a real
+			// video/audio re-encode should pay for a thread budget.
+			const threadsArgs: string[] = [];
+			if (decision.videoTranscode || decision.audioTranscode) threadsArgs.push("-threads", String(threads));
+
 			const outputArgs = [
-				"-threads",
-				String(threads),
+				...threadsArgs,
 				...buildMetadataStripArgs(),
 				...buildTranscodeVideoArgs(decision, this.config, hw, toneMap),
 				...buildTranscodeAudioArgs(decision),

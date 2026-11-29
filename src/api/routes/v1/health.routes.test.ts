@@ -1,8 +1,10 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
 import { mediaRepository } from "@/repositories/media-files.repository";
+import { sessionResolver } from "@/services/auth/session-resolver.service";
+import { healthService } from "@/services/server/health.service";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { healthRoutes } from "./health.routes";
@@ -14,11 +16,16 @@ useTestDatabase();
 const stubs: Array<{ restore(): void }> = [];
 afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
+	setSystemTime();
 });
 
-// The rate limiter is process-global, and every test file in one run shares it. Each case starts with empty buckets.
+// The rate limiter and the readiness cache are process-global. Clear the buckets
+// and move the clock past the previous probe's TTL so each case sees a fresh result.
+let clock = Date.parse("2027-01-01T00:00:00.000Z");
 beforeEach(() => {
 	clearRateLimitBuckets();
+	setSystemTime(new Date(clock));
+	clock += 10_000;
 });
 
 // Production mounts the routes under /v1 (`apiRouter` in src/api/routes/api.routes.ts). The prefix
@@ -52,4 +59,38 @@ test("ready is 503 when the database does not answer", async () => {
 	expect(res.status).toBe(503);
 	expect(body.status).toBe("degraded");
 	expect(body.subsystems[0]?.status).toBe("unavailable");
+});
+
+test("?fresh=true bypasses the cache only for an authenticated admin", async () => {
+	const requestedFresh: Array<boolean | undefined> = [];
+	stubs.push(
+		stubMethod(healthService, "check", (options: { fresh?: boolean | undefined } | undefined) => {
+			requestedFresh.push(options?.fresh);
+
+			return Promise.resolve({
+				status: "ok",
+				timestamp: "2026-01-01T00:00:00.000Z",
+				uptime: 1,
+				environment: "test",
+				subsystems: [{ name: "database", status: "healthy" }],
+				apiContractVersion: "contract-1",
+			});
+		}),
+	);
+
+	const anonymous = await app.handle(new Request("http://localhost/v1/health?fresh=true"));
+	expect(anonymous.status).toBe(200);
+	expect(requestedFresh[0]).toBe(false);
+
+	stubs.push(
+		stubMethod(sessionResolver, "fromSessionCookie", () =>
+			Promise.resolve({ user: { id: "user-1", role: "admin" }, session: null, profile: null }),
+		),
+	);
+	const admin = await app.handle(
+		new Request("http://localhost/v1/health?fresh=true", { headers: { cookie: "better-auth.session_token=admin-token" } }),
+	);
+
+	expect(admin.status).toBe(200);
+	expect(requestedFresh[1]).toBe(true);
 });

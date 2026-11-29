@@ -14,6 +14,8 @@ import { MemoryCache } from "@/utils/memory.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
 
 const HEALTH_CACHE_TTL_MS = 10_000;
+/** Orchestrator readiness probes arrive far more often than health dashboards. */
+export const READY_CACHE_TTL_MS = 1_000;
 
 function resourceStatusFromUsage(name: string, usedPercent: number, freeLabel: string): SubsystemStatus {
 	if (usedPercent >= 95) return { name, status: "unavailable", message: `Only ${freeLabel} (${usedPercent}% used)` };
@@ -28,6 +30,13 @@ class HealthService {
 	readonly logger = createLogger("HealthService");
 
 	private readonly cache = new MemoryCache<HealthStatus>({ name: "health", ttlMs: HEALTH_CACHE_TTL_MS, maxSize: 1 });
+	private readonly readyCache = new MemoryCache<HealthStatus>({ name: "health-ready", ttlMs: READY_CACHE_TTL_MS, maxSize: 1 });
+
+	/** Test seam: both caches are process-wide, so cases must not inherit a warmed entry. */
+	clearCaches(): void {
+		this.cache.clear();
+		this.readyCache.clear();
+	}
 
 	check(options?: { fresh?: boolean }): Promise<HealthStatus> {
 		if (options?.fresh) {
@@ -37,20 +46,22 @@ class HealthService {
 		return this.cache.getOrSet("health", () => runSafely(this, "check", () => this.buildHealthStatus()));
 	}
 
-	/** Readiness: only what the API cannot work without (the database). Cheap enough for frequent orchestrator probes. */
+	/** Readiness: only what the API cannot work without (the database), cached briefly for frequent orchestrator probes. */
 	async checkReady(): Promise<HealthStatus> {
-		return await runSafely(this, "checkReady", async () => {
-			const database = await this.checkDatabase();
+		return await this.readyCache.getOrSet("ready", () =>
+			runSafely(this, "checkReady", async () => {
+				const database = await this.checkDatabase();
 
-			return {
-				status: database.status === "healthy" ? "ok" : "degraded",
-				timestamp: new Date().toISOString(),
-				uptime: process.uptime(),
-				environment: env.NODE_ENV,
-				subsystems: [database],
-				apiContractVersion: API_CONTRACT_VERSION,
-			};
-		});
+				return {
+					status: database.status === "healthy" ? "ok" : "degraded",
+					timestamp: new Date().toISOString(),
+					uptime: process.uptime(),
+					environment: env.NODE_ENV,
+					subsystems: [database],
+					apiContractVersion: API_CONTRACT_VERSION,
+				};
+			}),
+		);
 	}
 
 	private async buildHealthStatus(): Promise<HealthStatus> {

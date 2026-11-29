@@ -58,6 +58,7 @@ class WorkerService {
 		this.queue.onEnqueue(() => this.polling.triggerPoll());
 		this.watchdog.registerPolling({
 			getLastPollAt: () => this.polling.lastPollTimestamp,
+			isPollInFlight: () => this.polling.isPollInFlight,
 			onStallDetected: () => this.polling.triggerPoll(),
 			onEscalated: () => this.polling.recoverFromStall(),
 		});

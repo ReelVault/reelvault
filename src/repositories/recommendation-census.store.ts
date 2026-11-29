@@ -1,0 +1,214 @@
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { serverConfig } from "@/config/server/server.config";
+import { HOUR } from "@/config/server/server.constants";
+import { MIB } from "@/utils/bytes.utils";
+import { createDirectory } from "@/utils/directory.utils";
+import { writeFileAtomic } from "@/utils/file.utils";
+import { safeParseJson } from "@/utils/json.utils";
+import { createLogger } from "@/utils/logger.utils";
+import type { RecommendationFeatureStats } from "@/utils/recommendation-feature.utils";
+import { isRecord } from "@/utils/type.utils";
+
+const FILE_NAME = "recommendation-census.v1.json";
+const DIRTY_FILE_NAME = `${FILE_NAME}.dirty`;
+const STORE_VERSION = 1;
+/** Well above any plausible feature census, but small enough to bound a hostile or torn file. */
+const MAX_SNAPSHOT_BYTES = 32 * MIB;
+
+export interface PersistedRecommendationCensus {
+	stats: RecommendationFeatureStats;
+	generatedAt: number;
+	/** Older than the census TTL: serve it now, refresh it in the background. */
+	stale: boolean;
+}
+
+export interface RecommendationCensusStoreDependencies {
+	/** Directory provider, so tests can point the singleton at an isolated folder. */
+	directory?: (() => string) | undefined;
+	/** Clock used to decide staleness. */
+	clock?: (() => number) | undefined;
+}
+
+interface PendingSave {
+	stats: RecommendationFeatureStats;
+	generatedAt: number;
+}
+
+function isNumber(value: unknown): value is number {
+	return typeof value === "number" && Number.isFinite(value);
+}
+
+function parsePairs(value: unknown): Map<string, number> | null {
+	if (!Array.isArray(value)) return null;
+
+	const pairs = new Map<string, number>();
+	for (const entry of value) {
+		if (!Array.isArray(entry) || entry.length !== 2 || typeof entry[0] !== "string" || !isNumber(entry[1])) return null;
+
+		pairs.set(entry[0], entry[1]);
+	}
+
+	return pairs;
+}
+
+function parseSnapshot(raw: string, now: number, dirty: boolean): PersistedRecommendationCensus | null {
+	const parsed = safeParseJson(raw);
+	if (!isRecord(parsed) || parsed.version !== STORE_VERSION) return null;
+	if (!(isNumber(parsed.generatedAt) && isNumber(parsed.totalTitles) && isNumber(parsed.globalMeanRating))) return null;
+
+	const documentFrequency = parsePairs(parsed.documentFrequency);
+	const keywordConcentration = parsePairs(parsed.keywordConcentration);
+	const roleWeights = parsePairs(parsed.roleWeights);
+	if (!(documentFrequency && keywordConcentration && roleWeights)) return null;
+
+	return {
+		stats: {
+			totalTitles: parsed.totalTitles,
+			documentFrequency,
+			globalMeanRating: parsed.globalMeanRating,
+			keywordConcentration,
+			roleWeights,
+		},
+		generatedAt: parsed.generatedAt,
+		stale: now - parsed.generatedAt >= HOUR || dirty,
+	};
+}
+
+/**
+ * Bounded disk cache of the feature census. A restart reads the last good snapshot
+ * synchronously instead of paying for the full catalog census on the first Discover
+ * build. Writes are atomic and single-flight; any read failure is a miss.
+ */
+export class RecommendationCensusStore {
+	private readonly logger = createLogger("RecommendationCensusStore");
+	private directoryProvider: () => string;
+	private clock: () => number;
+	private saving: Promise<void> | null = null;
+	private pending: PendingSave | null = null;
+	private dirtyRevision = 0;
+	/** One marker write per dirty cycle: a scan calls markDirty() for every file. */
+	private dirtyMarkerPresent = false;
+
+	constructor({ directory, clock }: RecommendationCensusStoreDependencies = {}) {
+		this.directoryProvider = directory ?? (() => serverConfig.paths.cache);
+		this.clock = clock ?? Date.now;
+	}
+
+	/** Test seam: point the singleton at an isolated directory without touching global settings. */
+	setDirectory(directoryProvider: () => string): void {
+		this.directoryProvider = directoryProvider;
+	}
+
+	/** Test seam: pin the clock used for the TTL check. */
+	setClock(clock: () => number): void {
+		this.clock = clock;
+	}
+
+	/** Cheap invalidation marker: a write never rewrites the multi-megabyte snapshot. */
+	markDirty(): void {
+		this.dirtyRevision += 1;
+		if (this.dirtyMarkerPresent) return;
+
+		try {
+			writeFileSync(this.dirtyPath(), "");
+			this.dirtyMarkerPresent = true;
+		} catch {
+			// A failed marker write is harmless: the snapshot may still be TTL-stale.
+		}
+	}
+
+	/** Synchronous read so `findRecommendationCensus` can stay synchronous on the request path. */
+	load(): PersistedRecommendationCensus | null {
+		try {
+			const path = this.path();
+			// Cap the file before parsing it: a truncated or hostile file must not
+			// turn a cache read into a large allocation.
+			if (statSync(path).size > MAX_SNAPSHOT_BYTES) return null;
+
+			const dirty = existsSync(this.dirtyPath());
+			if (dirty) this.dirtyMarkerPresent = true;
+
+			return parseSnapshot(readFileSync(path, "utf8"), this.clock(), dirty);
+		} catch {
+			return null;
+		}
+	}
+
+	/**
+	 * Single-flight write: a refresh landing during an in-flight write replaces
+	 * its payload for the next write instead of racing two renames. Errors are
+	 * swallowed so callers can detach the promise safely.
+	 */
+	save(stats: RecommendationFeatureStats, generatedAt: number): Promise<void> {
+		this.pending = { stats, generatedAt };
+		if (this.saving) return this.saving;
+
+		const run = async () => {
+			try {
+				while (this.pending) {
+					const next = this.pending;
+					this.pending = null;
+					const revisionAtWrite = this.dirtyRevision;
+					// awaits: sequential — the directory must exist before the atomic rename into it
+					await createDirectory(this.directoryProvider());
+					await writeFileAtomic(this.path(), JSON.stringify(this.encode(next)), { chmod: 0o600 });
+					// A write landing during the rename keeps its marker for the next refresh.
+					if (this.dirtyRevision === revisionAtWrite) this.removeDirtyMarker();
+				}
+			} catch (error) {
+				this.logger.warn("Recommendation census snapshot write failed", { err: error });
+			} finally {
+				this.saving = null;
+			}
+		};
+		this.saving = run();
+
+		return this.saving;
+	}
+
+	/** Drops the snapshot and its marker. */
+	clear(): void {
+		this.pending = null;
+		this.dirtyRevision += 1;
+		this.dirtyMarkerPresent = false;
+		for (const path of [this.path(), this.dirtyPath()]) {
+			try {
+				rmSync(path, { force: true });
+			} catch {
+				// A missing or unwritable file is already a miss.
+			}
+		}
+	}
+
+	private removeDirtyMarker(): void {
+		this.dirtyMarkerPresent = false;
+		try {
+			rmSync(this.dirtyPath(), { force: true });
+		} catch {
+			// The marker will be retried by the next successful save.
+		}
+	}
+
+	private encode(entry: PendingSave): object {
+		return {
+			version: STORE_VERSION,
+			generatedAt: entry.generatedAt,
+			totalTitles: entry.stats.totalTitles,
+			globalMeanRating: entry.stats.globalMeanRating,
+			documentFrequency: [...entry.stats.documentFrequency],
+			keywordConcentration: [...(entry.stats.keywordConcentration ?? [])],
+			roleWeights: [...(entry.stats.roleWeights ?? [])],
+		};
+	}
+
+	private path(): string {
+		return join(this.directoryProvider(), FILE_NAME);
+	}
+
+	private dirtyPath(): string {
+		return join(this.directoryProvider(), DIRTY_FILE_NAME);
+	}
+}
+
+export const recommendationCensusStore = new RecommendationCensusStore();

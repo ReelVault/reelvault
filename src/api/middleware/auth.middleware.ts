@@ -1,7 +1,15 @@
 import type { User } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { assertAuthRequestOrigin, assertPresentOriginAllowed } from "@/api/middleware/auth-origin.guard";
-import { isImageAssetPath, isPluginUiManifestPath, isPluginUiPath, isWebAssetPath } from "@/api/utils/route-classification.utils";
+import {
+	isHealthSummaryPath,
+	isImageAssetPath,
+	isPluginUiManifestPath,
+	isPluginUiPath,
+	isPublicHealthSummaryPath,
+	isPublicV1GetPath,
+	isWebAssetPath,
+} from "@/api/utils/route-classification.utils";
 import { type ResolvedSession, sessionResolver } from "@/services/auth/session-resolver.service";
 import { assertProfileId, DomainError } from "@/utils/domain.errors";
 import { getNormalizedPathname } from "@/utils/http.utils";
@@ -20,6 +28,16 @@ function isPublicGet(request: Request): boolean {
 
 	const path = getNormalizedPathname(request);
 	if (isImageAssetPath(path)) return true;
+
+	// Health probes, first-run state and capability flags are the same for
+	// everyone. Skipping session verification keeps orchestrator probes cheap.
+	if (isPublicV1GetPath(path)) return true;
+
+	// `?fresh=` triggers admin-only I/O probes; only the cached health summary
+	// is public. Parse the URL here, on the rare health path, not per request.
+	if (isHealthSummaryPath(path) && isPublicHealthSummaryPath(path, new URL(request.url).searchParams.has("fresh"))) {
+		return true;
+	}
 
 	// The SPA's own asset bundle: a page load pulls dozens of hashed chunks,
 	// and they carry no user data — the session lookup they would trigger is

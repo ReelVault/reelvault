@@ -1,9 +1,16 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { serverConfig } from "@/config/server/server.config";
+import { HOUR } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import type { RecommendationFeatureStats } from "@/utils/recommendation-feature.utils";
 import { insertGenres, insertMetadata, insertMetadataCrew, insertPeople } from "../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
 import {
 	clearRecommendationFeatureStats,
+	findCrewRoleWeights,
 	findRecommendationCandidates,
 	findRecommendationCensus,
 	findRecommendationFeatureRows,
@@ -11,6 +18,7 @@ import {
 	markRecommendationFeatureCensusDirty,
 	peekRecommendationCensusRefresh,
 } from "./discover-recommendations.reader";
+import { recommendationCensusStore } from "./recommendation-census.store";
 
 const db = useTestDatabase();
 
@@ -99,6 +107,60 @@ describe("crew credits without assumed job names", () => {
 	});
 });
 
+describe("crew job weights across title types", () => {
+	test("keeps each job at its best type when two types credit it differently", async () => {
+		const client = db.client();
+		for (const [id, type] of [
+			["movie-0", "movie"],
+			["movie-1", "movie"],
+			["movie-2", "movie"],
+			["movie-3", "movie"],
+			["show-0", "tv_show"],
+			["show-1", "tv_show"],
+		] as const) {
+			await insertMetadata(client, {
+				id,
+				stableKey: id,
+				title: id,
+				type,
+				releaseDate: "2020-01-01",
+			});
+		}
+		for (let index = 0; index < 13; index += 1) {
+			const id = `person-${index}`;
+			await insertPeople(client, { id, stableKey: id, name: `Person ${index}` });
+		}
+		// Director: 4/4 movies credit once (1.00), 1/2 shows once (0.50).
+		for (let index = 0; index < 4; index += 1) {
+			await insertMetadataCrew(client, { metadataId: `movie-${index}`, personId: `person-${index}`, job: "Director", department: "Crew" });
+		}
+		await insertMetadataCrew(client, { metadataId: "show-0", personId: "person-4", job: "Director", department: "Crew" });
+		// Writer: only movie-0 has it (0.25), both shows have two writers each (0.50).
+		await insertMetadataCrew(client, { metadataId: "movie-0", personId: "person-5", job: "Writer", department: "Crew" });
+		for (const [metadataId, personId] of [
+			["show-0", "person-6"],
+			["show-0", "person-7"],
+			["show-1", "person-8"],
+			["show-1", "person-9"],
+		] as const) {
+			await insertMetadataCrew(client, { metadataId, personId, job: "Writer", department: "Crew" });
+		}
+		// Publicity appears on one of two shows with three people: 0.5 / 3 < 0.25.
+		for (const personId of ["person-10", "person-11", "person-12"]) {
+			await insertMetadataCrew(client, { metadataId: "show-0", personId, job: "Publicity", department: "Crew" });
+		}
+
+		const weights = findCrewRoleWeights();
+
+		expect(weights).toEqual(
+			new Map([
+				["Director", 1],
+				["Writer", 0.5],
+			]),
+		);
+	});
+});
+
 describe("stale-while-revalidate census", () => {
 	test("serves the stale census immediately after a write and replaces it after the background refresh", async () => {
 		const client = db.client();
@@ -157,5 +219,94 @@ describe("stale-while-revalidate census", () => {
 		await peekRecommendationCensusRefresh();
 
 		expect(findRecommendationCensus().generation).toBe(before.generation + 1);
+	});
+});
+
+describe("persisted recommendation census", () => {
+	let censusDirectory: string;
+
+	beforeEach(() => {
+		censusDirectory = mkdtempSync(join(tmpdir(), "rv-census-reader-"));
+		recommendationCensusStore.setDirectory(() => censusDirectory);
+		recommendationCensusStore.setClock(() => Date.now());
+	});
+
+	afterEach(() => {
+		recommendationCensusStore.setDirectory(() => serverConfig.paths.cache);
+		recommendationCensusStore.setClock(Date.now);
+		rmSync(censusDirectory, { recursive: true, force: true });
+	});
+
+	async function seedOneGenreTitle(): Promise<void> {
+		const client = db.client();
+		await insertGenres(client, { id: "genre-drama", stableKey: "genre-drama", name: "Drama" });
+		await insertMetadata(client, {
+			id: "title-1",
+			stableKey: "title-1",
+			title: "Title 1",
+			type: "movie",
+			releaseDate: "2020-01-01",
+		});
+		await client.insert(schema.metadataGenres).values({ metadataId: "title-1", genreId: "genre-drama" });
+	}
+
+	function snapshotStats(): RecommendationFeatureStats {
+		return {
+			totalTitles: 99,
+			documentFrequency: new Map([["genre\u0000genre-drama", 42]]),
+			globalMeanRating: 7.25,
+			keywordConcentration: new Map(),
+			roleWeights: new Map(),
+		};
+	}
+
+	test("serves a persisted snapshot without rebuilding the census", async () => {
+		await seedOneGenreTitle();
+		const stats = snapshotStats();
+		await recommendationCensusStore.save(stats, Date.now());
+
+		const census = findRecommendationCensus();
+
+		// The catalog would give totalTitles 1 and a document frequency of 1.
+		expect(census.stats.totalTitles).toBe(99);
+		expect(census.stats.documentFrequency.get("genre\u0000genre-drama")).toBe(42);
+		expect(peekRecommendationCensusRefresh()).toBeNull();
+	});
+
+	test("refreshes a stale persisted snapshot and replaces the file", async () => {
+		await seedOneGenreTitle();
+		const staleAt = Date.now() - 2 * HOUR;
+		await recommendationCensusStore.save(snapshotStats(), staleAt);
+
+		const census = findRecommendationCensus();
+		expect(census.stats.totalTitles).toBe(99);
+
+		const refresh = peekRecommendationCensusRefresh();
+		if (refresh === null) throw new Error("expected a background refresh for the stale snapshot");
+		await refresh;
+		await recommendationCensusStore.save(census.stats, Date.now());
+
+		const rebuilt = findRecommendationCensus();
+		expect(rebuilt.stats.totalTitles).toBe(1);
+		expect(rebuilt.stats.documentFrequency.get("genre\u0000genre-drama")).toBe(1);
+		expect(rebuilt.generation).toBe(census.generation + 1);
+		const loaded = recommendationCensusStore.load();
+		expect(loaded !== null && loaded.generatedAt > staleAt).toBeTrue();
+	});
+
+	test("refreshes a snapshot invalidated by a write before it expires", async () => {
+		await seedOneGenreTitle();
+		await recommendationCensusStore.save(snapshotStats(), Date.now());
+		markRecommendationFeatureCensusDirty();
+
+		expect(recommendationCensusStore.load()?.stale).toBeTrue();
+
+		const census = findRecommendationCensus();
+		const refresh = peekRecommendationCensusRefresh();
+		if (refresh === null) throw new Error("expected a background refresh for the invalidated snapshot");
+		await refresh;
+
+		await recommendationCensusStore.save(census.stats, Date.now());
+		expect(recommendationCensusStore.load()?.stale).toBeFalse();
 	});
 });

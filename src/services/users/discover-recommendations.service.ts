@@ -27,6 +27,7 @@ import {
 	RECOMMENDATION_TOP_FEATURES_PER_KIND,
 } from "./recommendations/recommendation.constants";
 import {
+	hasGenreFeature,
 	type RecommendationCandidate,
 	type RecommendationScore,
 	recommendationSimilarityScale,
@@ -241,6 +242,7 @@ function scoreCandidates(
 	// Fallback rows already carry their best rating; feature-matched rows do not.
 	const quality = qualityOverride ?? (withRatings ? new Map<string, { value: number; votes: number }>() : findRecommendationQuality(ids));
 	const now = Date.now();
+	const profileHasGenre = hasGenreFeature(profile);
 	const scored: RecommendationScore[] = [];
 
 	for (const candidate of candidates) {
@@ -248,13 +250,16 @@ function scoreCandidates(
 		if (!vector) continue;
 
 		const rating = quality.get(candidate.id);
-		const enriched: RecommendationCandidate = {
-			...candidate,
-			ratingValue: rating?.value ?? candidate.ratingValue,
-			ratingVotes: rating?.votes ?? candidate.ratingVotes,
-		};
+		// A row without a census rating is already a valid candidate: copying it
+		// only to repeat the same values allocates one object per candidate.
+		const enriched: RecommendationCandidate = rating ? { ...candidate, ratingValue: rating.value, ratingVotes: rating.votes } : candidate;
 		scored.push(
-			scoreRecommendationCandidate(enriched, vector, profile, { nowMs: now, meanRating: stats.globalMeanRating, similarityScale }),
+			scoreRecommendationCandidate(enriched, vector, profile, {
+				nowMs: now,
+				meanRating: stats.globalMeanRating,
+				similarityScale,
+				hasGenreFeature: profileHasGenre,
+			}),
 		);
 	}
 

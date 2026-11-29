@@ -1164,6 +1164,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 #### Security & data safety
 
 - **Sidecar moves cannot escape the library** — moving an orphan sidecar resolves symlinks against the active library roots and refuses a target outside them.
+- **Error responses carry the same security headers as successful ones.** A 400, 404 or 500 now includes the content-security, frame, referrer, permissions and HSTS policy instead of omitting them because the error path bypasses the success hook.
 
 ### Performance
 
@@ -1171,3 +1172,13 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Indexed 1.4.0 queries** — new indexes back the catalog, media-file and history filters and sorts, so the exposed filters resolve through index lookups instead of scanning the table.
 - **Cheaper backup listings** — manifest verification results are reused when backups are listed, so a listing no longer rechecks every backup file.
 - **Metrics no longer hash every backup** — a scrape reads only the newest backup's manifest and size, so a cold `/metrics` no longer spends seconds checksumming retained files; state-changing paths still verify in full.
+- **SQLite uses the host it runs on** — the database now uses four sort/index worker threads (two on low-RAM hosts) and maps the file up to an eighth of RAM (64 MiB floor, 2 GiB cap). On the 819 MB production copy, the one-pass role-weight query went **255 → 158 ms** at four threads and cold deep title pages **2.1–3.1 → 0.7–0.8 ms**.
+- **Recommendation feature census needs one crew scan** — role weights are computed from a single grouped pass instead of two metadata joins, with identical kept weights: **429 → 255 ms** at the same thread setting.
+- **Recommendation census survives restarts** — a versioned, dirty-aware snapshot in the cache directory is loaded on the first Discover build: **33 ms instead of a 660 ms cold rebuild**, with a 32 MiB read cap and the dirty marker written once per write burst.
+- **Watched-status catalog filters are 100× faster** — a correlated `EXISTS` was replaced by a non-correlated semi-join: page **8.0 → 0.09 ms** (88×), COUNT **8.2 → 0.074 ms** (111×).
+- **Six duplicate indexes removed** — six prefix-redundant B-trees no longer consume writes and about 16 MB of hot index data; all query plans stayed the same.
+- **NFO discovery stops stat-storming a directory** — one cached `readdir` replaces up to 13 sequential stats per video: **209 → 2.4 ms per 1,000 lookups** (89×).
+- **No-op image resizes skip the encoder** — a WebP already at or above the requested width is served as-is instead of re-encoded (~227 ms saved per request) and no longer creates a second variant. Very slow cores use WebP effort 2, and the disk variant cap now scales with RAM between 1,000 and 20,000 entries.
+- **Small responses compress on the fast path** — `Bun.gzipSync` and wrapped `Bun.deflateSync` replace zlib thread-pool calls for bodies up to 128 KB, and small JSON prefers gzip over brotli: 82 KB gzip **0.080 → 0.058 ms**.
+- **Fewer background jobs and probes** — the weekly media audit is one report job instead of **18,415 per-file jobs**, keyframe seeking probes every 8 s instead of 2 s (**~4× fewer ffprobe spawns**, ~28 ms each), and copy-only streams no longer pass `-threads`. Idle worker, watcher and session-reaper sweeps skip their scans when nothing is active.
+- **Public probes skip session work** — health, setup-status and capability GETs no longer verify a session, and readiness probes reuse a 1 s result instead of pinging the database: about **13 µs** less per probe.

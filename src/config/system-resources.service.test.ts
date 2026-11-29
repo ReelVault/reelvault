@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type { SystemSettingKey } from "@/config/system-settings.definitions";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { SystemResourcesService, scaleTimeoutMsForFactor } from "./system-resources.service";
@@ -135,9 +135,23 @@ describe("SystemResourcesService sizing formulas (injected hardware)", () => {
 });
 
 describe("SystemResourcesService per-worker and memory budgets", () => {
-	test("slow cores get image effort 4, fast cores 5", () => {
-		expect(new SystemResourcesService({ cores: () => 4, speedFactor: () => 0.5 }).getImageEffort()).toBe(4);
-		expect(new SystemResourcesService({ cores: () => 4, speedFactor: () => 1.0 }).getImageEffort()).toBe(5);
+	test("very slow cores get effort 2, slow cores 4 and modern cores 5", () => {
+		// The speed factor is a host measurement; stub it so each literal tier
+		// boundary is exercised regardless of the runner's benchmark score.
+		const service = new SystemResourcesService({ cores: () => 4, speedFactor: () => 1 });
+		const speedFactor = spyOn(service, "getSpeedFactor");
+		try {
+			speedFactor.mockReturnValue(0.2);
+			expect(service.getImageEffort()).toBe(2);
+			speedFactor.mockReturnValue(0.35);
+			expect(service.getImageEffort()).toBe(2);
+			speedFactor.mockReturnValue(0.5);
+			expect(service.getImageEffort()).toBe(4);
+			speedFactor.mockReturnValue(1);
+			expect(service.getImageEffort()).toBe(5);
+		} finally {
+			speedFactor.mockRestore();
+		}
 	});
 
 	test("software transcode cap grows with capacity and stops at four", () => {

@@ -12,7 +12,7 @@ interface Harness {
 	unreadable: Set<string>;
 }
 
-function createHarness(): Harness {
+function createHarness(maxEntries = 5_000): Harness {
 	const entries = new Map<string, { mtimeMs: number }>();
 	const deleted: string[] = [];
 	const unreadable = new Set<string>();
@@ -27,6 +27,7 @@ function createHarness(): Harness {
 			return Promise.resolve(true);
 		},
 		getIoConcurrency: () => 4,
+		getMaxEntries: () => maxEntries,
 	});
 
 	return { eviction, entries, deleted, unreadable };
@@ -55,6 +56,7 @@ describe("ImageCacheEviction", () => {
 			getStats: () => Promise.resolve(null),
 			deleteFile: () => Promise.resolve(true),
 			getIoConcurrency: () => 4,
+			getMaxEntries: () => 5_000,
 		});
 
 		for (let writes = 1; writes < 500; writes++) await eviction.evictIfDue(CACHE_DIR);
@@ -70,6 +72,16 @@ describe("ImageCacheEviction", () => {
 
 		expect(harness.deleted).toEqual([]);
 		expect(harness.entries.size).toBe(5_000);
+	});
+
+	test("evicts down to the injected RAM-scaled cap", async () => {
+		const harness = createHarness(1_000);
+		fillEntries(harness.entries, 1_010, 1);
+
+		await sweepDue(harness);
+
+		expect(harness.deleted).toHaveLength(10);
+		expect(harness.entries.size).toBe(1_000);
 	});
 
 	test("evicts the oldest entries beyond the cap and keeps the newest ones", async () => {
@@ -156,6 +168,7 @@ describe("ImageCacheEviction steady-state eviction", () => {
 				return Promise.resolve(true);
 			},
 			getIoConcurrency: () => 4,
+			getMaxEntries: () => 5_000,
 		});
 
 		fillEntries(entries, 5_001, 1);
@@ -199,6 +212,7 @@ describe("ImageCacheEviction first sweep", () => {
 				return Promise.resolve(true);
 			},
 			getIoConcurrency: () => 4,
+			getMaxEntries: () => 5_000,
 		});
 
 		for (let batch = 0; batch < 30 && !deleted.includes(lateWrite); batch++) {

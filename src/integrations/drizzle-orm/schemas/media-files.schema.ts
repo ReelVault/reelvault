@@ -58,13 +58,9 @@ export const mediaFiles = sqliteTable(
 		index("media_files_movie_idx").on(t.movieId),
 		index("media_files_episode_idx").on(t.episodeId),
 		index("media_files_updated_at_idx").on(t.updatedAt),
-		// Default admin sort is created_at DESC — without this every unfiltered
-		// list page full-scans and temp-sorts the whole table.
-		index("media_files_created_at_idx").on(t.createdAt),
-		// Admin media-files list can ORDER BY file_name — without this it full-scans + temp-sorts.
-		index("media_files_file_name_idx").on(t.fileName),
-		// The list pages append the id as an ORDER BY tiebreaker, so the sort
-		// column alone leaves the last term to a temp B-tree.
+		// The list pages append the id as an ORDER BY tiebreaker. These composites
+		// cover both the created_at and file_name sorts (and their column prefixes),
+		// so the sort column alone leaves the last term to a temp B-tree.
 		index("media_files_created_at_id_idx").on(t.createdAt, t.id),
 		index("media_files_file_name_id_idx").on(t.fileName, t.id),
 		// 1.4.0 metadata-list EXISTS probes and the files page sort: the probe

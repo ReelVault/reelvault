@@ -5,9 +5,8 @@ import { deleteFile, getFileStats } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
 
-// Bounded on-disk variants cache: oldest entries beyond the cap are removed
-// after each RECHECK_WRITES-th cache write.
-const IMAGE_CACHE_MAX_ENTRIES = 5_000;
+// Bounded on-disk variants cache: oldest entries beyond the RAM-scaled cap are
+// removed after each RECHECK_WRITES-th cache write.
 const IMAGE_CACHE_RECHECK_WRITES = 500;
 
 interface ServiceDependencies {
@@ -15,6 +14,8 @@ interface ServiceDependencies {
 	getStats: (path: string) => Promise<{ mtimeMs: number } | null>;
 	deleteFile: (path: string) => Promise<boolean>;
 	getIoConcurrency: () => number;
+	/** Max cached entries; injected so tests pin the cap instead of reading host RAM. */
+	getMaxEntries: () => number;
 }
 
 const defaultDependencies: ServiceDependencies = {
@@ -22,6 +23,7 @@ const defaultDependencies: ServiceDependencies = {
 	getStats: (path) => getFileStats(path),
 	deleteFile: (path) => deleteFile(path),
 	getIoConcurrency: () => systemResourcesService.getIoConcurrency(),
+	getMaxEntries: () => systemResourcesService.getRamScaled(64, 1000, 20_000),
 };
 
 export class ImageCacheEviction {
@@ -40,8 +42,8 @@ export class ImageCacheEviction {
 	/** Directories whose pre-existing contents have been reconciled once. */
 	private readonly reconciled = new Set<string>();
 
-	constructor(dependencies: ServiceDependencies = defaultDependencies) {
-		this.dependencies = dependencies;
+	constructor(dependencies: Partial<ServiceDependencies> = {}) {
+		this.dependencies = { ...defaultDependencies, ...dependencies };
 	}
 
 	/** Drops the FIFO of a directory whose files were removed outside the sweep; the next sweep reconciles it again. */
@@ -87,6 +89,7 @@ export class ImageCacheEviction {
 
 	/** One-off readdir + stat pass that trims pre-existing files and seeds the FIFO. */
 	private async reconcile(cacheDir: string): Promise<void> {
+		const maxEntries = this.dependencies.getMaxEntries();
 		const names = await this.dependencies.listDirectory(cacheDir);
 		const stats = await mapConcurrent(names, this.dependencies.getIoConcurrency(), async (name) => {
 			const path = join(cacheDir, name);
@@ -95,11 +98,11 @@ export class ImageCacheEviction {
 			return { name, path, mtimeMs: fileStat?.mtimeMs ?? 0 };
 		});
 		const sorted = stats.toSorted((a, b) => a.mtimeMs - b.mtimeMs);
-		const excessLength = Math.max(0, sorted.length - IMAGE_CACHE_MAX_ENTRIES);
+		const excessLength = Math.max(0, sorted.length - maxEntries);
 		const excess = sorted.slice(0, excessLength);
 		if (excess.length > 0) {
 			await mapConcurrent(excess, this.dependencies.getIoConcurrency(), (entry) => this.dependencies.deleteFile(entry.path));
-			this.logger.debug("Evicted stale optimized-image cache entries", { evicted: excess.length, kept: IMAGE_CACHE_MAX_ENTRIES });
+			this.logger.debug("Evicted stale optimized-image cache entries", { evicted: excess.length, kept: maxEntries });
 		}
 
 		// Seed oldest-first so later FIFO eviction keeps the same recency order.
@@ -115,10 +118,11 @@ export class ImageCacheEviction {
 
 	/** Steady-state eviction: delete the oldest tracked names, no filesystem stats. */
 	private async evictTracked(cacheDir: string): Promise<void> {
+		const maxEntries = this.dependencies.getMaxEntries();
 		const tracked = this.tracked.get(cacheDir);
-		if (!tracked || tracked.size <= IMAGE_CACHE_MAX_ENTRIES) return;
+		if (!tracked || tracked.size <= maxEntries) return;
 
-		const excess = tracked.size - IMAGE_CACHE_MAX_ENTRIES;
+		const excess = tracked.size - maxEntries;
 		const toEvict: string[] = [];
 		for (const name of tracked) {
 			if (toEvict.length >= excess) break;
@@ -127,7 +131,7 @@ export class ImageCacheEviction {
 
 		await mapConcurrent(toEvict, this.dependencies.getIoConcurrency(), (name) => this.dependencies.deleteFile(join(cacheDir, name)));
 		for (const name of toEvict) tracked.delete(name);
-		this.logger.debug("Evicted stale optimized-image cache entries", { evicted: toEvict.length, kept: IMAGE_CACHE_MAX_ENTRIES });
+		this.logger.debug("Evicted stale optimized-image cache entries", { evicted: toEvict.length, kept: maxEntries });
 	}
 }
 

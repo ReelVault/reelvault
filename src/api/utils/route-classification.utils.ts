@@ -33,6 +33,34 @@ export function isHealthPath(pathname: string): boolean {
 	return pathname === "/v1/health" || pathname.startsWith("/v1/health/");
 }
 
+/** GET endpoints that carry no per-user data and need no session verification. */
+const publicV1GetPaths: ReadonlySet<string> = new Set([
+	"/v1/health/live",
+	"/v1/health/ready",
+	"/v1/setup/status",
+	"/v1/capabilities",
+	"/v1/capabilities/",
+]);
+
+export function isPublicV1GetPath(pathname: string): boolean {
+	return publicV1GetPaths.has(pathname);
+}
+
+/**
+ * `/v1/health` serves cached diagnostics anonymously, but `?fresh=...` runs
+ * synchronous I/O probes and is reserved for admins, so that spelling stays
+ * authenticated. Both trailing-slash forms reach the same route.
+ */
+export function isHealthSummaryPath(pathname: string): boolean {
+	return pathname === "/v1/health" || pathname === "/v1/health/";
+}
+
+export function isPublicHealthSummaryPath(pathname: string, freshRequested: boolean): boolean {
+	if (freshRequested) return false;
+
+	return isHealthSummaryPath(pathname);
+}
+
 /** The HLS segment route: a player fetches many segments per second, so it is exempt from the global limit. */
 export function isPlaybackSegmentPath(pathname: string): boolean {
 	return pathname.startsWith("/v1/playback-sessions/") && pathname.includes("/segments/");

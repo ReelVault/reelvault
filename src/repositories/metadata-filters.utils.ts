@@ -13,6 +13,7 @@ import {
 	lt,
 	lte,
 	notExists,
+	notInArray,
 	or,
 	type SQL,
 	type SQLWrapper,
@@ -249,23 +250,18 @@ function buildStreamLanguageFilter(table: MetadataStreamTable & { language: SQLi
 	return metadataStreamExists(table, sql`lower(${table.language}) = ${language}`);
 }
 
-/** The media-file → playback-progress subquery the watched-state probes run over. */
-function watchedStatusProbe(baseWhere: SQL[], extra: SQL[]): SQLWrapper {
-	const client = databaseFactory.getClient();
-
-	return client
-		.select({ one: sql`1` })
+/**
+ * Non-correlated set of metadata ids with progress rows for one profile.
+ * Materializing the ids once lets SQLite semi-join against a list instead of
+ * re-entering media_files for every title on the page.
+ */
+function watchedStatusIds(profileId: string, extra: SQL[] = []): SQLWrapper {
+	return databaseFactory
+		.getClient()
+		.select({ metadataId: schema.mediaFiles.metadataId })
 		.from(schema.mediaFiles)
 		.innerJoin(schema.playbackProgress, eq(schema.playbackProgress.mediaFileId, schema.mediaFiles.id))
-		.where(and(...baseWhere, ...extra));
-}
-
-function watchedStatusExists(baseWhere: SQL[], ...extra: SQL[]): SQL {
-	return exists(watchedStatusProbe(baseWhere, extra));
-}
-
-function watchedStatusNotExists(baseWhere: SQL[]): SQL {
-	return notExists(watchedStatusProbe(baseWhere, []));
+		.where(and(eq(schema.playbackProgress.profileId, profileId), ...extra));
 }
 
 /**
@@ -277,18 +273,21 @@ function watchedStatusNotExists(baseWhere: SQL[]): SQL {
 export function buildWatchedStatusFilter(filter: ProfileScopedStatusFilter): SQL | undefined {
 	const { profileId, status } = filter;
 
-	const baseWhere = [eq(schema.mediaFiles.metadataId, schema.metadata.id), eq(schema.playbackProgress.profileId, profileId)];
-
 	if (status === "watched") {
-		return watchedStatusExists(baseWhere, eq(schema.playbackProgress.completed, true));
+		return inArray(schema.metadata.id, watchedStatusIds(profileId, [eq(schema.playbackProgress.completed, true)]));
 	}
 
 	if (status === "in_progress") {
-		return watchedStatusExists(baseWhere, eq(schema.playbackProgress.completed, false), gt(schema.playbackProgress.position, 0));
+		return inArray(
+			schema.metadata.id,
+			watchedStatusIds(profileId, [eq(schema.playbackProgress.completed, false), gt(schema.playbackProgress.position, 0)]),
+		);
 	}
 
 	if (status === "unwatched") {
-		return watchedStatusNotExists(baseWhere);
+		// A NULL id in a NOT IN list would make the whole predicate NULL. The
+		// schema makes metadata_id non-null, but keep the list explicit.
+		return notInArray(schema.metadata.id, watchedStatusIds(profileId, [isNotNull(schema.mediaFiles.metadataId)]));
 	}
 
 	return undefined;
