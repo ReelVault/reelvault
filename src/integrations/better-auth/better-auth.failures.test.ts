@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { APIError } from "better-auth/api";
+import { DomainError } from "@/utils/domain.errors";
 import { toAuthFailure, withAuthFailures } from "./better-auth.failures";
 
 const failure = (code: string, status = 400) => new Response(JSON.stringify({ code, message: "English prose" }), { status });
@@ -51,10 +52,15 @@ describe("status fallbacks", () => {
 });
 
 describe("withAuthFailures", () => {
-	test("rethrows a better-auth APIError as a DomainError with a stable code", async () => {
-		const failing = () => Promise.reject(new APIError("BAD_REQUEST", { code: "USER_ALREADY_EXISTS", message: "User already exists" }));
+	test("rethrows a better-auth APIError with the original error as cause", async () => {
+		const original = new APIError("BAD_REQUEST", { code: "USER_ALREADY_EXISTS", message: "User already exists" });
+		const failing = () => Promise.reject(original);
+		const caught = await withAuthFailures(failing).catch((error: unknown) => error);
+		if (!(caught instanceof DomainError)) throw new Error("expected a DomainError");
 
-		await expect(withAuthFailures(failing)).rejects.toMatchObject({ code: "auth.email_registered", category: "conflict" });
+		expect(caught.code).toBe("auth.email_registered");
+		expect(caught.category).toBe("conflict");
+		expect(caught.cause).toBe(original);
 	});
 
 	test("maps the APIError status when it carries no known code", async () => {

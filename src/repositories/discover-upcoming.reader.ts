@@ -1,14 +1,13 @@
 import { type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
-import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import {
+	buildDiscoverEpisodeBranch,
+	buildDiscoverMovieBranch,
 	type DiscoverCardRow,
-	imagePath,
 	mediaFileExists,
-	metadataPoster,
-	type RawDiscoverCardRow,
+	readCandidatePage,
 	toDiscoverCard,
 } from "./discover-card.reader";
 
@@ -23,10 +22,6 @@ export interface UpcomingQuery {
 	limit: number;
 }
 
-interface RawUpcomingRow extends RawDiscoverCardRow {
-	total: number;
-}
-
 function dateInRange(date: SQLiteColumn, query: UpcomingQuery): SQL {
 	const day = sql`substr(${date}, 1, 10)`;
 
@@ -37,61 +32,28 @@ function movieBranch(query: UpcomingQuery): SQL {
 	const inLibrary = mediaFileExists(sql`${schema.mediaFiles.metadataId} = ${schema.metadata.id}`, query.libraryId);
 	const available = mediaFileExists(sql`${schema.mediaFiles.movieId} = ${schema.movies.id}`, query.libraryId);
 
-	return sql`
-		select ${schema.metadata.id} as id,
-			'movie' as type,
-			${schema.metadata.title} as title,
-			null as subtitle,
-			${metadataPoster(schema.metadata.id)} as imagePath,
-			cast(substr(${schema.metadata.releaseDate}, 1, 4) as integer) as year,
-			substr(${schema.metadata.releaseDate}, 1, 10) as airDate,
-			null as seasonNumber,
-			null as episodeNumber,
-			null as absoluteNumber,
-			case when ${available} then 1 else 0 end as available
-		from ${schema.metadata}
-		inner join ${schema.movies} on ${schema.movies.metadataId} = ${schema.metadata.id}
-		where ${schema.metadata.type} = 'movie'
-			and ${dateInRange(schema.metadata.releaseDate, query)}
-			and ${inLibrary}
-	`;
+	return buildDiscoverMovieBranch({
+		where: sql`and ${dateInRange(schema.metadata.releaseDate, query)} and ${inLibrary}`,
+		available: sql`case when ${available} then 1 else 0 end`,
+		airDate: sql`substr(${schema.metadata.releaseDate}, 1, 10)`,
+	});
 }
 
 function episodeBranch(query: UpcomingQuery): SQL {
 	// The series must be in a library even when this particular episode has no file yet.
 	const seriesInLibrary = mediaFileExists(sql`${schema.mediaFiles.metadataId} = ${schema.metadata.id}`, query.libraryId);
 	const available = mediaFileExists(sql`${schema.mediaFiles.episodeId} = ${schema.episodes.id}`, query.libraryId);
-	const poster = imagePath(
-		sql`coalesce(${schema.episodes.imageId}, (select mi.image_id from ${schema.metadataImages} mi
-			where mi.metadata_id = ${schema.metadata.id} and mi.image_type = 'poster' limit 1))`,
-	);
 
-	return sql`
-		select ${schema.episodes.id} as id,
-			'episode' as type,
-			coalesce(${schema.episodes.title}, 'Episode ' || ${schema.episodes.episodeNumber}) as title,
-			${schema.metadata.title} as subtitle,
-			${poster} as imagePath,
-			cast(substr(${schema.metadata.releaseDate}, 1, 4) as integer) as year,
-			substr(${schema.episodes.airDate}, 1, 10) as airDate,
-			${schema.seasons.seasonNumber} as seasonNumber,
-			${schema.episodes.episodeNumber} as episodeNumber,
-			${schema.episodes.absoluteNumber} as absoluteNumber,
-			case when ${available} then 1 else 0 end as available
-		from ${schema.episodes}
-		inner join ${schema.seasons} on ${schema.seasons.id} = ${schema.episodes.seasonId}
-		inner join ${schema.metadata} on ${schema.metadata.id} = ${schema.seasons.metadataId}
-		where ${schema.metadata.type} = 'tv_show'
-			and ${schema.episodes.airDate} is not null
-			and ${dateInRange(schema.episodes.airDate, query)}
-			and ${seriesInLibrary}
-	`;
+	return buildDiscoverEpisodeBranch({
+		where: sql`and ${schema.episodes.airDate} is not null and ${dateInRange(schema.episodes.airDate, query)} and ${seriesInLibrary}`,
+		available: sql`case when ${available} then 1 else 0 end`,
+		airDate: sql`substr(${schema.episodes.airDate}, 1, 10)`,
+	});
 }
 
 /**
- * The calendar unions two differently keyed sources (movie metadata and episode
- * rows) and needs one SQL-side sort and LIMIT across both, so the branches are
- * assembled with Drizzle's `sql` template rather than two separate queries.
+ * The calendar unions two differently keyed sources and needs one SQL-side sort,
+ * LIMIT and window total across both, so the branches are assembled in one query.
  */
 export function findUpcoming(query: UpcomingQuery, signal?: AbortSignal): { items: DiscoverCardRow[]; total: number } {
 	throwIfAborted(signal);
@@ -101,29 +63,15 @@ export function findUpcoming(query: UpcomingQuery, signal?: AbortSignal): { item
 	if (query.type === undefined || query.type === "any" || query.type === "episode") branches.push(episodeBranch(query));
 	if (branches.length === 0) return { items: [], total: 0 };
 
-	const candidates = sql`with candidates as (${sql.join(branches, sql` union all `)})`;
-	const rows = databaseFactory.getClient().all<RawUpcomingRow>(sql`
-		${candidates}
-		select c.id as id,
-			c.type as type,
-			c.title as title,
-			c.subtitle as subtitle,
-			c.imagePath as imagePath,
-			c.year as year,
-			c.airDate as airDate,
-			c.seasonNumber as seasonNumber,
-			c.episodeNumber as episodeNumber,
-			c.absoluteNumber as absoluteNumber,
-			c.available as available,
-			count(*) over () as total
-		from candidates c
-		order by c.airDate asc, c.id asc
-		limit ${query.limit} offset ${(query.page - 1) * query.limit}
-	`);
+	const { rows, total } = readCandidatePage({
+		branches,
+		order: sql`c.airDate asc, c.id asc`,
+		limit: query.limit,
+		offset: (query.page - 1) * query.limit,
+		withTotal: true,
+	});
 
 	throwIfAborted(signal);
 
-	const first = rows[0];
-
-	return { items: rows.map((row) => toDiscoverCard(row)), total: first?.total ?? 0 };
+	return { items: rows.map((row) => toDiscoverCard(row)), total };
 }

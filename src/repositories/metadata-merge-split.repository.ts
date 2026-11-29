@@ -1,5 +1,5 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
-import type { SQLiteInsertValue, SQLiteTable } from "drizzle-orm/sqlite-core";
+import type { SelectedFieldsFlat, SQLiteColumn, SQLiteInsertValue, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -102,19 +102,67 @@ export interface MetadataIdentity {
 
 const client = (tx?: DatabaseTransaction) => databaseFactory.getClient({ tx });
 
+/** One chunk of `select ... where fk in (...)`; `mapChunked` owns the chunking. */
+function selectByFk<TSelection extends SelectedFieldsFlat>(
+	table: SQLiteTable,
+	fk: SQLiteColumn,
+	selection: TSelection,
+	chunk: string[],
+	tx?: DatabaseTransaction,
+) {
+	return client(tx).select(selection).from(table).where(inArray(fk, chunk));
+}
+
+/** Chunked update or delete keyed by an id column, shared by the repoint and prune writes. */
+async function mutateIdsChunked(
+	table: SQLiteTable,
+	fk: SQLiteColumn,
+	ids: readonly string[],
+	values: Record<string, string | null | undefined> | "delete",
+	tx?: DatabaseTransaction,
+): Promise<void> {
+	if (ids.length === 0) return;
+	await forEachChunked([...ids], (chunk) => {
+		if (values === "delete") return client(tx).delete(table).where(inArray(fk, chunk));
+
+		return client(tx).update(table).set(values).where(inArray(fk, chunk));
+	});
+}
+
+/** Chunked `count(*) group by fk` returned as a map, shared by the two playback counters. */
+async function countByFkChunked(
+	fk: SQLiteColumn,
+	table: SQLiteTable,
+	ids: readonly string[],
+	tx?: DatabaseTransaction,
+): Promise<Map<string, number>> {
+	const rows = await mapChunked([...ids], (chunk) =>
+		client(tx)
+			.select({ id: sql<string>`${fk}`, count: sql<number>`count(*)` })
+			.from(table)
+			.where(inArray(fk, chunk))
+			.groupBy(fk),
+	);
+
+	return new Map(rows.map((row) => [row.id, row.count]));
+}
+
 export async function findMetadataByIds(ids: readonly string[], tx?: DatabaseTransaction): Promise<MetadataSummary[]> {
 	return await mapChunked([...ids], (chunk) =>
-		client(tx)
-			.select({
+		selectByFk(
+			schema.metadata,
+			schema.metadata.id,
+			{
 				id: schema.metadata.id,
 				title: schema.metadata.title,
 				type: schema.metadata.type,
 				releaseDate: schema.metadata.releaseDate,
 				stableKey: schema.metadata.stableKey,
 				primaryProviderId: schema.metadata.primaryProviderId,
-			})
-			.from(schema.metadata)
-			.where(inArray(schema.metadata.id, chunk)),
+			},
+			chunk,
+			tx,
+		),
 	);
 }
 
@@ -123,11 +171,18 @@ export async function findMetadataByIdentities(identities: readonly MetadataIden
 
 	const keys = new Set(identities.map((item) => `${item.title}\u0000${item.type}\u0000${item.releaseDate}`));
 	const titles = [...new Set(identities.map((item) => item.title))];
-	const rows = await mapChunked(titles, (chunk) =>
-		client(tx)
-			.select({ title: schema.metadata.title, type: schema.metadata.type, releaseDate: schema.metadata.releaseDate })
-			.from(schema.metadata)
-			.where(inArray(schema.metadata.title, chunk)),
+	const rows = await mapChunked([...titles], (chunk) =>
+		selectByFk(
+			schema.metadata,
+			schema.metadata.title,
+			{
+				title: schema.metadata.title,
+				type: schema.metadata.type,
+				releaseDate: schema.metadata.releaseDate,
+			},
+			chunk,
+			tx,
+		),
 	);
 	const found = new Set<string>();
 	for (const row of rows) found.add(`${row.title}\u0000${row.type}\u0000${row.releaseDate}`);
@@ -136,8 +191,10 @@ export async function findMetadataByIdentities(identities: readonly MetadataIden
 
 export async function findMediaFilesByMetadata(ids: readonly string[], tx?: DatabaseTransaction): Promise<MergeMediaFile[]> {
 	return await mapChunked([...ids], (chunk) =>
-		client(tx)
-			.select({
+		selectByFk(
+			schema.mediaFiles,
+			schema.mediaFiles.metadataId,
+			{
 				id: schema.mediaFiles.id,
 				metadataId: schema.mediaFiles.metadataId,
 				libraryId: schema.mediaFiles.libraryId,
@@ -146,32 +203,38 @@ export async function findMediaFilesByMetadata(ids: readonly string[], tx?: Data
 				movieId: schema.mediaFiles.movieId,
 				episodeId: schema.mediaFiles.episodeId,
 				updatedAt: schema.mediaFiles.updatedAt,
-			})
-			.from(schema.mediaFiles)
-			.where(inArray(schema.mediaFiles.metadataId, chunk)),
+			},
+			chunk,
+			tx,
+		),
 	);
 }
 
 export async function findSeasonsByMetadata(ids: readonly string[], tx?: DatabaseTransaction): Promise<MergeSeason[]> {
 	return await mapChunked([...ids], (chunk) =>
-		client(tx)
-			.select({
+		selectByFk(
+			schema.seasons,
+			schema.seasons.metadataId,
+			{
 				id: schema.seasons.id,
 				metadataId: schema.seasons.metadataId,
 				seasonNumber: schema.seasons.seasonNumber,
 				stableKey: schema.seasons.stableKey,
 				name: schema.seasons.name,
 				airDate: schema.seasons.airDate,
-			})
-			.from(schema.seasons)
-			.where(inArray(schema.seasons.metadataId, chunk)),
+			},
+			chunk,
+			tx,
+		),
 	);
 }
 
 export async function findEpisodesBySeasons(ids: readonly string[], tx?: DatabaseTransaction): Promise<MergeEpisode[]> {
 	return await mapChunked([...ids], (chunk) =>
-		client(tx)
-			.select({
+		selectByFk(
+			schema.episodes,
+			schema.episodes.seasonId,
+			{
 				id: schema.episodes.id,
 				seasonId: schema.episodes.seasonId,
 				episodeType: schema.episodes.episodeType,
@@ -179,31 +242,41 @@ export async function findEpisodesBySeasons(ids: readonly string[], tx?: Databas
 				stableKey: schema.episodes.stableKey,
 				title: schema.episodes.title,
 				airDate: schema.episodes.airDate,
-			})
-			.from(schema.episodes)
-			.where(inArray(schema.episodes.seasonId, chunk)),
+			},
+			chunk,
+			tx,
+		),
 	);
 }
 
 export async function findMoviesByMetadata(ids: readonly string[], tx?: DatabaseTransaction): Promise<MergeMovie[]> {
 	return await mapChunked([...ids], (chunk) =>
-		client(tx)
-			.select({ id: schema.movies.id, metadataId: schema.movies.metadataId })
-			.from(schema.movies)
-			.where(inArray(schema.movies.metadataId, chunk)),
+		selectByFk(
+			schema.movies,
+			schema.movies.metadataId,
+			{
+				id: schema.movies.id,
+				metadataId: schema.movies.metadataId,
+			},
+			chunk,
+			tx,
+		),
 	);
 }
 
 export async function findExternalIdsByMetadata(ids: readonly string[], tx?: DatabaseTransaction): Promise<ExternalIdRow[]> {
 	return await mapChunked([...ids], (chunk) =>
-		client(tx)
-			.select({
+		selectByFk(
+			schema.metadataExternalIds,
+			schema.metadataExternalIds.metadataId,
+			{
 				metadataId: schema.metadataExternalIds.metadataId,
 				identifierType: schema.metadataExternalIds.identifierType,
 				identifier: schema.metadataExternalIds.identifier,
-			})
-			.from(schema.metadataExternalIds)
-			.where(inArray(schema.metadataExternalIds.metadataId, chunk)),
+			},
+			chunk,
+			tx,
+		),
 	);
 }
 
@@ -225,21 +298,26 @@ export async function findProviderLinksByMetadata(ids: readonly string[], tx?: D
 
 export async function findCollectionsByMetadata(ids: readonly string[], tx?: DatabaseTransaction): Promise<CollectionRow[]> {
 	return await mapChunked([...ids], (chunk) =>
-		client(tx)
-			.select({
+		selectByFk(
+			schema.metadataCollections,
+			schema.metadataCollections.metadataId,
+			{
 				metadataId: schema.metadataCollections.metadataId,
 				collectionId: schema.metadataCollections.collectionId,
 				sortOrder: schema.metadataCollections.sortOrder,
-			})
-			.from(schema.metadataCollections)
-			.where(inArray(schema.metadataCollections.metadataId, chunk)),
+			},
+			chunk,
+			tx,
+		),
 	);
 }
 
 export async function findProviderRatingsByMetadata(ids: readonly string[], tx?: DatabaseTransaction): Promise<ProviderRatingRow[]> {
 	return await mapChunked([...ids], (chunk) =>
-		client(tx)
-			.select({
+		selectByFk(
+			schema.metadataRatings,
+			schema.metadataRatings.metadataId,
+			{
 				metadataId: sql<string>`${schema.metadataRatings.metadataId}`,
 				source: schema.metadataRatings.source,
 				label: schema.metadataRatings.label,
@@ -247,67 +325,65 @@ export async function findProviderRatingsByMetadata(ids: readonly string[], tx?:
 				votes: schema.metadataRatings.votes,
 				maxValue: schema.metadataRatings.maxValue,
 				url: schema.metadataRatings.url,
-			})
-			.from(schema.metadataRatings)
-			.where(inArray(schema.metadataRatings.metadataId, chunk)),
+			},
+			chunk,
+			tx,
+		),
 	);
 }
 
 export async function findWatchlistByMetadata(ids: readonly string[], tx?: DatabaseTransaction): Promise<ProfileMetadataRow[]> {
 	return await mapChunked([...ids], (chunk) =>
-		client(tx)
-			.select({ metadataId: schema.watchlist.metadataId, profileId: schema.watchlist.profileId })
-			.from(schema.watchlist)
-			.where(inArray(schema.watchlist.metadataId, chunk)),
+		selectByFk(
+			schema.watchlist,
+			schema.watchlist.metadataId,
+			{
+				metadataId: schema.watchlist.metadataId,
+				profileId: schema.watchlist.profileId,
+			},
+			chunk,
+			tx,
+		),
 	);
 }
 
 export async function findUserRatingsByMetadata(ids: readonly string[], tx?: DatabaseTransaction): Promise<UserRatingRow[]> {
 	return await mapChunked([...ids], (chunk) =>
-		client(tx)
-			.select({
+		selectByFk(
+			schema.userRatings,
+			schema.userRatings.metadataId,
+			{
 				metadataId: schema.userRatings.metadataId,
 				profileId: schema.userRatings.profileId,
 				rating: schema.userRatings.rating,
 				ratingValue: schema.userRatings.ratingValue,
-			})
-			.from(schema.userRatings)
-			.where(inArray(schema.userRatings.metadataId, chunk)),
+			},
+			chunk,
+			tx,
+		),
 	);
 }
 
 export async function countProgressByMediaFiles(ids: readonly string[], tx?: DatabaseTransaction): Promise<Map<string, number>> {
-	const counts = new Map<string, number>();
-	const rows = await mapChunked([...ids], (chunk) =>
-		client(tx)
-			.select({ mediaFileId: schema.playbackProgress.mediaFileId, count: sql<number>`count(*)` })
-			.from(schema.playbackProgress)
-			.where(inArray(schema.playbackProgress.mediaFileId, chunk))
-			.groupBy(schema.playbackProgress.mediaFileId),
-	);
-	for (const row of rows) counts.set(row.mediaFileId, row.count);
-	return counts;
+	return await countByFkChunked(schema.playbackProgress.mediaFileId, schema.playbackProgress, ids, tx);
 }
 
 export async function countHistoryByMediaFiles(ids: readonly string[], tx?: DatabaseTransaction): Promise<Map<string, number>> {
-	const counts = new Map<string, number>();
-	const rows = await mapChunked([...ids], (chunk) =>
-		client(tx)
-			.select({ mediaFileId: schema.watchedHistory.mediaFileId, count: sql<number>`count(*)` })
-			.from(schema.watchedHistory)
-			.where(inArray(schema.watchedHistory.mediaFileId, chunk))
-			.groupBy(schema.watchedHistory.mediaFileId),
-	);
-	for (const row of rows) counts.set(row.mediaFileId, row.count);
-	return counts;
+	return await countByFkChunked(schema.watchedHistory.mediaFileId, schema.watchedHistory, ids, tx);
 }
 
 export async function findLibrariesByIds(ids: readonly string[], tx?: DatabaseTransaction): Promise<LibrarySummary[]> {
 	return await mapChunked([...ids], (chunk) =>
-		client(tx)
-			.select({ id: schema.libraries.id, name: schema.libraries.name })
-			.from(schema.libraries)
-			.where(inArray(schema.libraries.id, chunk)),
+		selectByFk(
+			schema.libraries,
+			schema.libraries.id,
+			{
+				id: schema.libraries.id,
+				name: schema.libraries.name,
+			},
+			chunk,
+			tx,
+		),
 	);
 }
 
@@ -339,8 +415,7 @@ export async function updateMediaFiles(
 	values: { metadataId?: string; movieId?: string | null; episodeId?: string | null },
 	tx?: DatabaseTransaction,
 ): Promise<void> {
-	if (ids.length === 0) return;
-	await forEachChunked([...ids], (chunk) => client(tx).update(schema.mediaFiles).set(values).where(inArray(schema.mediaFiles.id, chunk)));
+	await mutateIdsChunked(schema.mediaFiles, schema.mediaFiles.id, ids, values, tx);
 }
 
 export async function updateMediaFilesByEpisodeIds(
@@ -349,38 +424,36 @@ export async function updateMediaFilesByEpisodeIds(
 	targetMetadataId: string,
 	tx?: DatabaseTransaction,
 ): Promise<void> {
-	if (sourceEpisodeIds.length === 0) return;
-	await forEachChunked([...sourceEpisodeIds], (chunk) =>
-		client(tx)
-			.update(schema.mediaFiles)
-			.set({ metadataId: targetMetadataId, episodeId: targetEpisodeId })
-			.where(inArray(schema.mediaFiles.episodeId, chunk)),
+	await mutateIdsChunked(
+		schema.mediaFiles,
+		schema.mediaFiles.episodeId,
+		sourceEpisodeIds,
+		{
+			metadataId: targetMetadataId,
+			episodeId: targetEpisodeId,
+		},
+		tx,
 	);
 }
 
 export async function updateSeasonMetadataIds(ids: readonly string[], metadataId: string, tx?: DatabaseTransaction): Promise<void> {
-	if (ids.length === 0) return;
-	await forEachChunked([...ids], (chunk) => client(tx).update(schema.seasons).set({ metadataId }).where(inArray(schema.seasons.id, chunk)));
+	await mutateIdsChunked(schema.seasons, schema.seasons.id, ids, { metadataId }, tx);
 }
 
 export async function updateEpisodeSeasonIds(ids: readonly string[], seasonId: string, tx?: DatabaseTransaction): Promise<void> {
-	if (ids.length === 0) return;
-	await forEachChunked([...ids], (chunk) => client(tx).update(schema.episodes).set({ seasonId }).where(inArray(schema.episodes.id, chunk)));
+	await mutateIdsChunked(schema.episodes, schema.episodes.id, ids, { seasonId }, tx);
 }
 
 export async function deleteEpisodeRows(ids: readonly string[], tx?: DatabaseTransaction): Promise<void> {
-	if (ids.length === 0) return;
-	await forEachChunked([...ids], (chunk) => client(tx).delete(schema.episodes).where(inArray(schema.episodes.id, chunk)));
+	await mutateIdsChunked(schema.episodes, schema.episodes.id, ids, "delete", tx);
 }
 
 export async function deleteSeasonRows(ids: readonly string[], tx?: DatabaseTransaction): Promise<void> {
-	if (ids.length === 0) return;
-	await forEachChunked([...ids], (chunk) => client(tx).delete(schema.seasons).where(inArray(schema.seasons.id, chunk)));
+	await mutateIdsChunked(schema.seasons, schema.seasons.id, ids, "delete", tx);
 }
 
 export async function deleteMovieRows(ids: readonly string[], tx?: DatabaseTransaction): Promise<void> {
-	if (ids.length === 0) return;
-	await forEachChunked([...ids], (chunk) => client(tx).delete(schema.movies).where(inArray(schema.movies.id, chunk)));
+	await mutateIdsChunked(schema.movies, schema.movies.id, ids, "delete", tx);
 }
 
 export async function insertExternalIdRows(rows: ExternalIdRow[], tx?: DatabaseTransaction): Promise<void> {
@@ -448,7 +521,7 @@ export async function moveProfileLinks({
 
 /** Deletes the source titles after every dependent row has been repointed. */
 export async function deleteMetadataRows(ids: readonly string[], tx?: DatabaseTransaction): Promise<void> {
-	await forEachChunked([...ids], (chunk) => client(tx).delete(schema.metadata).where(inArray(schema.metadata.id, chunk)));
+	await mutateIdsChunked(schema.metadata, schema.metadata.id, ids, "delete", tx);
 }
 
 async function insertIgnoring<TTable extends SQLiteTable>(

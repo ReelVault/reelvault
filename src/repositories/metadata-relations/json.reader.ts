@@ -1,4 +1,5 @@
 import { eq, getTableColumns, inArray, type SQL, type SQLChunk, sql } from "drizzle-orm";
+import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
 import { metadataImageOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
@@ -23,22 +24,17 @@ function namedRelationJson(params: NamedRelationDefinition): SQL<string> {
 	return orderedJsonArray(selectList, pairs, from, sql`${params.entityTable.id}`);
 }
 
-function castJson(): SQL<string> {
-	const cast = aliasedColumns(castColumns, "");
+/** Cast and crew differ only by their junction table and its own columns. */
+function personCreditsJson(
+	table: SQLiteTable & { metadataId: SQLiteColumn; personId: SQLiteColumn },
+	columns: Record<string, SQLiteColumn>,
+): SQL<string> {
+	const credit = aliasedColumns(columns, "");
 	const person = aliasedColumns(personColumns, "data_");
-	const pairs: SQLChunk[] = [...cast.pairs, sql`'data'`, sql`json_object(${sql.join(person.pairs, sql`, `)})`];
-	const from = sql`${schema.metadataCast} JOIN ${schema.people} ON ${schema.people.id} = ${schema.metadataCast.personId} WHERE ${schema.metadataCast.metadataId} = ${schema.metadata.id}`;
+	const pairs: SQLChunk[] = [...credit.pairs, sql`'data'`, sql`json_object(${sql.join(person.pairs, sql`, `)})`];
+	const from = sql`${table} JOIN ${schema.people} ON ${schema.people.id} = ${table.personId} WHERE ${table.metadataId} = ${schema.metadata.id}`;
 
-	return orderedJsonArray(sql`${cast.selectList}, ${person.selectList}`, pairs, from, schema.metadataCast.personId);
-}
-
-function crewJson(): SQL<string> {
-	const crew = aliasedColumns(crewColumns, "");
-	const person = aliasedColumns(personColumns, "data_");
-	const pairs: SQLChunk[] = [...crew.pairs, sql`'data'`, sql`json_object(${sql.join(person.pairs, sql`, `)})`];
-	const from = sql`${schema.metadataCrew} JOIN ${schema.people} ON ${schema.people.id} = ${schema.metadataCrew.personId} WHERE ${schema.metadataCrew.metadataId} = ${schema.metadata.id}`;
-
-	return orderedJsonArray(sql`${crew.selectList}, ${person.selectList}`, pairs, from, schema.metadataCrew.personId);
+	return orderedJsonArray(sql`${credit.selectList}, ${person.selectList}`, pairs, from, table.personId);
 }
 
 function imagesJson(): SQL<string> {
@@ -76,8 +72,8 @@ const detailRelationJson = {
 	companies: namedRelationJson(NAMED_RELATIONS.companies),
 	genres: namedRelationJson(NAMED_RELATIONS.genres),
 	keywords: namedRelationJson(NAMED_RELATIONS.keywords),
-	cast: castJson(),
-	crew: crewJson(),
+	cast: personCreditsJson(schema.metadataCast, castColumns),
+	crew: personCreditsJson(schema.metadataCrew, crewColumns),
 	images: imagesJson(),
 	rating: ratingJson(),
 	providers: namedRelationJson(NAMED_RELATIONS.providers),

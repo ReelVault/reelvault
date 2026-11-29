@@ -3,7 +3,7 @@ import { asc, like } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { buildPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { countQualifyingCollections, findQualifyingCollectionPage, findQualifyingCollectionRows } from "./listing.reader";
+import { countQualifyingCollections, findQualifyingCollectionPage } from "./listing.reader";
 
 const db = useTestDatabase();
 
@@ -22,36 +22,28 @@ async function seedCollections(prefix: string, count: number): Promise<void> {
 }
 
 describe("qualifying collection page", () => {
-	test("returns page one with the same rows and total as the two-query path", async () => {
+	test("returns the first two qualifying collections with the full total", async () => {
 		const prefix = `page-one-${crypto.randomUUID()}`;
 		await seedCollections(prefix, 3);
 		const where = like(schema.collections.name, `${prefix}%`);
 		const scope = { where, minItems: 1, orderBy: asc(schema.collections.name), limit: 2, offset: 0 };
 
 		const page = await findQualifyingCollectionPage(scope);
-		const previousRows = await findQualifyingCollectionRows(scope);
-		const previousTotal = await countQualifyingCollections({ where, minItems: 1 });
 
-		expect(page.rows.map((row) => row.id)).toEqual(previousRows.map((row) => row.id));
-		expect(page.total).toBe(previousTotal);
 		expect(page.total).toBe(3);
 		const response = buildPageResponse({ total: page.total, pagination: { page: 1, limit: 2, offset: 0 }, data: page.rows });
 		expect(response).toMatchObject({ page: 1, limit: 2, total: 3, totalPages: 2, hasMore: true });
 		expect(response.data.map((row) => row.id)).toEqual([`${prefix}-0`, `${prefix}-1`]);
 	});
 
-	test("returns page two with the same rows and total as the two-query path", async () => {
+	test("returns the third qualifying collection with the full total", async () => {
 		const prefix = `page-two-${crypto.randomUUID()}`;
 		await seedCollections(prefix, 3);
 		const where = like(schema.collections.name, `${prefix}%`);
 		const scope = { where, minItems: 1, orderBy: asc(schema.collections.name), limit: 2, offset: 2 };
 
 		const page = await findQualifyingCollectionPage(scope);
-		const previousRows = await findQualifyingCollectionRows(scope);
-		const previousTotal = await countQualifyingCollections({ where, minItems: 1 });
 
-		expect(page.rows.map((row) => row.id)).toEqual(previousRows.map((row) => row.id));
-		expect(page.total).toBe(previousTotal);
 		expect(page.total).toBe(3);
 		const response = buildPageResponse({ total: page.total, pagination: { page: 2, limit: 2, offset: 2 }, data: page.rows });
 		expect(response).toMatchObject({ page: 2, limit: 2, total: 3, totalPages: 2, hasMore: false });

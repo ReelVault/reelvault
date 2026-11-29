@@ -17,31 +17,32 @@ const DEFAULT_INVALID_PASSWORD_CODE = "auth.invalid_credentials";
  * default, or a flow-specific code (e.g. a wrong *current* password, which is a 400 so
  * that clients do not mistake it for an expired session).
  */
-function mapFailure(status: number, code: string, invalidPasswordCode: string): DomainError {
-	if (CONFLICT_CODES.has(code)) return new DomainError("conflict", "Email is already registered", { code: "auth.email_registered" });
+function mapFailure(status: number, code: string, invalidPasswordCode: string, cause?: unknown): DomainError {
+	if (CONFLICT_CODES.has(code)) return new DomainError("conflict", "Email is already registered", { code: "auth.email_registered", cause });
 
-	if (WEAK_PASSWORD_CODES.has(code)) return new DomainError("validation", "Password length is not allowed", { code: "auth.weak_password" });
+	if (WEAK_PASSWORD_CODES.has(code))
+		return new DomainError("validation", "Password length is not allowed", { code: "auth.weak_password", cause });
 
-	if (code === "INVALID_EMAIL") return new DomainError("validation", "Email is not valid", { code: "auth.invalid_email" });
+	if (code === "INVALID_EMAIL") return new DomainError("validation", "Email is not valid", { code: "auth.invalid_email", cause });
 
-	if (code === "BANNED_USER") return new DomainError("forbidden", "This account is blocked", { code: "auth.user_banned" });
+	if (code === "BANNED_USER") return new DomainError("forbidden", "This account is blocked", { code: "auth.user_banned", cause });
 
 	if (code === "INVALID_PASSWORD" || code === "INVALID_EMAIL_OR_PASSWORD") {
 		return invalidPasswordCode === DEFAULT_INVALID_PASSWORD_CODE
-			? new DomainError("unauthorized", "Invalid email or password", { code: invalidPasswordCode })
-			: new DomainError("validation", "Current password is incorrect", { code: invalidPasswordCode });
+			? new DomainError("unauthorized", "Invalid email or password", { code: invalidPasswordCode, cause })
+			: new DomainError("validation", "Current password is incorrect", { code: invalidPasswordCode, cause });
 	}
 
-	if (status === 401) return new DomainError("unauthorized", "Authentication failed", { code: DEFAULT_INVALID_PASSWORD_CODE });
+	if (status === 401) return new DomainError("unauthorized", "Authentication failed", { code: DEFAULT_INVALID_PASSWORD_CODE, cause });
 
-	if (status === 403) return new DomainError("forbidden", "Not allowed", { code: "auth.not_allowed" });
+	if (status === 403) return new DomainError("forbidden", "Not allowed", { code: "auth.not_allowed", cause });
 
-	if (status === 404) return new DomainError("not_found", "Not found", { code: "auth.not_found" });
+	if (status === 404) return new DomainError("not_found", "Not found", { code: "auth.not_found", cause });
 
 	if (status >= 400 && status < 500)
-		return new DomainError("validation", "Authentication request rejected", { code: "auth.request_rejected" });
+		return new DomainError("validation", "Authentication request rejected", { code: "auth.request_rejected", cause });
 
-	return new DomainError("internal", "Authentication provider failed", { code: "auth.provider_failed" });
+	return new DomainError("internal", "Authentication provider failed", { code: "auth.provider_failed", cause });
 }
 
 /** The better-auth machine `code` carried by an error body, or "" when the body has none. */
@@ -66,6 +67,6 @@ export async function withAuthFailures<T>(operation: () => Promise<T>): Promise<
 	} catch (error) {
 		if (!isAPIError(error)) throw error;
 
-		throw mapFailure(error.statusCode, codeOf(error.body), DEFAULT_INVALID_PASSWORD_CODE);
+		throw mapFailure(error.statusCode, codeOf(error.body), DEFAULT_INVALID_PASSWORD_CODE, error);
 	}
 }

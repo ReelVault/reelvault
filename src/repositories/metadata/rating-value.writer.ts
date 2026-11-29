@@ -1,8 +1,6 @@
-import { inArray, sql } from "drizzle-orm";
-import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { sql } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
+import { createDerivedColumnWriter } from "./derived-column.writer";
 
 /**
  * Canonical rating: the rating row with the most votes wins, so a widely voted
@@ -30,40 +28,21 @@ function driftExpression() {
 	return sql`${schema.metadata.ratingValue} IS NOT (${ratingValueExpression()})`;
 }
 
-/** Recomputes the stored summary after the rating rows of these titles changed. */
-export async function refreshRatingValue(metadataIds: readonly string[], tx?: DatabaseTransaction): Promise<void> {
-	const ids = [...new Set(metadataIds)];
-	if (ids.length === 0) return;
+const writer = createDerivedColumnWriter({
+	column: schema.metadata.ratingValue,
+	expression: ratingValueExpression(),
+	driftExpression: driftExpression(),
+});
 
-	const client = databaseFactory.getClient({ tx });
-	await forEachChunked(ids, async (chunk) => {
-		await client.update(schema.metadata).set({ ratingValue: ratingValueExpression() }).where(inArray(schema.metadata.id, chunk));
-	});
-}
+/** Recomputes the stored summary after the rating rows of these titles changed. */
+export const refreshRatingValue = writer.refresh;
 
 /**
  * Idempotent fill for databases created before the column existed. The `LIMIT 1`
  * probe keeps later boots from issuing a write statement when every stored value
  * agrees with its rating rows; the repair is unchanged when one does not.
  */
-export async function backfillRatingValue(tx?: DatabaseTransaction): Promise<void> {
-	const client = databaseFactory.getClient({ tx });
-	const drift = driftExpression();
-
-	const [row] = await client.select({ one: sql`1` }).from(schema.metadata).where(drift).limit(1);
-	if (!row) return;
-
-	await client.update(schema.metadata).set({ ratingValue: ratingValueExpression() }).where(drift);
-}
+export const backfillRatingValue = writer.backfill;
 
 /** Titles whose stored value disagrees with their live rating rows, for `db:check`. */
-export async function findRatingValueDrift(limit = 20): Promise<{ count: number; ids: string[] }> {
-	const client = databaseFactory.getClient();
-	const mismatch = driftExpression();
-	const [[countRow], rows] = await Promise.all([
-		client.select({ count: sql<number>`count(*)` }).from(schema.metadata).where(mismatch),
-		client.select({ id: schema.metadata.id }).from(schema.metadata).where(mismatch).orderBy(schema.metadata.id).limit(limit),
-	]);
-
-	return { count: countRow?.count ?? 0, ids: rows.map((row) => row.id) };
-}
+export const findRatingValueDrift = writer.findDrift;

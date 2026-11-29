@@ -88,25 +88,28 @@ const overrides = {
 	},
 
 	async deleteAndReturn(imageId: string) {
-		fileReadCache.delete(imageId);
-
-		return await databaseFactory.transaction(
+		const deleted = await databaseFactory.transaction(
 			async (tx) => {
 				const client = databaseFactory.getClient({ tx });
 				const posterOwners = await client
 					.select({ metadataId: schema.metadataImages.metadataId })
 					.from(schema.metadataImages)
 					.where(and(eq(schema.metadataImages.imageId, imageId), eq(schema.metadataImages.imageType, "poster")));
-				const deleted = await images.deleteAndReturn({ primaryId: imageId, tx });
+				const deletedRow = await images.deleteAndReturn({ primaryId: imageId, tx });
 				await refreshHasPoster(
 					posterOwners.map((row) => row.metadataId),
 					tx,
 				);
 
-				return deleted;
+				return deletedRow;
 			},
 			{ immediate: true },
 		);
+		// Dropped after the commit: a read racing the open transaction sees the
+		// still-committed row on the main connection and would re-cache it.
+		fileReadCache.delete(imageId);
+
+		return deleted;
 	},
 
 	async findOutdatedImageIds(currentVersion: number) {

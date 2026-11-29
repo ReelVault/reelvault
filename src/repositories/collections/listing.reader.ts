@@ -60,19 +60,6 @@ export async function countQualifyingCollections(scope: QualifyingScope): Promis
 }
 
 /**
- * Ordered page of qualifying collection rows — pushes LIMIT/OFFSET into SQL and
- * returns full rows, so pagination hydrates them directly instead of re-reading
- * them by id (one statement less per page).
- */
-export async function findQualifyingCollectionRows({ orderBy, limit, offset, ...scope }: QualifyingPage) {
-	const client = databaseFactory.getClient({ tx: scope.tx });
-	const base = client.select().from(schema.collections).where(qualifyingWhere(scope));
-	const ordered = orderBy ? base.orderBy(orderBy) : base;
-
-	return await ordered.limit(limit).offset(offset);
-}
-
-/**
  * Page rows and the qualifying total in one statement. `count(*) over()` sees
  * every row after WHERE but before LIMIT/OFFSET, so the total costs no extra
  * scan on a page that has rows. An off-the-end page has no row to carry the
