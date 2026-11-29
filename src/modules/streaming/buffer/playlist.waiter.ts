@@ -1,11 +1,12 @@
 import type { StreamingSession } from "@reelvault/sdk/common";
-import { type Subprocess, sleep } from "bun";
+import type { Subprocess } from "bun";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { ffmpegProcessTracker } from "@/integrations/ffmpeg/ffmpeg.process-tracker";
 import { playlistFileCache } from "@/modules/streaming/playlist/playlist.cache";
 import type { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import type { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
 import { PLAYLIST_FILE_NAME } from "@/modules/streaming/utils/segment-name.utils";
+import { delay, linkSignals } from "@/utils/cancellation.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { fileExists } from "@/utils/file.utils";
 import { waitForFile } from "@/utils/promise.utils";
@@ -97,7 +98,7 @@ export class PlaylistWaiter {
 			// The waiter owns a controller so `invalidate` stops the fs.watch/poll
 			// loop itself, not just the promise race that observes it.
 			const waitController = new AbortController();
-			const waitSignal = signal ? AbortSignal.any([signal, waitController.signal]) : waitController.signal;
+			const waitSignal = linkSignals(waitController.signal, signal);
 			let unregister = noopUnregister;
 			const cancelled = new Promise<never>((_resolve, reject) => {
 				unregister = this.registerWaiter(sessionId, { reject, abort: () => waitController.abort(sessionEndedError()) });
@@ -158,7 +159,7 @@ export class PlaylistWaiter {
 			// The playlist is written one segment at a time (seconds apart), so a
 			// 250 ms poll still catches a new segment promptly while doing ~8×
 			// fewer reads than the original 20 ms tick over the 2 s cushion window.
-			await sleep(250);
+			await delay(250, signal);
 		}
 
 		if (this.store.get(sessionId)) this.cushionedSessions.add(sessionId);

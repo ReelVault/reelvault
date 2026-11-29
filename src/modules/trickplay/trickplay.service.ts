@@ -23,7 +23,7 @@ import { serverRescueService } from "@/system/server-rescue.service";
 import { type StorageFailureReason, storageHealthService } from "@/system/storage-health.service";
 import { chunk } from "@/utils/array.utils";
 import { MIB } from "@/utils/bytes.utils";
-import { throwIfAborted } from "@/utils/cancellation.utils";
+import { delay, linkSignals, throwIfAborted } from "@/utils/cancellation.utils";
 import { createDirectory, deleteTemporaryDirectory } from "@/utils/directory.utils";
 import { DomainError, errorMessage } from "@/utils/domain.errors";
 import { deleteFile } from "@/utils/file.utils";
@@ -156,28 +156,26 @@ function buildCues(job: TrickplayJob, sprites: readonly TrickplaySprite[]): Tric
  * `org.reelvault.trickplay` unnecessary. Core writes bypass the per-plugin
  * artifact quota and use the configurable core budget instead.
  */
-class TrickplayService {
+export class TrickplayService {
 	readonly serviceName = "TrickplayService";
 	readonly logger = createLogger("TrickplayService");
 
-	private readonly budget = new StorageBudgetTracker((skipped, details) =>
-		this.logger.warn("Trickplay generation skipped: artifact storage budget exhausted", { skipped, ...details }),
-	);
+	private readonly budget: StorageBudgetTracker;
+
+	constructor(budget?: StorageBudgetTracker) {
+		this.budget =
+			budget ??
+			new StorageBudgetTracker((skipped, details) =>
+				this.logger.warn("Trickplay generation skipped: artifact storage budget exhausted", { skipped, ...details }),
+			);
+	}
 
 	recordStorageBudgetSkip(details: Record<string, number> = {}): void {
 		this.budget.record(details);
 	}
 
-	flushStorageBudgetWarning(): void {
-		this.budget.flush();
-	}
-
 	isStorageBudgetExhausted(): boolean {
 		return this.budget.isExhausted();
-	}
-
-	resetStorageBudgetState(): void {
-		this.budget.reset();
 	}
 
 	async generateForMediaFile(
@@ -370,7 +368,7 @@ class TrickplayService {
 			if (!(pressure || throttling)) return true;
 
 			hooks?.onProgress?.();
-			await Bun.sleep(TRICKPLAY_MEMORY_POLL_MS);
+			await delay(TRICKPLAY_MEMORY_POLL_MS, signal);
 		}
 
 		return false;
@@ -408,7 +406,7 @@ class TrickplayService {
 		// generation error does not leave ffmpeg processes decoding frames
 		// nobody will read.
 		const controller = new AbortController();
-		const runSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
+		const runSignal = linkSignals(controller.signal, signal);
 		let rendered: Array<{ file: BunFile; tileCount: number }>;
 		try {
 			rendered = await mapConcurrent(

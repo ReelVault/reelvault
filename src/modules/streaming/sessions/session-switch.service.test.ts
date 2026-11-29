@@ -122,6 +122,10 @@ function createService(mediaFileId: string, options: SwitchOptions = {}) {
 			calls.releasedReservations.push(sessionId);
 		},
 		discardSession: () => Promise.resolve(),
+		scheduleGraceRelease: (sessionId, delayMs, release) => {
+			calls.scheduled.push({ sessionId, delayMs });
+			scheduledReleases.set(sessionId, release);
+		},
 	};
 
 	const dependencies: ServiceDependencies = {
@@ -136,10 +140,6 @@ function createService(mediaFileId: string, options: SwitchOptions = {}) {
 		},
 		assertEnvironment: () => "/usr/bin/ffmpeg",
 		authorizePlayback: () => Promise.resolve(),
-		scheduleSwitchRelease: (sessionId, delayMs, release) => {
-			calls.scheduled.push({ sessionId, delayMs });
-			scheduledReleases.set(sessionId, release);
-		},
 	};
 
 	return { service: new SessionLifecycleService(dependencies), calls, scheduledReleases, contexts, profileSessions, reserveQueue };

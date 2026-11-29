@@ -14,7 +14,7 @@ const WEBVTT_BODY = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000 t\n\nhello";
 
 interface HarnessOptions {
 	mediaFileExists?: (path: string) => Promise<boolean>;
-	runFfmpeg?: (args: string[]) => Promise<{ exitCode: number | null; stderr: string }>;
+	runFfmpeg?: (args: string[], signal?: AbortSignal) => Promise<{ exitCode: number | null; stderr: string }>;
 }
 
 let subtitlesDir = "";
@@ -59,9 +59,9 @@ async function writeWebVttOutputs(args: string[], bodies: ReadonlyArray<string |
 function createExtractor(options: HarnessOptions = {}) {
 	const ffmpegCalls: string[][] = [];
 	const extractor = new SubtitleExtractorService({
-		runFfmpeg: async (args) => {
+		runFfmpeg: async (args, signal) => {
 			ffmpegCalls.push(args);
-			if (options.runFfmpeg) return await options.runFfmpeg(args);
+			if (options.runFfmpeg) return await options.runFfmpeg(args, signal);
 
 			await writeWebVttToLastArg(args);
 
@@ -102,6 +102,23 @@ describe("SubtitleExtractorService requests that never reach FFmpeg", () => {
 
 		await expect(extractor.extractToVtt("sub-abort", "/media/movie.mkv", 2, controller.signal)).rejects.toBeInstanceOf(CancellationError);
 		expect(ffmpegCalls).toHaveLength(0);
+	});
+
+	test("forwards caller cancellation to ffmpeg so an aborted extraction stops the spawn", async () => {
+		const controller = new AbortController();
+		let ffmpegSignal: AbortSignal | undefined;
+		const { extractor } = createExtractor({
+			runFfmpeg: (_args, signal) => {
+				ffmpegSignal = signal;
+				controller.abort();
+
+				return Promise.resolve({ exitCode: 1, stderr: "aborted" });
+			},
+		});
+
+		await extractor.extractToVtt("sub-signal", "/media/movie.mkv", 2, controller.signal);
+
+		expect(ffmpegSignal?.aborted).toBe(true);
 	});
 
 	test("serves an already extracted VTT from the cache without spawning FFmpeg", async () => {

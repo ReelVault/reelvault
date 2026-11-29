@@ -19,6 +19,7 @@ import { resolveSeekTimelineStart } from "@/modules/streaming/utils/seek-timelin
 import { PLAYLIST_FILE_NAME, parseSegmentName } from "@/modules/streaming/utils/segment-name.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
+import { detachCatching } from "@/utils/promise.utils";
 import { isFiniteNumber } from "@/utils/type.utils";
 import { SessionReaper } from "./session-state/session.reaper";
 import { type SessionContext, SessionStore } from "./session-state/session.store";
@@ -65,6 +66,8 @@ class StreamingManager {
 	private readonly softwareFallbackSessions = new Set<string>();
 	/** In-flight segment requests per session — a long wait counts as activity. */
 	private readonly inflightSegments = new Map<string, number>();
+	/** Grace timers for sessions replaced by a switch, keyed by the replaced session. */
+	private readonly graceReleases = new Map<string, ReturnType<typeof setTimeout>>();
 	/** Encoder environment captured at registration; WeakMap so released sessions are collected. */
 	private readonly streamEnvironments = new WeakMap<StreamingSession, StreamEnvironment>();
 
@@ -398,11 +401,31 @@ class StreamingManager {
 		return this.store.isSessionActive(sessionId);
 	}
 
+	/** Defers a replaced session's teardown so in-flight segment requests can drain. */
+	scheduleGraceRelease(sessionId: string, delayMs: number, release: () => Promise<unknown>): void {
+		this.cancelGraceRelease(sessionId);
+		const timer = setTimeout(() => {
+			this.graceReleases.delete(sessionId);
+			detachCatching(release(), (error) => this.logger.error("Failed to release replaced playback session", error, { sessionId }));
+		}, delayMs);
+		timer.unref();
+		this.graceReleases.set(sessionId, timer);
+	}
+
+	private cancelGraceRelease(sessionId: string): void {
+		const timer = this.graceReleases.get(sessionId);
+		if (!timer) return;
+
+		clearTimeout(timer);
+		this.graceReleases.delete(sessionId);
+	}
+
 	async releaseSession(
 		sessionId: string,
 		reason: string,
 		shouldRelease?: (session: StreamingSession) => boolean,
 	): Promise<SessionReleaseOutcome> {
+		this.cancelGraceRelease(sessionId);
 		if (!this.store.claimRelease(sessionId, shouldRelease)) {
 			// Either a teardown is in flight (`ending`) or the session already finished
 			// (terminated history) — both mean "already ended", never a resurrection.
@@ -432,6 +455,8 @@ class StreamingManager {
 	}
 
 	async shutdown(): Promise<void> {
+		for (const timer of this.graceReleases.values()) clearTimeout(timer);
+		this.graceReleases.clear();
 		await this.reaper.shutdown((id, reason) => this.releaseSession(id, reason));
 	}
 

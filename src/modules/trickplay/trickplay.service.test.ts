@@ -17,7 +17,8 @@ import { GIB } from "@/utils/bytes.utils";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { trickplayService } from "./trickplay.service";
+import { TrickplayService, trickplayService } from "./trickplay.service";
+import { StorageBudgetTracker } from "./trickplay-budget.tracker";
 
 // Media files, artifacts, budget settings and the stats cache run against the migrated test database,
 // and the artifacts are real files under the test root. Stubbed: ffmpeg, a process boundary. The stub
@@ -37,7 +38,6 @@ beforeEach(() => {
 	mediaArtifactsService.invalidateByteTotals();
 	trickplayRepository.clearStatsCache();
 	storageHealthService.reset();
-	trickplayService.resetStorageBudgetState();
 	ffmpegCommands = [];
 	activeStubs.push(
 		stubMethod(ffMpegService, "runToCompletion", async (args: string[]) => {
@@ -54,7 +54,6 @@ beforeEach(() => {
 afterEach(() => {
 	for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
 	storageHealthService.reset();
-	trickplayService.resetStorageBudgetState();
 	systemSettingsStore.deleteRuntimeValues(["trickplay.enabled", "system.artifacts.coreMaxStorageGb"]);
 	setSystemTime();
 });
@@ -433,27 +432,19 @@ async function fakePlaceholderCommand(fake: FakeFfmpeg, args: readonly string[])
 	fake.frameBytes.set(placeholderPath, new Uint8Array(PLACEHOLDER_BYTES));
 }
 
-/** The tile command reads back the frames production staged, so the test observes the bytes it wrote. */
+/** Records the frames of this sprite only; its scratch dir lives until the tile command returns. */
 async function fakeTileCommand(fake: FakeFfmpeg, args: readonly string[]): Promise<void> {
 	const spritePath = args.at(-1);
-	if (!spritePath?.endsWith(".webp")) throw new Error("The tile command has no output path");
-	const jobDir = spritePath.slice(0, spritePath.lastIndexOf("/"));
-	for (const entry of await readdir(jobDir)) {
-		if (!entry.startsWith("frames_")) continue;
+	const inputIndex = args.indexOf("-i");
+	if (inputIndex === -1) throw new Error("The tile command has no frame input");
+	const framesPattern = args[inputIndex + 1];
+	if (!(spritePath?.endsWith(".webp") && framesPattern)) throw new Error("The tile command has no frame input or output path");
+	const framesDir = framesPattern.slice(0, framesPattern.lastIndexOf("/"));
+	for (const name of await readdir(framesDir)) {
+		if (!name.endsWith(".webp")) continue;
 
-		for (const name of await readdir(join(jobDir, entry))) {
-			if (!name.endsWith(".webp")) continue;
-
-			const path = join(jobDir, entry, name);
-			try {
-				fake.frameBytes.set(path, new Uint8Array(await Bun.file(path).arrayBuffer()));
-			} catch (error) {
-				// Another test's temp cleanup can remove a shared-root file between the
-				// write and the tile command; the explicit frame assertions still fail
-				// if production never wrote the bytes.
-				if ((error as { code?: string }).code !== "ENOENT") throw error;
-			}
-		}
+		const path = join(framesDir, name);
+		fake.frameBytes.set(path, new Uint8Array(await Bun.file(path).arrayBuffer()));
 	}
 	await Bun.write(spritePath, new Uint8Array(SPRITE_BYTES));
 }
@@ -530,7 +521,9 @@ describe("trickplayService.generateForMediaFile: batched extraction", () => {
 		);
 		expect(retries).toHaveLength(1);
 		expect(bytesAt(fake, "frames_0/frame_0000.webp")).toEqual(PLACEHOLDER_BYTES);
-		expect(bytesAt(fake, "frames_0/frame_0001.webp")).toEqual(new Uint8Array(SPRITE_BYTES));
+		for (const name of ["frame_0001", "frame_0002", "frame_0003", "frame_0004"]) {
+			expect(bytesAt(fake, `frames_0/${name}.webp`)).toEqual(new Uint8Array(SPRITE_BYTES));
+		}
 	});
 });
 
@@ -574,34 +567,31 @@ describe("trickplay storage budget warnings", () => {
 		const start = Date.parse("2026-01-01T12:00:00.000Z");
 		setSystemTime(new Date(start));
 		const warnings: Array<{ skipped?: number }> = [];
-		activeStubs.push(
-			stubMethod(trickplayService.logger, "warn", (message: string, meta?: { skipped?: number }) => {
-				if (message === "Trickplay generation skipped: artifact storage budget exhausted") warnings.push(meta ?? {});
-
-				return undefined;
-			}),
-		);
+		const budget = new StorageBudgetTracker((skipped, details) => {
+			warnings.push({ skipped, ...details });
+		});
+		const service = new TrickplayService(budget);
 		const first = await seedMediaFile("budget-first", DURATION_SECONDS);
 		const second = await seedMediaFile("budget-second", DURATION_SECONDS);
 		const filler = await seedMediaFile("budget-filler", DURATION_SECONDS);
-		await trickplayService.generateForMediaFile(first);
-		await trickplayService.generateForMediaFile(second);
+		await service.generateForMediaFile(first);
+		await service.generateForMediaFile(second);
 		// A third file fills the one GiB budget: neither target's own bytes can make room.
 		systemSettingsStore.setRuntimeValue("system.artifacts.coreMaxStorageGb", 1);
 		await storeArtifactOfSize(filler, GIB);
 
-		await trickplayService.generateForMediaFile(first);
-		await trickplayService.generateForMediaFile(second);
+		await service.generateForMediaFile(first);
+		await service.generateForMediaFile(second);
 		expect(warnings).toEqual([]);
-		expect(trickplayService.isStorageBudgetExhausted()).toBe(true);
+		expect(service.isStorageBudgetExhausted()).toBe(true);
 
-		trickplayService.flushStorageBudgetWarning();
+		budget.flush();
 		expect(warnings).toHaveLength(1);
 		expect(warnings).toMatchObject([{ skipped: 2 }]);
 
 		setSystemTime(new Date(start + 5 * 60_000 + 1_000));
-		await trickplayService.generateForMediaFile(first);
-		trickplayService.flushStorageBudgetWarning();
+		await service.generateForMediaFile(first);
+		budget.flush();
 
 		expect(warnings).toHaveLength(2);
 		expect(warnings).toMatchObject([{ skipped: 2 }, { skipped: 1 }]);

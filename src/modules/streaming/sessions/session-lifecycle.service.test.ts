@@ -124,7 +124,6 @@ function createService(
 		releasedSessions: [] as string[],
 		discarded: [] as string[],
 		published: [] as unknown[],
-		scheduledReleases: [] as string[],
 	};
 
 	const dependencies: ServiceDependencies = {
@@ -174,13 +173,11 @@ function createService(
 				return Promise.resolve("released" as const);
 			},
 			getTerminatedSession: () => undefined,
+			scheduleGraceRelease: () => undefined,
 		},
 		publisher: (event) => calls.published.push(event),
 		assertEnvironment: () => "/usr/bin/ffmpeg",
 		authorizePlayback: (authorization) => pluginPlaybackBus.authorize(authorization),
-		scheduleSwitchRelease: (sessionId) => {
-			calls.scheduledReleases.push(sessionId);
-		},
 	};
 
 	return { service: new SessionLifecycleService(dependencies), calls };
