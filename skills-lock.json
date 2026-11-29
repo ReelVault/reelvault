@@ -1,0 +1,45 @@
+{
+	"version": 2,
+	"skills": {
+		"api-error-design": {
+			"source": "samber/developer-platform-skills",
+			"commit": "c042e5dc688e541c5078206dba695157d63961fa",
+			"sourceType": "github",
+			"skillPath": "skills/api-error-design/SKILL.md",
+			"computedHash": "1553c05921de444c2b44a9827edc5566dd5fa3a32cef6a43475d73959b172aad",
+			"installMode": "copy"
+		},
+		"drizzle-orm-patterns": {
+			"source": "giuseppe-trisciuoglio/developer-kit",
+			"commit": "fe73fb33a09ee6562eeec7415a3f9a3bcf795177",
+			"sourceType": "github",
+			"skillPath": "plugins/developer-kit-typescript/skills/drizzle-orm-patterns/SKILL.md",
+			"computedHash": "a5eaf7e1ff588b6f03c7fc71fb2850c0bf36fb66949ad41fd012ae1bc70e6c84",
+			"installMode": "copy"
+		},
+		"dry-refactoring": {
+			"source": "kucherenko/jscpd",
+			"commit": "45390947bd3c77ed2c0a9a5863852197505a6821",
+			"sourceType": "github",
+			"skillPath": "skills/dry-refactoring/SKILL.md",
+			"computedHash": "a1271fcaf6f275edf3b71f06371efe0ce346c44d1095114b311d66e6a9ed3d82",
+			"installMode": "copy"
+		},
+		"observability-and-instrumentation": {
+			"source": "addyosmani/agent-skills",
+			"commit": "e997ac5b9a74eab332d5e9793bb38a38c8cfdd74",
+			"sourceType": "github",
+			"skillPath": "skills/observability-and-instrumentation/SKILL.md",
+			"computedHash": "3720071b84c8ee80bd5649dbc66da14a5a7b94262c672ca56bcb5b7480b463c4",
+			"installMode": "copy"
+		},
+		"security-review": {
+			"source": "getsentry/skills",
+			"commit": "a582c51ee29d0f35e6ac321340796f77d43da733",
+			"sourceType": "github",
+			"skillPath": "skills/security-review/SKILL.md",
+			"computedHash": "4af8c6b37142b46cbbca40d5f5e6c505699b8785486a7306faf1b79dcce7ff47",
+			"installMode": "copy"
+		}
+	}
+}
