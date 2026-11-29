@@ -80,8 +80,11 @@ beside the additive RFC 9457 fields (`query-contract.md`).
   rotation, creates a pre-restore backup of the live database, removes WAL/SHM sidecars and
   restarts the server through the platform restart path. It is never an in-place swap in a running
   process.
-- Take a pre-migration backup before applying `1.4.0_release` and rehearse restore on a copy.
-  Gate 2 approves the migration and its breaking changes before they land.
+- `bun run db:migrate` takes the pre-migration backup automatically: `migrateWithBackup()`
+  first refuses a database from a newer build, then writes a manifest-backed snapshot to the
+  backups folder and only then applies pending migrations. A failed backup leaves the database
+  untouched, so no manual backup step is required. Rehearse restore on a copy; gate 2 approves
+  the migration and its breaking changes before they land.
 
 ## Clean-install checklist
 

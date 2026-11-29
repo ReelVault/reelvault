@@ -102,11 +102,16 @@ The route or service that builds the DTO owns the call — the client never buil
 ### Error contract
 
 Errors are a separate surface from actions. The server throws `DomainError(category, message, {
-code, params })`; the message is for logs, and the API response carries `statusCode`, `code`,
-optional `params`/`requestId`/`details` (`ApiErrorResponseSchema`). `query-contract.md` describes
-the additive RFC 9457 envelope (`type`, `title`, `status`, `instance`) as the 1.4.0 target: add
-fields, keep `statusCode`/`code`/`params` for compatibility. Tests assert `category`/`code`, never
-message text; the client translates `code` with `params`.
+code, params })`; the message is for logs. RFC 9457 problem details are **implemented**, not a
+1.4.0 target: `domainErrorsMiddleware` answers every error with
+`Content-Type: application/problem+json` and adds `type` (a stable
+`https://reelvault.org/problems/<code>` URI, or `about:blank` for unrecognised codes), `title`
+and `detail` (status-derived English text, never the thrown message), `status` and `instance`
+(the normalized request path). Request validation also adds `errors` with JSON-pointer/parameter
+entries. The legacy `statusCode`, `code`, `params`, `details` and `requestId` fields remain
+alongside them, and the SDK's `ApiErrorResponseSchema` keeps every problem member optional so
+older clients stay valid. Tests assert `category`/`code`, never message text; the client
+translates `code` with `params`.
 
 ## Related documents
 

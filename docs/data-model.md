@@ -63,6 +63,22 @@ in `hasPoster` or `ratingValue`; matching composite indexes (`metadata_has_poste
 filters and sorts off a temp B-tree. Never hand-update these columns and never add a second
 definition of their derivation.
 
+## Scan counters
+
+A scan reports two distinct sets of counters in `library-scan.worker.ts`; a difference between
+them is by design, not drift:
+
+| Where                            | Field              | Meaning                                                                                                                                                                      |
+| -------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Persisted on `worker_operations` | `analyzedFiles`    | Files the scanner probed/discovered, set to `totalFiles` (the discovered file paths).                                                                                        |
+| Persisted on `worker_operations` | `skippedFiles`     | Discovered files that were neither changed nor failed: `analyzedFiles - changedFiles - failedFiles`, floored at 0. The enqueue phase starts from `totalFiles - failedFiles`. |
+| Returned scan task result        | `summary.analyzed` | Files actually re-probed by this mode: `changed` in incremental mode, all scanned files in a full scan.                                                                      |
+| Returned scan task result        | `summary.skipped`  | Unchanged file paths skipped by incremental mode; `0` in a full scan.                                                                                                        |
+
+So an incremental scan of three discovered files with two changed ones reports
+`analyzedFiles: 3` and `summary.analyzed: 2`; with two failed files the persisted
+`skippedFiles` is `0` while `summary.skipped` is still `1`. The worker test pins both shapes.
+
 ## Ownership and writes
 
 - The schema, relations and migrations live under `src/integrations/drizzle-orm/`. A table that
@@ -94,8 +110,13 @@ definition of their derivation.
 - There is exactly **one unreleased migration folder**. Until the release is tagged, delete and
   regenerate that same folder for every further schema change. A tagged migration is frozen; the
   next schema change starts a new `<next-version>_release` folder.
-- The current 1.4.0 folder adds `has_poster` and `rating_value` plus the query indexes; the
-  corresponding backfills run at boot, not in the migration SQL.
+- The current 1.4.0 folder (`20261129004805_1.4.0_release`) creates `download_pins` and
+  `playback_events` (with its indexes and a partial unique index on terminal events), adds
+  `metadata.has_poster` and `metadata.rating_value`, `profiles.kids`, and the
+  `worker_operations` scan counters (`scan_phase`, `total_files`, `analyzed_files`,
+  `changed_files`, `skipped_files`, `failed_files`), plus the query indexes. The
+  `has_poster`/`rating_value`/`latest_media_created_at` backfills run at boot, not in the
+  migration SQL; `playback_events` has no backfill or drift check.
 - `bun run lint migrations` fails when the schema changed without a migration. `bun run db:check`
   runs `PRAGMA quick_check`, the denormalization drift checks and backup-manifest verification.
   `bun run db:migrate` applies pending migrations; `bun run db:backup` writes a consistent snapshot

@@ -35,10 +35,11 @@ millisecond still reads fresh.
 
 ### Capabilities
 
-`PLUGIN_CAPABILITIES` in `sdk/plugin/vocabulary.ts` is the single source of truth for the 18 names:
+`PLUGIN_CAPABILITIES` in `sdk/plugin/vocabulary.ts` is the single source of truth for the 19 names:
 `metadataProvider`, `providerAccess`, `subtitleProvider`, `mediaAnalyzer`, `mediaRead`,
 `metadataRead`, `artifactsRead`, `artifactsWrite`, `ffmpegRun`, `markers`, `jobs`, `eventHandler`,
-`storage`, `httpRoute`, `accessPolicy`, `notification`, `notificationChannel`, `httpFetch`.
+`storage`, `httpRoute`, `accessPolicy`, `notification`, `notificationChannel`, `httpFetch`,
+`playbackAuthorize`.
 Every host method passes through `withCapability()` → `scope.useCapability()`; a missing declaration
 throws `plugin.capability_undeclared`. Plugins reach data through **services, never repositories**,
 so plugin writes pass the same checks, hooks and events as core writes. `hooks.*` and `events.on`
