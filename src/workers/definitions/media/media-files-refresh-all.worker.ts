@@ -47,6 +47,7 @@ export function refreshAllMediaFilesTask(
 				enqueueMany: (items, options) => dependencies.enqueueBatch(items, options),
 				label: "All media file refreshes queued",
 			}),
+		"media.refresh_all_failed",
 	);
 }
 

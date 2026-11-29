@@ -3,6 +3,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { PluginRouteValidationError, pluginRoutesRegistry } from "@/plugins/runtime/plugin.routes";
 import { pluginUserData } from "@/services/plugins/plugin-data.service";
+import type { DomainErrorParams } from "@/utils/domain.errors";
 import { withTimeout } from "@/utils/promise.utils";
 
 export interface PluginRouteDispatchInput {
@@ -19,7 +20,7 @@ export type PluginRouteDispatchResult =
 	| { type: "success"; status: number; body: unknown; headers?: Record<string, string> | undefined }
 	| { type: "not_found" }
 	| { type: "forbidden"; message: string }
-	| { type: "invalid_request"; message: string };
+	| { type: "invalid_request"; message: string; params?: DomainErrorParams | undefined };
 
 type RouteAuthorizationDenial = Extract<PluginRouteDispatchResult, { type: "forbidden" }>;
 
@@ -87,7 +88,9 @@ async function dispatch(input: PluginRouteDispatchInput): Promise<PluginRouteDis
 
 		return { type: "success", status: response.status ?? 200, body: response.body, headers: response.headers };
 	} catch (error) {
-		if (error instanceof PluginRouteValidationError) return { type: "invalid_request", message: error.message };
+		if (error instanceof PluginRouteValidationError) {
+			return { type: "invalid_request", message: error.message, ...(error.params ? { params: error.params } : {}) };
+		}
 
 		throw error;
 	}

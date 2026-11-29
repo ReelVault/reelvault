@@ -27,19 +27,23 @@ export const metadataRefreshWorker = createWorkerDefinition<MetadataRefreshData>
 // ─── Task Function ────────────────────────────────────────────────────────────
 
 export async function refreshMetadataTask(data: MetadataRefreshData, context: ApplicationContext = {}): Promise<MetadataRefreshResult> {
-	return await withDomainError(`Metadata refresh failed: ${data.metadataId}`, async () => {
-		context.signal?.throwIfAborted();
+	return await withDomainError(
+		`Metadata refresh failed: ${data.metadataId}`,
+		async () => {
+			context.signal?.throwIfAborted();
 
-		const result = await metadataRefreshService.refresh(data.metadataId, {
-			correlationId: context.correlationId,
-			operationId: context.operationId,
-			signal: context.signal,
-		});
-		// A refresh rewrites titles, credits and artwork the cached list responses embed.
-		invalidateResponseBodiesForPathPrefixes(CATALOG_LIST_PATH_PREFIXES);
+			const result = await metadataRefreshService.refresh(data.metadataId, {
+				correlationId: context.correlationId,
+				operationId: context.operationId,
+				signal: context.signal,
+			});
+			// A refresh rewrites titles, credits and artwork the cached list responses embed.
+			invalidateResponseBodiesForPathPrefixes(CATALOG_LIST_PATH_PREFIXES);
 
-		return result;
-	});
+			return result;
+		},
+		"metadata.refresh_failed",
+	);
 }
 
 // ─── Enqueue Function ─────────────────────────────────────────────────────────

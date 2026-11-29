@@ -237,7 +237,7 @@ async function runScanLibraryTask(
 			context.logger?.error("Failed to publish failed library scan event", completionError, { libraryId: data.libraryId });
 		}
 
-		throw toDomainError(error, `Library scan failed: ${data.libraryId}`);
+		throw toDomainError(error, `Library scan failed: ${data.libraryId}`, "scan.failed");
 	}
 }
 

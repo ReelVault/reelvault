@@ -70,6 +70,6 @@ describe("media file audit task", () => {
 	test("converts scan failures to domain errors", async () => {
 		activeStubs.push(stubMethod(mediaRepository, "scanAuditRowIds", () => Promise.reject(new Error("database unavailable"))));
 
-		await expect(scanMediaMatchAuditTask({})).rejects.toMatchObject({ code: "internal" });
+		await expect(scanMediaMatchAuditTask({})).rejects.toMatchObject({ code: "media.audit_scan_failed" });
 	});
 });

@@ -36,33 +36,37 @@ export async function analyzeMediaFileTask(
 	data: MediaFileAnalysisData,
 	context: ApplicationContext = {},
 ): Promise<MediaFileAnalysisResult> {
-	return await withDomainError(`Media file analysis failed: ${data.mediaFileId}`, async () => {
-		context.signal?.throwIfAborted();
-		const publicMediaFile = await pluginMediaService.get(data.mediaFileId);
-		let analyzed = false;
-		if (publicMediaFile) {
-			const analysis = await pluginRegistry.analyzeMedia(publicMediaFile);
+	return await withDomainError(
+		`Media file analysis failed: ${data.mediaFileId}`,
+		async () => {
+			context.signal?.throwIfAborted();
+			const publicMediaFile = await pluginMediaService.get(data.mediaFileId);
+			let analyzed = false;
+			if (publicMediaFile) {
+				const analysis = await pluginRegistry.analyzeMedia(publicMediaFile);
 
-			const hasAnalysis = hasEntry(analysis);
-			if (hasAnalysis) {
-				const values: UpdateMediaFile = {};
-				if (analysis.source !== undefined) values.source = analysis.source;
-				if (analysis.edition !== undefined) values.edition = analysis.edition;
-				if (analysis.qualityTag !== undefined) values.qualityTag = analysis.qualityTag;
-				await mediaRepository.updateAndRead(data.mediaFileId, values);
-				analyzed = true;
+				const hasAnalysis = hasEntry(analysis);
+				if (hasAnalysis) {
+					const values: UpdateMediaFile = {};
+					if (analysis.source !== undefined) values.source = analysis.source;
+					if (analysis.edition !== undefined) values.edition = analysis.edition;
+					if (analysis.qualityTag !== undefined) values.qualityTag = analysis.qualityTag;
+					await mediaRepository.updateAndRead(data.mediaFileId, values);
+					analyzed = true;
+				}
 			}
-		}
 
-		pluginEventBus.publish("media.file.ready", {
-			libraryId: data.libraryId,
-			mediaFileId: data.mediaFileId,
-			metadataId: data.metadataId,
-			correlationId: context.correlationId ?? data.mediaFileId,
-		});
+			pluginEventBus.publish("media.file.ready", {
+				libraryId: data.libraryId,
+				mediaFileId: data.mediaFileId,
+				metadataId: data.metadataId,
+				correlationId: context.correlationId ?? data.mediaFileId,
+			});
 
-		return { mediaFileId: data.mediaFileId, analyzed };
-	});
+			return { mediaFileId: data.mediaFileId, analyzed };
+		},
+		"media.analysis_failed",
+	);
 }
 
 // ─── Enqueue Function ─────────────────────────────────────────────────────────

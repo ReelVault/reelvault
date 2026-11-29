@@ -80,14 +80,14 @@ test("maps a forbidden plugin route to the forbidden API envelope", async () => 
 	expect(payload).toMatchObject({ statusCode: 403, code: "plugin.route_forbidden" });
 });
 
-test("maps an invalid plugin request to the validation API envelope", async () => {
-	stubDispatch({ type: "invalid_request", message: "bad body" });
+test("maps an invalid plugin request to the validation API envelope with its part", async () => {
+	stubDispatch({ type: "invalid_request", message: "bad body", params: { part: "body" } });
 
 	const response = await signedRequest("/plugins/org.example.menu/items", { method: "POST" });
-	const payload = (await response.json()) as { statusCode: number; code: string };
+	const payload = (await response.json()) as { statusCode: number; code: string; params?: { part?: string } };
 
 	expect(response.status).toBe(400);
-	expect(payload).toMatchObject({ statusCode: 400, code: "plugin.route_request_invalid" });
+	expect(payload).toMatchObject({ statusCode: 400, code: "plugin.route_request_invalid", params: { part: "body" } });
 });
 
 test("parses a JSON body the framework left unparsed", async () => {

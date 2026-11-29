@@ -293,7 +293,7 @@ class MediaFileProcessor {
 			}
 
 			this.logger.error("Process file failed", error, { filePath });
-			throw toDomainError(error, `Media file processing failed: ${filePath}`);
+			throw toDomainError(error, `Media file processing failed: ${filePath}`, "media.processing_failed");
 		}
 	}
 

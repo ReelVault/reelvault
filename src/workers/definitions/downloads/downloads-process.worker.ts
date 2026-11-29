@@ -11,30 +11,34 @@ export const downloadsProcessWorker = createWorkerDefinition<{ downloadId: strin
 	"downloads-process",
 	() => serverConfig.workers.definitions.downloadsProcess,
 	({ data, logger, signal, updateProgress, attempt }) =>
-		withDomainError(`Download processing failed: ${data.downloadId}`, async () => {
-			throwIfAborted(signal);
-			const { downloadsService } = await import("@/modules/downloads/downloads.service");
-			try {
-				await downloadsService.process(data.downloadId, {
-					updateProgress: async (percent) => {
-						if (updateProgress) await updateProgress(percent);
-					},
-					signal,
-				});
-			} catch (error) {
-				// The pool retries a few times; only the final failure sticks — a
-				// transient spawn/IO error must not kill the download early, but an
-				// exhausted retry budget must not leave the row `pending` forever
-				// (it would pin the profile's only active-download slot).
-				if (attempt >= resolveRetryDefaults(downloadsProcessWorker).attempts && !signal.aborted) {
-					await downloadsService.markFailed(data.downloadId, errorCodeOf(error, "download.failed"));
+		withDomainError(
+			`Download processing failed: ${data.downloadId}`,
+			async () => {
+				throwIfAborted(signal);
+				const { downloadsService } = await import("@/modules/downloads/downloads.service");
+				try {
+					await downloadsService.process(data.downloadId, {
+						updateProgress: async (percent) => {
+							if (updateProgress) await updateProgress(percent);
+						},
+						signal,
+					});
+				} catch (error) {
+					// The pool retries a few times; only the final failure sticks — a
+					// transient spawn/IO error must not kill the download early, but an
+					// exhausted retry budget must not leave the row `pending` forever
+					// (it would pin the profile's only active-download slot).
+					if (attempt >= resolveRetryDefaults(downloadsProcessWorker).attempts && !signal.aborted) {
+						await downloadsService.markFailed(data.downloadId, errorCodeOf(error, "download.failed"));
+					}
+
+					throw error;
 				}
 
-				throw error;
-			}
-
-			logger.info("Download processed", { downloadId: data.downloadId });
-		}),
+				logger.info("Download processed", { downloadId: data.downloadId });
+			},
+			"downloads.processing_failed",
+		),
 );
 
 // ─── Enqueue Function ─────────────────────────────────────────────────────────

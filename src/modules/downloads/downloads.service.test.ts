@@ -457,6 +457,24 @@ describe("DownloadsService cancellation during output preparation", () => {
 });
 
 describe("DownloadsService abort during a run", () => {
+	test("reports an abort before ffmpeg starts with the downloads.aborted code", async () => {
+		await insertDownload({ id: "dl-abort-prestart", status: "processing" });
+		const row = await downloadsRepository.findById("dl-abort-prestart");
+		if (!row) throw new Error("Expected the download row");
+
+		const context: DownloadRunContext = { logger: downloadsService.logger, abortHandles: new Map() };
+		const controller = new AbortController();
+		controller.abort();
+
+		await expect(
+			runClaimedDownload(
+				context,
+				{ row, filePath: "/media/movie.mkv", durationSeconds: 3_600, sourceFileName: "My.Movie.mkv" },
+				{ signal: controller.signal },
+			),
+		).rejects.toMatchObject({ category: "conflict", code: "downloads.aborted" });
+	});
+
 	test("leaves an interrupted download pending so the requeued job can resume it", async () => {
 		await insertDownload({ id: "dl-abort", status: "processing" });
 		const row = await downloadsRepository.findById("dl-abort");

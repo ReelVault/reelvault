@@ -390,7 +390,7 @@ describe("library scan removals and interruption", () => {
 
 		await expect(
 			scanLibraryTask({ libraryId: "library-1", paths: ["/media"] }, { correlationId: "scan-3" }, first.dependencies),
-		).rejects.toMatchObject({ code: "internal", cause: first.enqueueFailure });
+		).rejects.toMatchObject({ code: "scan.failed", cause: first.enqueueFailure });
 		expect(first.events).toContain("completed:errors=1");
 		// The checkpoint survives the abort and signals the interruption to the
 		// next scan, which recomputes the workload from disk.
@@ -554,7 +554,7 @@ describe("library scan phase and counters", () => {
 		});
 
 		await expect(scanLibraryTask({ libraryId: "library-1" }, { correlationId: "scan-failed" }, dependencies)).rejects.toMatchObject({
-			code: "internal",
+			code: "scan.failed",
 		});
 		expect(progress.at(-1)).toEqual({
 			phase: "failed",
@@ -573,7 +573,7 @@ describe("library scan phase and counters", () => {
 
 		await expect(
 			scanLibraryTask({ libraryId: "library-1" }, { correlationId: "scan-cancelled", signal: controller.signal }, dependencies),
-		).rejects.toMatchObject({ code: "internal" });
+		).rejects.toMatchObject({ code: "scan.failed" });
 		expect(progress).toEqual([{ phase: "cancelled", totalFiles: 0, analyzedFiles: 0, changedFiles: 0, skippedFiles: 0, failedFiles: 0 }]);
 	});
 });

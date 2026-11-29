@@ -51,7 +51,13 @@ export async function assertRouteMediaAccessMany(context: RouteAccessContext, me
 	for (const mediaFileId of ids) {
 		const failure = failures.get(mediaFileId);
 		if (failure === undefined) continue;
-		throw failure instanceof Error ? failure : new DomainError("forbidden", "Media access denied", { cause: failure });
+		throw failure instanceof Error
+			? failure
+			: new DomainError("forbidden", "Media access denied", {
+					code: "media.access_denied",
+					params: { mediaFileId },
+					cause: failure,
+				});
 	}
 }
 

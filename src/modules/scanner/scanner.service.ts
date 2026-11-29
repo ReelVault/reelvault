@@ -226,7 +226,7 @@ export class ScannerService {
 				};
 			},
 			{
-				customThrow: (error) => toDomainError(error, `Library scan failed: ${libraryId}`),
+				customThrow: (error) => toDomainError(error, `Library scan failed: ${libraryId}`, "scan.failed"),
 				logContext: { libraryId, type },
 			},
 		);

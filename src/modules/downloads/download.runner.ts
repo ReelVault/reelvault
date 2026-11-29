@@ -171,7 +171,9 @@ function runFfmpeg(
 ): Promise<number | null> {
 	const { downloadId, filePath, durationSeconds, quality, outputPath, options, processState, abortProcess } = params;
 	// Aborted after load but before spawn — a cancellation can arrive while the output is prepared.
-	if (processState.aborted || options.signal?.aborted) return Promise.reject(new Error("Download aborted before start"));
+	if (processState.aborted || options.signal?.aborted) {
+		return Promise.reject(new DomainError("conflict", "Download aborted before start", { code: "downloads.aborted" }));
+	}
 
 	options.signal?.addEventListener("abort", abortProcess, { once: true });
 

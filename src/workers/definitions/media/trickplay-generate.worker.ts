@@ -19,26 +19,30 @@ export const trickplayGenerateWorker = createWorkerDefinition<{ mediaFileId: str
 	"trickplay-generate",
 	() => serverConfig.workers.definitions.trickplayGenerate,
 	({ data, logger, signal, extendTimeout }) =>
-		withDomainError(`Trickplay generation failed: ${data.mediaFileId}`, async () => {
-			throwIfAborted(signal);
-			const result = await trickplayService.generateForMediaFile(data.mediaFileId, signal, {
-				// A healthy long file must not be killed by the fixed stall timeout;
-				// every completed frame or sprite proves the task is still moving.
-				onProgress: () => extendTimeout?.(10 * MINUTE),
-			});
-			if (result.skipped === "storage-degraded") {
-				logger.warn("Trickplay generation skipped: storage is degraded", { mediaFileId: data.mediaFileId });
-			} else if (result.skipped && result.skipped !== "storage-budget") {
-				logger.info("Trickplay generation skipped", { mediaFileId: data.mediaFileId, reason: result.skipped });
-			} else if (result.skipped === undefined) {
-				logger.info("Trickplay generation finished", { ...result });
-			}
-			// Storage-budget skips are reported once per window by the generator.
+		withDomainError(
+			`Trickplay generation failed: ${data.mediaFileId}`,
+			async () => {
+				throwIfAborted(signal);
+				const result = await trickplayService.generateForMediaFile(data.mediaFileId, signal, {
+					// A healthy long file must not be killed by the fixed stall timeout;
+					// every completed frame or sprite proves the task is still moving.
+					onProgress: () => extendTimeout?.(10 * MINUTE),
+				});
+				if (result.skipped === "storage-degraded") {
+					logger.warn("Trickplay generation skipped: storage is degraded", { mediaFileId: data.mediaFileId });
+				} else if (result.skipped && result.skipped !== "storage-budget") {
+					logger.info("Trickplay generation skipped", { mediaFileId: data.mediaFileId, reason: result.skipped });
+				} else if (result.skipped === undefined) {
+					logger.info("Trickplay generation finished", { ...result });
+				}
+				// Storage-budget skips are reported once per window by the generator.
 
-			await Bun.sleep(TRICKPLAY_JOB_COOLDOWN_MS);
+				await Bun.sleep(TRICKPLAY_JOB_COOLDOWN_MS);
 
-			return result;
-		}),
+				return result;
+			},
+			"trickplay.generation_failed",
+		),
 );
 
 // ─── Enqueue Functions ────────────────────────────────────────────────────────

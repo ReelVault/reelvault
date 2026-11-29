@@ -43,7 +43,7 @@ describe("image optimization task", () => {
 	test("converts optimization failures to domain errors", async () => {
 		activeStubs.push(stubMethod(imageMaintenanceService, "optimizeImageById", () => Promise.reject(new Error("corrupt image"))));
 
-		await expect(processImageOptimizationTask({ imageId: "image-2" })).rejects.toMatchObject({ code: "internal" });
+		await expect(processImageOptimizationTask({ imageId: "image-2" })).rejects.toMatchObject({ code: "images.optimization_failed" });
 	});
 
 	test("queues one task per outdated image under the scan's operation and task", async () => {
@@ -77,6 +77,6 @@ describe("image optimization task", () => {
 	test("converts scan failures to domain errors", async () => {
 		activeStubs.push(stubMethod(imageMaintenanceService, "findOutdatedImageIds", () => Promise.reject(new Error("database unavailable"))));
 
-		await expect(scanImagesForOptimizationTask({})).rejects.toMatchObject({ code: "internal" });
+		await expect(scanImagesForOptimizationTask({})).rejects.toMatchObject({ code: "images.optimization_scan_failed" });
 	});
 });

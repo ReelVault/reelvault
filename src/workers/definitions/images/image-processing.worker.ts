@@ -73,7 +73,7 @@ export async function processImageTask(data: ImageProcessingData, context: Appli
 				throw new DomainError("validation", "Unknown image processing kind", { code: "images.processing_kind_unknown" });
 		}
 	} catch (error) {
-		throw toDomainError(error, `Image processing failed: ${data.kind}`);
+		throw toDomainError(error, `Image processing failed: ${data.kind}`, "images.processing_failed");
 	}
 }
 

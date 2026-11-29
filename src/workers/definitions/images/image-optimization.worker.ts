@@ -52,15 +52,19 @@ export function processImageOptimizationTask(
 	data: ImageOptimizationData,
 	context: ApplicationContext = {},
 ): Promise<ImageOptimizationResult> {
-	return withDomainError(`Image optimization failed: ${data.imageId}`, async () => {
-		context.signal?.throwIfAborted();
-		if (!data.imageId)
-			throw new DomainError("internal", "Image optimization task requires an imageId", { code: "workers.image_optimization_id_missing" });
+	return withDomainError(
+		`Image optimization failed: ${data.imageId}`,
+		async () => {
+			context.signal?.throwIfAborted();
+			if (!data.imageId)
+				throw new DomainError("internal", "Image optimization task requires an imageId", { code: "workers.image_optimization_id_missing" });
 
-		const outcome = await imageMaintenanceService.optimizeImageById(data.imageId, context.signal);
+			const outcome = await imageMaintenanceService.optimizeImageById(data.imageId, context.signal);
 
-		return { imageId: data.imageId, outcome };
-	});
+			return { imageId: data.imageId, outcome };
+		},
+		"images.optimization_failed",
+	);
 }
 
 // ─── Enqueue Functions ────────────────────────────────────────────────────────
@@ -77,14 +81,17 @@ export const enqueueImageOptimization = imageOptimizationEnqueue.enqueue;
 const enqueueImageOptimizationMany = imageOptimizationEnqueue.enqueueMany;
 
 export function scanImagesForOptimizationTask(context: ApplicationContext = {}): Promise<ImageOptimizationScanResult> {
-	return withDomainError("Image optimization scan failed", () =>
-		scanAndEnqueueTask<string, ImageOptimizationData>({
-			context,
-			label: "Image optimizations queued",
-			findIds: (signal) => imageMaintenanceService.findOutdatedImageIds(signal),
-			toData: (imageId) => ({ imageId }),
-			enqueueItem: (data, options) => enqueueImageOptimization(data, options),
-			enqueueMany: (items, options) => enqueueImageOptimizationMany(items, options),
-		}),
+	return withDomainError(
+		"Image optimization scan failed",
+		() =>
+			scanAndEnqueueTask<string, ImageOptimizationData>({
+				context,
+				label: "Image optimizations queued",
+				findIds: (signal) => imageMaintenanceService.findOutdatedImageIds(signal),
+				toData: (imageId) => ({ imageId }),
+				enqueueItem: (data, options) => enqueueImageOptimization(data, options),
+				enqueueMany: (items, options) => enqueueImageOptimizationMany(items, options),
+			}),
+		"images.optimization_scan_failed",
 	);
 }

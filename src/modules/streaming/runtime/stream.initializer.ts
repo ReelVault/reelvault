@@ -85,27 +85,27 @@ export class StreamInitializer {
 				});
 				context.signal?.throwIfAborted();
 			} catch (error) {
-				failure = toDomainError(error, `Stream initialization failed: ${data.sessionId}`);
+				failure = toDomainError(error, `Stream initialization failed: ${data.sessionId}`, "stream.initialization_failed");
 			}
 
 			try {
 				this.dependencies.releaseSessionReservation(data.sessionId);
 			} catch (releaseError) {
-				failure ??= toDomainError(releaseError, `Stream reservation cleanup failed: ${data.sessionId}`);
+				failure ??= toDomainError(releaseError, `Stream reservation cleanup failed: ${data.sessionId}`, "stream.cleanup_failed");
 			}
 
 			// discardSession() no-ops while the reservation is pending — releasing it must run first, or the access entry leaks forever.
 			try {
 				await this.dependencies.discardSession(data.sessionId);
 			} catch (discardError) {
-				failure ??= toDomainError(discardError, `Stream cleanup failed: ${data.sessionId}`);
+				failure ??= toDomainError(discardError, `Stream cleanup failed: ${data.sessionId}`, "stream.cleanup_failed");
 			}
 
 			if (failure) throw failure;
 
 			return { success: true, message: `Session started for ${data.sessionId}` };
 		} catch (error) {
-			throw toDomainError(error, `Stream initialization failed: ${data.sessionId}`);
+			throw toDomainError(error, `Stream initialization failed: ${data.sessionId}`, "stream.initialization_failed");
 		}
 	}
 }

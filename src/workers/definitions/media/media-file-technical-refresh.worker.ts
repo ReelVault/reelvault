@@ -100,7 +100,7 @@ export async function refreshMediaFileTechnicalData(mediaFileId: string, context
 			subtitles: data.subtitles.length,
 		};
 	} catch (error) {
-		throw toDomainError(error, `Media file technical refresh failed: ${mediaFileId}`);
+		throw toDomainError(error, `Media file technical refresh failed: ${mediaFileId}`, "media.technical_refresh_failed");
 	}
 }
 

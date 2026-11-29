@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { PluginHttpRoute } from "@reelvault/sdk/plugin";
 import { Type } from "@sinclair/typebox";
-import { PluginRouteRegistry, PluginRouteValidationError } from "./plugin.routes";
+import { PluginRouteRegistry } from "./plugin.routes";
 
 const objectSchema = Type.Record(Type.String(), Type.Unknown());
 
@@ -66,7 +66,11 @@ describe("plugin ROUTES registry", () => {
 
 		await expect(
 			registry.dispatch(resolved, { params: resolved.params, query: {}, body: "invalid", user: { id: "user-1", role: "user" } }),
-		).rejects.toBeInstanceOf(PluginRouteValidationError);
+		).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.route_request_invalid",
+			params: { part: "body" },
+		});
 	});
 
 	test("rejects unsupported access levels at registration time", () => {

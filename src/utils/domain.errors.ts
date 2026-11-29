@@ -171,19 +171,24 @@ export function toErrorCode(stored: string | null | undefined, fallback: string)
 	return ERROR_CODE_PATTERN.test(stored) ? stored : fallback;
 }
 
-export function toDomainError(error: unknown, fallbackMessage: string): DomainError {
+/**
+ * Converts an unexpected failure into a `DomainError` for logs and job failures.
+ * An existing domain error keeps its own code; the fallback code names the
+ * operation when a raw error (a driver, a tool, plugin code) is the cause.
+ */
+export function toDomainError(error: unknown, fallbackMessage: string, fallbackCode?: string): DomainError {
 	if (error instanceof DomainError) return error;
 
 	const message = error instanceof Error && error.message ? error.message : fallbackMessage;
 
-	return new DomainError("internal", message, { cause: error });
+	return new DomainError("internal", message, { ...(fallbackCode ? { code: fallbackCode } : {}), cause: error });
 }
 
 /** Wraps an async function so any thrown error is converted to a `DomainError`. */
-export async function withDomainError<T>(label: string, fn: () => Promise<T>): Promise<T> {
+export async function withDomainError<T>(label: string, fn: () => Promise<T>, fallbackCode?: string): Promise<T> {
 	try {
 		return await fn();
 	} catch (error) {
-		throw toDomainError(error, label);
+		throw toDomainError(error, label, fallbackCode);
 	}
 }

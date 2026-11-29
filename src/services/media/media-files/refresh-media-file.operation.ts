@@ -70,7 +70,7 @@ export class MediaFileRefreshService {
 				return { technicalTask, metadataTask };
 			},
 			{
-				customThrow: (error) => toDomainError(error, `Media file refresh orchestration failed: ${mediaFileId}`),
+				customThrow: (error) => toDomainError(error, `Media file refresh orchestration failed: ${mediaFileId}`, "media.refresh_failed"),
 				logContext: { mediaFileId, operationId: options.operationId },
 			},
 		);

@@ -61,15 +61,19 @@ export function enqueueMediaFileAuditReport(options: WorkerEnqueueOptions = {}) 
 // ─── Task Functions ───────────────────────────────────────────────────────────
 
 export function auditMediaFileTask(data: MediaFileAuditData, context: ApplicationContext = {}): Promise<MediaFileAuditResult> {
-	return withDomainError(`Media file audit failed: ${data.mediaFileId}`, async () => {
-		context.signal?.throwIfAborted();
-		if (!data.mediaFileId)
-			throw new DomainError("internal", "Media file audit task requires a mediaFileId", { code: "workers.media_file_audit_id_missing" });
+	return withDomainError(
+		`Media file audit failed: ${data.mediaFileId}`,
+		async () => {
+			context.signal?.throwIfAborted();
+			if (!data.mediaFileId)
+				throw new DomainError("internal", "Media file audit task requires a mediaFileId", { code: "workers.media_file_audit_id_missing" });
 
-		const suspect = await isAuditSuspect(data.mediaFileId);
+			const suspect = await isAuditSuspect(data.mediaFileId);
 
-		return { mediaFileId: data.mediaFileId, suspect };
-	});
+			return { mediaFileId: data.mediaFileId, suspect };
+		},
+		"media.audit_failed",
+	);
 }
 
 // ─── Enqueue Functions ────────────────────────────────────────────────────────
@@ -85,14 +89,17 @@ export const enqueueMediaFileAudit = mediaFileAuditEnqueue.enqueue;
 const enqueueMediaFileAuditMany = mediaFileAuditEnqueue.enqueueMany;
 
 export function scanMediaMatchAuditTask(context: ApplicationContext = {}): Promise<MediaMatchAuditScanResult> {
-	return withDomainError("Media match audit scan failed", () =>
-		scanAndEnqueueTask<string, MediaFileAuditData>({
-			context,
-			label: "Media match audit tasks queued",
-			scanPages: (onPage) => mediaRepository.scanAuditRowIds(onPage),
-			toData: (mediaFileId) => ({ mediaFileId }),
-			enqueueItem: (data, options) => enqueueMediaFileAudit(data, options),
-			enqueueMany: (items, options) => enqueueMediaFileAuditMany(items, options),
-		}),
+	return withDomainError(
+		"Media match audit scan failed",
+		() =>
+			scanAndEnqueueTask<string, MediaFileAuditData>({
+				context,
+				label: "Media match audit tasks queued",
+				scanPages: (onPage) => mediaRepository.scanAuditRowIds(onPage),
+				toData: (mediaFileId) => ({ mediaFileId }),
+				enqueueItem: (data, options) => enqueueMediaFileAudit(data, options),
+				enqueueMany: (items, options) => enqueueMediaFileAuditMany(items, options),
+			}),
+		"media.audit_scan_failed",
 	);
 }

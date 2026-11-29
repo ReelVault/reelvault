@@ -105,7 +105,12 @@ async function handlePluginRouteDispatch({ params, request, set, user, profile, 
 
 	if (result.type === "forbidden") throw new DomainError("forbidden", result.message, { code: "plugin.route_forbidden" });
 
-	if (result.type === "invalid_request") throw new DomainError("validation", result.message, { code: "plugin.route_request_invalid" });
+	if (result.type === "invalid_request") {
+		throw new DomainError("validation", result.message, {
+			code: "plugin.route_request_invalid",
+			...(result.params ? { params: result.params } : {}),
+		});
+	}
 
 	if (result.headers) {
 		for (const [key, value] of Object.entries(result.headers)) {

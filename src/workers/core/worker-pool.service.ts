@@ -6,7 +6,7 @@ import { workerJobRepository } from "@/repositories/worker.repository";
 import type { WorkerItem } from "@/repositories/worker-jobs/shared.types";
 import { type WorkerExecutionRecord, workerSchedulesRepository } from "@/repositories/worker-schedules.repository";
 import { adminFailureNotificationService } from "@/services/admin/admin-failure-notification.service";
-import { errorMessage } from "@/utils/domain.errors";
+import { DomainError, type DomainErrorCategory, errorMessage } from "@/utils/domain.errors";
 import { safeParseJson } from "@/utils/json.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { detach } from "@/utils/promise.utils";
@@ -29,6 +29,14 @@ interface ActiveExecution {
 }
 
 type ExecutionAbortReason = "cancel" | "rescue" | "shutdown" | "timeout";
+
+/** Stable job-failure codes for the four ways the pool can stop a running job. */
+const ABORT_ERRORS: Record<ExecutionAbortReason, { category: DomainErrorCategory; code: string }> = {
+	cancel: { category: "conflict", code: "worker.cancelled" },
+	rescue: { category: "conflict", code: "worker.rescued" },
+	shutdown: { category: "conflict", code: "worker.shutting_down" },
+	timeout: { category: "timeout", code: "worker.timed_out" },
+};
 
 /** How long a handler may ignore the abort signal after a timeout before its slot is reclaimed. */
 const FORCE_RELEASE_GRACE_MS = 10_000;
@@ -298,7 +306,8 @@ export class WorkerExecutionPoolService {
 	): void {
 		this.clearTimers(exec);
 		exec.abortReason = reason;
-		exec.controller.abort(new Error(message));
+		const abortError = ABORT_ERRORS[reason];
+		exec.controller.abort(new DomainError(abortError.category, message, { code: abortError.code, params: { reason } }));
 		this.scheduleForceRelease(exec, jobId, forceReleaseReason);
 	}
 

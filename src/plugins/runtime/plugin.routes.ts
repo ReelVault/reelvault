@@ -1,7 +1,7 @@
 import type { PluginHttpMethod, PluginHttpRequest, PluginHttpResponse, PluginHttpRoute } from "@reelvault/sdk/plugin";
 import type { TSchema } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
-import { DomainError, errorMessage } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/domain.errors";
 import { isRecord } from "@/utils/type.utils";
 
 const PLUGIN_HTTP_METHODS: ReadonlySet<string> = new Set<PluginHttpMethod>(["DELETE", "GET", "PATCH", "POST", "PUT"]);
@@ -23,9 +23,14 @@ export interface ResolvedPluginRoute {
 	params: Readonly<Record<string, string>>;
 }
 
-export class PluginRouteValidationError extends Error {
-	constructor(message: string) {
-		super(message);
+/** Bad client data in one part of a plugin route request; `part` is safe to interpolate in translations. */
+export class PluginRouteValidationError extends DomainError {
+	constructor(part: "params" | "query" | "body", cause?: unknown) {
+		super("validation", `Plugin HTTP ${part} did not match its schema`, {
+			code: "plugin.route_request_invalid",
+			params: { part },
+			...(cause === undefined ? {} : { cause }),
+		});
 		this.name = "PluginRouteValidationError";
 	}
 }
@@ -113,11 +118,11 @@ export class PluginRouteRegistry {
 	}
 }
 
-function assertRequestPart(schema: TSchema | undefined, value: unknown, name: string): void {
+function assertRequestPart(schema: TSchema | undefined, value: unknown, name: "params" | "query"): void {
 	if (!schema) return;
 
 	if (!Value.Check(schema, value)) {
-		throw new PluginRouteValidationError(`Plugin HTTP ${name} did not match its schema`);
+		throw new PluginRouteValidationError(name);
 	}
 }
 
@@ -127,7 +132,7 @@ function parseRequestBody(schema: TSchema | undefined, value: unknown): unknown 
 	try {
 		return Value.Parse(schema, value);
 	} catch (error) {
-		throw new PluginRouteValidationError(`Plugin HTTP body did not match its schema: ${errorMessage(error)}`);
+		throw new PluginRouteValidationError("body", error);
 	}
 }
 

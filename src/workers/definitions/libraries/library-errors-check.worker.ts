@@ -50,60 +50,64 @@ export const libraryErrorsCheckWorker = createWorkerDefinition<LibraryErrorsChec
 // ─── Task Function ────────────────────────────────────────────────────────────
 
 export function checkLibraryErrorsTask(data: LibraryErrorsCheckData, context: ApplicationContext): Promise<LibraryErrorsCheckResult> {
-	return withDomainError("Library FFmpeg error check failed", async () => {
-		context.signal?.throwIfAborted();
-		const libraryPaths = normalizeLibraryPaths(data.libraryPaths);
-		const filePaths = await fileScannerService.scan({
-			paths: libraryPaths,
-			extensions: [MKV_EXTENSION_PATTERN],
-			maxDepth: Number.POSITIVE_INFINITY,
-			signal: context.signal,
-		});
-		const problematicFiles: LibraryErrorsCheckProblem[] = [];
+	return withDomainError(
+		"Library FFmpeg error check failed",
+		async () => {
+			context.signal?.throwIfAborted();
+			const libraryPaths = normalizeLibraryPaths(data.libraryPaths);
+			const filePaths = await fileScannerService.scan({
+				paths: libraryPaths,
+				extensions: [MKV_EXTENSION_PATTERN],
+				maxDepth: Number.POSITIVE_INFINITY,
+				signal: context.signal,
+			});
+			const problematicFiles: LibraryErrorsCheckProblem[] = [];
 
-		// Run a small batch of FFmpeg full-decode checks in parallel. Sequential
-		// processing one-by-one is the main cause of this task taking hours on
-		// large libraries; the batch size derives from measured CPU capacity so
-		// weak boxes never run more FFmpeg decodes than they have cores for.
-		await mapConcurrent(
-			filePaths,
-			systemResourcesService.getHeavySubprocessConcurrency(),
-			async (filePath, index) => {
-				context.signal?.throwIfAborted();
-				context.logger?.debug("Checking media file for FFmpeg errors", {
-					filePath,
-					fileNumber: index + 1,
-					totalFiles: filePaths.length,
-				});
+			// Run a small batch of FFmpeg full-decode checks in parallel. Sequential
+			// processing one-by-one is the main cause of this task taking hours on
+			// large libraries; the batch size derives from measured CPU capacity so
+			// weak boxes never run more FFmpeg decodes than they have cores for.
+			await mapConcurrent(
+				filePaths,
+				systemResourcesService.getHeavySubprocessConcurrency(),
+				async (filePath, index) => {
+					context.signal?.throwIfAborted();
+					context.logger?.debug("Checking media file for FFmpeg errors", {
+						filePath,
+						fileNumber: index + 1,
+						totalFiles: filePaths.length,
+					});
 
-				const errors = (
-					await ffMpegService.runToCompletion(["-v", "error", "-i", filePath, "-f", "null", "-"], {
-						signal: context.signal,
-						stdout: "ignore",
-					})
-				).stderr.trim();
-				if (!errors) return;
+					const errors = (
+						await ffMpegService.runToCompletion(["-v", "error", "-i", filePath, "-f", "null", "-"], {
+							signal: context.signal,
+							stdout: "ignore",
+						})
+					).stderr.trim();
+					if (!errors) return;
 
-				problematicFiles.push({ filePath, errors });
-				context.logger?.warn("FFmpeg errors found in media file", { filePath, errorLength: errors.length });
-			},
-			context.signal,
-		);
+					problematicFiles.push({ filePath, errors });
+					context.logger?.warn("FFmpeg errors found in media file", { filePath, errorLength: errors.length });
+				},
+				context.signal,
+			);
 
-		const result = {
-			libraryPaths,
-			scannedFiles: filePaths.length,
-			cleanFiles: filePaths.length - problematicFiles.length,
-			problematicFiles,
-		};
-		context.logger?.info("Library FFmpeg error check completed", {
-			libraryPathCount: libraryPaths.length,
-			scannedFiles: result.scannedFiles,
-			problematicFiles: result.problematicFiles.length,
-		});
+			const result = {
+				libraryPaths,
+				scannedFiles: filePaths.length,
+				cleanFiles: filePaths.length - problematicFiles.length,
+				problematicFiles,
+			};
+			context.logger?.info("Library FFmpeg error check completed", {
+				libraryPathCount: libraryPaths.length,
+				scannedFiles: result.scannedFiles,
+				problematicFiles: result.problematicFiles.length,
+			});
 
-		return result;
-	});
+			return result;
+		},
+		"libraries.error_check_failed",
+	);
 }
 
 // ─── Enqueue Function ─────────────────────────────────────────────────────────

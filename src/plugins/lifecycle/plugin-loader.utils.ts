@@ -1,4 +1,5 @@
 import type { ConfigDefinition, PluginRuntime, ReelVaultPlugin } from "@reelvault/sdk/plugin";
+import { DomainError } from "@/utils/domain.errors";
 import type { PluginScope } from "./host/plugin.scope";
 import type { loadPluginManifest } from "./plugin.manifest";
 
@@ -27,9 +28,9 @@ export function isReelVaultPlugin(value: unknown): value is ReelVaultPlugin {
 	return typeof value === "object" && value !== null && "setup" in value && typeof value.setup === "function";
 }
 
-/** Preserves Error identity and wraps exotic throws so lifecycle failures stay throwable. */
+/** Preserves Error identity and gives exotic lifecycle throws a translatable failure code. */
 export function toLifecycleError(error: unknown): Error {
 	if (error instanceof Error) return error;
 
-	return new Error("Plugin lifecycle hook failed", { cause: error });
+	return new DomainError("internal", "Plugin lifecycle hook failed", { code: "plugin.lifecycle_failed", cause: error });
 }

@@ -166,7 +166,7 @@ export async function ingestMediaFileTask(
 
 		return await completeFreshIngest(input, dependencies);
 	} catch (error) {
-		throw toDomainError(error, `Media file ingest failed: ${data.filePath}`);
+		throw toDomainError(error, `Media file ingest failed: ${data.filePath}`, "media.ingest_failed");
 	}
 }
 

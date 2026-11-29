@@ -382,12 +382,12 @@ describe("worker execution pool: timeouts", () => {
 			{
 				data: {
 					workerId: WORKER_ID,
-					code: "worker.execution_failed",
-					params: {},
+					code: "worker.timed_out",
+					params: { reason: "timeout" },
 					jobType: WORKER_ID,
 					jobId,
 					attempts: 1,
-					labelKey: "notification.worker_failed",
+					labelKey: "worker.timed_out",
 				},
 			},
 		]);
