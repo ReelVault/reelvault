@@ -6,6 +6,7 @@ import {
 	DEFAULT_SPECIALS_POLICY,
 	type EpisodeOrdering,
 	isSpecialsPolicy,
+	isSubtitleDelayMs,
 	type NextUpRules,
 	normalizeEpisodeOrdering,
 	normalizeNextUpRules,
@@ -39,11 +40,30 @@ const continueWatchingPinsCodec = createValueCodecs().stringArray();
 const SERIES_SPECIALS_POLICIES_KEY = "seriesSpecialsPolicies";
 const SERIES_EPISODE_ORDERS_KEY = "seriesEpisodeOrders";
 const NEXT_UP_RULES_KEY = "nextUpRules";
+const MEDIA_SUBTITLE_DELAYS_KEY = "mediaFileSubtitleDelays";
+const SERIES_SUBTITLE_DELAYS_KEY = "seriesSubtitleDelays";
 
 const OVERRIDES_CACHE_TTL_MS = 5 * MINUTE;
 const OVERRIDES_CACHE_MAX_ENTRIES = 500;
 
 export type ProfilePreferenceOverrideRows = Record<string, string>;
+
+/** Subtitle shifts saved outside the published preference contract, in milliseconds. */
+export interface SubtitleDelayOverrides {
+	files: Record<string, number>;
+	series: Record<string, number>;
+}
+
+function parseSubtitleDelays(raw: string | undefined): Record<string, number> {
+	const parsed = safeParseJson(raw);
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+
+	const delays: Record<string, number> = {};
+	for (const [id, value] of Object.entries(parsed)) {
+		if (id.length > 0 && isSubtitleDelayMs(value)) delays[id] = value;
+	}
+	return delays;
+}
 
 /** Blank audio/subtitle language (or fallback list) means "cleared" — stored as null and never persisted. */
 const NULLABLE_LANGUAGE_KEYS = new Set<string>(["audioLanguage", "subtitleLanguage", "subtitleFallbackLanguages"]);
@@ -241,6 +261,44 @@ export class ProfilePreferencesRepository {
 		}
 
 		return effective;
+	}
+
+	/** Every subtitle shift of this profile, keyed by media-file id and by series id. */
+	async getSubtitleDelays({ profileId }: { profileId: string }): Promise<SubtitleDelayOverrides> {
+		const raw = await this.listByProfileId({ profileId });
+
+		return {
+			files: parseSubtitleDelays(raw[MEDIA_SUBTITLE_DELAYS_KEY]),
+			series: parseSubtitleDelays(raw[SERIES_SUBTITLE_DELAYS_KEY]),
+		};
+	}
+
+	/** Stores one shift; a null delay removes the entry so the viewer inherits the wider scope again. */
+	async setSubtitleDelay({
+		profileId,
+		scope,
+		id,
+		delayMs,
+	}: {
+		profileId: string;
+		scope: "file" | "series";
+		id: string;
+		delayMs: number | null;
+	}): Promise<SubtitleDelayOverrides> {
+		const delays = await this.getSubtitleDelays({ profileId });
+		const current = scope === "file" ? delays.files : delays.series;
+		const updated: Record<string, number> = {};
+		for (const [savedId, savedDelay] of Object.entries(current)) {
+			if (savedId !== id) updated[savedId] = savedDelay;
+		}
+		if (delayMs !== null) updated[id] = delayMs;
+
+		const key = scope === "file" ? MEDIA_SUBTITLE_DELAYS_KEY : SERIES_SUBTITLE_DELAYS_KEY;
+		await this.writeJsonObject(profileId, key, updated);
+		if (scope === "file") delays.files = updated;
+		else delays.series = updated;
+
+		return delays;
 	}
 
 	private async readJsonObject(profileId: string, key: string): Promise<Record<string, unknown>> {

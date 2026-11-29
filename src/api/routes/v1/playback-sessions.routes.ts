@@ -17,7 +17,8 @@ import { MediaChaptersResponseSchema } from "@/api/schemas/media-chapters.schema
 import { PlaybackDiagnosticsWithColorRangeSchema } from "@/api/schemas/playback-diagnostics.schema";
 import { MediaFileIdParams, SessionIdParams, SessionSegmentParams } from "@/api/schemas/route-params.schema";
 import { SegmentDecisionViewSchema, SessionSegmentModesSchema } from "@/api/schemas/segment-decision.schema";
-import { assertRouteMediaAccess, assertRouteSessionAccess } from "@/api/utils/access-context.utils";
+import { SubtitleDelayFieldSchema } from "@/api/schemas/subtitle-delay.schema";
+import { assertRouteMediaAccess, assertRouteSessionAccess, requireProfileId } from "@/api/utils/access-context.utils";
 import { withEtagResponse } from "@/api/utils/etag.utils";
 import { classifyNetwork } from "@/modules/streaming/decisions/quality-profile.resolver";
 import { diagnosticsService } from "@/modules/streaming/diagnostics/diagnostics.service";
@@ -31,6 +32,7 @@ import { toResourceActionContext } from "@/services/auth/resource-actions.servic
 import { mediaService } from "@/services/media/media-files/media-files.service";
 import { playbackViewService } from "@/services/media/playback-view.service";
 import { heartbeatService } from "@/services/playback/heartbeat.service";
+import { subtitleDelayService } from "@/services/playback/subtitle-delay.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { getStampedClientIp } from "@/utils/client-ip.utils";
 import { byteRangeResponse } from "@/utils/http-range.utils";
@@ -62,7 +64,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			params: MediaFileIdParams,
 			response: {
 				...ROUTE_ERRORS.NOT_FOUND,
-				200: t.Composite([PlaybackViewResponseSchema, SegmentDecisionViewSchema, MediaChaptersResponseSchema]),
+				200: t.Composite([PlaybackViewResponseSchema, SegmentDecisionViewSchema, MediaChaptersResponseSchema, SubtitleDelayFieldSchema]),
 			},
 			deduplicate: {},
 			detail: { description: "Get complete initial payload for starting playback (file, metadata, subtitles, markers, resume progress)." },
@@ -78,11 +80,14 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			await assertRouteMediaAccess({ user, profile }, body.mediaFileId);
 
 			const network = classifyNetwork(getStampedClientIp(request.headers));
-			// awaits: sequential — chapters are read after the session so an idempotent replay reflects current chapters
+			// awaits: sequential — the session is created before its chapters and timing are read, so a replay sees current values
 			const session = await sessionLifecycleService.createPlaybackSession(body, profile?.id, headers["idempotency-key"], user?.id, network);
-			const chapters = await mediaService.listChapters(body.mediaFileId);
+			const [chapters, delay] = await Promise.all([
+				mediaService.listChapters(body.mediaFileId),
+				subtitleDelayService.getForFile(body.mediaFileId, requireProfileId(profile)),
+			]);
 
-			return status(201, { ...session, ...(chapters.length > 0 ? { chapters } : {}) });
+			return status(201, { ...session, subtitleDelayMs: delay.subtitleDelayMs, ...(chapters.length > 0 ? { chapters } : {}) });
 		},
 		{
 			rateLimit: routeLimit("playback-session", 30),
@@ -92,7 +97,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 				...ROUTE_ERRORS.VALIDATED_ADMIN,
 				409: "error.response",
 				429: "error.response",
-				201: t.Composite([PlaybackSessionSchema, SessionSegmentModesSchema, MediaChaptersResponseSchema]),
+				201: t.Composite([PlaybackSessionSchema, SessionSegmentModesSchema, MediaChaptersResponseSchema, SubtitleDelayFieldSchema]),
 			},
 			detail: { description: "Create one idempotent, profile-owned HLS playback session." },
 		},

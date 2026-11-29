@@ -32,6 +32,13 @@ export function normalizeNextUpRules(raw: Readonly<Record<string, unknown>> | Ne
 	};
 }
 
+/** A profile can shift subtitle timing by at most ten seconds in either direction. */
+export const MAX_SUBTITLE_DELAY_MS = 10_000;
+
+export function isSubtitleDelayMs(value: unknown): value is number {
+	return typeof value === "number" && Number.isInteger(value) && Math.abs(value) <= MAX_SUBTITLE_DELAY_MS;
+}
+
 /** How a profile orders one series' episodes. `dvd` uses the stored season/episode numbers (no separate DVD column exists). */
 export const EPISODE_ORDER_MODES = ["airing", "dvd", "absolute", "manual"] as const;
 export type EpisodeOrderMode = (typeof EPISODE_ORDER_MODES)[number];

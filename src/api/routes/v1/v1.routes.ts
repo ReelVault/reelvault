@@ -28,6 +28,7 @@ import { providersRoutes } from "./providers.routes";
 import { searchRoutes } from "./search.routes";
 import { seasonsRoutes } from "./seasons.routes";
 import { setupRoutes } from "./setup.routes";
+import { subtitleDelayRoutes } from "./subtitle-delay.routes";
 import { subtitlesRoutes } from "./subtitles.routes";
 import { twoFactorRoutes } from "./two-factor.routes";
 
@@ -42,6 +43,7 @@ export const v1Routes = new Elysia()
 	.use(downloadsRoutes)
 	.use(meRoutes)
 	.use(nextUpRoutes)
+	.use(subtitleDelayRoutes)
 
 	// Media Files
 	.use(librariesRoutes)

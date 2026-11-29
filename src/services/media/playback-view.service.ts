@@ -6,6 +6,7 @@ import { toPublicSubtitle } from "@/modules/subtitles/subtitle.mapper";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
 import { mediaFileActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
+import { subtitleDelayService } from "@/services/playback/subtitle-delay.service";
 import { assertFound, assertProfileId } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
@@ -14,6 +15,8 @@ import { resolveEffectivePlaybackPreferences, selectCompatibleProgress } from ".
 
 /** The SDK playback view plus the server-only chapter list and segment decisions. */
 export type PlaybackViewWithChapters = PlaybackViewResponse & {
+	/** Effective subtitle shift in milliseconds for the active profile. */
+	subtitleDelayMs: number;
 	/** Absent when the file has no container chapters. */
 	chapters?: PublicMediaChapter[] | undefined;
 	segments: SegmentDecision[];
@@ -35,11 +38,12 @@ export const playbackViewService = {
 
 			const subtitles = mediaFile.subtitles.map(toPublicSubtitle);
 
-			const [overview, preferences] = await Promise.all([
+			const [overview, preferences, delay] = await Promise.all([
 				playbackProgressService
 					.getPlaybackOverview(mediaFile.metadataId, profileId, episode ? { id: episode.id, seasonId: episode.seasonId } : undefined)
 					.catch(() => null),
 				profilePreferencesRepository.getEffective({ profileId }),
+				subtitleDelayService.getForFile(mediaFileId, profileId),
 			]);
 
 			// The contract field means "the episode after this one"; the overview
@@ -70,6 +74,7 @@ export const playbackViewService = {
 					...(chapters.length > 0 ? { chapters } : {}),
 					segments: segmentDecision.segments,
 					segmentModes: segmentDecision.modes,
+					subtitleDelayMs: delay.subtitleDelayMs,
 					subtitles,
 					progress,
 					nextEpisode,

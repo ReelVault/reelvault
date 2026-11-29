@@ -6,7 +6,9 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { segmentService } from "@/modules/streaming/segments/segment.service";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { mediaChaptersRepository } from "@/repositories/media-chapters.repository";
+import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
 import { profilesRepository } from "@/repositories/profiles.repository";
+import { subtitleDelayService } from "@/services/playback/subtitle-delay.service";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
@@ -25,6 +27,8 @@ beforeEach(async () => {
 	profilesRepository.invalidateCached("profile-1");
 	await client().insert(schema.users).values({ id: "user-1", name: "User", email: "user@example.com", emailVerified: true });
 	await client().insert(schema.profiles).values({ id: "profile-1", userId: "user-1", name: "Ada" });
+	// The preference cache is process-wide; a fresh test database must not replay another test's delays.
+	await profilePreferencesRepository.reset({ profileId: "profile-1" });
 });
 
 afterEach(() => {
@@ -247,4 +251,31 @@ test("playback session creation rejects a missing idempotency key", async () => 
 
 	expect(response.status).toBe(400);
 	expect(((await response.json()) as { code: string }).code).toBe("validation.invalid_request");
+});
+
+test("the playback view carries the effective subtitle delay", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-delay.mkv");
+	await subtitleDelayService.setSeries("movie-1", -2_500, "profile-1");
+
+	const response = await app.handle(
+		new Request(`http://localhost/playback-sessions/view/${mediaFileId}`, {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	expect(((await response.json()) as { subtitleDelayMs: number }).subtitleDelayMs).toBe(-2_500);
+});
+
+test("playback session creation carries the effective subtitle delay", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-session-delay.mkv");
+	await subtitleDelayService.setForFile(mediaFileId, 1_200, "profile-1");
+	stubCreatedSession();
+
+	const response = await app.handle(createSessionRequest(mediaFileId, "delay-key-1"));
+
+	expect(response.status).toBe(201);
+	expect(((await response.json()) as { subtitleDelayMs: number }).subtitleDelayMs).toBe(1_200);
 });
