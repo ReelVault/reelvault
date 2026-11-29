@@ -8,7 +8,7 @@ import type { NetworkQualityProfile } from "@/modules/streaming/decisions/qualit
 import { resolveSegmentModes, type SegmentModes } from "@/modules/streaming/decisions/segment-decision.resolver";
 import { type PlaybackSelection, resolveSessionSelection } from "@/modules/streaming/decisions/session-selection.resolver";
 import { resolveSoftwareTranscodeLimit, usesSoftwareVideoEncode } from "@/modules/streaming/ffmpeg/software-fallback.policy";
-import type { SessionAccessInfo } from "@/modules/streaming/runtime/session-state/session.store";
+import type { SessionAccessInfo, SessionContext } from "@/modules/streaming/runtime/session-state/session.store";
 import type { StreamInitData } from "@/modules/streaming/runtime/stream.initializer";
 import { streamingManager as streamingRuntimeService } from "@/modules/streaming/runtime/streaming.manager";
 import type {
@@ -29,19 +29,32 @@ import { runSafely } from "@/utils/safe-execute.utils";
 import { isNullish } from "@/utils/type.utils";
 import { enqueueStreamInit } from "@/workers/definitions/streaming/stream-initialization.worker";
 import { workerService } from "@/workers/worker.service";
-import { PlaybackSessionIdempotencyRegistry } from "./playback-session.registry";
+import { fingerprintPlaybackSession, PlaybackSessionIdempotencyRegistry } from "./playback-session.registry";
 import { SessionCreationGuard } from "./session-creation.guard";
 import { type PlaybackSessionStartedEvent, publishSessionStarted } from "./session-events.publisher";
 import { findSameTitleSession } from "./session-reclaim.resolver";
 import { assertSafeId, parseCapabilities, toPlaybackSessionInput } from "./session-request.mapper";
+import { applySwitchOverrides, type PlaybackSwitchRequest, switchSignature } from "./session-switch.resolver";
 import { isAdminTerminationReason, resolveSessionAccess } from "./stream-access.guard";
 
-type SessionWithSegmentModes = PlaybackSession & { segmentModes: SegmentModes; queue: SessionQueue; hdrStatus: HdrStatus };
+export type SessionWithSegmentModes = PlaybackSession & { segmentModes: SegmentModes; queue: SessionQueue; hdrStatus: HdrStatus };
+
+/** A replacement session plus the fields the player needs to reload HLS at the same position. */
+export type SwitchedPlaybackSession = SessionWithSegmentModes & {
+	playlistUrl: string;
+	positionSeconds: number;
+	replacedSessionId: string;
+};
 
 export interface SessionLifecycleRuntime {
 	isProfileTerminatedRecently(profileId: string, mediaFileId: string, windowMs?: number): { reason: string } | null;
 	getActiveSessions(): number;
 	getSessionAccess(sessionId: string): SessionAccessInfo | undefined;
+	getSessionState(sessionId: string): { state: "creating" | "active" | "ending"; generation: number } | undefined;
+	getSessionPosition(sessionId: string): number;
+	getSessionContext(sessionId: string): SessionContext | undefined;
+	setSessionContext(sessionId: string, context: SessionContext): void;
+	waitForPlaylist(sessionId: string): Promise<void>;
 	releaseSession(sessionId: string, reason: string): Promise<SessionReleaseOutcome>;
 	listSessionsForProfile(profileId: string): Array<{ sessionId: string; mediaFileId: string }>;
 	getTerminatedSession(sessionId: string): TerminatedSessionEntry | undefined;
@@ -66,7 +79,11 @@ export interface ServiceDependencies {
 	publisher: (event: PlaybackSessionStartedEvent) => void;
 	assertEnvironment: typeof assertFFMpegAvailable;
 	authorizePlayback: typeof pluginPlaybackBus.authorize;
+	/** Defers teardown of the replaced session so in-flight segment requests can drain. */
+	scheduleSwitchRelease: (sessionId: string, delayMs: number, release: () => Promise<unknown>) => void;
 }
+
+const switchLogger = createLogger("SessionLifecycleService");
 
 const defaultDependencies: ServiceDependencies = {
 	enqueueStreamInit: (data, options) => enqueueStreamInit(data, options),
@@ -74,6 +91,12 @@ const defaultDependencies: ServiceDependencies = {
 	publisher: publishSessionStarted,
 	assertEnvironment: assertFFMpegAvailable,
 	authorizePlayback: (context) => pluginPlaybackBus.authorize(context),
+	scheduleSwitchRelease: (sessionId, delayMs, release) => {
+		setTimeout(
+			() => detachCatching(release(), (error) => switchLogger.error("Failed to release replaced playback session", error, { sessionId })),
+			delayMs,
+		);
+	},
 };
 
 export class SessionLifecycleService {
@@ -81,6 +104,7 @@ export class SessionLifecycleService {
 	readonly logger = createLogger("SessionLifecycleService");
 
 	private readonly playbackSessionIdempotency = new PlaybackSessionIdempotencyRegistry<SessionWithSegmentModes>();
+	private readonly switchIdempotency = new PlaybackSessionIdempotencyRegistry<SwitchedPlaybackSession>();
 	private readonly creationGuard = new SessionCreationGuard();
 	private readonly dependencies: ServiceDependencies;
 
@@ -110,6 +134,129 @@ export class SessionLifecycleService {
 
 			return await this.createPlaybackSessionInternal(body.mediaFileId, toPlaybackSessionInput(body, network), profileId, userId);
 		});
+	}
+
+	/**
+	 * DEC-07: reload HLS from the current position with a new decision. The
+	 * replacement reserves its slot first; the old session is released only
+	 * after the new manifest is playable, then after a grace period so in-flight
+	 * segment requests can drain. A failure before that point keeps the old
+	 * session and rolls back every slot the replacement took.
+	 */
+	async switchPlaybackSession(
+		sessionId: string,
+		request: PlaybackSwitchRequest,
+		profileId: string | undefined,
+		idempotencyKeyHeader?: string,
+		userId?: string,
+	): Promise<SwitchedPlaybackSession> {
+		if (!systemSettingsStore.get("playback.liveSwitchEnabled")) {
+			throw new DomainError("forbidden", "Live quality and track switching is disabled", {
+				code: "stream.live_switch_disabled",
+				params: { key: "playback.liveSwitchEnabled" },
+			});
+		}
+		if (!profileId)
+			throw new DomainError("unauthorized", "An active profile is required to switch a streaming session", {
+				code: "auth.profile_required",
+			});
+		assertSafeId(sessionId, "sessionId");
+
+		const idempotencyBody = {
+			sessionId,
+			maxBitrateKbps: request.maxBitrateKbps,
+			qualityProfile: request.qualityProfile,
+			audioStreamIndex: request.audioStreamIndex,
+			subtitleId: request.subtitleId === null ? "off" : request.subtitleId,
+		};
+		const idempotencyKey = idempotencyKeyHeader ?? fingerprintPlaybackSession(idempotencyBody);
+
+		return await this.switchIdempotency.execute(
+			profileId,
+			idempotencyKey,
+			idempotencyBody,
+			async () => await this.performSwitch(sessionId, request, profileId, userId),
+		);
+	}
+
+	/** Validates the live session, resolves the new decision and swaps the stream without touching the old one first. */
+	private async performSwitch(
+		sessionId: string,
+		request: PlaybackSwitchRequest,
+		profileId: string,
+		userId: string | undefined,
+	): Promise<SwitchedPlaybackSession> {
+		const { runtime } = this.dependencies;
+		const state = runtime.getSessionState(sessionId);
+		if (!state) throw new DomainError("not_found", `Playback session not found: ${sessionId}`, { code: "stream.session_not_found" });
+		if (state.state !== "active")
+			throw new DomainError("conflict", `Playback session is not active: ${sessionId}`, { code: "stream.session_not_active" });
+
+		const access = runtime.getSessionAccess(sessionId);
+		const context = runtime.getSessionContext(sessionId);
+		if (!(access && context))
+			throw new DomainError("internal", `Playback session has no switch context: ${sessionId}`, {
+				code: "stream.switch_context_missing",
+			});
+
+		const switchedInput = applySwitchOverrides(context.input, request);
+		const selected = await this.selectPlayback(access.mediaFileId, profileId, switchedInput);
+		const position = runtime.getSessionPosition(sessionId);
+		const targetPosition =
+			selected.file.duration && Number.isFinite(selected.file.duration)
+				? Math.min(Math.max(0, position), selected.file.duration)
+				: Math.max(0, position);
+		const signature = switchSignature(selected.decision, selected.audioStream?.index, selected.subtitle?.id);
+		if (signature === context.signature)
+			throw new DomainError("conflict", "Requested quality and tracks are already active", { code: "stream.switch_noop" });
+
+		const replacementId = crypto.randomUUID();
+		const replacementUserId = context.userId ?? userId;
+		// The replacement is authorized and its encoder slot reserved before
+		// the old session is touched — a refusal leaves playback uninterrupted.
+		const softwareTranscode = await this.authorizeAndReserveSoftware(
+			replacementId,
+			access.mediaFileId,
+			selected.decision,
+			profileId,
+			replacementUserId,
+		);
+		let created = false;
+		try {
+			const replacement = await this.createSessionEntity({
+				sessionId: replacementId,
+				profileId,
+				userId: replacementUserId,
+				input: switchedInput,
+				selected,
+				startTime: targetPosition,
+				preserveSessionId: sessionId,
+			});
+			created = true;
+			await runtime.waitForPlaylist(replacementId);
+			this.dependencies.scheduleSwitchRelease(sessionId, serverConstants.stream.switchReleaseGraceMs, async () => {
+				await runtime.releaseSession(sessionId, "superseded-by-switch");
+			});
+
+			return {
+				...replacement,
+				playlistUrl: `/v1/playback-sessions/${replacementId}/playlist`,
+				positionSeconds: targetPosition,
+				replacedSessionId: sessionId,
+			};
+		} catch (error) {
+			// A failure after creation (playlist never arrived) must not strand a
+			// second live stream; the old session was never touched.
+			if (created) await runtime.releaseSession(replacementId, "switch_failed");
+			if (error instanceof DomainError) throw error;
+
+			throw new DomainError("internal", `Playback switch failed for ${sessionId}`, {
+				cause: error,
+				code: "stream.switch_failed",
+			});
+		} finally {
+			if (softwareTranscode) runtime.releaseSoftwareTranscode(replacementId);
+		}
 	}
 
 	getActiveSessions(): number {
@@ -143,10 +290,17 @@ export class SessionLifecycleService {
 	}
 
 	/** Reserves the session's slot. At the limit, a same-title session of the profile may give up its slot first. */
-	private async reserveSlot(sessionId: string, profileId: string, mediaFileId: string, userId?: string): Promise<void> {
+	private async reserveSlot(
+		sessionId: string,
+		profileId: string,
+		mediaFileId: string,
+		userId?: string,
+		preserveSessionId?: string,
+	): Promise<void> {
 		const { runtime } = this.dependencies;
 		if (runtime.reserveSession(sessionId, userId)) return;
-		if ((await this.reclaimSameTitleSession(profileId, mediaFileId)) && runtime.reserveSession(sessionId, userId)) return;
+		if ((await this.reclaimSameTitleSession(profileId, mediaFileId, preserveSessionId)) && runtime.reserveSession(sessionId, userId))
+			return;
 
 		const { scope, limit, active } = runtime.explainCapacityLimit(userId);
 		throw new DomainError("too_many_requests", "Concurrent streaming session limit reached. Try again when another stream ends.", {
@@ -168,9 +322,9 @@ export class SessionLifecycleService {
 	 * At the session limit, a profile that starts another version of a title it already streams gives up its older session's
 	 * slot instead of being refused by its own session. Returns whether a session was ended.
 	 */
-	private async reclaimSameTitleSession(profileId: string, mediaFileId: string): Promise<boolean> {
+	private async reclaimSameTitleSession(profileId: string, mediaFileId: string, preserveSessionId?: string): Promise<boolean> {
 		const { runtime } = this.dependencies;
-		const profileSessions = runtime.listSessionsForProfile(profileId);
+		const profileSessions = runtime.listSessionsForProfile(profileId).filter((session) => session.sessionId !== preserveSessionId);
 		if (profileSessions.length === 0) return false;
 
 		const summaries = await liveSessionsRepository.findMediaSummaries([
@@ -182,6 +336,32 @@ export class SessionLifecycleService {
 		if (!older) return false;
 
 		await runtime.releaseSession(older.sessionId, "superseded-by-same-title");
+
+		return true;
+	}
+
+	/**
+	 * Plugin authorization and the software-encoder slot must both happen before
+	 * a slot is reserved, so a refusal never unwinds a live stream. Returns
+	 * whether a software slot was taken (still safe to release after register).
+	 */
+	private async authorizeAndReserveSoftware(
+		sessionId: string,
+		fileId: string,
+		decision: PlaybackDecision,
+		profileId: string,
+		userId: string | undefined,
+	): Promise<boolean> {
+		await this.dependencies.authorizePlayback({ sessionId, mediaFileId: fileId, profileId, userId: userId ?? "" });
+		if (!usesSoftwareVideoEncode(decision, getEffectiveHwaccel().type)) return false;
+
+		const limit = resolveSoftwareTranscodeLimit();
+		if (!this.dependencies.runtime.tryReserveSoftwareTranscode(sessionId, limit)) {
+			throw new DomainError("too_many_requests", "Concurrent software transcode limit reached. Try again when another stream ends.", {
+				code: "stream.transcode_limit_reached",
+				params: { limit, retryAfterSeconds: serverConstants.stream.sessionLimitRetryAfterSeconds },
+			});
+		}
 
 		return true;
 	}
@@ -210,23 +390,10 @@ export class SessionLifecycleService {
 			const sessionId = crypto.randomUUID();
 			// Authorize before any slot is reserved: a plugin refusal must not hold a
 			// stream or software-transcode slot while it unwinds.
-			await this.dependencies.authorizePlayback({
-				sessionId,
-				mediaFileId: selected.file.id,
-				profileId,
-				userId: userId ?? "",
-			});
-			const softwareTranscode = usesSoftwareVideoEncode(decision, getEffectiveHwaccel().type);
-			const softwareLimit = softwareTranscode ? resolveSoftwareTranscodeLimit() : 0;
-			if (softwareTranscode && !runtime.tryReserveSoftwareTranscode(sessionId, softwareLimit)) {
-				throw new DomainError("too_many_requests", "Concurrent software transcode limit reached. Try again when another stream ends.", {
-					code: "stream.transcode_limit_reached",
-					params: { limit: softwareLimit, retryAfterSeconds: serverConstants.stream.sessionLimitRetryAfterSeconds },
-				});
-			}
+			const softwareTranscode = await this.authorizeAndReserveSoftware(sessionId, selected.file.id, decision, profileId, userId);
 
 			try {
-				return await this.createSessionEntity({ sessionId, profileId, userId, selected });
+				return await this.createSessionEntity({ sessionId, profileId, userId, input: capabilitiesQuery, selected });
 			} finally {
 				// Registration turns the reservation into an active session; on any
 				// earlier failure this drops the pending slot.
@@ -244,17 +411,23 @@ export class SessionLifecycleService {
 		sessionId,
 		profileId,
 		userId,
+		input,
 		selected,
+		startTime = 0,
+		preserveSessionId,
 	}: {
 		sessionId: string;
 		profileId: string;
 		userId: string | undefined;
+		input: PlaybackSessionInput;
 		selected: Awaited<ReturnType<SessionLifecycleService["selectPlayback"]>>;
+		startTime?: number | undefined;
+		preserveSessionId?: string | undefined;
 	}): Promise<SessionWithSegmentModes> {
 		const { runtime, publisher } = this.dependencies;
 		const { file, decision, videoCodec, audioStream, subtitle, playbackPreferences, segmentModes } = selected;
 		// awaits: sequential — the queue is resolved from the reserved session's title before any stream side effect
-		await this.reserveSlot(sessionId, profileId, file.id, userId);
+		await this.reserveSlot(sessionId, profileId, file.id, userId, preserveSessionId);
 		const queue = await episodeQueueService.getSessionQueue(file.metadataId, file.episodeId, profileId);
 
 		let createdOperationId: string | undefined;
@@ -266,6 +439,13 @@ export class SessionLifecycleService {
 				inputPath: file.filePath,
 				durationMs: isNullish(file.duration) ? null : file.duration * 1000,
 			});
+			// A switch rebuilds the decision from the original client capabilities;
+			// keeping them lets another switch reuse the same negotiation.
+			runtime.setSessionContext(sessionId, {
+				userId,
+				input,
+				signature: switchSignature(decision, audioStream?.index, subtitle?.id),
+			});
 
 			// awaits: sequential — the runtime is prepared before the operation is created
 			await runtime.prepareSession(sessionId);
@@ -276,7 +456,7 @@ export class SessionLifecycleService {
 
 			createdOperationId = operation.id;
 			const task = await this.dependencies.enqueueStreamInit(
-				{ sessionId, mediaFileId: file.id, filePath: file.filePath, decision },
+				{ sessionId, mediaFileId: file.id, filePath: file.filePath, decision, ...(startTime > 0 ? { startTime } : {}) },
 				{ operationId: operation.id },
 			);
 

@@ -12,6 +12,7 @@ const decision: PlaybackDecision = {
 function dependencies(overrides: Partial<StreamInitializerDependencies> = {}): StreamInitializerDependencies {
 	return {
 		startSession: async () => undefined,
+		resolveTimelineStart: async (_mode, _path, offset) => offset,
 		discardSession: async () => undefined,
 		releaseSessionReservation: () => undefined,
 		...overrides,
@@ -39,6 +40,27 @@ describe("StreamInitializer", () => {
 
 		expect(result).toEqual({ success: true, message: "Session started for session-1" });
 		expect(calls).toEqual(["start:0:operation-1", "release"]);
+	});
+
+	test("resumes a switched session at its position with a keyframe-aligned timeline", async () => {
+		const calls: Array<{ startTime: number; timelineStart: number }> = [];
+		const initializer = new StreamInitializer(
+			dependencies({
+				startSession: ({ startTime, timelineStart }) => {
+					calls.push({ startTime, timelineStart });
+
+					return Promise.resolve();
+				},
+				resolveTimelineStart: async (_mode, _path, offset) => offset - 2,
+			}),
+		);
+
+		await initializer.initialize(
+			{ sessionId: "session-2", mediaFileId: "media-1", filePath: "/media/movie.mkv", decision, startTime: 120 },
+			{},
+		);
+
+		expect(calls).toEqual([{ startTime: 120, timelineStart: 118 }]);
 	});
 
 	test("releases the reservation before discarding the session after a start failure", async () => {

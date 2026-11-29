@@ -1,4 +1,5 @@
 import type { PlaybackDecision } from "@reelvault/sdk/common";
+import { resolveSeekTimelineStart } from "@/modules/streaming/utils/seek-timeline.utils";
 import { toDomainError } from "@/utils/domain.errors";
 import type { ApplicationContext } from "@/utils/task-context.types";
 import { streamingManager } from "./streaming.manager";
@@ -8,6 +9,8 @@ export interface StreamInitData {
 	mediaFileId: string;
 	filePath: string;
 	decision: PlaybackDecision;
+	/** Non-zero only for a replacement session started by an in-session switch. */
+	startTime?: number | undefined;
 }
 
 export interface StreamInitResult {
@@ -20,12 +23,16 @@ export interface StreamSessionStartInput {
 	filePath: string;
 	decision: PlaybackDecision;
 	startTime: number;
+	/** Where the new playlist's timeline begins — a keyframe for direct-stream resumes. */
+	timelineStart: number;
 	operationId?: string | undefined;
 	signal?: AbortSignal | undefined;
 }
 
 export interface StreamInitializerDependencies {
 	startSession(input: StreamSessionStartInput): Promise<void>;
+	/** Keyframe alignment for a resumed direct-stream; a full media probe is never involved. */
+	resolveTimelineStart(mode: string, inputPath: string, offset: number): Promise<number>;
 	discardSession(sessionId: string): Promise<void>;
 	releaseSessionReservation(sessionId: string): void;
 }
@@ -37,9 +44,11 @@ const defaultDependencies: StreamInitializerDependencies = {
 			inputPath: input.filePath,
 			decision: input.decision,
 			startTime: input.startTime,
+			timelineStart: input.timelineStart,
 			operationId: input.operationId,
 			signal: input.signal,
 		}),
+	resolveTimelineStart: (mode, inputPath, offset) => resolveSeekTimelineStart(mode, inputPath, offset),
 	discardSession: (sessionId) => streamingManager.discardSession(sessionId),
 	releaseSessionReservation: (sessionId) => streamingManager.releaseSessionReservation(sessionId),
 };
@@ -62,11 +71,15 @@ export class StreamInitializer {
 
 			let failure: ReturnType<typeof toDomainError> | undefined;
 			try {
+				const startTime = data.startTime ?? 0;
+				let timelineStart = startTime;
+				if (startTime > 0) timelineStart = await this.dependencies.resolveTimelineStart(data.decision.mode, data.filePath, startTime);
 				await this.dependencies.startSession({
 					sessionId: data.sessionId,
 					filePath: data.filePath,
 					decision: data.decision,
-					startTime: 0,
+					startTime,
+					timelineStart,
 					operationId: context.correlationId,
 					signal: context.signal,
 				});

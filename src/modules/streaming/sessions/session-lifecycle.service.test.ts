@@ -124,6 +124,7 @@ function createService(
 		releasedSessions: [] as string[],
 		discarded: [] as string[],
 		published: [] as unknown[],
+		scheduledReleases: [] as string[],
 	};
 
 	const dependencies: ServiceDependencies = {
@@ -152,6 +153,11 @@ function createService(
 			setSessionOperation: (_sessionId: string, operationId: string) => {
 				calls.setOperations.push(operationId);
 			},
+			getSessionState: () => undefined,
+			getSessionPosition: () => 0,
+			getSessionContext: () => undefined,
+			setSessionContext: () => undefined,
+			waitForPlaylist: async () => undefined,
 			releaseSessionReservation: (sessionId: string) => {
 				calls.releasedReservations.push(sessionId);
 			},
@@ -172,6 +178,9 @@ function createService(
 		publisher: (event) => calls.published.push(event),
 		assertEnvironment: () => "/usr/bin/ffmpeg",
 		authorizePlayback: (authorization) => pluginPlaybackBus.authorize(authorization),
+		scheduleSwitchRelease: (sessionId) => {
+			calls.scheduledReleases.push(sessionId);
+		},
 	};
 
 	return { service: new SessionLifecycleService(dependencies), calls };

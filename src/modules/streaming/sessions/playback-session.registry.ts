@@ -91,18 +91,22 @@ export class PlaybackSessionIdempotencyRegistry<T = unknown> {
 
 export function fingerprintPlaybackSession(body: Record<string, unknown>): string {
 	const mediaFileId = normalizeString(body.mediaFileId);
+	const sessionId = normalizeString(body.sessionId);
 	const videoCodecs = normalizeCodecs(body.videoCodecs).join(",");
 	const audioCodecs = normalizeCodecs(body.audioCodecs).join(",");
 	const hdrTransfers = normalizeCodecs(body.hdrTransfers).join(",");
 	const forceSdr = fingerprintValue(body.forceSdr);
 	const maxBitrate = fingerprintValue(body.maxBitrate);
+	const maxBitrateKbps = fingerprintValue(body.maxBitrateKbps);
+	const qualityProfile = normalizeString(body.qualityProfile);
 	const audioStreamIndex = fingerprintValue(body.audioStreamIndex);
 	const audioLanguage = normalizeString(body.audioLanguage);
 	const subtitleLanguage = normalizeString(body.subtitleLanguage);
+	const subtitleId = body.subtitleId === null ? "off" : fingerprintValue(body.subtitleId);
 	const subtitlesEnabled = fingerprintValue(body.subtitlesEnabled);
 	const forcedSubtitlesOnly = fingerprintValue(body.forcedSubtitlesOnly);
 
-	return `${mediaFileId}|${videoCodecs}|${audioCodecs}|${hdrTransfers}|${forceSdr}|${maxBitrate}|${audioStreamIndex}|${audioLanguage}|${subtitleLanguage}|${subtitlesEnabled}|${forcedSubtitlesOnly}`;
+	return `${mediaFileId}|${sessionId}|${videoCodecs}|${audioCodecs}|${hdrTransfers}|${forceSdr}|${maxBitrate}|${maxBitrateKbps}|${qualityProfile}|${audioStreamIndex}|${audioLanguage}|${subtitleLanguage}|${subtitleId}|${subtitlesEnabled}|${forcedSubtitlesOnly}`;
 }
 
 /** Stringifies scalar fingerprint fields; non-scalar values collapse to the empty sentinel. */

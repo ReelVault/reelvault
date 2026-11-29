@@ -4,7 +4,7 @@ import { createValueCodecs, type ValueCodec } from "./value-codecs.utils";
 interface SettingBuilder {
 	string(key: string, defaultValue: string): SettingDefinition<string>;
 	number(key: string, min: number, max: number, defaultValue: number, meta?: SettingMeta): SettingDefinition<number>;
-	boolean(key: string, defaultValue: boolean): SettingDefinition<boolean>;
+	boolean(key: string, defaultValue: boolean, meta?: SettingMeta): SettingDefinition<boolean>;
 	stringArray(key: string, defaultValue: readonly string[]): SettingDefinition<string[]>;
 	enum<T extends string>(key: string, options: T[], defaultValue: T): SettingDefinition<T>;
 }
@@ -46,11 +46,12 @@ export function SystemSettingsCreator(group: SettingGroup): SettingBuilder {
 			...fromCodec(codecs.number(min, max), () => defaultValue),
 			serialize: (val) => String(val),
 		}),
-		boolean: (key, defaultValue) => ({
+		boolean: (key, defaultValue, meta = {}) => ({
 			key,
 			group,
 			type: "boolean",
 			default: defaultValue,
+			...meta,
 			...fromCodec(booleanCodec, () => defaultValue),
 			serialize: (val) => booleanCodec.serialize(Boolean(val)),
 		}),

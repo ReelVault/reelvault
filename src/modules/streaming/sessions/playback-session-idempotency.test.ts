@@ -3,12 +3,21 @@ import { fingerprintPlaybackSession, PlaybackSessionIdempotencyRegistry } from "
 
 describe("PlaybackSessionIdempotencyRegistry", () => {
 	test("normalizes the media id case and the codec lists before fingerprinting", () => {
-		// The fingerprint is "<media file id>|<video codecs>|<audio codecs>|<hdr transfers>|<force sdr>|<max bitrate>|
-		// <audio stream index>|<audio language>|<subtitle language>|<subtitles enabled>|<forced subtitles only>",
-		// with the ids lowercased and the codec and HDR lists trimmed, deduped and sorted.
+		// Session id, quality profile, kbps bitrate and subtitle id join the
+		// create-session fields; ids are lowercased and codec lists canonicalized.
 		expect(fingerprintPlaybackSession({ mediaFileId: "Media-1", videoCodecs: ["AV1", " h264", "av1"], audioCodecs: ["AAC"] })).toBe(
-			"media-1|av1,h264|aac||||||||",
+			"media-1||av1,h264|aac|||||||||||",
 		);
+	});
+
+	test("switch overrides change the fingerprint of an otherwise identical request", () => {
+		const base = { sessionId: "session-1", maxBitrateKbps: 900, subtitleId: "sub-pl" };
+		const fingerprint = fingerprintPlaybackSession(base);
+
+		expect(fingerprintPlaybackSession({ ...base, maxBitrateKbps: 1500 })).not.toBe(fingerprint);
+		expect(fingerprintPlaybackSession({ ...base, subtitleId: null })).not.toBe(fingerprint);
+		expect(fingerprintPlaybackSession({ ...base, qualityProfile: "lan" })).not.toBe(fingerprint);
+		expect(fingerprintPlaybackSession(base)).toBe(fingerprint);
 	});
 
 	test("rejects a retry that asks for different HDR transfers", async () => {

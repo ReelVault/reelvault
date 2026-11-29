@@ -8,6 +8,7 @@ import type {
 	Subtitle,
 } from "@/modules/streaming/streaming.types";
 import { selectDefaultOrFirstStream } from "@/modules/streaming/utils/stream-selection.utils";
+import { DomainError } from "@/utils/domain.errors";
 import { isNullish } from "@/utils/type.utils";
 import { decidePlaybackMode, type StreamingDecision } from "./playback-decision.resolver";
 import { resolveQualityProfile } from "./quality-profile.resolver";
@@ -80,8 +81,27 @@ function applyProfileLimits(capabilities: ClientCapabilities, preferences: Sessi
 	return limited;
 }
 
+/** An explicit audio index or subtitle id must belong to this file, or the switch is a stable 400. */
+function assertTracksAvailable(file: SessionSelectionInput["file"], query: PlaybackSessionInput): void {
+	if (query.audioStreamIndex !== undefined && !file.audioStreams.some((stream) => stream.index === query.audioStreamIndex)) {
+		throw new DomainError("validation", "Audio track is not part of this media file", {
+			code: "stream.track_unsupported",
+			params: { kind: "audio", id: query.audioStreamIndex },
+		});
+	}
+	if (query.subtitleId === undefined || query.subtitleId === null) return;
+
+	if (!file.subtitles.some((subtitle) => subtitle.id === query.subtitleId)) {
+		throw new DomainError("validation", "Subtitle track is not part of this media file", {
+			code: "stream.track_unsupported",
+			params: { kind: "subtitle", id: query.subtitleId },
+		});
+	}
+}
+
 export function resolveSessionSelection(input: SessionSelectionInput): PlaybackSelection {
 	const { file, preferences, capabilitiesQuery, capabilities, smartSelectionEnabled } = input;
+	assertTracksAvailable(file, capabilitiesQuery);
 
 	const playbackPreferences = resolvePlaybackPreferences(preferences, capabilitiesQuery, input.perTitlePreferences);
 	const videoStream = selectDefaultOrFirstStream(file.videoStreams);
@@ -116,6 +136,15 @@ export function resolveSessionSelection(input: SessionSelectionInput): PlaybackS
 			effectivePreferences = { ...playbackPreferences, subtitlesEnabled: true };
 			subtitle = saved;
 		}
+	}
+	// An in-session switch pins one track (or turns subtitles off) above every
+	// language preference and saved choice. Its id was validated at entry.
+	if (capabilitiesQuery.subtitleId === null) {
+		effectivePreferences = { ...effectivePreferences, subtitlesEnabled: false };
+		subtitle = undefined;
+	} else if (typeof capabilitiesQuery.subtitleId === "string") {
+		effectivePreferences = { ...effectivePreferences, subtitlesEnabled: true };
+		subtitle = file.subtitles.find((s) => s.id === capabilitiesQuery.subtitleId);
 	}
 
 	const decisionInfo: MediaFileInfo = {

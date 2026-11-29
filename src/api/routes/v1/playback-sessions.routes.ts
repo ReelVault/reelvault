@@ -14,7 +14,13 @@ import { SessionQueueResponseSchema } from "@/api/schemas/episode-navigation.sch
 import { MediaChaptersResponseSchema } from "@/api/schemas/media-chapters.schema";
 import { PlaybackViewWithTechnicalStreamsSchema } from "@/api/schemas/media-file-technical.schema";
 import { PlaybackDiagnosticsWithColorRangeSchema } from "@/api/schemas/playback-diagnostics.schema";
-import { CreatePlaybackSessionWithHdrSchema, SessionHdrStatusSchema } from "@/api/schemas/playback-session.schema";
+import {
+	CreatePlaybackSessionWithHdrSchema,
+	SessionHdrStatusSchema,
+	SwitchPlaybackSessionBodySchema,
+	SwitchPlaybackSessionHeadersSchema,
+	SwitchPlaybackSessionResponseSchema,
+} from "@/api/schemas/playback-session.schema";
 import { MediaFileIdParams, SessionIdParams, SessionSegmentParams } from "@/api/schemas/route-params.schema";
 import { SegmentDecisionViewSchema, SessionSegmentModesSchema } from "@/api/schemas/segment-decision.schema";
 import { SubtitleDelayFieldSchema } from "@/api/schemas/subtitle-delay.schema";
@@ -111,6 +117,30 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 				]),
 			},
 			detail: { description: "Create one idempotent, profile-owned HLS playback session." },
+		},
+	)
+	.post(
+		"/:sessionId/switch",
+		async ({ params, body, headers, user, profile }) => {
+			await assertRouteSessionAccess({ user, profile }, params.sessionId);
+
+			return await sessionLifecycleService.switchPlaybackSession(params.sessionId, body, profile?.id, headers["idempotency-key"], user?.id);
+		},
+		{
+			rateLimit: routeLimit("playback-switch", 30),
+			params: SessionIdParams,
+			body: SwitchPlaybackSessionBodySchema,
+			headers: SwitchPlaybackSessionHeadersSchema,
+			response: {
+				...ROUTE_ERRORS.VALIDATED_NOT_FOUND,
+				409: "error.response",
+				429: "error.response",
+				200: SwitchPlaybackSessionResponseSchema,
+			},
+			detail: {
+				description:
+					"Replace an active playback session at its current position with a new HLS playlist using the requested quality/audio/subtitle. Controlled by playback.liveSwitchEnabled (changes apply immediately, no restart).",
+			},
 		},
 	)
 	.get(

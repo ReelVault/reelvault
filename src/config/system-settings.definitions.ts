@@ -5,6 +5,7 @@ import { MARKERS_SETTINGS_DEFINITIONS } from "./definitions/markers.definitions"
 import { NETWORK_SETTINGS_DEFINITIONS } from "./definitions/network.definitions";
 import { NOTIFICATIONS_SETTINGS_DEFINITIONS } from "./definitions/notifications.definitions";
 import { PATHS_SETTINGS_DEFINITIONS } from "./definitions/paths.definitions";
+import { PLAYBACK_SETTINGS_DEFINITIONS } from "./definitions/playback.definitions";
 import { PROFILES_SETTINGS_DEFINITIONS } from "./definitions/profiles.definitions";
 import { RESOURCES_SETTINGS_DEFINITIONS } from "./definitions/resources.definitions";
 import { SCANNING_SETTINGS_DEFINITIONS } from "./definitions/scanning.definitions";
@@ -21,6 +22,7 @@ export const SYSTEM_SETTINGS = {
 	...NETWORK_SETTINGS_DEFINITIONS,
 	...NOTIFICATIONS_SETTINGS_DEFINITIONS,
 	...PATHS_SETTINGS_DEFINITIONS,
+	...PLAYBACK_SETTINGS_DEFINITIONS,
 	...PROFILES_SETTINGS_DEFINITIONS,
 	...RESOURCES_SETTINGS_DEFINITIONS,
 	...SCANNING_SETTINGS_DEFINITIONS,

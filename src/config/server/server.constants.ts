@@ -165,6 +165,8 @@ export const serverConstants = {
 		hlsMaxMuxingQueueSize: 2048,
 		framesPerHlsSegment: 24,
 		completedRequestTtlMs: MINUTE,
+		/** Old HLS files stay readable while a player finishes switching to the replacement playlist. */
+		switchReleaseGraceMs: 2_000,
 	},
 	ffmpeg: {
 		requiredAudioFilters: ["aresample"] as const,

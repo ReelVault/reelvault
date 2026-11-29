@@ -1,8 +1,8 @@
 import type { PlaybackDecision, StreamingSession } from "@reelvault/sdk/common";
-import type { TerminatedSessionEntry } from "@/modules/streaming/streaming.types";
+import type { PlaybackSessionInput, TerminatedSessionEntry } from "@/modules/streaming/streaming.types";
 import { playedSecondsBetween } from "@/modules/streaming/utils/playback-position.utils";
 import { DomainError } from "@/utils/domain.errors";
-import { isNullish } from "@/utils/type.utils";
+import { isFiniteNumber, isNullish } from "@/utils/type.utils";
 
 /** A creating session without a process past this deadline is a stuck stream-init — the reaper releases it. */
 export const RESERVATION_DEADLINE_MS = 60_000;
@@ -31,6 +31,18 @@ export interface SessionAccessInfo {
 }
 
 /**
+ * What a switch needs to rebuild the same session from already-probed data:
+ * the viewer identity, the original client capabilities and the signature of
+ * the negotiated decision. Kept here (not on the SDK session) because switches
+ * are a server-local feature.
+ */
+export interface SessionContext {
+	readonly userId: string | undefined;
+	readonly input: PlaybackSessionInput;
+	readonly signature: string;
+}
+
+/**
  * Single source of truth for playback session entities. One entry spans the
  * whole viewing of a title — FFmpeg restarts inside it (seek, quality change,
  * software fallback) mutate `process`/`generation` without leaving `active` —
@@ -44,6 +56,7 @@ export class SessionStore {
 	private readonly terminatedSessionsByProfileFile = new Map<string, Set<string>>();
 	/** Played media time and furthest position per session, summed from its heartbeat positions (feeds interrupted-session records). */
 	private readonly playedTime = new Map<string, { playedSeconds: number; furthestPosition: number; position: number; at: number }>();
+	private readonly contexts = new Map<string, SessionContext>();
 	/** Sessions whose video is CPU-encoded, plus slots reserved before registration. */
 	private readonly softwareVideoSessions = new WeakSet<StreamingSession>();
 	private readonly pendingSoftwareTranscodes = new Set<string>();
@@ -140,17 +153,35 @@ export class SessionStore {
 		return { playedSeconds: tracked?.playedSeconds ?? 0, furthestPosition: tracked?.furthestPosition ?? 0 };
 	}
 
+	setContext(sessionId: string, context: SessionContext): void {
+		if (this.sessions.has(sessionId)) this.contexts.set(sessionId, context);
+	}
+
+	getContext(sessionId: string): SessionContext | undefined {
+		return this.contexts.get(sessionId);
+	}
+
+	/** Latest heartbeat position, or the start position when no heartbeat arrived yet. */
+	getPosition(sessionId: string): number {
+		const session = this.sessions.get(sessionId);
+		if (!session) return 0;
+
+		return isFiniteNumber(session.lastPositionSeconds) ? session.lastPositionSeconds : session.startTime;
+	}
+
 	delete(sessionId: string): void {
 		const session = this.sessions.get(sessionId);
 		if (session) this.softwareVideoSessions.delete(session);
 		this.pendingSoftwareTranscodes.delete(sessionId);
 		this.sessions.delete(sessionId);
 		this.playedTime.delete(sessionId);
+		this.contexts.delete(sessionId);
 	}
 
 	clear(): void {
 		this.sessions.clear();
 		this.playedTime.clear();
+		this.contexts.clear();
 		this.pendingSoftwareTranscodes.clear();
 		this.terminatedSessions.clear();
 		this.terminatedSessionsByProfileFile.clear();

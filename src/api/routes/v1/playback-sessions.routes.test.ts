@@ -281,3 +281,77 @@ test("playback session creation carries the effective subtitle delay", async () 
 	expect(response.status).toBe(201);
 	expect(((await response.json()) as { subtitleDelayMs: number }).subtitleDelayMs).toBe(1_200);
 });
+
+function switchRequest(body: Record<string, unknown> = {}): Request {
+	return new Request("http://localhost/playback-sessions/session-1/switch", {
+		method: "POST",
+		headers: { authorization: "Bearer test", "x-profile-id": "profile-1", "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+test("switch returns the replacement session, playlist URL and current position", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-1" })));
+	stubs.push(
+		stubMethod(sessionLifecycleService, "switchPlaybackSession", () =>
+			Promise.resolve({
+				operationId: "operation-2",
+				mode: "transcode",
+				sessionId: "session-2",
+				reasons: { video: { code: "video.transcode" }, audio: { code: "audio.copy" } },
+				hdrStatus: "direct",
+				audioStreamIndex: 2,
+				subtitleLanguage: "eng",
+				subtitlesEnabled: true,
+				forcedSubtitlesOnly: false,
+				subtitleId: "sub-eng",
+				subtitleStreamIndex: null,
+				subtitleType: "external",
+				queue: { position: 2, total: 5 },
+				segmentModes: {
+					intro: "ask",
+					credits: "ask",
+					recap: "ask",
+					preview: "ask",
+					chapter: "ask",
+					highlight: "ask",
+				},
+				playlistUrl: "/v1/playback-sessions/session-2/playlist",
+				positionSeconds: 120,
+				replacedSessionId: "session-1",
+			}),
+		),
+	);
+
+	const response = await app.handle(switchRequest({ maxBitrateKbps: 900 }));
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({
+		sessionId: "session-2",
+		playlistUrl: "/v1/playback-sessions/session-2/playlist",
+		positionSeconds: 120,
+		replacedSessionId: "session-1",
+	});
+});
+
+test("switch refuses another profile's session", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-2" })));
+
+	const response = await app.handle(switchRequest({ maxBitrateKbps: 900 }));
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "stream.session_not_owned" });
+});
+
+test("switch reports the disabled feature flag with a stable code", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-1" })));
+	systemSettingsStore.setRuntimeValue("playback.liveSwitchEnabled", false);
+
+	const response = await app.handle(switchRequest({ maxBitrateKbps: 900 }));
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "stream.live_switch_disabled" });
+});

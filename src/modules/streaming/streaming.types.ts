@@ -20,6 +20,8 @@ export interface PlaybackSessionInput {
 	audioStreamIndex?: number | undefined;
 	audioLanguage?: string | undefined;
 	subtitleLanguage?: string | undefined;
+	/** Pin one exact subtitle (switch) or turn subtitles off (`null`); overrides language preferences. */
+	subtitleId?: string | null | undefined;
 	subtitlesEnabled?: boolean | undefined;
 	forcedSubtitlesOnly?: boolean | undefined;
 }

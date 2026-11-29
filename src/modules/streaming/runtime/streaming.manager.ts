@@ -21,7 +21,7 @@ import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { isFiniteNumber } from "@/utils/type.utils";
 import { SessionReaper } from "./session-state/session.reaper";
-import { SessionStore } from "./session-state/session.store";
+import { type SessionContext, SessionStore } from "./session-state/session.store";
 import { SessionReservationTracker } from "./session-state/session-reservation.tracker";
 import { buildSessionDiagnostics, type StreamEnvironment, toProfileSessionView } from "./session-views.mapper";
 import { transcodeProgressMonitor } from "./transcode-progress.monitor";
@@ -290,6 +290,19 @@ class StreamingManager {
 		const session = this.store.get(sessionId);
 
 		return session?.state === "active" ? session.startTime : undefined;
+	}
+
+	/** Position a quality/track switch must resume from (heartbeat or stream start). */
+	getSessionPosition(sessionId: string): number {
+		return this.store.getPosition(sessionId);
+	}
+
+	setSessionContext(sessionId: string, context: SessionContext): void {
+		this.store.setContext(sessionId, context);
+	}
+
+	getSessionContext(sessionId: string): SessionContext | undefined {
+		return this.store.getContext(sessionId);
 	}
 
 	registerSession(
