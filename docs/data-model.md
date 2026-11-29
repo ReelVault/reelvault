@@ -31,23 +31,23 @@ indexes.
 
 All of these are **per profile**, keyed to the viewer's identity rather than the account:
 
-| Table                                  | Grain                          | Purpose                                                                                                                      |
-| -------------------------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| `playback_progress`                    | profile × media file           | Position, duration, `completed`, selected streams, `dismissedAt` (Continue Watching removal; later playback brings it back). |
-| `watched_history`                      | profile × media file × UTC day | `mediaFileId`, `profileId`, `watchedAt`, `isFullWatch`, optional `durationWatched`; keyset-paginated for history.            |
-| `watchlist`                            | profile × metadata             | Link table for the viewer's list; queried server-side for filters and sorts.                                                 |
-| `user_ratings`                         | profile × metadata             | Viewer's rating (`0–2`) with a value check; separate from provider ratings.                                                  |
-| `collections` / `metadata_collections` | named, ordered set             | `sortMode` and per-title `sortOrder`; provider external ids live in `collection_providers`.                                  |
+| Table                                  | Grain                   | Purpose                                                                                                                       |
+| -------------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `playback_progress`                    | profile × media file    | Position, duration, `completed`, selected streams, `dismissedAt` (Continue Watching removal; later playback brings it back).  |
+| `watched_history`                      | profile × viewing event | `mediaFileId`, `profileId`, `watchedAt`, `isFullWatch`, `isManual`, optional `durationWatched`; keyset-paginated for history. |
+| `watchlist`                            | profile × metadata      | Link table for the viewer's list; queried server-side for filters and sorts.                                                  |
+| `user_ratings`                         | profile × metadata      | Viewer's rating (`0–2`) with a value check; separate from provider ratings.                                                   |
+| `collections` / `metadata_collections` | named, ordered set      | `sortMode` and per-title `sortOrder`; provider external ids live in `collection_providers`.                                   |
 
-`watched_history` keeps **at most one row per profile, media file and UTC day** for both playback
-completion and manual entries. The partial unique index `history_profile_media_day_uidx` on
-`(profile_id, media_file_id, date(watched_at, 'unixepoch'))` makes a repeat on the same day
-idempotent; a rewatch on a later UTC day is a separate row. Both insert paths ignore conflicts, and
-the manual-entry path resolves the conflict to the existing row, so concurrent identical manual
-`POST /v1/metadata/:id/history` requests both answer `200` (`{ success: true }`) with a single
-stored row and a single audit entry. `playCount` on
-`GET /v1/metadata/:id/history` is therefore the number of recorded viewing rows in the requested
-range — recorded viewing days, not every playback start.
+`watched_history` stores one row per playback completion, and playback on the same day may add
+another row. Manual entries are the exception: the partial unique index
+`history_profile_media_day_manual_uidx` on
+`(profile_id, media_file_id, date(watched_at, 'unixepoch')) WHERE is_manual = 1` makes a repeated
+manual entry on the same UTC day idempotent. The insert ignores the conflict and resolves it to the
+existing manual row, so concurrent identical `POST /v1/metadata/:id/history` requests both answer
+`200` (`{ success: true }`) with a single stored row and a single audit entry. `playCount` on
+`GET /v1/metadata/:id/history` is the number of recorded viewing rows in the requested range,
+including repeat playback, while a duplicate manual entry does not add a row.
 
 `metadata_ratings` is different: it stores provider ratings (value, max, votes, source) for a
 title and feeds the denormalized summary below. Client DTOs expose the derived facts as `userState`
