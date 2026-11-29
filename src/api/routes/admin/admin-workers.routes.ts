@@ -12,7 +12,6 @@ import {
 	WorkerJobSchema,
 	WorkerJobStateSchema,
 	WorkerOperationJobsResponseSchema,
-	WorkerOperationSchema,
 	WorkerRetryResponseSchema,
 	WorkerScheduleEnabledRequestSchema,
 	WorkerScheduleStateSchema,
@@ -23,6 +22,7 @@ import {
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { AdminWorkerOperationSchema } from "@/api/schemas/library-scan.schema";
 import { JobIdParams, OperationIdParams, WorkerIdParams } from "@/api/schemas/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { adminWorkerOperationsService } from "@/services/admin/admin-worker-operations.service";
@@ -47,8 +47,8 @@ export const adminWorkersRoutes = adminShell({ tags: ["Admin"] })
 		"admin.workerSummaries": t.Array(WorkerSummarySchema),
 		"admin.workerJobs": PaginatedResponseSchema(ProjectedResponseSchema(AdminWorkerJobSchema)),
 		"admin.workerJob": AdminWorkerJobSchema,
-		"admin.workerOperation": WorkerOperationSchema,
-		"admin.workerOperations": PaginatedResponseSchema(WorkerOperationSchema),
+		"admin.workerOperation": AdminWorkerOperationSchema,
+		"admin.workerOperations": PaginatedResponseSchema(AdminWorkerOperationSchema),
 		"admin.workerOperationJobsResponse": WorkerOperationJobsResponseSchema,
 		"admin.workerTriggers": t.Array(TaskTriggerSchema),
 		"admin.workerRunResponse": t.Object({

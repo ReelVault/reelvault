@@ -1,7 +1,6 @@
-import type { LibraryScanProgress, LibraryScanProgressResponse } from "@reelvault/sdk/common";
 import { LIBRARY_SCAN_WORKER_ID } from "@/config/worker-ids.utils";
 import { librariesRepository } from "@/repositories/libraries.repository";
-import { workerOperationRepository } from "@/repositories/worker-operation.repository";
+import { type ActiveLibraryScan, workerOperationRepository } from "@/repositories/worker-operation.repository";
 import { recordUpdateAudit } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { getLibraryForScan } from "@/services/libraries/crud.service";
@@ -144,9 +143,9 @@ export async function scanLibraryPath(libraryId: string, pathId: string, context
 }
 
 /** Each library's queued or running scan. A running scan is reported in place of a queued one for the same library. */
-export async function getScanProgress(): Promise<LibraryScanProgressResponse> {
+export async function getScanProgress(): Promise<{ data: ActiveLibraryScan[] }> {
 	return await runSafely(librariesLog, "getScanProgress", async () => {
-		const byLibrary = new Map<string, LibraryScanProgress>();
+		const byLibrary = new Map<string, ActiveLibraryScan>();
 		for (const scan of await workerOperationRepository.findActiveLibraryScans()) {
 			const current = byLibrary.get(scan.libraryId);
 			if (!current || (current.status === "pending" && scan.status === "running")) byLibrary.set(scan.libraryId, scan);

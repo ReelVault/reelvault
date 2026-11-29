@@ -3,6 +3,7 @@ import type { LibraryWithRelations } from "@reelvault/sdk/common";
 import { LIBRARY_SCAN_PRIORITY } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { ScanCheckpoint } from "@/repositories/scan-state.repository";
+import type { ScanProgress } from "@/repositories/worker-operation/scan-progress.types";
 import { setWorkerRuntime } from "@/workers/core/worker.runtime";
 import { createMockWorkerRuntime, restoreWorkerRuntime } from "@/workers/core/worker-runtime.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -18,17 +19,20 @@ interface TestHarness {
 	checkpoints: Map<string, ScanCheckpoint>;
 	ingested: string[];
 	refreshed: string[];
+	progress: ScanProgress[];
 	enqueueFailure: Error;
 }
 
 function createHarness(options?: {
 	scanResult?: { filePaths: string[]; newFilePaths: string[]; changedMediaFileIds: string[]; removedFilePaths: string[] };
 	failIngestAt?: number;
+	failedFileCount?: number;
 }): TestHarness {
 	const events: string[] = [];
 	const checkpoints = new Map<string, ScanCheckpoint>();
 	const ingested: string[] = [];
 	const refreshed: string[] = [];
+	const progress: ScanProgress[] = [];
 	const library: LibraryWithRelations = {
 		id: "library-1",
 		name: "Movies",
@@ -83,9 +87,15 @@ function createHarness(options?: {
 
 			return Promise.resolve();
 		},
+		updateScanProgress: (_operationId, update) => {
+			progress.push(structuredClone(update));
+
+			return Promise.resolve();
+		},
+		countFailedFiles: () => Promise.resolve(options?.failedFileCount ?? 0),
 	};
 
-	return { dependencies, events, checkpoints, ingested, refreshed, enqueueFailure };
+	return { dependencies, events, checkpoints, ingested, refreshed, progress, enqueueFailure };
 }
 
 afterEach(() => {
@@ -168,7 +178,7 @@ describe("library scan application task", () => {
 			existingFiles: 0,
 			removedFiles: 0,
 			failedFiles: 0,
-			analyzedFiles: 0,
+			analyzedFiles: 3,
 		});
 
 		// The stale checkpoint is discarded and the fresh disk diff drives the
@@ -373,5 +383,67 @@ describe("library scan enqueue progress", () => {
 			"notified:library-1:Movies",
 		]);
 		expect(checkpoints.has("library-1")).toBe(false);
+	});
+});
+
+describe("library scan phase and counters", () => {
+	test("writes discovering, enqueueing and completed phases in bounded batches with the final counters", async () => {
+		const { dependencies, progress } = createHarness({
+			scanResult: {
+				filePaths: ["/media/a.mkv", "/media/b.mkv", "/media/c.mkv", "/media/d.mkv", "/media/e.mkv"],
+				newFilePaths: ["/media/a.mkv", "/media/b.mkv"],
+				changedMediaFileIds: ["media-c"],
+				removedFilePaths: [],
+			},
+			failedFileCount: 1,
+		});
+
+		const result = await scanLibraryTask({ libraryId: "library-1" }, { correlationId: "scan-progress" }, dependencies);
+
+		// Five files, three of them changed, one failed and one skipped — one
+		// discovery write, one enqueue write, one per enqueue list and the terminal one.
+		expect(progress).toEqual([
+			{ phase: "discovering", totalFiles: 0, analyzedFiles: 0, changedFiles: 0, skippedFiles: 0, failedFiles: 0 },
+			{ phase: "enqueueing", totalFiles: 5, analyzedFiles: 5, changedFiles: 0, skippedFiles: 4, failedFiles: 1 },
+			{ phase: "enqueueing", totalFiles: 5, analyzedFiles: 5, changedFiles: 2, skippedFiles: 2, failedFiles: 1 },
+			{ phase: "enqueueing", totalFiles: 5, analyzedFiles: 5, changedFiles: 3, skippedFiles: 1, failedFiles: 1 },
+			{ phase: "completed", totalFiles: 5, analyzedFiles: 5, changedFiles: 3, skippedFiles: 1, failedFiles: 1 },
+		]);
+		expect(result).toMatchObject({ analyzedFiles: 5, failedFiles: 1 });
+	});
+
+	test("records a failed terminal phase when an enqueue fails", async () => {
+		const { dependencies, progress } = createHarness({
+			scanResult: {
+				filePaths: ["/media/a.mkv", "/media/b.mkv", "/media/c.mkv"],
+				newFilePaths: ["/media/a.mkv", "/media/b.mkv", "/media/c.mkv"],
+				changedMediaFileIds: [],
+				removedFilePaths: [],
+			},
+			failIngestAt: 1,
+		});
+
+		await expect(scanLibraryTask({ libraryId: "library-1" }, { correlationId: "scan-failed" }, dependencies)).rejects.toMatchObject({
+			code: "internal",
+		});
+		expect(progress.at(-1)).toEqual({
+			phase: "failed",
+			totalFiles: 3,
+			analyzedFiles: 3,
+			changedFiles: 0,
+			skippedFiles: 3,
+			failedFiles: 0,
+		});
+	});
+
+	test("records a cancelled terminal phase when the scan is aborted", async () => {
+		const { dependencies, progress } = createHarness();
+		const controller = new AbortController();
+		controller.abort();
+
+		await expect(
+			scanLibraryTask({ libraryId: "library-1" }, { correlationId: "scan-cancelled", signal: controller.signal }, dependencies),
+		).rejects.toMatchObject({ code: "internal" });
+		expect(progress).toEqual([{ phase: "cancelled", totalFiles: 0, analyzedFiles: 0, changedFiles: 0, skippedFiles: 0, failedFiles: 0 }]);
 	});
 });

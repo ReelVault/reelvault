@@ -135,6 +135,39 @@ test("cancelling an operation through the admin routes cancels its pending jobs"
 	expect(await workerOperationRepository.findById("op-1")).toMatchObject({ status: "cancelled", cancelledItems: 1 });
 });
 
+test("admin worker operations expose the stored scan phase and counters", async () => {
+	await signInAs("admin");
+	await workerOperationRepository.create({
+		id: "op-scan-progress",
+		type: "library-scanning",
+		referenceType: "library",
+		referenceId: "lib-1",
+	});
+	await workerOperationRepository.writeScanProgress("op-scan-progress", {
+		phase: "enqueueing",
+		totalFiles: 4,
+		analyzedFiles: 4,
+		changedFiles: 2,
+		skippedFiles: 1,
+		failedFiles: 1,
+	});
+
+	const response = await app.handle(
+		new Request("http://localhost/admin/workers/operations/op-scan-progress", { headers: { authorization: "Bearer admin" } }),
+	);
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({
+		status: "pending",
+		scanPhase: "enqueueing",
+		totalFiles: 4,
+		analyzedFiles: 4,
+		changedFiles: 2,
+		skippedFiles: 1,
+		failedFiles: 1,
+	});
+});
+
 test("the provider order endpoint refuses ids that no installed plugin provides", async () => {
 	await signInAs("admin");
 

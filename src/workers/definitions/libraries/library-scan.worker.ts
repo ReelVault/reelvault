@@ -8,6 +8,8 @@ import { librariesRepository } from "@/repositories/libraries.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { scanFindingsRepository } from "@/repositories/scan-findings.repository";
 import { type ScanCheckpoint, scanStateRepository } from "@/repositories/scan-state.repository";
+import { EMPTY_SCAN_PROGRESS, type ScanProgress } from "@/repositories/worker-operation/scan-progress.types";
+import { workerOperationRepository } from "@/repositories/worker-operation.repository";
 import { buildLibraryScanDedupeKey } from "@/services/libraries/scans/scan-dedupe.utils";
 import { mediaFileRefreshService } from "@/services/media/media-files/refresh-media-file.operation";
 import { type LibraryChangeInput, libraryChangeNotificationService } from "@/services/notifications/library-change-notification.service";
@@ -78,6 +80,10 @@ export interface LibraryScanTaskDependencies {
 	deleteCheckpoint(libraryId: string): Promise<void>;
 	/** Drops findings for files inside the scanned roots that this scan no longer sees. */
 	pruneScanFindings?(libraryId: string, scannedFilePaths: readonly string[], scannedRoots: readonly string[]): Promise<void>;
+	/** Persists the phase and counters on the scan's worker operation. */
+	updateScanProgress(operationId: string, progress: ScanProgress): Promise<void>;
+	/** Files currently recorded as un-ingestable for this library — the scan's failed count. */
+	countFailedFiles(libraryId: string): Promise<number>;
 }
 
 const defaultDependencies: LibraryScanTaskDependencies = {
@@ -102,6 +108,8 @@ const defaultDependencies: LibraryScanTaskDependencies = {
 	deleteCheckpoint: (libraryId) => scanStateRepository.delete(libraryId),
 	pruneScanFindings: (libraryId, scannedFilePaths, scannedRoots) =>
 		scanFindingsRepository.pruneStale(libraryId, scannedFilePaths, scannedRoots),
+	updateScanProgress: (operationId, progress) => workerOperationRepository.writeScanProgress(operationId, progress),
+	countFailedFiles: (libraryId) => Promise.resolve(scanFindingsRepository.listWithCounts(libraryId).counts.active),
 };
 
 export interface LibraryScanOrchestration {
@@ -146,6 +154,7 @@ export function scanLibraryTask(
 
 /** Mutable scan progress — cursors advance as batches are enqueued and persisted. */
 interface ScanEnqueueState {
+	operationId: string;
 	pathsSignature: string;
 	scannedFiles: number;
 	newFilePaths: string[];
@@ -153,9 +162,12 @@ interface ScanEnqueueState {
 	removedFilePaths: string[];
 	ingestCursor: number;
 	refreshCursor: number;
+	/** Shared with the task so a terminal phase carries the last persisted counters. */
+	progress: ScanProgress;
 }
 
 interface ScanWork {
+	operationId: string;
 	libraryType: "movie" | "tv_show";
 	pathsToScan: string[];
 	pathsSignature: string;
@@ -182,8 +194,12 @@ async function resolveScanWorkload(
 	work: ScanWork,
 	context: ApplicationContext,
 	dependencies: LibraryScanTaskDependencies,
+	progress: ScanProgress,
 ): Promise<ScanEnqueueState> {
-	const { libraryType, pathsToScan, pathsSignature } = work;
+	const { libraryType, pathsToScan, pathsSignature, operationId } = work;
+	Object.assign(progress, { phase: "discovering" });
+	// awaits: sequential — the phase is persisted before any scan work starts
+	await dependencies.updateScanProgress(operationId, progress);
 	const checkpoint = await dependencies.loadCheckpoint(data.libraryId);
 	if (checkpoint) {
 		// An interrupted scan left a checkpoint. Its file list is stale by
@@ -203,6 +219,18 @@ async function resolveScanWorkload(
 	context.signal?.throwIfAborted();
 	// awaits: sequential — findings are pruned before the checkpoint is saved
 	await dependencies.pruneScanFindings?.(data.libraryId, scanResult.filePaths, pathsToScan);
+	const failedFiles = await dependencies.countFailedFiles(data.libraryId);
+	const totalFiles = scanResult.filePaths.length;
+	Object.assign(progress, {
+		phase: "enqueueing",
+		totalFiles,
+		analyzedFiles: totalFiles,
+		changedFiles: 0,
+		skippedFiles: Math.max(0, totalFiles - failedFiles),
+		failedFiles,
+	});
+	// awaits: sequential — the enqueue phase is recorded before its checkpoint exists
+	await dependencies.updateScanProgress(operationId, progress);
 	// Checkpoint before the first enqueue — a later interruption is detectable.
 	await dependencies.saveCheckpoint(data.libraryId, {
 		pathsSignature,
@@ -218,13 +246,15 @@ async function resolveScanWorkload(
 	);
 
 	return {
+		operationId,
 		pathsSignature,
-		scannedFiles: scanResult.filePaths.length,
+		scannedFiles: totalFiles,
 		newFilePaths: scanResult.newFilePaths,
 		changedMediaFileIds: scanResult.changedMediaFileIds,
 		removedFilePaths: scanResult.removedFilePaths,
 		ingestCursor: 0,
 		refreshCursor: 0,
+		progress,
 	};
 }
 
@@ -240,8 +270,22 @@ async function persistScanCursors(
 	if (dependencies.updateCheckpointCursors) {
 		await dependencies.updateCheckpointCursors(libraryId, { ingestCursor: state.ingestCursor, refreshCursor: state.refreshCursor });
 	} else {
-		await dependencies.saveCheckpoint(libraryId, { ...state });
+		await dependencies.saveCheckpoint(libraryId, {
+			pathsSignature: state.pathsSignature,
+			scannedFiles: state.scannedFiles,
+			newFilePaths: state.newFilePaths,
+			changedMediaFileIds: state.changedMediaFileIds,
+			ingestCursor: state.ingestCursor,
+			refreshCursor: state.refreshCursor,
+		});
 	}
+	const changedFiles = state.ingestCursor + state.refreshCursor;
+	Object.assign(state.progress, {
+		changedFiles,
+		skippedFiles: Math.max(0, state.progress.analyzedFiles - changedFiles - state.progress.failedFiles),
+	});
+	// awaits: sequential — counters are persisted before the percent is reported
+	await dependencies.updateScanProgress(state.operationId, state.progress);
 	await reportEnqueueProgress(state, context);
 }
 
@@ -341,8 +385,10 @@ async function runScanLibraryTask(
 	dependencies: LibraryScanTaskDependencies,
 	orchestration: LibraryScanOrchestration,
 ): Promise<LibraryScanResults> {
-	const operationId = orchestration.operationId ?? context.correlationId ?? data.libraryId;
+	const operationId = orchestration.operationId ?? context.operationId ?? context.correlationId ?? data.libraryId;
 	const taskScheduling = toTaskSchedulingOptions(orchestration);
+	// Shared with resolveScanWorkload so the terminal phase carries the last counters.
+	const progress: ScanProgress = { ...EMPTY_SCAN_PROGRESS };
 	try {
 		context.signal?.throwIfAborted();
 		dependencies.publishScanStarted({ libraryId: data.libraryId, scanId: operationId, correlationId: operationId });
@@ -354,13 +400,20 @@ async function runScanLibraryTask(
 		const pathsSignature = pathsToScan.join("\n");
 		const libraryType = mapLibraryType(library.type);
 
-		const state = await resolveScanWorkload(data, { libraryType, pathsToScan, pathsSignature }, context, dependencies);
+		const state = await resolveScanWorkload(
+			data,
+			{ operationId, libraryType, pathsToScan, pathsSignature },
+			context,
+			dependencies,
+			progress,
+		);
 		// awaits: sequential — the enqueue steps run in order; the digest is reported only after the checkpoint is cleared
 		await enqueueIngestWork(state, data, libraryType, { taskScheduling, context, dependencies });
 		await enqueueRefreshWork(state, data, taskScheduling, context, dependencies);
 
 		// Everything enqueued — the checkpoint has served its purpose.
 		await dependencies.deleteCheckpoint(data.libraryId);
+		await dependencies.updateScanProgress(operationId, { ...progress, phase: "completed" });
 		await dependencies.notifyLibraryChanges?.({
 			libraryId: data.libraryId,
 			libraryTitle: library.name,
@@ -375,8 +428,8 @@ async function runScanLibraryTask(
 			createdFiles: state.newFilePaths.length,
 			existingFiles: state.scannedFiles - state.newFilePaths.length,
 			removedFiles: state.removedFilePaths.length,
-			failedFiles: 0,
-			analyzedFiles: 0,
+			failedFiles: progress.failedFiles,
+			analyzedFiles: progress.analyzedFiles,
 		};
 		context.logger?.info("Library scan tasks queued", {
 			...result,
@@ -390,6 +443,8 @@ async function runScanLibraryTask(
 		// incomplete. A checkpoint persisted before the abort lets the next scan
 		// of this library resume the enqueue phase instead of dropping it.
 		try {
+			const phase = context.signal?.aborted ? "cancelled" : "failed";
+			await dependencies.updateScanProgress(operationId, { ...progress, phase });
 			dependencies.emitScanCompleted({ libraryId: data.libraryId, scanId: operationId, errors: 1, correlationId: operationId });
 			dependencies.notifyScanCompleted({ libraryId: data.libraryId });
 		} catch (completionError) {

@@ -1,5 +1,6 @@
 import type { WorkerJob as WorkerJobContract, WorkerOperation as WorkerOperationContract, WorkerQueueStats } from "@reelvault/sdk/common";
 import type { WorkerItemStats, WorkerItemSummary } from "@/repositories/worker-jobs/shared.types";
+import type { StoredScanProgress } from "@/repositories/worker-operation/scan-progress.types";
 import type { WorkerOperation } from "@/repositories/worker-operation/shared.types";
 import { safeParseJson } from "@/utils/json.utils";
 import { pickDefined } from "@/utils/type.utils";
@@ -52,12 +53,18 @@ export function applyStats(stats: WorkerQueueStats, row: WorkerItemStats): void 
 	}
 }
 
-export function toOperationContract(operation: WorkerOperation): WorkerOperationContract {
+export function toOperationContract(operation: WorkerOperation): WorkerOperationContract & StoredScanProgress {
 	return {
 		id: operation.id,
 		type: operation.type,
 		status: operation.status,
 		cancelRequested: operation.cancelRequested,
+		scanPhase: operation.scanPhase,
+		totalFiles: operation.totalFiles,
+		analyzedFiles: operation.analyzedFiles,
+		changedFiles: operation.changedFiles,
+		skippedFiles: operation.skippedFiles,
+		failedFiles: operation.failedFiles,
 		totalItems: operation.totalItems,
 		pendingItems: operation.pendingItems,
 		runningItems: operation.runningItems,

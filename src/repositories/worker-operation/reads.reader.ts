@@ -7,6 +7,7 @@ import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access
 import type { WorkerItemSummary } from "@/repositories/worker.repository";
 import { readWorkerJobSummaryPage } from "@/repositories/worker-job.projection";
 import { unique } from "@/utils/array.utils";
+import { EMPTY_SCAN_PROGRESS, type ScanProgress } from "./scan-progress.types";
 import {
 	ACTIVE_STATUSES,
 	jobs,
@@ -97,17 +98,54 @@ export async function findLatestLibraryScanTimes(libraryIds: readonly string[]):
 	return result;
 }
 
-export interface ActiveLibraryScan {
+export interface ActiveLibraryScan extends ScanProgress {
 	libraryId: string;
 	status: "pending" | "running";
 	progressPercent: number | null;
+}
+
+/** Persisted scan phase and counters of one operation; undefined once it is no longer a scan. */
+export async function findScanProgress(operationId: string): Promise<ScanProgress | undefined> {
+	const [row] = await databaseFactory
+		.getClient()
+		.select({
+			scanPhase: operations.scanPhase,
+			totalFiles: operations.totalFiles,
+			analyzedFiles: operations.analyzedFiles,
+			changedFiles: operations.changedFiles,
+			skippedFiles: operations.skippedFiles,
+			failedFiles: operations.failedFiles,
+		})
+		.from(operations)
+		.where(eq(operations.id, operationId))
+		.limit(1);
+	if (!row?.scanPhase) return undefined;
+
+	return {
+		phase: row.scanPhase,
+		totalFiles: row.totalFiles,
+		analyzedFiles: row.analyzedFiles,
+		changedFiles: row.changedFiles,
+		skippedFiles: row.skippedFiles,
+		failedFiles: row.failedFiles,
+	};
 }
 
 /** Queued and running library scans, newest first, with the progress each has reported. */
 export async function findActiveLibraryScans(): Promise<ActiveLibraryScan[]> {
 	const rows = await databaseFactory
 		.getClient()
-		.select({ referenceId: operations.referenceId, status: operations.status, progressPercent: operations.progressPercent })
+		.select({
+			referenceId: operations.referenceId,
+			status: operations.status,
+			progressPercent: operations.progressPercent,
+			scanPhase: operations.scanPhase,
+			totalFiles: operations.totalFiles,
+			analyzedFiles: operations.analyzedFiles,
+			changedFiles: operations.changedFiles,
+			skippedFiles: operations.skippedFiles,
+			failedFiles: operations.failedFiles,
+		})
 		.from(operations)
 		.where(and(eq(operations.type, "library-scanning"), inArray(operations.status, ACTIVE_STATUSES)))
 		.orderBy(desc(operations.createdAt));
@@ -116,7 +154,17 @@ export async function findActiveLibraryScans(): Promise<ActiveLibraryScan[]> {
 	for (const row of rows) {
 		if (!row.referenceId || (row.status !== "pending" && row.status !== "running")) continue;
 
-		scans.push({ libraryId: row.referenceId, status: row.status, progressPercent: row.progressPercent });
+		scans.push({
+			libraryId: row.referenceId,
+			status: row.status,
+			progressPercent: row.progressPercent,
+			phase: row.scanPhase ?? EMPTY_SCAN_PROGRESS.phase,
+			totalFiles: row.totalFiles,
+			analyzedFiles: row.analyzedFiles,
+			changedFiles: row.changedFiles,
+			skippedFiles: row.skippedFiles,
+			failedFiles: row.failedFiles,
+		});
 	}
 
 	return scans;

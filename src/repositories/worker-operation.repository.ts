@@ -15,6 +15,7 @@ import {
 	findActiveOperationByReference,
 	findLatestLibraryScanTimes,
 	findOperationById,
+	findScanProgress,
 	getOperationItemsSummary,
 	listOperationItems,
 	listOperations,
@@ -27,8 +28,13 @@ import {
 	finalizeTerminalOperations,
 	purgeTerminalOperations,
 } from "./worker-operation/retention.writer";
+import type { ScanProgress } from "./worker-operation/scan-progress.types";
+import { writeScanProgress } from "./worker-operation/scan-progress.writer";
 import type { CreateWorkerOperationInput } from "./worker-operation/shared.types";
+
 import { completeStreamSlot, markStreamAttached, releaseStreamSlot } from "./worker-operation/streams.writer";
+
+export type { ActiveLibraryScan } from "./worker-operation/reads.reader";
 
 export const workerOperationRepository = {
 	create(input: CreateWorkerOperationInput) {
@@ -51,6 +57,15 @@ export const workerOperationRepository = {
 
 	findActiveLibraryScans() {
 		return findActiveLibraryScans();
+	},
+
+	findScanProgress(operationId: string) {
+		return findScanProgress(operationId);
+	},
+
+	/** Replaces the scan phase and counters in one statement. */
+	writeScanProgress(operationId: string, progress: ScanProgress, tx?: DatabaseTransaction) {
+		return writeScanProgress(operationId, progress, tx);
 	},
 
 	list(options: OperationListOptions = {}) {

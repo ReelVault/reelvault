@@ -1,4 +1,5 @@
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { SCAN_PHASES } from "@/integrations/drizzle-orm/constants/scan-progress.constants";
 import { idColumn, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 
 export const workerOperations = sqliteTable(
@@ -19,6 +20,13 @@ export const workerOperations = sqliteTable(
 		failedItems: integer("failed_items").notNull().default(0),
 		cancelledItems: integer("cancelled_items").notNull().default(0),
 		progressPercent: integer("progress_percent"),
+		/** Phase and per-file counters of a library scan; NULL/zero for other operation types. */
+		scanPhase: text("scan_phase", { enum: SCAN_PHASES }),
+		totalFiles: integer("total_files").notNull().default(0),
+		analyzedFiles: integer("analyzed_files").notNull().default(0),
+		changedFiles: integer("changed_files").notNull().default(0),
+		skippedFiles: integer("skipped_files").notNull().default(0),
+		failedFiles: integer("failed_files").notNull().default(0),
 		error: text("error"),
 		startedAt: integer("started_at", { mode: "timestamp" }),
 		completedAt: integer("completed_at", { mode: "timestamp" }),

@@ -15,6 +15,7 @@ export async function createOperation(input: CreateWorkerOperationInput): Promis
 			referenceId: input.referenceId,
 			error: input.error,
 			status: input.error ? "failed" : "pending",
+			scanPhase: input.type === "library-scanning" ? "queued" : null,
 		})
 		.returning();
 	if (!operation) throw new DomainError("internal", "Failed to create worker operation", { code: "worker.operation_create_failed" });

@@ -11,6 +11,12 @@ describe("worker operation contract mapping", () => {
 			referenceId: "library-1",
 			status: "running" as const,
 			cancelRequested: false,
+			scanPhase: "enqueueing" as const,
+			totalFiles: 10,
+			analyzedFiles: 10,
+			changedFiles: 4,
+			skippedFiles: 5,
+			failedFiles: 1,
 			totalItems: 10,
 			pendingItems: 6,
 			runningItems: 2,
@@ -31,6 +37,12 @@ describe("worker operation contract mapping", () => {
 
 		expect(contract).toMatchObject({
 			id: "operation-1",
+			scanPhase: "enqueueing",
+			totalFiles: 10,
+			analyzedFiles: 10,
+			changedFiles: 4,
+			skippedFiles: 5,
+			failedFiles: 1,
 			startedAt: "2026-08-02T10:00:00.000Z",
 			createdAt: "2026-08-02T10:00:00.000Z",
 		});

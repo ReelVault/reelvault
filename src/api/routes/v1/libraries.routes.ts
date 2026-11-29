@@ -7,7 +7,6 @@ import {
 	LibraryHealthResponseSchema,
 	LibraryScanAllResponseSchema,
 	LibraryScanCancelResponseSchema,
-	LibraryScanProgressResponseSchema,
 	LibrarySortingSchema,
 	LibraryWithRelationsSchema,
 	OperationQueuedResponseSchema,
@@ -25,6 +24,7 @@ import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
 import { commonModel, FieldsSchema, listQuerySchema, PaginatedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { LibraryScanProgressWithCountersResponseSchema } from "@/api/schemas/library-scan.schema";
 import { LibraryIdParams, LibraryPathParams, OperationIdParams } from "@/api/schemas/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { sidecarAssetsService } from "@/modules/metadata-sidecars/sidecar-assets.service";
@@ -65,10 +65,10 @@ export const librariesRoutes = new Elysia({
 	.get("/scan-progress", async () => await librariesService.getScanProgress(), {
 		adminOnly: true,
 		rateLimit: routeLimit("library-scan-progress", 120),
-		response: { ...ROUTE_ERRORS.ADMIN, 200: LibraryScanProgressResponseSchema },
+		response: { ...ROUTE_ERRORS.ADMIN, 200: LibraryScanProgressWithCountersResponseSchema },
 		detail: {
 			description:
-				"Each library with a queued or running scan and its progress. The percent is null while the scan discovers files; afterwards it is the share of the enqueued work already handed to the queues.",
+				"Each library with a queued or running scan, its phase and its per-file counters. The percent is null while the scan discovers files; afterwards it is the share of the enqueued work already handed to the queues.",
 		},
 	})
 	.get("/health", async () => await librariesService.getHealth(), {

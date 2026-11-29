@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "6b2bc49b-8f48-48c8-86c6-c9ccd0277a41",
+	"id": "e47cff64-50f0-4e72-a336-b8ab5bd910bb",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -5741,6 +5741,66 @@
 			"default": null,
 			"generated": null,
 			"name": "progress_percent",
+			"entityType": "columns",
+			"table": "worker_operations"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "scan_phase",
+			"entityType": "columns",
+			"table": "worker_operations"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "0",
+			"generated": null,
+			"name": "total_files",
+			"entityType": "columns",
+			"table": "worker_operations"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "0",
+			"generated": null,
+			"name": "analyzed_files",
+			"entityType": "columns",
+			"table": "worker_operations"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "0",
+			"generated": null,
+			"name": "changed_files",
+			"entityType": "columns",
+			"table": "worker_operations"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "0",
+			"generated": null,
+			"name": "skipped_files",
+			"entityType": "columns",
+			"table": "worker_operations"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "0",
+			"generated": null,
+			"name": "failed_files",
 			"entityType": "columns",
 			"table": "worker_operations"
 		},
