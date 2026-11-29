@@ -6,7 +6,7 @@ import { t } from "elysia";
  * Host-owned fields that are not in the SDK DTO contracts yet. They stay
  * optional so clients built against the older contract remain valid.
  */
-const MetadataNewContentFieldsSchema = t.Object({
+export const MetadataNewContentFieldsSchema = t.Object({
 	/** ISO timestamp of the newest media file; null when the title has no media. */
 	latestMediaCreatedAt: t.Optional(t.Nullable(t.String())),
 	/** `"title"` for a newly added title, `"episodes"` for new media on an existing title. */

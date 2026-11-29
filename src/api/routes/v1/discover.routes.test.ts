@@ -9,6 +9,7 @@ import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middlewar
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { metadataRepository } from "@/repositories/metadata.repository";
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { discoverService } from "@/services/users/discover.service";
 import { discoverSnapshotStore } from "@/services/users/discover-snapshot.store";
@@ -489,6 +490,50 @@ test("exposes staleness of a served snapshot on the response header", async () =
 
 		expect(response.status).toBe(200);
 		expect(response.headers.get("X-Discover-Stale")).toBe("1");
+	} finally {
+		discoverSnapshotStore.setDirectory(() => serverConfig.paths.cache);
+		discoverService.setRefreshEnqueuer(undefined);
+		discoverService.clearCache();
+		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("keeps the new-content fields on every discover section", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "rv-discover-new-content-"));
+	discoverSnapshotStore.setDirectory(() => directory);
+	discoverService.setRefreshEnqueuer(noopEnqueue);
+	discoverService.clearCache();
+	signIn();
+	await seedMovie("movie-new", "Fresh", "2026-01-01", "lib-1");
+	await db.client().update(schema.metadata).set({ latestMediaCreatedAt: new Date() }).where(eq(schema.metadata.id, "movie-new"));
+	const [card] = (await metadataRepository.findRecentlyAddedByTypes(["movie"], 1)).get("movie") ?? [];
+	if (card === undefined) throw new Error("Expected the seeded movie");
+
+	try {
+		await discoverSnapshotStore.put(
+			"profile-1",
+			{
+				recentlyAddedMovies: [card],
+				recentlyAddedShows: [],
+				recommendations: [card],
+				recommendedMovies: [card],
+				recommendedShows: [],
+				recommendationReasons: [],
+				trending: [card],
+			},
+			false,
+		);
+
+		const response = await app.handle(
+			new Request("http://localhost/v1/discover", { headers: { authorization: "Bearer test", "x-profile-id": "profile-1" } }),
+		);
+		const body = (await response.json()) as Record<string, Array<Record<string, unknown>>>;
+
+		expect(response.status).toBe(200);
+		for (const section of ["recentlyAddedMovies", "recommendations", "recommendedMovies", "trending"]) {
+			expect(body[section]?.[0]).toMatchObject({ id: "movie-new", newContent: "title" });
+			expect(typeof body[section]?.[0]?.latestMediaCreatedAt).toBe("string");
+		}
 	} finally {
 		discoverSnapshotStore.setDirectory(() => serverConfig.paths.cache);
 		discoverService.setRefreshEnqueuer(undefined);

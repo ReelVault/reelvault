@@ -1,11 +1,12 @@
 import { ProjectedResponseSchema } from "@reelvault/sdk";
-import { DiscoverResponseSchema, DiscoverSectionSchema } from "@reelvault/sdk/common";
+import { DiscoverSectionSchema } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
 import { ClampedNumeric, commonModel, FieldsSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import {
+	DiscoverResponseWithNewContentSchema,
 	RandomPickQuerySchema,
 	RandomPickSchema,
 	Top10QuerySchema,
@@ -27,7 +28,7 @@ export const discoverRoutes = new Elysia({
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.model({
-		"discover.response": ProjectedResponseSchema(DiscoverResponseSchema),
+		"discover.response": ProjectedResponseSchema(DiscoverResponseWithNewContentSchema),
 		"discover.top10.response": ProjectedResponseSchema(Top10ResponseSchema),
 	})
 	.guard({ auth: true, profileRequired: true })

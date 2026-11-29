@@ -1,6 +1,7 @@
-import { MetadataWithRelationSchema, PageResponseSchema } from "@reelvault/sdk/common";
+import { DiscoverResponseSchema, MetadataWithRelationSchema, PageResponseSchema } from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { ClampedNumeric, paginationQueryFields } from "./common.schema";
+import { MetadataNewContentFieldsSchema } from "./metadata-write-fields.schema";
 
 const DATE_ONLY = String.raw`^\d{4}-\d{2}-\d{2}$`;
 
@@ -44,6 +45,25 @@ export const RandomPickSchema = t.Composite([
 	}),
 ]);
 
+/** Discover cards share the metadata row plus the host-owned new-content fields. */
+export const DiscoverMetadataSchema = t.Composite([MetadataWithRelationSchema, MetadataNewContentFieldsSchema]);
+
+/**
+ * The SDK Discover contract predates the new-content fields, and response
+ * validation drops properties a model does not declare. This host model keeps
+ * `latestMediaCreatedAt` and `newContent` on every section so the card call-outs
+ * work on recommendations, trending and recently added alike.
+ */
+export const DiscoverResponseWithNewContentSchema = t.Object({
+	...DiscoverResponseSchema.properties,
+	recentlyAddedMovies: t.Array(DiscoverMetadataSchema),
+	recentlyAddedShows: t.Array(DiscoverMetadataSchema),
+	recommendations: t.Array(DiscoverMetadataSchema),
+	recommendedMovies: t.Optional(t.Array(DiscoverMetadataSchema)),
+	recommendedShows: t.Optional(t.Array(DiscoverMetadataSchema)),
+	trending: t.Array(DiscoverMetadataSchema),
+});
+
 export const Top10WindowSchema = t.Union([t.Literal("week"), t.Literal("month")]);
 
 export const Top10QuerySchema = t.Object({
@@ -61,7 +81,7 @@ export const Top10ResponseSchema = t.Object({
 		t.Object({
 			rank: t.Integer({ minimum: 1 }),
 			plays: t.Integer({ minimum: 1 }),
-			metadata: MetadataWithRelationSchema,
+			metadata: DiscoverMetadataSchema,
 		}),
 	),
 });
