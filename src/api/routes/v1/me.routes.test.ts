@@ -15,6 +15,16 @@ const { meRoutes } = await import("./me.routes");
 const app = new Elysia().use(domainErrorsMiddleware).use(meRoutes);
 const { client } = useTestDatabase();
 
+const authHeaders = (profileId: string) => ({ authorization: "Bearer test", "x-profile-id": profileId });
+const postRating = (body: unknown, profileId = "profile-1") =>
+	app.handle(
+		new Request("http://localhost/me/ratings", {
+			method: "POST",
+			headers: { ...authHeaders(profileId), "content-type": "application/json" },
+			body: JSON.stringify(body),
+		}),
+	);
+
 const stubs: MethodStub[] = [];
 const unregisterPolicies: Array<() => void> = [];
 
@@ -279,4 +289,124 @@ test("GET /me/playback-progress exposes the title's exact rating value additivel
 	expect(response.status).toBe(200);
 	const body = (await response.json()) as { ratingValue: number | null };
 	expect(body.ratingValue).toBe(6.25);
+});
+
+test("POST /me/ratings stores an exact 0-10 value and returns it on the DTO", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await insertMovieMediaFile(client(), "/media/rated-exact.mkv", "meta-exact");
+
+	const response = await postRating({ metadataId: "meta-exact", ratingValue: 8.5 });
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({ metadataId: "meta-exact", rating: 2, ratingValue: 8.5 });
+	expect(await client().select().from(schema.userRatings)).toMatchObject([
+		{ profileId: "profile-1", metadataId: "meta-exact", rating: 2, ratingValue: 8.5 },
+	]);
+});
+
+test("POST /me/ratings derives the like bucket from fixed 0-10 boundaries", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await insertMovieMediaFile(client(), "/media/rated-bounds.mkv", "meta-bounds");
+	const boundaries = [
+		{ ratingValue: 0, rating: 0 },
+		{ ratingValue: 3.99, rating: 0 },
+		{ ratingValue: 4, rating: 1 },
+		{ ratingValue: 6.99, rating: 1 },
+		{ ratingValue: 7, rating: 2 },
+		{ ratingValue: 10, rating: 2 },
+	];
+
+	for (const { ratingValue, rating } of boundaries) {
+		const response = await postRating({ metadataId: "meta-bounds", ratingValue });
+		const [row] = await client().select().from(schema.userRatings);
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toMatchObject({ rating, ratingValue });
+		expect(row).toMatchObject({ rating, ratingValue });
+	}
+});
+
+test("POST /me/ratings with only a like bucket leaves the exact value cleared", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await insertMovieMediaFile(client(), "/media/rated-like.mkv", "meta-like");
+	await postRating({ metadataId: "meta-like", ratingValue: 9.25 });
+
+	const response = await postRating({ metadataId: "meta-like", rating: 1 });
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({ rating: 1, ratingValue: null });
+	expect(await client().select().from(schema.userRatings)).toMatchObject([{ metadataId: "meta-like", rating: 1, ratingValue: null }]);
+});
+
+test("POST /me/ratings refuses a like bucket that disagrees with the exact value", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await insertMovieMediaFile(client(), "/media/rated-conflict.mkv", "meta-conflict");
+
+	const response = await postRating({ metadataId: "meta-conflict", rating: 1, ratingValue: 9 });
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "user_rating.value_bucket_mismatch" });
+	expect(await client().select().from(schema.userRatings)).toEqual([]);
+});
+
+test("POST /me/ratings with a null value keeps the bucket and clears the number", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await insertMovieMediaFile(client(), "/media/rated-clear.mkv", "meta-clear");
+	await postRating({ metadataId: "meta-clear", ratingValue: 7.5 });
+
+	const kept = await postRating({ metadataId: "meta-clear", ratingValue: null });
+	expect(kept.status).toBe(200);
+	expect(await kept.json()).toMatchObject({ rating: 2, ratingValue: null });
+
+	const explicit = await postRating({ metadataId: "meta-clear", rating: 1, ratingValue: null });
+	expect(explicit.status).toBe(200);
+	expect(await explicit.json()).toMatchObject({ rating: 1, ratingValue: null });
+	expect(await client().select().from(schema.userRatings)).toMatchObject([{ metadataId: "meta-clear", rating: 1, ratingValue: null }]);
+});
+
+test("ratings written for one profile stay out of the other profile's list", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await insertMovieMediaFile(client(), "/media/rated-isolated.mkv", "meta-isolated");
+	await postRating({ metadataId: "meta-isolated", ratingValue: 8 }, "profile-1");
+
+	const other = await postRating({ metadataId: "meta-isolated", ratingValue: 3 }, "profile-2");
+	expect(other.status).toBe(200);
+
+	const rows = await client().select().from(schema.userRatings);
+	expect(rows.find((row) => row.profileId === "profile-1")).toMatchObject({ rating: 2, ratingValue: 8 });
+	expect(rows.find((row) => row.profileId === "profile-2")).toMatchObject({ rating: 0, ratingValue: 3 });
+
+	const response = await app.handle(new Request("http://localhost/me/ratings", { headers: authHeaders("profile-2") }));
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { data: Array<{ profileId: string; ratingValue: number | null }> };
+	expect(body.data).toMatchObject([{ profileId: "profile-2", ratingValue: 3 }]);
+});
+
+test("PUT /me/ratings/:metadataId updates an existing rating and answers 200", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await insertMovieMediaFile(client(), "/media/rated-put.mkv", "meta-put");
+	expect((await postRating({ metadataId: "meta-put", rating: 0 })).status).toBe(200);
+
+	const response = await app.handle(
+		new Request("http://localhost/me/ratings/meta-put", {
+			method: "PUT",
+			headers: { ...authHeaders("profile-1"), "content-type": "application/json" },
+			body: JSON.stringify({ ratingValue: 5.5 }),
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({ metadataId: "meta-put", rating: 1, ratingValue: 5.5 });
+	expect(await client().select().from(schema.userRatings)).toMatchObject([{ metadataId: "meta-put", rating: 1, ratingValue: 5.5 }]);
+});
+
+test("POST /me/ratings refuses an exact value above 10", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await insertMovieMediaFile(client(), "/media/rated-range.mkv", "meta-range");
+
+	const response = await postRating({ metadataId: "meta-range", ratingValue: 11 });
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "validation.invalid_request" });
+	expect(await client().select().from(schema.userRatings)).toEqual([]);
 });

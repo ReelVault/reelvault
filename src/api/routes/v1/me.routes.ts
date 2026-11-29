@@ -1,17 +1,14 @@
 import {
 	BatchSmartPlayResponseSchema,
-	CreateUserRatingSchema,
 	CreateWatchedHistorySchema,
 	CreateWatchlistSchema,
 	InsightsRangeSchema,
-	MetadataPlaybackProgressSchema,
 	ProfileInsightsSchema,
 	ProjectedResponseSchema,
 	SessionResponseSchema,
 	StreamPrefsSchema,
 	UpdatePlaybackProgressSchema,
 	UserRatingFiltersSchema,
-	UserRatingSchema,
 	UserRatingSortingSchema,
 	WatchedHistoryFiltersSchema,
 	WatchedHistorySortingSchema,
@@ -52,6 +49,12 @@ import {
 	SmartPlayWithSpecialsResponseSchema,
 	SpecialsPolicySchema,
 } from "@/api/schemas/series-preferences.schema";
+import {
+	CreateUserRatingWithValueSchema,
+	MetadataPlaybackProgressWithRatingSchema,
+	UpdateUserRatingWithValueSchema,
+	UserRatingWithValueSchema,
+} from "@/api/schemas/user-rating.schema";
 import { hydratedWatchlistPaginatedSchema, watchlistPaginatedSchema, watchlistResponseSchema } from "@/api/schemas/watchlist.schema";
 import { assertRouteMediaAccess, assertRouteMediaAccessMany, requireProfileId } from "@/api/utils/access-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
@@ -64,13 +67,6 @@ import { watchedHistoryService } from "@/services/users/watched-history.service"
 import { MAX_STATUSES_IDS, watchlistService } from "@/services/users/watchlist.service";
 import { splitCommaList } from "@/utils/array.utils";
 import { DomainError } from "@/utils/domain.errors";
-
-/** Additive fields served before the SDK contract carries them. */
-const UserRatingWithValueSchema = t.Composite([UserRatingSchema, t.Object({ ratingValue: t.Optional(t.Nullable(t.Number())) })]);
-const MetadataPlaybackProgressWithRatingSchema = t.Composite([
-	MetadataPlaybackProgressSchema,
-	t.Object({ ratingValue: t.Optional(t.Nullable(t.Number())) }),
-]);
 
 /** The comma-separated title ids of a batch status read; more than the cap is refused with `code`. */
 function statusIds(ids: string, code: string): string[] {
@@ -114,7 +110,8 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 
 		"me.userRating.schema": ProjectedResponseSchema(UserRatingWithValueSchema),
 		"me.userRatings.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(UserRatingWithValueSchema)),
-		"me.userRating.create.body": CreateUserRatingSchema,
+		"me.userRating.create.body": CreateUserRatingWithValueSchema,
+		"me.userRating.update.body": UpdateUserRatingWithValueSchema,
 	})
 	// The profile picker calls `GET /me` before a profile is selected, so this
 	// route requires a session but not a profile. Every route below the second
@@ -502,13 +499,26 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		query: listQuerySchema({ filters: UserRatingFiltersSchema, sorting: UserRatingSortingSchema }),
 		response: { ...ROUTE_ERRORS.AUTH, 200: "me.userRatings.paginated.schema" },
 		...cached({ maxAge: 10, private: true }),
-		detail: { description: "Retrieve all user ratings for the active profile." },
+		detail: { description: "List ratings; `ratingValue` is returned, filters and sort use the 0–2 `rating` bucket." },
 	})
 	.post("/ratings", async ({ body, profile }) => await userRatingsService.rate(body, requireProfileId(profile)), {
 		body: "me.userRating.create.body",
 		response: { ...ROUTE_ERRORS.VALIDATED, 201: "me.userRating.schema" },
-		detail: { description: "Rate a title for the active profile." },
+		detail: {
+			description: "Rate with `ratingValue` (0–10) and/or `rating` (0–2); mismatch fails with `user_rating.value_bucket_mismatch`.",
+		},
 	})
+	.put(
+		"/ratings/:metadataId",
+		async ({ params, body, profile }) =>
+			await userRatingsService.rate({ ...body, metadataId: params.metadataId }, requireProfileId(profile)),
+		{
+			params: MetadataIdParams,
+			body: "me.userRating.update.body",
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "me.userRating.schema" },
+			detail: { description: "Update one rating with POST's rules; a null value clears the number and answers 200." },
+		},
+	)
 	.delete(
 		"/ratings/:metadataId",
 		async ({ params, profile }) => await userRatingsService.delete(params.metadataId, requireProfileId(profile)),

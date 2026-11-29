@@ -6,7 +6,7 @@ import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import type { MetadataUpdateBody } from "@/services/catalog/metadata/records/writes.writer";
 import { titleHistoryService } from "@/services/users/title-history.service";
-import { userRatingsService } from "@/services/users/user-ratings.service";
+import { toRatingBucket, userRatingsService } from "@/services/users/user-ratings.service";
 import { watchedHistoryService } from "@/services/users/watched-history.service";
 import { deepFreeze } from "@/system/extensions/plugin.object.utils";
 import { DomainError } from "@/utils/domain.errors";
@@ -116,14 +116,6 @@ async function updateMetadata(pluginId: string, metadataId: string, patch: Plugi
 
 		return result;
 	});
-}
-
-/** Buckets the exact 0–10 value onto the existing profile like/dislike scale. */
-function toRatingBucket(rating: number): 0 | 1 | 2 {
-	if (rating < 4) return 0;
-	if (rating < 7) return 1;
-
-	return 2;
 }
 
 async function setUserRating(pluginId: string, input: PluginUserRatingUpdate): Promise<void> {
