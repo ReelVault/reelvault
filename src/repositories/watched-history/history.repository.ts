@@ -3,6 +3,7 @@ import { and, eq, lt } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { DomainError } from "@/utils/domain.errors";
 import { watchedHistory } from "./shared.schema";
 
 /** Total history rows, as a bounded SQL count for the pre-major report. */
@@ -38,6 +39,32 @@ export async function recordPlay(
 		},
 		tx,
 	});
+}
+
+/** The finished-viewing shape shared by playback completion and manual entries. */
+export interface ViewingRecord {
+	profileId: string;
+	mediaFileId: string;
+	durationWatched: number;
+	isFullWatch: boolean;
+	watchedAt: Date;
+}
+
+/** Records a viewing at an explicit time, returning its id for the audit entry. */
+export async function recordViewing(values: ViewingRecord): Promise<string> {
+	const [created] = await watchedHistory.insertReturning({ values });
+	if (!created) throw new DomainError("internal", "Watched history insert returned no row");
+
+	return created.id;
+}
+
+/** Deletes one of the profile's own viewing rows. */
+export async function deleteViewing(profileId: string, historyId: string): Promise<boolean> {
+	const rows = await watchedHistory.deleteReturning({
+		where: and(eq(schema.watchedHistory.id, historyId), eq(schema.watchedHistory.profileId, profileId)),
+	});
+
+	return rows.length > 0;
 }
 
 /** Records many plays that end now in one insert (bulk "mark watched"). */

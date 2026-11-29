@@ -34,12 +34,15 @@ import {
 	ROUTE_ERRORS,
 } from "@/api/schemas/common.schema";
 import { MetadataIdParams } from "@/api/schemas/route-params.schema";
+import { manualViewingBodySchema, titleHistoryQuerySchema, titleHistoryResponseSchema } from "@/api/schemas/title-history.schema";
+import { requireProfileId } from "@/api/utils/access-context.utils";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { withEtagResponse } from "@/api/utils/etag.utils";
 import { IMAGE_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
+import { titleHistoryService } from "@/services/users/title-history.service";
 
 const GlobalSearchQuerySchema = t.Object({
 	q: t.String({ minLength: 2, maxLength: 200 }),
@@ -74,6 +77,8 @@ export const metadataRoutes = new Elysia({
 		"metadata.create.body": CreateMetadataSchema,
 		"metadata.update.body": UpdateMetadataSchema,
 		"metadata.statuses": MetadataStatusesResponseSchema,
+		"metadata.history.response": titleHistoryResponseSchema,
+		"metadata.history.create.body": manualViewingBodySchema,
 	})
 	.guard({ auth: true })
 	.get("/", async ({ query, profile }) => await metadataService.getAll(query, profile?.id), {
@@ -180,6 +185,48 @@ export const metadataRoutes = new Elysia({
 				description:
 					"Get full aggregated view of title metadata, seasons/episodes, media files, and active profile user state in one request.",
 			},
+		},
+	)
+	.get(
+		"/:metadataId/history",
+		async ({ params, query, profile }) => await titleHistoryService.getHistory(params.metadataId, requireProfileId(profile), query),
+		{
+			params: MetadataIdParams,
+			query: titleHistoryQuerySchema,
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.history.response" },
+			detail: {
+				description:
+					"Recent viewings of a title for the active profile, newest first, with its play count and first/last played dates. `from`/`to` are inclusive ISO bounds; `includeEpisodes=true` keeps episode numbers on the rows.",
+			},
+		},
+	)
+	.post(
+		"/:metadataId/history",
+		async ({ params, body, profile, user, request }) =>
+			await titleHistoryService.addViewing(params.metadataId, body, requireProfileId(profile), actorContext({ user, request })),
+		{
+			params: MetadataIdParams,
+			body: "metadata.history.create.body",
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "success.response" },
+			detail: {
+				description:
+					"Record a completed viewing for the active profile, optionally with a past `watchedAt` and a media file or episode of this title. Repeating the same profile, title, day and media file is a no-op.",
+			},
+		},
+	)
+	.delete(
+		"/:metadataId/history/:historyId",
+		async ({ params, profile, user, request }) =>
+			await titleHistoryService.removeViewing(
+				params.metadataId,
+				params.historyId,
+				requireProfileId(profile),
+				actorContext({ user, request }),
+			),
+		{
+			params: t.Composite([MetadataIdParams, t.Object({ historyId: t.String({ minLength: 1, maxLength: 128 }) })]),
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
+			detail: { description: "Remove one of the active profile's own viewing rows of this title." },
 		},
 	)
 	.get("/:metadataId", async ({ params, query }) => await metadataService.getById(params.metadataId, query), {

@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lte, ne, notExists, or, type SQL, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, lte, max, min, ne, notExists, or, type SQL, sql } from "drizzle-orm";
 import { unionAll } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -32,10 +32,11 @@ export interface HistoryExportReaderOptions {
 	signal?: AbortSignal | undefined;
 }
 
-function historyArm(profileId: string, from: Date | undefined, to: Date | undefined) {
+function historyArm(profileId: string, from: Date | undefined, to: Date | undefined, metadataId?: string) {
 	const conditions: Array<SQL | undefined> = [eq(schema.watchedHistory.profileId, profileId)];
 	if (from) conditions.push(gte(schema.watchedHistory.watchedAt, from));
 	if (to) conditions.push(lte(schema.watchedHistory.watchedAt, to));
+	if (metadataId) conditions.push(eq(schema.mediaFiles.metadataId, metadataId));
 
 	return databaseFactory
 		.getClient()
@@ -60,13 +61,14 @@ function historyArm(profileId: string, from: Date | undefined, to: Date | undefi
 		.where(and(...conditions));
 }
 
-function eventArm(profileId: string, from: Date | undefined, to: Date | undefined) {
+function eventArm(profileId: string, from: Date | undefined, to: Date | undefined, metadataId?: string) {
 	const conditions: Array<SQL | undefined> = [
 		eq(schema.playbackEvents.profileId, profileId),
 		inArray(schema.playbackEvents.eventKind, ["stop", "complete"]),
 	];
 	if (from) conditions.push(gte(schema.playbackEvents.createdAt, from));
 	if (to) conditions.push(lte(schema.playbackEvents.createdAt, to));
+	if (metadataId) conditions.push(eq(schema.playbackEvents.metadataId, metadataId));
 
 	// A completion saved by the progress path leaves both a full-watch history
 	// row and a `complete` event. Keep the history row and drop its event twin.
@@ -169,4 +171,73 @@ export async function* streamHistoryExportRows(options: HistoryExportReaderOptio
 		if (!page.nextCursor) return;
 		cursor = page.nextCursor;
 	}
+}
+
+/** One viewing row of a title's history; `id` is the underlying row for manual-entry removal. */
+export interface TitleHistoryEntry {
+	id: string;
+	source: HistoryExportRow["source"];
+	watchedAt: string;
+	position: number | null;
+	duration: number | null;
+	completed: boolean;
+	season: number | null;
+	episode: number | null;
+}
+
+export interface TitleHistoryPageData {
+	data: TitleHistoryEntry[];
+	total: number;
+	firstPlayedAt: string | null;
+	lastPlayedAt: string | null;
+}
+
+export interface TitleHistoryReaderOptions extends HistoryExportReaderOptions {
+	metadataId: string;
+	limit: number;
+	offset: number;
+	/** Episode rows stay in the history but are folded into the title unless the caller asks for them. */
+	includeEpisodes: boolean;
+}
+
+function toIso(value: Date | string | number | null | undefined): string | null {
+	if (value === null || value === undefined) return null;
+	return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+/**
+ * One title's viewings, newest first, with the totals a title page needs. The
+ * history/event arms and their completion dedupe are the same ones the export
+ * uses, narrowed to one metadata id (episodes share their show's metadata id).
+ */
+export async function findTitleHistoryPage(options: TitleHistoryReaderOptions): Promise<TitleHistoryPageData> {
+	const { profileId, metadataId, from, to, limit, offset, includeEpisodes } = options;
+	const combined = unionAll(historyArm(profileId, from, to, metadataId), eventArm(profileId, from, to, metadataId)).as(
+		"title_history_rows",
+	);
+
+	const [rows, aggregates] = await Promise.all([
+		databaseFactory.getClient().select().from(combined).orderBy(desc(combined.watchedAt), desc(combined.id)).limit(limit).offset(offset),
+		databaseFactory
+			.getClient()
+			.select({ total: count(), first: min(combined.watchedAt), last: max(combined.watchedAt) })
+			.from(combined),
+	]);
+
+	const stats = aggregates[0];
+	return {
+		data: rows.map((row) => ({
+			id: row.id,
+			source: row.source,
+			watchedAt: row.watchedAt.toISOString(),
+			position: row.position,
+			duration: row.duration,
+			completed: row.completed,
+			season: includeEpisodes ? row.season : null,
+			episode: includeEpisodes ? row.episode : null,
+		})),
+		total: stats?.total ?? 0,
+		firstPlayedAt: toIso(stats?.first),
+		lastPlayedAt: toIso(stats?.last),
+	};
 }

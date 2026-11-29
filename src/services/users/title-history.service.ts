@@ -1,0 +1,206 @@
+import { DAY } from "@/config/server/server.constants";
+import { createPageResponse, type PageResponseWithHasMore, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { findTitleHistoryPage, type TitleHistoryEntry } from "@/repositories/watched-history/history-export.reader";
+import {
+	findMediaFileForTitle,
+	findViewingForTitle,
+	hasViewingOnDay,
+	titleExists,
+} from "@/repositories/watched-history/title-history.reader";
+import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
+import { recordAuditSafe } from "@/services/admin/admin-audit.service";
+import type { AdminAuditContext } from "@/services/admin/audit-context.types";
+import { assertProfileId, DomainError } from "@/utils/domain.errors";
+import { createLogger } from "@/utils/logger.utils";
+import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute.utils";
+import { invalidateProfileCaches } from "./cache-invalidation.cache";
+
+/** Recent viewings of one title plus the counters a title page shows. */
+export type TitleHistoryResponse = PageResponseWithHasMore<TitleHistoryEntry> & {
+	playCount: number;
+	firstPlayedAt: string | null;
+	lastPlayedAt: string | null;
+};
+
+export interface TitleHistoryQuery {
+	page?: number | undefined;
+	limit?: number | undefined;
+	from?: string | undefined;
+	to?: string | undefined;
+	includeEpisodes?: boolean | undefined;
+}
+
+export interface ManualViewingBody {
+	/** Omitted means the title's default (or oldest) media file. */
+	mediaFileId?: string | undefined;
+	/** Optional episode the viewing belongs to; must belong to the same title. */
+	episodeId?: string | undefined;
+	/** ISO date or date-only string; omitted means now. */
+	watchedAt?: string | undefined;
+}
+
+const DEFAULT_LIMIT = 20;
+const MAX_LIMIT = 50;
+/** A client and the server may disagree by a moment; a later date is still refused. */
+const FUTURE_SKEW_MS = 60_000;
+
+function titleNotFound(metadataId: string): DomainError {
+	return new DomainError("not_found", "Metadata not found", {
+		code: "entity.not_found",
+		params: { entityType: "Metadata", entityId: metadataId },
+	});
+}
+
+function entryNotFound(historyId: string): DomainError {
+	return new DomainError("not_found", "Viewing not found", {
+		code: "history.entry.not_found",
+		params: { historyId },
+	});
+}
+
+function parseDate(value: string | undefined, code: string): Date | undefined {
+	if (value === undefined) return undefined;
+	const time = Date.parse(value);
+	if (Number.isNaN(time)) throw new DomainError("validation", "Invalid date", { code });
+
+	return new Date(time);
+}
+
+function watchedDate(value: string | undefined): Date {
+	const date = parseDate(value, "history.entry.invalid_date") ?? new Date();
+	if (date.getTime() > Date.now() + FUTURE_SKEW_MS) {
+		throw new DomainError("validation", "Viewing date is in the future", { code: "history.entry.future_date" });
+	}
+
+	return date;
+}
+
+/** Idempotency is per UTC day: a date-only entry and a timestamp on that day are the same viewing. */
+function dayBounds(date: Date): { start: Date; end: Date } {
+	const start = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+	return { start: new Date(start), end: new Date(start + DAY) };
+}
+
+interface TitleHistoryService extends SafeExecuteContext {
+	getHistory(metadataId: string, profileId: string | undefined, query: TitleHistoryQuery): Promise<TitleHistoryResponse>;
+	addViewing(
+		metadataId: string,
+		body: ManualViewingBody,
+		profileId: string | undefined,
+		context?: AdminAuditContext,
+	): Promise<{ success: true }>;
+	removeViewing(
+		metadataId: string,
+		historyId: string,
+		profileId: string | undefined,
+		context?: AdminAuditContext,
+	): Promise<{ success: true }>;
+}
+
+export const titleHistoryService: TitleHistoryService = {
+	serviceName: "TitleHistoryService",
+	logger: createLogger("TitleHistoryService"),
+
+	async getHistory(metadataId: string, profileId: string | undefined, query: TitleHistoryQuery): Promise<TitleHistoryResponse> {
+		return await runSafely(titleHistoryService, "getHistory", async () => {
+			assertProfileId(profileId);
+			if (!(await titleExists(metadataId))) throw titleNotFound(metadataId);
+
+			const from = parseDate(query.from, "history.title.invalid_date");
+			const to = parseDate(query.to, "history.title.invalid_date");
+			if (from && to && from > to) {
+				throw new DomainError("validation", "Invalid history date range", { code: "history.title.invalid_date_range" });
+			}
+
+			const pagination = resolvePageParams(query, { defaultLimit: DEFAULT_LIMIT, maxLimit: MAX_LIMIT });
+			const page = await findTitleHistoryPage({
+				profileId,
+				metadataId,
+				from,
+				to,
+				limit: pagination.limit,
+				offset: pagination.offset,
+				includeEpisodes: query.includeEpisodes ?? false,
+			});
+
+			return {
+				...createPageResponse({ total: page.total, pagination, data: page.data }),
+				playCount: page.total,
+				firstPlayedAt: page.firstPlayedAt,
+				lastPlayedAt: page.lastPlayedAt,
+			};
+		});
+	},
+
+	async addViewing(
+		metadataId: string,
+		body: ManualViewingBody,
+		profileId: string | undefined,
+		context?: AdminAuditContext,
+	): Promise<{ success: true }> {
+		return await runSafely(titleHistoryService, "addViewing", async () => {
+			assertProfileId(profileId);
+			if (!(await titleExists(metadataId))) throw titleNotFound(metadataId);
+
+			const watchedAt = watchedDate(body.watchedAt);
+			const mediaFile = await findMediaFileForTitle(metadataId, body.mediaFileId, body.episodeId);
+			if (!mediaFile) {
+				throw new DomainError("validation", "Media file or episode does not belong to the title", {
+					code: body.episodeId ? "history.entry.episode_mismatch" : "history.entry.media_mismatch",
+				});
+			}
+
+			const { start, end } = dayBounds(watchedAt);
+			if (await hasViewingOnDay(profileId, mediaFile.id, start, end)) return { success: true };
+
+			const historyId = await watchedHistoryRepository.recordViewing({
+				profileId,
+				mediaFileId: mediaFile.id,
+				durationWatched: mediaFile.duration ?? 0,
+				isFullWatch: true,
+				watchedAt,
+			});
+			recordAuditSafe(
+				{
+					action: "create",
+					resourceType: "watched_history",
+					resourceId: historyId,
+					after: { metadataId, profileId, mediaFileId: mediaFile.id, watchedAt: watchedAt.toISOString(), isFullWatch: true },
+					context,
+				},
+				titleHistoryService.logger,
+			);
+			invalidateProfileCaches(profileId);
+
+			return { success: true };
+		});
+	},
+
+	async removeViewing(
+		metadataId: string,
+		historyId: string,
+		profileId: string | undefined,
+		context?: AdminAuditContext,
+	): Promise<{ success: true }> {
+		return await runSafely(titleHistoryService, "removeViewing", async () => {
+			assertProfileId(profileId);
+			const row = await findViewingForTitle(profileId, metadataId, historyId);
+			if (!row) throw entryNotFound(historyId);
+			if (!(await watchedHistoryRepository.deleteViewing(profileId, historyId))) throw entryNotFound(historyId);
+
+			recordAuditSafe(
+				{
+					action: "delete",
+					resourceType: "watched_history",
+					resourceId: historyId,
+					before: { metadataId, profileId, ...row, watchedAt: row.watchedAt.toISOString() },
+					context,
+				},
+				titleHistoryService.logger,
+			);
+			invalidateProfileCaches(profileId);
+
+			return { success: true };
+		});
+	},
+};
