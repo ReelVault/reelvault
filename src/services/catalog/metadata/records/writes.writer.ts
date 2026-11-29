@@ -2,7 +2,7 @@ import type { CreateMetadata, FieldsQuery, MetadataWithRelation, SelectFields, U
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { metadataMergeRepository } from "@/repositories/metadata-merge.repository";
-import { auditBeforeFields, auditedUpdate, recordAuditSafe } from "@/services/admin/admin-audit.service";
+import { auditBeforeFields, recordAuditSafe, recordUpdateAudit } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
@@ -46,23 +46,26 @@ export async function update<F extends string>(
 	query?: FieldsQuery<F>,
 	context?: AdminAuditContext,
 ): Promise<SelectFields<MetadataWithRelation, F>> {
-	return await runSafely(metadataLog, "update", async () =>
-		auditedUpdate({
-			logger: metadataLog.logger,
+	return await runSafely(metadataLog, "update", async () => {
+		// awaits: sequential — the before snapshot is read before the update changes the row
+		const before = await metadataRepository.findByIdForRead(metadataId, auditBeforeFields(body, query));
+		const result = await metadataRepository.updateAndRead(metadataId, body, query);
+		assertFound(result, "Metadata", metadataId);
+
+		invalidateReadCaches();
+		pluginEventBus.publish("metadata.saved", { metadataId });
+		// Keep sidecar documents in sync with the edit (sidecar storage modes).
+		sidecarSyncService.scheduleSync(metadataId);
+		recordUpdateAudit(metadataLog.logger, {
 			resourceType: "metadata",
 			resourceId: metadataId,
-			entityName: "Metadata",
-			before: () => metadataRepository.findByIdForRead(metadataId, auditBeforeFields(body, query)),
-			update: () => metadataRepository.updateAndRead(metadataId, body, query),
-			afterUpdate: () => {
-				invalidateReadCaches();
-				pluginEventBus.publish("metadata.saved", { metadataId });
-				// Keep sidecar documents in sync with the edit (sidecar storage modes).
-				sidecarSyncService.scheduleSync(metadataId);
-			},
+			before,
+			after: result,
 			context,
-		}),
-	);
+		});
+
+		return result;
+	});
 }
 
 export async function mergeMetadata(

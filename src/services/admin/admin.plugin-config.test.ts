@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { adminService } from "./admin.service";
+import { exportPluginConfig, importPluginConfig } from "./plugins/plugin-config.service";
 
 /**
  * A plugin's configuration moves between installations as a file. Secret fields never leave the server
@@ -22,7 +22,7 @@ describe("admin plugin configuration", () => {
 	test("an export carries every non-secret value in the versioned format", async () => {
 		const restore = stubMethod(pluginManager, "getPluginConfigDetails", () => Promise.resolve(details));
 		try {
-			expect(await adminService.exportPluginConfig("org.reelvault.config-io")).toEqual({
+			expect(await exportPluginConfig("org.reelvault.config-io")).toEqual({
 				format: "reelvault.plugin-config",
 				formatVersion: 1,
 				pluginId: "org.reelvault.config-io",
@@ -37,7 +37,7 @@ describe("admin plugin configuration", () => {
 		const save = stubMethod(pluginManager, "savePluginConfig", () => Promise.resolve(details));
 		try {
 			await expect(
-				adminService.importPluginConfig("org.reelvault.config-io", {
+				importPluginConfig("org.reelvault.config-io", {
 					format: "reelvault.plugin-config",
 					formatVersion: 1,
 					pluginId: "org.reelvault.other",
@@ -59,7 +59,7 @@ describe("admin plugin configuration", () => {
 			return Promise.resolve({ ...details, config: values });
 		});
 		try {
-			await adminService.importPluginConfig("org.reelvault.config-io", {
+			await importPluginConfig("org.reelvault.config-io", {
 				format: "reelvault.plugin-config",
 				formatVersion: 1,
 				pluginId: "org.reelvault.config-io",

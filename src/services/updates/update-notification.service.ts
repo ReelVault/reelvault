@@ -14,9 +14,9 @@ const TITLE_KEYS: Record<UpdateComponent, string> = {
 	web: "notification.update_available_web",
 };
 
-class UpdateNotificationService {
-	readonly serviceName = "UpdateNotificationService";
-	readonly logger = createLogger("UpdateNotificationService");
+export const updateNotificationService = {
+	serviceName: "UpdateNotificationService",
+	logger: createLogger("UpdateNotificationService"),
 
 	/**
 	 * Refreshes both release checks and, when a newer version exists, sends one
@@ -24,41 +24,35 @@ class UpdateNotificationService {
 	 * (version, component) — the same release never notifies twice.
 	 */
 	async notifyIfUpdateAvailable(forceCheck = true): Promise<boolean> {
-		return await runSafely(this, "notifyIfUpdateAvailable", async () => {
+		return await runSafely(updateNotificationService, "notifyIfUpdateAvailable", async () => {
 			await updateCheckService.checkLatest(forceCheck);
 			const state = updateCheckService.getState();
 			const [notifiedServer, notifiedWeb] = await Promise.all([
-				this.notifyComponent("server", state.serverLatest, state.serverUpdateAvailable),
-				this.notifyComponent("web", state.webLatest, state.webUpdateAvailable && !state.webRequiresServerUpdate),
+				notifyComponent("server", state.serverLatest, state.serverUpdateAvailable),
+				notifyComponent("web", state.webLatest, state.webUpdateAvailable && !state.webRequiresServerUpdate),
 			]);
 
 			return notifiedServer || notifiedWeb;
 		});
-	}
+	},
+};
 
-	private async notifyComponent(
-		component: UpdateComponent,
-		release: AdminUpdateRelease | null,
-		updateAvailable: boolean,
-	): Promise<boolean> {
-		if (!(release && updateAvailable)) return false;
+async function notifyComponent(component: UpdateComponent, release: AdminUpdateRelease | null, updateAvailable: boolean): Promise<boolean> {
+	if (!(release && updateAvailable)) return false;
 
-		const alreadyNotified = await notificationsRepository.existsForVersion(UPDATE_NOTIFICATION_TYPE, release.version, component);
-		if (alreadyNotified) return false;
+	const alreadyNotified = await notificationsRepository.existsForVersion(UPDATE_NOTIFICATION_TYPE, release.version, component);
+	if (alreadyNotified) return false;
 
-		const recipients = await notificationsService.createForAdministrators(
-			{
-				type: UPDATE_NOTIFICATION_TYPE,
-				title: TITLE_KEYS[component],
-				data: { version: release.version, component, releaseUrl: release.url },
-				link: "/admin/updates",
-			},
-			{ skipOwnershipCheck: true },
-		);
-		this.logger.info("Notified administrators about a new release", { component, version: release.version, recipients });
+	const recipients = await notificationsService.createForAdministrators(
+		{
+			type: UPDATE_NOTIFICATION_TYPE,
+			title: TITLE_KEYS[component],
+			data: { version: release.version, component, releaseUrl: release.url },
+			link: "/admin/updates",
+		},
+		{ skipOwnershipCheck: true },
+	);
+	updateNotificationService.logger.info("Notified administrators about a new release", { component, version: release.version, recipients });
 
-		return true;
-	}
+	return true;
 }
-
-export const updateNotificationService = new UpdateNotificationService();

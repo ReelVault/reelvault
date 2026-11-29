@@ -1,6 +1,7 @@
 import {
 	CopyProfilePreferencesSchema,
 	CreateProfileSchema,
+	PaginatedResponseSchema,
 	ProfileFiltersSchema,
 	ProfilePreferenceDefaultsSchema,
 	ProfilePreferencesSchema,
@@ -15,7 +16,7 @@ import { Elysia, t } from "elysia";
 import { ACCOUNT_SECURITY_WINDOW_MS } from "@/api/api.constants";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
-import { commonModel, listQuerySchema, PaginatedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { commonModel, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { IdParams } from "@/api/schemas/route-params.schema";
 import { serverConfig } from "@/config/server/server.config";
 import { profilesService } from "@/services/users/profiles.service";

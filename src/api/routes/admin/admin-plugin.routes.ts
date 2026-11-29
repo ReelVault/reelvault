@@ -25,9 +25,30 @@ import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { PluginArchiveUpload, PluginIdParams, ProviderIdParams, RepositoryIdParams } from "@/api/schemas/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
-import { adminService } from "@/services/admin/admin.service";
 import { adminPluginCatalogService } from "@/services/admin/admin-plugin-catalog.service";
+import {
+	getMetadataProviderConfigurations,
+	reorderMetadataProviderConfigurations,
+	updateMetadataProviderConfiguration,
+} from "@/services/admin/metadata-providers/metadata-providers.service";
+import {
+	exportPluginConfig,
+	getPluginConfig,
+	importPluginConfig,
+	resetPluginConfig,
+	updatePluginConfig,
+} from "@/services/admin/plugins/plugin-config.service";
+import {
+	changePluginStatus,
+	getPluginStatus,
+	reloadAllPlugins,
+	setPluginCspEnabled,
+	setPluginPinned,
+	setPluginsEnabled,
+} from "@/services/admin/plugins/plugin-state.service";
+import { getPluginUiSettings, resetPluginUiSettings, updatePluginUiSettings } from "@/services/admin/plugins/plugin-ui.service";
 import { getPermissions } from "@/services/auth/permission.service";
+import { pluginAdminService } from "@/services/plugins/plugin-admin.service";
 import { adminShell } from "./admin-shell.routes";
 
 export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
@@ -49,19 +70,19 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 		"admin.updatePluginUiSettings": UpdatePluginUiSettingsBodySchema,
 		"admin.metadataProviderConfigurations": t.Array(MetadataProviderConfigurationSchema),
 	})
-	.get("/plugins", async ({ user }) => await adminService.plugins(getPermissions(user)), {
+	.get("/plugins", async ({ user }) => await pluginAdminService.list(getPermissions(user)), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.plugins" },
 		detail: {
 			description: "List plugin runtime status and the phase of any failed load without exposing configuration values.",
 		},
 	})
-	.post("/plugins/reload", async ({ user, request }) => await adminService.reloadPlugins(actorContext({ user, request })), {
+	.post("/plugins/reload", async ({ user, request }) => await reloadAllPlugins(actorContext({ user, request })), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.plugins" },
 		detail: {
 			description: "Reloads all discovered plugins from the plugins directory.",
 		},
 	})
-	.get("/plugins/:pluginId", ({ params, user }) => adminService.getPlugin(params.pluginId, getPermissions(user)), {
+	.get("/plugins/:pluginId", ({ params, user }) => getPluginStatus(params.pluginId, getPermissions(user)), {
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.plugin" },
 		detail: {
@@ -70,7 +91,7 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 	})
 	.post(
 		"/plugins/:pluginId/reload",
-		async ({ params, user, request }) => await adminService.reloadPlugin(params.pluginId, actorContext({ user, request })),
+		async ({ params, user, request }) => await changePluginStatus("reload", params.pluginId, actorContext({ user, request })),
 		{
 			params: PluginIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.plugin" },
@@ -79,15 +100,14 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 			},
 		},
 	)
-	.get("/plugins/:pluginId/ui", async ({ params }) => await adminService.getPluginUiSettings(params.pluginId), {
+	.get("/plugins/:pluginId/ui", async ({ params }) => await getPluginUiSettings(params.pluginId), {
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginUiSettings" },
 		detail: { description: "List the UI contributions of a plugin with their on/off state, plus the plugin-wide master switch." },
 	})
 	.put(
 		"/plugins/:pluginId/ui",
-		async ({ params, body, user, request }) =>
-			await adminService.updatePluginUiSettings(params.pluginId, body, actorContext({ user, request })),
+		async ({ params, body, user, request }) => await updatePluginUiSettings(params.pluginId, body, actorContext({ user, request })),
 		{
 			params: PluginIdParams,
 			body: "admin.updatePluginUiSettings",
@@ -100,7 +120,7 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.delete(
 		"/plugins/:pluginId/ui",
-		async ({ params, user, request }) => await adminService.resetPluginUiSettings(params.pluginId, actorContext({ user, request })),
+		async ({ params, user, request }) => await resetPluginUiSettings(params.pluginId, actorContext({ user, request })),
 		{
 			params: PluginIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginUiSettings" },
@@ -109,7 +129,7 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.post(
 		"/plugins/:pluginId/enable",
-		async ({ params, user, request }) => await adminService.enablePlugin(params.pluginId, actorContext({ user, request })),
+		async ({ params, user, request }) => await changePluginStatus("enable", params.pluginId, actorContext({ user, request })),
 		{
 			params: PluginIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.plugin" },
@@ -120,7 +140,7 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.post(
 		"/plugins/:pluginId/disable",
-		async ({ params, user, request }) => await adminService.disablePlugin(params.pluginId, actorContext({ user, request })),
+		async ({ params, user, request }) => await changePluginStatus("disable", params.pluginId, actorContext({ user, request })),
 		{
 			params: PluginIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.plugin" },
@@ -129,14 +149,14 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 			},
 		},
 	)
-	.get("/providers", async () => await adminService.getMetadataProviderConfigurations(), {
+	.get("/providers", async () => await getMetadataProviderConfigurations(), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.metadataProviderConfigurations" },
 		detail: { description: "List metadata providers with their priority and enabled state." },
 	})
 	.patch(
 		"/providers/:providerId",
 		async ({ params, body, user, request }) =>
-			await adminService.updateMetadataProviderConfiguration(params.providerId, body, actorContext({ user, request })),
+			await updateMetadataProviderConfiguration(params.providerId, body, actorContext({ user, request })),
 		{
 			params: ProviderIdParams,
 			body: t.Object({
@@ -149,15 +169,14 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.put(
 		"/providers/order",
-		async ({ body, user, request }) =>
-			await adminService.reorderMetadataProviderConfigurations(body.providerIds, actorContext({ user, request })),
+		async ({ body, user, request }) => await reorderMetadataProviderConfigurations(body.providerIds, actorContext({ user, request })),
 		{
 			body: ReorderMetadataProvidersSchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: "admin.metadataProviderConfigurations" },
 			detail: { description: "Reorder metadata providers by priority (first = highest priority)." },
 		},
 	)
-	.get("/plugins/:pluginId/config", async ({ params }) => await adminService.pluginConfig(params.pluginId), {
+	.get("/plugins/:pluginId/config", async ({ params }) => await getPluginConfig(params.pluginId), {
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginConfig" },
 		detail: {
@@ -166,8 +185,7 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 	})
 	.put(
 		"/plugins/:pluginId/config",
-		async ({ params, body, user, request }) =>
-			await adminService.updatePluginConfig(params.pluginId, body, actorContext({ user, request })),
+		async ({ params, body, user, request }) => await updatePluginConfig(params.pluginId, body, actorContext({ user, request })),
 		{
 			params: PluginIdParams,
 			body: "admin.updatePluginConfig",
@@ -179,7 +197,7 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.post(
 		"/plugins/:pluginId/config/reset",
-		async ({ params, body, user, request }) => await adminService.resetPluginConfig(params.pluginId, body, actorContext({ user, request })),
+		async ({ params, body, user, request }) => await resetPluginConfig(params.pluginId, body.keys, actorContext({ user, request })),
 		{
 			params: PluginIdParams,
 			body: "admin.resetPluginConfig",
@@ -190,7 +208,7 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 			},
 		},
 	)
-	.post("/plugins/bulk", async ({ body, user, request }) => await adminService.setPluginsEnabled(body, actorContext({ user, request })), {
+	.post("/plugins/bulk", async ({ body, user, request }) => await setPluginsEnabled(body, actorContext({ user, request })), {
 		body: "admin.pluginBulkState",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: "admin.pluginBulkStateResult" },
 		detail: {
@@ -199,8 +217,7 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 	})
 	.put(
 		"/plugins/:pluginId/pin",
-		async ({ params, body, user, request }) =>
-			await adminService.setPluginPinned(params.pluginId, body.pinned, actorContext({ user, request })),
+		async ({ params, body, user, request }) => await setPluginPinned(params.pluginId, body.pinned, actorContext({ user, request })),
 		{
 			params: PluginIdParams,
 			body: "admin.pluginPin",
@@ -213,8 +230,7 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.put(
 		"/plugins/:pluginId/csp",
-		async ({ params, body, user, request }) =>
-			await adminService.setPluginCspEnabled(params.pluginId, body.enabled, actorContext({ user, request })),
+		async ({ params, body, user, request }) => await setPluginCspEnabled(params.pluginId, body.enabled, actorContext({ user, request })),
 		{
 			params: PluginIdParams,
 			body: "admin.pluginCsp",
@@ -224,15 +240,14 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 			},
 		},
 	)
-	.get("/plugins/:pluginId/config/export", async ({ params }) => await adminService.exportPluginConfig(params.pluginId), {
+	.get("/plugins/:pluginId/config/export", async ({ params }) => await exportPluginConfig(params.pluginId), {
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginConfigExport" },
 		detail: { description: "Export the plugin configuration without its secret fields." },
 	})
 	.post(
 		"/plugins/:pluginId/config/import",
-		async ({ params, body, user, request }) =>
-			await adminService.importPluginConfig(params.pluginId, body, actorContext({ user, request })),
+		async ({ params, body, user, request }) => await importPluginConfig(params.pluginId, body, actorContext({ user, request })),
 		{
 			params: PluginIdParams,
 			body: "admin.pluginConfigExport",

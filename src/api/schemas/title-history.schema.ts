@@ -1,5 +1,6 @@
+import { PaginatedResponseSchema } from "@reelvault/sdk/common";
 import { t } from "elysia";
-import { PaginatedResponseSchema, paginationQueryFields } from "./common.schema";
+import { paginationQueryFields } from "./common.schema";
 
 /** A viewing on the title page; `season`/`episode` are null unless episodes are requested. */
 export const titleHistoryEntrySchema = t.Object({

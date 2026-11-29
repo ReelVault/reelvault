@@ -348,16 +348,6 @@ class NotificationsService {
 		});
 	}
 
-	async markAllRead(userId?: string, profileId?: string): Promise<{ success: true }> {
-		return await runSafely(this, "markAllRead", async () => {
-			assertUserId(userId);
-			await notificationsRepository.markAllForRecipient(userId, profileId, undefined, true);
-			this.invalidateFor(userId, profileId);
-
-			return { success: true };
-		});
-	}
-
 	/**
 	 * Batch status change. `read` selects the direction (defaults to read) and
 	 * applies to both `all` and `ids` — previously the flag was ignored, so a

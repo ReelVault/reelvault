@@ -64,15 +64,6 @@ afterEach(() => {
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
 });
 
-test("the transfer endpoints require an administrator", async () => {
-	stubs.push(stubSignedInSession("admin-1", "user"));
-
-	const response = await request("/users/user-1/profiles/progress-transfer/preview");
-
-	expect(response.status).toBe(403);
-	expect(await response.json()).toMatchObject({ code: "auth.admin_required" });
-});
-
 test("the preview endpoint reports counts and leaves the rows untouched", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 

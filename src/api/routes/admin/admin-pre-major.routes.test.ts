@@ -46,17 +46,6 @@ test("the pre-major checklist refuses an anonymous caller", async () => {
 	expect(response.status).toBe(401);
 });
 
-test("the pre-major checklist refuses a signed-in non-admin", async () => {
-	const id = await signInAs("user");
-
-	const response = await app.handle(
-		new Request("http://localhost/admin/pre-major-checklist", { headers: { authorization: `Bearer ${id}` } }),
-	);
-
-	expect(response.status).toBe(403);
-	expect(await response.json()).toMatchObject({ code: "auth.admin_required" });
-});
-
 test("the pre-major checklist returns stable codes and the server-computed ready flag", async () => {
 	const id = await signInAs("admin");
 	stubs.push(

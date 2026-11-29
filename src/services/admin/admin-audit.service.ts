@@ -186,53 +186,6 @@ export const adminAuditService = {
 	},
 };
 
-interface AuditedUpdateParams<T> {
-	logger: Logger;
-	resourceType: string;
-	resourceId: string;
-	/** Entity label used in the not-found error (e.g. "Metadata"). */
-	entityName: string;
-	before: () => Promise<unknown>;
-	update: () => Promise<T>;
-	/** Runs after a successful update, before the audit record (etag invalidation, plugin events, sidecar sync). */
-	afterUpdate?: (result: NonNullable<T>) => void | Promise<void>;
-	context?: AdminAuditContext | undefined;
-}
-
-/**
- * Audited update skeleton: before-snapshot → update → not-found assert →
- * post-hooks → fire-and-forget audit record. The not-found assert mirrors
- * `assertFound` (same `entity.not_found` error contract).
- */
-export async function auditedUpdate<T>(params: AuditedUpdateParams<T>): Promise<NonNullable<T>> {
-	const { logger, resourceType, resourceId, entityName } = params;
-	// awaits: sequential — the before snapshot is read before the update changes the row
-	const before = await params.before();
-	const result = await params.update();
-	if (result === null || result === undefined) {
-		throw new DomainError("not_found", `${entityName} not found: ${resourceId}`, {
-			code: "entity.not_found",
-			params: { entityType: entityName, entityId: resourceId },
-		});
-	}
-
-	await params.afterUpdate?.(result);
-
-	recordAuditSafe(
-		{
-			action: "update",
-			resourceType,
-			resourceId,
-			before,
-			after: result,
-			context: params.context,
-		},
-		logger,
-	);
-
-	return result;
-}
-
 /**
  * Fire-and-forget audit log record — catches and logs errors instead of
  * propagating. Deliberately a free function taking the caller's logger: an

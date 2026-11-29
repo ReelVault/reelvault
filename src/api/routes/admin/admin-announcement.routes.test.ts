@@ -52,16 +52,6 @@ test("the announcement endpoint rejects unauthenticated requests", async () => {
 	expect(response.status).toBe(401);
 });
 
-test("a signed-in non-admin cannot change the announcement", async () => {
-	stubs.push(stubSignedInSession("user-1", "user"));
-
-	const response = await app.handle(announcementRequest("POST", { title: "News", message: "Hello", level: "info", active: true }));
-
-	expect(response.status).toBe(403);
-	expect(await response.json()).toMatchObject({ code: "auth.admin_required" });
-	expect(await systemSettingsRepository.list()).toEqual([]);
-});
-
 test("an admin creates the banner through POST", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 

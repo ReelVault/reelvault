@@ -6,6 +6,7 @@ import {
 	LibraryScanCancelResponseSchema,
 	LibrarySortingSchema,
 	OperationQueuedResponseSchema,
+	PaginatedResponseSchema,
 	ProjectedResponseSchema,
 	ScanFindingCandidatesResponseSchema,
 	ScanFindingIgnoredResponseSchema,
@@ -18,7 +19,7 @@ import { LIBRARY_REFRESH_WINDOW_MS } from "@/api/api.constants";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
-import { commonModel, FieldsSchema, listQuerySchema, PaginatedResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { commonModel, FieldsSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import {
 	LocalCreateLibrarySchema,
 	LocalLibraryDetailSchema,

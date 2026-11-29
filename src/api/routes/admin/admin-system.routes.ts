@@ -27,6 +27,7 @@ import { adminService } from "@/services/admin/admin.service";
 import { adminAuditService } from "@/services/admin/admin-audit.service";
 import { adminFfmpegCapabilitiesService } from "@/services/admin/admin-ffmpeg-capabilities.service";
 import { adminResourcesService, RESOURCE_HISTORY_MAX_HOURS } from "@/services/admin/admin-resources.service";
+import { browseFilesystem } from "@/services/admin/filesystem/filesystem.service";
 import { getPermissions } from "@/services/auth/permission.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { metadataRefreshQueueService } from "@/services/catalog/metadata/refresh/metadata-refresh-queue.service";
@@ -70,7 +71,7 @@ export const adminSystemRoutes = adminShell({ tags: ["Admin"] })
 		"admin.audit": PaginatedResponseSchema(ProjectedResponseSchema(AdminAuditEntrySchema)),
 		"admin.filesystemBrowse": AdminFilesystemBrowseSchema,
 	})
-	.get("/filesystem/browse", async ({ query }) => await adminService.browseFilesystem(query.path), {
+	.get("/filesystem/browse", async ({ query }) => await browseFilesystem(query.path), {
 		query: t.Object({
 			path: t.Optional(t.String()),
 		}),
