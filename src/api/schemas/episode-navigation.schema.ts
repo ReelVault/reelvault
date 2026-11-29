@@ -31,3 +31,10 @@ export const SessionQueueSchema = t.Object({
 });
 
 export const SessionQueueResponseSchema = t.Composite([PlaybackSessionSchema, t.Object({ queue: SessionQueueSchema })]);
+
+export const EpisodeNeighborsResponseSchema = t.Object({
+	metadataId: t.String(),
+	episodeId: t.String(),
+	previous: t.Nullable(EpisodeSummarySchema),
+	next: t.Nullable(EpisodeSummarySchema),
+});

@@ -93,3 +93,42 @@ test("up-next is limited to 30 requests per minute", async () => {
 	expect(response.status).toBe(429);
 	expect((await response.json()) as { code: string }).toMatchObject({ code: "rate_limit.exceeded" });
 });
+
+function neighborsRequest(episodeId: string): Request {
+	return new Request(`http://localhost/metadata/show-1/episodes/${episodeId}/neighbors`, {
+		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+	});
+}
+
+test("neighbors answers with the previous and next episode of the requested one", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(neighborsRequest("e-3"));
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({
+		metadataId: "show-1",
+		episodeId: "e-3",
+		previous: { episodeId: "e-2", mediaFileId: "mf-2" },
+		next: { episodeId: "e-4", mediaFileId: "mf-4" },
+	});
+});
+
+test("neighbors refuses an episode outside the series", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(neighborsRequest("e-foreign"));
+
+	expect(response.status).toBe(404);
+	expect((await response.json()) as { code: string }).toMatchObject({ code: "entity.not_found" });
+});
+
+test("neighbors is limited to 30 requests per minute", async () => {
+	stubSignedInSession("user-1");
+	for (let index = 0; index < 30; index++) await app.handle(neighborsRequest("e-2"));
+
+	const response = await app.handle(neighborsRequest("e-2"));
+
+	expect(response.status).toBe(429);
+	expect((await response.json()) as { code: string }).toMatchObject({ code: "rate_limit.exceeded" });
+});

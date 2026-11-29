@@ -32,8 +32,8 @@ import {
 	PaginationSchema,
 	ROUTE_ERRORS,
 } from "@/api/schemas/common.schema";
-import { UpNextQuerySchema, UpNextResponseSchema } from "@/api/schemas/episode-navigation.schema";
-import { MetadataIdParams } from "@/api/schemas/route-params.schema";
+import { EpisodeNeighborsResponseSchema, UpNextQuerySchema, UpNextResponseSchema } from "@/api/schemas/episode-navigation.schema";
+import { EpisodeIdParams, MetadataIdParams } from "@/api/schemas/route-params.schema";
 import { DetailsViewWithSpecialsResponseSchema } from "@/api/schemas/series-preferences.schema";
 import { manualViewingBodySchema, titleHistoryQuerySchema, titleHistoryResponseSchema } from "@/api/schemas/title-history.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
@@ -174,6 +174,19 @@ export const metadataRoutes = new Elysia({
 			detail: {
 				description:
 					"Next 3–5 episodes of a series in the profile's effective order, starting at the resumed or first unwatched episode; specials and Next Up rules apply.",
+			},
+		},
+	)
+	.get(
+		"/:metadataId/episodes/:episodeId/neighbors",
+		async ({ params, profile }) => await episodeQueueService.getNeighbors(params.metadataId, params.episodeId, requireProfileId(profile)),
+		{
+			rateLimit: routeLimit("metadata-episode-neighbors", 30),
+			params: t.Composite([MetadataIdParams, EpisodeIdParams]),
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: EpisodeNeighborsResponseSchema },
+			detail: {
+				description:
+					"Previous and next episode in the profile's effective order, across season boundaries and excluding specials per policy, with saved resume positions.",
 			},
 		},
 	)

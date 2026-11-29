@@ -225,3 +225,83 @@ describe("session queue position", () => {
 		expect(await service.getSessionQueue("show-1", "e-1", "p-1")).toEqual({ position: 3, total: 5 });
 	});
 });
+
+describe("episode neighbors", () => {
+	test("brackets a middle episode with the previous and next entries", async () => {
+		const service = createService();
+
+		const neighbors = await service.getNeighbors("show-1", "e-3", "p-1");
+
+		expect(neighbors.previous?.episodeId).toBe("e-2");
+		expect(neighbors.next?.episodeId).toBe("e-4");
+		expect(neighbors.previous).toMatchObject({ mediaFileId: "mf-2", title: "Second", seasonNumber: 1, episodeNumber: 2, available: true });
+	});
+
+	test("has no previous episode at the start of the series", async () => {
+		const service = createService();
+
+		expect(await service.getNeighbors("show-1", "e-1", "p-1")).toMatchObject({
+			previous: null,
+			next: { episodeId: "e-2" },
+		});
+	});
+
+	test("has no next episode at the end of the series", async () => {
+		const service = createService();
+
+		expect(await service.getNeighbors("show-1", "e-5", "p-1")).toMatchObject({
+			previous: { episodeId: "e-4" },
+			next: null,
+		});
+	});
+
+	test("crosses from the last episode of one season to the first of the next", async () => {
+		const service = createService();
+
+		const neighbors = await service.getNeighbors("show-1", "e-3", "p-1");
+
+		expect(neighbors.next).toMatchObject({ episodeId: "e-4", seasonNumber: 2, episodeNumber: 1 });
+	});
+
+	test("skips a special kept separate from the numbered seasons", async () => {
+		const service = createService();
+
+		expect(await service.getNeighbors("show-1", "e-1", "p-1")).toMatchObject({ previous: null, next: { episodeId: "e-2" } });
+	});
+
+	test("includes a season-zero special immediately before the first episode", async () => {
+		await new SeriesPreferencesService(profilePreferencesRepository).setSpecialsPolicy("show-1", "seasonZero", "p-1");
+		const service = createService();
+
+		expect(await service.getNeighbors("show-1", "e-1", "p-1")).toMatchObject({
+			previous: { episodeId: "e-special", seasonNumber: 0 },
+			next: { episodeId: "e-2" },
+		});
+	});
+
+	test("exposes a neighbor's saved resume position", async () => {
+		await insertPlaybackProgress(databaseFactory.getClient(), {
+			profileId: "p-1",
+			mediaFileId: "mf-2",
+			position: 90,
+			duration: 500,
+			completed: false,
+			updatedAt: now,
+		});
+		const service = createService();
+
+		expect((await service.getNeighbors("show-1", "e-3", "p-1")).previous?.resumePositionSeconds).toBe(90);
+	});
+
+	test("refuses an episode that belongs to another series", async () => {
+		const client = databaseFactory.getClient();
+		await insertMetadata(client, { id: "show-2", stableKey: "show-2", title: "Other", type: "tv_show", releaseDate: "2026-01-01" });
+		await insertSeasons(client, { id: "s-other", stableKey: "s-other", metadataId: "show-2", seasonNumber: 1 });
+		await insertEpisodes(client, { id: "e-other", stableKey: "e-other", seasonId: "s-other", episodeNumber: 1 });
+		const service = createService();
+
+		const failure = await service.getNeighbors("show-1", "e-other", "p-1").catch((error: unknown) => error);
+
+		expect(failure).toMatchObject({ category: "not_found", code: "entity.not_found" });
+	});
+});
