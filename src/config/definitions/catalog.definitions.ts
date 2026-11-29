@@ -8,4 +8,6 @@ const creator = SystemSettingsCreator("system");
 /** Number of days a new title or a new media file for an existing title keeps its badge. 0 disables both badges. */
 export const CATALOG_SETTINGS_DEFINITIONS = {
 	"catalog.newContentWindowDays": creator.number("catalog.newContentWindowDays", 0, 365, 14, { unit: "days" }),
+	/** Comma-separated library ids in the order every client should show by default. */
+	"catalog.libraryOrder": creator.string("catalog.libraryOrder", ""),
 } as const;

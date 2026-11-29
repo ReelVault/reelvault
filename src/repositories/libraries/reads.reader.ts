@@ -1,5 +1,6 @@
 import type { FieldsQuery, LibrarySorting, PaginatedResponse, PaginationQuery, SelectFields } from "@reelvault/sdk/common";
 import { and, eq, ne } from "drizzle-orm";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -61,12 +62,44 @@ export async function findPage<F extends string>(
 	caches: LibraryStatsCaches,
 	query?: PaginationQuery & FieldsQuery<F> & LibrarySorting & LocalLibraryFilters,
 ): Promise<PaginatedResponse<SelectFields<LocalLibraryWithRelations, F>>> {
-	return await findPageWithQueryMap({
-		access: libraries,
-		queryMap: libraryQueryMap,
-		query,
-		findMany: (params) => findMany(caches, params),
+	const readPage = async (pageQuery: PaginationQuery & FieldsQuery<F> & LibrarySorting & LocalLibraryFilters) =>
+		await findPageWithQueryMap({
+			access: libraries,
+			queryMap: libraryQueryMap,
+			query: pageQuery,
+			findMany: (params) => findMany(caches, params),
+		});
+
+	// The administrator can define one global order for every client. An explicit
+	// client sort or cursor always wins; otherwise read the small library set and
+	// apply the saved order before slicing the requested page.
+	const orderedIds = systemSettingsStore
+		.get("catalog.libraryOrder")
+		.split(",")
+		.map((id) => id.trim())
+		.filter((id) => id.length > 0);
+	if (orderedIds.length === 0 || query?.sortBy !== undefined) return await readPage(query ?? {});
+
+	const page = Math.max(1, query?.page ?? 1);
+	const limit = Math.min(Math.max(1, query?.limit ?? 20), 500);
+	const all = await readPage({ ...query, page: 1, limit: 500 });
+	const positions = new Map(orderedIds.map((id, index) => [id, index]));
+	const sorted = all.data.toSorted((left, right) => {
+		const leftPosition = positions.get(left.id) ?? Number.MAX_SAFE_INTEGER;
+		const rightPosition = positions.get(right.id) ?? Number.MAX_SAFE_INTEGER;
+
+		return leftPosition - rightPosition;
 	});
+	const start = (page - 1) * limit;
+
+	return {
+		data: sorted.slice(start, start + limit),
+		page,
+		limit,
+		total: all.total,
+		totalPages: Math.ceil(all.total / limit),
+		hasMore: start + limit < all.total,
+	};
 }
 
 /**
