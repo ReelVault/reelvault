@@ -19,15 +19,16 @@ export interface MetadataNewContentFields {
 
 /** The two column values the badge needs, read from the already-fetched row. */
 export interface NewContentSource {
+	type: string;
 	createdAt: Date;
 	latestMediaCreatedAt: Date | null;
 }
 
 /**
- * `"title"` when the title itself is new, `"episodes"` when media was added to
- * a title that already existed (a new season, episode or media file — for a
- * movie too), null when the title has no media, the window is disabled (`0`)
- * or the newest media is older than the configured window.
+ * `"title"` when the title itself is new (always for movies), `"episodes"` when
+ * media was added to an existing series (a new season or episode), null when
+ * the title has no media, the window is disabled (`0`) or the newest media is
+ * older than the configured window.
  *
  * "Existed before" means `latestMediaCreatedAt` is more than
  * NEW_CONTENT_CREATED_AT_TOLERANCE_MS after `createdAt`; a first scan where
@@ -38,6 +39,8 @@ export function newContentBadge(source: NewContentSource, windowDays: number, no
 
 	const latestMediaMs = source.latestMediaCreatedAt.getTime();
 	if (latestMediaMs > nowMs || nowMs - latestMediaMs >= windowDays * MS_PER_DAY) return null;
+
+	if (source.type !== "tv_show") return "title";
 
 	return latestMediaMs - source.createdAt.getTime() > NEW_CONTENT_CREATED_AT_TOLERANCE_MS ? "episodes" : "title";
 }

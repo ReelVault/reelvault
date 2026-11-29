@@ -4,8 +4,9 @@ import { newContentBadge, withNewContentFields } from "./new-content.mapper";
 const NOW = Date.parse("2026-06-01T00:00:00.000Z");
 const DAY = 86_400_000;
 
-function row(createdAt: string, latestMediaCreatedAt: string | null) {
+function row(createdAt: string, latestMediaCreatedAt: string | null, type = "tv_show") {
 	return {
+		type,
 		createdAt: new Date(createdAt),
 		latestMediaCreatedAt: latestMediaCreatedAt ? new Date(latestMediaCreatedAt) : null,
 	};
@@ -23,10 +24,10 @@ test("a zero-day window suppresses badges even for media added now", () => {
 	expect(result).toBeNull();
 });
 
-test("new media on a movie that existed long before gets the episodes badge", () => {
-	const result = newContentBadge(row("2025-11-02T00:00:00.000Z", "2026-05-30T00:00:00.000Z"), 14, NOW);
+test("new media on a movie that existed long before stays a title badge", () => {
+	const result = newContentBadge(row("2025-11-02T00:00:00.000Z", "2026-05-30T00:00:00.000Z", "movie"), 14, NOW);
 
-	expect(result).toBe("episodes");
+	expect(result).toBe("title");
 });
 
 test("a series added long ago with a new episode gets the episodes badge", () => {
@@ -63,13 +64,13 @@ test("media one millisecond inside the window keeps its badge", () => {
 
 test("the mapper decorates a page from one row at a time with ISO timestamps", () => {
 	const rows = [
-		{ id: "movie-1", ...row("2026-01-01T00:00:00.000Z", "2026-05-31T00:00:00.000Z") },
+		{ id: "movie-1", ...row("2026-01-01T00:00:00.000Z", "2026-05-31T00:00:00.000Z", "movie") },
 		{ id: "show-1", ...row("2026-05-31T12:00:00.000Z", "2026-05-31T12:00:00.000Z") },
 	];
 	const result = rows.map((item) => withNewContentFields({ id: item.id }, item, 14, NOW));
 
 	expect(result).toEqual([
-		{ id: "movie-1", latestMediaCreatedAt: "2026-05-31T00:00:00.000Z", newContent: "episodes" },
+		{ id: "movie-1", latestMediaCreatedAt: "2026-05-31T00:00:00.000Z", newContent: "title" },
 		{ id: "show-1", latestMediaCreatedAt: "2026-05-31T12:00:00.000Z", newContent: "title" },
 	]);
 });
