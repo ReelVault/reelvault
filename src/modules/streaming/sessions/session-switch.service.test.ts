@@ -183,9 +183,9 @@ describe("session switch service", () => {
 		expect(calls.waited).toEqual([result.sessionId]);
 		expect(calls.scheduled).toHaveLength(1);
 		expect(calls.scheduled[0]?.sessionId).toBe(oldId);
-		expect(calls.scheduled[0]?.delayMs).toBeGreaterThan(0);
+		expect(calls.scheduled[0]?.delayMs).toBe(2_000);
 		expect(calls.released).toEqual([]);
-		expect(result.queue).toBeDefined();
+		expect(result.queue).toEqual({ position: 1, total: 1 });
 
 		await scheduledReleases.get(oldId)?.();
 		expect(calls.released).toEqual([{ sessionId: oldId, reason: "superseded-by-switch" }]);

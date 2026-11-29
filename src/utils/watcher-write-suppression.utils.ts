@@ -14,6 +14,16 @@ function pruneExpired(now: number): void {
 	}
 }
 
+/** Expiry alone cannot bound a burst inside one TTL, so fall back to dropping the oldest writes. */
+function evictOldestIfFull(): void {
+	while (suppressedUntil.size >= MAX_SUPPRESSED_PATHS) {
+		const oldest = suppressedUntil.keys().next().value;
+		if (oldest === undefined) return;
+
+		suppressedUntil.delete(oldest);
+	}
+}
+
 /** Marks a path this process is about to write, so its own watcher event does not trigger a scan. */
 export function suppressWatcherPath(path: string, ttlMs = SUPPRESS_TTL_MS): void {
 	const now = Date.now();
@@ -21,6 +31,7 @@ export function suppressWatcherPath(path: string, ttlMs = SUPPRESS_TTL_MS): void
 	if (writesSincePrune >= 256 || suppressedUntil.size >= MAX_SUPPRESSED_PATHS) {
 		writesSincePrune = 0;
 		pruneExpired(now);
+		evictOldestIfFull();
 	}
 
 	suppressedUntil.set(resolve(path), now + ttlMs);
