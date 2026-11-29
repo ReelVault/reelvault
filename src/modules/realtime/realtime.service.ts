@@ -1,4 +1,10 @@
-import type { PlaybackCommand, RealtimeEventMessage, RealtimeEventName, RealtimePayload } from "@reelvault/sdk/common";
+import {
+	type PlaybackCommand,
+	REALTIME_SCHEMA_VERSION,
+	type RealtimeEventMessage,
+	type RealtimeEventName,
+	type RealtimePayload,
+} from "@reelvault/sdk/common";
 import { usersRepository } from "@/repositories/users.repository";
 import { createLogger } from "@/utils/logger.utils";
 import { RecurringTimer } from "@/utils/recurring-timer.utils";
@@ -8,10 +14,13 @@ import {
 	CLIENT_STALE_TIMEOUT_MS,
 	MAX_REALTIME_CONNECTIONS,
 	MAX_REALTIME_CONNECTIONS_PER_USER,
+	RESYNC_BUFFER_MAX_AGE_MS,
+	RESYNC_BUFFER_MAX_EVENTS,
 	STALE_SWEEP_INTERVAL_MS,
+	WS_CLOSE_POLICY_VIOLATION,
 	WS_CLOSE_TRY_AGAIN_LATER,
 } from "./realtime.constants";
-import type { ClientConnectionInput, RealtimeStats } from "./realtime.types";
+import type { BufferedRealtimeEvent, ClientConnectionInput, RealtimeResyncRequest, RealtimeScope, RealtimeStats } from "./realtime.types";
 
 export class RealtimeService {
 	readonly serviceName = "RealtimeService";
@@ -19,10 +28,15 @@ export class RealtimeService {
 
 	private readonly registry = new ConnectionRegistry();
 	private readonly startedAt = Date.now();
+	private readonly replayBuffer: BufferedRealtimeEvent[] = [];
+	private readonly now: () => number;
+	private seq = 0;
 	private totalMessagesSent = 0;
 	private sweepTimer: RecurringTimer | null = null;
 
-	constructor() {
+	/** `now` is a seam for the bounded replay window; production uses the wall clock. */
+	constructor(now: () => number = Date.now) {
+		this.now = now;
 		this.startStaleSweep();
 	}
 
@@ -40,6 +54,9 @@ export class RealtimeService {
 		}
 
 		const connection = new ClientConnection(input);
+		// Set before the socket enters any index: a concurrent fan-out must never
+		// deliver an event live that the replay is about to send from the buffer.
+		if (input.resync?.since !== undefined) connection.resyncPending = true;
 		this.registry.add(connection);
 		this.logger.debug("Realtime connection registered", {
 			connectionId: input.connectionId,
@@ -47,6 +64,62 @@ export class RealtimeService {
 			profileId: input.profileId,
 			totalConnections: this.registry.count(),
 		});
+		if (input.resync) this.resync(input.connectionId, input.resync);
+	}
+
+	/**
+	 * Replays events the connection missed while disconnected. The sequence is
+	 * process-wide and strictly increasing, so a cursor from another scope can
+	 * be rejected by comparing the claimed scope with the authenticated one.
+	 */
+	resync(connectionId: string, request: RealtimeResyncRequest): void {
+		const connection = this.registry.get(connectionId);
+		if (!connection) return;
+
+		const expectedScope = this.primaryScope(connection);
+		if (request.scope !== undefined && request.scope !== expectedScope) {
+			this.logger.warn("Rejected realtime resync from another scope", {
+				connectionId,
+				requestedScope: request.scope,
+				expectedScope,
+			});
+			connection.close(WS_CLOSE_POLICY_VIOLATION, "Resync scope rejected");
+			this.unregister(connectionId);
+
+			return;
+		}
+
+		const currentSeq = this.seq;
+		const marker = (type: "resync.complete" | "resync.reset", reason?: "gap"): string =>
+			JSON.stringify({
+				type,
+				version: REALTIME_SCHEMA_VERSION,
+				seq: currentSeq,
+				...(reason ? { reason } : {}),
+				occurredAt: new Date(this.now()).toISOString(),
+			});
+
+		if (!Number.isInteger(request.since) || request.since < 0 || request.since > currentSeq || this.isGapTooOld(request.since)) {
+			connection.resyncPending = false;
+			connection.drainQueuedWhileResyncing();
+			this.sendOne(connection, marker("resync.reset", "gap"));
+
+			return;
+		}
+
+		connection.resyncPending = true;
+		const authorized = this.authorizedScopes(connection);
+		// Snapshot: a send handler may emit a new event, which belongs to the live
+		// side of the replay boundary, not to the replay itself.
+		const snapshotLength = this.replayBuffer.length;
+		for (let index = 0; index < snapshotLength; index++) {
+			const event = this.replayBuffer[index];
+			if (!event || event.seq <= request.since || !authorized.has(event.scope)) continue;
+			this.sendOne(connection, event.serialized);
+		}
+
+		this.sendOne(connection, marker("resync.complete"));
+		this.flushResyncQueue(connection);
 	}
 
 	unregister(connectionId: string): void {
@@ -115,11 +188,11 @@ export class RealtimeService {
 	}
 
 	sendToUser<E extends RealtimeEventName>(userId: string, type: E, payload: RealtimePayload<E>): void {
-		this.sendToConnections(this.registry.findConnectionsByUser(userId), type, payload);
+		this.sendToConnections(this.registry.findConnectionsByUser(userId), type, payload, `user:${userId}`);
 	}
 
 	sendToProfile<E extends RealtimeEventName>(profileId: string, type: E, payload: RealtimePayload<E>): void {
-		this.sendToConnections(this.registry.findConnectionsByProfile(profileId), type, payload);
+		this.sendToConnections(this.registry.findConnectionsByProfile(profileId), type, payload, `profile:${profileId}`);
 	}
 
 	/**
@@ -133,15 +206,15 @@ export class RealtimeService {
 		const adminIds = await usersRepository.findAdminIdsByUserIds(connections.map((connection) => connection.userId));
 		const adminConnections = connections.filter((connection) => adminIds.has(connection.userId));
 
-		this.sendToConnections(adminConnections, type, payload);
+		this.sendToConnections(adminConnections, type, payload, "admin");
 	}
 
 	sendToSession<E extends RealtimeEventName>(sessionId: string, type: E, payload: RealtimePayload<E>): void {
-		this.sendToConnections(this.registry.findConnectionsBySession(sessionId), type, payload);
+		this.sendToConnections(this.registry.findConnectionsBySession(sessionId), type, payload, `session:${sessionId}`);
 	}
 
 	broadcast<E extends RealtimeEventName>(type: E, payload: RealtimePayload<E>): void {
-		this.sendToConnections([...this.registry.getAll()], type, payload);
+		this.sendToConnections([...this.registry.getAll()], type, payload, "global");
 	}
 
 	/**
@@ -154,18 +227,22 @@ export class RealtimeService {
 		if (this.registry.count() === 0) return;
 
 		const adminConnections = [...this.registry.getAll()].filter((connection) => connection.isAdmin);
-		this.sendToConnections(adminConnections, type, payload);
+		this.sendToConnections(adminConnections, type, payload, "admin");
 	}
 
 	sendPlaybackCommand(targetSessionId: string, command: PlaybackCommand, senderProfileId?: string): boolean {
 		const connections = this.registry.findConnectionsByPlaybackSession(targetSessionId);
 		if (connections.length === 0) return false;
 
-		const message = this.serializeMessage("playback:command", {
-			sessionId: targetSessionId,
-			command,
-			senderProfileId,
-		});
+		const message = this.serializeMessage(
+			"playback:command",
+			{
+				sessionId: targetSessionId,
+				command,
+				senderProfileId,
+			},
+			`session:${targetSessionId}`,
+		);
 
 		return this.dispatch(connections, message) > 0;
 	}
@@ -189,20 +266,78 @@ export class RealtimeService {
 		}
 	}
 
-	private serializeMessage(type: string, payload: unknown): string {
+	private serializeMessage<E extends RealtimeEventName>(type: E, payload: RealtimePayload<E>, scope: RealtimeScope): string {
+		const seq = ++this.seq;
+		const at = this.now();
+		const timestamp = new Date(at).toISOString();
 		const event: RealtimeEventMessage = {
+			version: REALTIME_SCHEMA_VERSION,
 			type,
+			seq,
+			timestamp,
+			data: payload,
+			// Legacy aliases keep pre-sequencing clients working during rolling upgrades.
 			payload,
-			occurredAt: new Date().toISOString(),
+			occurredAt: timestamp,
 		};
+		const serialized = JSON.stringify(event);
+		this.replayBuffer.push({ seq, at, scope, serialized });
+		this.trimReplayBuffer();
 
-		return JSON.stringify(event);
+		return serialized;
 	}
 
-	private sendToConnections<E extends RealtimeEventName>(connections: ClientConnection[], type: E, payload: RealtimePayload<E>): void {
+	private sendToConnections<E extends RealtimeEventName>(
+		connections: ClientConnection[],
+		type: E,
+		payload: RealtimePayload<E>,
+		scope: RealtimeScope,
+	): void {
+		// Record first: an event emitted while nobody is connected is exactly
+		// what a later reconnect needs to replay.
+		const message = this.serializeMessage(type, payload, scope);
 		if (connections.length === 0) return;
 
-		this.dispatch(connections, this.serializeMessage(type, payload));
+		this.dispatch(connections, message);
+	}
+
+	private primaryScope(connection: ClientConnection): RealtimeScope {
+		return connection.profileId ? `profile:${connection.profileId}` : `user:${connection.userId}`;
+	}
+
+	/** Events sent to these scopes are safe to replay to this authenticated connection. */
+	private authorizedScopes(connection: ClientConnection): Set<RealtimeScope> {
+		const scopes = new Set<RealtimeScope>(["global", `user:${connection.userId}`]);
+		if (connection.profileId) scopes.add(`profile:${connection.profileId}`);
+		if (connection.sessionId) scopes.add(`session:${connection.sessionId}`);
+		if (connection.isAdmin) scopes.add("admin");
+
+		return scopes;
+	}
+
+	private isGapTooOld(since: number): boolean {
+		const oldest = this.replayBuffer[0]?.seq;
+		if (oldest === undefined) return since < this.seq;
+
+		return since < oldest - 1;
+	}
+
+	private trimReplayBuffer(): void {
+		const cutoff = this.now() - RESYNC_BUFFER_MAX_AGE_MS;
+		let oldest = this.replayBuffer[0];
+		while (oldest && (this.replayBuffer.length > RESYNC_BUFFER_MAX_EVENTS || oldest.at < cutoff)) {
+			this.replayBuffer.shift();
+			oldest = this.replayBuffer[0];
+		}
+	}
+
+	private flushResyncQueue(connection: ClientConnection): void {
+		// Sends can emit new events re-entrantly; keep draining so those events
+		// are delivered after the replay instead of being dropped or duplicated.
+		while (connection.pendingLiveCount > 0) {
+			for (const message of connection.drainQueuedWhileResyncing()) this.sendOne(connection, message);
+		}
+		connection.resyncPending = false;
 	}
 
 	private disconnectWhere(connections: ClientConnection[], reason: string): number {
@@ -220,22 +355,32 @@ export class RealtimeService {
 	private dispatch(connections: Iterable<ClientConnection>, message: string): number {
 		let delivered = 0;
 		for (const conn of connections) {
-			const outcome = conn.safeSend(message);
-			if (outcome === "delivered") {
-				delivered++;
-				this.totalMessagesSent++;
+			if (conn.resyncPending) {
+				conn.queueWhileResyncing(message);
 				continue;
 			}
-
-			// A dropped message stays registered: the buffer may drain. Only a closed
-			// socket (peer gone, send threw, or the drop threshold was hit) is removed.
-			if (outcome === "closed") {
-				this.logger.debug("Realtime connection closed during dispatch", { connectionId: conn.connectionId });
-				this.unregister(conn.connectionId);
-			}
+			if (this.sendOne(conn, message)) delivered++;
 		}
 
 		return delivered;
+	}
+
+	private sendOne(connection: ClientConnection, message: string): boolean {
+		const outcome = connection.safeSend(message);
+		if (outcome === "delivered") {
+			this.totalMessagesSent++;
+
+			return true;
+		}
+
+		// A dropped message stays registered: the buffer may drain. Only a closed
+		// socket (peer gone, send threw, or the drop threshold was hit) is removed.
+		if (outcome === "closed") {
+			this.logger.debug("Realtime connection closed during dispatch", { connectionId: connection.connectionId });
+			this.unregister(connection.connectionId);
+		}
+
+		return false;
 	}
 
 	private startStaleSweep(): void {

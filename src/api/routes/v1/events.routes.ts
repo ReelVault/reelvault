@@ -43,6 +43,10 @@ export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] }
 		maxPayloadLength: 16 * 1024,
 		query: t.Object({
 			profileId: t.Optional(t.String()),
+			/** Last event sequence the client saw; replay starts strictly after it. */
+			since: t.Optional(t.Numeric({ minimum: 0 })),
+			/** Scope claim, checked against the authenticated profile before any replay. */
+			scope: t.Optional(t.String()),
 		}),
 		async beforeHandle({ request, query, profile, user, cookie }) {
 			assertWebSocketRequestOrigin(request);
@@ -65,6 +69,8 @@ export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] }
 				profileId: profile?.id ?? query.profileId ?? null,
 				sessionId: session?.id ?? null,
 				isAdmin: user.role === "admin",
+				since: query.since,
+				scope: query.scope,
 			});
 		},
 		async message(ws, message) {

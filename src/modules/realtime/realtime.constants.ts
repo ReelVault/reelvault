@@ -20,3 +20,10 @@ export const STALE_SWEEP_INTERVAL_MS = 30_000;
 
 /** WebSocket close code "Try Again Later". */
 export const WS_CLOSE_TRY_AGAIN_LATER = 1013;
+
+/** WebSocket close code "Policy Violation" — used when a resync claims another scope. */
+export const WS_CLOSE_POLICY_VIOLATION = 1008;
+
+/** Bounded replay window: the newest events and nothing older than five minutes. */
+export const RESYNC_BUFFER_MAX_EVENTS = 500;
+export const RESYNC_BUFFER_MAX_AGE_MS = 5 * 60_000;

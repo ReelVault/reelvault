@@ -17,6 +17,9 @@ export class ClientConnection {
 	readonly isAdmin: boolean;
 	private readonly socket: RealtimeSocket;
 	private consecutiveDrops = 0;
+	/** While replaying, live events are queued instead of sent — see RealtimeService.resync. */
+	resyncPending = false;
+	private readonly queuedLive: string[] = [];
 	lastActiveAt: number;
 
 	constructor(input: ClientConnectionInput) {
@@ -61,6 +64,18 @@ export class ClientConnection {
 		} catch {
 			return "closed";
 		}
+	}
+
+	queueWhileResyncing(serializedMessage: string): void {
+		this.queuedLive.push(serializedMessage);
+	}
+
+	drainQueuedWhileResyncing(): string[] {
+		return this.queuedLive.splice(0);
+	}
+
+	get pendingLiveCount(): number {
+		return this.queuedLive.length;
 	}
 
 	close(code = 1000, reason = "Normal closure"): void {

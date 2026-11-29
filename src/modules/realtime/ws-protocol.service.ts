@@ -98,7 +98,14 @@ export const wsProtocol = {
 
 	onOpen(
 		ws: ProtocolSocket,
-		input: { userId: string; profileId: string | null; sessionId: string | null; isAdmin?: boolean | undefined },
+		input: {
+			userId: string;
+			profileId: string | null;
+			sessionId: string | null;
+			isAdmin?: boolean | undefined;
+			since?: number | undefined;
+			scope?: string | undefined;
+		},
 	): void {
 		const connectionId = crypto.randomUUID();
 
@@ -113,6 +120,7 @@ export const wsProtocol = {
 			sessionId: input.sessionId,
 			isAdmin: input.isAdmin,
 			socket: ws.raw,
+			...(typeof input.since === "number" ? { resync: { since: input.since, scope: input.scope } } : {}),
 		});
 	},
 

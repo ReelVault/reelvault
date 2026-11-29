@@ -1,22 +1,27 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { realtimeService } from "./realtime.service";
 import { type ProtocolSocket, wsProtocol } from "./ws-protocol.service";
 
 interface SocketDouble {
 	socket: ProtocolSocket;
 	sent: string[];
+	closes: Array<{ code: number | undefined; reason: string | undefined }>;
 }
 
 const openSockets: ProtocolSocket[] = [];
 
-function connect(): SocketDouble {
+function connect(resync?: { since: number; scope?: string }): SocketDouble {
 	const sent: string[] = [];
+	const closes: Array<{ code: number | undefined; reason: string | undefined }> = [];
 	const socket: ProtocolSocket = {
 		raw: {
-			send() {
+			send(data: string) {
+				sent.push(data);
+
 				return 1;
 			},
-			close() {
-				return undefined;
+			close(code, reason) {
+				closes.push({ code, reason });
 			},
 		},
 		send(data: string) {
@@ -24,14 +29,14 @@ function connect(): SocketDouble {
 
 			return 1;
 		},
-		close() {
-			return undefined;
+		close(code, reason) {
+			closes.push({ code, reason });
 		},
 	};
 	openSockets.push(socket);
-	wsProtocol.onOpen(socket, { userId: "user-1", profileId: "profile-1", sessionId: null });
+	wsProtocol.onOpen(socket, { userId: "user-1", profileId: "profile-1", sessionId: null, ...resync });
 
-	return { socket, sent };
+	return { socket, sent, closes };
 }
 
 afterEach(() => {
@@ -64,6 +69,24 @@ describe("wsProtocol inbound frame size", () => {
 		await wsProtocol.onMessage(socket, frame, "user-1");
 
 		expect(sent).toEqual([]);
+	});
+});
+
+describe("wsProtocol handshake resync", () => {
+	test("replays events from the handshake cursor for the authenticated profile", () => {
+		realtimeService.sendToProfile("profile-1", "notification:created", { id: "handshake-notif" });
+
+		const { sent } = connect({ since: 0, scope: "profile:profile-1" });
+		const frames = sent.map((message) => JSON.parse(message));
+		expect(frames.map((frame: { type: string }) => frame.type)).toEqual(["notification:created", "resync.complete"]);
+		expect(frames[0]).toMatchObject({ data: { id: "handshake-notif" } });
+	});
+
+	test("closes a handshake claiming another profile", () => {
+		const { sent, closes } = connect({ since: 0, scope: "profile:profile-2" });
+
+		expect(sent).toEqual([]);
+		expect(closes).toEqual([{ code: 1008, reason: "Resync scope rejected" }]);
 	});
 });
 

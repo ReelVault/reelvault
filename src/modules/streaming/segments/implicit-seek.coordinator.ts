@@ -1,3 +1,4 @@
+import type { RealtimeEventName } from "@reelvault/sdk/common";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { CooldownMap } from "@/modules/streaming/utils/cooldown.utils";
 
@@ -6,7 +7,7 @@ const IMPLICIT_SEEK_COOLDOWN_MS = 10_000;
 const MAX_TRACKED_SESSIONS = 1_000;
 
 export interface ImplicitSeekDependencies {
-	sendToSession: (sessionId: string, event: string, payload: unknown) => void;
+	sendToSession: (sessionId: string, event: RealtimeEventName, payload: unknown) => void;
 	now: () => number;
 	cooldownMs: number;
 }

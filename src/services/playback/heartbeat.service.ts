@@ -1,4 +1,4 @@
-import type { SessionLifecycleState, StreamHeartbeatResponse } from "@reelvault/sdk/common";
+import type { RealtimeEventName, SessionLifecycleState, StreamHeartbeatResponse } from "@reelvault/sdk/common";
 import type { PluginEventInput } from "@reelvault/sdk/plugin";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { defaultRequireSession } from "@/modules/streaming/contracts.utils";
@@ -27,7 +27,7 @@ interface ServiceDependencies {
 	keepAlive: (sessionId: string) => void;
 	getSessionState: (sessionId: string) => { state: SessionLifecycleState; generation: number } | undefined;
 	updatePlaybackProgress: typeof playbackProgressService.updatePlaybackProgress;
-	sendSessionEvent?: (sessionId: string, event: string, payload: unknown) => void;
+	sendSessionEvent?: (sessionId: string, event: RealtimeEventName, payload: unknown) => void;
 	recordPosition?: (sessionId: string, positionSeconds: number | undefined, paused: boolean | null) => PauseTransition | undefined;
 	publishTransition?: (event: TransitionEvent, payload: PluginEventInput<"playback.paused">) => void;
 }

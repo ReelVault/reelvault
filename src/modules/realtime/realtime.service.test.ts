@@ -27,6 +27,9 @@ function messageTypes(messages: string[]): string[] {
 	return messages.map((message) => JSON.parse(message).type);
 }
 
+const FIXED_NOW = 1_700_000_000_000;
+const FIXED_TIMESTAMP = "2023-11-14T22:13:20.000Z";
+
 let service: RealtimeService;
 
 beforeEach(() => {
@@ -185,6 +188,220 @@ describe("RealtimeService limits", () => {
 
 		expect(service.getConnectedCount()).toBe(10_000);
 		expect(rejected.closes.map((close) => close.code)).toEqual([1013]);
+	});
+});
+
+describe("RealtimeService sequenced envelopes", () => {
+	test("stamps each event with an increasing sequence and a versioned envelope", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		const conn = recordingSocket();
+		service.register({ connectionId: "conn-1", userId: "user-1", profileId: "profile-1", socket: conn.socket });
+
+		service.sendToProfile("profile-1", "notification:created", { id: "notif-1" });
+		service.broadcast("system:ping", {});
+
+		expect(conn.messages.map((message) => JSON.parse(message))).toEqual([
+			{
+				version: 1,
+				type: "notification:created",
+				seq: 1,
+				timestamp: FIXED_TIMESTAMP,
+				data: { id: "notif-1" },
+				payload: { id: "notif-1" },
+				occurredAt: FIXED_TIMESTAMP,
+			},
+			{
+				version: 1,
+				type: "system:ping",
+				seq: 2,
+				timestamp: FIXED_TIMESTAMP,
+				data: {},
+				payload: {},
+				occurredAt: FIXED_TIMESTAMP,
+			},
+		]);
+	});
+});
+
+describe("RealtimeService resync replay", () => {
+	test("replays missed events in order, once, then sends the current sequence", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		const before = recordingSocket();
+		service.register({ connectionId: "conn-1", userId: "user-1", profileId: "profile-1", socket: before.socket });
+		service.sendToProfile("profile-1", "notification:created", { id: "n1" });
+		service.sendToProfile("profile-1", "notification:created", { id: "n2" });
+		service.broadcast("system:ping", {});
+		service.unregister("conn-1");
+
+		const replay = recordingSocket();
+		service.register({
+			connectionId: "conn-2",
+			userId: "user-1",
+			profileId: "profile-1",
+			socket: replay.socket,
+			resync: { since: 0, scope: "profile:profile-1" },
+		});
+
+		expect(replay.messages.map((message) => JSON.parse(message))).toEqual([
+			{
+				version: 1,
+				type: "notification:created",
+				seq: 1,
+				timestamp: FIXED_TIMESTAMP,
+				data: { id: "n1" },
+				payload: { id: "n1" },
+				occurredAt: FIXED_TIMESTAMP,
+			},
+			{
+				version: 1,
+				type: "notification:created",
+				seq: 2,
+				timestamp: FIXED_TIMESTAMP,
+				data: { id: "n2" },
+				payload: { id: "n2" },
+				occurredAt: FIXED_TIMESTAMP,
+			},
+			{
+				version: 1,
+				type: "system:ping",
+				seq: 3,
+				timestamp: FIXED_TIMESTAMP,
+				data: {},
+				payload: {},
+				occurredAt: FIXED_TIMESTAMP,
+			},
+			{ type: "resync.complete", version: 1, seq: 3, occurredAt: FIXED_TIMESTAMP },
+		]);
+	});
+
+	test("replays only scopes the authenticated connection is authorized for", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		service.sendToProfile("profile-2", "notification:created", { id: "other-profile" });
+		service.sendToProfile("profile-1", "notification:created", { id: "own-profile" });
+
+		const replay = recordingSocket();
+		service.register({
+			connectionId: "conn-2",
+			userId: "user-1",
+			profileId: "profile-1",
+			socket: replay.socket,
+			resync: { since: 0, scope: "profile:profile-1" },
+		});
+
+		const frames = replay.messages.map((message) => JSON.parse(message));
+		expect(frames.map((frame: { type: string }) => frame.type)).toEqual(["notification:created", "resync.complete"]);
+		expect(frames[0]).toMatchObject({ seq: 2, data: { id: "own-profile" } });
+	});
+
+	test("rejects a sequence claimed for a different profile", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		const replay = recordingSocket();
+
+		service.register({
+			connectionId: "conn-cross",
+			userId: "user-1",
+			profileId: "profile-1",
+			socket: replay.socket,
+			resync: { since: 0, scope: "profile:profile-2" },
+		});
+
+		expect(replay.messages).toEqual([]);
+		expect(replay.closes).toEqual([{ code: 1008, reason: "Resync scope rejected" }]);
+		expect(service.getConnectedCount()).toBe(0);
+	});
+});
+
+describe("RealtimeService resync gaps", () => {
+	test("asks for a full refetch when the buffered gap is older than 500 events", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		for (let index = 0; index < 501; index++) service.broadcast("system:ping", {});
+
+		const replay = recordingSocket();
+		service.register({
+			connectionId: "conn-gap",
+			userId: "user-1",
+			profileId: "profile-1",
+			socket: replay.socket,
+			resync: { since: 0, scope: "profile:profile-1" },
+		});
+
+		expect(replay.messages.map((message) => JSON.parse(message))).toEqual([
+			{ type: "resync.reset", version: 1, seq: 501, reason: "gap", occurredAt: FIXED_TIMESTAMP },
+		]);
+	});
+
+	test("asks for a full refetch when the replay window has expired", () => {
+		let now = FIXED_NOW;
+		service = new RealtimeService(() => now);
+		service.broadcast("system:ping", {});
+		now += 300_001;
+		service.broadcast("system:ping", {});
+
+		const replay = recordingSocket();
+		service.register({
+			connectionId: "conn-stale",
+			userId: "user-1",
+			profileId: "profile-1",
+			socket: replay.socket,
+			resync: { since: 0, scope: "profile:profile-1" },
+		});
+
+		expect(replay.messages.map((message) => JSON.parse(message))).toEqual([
+			{ type: "resync.reset", version: 1, seq: 2, reason: "gap", occurredAt: "2023-11-14T22:18:20.001Z" },
+		]);
+	});
+});
+
+describe("RealtimeService replay boundary", () => {
+	test("delivers an event emitted during replay once, after the completion marker", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		service.sendToProfile("profile-1", "notification:created", { id: "before" });
+
+		const replay = recordingSocket();
+		const send = replay.socket.send;
+		let emitted = false;
+		replay.socket.send = (message: string) => {
+			const result = send(message);
+			if (!emitted && JSON.parse(message).type === "notification:created") {
+				emitted = true;
+				service.broadcast("system:ping", {});
+			}
+
+			return result;
+		};
+		service.register({
+			connectionId: "conn-live",
+			userId: "user-1",
+			profileId: "profile-1",
+			socket: replay.socket,
+			resync: { since: 0, scope: "profile:profile-1" },
+		});
+
+		const frames = replay.messages.map((message) => JSON.parse(message));
+		expect(frames.map((frame: { type: string; seq?: number }) => ({ type: frame.type, seq: frame.seq }))).toEqual([
+			{ type: "notification:created", seq: 1 },
+			{ type: "resync.complete", seq: 1 },
+			{ type: "system:ping", seq: 2 },
+		]);
+		expect(emitted).toBe(true);
+	});
+
+	test("sends only the completion marker when the cursor is already current", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		service.sendToProfile("profile-1", "notification:created", { id: "n1" });
+
+		const replay = recordingSocket();
+		service.register({
+			connectionId: "conn-current",
+			userId: "user-1",
+			profileId: "profile-1",
+			socket: replay.socket,
+			resync: { since: 1, scope: "profile:profile-1" },
+		});
+
+		expect(replay.messages.map((message) => JSON.parse(message))).toEqual([
+			{ type: "resync.complete", version: 1, seq: 1, occurredAt: FIXED_TIMESTAMP },
+		]);
 	});
 });
 

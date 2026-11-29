@@ -13,6 +13,23 @@ export interface ClientConnectionInput {
 	/** Resolved at the handshake so admin-only broadcasts need no per-event DB lookup. */
 	readonly isAdmin?: boolean | undefined;
 	readonly socket: RealtimeSocket;
+	readonly resync?: RealtimeResyncRequest | undefined;
+}
+
+/** Fan-out target recorded with every emitted event, used to authorize replay. */
+export type RealtimeScope = `profile:${string}` | `user:${string}` | `session:${string}` | "global" | "admin";
+
+export interface BufferedRealtimeEvent {
+	readonly seq: number;
+	readonly at: number;
+	readonly scope: RealtimeScope;
+	readonly serialized: string;
+}
+
+export interface RealtimeResyncRequest {
+	readonly since: number;
+	/** Client's scope claim; must match the scope resolved from the authenticated connection. */
+	readonly scope?: string | undefined;
 }
 
 export interface RealtimeStats {
