@@ -1,10 +1,4 @@
-import {
-	type PlaybackCommand,
-	REALTIME_SCHEMA_VERSION,
-	type RealtimeEnvelope,
-	type RealtimeEventName,
-	type RealtimePayload,
-} from "@reelvault/sdk/common";
+import { type PlaybackCommand, REALTIME_SCHEMA_VERSION, type RealtimeEventName, type RealtimePayload } from "@reelvault/sdk/common";
 import { createLogger } from "@/utils/logger.utils";
 import { RecurringTimer } from "@/utils/recurring-timer.utils";
 import { ClientConnection } from "./connection/client.connection";
@@ -20,7 +14,25 @@ import {
 	WS_CLOSE_POLICY_VIOLATION,
 	WS_CLOSE_TRY_AGAIN_LATER,
 } from "./realtime.constants";
-import type { BufferedRealtimeEvent, ClientConnectionInput, RealtimeResyncRequest, RealtimeScope, RealtimeStats } from "./realtime.types";
+import type {
+	BufferedRealtimeEvent,
+	ClientConnectionInput,
+	RealtimeResyncRequest,
+	RealtimeScope,
+	RealtimeStats,
+	RealtimeWireEvent,
+} from "./realtime.types";
+
+/**
+ * Rebuilds the pre-sequencing wire shape from the canonical compact frame. Only
+ * the `data` value is duplicated; the fixed prefix and timestamp are reused
+ * verbatim, so no second `JSON.stringify` of the payload is needed.
+ */
+function legacyEnvelope(wire: RealtimeWireEvent): string {
+	const data = wire.compact.slice(wire.dataStart, wire.dataEnd);
+
+	return `${wire.compact.slice(0, wire.dataEnd)},"payload":${data},"occurredAt":${JSON.stringify(wire.timestamp)}}`;
+}
 
 export class RealtimeService {
 	readonly serviceName = "RealtimeService";
@@ -113,7 +125,7 @@ export class RealtimeService {
 			const event = this.replayBuffer[index];
 			if (!event || event.seq <= request.since || !authorized.has(event.scope)) continue;
 			connection.lastReplayedSeq = event.seq;
-			this.sendOne(connection, event.serialized);
+			this.sendOne(connection, connection.compact ? event.wire.compact : legacyEnvelope(event.wire));
 		}
 
 		if (!connection.isResyncPending) return;
@@ -231,7 +243,7 @@ export class RealtimeService {
 		const connections = this.registry.findConnectionsByPlaybackSession(targetSessionId);
 		if (connections.length === 0) return false;
 
-		const message = this.serializeMessage(
+		const wire = this.serializeMessage(
 			"playback:command",
 			{
 				sessionId: targetSessionId,
@@ -241,7 +253,7 @@ export class RealtimeService {
 			`session:${targetSessionId}`,
 		);
 
-		return this.dispatch(connections, message) > 0;
+		return this.dispatch(connections, wire) > 0;
 	}
 
 	getStats(): RealtimeStats {
@@ -274,26 +286,36 @@ export class RealtimeService {
 		});
 	}
 
-	private serializeMessage<E extends RealtimeEventName>(type: E, payload: RealtimePayload<E>, scope: RealtimeScope): string {
+	private serializeMessage<E extends RealtimeEventName>(type: E, payload: RealtimePayload<E>, scope: RealtimeScope): RealtimeWireEvent {
 		const seq = ++this.seq;
 		const at = this.now();
 		const timestamp = new Date(at).toISOString();
-		const event: RealtimeEnvelope = {
+		// Only the canonical compact frame is serialized. The legacy aliases are
+		// rebuilt from its `data` slice for sockets that did not negotiate compact
+		// mode, so a compact client pays no duplicate-payload bytes at all.
+		const compact = JSON.stringify({
 			version: REALTIME_SCHEMA_VERSION,
 			type,
 			seq,
 			timestamp,
-			data: payload,
-			// Legacy aliases keep pre-sequencing clients working during rolling upgrades.
-			payload,
-			occurredAt: timestamp,
+			// A plugin may broadcast `undefined`; keep the envelope parseable.
+			data: payload ?? {},
+		});
+		const marker = '"data":';
+		const wire: RealtimeWireEvent = {
+			compact,
+			dataStart: compact.indexOf(marker) + marker.length,
+			dataEnd: compact.length - 1,
+			timestamp,
 		};
-		const serialized = JSON.stringify(event);
-		this.replayBuffer.push({ seq, at, scope, serialized });
-		this.replayBufferBytes += Buffer.byteLength(serialized, "utf8");
+		// Budget in legacy bytes: the cap must hold for a reconnecting legacy
+		// socket even though only the smaller compact frame is retained.
+		const bytes = Buffer.byteLength(legacyEnvelope(wire), "utf8");
+		this.replayBuffer.push({ seq, at, scope, wire, bytes });
+		this.replayBufferBytes += bytes;
 		this.trimReplayBuffer();
 
-		return serialized;
+		return wire;
 	}
 
 	private sendToConnections<E extends RealtimeEventName>(
@@ -304,10 +326,10 @@ export class RealtimeService {
 	): void {
 		// Record first: an event emitted while nobody is connected is exactly
 		// what a later reconnect needs to replay.
-		const message = this.serializeMessage(type, payload, scope);
+		const wire = this.serializeMessage(type, payload, scope);
 		if (connections.length === 0) return;
 
-		this.dispatch(connections, message);
+		this.dispatch(connections, wire);
 	}
 
 	private primaryScope(connection: ClientConnection): RealtimeScope {
@@ -341,7 +363,7 @@ export class RealtimeService {
 				(this.replayBufferBytes > RESYNC_BUFFER_MAX_BYTES && this.replayBuffer.length > 1))
 		) {
 			const removed = this.replayBuffer.shift();
-			if (removed) this.replayBufferBytes -= Buffer.byteLength(removed.serialized, "utf8");
+			if (removed) this.replayBufferBytes -= removed.bytes;
 			oldest = this.replayBuffer[0];
 		}
 	}
@@ -379,10 +401,14 @@ export class RealtimeService {
 		return closed;
 	}
 
-	/** Sends to every connection and returns how many messages were delivered. */
-	private dispatch(connections: Iterable<ClientConnection>, message: string): number {
+	/** Sends each socket the wire shape it negotiated, returns how many were delivered. */
+	private dispatch(connections: Iterable<ClientConnection>, wire: RealtimeWireEvent): number {
 		let delivered = 0;
+		// One derivation serves every legacy socket in this fan-out; the compact
+		// form is already serialized and shared by all compact sockets.
+		const legacy = legacyEnvelope(wire);
 		for (const conn of connections) {
+			const message = conn.compact ? wire.compact : legacy;
 			if (conn.resyncPending) {
 				if (!conn.queueWhileResyncing(message)) this.resetResyncQueue(conn);
 				continue;

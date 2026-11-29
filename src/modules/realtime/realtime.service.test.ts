@@ -259,6 +259,117 @@ describe("RealtimeService sequenced envelopes", () => {
 	});
 });
 
+describe("RealtimeService negotiated compact envelopes", () => {
+	test("delivers the same data and sequence in each socket's negotiated shape", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		const compact = recordingSocket();
+		const legacy = recordingSocket();
+		service.register({ connectionId: "conn-compact", userId: "user-1", compact: true, socket: compact.socket });
+		service.register({ connectionId: "conn-legacy", userId: "user-2", socket: legacy.socket });
+
+		service.broadcast("notification:created", { id: "n1" });
+
+		expect(compact.messages.map((message) => JSON.parse(message))).toEqual([
+			{ version: 1, type: "notification:created", seq: 1, timestamp: FIXED_TIMESTAMP, data: { id: "n1" } },
+		]);
+		expect(legacy.messages.map((message) => JSON.parse(message))).toEqual([
+			{
+				version: 1,
+				type: "notification:created",
+				seq: 1,
+				timestamp: FIXED_TIMESTAMP,
+				data: { id: "n1" },
+				payload: { id: "n1" },
+				occurredAt: FIXED_TIMESTAMP,
+			},
+		]);
+	});
+
+	test("replays the shared buffer to both shapes in sequence order", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		service.sendToProfile("profile-1", "notification:created", { id: "n1" });
+		service.sendToProfile("profile-1", "notification:created", { id: "n2" });
+
+		const compact = recordingSocket();
+		service.register({
+			connectionId: "conn-compact-replay",
+			userId: "user-1",
+			profileId: "profile-1",
+			compact: true,
+			socket: compact.socket,
+			resync: { since: 0, scope: "profile:profile-1" },
+		});
+		const legacy = recordingSocket();
+		service.register({
+			connectionId: "conn-legacy-replay",
+			userId: "user-2",
+			profileId: "profile-1",
+			socket: legacy.socket,
+			resync: { since: 0, scope: "profile:profile-1" },
+		});
+
+		expect(compact.messages.map((message) => JSON.parse(message))).toEqual([
+			{ version: 1, type: "notification:created", seq: 1, timestamp: FIXED_TIMESTAMP, data: { id: "n1" } },
+			{ version: 1, type: "notification:created", seq: 2, timestamp: FIXED_TIMESTAMP, data: { id: "n2" } },
+			{ type: "resync.complete", version: 1, seq: 2, occurredAt: FIXED_TIMESTAMP },
+		]);
+		expect(legacy.messages.map((message) => JSON.parse(message))).toEqual([
+			{
+				version: 1,
+				type: "notification:created",
+				seq: 1,
+				timestamp: FIXED_TIMESTAMP,
+				data: { id: "n1" },
+				payload: { id: "n1" },
+				occurredAt: FIXED_TIMESTAMP,
+			},
+			{
+				version: 1,
+				type: "notification:created",
+				seq: 2,
+				timestamp: FIXED_TIMESTAMP,
+				data: { id: "n2" },
+				payload: { id: "n2" },
+				occurredAt: FIXED_TIMESTAMP,
+			},
+			{ type: "resync.complete", version: 1, seq: 2, occurredAt: FIXED_TIMESTAMP },
+		]);
+	});
+
+	test("holds a live frame in the negotiating socket's own shape until replay completes", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		service.sendToProfile("profile-1", "notification:created", { id: "before" });
+		const compact = recordingSocket();
+		const originalSend = compact.socket.send;
+		let emitted = false;
+		compact.socket.send = (message: string) => {
+			const result = originalSend(message);
+			if (!emitted && JSON.parse(message).type === "notification:created") {
+				emitted = true;
+				service.broadcast("system:ping", {});
+			}
+
+			return result;
+		};
+
+		service.register({
+			connectionId: "conn-compact-live",
+			userId: "user-1",
+			profileId: "profile-1",
+			compact: true,
+			socket: compact.socket,
+			resync: { since: 0, scope: "profile:profile-1" },
+		});
+
+		expect(compact.messages.map((message) => JSON.parse(message))).toEqual([
+			{ version: 1, type: "notification:created", seq: 1, timestamp: FIXED_TIMESTAMP, data: { id: "before" } },
+			{ type: "resync.complete", version: 1, seq: 1, occurredAt: FIXED_TIMESTAMP },
+			{ version: 1, type: "system:ping", seq: 2, timestamp: FIXED_TIMESTAMP, data: {} },
+		]);
+		expect(emitted).toBe(true);
+	});
+});
+
 describe("RealtimeService resync replay", () => {
 	test("replays missed events in order, once, then sends the current sequence", () => {
 		service = new RealtimeService(() => FIXED_NOW);

@@ -103,6 +103,7 @@ export const wsProtocol = {
 			profileId: string | null;
 			sessionId: string | null;
 			isAdmin?: boolean | undefined;
+			compact?: boolean | undefined;
 			since?: number | undefined;
 			scope?: string | undefined;
 		},
@@ -119,6 +120,7 @@ export const wsProtocol = {
 			// are delivered via the HLS session ID registered through subscribe_session.
 			sessionId: input.sessionId,
 			isAdmin: input.isAdmin,
+			compact: input.compact,
 			socket: ws.raw,
 			...(typeof input.since === "number" ? { resync: { since: input.since, scope: input.scope } } : {}),
 		});

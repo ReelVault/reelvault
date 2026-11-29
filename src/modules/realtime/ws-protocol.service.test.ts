@@ -10,7 +10,7 @@ interface SocketDouble {
 
 const openSockets: ProtocolSocket[] = [];
 
-function connect(resync?: { since: number; scope?: string }): SocketDouble {
+function connect(resync?: { since: number; scope?: string }, compact = false): SocketDouble {
 	const sent: string[] = [];
 	const closes: Array<{ code: number | undefined; reason: string | undefined }> = [];
 	const socket: ProtocolSocket = {
@@ -34,7 +34,7 @@ function connect(resync?: { since: number; scope?: string }): SocketDouble {
 		},
 	};
 	openSockets.push(socket);
-	wsProtocol.onOpen(socket, { userId: "user-1", profileId: "profile-1", sessionId: null, ...resync });
+	wsProtocol.onOpen(socket, { userId: "user-1", profileId: "profile-1", sessionId: null, compact, ...resync });
 
 	return { socket, sent, closes };
 }
@@ -80,6 +80,16 @@ describe("wsProtocol handshake resync", () => {
 		const frames = sent.map((message) => JSON.parse(message));
 		expect(frames.map((frame: { type: string }) => frame.type)).toEqual(["notification:created", "resync.complete"]);
 		expect(frames[0]).toMatchObject({ data: { id: "handshake-notif" } });
+	});
+
+	test("replays in the compact shape when the handshake negotiates it", () => {
+		realtimeService.sendToProfile("profile-1", "notification:created", { id: "compact-handshake" });
+
+		const { sent } = connect({ since: 0, scope: "profile:profile-1" }, true);
+		const frames = sent.map((message) => JSON.parse(message)) as Array<Record<string, unknown>>;
+		const event = frames.at(-2);
+		expect(Object.keys(event ?? {}).toSorted()).toEqual(["data", "seq", "timestamp", "type", "version"]);
+		expect(event?.data).toEqual({ id: "compact-handshake" });
 	});
 
 	test("closes a handshake claiming another profile", () => {

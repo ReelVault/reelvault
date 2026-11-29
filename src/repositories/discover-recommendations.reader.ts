@@ -356,12 +356,6 @@ interface RawFeatureStatRow {
 	df: number;
 }
 
-interface RawKeywordGenreRow {
-	keywordId: string;
-	genreId: string;
-	n: number;
-}
-
 /** The census stats of the current snapshot; callers that cache derived data should use `findRecommendationCensus`. */
 export function findRecommendationFeatureStats(): RecommendationFeatureStats {
 	return findRecommendationCensus().stats;
@@ -513,17 +507,23 @@ function readRecommendationFeatureStats(): RecommendationFeatureStats {
 			FROM ${schema.metadataRatings}
 			WHERE ${schema.metadataRatings.votes} > 0 AND ${schema.metadataRatings.maxValue} > 0
 		`);
-	// Both junction PKs make (keyword, metadata) and (genre, metadata) unique,
-	// so a plain count is the same per keyword×genre pair and avoids a temp
-	// B-tree that deduplicated every joined row.
-	const keywordGenreRows = client.all<RawKeywordGenreRow>(sql`
-			SELECT ${schema.metadataKeywords.keywordId} AS keywordId,
-				${schema.metadataGenres.genreId} AS genreId,
-				COUNT(*) AS n
-			FROM ${schema.metadataKeywords}
-			INNER JOIN ${schema.metadataGenres} ON ${schema.metadataGenres.metadataId} = ${schema.metadataKeywords.metadataId}
-			GROUP BY ${schema.metadataKeywords.keywordId}, ${schema.metadataGenres.genreId}
-		`);
+	// The genre junction is small enough to hold in memory. Streaming the larger
+	// keyword junction and counting each (keyword, genre) pair in a map avoids the
+	// temp B-tree that GROUP BY builds over the 59k joined rows in SQL. Both
+	// junction PKs make (keyword, metadata) and (genre, metadata) unique, so a
+	// plain increment is the same per pair.
+	const genreIdsByMetadata = new Map<string, string[]>();
+	for (const row of client
+		.select({ metadataId: schema.metadataGenres.metadataId, genreId: schema.metadataGenres.genreId })
+		.from(schema.metadataGenres)
+		.all()) {
+		let ids = genreIdsByMetadata.get(row.metadataId);
+		if (ids === undefined) {
+			ids = [];
+			genreIdsByMetadata.set(row.metadataId, ids);
+		}
+		ids.push(row.genreId);
+	}
 	const documentFrequency = new Map<string, number>();
 	for (const row of rows) {
 		if (row.df <= 0) continue;
@@ -532,13 +532,19 @@ function readRecommendationFeatureStats(): RecommendationFeatureStats {
 	}
 
 	const genresByKeyword = new Map<string, Map<string, number>>();
-	for (const row of keywordGenreRows) {
+	for (const row of client
+		.select({ metadataId: schema.metadataKeywords.metadataId, keywordId: schema.metadataKeywords.keywordId })
+		.from(schema.metadataKeywords)
+		.all()) {
+		const genreIds = genreIdsByMetadata.get(row.metadataId);
+		if (genreIds === undefined) continue;
+
 		let counts = genresByKeyword.get(row.keywordId);
 		if (!counts) {
 			counts = new Map();
 			genresByKeyword.set(row.keywordId, counts);
 		}
-		counts.set(row.genreId, row.n);
+		for (const genreId of genreIds) counts.set(genreId, (counts.get(genreId) ?? 0) + 1);
 	}
 	const keywordConcentration = new Map<string, number>();
 	for (const [keywordId, counts] of genresByKeyword) {

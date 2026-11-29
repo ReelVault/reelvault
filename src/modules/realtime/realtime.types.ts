@@ -12,6 +12,8 @@ export interface ClientConnectionInput {
 	readonly sessionId?: string | null | undefined;
 	/** Resolved at the handshake so admin-only broadcasts need no per-event DB lookup. */
 	readonly isAdmin?: boolean | undefined;
+	/** Negotiated at the handshake with `?compact=1`; legacy sockets keep both aliases. */
+	readonly compact?: boolean | undefined;
 	readonly socket: RealtimeSocket;
 	readonly resync?: RealtimeResyncRequest | undefined;
 }
@@ -19,11 +21,27 @@ export interface ClientConnectionInput {
 /** Fan-out target recorded with every emitted event, used to authorize replay. */
 export type RealtimeScope = `profile:${string}` | `user:${string}` | `session:${string}` | "global" | "admin";
 
+/**
+ * One event's wire forms. The compact form is canonical and the only one kept in
+ * the replay buffer; the legacy form is rebuilt from the `data` slice when a
+ * socket that did not negotiate compact mode is served.
+ */
+export interface RealtimeWireEvent {
+	readonly compact: string;
+	/** Start of the `data` value inside `compact`. */
+	readonly dataStart: number;
+	/** End of the `data` value inside `compact` (the closing brace follows it). */
+	readonly dataEnd: number;
+	readonly timestamp: string;
+}
+
 export interface BufferedRealtimeEvent {
 	readonly seq: number;
 	readonly at: number;
 	readonly scope: RealtimeScope;
-	readonly serialized: string;
+	readonly wire: RealtimeWireEvent;
+	/** Legacy wire bytes — the worst case, so replay caps stay socket-independent. */
+	readonly bytes: number;
 }
 
 export interface RealtimeResyncRequest {

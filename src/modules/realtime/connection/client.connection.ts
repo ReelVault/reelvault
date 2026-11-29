@@ -19,6 +19,8 @@ export class ClientConnection {
 	readonly sessionId: string | null;
 	/** True when the handshake user had the admin role; set once, re-resolved on reconnect. */
 	readonly isAdmin: boolean;
+	/** True when the socket negotiated the compact envelope at the handshake. */
+	readonly compact: boolean;
 	private readonly socket: RealtimeSocket;
 	private consecutiveDrops = 0;
 	/** While replaying, live events are queued instead of sent — see RealtimeService.resync. */
@@ -35,6 +37,7 @@ export class ClientConnection {
 		this.profileId = input.profileId ?? null;
 		this.sessionId = input.sessionId ?? null;
 		this.isAdmin = input.isAdmin === true;
+		this.compact = input.compact === true;
 		this.socket = input.socket;
 		this.lastActiveAt = Date.now();
 	}

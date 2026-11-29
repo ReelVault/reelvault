@@ -11,6 +11,7 @@ import {
 	type MetadataRepositoryFilters,
 	metadataQueryMap,
 } from "@/repositories/metadata-filters.utils";
+import { coerceBoolean } from "@/utils/type.utils";
 import { applyGenreMode } from "./queries.reader";
 
 /** Facets the metadata catalog can count. The first six are the defaults of `GET /v1/metadata/facets`. */
@@ -71,10 +72,17 @@ function toFacetResult(rows: readonly FacetRow[]): FacetResult {
 	return result;
 }
 
-function whereForFacet(filters: MetadataRepositoryFilters, name: MetadataFacetName): SQL | undefined {
+function whereForFacet(filters: MetadataRepositoryFilters, name: MetadataFacetName, streamJoin = false): SQL | undefined {
 	const remaining: MetadataRepositoryFilters = { ...filters };
 	for (const key of FACET_OWN_FILTERS[name]) {
 		Reflect.deleteProperty(remaining, key);
+	}
+	// A stream facet reaches metadata through media_files, so "has a file" is
+	// already guaranteed by the join. Dropping the denormalized presence flag
+	// lets the query start from the stream index instead of walking metadata.
+	if (streamJoin) {
+		if (coerceBoolean(remaining.hasMediaFiles)) Reflect.deleteProperty(remaining, "hasMediaFiles");
+		if (coerceBoolean(remaining.available)) Reflect.deleteProperty(remaining, "available");
 	}
 
 	return buildWhereConditions(applyGenreMode(remaining), metadataQueryMap.filters);
@@ -157,16 +165,29 @@ async function streamFacet(
 	where: SQL | undefined,
 	nonEmptyColumn?: SQLiteColumn,
 ): Promise<FacetResult> {
-	const conditions = [where];
+	const conditions: Array<SQL | undefined> = [];
 	if (nonEmptyColumn) conditions.push(isNotNull(nonEmptyColumn), ne(nonEmptyColumn, ""));
 
-	const rows = await databaseFactory
-		.getClient()
+	const client = databaseFactory.getClient();
+	if (where === undefined) {
+		// No title predicate: media_files.metadata_id is the same unique title
+		// id and every row has a file, so the metadata join only adds a scan.
+		const rows = await client
+			.select({ value, count: sql<number>`count(distinct ${schema.mediaFiles.metadataId})` })
+			.from(table)
+			.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, table.mediaFileId))
+			.where(and(...conditions))
+			.groupBy(value);
+
+		return toFacetResult(rows);
+	}
+
+	const rows = await client
 		.select({ value, count: sql<number>`count(distinct ${schema.metadata.id})` })
 		.from(table)
 		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, table.mediaFileId))
 		.innerJoin(schema.metadata, eq(schema.metadata.id, schema.mediaFiles.metadataId))
-		.where(and(...conditions))
+		.where(and(where, ...conditions))
 		.groupBy(value);
 
 	return toFacetResult(rows);
@@ -239,7 +260,8 @@ async function readFacet(
 	filters: MetadataRepositoryFilters,
 	viewerProfileId: string | undefined,
 ): Promise<FacetResult> {
-	const where = whereForFacet(filters, name);
+	const streamJoin = name === "resolution" || name === "subtitleLanguage" || name === "audioLanguage";
+	const where = whereForFacet(filters, name, streamJoin);
 
 	switch (name) {
 		case "genre":
