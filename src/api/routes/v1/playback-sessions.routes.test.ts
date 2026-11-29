@@ -1,13 +1,16 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { segmentService } from "@/modules/streaming/segments/segment.service";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
+import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { insertMediaMarkers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 
 const { playbackSessionsRoutes } = await import("./playback-sessions.routes");
@@ -27,6 +30,7 @@ afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
 	for (const unregister of unregisterPolicies.splice(0)) unregister();
 	profilesRepository.invalidateCached("profile-1");
+	systemSettingsStore.clearRuntimeValues();
 });
 
 test("playlist is refused when the stream-access policy denies the session's media", async () => {
@@ -90,6 +94,31 @@ test("serves the init segment with the mp4 content type", async () => {
 	expect(response.status).toBe(200);
 	expect(response.headers.get("Content-Type")).toBe("video/mp4");
 	expect(await response.text()).toBe("init-bytes");
+});
+
+test("the playback view response carries segment modes and decisions", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-with-intro.mkv");
+	await insertMediaMarkers(client(), {
+		id: "marker-intro",
+		mediaFileId,
+		type: "intro",
+		startSeconds: 0,
+		endSeconds: 30,
+		source: "manual",
+	});
+	systemSettingsStore.setRuntimeValue("markers.segmentMode.intro", "ask");
+
+	const response = await app.handle(
+		new Request(`http://localhost/playback-sessions/view/${mediaFileId}`, {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { segmentModes: Record<string, string>; segments: Array<Record<string, unknown>> };
+	expect(body.segmentModes.intro).toBe("ask");
+	expect(body.segments).toEqual([{ markerId: "marker-intro", type: "intro", mode: "ask", autoSkip: false, offer: true }]);
 });
 
 test("playback session creation rejects a missing idempotency key", async () => {

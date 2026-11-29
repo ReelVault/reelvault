@@ -4,6 +4,7 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/ffmpeg.capabilities";
 import { assertFFMpegAvailable } from "@/integrations/ffmpeg/ffmpeg.environment";
 import type { NetworkQualityProfile } from "@/modules/streaming/decisions/quality-profile.resolver";
+import { resolveSegmentModes, type SegmentModes } from "@/modules/streaming/decisions/segment-decision.resolver";
 import { type PlaybackSelection, resolveSessionSelection } from "@/modules/streaming/decisions/session-selection.resolver";
 import { resolveSoftwareTranscodeLimit, usesSoftwareVideoEncode } from "@/modules/streaming/ffmpeg/software-fallback.policy";
 import type { SessionAccessInfo } from "@/modules/streaming/runtime/session-state/session.store";
@@ -27,6 +28,8 @@ import { type PlaybackSessionStartedEvent, publishSessionStarted } from "./sessi
 import { findSameTitleSession } from "./session-reclaim.resolver";
 import { assertSafeId, parseCapabilities, toPlaybackSessionInput } from "./session-request.mapper";
 import { isAdminTerminationReason, resolveSessionAccess } from "./stream-access.guard";
+
+type SessionWithSegmentModes = PlaybackSession & { segmentModes: SegmentModes };
 
 export interface SessionLifecycleRuntime {
 	isProfileTerminatedRecently(profileId: string, mediaFileId: string, windowMs?: number): { reason: string } | null;
@@ -70,7 +73,7 @@ export class SessionLifecycleService {
 	readonly serviceName = "SessionLifecycleService";
 	readonly logger = createLogger("SessionLifecycleService");
 
-	private readonly playbackSessionIdempotency = new PlaybackSessionIdempotencyRegistry<PlaybackSession>();
+	private readonly playbackSessionIdempotency = new PlaybackSessionIdempotencyRegistry<SessionWithSegmentModes>();
 	private readonly creationGuard = new SessionCreationGuard();
 	private readonly dependencies: ServiceDependencies;
 
@@ -84,7 +87,7 @@ export class SessionLifecycleService {
 		idempotencyKey: string,
 		userId?: string,
 		network?: NetworkQualityProfile,
-	): Promise<PlaybackSession> {
+	): Promise<SessionWithSegmentModes> {
 		if (!profileId)
 			throw new DomainError("unauthorized", "An active profile is required to create a streaming session", {
 				code: "auth.profile_required",
@@ -181,7 +184,7 @@ export class SessionLifecycleService {
 		capabilitiesQuery: PlaybackSessionInput,
 		profileId: string,
 		userId?: string,
-	): Promise<PlaybackSession> {
+	): Promise<SessionWithSegmentModes> {
 		return await runSafely(this, "createPlaybackSession", async () => {
 			const { runtime } = this.dependencies;
 			this.dependencies.assertEnvironment();
@@ -240,9 +243,9 @@ export class SessionLifecycleService {
 		profileId: string;
 		userId: string | undefined;
 		selected: Awaited<ReturnType<SessionLifecycleService["selectPlayback"]>>;
-	}): Promise<PlaybackSession> {
+	}): Promise<SessionWithSegmentModes> {
 		const { runtime, publisher } = this.dependencies;
-		const { file, decision, videoCodec, audioStream, subtitle, playbackPreferences } = selected;
+		const { file, decision, videoCodec, audioStream, subtitle, playbackPreferences, segmentModes } = selected;
 		await this.reserveSlot(sessionId, profileId, file.id, userId);
 
 		let createdOperationId: string | undefined;
@@ -291,6 +294,7 @@ export class SessionLifecycleService {
 				mode: decision.mode,
 				sessionId,
 				reasons: decision.reasons ?? { video: { code: "unknown" }, audio: { code: "unknown" } },
+				segmentModes,
 				audioStreamIndex: audioStream?.index ?? null,
 				...subtitleFields(subtitle, playbackPreferences),
 				heartbeatIntervalMs: serverConstants.stream.heartbeatIntervalMs,
@@ -307,6 +311,7 @@ export class SessionLifecycleService {
 	/** Loads the file and the viewer's saved state, then picks the decision, codecs and tracks to play with. */
 	private async selectPlayback(fileId: string, profileId: string, capabilitiesQuery: PlaybackSessionInput) {
 		const preferences = await profilePreferencesRepository.getEffective({ profileId });
+		const segmentModes = resolveSegmentModes(preferences);
 		const thresholdSeconds = preferences.continueWatchingMinutes * 60;
 		const sessionData = await mediaRepository.findPlaybackSessionData(fileId, profileId, thresholdSeconds);
 		assertFound(sessionData, "MediaFile", fileId);
@@ -326,6 +331,7 @@ export class SessionLifecycleService {
 
 		return {
 			file,
+			segmentModes,
 			...resolveSessionSelection({
 				file,
 				preferences,

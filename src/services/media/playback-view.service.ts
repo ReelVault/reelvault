@@ -1,5 +1,6 @@
 import type { PlaybackViewResponse } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
+import { decideSegments, type SegmentDecision, type SegmentModes } from "@/modules/streaming/decisions/segment-decision.resolver";
 import { toPublicSubtitle } from "@/modules/subtitles/subtitle.mapper";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
 import { mediaFileActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
@@ -14,7 +15,11 @@ export const playbackViewService = {
 	serviceName: "PlaybackViewService",
 	logger: createLogger("PlaybackViewService"),
 
-	async getPlaybackView(mediaFileId: string, profileId?: string, actionContext?: ResourceActionContext): Promise<PlaybackViewResponse> {
+	async getPlaybackView(
+		mediaFileId: string,
+		profileId?: string,
+		actionContext?: ResourceActionContext,
+	): Promise<PlaybackViewResponse & { segments: SegmentDecision[]; segmentModes: SegmentModes }> {
 		return await runSafely(playbackViewService, "getPlaybackView", async () => {
 			assertProfileId(profileId);
 			// One statement carries the file, its relation graph, its markers, the
@@ -49,12 +54,16 @@ export const playbackViewService = {
 				mediaFile.duration,
 			);
 
+			const segmentDecision = decideSegments(markers, preferences);
+
 			return withActions(
 				{
 					mediaFile,
 					metadata,
 					episode: episode ?? null,
 					markers,
+					segments: segmentDecision.segments,
+					segmentModes: segmentDecision.modes,
 					subtitles,
 					progress,
 					nextEpisode,

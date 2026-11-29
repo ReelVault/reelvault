@@ -75,6 +75,26 @@ export const libraryConfig = {
 		get recapKeywords() {
 			return systemSettingsStore.get("markers.recapKeywords");
 		},
+		segmentMode: {
+			get intro() {
+				return systemSettingsStore.get("markers.segmentMode.intro");
+			},
+			get credits() {
+				return systemSettingsStore.get("markers.segmentMode.credits");
+			},
+			get recap() {
+				return systemSettingsStore.get("markers.segmentMode.recap");
+			},
+			get preview() {
+				return systemSettingsStore.get("markers.segmentMode.preview");
+			},
+			get chapter() {
+				return systemSettingsStore.get("markers.segmentMode.chapter");
+			},
+			get highlight() {
+				return systemSettingsStore.get("markers.segmentMode.highlight");
+			},
+		},
 	},
 
 	/** Collections Configuration */

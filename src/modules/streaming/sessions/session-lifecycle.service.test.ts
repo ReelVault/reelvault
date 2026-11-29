@@ -1,6 +1,7 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import type { CreatePlaybackSession } from "@reelvault/sdk/common";
 import { eq } from "drizzle-orm";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { SOFTWARE_HWACCEL } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
@@ -23,6 +24,8 @@ afterAll(() => {
 });
 
 const db = useTestDatabase();
+
+afterEach(() => systemSettingsStore.clearRuntimeValues());
 
 async function seedViewer(): Promise<void> {
 	const client = db.client();
@@ -171,6 +174,17 @@ describe("session lifecycle service", () => {
 		expect(calls.setOperations).toEqual([session.operationId]);
 		expect(calls.published).toHaveLength(1);
 		expect(calls.published[0]).toMatchObject({ sessionId: session.sessionId, mediaFileId, mode: session.mode });
+	});
+
+	test("reports the resolved segment modes on the created session", async () => {
+		await seedViewer();
+		const mediaFileId = await seedMovieFile();
+		systemSettingsStore.setRuntimeValue("markers.segmentMode.preview", "never");
+
+		const { service } = createService();
+		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-segments", "user-1");
+
+		expect(session.segmentModes).toMatchObject({ intro: "ask", preview: "never" });
 	});
 
 	test("remuxes a source under the client's bitrate cap and reports the source bitrate for the session", async () => {

@@ -1,9 +1,11 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { insertSeriesEpisode } from "../../../tests/helpers/media.fixture";
 import {
 	insertMediaFiles,
+	insertMediaMarkers,
 	insertPlaybackProgress,
 	insertProfiles,
 	insertUsers,
@@ -19,6 +21,8 @@ beforeEach(async () => {
 	await insertUsers(db.client(), { id: "user-1", name: "Ada", email: "ada@example.test", emailVerified: true });
 	await insertProfiles(db.client(), { id: "profile-1", userId: "user-1", name: "Main" });
 });
+
+afterEach(() => systemSettingsStore.clearRuntimeValues());
 
 describe("playback view service", () => {
 	test("returns the saved episode position in the playback view progress contract", async () => {
@@ -126,6 +130,35 @@ describe("playback view service", () => {
 			seriesTitle: "Show",
 			year: 2020,
 		});
+	});
+});
+
+describe("playback view service: segment decisions", () => {
+	test("exposes the resolved segment modes and per-marker decisions", async () => {
+		const { episodeId } = await insertSeriesEpisode(db.client(), null);
+		const mediaFile = (await selectMediaFiles(db.client())).find((row) => row.episodeId === episodeId);
+		if (!mediaFile) throw new Error("Expected the seeded episode's media file");
+		await insertMediaMarkers(db.client(), {
+			id: "marker-intro",
+			mediaFileId: mediaFile.id,
+			type: "intro",
+			startSeconds: 0,
+			endSeconds: 30,
+			source: "manual",
+		});
+		systemSettingsStore.setRuntimeValue("markers.segmentMode.intro", "ask");
+
+		const view = await playbackViewService.getPlaybackView(mediaFile.id, "profile-1");
+
+		expect(view.segmentModes).toMatchObject({
+			intro: "ask",
+			credits: "ask",
+			recap: "ask",
+			preview: "ask",
+			chapter: "ask",
+			highlight: "ask",
+		});
+		expect(view.segments).toEqual([{ markerId: "marker-intro", type: "intro", mode: "ask", autoSkip: false, offer: true }]);
 	});
 });
 
