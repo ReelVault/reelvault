@@ -1040,6 +1040,8 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Faceted counts for the catalog** — `GET /v1/metadata/facets` returns genre, decade, library, watched, rating and poster counts (plus optional year, type and status) for the supplied list filters. Every facet ignores its own filter, so selecting a value keeps the other buckets available, and watch and rating counts use only the active profile.
 - **Redacted diagnostic bundle** — administrators can download `GET /admin/diagnostics` as a zip containing build and redacted environment details, hardware and resource state, FFmpeg capabilities, active stream and job counts, a bounded log tail and recent errors, plus a README and manifest with entry counts. Secrets, tokens, cookies and home paths are replaced with placeholders, and the database and media files are never included.
 - **Discover stays responsive after library changes** — recommendation data is now rebuilt in the background, so Discover serves the previous results immediately and catches up shortly after. Updates that only change images no longer trigger a rebuild.
+- **Content rating and comparable user ratings** — titles keep a content/advisory rating and user ratings a 0–10 value. Both are exposed on titles, rating lists and playback progress, and can be written through the plugin metadata-write capability.
+- **Upcoming and random discovery** — Discover offers a calendar of upcoming releases and a random movie, show or episode pick, with type and library filters.
 - **Batch watch status** — `GET /me/watch-statuses?ids=…` tells, for up to 500 titles at once, whether the active profile has watched, started or not started each one, with how far along a started title is. A series counts as watched only when every episode is watched.
 - **Media-file list filters** — file lists now support free-text search, availability and default flags, inclusive size, duration, bitrate and add-date ranges, container format, resolution, HDR type, video/audio codecs and audio/subtitle language, plus sorting by duration, bitrate and resolution.
 - **Validated plugin manifest v2 fields** — plugins may declare `apiVersion`, `isolation`, permission requests with reasons, outbound hosts, quotas, a checksum and a signature; malformed or unsupported declarations are refused when a package is checked, installed or loaded.
@@ -1062,6 +1064,10 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Quality profiles and downgrade reasons** — playback decisions select a LAN or WAN quality profile and report a dedicated reason when a bitrate cap forces a lower quality.
 - **Specials and Next Up rules** — a profile can keep specials apart, in season zero or hidden, and exclude series from Next Up, cap how far back it looks, or mark a series as being rewatched.
 - **Per-series episode ordering** — a series can be ordered by air date, DVD numbering, absolute numbering or a manual episode list, and that order is used by episode lists, Continue Watching and up-next suggestions.
+- **Audio-description and subtitle flags** — subtitle and stream projections expose probed audio-description and subtitle flags, so clients can label described and subtitle tracks without inferring them from codec metadata.
+- **Video color range** — media files store and expose each video stream's color range, including in playback diagnostics.
+- **Subtitle delay per file and series** — a saved subtitle delay can be set for one media file or for a whole series and is carried into the playback view and newly created sessions.
+- **Up-next queue, session position, neighbors and series progress** — playback exposes the server's up-next queue, the current session's position in that queue, the previous and next episode of a played episode, and a series progress summary.
 
 #### Watchlist & history
 
@@ -1080,11 +1086,15 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Orphan sidecar management** — orphan NFO, subtitle and artwork sidecars can be listed, exported, moved into a library folder or deleted, with moves confined to active library roots.
 - **Sidecar rebuild and save** — managed NFO documents can be rebuilt for a library or selected titles, or saved for one title on demand, with a dry run, `.bak` backups and a no-overwrite mode.
 - **Incremental scans and scan summaries** — scans can run in an incremental mode that reports analyzed, changed, skipped and failed files, and scan operations persist their phase and counters.
+- **Metadata and media write host capabilities** — plugins declaring `metadataWrite` or `mediaWrite` can update titles, ratings, tags and watch state and relocate media files, with host-enforced capability consent and audit context.
+- **Offsite backup targets** — administrators can configure backup targets that replicate backups offsite; stored secrets are never returned by the target listing.
+- **Server-owned actions on DTOs** — catalog and admin responses carry per-object allowed/reason action decisions, so clients can render only the actions a viewer may take.
 
 #### Downloads
 
 - **Automatic download cleanup** — watched downloads can be deleted after a configured delay, with a preview of the affected items; pinned downloads are kept.
 - **Smart series downloads** — a server-owned planner queues the first unwatched episodes of a series in order with progress reporting.
+- **Paged and bulk download jobs** — download job lists are paged and filterable, and jobs can be cancelled, deleted or retried in bulk.
 
 #### Notifications
 
