@@ -145,6 +145,9 @@ export const streamingConfig = {
 		get autoOnRefresh() {
 			return systemSettingsStore.get("trickplay.autoOnRefresh");
 		},
+		get storageMode() {
+			return systemSettingsStore.get("trickplay.storageMode");
+		},
 		get intervalSeconds() {
 			return systemSettingsStore.get("trickplay.intervalSeconds");
 		},

@@ -120,9 +120,10 @@ So an incremental scan of three discovered files with two changed ones reports
 - There is exactly **one unreleased migration folder**. Until the release is tagged, delete and
   regenerate that same folder for every further schema change. A tagged migration is frozen; the
   next schema change starts a new `<next-version>_release` folder.
-- The current 1.4.0 folder (`20261129010445_1.4.0_release`) creates `download_pins` and
+- The current 1.4.0 folder (`20261130164340_1.4.0_release`) creates `download_pins` and
   `playback_events` (with its indexes and a partial unique index on terminal events), adds
-  `metadata.has_poster` and `metadata.rating_value`, `profiles.kids`, and the
+  `metadata.has_poster` and `metadata.rating_value`, `profiles.kids`, the nullable
+  `trickplay_storage_mode` on `libraries` and `library_paths`, and the
   `worker_operations` scan counters (`scan_phase`, `total_files`, `analyzed_files`,
   `changed_files`, `skipped_files`, `failed_files`), the partial unique index
   `history_profile_media_day_uidx` on `watched_history`, plus the query indexes. The

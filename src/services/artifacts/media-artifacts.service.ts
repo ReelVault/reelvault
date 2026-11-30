@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { dirname } from "node:path";
 import { type PlaybackArtifact, type PlaybackArtifactKind, type PlaybackArtifactWrite, playbackArtifactKinds } from "@reelvault/sdk/common";
 import type { ArtifactCreationCandidate } from "@reelvault/sdk/plugin";
 import { file } from "bun";
@@ -6,6 +6,7 @@ import { serverConfig } from "@/config/server/server.config";
 import type { InferTable } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { createLocalStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
+import { isSidecarStorageKey, resolveArtifactPath } from "@/modules/trickplay/trickplay-storage.utils";
 import { contentByteSize, writeFileWithRollback } from "@/plugins/shared/plugin.file-record.utils";
 import { mediaArtifactsRepository } from "@/repositories/media-artifacts.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
@@ -18,6 +19,7 @@ import { deleteFile, getFileStats } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { MemoryCache } from "@/utils/memory.cache";
 import { mapConcurrent } from "@/utils/promise.utils";
+import { suppressWatcherPath } from "@/utils/watcher-write-suppression.utils";
 
 type MediaArtifactRow = InferTable<"mediaArtifacts">;
 
@@ -40,6 +42,17 @@ function assertValidArtifactCandidate(original: ArtifactCreationCandidate, candi
  */
 export interface ArtifactWriteOptions {
 	assertWithinQuota?: ((ownerId: string, bytesAfterWrite: number, incomingBytes: number) => void | Promise<void>) | undefined;
+	/** Used by the trickplay generator to keep artifact ids and paths stable across database resets. */
+	storage?: { artifactId: string; storageKey: string } | undefined;
+}
+
+/** An artifact whose file already exists — adoption registers it without rewriting the blob. */
+export interface StoredArtifactSpec {
+	readonly id: string;
+	readonly mediaFileId: string;
+	readonly kind: PlaybackArtifactKind;
+	readonly contentType: string;
+	readonly storageKey: string;
 }
 
 /** The stored artifact kinds; a plugin may ask for a kind the store does not know. */
@@ -135,12 +148,14 @@ class MediaArtifactsService {
 			),
 		);
 
-		const id = crypto.randomUUID();
-		const storageKey = `${normalizedArtifact.mediaFileId}/${id}`;
+		const id = options?.storage?.artifactId ?? crypto.randomUUID();
+		const storageKey = options?.storage?.storageKey ?? `${normalizedArtifact.mediaFileId}/${id}`;
 		const stableKey = createLocalStableKey({ namespace: "media-artifact", value: `${ownerId}:${storageKey}` });
-		const mediaArtifactsDir = join(serverConfig.paths.artifacts, normalizedArtifact.mediaFileId);
+		const artifactPath = this.storagePath(storageKey);
+		if (isSidecarStorageKey(storageKey)) suppressWatcherPath(artifactPath);
+		const artifactDirectory = dirname(artifactPath);
 		// awaits: sequential — the directory exists before the artifact is written there
-		await createDirectory(mediaArtifactsDir);
+		await createDirectory(artifactDirectory);
 
 		const storedRows = await writeFileWithRollback(this.storagePath(storageKey), normalizedArtifact.content, () =>
 			mediaArtifactsRepository.insertReturning({
@@ -175,6 +190,55 @@ class MediaArtifactsService {
 		});
 
 		return publicArtifact;
+	}
+
+	/**
+	 * Registers artifacts whose blobs are already on disk. Used when a fresh
+	 * database re-imports a library: the previews survive under their path key,
+	 * only their rows need to be recreated. No hook runs and no blob is touched.
+	 */
+	async adoptStored(ownerId: string, specs: readonly StoredArtifactSpec[], options?: ArtifactWriteOptions): Promise<PlaybackArtifact[]> {
+		if (specs.length === 0) return [];
+
+		return await this.writeLocks.runExclusive(ownerId, async () => {
+			let incomingBytes = 0;
+			for (const spec of specs) {
+				if (!toArtifactKind(spec.kind)) {
+					throw new DomainError("validation", `Artifact owner '${ownerId}' adoption failed: invalid kind '${spec.kind}'.`, {
+						code: "artifact.invalid_request",
+					});
+				}
+				this.assertAllowedContentType(spec.contentType, ownerId);
+				const stats = await getFileStats(this.storagePath(spec.storageKey));
+				if (!stats?.isFile()) {
+					throw new DomainError("not_found", `Artifact owner '${ownerId}' adoption failed: stored file is missing.`, {
+						code: "artifact.file_missing",
+					});
+				}
+				incomingBytes += stats.size;
+			}
+
+			const bytesAfterWrite = (await this.getStoredBytes(ownerId)) + incomingBytes;
+			// awaits: sequential — the quota gate must pass before any row is inserted
+			await options?.assertWithinQuota?.(ownerId, bytesAfterWrite, incomingBytes);
+
+			const rows = await mediaArtifactsRepository.insertReturning({
+				values: specs.map((spec) => ({
+					id: spec.id,
+					stableKey: createLocalStableKey({ namespace: "media-artifact", value: `${ownerId}:${spec.storageKey}` }),
+					mediaFileId: spec.mediaFileId,
+					pluginId: ownerId,
+					kind: spec.kind,
+					contentType: spec.contentType,
+					storageKey: spec.storageKey,
+				})),
+				onConflict: "doNothing",
+			});
+			this.ownerByteTotals.set(ownerId, bytesAfterWrite);
+			this.ownerKindCounts.clear();
+
+			return rows.map((row) => this.toPublicArtifact(row));
+		});
 	}
 
 	/** Artifact rows per owner and kind, for the admin overview. */
@@ -286,9 +350,12 @@ class MediaArtifactsService {
 	}
 
 	async removeStorageFiles(storageKeys: readonly string[]): Promise<void> {
-		await mapConcurrent(storageKeys, serverConfig.plugins.artifacts.cleanupConcurrency, (storageKey) =>
-			deleteFile(this.storagePath(storageKey)),
-		);
+		await mapConcurrent(storageKeys, serverConfig.plugins.artifacts.cleanupConcurrency, (storageKey) => {
+			const storagePath = this.storagePath(storageKey);
+			if (isSidecarStorageKey(storageKey)) suppressWatcherPath(storagePath);
+
+			return deleteFile(storagePath);
+		});
 	}
 
 	/** Stored bytes for one owner (cached; computed by stat'ing its files on a miss). */
@@ -327,8 +394,13 @@ class MediaArtifactsService {
 		};
 	}
 
+	/** Resolves a stored key to its file, used by cleanup after an external row delete. */
+	resolvePath(storageKey: string): string {
+		return this.storagePath(storageKey);
+	}
+
 	private storagePath(storageKey: string): string {
-		return join(serverConfig.paths.artifacts, storageKey);
+		return resolveArtifactPath(storageKey);
 	}
 
 	private assertAllowedContentType(contentType: string, ownerId: string): void {

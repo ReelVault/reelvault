@@ -82,7 +82,9 @@ CREATE TABLE `scan_blocked_paths` (
 	CONSTRAINT `fk_scan_blocked_paths_library_id_libraries_id_fk` FOREIGN KEY (`library_id`) REFERENCES `libraries`(`id`) ON DELETE CASCADE
 );
 --> statement-breakpoint
+ALTER TABLE `libraries` ADD `trickplay_storage_mode` text;--> statement-breakpoint
 ALTER TABLE `libraries` ADD `scan_timeout_minutes` integer;--> statement-breakpoint
+ALTER TABLE `library_paths` ADD `trickplay_storage_mode` text;--> statement-breakpoint
 ALTER TABLE `media_file_audio_streams` ADD `is_visual_impaired` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `media_file_video_streams` ADD `color_range` text;--> statement-breakpoint
 ALTER TABLE `metadata` ADD `content_rating` text;--> statement-breakpoint
@@ -107,6 +109,7 @@ CREATE TABLE `__new_libraries` (
 	`type` text NOT NULL,
 	`metadata_storage_mode` text DEFAULT 'database' NOT NULL,
 	`sidecar_flavor` text DEFAULT 'reelvault' NOT NULL,
+	`trickplay_storage_mode` text,
 	`metadata_language` text,
 	`scan_timeout_minutes` integer,
 	`created_at` integer NOT NULL,
@@ -114,12 +117,33 @@ CREATE TABLE `__new_libraries` (
 	CONSTRAINT "libraries_type_check" CHECK("type" IN ('movies', 'tv_shows', 'local_videos')),
 	CONSTRAINT "libraries_metadata_storage_mode_check" CHECK("metadata_storage_mode" IN ('database', 'sidecar', 'database_and_sidecar')),
 	CONSTRAINT "libraries_sidecar_flavor_check" CHECK("sidecar_flavor" IN ('reelvault', 'kodi')),
+	CONSTRAINT "libraries_trickplay_storage_mode_check" CHECK("trickplay_storage_mode" IS NULL OR "trickplay_storage_mode" IN ('global', 'sidecar')),
 	CONSTRAINT "libraries_scan_timeout_minutes_check" CHECK("scan_timeout_minutes" IS NULL OR ("scan_timeout_minutes" >= 0 AND "scan_timeout_minutes" <= 1440))
 );
 --> statement-breakpoint
 INSERT INTO `__new_libraries`(`id`, `name`, `type`, `metadata_storage_mode`, `sidecar_flavor`, `metadata_language`, `created_at`, `updated_at`) SELECT `id`, `name`, `type`, `metadata_storage_mode`, `sidecar_flavor`, `metadata_language`, `created_at`, `updated_at` FROM `libraries`;--> statement-breakpoint
 DROP TABLE `libraries`;--> statement-breakpoint
 ALTER TABLE `__new_libraries` RENAME TO `libraries`;--> statement-breakpoint
+PRAGMA foreign_keys=ON;--> statement-breakpoint
+PRAGMA foreign_keys=OFF;--> statement-breakpoint
+CREATE TABLE `__new_library_paths` (
+	`id` text PRIMARY KEY,
+	`library_id` text NOT NULL,
+	`stable_key` text NOT NULL,
+	`path` text NOT NULL,
+	`is_active` integer DEFAULT true NOT NULL,
+	`metadata_storage_mode` text,
+	`trickplay_storage_mode` text,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_library_paths_library_id_libraries_id_fk` FOREIGN KEY (`library_id`) REFERENCES `libraries`(`id`) ON DELETE CASCADE,
+	CONSTRAINT "library_paths_metadata_storage_mode_check" CHECK("metadata_storage_mode" IS NULL OR "metadata_storage_mode" IN ('database', 'sidecar', 'database_and_sidecar')),
+	CONSTRAINT "library_paths_trickplay_storage_mode_check" CHECK("trickplay_storage_mode" IS NULL OR "trickplay_storage_mode" IN ('global', 'sidecar'))
+);
+--> statement-breakpoint
+INSERT INTO `__new_library_paths`(`id`, `library_id`, `stable_key`, `path`, `is_active`, `metadata_storage_mode`, `created_at`, `updated_at`) SELECT `id`, `library_id`, `stable_key`, `path`, `is_active`, `metadata_storage_mode`, `created_at`, `updated_at` FROM `library_paths`;--> statement-breakpoint
+DROP TABLE `library_paths`;--> statement-breakpoint
+ALTER TABLE `__new_library_paths` RENAME TO `library_paths`;--> statement-breakpoint
 PRAGMA foreign_keys=ON;--> statement-breakpoint
 DROP INDEX IF EXISTS `media_files_created_at_idx`;--> statement-breakpoint
 DROP INDEX IF EXISTS `media_files_file_name_idx`;--> statement-breakpoint
@@ -129,6 +153,9 @@ DROP INDEX IF EXISTS `subtitles_media_file_idx`;--> statement-breakpoint
 DROP INDEX IF EXISTS `worker_jobs_created_at_idx`;--> statement-breakpoint
 DROP INDEX IF EXISTS `people_name_idx`;--> statement-breakpoint
 CREATE UNIQUE INDEX `libraries_unique` ON `libraries` (`name`,`type`);--> statement-breakpoint
+CREATE UNIQUE INDEX `library_paths_unique` ON `library_paths` (`path`);--> statement-breakpoint
+CREATE INDEX `library_paths_library_idx` ON `library_paths` (`library_id`);--> statement-breakpoint
+CREATE UNIQUE INDEX `library_paths_stable_key_idx` ON `library_paths` (`stable_key`);--> statement-breakpoint
 CREATE INDEX `library_delete_operations_state_updated_idx` ON `library_delete_operations` (`state`,`updated_at`);--> statement-breakpoint
 CREATE INDEX `media_chapters_media_file_start_idx` ON `media_chapters` (`media_file_id`,`start_seconds`);--> statement-breakpoint
 CREATE INDEX `media_chapters_media_file_index_idx` ON `media_chapters` (`media_file_id`,`chapter_index`);--> statement-breakpoint

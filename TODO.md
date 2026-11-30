@@ -255,6 +255,40 @@ a process/worker boundary can stop it.
 **Risks:** this is the largest item here: serialization boundaries, capability proxies, dev reload,
 logging and the plugin security model. Do not mix it with unrelated feature work.
 
+### 4.7 Trickplay storage migration and legacy adoption
+
+**Where:** `src/modules/trickplay/trickplay-storage.utils.ts`,
+`src/services/trickplay/trickplay-adoption.service.ts`,
+`src/services/artifacts/media-artifacts.service.ts`, `scripts/admin/`.
+
+**Current state:** new trickplay generations are keyed by the video's path, carry a manifest and are
+adopted by a fresh database. Existing generations written before that layout live under
+`data/artifacts/<old media file id>/` with no manifest and no recorded source path. Changing
+`trickplay.storageMode` (globally or per library) only affects future generations; previews already
+written stay where they are and are adopted from either location.
+
+**Proposed change:**
+
+1. Add an admin command that moves trickplay artifacts between the central artifacts root and the
+   hidden sidecar directory next to each video, with `--dry-run` and a per-library scope.
+2. Update each row's storage key in the same transaction that moves the blobs, keeping artifact ids
+   unchanged so cue-track URLs keep working; write the manifest for every moved generation.
+3. Handle files in read-only libraries and conflicting sidecar directories as per-item results, not
+   a whole-batch failure.
+4. Make the core artifact budget check the volume that actually holds the previews when a library
+   uses sidecar mode; today it stats the central artifacts volume for every generation.
+5. Add a separate recovery pass for legacy generations: use a backup of the previous database to map
+   old media file ids to current paths by `file_path`, then register or move the orphaned blobs.
+   Without such a backup those files cannot be safely identified — regenerate them and leave the
+   old blobs for an administrator to remove.
+
+**Acceptance:**
+
+- After a global→sidecar or sidecar→global run, the player serves every preview with the same URLs.
+- A dry run changes neither rows nor files.
+- A failed item leaves the original generation playable and names the video in the result.
+- A legacy recovery with a matching backup adopts the old sprites without running ffmpeg.
+
 ---
 
 ## Closed in 1.4.0 without action

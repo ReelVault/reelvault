@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "066e432f-4775-4b7d-aa0a-8338838fc554",
+	"id": "be649c03-04ab-487f-92c2-3d4ae176dfef",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -1964,6 +1964,16 @@
 			"autoincrement": false,
 			"default": null,
 			"generated": null,
+			"name": "trickplay_storage_mode",
+			"entityType": "columns",
+			"table": "libraries"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
 			"name": "metadata_language",
 			"entityType": "columns",
 			"table": "libraries"
@@ -2055,6 +2065,16 @@
 			"default": null,
 			"generated": null,
 			"name": "metadata_storage_mode",
+			"entityType": "columns",
+			"table": "library_paths"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "trickplay_storage_mode",
 			"entityType": "columns",
 			"table": "library_paths"
 		},
@@ -11810,6 +11830,12 @@
 			"table": "libraries"
 		},
 		{
+			"value": "\"trickplay_storage_mode\" IS NULL OR \"trickplay_storage_mode\" IN ('global', 'sidecar')",
+			"name": "libraries_trickplay_storage_mode_check",
+			"entityType": "checks",
+			"table": "libraries"
+		},
+		{
 			"value": "\"scan_timeout_minutes\" IS NULL OR (\"scan_timeout_minutes\" >= 0 AND \"scan_timeout_minutes\" <= 1440)",
 			"name": "libraries_scan_timeout_minutes_check",
 			"entityType": "checks",
@@ -11818,6 +11844,12 @@
 		{
 			"value": "\"metadata_storage_mode\" IS NULL OR \"metadata_storage_mode\" IN ('database', 'sidecar', 'database_and_sidecar')",
 			"name": "library_paths_metadata_storage_mode_check",
+			"entityType": "checks",
+			"table": "library_paths"
+		},
+		{
+			"value": "\"trickplay_storage_mode\" IS NULL OR \"trickplay_storage_mode\" IN ('global', 'sidecar')",
+			"name": "library_paths_trickplay_storage_mode_check",
 			"entityType": "checks",
 			"table": "library_paths"
 		},

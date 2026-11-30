@@ -26,7 +26,7 @@ interface CleanupPaths {
 /** Resolves the plan to bounded, safe paths once, so the count and the delete agree. */
 function cleanupPaths(plan: MediaCleanupPlan): CleanupPaths {
 	return {
-		artifacts: plan.artifactStorageKeys.map((storageKey) => join(serverConfig.paths.artifacts, storageKey)),
+		artifacts: plan.artifactStorageKeys.map((storageKey) => mediaArtifactsService.resolvePath(storageKey)),
 		subtitles: plan.subtitleFilePaths.filter((filePath): filePath is string =>
 			Boolean(filePath && isSubpath(filePath, serverConfig.paths.subtitles)),
 		),

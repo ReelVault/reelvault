@@ -9,11 +9,13 @@ export type LocalLibraryType = "movies" | "tv_shows" | "local_videos";
 export type LocalCreateLibrary = Omit<CreateLibrary, "type"> & {
 	type: LocalLibraryType;
 	scanTimeoutMinutes?: number | null | undefined;
+	trickplayStorageMode?: CreateLibrary["trickplayStorageMode"];
 };
 
 export type LocalUpdateLibrary = Omit<UpdateLibrary, "type"> & {
 	type?: LocalLibraryType | undefined;
 	scanTimeoutMinutes?: number | null | undefined;
+	trickplayStorageMode?: UpdateLibrary["trickplayStorageMode"];
 };
 
 export type LocalLibraryFilters = Omit<LibraryFilters, "type"> & { type?: LocalLibraryType | undefined };

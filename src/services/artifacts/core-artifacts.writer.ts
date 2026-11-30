@@ -9,6 +9,8 @@ export interface CoreArtifactWriteOptions {
 	 * until the new set is complete, but the budget may count them as reclaimed.
 	 */
 	reclaimedBytes?: number | undefined;
+	/** Explicit identity for artifacts that must survive a database reset. */
+	storage?: { artifactId: string; storageKey: string } | undefined;
 }
 
 /** Writes a built-in (non-plugin) playback artifact under the core artifacts budget. */
@@ -18,5 +20,6 @@ export async function writeCoreArtifact(artifact: PlaybackArtifactWrite, options
 	return await mediaArtifactsService.write(CORE_ARTIFACTS_OWNER, artifact, {
 		assertWithinQuota: (_ownerId, bytesAfterWrite, incomingBytes) =>
 			assertCoreArtifactsBudget(bytesAfterWrite, incomingBytes, undefined, reclaimedBytes),
+		storage: options?.storage,
 	});
 }

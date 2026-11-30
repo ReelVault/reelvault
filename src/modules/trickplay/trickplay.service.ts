@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { type BunFile, file } from "bun";
+import type { TrickplayStorageMode } from "@/config/definitions/trickplay.definitions";
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
@@ -15,9 +16,18 @@ import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { isStorageBudgetError, resolveCoreArtifactsBudgetBytes } from "@/modules/artifacts/artifacts-budget.utils";
 import { isCoreTrickplayArtifact, TRICKPLAY_ARTIFACT_KIND } from "@/modules/trickplay/trickplay-artifacts.utils";
 import { StorageBudgetTracker } from "@/modules/trickplay/trickplay-budget.tracker";
+import { padLastChunk, resolveTrickplayLayout, type TrickplayLayout } from "@/modules/trickplay/trickplay-layout.utils";
+import {
+	computeTrickplayPathKey,
+	createTrickplayStorageKey,
+	type TrickplayManifestArtifact,
+} from "@/modules/trickplay/trickplay-storage.utils";
+import { buildTrickplayCues, buildTrickplayVtt } from "@/modules/trickplay/trickplay-vtt.utils";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { writeCoreArtifact } from "@/services/artifacts/core-artifacts.writer";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
+import { adoptTrickplayPreviews, writeTrickplayManifest } from "@/services/trickplay/trickplay-adoption.service";
+import { resolveTrickplayStorageMode } from "@/services/trickplay/trickplay-storage.service";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { serverRescueService } from "@/system/server-rescue.service";
 import { type StorageFailureReason, storageHealthService } from "@/system/storage-health.service";
@@ -32,8 +42,8 @@ import { clamp } from "@/utils/math.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
 
 const CONTENT_TYPE_WEBP = "image/webp";
-/** The media file fields the preview generator reads: where it is, and how long it runs. */
-const SOURCE_FIELDS = parseFields({ fields: "id,filePath,duration" });
+/** The media file fields the preview generator reads: identity, location and duration. */
+const SOURCE_FIELDS = parseFields({ fields: "id,filePath,duration,size,sourceMtimeMs,libraryId" });
 const CONTENT_TYPE_VTT = "text/vtt";
 
 /** One frame is a small, bounded read; 30 s is already generous on slow storage (60 s after the slow-core scale). */
@@ -55,21 +65,6 @@ interface TrickplaySprite {
 	tileCount: number;
 }
 
-interface TrickplayCue {
-	startSeconds: number;
-	endSeconds: number;
-	x: number;
-	y: number;
-	spriteUrl: string;
-}
-
-interface TrickplayLayout {
-	tileWidth: number;
-	tileHeight: number;
-	columns: number;
-	tilesPerSprite: number;
-}
-
 interface TrickplayFrame {
 	timeMs: number;
 	framePath: string;
@@ -79,6 +74,10 @@ interface TrickplayFrame {
 interface TrickplayJob {
 	mediaFileId: string;
 	filePath: string;
+	pathKey: string;
+	storageMode: TrickplayStorageMode;
+	sourceSize: number | null;
+	sourceMtimeMs: number | null;
 	tempDir: string;
 	layout: TrickplayLayout;
 	frameCount: number;
@@ -89,62 +88,21 @@ interface TrickplayJob {
 	/** The old previews this run replaces; the budget may count their bytes as reclaimed. */
 	previousArtifactIds: string[];
 	previousArtifactBytes: number;
+	/** The blobs this run wrote, for the manifest that lets a fresh database adopt them. */
+	writtenArtifacts: TrickplayManifestArtifact[];
 }
 
 export interface TrickplayGenerationResult {
 	mediaFileId: string;
 	frames: number;
 	sprites: number;
+	reused?: boolean;
 	skipped?: "disabled" | "no-duration" | "storage-budget" | "storage-degraded" | "memory-pressure";
 }
 
 /** Progress is reported per frame and sprite so the worker can extend its stall deadline. */
 export interface TrickplayGenerationHooks {
 	onProgress?: (() => void) | undefined;
-}
-
-function resolveLayout(): TrickplayLayout {
-	const tileWidth = serverConfig.trickplay.tileWidth;
-	const columns = serverConfig.trickplay.columns;
-
-	return {
-		tileWidth,
-		tileHeight: Math.round((tileWidth * 9) / 16 / 2) * 2,
-		columns,
-		tilesPerSprite: columns * columns,
-	};
-}
-
-/**
- * xstack needs a full grid (and ≥2 inputs for its relative layout) — pad
- * the last chunk by repeating its final timestamp; unused tiles are never
- * referenced by the VTT.
- */
-function padLastChunk(chunks: number[][], tilesPerSprite: number): void {
-	const lastChunk = chunks.at(-1);
-	const padSource = lastChunk?.at(-1);
-	if (lastChunk && padSource !== undefined) {
-		while (lastChunk.length < tilesPerSprite) lastChunk.push(padSource);
-	}
-}
-
-/** Cue timeline spans the whole duration; each cue points at its tile inside its sprite. */
-function buildCues(job: TrickplayJob, sprites: readonly TrickplaySprite[]): TrickplayCue[] {
-	const { layout, frameCount, durationSeconds, effectiveInterval } = job;
-	const cues: TrickplayCue[] = [];
-	for (let index = 0; index < frameCount; index++) {
-		const spriteIndex = Math.floor(index / layout.tilesPerSprite);
-		const positionInSprite = index % layout.tilesPerSprite;
-		cues.push({
-			startSeconds: index * effectiveInterval,
-			endSeconds: Math.min((index + 1) * effectiveInterval, durationSeconds),
-			x: (positionInSprite % layout.columns) * layout.tileWidth,
-			y: Math.floor(positionInSprite / layout.columns) * layout.tileHeight,
-			spriteUrl: sprites[spriteIndex]?.url ?? sprites[0]?.url ?? "",
-		});
-	}
-
-	return cues;
 }
 
 /**
@@ -210,7 +168,20 @@ export class TrickplayService {
 		const durationSeconds = source.duration ?? 0;
 		if (durationSeconds <= 0) return { mediaFileId, frames: 0, sprites: 0, skipped: "no-duration" };
 
+		const pathKey = computeTrickplayPathKey(source.filePath);
 		const previousArtifacts = await listCoreTrickplayArtifacts(mediaFileId);
+		// Only a database with no rows for this file adopts previews. An existing
+		// generation is still regenerated on demand (admin regenerate, file change).
+		if (previousArtifacts.length === 0) {
+			const reused = await adoptTrickplayPreviews({
+				mediaFileId,
+				filePath: source.filePath,
+				size: source.size ?? null,
+				mtimeMs: source.sourceMtimeMs ?? null,
+				pathKey,
+			});
+			if (reused) return { mediaFileId, ...reused, reused: true };
+		}
 		const previousArtifactIds = previousArtifacts.map((artifact) => artifact.id);
 		const previousArtifactBytes = await mediaArtifactsService.getStoredBytesByIds(mediaFileId, previousArtifactIds);
 		// Stop before touching the previous generation when even dropping this
@@ -225,7 +196,7 @@ export class TrickplayService {
 			return { mediaFileId, frames: 0, sprites: 0, skipped: "memory-pressure" };
 		}
 
-		const layout = resolveLayout();
+		const layout = resolveTrickplayLayout();
 		const intervalSeconds = Math.max(1, serverConfig.trickplay.intervalSeconds);
 		const frameCount = clamp(Math.floor(durationSeconds / intervalSeconds), 1, serverConfig.trickplay.maxFramesPerFile);
 		const effectiveInterval = durationSeconds / frameCount;
@@ -244,6 +215,10 @@ export class TrickplayService {
 		const job: TrickplayJob = {
 			mediaFileId,
 			filePath: source.filePath,
+			pathKey,
+			storageMode: await resolveTrickplayStorageMode(source.libraryId, source.filePath),
+			sourceSize: source.size ?? null,
+			sourceMtimeMs: source.sourceMtimeMs ?? null,
 			tempDir,
 			layout,
 			frameCount,
@@ -252,6 +227,7 @@ export class TrickplayService {
 			peakChildRssBytes: 0,
 			previousArtifactIds,
 			previousArtifactBytes,
+			writtenArtifacts: [],
 		};
 
 		try {
@@ -289,16 +265,30 @@ export class TrickplayService {
 			// The new generation is complete; drop the old one only after the new
 			// cue track is stored — a missing new cue track must never be paired
 			// with a deleted old one.
-			// awaits: sequential — the new cue track is stored before the old generation is dropped
+			const cueTrackId = crypto.randomUUID();
+			const cueTrackStorageKey = createTrickplayStorageKey(job.storageMode, job.filePath, job.pathKey, cueTrackId);
 			await writeCoreArtifact(
 				{
 					mediaFileId,
 					kind: TRICKPLAY_ARTIFACT_KIND,
 					contentType: CONTENT_TYPE_VTT,
-					content: new TextEncoder().encode(buildTrickplayVtt(buildCues(job, sprites), layout.tileWidth, layout.tileHeight)),
+					content: new TextEncoder().encode(buildTrickplayVtt(buildTrickplayCues(job, sprites), layout.tileWidth, layout.tileHeight)),
 				},
-				{ reclaimedBytes: job.previousArtifactBytes },
+				{ reclaimedBytes: job.previousArtifactBytes, storage: { artifactId: cueTrackId, storageKey: cueTrackStorageKey } },
 			);
+			job.writtenArtifacts.push({ id: cueTrackId, contentType: CONTENT_TYPE_VTT, storageKey: cueTrackStorageKey });
+			// The manifest is written last: an incomplete generation must never be adopted.
+			// awaits: sequential — the manifest must exist before the old generation is dropped
+			await writeTrickplayManifest({
+				filePath: job.filePath,
+				pathKey: job.pathKey,
+				size: job.sourceSize,
+				mtimeMs: job.sourceMtimeMs,
+				frames: job.frameCount,
+				sprites: sprites.length,
+				storageMode: job.storageMode,
+				artifacts: job.writtenArtifacts,
+			});
 
 			await mediaArtifactsService.deleteByIds(mediaFileId, job.previousArtifactIds).catch((error: unknown) => {
 				this.logger.warn("Failed to remove the previous trickplay generation", { mediaFileId, error: errorMessage(error) });
@@ -434,6 +424,8 @@ export class TrickplayService {
 			// The artifact write streams the BunFile straight to its storage
 			// path (no full buffer through JS) and deletes the temp source
 			// afterwards — writeFileWithRollback owns that cleanup.
+			const artifactId = crypto.randomUUID();
+			const storageKey = createTrickplayStorageKey(job.storageMode, job.filePath, job.pathKey, artifactId);
 			const written = await writeCoreArtifact(
 				{
 					mediaFileId: job.mediaFileId,
@@ -441,8 +433,9 @@ export class TrickplayService {
 					contentType: CONTENT_TYPE_WEBP,
 					content: sprite.file,
 				},
-				{ reclaimedBytes: job.previousArtifactBytes },
+				{ reclaimedBytes: job.previousArtifactBytes, storage: { artifactId, storageKey } },
 			);
+			job.writtenArtifacts.push({ id: artifactId, contentType: CONTENT_TYPE_WEBP, storageKey });
 			sprites.push({ url: written.url, tileCount: sprite.tileCount });
 			hooks?.onProgress?.();
 		}
@@ -632,29 +625,6 @@ async function listCoreTrickplayArtifacts(mediaFileId: string) {
 	const artifacts = await mediaArtifactsService.list(mediaFileId);
 
 	return artifacts.filter((artifact) => isCoreTrickplayArtifact(artifact));
-}
-
-function vttTimestamp(seconds: number): string {
-	// Round to whole milliseconds first, then split — `secs.toFixed(3)` alone
-	// could emit `00:00:60.000` for values within half a millisecond of a minute.
-	const totalMs = Math.max(0, Math.round(seconds * 1000));
-	const hours = Math.floor(totalMs / 3_600_000);
-	const minutes = Math.floor((totalMs % 3_600_000) / 60_000);
-	const secs = Math.floor((totalMs % 60_000) / 1000);
-	const millis = totalMs % 1000;
-
-	return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(millis).padStart(3, "0")}`;
-}
-
-/** WebVTT with `#xywh=` sprite payloads — the exact format `use-player-trickplay` parses. */
-function buildTrickplayVtt(cues: readonly TrickplayCue[], tileWidth: number, tileHeight: number): string {
-	const blocks = cues.map((cue) => {
-		const payload = `${cue.spriteUrl}#xywh=${cue.x},${cue.y},${tileWidth},${tileHeight}`;
-
-		return `${vttTimestamp(cue.startSeconds)} --> ${vttTimestamp(cue.endSeconds)}\n${payload}`;
-	});
-
-	return `WEBVTT\n\n${blocks.join("\n\n")}\n`;
 }
 
 export const trickplayService = new TrickplayService();

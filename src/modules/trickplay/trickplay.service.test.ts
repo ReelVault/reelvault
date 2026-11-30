@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import { readdir, truncate } from "node:fs/promises";
+import { mkdtemp, readdir, rm, truncate } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
@@ -8,10 +9,12 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
+import { librariesRepository } from "@/repositories/libraries.repository";
 import { mediaArtifactsRepository } from "@/repositories/media-artifacts.repository";
 import { trickplayRepository } from "@/repositories/trickplay.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { trickplayAdminService } from "@/services/trickplay/trickplay-admin.service";
+import { resolveTrickplayStorageMode } from "@/services/trickplay/trickplay-storage.service";
 import { storageHealthService } from "@/system/storage-health.service";
 import { GIB } from "@/utils/bytes.utils";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
@@ -19,6 +22,7 @@ import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { TrickplayService, trickplayService } from "./trickplay.service";
 import { StorageBudgetTracker } from "./trickplay-budget.tracker";
+import { TRICKPLAY_MANIFEST_FILE, TRICKPLAY_SIDECAR_DIR } from "./trickplay-storage.utils";
 
 // Media files, artifacts, budget settings and the stats cache run against the migrated test database,
 // and the artifacts are real files under the test root. Stubbed: ffmpeg, a process boundary. The stub
@@ -54,7 +58,8 @@ beforeEach(() => {
 afterEach(() => {
 	for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
 	storageHealthService.reset();
-	systemSettingsStore.deleteRuntimeValues(["trickplay.enabled", "system.artifacts.coreMaxStorageGb"]);
+	systemSettingsStore.deleteRuntimeValues(["trickplay.enabled", "trickplay.storageMode", "system.artifacts.coreMaxStorageGb"]);
+	librariesRepository.clearStatsCache();
 	setSystemTime();
 });
 
@@ -223,6 +228,91 @@ describe("trickplayService.generateForMediaFile: sprites and budget", () => {
 
 		expect(result).toEqual({ mediaFileId, frames: 60, sprites: 3 });
 		expect(await storedArtifacts(mediaFileId)).toHaveLength(4);
+	});
+});
+
+describe("trickplayService.generateForMediaFile: storage reuse", () => {
+	test("adopts the previews on disk when a fresh database has no artifact rows", async () => {
+		const mediaFileId = await seedMediaFile("adopt", DURATION_SECONDS);
+		await db
+			.client()
+			.update(schema.mediaFiles)
+			.set({ size: 1_000, sourceMtimeMs: 1_700_000_000_000 })
+			.where(eq(schema.mediaFiles.id, mediaFileId));
+		await trickplayService.generateForMediaFile(mediaFileId);
+		const artifactIds = (await storedArtifacts(mediaFileId)).map((artifact) => artifact.id).toSorted();
+		await mediaArtifactsRepository.delete({ ids: artifactIds });
+		mediaArtifactsService.invalidateByteTotals();
+		const ffmpegBefore = ffmpegCommands.length;
+
+		const result = await trickplayService.generateForMediaFile(mediaFileId);
+
+		expect(result).toEqual({ mediaFileId, frames: 60, sprites: 3, reused: true });
+		expect(ffmpegCommands).toHaveLength(ffmpegBefore);
+		expect((await storedArtifacts(mediaFileId)).map((artifact) => artifact.id).toSorted()).toEqual(artifactIds);
+	});
+
+	test("regenerates when the video changed since the previews were written", async () => {
+		const mediaFileId = await seedMediaFile("changed", DURATION_SECONDS);
+		await db
+			.client()
+			.update(schema.mediaFiles)
+			.set({ size: 1_000, sourceMtimeMs: 1_700_000_000_000 })
+			.where(eq(schema.mediaFiles.id, mediaFileId));
+		await trickplayService.generateForMediaFile(mediaFileId);
+		const previousIds = (await storedArtifacts(mediaFileId)).map((artifact) => artifact.id);
+		await mediaArtifactsRepository.delete({ ids: previousIds });
+		mediaArtifactsService.invalidateByteTotals();
+		await db
+			.client()
+			.update(schema.mediaFiles)
+			.set({ size: 2_000, sourceMtimeMs: 1_700_000_000_001 })
+			.where(eq(schema.mediaFiles.id, mediaFileId));
+
+		const result = await trickplayService.generateForMediaFile(mediaFileId);
+
+		expect(result).toEqual({ mediaFileId, frames: 60, sprites: 3 });
+		const current = new Set((await storedArtifacts(mediaFileId)).map((artifact) => artifact.id));
+		expect(previousIds.some((id) => current.has(id))).toBe(false);
+	});
+
+	test("writes the previews next to the video when the library overrides the storage mode", async () => {
+		const libraryRoot = await mkdtemp(join(tmpdir(), "rv-trickplay-"));
+		let libraryId = "";
+		try {
+			const mediaFileId = await insertMovieMediaFile(db.client(), join(libraryRoot, "movie.mkv"), "meta-sidecar");
+			await db.client().update(schema.mediaFiles).set({ duration: DURATION_SECONDS }).where(eq(schema.mediaFiles.id, mediaFileId));
+			const [row] = await db
+				.client()
+				.select({ libraryId: schema.mediaFiles.libraryId })
+				.from(schema.mediaFiles)
+				.where(eq(schema.mediaFiles.id, mediaFileId));
+			await db
+				.client()
+				.update(schema.libraries)
+				.set({ trickplayStorageMode: "sidecar" })
+				.where(eq(schema.libraries.id, row?.libraryId ?? ""));
+			libraryId = row?.libraryId ?? "";
+			librariesRepository.clearStatsCache();
+			expect(await resolveTrickplayStorageMode(libraryId, join(libraryRoot, "movie.mkv"))).toBe("sidecar");
+
+			const result = await trickplayService.generateForMediaFile(mediaFileId);
+			expect(result).toEqual({ mediaFileId, frames: 60, sprites: 3 });
+
+			const artifacts = await storedArtifacts(mediaFileId);
+			const firstRow = await mediaArtifactsRepository.findById(artifacts[0]?.id ?? "");
+			expect(firstRow?.storageKey.startsWith("trickplay/sidecar/")).toBe(true);
+			const sidecarFiles = await readdir(join(libraryRoot, TRICKPLAY_SIDECAR_DIR));
+			expect(sidecarFiles.toSorted()).toEqual([...artifacts.map((artifact) => artifact.id), TRICKPLAY_MANIFEST_FILE].toSorted());
+			for (const artifact of artifacts) {
+				const served = await mediaArtifactsService.findFile(mediaFileId, artifact.id);
+				expect(served?.artifact.contentType).toBe(artifact.contentType);
+			}
+		} finally {
+			await db.client().update(schema.libraries).set({ trickplayStorageMode: null }).where(eq(schema.libraries.id, libraryId));
+			librariesRepository.clearStatsCache();
+			await rm(libraryRoot, { recursive: true, force: true });
+		}
 	});
 });
 

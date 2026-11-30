@@ -1027,6 +1027,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 ### Features
 
+- **Trickplay survives a fresh database** — when the same libraries are imported again, previews already on disk are reused instead of every file regenerating them. New previews can be stored centrally or beside their videos, selected globally and overridden per library or library path.
 - **Schema-only plugin slots** — `ui.json` slot contributions accept an inline `schema` or a `schemaRef` like pages and dialogs, use the same schema validation and are inlined into the aggregated manifest. Dashboard sections can now be filled without a custom-element bundle.
 - **Plugin permission consent** — plugins using manifest v2 stay disabled until an administrator approves the permissions they request and the reasons for them. Changing a declared capability or reason revokes the approval until it is renewed, and approvals and revocations appear in the audit log. Older plugins keep loading without a consent step.
 - **Plugin search interception** — plugins can rewrite a universal-search query before the core search runs, or reorder and replace the returned page. Queries and responses that break the search contract are refused with stable validation codes.

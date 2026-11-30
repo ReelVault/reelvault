@@ -3,6 +3,7 @@ import { check, index, integer, sqliteTable, text, uniqueIndex } from "drizzle-o
 import { idColumn, tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 
 const metadataStorageModes = ["database", "sidecar", "database_and_sidecar"] as const;
+const trickplayStorageModes = ["global", "sidecar"] as const;
 
 export const libraries = sqliteTable(
 	"libraries",
@@ -15,6 +16,8 @@ export const libraries = sqliteTable(
 		sidecarFlavor: text("sidecar_flavor", { enum: ["reelvault", "kodi"] })
 			.notNull()
 			.default("reelvault"),
+		// NULL = inherit the server-wide trickplay.storageMode setting.
+		trickplayStorageMode: text("trickplay_storage_mode", { enum: trickplayStorageModes }),
 		// Per-library metadata language override (ISO code like "pl" or "en-US");
 		// NULL = providers use their own configured language.
 		metadataLanguage: text("metadata_language"),
@@ -29,6 +32,10 @@ export const libraries = sqliteTable(
 		check("libraries_type_check", sql`${t.type} IN ('movies', 'tv_shows', 'local_videos')`),
 		check("libraries_metadata_storage_mode_check", sql`${t.metadataStorageMode} IN ('database', 'sidecar', 'database_and_sidecar')`),
 		check("libraries_sidecar_flavor_check", sql`${t.sidecarFlavor} IN ('reelvault', 'kodi')`),
+		check(
+			"libraries_trickplay_storage_mode_check",
+			sql`${t.trickplayStorageMode} IS NULL OR ${t.trickplayStorageMode} IN ('global', 'sidecar')`,
+		),
 		check(
 			"libraries_scan_timeout_minutes_check",
 			sql`${t.scanTimeoutMinutes} IS NULL OR (${t.scanTimeoutMinutes} >= 0 AND ${t.scanTimeoutMinutes} <= 1440)`,
@@ -46,6 +53,7 @@ export const libraryPaths = sqliteTable(
 		path: text("path").notNull(),
 		isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
 		metadataStorageMode: text("metadata_storage_mode", { enum: metadataStorageModes }),
+		trickplayStorageMode: text("trickplay_storage_mode", { enum: trickplayStorageModes }),
 
 		...timestampColumns,
 	},
@@ -56,6 +64,10 @@ export const libraryPaths = sqliteTable(
 		check(
 			"library_paths_metadata_storage_mode_check",
 			sql`${t.metadataStorageMode} IS NULL OR ${t.metadataStorageMode} IN ('database', 'sidecar', 'database_and_sidecar')`,
+		),
+		check(
+			"library_paths_trickplay_storage_mode_check",
+			sql`${t.trickplayStorageMode} IS NULL OR ${t.trickplayStorageMode} IN ('global', 'sidecar')`,
 		),
 	],
 );
