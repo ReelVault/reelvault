@@ -1,6 +1,7 @@
 import { and, eq, isNotNull, lt } from "drizzle-orm";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { getCatalogMediaStats } from "@/repositories/media-stats.repository";
+import { getCatalogMetadataStats } from "@/repositories/metadata-stats.repository";
 import { REVIEW_MATCH_SCORE } from "@/utils/media-match/score.constants";
 
 const mediaFiles = defineTableAccess("mediaFiles", { primaryKeyColumn: "id" });
@@ -33,6 +34,17 @@ export const adminStatsRepository = {
 	},
 
 	async getMetadataStats() {
+		const summary = await getCatalogMetadataStats();
+		if (summary) {
+			return {
+				totalCount: summary.totalCount,
+				moviesCount: summary.moviesCount,
+				tvShowsCount: summary.tvShowsCount,
+				lowConfidenceCount: summary.lowConfidenceCount,
+				missingTranslationCount: summary.missingTranslationCount,
+			};
+		}
+
 		return await metadata.countAggregates({
 			total: "totalCount",
 			counts: {

@@ -7,6 +7,7 @@ import { episodesRepository } from "@/repositories/episodes.repository";
 import { refreshLatestMediaCreatedAt } from "@/repositories/metadata/media-presence.writer";
 import { refreshRatingValue } from "@/repositories/metadata/rating-value.writer";
 import { metadataRepository } from "@/repositories/metadata.repository";
+import { applyMetadataStats, readMetadataStatsRow } from "@/repositories/metadata-stats.repository";
 import { moviesRepository } from "@/repositories/movies.repository";
 import { seasonsRepository } from "@/repositories/seasons.repository";
 import { groupBy, toMap } from "@/utils/array.utils";
@@ -100,7 +101,9 @@ class MetadataMergeRepository {
 				await this.mergeJunctionTable(schema.watchlist, targetId, sourceId, tx);
 				await this.mergeJunctionTable(schema.userRatings, targetId, sourceId, tx);
 				await this.mergeCollectionMemberships(targetId, sourceId, tx);
+				const sourceStats = await readMetadataStatsRow(sourceId, tx);
 				await metadataRepository.delete({ primaryId: sourceId, tx });
+				if (sourceStats) await applyMetadataStats([sourceStats], -1, tx);
 				// The source's rating rows are deleted with it; recompute the target's
 				// summary in the same transaction so the merge cannot leave drift.
 				await refreshRatingValue([targetId], tx);

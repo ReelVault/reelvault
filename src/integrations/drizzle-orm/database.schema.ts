@@ -11,6 +11,7 @@ import * as images from "./schemas/images.schema";
 import * as interruptedPlaybackSessions from "./schemas/interrupted-playback-sessions.schema";
 import * as keywords from "./schemas/keywords.schema";
 import * as libraries from "./schemas/libraries.schema";
+import * as libraryDeleteOperations from "./schemas/library-delete-operations.schema";
 import * as libraryProviderSettings from "./schemas/library-provider-settings.schema";
 import * as mediaArtifacts from "./schemas/media-artifacts.schema";
 import * as mediaChapters from "./schemas/media-chapters.schema";
@@ -21,6 +22,7 @@ import * as mediaStats from "./schemas/media-stats.schema";
 import * as metadata from "./schemas/metadata.schema";
 import * as metadataExternalIds from "./schemas/metadata-external-ids.schema";
 import * as metadataProviderSettings from "./schemas/metadata-provider-settings.schema";
+import * as metadataStats from "./schemas/metadata-stats.schema";
 import * as movies from "./schemas/movies.schema";
 import * as notifications from "./schemas/notifications.schema";
 import * as people from "./schemas/people.schema";
@@ -62,6 +64,7 @@ export const schema = {
 	...images,
 	...keywords,
 	...libraries,
+	...libraryDeleteOperations,
 	...libraryProviderSettings,
 	...pluginUiOverrides,
 	...mediaArtifacts,
@@ -73,6 +76,7 @@ export const schema = {
 	...metadata,
 	...metadataExternalIds,
 	...metadataProviderSettings,
+	...metadataStats,
 	...subtitleProviderSettings,
 	...notifications,
 	...movies,

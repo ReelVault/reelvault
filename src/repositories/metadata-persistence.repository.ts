@@ -16,6 +16,7 @@ import { refreshRatingValue } from "@/repositories/metadata/rating-value.writer"
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { metadataExternalIdsRepository } from "@/repositories/metadata-external-ids.repository";
 import { metadataMergeRepository } from "@/repositories/metadata-merge.repository";
+import { applyMetadataStatsChange, readMetadataStatsRow } from "@/repositories/metadata-stats.repository";
 import { peopleRepository } from "@/repositories/people.repository";
 import { seasonsRepository } from "@/repositories/seasons.repository";
 import { unique } from "@/utils/array.utils";
@@ -134,6 +135,7 @@ class MetadataPersistenceRepository {
 					}
 				}
 
+				const before = await readMetadataStatsRow(metadataId, tx);
 				await metadataRepository.update({
 					where: eq(schema.metadata.id, metadataId),
 					values: {
@@ -144,6 +146,8 @@ class MetadataPersistenceRepository {
 					},
 					tx,
 				});
+				const after = await readMetadataStatsRow(metadataId, tx);
+				await applyMetadataStatsChange(before, after, tx);
 
 				await metadataExternalIdsRepository.replace(metadataId, { [providerName]: metadata.externalId }, tx);
 

@@ -4,6 +4,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
+import { applyMetadataStats } from "@/repositories/metadata-stats.repository";
 
 export interface MetadataSummary {
 	id: string;
@@ -400,6 +401,11 @@ export async function insertMetadataRows(
 ): Promise<void> {
 	if (rows.length === 0) return;
 	await client(tx).insert(schema.metadata).values(rows);
+	await applyMetadataStats(
+		rows.map((row) => ({ type: row.type, matchScore: null, hasMissingTranslation: false })),
+		1,
+		tx,
+	);
 }
 
 export async function insertMovieRows(

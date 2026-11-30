@@ -8,6 +8,7 @@ import { parseStandardQuery } from "@/integrations/drizzle-orm/query/parsing/que
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
 import { toMetadataValues } from "@/integrations/drizzle-orm/utils/metadata-values.mapper";
 import { createLocalMetadataStableKey, createProviderStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
+import { applyMetadataStatsChange, readMetadataStatsRow } from "@/repositories/metadata-stats.repository";
 import { providersRepository } from "@/repositories/providers.repository";
 import { hasEntry } from "@/utils/array.utils";
 import { DomainError } from "@/utils/domain.errors";
@@ -30,7 +31,11 @@ type MetadataUpdateValues = (CreateMetadata | Partial<CreateMetadata>) & {
  */
 export async function flagMissingTranslation(metadataId: string, tx?: DatabaseTransaction): Promise<void> {
 	const write = async (): Promise<void> => {
+		const before = await readMetadataStatsRow(metadataId, tx);
 		await metadataTable.update({ primaryId: metadataId, values: { hasMissingTranslation: true }, tx });
+		if (before && !before.hasMissingTranslation) {
+			await applyMetadataStatsChange(before, { ...before, hasMissingTranslation: true }, tx);
+		}
 	};
 
 	// Inside a caller's transaction the write already holds the lock; standalone
@@ -107,7 +112,12 @@ export async function updateAndRead<F extends string>(
 
 	await databaseFactory.transaction(async (tx) => {
 		if (hasEntry(metadataValues)) {
+			const before = await readMetadataStatsRow(metadataId, tx);
 			await metadataTable.update({ primaryId: metadataId, values: metadataValues, tx });
+			if (before) {
+				const after = await readMetadataStatsRow(metadataId, tx);
+				await applyMetadataStatsChange(before, after, tx);
+			}
 		}
 
 		if (lockedFields !== undefined) {
@@ -137,12 +147,20 @@ export async function findOrCreateByIdentity({
 	tx?: DatabaseTransaction | undefined;
 }) {
 	const stableKey = createLocalMetadataStableKey({ title, type, releaseDate });
+	const where = identityWhere({ title, type, releaseDate });
+	let before: Awaited<ReturnType<typeof metadataTable.selectFirst>> | undefined;
+	if (where) before = await metadataTable.selectFirst({ where, tx });
+
 	const created = await metadataTable.findOrCreate({
-		where: identityWhere({ title, type, releaseDate }),
+		where,
 		values: { ...values, stableKey },
 		tx,
 	});
-	if (created) return created;
+	if (created) {
+		await applyMetadataStatsChange(before, created, tx);
+
+		return created;
+	}
 
 	// The insert lost to the unique index on a case/Unicode variant of the same
 	// identity (the fallback WHERE compared the raw values). The stable key is
@@ -157,7 +175,13 @@ async function upsertMetadataRow(
 	metadataWhere: SQL | undefined,
 	tx: DatabaseTransaction | undefined,
 ): Promise<typeof schema.metadata.$inferSelect | undefined> {
-	if (!metadata) return await metadataTable.findOrCreate({ where: metadataWhere, values: metadataValues, tx });
+	if (!metadata) {
+		const before = await metadataTable.selectFirst({ where: metadataWhere, tx });
+		const created = await metadataTable.findOrCreate({ where: metadataWhere, values: metadataValues, tx });
+		await applyMetadataStatsChange(before, created, tx);
+
+		return created;
+	}
 
 	// Never clobber scalar fields the user explicitly locked.
 	const locked = new Set(await getLockedFields(metadata.id, tx));
@@ -174,6 +198,8 @@ async function upsertMetadataRow(
 		.set(updateValues)
 		.where(eq(schema.metadata.id, metadata.id))
 		.returning();
+
+	if (updated) await applyMetadataStatsChange(metadata, updated, tx);
 
 	return updated ?? metadata;
 }

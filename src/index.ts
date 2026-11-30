@@ -25,6 +25,12 @@ import {
 import { backfillLatestMediaCreatedAt } from "./repositories/metadata/media-presence.writer";
 import { backfillHasPoster } from "./repositories/metadata/poster-presence.writer";
 import { backfillRatingValue } from "./repositories/metadata/rating-value.writer";
+import {
+	hasCatalogMetadataStats as hasMetadataStats,
+	initializeCatalogMetadataStatsCache as initializeMetadataStatsCache,
+	rebuildMetadataStats,
+	resetCatalogMetadataStatsCache as resetMetadataStatsCache,
+} from "./repositories/metadata-stats.repository";
 import { adminService } from "./services/admin/admin.service";
 import { adminFailureNotificationService } from "./services/admin/admin-failure-notification.service";
 import { migrateWithBackup } from "./services/admin/migration-safety.service";
@@ -104,6 +110,19 @@ async function buildMediaStatsIfMissing(): Promise<void> {
 	await initializeCatalogMediaStatsCache();
 }
 
+/** Seeds the metadata-stats summary once; after this boot every metadata write keeps it current. */
+async function buildMetadataStatsIfMissing(): Promise<void> {
+	// A restore swaps the database before the restart: never carry the old file's answer over.
+	resetMetadataStatsCache();
+	if (!(await hasMetadataStats())) {
+		logger.info("Building metadata statistics summary...");
+		await rebuildMetadataStats();
+	}
+
+	// Pin the answer once so per-write delta checks skip their summary probe.
+	await initializeMetadataStatsCache();
+}
+
 /** Creates the data directories, applies migrations and seeds the state the first request reads. */
 async function prepareStorageAndDatabase(): Promise<void> {
 	logger.info("Checking directories and files...");
@@ -124,6 +143,7 @@ async function prepareStorageAndDatabase(): Promise<void> {
 	await backfillHasPoster();
 	await backfillRatingValue();
 	await buildMediaStatsIfMissing();
+	await buildMetadataStatsIfMissing();
 
 	// Better Auth's own user writes create the first profile; registered before any user can be created.
 	registerAuthListeners();

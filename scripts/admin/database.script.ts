@@ -3,7 +3,8 @@
  *
  *   bun run db:migrate                 back up the current schema, then apply pending migrations
  *   bun run db:check                   PRAGMA quick_check — is the file structurally sound?
- *                                      plus denormalization drift (hasPoster, ratingValue),
+ *                                      plus denormalization drift (hasPoster, ratingValue,
+ *                                      catalog_metadata_stats),
  *                                      verification of existing backup manifests and a check that
  *                                      the schema is not newer than this build
  *   bun run db:vacuum                  rewrite the file to reclaim space, then PRAGMA optimize
@@ -23,6 +24,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { findHasPosterDrift } from "@/repositories/metadata/poster-presence.writer";
 import { findRatingValueDrift } from "@/repositories/metadata/rating-value.writer";
+import { findMetadataStatsDrift } from "@/repositories/metadata-stats.repository";
 import { inspectBackupManifest, writeBackupManifest } from "@/services/admin/backup-manifest.utils";
 import { migrateWithBackup } from "@/services/admin/migration-safety.service";
 import { quickCheckProblems } from "./database-integrity.script";
@@ -37,10 +39,10 @@ function assertHealthy(): void {
 }
 
 /** An uninitialized database has no tables to compare; a partially migrated one still gets checked. */
-function hasMetadataTable(): boolean {
+function hasTable(tableName: string): boolean {
 	const table = databaseFactory.sqlite
 		.query<{ name: string }, [string]>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
-		.get(getTableName(schema.metadata));
+		.get(tableName);
 
 	return table !== null;
 }
@@ -56,6 +58,14 @@ async function assertNoRatingValueDrift(): Promise<void> {
 	const drift = await findRatingValueDrift();
 	if (drift.count > 0) {
 		throw new Error(`ratingValue drift: ${drift.count} title(s) disagree with metadata_ratings (e.g. ${drift.ids.join(", ")})`);
+	}
+}
+
+/** A missing summary is pre-backfill state; a present one must match every live counter. */
+async function assertNoMetadataStatsDrift(): Promise<void> {
+	const drift = await findMetadataStatsDrift();
+	if (drift.count > 0) {
+		throw new Error(`metadataStats drift: ${drift.count} counter(s) disagree with metadata (${drift.differences.join("; ")})`);
 	}
 }
 
@@ -84,9 +94,13 @@ try {
 			// Refuses before any check touches tables a newer schema may have changed.
 			databaseFactory.assertSchemaCompatible();
 			assertHealthy();
-			if (hasMetadataTable()) {
+			if (hasTable(getTableName(schema.metadata))) {
 				await assertNoPosterDrift();
 				await assertNoRatingValueDrift();
+				if (hasTable(getTableName(schema.catalogMetadataStats))) {
+					// awaits: sequential — the summary check reads the table only after the live checks finish
+					await assertNoMetadataStatsDrift();
+				}
 			}
 			// awaits: sequential — the backups verdict is reported only after the live checks finish
 			await assertBackupManifests();

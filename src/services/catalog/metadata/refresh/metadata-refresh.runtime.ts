@@ -1,6 +1,7 @@
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { metadataPersistenceRepository } from "@/repositories/metadata-persistence.repository";
+import { applyMetadataStatsChange, readMetadataStatsRow } from "@/repositories/metadata-stats.repository";
 import { mapProviderLinks, seasonEpisodesFetcher } from "@/services/catalog/catalog.utils";
 import { resolveMetadataLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
@@ -15,7 +16,13 @@ export const metadataRefreshService = new MetadataRefreshService({
 	fetchProviderDetails: async (providerId, type, externalId, metadataId) =>
 		await providerService.fetchDetailsByProvider(providerId, type, externalId, { language: await resolveMetadataLanguage(metadataId) }),
 	transformMetadata: async (candidate) => await pluginHookBus.run(PLUGIN_HOOK_NAMES.metadataSave, candidate),
-	updateMetadata: async (metadataId, values) => await metadataRepository.update({ primaryId: metadataId, values }),
+	updateMetadata: async (metadataId, values) => {
+		// awaits: sequential — the previous counters are read before the write that replaces them
+		const before = await readMetadataStatsRow(metadataId);
+		await metadataRepository.update({ primaryId: metadataId, values });
+		const after = await readMetadataStatsRow(metadataId);
+		await applyMetadataStatsChange(before, after);
+	},
 	syncCredits: (metadataId, providerName, metadata, lockedFields) => {
 		return metadataPersistenceRepository.syncCredits(metadataId, providerName, metadata, lockedFields);
 	},
