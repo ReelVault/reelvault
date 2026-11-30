@@ -1126,10 +1126,13 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 ### Fixes
 
+- **A cache load can no longer overwrite a newer write.** When loading finishes after a write, the written value stays in place instead of being replaced by the older value the load started with.
+- **Four-digit seasons are recognized again.** A name such as `S1000E01` is parsed as season 1000, episode 1 instead of being treated as a movie.
 - **Plugin history reads follow the calling request's profile.** History is now available only while handling a plugin HTTP route and is scoped to that request's profile; a different or missing profile is refused, so a plugin cannot read another profile's viewing habits or read from a background job.
 - **A scheduled media audit skips an unchanged catalog.** The full audit now checks the catalog's newest media-file update against the last completed run and queues no report job when nothing changed; when files did change, one bounded report job rescans only the affected rows in paged, set-based queries instead of queueing one job per file. An explicit audit request from the admin panel still scans the whole catalog.
 - **A deleted image cannot reappear from the read cache.** A read that races the delete transaction no longer re-caches the row after it is removed.
 - **A replaced playback session is released promptly and never after shutdown.** The grace timer belongs to the streaming manager, so shutdown cancels it instead of letting it write after the database closes.
+- **A playback retry no longer replays an expired idempotency entry.** Once the completed-request TTL has passed, the retry starts a fresh session even when other requests were made recently; the periodic sweep still bounds memory.
 - **Cancelling a playback or trickplay request stops the underlying ffmpeg work.** Subtitle extraction now passes the caller's abort signal through to the process boundary.
 - **Full and changed-path library scans agree on which files still exist.** Both paths now use one diff accumulator.
 - **Log and backup files can no longer be read or deleted through symlinks that leave their folders.** The resolved real path is checked again before access, so a link planted in the logs or backups folder cannot reach a file elsewhere on disk.
@@ -1188,6 +1191,8 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **The OpenAPI document can no longer be cached empty.** A spec request that arrived while routes were still registering is no longer memoized as `{}` for the rest of the process.
 
 ### Performance
+
+- **Movies list pages walk an index instead of scanning and sorting.** The repository query for the movies list now uses the `(created_at, id)` index; at 50,000 rows its p50 went **7.14 ms → 0.10 ms** (~71×). These are query-level measurements of the repository query, not end-to-end response times.
 
 - **Realtime events stop carrying their payload twice** — sockets that opt in with `?compact=1` receive `{version,type,seq,timestamp,data}` while replay builds the legacy aliases only for sockets that did not opt in. A small notification goes **357 → 202 B** on the wire (‑43%), a 2 KB notification **4,371 → 2,209 B** (‑50%); 100k serializations drop **57 → 31 ms** and **133 → 54 ms**, and a 300-event replay window drops **105.6 → 59.7 KB** and **1.28 → 0.65 MB**. Clients that do not opt in keep the existing shape.
 

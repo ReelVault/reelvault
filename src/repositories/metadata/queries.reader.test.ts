@@ -14,6 +14,17 @@ import { findPage, type MetadataPage } from "./queries.reader";
 
 const db = useTestDatabase();
 
+function seededRandom(seed: number): () => number {
+	let state = seed >>> 0;
+	return () => {
+		state = (state + 0x6d2b79f5) >>> 0;
+		let value = Math.imul(state ^ (state >>> 15), 1 | state);
+		value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
+
+		return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+	};
+}
+
 // The count cache is process-wide; another file's page can seed the same signature.
 beforeEach(clearCountCache);
 
@@ -275,6 +286,97 @@ describe("metadata title pagination over a long shared prefix", () => {
 		expect(third.data).toHaveLength(10);
 		expect([first.hasMore, second.hasMore, third.hasMore]).toEqual([true, true, false]);
 		expect(third.nextCursor).toBeUndefined();
+	});
+});
+
+describe("NOCASE sortTitle cursor traversal", () => {
+	const CASE_TIED_ROWS = [
+		{ id: "nc-1", sortTitle: "Apple" },
+		{ id: "nc-2", sortTitle: "apple" },
+		{ id: "nc-3", sortTitle: "APPLE" },
+	] as const;
+
+	async function seedCaseTiedRows(rows: ReadonlyArray<{ id: string; sortTitle: string }>): Promise<void> {
+		const base = Date.UTC(2026, 1, 1);
+		await insertMetadata(
+			db.client(),
+			rows.map((row, index) => ({
+				id: row.id,
+				stableKey: row.id,
+				title: `Title ${row.id}`,
+				sortTitle: row.sortTitle,
+				type: "movie" as const,
+				releaseDate: `2002-02-${String(index + 1).padStart(2, "0")}`,
+				createdAt: new Date(base + index * 1_000),
+			})),
+		);
+	}
+
+	async function walkCaseTiedPages(sortOrder: "asc" | "desc", limit: number, rowCount: number): Promise<string[]> {
+		const ids: string[] = [];
+		let cursor: string | undefined;
+		for (let pageNumber = 0; pageNumber < rowCount + 2; pageNumber++) {
+			const page = await findPage({ limit, sortBy: "sortTitle", sortOrder, ...(cursor ? { cursor } : {}) });
+			ids.push(...page.data.map((row) => row.id));
+			cursor = page.nextCursor;
+			if (!cursor) break;
+		}
+
+		return ids;
+	}
+
+	test("pages three case-only variants once in each direction", async () => {
+		await seedCaseTiedRows(CASE_TIED_ROWS);
+
+		expect(await walkCaseTiedPages("asc", 2, CASE_TIED_ROWS.length)).toEqual(["nc-1", "nc-2", "nc-3"]);
+	});
+
+	test("pages case-only variants in descending order via the raw case cursor", async () => {
+		await seedCaseTiedRows(CASE_TIED_ROWS);
+
+		expect(await walkCaseTiedPages("desc", 2, CASE_TIED_ROWS.length)).toEqual(["nc-3", "nc-2", "nc-1"]);
+	});
+
+	test("pages every generated case-tied row exactly once in both directions", async () => {
+		const random = seededRandom(0x4e4f4341);
+		const bases = ["Alpha", "Beta", "Gamma"];
+
+		for (let caseIndex = 0; caseIndex < 100; caseIndex++) {
+			const rowCount = 1 + Math.floor(random() * 7);
+			const limit = 1 + Math.floor(random() * 3);
+			const rows = Array.from({ length: rowCount }, (_, index) => {
+				const base = bases[Math.floor(random() * bases.length)] ?? "Alpha";
+				const variantIndex = Math.floor(random() * 3);
+				const variants = [base, base.toLowerCase(), base.toUpperCase()];
+
+				return { id: `nc-${String(index).padStart(2, "0")}`, sortTitle: variants[variantIndex] ?? base };
+			});
+			if (rows.length > 1) {
+				const first = rows[0];
+				const tied = rows[1];
+				if (first && tied) {
+					tied.sortTitle =
+						first.sortTitle === first.sortTitle.toLowerCase() ? first.sortTitle.toUpperCase() : first.sortTitle.toLowerCase();
+				}
+			}
+
+			await db.client().delete(schema.metadata);
+			await seedCaseTiedRows(rows);
+
+			const expectedAscending = rows
+				.toSorted((left, right) => {
+					const leftKey = left.sortTitle.toLowerCase();
+					const rightKey = right.sortTitle.toLowerCase();
+					if (leftKey !== rightKey) return leftKey < rightKey ? -1 : 1;
+					if (left.id !== right.id) return left.id < right.id ? -1 : 1;
+
+					return 0;
+				})
+				.map((row) => row.id);
+
+			expect(await walkCaseTiedPages("asc", limit, rowCount)).toEqual(expectedAscending);
+			expect(await walkCaseTiedPages("desc", limit, rowCount)).toEqual(expectedAscending.toReversed());
+		}
 	});
 });
 

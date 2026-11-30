@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { isAbsolute, join, relative } from "node:path";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { getFileNameWithoutExt, isSubpath, isVideoFile, normalizePath, resolveWithin } from "./path.utils";
+import { getFileNameWithoutExt, isSubpath, isVideoFile, normalizePath, resolveConfinedRealPath, resolveWithin } from "./path.utils";
 
 // The settings store is process-global — never leak overrides into other tests.
 afterEach(() => systemSettingsStore.clearRuntimeValues());
@@ -75,5 +78,98 @@ describe("normalizePath", () => {
 		expect(normalizePath(String.raw`C:\media\\movies\file.mkv`)).toBe("C:/media/movies/file.mkv");
 		expect(normalizePath("/var///log////app.log")).toBe("/var/log/app.log");
 		expect(normalizePath("path/to//something")).toBe("path/to/something");
+	});
+});
+
+function seededRandom(seed: number): () => number {
+	let state = seed >>> 0;
+	return () => {
+		state = (state + 0x6d2b79f5) >>> 0;
+		let value = Math.imul(state ^ (state >>> 15), 1 | state);
+		value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
+
+		return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+	};
+}
+
+describe("path confinement", () => {
+	const ROOT = "/srv/root";
+
+	test("maps traversal and normalization inputs to their literal POSIX outcomes", () => {
+		const cases: Array<readonly [string, string | undefined]> = [
+			["", undefined],
+			[".", undefined],
+			["..", undefined],
+			["a/../../x", undefined],
+			["a/./b", "/srv/root/a/b"],
+			["/etc/passwd", "/srv/root/etc/passwd"],
+			[String.raw`C:\x`, String.raw`/srv/root/C:\x`],
+			["sub/../b.txt", "/srv/root/b.txt"],
+		];
+
+		for (const [candidate, expected] of cases) {
+			expect(resolveWithin(ROOT, candidate)).toBe(expected);
+		}
+	});
+
+	test("rejects a sibling whose name merely starts with the root name", () => {
+		expect(isSubpath("/a/bc/x", "/a/b")).toBe(false);
+		expect(isSubpath("/a/b/c", "/a/b")).toBe(true);
+	});
+
+	test("never returns a generated candidate outside the root", () => {
+		const random = seededRandom(0x50415448);
+		const segments = ["a", "b", "..", ".", ""];
+
+		for (let caseIndex = 0; caseIndex < 100; caseIndex++) {
+			const length = 1 + Math.floor(random() * 3);
+			const parts: string[] = [];
+			for (let part = 0; part < length; part++) {
+				const segment = segments[Math.floor(random() * segments.length)];
+				if (segment !== undefined) parts.push(segment);
+			}
+
+			const resolved = resolveWithin(ROOT, parts.join("/"));
+			if (resolved === undefined) continue;
+
+			const fromRoot = relative(ROOT, resolved);
+			expect(fromRoot === "" || fromRoot.startsWith("..") || isAbsolute(fromRoot)).toBe(false);
+		}
+	});
+
+	describe("symlink confinement", () => {
+		let tempDir = "";
+		afterEach(() => {
+			if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+			tempDir = "";
+		});
+
+		test("reports a link inside the root as confined to its real path", async () => {
+			tempDir = mkdtempSync(join(tmpdir(), "rv-path-prop-"));
+			const root = join(tempDir, "root");
+			mkdirSync(root);
+			writeFileSync(join(root, "inside.txt"), "inside");
+			symlinkSync(join(root, "inside.txt"), join(root, "link"));
+
+			expect(await resolveConfinedRealPath(join(root, "link"), [root])).toEqual({
+				status: "confined",
+				path: realpathSync(join(root, "inside.txt")),
+			});
+		});
+
+		test("refuses a link whose real path lies outside the root", async () => {
+			tempDir = mkdtempSync(join(tmpdir(), "rv-path-prop-"));
+			const root = join(tempDir, "root");
+			const outside = join(tempDir, "outside");
+			mkdirSync(root);
+			mkdirSync(outside);
+			writeFileSync(join(outside, "secret.txt"), "outside");
+			symlinkSync(join(outside, "secret.txt"), join(root, "link"));
+
+			expect(await resolveConfinedRealPath(join(root, "link"), [root])).toEqual({
+				status: "escaped",
+				path: realpathSync(join(outside, "secret.txt")),
+			});
+		});
 	});
 });

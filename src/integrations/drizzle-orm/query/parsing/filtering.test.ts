@@ -76,3 +76,49 @@ describe("QueryFiltering", () => {
 		expect(underscoreMatches).toEqual([{ name: "a_b" }]);
 	});
 });
+
+function seededRandom(seed: number): () => number {
+	let state = seed >>> 0;
+	return () => {
+		state = (state + 0x6d2b79f5) >>> 0;
+		let value = Math.imul(state ^ (state >>> 15), 1 | state);
+		value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
+
+		return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+	};
+}
+
+describe("literal LIKE search property", () => {
+	const BACKSLASH = String.raw`\x`.slice(0, 1);
+	const fixtureNames = ["", "a", "b", "ab", "a%b", "a_b", String.raw`a\b`, "%", "_", BACKSLASH, String.raw`a\%b`, "ba_c"];
+	const alphabet = ["a", "b", "%", "_", BACKSLASH];
+
+	test("matches exactly the rows whose name contains the literal term", async () => {
+		const db = client();
+		await db.insert(schema.libraries).values(
+			fixtureNames.map((name, index) => ({
+				id: `l-${String(index).padStart(2, "0")}`,
+				name,
+				type: "movies" as const,
+			})),
+		);
+
+		const random = seededRandom(0x4c494b45);
+		for (let caseIndex = 0; caseIndex < 100; caseIndex++) {
+			const length = Math.floor(random() * 5);
+			let term = "";
+			for (let charIndex = 0; charIndex < length; charIndex++) {
+				const character = alphabet[Math.floor(random() * alphabet.length)];
+				if (character !== undefined) term += character;
+			}
+
+			const matches = await db
+				.select({ id: schema.libraries.id, name: schema.libraries.name })
+				.from(schema.libraries)
+				.where(filterLike(schema.libraries.name, term))
+				.orderBy(schema.libraries.id);
+
+			expect(matches.map((row) => row.name)).toEqual(fixtureNames.filter((name) => name.includes(term)));
+		}
+	});
+});

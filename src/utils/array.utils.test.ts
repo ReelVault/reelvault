@@ -1,6 +1,17 @@
 import { describe, expect, it } from "bun:test";
 import { chunk, groupBy, toMap, unique } from "./array.utils";
 
+function seededRandom(seed: number): () => number {
+	let state = seed >>> 0;
+	return () => {
+		state = (state + 0x6d2b79f5) >>> 0;
+		let value = Math.imul(state ^ (state >>> 15), 1 | state);
+		value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
+
+		return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+	};
+}
+
 describe("array.utils", () => {
 	describe("unique", () => {
 		it("deduplicates raw array without selector", () => {
@@ -140,5 +151,21 @@ describe("array.utils", () => {
 			expect(grouped.get("fruit")).toEqual(["apple", "banana"]);
 			expect(grouped.get("vegetable")).toEqual(["carrot"]);
 		});
+	});
+});
+
+describe("chunk property over generated arrays", () => {
+	it("flattens back to the original with no empty or oversized part", () => {
+		const random = seededRandom(0x43484f4e);
+
+		for (let caseIndex = 0; caseIndex < 100; caseIndex++) {
+			const length = Math.floor(random() * 41);
+			const size = 1 + Math.floor(random() * 9);
+			const items = Array.from({ length }, () => Math.floor(random() * 20) - 10);
+			const parts = chunk(items, size);
+
+			expect(parts.flat()).toEqual(items);
+			expect(parts.every((part) => part.length > 0 && part.length <= size)).toBe(true);
+		}
 	});
 });

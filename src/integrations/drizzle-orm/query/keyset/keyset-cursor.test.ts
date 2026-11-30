@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import {
 	decodeCursor,
 	decodeCursorFor,
@@ -6,6 +8,8 @@ import {
 	decodeSortCursor,
 	encodeCursor,
 	encodeSortCursor,
+	keysetRowValueWhere,
+	type SortValueCursor,
 } from "./keyset-cursor.utils";
 
 const LEGACY_CREATED_AT = "eyJjcmVhdGVkQXQiOjE3MjUwMDAwMDAwMDAsImlkIjoibWV0YWRhdGEtNDIifQ";
@@ -93,5 +97,98 @@ describe("decodeCursorForMode", () => {
 		expect(() => decodeCursorForMode(TITLE_ASC, false, { sort: "createdAt", order: "desc" }, "cursor requires keyset sorting")).toThrow(
 			expect.objectContaining({ category: "validation", code: "validation.cursor_not_supported" }),
 		);
+	});
+});
+
+const { client } = useTestDatabase();
+
+function seededRandom(seed: number): () => number {
+	let state = seed >>> 0;
+	return () => {
+		state = (state + 0x6d2b79f5) >>> 0;
+		let value = Math.imul(state ^ (state >>> 15), 1 | state);
+		value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
+
+		return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+	};
+}
+
+/** Independent (sortKey, id) ordering; titles and ids are ASCII, as in SQLite's BINARY collation. */
+function sortedIds(rows: Array<{ id: string; title: string }>): string[] {
+	return rows
+		.toSorted((left, right) => {
+			if (left.title !== right.title) return left.title < right.title ? -1 : 1;
+			if (left.id !== right.id) return left.id < right.id ? -1 : 1;
+
+			return 0;
+		})
+		.map((row) => row.id);
+}
+
+async function pageIds(pageSize: number): Promise<string[]> {
+	const db = client();
+	const seen: string[] = [];
+	let cursor: SortValueCursor | undefined;
+
+	for (let pageIndex = 0; pageIndex <= 7; pageIndex++) {
+		const page = await db
+			.select({ id: schema.metadata.id, title: schema.metadata.title })
+			.from(schema.metadata)
+			.where(cursor ? keysetRowValueWhere(schema.metadata.title, schema.metadata.id, cursor, "asc") : undefined)
+			.orderBy(schema.metadata.title, schema.metadata.id)
+			.limit(pageSize);
+		if (page.length === 0) break;
+
+		for (const row of page) seen.push(row.id);
+		const last = page.at(-1);
+		if (!last || page.length < pageSize) break;
+		cursor = { sortValue: last.title, id: last.id };
+	}
+
+	return seen;
+}
+
+describe("keyset row-value pagination over tied sort keys", () => {
+	test("pages tied titles in id order with no repeat or gap", async () => {
+		const db = client();
+		await db.insert(schema.metadata).values([
+			{ id: "m-2", stableKey: "two", title: "b", type: "movie", releaseDate: "2001-01-02" },
+			{ id: "m-1", stableKey: "one", title: "a", type: "movie", releaseDate: "2001-01-01" },
+			{ id: "m-3", stableKey: "three", title: "b", type: "movie", releaseDate: "2001-01-03" },
+		]);
+
+		expect(await pageIds(2)).toEqual(["m-1", "m-2", "m-3"]);
+	});
+
+	test("visits every generated row exactly once for every page size", async () => {
+		const db = client();
+		const random = seededRandom(0x4b455953);
+		const sortKeys = ["a", "b", "c"];
+
+		for (let caseIndex = 0; caseIndex < 100; caseIndex++) {
+			const rowCount = 1 + Math.floor(random() * 7);
+			const pageSize = 1 + Math.floor(random() * 7);
+			const rows = Array.from({ length: rowCount }, (_, index) => ({
+				id: `m-${String(index).padStart(2, "0")}`,
+				title: sortKeys[Math.floor(random() * sortKeys.length)] ?? "a",
+			}));
+			if (rows.length > 1) {
+				const tied = rows[1];
+				if (tied) tied.title = rows[0]?.title ?? "a";
+			}
+
+			await db.delete(schema.metadata);
+			await db.insert(schema.metadata).values(
+				rows.map((row, index) => ({
+					id: row.id,
+					stableKey: row.id,
+					title: row.title,
+					type: "movie" as const,
+					releaseDate: `2001-02-${String(index + 1).padStart(2, "0")}`,
+				})),
+			);
+
+			expect(await pageIds(pageSize)).toEqual(sortedIds(rows));
+		}
 	});
 });

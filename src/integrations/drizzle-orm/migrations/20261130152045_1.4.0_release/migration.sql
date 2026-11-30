@@ -146,6 +146,7 @@ CREATE INDEX `metadata_release_date_title_id_idx` ON `metadata` (`release_date`,
 CREATE INDEX `metadata_type_latest_media_title_id_idx` ON `metadata` (`type`,`latest_media_created_at`,`title`,`id`);--> statement-breakpoint
 CREATE INDEX `metadata_latest_media_title_id_idx` ON `metadata` (`latest_media_created_at`,`title`,`id`);--> statement-breakpoint
 CREATE INDEX `metadata_crew_job_person_metadata_idx` ON `metadata_crew` (`job`,`person_id`,`metadata_id`);--> statement-breakpoint
+CREATE INDEX `movies_created_id_idx` ON `movies` (`created_at`,`id`);--> statement-breakpoint
 CREATE INDEX `playback_events_profile_created_idx` ON `playback_events` (`profile_id`,`created_at`);--> statement-breakpoint
 CREATE INDEX `playback_events_metadata_created_idx` ON `playback_events` (`metadata_id`,`created_at`);--> statement-breakpoint
 CREATE INDEX `playback_events_media_file_idx` ON `playback_events` (`media_file_id`);--> statement-breakpoint

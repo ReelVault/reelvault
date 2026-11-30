@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "7014a0d7-1f1a-4b90-9064-a6788ea285b0",
+	"id": "066e432f-4775-4b7d-aa0a-8338838fc554",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -10409,6 +10409,24 @@
 			"where": null,
 			"origin": "manual",
 			"name": "movies_stable_key_idx",
+			"entityType": "indexes",
+			"table": "movies"
+		},
+		{
+			"columns": [
+				{
+					"value": "created_at",
+					"isExpression": false
+				},
+				{
+					"value": "id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "movies_created_id_idx",
 			"entityType": "indexes",
 			"table": "movies"
 		},

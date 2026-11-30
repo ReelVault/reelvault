@@ -95,7 +95,7 @@ export class MemoryCache<T, K extends string = string> {
 	// runs once, not once-per-caller. Critical under parallel range-requests
 	// (e.g. video seek firing several overlapping fetches for the same metadata).
 	private readonly pending = new Map<K, Promise<T>>();
-	/** Bumped by clear() so a load started before invalidation cannot write a stale value back. */
+	/** Bumped by every value mutation so a load started before it cannot write a stale value back. */
 	private generation = 0;
 
 	constructor(options: MemoryCacheOptions<T, K> = {}) {
@@ -170,6 +170,12 @@ export class MemoryCache<T, K extends string = string> {
 	}
 
 	set(key: K, value: T): void {
+		this.store(key, value);
+		this.generation++;
+	}
+
+	/** Writes a value without invalidating other loads; only explicit mutations bump `generation`. */
+	private store(key: K, value: T): void {
 		if (storageDisabled) return;
 
 		const now = Date.now();
@@ -212,7 +218,7 @@ export class MemoryCache<T, K extends string = string> {
 
 		return this.trackLoad(key, async () => {
 			const value = await loader();
-			if (generation === this.generation) this.set(key, value);
+			if (generation === this.generation) this.store(key, value);
 
 			return value;
 		});
@@ -329,6 +335,7 @@ export class MemoryCache<T, K extends string = string> {
 
 	delete(key: K): boolean {
 		const entry = this.remove(key);
+		this.generation++;
 		if (entry) this.notifyEvict(key, entry.value, "delete");
 
 		return entry !== undefined;
@@ -477,7 +484,7 @@ export class MemoryCache<T, K extends string = string> {
 				const value = loadedMap.get(key);
 				if (value === undefined) continue;
 
-				if (generation === this.generation) this.set(key, value);
+				if (generation === this.generation) this.store(key, value);
 				settled.set(key, value);
 			}
 

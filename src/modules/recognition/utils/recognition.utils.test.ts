@@ -11,6 +11,17 @@ import {
 	resolveShowTitle,
 } from "./recognition.utils";
 
+function seededRandom(seed: number): () => number {
+	let state = seed >>> 0;
+	return () => {
+		state = (state + 0x6d2b79f5) >>> 0;
+		let value = Math.imul(state ^ (state >>> 15), 1 | state);
+		value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
+
+		return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+	};
+}
+
 describe("extractPathProviderIds", () => {
 	test("takes the nearest valid id of each provider, so the file name beats its folders", () => {
 		expect(extractPathProviderIds(["Movie [tmdbid-1]", "Movie (1993) [tmdbid-329].mkv"])).toEqual({ tmdb: "329" });
@@ -360,5 +371,68 @@ describe("readSeasonFolderNumber", () => {
 		["Staffel 1", undefined],
 	])("reads the season of folder %p as %p", (folderName, seasonNumber) => {
 		expect(readSeasonFolderNumber(folderName)).toBe(seasonNumber);
+	});
+});
+
+describe("generated season and episode naming", () => {
+	const SEASONS = [1, 2, 12, 123, 1000];
+	const EPISODES = [1, 2, 99, 100, 1000];
+	const MAX_RANGE_SPAN = 12;
+
+	function pick<T>(values: readonly T[], random: () => number, fallback: T): T {
+		return values[Math.floor(random() * values.length)] ?? fallback;
+	}
+
+	function marker(season: number, episode: number): string {
+		return `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`;
+	}
+
+	test("parses the season and episode used to build unambiguous names", () => {
+		const random = seededRandom(0x53454153);
+
+		for (let caseIndex = 0; caseIndex < 100; caseIndex++) {
+			const season = pick(SEASONS, random, 1);
+			const episode = pick(EPISODES, random, 1);
+			const fileName = `Show.${marker(season, episode)}.mkv`;
+
+			expect(parseFileName(fileName)).toMatchObject({ type: "episode", season, episode });
+		}
+	});
+
+	test("returns exactly the episodes of an explicit range within the span cap", () => {
+		const random = seededRandom(0x52414e47);
+
+		for (let caseIndex = 0; caseIndex < 100; caseIndex++) {
+			const season = pick(SEASONS, random, 1);
+			const start = pick([1, 2, 9, 20], random, 1);
+			const span = 2 + Math.floor(random() * (MAX_RANGE_SPAN - 1));
+			const end = start + span - 1;
+			const fileName = `Show.${marker(season, start)}-E${String(end).padStart(2, "0")}.mkv`;
+			const identity = parseFileName(fileName);
+			const targets = episodeRangeTargets(identity);
+
+			expect(identity).toMatchObject({ type: "episode", season, episode: start, episodeEnd: end });
+			expect(targets).toEqual(Array.from({ length: span }, (_, index) => start + index));
+		}
+	});
+
+	test("keeps bare years as movies and still parses one-to-three-digit S seasons", () => {
+		expect(parseFileName("Show.2024.mkv")).toEqual({ title: "Show", type: "movie", year: 2024 });
+		expect(extractSeasonEpisode("Show.2024.mkv")).toEqual({});
+		expect(parseFileName("Show.S3E02.mkv")).toMatchObject({ type: "episode", season: 3, episode: 2 });
+		expect(parseFileName("Show.S012E03.mkv")).toMatchObject({ type: "episode", season: 12, episode: 3 });
+	});
+
+	test("withholds a range longer than the span cap", () => {
+		const random = seededRandom(0x43415020);
+
+		for (let caseIndex = 0; caseIndex < 100; caseIndex++) {
+			const season = pick([1, 12, 123], random, 1);
+			const start = 1 + Math.floor(random() * 5);
+			const end = start + MAX_RANGE_SPAN;
+			const fileName = `Show.${marker(season, start)}-E${String(end).padStart(2, "0")}.mkv`;
+
+			expect(episodeRangeTargets(parseFileName(fileName))).toBeUndefined();
+		}
 	});
 });

@@ -37,6 +37,8 @@ interface QueryCase {
 	knownStructural?: boolean;
 	/** Unindexed on purpose: the write cost outweighs the rare read — does not fail --strict. */
 	knownTradeoff?: boolean;
+	/** The plan must search this index, not just avoid a temp B-tree. */
+	requireIndex?: string;
 }
 
 interface PlanRow {
@@ -50,17 +52,27 @@ interface PlanResult {
 	accepted: boolean;
 }
 
+/** The movies default page must read the composite index instead of sorting the whole table. */
+const MOVIES_DEFAULT_PAGE_CASE: QueryCase = {
+	name: "movies default page (index-hardening)",
+	requireIndex: "movies_created_id_idx",
+	sql: "SELECT id, metadata_id FROM movies ORDER BY created_at DESC, id DESC LIMIT 24 OFFSET 0",
+};
+
 /** A plan line is a full table scan when it says `SCAN <table>` with no index. */
-function planFlags(rows: readonly PlanRow[]): string[] {
+function planFlags(rows: readonly PlanRow[], requiredIndex?: string): string[] {
 	const flags = new Set<string>();
+	let usesRequiredIndex = false;
 	for (const row of rows) {
 		const detail = row.detail.trim();
+		if (requiredIndex && detail.includes(`USING INDEX ${requiredIndex}`)) usesRequiredIndex = true;
 		if (detail.includes("TEMP B-TREE")) flags.add("temp-b-tree");
 		// `SCAN (subquery-N)` is a co-routine/materialized subquery, not a base-table
 		// scan; only `SCAN <table>` with no index is a real full scan.
 		else if (detail.startsWith("SCAN ") && !detail.includes("USING") && !detail.includes("VIRTUAL") && !detail.includes("("))
 			flags.add("full-scan");
 	}
+	if (requiredIndex && !usesRequiredIndex) flags.add("missing-index");
 
 	return [...flags];
 }
@@ -72,7 +84,6 @@ function buildCases(rows: number, now: number): QueryCase[] {
 	const metadataColumns =
 		"id, stable_key, title, original_title, overview, tagline, type, status, release_date, origin_country, budget, revenue, popularity, match_score, has_missing_translation, created_at, updated_at";
 	const hasMedia = "EXISTS (SELECT 1 FROM media_files WHERE media_files.metadata_id = metadata.id)";
-
 	const baseCases: QueryCase[] = [
 		{
 			name: "metadata browse (ORDER BY title, id)",
@@ -140,6 +151,7 @@ function buildCases(rows: number, now: number): QueryCase[] {
 			name: "people page (index-hardening)",
 			sql: "SELECT id, name FROM people ORDER BY name, id LIMIT 50",
 		},
+		MOVIES_DEFAULT_PAGE_CASE,
 		{
 			name: "media-files admin page (index-hardening)",
 			sql: "SELECT id, file_name FROM media_files ORDER BY created_at DESC, id DESC LIMIT 50",
@@ -389,7 +401,7 @@ task("query-plan audit", async () => {
 		results.push({
 			name: queryCase.name,
 			detail: planRows.map((row) => row.detail.trim()).join(" | "),
-			flags: planFlags(planRows),
+			flags: planFlags(planRows, queryCase.requireIndex),
 			accepted: (queryCase.knownStructural ?? false) || (queryCase.knownTradeoff ?? false),
 		});
 	}

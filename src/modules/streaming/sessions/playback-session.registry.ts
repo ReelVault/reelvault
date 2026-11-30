@@ -34,8 +34,11 @@ export class PlaybackSessionIdempotencyRegistry<T = unknown> {
 
 		const key = `${profileId}:${idempotencyKey}`;
 		const fingerprint = fingerprintPlaybackSession(body);
+		const now = Date.now();
 		const existing = this.entries.get(key);
-		if (existing) {
+		if (existing?.expiresAt !== undefined && existing.expiresAt <= now) {
+			this.entries.delete(key);
+		} else if (existing) {
 			if (existing.fingerprint !== fingerprint) {
 				throw new DomainError("conflict", "Idempotency-Key was already used with different playback session settings", {
 					code: "stream.idempotency_conflict",

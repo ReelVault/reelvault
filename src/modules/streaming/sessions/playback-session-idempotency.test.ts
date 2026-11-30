@@ -1,7 +1,26 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { fingerprintPlaybackSession, PlaybackSessionIdempotencyRegistry } from "./playback-session.registry";
 
+afterEach(() => setSystemTime());
+
 describe("PlaybackSessionIdempotencyRegistry", () => {
+	test("does not replay a settled entry after its one-minute retry window", async () => {
+		setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+		const registry = new PlaybackSessionIdempotencyRegistry<string>();
+		const body = { mediaFileId: "file-1" };
+
+		await registry.execute("profile-1", "key-ttl", body, async () => "session-1");
+
+		// Another session runs a sweep 50 s later, before the first entry's TTL ends.
+		setSystemTime(new Date("2026-01-01T00:00:50.000Z"));
+		await registry.execute("profile-1", "key-other", { mediaFileId: "file-2" }, async () => "session-other");
+
+		// 61 s after the first request but only 11 s after the last sweep: the
+		// expired entry must not answer a retry with its original promise.
+		setSystemTime(new Date("2026-01-01T00:01:01.000Z"));
+		await expect(registry.execute("profile-1", "key-ttl", body, async () => "session-2")).resolves.toBe("session-2");
+	});
+
 	test("normalizes the media id case and the codec lists before fingerprinting", () => {
 		// Session id, quality profile, kbps bitrate and subtitle id join the
 		// create-session fields; ids are lowercased and codec lists canonicalized.
