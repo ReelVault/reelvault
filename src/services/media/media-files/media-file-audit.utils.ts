@@ -47,7 +47,7 @@ export async function buildMediaFileAuditReport(options: MediaAuditReportOptions
 /**
  * Whether the catalog has changed since the last completed full audit. One
  * aggregate over `media_files` (count + newest update), never a per-file read;
- * an empty catalog and a never-completed audit both mean "no work needed".
+ * an empty catalog needs no audit, while a never-completed one needs a full scan.
  */
 export async function catalogChangedSinceAudit(lastCompletedAt: Date | null): Promise<boolean> {
 	const revision = await mediaRepository.getCatalogAuditRevision();
