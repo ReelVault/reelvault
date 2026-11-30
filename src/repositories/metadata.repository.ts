@@ -1,5 +1,6 @@
 import { defineRepository } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import {
+	countOrphans,
 	deleteAndGetCleanup,
 	deleteOrphansByIds,
 	deleteWithMediaFiles,
@@ -107,6 +108,7 @@ const overrides = {
 	findOrCreateByIdentity,
 	findRecentlyAddedByTypes,
 	findOrphanIds,
+	countOrphans,
 	deleteOrphansByIds,
 	findMediaFileCleanupData,
 	deleteWithMediaFiles,

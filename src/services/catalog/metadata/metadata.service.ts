@@ -2,7 +2,8 @@ import { linkProvider, rematch } from "./providers/provider-link.service";
 import { getAll, getById, getFacets, getRootsById, getSimilar, getStatuses, searchGlobal } from "./records/catalog-reads.reader";
 import { getDetailsView } from "./records/details.reader";
 import { getImageOptions, refreshImages, refreshImagesMany, selectImage, uploadImage } from "./records/images.service";
-import { deleteMany, deleteOne, deleteOrphans } from "./records/remove.service";
+import { queueMetadataOrphanPurge } from "./records/orphan-purge.queue.service";
+import { deleteMany, deleteOne } from "./records/remove.service";
 import { setTags } from "./records/tags.writer";
 import { create, mergeMetadata, update } from "./records/writes.writer";
 
@@ -33,7 +34,8 @@ export const metadataService = {
 	linkProvider,
 	deleteMany,
 	delete: deleteOne,
-	deleteOrphans,
+	/** Queues a full orphan purge; poll the returned operation for progress and its final count. */
+	deleteOrphans: queueMetadataOrphanPurge,
 	mergeMetadata,
 	getSimilar,
 	refreshImagesMany,

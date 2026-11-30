@@ -23,6 +23,7 @@ const BUILT_IN_WORKERS = [
 	async () => (await import("./definitions/media/media-file-technical-refresh.worker")).mediaFileTechnicalRefreshWorker,
 	async () => (await import("./definitions/media/media-files-refresh-all.worker")).mediaFilesRefreshAllWorker,
 	async () => (await import("./definitions/metadata/metadata-refresh.worker")).metadataRefreshWorker,
+	async () => (await import("./definitions/metadata/metadata-orphan-purge.worker")).metadataOrphanPurgeWorker,
 	async () => (await import("./definitions/streaming/stream-initialization.worker")).streamInitWorker,
 	async () => (await import("./definitions/media/trickplay-generate.worker")).trickplayGenerateWorker,
 	async () => (await import("./definitions/downloads/downloads-process.worker")).downloadsProcessWorker,

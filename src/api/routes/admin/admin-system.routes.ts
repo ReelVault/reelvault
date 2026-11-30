@@ -224,16 +224,18 @@ export const adminSystemRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.delete(
 		"/metadata/orphans",
-		async ({ user, request }) => {
-			return await metadataService.deleteOrphans(actorContext({ user, request }));
+		async ({ status, user, request }) => {
+			const queued = await metadataService.deleteOrphans(actorContext({ user, request }));
+
+			return status(202, { success: true, operationId: queued.operationId, status: "pending" });
 		},
 		{
 			response: {
 				...ROUTE_ERRORS.ADMIN,
-				200: t.Object({ count: t.Integer() }),
+				202: OperationQueuedResponseSchema,
 			},
 			detail: {
-				description: "Remove orphan metadata records without linked media files.",
+				description: "Queue a sweep that removes orphan metadata records without linked media files.",
 			},
 		},
 	)

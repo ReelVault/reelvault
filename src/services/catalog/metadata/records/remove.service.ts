@@ -9,6 +9,7 @@ import { deleteWithArtifacts } from "@/services/artifacts/delete-with-artifacts"
 import { runBulkItems } from "@/services/catalog/catalog.utils";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { assertNoActiveStreamsForMediaFileIds } from "@/services/playback/active-streams.guard";
+import { throwIfAborted } from "@/utils/cancellation.utils";
 import { assertFound } from "@/utils/domain.errors";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { invalidateReadCaches } from "./read-caches.utils";
@@ -65,25 +66,43 @@ async function removeTitle(metadataId: string, context?: AdminAuditContext): Pro
 	return { success: true };
 }
 
-export async function deleteOrphans(context?: AdminAuditContext): Promise<{ count: number }> {
+/** Callbacks and bounds supplied by the queued worker that owns a purge sweep. */
+export interface DeleteOrphansOptions {
+	pageSize?: number | undefined;
+	signal?: AbortSignal | undefined;
+	onProgress?: ((processed: number, total: number) => Promise<void> | void) | undefined;
+}
+
+/**
+ * Deletes every orphan title in bounded keyset pages. One background job owns the
+ * whole sweep: each page commits on its own, so a failed page can be retried without
+ * reprocessing the pages that already succeeded.
+ */
+export async function deleteOrphans(context?: AdminAuditContext, options: DeleteOrphansOptions = {}): Promise<{ count: number }> {
 	return await runSafely(metadataLog, "deleteOrphans", async () => {
-		// Page the purge so a huge orphan set is never materialized at once, and
-		// keep only a bounded sample in the audit payload (the full id list bloated
+		const pageSize = options.pageSize ?? serverConfig.database.queryChunkSize;
+		let total = 0;
+		if (options.onProgress) total = await metadataRepository.countOrphans();
+		// Keep only a bounded sample in the audit payload (the full id list bloated
 		// the audit row forever).
-		const pageSize = serverConfig.database.queryChunkSize;
 		const sample: string[] = [];
 		let deleted = 0;
+		let processed = 0;
 		const seen = await collectKeysetPages({
 			pageSize,
+			// A cancel request stops before the next read, never halfway through a page.
+			beforePage: () => throwIfAborted(options.signal),
 			// Keyset by id: pages fetched after a delete cannot re-fetch the same
 			// rows, and a row that stopped being an orphan (a media file attached
 			// concurrently) is simply skipped instead of aborting the purge.
 			fetchPage: (cursor) => metadataRepository.findOrphanIds(pageSize, cursor),
 			onPage: async (orphanIds) => {
 				deleted += await metadataRepository.deleteOrphansByIds(orphanIds);
+				processed += orphanIds.length;
 				if (sample.length < MAX_ORPHAN_AUDIT_IDS) {
 					sample.push(...orphanIds.slice(0, MAX_ORPHAN_AUDIT_IDS - sample.length));
 				}
+				if (options.onProgress) await options.onProgress(processed, total);
 			},
 			betweenPages: () => sleep(0),
 		});

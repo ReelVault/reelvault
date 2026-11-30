@@ -8,6 +8,7 @@ import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertMetadata, insertMetadataProviders, insertProviders } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { metadataService } from "./metadata.service";
+import { deleteOrphans } from "./records/remove.service";
 
 // Titles, provider links, merges, deletes and orphan purges run against the migrated test database.
 // Stubbed: image upload and processing (file storage and image work), the provider's image list
@@ -99,7 +100,7 @@ describe("metadataService write paths flush cached API responses", () => {
 		await seedMovie("orphan-1");
 		seedCachedResponse();
 
-		await expect(metadataService.deleteOrphans()).resolves.toEqual({ count: 1 });
+		await expect(deleteOrphans()).resolves.toEqual({ count: 1 });
 
 		expect(getCachedResponseBody(key)).toBeUndefined();
 	});

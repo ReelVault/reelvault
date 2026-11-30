@@ -4,8 +4,11 @@ import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middlewar
 import { auth } from "@/integrations/better-auth/better-auth.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { adminService } from "@/services/admin/admin.service";
+import { safeParseJson } from "@/utils/json.utils";
+import { metadataOrphanPurgeWorker } from "@/workers/definitions/metadata/metadata-orphan-purge.worker";
+import { workerService } from "@/workers/worker.service";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
-import { insertAdminAuditLogs, insertResourceMetrics } from "../../../../tests/helpers/rows.fixture";
+import { insertAdminAuditLogs, insertMetadata, insertResourceMetrics, selectMetadata } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { adminSystemRoutes } from "./admin-system.routes";
 
@@ -17,6 +20,7 @@ const sampledAt = new Date(NOW - 10 * 60_000);
 const headers = { authorization: "Bearer admin" };
 
 beforeEach(async () => {
+	workerService.registry.register(metadataOrphanPurgeWorker);
 	setSystemTime(new Date(NOW));
 	await db.client().insert(schema.users).values({
 		id: "admin-1",
@@ -39,6 +43,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+	workerService.registry.unregister(metadataOrphanPurgeWorker.id);
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
 	setSystemTime();
 });
@@ -126,4 +131,21 @@ test("audit export answers with an attachment carrying the matching stored entry
 		userAgent: null,
 		createdAt: "2026-01-01T11:55:00.000Z",
 	});
+});
+
+test("an orphan purge request returns an operation id and leaves the sweep to the worker", async () => {
+	await insertMetadata(db.client(), [
+		{ id: "orphan-1", stableKey: "orphan-1", title: "One", type: "movie", releaseDate: "2020-01-01" },
+		{ id: "orphan-2", stableKey: "orphan-2", title: "Two", type: "movie", releaseDate: "2020-01-01" },
+	]);
+
+	const response = await app.handle(new Request("http://localhost/admin/metadata/orphans", { method: "DELETE", headers }));
+
+	const body = safeParseJson(await response.text());
+	const operations = await db.client().select({ id: schema.workerOperations.id }).from(schema.workerOperations);
+	const remaining = await selectMetadata(db.client());
+
+	expect(response.status).toBe(202);
+	expect(body).toEqual({ success: true, operationId: operations[0]?.id, status: "pending" });
+	expect(remaining.map((row) => row.id)).toEqual(["orphan-1", "orphan-2"]);
 });
