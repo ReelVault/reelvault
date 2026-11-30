@@ -4,14 +4,17 @@ import { serverConfig } from "@/config/server/server.config";
 import { PluginConfig } from "@/plugins/lifecycle/plugin.config";
 import { PluginInstaller } from "@/plugins/lifecycle/plugin.installer";
 import { PluginLoader } from "@/plugins/lifecycle/plugin.loader";
+import { loadPluginManifest } from "@/plugins/lifecycle/plugin.manifest";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
+import { pluginNotFoundError } from "@/plugins/shared/plugin.errors";
+import { consentFromManifest, type PluginConsent } from "@/services/plugins/plugin-grants.service";
 import { KeyedMutex } from "@/utils/concurrency.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { getPluginConfigDetails, loadStoredConfig, writePluginConfig } from "./config.service";
 import { loadPlugin, reloadAllPlugins, reloadPlugin, setPluginEnabled, uninstallPlugin, unloadPlugin } from "./lifecycle.service";
 import { getPackageDetails, type PluginPackageDetails } from "./package.reader";
 import { loadInstalledPlugins } from "./startup.service";
-import { type PluginManagerState, runLifecycle } from "./state.utils";
+import { type PluginManagerState, pluginDirectoryOf, runLifecycle } from "./state.utils";
 import { getStatus } from "./status.reader";
 import { installFromDirectory } from "./upgrade.service";
 
@@ -59,6 +62,15 @@ export class PluginManager {
 	/** What the admin view shows about a plugin's package, beyond its runtime status. */
 	async getPackageDetails(pluginId: string): Promise<PluginPackageDetails> {
 		return await getPackageDetails(this.state, pluginId);
+	}
+
+	/** The permissions a plugin currently asks for, from its loaded manifest or from disk. */
+	async getDeclaredConsent(pluginId: string): Promise<PluginConsent> {
+		const manifest =
+			this.state.registry.get(pluginId)?.manifest ?? (await loadPluginManifest(await pluginDirectoryOf(this.state, pluginId)));
+		if (manifest.id !== pluginId) throw pluginNotFoundError(pluginId);
+
+		return consentFromManifest(manifest);
 	}
 
 	async load(pluginName: string): Promise<void> {

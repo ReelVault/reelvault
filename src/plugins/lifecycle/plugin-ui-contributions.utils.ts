@@ -36,7 +36,11 @@ function slotDescriptor(contribution: PluginSlotContribution): string {
 
 	if (action) return `${action.type}:${action.href}`;
 
-	return contribution.element ? `element:${contribution.element.tag}` : "unknown";
+	if (contribution.element) return `element:${contribution.element.tag}`;
+
+	if (contribution.schemaRef) return `schemaRef:${contribution.schemaRef}`;
+
+	return contribution.schema ? "schema" : "unknown";
 }
 
 /**

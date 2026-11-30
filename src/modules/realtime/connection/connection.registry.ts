@@ -95,6 +95,10 @@ export class ConnectionRegistry {
 		return this.collect(this.clientsByUser.get(userId));
 	}
 
+	isUserOnline(userId: string): boolean {
+		return (this.clientsByUser.get(userId)?.size ?? 0) > 0;
+	}
+
 	findConnectionsByProfile(profileId: string): ClientConnection[] {
 		return this.collect(this.clientsByProfile.get(profileId));
 	}

@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { createWebhookVerifier, type WebhookVerificationResult } from "@reelvault/sdk/plugin";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
@@ -40,7 +41,9 @@ async function signedRequest(path: string, init: RequestInit = {}): Promise<Resp
 	return await app.handle(new Request(`http://localhost${path}`, { ...init, headers }));
 }
 
-function stubDispatch(result: PluginRouteDispatchResult | ((input: PluginRouteDispatchInput) => PluginRouteDispatchResult)): void {
+function stubDispatch(
+	result: PluginRouteDispatchResult | ((input: PluginRouteDispatchInput) => PluginRouteDispatchResult | Promise<PluginRouteDispatchResult>),
+): void {
 	stubs.push(
 		stubMethod(pluginRouteDispatchService, "dispatch", (input: PluginRouteDispatchInput) =>
 			Promise.resolve(typeof result === "function" ? result(input) : result),
@@ -48,10 +51,56 @@ function stubDispatch(result: PluginRouteDispatchResult | ((input: PluginRouteDi
 	);
 }
 
-test("rejects unauthenticated plugin route requests with 401", async () => {
-	const response = await app.handle(new Request("http://localhost/plugins/org.example.menu/items"));
+test("keeps the plugin status list authenticated", async () => {
+	const response = await app.handle(new Request("http://localhost/plugins"));
 
 	expect(response.status).toBe(401);
+});
+
+test("lets anonymous callers reach dispatch so the service can refuse user routes", async () => {
+	stubDispatch({ type: "forbidden", message: "Authentication required" });
+
+	const response = await app.handle(new Request("http://localhost/plugins/org.example.menu/items"));
+	const payload = (await response.json()) as { statusCode: number; code: string };
+
+	expect(response.status).toBe(403);
+	expect(payload).toMatchObject({ statusCode: 403, code: "plugin.route_forbidden" });
+});
+
+test("a public route receives exact bytes that a signature verifier accepts", async () => {
+	const body = '{"event":"media.file.ready"}';
+	const secret = "webhook-secret";
+	const timestamp = Math.floor(Date.now() / 1000);
+	const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+	const signature = [...new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)))]
+		.map((byte) => byte.toString(16).padStart(2, "0"))
+		.join("");
+	const verifier = createWebhookVerifier({ secret });
+	stubDispatch(async (input) => ({
+		type: "success",
+		status: 200,
+		body: {
+			valid: await verifier.verify({
+				headers: {
+					"x-webhook-timestamp": String(timestamp),
+					"x-webhook-signature": `sha256=${signature}`,
+				},
+				body: input.rawBody ?? new Uint8Array(),
+			}),
+		},
+	}));
+
+	const response = await app.handle(
+		new Request("http://localhost/plugins/org.example.menu/hook", {
+			method: "POST",
+			headers: { "content-type": "application/octet-stream" },
+			body,
+		}),
+	);
+	const payload = (await response.json()) as { valid: WebhookVerificationResult };
+
+	expect(response.status).toBe(200);
+	expect(payload).toEqual({ valid: { ok: true, timestamp } });
 });
 
 test("forwards safe plugin headers and drops hop-by-hop ones", async () => {
@@ -135,4 +184,42 @@ test("gives each plugin its own rate-limit bucket", async () => {
 	const otherPlugin = await signedRequest("/plugins/plugin-b/items");
 	expect(otherPlugin.status).toBe(200);
 	expect(await otherPlugin.text()).toBe("plugin-b");
+});
+
+test("streams plugin responses in order with their content type and without forbidden headers", async () => {
+	const encoder = new TextEncoder();
+	stubDispatch({
+		type: "success",
+		status: 201,
+		headers: { "content-type": "text/event-stream", "set-cookie": "session=leak", "x-plugin-version": "2.1" },
+		body: undefined,
+		stream: (async function* () {
+			for (const event of ["data: one\n\n", "data: two\n\n"]) yield await Promise.resolve(encoder.encode(event));
+		})(),
+	});
+
+	const response = await signedRequest("/plugins/org.example.menu/stream");
+	const reader = response.body?.getReader();
+	if (!reader) throw new Error("The response has no stream");
+	const decoder = new TextDecoder();
+
+	expect(response.status).toBe(201);
+	expect(response.headers.get("content-type")).toBe("text/event-stream");
+	expect(response.headers.get("set-cookie")).toBeNull();
+	expect(response.headers.get("x-plugin-version")).toBe("2.1");
+	expect(decoder.decode((await reader.read()).value)).toBe("data: one\n\n");
+	expect(decoder.decode((await reader.read()).value)).toBe("data: two\n\n");
+	expect((await reader.read()).done).toBe(true);
+});
+
+test("refuses a plugin request body above the route byte cap", async () => {
+	const response = await signedRequest("/plugins/org.example.menu/items", {
+		method: "POST",
+		headers: { "content-type": "application/octet-stream" },
+		body: "x".repeat(1024 * 1024 + 1),
+	});
+	const payload = (await response.json()) as { statusCode: number; code: string };
+
+	expect(response.status).toBe(400);
+	expect(payload).toMatchObject({ statusCode: 400, code: "plugin.route_body_too_large" });
 });

@@ -1,5 +1,12 @@
+import { randomBytes } from "node:crypto";
 import type { LoginResponse, User } from "@reelvault/sdk/common";
-import type { PluginAuthResult } from "@reelvault/sdk/plugin";
+import type {
+	PluginAuthBeginInput,
+	PluginAuthBeginResult,
+	PluginAuthClaims,
+	PluginAuthMethod,
+	PluginAuthResult,
+} from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { issueSession } from "@/integrations/better-auth/better-auth.session";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
@@ -16,15 +23,60 @@ import { normalizeLower } from "@/utils/type.utils";
 
 /** An external identity provider call must not hold a login request open. */
 const PLUGIN_AUTH_TIMEOUT_MS = 5_000;
+/** Host-generated redirect state is single-use and short-lived. */
+const FLOW_STATE_TTL_MS = 60_000;
+/** Bounds in-memory flow state when anonymous clients abandon challenges. */
+const MAX_PENDING_FLOWS = 500;
+const TRAILING_SLASH_PATTERN = /\/+$/;
 
 export interface PluginProviderSummary {
 	id: string;
 	displayName: string;
+	/** Public flow descriptors; additive to the original id/display-name response. */
+	methods: PluginAuthMethod[];
 }
 
-export interface PluginLoginInput {
-	username: string;
-	password: string;
+export interface PluginBeginInput {
+	methodId: string;
+	/** Optional same-origin callback supplied by the client; the host never accepts off-site targets. */
+	redirectUri?: string | undefined;
+}
+
+export interface PluginCompleteInput {
+	methodId: string;
+	/** Host-issued state for a redirect flow. */
+	state?: string | undefined;
+	/** Authorization code echoed by the external provider. */
+	code?: string | undefined;
+	/** Device code issued by the begin step of a device flow. */
+	deviceCode?: string | undefined;
+	params?: Readonly<Record<string, string>> | undefined;
+}
+
+interface PendingFlow {
+	providerId: string;
+	methodId: string;
+	type: "redirect" | "device";
+	deviceCode?: string | undefined;
+	expiresAt: number;
+}
+
+interface CompleteLoginInput {
+	providerId: string;
+	methodId: string;
+	identity: PluginAuthResult;
+	claims: PluginAuthClaims | undefined;
+	pluginId: string;
+	request: Request;
+}
+
+interface SuccessAuditInput {
+	providerId: string;
+	methodId: string;
+	user: User;
+	pluginId: string;
+	request: Request;
+	claims: PluginAuthClaims | undefined;
 }
 
 /** A ban without an expiry holds until it is lifted; a timed ban ends once its expiry has passed. */
@@ -33,25 +85,45 @@ function isBlocked(user: User): boolean {
 }
 
 /**
- * Public plugin authentication: enumerates enabled identity sources and turns a
- * successful provider answer into a normal ReelVault session. Plugins never see
- * the user table and never mint tokens; the host owns mapping, policy and audit.
+ * The callback is same-origin with the request. A caller-supplied URI is kept
+ * only when its origin matches; otherwise the host builds a fixed callback path.
+ */
+function callbackUri(request: Request, providerId: string, supplied: string | undefined): string | undefined {
+	const origin = request.headers.get("origin") ?? new URL(request.url).origin;
+	if (!supplied) return `${origin.replace(TRAILING_SLASH_PATTERN, "")}/v1/auth/plugin/${providerId}/callback`;
+
+	try {
+		const url = new URL(supplied);
+		if ((url.protocol !== "https:" && url.protocol !== "http:") || url.origin !== new URL(origin).origin) return undefined;
+
+		return url.toString();
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Public plugin authentication: enumerates enabled identity sources, runs the
+ * host-controlled redirect/device handshake and turns a proved external identity
+ * into a normal ReelVault session. Plugins never see the user table, never mint
+ * tokens and never own session policy; the host maps, validates and audits.
  */
 export class AuthPluginService {
 	readonly serviceName = "AuthPluginService";
 	readonly logger = createLogger("AuthPluginService");
 	private readonly sessionIssuer: typeof issueSession;
+	private readonly pending = new Map<string, PendingFlow>();
 
 	constructor(sessionIssuer: typeof issueSession = issueSession) {
 		this.sessionIssuer = sessionIssuer;
 	}
 
-	/** Only providers of enabled plugins are advertised — id and display name, nothing from config. */
+	/** Only providers of enabled plugins are advertised — public flow descriptors, no config or secrets. */
 	listProviders(): PluginProviderSummary[] {
 		return pluginAuthProviderBus
 			.list()
 			.filter((provider) => pluginRegistry.get(provider.pluginId)?.state === "enabled")
-			.map(({ id, displayName }) => ({ id, displayName }));
+			.map(({ id, displayName, methods }) => ({ id, displayName, methods: [...methods] }));
 	}
 
 	async login(providerId: string, input: PluginLoginInput, request: Request): Promise<Response> {
@@ -59,60 +131,33 @@ export class AuthPluginService {
 			this,
 			"login",
 			async () => {
-				const provider = pluginAuthProviderBus.get(providerId);
-				if (!provider || pluginRegistry.get(provider.pluginId)?.state !== "enabled") {
-					throw new DomainError("not_found", `Plugin auth provider not found: ${providerId}`, {
-						code: "auth.plugin_provider_unknown",
-						params: { providerId },
+				try {
+					const provider = this.activeProvider(providerId);
+
+					// Credentials are verified before any user lookup, so the response cannot
+					// reveal whether a submitted identity exists in the local user table.
+					const result = await pluginAuthProviderBus.authenticate(
+						providerId,
+						{ username: input.username, password: input.password },
+						PLUGIN_AUTH_TIMEOUT_MS,
+						request.signal,
+					);
+					if (!result) throw new DomainError("unauthorized", "Invalid plugin credentials", { code: "auth.invalid_credentials" });
+
+					const claims = await pluginAuthProviderBus.mapClaims(providerId, result, PLUGIN_AUTH_TIMEOUT_MS);
+
+					return await this.completeLogin({
+						providerId,
+						methodId: "password",
+						identity: result,
+						claims,
+						pluginId: provider.pluginId,
+						request,
 					});
+				} catch (error) {
+					this.auditFailure(providerId, "password", request, error);
+					throw error;
 				}
-
-				// Credentials are verified before any user lookup, so the response cannot
-				// reveal whether a submitted identity exists in the local user table.
-				const result = await pluginAuthProviderBus.authenticate(
-					providerId,
-					{ username: input.username, password: input.password },
-					PLUGIN_AUTH_TIMEOUT_MS,
-					request.signal,
-				);
-				if (!result) throw new DomainError("unauthorized", "Invalid plugin credentials", { code: "auth.invalid_credentials" });
-
-				const user = await this.resolveUser(providerId, result);
-				if (!user) {
-					throw new DomainError("unauthorized", "No ReelVault account for this identity", { code: "auth.plugin_user_unknown" });
-				}
-
-				if (isBlocked(user)) {
-					throw new DomainError("forbidden", "This account is blocked", { code: "auth.user_banned" });
-				}
-
-				// Better Auth creates the second-factor challenge in an after-hook of
-				// /sign-in/*, which needs a password. A plugin login therefore never
-				// issues a session for a 2FA account — it must use the password flow.
-				if (user.twoFactorEnabled || serverConfig.auth.enforceTwoFactor) {
-					throw new DomainError("forbidden", "Two-factor authentication is required for this account", {
-						code: "auth.two_factor_required",
-					});
-				}
-
-				// awaits: sequential — the session is issued before the identity mapping so a failed link does not fail the login; the mapping is stored before the reply so later logins resolve it even if the email changes.
-				const { signedToken, cookies } = await this.sessionIssuer(user.id);
-				await pluginAuthRepository.link(providerId, result.externalId, user.id).catch((error: unknown) => {
-					this.logger.warn("Could not store plugin identity mapping", { pluginId: provider.pluginId, providerId, error });
-				});
-
-				recordAuditSafe(
-					{
-						action: "create",
-						resourceType: "auth.plugin_login",
-						resourceId: user.id,
-						after: { providerId },
-						context: { actorUserId: user.id, headers: request.headers, sourcePluginId: provider.pluginId },
-					},
-					this.logger,
-				);
-
-				return this.sessionResponse(signedToken, user, cookies, request);
 			},
 			{
 				expectedErrorCodes: [
@@ -123,6 +168,238 @@ export class AuthPluginService {
 					"auth.plugin_provider_unknown",
 				],
 			},
+		);
+	}
+
+	/** Starts a redirect/device flow and returns the plugin's challenge with a host-generated single-use state. */
+	async begin(providerId: string, input: PluginBeginInput, request: Request): Promise<PluginAuthBeginResult> {
+		return await runSafely(
+			this,
+			"begin",
+			async () => {
+				const provider = this.activeProvider(providerId);
+				const method = this.method(provider.methods, input.methodId);
+				if (method.type === "password") {
+					throw new DomainError("validation", "This method uses the password login route", {
+						code: "auth.plugin_flow_unavailable",
+					});
+				}
+
+				const redirectUri = callbackUri(request, providerId, input.redirectUri);
+				if (!redirectUri) {
+					throw new DomainError("validation", "Redirect target must be same-origin", { code: "auth.plugin_redirect_uri_invalid" });
+				}
+
+				this.pruneFlows();
+				if (this.pending.size >= MAX_PENDING_FLOWS) {
+					throw new DomainError("too_many_requests", "Too many pending plugin logins", { code: "auth.plugin_flow_limit" });
+				}
+
+				const state = randomBytes(24).toString("base64url");
+				const beginInput: PluginAuthBeginInput = { methodId: method.id, state, redirectUri };
+				const challenge = await pluginAuthProviderBus.begin(providerId, beginInput, PLUGIN_AUTH_TIMEOUT_MS, request.signal);
+				if (!challenge || challenge.type !== method.type) {
+					throw new DomainError("unauthorized", "Plugin auth flow could not start", { code: "auth.plugin_begin_failed" });
+				}
+
+				const key = challenge.type === "device" ? challenge.deviceCode : state;
+				const expiresAt = Date.now() + (challenge.type === "device" ? challenge.expiresIn * 1_000 : FLOW_STATE_TTL_MS);
+				this.pending.set(key, {
+					providerId,
+					methodId: method.id,
+					type: method.type,
+					...(challenge.type === "device" ? { deviceCode: challenge.deviceCode } : {}),
+					expiresAt,
+				});
+
+				return challenge;
+			},
+			{
+				expectedErrorCodes: [
+					"auth.plugin_provider_unknown",
+					"auth.plugin_method_unknown",
+					"auth.plugin_flow_unavailable",
+					"auth.plugin_redirect_uri_invalid",
+					"auth.plugin_flow_limit",
+					"auth.plugin_begin_failed",
+				],
+				logContext: { providerId },
+			},
+		);
+	}
+
+	/** Consumes the stored challenge, proves the external identity and issues a ReelVault session. */
+	async complete(providerId: string, input: PluginCompleteInput, request: Request): Promise<Response> {
+		return await runSafely(
+			this,
+			"complete",
+			async () => {
+				try {
+					return await this.completeImpl(providerId, input, request);
+				} catch (error) {
+					this.auditFailure(providerId, input.methodId, request, error);
+					throw error;
+				}
+			},
+			{
+				expectedErrorCodes: [
+					"auth.plugin_provider_unknown",
+					"auth.plugin_method_unknown",
+					"auth.plugin_flow_unavailable",
+					"auth.plugin_state_invalid",
+					"auth.plugin_state_expired",
+					"auth.plugin_device_code_invalid",
+					"auth.plugin_device_code_expired",
+					"auth.plugin_identity_unverified",
+					"auth.plugin_user_unknown",
+					"auth.user_banned",
+					"auth.two_factor_required",
+				],
+				logContext: { providerId },
+			},
+		);
+	}
+
+	/** Validates the stored challenge, then hands the proved identity to the shared login tail. */
+	private async completeImpl(providerId: string, input: PluginCompleteInput, request: Request): Promise<Response> {
+		const provider = this.activeProvider(providerId);
+		const method = this.method(provider.methods, input.methodId);
+		if (method.type === "password") {
+			throw new DomainError("validation", "This method uses the password login route", {
+				code: "auth.plugin_flow_unavailable",
+			});
+		}
+
+		const invalidCode = method.type === "redirect" ? "auth.plugin_state_invalid" : "auth.plugin_device_code_invalid";
+		const key = method.type === "redirect" ? input.state : input.deviceCode;
+		const expiredCode = method.type === "redirect" ? "auth.plugin_state_expired" : "auth.plugin_device_code_expired";
+		if (!key) throw new DomainError("validation", "Missing flow challenge", { code: invalidCode });
+
+		const flow = this.pending.get(key);
+		if (!flow) throw new DomainError("validation", "Unknown or already used flow challenge", { code: invalidCode });
+		if (flow.providerId !== providerId || flow.methodId !== method.id || flow.type !== method.type) {
+			throw new DomainError("validation", "Flow challenge belongs to another provider or method", { code: invalidCode });
+		}
+		if (Date.now() > flow.expiresAt) {
+			this.pending.delete(key);
+
+			throw new DomainError("validation", "Flow challenge expired", { code: expiredCode });
+		}
+		// Consume before calling the provider: a failed or replayed attempt cannot be retried.
+		this.pending.delete(key);
+
+		const identity = await pluginAuthProviderBus.complete(providerId, input, PLUGIN_AUTH_TIMEOUT_MS, request.signal);
+		if (!identity) {
+			throw new DomainError("unauthorized", "External identity could not be verified", { code: "auth.plugin_identity_unverified" });
+		}
+
+		const claims = await pluginAuthProviderBus.mapClaims(providerId, identity, PLUGIN_AUTH_TIMEOUT_MS);
+
+		return await this.completeLogin({ providerId, methodId: method.id, identity, claims, pluginId: provider.pluginId, request });
+	}
+
+	/** Shared tail of both flows: resolve, guard, apply host-approved claims, issue the session, audit. */
+	private async completeLogin(input: CompleteLoginInput): Promise<Response> {
+		const { providerId, methodId, identity, claims, pluginId, request } = input;
+		const effective: PluginAuthResult = { ...identity, ...(claims?.email ? { email: claims.email } : {}) };
+		const user = await this.resolveUser(providerId, effective);
+		if (!user) {
+			throw new DomainError("unauthorized", "No ReelVault account for this identity", { code: "auth.plugin_user_unknown" });
+		}
+
+		if (isBlocked(user)) {
+			throw new DomainError("forbidden", "This account is blocked", { code: "auth.user_banned" });
+		}
+
+		// Better Auth creates the second-factor challenge in an after-hook of
+		// /sign-in/*, which needs a password. A plugin login therefore never
+		// issues a session for a 2FA account — it must use the password flow.
+		if (user.twoFactorEnabled || serverConfig.auth.enforceTwoFactor) {
+			throw new DomainError("forbidden", "Two-factor authentication is required for this account", {
+				code: "auth.two_factor_required",
+			});
+		}
+
+		await pluginAuthRepository.applyClaims(user.id, {
+			displayName: claims?.displayName,
+			promoteToAdmin: claims?.role === "admin",
+		});
+		const currentUser = (await usersRepository.findById(user.id)) ?? user;
+
+		// awaits: sequential — the session is issued before the identity mapping so a failed link does not fail the login; the mapping is stored before the reply so later logins resolve it even if the email changes.
+		const { signedToken, cookies } = await this.sessionIssuer(currentUser.id);
+		await pluginAuthRepository.link(providerId, identity.externalId, user.id).catch((error: unknown) => {
+			this.logger.warn("Could not store plugin identity mapping", { pluginId, providerId, error });
+		});
+
+		this.auditSuccess({ providerId, methodId, user: currentUser, pluginId, request, claims });
+
+		return this.sessionResponse(signedToken, currentUser, cookies, request);
+	}
+
+	private activeProvider(providerId: string) {
+		const provider = pluginAuthProviderBus.get(providerId);
+		if (!provider || pluginRegistry.get(provider.pluginId)?.state !== "enabled") {
+			throw new DomainError("not_found", `Plugin auth provider not found: ${providerId}`, {
+				code: "auth.plugin_provider_unknown",
+				params: { providerId },
+			});
+		}
+
+		return provider;
+	}
+
+	private method(methods: readonly PluginAuthMethod[], methodId: string): PluginAuthMethod {
+		const method = methods.find((candidate) => candidate.id === methodId);
+		if (!method) {
+			throw new DomainError("validation", `Plugin auth method not found: ${methodId}`, {
+				code: "auth.plugin_method_unknown",
+				params: { methodId },
+			});
+		}
+
+		return method;
+	}
+
+	private pruneFlows(): void {
+		const now = Date.now();
+		for (const [key, flow] of this.pending) {
+			if (now > flow.expiresAt) this.pending.delete(key);
+		}
+	}
+
+	private auditSuccess(input: SuccessAuditInput): void {
+		const { providerId, methodId, user, pluginId, request, claims } = input;
+		recordAuditSafe(
+			{
+				action: "create",
+				resourceType: "auth.plugin_login",
+				resourceId: user.id,
+				after: {
+					providerId,
+					methodId,
+					outcome: "success",
+					...(claims?.role ? { role: claims.role } : {}),
+					...(claims?.groups ? { groups: [...claims.groups] } : {}),
+				},
+				context: { actorUserId: user.id, headers: request.headers, sourcePluginId: pluginId },
+			},
+			this.logger,
+		);
+	}
+
+	/** Failure audits carry a stable reason code only — never credentials, challenges, tokens or raw claims. */
+	private auditFailure(providerId: string, methodId: string, request: Request, error: unknown): void {
+		const code = error instanceof DomainError ? error.code : "auth.plugin_login_failed";
+		recordAuditSafe(
+			{
+				action: "create",
+				resourceType: "auth.plugin_login",
+				resourceId: providerId,
+				after: { providerId, methodId, outcome: "failure", code },
+				context: { headers: request.headers },
+			},
+			this.logger,
 		);
 	}
 
@@ -147,6 +424,11 @@ export class AuthPluginService {
 
 		return rewriteCookieDomain(new Response(JSON.stringify(body), { status: 200, headers }), request.headers.get("origin"));
 	}
+}
+
+export interface PluginLoginInput {
+	username: string;
+	password: string;
 }
 
 export const authPluginService = new AuthPluginService();

@@ -1,0 +1,123 @@
+import { join } from "node:path";
+import type { Logger } from "@reelvault/sdk/common";
+import type { PluginManifest } from "@reelvault/sdk/plugin";
+import { serverConfig } from "@/config/server/server.config";
+import { mapConcurrent, withTimeout } from "@/utils/promise.utils";
+import { loadPluginManifest } from "./plugin.manifest";
+import type { PluginRegistry } from "./plugin.registry";
+import { type BlockedPlugin, dependencyFailedError } from "./plugin-loader.graph";
+
+/** The loader slice needed to run one dependency batch; avoids a circular import. */
+export interface PluginBatchHost {
+	pluginsDirectory: string;
+	registry: PluginRegistry;
+	logger: Logger;
+	load(name: string, manifest?: PluginManifest): Promise<void>;
+}
+
+function firstUnmetDependency(manifest: PluginManifest | undefined, failedIds: ReadonlySet<string>) {
+	return manifest?.dependencies?.find((dependency) => !dependency.optional && failedIds.has(dependency.id));
+}
+
+/**
+ * Manifest reads, pre-flight refusals and per-batch loading for `PluginLoader.loadAll`.
+ * Split out so the loader keeps its lifecycle methods focused and file size bounded.
+ */
+export class PluginLoadBatches {
+	private readonly host: PluginBatchHost;
+
+	constructor(host: PluginBatchHost) {
+		this.host = host;
+	}
+
+	/** Reads every manifest up front so the dependency graph sees the full loadable set. */
+	async readManifests(names: readonly string[]): Promise<Map<string, PluginManifest | undefined>> {
+		const manifests = new Map<string, PluginManifest | undefined>();
+		for (const name of names) {
+			try {
+				manifests.set(name, await loadPluginManifest(join(this.host.pluginsDirectory, name)));
+			} catch {
+				// A broken plugin.json is reported by load(), not silently dropped here.
+				manifests.set(name, undefined);
+			}
+		}
+
+		return manifests;
+	}
+
+	/** Records graph rejections before any plugin code runs; returns their ids for dependent checks. */
+	recordBlocked(blocked: readonly BlockedPlugin[]): Set<string> {
+		const failedIds = new Set<string>();
+		for (const entry of blocked) {
+			this.host.registry.recordFailure(entry.manifest ?? { id: entry.id, name: entry.id, version: "unknown" }, entry.error);
+			failedIds.add(entry.id);
+			this.host.logger.error("Plugin refused before load", entry.error, { pluginName: entry.name });
+		}
+
+		return failedIds;
+	}
+
+	/** Skips nodes whose required dependency already failed, recording the transitive failure. */
+	filterBatch(
+		names: readonly string[],
+		manifests: ReadonlyMap<string, PluginManifest | undefined>,
+		failedIds: Set<string>,
+	): { loadable: string[]; failed: number } {
+		const loadable: string[] = [];
+		let failed = 0;
+		for (const name of names) {
+			const manifest = manifests.get(name);
+			const unmet = firstUnmetDependency(manifest, failedIds);
+			if (manifest && unmet) {
+				const error = dependencyFailedError(manifest.id, unmet.id);
+				this.host.registry.recordFailure(manifest, error);
+				failedIds.add(manifest.id);
+				failed++;
+				this.host.logger.error("Plugin dependency failed to load", error, { pluginName: name });
+				continue;
+			}
+			loadable.push(name);
+		}
+
+		return { loadable, failed };
+	}
+
+	/** Loads one batch concurrently and reports which ids must block their dependents. */
+	async loadBatch(
+		names: readonly string[],
+		manifests: ReadonlyMap<string, PluginManifest | undefined>,
+	): Promise<{ successful: number; failed: number; failedIds: Set<string> }> {
+		const results = await mapConcurrent(
+			names,
+			serverConfig.plugins.lifecycle.loadConcurrency,
+			async (name): Promise<PromiseSettledResult<void>> => {
+				try {
+					await withTimeout(this.host.load(name, manifests.get(name)), serverConfig.plugins.lifecycle.loadTimeoutMs);
+
+					return { status: "fulfilled", value: undefined };
+				} catch (error) {
+					return { status: "rejected", reason: error };
+				}
+			},
+		);
+
+		const failedIds = new Set<string>();
+		let successful = 0;
+		let failed = 0;
+		for (let i = 0; i < results.length; i++) {
+			const name = names[i];
+			const result = results[i];
+			if (!(name && result)) continue;
+
+			if (result.status === "fulfilled") {
+				successful++;
+				continue;
+			}
+			failed++;
+			failedIds.add(manifests.get(name)?.id ?? name);
+			this.host.logger.error("Plugin failed to load", result.reason, { pluginName: name });
+		}
+
+		return { successful, failed, failedIds };
+	}
+}

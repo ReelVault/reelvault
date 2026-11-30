@@ -98,6 +98,48 @@ describe("pluginMetadataService.findManyByExternalIds", () => {
 	});
 });
 
+describe("pluginMetadataService.list", () => {
+	test("pages titles in id order with their provider identities", async () => {
+		const client = db.client();
+		for (const id of ["meta-a", "meta-b", "meta-c"]) {
+			await insertMovieMediaFile(client, `/media/${id}.mkv`, id);
+			await client
+				.update(schema.metadata)
+				.set({ title: `Title ${id}` })
+				.where(eq(schema.metadata.id, id));
+		}
+		await linkProvider("meta-b", "tmdb", "42");
+
+		const page = await pluginMetadataService.list({ limit: 2, offset: 1 });
+
+		expect(page.map((item) => item.id)).toEqual(["meta-b", "meta-c"]);
+		expect(page[0]).toMatchObject({
+			type: "movie",
+			title: "Title meta-b",
+			releaseDate: "2020-01-01",
+			externalIds: [{ providerId: "tmdb", entityType: "movie", externalId: "42" }],
+		});
+		expect(page[1]?.externalIds).toEqual([]);
+	});
+
+	test("caps one call at 200 titles even when a plugin asks for the whole catalog", async () => {
+		const client = db.client();
+		await client.insert(schema.metadata).values(
+			Array.from({ length: 205 }, (_, index) => {
+				const id = `bulk-${String(index).padStart(3, "0")}`;
+
+				return { id, stableKey: id, title: id, type: "movie" as const, releaseDate: "2020-01-01" };
+			}),
+		);
+
+		const page = await pluginMetadataService.list({ limit: 10000 });
+
+		expect(page).toHaveLength(200);
+		expect(page[0]?.id).toBe("bulk-000");
+		expect(page.at(-1)?.id).toBe("bulk-199");
+	});
+});
+
 describe("pluginMetadataService.findByExternalId", () => {
 	test("returns the availability of the matching external id", async () => {
 		await insertMovieMediaFile(db.client(), "/media/movie.mkv", "meta-1");

@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { defineConfig, field, type PluginManifest } from "@reelvault/sdk/plugin";
+import { defineConfig, field, type PluginManifest, type PluginUiSchemaSurface } from "@reelvault/sdk/plugin";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { validatePluginSchema } from "./manifest/schema.validator";
 import { validatePluginUiManifest } from "./manifest/ui.validator";
@@ -18,6 +18,19 @@ const validManifest = {
 	entry: "./dist/index.js",
 	capabilities: ["eventHandler", "jobs"],
 } satisfies PluginManifest;
+
+const v2Manifest = {
+	...validManifest,
+	apiVersion: 2,
+	permissions: [
+		{ name: "eventHandler", reason: "observe library events" },
+		{ name: "jobs", reason: "schedule background scans" },
+	],
+} satisfies PluginManifest;
+
+function rejection(fields: Record<string, unknown>): () => void {
+	return () => validatePluginManifest({ ...v2Manifest, ...fields });
+}
 
 const validUiManifest = {
 	name: "Example UI",
@@ -195,6 +208,269 @@ describe("plugin manifest v2 fields", () => {
 	});
 });
 
+describe("plugin manifest v2 permission coverage", () => {
+	it("keeps a v1 manifest valid when it declares capabilities without permissions", () => {
+		expect(validatePluginManifest(validManifest)).toBeUndefined();
+	});
+
+	it("accepts a v2 manifest that requests permission for every capability", () => {
+		expect(validatePluginManifest(v2Manifest)).toBeUndefined();
+	});
+
+	it("accepts an unknown top-level field for forward compatibility", () => {
+		expect(validatePluginManifest({ ...validManifest, futureField: { enabled: true } })).toBeUndefined();
+	});
+
+	it("refuses a v2 manifest that omits permissions", () => {
+		expect(() => validatePluginManifest({ ...validManifest, apiVersion: 2 })).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.permission_required" }),
+		);
+	});
+
+	it("refuses a v2 manifest whose permissions do not cover every capability", () => {
+		expect(() =>
+			validatePluginManifest({
+				...v2Manifest,
+				permissions: [{ name: "eventHandler", reason: "observe library events" }],
+			}),
+		).toThrow(expect.objectContaining({ category: "validation", code: "plugin.permission_missing", params: { capability: "jobs" } }));
+	});
+});
+
+describe("plugin manifest v2 contributions", () => {
+	it("accepts declared contributions, dependencies and service contracts", () => {
+		expect(
+			validatePluginManifest({
+				...v2Manifest,
+				contributes: {
+					operations: [{ id: "search.query", phase: "before", priority: 10 }],
+					events: ["library.scanned"],
+					providers: [{ id: "catalog.metadata", kind: "metadata" }],
+					routes: [{ method: "GET", path: "/v1/example/items", access: "user" }],
+					jobs: ["library.scan"],
+					ui: "./dist/ui/index.js",
+					services: [{ id: "example.catalog", version: "1.0.0" }],
+				},
+				dependencies: [{ id: "org.reelvault.base", version: "^1.0.0", optional: false }],
+				conflictsWith: ["org.reelvault.legacy"],
+				provides: [{ id: "example.catalog", version: "1.0.0" }],
+				requires: [{ id: "org.reelvault.base.catalog", version: "^2.0.0" }],
+			}),
+		).toBeUndefined();
+	});
+
+	it("accepts hyphenated dotted service contract ids in every service field", () => {
+		const id = "org.reelvault.test.kitchen-sink.probe";
+		expect(
+			validatePluginManifest({
+				...v2Manifest,
+				contributes: { services: [{ id, version: "1.0.0" }] },
+				provides: [{ id, version: "1.0.0" }],
+				requires: [{ id, version: "^1.0.0" }],
+			}),
+		).toBeUndefined();
+	});
+
+	it("refuses malformed service contract ids in every service field", () => {
+		const cases: ReadonlyArray<readonly [Record<string, unknown>, string]> = [
+			[{ contributes: { services: [{ id: "foo-", version: "1.0.0" }] } }, "contributes.services[0].id"],
+			[{ provides: [{ id: ".foo", version: "1.0.0" }] }, "provides[0].id"],
+			[{ requires: [{ id: "Foo", version: "1.0.0" }] }, "requires[0].id"],
+			[{ requires: [{ id: "foo..bar", version: "1.0.0" }] }, "requires[0].id"],
+		];
+		for (const [fields, field] of cases) {
+			expect(rejection(fields)).toThrow(expect.objectContaining({ code: "plugin.service_contract_invalid", params: { field } }));
+		}
+	});
+
+	it("refuses an operation contribution with an unsupported phase", () => {
+		expect(rejection({ contributes: { operations: [{ id: "search.query", phase: "during" }] } })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.contribution_invalid",
+				params: { field: "contributes.operations[0].phase" },
+			}),
+		);
+	});
+
+	it("refuses a provider contribution with an unsupported kind", () => {
+		expect(rejection({ contributes: { providers: [{ id: "catalog.metadata", kind: "widget" }] } })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.contribution_invalid",
+				params: { field: "contributes.providers[0].kind" },
+			}),
+		);
+	});
+
+	it("refuses a route contribution with an invalid path or access level", () => {
+		expect(rejection({ contributes: { routes: [{ method: "GET", path: "v1/items", access: "user" }] } })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.contribution_invalid",
+				params: { field: "contributes.routes[0]" },
+			}),
+		);
+		expect(rejection({ contributes: { routes: [{ method: "GET", path: "/v1/items", access: "world" }] } })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.contribution_invalid",
+				params: { field: "contributes.routes[0].access" },
+			}),
+		);
+	});
+
+	it("refuses an empty or repeated job contribution", () => {
+		expect(rejection({ contributes: { jobs: [""] } })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.contribution_invalid",
+				params: { field: "contributes.jobs[0]" },
+			}),
+		);
+		expect(rejection({ contributes: { jobs: ["library.scan", "library.scan"] } })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.contribution_invalid",
+				params: { field: "contributes.jobs[1]" },
+			}),
+		);
+	});
+
+	it("refuses a service contribution whose version is empty", () => {
+		expect(() => validatePluginManifest({ ...v2Manifest, contributes: { services: [{ id: "example.catalog", version: " " }] } })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.service_contract_invalid",
+				params: { field: "contributes.services[0].version" },
+			}),
+		);
+	});
+});
+
+describe("plugin manifest v2 contribution bounds and duplicates", () => {
+	it("refuses repeated contributions within one kind", () => {
+		expect(rejection({ contributes: { events: ["library.scanned", "library.scanned"] } })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.contribution_invalid",
+				params: { field: "contributes.events[1]" },
+			}),
+		);
+		expect(
+			rejection({
+				contributes: {
+					operations: [
+						{ id: "search.query", phase: "before" },
+						{ id: "search.query", phase: "before" },
+					],
+				},
+			}),
+		).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.contribution_invalid",
+				params: { field: "contributes.operations[1]" },
+			}),
+		);
+	});
+
+	it("refuses more contributions of one kind than the bound", () => {
+		expect(rejection({ contributes: { events: Array.from({ length: 65 }, (_, index) => `library.event.${index}`) } })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.contribution_invalid",
+				params: { field: "contributes.events" },
+			}),
+		);
+	});
+});
+
+describe("plugin manifest v2 dependencies and service contracts", () => {
+	it("refuses a dependency that is also a conflict", () => {
+		expect(
+			rejection({
+				dependencies: [{ id: "org.reelvault.base", version: "^1.0.0" }],
+				conflictsWith: ["org.reelvault.base"],
+			}),
+		).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.dependency_invalid",
+				params: { field: "conflictsWith[0]" },
+			}),
+		);
+	});
+
+	it("refuses a repeated dependency id", () => {
+		expect(
+			rejection({
+				dependencies: [
+					{ id: "org.reelvault.base", version: "^1.0.0" },
+					{ id: "org.reelvault.base", version: "^2.0.0" },
+				],
+			}),
+		).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.dependency_invalid",
+				params: { field: "dependencies[1]" },
+			}),
+		);
+	});
+
+	it("refuses an invalid plugin id in conflictsWith", () => {
+		expect(rejection({ conflictsWith: ["../escape"] })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.dependency_invalid",
+				params: { field: "conflictsWith[0]" },
+			}),
+		);
+	});
+
+	it("refuses more dependencies than the bound", () => {
+		expect(
+			rejection({
+				dependencies: Array.from({ length: 33 }, (_, index) => ({ id: `org.reelvault.dep${index}`, version: "1.0.0" })),
+			}),
+		).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.dependency_invalid",
+				params: { field: "dependencies" },
+			}),
+		);
+	});
+
+	it("refuses a repeated service contract in provides", () => {
+		expect(
+			rejection({
+				provides: [
+					{ id: "example.catalog", version: "1.0.0" },
+					{ id: "example.catalog", version: "2.0.0" },
+				],
+			}),
+		).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.service_contract_invalid",
+				params: { field: "provides[1]" },
+			}),
+		);
+	});
+
+	it("refuses an empty version in a required service contract", () => {
+		expect(rejection({ requires: [{ id: "org.reelvault.base.catalog", version: "" }] })).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.service_contract_invalid",
+				params: { field: "requires[0].version" },
+			}),
+		);
+	});
+});
+
 describe("plugin ui manifest references and slots", () => {
 	it("requires the custom-element entry module", () => {
 		expect(() => validatePluginUiManifest({ ...validUiManifest, entry: undefined })).toThrow(
@@ -316,6 +592,30 @@ describe("plugin ui manifest schema references", () => {
 			await expect(resolvePluginUiSchemas(directory, manifest)).rejects.toMatchObject({
 				category: "validation",
 				code: "plugin.ui.dialog_unknown",
+			});
+		} finally {
+			removeTreeSync(directory);
+		}
+	});
+
+	it("inlines a dashboard-section schemaRef for a schema-only plugin", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "reelvault-plugin-"));
+		const schema: PluginUiSchemaSurface = { body: [{ type: "card", title: "Status", children: [{ type: "text", text: "All good" }] }] };
+		try {
+			await Bun.write(join(directory, "dashboard.json"), JSON.stringify(schema));
+			const manifest = {
+				name: "Dashboard",
+				version: "1.0.0",
+				slots: { "dashboard-section": [{ id: "status", label: "Status", schemaRef: "./dashboard.json" }] },
+			};
+
+			validatePluginUiManifest(manifest);
+			const resolved = await resolvePluginUiSchemas(directory, manifest);
+			expect(resolved.slots?.["dashboard-section"]?.[0]).toEqual({
+				id: "status",
+				label: "Status",
+				schema,
+				schemaRef: undefined,
 			});
 		} finally {
 			removeTreeSync(directory);

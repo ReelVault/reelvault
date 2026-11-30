@@ -5,6 +5,20 @@ CREATE TABLE `download_pins` (
 	CONSTRAINT `fk_download_pins_download_id_downloads_id_fk` FOREIGN KEY (`download_id`) REFERENCES `downloads`(`id`) ON DELETE CASCADE
 );
 --> statement-breakpoint
+CREATE TABLE `library_delete_operations` (
+	`id` text PRIMARY KEY,
+	`library_id` text NOT NULL UNIQUE,
+	`cursor` text,
+	`state` text DEFAULT 'deleting' NOT NULL,
+	`candidate_metadata_ids` text NOT NULL,
+	`processed_pages` integer DEFAULT 0 NOT NULL,
+	`processed_media_files` integer DEFAULT 0 NOT NULL,
+	`pending_cleanup` text,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_library_delete_operations_library_id_libraries_id_fk` FOREIGN KEY (`library_id`) REFERENCES `libraries`(`id`) ON DELETE CASCADE
+);
+--> statement-breakpoint
 CREATE TABLE `media_chapters` (
 	`id` text PRIMARY KEY,
 	`media_file_id` text NOT NULL,
@@ -17,6 +31,15 @@ CREATE TABLE `media_chapters` (
 	CONSTRAINT `fk_media_chapters_media_file_id_media_files_id_fk` FOREIGN KEY (`media_file_id`) REFERENCES `media_files`(`id`) ON DELETE CASCADE,
 	CONSTRAINT "media_chapters_range_check" CHECK("start_seconds" >= 0 AND "end_seconds" >= "start_seconds"),
 	CONSTRAINT "media_chapters_index_check" CHECK("chapter_index" >= 0)
+);
+--> statement-breakpoint
+CREATE TABLE `catalog_metadata_stats` (
+	`id` integer PRIMARY KEY,
+	`total_count` integer DEFAULT 0 NOT NULL,
+	`movies_count` integer DEFAULT 0 NOT NULL,
+	`tv_shows_count` integer DEFAULT 0 NOT NULL,
+	`low_confidence_count` integer DEFAULT 0 NOT NULL,
+	`missing_translation_count` integer DEFAULT 0 NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE `playback_events` (
@@ -36,6 +59,18 @@ CREATE TABLE `playback_events` (
 	CONSTRAINT `fk_playback_events_metadata_id_metadata_id_fk` FOREIGN KEY (`metadata_id`) REFERENCES `metadata`(`id`) ON DELETE CASCADE,
 	CONSTRAINT "playback_events_values_check" CHECK("position" >= 0 AND "duration" >= 0),
 	CONSTRAINT "playback_events_kind_check" CHECK("event_kind" in ('start', 'pause', 'resume', 'stop', 'complete'))
+);
+--> statement-breakpoint
+CREATE TABLE `plugin_grants` (
+	`plugin_id` text PRIMARY KEY,
+	`capabilities` text NOT NULL,
+	`permissions_hash` text NOT NULL,
+	`approved_at` integer NOT NULL,
+	`approved_by` text NOT NULL,
+	`legacy` integer DEFAULT false NOT NULL,
+	`revoked_at` integer,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE `scan_blocked_paths` (
@@ -94,6 +129,7 @@ DROP INDEX IF EXISTS `subtitles_media_file_idx`;--> statement-breakpoint
 DROP INDEX IF EXISTS `worker_jobs_created_at_idx`;--> statement-breakpoint
 DROP INDEX IF EXISTS `people_name_idx`;--> statement-breakpoint
 CREATE UNIQUE INDEX `libraries_unique` ON `libraries` (`name`,`type`);--> statement-breakpoint
+CREATE INDEX `library_delete_operations_state_updated_idx` ON `library_delete_operations` (`state`,`updated_at`);--> statement-breakpoint
 CREATE INDEX `media_chapters_media_file_start_idx` ON `media_chapters` (`media_file_id`,`start_seconds`);--> statement-breakpoint
 CREATE INDEX `media_chapters_media_file_index_idx` ON `media_chapters` (`media_file_id`,`chapter_index`);--> statement-breakpoint
 CREATE INDEX `media_file_audio_streams_codec_file_idx` ON `media_file_audio_streams` (`codec_name`,`media_file_id`);--> statement-breakpoint
@@ -121,28 +157,3 @@ CREATE INDEX `subtitles_language_media_file_idx` ON `subtitles` (`language`,`med
 CREATE INDEX `user_ratings_metadata_profile_rating_idx` ON `user_ratings` (`metadata_id`,`profile_id`,`rating`);--> statement-breakpoint
 CREATE UNIQUE INDEX `history_profile_media_day_manual_uidx` ON `watched_history` (`profile_id`,`media_file_id`,date("watched_at", 'unixepoch')) WHERE "watched_history"."is_manual" = 1 AND "watched_history"."media_file_id" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX `worker_jobs_created_at_id_idx` ON `worker_jobs` (`created_at`,`id`);
---> statement-breakpoint
-CREATE TABLE `library_delete_operations` (
-	`id` text PRIMARY KEY,
-	`library_id` text NOT NULL UNIQUE,
-	`cursor` text,
-	`state` text DEFAULT 'deleting' NOT NULL,
-	`candidate_metadata_ids` text NOT NULL,
-	`processed_pages` integer DEFAULT 0 NOT NULL,
-	`processed_media_files` integer DEFAULT 0 NOT NULL,
-	`pending_cleanup` text,
-	`created_at` integer NOT NULL,
-	`updated_at` integer NOT NULL,
-	CONSTRAINT `fk_library_delete_operations_library_id_libraries_id_fk` FOREIGN KEY (`library_id`) REFERENCES `libraries`(`id`) ON DELETE CASCADE
-);
---> statement-breakpoint
-CREATE INDEX `library_delete_operations_state_updated_idx` ON `library_delete_operations` (`state`,`updated_at`);
---> statement-breakpoint
-CREATE TABLE `catalog_metadata_stats` (
-	`id` integer PRIMARY KEY,
-	`total_count` integer DEFAULT 0 NOT NULL,
-	`movies_count` integer DEFAULT 0 NOT NULL,
-	`tv_shows_count` integer DEFAULT 0 NOT NULL,
-	`low_confidence_count` integer DEFAULT 0 NOT NULL,
-	`missing_translation_count` integer DEFAULT 0 NOT NULL
-);

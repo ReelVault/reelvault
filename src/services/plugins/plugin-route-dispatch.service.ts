@@ -1,5 +1,6 @@
-import type { PluginRouteAccess } from "@reelvault/sdk/plugin";
+import type { PluginHttpStream, PluginRouteAccess } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
+import { type PluginRequestContext, runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { PluginRouteValidationError, pluginRoutesRegistry } from "@/plugins/runtime/plugin.routes";
 import { pluginUserData } from "@/services/plugins/plugin-data.service";
@@ -13,11 +14,19 @@ export interface PluginRouteDispatchInput {
 	query: Record<string, string>;
 	headers?: Record<string, string> | undefined;
 	body: unknown;
+	/** Exact request bytes, for plugins that verify signatures over them. */
+	rawBody?: Uint8Array | undefined;
 	user: { id: string; role?: string; profileId?: string };
 }
 
 export type PluginRouteDispatchResult =
-	| { type: "success"; status: number; body: unknown; headers?: Record<string, string> | undefined }
+	| {
+			type: "success";
+			status: number;
+			body: unknown;
+			stream?: PluginHttpStream | undefined;
+			headers?: Record<string, string> | undefined;
+	  }
 	| { type: "not_found" }
 	| { type: "forbidden"; message: string }
 	| { type: "invalid_request"; message: string; params?: DomainErrorParams | undefined };
@@ -29,13 +38,11 @@ function denial(message: string): RouteAuthorizationDenial {
 }
 
 /**
- * Checks the access level of a plugin route.
- *
- * Exactly two authorization levels exist for plugin routes: "admin" requires the
- * admin role; "user" means any authenticated user — the plugin performs its own
- * resource scoping.
+ * Checks the access level of a plugin route. Public routes need no session;
+ * user routes need any authenticated account; admin routes need the admin role.
  */
 async function authorize(userContext: { id: string; role?: string }, routeAccess: PluginRouteAccess) {
+	if (routeAccess === "public") return null;
 	if (!userContext.id) return denial("Authentication required");
 
 	if (routeAccess === "admin") {
@@ -69,24 +76,39 @@ async function dispatch(input: PluginRouteDispatchInput): Promise<PluginRouteDis
 	const authorization = await authorize(input.user, resolvedRoute.route.access ?? "user");
 	if (authorization) return authorization;
 
+	const isPublic = resolvedRoute.route.access === "public";
+	const context: PluginRequestContext = {
+		pluginId: input.pluginId,
+		// Public handlers never see a caller identity, and must not inherit its profile.
+		user: isPublic ? { id: "", role: "public" } : { id: input.user.id, role: input.user.role ?? "user" },
+		...(isPublic || !input.user.profileId ? {} : { profileId: input.user.profileId }),
+		isPublic,
+	};
+
 	try {
-		const response = await withTimeout(
-			pluginRoutesRegistry.dispatch(resolvedRoute, {
-				params: resolvedRoute.params,
-				query: input.query,
-				headers: withoutCallerCredentials(input.headers),
-				body: input.body,
-				user: {
-					id: input.user.id,
-					role: input.user.role ?? "user",
-					profileId: input.user.profileId,
-				},
-			}),
-			serverConfig.plugins.runtime.routeTimeoutMs,
-			`plugin ${input.pluginId} route ${input.method} ${input.path}`,
+		const response = await runWithPluginRequestContext(context, () =>
+			withTimeout(
+				pluginRoutesRegistry.dispatch(resolvedRoute, {
+					params: resolvedRoute.params,
+					query: input.query,
+					headers: withoutCallerCredentials(input.headers),
+					body: input.body,
+					rawBody: input.rawBody,
+					isPublic,
+					user: context.user,
+				}),
+				serverConfig.plugins.runtime.routeTimeoutMs,
+				`plugin ${input.pluginId} route ${input.method} ${input.path}`,
+			),
 		);
 
-		return { type: "success", status: response.status ?? 200, body: response.body, headers: response.headers };
+		return {
+			type: "success",
+			status: response.status ?? 200,
+			body: response.body,
+			...(response.stream ? { stream: response.stream } : {}),
+			headers: response.headers,
+		};
 	} catch (error) {
 		if (error instanceof PluginRouteValidationError) {
 			return { type: "invalid_request", message: error.message, ...(error.params ? { params: error.params } : {}) };

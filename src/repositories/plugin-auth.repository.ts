@@ -34,4 +34,19 @@ export const pluginAuthRepository = {
 			.values({ userId, providerId: accountProviderId(providerId), accountId: externalId })
 			.onConflictDoNothing();
 	},
+
+	/**
+	 * Applies host-validated claims from a provider's external identity to an
+	 * existing local account. Only `admin` elevation and display-name updates are
+	 * accepted: a plugin can never demote an account or rewrite its email address.
+	 */
+	async applyClaims(userId: string, claims: { displayName?: string | undefined; promoteToAdmin?: boolean | undefined }): Promise<void> {
+		const values = {
+			...(claims.displayName ? { name: claims.displayName } : {}),
+			...(claims.promoteToAdmin ? { role: "admin" } : {}),
+		};
+		if (Object.keys(values).length === 0) return;
+
+		await databaseFactory.getClient().update(schema.users).set(values).where(eq(schema.users.id, userId));
+	},
 };

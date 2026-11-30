@@ -84,6 +84,8 @@ export const pluginJobsService = {
 					removeOnComplete: job.options?.removeOnComplete,
 					removeOnFail: job.options?.removeOnFail,
 					schedule: job.schedule?.cron ? { cron: job.schedule.cron, data: job.schedule.data } : undefined,
+					// Jobs run with no plugin request context, so host.history is unavailable.
+					// Accumulate events into plugin storage instead of reading history here.
 					handler: async (item) =>
 						await job.handler({
 							taskId: item.taskId,

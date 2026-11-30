@@ -1,0 +1,418 @@
+import {
+	PLUGIN_OPERATION_PHASES,
+	type PluginAfterHandler,
+	type PluginAroundHandler,
+	type PluginBeforeHandler,
+	type PluginOperationId,
+	type PluginOperationInput,
+	type PluginOperationOutput,
+	type PluginOperationPhase,
+	PluginOperationRejection,
+} from "@reelvault/sdk/plugin";
+import { serverConfig } from "@/config/server/server.config";
+import { DomainError } from "@/utils/domain.errors";
+import { createLogger } from "@/utils/logger.utils";
+import { withTimeout } from "@/utils/promise.utils";
+import { deepFreeze } from "./plugin.object.utils";
+import {
+	PluginOperationReliability,
+	type PluginOperationReliabilityOptions,
+	type PluginOperationStats,
+} from "./plugin.operation-reliability";
+
+/** One phase's registration, typed against the SDK handler for that phase. */
+export type PluginOperationRegistration<TId extends PluginOperationId> = {
+	pluginId: string;
+	id: TId;
+	priority?: number | undefined;
+} & (
+	| { phase: "before"; handler: PluginBeforeHandler<TId> }
+	| { phase: "after"; handler: PluginAfterHandler<TId> }
+	| { phase: "around"; handler: PluginAroundHandler<TId> }
+);
+
+interface ContributionBase {
+	pluginId: string;
+	priority: number;
+}
+
+type BeforeContribution<TId extends PluginOperationId> = ContributionBase & {
+	run: (input: Readonly<PluginOperationInput<TId>>) => Promise<PluginOperationInput<TId> | undefined>;
+};
+
+type AfterContribution<TId extends PluginOperationId> = ContributionBase & {
+	run: (
+		input: Readonly<PluginOperationInput<TId>>,
+		output: Readonly<PluginOperationOutput<TId>>,
+	) => Promise<PluginOperationOutput<TId> | undefined>;
+};
+
+type AroundContribution<TId extends PluginOperationId> = ContributionBase & {
+	run: (input: Readonly<PluginOperationInput<TId>>, next: () => Promise<PluginOperationOutput<TId>>) => Promise<PluginOperationOutput<TId>>;
+};
+
+type Contribution<TId extends PluginOperationId> = BeforeContribution<TId> | AfterContribution<TId> | AroundContribution<TId>;
+
+interface OperationHandlers<TId extends PluginOperationId> {
+	before: Array<BeforeContribution<TId>>;
+	around: Array<AroundContribution<TId>>;
+	after: Array<AfterContribution<TId>>;
+}
+
+type OperationTables = { [TId in PluginOperationId]: OperationHandlers<TId> };
+
+const MAX_CONTRIBUTIONS_PER_PHASE = 16;
+
+/**
+ * Runs the typed operation chain: `before` transforms the input, `around`
+ * wraps execution, and `after` transforms the final value in reverse order.
+ * A rejection is a forbidden `plugin.operation_rejected` error; any other
+ * handler failure or timeout is logged and skipped so one plugin cannot stop
+ * the operation. Repeated failures open a circuit for that plugin/operation:
+ * its contributions are then skipped until a bounded recovery probe succeeds.
+ * Call sites use `has`/`hasPhase` to stay allocation-free when no plugin
+ * registered for the operation.
+ */
+export class PluginOperationBus {
+	readonly serviceName = "PluginOperationBus";
+	readonly logger = createLogger("PluginOperationBus");
+
+	private readonly tables: Partial<OperationTables> = {};
+	private readonly running = new Set<PluginOperationId>();
+	private readonly reliability: PluginOperationReliability;
+	private readonly timeoutMs: number;
+	private readonly phases: Readonly<Record<PluginOperationId, readonly PluginOperationPhase[]>>;
+
+	constructor(
+		timeoutMs = serverConfig.plugins.runtime.hookTimeoutMs,
+		phases: Readonly<Record<PluginOperationId, readonly PluginOperationPhase[]>> = PLUGIN_OPERATION_PHASES,
+		reliability: PluginOperationReliabilityOptions = {},
+	) {
+		this.timeoutMs = timeoutMs;
+		this.phases = phases;
+		this.reliability = new PluginOperationReliability(this.logger, reliability);
+	}
+
+	register<TId extends PluginOperationId>(registration: PluginOperationRegistration<TId>): () => void {
+		const { id, phase } = registration;
+		if (!this.phases[id].includes(phase)) {
+			throw new DomainError("validation", `Operation ${id} does not expose the ${phase} phase`, {
+				code: "plugin.operation_phase_unsupported",
+				params: { operation: id, phase },
+			});
+		}
+
+		const handlers = this.table(id);
+		if (registration.phase === "before") {
+			const contribution = this.beforeContribution(id, registration.pluginId, registration.handler, registration.priority);
+			return this.insert(id, phase, contribution, handlers.before);
+		}
+		if (registration.phase === "after") {
+			const contribution = this.afterContribution(id, registration.pluginId, registration.handler, registration.priority);
+			return this.insert(id, phase, contribution, handlers.after);
+		}
+
+		const contribution = this.aroundContribution(id, registration.pluginId, registration.handler, registration.priority);
+		return this.insert(id, phase, contribution, handlers.around);
+	}
+
+	offPlugin(pluginId: string): void {
+		for (const handlers of Object.values(this.tables)) {
+			this.dropPlugin(handlers.before, pluginId);
+			this.dropPlugin(handlers.around, pluginId);
+			this.dropPlugin(handlers.after, pluginId);
+		}
+		this.reliability.clearPlugin(pluginId);
+	}
+
+	has(id: PluginOperationId): boolean {
+		const handlers = this.tables[id];
+		return handlers !== undefined && this.count(handlers) > 0;
+	}
+
+	hasPhase(id: PluginOperationId, phase: PluginOperationPhase): boolean {
+		const handlers = this.tables[id];
+		if (!handlers) return false;
+
+		const byPhase: Record<PluginOperationPhase, readonly unknown[]> = {
+			before: handlers.before,
+			around: handlers.around,
+			after: handlers.after,
+		};
+
+		return byPhase[phase].length > 0;
+	}
+
+	/** Snapshot of tracked failures and circuits for the admin inspector. */
+	getStats(): PluginOperationStats[] {
+		return this.reliability.getStats();
+	}
+
+	/** Clears the circuit and its failure history; omit the operation to reset all of a plugin's operations. */
+	resetCircuit(pluginId: string, operation?: PluginOperationId): void {
+		this.reliability.reset(pluginId, operation);
+	}
+
+	async run<TId extends PluginOperationId>(
+		id: TId,
+		input: PluginOperationInput<TId>,
+		execute: (input: PluginOperationInput<TId>) => Promise<PluginOperationOutput<TId>>,
+	): Promise<PluginOperationOutput<TId>> {
+		if (!this.has(id)) return await execute(input);
+		if (this.running.has(id)) {
+			throw new DomainError("conflict", `Operation ${id} is already running`, {
+				code: "plugin.operation_reentrant",
+				params: { operation: id },
+			});
+		}
+
+		const handlers = this.table(id);
+		this.running.add(id);
+		try {
+			const before = await this.runBefore(id, handlers, input);
+			const result = await this.runAround(id, handlers, before, execute);
+
+			return await this.runAfter(id, handlers, before, result);
+		} finally {
+			this.running.delete(id);
+		}
+	}
+
+	private table<TId extends PluginOperationId>(id: TId): OperationHandlers<TId> {
+		const existing = this.tables[id];
+		if (existing) return existing;
+
+		const created: OperationHandlers<TId> = { before: [], around: [], after: [] };
+		// A computed key keeps the write independent of the other operations'
+		// input shapes; reads through `id` recover the specific handler type.
+		Object.assign(this.tables, { [id]: created });
+
+		return created;
+	}
+
+	private count(handlers: { before: readonly unknown[]; around: readonly unknown[]; after: readonly unknown[] }): number {
+		return handlers.before.length + handlers.around.length + handlers.after.length;
+	}
+
+	private beforeContribution<TId extends PluginOperationId>(
+		id: TId,
+		pluginId: string,
+		handler: PluginBeforeHandler<TId>,
+		priority: number | undefined,
+	): BeforeContribution<TId> {
+		return {
+			pluginId,
+			priority: priority ?? 100,
+			run: (input) =>
+				withTimeout(Promise.resolve(handler(deepFreeze(structuredClone(input)))), this.timeoutMs, `Plugin operation ${id} before`),
+		};
+	}
+
+	private afterContribution<TId extends PluginOperationId>(
+		id: TId,
+		pluginId: string,
+		handler: PluginAfterHandler<TId>,
+		priority: number | undefined,
+	): AfterContribution<TId> {
+		return {
+			pluginId,
+			priority: priority ?? 100,
+			run: (input, output) =>
+				withTimeout(
+					Promise.resolve(handler(deepFreeze(structuredClone(input)), deepFreeze(structuredClone(output)))),
+					this.timeoutMs,
+					`Plugin operation ${id} after`,
+				),
+		};
+	}
+
+	private aroundContribution<TId extends PluginOperationId>(
+		id: TId,
+		pluginId: string,
+		handler: PluginAroundHandler<TId>,
+		priority: number | undefined,
+	): AroundContribution<TId> {
+		return {
+			pluginId,
+			priority: priority ?? 100,
+			run: (input, next) =>
+				withTimeout(Promise.resolve(handler(deepFreeze(structuredClone(input)), next)), this.timeoutMs, `Plugin operation ${id} around`),
+		};
+	}
+
+	private insert<TId extends PluginOperationId, TEntry extends Contribution<TId>>(
+		id: TId,
+		phase: PluginOperationPhase,
+		contribution: TEntry,
+		entries: TEntry[],
+	): () => void {
+		if (entries.some((entry) => entry.pluginId === contribution.pluginId)) {
+			throw new DomainError("conflict", `Plugin ${contribution.pluginId} already registers ${phase} on ${id}`, {
+				code: "plugin.operation_duplicate",
+				params: { operation: id, phase, plugin: contribution.pluginId },
+			});
+		}
+		if (entries.length >= MAX_CONTRIBUTIONS_PER_PHASE) {
+			throw new DomainError("validation", `Operation ${id} has too many ${phase} handlers`, {
+				code: "plugin.operation_limit",
+				params: { operation: id, phase, max: MAX_CONTRIBUTIONS_PER_PHASE },
+			});
+		}
+
+		entries.push(contribution);
+		entries.sort((left, right) => left.priority - right.priority || left.pluginId.localeCompare(right.pluginId));
+
+		return () => this.remove(entries, contribution);
+	}
+
+	private remove(entries: ContributionBase[], contribution: ContributionBase): void {
+		const index = entries.indexOf(contribution);
+		if (index !== -1) entries.splice(index, 1);
+	}
+
+	private dropPlugin(entries: ContributionBase[], pluginId: string): void {
+		for (let index = entries.length - 1; index >= 0; index--) {
+			if (entries[index]?.pluginId === pluginId) entries.splice(index, 1);
+		}
+	}
+
+	private async runBefore<TId extends PluginOperationId>(
+		id: TId,
+		handlers: OperationHandlers<TId>,
+		input: PluginOperationInput<TId>,
+	): Promise<PluginOperationInput<TId>> {
+		let transformed = input;
+		let frozen = deepFreeze(structuredClone(input));
+
+		for (const contribution of handlers.before) {
+			const current = frozen;
+			const result = await this.invokeGuarded(id, "before", contribution.pluginId, () => contribution.run(current));
+			if (result === undefined) continue;
+
+			transformed = result;
+			frozen = deepFreeze(structuredClone(result));
+		}
+
+		return transformed;
+	}
+
+	private async runAfter<TId extends PluginOperationId>(
+		id: TId,
+		handlers: OperationHandlers<TId>,
+		input: PluginOperationInput<TId>,
+		output: PluginOperationOutput<TId>,
+	): Promise<PluginOperationOutput<TId>> {
+		const frozenInput = deepFreeze(structuredClone(input));
+		let transformed = output;
+		let frozenOutput = deepFreeze(structuredClone(output));
+
+		for (const contribution of handlers.after.toReversed()) {
+			const current = frozenOutput;
+			const result = await this.invokeGuarded(id, "after", contribution.pluginId, () => contribution.run(frozenInput, current));
+			if (result === undefined) continue;
+
+			transformed = result;
+			frozenOutput = deepFreeze(structuredClone(result));
+		}
+
+		return transformed;
+	}
+
+	private async runAround<TId extends PluginOperationId>(
+		id: TId,
+		handlers: OperationHandlers<TId>,
+		input: PluginOperationInput<TId>,
+		execute: (input: PluginOperationInput<TId>) => Promise<PluginOperationOutput<TId>>,
+	): Promise<PluginOperationOutput<TId>> {
+		const frozen = deepFreeze(structuredClone(input));
+		const chain = handlers.around.toReversed();
+		const wrap = (remaining: Array<AroundContribution<TId>>): (() => Promise<PluginOperationOutput<TId>>) => {
+			const [head, ...tail] = remaining;
+			if (!head) return async () => await execute(input);
+
+			const downstream = wrap(tail);
+			return async () => await this.invokeAround(id, head, frozen, downstream);
+		};
+
+		return await wrap(chain)();
+	}
+
+	private async invokeGuarded<TResult>(
+		id: PluginOperationId,
+		phase: "before" | "after",
+		pluginId: string,
+		run: () => Promise<TResult>,
+	): Promise<TResult | undefined> {
+		const invocation = this.reliability.beginInvocation(id, phase, pluginId);
+		if (invocation.skip) return undefined;
+
+		try {
+			const result = await run();
+			this.reliability.completeInvocation(invocation, true);
+
+			return result;
+		} catch (error) {
+			this.reliability.completeInvocation(invocation, false, error instanceof PluginOperationRejection);
+			this.handleFailure(id, phase, pluginId, error);
+
+			return undefined;
+		}
+	}
+
+	private async invokeAround<TId extends PluginOperationId>(
+		id: TId,
+		contribution: AroundContribution<TId>,
+		input: Readonly<PluginOperationInput<TId>>,
+		next: () => Promise<PluginOperationOutput<TId>>,
+	): Promise<PluginOperationOutput<TId>> {
+		const invocation = this.reliability.beginInvocation(id, "around", contribution.pluginId);
+		if (invocation.skip) return await next();
+
+		let downstream: Promise<PluginOperationOutput<TId>> | undefined;
+		const downstreamState: { rejected: boolean; error: unknown } = { rejected: false, error: undefined };
+		const callNext = async (): Promise<PluginOperationOutput<TId>> => {
+			try {
+				return await next();
+			} catch (error) {
+				downstreamState.rejected = true;
+				downstreamState.error = error;
+				throw error;
+			}
+		};
+		const invokeNext = (): Promise<PluginOperationOutput<TId>> => (downstream ??= callNext());
+
+		try {
+			const result = await contribution.run(input, invokeNext);
+			this.reliability.completeInvocation(invocation, true);
+
+			return result;
+		} catch (error) {
+			// A downstream rejection is not the around plugin's own failure: it must
+			// neither open that plugin's circuit nor count toward its failures.
+			const downstreamFailure = downstreamState.rejected && error === downstreamState.error;
+			this.reliability.completeInvocation(invocation, false, error instanceof PluginOperationRejection || downstreamFailure);
+			if (error instanceof PluginOperationRejection) this.reject(id, "around", contribution.pluginId, error);
+
+			this.logger.error(`Plugin operation ${id} around failed`, error, { pluginId: contribution.pluginId });
+			// A failure after `next()` must not run core twice; a rejected downstream
+			// promise is returned so its own error still reaches the caller.
+			return await invokeNext();
+		}
+	}
+
+	private handleFailure(id: PluginOperationId, phase: PluginOperationPhase, pluginId: string, error: unknown): void {
+		if (error instanceof PluginOperationRejection) this.reject(id, phase, pluginId, error);
+
+		this.logger.error(`Plugin operation ${id} ${phase} failed`, error, { pluginId });
+	}
+
+	private reject(id: PluginOperationId, phase: PluginOperationPhase, pluginId: string, error: PluginOperationRejection): never {
+		throw new DomainError("forbidden", error.message, {
+			code: "plugin.operation_rejected",
+			params: { operation: id, phase, plugin: pluginId },
+			cause: error,
+		});
+	}
+}
+
+export const pluginOperationBus = new PluginOperationBus();

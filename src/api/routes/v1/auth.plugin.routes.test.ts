@@ -106,3 +106,110 @@ test("validation failures never carry the submitted password in the response", a
 	expect(response.status).toBe(400);
 	expect(body).not.toContain("TOP-SECRET");
 });
+
+test("discovery lists flow methods additively", async () => {
+	stubs.push(
+		stubMethod(authPluginService, "listProviders", () => [
+			{
+				id: "oidc",
+				displayName: "Company SSO",
+				methods: [
+					{ id: "login", displayName: "SSO", type: "redirect" },
+					{ id: "device", displayName: "Device code", type: "device" },
+				],
+			},
+		]),
+	);
+
+	const response = await app.handle(new Request("http://localhost/auth/plugin-providers"));
+	const payload = (await response.json()) as Array<{
+		id: string;
+		displayName: string;
+		methods: Array<{ id: string; displayName: string; type: string }>;
+	}>;
+
+	expect(response.status).toBe(200);
+	expect(payload).toEqual([
+		{
+			id: "oidc",
+			displayName: "Company SSO",
+			methods: [
+				{ id: "login", displayName: "SSO", type: "redirect" },
+				{ id: "device", displayName: "Device code", type: "device" },
+			],
+		},
+	]);
+});
+
+function flowRequest(kind: "begin" | "complete", providerId: string, body: unknown): Request {
+	return new Request(`http://localhost/auth/plugin/${providerId}/${kind}`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+test("begin returns the plugin challenge without leaking a session", async () => {
+	stubs.push(
+		stubMethod(authPluginService, "begin", () =>
+			Promise.resolve({ type: "redirect", url: "https://idp.example.com/authorize", state: "host-state" }),
+		),
+	);
+
+	const response = await app.handle(flowRequest("begin", "oidc", { methodId: "login" }));
+	const payload = (await response.json()) as { type: string; url: string; state: string };
+
+	expect(response.status).toBe(200);
+	expect(payload).toEqual({ type: "redirect", url: "https://idp.example.com/authorize", state: "host-state" });
+	expect(response.headers.get("set-cookie")).toBeNull();
+});
+
+test("complete returns only the host-issued login response", async () => {
+	stubs.push(
+		stubMethod(authPluginService, "complete", () =>
+			Promise.resolve(new Response(JSON.stringify({ token: "issued", redirect: false }), { status: 200 })),
+		),
+	);
+
+	const response = await app.handle(flowRequest("complete", "oidc", { methodId: "login", state: "host-state", code: "SECRET-CODE" }));
+	const body = await response.text();
+
+	expect(response.status).toBe(200);
+	expect(JSON.parse(body)).toMatchObject({ token: "issued" });
+	expect(body).not.toContain("SECRET-CODE");
+});
+
+test("maps flow failures to stable 4xx envelopes", async () => {
+	stubs.push(
+		stubMethod(authPluginService, "complete", () =>
+			Promise.reject(new DomainError("validation", "Invalid state", { code: "auth.plugin_state_invalid" })),
+		),
+	);
+
+	const response = await app.handle(flowRequest("complete", "oidc", { methodId: "login" }));
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "auth.plugin_state_invalid" });
+});
+
+test("throttles begin and complete per provider", async () => {
+	stubs.push(
+		stubMethod(authPluginService, "begin", () =>
+			Promise.resolve({ type: "device", deviceCode: "code", verificationUrl: "https://idp.example.com/verify", expiresIn: 60 }),
+		),
+	);
+	stubs.push(
+		stubMethod(authPluginService, "complete", () => Promise.resolve(new Response(JSON.stringify({ token: "issued" }), { status: 200 }))),
+	);
+
+	let lastStatus = 200;
+	for (let attempt = 0; attempt < 10; attempt++)
+		lastStatus = (await app.handle(flowRequest("begin", "oidc", { methodId: "login" }))).status;
+	expect(lastStatus).toBe(200);
+	expect((await app.handle(flowRequest("begin", "oidc", { methodId: "login" }))).status).toBe(429);
+	expect((await app.handle(flowRequest("begin", "saml", { methodId: "login" }))).status).toBe(200);
+
+	const completeBody = { methodId: "login", state: "host-state" };
+	for (let attempt = 0; attempt < 5; attempt++) expect((await app.handle(flowRequest("complete", "oidc", completeBody))).status).toBe(200);
+	expect((await app.handle(flowRequest("complete", "oidc", completeBody))).status).toBe(429);
+	expect((await app.handle(flowRequest("complete", "saml", completeBody))).status).toBe(200);
+});

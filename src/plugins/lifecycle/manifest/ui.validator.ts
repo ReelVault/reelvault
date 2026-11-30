@@ -291,16 +291,22 @@ function validateUiSlotContribution(
 
 	const hasAction = contribution.action !== undefined;
 	const hasElement = contribution.element !== undefined;
-	if (hasAction === hasElement) {
-		throw new DomainError("validation", `Plugin ui.json slot '${slot}' entry must declare exactly one of action or element`, {
-			code: "plugin.ui.slot_entry_ambiguous",
-			params: { slot },
-		});
+	const hasSchema = contribution.schema !== undefined;
+	const hasSchemaRef = contribution.schemaRef !== undefined;
+	if ([hasAction, hasElement, hasSchema, hasSchemaRef].filter(Boolean).length !== 1) {
+		throw new DomainError(
+			"validation",
+			`Plugin ui.json slot '${slot}' entry must declare exactly one of action, element, schema or schemaRef`,
+			{
+				code: "plugin.ui.slot_entry_ambiguous",
+				params: { slot },
+			},
+		);
 	}
 
-	// A dashboard section is an embedded element; the host has no place to show a bare action there.
+	// The dashboard has no place to show a bare action, but an embedded surface works.
 	if (hasAction && slot === "dashboard-section") {
-		throw new DomainError("validation", "Plugin ui.json dashboard-section entries must declare an element", {
+		throw new DomainError("validation", "Plugin ui.json dashboard-section entries must declare a surface instead of an action", {
 			code: "plugin.ui.slot_element_required",
 			params: { slot },
 		});
@@ -309,6 +315,8 @@ function validateUiSlotContribution(
 	if (hasAction) validateSlotAction(contribution.action, `ui.slots.${slot}.action`, pageIds, dialogIds);
 
 	if (hasElement) validateUiSurface(contribution.element, `ui.slots.${slot}.element`);
+
+	if (hasSchema || hasSchemaRef) validateSurfaceSchema(contribution, `ui.slots.${slot}`, dialogIds);
 
 	assertOptionalType(contribution.priority, "number", `slot '${slot}' priority`);
 
@@ -389,6 +397,11 @@ function validateSurfaceDefinition(surface: Record<string, unknown>, field: stri
 
 	if (surface.tag !== undefined) assertSurfaceTag(surface.tag, `${field}.tag`);
 
+	validateSurfaceSchema(surface, field, dialogIds);
+}
+
+/** Validates a declarative surface shared by pages, dialogs and slot contributions. */
+function validateSurfaceSchema(surface: Record<string, unknown>, field: string, dialogIds: ReadonlySet<string>): void {
 	if (surface.schemaRef !== undefined) assertRelativeString(surface.schemaRef, `${field}.schemaRef`);
 
 	if (surface.schema !== undefined) validatePluginSchema(surface.schema, `${field}.schema`, dialogIds);

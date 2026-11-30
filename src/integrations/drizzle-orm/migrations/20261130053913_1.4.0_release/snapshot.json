@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "a8cdb510-e7b5-4fe0-9996-afa1c78384bc",
+	"id": "7014a0d7-1f1a-4b90-9064-a6788ea285b0",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -222,6 +222,10 @@
 		},
 		{
 			"name": "playback_progress",
+			"entityType": "tables"
+		},
+		{
+			"name": "plugin_grants",
 			"entityType": "tables"
 		},
 		{
@@ -4400,6 +4404,96 @@
 			"autoincrement": false,
 			"default": null,
 			"generated": null,
+			"name": "plugin_id",
+			"entityType": "columns",
+			"table": "plugin_grants"
+		},
+		{
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "capabilities",
+			"entityType": "columns",
+			"table": "plugin_grants"
+		},
+		{
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "permissions_hash",
+			"entityType": "columns",
+			"table": "plugin_grants"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "approved_at",
+			"entityType": "columns",
+			"table": "plugin_grants"
+		},
+		{
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "approved_by",
+			"entityType": "columns",
+			"table": "plugin_grants"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "false",
+			"generated": null,
+			"name": "legacy",
+			"entityType": "columns",
+			"table": "plugin_grants"
+		},
+		{
+			"type": "integer",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "revoked_at",
+			"entityType": "columns",
+			"table": "plugin_grants"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "created_at",
+			"entityType": "columns",
+			"table": "plugin_grants"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "updated_at",
+			"entityType": "columns",
+			"table": "plugin_grants"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
 			"name": "id",
 			"entityType": "columns",
 			"table": "plugin_repositories"
@@ -8079,6 +8173,13 @@
 			"nameExplicit": false,
 			"name": "playback_progress_pk",
 			"table": "playback_progress",
+			"entityType": "pks"
+		},
+		{
+			"columns": ["plugin_id"],
+			"nameExplicit": false,
+			"name": "plugin_grants_pk",
+			"table": "plugin_grants",
 			"entityType": "pks"
 		},
 		{

@@ -28,6 +28,7 @@ import * as notifications from "./schemas/notifications.schema";
 import * as people from "./schemas/people.schema";
 import * as playbackEvents from "./schemas/playback-events.schema";
 import * as playbackProgress from "./schemas/playback-progress.schema";
+import * as pluginGrants from "./schemas/plugin-grants.schema";
 import * as pluginRepositories from "./schemas/plugin-repositories.schema";
 import * as pluginStorage from "./schemas/plugin-storage.schema";
 import * as pluginUiOverrides from "./schemas/plugin-ui-overrides.schema";
@@ -83,6 +84,7 @@ export const schema = {
 	...people,
 	...pluginStorage,
 	...pluginRepositories,
+	...pluginGrants,
 	...playbackEvents,
 	...playbackProgress,
 	...resourceMetrics,

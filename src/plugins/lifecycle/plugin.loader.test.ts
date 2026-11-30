@@ -2,7 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { PluginManifest } from "@reelvault/sdk/plugin";
 import { write } from "bun";
+import { consentFromManifest, pluginGrantsService } from "@/services/plugins/plugin-grants.service";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { removeTree } from "@/utils/directory.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
@@ -471,7 +473,7 @@ async function createLoaderFixture(): Promise<{ loader: PluginLoader; registry: 
 
 async function createVersionedPluginFixture(
 	directoryName: string,
-	manifest: Record<string, unknown>,
+	manifest: PluginManifest,
 ): Promise<{ loader: PluginLoader; registry: PluginRegistry }> {
 	const pluginsDirectory = await mkdtemp(join(tmpdir(), "reelvault-plugins-"));
 	temporaryDirectories.push(pluginsDirectory);
@@ -562,7 +564,7 @@ export default {
 };`;
 }
 
-describe("plugin loader manifest contract", () => {
+describe("plugin loader consent enforcement", () => {
 	test("loads a v2 manifest whose isolation and permissions the host supports", async () => {
 		const manifest = {
 			id: "org.reelvault.v2",
@@ -572,34 +574,100 @@ describe("plugin loader manifest contract", () => {
 			capabilities: ["eventHandler", "httpFetch"],
 			apiVersion: 2,
 			isolation: "in-process",
-			permissions: [{ name: "httpFetch", reason: "fetch artwork from the declared host" }],
+			permissions: [
+				{ name: "eventHandler", reason: "observe library events" },
+				{ name: "httpFetch", reason: "fetch artwork from the declared host" },
+			],
 			hosts: ["https://api.example.com"],
 			quotas: { httpRequestsPerMinute: 60, storageBytes: 4096 },
 			checksum: `sha256-${"a".repeat(64)}`,
 			signature: "b".repeat(64),
-		};
+		} satisfies PluginManifest;
 		const { loader, registry } = await createVersionedPluginFixture("v2", manifest);
+		await pluginGrantsService.approve(consentFromManifest(manifest), "admin-1");
 
 		await loader.load("v2");
 
 		expect(registry.get("org.reelvault.v2")?.state).toBe("enabled");
+		expect(await pluginGrantsService.findByPluginId("org.reelvault.v2")).toMatchObject({
+			capabilities: ["eventHandler", "httpFetch"],
+			approvedBy: "admin-1",
+			legacy: false,
+			revokedAt: null,
+		});
 	});
 
-	test("loads a v1 manifest that omits every v2 field", async () => {
+	test("does not enable a v2 plugin that has no grant", async () => {
+		const manifest = {
+			id: "org.reelvault.no-consent",
+			name: "No consent fixture",
+			version: "1.0.0",
+			entry: "./index.mjs",
+			capabilities: ["eventHandler"],
+			apiVersion: 2,
+			permissions: [{ name: "eventHandler", reason: "observe library events" }],
+		} satisfies PluginManifest;
+		const { loader, registry } = await createVersionedPluginFixture("no-consent", manifest);
+
+		await expect(loader.load("no-consent")).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.consent_required",
+		});
+		expect(registry.get("org.reelvault.no-consent")).toBeUndefined();
+		expect(registry.getFailedStatuses()).toMatchObject([
+			{ id: "org.reelvault.no-consent", state: "failed", errorCode: "plugin.consent_required" },
+		]);
+	});
+
+	test("revokes a v2 grant whose hash no longer matches the manifest", async () => {
+		const granted = {
+			id: "org.reelvault.stale-consent",
+			name: "Stale consent fixture",
+			version: "1.0.0",
+			entry: "./index.mjs",
+			capabilities: ["eventHandler"],
+			apiVersion: 2,
+			permissions: [{ name: "eventHandler", reason: "observe library events" }],
+		} satisfies PluginManifest;
+		await pluginGrantsService.approve(consentFromManifest(granted), "admin-1");
+		const manifest = {
+			...granted,
+			permissions: [{ name: "eventHandler", reason: "moderate incoming library events" }],
+		} satisfies PluginManifest;
+		const { loader, registry } = await createVersionedPluginFixture("stale-consent", manifest);
+
+		await expect(loader.load("stale-consent")).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.consent_required",
+		});
+		expect(registry.get("org.reelvault.stale-consent")).toBeUndefined();
+		const grant = await pluginGrantsService.findByPluginId("org.reelvault.stale-consent");
+		expect(grant?.revokedAt).not.toBeNull();
+	});
+
+	test("auto-grants a legacy consent to a v1 manifest", async () => {
 		const manifest = {
 			id: "org.reelvault.v1",
 			name: "V1 fixture",
 			version: "1.0.0",
 			entry: "./index.mjs",
 			capabilities: ["eventHandler"],
-		};
+		} satisfies PluginManifest;
 		const { loader, registry } = await createVersionedPluginFixture("v1", manifest);
 
 		await loader.load("v1");
 
 		expect(registry.get("org.reelvault.v1")?.state).toBe("enabled");
+		expect(await pluginGrantsService.findByPluginId("org.reelvault.v1")).toMatchObject({
+			capabilities: ["eventHandler"],
+			approvedBy: "legacy",
+			legacy: true,
+			revokedAt: null,
+		});
 	});
+});
 
+describe("plugin loader package support", () => {
 	test("refuses a plugin authored for process isolation instead of running it in-process", async () => {
 		const manifest = {
 			id: "org.reelvault.process-isolated",
@@ -609,7 +677,7 @@ describe("plugin loader manifest contract", () => {
 			capabilities: ["eventHandler"],
 			apiVersion: 2,
 			isolation: "process",
-		};
+		} satisfies PluginManifest;
 		const { loader, registry } = await createVersionedPluginFixture("process-isolated", manifest);
 
 		await expect(loader.load("process-isolated")).rejects.toMatchObject({
@@ -627,7 +695,7 @@ describe("plugin loader manifest contract", () => {
 			entry: "./index.mjs",
 			capabilities: ["eventHandler"],
 			minServerVersion: "999.0.0",
-		};
+		} satisfies PluginManifest;
 		const { loader, registry } = await createVersionedPluginFixture("boot-floor", manifest);
 
 		await expect(loader.load("boot-floor")).rejects.toMatchObject({ category: "validation", code: "plugin.server_too_old" });

@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { PluginNotificationChannel } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { dispatchNotificationToChannels } from "@/plugins/runtime/notification-channel.registry";
+import { createPluginRooms } from "@/plugins/runtime/plugin.rooms";
+import { pluginServicesBus } from "@/system/extensions/plugin.services";
 import { DomainError } from "@/utils/domain.errors";
 import { scheduledTasksService } from "@/workers/scheduled-tasks.service";
 import { workerService } from "@/workers/worker.service";
@@ -31,6 +33,20 @@ describe("PluginScope registration", () => {
 		scope.setDeclaredCapabilities(["mediaRead"]);
 		scope.useCapability("mediaRead");
 		expect(() => scope.useCapability("storage")).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.capability_undeclared" }),
+		);
+	});
+
+	test("refuses a declared capability the administrator did not grant", () => {
+		scope.setDeclaredCapabilities(["mediaRead", "storage"]);
+		scope.setGrant(["mediaRead"], false);
+
+		scope.useCapability("mediaRead");
+		expect(scope.hasCapability("storage")).toBe(false);
+		expect(() => scope.useCapability("storage")).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.capability_not_granted" }),
+		);
+		expect(() => scope.useCapability("httpFetch")).toThrow(
 			expect.objectContaining({ category: "validation", code: "plugin.capability_undeclared" }),
 		);
 	});
@@ -114,6 +130,28 @@ describe("PluginScope registration", () => {
 		expect(() => scope.addHttpRoute({ method: "GET", path: "/items", handler: async () => ({ body: null }) })).toThrow(
 			expect.objectContaining({ category: "validation", code: "plugin.route_duplicate" }),
 		);
+	});
+});
+
+describe("PluginScope room cleanup", () => {
+	test("cleanup closes rooms owned by the plugin", async () => {
+		const scope = new PluginScope();
+		const rooms = createPluginRooms("org.example.rooms", {
+			sendToUser: () => undefined,
+			isUserOnline: () => true,
+			now: () => 1_000,
+		});
+		const room = rooms.open("watch-1");
+		room.addMember({ userId: "user-1" });
+		scope.bindPluginId("org.example.rooms");
+		scope.trackRoomScope("org.example.rooms");
+
+		expect(rooms.get("watch-1")).toBe(room);
+
+		await scope.cleanup();
+
+		expect(rooms.get("watch-1")).toBeUndefined();
+		expect(rooms.list()).toEqual([]);
 	});
 });
 
@@ -294,5 +332,23 @@ describe("PluginScope accessors", () => {
 		expect(scope.getUiManifest()).toBeUndefined();
 		scope.setUiManifest({ name: "UI", version: "1.0.0", entry: "./ui.js" });
 		expect(scope.getUiManifest()?.name).toBe("UI");
+	});
+});
+
+describe("PluginScope service cleanup", () => {
+	const pluginId = "org.reelvault.services";
+
+	afterEach(() => pluginServicesBus.offPlugin(pluginId));
+
+	test("cleanup drops the plugin's services so consumers fail closed", async () => {
+		const scope = new PluginScope();
+		scope.bindPluginId(pluginId);
+		pluginServicesBus.provide(pluginId, { id: "org.example.store", version: "1.0.0" }, { value: 1 });
+		expect(pluginServicesBus.list()).toHaveLength(1);
+
+		await scope.cleanup();
+
+		expect(pluginServicesBus.list()).toEqual([]);
+		expect(() => pluginServicesBus.require("org.example.store")).toThrow(expect.objectContaining({ code: "plugin.service_missing" }));
 	});
 });

@@ -10,12 +10,15 @@ import {
 	PluginConfigDetailsSchema,
 	PluginConfigExportSchema,
 	PluginCspUpdateBodySchema,
+	PluginOperationStatsQuerySchema,
+	PluginOperationStatsViewSchema,
 	PluginPinUpdateBodySchema,
 	PluginRepositorySchema,
 	PluginUiSettingsSchema,
 	PluginValidationResultSchema,
 	ReorderMetadataProvidersSchema,
 	ResetPluginConfigBodySchema,
+	ResetPluginOperationBodySchema,
 	UpdatePluginConfigBodySchema,
 	UpdatePluginRepositoryBodySchema,
 	UpdatePluginUiSettingsBodySchema,
@@ -23,6 +26,7 @@ import {
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { ApprovePluginGrantBodySchema, PluginGrantViewSchema } from "@/api/schemas/plugin-grant.schema";
 import { PluginArchiveUpload, PluginIdParams, ProviderIdParams, RepositoryIdParams } from "@/api/schemas/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { adminPluginCatalogService } from "@/services/admin/admin-plugin-catalog.service";
@@ -38,6 +42,8 @@ import {
 	resetPluginConfig,
 	updatePluginConfig,
 } from "@/services/admin/plugins/plugin-config.service";
+import { approvePluginGrant, getPluginGrant, revokePluginGrant } from "@/services/admin/plugins/plugin-grants.service";
+import { getPluginOperationStats, resetPluginOperationCircuits } from "@/services/admin/plugins/plugin-operations.service";
 import {
 	changePluginStatus,
 	getPluginStatus,
@@ -63,6 +69,9 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 		"admin.pluginConfigExport": PluginConfigExportSchema,
 		"admin.resetPluginConfig": ResetPluginConfigBodySchema,
 		"admin.pluginCsp": PluginCspUpdateBodySchema,
+		"admin.pluginGrant": PluginGrantViewSchema,
+		"admin.pluginOperationStats": PluginOperationStatsViewSchema,
+		"admin.approvePluginGrant": ApprovePluginGrantBodySchema,
 		"admin.pluginBulkState": PluginBulkStateBodySchema,
 		"admin.pluginPin": PluginPinUpdateBodySchema,
 		"admin.pluginBulkStateResult": PluginBulkStateResultSchema,
@@ -82,6 +91,27 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 			description: "Reloads all discovered plugins from the plugins directory.",
 		},
 	})
+	.get("/plugins/operations/stats", ({ query, user }) => getPluginOperationStats(query.pluginId, getPermissions(user)), {
+		query: PluginOperationStatsQuerySchema,
+		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.pluginOperationStats" },
+		detail: {
+			description:
+				"Bounded, sorted snapshot of in-memory operation circuit counters since boot, with the server's reset decision. No secrets or persistence.",
+		},
+	})
+	.post(
+		"/plugins/operations/:pluginId/reset",
+		({ params, body, user, request }) => resetPluginOperationCircuits(params.pluginId, body, actorContext({ user, request })),
+		{
+			params: PluginIdParams,
+			body: ResetPluginOperationBodySchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: "admin.pluginOperationStats" },
+			detail: {
+				description:
+					"Clear one operation's circuit for a plugin, or every circuit when no operation is given. Requires plugin.manage; audited.",
+			},
+		},
+	)
 	.get("/plugins/:pluginId", ({ params, user }) => getPluginStatus(params.pluginId, getPermissions(user)), {
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.plugin" },
@@ -146,6 +176,37 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.plugin" },
 			detail: {
 				description: "Disables and unloads a specific plugin.",
+			},
+		},
+	)
+	.get("/plugins/:pluginId/grant", async ({ params, user }) => await getPluginGrant(params.pluginId, getPermissions(user)), {
+		params: PluginIdParams,
+		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginGrant" },
+		detail: {
+			description: "Read a plugin's consent: the permissions and reasons it declares, the hash of those declarations and the stored grant.",
+		},
+	})
+	.post(
+		"/plugins/:pluginId/grant/approve",
+		async ({ params, body, user, request }) =>
+			await approvePluginGrant(params.pluginId, user?.id ?? "admin", body.capabilities, actorContext({ user, request })),
+		{
+			params: PluginIdParams,
+			body: "admin.approvePluginGrant",
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.pluginGrant" },
+			detail: {
+				description: "Grant the declared permissions (or a subset of their capabilities) and reload the plugin.",
+			},
+		},
+	)
+	.post(
+		"/plugins/:pluginId/grant/revoke",
+		async ({ params, user, request }) => await revokePluginGrant(params.pluginId, actorContext({ user, request })),
+		{
+			params: PluginIdParams,
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginGrant" },
+			detail: {
+				description: "Withdraw consent and unload the plugin until it is approved again.",
 			},
 		},
 	)

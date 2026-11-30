@@ -10,6 +10,7 @@ import type {
 	PluginJobDefinition,
 	PluginJobHandle,
 	PluginNotificationChannel,
+	PluginOperationId,
 	PluginPlaybackAuthorization,
 	PluginScheduledTaskDefinition,
 	PluginUiManifest,
@@ -21,11 +22,14 @@ import { type PluginJobBatchItem, type PluginJobBatchOptions, pluginJobsService 
 import { removePluginRuntime } from "@/plugins/lifecycle/plugin-runtime.service";
 import { PluginEntityTable } from "@/plugins/lifecycle/registry/plugin-entity.registry";
 import { registerNotificationChannel } from "@/plugins/runtime/notification-channel.registry";
+import { closePluginRooms } from "@/plugins/runtime/plugin.rooms";
 import { pluginRoutesRegistry } from "@/plugins/runtime/plugin.routes";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { type ErasedPluginHandler, pluginEventBus } from "@/system/extensions/plugin.events";
 import { type PluginCandidateHook, type PluginHookName, pluginHookBus } from "@/system/extensions/plugin.hooks";
+import { type PluginOperationRegistration, pluginOperationBus } from "@/system/extensions/plugin.operations";
 import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
+import { pluginServicesBus } from "@/system/extensions/plugin.services";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";
 import { DomainError, errorMessage } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
@@ -54,6 +58,8 @@ export type PluginScopeApi = Pick<
 	| "subscribe"
 	| "subscribeHook"
 	| "subscribeAccessPolicy"
+	| "subscribeOperation"
+	| "trackRoomScope"
 >;
 
 export type { ErasedPluginHandler as PluginEventHandlerErased } from "@/system/extensions/plugin.events";
@@ -72,6 +78,9 @@ export class PluginScope {
 	private readonly routeKeys = new Set<string>();
 	private readonly unsubscribers: Array<() => void> = [];
 	private declaredCapabilities: ReadonlySet<PluginCapabilityName> | null = null;
+	/** Capabilities the administrator granted; null with the legacy flag means all declarations are usable. */
+	private grantedCapabilities: ReadonlySet<PluginCapabilityName> | null = null;
+	private legacyGrant = true;
 	private uiManifestData?: PluginUiManifest | undefined;
 	private pluginId?: string | undefined;
 	private runtimeDirectory?: string | undefined;
@@ -88,6 +97,12 @@ export class PluginScope {
 		this.declaredCapabilities = new Set(capabilities);
 	}
 
+	/** Binds the consent the loader resolved before the plugin's setup() can use any capability. */
+	setGrant(capabilities: readonly PluginCapabilityName[], legacy: boolean): void {
+		this.grantedCapabilities = new Set(capabilities);
+		this.legacyGrant = legacy;
+	}
+
 	useCapability(capability: PluginCapabilityName): void {
 		// Fail fast: a missing declaration must stop real side effects at registration time.
 		if (this.declaredCapabilities && !this.declaredCapabilities.has(capability)) {
@@ -96,10 +111,18 @@ export class PluginScope {
 				params: { capability },
 			});
 		}
+		if (!this.legacyGrant && this.grantedCapabilities && !this.grantedCapabilities.has(capability)) {
+			throw new DomainError("validation", `Plugin uses capability '${capability}' that was not granted by an administrator`, {
+				code: "plugin.capability_not_granted",
+				params: { capability },
+			});
+		}
 	}
 
 	hasCapability(capability: PluginCapabilityName): boolean {
-		return this.declaredCapabilities?.has(capability) ?? false;
+		if (!(this.declaredCapabilities?.has(capability) ?? false)) return false;
+
+		return this.legacyGrant || (this.grantedCapabilities?.has(capability) ?? false);
 	}
 
 	/** Keeps the host's playback slot in the bus for the lifetime of this scope. */
@@ -317,6 +340,11 @@ export class PluginScope {
 		this.track(pluginAccessBus.register(pluginId, policy));
 	}
 
+	/** Registers one typed operation contribution and remembers how to remove it on cleanup. */
+	subscribeOperation<TId extends PluginOperationId>(registration: PluginOperationRegistration<TId>): void {
+		this.track(pluginOperationBus.register(registration));
+	}
+
 	/** Remembers an unsubscribe function so `cleanup` can run it. */
 	private track(unsubscribe: () => void): void {
 		this.unsubscribers.push(unsubscribe);
@@ -329,9 +357,19 @@ export class PluginScope {
 		this.track(registerNotificationChannel(this.pluginId, channel));
 	}
 
+	/** Registers the plugin's rooms for teardown when this scope unloads. */
+	trackRoomScope(pluginId: string): void {
+		this.track(() => closePluginRooms(pluginId));
+	}
+
 	async cleanup(): Promise<void> {
 		for (const unsubscribe of this.unsubscribers.toReversed()) unsubscribe();
-		if (this.pluginId) pluginWriteBus.offPlugin(this.pluginId);
+		if (this.pluginId) {
+			pluginWriteBus.offPlugin(this.pluginId);
+			pluginOperationBus.offPlugin(this.pluginId);
+			// Service consumers are not reloaded: fail closed on the next require.
+			pluginServicesBus.offPlugin(this.pluginId);
+		}
 
 		await removePluginRuntime(this.runtimeDirectory);
 		this.runtimeDirectory = undefined;

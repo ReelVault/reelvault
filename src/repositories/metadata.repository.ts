@@ -8,6 +8,7 @@ import {
 	findOrphanIds,
 } from "./metadata/cleanup.writer";
 import { readMetadataFacets } from "./metadata/facets.reader";
+import { findPluginMetadataPage, findPluginProviderLinks } from "./metadata/plugin-list.reader";
 import {
 	findById,
 	findByIdForRead,
@@ -82,6 +83,8 @@ const overrides = {
 
 	findDistinctStatuses,
 	findContentRating,
+	findPluginMetadataPage,
+	findPluginProviderLinks,
 	findFacets: readMetadataFacets,
 	findIdsPage,
 	findMany,

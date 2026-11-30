@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { PluginAuthProvider } from "@reelvault/sdk/plugin";
-import { schema } from "@/integrations/drizzle-orm/database.schema";
+import type { PluginAuthClaims, PluginAuthCompleteResult, PluginAuthProvider } from "@reelvault/sdk/plugin";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { insertUsers, selectAccounts, selectAdminAuditLogs, selectSessions } from "../../../tests/helpers/rows.fixture";
+import { insertUsers, selectAccounts, selectAdminAuditLogs, selectSessions, selectUsers } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
-import { AuthPluginService } from "./plugin-auth.service";
+import { AuthPluginService, type PluginCompleteInput } from "./plugin-auth.service";
 
 const PLUGIN_ID = "org.example.plugin-auth";
+const STATE_PATTERN = /^[A-Za-z0-9_-]{32}$/;
 const { client } = useTestDatabase();
 
 const issued: Array<{ userId: string }> = [];
@@ -37,12 +37,50 @@ async function seedUser(id: string, email: string, extra: Record<string, unknown
 	});
 }
 
-function register(authenticate: PluginAuthProvider["authenticate"], id = "ldap"): void {
+function register(authenticate: NonNullable<PluginAuthProvider["authenticate"]>, id = "ldap"): void {
 	pluginAuthProviderBus.register(PLUGIN_ID, { id, displayName: "Identity", authenticate });
+}
+
+function registerInteractive(provider: PluginAuthProvider, id = "oidc"): void {
+	pluginAuthProviderBus.register(PLUGIN_ID, { ...provider, id });
+}
+
+function redirectProvider(mapClaims?: NonNullable<PluginAuthProvider["mapClaims"]>): PluginAuthProvider {
+	return {
+		id: "oidc",
+		displayName: "OIDC",
+		getMethods: () => [{ id: "login", displayName: "Single sign-on", type: "redirect" }],
+		begin: async ({ state, redirectUri }) => ({
+			type: "redirect",
+			url: `https://idp.example.com/authorize?state=${state}&redirect=${encodeURIComponent(redirectUri)}`,
+			state,
+		}),
+		complete: async () => ({ externalId: "ext-1", email: "alice@example.com" }),
+		...(mapClaims ? { mapClaims } : {}),
+	};
+}
+
+function deviceProvider(expiresIn = 60, mapClaims?: NonNullable<PluginAuthProvider["mapClaims"]>): PluginAuthProvider {
+	return {
+		id: "oidc",
+		displayName: "Device",
+		getMethods: () => [{ id: "device", displayName: "Device code", type: "device" }],
+		begin: async () => ({ type: "device", deviceCode: "device-code", verificationUrl: "https://idp.example.com/activate", expiresIn }),
+		complete: async () => ({ externalId: "ext-1", email: "alice@example.com" }),
+		...(mapClaims ? { mapClaims } : {}),
+	};
 }
 
 function login(providerId = "ldap", username = "alice", password = "correct") {
 	return service.login(providerId, { username, password }, new Request("http://localhost:3030/v1/auth/plugin/ldap/login"));
+}
+
+async function begin(providerId = "oidc", methodId = "device") {
+	return await service.begin(providerId, { methodId }, new Request(`http://localhost:3030/v1/auth/plugin/${providerId}/begin`));
+}
+
+async function complete(providerId: string, body: PluginCompleteInput) {
+	return await service.complete(providerId, body, new Request(`http://localhost:3030/v1/auth/plugin/${providerId}/complete`));
 }
 
 beforeEach(() => {
@@ -57,16 +95,21 @@ afterEach(() => {
 });
 
 describe("plugin provider discovery", () => {
-	test("lists only enabled providers with public fields", () => {
+	test("lists only enabled providers with public fields and methods", () => {
 		register(async () => null);
-		expect(service.listProviders()).toEqual([{ id: "ldap", displayName: "Identity" }]);
+		registerInteractive(deviceProvider(), "oidc");
+
+		expect(service.listProviders()).toEqual([
+			{ id: "ldap", displayName: "Identity", methods: [{ id: "password", displayName: "Password", type: "password" }] },
+			{ id: "oidc", displayName: "Device", methods: [{ id: "device", displayName: "Device code", type: "device" }] },
+		]);
 
 		stubs.push(stubMethod(pluginRegistry, "get", () => ({ state: "disabled" })));
 		expect(service.listProviders()).toEqual([]);
 	});
 });
 
-describe("plugin login", () => {
+describe("plugin password login", () => {
 	test("issues the session, stores the identity mapping and audits a successful login", async () => {
 		await seedUser("user-1", "alice@example.com");
 		register(async () => ({ externalId: "ext-1", email: "alice@example.com" }));
@@ -82,9 +125,9 @@ describe("plugin login", () => {
 
 		expect(await selectAccounts(client())).toMatchObject([{ userId: "user-1", providerId: "plugin:ldap", accountId: "ext-1" }]);
 		await waitFor(async () => (await selectAdminAuditLogs(client())).length === 1);
-		expect(await selectAdminAuditLogs(client())).toMatchObject([
-			{ action: "create", resourceType: "auth.plugin_login", resourceId: "user-1", actorUserId: "user-1" },
-		]);
+		const logs = await selectAdminAuditLogs(client());
+		expect(logs).toMatchObject([{ action: "create", resourceType: "auth.plugin_login", resourceId: "user-1", actorUserId: "user-1" }]);
+		expect(JSON.parse(logs[0]?.afterJson ?? "{}")).toMatchObject({ providerId: "ldap", methodId: "password", outcome: "success" });
 	});
 
 	test("resolves a later login by external id when the provider omits the email", async () => {
@@ -144,7 +187,7 @@ describe("plugin login", () => {
 		expect(issued).toEqual([]);
 	});
 
-	test("never logs the submitted password", async () => {
+	test("never logs the submitted password, but audits the failure without it", async () => {
 		await seedUser("user-1", "alice@example.com");
 		register(async () => null);
 		const debug = stubMethod(service.logger, "debug", () => undefined);
@@ -153,6 +196,239 @@ describe("plugin login", () => {
 
 		await expect(login("ldap", "alice", "TOP-SECRET")).rejects.toMatchObject({ code: "auth.invalid_credentials" });
 		expect(JSON.stringify([debug.calls, warn.calls])).not.toContain("TOP-SECRET");
-		expect(await client().select({ id: schema.adminAuditLogs.id }).from(schema.adminAuditLogs)).toEqual([]);
+		await waitFor(async () => (await selectAdminAuditLogs(client())).length === 1);
+		const logs = JSON.stringify(await selectAdminAuditLogs(client()));
+		expect(logs).toContain("auth.invalid_credentials");
+		expect(logs).not.toContain("TOP-SECRET");
+	});
+});
+
+describe("plugin redirect flow", () => {
+	test("begin returns the host-bound challenge and complete maps identity into a session", async () => {
+		await seedUser("user-1", "alice@example.com");
+		const claims: NonNullable<PluginAuthProvider["mapClaims"]> = () => ({
+			role: "admin",
+			displayName: "Mapped Name",
+			email: "alice@example.com",
+			groups: ["team-a", "team-b"],
+		});
+		registerInteractive(redirectProvider(claims));
+
+		const challenge = await begin("oidc", "login");
+		expect(challenge.type).toBe("redirect");
+		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+		expect(challenge.state).toMatch(STATE_PATTERN);
+		expect(challenge.url).toContain(challenge.state);
+
+		const response = await complete("oidc", { methodId: "login", state: challenge.state, code: "auth-code" });
+		const body = (await response.json()) as { token: string; user: { id: string; name: string; role: string } };
+
+		expect(response.status).toBe(200);
+		expect(body).toMatchObject({ token: "issued-token.signature", user: { id: "user-1", name: "Mapped Name", role: "admin" } });
+		expect(issued).toEqual([{ userId: "user-1" }]);
+		expect(await selectAccounts(client())).toMatchObject([{ userId: "user-1", providerId: "plugin:oidc", accountId: "ext-1" }]);
+		expect(await selectUsers(client())).toMatchObject([{ id: "user-1", name: "Mapped Name", role: "admin" }]);
+
+		await waitFor(async () => (await selectAdminAuditLogs(client())).length === 1);
+		const logs = await selectAdminAuditLogs(client());
+		expect(JSON.parse(logs[0]?.afterJson ?? "{}")).toMatchObject({
+			providerId: "oidc",
+			methodId: "login",
+			outcome: "success",
+			role: "admin",
+			groups: ["team-a", "team-b"],
+		});
+	});
+
+	test("defaults to the user role when no claims are mapped", async () => {
+		await seedUser("user-1", "alice@example.com");
+		registerInteractive(redirectProvider());
+
+		const challenge = await begin("oidc", "login");
+		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+		const response = await complete("oidc", { methodId: "login", state: challenge.state });
+		const body = (await response.json()) as { user: { role: string } };
+
+		expect(body.user.role).toBe("user");
+		expect(await selectUsers(client())).toMatchObject([{ id: "user-1", role: "user" }]);
+	});
+});
+
+describe("plugin redirect flow failures", () => {
+	test("rejects an invalid, replayed or expired state without issuing a session", async () => {
+		await seedUser("user-1", "alice@example.com");
+		registerInteractive(redirectProvider());
+		const challenge = await begin("oidc", "login");
+		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+
+		await expect(complete("oidc", { methodId: "login", state: "forged" })).rejects.toMatchObject({ code: "auth.plugin_state_invalid" });
+		const response = await complete("oidc", { methodId: "login", state: challenge.state });
+		expect(response.status).toBe(200);
+		await expect(complete("oidc", { methodId: "login", state: challenge.state })).rejects.toMatchObject({
+			code: "auth.plugin_state_invalid",
+		});
+		expect(issued).toEqual([{ userId: "user-1" }]);
+
+		const now = stubMethod(Date, "now", () => 1_000_000);
+		stubs.push(now);
+		const next = await begin("oidc", "login");
+		if (next.type !== "redirect") throw new Error("expected a redirect challenge");
+		now.restore();
+		stubs.push(stubMethod(Date, "now", () => 1_000_000 + 61_000));
+		await expect(complete("oidc", { methodId: "login", state: next.state })).rejects.toMatchObject({ code: "auth.plugin_state_expired" });
+		expect(issued).toEqual([{ userId: "user-1" }]);
+	});
+
+	test("a state issued for one provider cannot complete another", async () => {
+		await seedUser("user-1", "alice@example.com");
+		registerInteractive(redirectProvider());
+		registerInteractive(redirectProvider(), "saml");
+
+		const challenge = await begin("oidc", "login");
+		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+		await expect(complete("saml", { methodId: "login", state: challenge.state })).rejects.toMatchObject({
+			code: "auth.plugin_state_invalid",
+		});
+		expect(issued).toEqual([]);
+	});
+
+	test("fails closed when the provider cannot prove an identity", async () => {
+		await seedUser("user-1", "alice@example.com");
+		registerInteractive(redirectProvider());
+		const challenge = await begin("oidc", "login");
+		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+
+		const completeStub = stubMethod(pluginAuthProviderBus, "complete", () => Promise.resolve(null));
+		stubs.push(completeStub);
+		await expect(complete("oidc", { methodId: "login", state: challenge.state })).rejects.toMatchObject({
+			code: "auth.plugin_identity_unverified",
+		});
+		expect(issued).toEqual([]);
+		await waitFor(async () => (await selectAdminAuditLogs(client())).length === 1);
+		const logs = await selectAdminAuditLogs(client());
+		expect(JSON.parse(logs[0]?.afterJson ?? "{}")).toMatchObject({
+			providerId: "oidc",
+			methodId: "login",
+			outcome: "failure",
+			code: "auth.plugin_identity_unverified",
+		});
+	});
+
+	test("a plugin cannot mint its own token", async () => {
+		await seedUser("user-1", "alice@example.com");
+		const provider = redirectProvider();
+		const original: NonNullable<PluginAuthProvider["complete"]> = provider.complete ?? (async () => ({ externalId: "ext-1" }));
+		provider.complete = async (input) => {
+			const result = await original(input);
+			if (!result) throw new Error("expected the base provider to prove an identity");
+			const tampered: PluginAuthCompleteResult = Object.assign({ ...result }, { token: "plugin-minted" });
+
+			return tampered;
+		};
+		registerInteractive(provider);
+
+		const challenge = await begin("oidc", "login");
+		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+		const response = await complete("oidc", { methodId: "login", state: challenge.state });
+		const body = (await response.json()) as { token: string };
+
+		expect(body.token).toBe("issued-token.signature");
+		expect(JSON.stringify(body)).not.toContain("plugin-minted");
+	});
+});
+
+describe("plugin device flow", () => {
+	test("begin returns a device code and complete issues a session", async () => {
+		await seedUser("user-1", "alice@example.com");
+		registerInteractive(deviceProvider());
+
+		const challenge = await begin();
+		expect(challenge).toEqual({
+			type: "device",
+			deviceCode: "device-code",
+			verificationUrl: "https://idp.example.com/activate",
+			expiresIn: 60,
+		});
+		const response = await complete("oidc", { methodId: "device", deviceCode: "device-code" });
+		const body = (await response.json()) as { token: string; user: { id: string } };
+
+		expect(response.status).toBe(200);
+		expect(body.user.id).toBe("user-1");
+		expect(issued).toEqual([{ userId: "user-1" }]);
+	});
+
+	test("refuses an unknown or expired device code", async () => {
+		await seedUser("user-1", "alice@example.com");
+		registerInteractive(deviceProvider());
+
+		await expect(complete("oidc", { methodId: "device", deviceCode: "unknown" })).rejects.toMatchObject({
+			code: "auth.plugin_device_code_invalid",
+		});
+
+		const now = stubMethod(Date, "now", () => 1_000_000);
+		stubs.push(now);
+		await begin();
+		now.restore();
+		stubs.push(stubMethod(Date, "now", () => 1_000_000 + 61_000));
+		await expect(complete("oidc", { methodId: "device", deviceCode: "device-code" })).rejects.toMatchObject({
+			code: "auth.plugin_device_code_expired",
+		});
+		expect(issued).toEqual([]);
+	});
+});
+
+describe("plugin flow availability and plugin failure", () => {
+	test("refuses a missing method or a flow the provider does not implement", async () => {
+		register(async () => null, "ldap");
+
+		await expect(begin("ldap", "password")).rejects.toMatchObject({ code: "auth.plugin_flow_unavailable" });
+		await expect(begin("ldap", "missing")).rejects.toMatchObject({ code: "auth.plugin_method_unknown" });
+		await expect(complete("ldap", { methodId: "password" })).rejects.toMatchObject({ code: "auth.plugin_flow_unavailable" });
+		await expect(begin("missing")).rejects.toMatchObject({ code: "auth.plugin_provider_unknown" });
+		expect(issued).toEqual([]);
+	});
+
+	test("fails closed when begin returns no challenge", async () => {
+		registerInteractive(deviceProvider());
+		stubs.push(stubMethod(pluginAuthProviderBus, "begin", () => Promise.resolve(null)));
+
+		await expect(begin()).rejects.toMatchObject({ code: "auth.plugin_begin_failed" });
+		expect(issued).toEqual([]);
+	});
+
+	test("claims with an unsupported role are ignored rather than trusted", async () => {
+		await seedUser("user-1", "alice@example.com");
+		const mapClaims: NonNullable<PluginAuthProvider["mapClaims"]> = () => ({ role: "root" }) as unknown as PluginAuthClaims;
+		registerInteractive(redirectProvider(mapClaims));
+
+		const challenge = await begin("oidc", "login");
+		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+		const response = await complete("oidc", { methodId: "login", state: challenge.state });
+		const body = (await response.json()) as { user: { role: string } };
+
+		expect(body.user.role).toBe("user");
+		expect((await selectUsers(client()))[0]?.role).toBe("user");
+	});
+
+	test("keeps raw claims out of logs and responses", async () => {
+		await seedUser("user-1", "alice@example.com");
+		const provider = deviceProvider();
+		const original: NonNullable<PluginAuthProvider["complete"]> = provider.complete ?? (async () => ({ externalId: "ext-1" }));
+		provider.complete = async (input) => ({
+			...((await original(input)) ?? { externalId: "ext-1" }),
+			claims: { access_token: "RAW-SECRET" },
+		});
+		const debug = stubMethod(service.logger, "debug", () => undefined);
+		const warn = stubMethod(pluginAuthProviderBus.logger, "warn", () => undefined);
+		stubs.push(debug, warn);
+		registerInteractive(provider);
+
+		await begin();
+		const response = await complete("oidc", { methodId: "device", deviceCode: "device-code" });
+		const body = await response.text();
+
+		expect(body).not.toContain("RAW-SECRET");
+		expect(JSON.stringify([debug.calls, warn.calls])).not.toContain("RAW-SECRET");
+		expect(JSON.stringify(await selectAdminAuditLogs(client()))).not.toContain("RAW-SECRET");
 	});
 });

@@ -15,7 +15,13 @@ import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { assertAuthRequestOrigin } from "@/api/middleware/auth-origin.guard";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { commonModel, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { PluginAuthProvidersResponseSchema, PluginLoginBodySchema } from "@/api/schemas/plugin-auth.schema";
+import {
+	PluginAuthBeginBodySchema,
+	PluginAuthBeginResponseSchema,
+	PluginAuthCompleteBodySchema,
+	PluginAuthProvidersResponseSchema,
+	PluginLoginBodySchema,
+} from "@/api/schemas/plugin-auth.schema";
 import { SessionIdParams } from "@/api/schemas/route-params.schema";
 import { authService } from "@/services/auth/auth.service";
 import { authPluginService } from "@/services/auth/plugin-auth.service";
@@ -43,6 +49,9 @@ export const authRoutes = new Elysia({
 		"auth.session.response": SessionResponseSchema,
 		"auth.plugin_providers.response": PluginAuthProvidersResponseSchema,
 		"auth.plugin_login.body": PluginLoginBodySchema,
+		"auth.plugin_begin.body": PluginAuthBeginBodySchema,
+		"auth.plugin_begin.response": PluginAuthBeginResponseSchema,
+		"auth.plugin_complete.body": PluginAuthCompleteBodySchema,
 	})
 	.post("/register", async ({ body, request }) => await authService.register(body, request), {
 		body: "auth.register.body",
@@ -87,6 +96,45 @@ export const authRoutes = new Elysia({
 			description: "Sign in through an enabled plugin authentication provider.",
 		},
 	})
+	.post(
+		"/plugin/:providerId/begin",
+		async ({ params, body, request }) => {
+			const challenge = await authPluginService.begin(params.providerId, body, request);
+
+			return new Response(JSON.stringify(challenge), { status: 200, headers: { "content-type": "application/json" } });
+		},
+		{
+			body: "auth.plugin_begin.body",
+			response: {
+				200: "auth.plugin_begin.response",
+				...ROUTE_ERRORS.VALIDATED_NOT_FOUND,
+				429: "error.response",
+				500: "error.response",
+			},
+			rateLimit: { ...routeLimit("auth-plugin-begin", 10, ACCOUNT_SECURITY_WINDOW_MS), perParam: "providerId" },
+			detail: {
+				description: "Start a plugin redirect/device flow; returns the host-bound challenge with a single-use state.",
+			},
+		},
+	)
+	.post(
+		"/plugin/:providerId/complete",
+		async ({ params, body, request }) => await authPluginService.complete(params.providerId, body, request),
+		{
+			body: "auth.plugin_complete.body",
+			response: {
+				200: LoginResponseSchema,
+				...ROUTE_ERRORS.VALIDATED_NOT_FOUND,
+				403: "error.response",
+				429: "error.response",
+				500: "error.response",
+			},
+			rateLimit: { ...routeLimit("auth-plugin-complete", 5, ACCOUNT_SECURITY_WINDOW_MS), perParam: "providerId" },
+			detail: {
+				description: "Finish a plugin redirect/device flow: the host maps the proved identity and issues a ReelVault session.",
+			},
+		},
+	)
 	.post(
 		"/logout",
 		async ({ request, cookie: { profile_unlock, current_profile_id } }) => {

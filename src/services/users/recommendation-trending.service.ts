@@ -7,6 +7,11 @@ export const TRENDING_DAYS = 14;
 /** Max candidates fetched from the server for global trending. */
 export const TRENDING_CANDIDATE_LIMIT = 100;
 
+export interface TrendingScore {
+	item: MetadataWithRelation;
+	score: number;
+}
+
 /**
  * Trending = items with high server-wide play activity in the last
  * `TRENDING_DAYS` days, scored as playCount (normalised) × 0.6 + popularity
@@ -14,17 +19,23 @@ export const TRENDING_CANDIDATE_LIMIT = 100;
  * server has no watch data yet. Viewer-independent by design: recommendations
  * are profile-scoped, trending is the "what is hot here" row. The caller hydrates
  * every activity id in its catalog batch; this scoring pass makes no reads.
+ *
+ * The scored shape is what the `trending.rank` operation sees; plugins can
+ * reorder or rescale it but cannot introduce titles the core did not score.
  */
-export function buildTrending(
+export function scoreTrending(
 	activityRows: Array<{ metadataId: string | null; playCount: number }>,
 	recentlyAdded: MetadataWithRelation[],
 	limit: number,
 	knownMap: Map<string, MetadataWithRelation>,
-): MetadataWithRelation[] {
+): TrendingScore[] {
 	const validActivity = activityRows.filter((row): row is { metadataId: string; playCount: number } => Boolean(row.metadataId));
 
 	if (validActivity.length === 0) {
-		return recentlyAdded.toSorted((a, b) => b.popularity - a.popularity).slice(0, limit);
+		return recentlyAdded
+			.toSorted((a, b) => b.popularity - a.popularity)
+			.slice(0, limit)
+			.map((item) => ({ item, score: item.popularity }));
 	}
 
 	const trendingIds = validActivity.map((row) => row.metadataId);
@@ -56,5 +67,15 @@ export function buildTrending(
 
 	scored.sort((left, right) => right.score - left.score);
 
-	return scored.slice(0, limit).map((entry) => entry.item);
+	return scored.slice(0, limit);
+}
+
+/** Unranked trending, kept for callers that do not expose the plugin seam. */
+export function buildTrending(
+	activityRows: Array<{ metadataId: string | null; playCount: number }>,
+	recentlyAdded: MetadataWithRelation[],
+	limit: number,
+	knownMap: Map<string, MetadataWithRelation>,
+): MetadataWithRelation[] {
+	return scoreTrending(activityRows, recentlyAdded, limit, knownMap).map((entry) => entry.item);
 }

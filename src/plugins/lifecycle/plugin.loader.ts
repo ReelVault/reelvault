@@ -1,6 +1,13 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { type ConfigDefinition, isConfigDefinition, type PluginLoadPhase, type ReelVaultPlugin } from "@reelvault/sdk/plugin";
+import {
+	type ConfigDefinition,
+	isConfigDefinition,
+	type PluginCapabilityName,
+	type PluginLoadPhase,
+	type PluginManifest,
+	type ReelVaultPlugin,
+} from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { pluginArtifactsService } from "@/plugins/capabilities/plugin.artifacts";
@@ -9,10 +16,12 @@ import { pluginStorageService } from "@/plugins/capabilities/plugin.storage";
 import { resolvePluginDirectoryName } from "@/plugins/lifecycle/host/plugin-directory.resolver";
 import { PluginLockfileStore } from "@/plugins/lifecycle/installer/lockfile.store";
 import { PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
+import { consentFromManifest, pluginGrantsService, pluginPermissionsHash } from "@/services/plugins/plugin-grants.service";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
+import { pluginServicesBus } from "@/system/extensions/plugin.services";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";
 import { hasEntry } from "@/utils/array.utils";
 import { directoryExists } from "@/utils/directory.utils";
@@ -32,6 +41,8 @@ import type { PluginConfig } from "./plugin.config";
 import { PluginInstaller } from "./plugin.installer";
 import { loadPluginManifest, resolvePluginEntry, resolvePluginUiSchemas, validatePluginConfig } from "./plugin.manifest";
 import type { PluginRegistry } from "./plugin.registry";
+import { PluginLoadBatches } from "./plugin-loader.batches";
+import { planPluginLoads } from "./plugin-loader.graph";
 import { buildPluginRuntime, isReelVaultPlugin, type LoadedPluginManifest, toLifecycleError } from "./plugin-loader.utils";
 import { clearPluginRuntimes, materializePluginRuntime, pluginRuntimeRoot } from "./plugin-runtime.service";
 import { ensurePluginSdkShim } from "./plugin-sdk-alias.utils";
@@ -42,6 +53,7 @@ const MAX_UI_MANIFEST_BYTES = 256 * 1024;
 export class PluginLoader {
 	readonly logger = createLogger("PluginLoader");
 	private readonly config: PluginConfig;
+	private readonly batches: PluginLoadBatches;
 	private readonly registry: PluginRegistry;
 	private readonly pluginsDirectory: string;
 	private readonly runtimeRoot: string;
@@ -56,6 +68,12 @@ export class PluginLoader {
 		this.pluginsDirectory = pluginsDirectory;
 		this.runtimeRoot = pluginRuntimeRoot(pluginsDirectory);
 		this.lockfileStore = new PluginLockfileStore(pluginsDirectory);
+		this.batches = new PluginLoadBatches({
+			pluginsDirectory,
+			registry,
+			logger: this.logger,
+			load: (name, manifest) => this.load(name, manifest),
+		});
 	}
 
 	/** Materialised module-graph directory of a currently loaded plugin, if any. */
@@ -86,7 +104,6 @@ export class PluginLoader {
 			clearPluginRuntimes(this.runtimeRoot),
 			pluginBlobsService.purgeExpired(),
 		]);
-
 		// The index scans the plugins root and reads the manifests; it hands back
 		// the directory names, so the root is not scanned a second time.
 		const pluginNames = await this.directoryIndex.refresh(this.pluginsDirectory);
@@ -118,33 +135,25 @@ export class PluginLoader {
 
 		this.logger.info(`Found ${loadableNames.length} plugins to load`);
 
-		const results = await mapConcurrent(
-			loadableNames,
-			serverConfig.plugins.lifecycle.loadConcurrency,
-			async (name): Promise<PromiseSettledResult<void>> => {
-				try {
-					await withTimeout(this.load(name), serverConfig.plugins.lifecycle.loadTimeoutMs);
-
-					return { status: "fulfilled", value: undefined };
-				} catch (error) {
-					return { status: "rejected", reason: error };
-				}
-			},
-		);
+		// Manifests are read once, before any module is imported, so the dependency
+		// graph reflects the whole loadable set. An unreadable manifest is left for
+		// `load()` to report in the first batch, exactly as before.
+		const manifests = await this.batches.readManifests(loadableNames);
+		const plan = planPluginLoads(loadableNames.map((name) => ({ name, manifest: manifests.get(name) })));
+		const failedIds = this.batches.recordBlocked(plan.blocked);
 
 		let successful = 0;
-		for (let i = 0; i < results.length; i++) {
-			const result = results[i];
-			if (!result) continue;
-
-			if (result.status === "fulfilled") {
-				successful++;
-			} else {
-				this.logger.error("Plugin failed to load", result.reason, { pluginName: loadableNames[i] });
-			}
+		let failed = failedIds.size;
+		// Each dependency batch finishes before its dependents start; inside a batch loads stay concurrent.
+		for (const batch of plan.batches) {
+			const filtered = this.batches.filterBatch(batch, manifests, failedIds);
+			failed += filtered.failed;
+			const outcome = await this.batches.loadBatch(filtered.loadable, manifests);
+			successful += outcome.successful;
+			failed += outcome.failed;
+			for (const id of outcome.failedIds) failedIds.add(id);
 		}
 
-		const failed = results.length - successful;
 		this.logger.info(`Loaded: ${successful}/${loadableNames.length} plugins (errors: ${failed})`);
 	}
 
@@ -234,7 +243,7 @@ export class PluginLoader {
 		return runtime;
 	}
 
-	async load(pluginNameOrId: string): Promise<void> {
+	async load(pluginNameOrId: string, preloadedManifest?: PluginManifest): Promise<void> {
 		// Keep the SDK shim current on every load — catalog-installed plugins ship without node_modules.
 		await ensurePluginSdkShim(this.pluginsDirectory);
 
@@ -263,13 +272,18 @@ export class PluginLoader {
 		let configDefinition: ConfigDefinition | undefined;
 
 		try {
-			manifest = await loadPluginManifest(pluginDir);
+			manifest = preloadedManifest ?? (await loadPluginManifest(pluginDir));
 			// Package validation also checks this floor, but a plugin installed by an
 			// older server (or dropped in by hand) must never be loaded on boot.
 			const versionError = minServerVersionError(manifest.minServerVersion, `Plugin ${manifest.id}`, "plugin.server_too_old");
 			if (versionError) throw versionError;
 			const loadedManifest = manifest;
 			this.directoryIndex.set(loadedManifest.id, pluginName);
+
+			// Consent is checked before any module is imported or the registry is
+			// begun; a refusal is recorded as a failed plugin with its own code.
+			const grant = await this.resolveGrant(loadedManifest);
+			scope.setGrant(grant.capabilities, grant.legacy);
 
 			const existing = this.registry.get(manifest.id);
 			if (existing) {
@@ -307,6 +321,35 @@ export class PluginLoader {
 			await this.handleLoadFailure({ scope, plugin, trackedPluginId, manifest, pluginName, configDefinition, error });
 			throw error;
 		}
+	}
+
+	/**
+	 * Resolves the capabilities a plugin may use. v1 predates consent and is
+	 * auto-granted on every load; v2 needs an unrevoked grant whose hash matches
+	 * the manifest. A mismatched grant is revoked before the plugin is refused,
+	 * so an approval for an older manifest can never be reused.
+	 */
+	private async resolveGrant(manifest: LoadedPluginManifest): Promise<{
+		capabilities: readonly PluginCapabilityName[];
+		legacy: boolean;
+	}> {
+		const consent = consentFromManifest(manifest);
+		if (manifest.apiVersion !== 2) {
+			await pluginGrantsService.grantLegacy(consent);
+
+			return { capabilities: consent.capabilities, legacy: true };
+		}
+
+		const grant = await pluginGrantsService.findByPluginId(manifest.id);
+		if (grant?.revokedAt === null && grant.permissionsHash === pluginPermissionsHash(consent)) {
+			return { capabilities: grant.capabilities, legacy: false };
+		}
+
+		if (grant?.revokedAt === null) await pluginGrantsService.revoke(manifest.id);
+		throw new DomainError("validation", `Plugin ${manifest.id} needs administrator consent before it can load`, {
+			code: "plugin.consent_required",
+			params: { plugin: manifest.id },
+		});
 	}
 
 	/** Runs the plugin's setup, provider initialization and activation under the load deadline. */
@@ -431,6 +474,7 @@ export class PluginLoader {
 	private forget(pluginId: string, preserveFailure = false): void {
 		// A retained host object must not keep authenticating users after unload.
 		pluginAuthProviderBus.offPlugin(pluginId);
+		pluginServicesBus.offPlugin(pluginId);
 		this.registry.unregister(pluginId, preserveFailure);
 		this.directoryIndex.delete(pluginId);
 		this.pluginScopes.delete(pluginId);
@@ -480,6 +524,8 @@ export class PluginLoader {
 		pluginAccessBus.offPlugin(pluginId);
 		pluginPlaybackBus.offPlugin(pluginId);
 		pluginWriteBus.offPlugin(pluginId);
+		// Services disappear immediately at disable time; consumers are not reloaded.
+		pluginServicesBus.offPlugin(pluginId);
 		pluginEventBus.publish("plugin.disabled", { pluginId });
 		realtimeService.broadcast("plugin:disabled", { pluginId });
 		let lifecycleError: Error | undefined;
@@ -556,6 +602,7 @@ export class PluginLoader {
 			pluginStorageService.removeForPlugin(pluginId),
 			pluginBlobsService.removeForPlugin(pluginId),
 			pluginArtifactsService.removeForPlugin(pluginId),
+			pluginGrantsService.remove(pluginId),
 		]);
 		this.logger.info(`Plugin ${pluginId} data removed`);
 	}

@@ -93,9 +93,10 @@ describe("route table", () => {
 			.filter((endpoint) => !routes.some((route) => route.method === endpoint.method && sameShape(route.path, endpoint.path)))
 			.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
-		// @reelvault/sdk calls 385 endpoints. The number guards against a vacuous
-		// scan: if the SDK source ever stops being parsed, this assertion fails.
-		expect(endpoints.length).toBe(385);
+		// @reelvault/sdk calls 390 endpoints (385 before the plugin grant and
+		// operation-inspector clients). The number guards against a vacuous scan:
+		// if the SDK source ever stops being parsed, this assertion fails.
+		expect(endpoints.length).toBe(390);
 		expect(missing).toEqual([]);
 	});
 });

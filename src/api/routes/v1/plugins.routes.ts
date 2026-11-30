@@ -1,13 +1,21 @@
 import { PluginRuntimeStatusSchema } from "@reelvault/sdk/common";
+import type { PluginHttpStream } from "@reelvault/sdk/plugin";
 import Elysia, { type HTTPHeaders, type StatusMap, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware } from "@/api/middleware/rate-limit.middleware";
 import { commonModel } from "@/api/schemas/common.schema";
 import { PluginIdParams } from "@/api/schemas/route-params.schema";
+import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
-import { pluginRouteDispatchService } from "@/services/plugins/plugin-route-dispatch.service";
+import {
+	type PluginRouteDispatchInput,
+	type PluginRouteDispatchResult,
+	pluginRouteDispatchService,
+} from "@/services/plugins/plugin-route-dispatch.service";
+import { timeoutSignal } from "@/utils/cancellation.utils";
 import { DomainError } from "@/utils/domain.errors";
+import { raceWithAbort } from "@/utils/promise.utils";
 
 /** Hop-by-hop / security-sensitive headers a plugin must not set on the host response. */
 const FORBIDDEN_PLUGIN_RESPONSE_HEADERS: ReadonlySet<string> = new Set([
@@ -33,10 +41,12 @@ interface PluginRouteContext {
 	set: { status?: number | keyof StatusMap; headers: HTTPHeaders };
 	user: { id?: string; role?: string } | null | undefined;
 	profile?: { id: string } | null | undefined;
-	body?: unknown;
 }
 
 const PLUGIN_ROUTE_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
+
+/** Raw bytes captured before Elysia parses JSON, keyed by request (garbage collected with it). */
+const rawBodies = new WeakMap<Request, Uint8Array | undefined>();
 
 // Plugin-owned routes can do arbitrary work; bound them per profile so a
 // single account cannot hammer any plugin endpoint. The global limiter
@@ -54,13 +64,21 @@ const pluginRoutesApp = new Elysia({ prefix: "/plugins", tags: ["Plugins"] })
 	.use(commonModel)
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
-	.guard({ auth: true })
+	.onRequest(async ({ request }) => {
+		if (request.body) {
+			// Clone first: Elysia parses JSON from the original stream after this hook.
+			rawBodies.set(request, await readRawBody(request.clone(), serverConfig.plugins.runtime.maxRouteBodyBytes));
+		}
+	})
 	.get(
 		"",
 		() => {
 			return pluginManager.getStatus();
 		},
 		{
+			// The status list stays authenticated. Only the dispatch routes below
+			// are optional-auth, because public plugin routes must answer anonymously.
+			auth: true,
 			response: {
 				200: t.Array(PluginRuntimeStatusSchema),
 			},
@@ -83,53 +101,166 @@ for (const method of PLUGIN_ROUTE_METHODS) {
 
 export const pluginsRoutes = pluginRoutesApp;
 
-async function handlePluginRouteDispatch({ params, request, set, user, profile, body }: PluginRouteContext) {
-	let parsedBody = body;
-	if (parsedBody === undefined) {
-		parsedBody = await parseJsonBody(request);
-	}
+type SuccessfulPluginRouteResult = Extract<PluginRouteDispatchResult, { type: "success" }>;
+
+async function handlePluginRouteDispatch({ params, request, set, user, profile }: PluginRouteContext) {
+	// Bytes were read once in onRequest, before Elysia's JSON parser saw the body.
+	const rawBody = rawBodies.get(request);
 	const headersObj: Record<string, string> = {};
 	for (const [key, value] of request.headers.entries()) {
 		headersObj[key.toLowerCase()] = value;
 	}
-	const result = await pluginRouteDispatchService.dispatch({
+	const input: PluginRouteDispatchInput = {
 		pluginId: params.pluginId,
 		method: request.method,
 		path: params["*"] === undefined ? "/" : `/${params["*"]}`,
 		query: Object.fromEntries(new URL(request.url).searchParams),
 		headers: headersObj,
-		body: parsedBody,
+		body: request.headers.get("content-type")?.includes("application/json") ? parseJsonBody(rawBody) : undefined,
+		rawBody,
 		user: { id: user?.id ?? "", role: user?.role ?? "user", ...(profile ? { profileId: profile.id } : {}) },
-	});
+	};
+	const result = await pluginRouteDispatchService.dispatch(input);
+	assertSuccess(result);
+	const headers = safePluginHeaders(result.headers);
+
+	if (result.stream) {
+		return streamResponse(result.status, headers, result.stream, request);
+	}
+
+	for (const [key, value] of Object.entries(headers)) set.headers[key] = value;
+	set.status = result.status;
+
+	return result.body;
+}
+
+function assertSuccess(result: PluginRouteDispatchResult): asserts result is SuccessfulPluginRouteResult {
 	if (result.type === "not_found") throw new DomainError("not_found", "Plugin route not found", { code: "plugin.route_not_found" });
-
 	if (result.type === "forbidden") throw new DomainError("forbidden", result.message, { code: "plugin.route_forbidden" });
-
 	if (result.type === "invalid_request") {
 		throw new DomainError("validation", result.message, {
 			code: "plugin.route_request_invalid",
 			...(result.params ? { params: result.params } : {}),
 		});
 	}
-
-	if (result.headers) {
-		for (const [key, value] of Object.entries(result.headers)) {
-			if (FORBIDDEN_PLUGIN_RESPONSE_HEADERS.has(key.toLowerCase())) continue;
-
-			set.headers[key] = value;
-		}
-	}
-
-	set.status = result.status;
-
-	return result.body;
 }
 
-async function parseJsonBody(request: Request): Promise<unknown> {
-	if (!request.headers.get("content-type")?.includes("application/json")) return undefined;
+function safePluginHeaders(headers: Record<string, string> | undefined): Record<string, string> {
+	const safe: Record<string, string> = {};
+	if (!headers) return safe;
+
+	for (const [key, value] of Object.entries(headers)) {
+		if (FORBIDDEN_PLUGIN_RESPONSE_HEADERS.has(key.toLowerCase())) continue;
+		safe[key] = value;
+	}
+
+	return safe;
+}
+
+/** Streams are bounded by the same route deadline plus a longer total stream deadline. */
+function streamResponse(status: number, headers: Record<string, string>, stream: PluginHttpStream, request: Request): Response {
+	const signal = timeoutSignal(serverConfig.plugins.runtime.streamTimeoutMs, request.signal);
+
+	return new Response(toStream(boundedChunks(stream, signal)), { status, headers });
+}
+
+function toStream(chunks: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> {
+	const iterator = chunks[Symbol.asyncIterator]();
+	return new ReadableStream<Uint8Array>({
+		async pull(controller) {
+			const next = await iterator.next();
+			if (next.done) {
+				await iterator.return?.();
+				controller.close();
+				return;
+			}
+			controller.enqueue(next.value);
+		},
+		async cancel() {
+			await iterator.return?.();
+		},
+	});
+}
+
+async function* boundedChunks(source: PluginHttpStream, signal: AbortSignal): AsyncGenerator<Uint8Array> {
+	if (source instanceof ReadableStream) {
+		const reader = source.getReader();
+		try {
+			while (!signal.aborted) {
+				const { done, value } = await raceWithAbort(reader.read(), signal, "Plugin route stream aborted");
+				if (done) return;
+				yield value;
+			}
+		} finally {
+			// Cancel the plugin's source so a timed-out or disconnected stream stops producing.
+			if (signal.aborted) await reader.cancel(signal.reason).catch(ignoreCleanupFailure);
+			reader.releaseLock();
+		}
+		return;
+	}
+
+	const iterator = source[Symbol.asyncIterator]();
+	try {
+		while (!signal.aborted) {
+			const next = await raceWithAbort(iterator.next(), signal, "Plugin route stream aborted");
+			if (next.done) return;
+			const value: unknown = next.value;
+			if (!(value instanceof Uint8Array))
+				throw new DomainError("validation", "Plugin route stream produced a non-byte chunk", {
+					code: "plugin.route_stream_invalid",
+				});
+			yield value;
+		}
+	} finally {
+		if (signal.aborted) await iterator.return?.().catch(ignoreCleanupFailure);
+	}
+}
+
+/** A source that fails while being cancelled must not mask the original abort. */
+function ignoreCleanupFailure(): void {
+	// Cleanup is best effort; the stream is already ending.
+}
+
+async function readRawBody(request: Request, maxBytes: number): Promise<Uint8Array | undefined> {
+	if (!request.body) return undefined;
+
+	const reader = request.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			total += value.byteLength;
+			if (total > maxBytes) {
+				await reader.cancel();
+				throw new DomainError("validation", "Plugin route request body exceeds its limit", {
+					code: "plugin.route_body_too_large",
+					params: { maxBytes },
+				});
+			}
+			chunks.push(value);
+		}
+	} finally {
+		reader.releaseLock();
+	}
+
+	if (total === 0) return undefined;
+	const raw = new Uint8Array(total);
+	let offset = 0;
+	for (const chunk of chunks) {
+		raw.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+
+	return raw;
+}
+
+function parseJsonBody(rawBody: Uint8Array | undefined): unknown {
+	if (!rawBody) return undefined;
 
 	try {
-		return await request.json();
+		return JSON.parse(new TextDecoder().decode(rawBody));
 	} catch {
 		return undefined;
 	}

@@ -2,8 +2,11 @@ import { join } from "node:path";
 import {
 	type ConfigDefinition,
 	PLUGIN_CAPABILITY_SET,
+	PLUGIN_SLOT_NAMES,
 	type PluginConfig,
 	type PluginManifest,
+	type PluginSlotContribution,
+	type PluginSlotName,
 	type PluginUiManifest,
 	type PluginUiSchemaSurface,
 } from "@reelvault/sdk/plugin";
@@ -154,20 +157,41 @@ async function resolveSurfaceSchemas<T extends { schemaRef?: string | undefined 
 	);
 }
 
+/** Inlines every slot `schemaRef` so schema-only plugins can render without an entry bundle. */
+async function resolveSlotSchemas(
+	slots: Partial<Record<PluginSlotName, PluginSlotContribution[]>>,
+	pluginDir: string,
+	dialogIds: ReadonlySet<string>,
+): Promise<Partial<Record<PluginSlotName, PluginSlotContribution[]>>> {
+	const resolved: Partial<Record<PluginSlotName, PluginSlotContribution[]>> = {};
+	for (const slot of PLUGIN_SLOT_NAMES) {
+		const contributions = slots[slot];
+		if (!contributions) continue;
+
+		const entries = await resolveSurfaceSchemas(contributions, pluginDir, `ui.slots.${slot}`, dialogIds);
+		if (entries) resolved[slot] = entries;
+	}
+
+	return resolved;
+}
+
 /**
  * Inlines every `schemaRef` into the manifest so the client receives renderable
  * schemas in the aggregated UI manifest (no extra fetch, role filtering applies).
  */
 export async function resolvePluginUiSchemas(pluginDir: string, manifest: PluginUiManifest): Promise<PluginUiManifest> {
 	const dialogIds = new Set((manifest.dialogs ?? []).map((dialog) => dialog.id));
-	// awaits: sequential — pages then dialogs resolve in the original surface order
+	// awaits: sequential — pages, dialogs and slots resolve in the original surface order
 	const pages = await resolveSurfaceSchemas(manifest.pages, pluginDir, "ui.pages", dialogIds);
 	const dialogs = await resolveSurfaceSchemas(manifest.dialogs, pluginDir, "ui.dialogs", dialogIds);
+	let slots: Partial<Record<PluginSlotName, PluginSlotContribution[]>> | undefined;
+	if (manifest.slots) slots = await resolveSlotSchemas(manifest.slots, pluginDir, dialogIds);
 
 	return {
 		...manifest,
 		...(pages ? { pages } : {}),
 		...(dialogs ? { dialogs } : {}),
+		...(slots ? { slots } : {}),
 	};
 }
 

@@ -277,6 +277,10 @@ export const serverConstants = {
 			hookTimeoutMs: 5_000,
 			/** Plugin HTTP route handlers run arbitrary code; the request must still answer. */
 			routeTimeoutMs: 30_000,
+			/** A stream may outlive the handler deadline, but not this total duration. */
+			streamTimeoutMs: 60_000,
+			/** One plugin route request keeps at most this much body bytes in memory. */
+			maxRouteBodyBytes: MIB,
 			/** Metadata and media writes go through core services; one must not hold a caller forever. */
 			writeTimeoutMs: 10_000,
 		},

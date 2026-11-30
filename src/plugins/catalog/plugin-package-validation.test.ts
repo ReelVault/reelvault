@@ -144,13 +144,25 @@ describe("validatePluginPackage manifest v2", () => {
 		const root = await createPackage({
 			apiVersion: 2,
 			isolation: "in-process",
-			permissions: [{ name: "httpFetch", reason: "fetch cover art" }],
+			permissions: [
+				{ name: "eventHandler", reason: "observe library events" },
+				{ name: "httpFetch", reason: "fetch cover art" },
+			],
 			hosts: ["https://api.example.com"],
 			quotas: { httpRequestsPerMinute: 60 },
 			checksum: `sha256-${"a".repeat(64)}`,
 		});
 
 		await expect(validatePluginPackage(root, [])).resolves.toMatchObject({ valid: true, issues: [] });
+	});
+
+	test("blocks a v2 package whose capabilities have no permissions", async () => {
+		const root = await createPackage({ apiVersion: 2 });
+
+		const result = await validatePluginPackage(root, []);
+
+		expect(result.valid).toBe(false);
+		expect(result.issues).toEqual([expect.objectContaining({ severity: "error", code: "plugin.permission_required" })]);
 	});
 
 	test("blocks a dry run for a package whose isolation the host cannot run", async () => {

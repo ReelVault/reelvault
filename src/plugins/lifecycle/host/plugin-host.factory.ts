@@ -1,9 +1,15 @@
-import type { PluginCapabilityName, PluginHost, PluginPlaybackAuthorization } from "@reelvault/sdk/plugin";
+import {
+	PLUGIN_OPERATION_CAPABILITIES,
+	type PluginCapabilityName,
+	type PluginHost,
+	type PluginPlaybackAuthorization,
+} from "@reelvault/sdk/plugin";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { pluginArtifactsService } from "@/plugins/capabilities/plugin.artifacts";
 import { pluginBlobsService } from "@/plugins/capabilities/plugin.blobs";
 import { pluginFfmpegService } from "@/plugins/capabilities/plugin.ffmpeg";
+import { pluginHistoryService } from "@/plugins/capabilities/plugin.history";
 import { guardedPluginFetch } from "@/plugins/capabilities/plugin.http";
 import { pluginMarkersService } from "@/plugins/capabilities/plugin.markers";
 import { pluginMediaService } from "@/plugins/capabilities/plugin.media";
@@ -12,9 +18,11 @@ import { pluginMetadataService } from "@/plugins/capabilities/plugin.metadata";
 import { pluginMetadataWriteService } from "@/plugins/capabilities/plugin.metadata-write";
 import { pluginStorageService } from "@/plugins/capabilities/plugin.storage";
 import { providerService } from "@/plugins/capabilities/provider.service";
+import { createPluginRooms } from "@/plugins/runtime/plugin.rooms";
 import { notificationsService } from "@/services/notifications/notifications.service";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { PLUGIN_HOOK_NAMES } from "@/system/extensions/plugin.hooks";
+import { buildServicesCapability } from "@/system/extensions/plugin.services";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";
 import { pickDefined } from "@/utils/type.utils";
 import type { PluginScopeApi } from "./plugin.scope";
@@ -48,10 +56,25 @@ function buildMediaCapability(scope: PluginScopeApi): PluginHost["media"] {
 function buildMetadataCapability(scope: PluginScopeApi): PluginHost["metadata"] {
 	return {
 		get: async (metadataId) => withCapability(scope, "metadataRead", () => pluginMetadataService.get(metadataId)),
+		list: async (options) => withCapability(scope, "metadataRead", () => pluginMetadataService.list(options)),
 		findByExternalId: async (providerId, externalId, type) =>
 			withCapability(scope, "metadataRead", () => pluginMetadataService.findByExternalId(providerId, externalId, type)),
 		findManyByExternalIds: async (providerId, externalIds, type) =>
 			withCapability(scope, "metadataRead", () => pluginMetadataService.findManyByExternalIds(providerId, externalIds, type)),
+	};
+}
+
+/**
+ * The optional `historyRead` slot. Every method needs an active plugin request
+ * context: the host only reads the profile bound to that request and refuses
+ * any other profile id, even when the plugin declares the capability.
+ */
+function buildHistoryCapability(scope: PluginScopeApi): PluginHost["history"] {
+	if (!scope.hasCapability("historyRead")) return undefined;
+
+	return {
+		read: async (options) => withCapability(scope, "historyRead", () => pluginHistoryService.read(options)),
+		stats: async (options) => withCapability(scope, "historyRead", () => pluginHistoryService.stats(options)),
 	};
 }
 
@@ -174,7 +197,10 @@ function buildTasksCapability(scope: PluginScopeApi): PluginHost["tasks"] {
 
 function buildRoutesCapability(scope: PluginScopeApi): PluginHost["routes"] {
 	return {
-		register: (route) => registerCapability(scope, "httpRoute", () => scope.addHttpRoute(route)),
+		// Anonymous routes are a separate, explicit grant: `httpRoute` alone never
+		// allows a plugin to be reached without a session.
+		register: (route) =>
+			registerCapability(scope, route.access === "public" ? "httpPublicRoute" : "httpRoute", () => scope.addHttpRoute(route)),
 	};
 }
 
@@ -230,10 +256,23 @@ function buildAccessCapability(pluginId: string, scope: PluginScopeApi): PluginH
 	};
 }
 
+/** Each phase is gated by the capability the operation declares in the SDK. */
+function buildOperationsCapability(pluginId: string, scope: PluginScopeApi): PluginHost["operations"] {
+	return {
+		before: (id, handler) =>
+			withCapability(scope, PLUGIN_OPERATION_CAPABILITIES[id], () => scope.subscribeOperation({ pluginId, id, phase: "before", handler })),
+		after: (id, handler) =>
+			withCapability(scope, PLUGIN_OPERATION_CAPABILITIES[id], () => scope.subscribeOperation({ pluginId, id, phase: "after", handler })),
+		around: (id, handler) =>
+			withCapability(scope, PLUGIN_OPERATION_CAPABILITIES[id], () => scope.subscribeOperation({ pluginId, id, phase: "around", handler })),
+	};
+}
+
 /**
- * The optional `authProvider` slot. A plugin registers an external identity
- * source during setup; the host owns the session, and the provider bus drops
- * every registration when the plugin unloads.
+ * The optional `authProvider` slot — high trust, requires explicit admin consent
+ * through the manifest capability. A plugin registers an external identity source
+ * during setup; the host validates its flows and claims, owns the session, and the
+ * provider bus drops every registration when the plugin unloads.
  */
 function buildAuthProvidersCapability(pluginId: string, scope: PluginScopeApi): PluginHost["authProviders"] {
 	if (!scope.hasCapability("authProvider")) return undefined;
@@ -313,6 +352,10 @@ function buildNotificationChannelsCapability(scope: PluginScopeApi): PluginHost[
 }
 
 function buildRealtimeCapability(pluginId: string, scope: PluginScopeApi): PluginHost["realtime"] {
+	// The scope owns teardown: every room this plugin opens dies on unload.
+	scope.trackRoomScope(pluginId);
+	const rooms = createPluginRooms(pluginId, { gate: () => scope.useCapability("realtimeRooms") });
+
 	return {
 		broadcast: (type, payload) =>
 			withCapability(scope, "eventHandler", () => realtimeService.broadcast(`plugin:${pluginId}:${type}`, payload)),
@@ -322,6 +365,7 @@ function buildRealtimeCapability(pluginId: string, scope: PluginScopeApi): Plugi
 			withCapability(scope, "eventHandler", () => realtimeService.sendToProfile(profileId, `plugin:${pluginId}:${type}`, payload)),
 		sendToSession: (sessionId, type, payload) =>
 			withCapability(scope, "eventHandler", () => realtimeService.sendToSession(sessionId, `plugin:${pluginId}:${type}`, payload)),
+		rooms,
 	};
 }
 
@@ -339,6 +383,7 @@ export function createPluginHost(
 		mediaWrite: buildMediaWriteCapability(pluginId, scope),
 		metadata: buildMetadataCapability(scope),
 		metadataWrite: buildMetadataWriteCapability(pluginId, scope),
+		history: buildHistoryCapability(scope),
 		artifacts: buildArtifactsCapability(pluginId, scope),
 		ffmpeg: buildFfmpegCapability(scope),
 		providers: buildProvidersCapability(scope),
@@ -351,11 +396,15 @@ export function createPluginHost(
 		markers: buildMarkersCapability(pluginId, scope),
 		events: buildEventsCapability(pluginId, scope),
 		hooks: buildHooksCapability(pluginId, scope),
+		operations: buildOperationsCapability(pluginId, scope),
 		access: buildAccessCapability(pluginId, scope),
 		authProviders: buildAuthProvidersCapability(pluginId, scope),
 		playback: buildPlaybackCapability(pluginId, scope),
 		notifications: buildNotificationsCapability(pluginId, scope),
 		notificationChannels: buildNotificationChannelsCapability(scope),
 		realtime: buildRealtimeCapability(pluginId, scope),
+		services: buildServicesCapability(pluginId, scope),
 	};
 }
+
+export { buildServicesCapability };

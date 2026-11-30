@@ -6,12 +6,14 @@ import { mediaRepository } from "@/repositories/media-files.repository";
 import { mediaMarkersRepository } from "@/repositories/media-markers.repository";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { metadataProviderSettingsRepository } from "@/repositories/metadata-provider-settings.repository";
+import { pluginGrantsRepository } from "@/repositories/plugin-grants.repository";
 import { pluginRepositoriesRepository } from "@/repositories/plugin-repositories.repository";
 import { pluginBlobsRepository, pluginStorageRepository } from "@/repositories/plugin-storage.repository";
 import { pluginUiOverridesRepository } from "@/repositories/plugin-ui-overrides.repository";
 import { subtitleProviderSettingsRepository } from "@/repositories/subtitle-provider-settings.repository";
 import { subtitlesRepository } from "@/repositories/subtitles.repository";
 import { usersRepository } from "@/repositories/users.repository";
+import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
 
 // Plugin capabilities read and write through these facades, never through repositories.
 // Each member calls the repository at call time, so the repositories are not touched at import.
@@ -20,6 +22,7 @@ import { usersRepository } from "@/repositories/users.repository";
 export type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 export type { MetadataProviderSetting } from "@/repositories/metadata-provider-settings.repository";
 export type PluginBlobRow = InferTable<"pluginBlobs">;
+export type { PluginGrantRow, PluginGrantValues } from "@/repositories/plugin-grants.repository";
 
 export const pluginStorageData = {
 	findValue: (...args: Parameters<typeof pluginStorageRepository.find>) => pluginStorageRepository.find(...args),
@@ -55,6 +58,22 @@ export const pluginMetadataData = {
 	findContentRating: (metadataId: string) => metadataRepository.findContentRating(metadataId),
 	findByProviderExternalIds: (...args: Parameters<typeof metadataRepository.findByProviderExternalIds>) =>
 		metadataRepository.findByProviderExternalIds(...args),
+	findPluginPage: (...args: Parameters<typeof metadataRepository.findPluginMetadataPage>) =>
+		metadataRepository.findPluginMetadataPage(...args),
+	findPluginProviderLinks: (...args: Parameters<typeof metadataRepository.findPluginProviderLinks>) =>
+		metadataRepository.findPluginProviderLinks(...args),
+};
+
+/** Plugin history reads go through this facade, so they use the same repository as the user-facing history. */
+export const pluginHistoryData = {
+	findPage: (...args: Parameters<typeof watchedHistoryRepository.findPluginHistoryPage>) =>
+		watchedHistoryRepository.findPluginHistoryPage(...args),
+	findTotals: (...args: Parameters<typeof watchedHistoryRepository.findPluginHistoryTotals>) =>
+		watchedHistoryRepository.findPluginHistoryTotals(...args),
+	findTopMetadataIds: (...args: Parameters<typeof watchedHistoryRepository.findPluginTopMetadataIds>) =>
+		watchedHistoryRepository.findPluginTopMetadataIds(...args),
+	findTopGenres: (...args: Parameters<typeof watchedHistoryRepository.findPluginTopGenres>) =>
+		watchedHistoryRepository.findPluginTopGenres(...args),
 };
 
 export const pluginMarkerData = {
@@ -97,6 +116,13 @@ export const pluginCatalogRepositoryData = {
 	count: () => pluginRepositoriesRepository.count(),
 	createIfAbsent: (...args: Parameters<typeof pluginRepositoriesRepository.createIfAbsent>) =>
 		pluginRepositoriesRepository.createIfAbsent(...args),
+};
+
+export const pluginGrantData = {
+	findByPluginId: (pluginId: string) => pluginGrantsRepository.findByPluginId(pluginId),
+	upsert: (...args: Parameters<typeof pluginGrantsRepository.upsert>) => pluginGrantsRepository.upsert(...args),
+	revoke: (...args: Parameters<typeof pluginGrantsRepository.revoke>) => pluginGrantsRepository.revoke(...args),
+	remove: (pluginId: string) => pluginGrantsRepository.remove(pluginId),
 };
 
 export const pluginUiOverrideData = {

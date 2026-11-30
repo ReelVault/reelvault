@@ -27,6 +27,7 @@ export async function findFileRowsPageForPlugins(options: { limit: number; offse
 		.getClient()
 		.select({
 			mediaFileId: schema.mediaFiles.id,
+			metadataId: schema.mediaFiles.metadataId,
 			filePath: schema.mediaFiles.filePath,
 			fileName: schema.mediaFiles.fileName,
 			duration: schema.mediaFiles.duration,

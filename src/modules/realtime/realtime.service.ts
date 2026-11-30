@@ -200,6 +200,11 @@ export class RealtimeService {
 		return this.registry.count();
 	}
 
+	/** True when the user has at least one live socket, used for room presence. */
+	isUserOnline(userId: string): boolean {
+		return this.registry.isUserOnline(userId);
+	}
+
 	sendToUser<E extends RealtimeEventName>(userId: string, type: E, payload: RealtimePayload<E>): void {
 		this.sendToConnections(this.registry.findConnectionsByUser(userId), type, payload, `user:${userId}`);
 	}

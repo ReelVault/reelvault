@@ -102,7 +102,26 @@ describe("RealtimeService delivery", () => {
 		expect(conn.messages).toEqual([]);
 		expect(service.getConnectedCount()).toBe(0);
 	});
+});
 
+describe("RealtimeService presence", () => {
+	test("isUserOnline reflects live connections and drops with the last socket", () => {
+		const first = recordingSocket();
+		const second = recordingSocket();
+		expect(service.isUserOnline("user-online")).toBe(false);
+
+		service.register({ connectionId: "conn-online-1", userId: "user-online", socket: first.socket });
+		service.register({ connectionId: "conn-online-2", userId: "user-online", socket: second.socket });
+		expect(service.isUserOnline("user-online")).toBe(true);
+
+		service.unregister("conn-online-1");
+		expect(service.isUserOnline("user-online")).toBe(true);
+		service.unregister("conn-online-2");
+		expect(service.isUserOnline("user-online")).toBe(false);
+	});
+});
+
+describe("RealtimeService delivery sockets", () => {
 	test("delivers to a socket whose readyState is open", () => {
 		const open = recordingSocket();
 		Object.assign(open.socket, { readyState: 1 });

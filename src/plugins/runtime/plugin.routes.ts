@@ -1,11 +1,11 @@
-import type { PluginHttpMethod, PluginHttpRequest, PluginHttpResponse, PluginHttpRoute } from "@reelvault/sdk/plugin";
+import type { PluginHttpMethod, PluginHttpRequest, PluginHttpResponse, PluginHttpRoute, PluginHttpStream } from "@reelvault/sdk/plugin";
 import type { TSchema } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { DomainError } from "@/utils/domain.errors";
 import { isRecord } from "@/utils/type.utils";
 
 const PLUGIN_HTTP_METHODS: ReadonlySet<string> = new Set<PluginHttpMethod>(["DELETE", "GET", "PATCH", "POST", "PUT"]);
-const PLUGIN_ROUTE_ACCESS_LEVELS: ReadonlySet<string> = new Set(["admin", "user"]);
+const PLUGIN_ROUTE_ACCESS_LEVELS: ReadonlySet<string> = new Set(["admin", "public", "user"]);
 
 interface RegisteredPluginRoute {
 	route: PluginHttpRoute;
@@ -83,19 +83,24 @@ export class PluginRouteRegistry {
 		assertRequestPart(route.route.query, request.query, "query");
 		const body = parseRequestBody(route.route.body, request.body);
 
+		const isPublic = route.route.access === "public";
 		const parsedRequest: PluginHttpRequest = {
 			params: request.params,
 			query: request.query,
 			body,
 			headers: request.headers,
-			user: request.user,
+			rawBody: request.rawBody,
+			isPublic,
+			// Public handlers never see a caller identity, even with a session attached.
+			user: isPublic ? { id: "", role: "public" } : request.user,
 		};
 
 		const response = await route.route.handler(parsedRequest);
 		if (!isPluginHttpResponse(response))
 			throw new DomainError("validation", "Plugin HTTP route must return a response object", { code: "plugin.route_response_invalid" });
 
-		if (route.route.response && !Value.Check(route.route.response, response.body)) {
+		// A stream is validated by its shape, not by the declared body schema.
+		if (!response.stream && route.route.response && !Value.Check(route.route.response, response.body)) {
 			throw new DomainError("validation", "Plugin HTTP response did not match its schema", { code: "plugin.route_response_schema" });
 		}
 
@@ -108,7 +113,9 @@ export class PluginRouteRegistry {
 			throw new DomainError("validation", "Unsupported plugin HTTP method", { code: "plugin.route_method_unsupported" });
 
 		if (route.access !== undefined && !PLUGIN_ROUTE_ACCESS_LEVELS.has(route.access)) {
-			throw new DomainError("validation", "Plugin HTTP route access must be 'admin' or 'user'", { code: "plugin.route_access_invalid" });
+			throw new DomainError("validation", "Plugin HTTP route access must be 'admin', 'public' or 'user'", {
+				code: "plugin.route_access_invalid",
+			});
 		}
 
 		if (typeof route.handler !== "function")
@@ -226,7 +233,13 @@ function isPluginHttpResponse(value: unknown): value is PluginHttpResponse {
 		}
 	}
 
-	return true;
+	return value.stream === undefined || isPluginHttpStream(value.stream);
+}
+
+function isPluginHttpStream(value: unknown): value is PluginHttpStream {
+	if (value instanceof ReadableStream) return true;
+
+	return typeof value === "object" && value !== null && Symbol.asyncIterator in value && typeof value[Symbol.asyncIterator] === "function";
 }
 
 export const pluginRoutesRegistry = new PluginRouteRegistry();

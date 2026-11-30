@@ -11,22 +11,28 @@ import type {
 	PluginJobDefinition,
 	PluginJobHandle,
 	PluginNotificationChannel,
+	PluginOperationId,
+	PluginOperationPhase,
 	PluginPlaybackAuthorization,
 	PluginScheduledTaskDefinition,
 	SubtitleProvider,
 } from "@reelvault/sdk/plugin";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
+import { runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context";
 import { dispatchNotificationToChannels, registerNotificationChannel } from "@/plugins/runtime/notification-channel.registry";
+import { closePluginRooms } from "@/plugins/runtime/plugin.rooms";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import type { PluginHookName } from "@/system/extensions/plugin.hooks";
+import { type PluginOperationRegistration, pluginOperationBus } from "@/system/extensions/plugin.operations";
+import { pluginServicesBus } from "@/system/extensions/plugin.services";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { createProvider, createSubtitleProvider } from "../../../../tests/helpers/plugin-entities.fixture";
 import { insertUsers, selectNotifications } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import type { PluginEventHandlerErased, PluginScopeApi } from "./plugin.scope";
+import { type PluginEventHandlerErased, PluginScope, type PluginScopeApi } from "./plugin.scope";
 import { createPluginHost } from "./plugin-host.factory";
 
 // Media, metadata, artifacts and notifications run against the migrated test database, so
@@ -39,6 +45,7 @@ class ScopeSpy implements PluginScopeApi {
 	private readonly channelUnregisters: Array<() => void> = [];
 	private readonly capabilities = new Set<PluginCapabilityName>();
 	readonly playbackAuthorizations: Array<{ pluginId: string; authorization: PluginPlaybackAuthorization }> = [];
+	readonly roomScopes: string[] = [];
 
 	declarePlaybackCapability(): void {
 		this.capabilities.add("playbackAuthorize");
@@ -54,6 +61,10 @@ class ScopeSpy implements PluginScopeApi {
 
 	registerPlaybackAuthorization(pluginId: string, authorization: PluginPlaybackAuthorization): void {
 		this.playbackAuthorizations.push({ pluginId, authorization });
+	}
+
+	trackRoomScope(pluginId: string): void {
+		this.roomScopes.push(pluginId);
 	}
 
 	registerNotificationChannelScope(channel: PluginNotificationChannel): void {
@@ -75,6 +86,7 @@ class ScopeSpy implements PluginScopeApi {
 	readonly subscriptions: Array<{ pluginId: string; event: PluginEventName }> = [];
 	readonly hooks: string[] = [];
 	readonly policies: PluginAccessPolicy[] = [];
+	readonly operations: Array<{ pluginId: string; id: PluginOperationId; phase: PluginOperationPhase }> = [];
 
 	useCapability(name: PluginCapabilityName): void {
 		this.used.push(name);
@@ -123,6 +135,10 @@ class ScopeSpy implements PluginScopeApi {
 	subscribeAccessPolicy(_pluginId: string, policy: PluginAccessPolicy): void {
 		this.policies.push(policy);
 	}
+
+	subscribeOperation<TId extends PluginOperationId>(registration: PluginOperationRegistration<TId>): void {
+		this.operations.push({ pluginId: registration.pluginId, id: registration.id, phase: registration.phase });
+	}
 }
 
 const pluginLogger: PluginHost["logger"] = {
@@ -165,6 +181,7 @@ function useHostFixtures(): void {
 
 	afterEach(() => {
 		scope.cleanupNotificationChannels();
+		closePluginRooms("org.reelvault.hosted");
 		pluginWriteBus.offPlugin("org.reelvault.hosted");
 		for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
 	});
@@ -256,6 +273,38 @@ describe("createPluginHost", () => {
 		expect(sendToProfileStub.calls[0]?.[1]).toBe("plugin:org.reelvault.hosted:progress");
 		expect(sendToSessionStub.calls[0]?.[1]).toBe("plugin:org.reelvault.hosted:progress");
 	});
+});
+
+describe("createPluginHost rooms", () => {
+	useHostFixtures();
+
+	test("host rooms fan out room messages through the plugin's user scope", () => {
+		const room = host.realtime.rooms.open("watch-1", { metadata: { mediaFileId: "mf-1" } });
+		room.addMember({ userId: "user-1", profileId: "profile-1" });
+		room.send("play", { position: 12 });
+
+		expect(scope.used).toEqual(["realtimeRooms", "realtimeRooms", "realtimeRooms"]);
+		expect(scope.roomScopes).toEqual(["org.reelvault.hosted"]);
+		expect(sendToUserStub.calls).toEqual([
+			["user-1", "plugin:org.reelvault.hosted:room", { roomId: "watch-1", type: "play", data: { position: 12 } }],
+		]);
+	});
+
+	test("a plugin without realtimeRooms cannot open a room", () => {
+		const realScope = new PluginScope();
+		realScope.bindPluginId("org.reelvault.hosted");
+		realScope.setDeclaredCapabilities(["eventHandler"]);
+		const gated = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope);
+
+		expect(() => gated.realtime.rooms.open("watch-1")).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.capability_undeclared" }),
+		);
+		expect(sendToUserStub.calls).toEqual([]);
+	});
+});
+
+describe("createPluginHost notifications and http", () => {
+	useHostFixtures();
 
 	test("a notification channel registered through the host receives dispatched notifications", async () => {
 		const delivered: string[] = [];
@@ -280,6 +329,142 @@ describe("createPluginHost", () => {
 			code: "download.unsupported_protocol",
 		});
 		expect(scope.used).toEqual(["httpFetch"]);
+	});
+});
+
+describe("plugin route host capability", () => {
+	useHostFixtures();
+
+	test("public routes require an explicit capability instead of the ordinary route grant", async () => {
+		const publicRoute: PluginHttpRoute = { method: "POST", path: "/hook", access: "public", handler: async () => ({ body: null }) };
+		const realScope = new PluginScope();
+		realScope.bindPluginId("org.reelvault.hosted");
+		realScope.setDeclaredCapabilities(["httpRoute"]);
+		const routeHost = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope);
+
+		expect(() => routeHost.routes.register(publicRoute)).toThrow(
+			expect.objectContaining({
+				category: "validation",
+				code: "plugin.capability_undeclared",
+				params: { capability: "httpPublicRoute" },
+			}),
+		);
+
+		scope.declareCapability("httpPublicRoute");
+		await makeHost(scope).routes.register(publicRoute);
+		expect(scope.used).toEqual(["httpPublicRoute"]);
+		expect(scope.routes).toEqual([publicRoute]);
+	});
+});
+
+describe("discovery read host capabilities", () => {
+	useHostFixtures();
+
+	test("metadata.list is gated by metadataRead", async () => {
+		await insertMovieMediaFile(db.client(), "/media/Hosted (2020)/listed.mkv", "m-listed");
+		const page = await host.metadata.list({ limit: 1 });
+
+		expect(page.map((item) => item.id)).toEqual(["m-listed"]);
+		expect(scope.used).toEqual(["metadataRead"]);
+
+		const realScope = new PluginScope();
+		realScope.setDeclaredCapabilities([]);
+		const closedHost = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope);
+		await expect(closedHost.metadata.list({})).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.capability_undeclared",
+			params: { capability: "metadataRead" },
+		});
+	});
+
+	test("history is absent without historyRead and each method uses that capability", async () => {
+		expect(host.history).toBeUndefined();
+
+		scope.declareCapability("historyRead");
+		const historyHost = makeHost(scope);
+		const history = historyHost.history;
+		if (!history) throw new Error("history capability was not created");
+
+		const requestContext = {
+			pluginId: "org.reelvault.hosted",
+			user: { id: "user-1", role: "user" },
+			profileId: "profile-1",
+			isPublic: false,
+		};
+		expect(await runWithPluginRequestContext(requestContext, () => history.read({ profileId: "profile-1" }))).toEqual([]);
+		expect(await runWithPluginRequestContext(requestContext, () => history.stats({ profileId: "profile-1" }))).toMatchObject({
+			totalWatchTime: 0,
+			completedCount: 0,
+			topMetadataIds: [],
+			topGenres: [],
+		});
+		expect(scope.used).toEqual(["historyRead", "historyRead"]);
+	});
+});
+
+describe("plugin operation host capability", () => {
+	useHostFixtures();
+	const operationPluginId = "org.reelvault.operations";
+
+	afterEach(() => pluginOperationBus.offPlugin(operationPluginId));
+
+	test("operation registrations pass the operation capability gate and reach the scope", () => {
+		scope.declareCapability("searchHooks");
+		const declaredHost = makeHost(scope);
+
+		declaredHost.operations.before("search.query", () => undefined);
+		declaredHost.operations.after("search.query", () => undefined);
+		declaredHost.operations.around("search.query", async (_input, next) => await next());
+
+		expect(scope.operations).toEqual([
+			{ pluginId: "org.reelvault.hosted", id: "search.query", phase: "before" },
+			{ pluginId: "org.reelvault.hosted", id: "search.query", phase: "after" },
+			{ pluginId: "org.reelvault.hosted", id: "search.query", phase: "around" },
+		]);
+		expect(scope.used).toEqual(["searchHooks", "searchHooks", "searchHooks"]);
+	});
+
+	test("discoveryHooks gates recommendation and trending registrations", () => {
+		const realScope = new PluginScope();
+		realScope.bindPluginId(operationPluginId);
+		realScope.setDeclaredCapabilities([]);
+		const scopedHost = createPluginHost(operationPluginId, pluginLogger, {}, realScope);
+
+		expect(() => scopedHost.operations.before("recommendations.rank", () => undefined)).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.capability_undeclared", params: { capability: "discoveryHooks" } }),
+		);
+
+		realScope.setDeclaredCapabilities(["discoveryHooks"]);
+		scopedHost.operations.before("recommendations.rank", (input) => input);
+		scopedHost.operations.after("trending.rank", () => undefined);
+		expect(pluginOperationBus.hasPhase("recommendations.rank", "before")).toBe(true);
+		expect(pluginOperationBus.hasPhase("trending.rank", "after")).toBe(true);
+	});
+
+	test("a scope without the capability refuses registration and cleanup removes registered handlers", async () => {
+		const realScope = new PluginScope();
+		realScope.bindPluginId(operationPluginId);
+		realScope.setDeclaredCapabilities([]);
+		const scopedHost = createPluginHost(operationPluginId, pluginLogger, {}, realScope);
+
+		expect(() => scopedHost.operations.before("search.query", () => undefined)).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.capability_undeclared" }),
+		);
+
+		realScope.setDeclaredCapabilities(["searchHooks"]);
+		scopedHost.operations.before("search.query", (input) => ({ ...input, q: `${input.q} scoped` }));
+		expect(pluginOperationBus.hasPhase("search.query", "before")).toBe(true);
+
+		const queries: string[] = [];
+		await pluginOperationBus.run("search.query", { q: "matrix" }, (input) => {
+			queries.push(input.q);
+
+			return Promise.resolve({ data: [], page: 1, limit: 20, total: 0, totalPages: 0, hasMore: false });
+		});
+		expect(queries).toEqual(["matrix scoped"]);
+
+		await realScope.cleanup();
+		expect(pluginOperationBus.has("search.query")).toBe(false);
 	});
 });
 
@@ -376,5 +561,40 @@ describe("plugin playback host capability", () => {
 			["missing", "plugin-terminate"],
 		]);
 		expect(scope.used).toEqual(["playbackAuthorize", "playbackAuthorize"]);
+	});
+});
+
+describe("plugin service host capability", () => {
+	useHostFixtures();
+
+	afterEach(() => pluginServicesBus.offPlugin("org.reelvault.hosted"));
+
+	test("service methods require the pluginService capability", () => {
+		const realScope = new PluginScope();
+		realScope.bindPluginId("org.reelvault.hosted");
+		realScope.setDeclaredCapabilities([]);
+		const gated = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope);
+
+		expect(() => gated.services.provide({ id: "org.example.store", version: "1.0.0" }, {})).toThrow(
+			expect.objectContaining({ code: "plugin.capability_undeclared" }),
+		);
+		expect(() => gated.services.get("org.example.store")).toThrow(expect.objectContaining({ code: "plugin.capability_undeclared" }));
+		expect(() => gated.services.require("org.example.store")).toThrow(expect.objectContaining({ code: "plugin.capability_undeclared" }));
+		expect(() => gated.services.list()).toThrow(expect.objectContaining({ code: "plugin.capability_undeclared" }));
+		expect(pluginServicesBus.list()).toEqual([]);
+	});
+
+	test("a declared capability publishes opaque services and offPlugin fails consumers closed", () => {
+		scope.declareCapability("pluginService");
+		const implementation = { getValue: () => 7 };
+		host.services.provide({ id: "org.example.store", version: "1.2.0" }, implementation);
+
+		expect(host.services.require("org.example.store", "^1.0.0")).toBe(implementation);
+		expect(host.services.list()).toEqual([{ id: "org.example.store", version: "1.2.0", pluginId: "org.reelvault.hosted" }]);
+		expect(scope.used.every((capability) => capability === "pluginService")).toBe(true);
+
+		pluginServicesBus.offPlugin("org.reelvault.hosted");
+		expect(() => host.services.require("org.example.store")).toThrow(expect.objectContaining({ code: "plugin.service_missing" }));
+		expect(host.services.get("org.example.store")).toBeUndefined();
 	});
 });

@@ -98,6 +98,7 @@ export const pluginMediaService = {
 
 		return rows.map((row) => ({
 			...toFileFields(row),
+			metadataId: row.metadataId,
 			mediaType: row.movieId ? ("movie" as const) : ("episode" as const),
 			title: row.metadataTitle ?? undefined,
 			movieId: row.movieId,

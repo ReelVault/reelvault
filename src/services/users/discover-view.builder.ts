@@ -10,10 +10,12 @@ import { createLogger } from "@/utils/logger.utils";
 import { roundTo } from "@/utils/math.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { isNotNullish } from "@/utils/type.utils";
+import { rankRecommendations, rankTrending } from "./discover-rank.operation";
 import { buildRecommendations, buildRecommendationsAsync, type RecommendationPipelineResult } from "./discover-recommendations.service";
 import type { DiscoverGlobalData } from "./discover-snapshot.types";
-import { buildTrending, TRENDING_CANDIDATE_LIMIT, TRENDING_DAYS } from "./recommendation-trending.service";
+import { scoreTrending, TRENDING_CANDIDATE_LIMIT, TRENDING_DAYS } from "./recommendation-trending.service";
 import { buildRecommendationReasons, reasonSeedIds } from "./recommendations/recommendation-reasons.builder";
+import type { RecommendationScore } from "./recommendations/recommendation-score.utils";
 
 /** Discover builds at most this many recommendations; the view is sliced per request. */
 const DISCOVER_RECOMMENDATION_LIMIT = 20;
@@ -86,6 +88,14 @@ export async function buildDiscoverFallback(profileId: string, globals: Discover
 	const recentlyAddedAll = [...globals.recentlyAddedMovies, ...globals.recentlyAddedShows];
 	const trending = globals.trendingActivity.filter((row) => !(row.metadataId && dislikedIds.has(row.metadataId)));
 
+	const trendingScored = scoreTrending(
+		trending,
+		recentlyAddedAll,
+		DISCOVER_VIEW_LIMIT,
+		toMap(recentlyAddedAll, (item) => item.id),
+	);
+	const rankedTrending = await rankTrending(trendingScored.map((entry) => ({ ...entry, metadataId: entry.item.id })));
+
 	return {
 		recentlyAddedMovies: globals.recentlyAddedMovies,
 		recentlyAddedShows: globals.recentlyAddedShows,
@@ -93,12 +103,7 @@ export async function buildDiscoverFallback(profileId: string, globals: Discover
 		recommendedMovies: [],
 		recommendedShows: [],
 		recommendationReasons: [],
-		trending: buildTrending(
-			trending,
-			recentlyAddedAll,
-			DISCOVER_VIEW_LIMIT,
-			toMap(recentlyAddedAll, (item) => item.id),
-		),
+		trending: rankedTrending.map((entry) => entry.item),
 	};
 }
 
@@ -143,7 +148,20 @@ export async function buildDiscoverFullView(
 	]);
 
 	const { slate, slateByType, profile } = recommendationResult;
-	const servedEntries = [...slate, ...slateByType.movie, ...slateByType.tv_show];
+	// One operation call per row. The bus is intentionally not re-entered in
+	// parallel: a plugin's ranking handlers see each row in isolation.
+	const rankSlate = async (entries: RecommendationScore[]): Promise<RecommendationScore[]> =>
+		(
+			await rankRecommendations(
+				entries.map((entry) => ({ item: entry, metadataId: entry.candidate.id, score: entry.score })),
+				profileId,
+			)
+		).map(({ item, score }) => ({ ...item, score }));
+	// awaits: sequential — one operation bus at a time; it rejects re-entrant runs.
+	const rankedSlate = await rankSlate(slate);
+	const rankedMovies = await rankSlate(slateByType.movie);
+	const rankedShows = await rankSlate(slateByType.tv_show);
+	const servedEntries = [...rankedSlate, ...rankedMovies, ...rankedShows];
 	const recommendationIds = [...new Set(servedEntries.map((entry) => entry.candidate.id))];
 	const trending = shared.trendingActivity.filter((row) => !(row.metadataId && dislikedIds.has(row.metadataId)));
 	const recentlyAddedAll = [...shared.recentlyAddedMovies, ...shared.recentlyAddedShows];
@@ -161,6 +179,8 @@ export async function buildDiscoverFullView(
 	if (missingIds.length > 0) missingEnriched = await metadataRepository.findManyByIdsWithRelations(missingIds);
 
 	const enrichedMap = toMap([...recentlyAddedAll, ...missingEnriched], (metadata) => metadata.id);
+	const trendingScored = scoreTrending(trending, recentlyAddedAll, DISCOVER_VIEW_LIMIT, enrichedMap);
+	const rankedTrending = await rankTrending(trendingScored.map((entry) => ({ ...entry, metadataId: entry.item.id })));
 	const hydrate = (entries: ReadonlyArray<{ candidate: { id: string } }>): MetadataWithRelation[] =>
 		entries.map((entry) => enrichedMap.get(entry.candidate.id)).filter((metadata) => isNotNullish(metadata));
 	const reasonsById = new Map(
@@ -178,11 +198,11 @@ export async function buildDiscoverFullView(
 	return {
 		recentlyAddedMovies: decorate(shared.recentlyAddedMovies),
 		recentlyAddedShows: decorate(shared.recentlyAddedShows),
-		recommendations: decorate(hydrate(slate)),
-		recommendedMovies: decorate(hydrate(slateByType.movie)),
-		recommendedShows: decorate(hydrate(slateByType.tv_show)),
+		recommendations: decorate(hydrate(rankedSlate)),
+		recommendedMovies: decorate(hydrate(rankedMovies)),
+		recommendedShows: decorate(hydrate(rankedShows)),
 		recommendationReasons: [...reasonsById.values()].filter((reason) => enrichedMap.has(reason.metadataId)),
-		trending: decorate(buildTrending(trending, recentlyAddedAll, DISCOVER_VIEW_LIMIT, enrichedMap)),
+		trending: decorate(rankedTrending.map((entry) => entry.item)),
 	};
 }
 

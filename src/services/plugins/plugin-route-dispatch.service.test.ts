@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { PluginHttpRequest, PluginHttpRoute, PluginManifest, PluginRuntime, ReelVaultPlugin } from "@reelvault/sdk/plugin";
 import { Type } from "@sinclair/typebox";
+import { currentPluginRequestContext, type PluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginRoutesRegistry } from "@/plugins/runtime/plugin.routes";
 import { insertUsers } from "../../../tests/helpers/rows.fixture";
@@ -105,6 +106,29 @@ describe("pluginRouteDispatchService", () => {
 });
 
 describe("pluginRouteDispatchService access rules", () => {
+	test("public routes run without a session and keep exact raw bytes anonymous", async () => {
+		registerPlugin([echoRoute({ access: "public" })]);
+		const rawBody = new TextEncoder().encode('{"event":"media.file.ready"}');
+
+		await expect(
+			pluginRouteDispatchService.dispatch(createInput({ user: { id: "" }, body: { event: "media.file.ready" }, rawBody })),
+		).resolves.toMatchObject({ type: "success", status: 200 });
+
+		expect(handled).toHaveLength(1);
+		expect(handled[0]?.rawBody).toEqual(rawBody);
+		expect(handled[0]?.isPublic).toBe(true);
+		expect(handled[0]?.user).toEqual({ id: "", role: "public" });
+	});
+
+	test("user routes refuse a caller without a session", async () => {
+		registerPlugin([echoRoute({ access: "user" })]);
+
+		await expect(pluginRouteDispatchService.dispatch(createInput({ user: { id: "" } }))).resolves.toMatchObject({
+			type: "forbidden",
+		});
+		expect(handled).toEqual([]);
+	});
+
 	test("admin routes accept the request's admin role even when the stored role is user", async () => {
 		registerPlugin([echoRoute({ access: "admin" })]);
 
@@ -162,6 +186,8 @@ describe("pluginRouteDispatchService request handling", () => {
 				query: { page: "2" },
 				headers: { "x-custom": "1" },
 				body: undefined,
+				rawBody: undefined,
+				isPublic: false,
 				user: { id: "user-9", role: "user", profileId: undefined },
 			},
 		]);
@@ -182,5 +208,41 @@ describe("pluginRouteDispatchService request handling", () => {
 		);
 
 		expect(handled.map((request) => request.headers)).toEqual([{ "x-custom": "1" }]);
+	});
+});
+
+describe("pluginRouteDispatchService request context", () => {
+	const observed: Array<PluginRequestContext | undefined> = [];
+
+	function observeContext(overrides: Partial<PluginHttpRoute> = {}): PluginHttpRoute {
+		return echoRoute({
+			...overrides,
+			handler: (request) => {
+				handled.push(request);
+				observed.push(currentPluginRequestContext());
+				return Promise.resolve({ body: { ok: true } });
+			},
+		});
+	}
+
+	afterEach(() => {
+		observed.length = 0;
+	});
+
+	test("gives the handler the caller's plugin, user and profile", async () => {
+		registerPlugin([observeContext()]);
+
+		await pluginRouteDispatchService.dispatch(createInput({ user: { id: "user-1", role: "admin", profileId: "profile-1" } }));
+
+		expect(observed).toEqual([{ pluginId: PLUGIN_ID, user: { id: "user-1", role: "admin" }, profileId: "profile-1", isPublic: false }]);
+		expect(currentPluginRequestContext()).toBeUndefined();
+	});
+
+	test("public routes give the handler no caller profile", async () => {
+		registerPlugin([observeContext({ access: "public" })]);
+
+		await pluginRouteDispatchService.dispatch(createInput({ user: { id: "", role: "user", profileId: "profile-1" } }));
+
+		expect(observed).toEqual([{ pluginId: PLUGIN_ID, user: { id: "", role: "public" }, isPublic: true }]);
 	});
 });

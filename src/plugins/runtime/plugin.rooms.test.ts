@@ -1,0 +1,207 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { PluginRoomMessage } from "@reelvault/sdk/plugin";
+import {
+	closePluginRooms,
+	createPluginRooms,
+	PLUGIN_ROOM_MAX_MEMBERS,
+	PLUGIN_ROOM_MAX_MESSAGE_BYTES,
+	PLUGIN_ROOM_MESSAGES_PER_MINUTE,
+	PLUGIN_ROOM_TTL_MS,
+} from "./plugin.rooms";
+
+const PLUGIN_ID = "org.reelvault.test-rooms";
+const FIXED_NOW = 1_700_000_000_000;
+const FIXED_TIMESTAMP = "2023-11-14T22:13:20.000Z";
+
+interface Delivery {
+	readonly userId: string;
+	readonly type: string;
+	readonly payload: PluginRoomMessage;
+}
+
+function fixture(gate: () => void = () => undefined) {
+	let clock = FIXED_NOW;
+	const deliveries: Delivery[] = [];
+	const onlineUsers = new Set<string>();
+	let gateCalls = 0;
+	const rooms = createPluginRooms(PLUGIN_ID, {
+		sendToUser: (userId, type, payload) => {
+			deliveries.push({ userId, type, payload });
+		},
+		isUserOnline: (userId) => onlineUsers.has(userId),
+		now: () => clock,
+		gate: () => {
+			gateCalls++;
+			gate();
+		},
+	});
+
+	return {
+		rooms,
+		deliveries,
+		onlineUsers,
+		gateCalls: () => gateCalls,
+		advance: (ms: number) => {
+			clock += ms;
+		},
+	};
+}
+
+beforeEach(() => {
+	closePluginRooms(PLUGIN_ID);
+});
+
+afterEach(() => {
+	closePluginRooms(PLUGIN_ID);
+});
+
+describe("plugin room delivery", () => {
+	test("send delivers the fixed room event to every current member and no one else", () => {
+		const { rooms, deliveries } = fixture();
+		const room = rooms.open("watch-1");
+		room.addMember({ userId: "user-1", profileId: "profile-1" });
+		room.addMember({ userId: "user-2" });
+		room.removeMember("user-2");
+
+		room.send("play", { position: 12 });
+
+		expect(deliveries).toEqual([
+			{
+				userId: "user-1",
+				type: "plugin:org.reelvault.test-rooms:room",
+				payload: { roomId: "watch-1", type: "play", data: { position: 12 } },
+			},
+		]);
+	});
+
+	test("members reports profile, joined timestamp and live presence", () => {
+		const { rooms, onlineUsers } = fixture();
+		const room = rooms.open("watch-1");
+		room.addMember({ userId: "user-1", profileId: "profile-1" });
+		room.addMember({ userId: "user-2" });
+		onlineUsers.add("user-1");
+
+		expect(room.members()).toEqual([
+			{ userId: "user-1", profileId: "profile-1", joinedAt: FIXED_TIMESTAMP, online: true },
+			{ userId: "user-2", joinedAt: FIXED_TIMESTAMP, online: false },
+		]);
+	});
+
+	test("open is idempotent for equal options and conflicts for different options", () => {
+		const { rooms } = fixture();
+		const first = rooms.open("watch-1", { maxMembers: 2, metadata: { a: 1, b: 2 } });
+		expect(rooms.open("watch-1", { maxMembers: 2, metadata: { b: 2, a: 1 } })).toBe(first);
+		expect(() => rooms.open("watch-1", { maxMembers: 4 })).toThrow(
+			expect.objectContaining({ category: "conflict", code: "plugin.room.options_conflict" }),
+		);
+	});
+});
+
+describe("plugin room limits", () => {
+	test("rooms are bound to 64 per plugin", () => {
+		const { rooms } = fixture();
+		for (let index = 0; index < 64; index++) rooms.open(`room-${index}`);
+
+		expect(rooms.list()).toHaveLength(64);
+		expect(() => rooms.open("room-64")).toThrow(expect.objectContaining({ category: "validation", code: "plugin.room.limit_reached" }));
+	});
+
+	test("a room holds at most its member limit", () => {
+		const { rooms } = fixture();
+		const room = rooms.open("watch-1");
+		for (let index = 0; index < PLUGIN_ROOM_MAX_MEMBERS; index++) room.addMember({ userId: `user-${index}` });
+
+		expect(room.members()).toHaveLength(64);
+		expect(() => room.addMember({ userId: "extra" })).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.room.member_limit" }),
+		);
+	});
+
+	test("a room's own maxMembers option tightens the member limit", () => {
+		const { rooms } = fixture();
+		const room = rooms.open("watch-1", { maxMembers: 2 });
+		room.addMember({ userId: "user-1" });
+		room.addMember({ userId: "user-2" });
+
+		expect(() => room.addMember({ userId: "user-3" })).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.room.member_limit" }),
+		);
+	});
+
+	test("oversized room messages are refused before fan-out", () => {
+		const { rooms, deliveries } = fixture();
+		const room = rooms.open("watch-1");
+		room.addMember({ userId: "user-1" });
+
+		expect(() => room.send("blob", "x".repeat(PLUGIN_ROOM_MAX_MESSAGE_BYTES))).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.room.message_too_large" }),
+		);
+		expect(deliveries).toEqual([]);
+
+		room.send("blob", "x".repeat(PLUGIN_ROOM_MAX_MESSAGE_BYTES - 2));
+
+		expect(deliveries).toHaveLength(1);
+	});
+
+	test("a room is limited to 120 messages per minute and recovers in the next window", () => {
+		const { rooms, deliveries, advance } = fixture();
+		const room = rooms.open("watch-1");
+		room.addMember({ userId: "user-1" });
+		for (let index = 0; index < PLUGIN_ROOM_MESSAGES_PER_MINUTE; index++) room.send("tick", index);
+
+		expect(deliveries).toHaveLength(120);
+		expect(() => room.send("tick", 120)).toThrow(
+			expect.objectContaining({ category: "too_many_requests", code: "plugin.room.rate_limited" }),
+		);
+		expect(deliveries).toHaveLength(120);
+
+		advance(60_000);
+		room.send("tick", 121);
+
+		expect(deliveries).toHaveLength(121);
+	});
+});
+
+describe("plugin room lifecycle", () => {
+	test("expired rooms are dropped on the next access", () => {
+		const { rooms, advance } = fixture();
+		const room = rooms.open("watch-1");
+		room.addMember({ userId: "user-1" });
+		advance(PLUGIN_ROOM_TTL_MS - 1);
+		room.send("heartbeat", null);
+		expect(rooms.get("watch-1")).toBe(room);
+
+		advance(PLUGIN_ROOM_TTL_MS);
+
+		expect(rooms.get("watch-1")).toBeUndefined();
+		expect(rooms.list()).toEqual([]);
+		expect(() => room.send("heartbeat", null)).toThrow(expect.objectContaining({ category: "not_found", code: "plugin.room_closed" }));
+	});
+
+	test("close and plugin cleanup remove rooms", () => {
+		const { rooms } = fixture();
+		const first = rooms.open("watch-1");
+		rooms.open("watch-2");
+		first.close("finished");
+
+		expect(rooms.get("watch-1")).toBeUndefined();
+		expect(rooms.list().map((room) => room.id)).toEqual(["watch-2"]);
+		expect(closePluginRooms(PLUGIN_ID)).toBe(1);
+		expect(rooms.list()).toEqual([]);
+	});
+
+	test("the capability gate runs before every room operation", () => {
+		let refuse = false;
+		const { rooms, deliveries, gateCalls } = fixture(() => {
+			if (refuse) throw new Error("undeclared");
+		});
+		const room = rooms.open("watch-1");
+		refuse = true;
+
+		expect(() => room.addMember({ userId: "user-1" })).toThrow("undeclared");
+		expect(() => room.members()).toThrow("undeclared");
+		expect(() => room.send("play", null)).toThrow("undeclared");
+		expect(deliveries).toEqual([]);
+		expect(gateCalls()).toBe(4);
+	});
+});

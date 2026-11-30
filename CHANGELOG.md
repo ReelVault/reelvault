@@ -1027,6 +1027,9 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 ### Features
 
+- **Schema-only plugin slots** — `ui.json` slot contributions accept an inline `schema` or a `schemaRef` like pages and dialogs, use the same schema validation and are inlined into the aggregated manifest. Dashboard sections can now be filled without a custom-element bundle.
+- **Plugin permission consent** — plugins using manifest v2 stay disabled until an administrator approves the permissions they request and the reasons for them. Changing a declared capability or reason revokes the approval until it is renewed, and approvals and revocations appear in the audit log. Older plugins keep loading without a consent step.
+- **Plugin search interception** — plugins can rewrite a universal-search query before the core search runs, or reorder and replace the returned page. Queries and responses that break the search contract are refused with stable validation codes.
 - **Projected media-file track counts** — media-file reads accept `fields=audioStreamCount,subtitleCount` and answer each requested count with one grouped statement instead of loading and serializing the stream rows. The admin list's 50-row page drops from **93,641 → 5,641 B** and a 500-row page from **936,891 → 56,891 B** (−94%) with the same statement count. Files with no tracks report zero, and responses that do not request a count are unchanged.
 - **Stable codes for background and plugin failures** — scans, media refresh, downloads, trickplay, image work, plugin route validation and timed-out jobs now report specific codes with safe parameters instead of a generic internal error, so clients can translate them.
 - **Kids profiles** — profiles can be marked as for kids. Switching out of a kids profile now requires the target profile's PIN or an unlock proof from an earlier visit, while switching between kids profiles keeps the normal PIN rule.
@@ -1123,6 +1126,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 ### Fixes
 
+- **Plugin history reads follow the calling request's profile.** History is now available only while handling a plugin HTTP route and is scoped to that request's profile; a different or missing profile is refused, so a plugin cannot read another profile's viewing habits or read from a background job.
 - **A scheduled media audit skips an unchanged catalog.** The full audit now checks the catalog's newest media-file update against the last completed run and queues no report job when nothing changed; when files did change, one bounded report job rescans only the affected rows in paged, set-based queries instead of queueing one job per file. An explicit audit request from the admin panel still scans the whole catalog.
 - **A deleted image cannot reappear from the read cache.** A read that races the delete transaction no longer re-caches the row after it is removed.
 - **A replaced playback session is released promptly and never after shutdown.** The grace timer belongs to the streaming manager, so shutdown cancels it instead of letting it write after the database closes.

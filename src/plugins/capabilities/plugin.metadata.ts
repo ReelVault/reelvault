@@ -1,8 +1,13 @@
-import type { MetadataItem } from "@reelvault/sdk/common";
+import type { ExternalIdentity, MetadataItem } from "@reelvault/sdk/common";
 import type { MetadataAvailability, ProviderMediaType } from "@reelvault/sdk/plugin";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { pluginMetadataData } from "@/services/plugins/plugin-data.service";
 import { createLogger } from "@/utils/logger.utils";
+import { clamp } from "@/utils/math.utils";
+
+/** Bounds for the plugin catalog page: no plugin may walk the whole table in one call. */
+export const PLUGIN_METADATA_MAX_LIMIT = 200;
+export const PLUGIN_METADATA_DEFAULT_LIMIT = 50;
 
 export const pluginMetadataService = {
 	serviceName: "PluginMetadataService",
@@ -34,6 +39,35 @@ export const pluginMetadataService = {
 				externalId: provider.externalId,
 			})),
 		};
+	},
+
+	async list(options: { limit?: number; offset?: number }): Promise<MetadataItem[]> {
+		const limit = clamp(Math.trunc(options.limit ?? PLUGIN_METADATA_DEFAULT_LIMIT), 1, PLUGIN_METADATA_MAX_LIMIT);
+		const offset = Math.max(0, Math.trunc(options.offset ?? 0));
+		const rows = await pluginMetadataData.findPluginPage({ limit, offset });
+		const links = await pluginMetadataData.findPluginProviderLinks(rows.map((row) => row.id));
+		const typeByMetadataId = new Map(rows.map((row) => [row.id, row.type]));
+		const externalIds = new Map<string, ExternalIdentity[]>();
+		for (const link of links) {
+			const entityType = typeByMetadataId.get(link.metadataId);
+			if (!entityType) continue;
+
+			const identities = externalIds.get(link.metadataId) ?? [];
+			identities.push({ providerId: link.providerName, entityType, externalId: link.externalId });
+			externalIds.set(link.metadataId, identities);
+		}
+
+		return rows.map((row) => ({
+			id: row.id,
+			type: row.type,
+			title: row.title,
+			originalTitle: row.originalTitle ?? undefined,
+			overview: row.overview ?? undefined,
+			tagline: row.tagline ?? undefined,
+			releaseDate: row.releaseDate,
+			status: row.status ?? undefined,
+			externalIds: externalIds.get(row.id) ?? [],
+		}));
 	},
 
 	async findByExternalId(providerId: string, externalId: string, type: ProviderMediaType): Promise<MetadataAvailability | null> {
