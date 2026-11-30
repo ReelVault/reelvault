@@ -101,6 +101,10 @@
 			"entityType": "tables"
 		},
 		{
+			"name": "library_delete_operations",
+			"entityType": "tables"
+		},
+		{
 			"name": "library_provider_settings",
 			"entityType": "tables"
 		},
@@ -146,6 +150,10 @@
 		},
 		{
 			"name": "metadata_provider_settings",
+			"entityType": "tables"
+		},
+		{
+			"name": "catalog_metadata_stats",
 			"entityType": "tables"
 		},
 		{
@@ -2068,6 +2076,106 @@
 		},
 		{
 			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "id",
+			"entityType": "columns",
+			"table": "library_delete_operations"
+		},
+		{
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "library_id",
+			"entityType": "columns",
+			"table": "library_delete_operations"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "cursor",
+			"entityType": "columns",
+			"table": "library_delete_operations"
+		},
+		{
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "'deleting'",
+			"generated": null,
+			"name": "state",
+			"entityType": "columns",
+			"table": "library_delete_operations"
+		},
+		{
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "candidate_metadata_ids",
+			"entityType": "columns",
+			"table": "library_delete_operations"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "0",
+			"generated": null,
+			"name": "processed_pages",
+			"entityType": "columns",
+			"table": "library_delete_operations"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "0",
+			"generated": null,
+			"name": "processed_media_files",
+			"entityType": "columns",
+			"table": "library_delete_operations"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "pending_cleanup",
+			"entityType": "columns",
+			"table": "library_delete_operations"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "created_at",
+			"entityType": "columns",
+			"table": "library_delete_operations"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "updated_at",
+			"entityType": "columns",
+			"table": "library_delete_operations"
+		},
+		{
+			"type": "text",
 			"notNull": true,
 			"autoincrement": false,
 			"default": null,
@@ -3145,6 +3253,66 @@
 			"name": "updated_at",
 			"entityType": "columns",
 			"table": "metadata_provider_settings"
+		},
+		{
+			"type": "integer",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "id",
+			"entityType": "columns",
+			"table": "catalog_metadata_stats"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "0",
+			"generated": null,
+			"name": "total_count",
+			"entityType": "columns",
+			"table": "catalog_metadata_stats"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "0",
+			"generated": null,
+			"name": "movies_count",
+			"entityType": "columns",
+			"table": "catalog_metadata_stats"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "0",
+			"generated": null,
+			"name": "tv_shows_count",
+			"entityType": "columns",
+			"table": "catalog_metadata_stats"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "0",
+			"generated": null,
+			"name": "low_confidence_count",
+			"entityType": "columns",
+			"table": "catalog_metadata_stats"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "0",
+			"generated": null,
+			"name": "missing_translation_count",
+			"entityType": "columns",
+			"table": "catalog_metadata_stats"
 		},
 		{
 			"type": "text",
@@ -6768,6 +6936,17 @@
 			"onUpdate": "NO ACTION",
 			"onDelete": "CASCADE",
 			"nameExplicit": false,
+			"name": "fk_library_delete_operations_library_id_libraries_id_fk",
+			"entityType": "fks",
+			"table": "library_delete_operations"
+		},
+		{
+			"columns": ["library_id"],
+			"tableTo": "libraries",
+			"columnsTo": ["id"],
+			"onUpdate": "NO ACTION",
+			"onDelete": "CASCADE",
+			"nameExplicit": false,
 			"name": "fk_library_provider_settings_library_id_libraries_id_fk",
 			"entityType": "fks",
 			"table": "library_provider_settings"
@@ -7800,6 +7979,13 @@
 		{
 			"columns": ["id"],
 			"nameExplicit": false,
+			"name": "library_delete_operations_pk",
+			"table": "library_delete_operations",
+			"entityType": "pks"
+		},
+		{
+			"columns": ["id"],
+			"nameExplicit": false,
 			"name": "media_artifacts_pk",
 			"table": "media_artifacts",
 			"entityType": "pks"
@@ -7844,6 +8030,13 @@
 			"nameExplicit": false,
 			"name": "metadata_provider_settings_pk",
 			"table": "metadata_provider_settings",
+			"entityType": "pks"
+		},
+		{
+			"columns": ["id"],
+			"nameExplicit": false,
+			"name": "catalog_metadata_stats_pk",
+			"table": "catalog_metadata_stats",
 			"entityType": "pks"
 		},
 		{
@@ -8767,6 +8960,24 @@
 			"name": "library_paths_stable_key_idx",
 			"entityType": "indexes",
 			"table": "library_paths"
+		},
+		{
+			"columns": [
+				{
+					"value": "state",
+					"isExpression": false
+				},
+				{
+					"value": "updated_at",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "library_delete_operations_state_updated_idx",
+			"entityType": "indexes",
+			"table": "library_delete_operations"
 		},
 		{
 			"columns": [
@@ -11383,6 +11594,13 @@
 			"name": "users_email_unique",
 			"entityType": "uniques",
 			"table": "users"
+		},
+		{
+			"columns": ["library_id"],
+			"nameExplicit": false,
+			"name": "library_delete_operations_library_id_unique",
+			"entityType": "uniques",
+			"table": "library_delete_operations"
 		},
 		{
 			"columns": ["storage_key"],

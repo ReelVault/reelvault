@@ -121,3 +121,28 @@ CREATE INDEX `subtitles_language_media_file_idx` ON `subtitles` (`language`,`med
 CREATE INDEX `user_ratings_metadata_profile_rating_idx` ON `user_ratings` (`metadata_id`,`profile_id`,`rating`);--> statement-breakpoint
 CREATE UNIQUE INDEX `history_profile_media_day_manual_uidx` ON `watched_history` (`profile_id`,`media_file_id`,date("watched_at", 'unixepoch')) WHERE "watched_history"."is_manual" = 1 AND "watched_history"."media_file_id" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX `worker_jobs_created_at_id_idx` ON `worker_jobs` (`created_at`,`id`);
+--> statement-breakpoint
+CREATE TABLE `library_delete_operations` (
+	`id` text PRIMARY KEY,
+	`library_id` text NOT NULL UNIQUE,
+	`cursor` text,
+	`state` text DEFAULT 'deleting' NOT NULL,
+	`candidate_metadata_ids` text NOT NULL,
+	`processed_pages` integer DEFAULT 0 NOT NULL,
+	`processed_media_files` integer DEFAULT 0 NOT NULL,
+	`pending_cleanup` text,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_library_delete_operations_library_id_libraries_id_fk` FOREIGN KEY (`library_id`) REFERENCES `libraries`(`id`) ON DELETE CASCADE
+);
+--> statement-breakpoint
+CREATE INDEX `library_delete_operations_state_updated_idx` ON `library_delete_operations` (`state`,`updated_at`);
+--> statement-breakpoint
+CREATE TABLE `catalog_metadata_stats` (
+	`id` integer PRIMARY KEY,
+	`total_count` integer DEFAULT 0 NOT NULL,
+	`movies_count` integer DEFAULT 0 NOT NULL,
+	`tv_shows_count` integer DEFAULT 0 NOT NULL,
+	`low_confidence_count` integer DEFAULT 0 NOT NULL,
+	`missing_translation_count` integer DEFAULT 0 NOT NULL
+);
