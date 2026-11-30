@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { DatabaseQueryLogger } from "./query-logger.logger";
+import { runWithQueryScope } from "@/utils/query-scope.utils";
+import { DatabaseQueryLogger, drainQueryTrace } from "./query-logger.logger";
 
 let logger: DatabaseQueryLogger;
 
@@ -9,6 +10,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	logger.resetStats();
+	drainQueryTrace();
 });
 
 test("counts each recorded query when enabled, and a fast one is not slow", async () => {
@@ -43,6 +45,21 @@ test("tracks slow queries exceeding threshold", () => {
 
 	expect(slow.getStats().queryCount).toBe(1);
 	expect(slow.getStats().slowQueryCount).toBe(1);
+});
+
+test("records statements with their async scope when tracing is enabled", () => {
+	const traced = new DatabaseQueryLogger({ enabled: false, traceThresholdMs: 0 });
+	drainQueryTrace();
+
+	runWithQueryScope("request", () => {
+		traced.recordQuery("SELECT 1", [], 2);
+	});
+	traced.recordQuery("SELECT 2", [], 0.5);
+
+	expect(drainQueryTrace().map((record) => [record.query, record.scope, record.durationMs])).toEqual([
+		["SELECT 1", "request", 2],
+		["SELECT 2", "background", 0.5],
+	]);
 });
 
 test("resetStats clears counters", () => {

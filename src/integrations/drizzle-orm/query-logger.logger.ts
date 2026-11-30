@@ -1,27 +1,63 @@
 import type { Database } from "bun:sqlite";
+import { appendFileSync } from "node:fs";
 import type { Logger } from "drizzle-orm/logger";
+import { env } from "@/config/env.config";
 import { createLogger } from "@/utils/logger.utils";
+import { roundTo } from "@/utils/math.utils";
+import { currentQueryScope, type QueryScope } from "@/utils/query-scope.utils";
 
 const log = createLogger("QueryLogger");
+
+export interface QueryTraceRecord {
+	scope: QueryScope;
+	query: string;
+	params: unknown[];
+	durationMs: number;
+}
+
+/** Bound the in-process trace: one request can execute thousands of statements. */
+const TRACE_BUFFER_LIMIT = 10_000;
+/** Shared by every logger instance (main and transaction connections) in one process. */
+const traceRecords: QueryTraceRecord[] = [];
+/** Benchmark-only sink for a spawned server: its stdout log is only written at process exit. */
+const traceFile = env.REELVAULT_BENCH_QUERY_TRACE_FILE;
+
+/** Takes the in-process statement trace (benchmarks only); empty when tracing is off. */
+export function drainQueryTrace(): QueryTraceRecord[] {
+	return traceRecords.splice(0);
+}
 
 export interface QueryLoggerOptions {
 	enabled?: boolean | undefined;
 	slowThresholdMs?: number | undefined;
+	/** Benchmark-only per-statement trace threshold (ms), set from the run's env. */
+	traceThresholdMs?: number | undefined;
+}
+
+/** `bun run benchmark --query-trace-ms=<n>` sets this; production never does. */
+function benchmarkTraceThreshold(): number | undefined {
+	return env.REELVAULT_BENCH_QUERY_TRACE_MS;
 }
 
 export class DatabaseQueryLogger implements Logger {
 	private enabled: boolean;
 	private readonly slowThresholdMs: number;
+	private readonly traceThresholdMs: number | undefined;
 	private queryCount = 0;
 	private slowQueryCount = 0;
 
 	constructor(options?: QueryLoggerOptions) {
 		this.enabled = options?.enabled ?? false;
 		this.slowThresholdMs = options?.slowThresholdMs ?? 100;
+		this.traceThresholdMs = options?.traceThresholdMs ?? benchmarkTraceThreshold();
+	}
+
+	private isActive(): boolean {
+		return this.enabled || this.traceThresholdMs !== undefined;
 	}
 
 	isEnabled(): boolean {
-		return this.enabled;
+		return this.isActive();
 	}
 
 	/**
@@ -36,13 +72,28 @@ export class DatabaseQueryLogger implements Logger {
 	// Called by Drizzle right before a statement executes; used for counting only.
 	// Actual duration is reported by the instrumented statement via `recordQuery`.
 	logQuery(_query: string, _params: unknown[]): void {
-		if (!this.enabled) return;
+		if (!this.isActive()) return;
 
 		this.queryCount++;
 	}
 
 	recordQuery(query: string, params: unknown[], durationMs: number): void {
-		if (!this.enabled) return;
+		if (!this.isActive()) return;
+
+		if (this.traceThresholdMs !== undefined && durationMs >= this.traceThresholdMs) {
+			const scope = currentQueryScope();
+			if (traceRecords.length < TRACE_BUFFER_LIMIT) traceRecords.push({ scope, query, params, durationMs });
+			if (traceFile) {
+				appendFileSync(traceFile, `${JSON.stringify({ time: Date.now(), scope, query, params, durationMs })}\n`);
+			} else {
+				log.info("SQL statement", {
+					scope,
+					query: query.slice(0, 2000),
+					params: params.length > 0 ? params : undefined,
+					durationMs,
+				});
+			}
+		}
 
 		if (durationMs >= this.slowThresholdMs) {
 			this.slowQueryCount++;
@@ -52,7 +103,7 @@ export class DatabaseQueryLogger implements Logger {
 				durationMs,
 				slowThresholdMs: this.slowThresholdMs,
 			});
-		} else {
+		} else if (this.traceThresholdMs === undefined) {
 			log.debug("Query executed", {
 				query: query.slice(0, 300),
 				durationMs,
@@ -88,7 +139,7 @@ function instrumentStatement(statement: BunQueryStatement, query: string, logger
 
 						return result;
 					} finally {
-						logger.recordQuery(query, args, Math.round(performance.now() - start));
+						logger.recordQuery(query, args, roundTo(performance.now() - start, 3));
 					}
 				};
 			}

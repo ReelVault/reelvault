@@ -82,6 +82,12 @@ async function isolateRun(args: BenchmarkArgs): Promise<void> {
 	applyHardwareProfile(args.flags.hardware);
 	if (args.noCache) process.env.REELVAULT_BENCH_DISABLE_CACHES = "true";
 	if (args.noDedup) process.env.REELVAULT_BENCH_DISABLE_DEDUP = "true";
+	const traceMs = args.flags["query-trace-ms"];
+	if (traceMs !== undefined) {
+		process.env.REELVAULT_BENCH_QUERY_TRACE_MS = traceMs === true ? "0" : String(traceMs);
+		process.env.REELVAULT_BENCH_QUERY_TRACE_FILE ??= join(process.cwd(), "benchmark-results", "query-trace.jsonl");
+	}
+	if (args.flags["pause-background"] !== undefined) process.env.REELVAULT_BENCH_PAUSE_BACKGROUND = "true";
 
 	const { removeTreeSync } = await import("@/utils/directory.utils");
 	process.on("exit", () => {
@@ -102,7 +108,9 @@ async function isolateRun(args: BenchmarkArgs): Promise<void> {
 await runBenchmarkCli({
 	suitesDir: join(import.meta.dir, "benchmarks"),
 	command: "benchmark",
-	extraFlags: new Set(["hardware"]),
-	extraUsage: `  --hardware <profile>   simulate a host: ${Object.keys(HARDWARE_PROFILES).join(", ")} (low-end = Raspberry Pi 4)`,
+	extraFlags: new Set(["hardware", "query-trace-ms", "pause-background"]),
+	extraUsage: `  --hardware <profile>   simulate a host: ${Object.keys(HARDWARE_PROFILES).join(", ")} (low-end = Raspberry Pi 4)
+  --query-trace-ms=<n>   log every SQLite statement at/above n ms with its async scope (diagnostic; slows the run)
+  --pause-background=true  seed benchmark servers with worker polling and the library watcher paused`,
 	prepare: isolateRun,
 });

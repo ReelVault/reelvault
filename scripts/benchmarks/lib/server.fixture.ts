@@ -10,6 +10,8 @@ export interface CreateServerFixtureOptions {
 	withWebDist?: boolean | undefined;
 	/** Simulated client identities to seed (worker cookies rotate over these). */
 	workerCount?: number | undefined;
+	/** Pause worker polling and the library watcher for request/background timing splits. */
+	pauseBackground?: boolean | undefined;
 }
 
 /**
@@ -24,6 +26,7 @@ export function createServerFixture(options: CreateServerFixtureOptions): Fixtur
 			withSampleMedia: options.withSampleMedia,
 			withWebDist: options.withWebDist,
 			keepServer: options.keepServer,
+			pauseBackground: options.pauseBackground,
 		});
 		if (!options.keepServer) onCleanup(() => managed.stop());
 

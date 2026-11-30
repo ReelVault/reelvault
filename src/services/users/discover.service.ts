@@ -6,6 +6,7 @@ import { assertProfileId } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { clamp } from "@/utils/math.utils";
 import { detachCatching } from "@/utils/promise.utils";
+import { queryTracingEnabled, runWithQueryScope } from "@/utils/query-scope.utils";
 import { discoverSnapshotStore } from "./discover-snapshot.store";
 import { buildDiscoverFallback, loadDiscoverGlobalData } from "./discover-view.builder";
 
@@ -81,6 +82,12 @@ class DiscoverService {
 
 	/** Same view plus a staleness bit the route exposes as `X-Discover-Stale: 1`. */
 	async getDiscoverViewWithMeta(query: DiscoverQuery, profileId?: string): Promise<DiscoverViewResult> {
+		if (!queryTracingEnabled) return await this.buildDiscoverViewResult(query, profileId);
+
+		return await runWithQueryScope("request", () => this.buildDiscoverViewResult(query, profileId));
+	}
+
+	private async buildDiscoverViewResult(query: DiscoverQuery, profileId?: string): Promise<DiscoverViewResult> {
 		assertProfileId(profileId);
 		const limit = clamp(query.limit ?? 10, 1, 50);
 		const { full, stale } = await this.loadFullView(profileId);
@@ -192,7 +199,9 @@ class DiscoverService {
 				this.refreshInFlight = null;
 			}
 		};
-		this.refreshInFlight = enqueue();
+		// Work enqueued from a request is background work: do not let it inherit the
+		// request's async scope when a benchmark is tracing statements.
+		this.refreshInFlight = queryTracingEnabled ? runWithQueryScope("background", enqueue) : enqueue();
 		detachCatching(this.refreshInFlight, (error: unknown) =>
 			this.logger.warn("Could not enqueue background Discover refresh", { err: error }),
 		);

@@ -60,6 +60,10 @@ export interface StartServerOptions {
 	withSampleMedia?: boolean | undefined;
 	/** Stage a minimal web dist (index.html + one immutable asset) and serve it. */
 	withWebDist?: boolean | undefined;
+	/** Pause worker polling and the library watcher for request/background timing splits. */
+	pauseBackground?: boolean | undefined;
+	/** Append per-statement trace records to this file (benchmark-only diagnostic). */
+	queryTraceFile?: string | undefined;
 }
 
 const DATABASE_FILE = "reelvault.sqlite";
@@ -110,7 +114,7 @@ export function serverEnv(port: number, rootDir: string, webDist?: string): Reco
 }
 
 /** Migrates the server's database and seeds the catalog and the load-test settings before the server boots. */
-function prepareDatabase(rootDir: string, rows: number): void {
+function prepareDatabase(rootDir: string, rows: number, pauseBackground: boolean): void {
 	const factory = new DatabaseFactory(join(rootDir, DATABASE_FILE));
 	try {
 		factory.migrate();
@@ -118,9 +122,22 @@ function prepareDatabase(rootDir: string, rows: number): void {
 		writeFileSync(posterPath, Buffer.from(BENCHMARK_POSTER_PNG_BASE64, "base64"));
 		seedServerCatalog(factory.sqlite, rows, posterPath);
 		seedBenchSettings(factory.sqlite);
+		if (pauseBackground) seedBackgroundPause(factory.sqlite);
 	} finally {
 		factory.shutdown();
 	}
+}
+
+/**
+ * Long-poll setting + watcher off: the request path keeps its normal behavior
+ * while periodic background SQLite work stops. Enqueues still wake the poller,
+ * so this is a timing control, not a way to drop work a request depends on.
+ */
+function seedBackgroundPause(database: Database): void {
+	const now = Math.floor(Date.now() / 1000);
+	const insert = database.prepare("INSERT OR REPLACE INTO system_settings (key, value, created_at, updated_at) VALUES (?, ?, ?, ?)");
+	insert.run("workers.scheduling.pollIntervalMs", "60000", now, now);
+	insert.run("scanning.autoWatcherEnabled", "false", now, now);
 }
 
 /** Seeds the settings a benchmark run needs; the rate limits come from the env hatches above. */
@@ -305,8 +322,9 @@ export async function startBenchmarkServer(options: StartServerOptions = {}): Pr
 	await writeFile(join(rootDir, ".gitkeep"), "");
 
 	const seedRows = options.seedRows ?? 5_000;
-	console.log(`[server] migrating and seeding ${seedRows} rows in ${rootDir}...`);
-	prepareDatabase(rootDir, seedRows);
+	const pauseBackground = options.pauseBackground ?? process.env.REELVAULT_BENCH_PAUSE_BACKGROUND === "true";
+	console.log(`[server] migrating and seeding ${seedRows} rows in ${rootDir} (background paused: ${pauseBackground})...`);
+	prepareDatabase(rootDir, seedRows, pauseBackground);
 
 	let sampleMediaPath = "";
 	if (options.withSampleMedia) {
@@ -325,10 +343,12 @@ export async function startBenchmarkServer(options: StartServerOptions = {}): Pr
 	const affinity = process.platform === "linux" ? process.env.REELVAULT_BENCH_CPU_AFFINITY?.trim() : undefined;
 	const affinityPrefix = affinity ? ["taskset", "-c", affinity] : [];
 
+	const env = serverEnv(port, rootDir, webDist);
+	if (options.queryTraceFile) env.REELVAULT_BENCH_QUERY_TRACE_FILE = options.queryTraceFile;
 	const serverProcess = spawnManagedProcess({
 		cmd: [...affinityPrefix, process.execPath, ...profileFlags, "src/index.ts"],
 		cwd: repoRoot,
-		env: serverEnv(port, rootDir, webDist),
+		env,
 		logPath: join(rootDir, "server.log"),
 	});
 

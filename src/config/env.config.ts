@@ -203,6 +203,9 @@ const envSchema = Type.Object({
 	REELVAULT_BENCH_CORES: optional(Type.Integer({ minimum: 1, maximum: 256 })),
 	REELVAULT_BENCH_SPEED_FACTOR: optional(Type.Number({ minimum: 0.01, maximum: 10 })),
 	REELVAULT_BENCH_TOTAL_MEMORY_KIB: optional(Type.Integer({ minimum: 131_072 })),
+	// Per-statement SQLite tracing for the benchmark suites; both unset in production.
+	REELVAULT_BENCH_QUERY_TRACE_MS: optional(Type.Number({ minimum: 0 })),
+	REELVAULT_BENCH_QUERY_TRACE_FILE: optional(Type.String({ minLength: 1 })),
 
 	ROOT_DIR: Type.String({ minLength: 1, default: DEFAULT_ROOT_DIR }),
 	DB_FILE_NAME: Type.String({ minLength: 1, default: "reelvault.sqlite" }),
