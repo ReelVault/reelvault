@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, lt } from "drizzle-orm";
+import { and, eq, gte, inArray, lt, min } from "drizzle-orm";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -72,6 +72,17 @@ export async function findInsightAggregates(profileId: string, since?: Date, unt
 	}
 
 	return [...groups.values()];
+}
+
+/** The profile's earliest recorded watch, or null when it has no history. */
+export async function findFirstWatchedAt(profileId: string): Promise<Date | null> {
+	const rows = await databaseFactory
+		.getClient()
+		.select({ first: min(schema.watchedHistory.watchedAt) })
+		.from(schema.watchedHistory)
+		.where(eq(schema.watchedHistory.profileId, profileId));
+
+	return rows[0]?.first ?? null;
 }
 
 /** Genres and cast of the given titles, for the insight page's breakdowns. */

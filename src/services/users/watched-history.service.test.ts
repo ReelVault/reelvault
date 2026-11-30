@@ -29,6 +29,21 @@ async function seedMovieFile(): Promise<string> {
 	return fileId;
 }
 
+/** One play of a distinct title at an exact day offset from now. */
+async function seedPlay(id: string, daysAgo: number, durationWatched: number): Promise<void> {
+	const fileId = await insertMovieMediaFile(db.client(), `/media/${id}.mkv`, id);
+	await insertWatchedHistory(db.client(), {
+		id,
+		mediaFileId: fileId,
+		profileId: "profile-1",
+		durationWatched,
+		isFullWatch: false,
+		watchedAt: new Date(Date.now() - daysAgo * 86_400_000),
+		createdAt: new Date(),
+		updatedAt: new Date(),
+	});
+}
+
 describe("WatchedHistoryService getInsights", () => {
 	test("throws UnauthorizedError when profileId is missing", async () => {
 		await expect(watchedHistoryService.getInsights("30d", undefined)).rejects.toMatchObject({
@@ -60,6 +75,48 @@ describe("WatchedHistoryService getInsights", () => {
 
 		expect(insights.dailyActivity).toHaveLength(7);
 		expect(insights.dailyActivity.every((day) => day.minutes === 0)).toBe(true);
+	});
+
+	test("all-time totals include plays older than a year that one-year totals omit", async () => {
+		await seedPlay("old-800d", 800, 600);
+		await seedPlay("old-500d", 500, 1200);
+		await seedPlay("recent-10d", 10, 900);
+
+		const all = await watchedHistoryService.getInsights("all", "profile-1");
+		const year = await watchedHistoryService.getInsights("1y", "profile-1");
+
+		expect(all.totalMinutes).toBe(45);
+		expect(year.totalMinutes).toBe(15);
+	});
+
+	test("all-time insights have no previous period to compare against", async () => {
+		await seedPlay("old-800d", 800, 600);
+
+		const insights = await watchedHistoryService.getInsights("all", "profile-1");
+
+		expect(insights.previousPeriodMinutes).toBe(null);
+		expect(insights.dailyActivity).toHaveLength(30);
+	});
+
+	test("all-time daily average divides by the profile's first play, not a fixed year", async () => {
+		for (let index = 0; index < 10; index++) {
+			await seedPlay(`average-${index}`, 29 - index, 3600);
+		}
+
+		const insights = await watchedHistoryService.getInsights("all", "profile-1");
+
+		expect(insights.totalMinutes).toBe(600);
+		expect(insights.dailyAverageMinutes).toBe(20);
+	});
+
+	test("a monthly range still compares against the preceding month", async () => {
+		await seedPlay("previous-40d", 40, 600);
+		await seedPlay("current-10d", 10, 900);
+
+		const insights = await watchedHistoryService.getInsights("30d", "profile-1");
+
+		expect(insights.totalMinutes).toBe(15);
+		expect(insights.previousPeriodMinutes).toBe(10);
 	});
 });
 

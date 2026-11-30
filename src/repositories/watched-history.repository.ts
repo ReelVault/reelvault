@@ -10,7 +10,7 @@ import {
 	recordPlays,
 	recordViewing,
 } from "./watched-history/history.repository";
-import { findInsightAggregates, findInsightRelations } from "./watched-history/insights.reader";
+import { findFirstWatchedAt, findInsightAggregates, findInsightRelations } from "./watched-history/insights.reader";
 import { findWatchedPage } from "./watched-history/listing.reader";
 import { findViewingsForTitle } from "./watched-history/title-history.reader";
 
@@ -21,6 +21,7 @@ export const watchedHistoryRepository = {
 	/** Aggregated per (metadata, local day, hour) insight rows; see {@link findInsightAggregates}. */
 	findInsightAggregates,
 	findInsightRelations,
+	findFirstWatchedAt,
 	findTopWatchedMedia,
 	findTopPlayedMedia,
 	findGlobalAnalytics,

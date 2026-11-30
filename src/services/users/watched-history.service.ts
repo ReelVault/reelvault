@@ -28,6 +28,8 @@ import { runSafely } from "@/utils/safe-execute.utils";
 import { clearProfileInsights, invalidateProfileCaches, profileInsightsCache, wrappedInsightsCache } from "./cache-invalidation.cache";
 
 const RANGE_DAYS: Record<InsightsRange, number> = { "7d": 7, "30d": 30, "90d": 90, "1y": 365, all: 365 };
+/** All-time totals cover every play, but the chart shows only the most recent month. */
+const ALL_TIME_CHART_DAYS = 30;
 
 /** Titles listed in the wrapped view. */
 const WRAPPED_TOP_LIMIT = 5;
@@ -96,18 +98,30 @@ export const watchedHistoryService = {
 		return await profileInsightsCache.getOrSet(cacheKey, async () => {
 			const now = new Date();
 			const days = RANGE_DAYS[range];
-			const since = new Date(now.getTime() - days * DAY);
+			const isAllTime = range === "all";
+			let since = new Date(now.getTime() - days * DAY);
 			const previousSince = new Date(since.getTime() - days * DAY);
+
+			if (isAllTime) {
+				// All time starts at the profile's first play; without history the epoch is the only bound.
+				const firstWatchedAt = await watchedHistoryRepository.findFirstWatchedAt(profileId);
+				since = firstWatchedAt ?? new Date(0);
+			}
 
 			const [currentRows, previousRows, topMoviesRaw, topShowsRaw] = await Promise.all([
 				watchedHistoryRepository.findInsightAggregates(profileId, since, now),
-				watchedHistoryRepository.findInsightAggregates(profileId, previousSince, since),
+				isAllTime ? Promise.resolve([]) : watchedHistoryRepository.findInsightAggregates(profileId, previousSince, since),
 				watchedHistoryRepository.findTopWatchedMedia({ profileId, since, limit: 10, mediaType: "movie" }),
 				watchedHistoryRepository.findTopWatchedMedia({ profileId, since, limit: 10, mediaType: "tv_show" }),
 			]);
 
 			const totalMinutes = sumMinutes(currentRows);
-			const previousPeriodMinutes = sumMinutes(previousRows);
+			// An all-time total has no earlier window to compare against.
+			const previousPeriodMinutes = isAllTime ? null : sumMinutes(previousRows);
+			let spanDays = days;
+			if (isAllTime) {
+				spanDays = Math.max(1, Math.ceil((now.getTime() - since.getTime()) / DAY));
+			}
 
 			let longestSessionSeconds = 0;
 			let completedCount = 0;
@@ -132,7 +146,7 @@ export const watchedHistoryService = {
 				range,
 				totalMinutes,
 				previousPeriodMinutes,
-				dailyAverageMinutes: Math.round(totalMinutes / Math.max(1, days)),
+				dailyAverageMinutes: Math.round(totalMinutes / Math.max(1, spanDays)),
 				titlesWatched: metadataMinutes.size,
 				completedTitlesCount: completedCount,
 				longestSessionMinutes: toWatchedMinutes(longestSessionSeconds),
@@ -144,7 +158,7 @@ export const watchedHistoryService = {
 				hourlyHeatmap: buildHourlyHeatmap(
 					currentRows.map((row) => ({ dayOfWeek: row.dayOfWeek, hour: row.hour, minutes: toWatchedMinutes(row.durationSum) })),
 				),
-				dailyActivity: activityByDay(currentRows, days, now),
+				dailyActivity: activityByDay(currentRows, isAllTime ? ALL_TIME_CHART_DAYS : days, now),
 			};
 		});
 	},
