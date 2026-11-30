@@ -1,6 +1,7 @@
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { workerJobRepository } from "@/repositories/worker.repository";
+import { terminalizePendingForUnregisteredWorker } from "@/repositories/worker-jobs/maintenance.writer";
 import type { ClaimNextInput } from "@/repositories/worker-jobs/shared.types";
 import { createLogger } from "@/utils/logger.utils";
 import { detach } from "@/utils/promise.utils";
@@ -8,6 +9,15 @@ import { getWorkerRuntime } from "./worker.runtime";
 
 /** Upper bound for the idle-poll backoff (see scheduleNextPoll). */
 const IDLE_BACKOFF_CAP_MS = 15_000;
+
+/**
+ * A worker id can be briefly absent while a plugin reloads, and the explicit
+ * `unregisterWorker` path already cancels its pending jobs as the fast path.
+ * Only jobs still pending after a full grace window are truly orphaned. Each
+ * id is then handled once per process: a long-lived poll loop must neither
+ * rewrite those rows again nor repeat the warning on every tick.
+ */
+const UNREGISTERED_WORKER_GRACE_MS = 30_000;
 
 export class WorkerPollingService {
 	readonly serviceName = "WorkerPollingService";
@@ -27,6 +37,10 @@ export class WorkerPollingService {
 	private emptyPolls = 0;
 	/** Set when work arrives while a poll is already running, so it is not lost to the in-flight guard. */
 	private pollAgain = false;
+	/** First tick at which each unknown worker id was seen, for the grace window. */
+	private readonly unregisteredSeenAt = new Map<string, number>();
+	/** Unknown worker ids already terminalized in this process — never write or warn twice. */
+	private readonly terminalizedUnregistered = new Set<string>();
 
 	setRunnerId(runnerId: string): void {
 		this.runnerId = runnerId;
@@ -169,6 +183,26 @@ export class WorkerPollingService {
 		return this.isRunning;
 	}
 
+	/** Terminalizes an orphaned worker's pending jobs once, after it stayed unknown for the grace window. */
+	private async handleUnregisteredWorker(workerId: string, now: Date): Promise<void> {
+		if (this.terminalizedUnregistered.has(workerId)) return;
+
+		let firstSeenAt = this.unregisteredSeenAt.get(workerId);
+		if (firstSeenAt === undefined) {
+			firstSeenAt = now.getTime();
+			this.unregisteredSeenAt.set(workerId, firstSeenAt);
+		}
+		if (now.getTime() - firstSeenAt < UNREGISTERED_WORKER_GRACE_MS) return;
+
+		this.terminalizedUnregistered.add(workerId);
+		try {
+			const failed = await terminalizePendingForUnregisteredWorker(workerId);
+			this.logger.warn("Pending jobs of an unregistered worker were failed", { workerId, failed });
+		} catch (error) {
+			this.logger.error("Could not terminalize pending jobs of an unregistered worker", error, { workerId });
+		}
+	}
+
 	/** Claims every eligible worker in one write transaction, then starts the claimed jobs. */
 	private async claimAll(input: {
 		workerIds: string[];
@@ -184,12 +218,12 @@ export class WorkerPollingService {
 		for (const workerId of workerIds) {
 			const definition = runtime.registry.get(workerId);
 			if (!definition) {
-				// Jobs for an unregistered worker (plugin removed/renamed) would
-				// otherwise sit pending forever, re-detected on every poll tick.
-				this.logger.warn("Pending jobs reference an unregistered worker — skipped", { workerId });
+				await this.handleUnregisteredWorker(workerId, now);
 
 				continue;
 			}
+			// A worker that came back must get a fresh grace window if it disappears again.
+			this.unregisteredSeenAt.delete(workerId);
 
 			const effectiveConcurrency = definition.concurrency ?? serverConfig.workers.scheduling.defaultConcurrency;
 			const freeSlots = Math.min(effectiveConcurrency - runtime.pool.runningCountFor(workerId), remainingSlots);

@@ -138,7 +138,8 @@ describe("WorkerPollingService.poll", () => {
 		expect((await jobRow("job-live"))?.status).toBe("running");
 	});
 
-	test("skips workers with no free slots and unregistered workers, leaving their jobs pending", async () => {
+	test("skips workers with no free slots and leaves an unregistered worker's job pending during the grace window", async () => {
+		setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
 		runningCounts.set("w-poll", 2); // at its concurrency of 2, so no free slots
 		await insertJob("job-busy", "w-poll");
 		await insertJob("job-unknown", "w-unknown");
@@ -148,6 +149,7 @@ describe("WorkerPollingService.poll", () => {
 		expect(started).toEqual([]);
 		expect((await jobRow("job-busy"))?.status).toBe("pending");
 		expect((await jobRow("job-unknown"))?.status).toBe("pending");
+		expect((await jobRow("job-unknown"))?.result).toBeNull();
 	});
 
 	test("stops claiming once the global pool fills up mid-poll", async () => {
@@ -163,6 +165,69 @@ describe("WorkerPollingService.poll", () => {
 		expect(started).toHaveLength(1);
 		const pending = [await jobRow("job-a1"), await jobRow("job-a2"), await jobRow("job-b1")].filter((row) => row?.status === "pending");
 		expect(pending).toHaveLength(2);
+	});
+});
+
+describe("WorkerPollingService unregistered workers", () => {
+	test("fails a long-unregistered worker's jobs once with a stable code and synced operation counters", async () => {
+		setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+		await db.client().insert(schema.workerOperations).values({
+			id: "op-unknown",
+			type: "test",
+			status: "pending",
+			totalItems: 1,
+			pendingItems: 1,
+		});
+		await insertJob("job-op", "w-unknown", { operationId: "op-unknown", attempts: 2 });
+		await insertJob("job-solo", "w-unknown", { attempts: 1 });
+		const polling = new WorkerPollingService();
+		let warnings = 0;
+		activeStubs.push(
+			stubMethod(polling.logger, "warn", () => {
+				warnings++;
+			}),
+		);
+		polling.start();
+		try {
+			await polling.poll();
+			setSystemTime(new Date("2026-01-01T00:00:31.000Z"));
+			await polling.poll();
+
+			expect((await jobRow("job-op"))?.status).toBe("failed");
+			expect(JSON.parse((await jobRow("job-op"))?.result ?? "null")).toMatchObject({
+				code: "worker.unregistered",
+				jobId: "job-op",
+				jobType: "w-unknown",
+				attempts: 2,
+				labelKey: "worker.unregistered",
+			});
+			expect((await jobRow("job-solo"))?.status).toBe("failed");
+			expect(JSON.parse((await jobRow("job-solo"))?.result ?? "null")).toMatchObject({
+				code: "worker.unregistered",
+				jobId: "job-solo",
+				attempts: 1,
+			});
+			const [operation] = await db.client().select().from(schema.workerOperations).where(eq(schema.workerOperations.id, "op-unknown"));
+			expect(operation).toMatchObject({
+				status: "failed",
+				pendingItems: 0,
+				failedItems: 1,
+				runningItems: 0,
+				completedItems: 0,
+				progressPercent: 100,
+				completedAt: new Date("2026-01-01T00:00:31.000Z"),
+			});
+			expect(warnings).toBe(1);
+
+			await insertJob("job-late", "w-unknown");
+			setSystemTime(new Date("2026-01-01T00:01:02.000Z"));
+			await polling.poll();
+
+			expect((await jobRow("job-late"))?.status).toBe("pending");
+			expect(warnings).toBe(1);
+		} finally {
+			await polling.stop();
+		}
 	});
 });
 

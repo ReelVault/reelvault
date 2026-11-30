@@ -1,13 +1,92 @@
 import { and, count, eq, inArray, isNull, min, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { buildCompletedAtCase, buildProgressPercentCase, buildStatusCase } from "@/repositories/worker-operation/sql.builder";
 import type { MemoryCache } from "@/utils/memory.cache";
 import {
+	applyOperationCounts,
 	items,
+	operations,
+	RELEASE_CLAIM,
 	type TerminalRowsPurgeOptions,
 	terminalStandaloneJobsWhere,
+	toOperationCounts,
 	type WorkerItemStats,
 	type WorkerItemStatus,
 } from "./shared.types";
+
+const UNREGISTERED_WORKER_CODE = "worker.unregistered";
+
+/**
+ * Moves pending items of an operation to failed. `markJobFinished` decrements
+ * running items, but these rows never claimed a slot: the pending counter is
+ * the one that must fall. Status, progress and completion mirror its terminal
+ * transitions so an operation whose last job was orphaned also closes.
+ */
+async function markPendingJobsFailed(operationId: string, now: Date, tx: DatabaseTransaction, amount: number): Promise<void> {
+	const newFailed = sql`${operations.failedItems} + ${amount}`;
+	const newFinished = sql`(${operations.completedItems} + ${newFailed} + ${operations.cancelledItems})`;
+
+	await tx
+		.update(operations)
+		.set({
+			pendingItems: sql`MAX(${operations.pendingItems} - ${amount}, 0)`,
+			failedItems: newFailed,
+			progressPercent: buildProgressPercentCase(operations.runningItems, newFinished),
+			status: buildStatusCase(
+				operations.runningItems,
+				sql`WHEN ${newFinished} >= ${operations.totalItems} AND ${operations.runningItems} = 0 THEN
+					CASE
+						WHEN ${operations.cancelRequested} OR ${operations.cancelledItems} > 0 THEN 'cancelled'
+						WHEN ${newFailed} > 0 THEN 'failed'
+						ELSE 'completed'
+					END
+				WHEN ${operations.runningItems} = 0 AND ${operations.totalItems} - ${newFinished} > 0 THEN 'pending'`,
+			),
+			completedAt: buildCompletedAtCase(operations.runningItems, newFinished, now),
+			updatedAt: now,
+		})
+		.where(eq(operations.id, operationId));
+}
+
+/**
+ * Terminalizes the pending jobs of a worker whose definition was removed
+ * without an explicit unregisterWorker call (an orphan from a previous boot).
+ * The failure details and every operation counter move in one transaction, so
+ * a crash cannot leave jobs failed with stale operation totals.
+ */
+export async function terminalizePendingForUnregisteredWorker(workerId: string): Promise<number> {
+	const now = new Date();
+
+	return await databaseFactory.transaction(async (tx) => {
+		// Drizzle cannot build a per-row JSON value from row columns. SQLite
+		// composes the details from each job's own id and attempts inside the
+		// same guarded UPDATE, rather than issuing one statement per job.
+		const failed = await tx
+			.update(items)
+			.set({
+				status: "failed",
+				error: "Pending job of an unregistered worker",
+				result: sql`json_object(
+					'code', ${UNREGISTERED_WORKER_CODE},
+					'params', json_object(),
+					'jobType', ${items.workerId},
+					'jobId', ${items.id},
+					'attempts', ${items.attempts},
+					'labelKey', ${UNREGISTERED_WORKER_CODE}
+				)`,
+				...RELEASE_CLAIM,
+				completedAt: now,
+				updatedAt: now,
+			})
+			.where(and(eq(items.workerId, workerId), eq(items.status, "pending")))
+			.returning({ id: items.id, operationId: items.operationId });
+
+		await applyOperationCounts(toOperationCounts(failed), (operationId, amount) => markPendingJobsFailed(operationId, now, tx, amount));
+
+		return failed.length;
+	});
+}
 
 export async function getStats(cache: MemoryCache<WorkerItemStats[]>): Promise<WorkerItemStats[]> {
 	return await cache.getOrSet("all", async () => {
