@@ -55,6 +55,12 @@ export const SYSTEM_SETTINGS_DEFINITIONS = defineSettings(
 	// Audit rows carry JSON snapshots and previously grew unbounded; the daily
 	// cleanup prunes rows older than this. 0 = keep everything.
 	creator.number("system.database.auditRetentionDays", 0, 3650, 180),
+	// Notifications are user-visible and can pile up in a busy installation; the
+	// daily cleanup prunes rows older than this. 0 = keep everything.
+	creator.number("system.database.notificationRetentionDays", 0, 3650, 180),
+	// Update history records install and rollback runs; the daily cleanup prunes
+	// runs older than this. 0 = keep everything.
+	creator.number("system.database.updateHistoryRetentionDays", 0, 3650, 180),
 	creator.number("system.database.backupRetentionCount", 1, 100, 7),
 	creator.boolean("system.database.backupUploadEnabled", false),
 	// Offsite backup targets as JSON; the backup-targets service owns validation and secret redaction.

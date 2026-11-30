@@ -59,6 +59,12 @@ export const platformConfig = {
 		get auditRetentionDays() {
 			return systemSettingsStore.get("system.database.auditRetentionDays");
 		},
+		get notificationRetentionDays() {
+			return systemSettingsStore.get("system.database.notificationRetentionDays");
+		},
+		get updateHistoryRetentionDays() {
+			return systemSettingsStore.get("system.database.updateHistoryRetentionDays");
+		},
 		get backupRetentionCount() {
 			return systemSettingsStore.get("system.database.backupRetentionCount");
 		},

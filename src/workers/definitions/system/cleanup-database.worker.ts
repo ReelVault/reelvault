@@ -3,7 +3,9 @@ import { daysAgo, MINUTE } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { adminAuditRepository } from "@/repositories/admin-audit.repository";
 import { interruptedPlaybackSessionRepository } from "@/repositories/interrupted-playback-session.repository";
+import { notificationsRepository } from "@/repositories/notifications.repository";
 import { sessionsRepository } from "@/repositories/sessions.repository";
+import { updateHistoryRepository } from "@/repositories/update-history.repository";
 import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
 import { playbackEventsService } from "@/services/playback/playback-events.service";
 import { workerOperationsService } from "@/workers/core/worker-operations.service";
@@ -42,6 +44,19 @@ export const cleanupDatabaseWorker = defineMaintenanceWorker({
 			prunedAuditCount = await adminAuditRepository.pruneOlderThan(daysAgo(auditRetentionDays));
 		}
 
+		// Both sweeps prune in bounded batches and yield between them; 0 keeps all rows.
+		let prunedNotificationsCount = 0;
+		const notificationRetentionDays = serverConfig.database.notificationRetentionDays;
+		if (notificationRetentionDays > 0) {
+			prunedNotificationsCount = await notificationsRepository.pruneOlderThan(daysAgo(notificationRetentionDays));
+		}
+
+		let prunedUpdateHistoryCount = 0;
+		const updateHistoryRetentionDays = serverConfig.database.updateHistoryRetentionDays;
+		if (updateHistoryRetentionDays > 0) {
+			prunedUpdateHistoryCount = await updateHistoryRepository.pruneOlderThan(daysAgo(updateHistoryRetentionDays));
+		}
+
 		// Keep planner statistics fresh: stale stats made the paginated browse and
 		// worker-claim queries pick a type index + TEMP B-TREE sort instead of the
 		// composite indexes, degrading with catalog/backlog size. Both run table by
@@ -58,6 +73,8 @@ export const cleanupDatabaseWorker = defineMaintenanceWorker({
 			prunedHistoryCount,
 			prunedAuditCount,
 			prunedPlaybackEventsCount,
+			prunedNotificationsCount,
+			prunedUpdateHistoryCount,
 		};
 	},
 });

@@ -46,4 +46,24 @@ describe("UpdateHistoryRepository", () => {
 		const secondPage = await updateHistoryRepository.findPage({ limit: 2, offset: 2 });
 		expect(secondPage.data.map((run) => run.startedAt.toISOString())).toEqual(["2026-10-01T00:00:00.000Z"]);
 	});
+
+	test("prunes only runs older than the cutoff in bounded batches", async () => {
+		for (const day of [1, 2, 3, 4, 5]) {
+			await updateHistoryRepository.insert(
+				{ action: "install", target: "server", fromVersion: "1.0.0", toVersion: "1.1.0", actorUserId: null },
+				new Date(`2026-10-0${day}T00:00:00Z`),
+			);
+		}
+		await updateHistoryRepository.insert(
+			{ action: "install", target: "server", fromVersion: "1.9.0", toVersion: "2.0.0", actorUserId: null },
+			new Date("2026-10-10T00:00:00Z"),
+		);
+
+		const deleted = await updateHistoryRepository.pruneOlderThan(new Date("2026-10-06T00:00:00Z"), 2);
+
+		expect(deleted).toBe(5);
+		const page = await updateHistoryRepository.findPage({ limit: 10, offset: 0 });
+		expect(page.total).toBe(1);
+		expect(page.data.map((run) => run.toVersion)).toEqual(["2.0.0"]);
+	});
 });

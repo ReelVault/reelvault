@@ -222,6 +222,26 @@ describe("systemSettingsService export and import", () => {
 
 		expect(await systemSettingsRepository.list()).toEqual([]);
 	});
+
+	test("export includes retention settings and import applies their values", async () => {
+		const exported = await systemSettingsService.exportSettings();
+		expect(exported.settings).toMatchObject({
+			"system.database.notificationRetentionDays": 180,
+			"system.database.updateHistoryRetentionDays": 180,
+		});
+
+		await systemSettingsService.importSettings({
+			format: "reelvault.settings",
+			formatVersion: 1,
+			settings: {
+				"system.database.notificationRetentionDays": 30,
+				"system.database.updateHistoryRetentionDays": 45,
+			},
+		});
+
+		expect(systemSettingsStore.get("system.database.notificationRetentionDays")).toBe(30);
+		expect(systemSettingsStore.get("system.database.updateHistoryRetentionDays")).toBe(45);
+	});
 });
 
 describe("systemSettingsService change tracking", () => {

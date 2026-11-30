@@ -1,4 +1,5 @@
-import { and, desc, eq, gte, inArray, isNotNull, isNull, notInArray, or, type SQL, sql } from "drizzle-orm";
+import { sleep } from "bun";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, notInArray, or, type SQL, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -9,6 +10,9 @@ import { DomainError } from "@/utils/domain.errors";
 const notifications = defineTableAccess("notifications", {
 	primaryKeyColumn: "id",
 });
+
+/** Rows removed per DELETE during a retention sweep — bounded so one write never grows without limit. */
+const PRUNE_BATCH_SIZE = 500;
 
 /** Leaves out the notification types a profile has muted; no muted types means no condition at all. */
 function excludedTypesWhere(excludedTypes: readonly string[]): SQL | undefined {
@@ -244,6 +248,41 @@ const overrides = {
 	/** Deletes the given notifications of one recipient; ids that belong to someone else are left alone. */
 	async deleteBatchForRecipient(ids: string[], userId: string, profileId?: string): Promise<number> {
 		return await deleteBatch(ids, recipientWhere(userId, profileId));
+	},
+
+	/**
+	 * Deletes notifications older than `cutoff` in bounded batches. Each batch is
+	 * read, deleted, then the loop yields so a long sweep cannot starve HTTP.
+	 */
+	async pruneOlderThan(cutoff: Date, batchSize = PRUNE_BATCH_SIZE): Promise<number> {
+		let deleted = 0;
+		for (;;) {
+			const batch = await databaseFactory
+				.getClient()
+				.select({ id: notifications.table.id })
+				.from(notifications.table)
+				.where(lt(notifications.table.createdAt, cutoff))
+				.orderBy(asc(notifications.table.createdAt), asc(notifications.table.id))
+				.limit(batchSize);
+			if (batch.length === 0) break;
+
+			const result = await databaseFactory
+				.getClient()
+				.delete(notifications.table)
+				.where(
+					inArray(
+						notifications.table.id,
+						batch.map((row) => row.id),
+					),
+				);
+			deleted += result.changes;
+			if (result.changes === 0) break;
+
+			// Hand the event loop back between batches so requests are not starved.
+			await sleep(0);
+		}
+
+		return deleted;
 	},
 };
 
