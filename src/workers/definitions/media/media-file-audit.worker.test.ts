@@ -19,6 +19,7 @@ import { useTimeZone } from "../../../../tests/helpers/time-zone.helper";
 import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../../tests/helpers/worker-runtime.helper";
 import {
 	auditMediaFileTask,
+	enqueueMediaFileAuditReport,
 	type MediaFileAuditReportData,
 	mediaFileAuditReportWorker,
 	mediaFileAuditWorker,
@@ -80,9 +81,9 @@ async function insertBulkFiles(count: number, fileName = "Movie.2020.mkv"): Prom
 		.then((rows) => rows.map((row) => row.id));
 }
 
-async function markAuditCompleted(completedAt: Date): Promise<void> {
+async function markAuditCompleted(completedAt: Date, status: "completed" | "failed" = "completed"): Promise<void> {
 	await workerSchedulesRepository.updateExecution(mediaFileAuditReportWorker.id, {
-		status: "completed",
+		status,
 		completedAt,
 		durationMs: 1,
 	});
@@ -173,20 +174,58 @@ describe("media file audit task", () => {
 		expect(await auditJobs(operationId)).toEqual([]);
 	});
 
-	test("a forced audit still runs on an unchanged catalog", async () => {
+	test("converts revision failures to domain errors", async () => {
+		activeStubs.push(stubMethod(mediaRepository, "getCatalogAuditRevision", () => Promise.reject(new Error("database unavailable"))));
+
+		await expect(scanMediaMatchAuditTask({})).rejects.toMatchObject({ code: "media.audit_scan_failed" });
+	});
+});
+
+describe("media match audit scan scheduling", () => {
+	test("a forced audit still scans the whole catalog when it is unchanged", async () => {
 		await insertBulkFiles(3);
 		await markAuditCompleted(new Date(Date.now() + 60_000));
 		const operationId = "operation-forced";
 		await workerOperationRepository.create({ id: operationId, type: mediaMatchAuditScanWorker.id });
 
 		await expect(scanMediaMatchAuditTask({ force: true }, { operationId })).resolves.toEqual({ requested: 1, queued: 1, skipped: false });
+		const queued = await auditJobs(operationId);
+		expect(queued.map((job) => job.workerId)).toEqual(["media-files-audit"]);
+		const sinceSeconds: number | null = JSON.parse(queued[0]?.data ?? "{}").changedSinceSeconds;
+		expect(sinceSeconds).toBeNull();
+
+		const report = await mediaFileAuditReportWorker.handler(reportHandlerContext({ changedSinceSeconds: sinceSeconds }));
+		expect(report.totalFilesChecked).toBe(3);
+	});
+
+	test("a failed prior audit does not suppress the next scheduled scan", async () => {
+		await insertBulkFiles(3);
+		await markAuditCompleted(new Date(Date.now() + 60_000), "failed");
+		const operationId = "operation-after-failure";
+		await workerOperationRepository.create({ id: operationId, type: mediaMatchAuditScanWorker.id });
+
+		await expect(scanMediaMatchAuditTask({}, { operationId })).resolves.toEqual({ requested: 1, queued: 1, skipped: false });
 		expect((await auditJobs(operationId)).map((job) => job.workerId)).toEqual(["media-files-audit"]);
 	});
 
-	test("converts revision failures to domain errors", async () => {
-		activeStubs.push(stubMethod(mediaRepository, "getCatalogAuditRevision", () => Promise.reject(new Error("database unavailable"))));
+	test("a full audit does not fold into a pending incremental report", async () => {
+		await insertBulkFiles(2);
+		await markAuditCompleted(new Date(Date.now() - 60_000));
+		const incrementalOp = "operation-incremental-pending";
+		await workerOperationRepository.create({ id: incrementalOp, type: mediaMatchAuditScanWorker.id });
 
-		await expect(scanMediaMatchAuditTask({})).rejects.toMatchObject({ code: "media.audit_scan_failed" });
+		await expect(scanMediaMatchAuditTask({}, { operationId: incrementalOp })).resolves.toEqual({
+			requested: 1,
+			queued: 1,
+			skipped: false,
+		});
+
+		const fullOp = "operation-full-request";
+		await workerOperationRepository.create({ id: fullOp, type: mediaFileAuditReportWorker.id });
+		const enqueued = await enqueueMediaFileAuditReport({ operationId: fullOp });
+
+		expect(enqueued.operationId).toBe(fullOp);
+		expect((await auditJobs(fullOp)).map((job) => job.workerId)).toEqual(["media-files-audit"]);
 	});
 });
 

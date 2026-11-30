@@ -71,8 +71,11 @@ export const mediaFileAuditReportWorker = createWorkerDefinition<MediaFileAuditR
 	},
 );
 
-const mediaFileAuditReportEnqueue = defineWorkerEnqueue<MediaFileAuditReportData>(mediaFileAuditReportWorker.id, () => ({
-	dedupeKey: "media-files-audit:all",
+const mediaFileAuditReportEnqueue = defineWorkerEnqueue<MediaFileAuditReportData>(mediaFileAuditReportWorker.id, (data) => ({
+	// An incremental pass is not equivalent to a full sweep: a manual request
+	// must not fold into a narrow "since" job and receive a partial report.
+	dedupeKey:
+		data.changedSinceSeconds === null || data.changedSinceSeconds === undefined ? "media-files-audit:all" : "media-files-audit:incremental",
 	reference: { type: "media-files", id: "all" },
 }));
 
@@ -120,13 +123,19 @@ export function scanMediaMatchAuditTask(
 		async () => {
 			context.signal?.throwIfAborted();
 
-			const lastCompletedAt = (await workerSchedulesRepository.getSchedule(mediaFileAuditReportWorker.id))?.lastCompletedAt ?? null;
+			const schedule = await workerSchedulesRepository.getSchedule(mediaFileAuditReportWorker.id);
+			// A failed or cancelled run stamps `last_completed_at` too. Only a
+			// successful audit may suppress the next scan.
+			const lastCompletedAt = schedule?.lastStatus === "completed" ? (schedule.lastCompletedAt ?? null) : null;
 			if (!(data.force || (await catalogChangedSinceAudit(lastCompletedAt)))) {
 				context.logger?.info("Media match audit skipped — catalog unchanged since the last completed audit");
 				return { requested: 0, queued: 0, skipped: true };
 			}
 
-			const changedSinceSeconds = lastCompletedAt ? Math.floor(lastCompletedAt.getTime() / 1000) : null;
+			// A forced run must re-audit the whole catalog, including when nothing
+			// changed since the last audit — a narrow `since` would scan zero rows.
+			let changedSinceSeconds: number | null = null;
+			if (!data.force && lastCompletedAt) changedSinceSeconds = Math.floor(lastCompletedAt.getTime() / 1000);
 			await enqueueMediaFileAuditReport({ operationId: context.operationId }, { changedSinceSeconds });
 
 			return { requested: 1, queued: 1, skipped: false };
