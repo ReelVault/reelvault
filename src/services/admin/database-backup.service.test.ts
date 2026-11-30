@@ -1,11 +1,12 @@
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { readFile, stat, utimes, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { SERVER_VERSION } from "@/config/version.constants";
+import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { backupManifestPath, readBackupManifestSummary } from "./backup-manifest.utils";
@@ -13,7 +14,13 @@ import { databaseBackupService } from "./database-backup.service";
 
 const BACKUP_NAME_PATTERN = /^reelvault_backup_.+\.sqlite$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
-const RELEASE_TAG_PATTERN = /_release$/;
+
+/** Migration folder tags shipped with this server, read from the filesystem rather than the manifest under test. */
+function shippedTags(): string[] {
+	return readdirSync(MIGRATIONS_DIR, { withFileTypes: true })
+		.filter((entry) => entry.isDirectory())
+		.map((entry) => entry.name);
+}
 
 const requireModule = createRequire(import.meta.url);
 const realHashBackupFile = (requireModule("@/services/admin/backup-file-hash.utils") as typeof import("./backup-file-hash.utils"))
@@ -69,7 +76,7 @@ describe("DatabaseBackupService", () => {
 				serverVersion: SERVER_VERSION,
 			});
 			expect(manifest.sha256).toMatch(SHA256_PATTERN);
-			expect(manifest.schemaVersion).toMatch(RELEASE_TAG_PATTERN);
+			expect(shippedTags()).toContain(manifest.schemaVersion ?? "");
 			expect((await databaseBackupService.listBackups()).find((item) => item.fileName === backup.fileName)?.manifestStatus).toBe("valid");
 		} finally {
 			await databaseBackupService.deleteBackup(backup.fileName);

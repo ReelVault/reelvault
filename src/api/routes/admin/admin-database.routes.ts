@@ -165,6 +165,7 @@ export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 			const result = await databaseRestoreService.restore(body.fileName, env.ROOT_DIR, env.DB_FILE_NAME, process.cwd(), {
 				force: body.force,
 				pathRemap: body.pathRemap,
+				signal: request.signal,
 			});
 			recordAuditSafe(
 				{

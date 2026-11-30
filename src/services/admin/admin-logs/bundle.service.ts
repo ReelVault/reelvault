@@ -2,11 +2,13 @@ import { archiveTimestamp, LOG_ARCHIVE_MAX_BYTES, toOwnedBytes } from "@/service
 import { MIB } from "@/utils/bytes.utils";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { getLogFileDownloadContent, listLogFiles } from "./files.service";
+import { zipLogEntries } from "./log-bundle.runner";
 
 /**
  * Every log file (current, rotated and the debug log) in one zip for support
  * requests. Admin-triggered and rate-limited. The bundle is capped and the
- * request signal is observed, so a client disconnect stops the reads.
+ * request signal is observed, so a client disconnect stops the reads and the
+ * off-thread compression.
  */
 export async function getLogBundle(signal?: AbortSignal): Promise<{ data: Uint8Array<ArrayBuffer>; filename: string }> {
 	const files = await listLogFiles();
@@ -35,9 +37,7 @@ export async function getLogBundle(signal?: AbortSignal): Promise<{ data: Uint8A
 	}
 
 	const timestamp = archiveTimestamp(new Date());
-	// Loaded on the first bundle download, not at boot.
-	const { zipSync } = await import("fflate");
-	const data = toOwnedBytes(zipSync(entries, { level: 3 }));
+	const data = toOwnedBytes(await zipLogEntries(entries, signal));
 
 	return { data, filename: `reelvault-logs-${timestamp}.zip` };
 }

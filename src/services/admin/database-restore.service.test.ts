@@ -1,8 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
 import { backupManifestPath } from "@/services/admin/backup-manifest.utils";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
 import { removeTree } from "@/utils/directory.utils";
@@ -104,5 +106,32 @@ describe("DatabaseRestoreService.restore", () => {
 		const fileName = await validBackup();
 
 		expect(await restore(fileName)).toMatchObject({ success: true, manifestStatus: "valid", restoredFrom: fileName });
+	});
+
+	test("an abort while staging leaves the live database untouched and removes the staged copy", async () => {
+		const fileName = await validBackup();
+		restoreRoot = await mkdtemp(join(tmpdir(), "rv-restore-abort-"));
+		const dbPath = join(restoreRoot, "reelvault.sqlite");
+		await writeFile(dbPath, "live-database-bytes");
+		const before = await readFile(dbPath);
+		const controller = new AbortController();
+		stubs.push(
+			stubMethod(databaseMaintenanceRepository, "applyPathRemaps", () => {
+				controller.abort();
+
+				return { libraryPaths: 0, mediaFiles: 0 };
+			}),
+		);
+		const service = new DatabaseRestoreService();
+
+		await expect(
+			service.restore(fileName, restoreRoot, "reelvault.sqlite", process.cwd(), {
+				pathRemap: [{ from: "/old", to: "/new" }],
+				signal: controller.signal,
+			}),
+		).rejects.toMatchObject({ name: "CancellationError" });
+
+		expect(await readFile(dbPath)).toEqual(before);
+		expect(existsSync(`${dbPath}.restore`)).toBe(false);
 	});
 });

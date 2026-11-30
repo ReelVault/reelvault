@@ -9,6 +9,7 @@ import { databaseBackupService } from "@/services/admin/database-backup.service"
 import { databaseMaintenanceService } from "@/services/admin/database-maintenance.service";
 import { detachedSpawn } from "@/services/updates/install/restart.scheduler";
 import { requestApplicationRestart } from "@/system/shutdown.service";
+import { throwIfAborted } from "@/utils/cancellation.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
@@ -21,6 +22,8 @@ export interface RestoreOptions {
 	force?: boolean | undefined;
 	/** Explicit old-root → new-root mapping, applied to the staged copy only. */
 	pathRemap?: readonly LibraryPathMapping[] | undefined;
+	/** Caller cancellation; checked only before the swap/restart is scheduled. */
+	signal?: AbortSignal | undefined;
 }
 
 export interface RestorePreview {
@@ -135,9 +138,12 @@ export class DatabaseRestoreService {
 		cwd: string,
 		options: RestoreOptions = {},
 	): Promise<AdminDatabaseRestoreWithManifest> {
+		const { signal } = options;
 		return await runSafely(this, "restore", async () => {
+			throwIfAborted(signal);
 			const dbPath = join(rootDir, dbFileName);
 			const validation = await this.validate(fileName, dbPath, { ...options, enforceGuards: true });
+			throwIfAborted(signal);
 			if (!validation.diskSpace.sufficient) {
 				throw new DomainError("conflict", "Not enough disk space to stage a restore", {
 					code: "database.restore_insufficient_disk_space",
@@ -149,10 +155,12 @@ export class DatabaseRestoreService {
 			await Bun.write(stagedPath, Bun.file(validation.backup.filePath));
 			let preRestore: { fileName: string };
 			try {
+				throwIfAborted(signal);
 				if (validation.pathRemap.mappings.length > 0) {
 					const rewritten = databaseMaintenanceRepository.applyPathRemaps(stagedPath, validation.pathRemap.mappings);
 					this.logger.info("Remapped library paths in the staged restore", rewritten);
 				}
+				throwIfAborted(signal);
 				preRestore = await databaseBackupService.createBackup();
 			} catch (error) {
 				await Bun.file(stagedPath)
@@ -164,6 +172,7 @@ export class DatabaseRestoreService {
 				throw error;
 			}
 
+			// The swap is now inevitable: no cancellation checks past this point.
 			const helperScript = [
 				'while kill -0 "$1" 2>/dev/null; do sleep 0.5; done',
 				'cp "$2" "$3"',
@@ -220,7 +229,7 @@ export class DatabaseRestoreService {
 			});
 		}
 		if (inspection.status === "legacy") {
-			if (!databaseMaintenanceRepository.verifyBackupFile(backup.filePath)) {
+			if (!(await databaseMaintenanceRepository.verifyBackupFile(backup.filePath))) {
 				throw new DomainError("validation", "Legacy backup failed the SQLite quick check", {
 					code: "database.backup_invalid",
 					params: { fileName },

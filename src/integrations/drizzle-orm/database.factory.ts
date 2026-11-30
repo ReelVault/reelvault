@@ -611,17 +611,57 @@ export class DatabaseFactory {
 	}
 
 	/**
-	 * Runs `work` against this database in a short-lived Bun child process with
-	 * its own connection. Both maintenance paths use it: the work is synchronous
+	 * Checks an uploaded backup in the same child-process helper as the live
+	 * check: `quick_check` and the migration journal are both SQLite reads that
+	 * would freeze the loop for the whole scan. Any failure — corrupt file,
+	 * timeout, unreadable output — is reported as `false`, matching the old
+	 * repository contract that swallowed every open/read error.
+	 */
+	async verifyBackup(path: string): Promise<boolean> {
+		let result: { exitCode: number; stdout: string; stderr: string };
+		try {
+			result = await this.runChildScript(
+				[
+					'const checks = db.query("PRAGMA quick_check").all();',
+					`const journal = db.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(${JSON.stringify(MIGRATIONS_TABLE_NAME)});`,
+					'console.log(JSON.stringify({ ok: checks.length === 1 && checks[0]?.quick_check === "ok" && journal !== null }));',
+				],
+				{ busyTimeoutMs: 5_000, timeoutMs: DATABASE_CHECK_TIMEOUT_MS, dbPath: path, readonly: true },
+			);
+		} catch {
+			return false;
+		}
+
+		if (result.exitCode !== 0) return false;
+
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(result.stdout);
+		} catch {
+			return false;
+		}
+
+		return isRecord(parsed) && parsed.ok === true;
+	}
+
+	/**
+	 * Runs `work` against a database in a short-lived Bun child process with its
+	 * own connection. Both maintenance paths use it: the work is synchronous
 	 * SQLite, which would otherwise block the event loop for its full duration.
+	 * Callers pass another path (and read-only mode) when checking a backup.
 	 */
 	private async runChildScript(
 		work: string[],
-		{ busyTimeoutMs, timeoutMs }: { busyTimeoutMs: number; timeoutMs: number },
+		{
+			busyTimeoutMs,
+			timeoutMs,
+			dbPath = this.path,
+			readonly = false,
+		}: { busyTimeoutMs: number; timeoutMs: number; dbPath?: string; readonly?: boolean },
 	): Promise<{ exitCode: number; stdout: string; stderr: string }> {
 		const script = [
 			'import { Database } from "bun:sqlite";',
-			`const db = new Database(${JSON.stringify(this.path)});`,
+			`const db = new Database(${JSON.stringify(dbPath)}${readonly ? ", { readonly: true }" : ""});`,
 			"try {",
 			`	db.run("PRAGMA busy_timeout = ${busyTimeoutMs}");`,
 			...work.map((line) => `	${line}`),

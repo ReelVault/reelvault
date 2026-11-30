@@ -102,8 +102,10 @@ class DatabaseBackupService {
 	}
 
 	private async verifyBackup(filePath: string, fileName: string): Promise<void> {
-		const quickCheckOk = databaseMaintenanceRepository.verifyBackupFile(filePath);
-		const inspection = await inspectBackupManifest(filePath);
+		const [quickCheckOk, inspection] = await Promise.all([
+			databaseMaintenanceRepository.verifyBackupFile(filePath),
+			inspectBackupManifest(filePath),
+		]);
 		if (quickCheckOk && inspection.status === "valid") return;
 
 		const failure: BackupVerificationFailure = quickCheckOk ? "manifest" : "quick_check";
@@ -185,7 +187,7 @@ class DatabaseBackupService {
 			const stagingPath = join(serverConfig.paths.backups, `.upload-${crypto.randomUUID()}.tmp`);
 			try {
 				await Bun.write(stagingPath, upload);
-				if (!databaseMaintenanceRepository.verifyBackupFile(stagingPath)) {
+				if (!(await databaseMaintenanceRepository.verifyBackupFile(stagingPath))) {
 					throw new DomainError("validation", "Uploaded database failed the SQLite check", { code: "database.backup_invalid" });
 				}
 
