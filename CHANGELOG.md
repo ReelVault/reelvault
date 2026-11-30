@@ -1055,6 +1055,15 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Smart-play suggestions carry display metadata.** Next-episode suggestions include the season, episode number, episode title, series title and release year; movie suggestions include the title and year. Players can label what plays next without a second catalog lookup.
 - **Plugins can authorize and end playback.** Plugins declaring `playbackAuthorize` can refuse a session before it starts or terminate a running one; plugins can also observe pause, resume and completion events. Download and subtitle access checks now receive their own resource kind.
 - **Backup health alerts** — every new backup is verified with SQLite's quick check and its manifest, and administrators are notified once per failure window when verification fails. A backup that has gone without a verified success for twice its schedule is reported with `backup.stale` and the age of the last success; a later verified backup clears the alert. `/metrics` now exposes the backup worker's last run and last verified success.
+- **Upload size ceiling** — images and database backups now honor a 50 MiB ceiling; a larger upload returns a stable validation error instead of dropping the connection.
+- **Orphan metadata purge as an operation** — purging orphan metadata runs as a background operation with progress reporting and cancellation.
+- **Crash-resumable library deletion** — library deletion records a marker and cursor so it resumes after a restart, and its finalize step is idempotent.
+- **Notification and update-history retention** — administrators can set retention in days for both (`0` keeps everything, default `180`); the daily prune runs in bounded chunks.
+- **Storage-health circuit breaker** — degraded mounts fail fast with `storage.unavailable` and are probed for recovery; administrators see the state in a redacted diagnostics section and can include it in the support bundle.
+- **Async-safe administration** — backup verification runs in a child process, log bundles are zipped in a worker thread, and a restore can be aborted before the database swap.
+- **True all-time insights** — `range=all` covers the whole history, reports a null previous period when none applies, and caps the chart at 30 days.
+- **Keyset cursors for deep catalog pages** — deeper catalog pages use cursors, and offsets above 10,000 are rejected with `validation.pagination_offset_exceeded` before any SQL runs.
+- **Unknown-worker janitor** — pending jobs for an unregistered worker are terminalized after a 30-second grace period with `worker.unregistered`.
 
 #### Query, pagination & filters
 
@@ -1232,3 +1241,14 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Realtime replay and count caches are byte-bounded** — the replay buffer is capped at **8 MiB** instead of up to ~1 GiB of duplicated large frames, count caches use **2 MiB / 250 entries on a 2 GB host** (RAM-scaled), and inactive Discover snapshots are swept after six hours.
 - **Unchanged FFmpeg binaries keep their FFprobe cache** — an admin capability refresh only clears cached probes when the version, encoders, hwaccels, filters or effective accelerator changed.
 - **Mixed HTTP throughput rises 18%** — wave 1 to 1.4.0 at concurrency 10: **10,615 → 12,555 req/s** on mixed traffic, **15,479 → 18,046 req/s** on Discover, **12,823 → 14,282 req/s** on Sharp images and **17,119 → 18,169 req/s** on Continue Watching; all 102 measured scenario/concurrency rows completed with 100% success.
+- **Materialised metadata counters** — the admin metadata read drops from **4.1 ms → 0.011 ms** at 50,000 titles. A metadata write adds about **0.05 ms**, and a full rebuild takes **8–9 ms**.
+- **Discover stops rebuilding on the request path** — at 50,000 titles with `--no-cache --no-dedup`, p50 at c=1 is **4.62 ms** and c=10 throughput is **194 req/s**. The warm path is **0.10 ms / 16,863 req/s**; a full build runs 17 statements in **74.8 ms** in the background, leaving **0 request-scoped statements** on a warm request.
+- **Deep offset pages fail fast above the ceiling** — at 50,000 titles and the accepted offset ceiling, throughput is **499 req/s at c=1** and **523 req/s at c=10** (p95 **34.6 ms**). A rejected offset returns 400 in **1.35 ms**.
+- **Cleanup and storage probes stay bounded** — notification and update-history retention is pruned in daily chunks, degraded storage roots fail fast instead of accumulating threadpool work, and artifact cleanup deletes in bounded pages instead of building one large plan.
+
+### Additional measurements
+
+- **Retention prune** — deleting 100,000 old notifications takes **805.6 ms** across **200** DELETE batches of 500, at a peak RSS of **150.8 MiB**; the 10 most recent rows remain.
+- **Chunked artifact cleanup** — deleting 10,000 artifact keys across 20 pages of 500 takes **84.2 ms**, with peak RSS **86.3 MiB** that stays flat across pages.
+- **Storage-health overhead** — `statWithTimeout` measures **−0.6 µs median / +0.4 µs p95** against raw `Bun.file().stat()`, within noise. `fileExists` adds **+9.2 µs median** over raw `exists()` because it makes one bounded stat to distinguish a missing file from degraded storage.
+- **Memory under load** — peak RSS is **628.8–871.0 MB** across the read and write phases, with end RSS below peak and no monotonic growth in the completed task. The leak-trend task did not run because of a pre-existing playlist-sampling harness bug, so no leak-trend result was recorded either way.
