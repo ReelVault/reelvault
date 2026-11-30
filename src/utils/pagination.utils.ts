@@ -21,6 +21,21 @@ export interface PaginationBounds {
 }
 
 /**
+ * Refuses an offset that would make SQLite walk more rows than the configured
+ * ceiling. Called where the offset is computed, before any query is built, so a
+ * deep page costs one comparison rather than an index scan.
+ */
+export function assertPaginationOffset(offset: number): void {
+	const maxOffset = serverConstants.api.pagination.maxOffset;
+	if (offset > maxOffset) {
+		throw new DomainError("validation", "Pagination offset exceeds the maximum row offset", {
+			code: "validation.pagination_offset_exceeded",
+			params: { offset, maxOffset },
+		});
+	}
+}
+
+/**
  * Resolves one offset-pagination field to its clamped value. Both the HTTP
  * schema decode and the repository parse call this, so the server bounds in
  * `serverConstants.api.pagination` are applied in exactly one place.

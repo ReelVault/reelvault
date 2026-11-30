@@ -21,6 +21,7 @@
 import { printTable, suiteArgs, task } from "benchkit";
 import { isRecord } from "@/utils/type.utils";
 import { benchDb } from "./lib/db.fixture";
+import { deepestAcceptedOffset } from "./lib/pagination.fixture";
 import { seedCatalog } from "./lib/seed.utils";
 
 export const meta = { description: "EXPLAIN QUERY PLAN audit (flags TEMP B-TREE sorts and full table scans)" };
@@ -65,7 +66,9 @@ function planFlags(rows: readonly PlanRow[]): string[] {
 }
 
 function buildCases(rows: number, now: number): QueryCase[] {
-	const deepOffset = Math.max(0, Math.floor(rows / 2));
+	// The deepest offset the HTTP route still accepts (9,984 at limit 24); a
+	// larger OFFSET would measure a shape no admitted request can produce.
+	const deepOffset = Math.min(Math.max(0, Math.floor(rows / 2)), deepestAcceptedOffset(24));
 	const metadataColumns =
 		"id, stable_key, title, original_title, overview, tagline, type, status, release_date, origin_country, budget, revenue, popularity, match_score, has_missing_translation, created_at, updated_at";
 	const hasMedia = "EXISTS (SELECT 1 FROM media_files WHERE media_files.metadata_id = metadata.id)";
@@ -76,7 +79,7 @@ function buildCases(rows: number, now: number): QueryCase[] {
 			sql: `SELECT ${metadataColumns} FROM metadata WHERE ${hasMedia} ORDER BY title, id LIMIT 24 OFFSET 0`,
 		},
 		{
-			name: "metadata deep offset page",
+			name: "metadata deep offset page (accepted ceiling)",
 			sql: `SELECT ${metadataColumns} FROM metadata WHERE ${hasMedia} ORDER BY title, id LIMIT 24 OFFSET ${deepOffset}`,
 		},
 		{

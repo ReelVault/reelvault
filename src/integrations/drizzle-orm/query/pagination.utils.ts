@@ -1,6 +1,6 @@
 import type { PaginatedResponse, PaginationConfig, PaginationQuery } from "@reelvault/sdk/common";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { resolvePaginationInput } from "@/utils/pagination.utils";
+import { assertPaginationOffset, resolvePaginationInput } from "@/utils/pagination.utils";
 
 /** Parses URL parameters, applies limits and builds the pagination config (the default limit is a system setting). */
 export function parsePagination(query: PaginationQuery): PaginationConfig {
@@ -14,8 +14,10 @@ export function resolvePageParams(
 ): PaginationConfig {
 	const page = resolvePaginationInput("page", query.page);
 	const limit = resolvePaginationInput("limit", query.limit, options);
+	const offset = (page - 1) * limit;
+	assertPaginationOffset(offset);
 
-	return { page, limit, offset: (page - 1) * limit };
+	return { page, limit, offset };
 }
 
 /** Server-local page shape: the SDK still declares `PaginatedResponse` without `hasMore`. */

@@ -166,6 +166,118 @@ describe("metadata keyset title pagination", () => {
 	});
 });
 
+/** Fifty titles with one title prefix: the id tiebreaker is the only visible difference. */
+const SHARED_PREFIX_IDS = [
+	"sp-00",
+	"sp-01",
+	"sp-02",
+	"sp-03",
+	"sp-04",
+	"sp-05",
+	"sp-06",
+	"sp-07",
+	"sp-08",
+	"sp-09",
+	"sp-10",
+	"sp-11",
+	"sp-12",
+	"sp-13",
+	"sp-14",
+	"sp-15",
+	"sp-16",
+	"sp-17",
+	"sp-18",
+	"sp-19",
+	"sp-20",
+	"sp-21",
+	"sp-22",
+	"sp-23",
+	"sp-24",
+	"sp-25",
+	"sp-26",
+	"sp-27",
+	"sp-28",
+	"sp-29",
+	"sp-30",
+	"sp-31",
+	"sp-32",
+	"sp-33",
+	"sp-34",
+	"sp-35",
+	"sp-36",
+	"sp-37",
+	"sp-38",
+	"sp-39",
+	"sp-40",
+	"sp-41",
+	"sp-42",
+	"sp-43",
+	"sp-44",
+	"sp-45",
+	"sp-46",
+	"sp-47",
+	"sp-48",
+	"sp-49",
+] as const;
+
+async function seedSharedPrefixTitles(): Promise<void> {
+	const base = Date.UTC(2026, 0, 1);
+
+	await insertMetadata(
+		db.client(),
+		SHARED_PREFIX_IDS.map((id, index) => ({
+			id,
+			stableKey: id,
+			title: `Shared Prefix ${id}`,
+			sortTitle: null,
+			type: "movie" as const,
+			releaseDate: "2001-01-01",
+			createdAt: new Date(base + index * 1_000),
+		})),
+	);
+}
+
+async function walkSharedPrefixPages(sortOrder: "asc" | "desc") {
+	const first = await findPage({ limit: 20, sortBy: "title", sortOrder });
+	const firstCursor = first.nextCursor;
+	if (firstCursor === undefined) throw new Error("first shared-prefix page did not return nextCursor");
+	const second = await findPage({ limit: 20, sortBy: "title", sortOrder, cursor: firstCursor });
+	const secondCursor = second.nextCursor;
+	if (secondCursor === undefined) throw new Error("second shared-prefix page did not return nextCursor");
+	const third = await findPage({ limit: 20, sortBy: "title", sortOrder, cursor: secondCursor });
+
+	return { first, second, third };
+}
+
+describe("metadata title pagination over a long shared prefix", () => {
+	test("walks all fifty titles ascending with no repeat and no skip", async () => {
+		await seedSharedPrefixTitles();
+
+		const { first, second, third } = await walkSharedPrefixPages("asc");
+
+		expect(first.data.map((row) => row.id)).toEqual(SHARED_PREFIX_IDS.slice(0, 20));
+		expect(second.data.map((row) => row.id)).toEqual(SHARED_PREFIX_IDS.slice(20, 40));
+		expect(third.data.map((row) => row.id)).toEqual(SHARED_PREFIX_IDS.slice(40, 50));
+		expect(third.data).toHaveLength(10);
+		expect([first.hasMore, second.hasMore, third.hasMore]).toEqual([true, true, false]);
+		expect(third.nextCursor).toBeUndefined();
+	});
+
+	test("walks all fifty titles descending with no repeat and no skip", async () => {
+		await seedSharedPrefixTitles();
+		const descending = SHARED_PREFIX_IDS.toReversed();
+
+		const { first, second, third } = await walkSharedPrefixPages("desc");
+
+		expect(first.data.map((row) => row.id)).toEqual(descending.slice(0, 20));
+		expect(second.data.map((row) => row.id)).toEqual(descending.slice(20, 40));
+		expect(third.data.map((row) => row.id)).toEqual(descending.slice(40, 50));
+		expect(third.data).toHaveLength(10);
+		expect([first.hasMore, second.hasMore, third.hasMore]).toEqual([true, true, false]);
+		expect(third.nextCursor).toBeUndefined();
+	});
+});
+
 describe("metadata keyset seek plans", () => {
 	test("seeks the title index instead of scanning it", () => {
 		const cursor: SortValueCursor = { sortValue: "Beta", id: "m-4" };

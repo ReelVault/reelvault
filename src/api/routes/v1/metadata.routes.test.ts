@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeEach, expect, spyOn, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
@@ -19,7 +19,7 @@ import { useTestDatabase } from "../../../../tests/helpers/test-database.helper"
 import { metadataRoutes } from "./metadata.routes";
 
 const app = new Elysia().use(domainErrorsMiddleware).use(metadataRoutes);
-const { client } = useTestDatabase();
+const { client, sqlite } = useTestDatabase();
 
 afterAll(() => clearRateLimitBuckets());
 
@@ -290,4 +290,39 @@ test("details-view ETags distinguish projected responses", async () => {
 	expect(Object.keys(seasonOnlyBody).toSorted()).toEqual(["actions", "metadata", "seasons", "specialsCount"]);
 	expect(relatedBody.similar).toEqual([]);
 	expect(relatedBody.collection).toBeNull();
+});
+
+/**
+ * `metadataRoutes` is mounted at `/v1/metadata` by the app; this harness mounts
+ * the plugin directly, so the path is `/metadata`. Every statement is prepared
+ * through the test database's `query`, so an untouched spy after the accepted
+ * request proves the rejected one built no SQL — not even a count or group read.
+ */
+test("GET /v1/metadata accepts the exact offset ceiling and refuses one row past it without querying", async () => {
+	stubSignedInSession("user-1");
+	const request = (search: string): Promise<Response> =>
+		app.handle(
+			new Request(`http://localhost/metadata?${search}`, {
+				headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+			}),
+		);
+
+	const query = spyOn(sqlite(), "query");
+	try {
+		const accepted = await request("page=21&limit=500"); // (21 - 1) * 500 = 10,000
+		expect(accepted.status).toBe(200);
+		expect((await accepted.json()) as { page: number }).toMatchObject({ page: 21, limit: 500 });
+		expect(query).toHaveBeenCalled();
+		query.mockClear();
+
+		const rejected = await request("page=10002&limit=1"); // (10002 - 1) * 1 = 10,001
+		expect(rejected.status).toBe(400);
+		expect((await rejected.json()) as { code: string }).toMatchObject({
+			code: "validation.pagination_offset_exceeded",
+			params: { offset: 10_001, maxOffset: 10_000 },
+		});
+		expect(query).not.toHaveBeenCalled();
+	} finally {
+		query.mockRestore();
+	}
 });

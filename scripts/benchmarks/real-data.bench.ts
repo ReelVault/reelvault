@@ -1,4 +1,5 @@
 import { printHttpResults, runScenarioMatrix, type ScenarioMatrixEntry, stringField, subnetIp, suiteArgs, task } from "benchkit";
+import { deepestAcceptedPage } from "./lib/pagination.fixture";
 
 /**
  * HTTP scenarios against an EXTERNAL server seeded with real data:
@@ -208,7 +209,9 @@ const metadataBrowse: RequestBuilder = (context, _worker, requestIndex) =>
 	new Request(`${context.baseUrl}/v1/metadata?limit=24&page=${(requestIndex % 20) + 1}`, authHeaders(context));
 
 const deepPage: RequestBuilder = (context) => {
-	const page = Math.max(1, Math.floor(context.totalMetadata / 24 / 2));
+	// Halfway through the real catalog, capped at the deepest page the server
+	// accepts: a deeper page is refused before SQL and measures a 400.
+	const page = Math.min(Math.max(1, Math.floor(context.totalMetadata / 24 / 2)), deepestAcceptedPage(24));
 	return new Request(`${context.baseUrl}/v1/metadata?limit=24&page=${page}`, authHeaders(context));
 };
 

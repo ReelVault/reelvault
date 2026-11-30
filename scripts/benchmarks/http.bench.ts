@@ -4,6 +4,7 @@ import {
 	httpScenarioMetrics,
 	identityIndexFor,
 	printHttpResults,
+	printTable,
 	runScenarioMatrix,
 	subnetIp,
 	suiteArgs,
@@ -13,6 +14,7 @@ import {
 } from "benchkit";
 import { spawnSync } from "bun";
 import { assertColdCacheStats, fetchCacheStats } from "./lib/cache-integrity.utils";
+import { deepestAcceptedOffset, deepestAcceptedPage, maxAcceptedOffset } from "./lib/pagination.fixture";
 import { suiteServerFixture } from "./lib/server.fixture";
 import { type ManagedServer, repoRoot } from "./lib/server.launcher";
 
@@ -165,9 +167,10 @@ const unreadCount: RequestBuilder = (context, workerIndex, requestIndex) =>
 	new Request(`${context.baseUrl}/v1/notifications/unread-count`, authHeaders(context, workerIndex, requestIndex, true));
 
 const deepPage: RequestBuilder = (context, workerIndex, requestIndex) => {
-	// Halfway through the catalog — OFFSET must scan past ~half the rows, so
-	// this scenario exposes how pagination cost grows with `--rows`.
-	const page = Math.max(1, Math.floor(context.seededRows / 24 / 2));
+	// Halfway through the catalog, capped at the deepest page the server still
+	// accepts (offset 9,984 at limit 24): beyond that the request is rejected
+	// before SQL and the scenario would measure a 400, not pagination cost.
+	const page = Math.min(Math.max(1, Math.floor(context.seededRows / 24 / 2)), deepestAcceptedPage(24));
 
 	return new Request(`${context.baseUrl}/v1/metadata?limit=24&page=${page}`, authHeaders(context, workerIndex, requestIndex));
 };
@@ -332,7 +335,7 @@ const SCENARIOS: readonly ScenarioDefinition[] = [
 	{ name: "GET /v1/metadata?limit=24 (catalog browse)", builder: metadataList },
 	{ name: "GET /v1/metadata?fields=... (projected browse)", builder: projectedBrowse },
 	{ name: "GET /v1/metadata?year+genre (filtered browse)", builder: filteredBrowse },
-	{ name: "GET /v1/metadata?page=rows/2 (deep offset page)", builder: deepPage },
+	{ name: "GET /v1/metadata?limit=24 (deep offset at accepted ceiling)", builder: deepPage },
 	{ name: "GET /v1/metadata/search/global (FTS5 search)", builder: globalSearch },
 	{ name: "GET /v1/metadata/search/global?q=statr (typo → fuzzy fallback)", builder: typoSearch },
 	{ name: "GET /v1/metadata/search/global?q=zzzq (typo → no-match fallback)", builder: typoSearchNoMatch },
@@ -585,6 +588,7 @@ task("http: scenarios", async () => {
 	const scenarios = args.scenario ? SCENARIOS.filter((scenario) => scenario.name.includes(args.scenario ?? "")) : SCENARIOS;
 	if (setup.managedServer) await assertScenarioAccess(setup.context, scenarios);
 	if (args.baseUrl) console.log(`[http] targeting external server at ${args.baseUrl}`);
+	console.log(`[http] deep page: limit=24 page=${deepestAcceptedPage(24)} (offset ${deepestAcceptedOffset(24)})`);
 
 	const results = await measureScenarios(setup.context, scenarios, args);
 	printHttpResults(results);
@@ -595,4 +599,43 @@ task("http: scenarios", async () => {
 	}
 
 	return { ok: true, data: taskData(results, setup.context, args, setup.managedServer) };
+});
+
+/**
+ * Fail-fast audit, not a throughput unit: one request one row past the ceiling
+ * must be refused with the stable code before any catalog read. Reported as a
+ * single latency observation and never folded into the req/s matrix.
+ */
+task("http: offset ceiling rejected (fail-fast)", async () => {
+	if (args.baseUrl) {
+		console.log("[http] offset-ceiling audit needs managed identities; external --url run skips it");
+
+		return { ok: true, data: { skipped: "external server has no managed session" } };
+	}
+
+	const managed = await serverFixture();
+	const context = makeContext(managedSeed(managed), "", true);
+	const offset = maxAcceptedOffset + 1;
+	const started = performance.now();
+	const response = await fetch(`${context.baseUrl}/v1/metadata?limit=1&page=${offset + 1}`, authHeaders(context, 0, 0));
+	const body: unknown = await response.json();
+	const elapsedMs = Math.round((performance.now() - started) * 100) / 100;
+	const code = typeof body === "object" && body !== null ? (body as { code?: unknown }).code : undefined;
+	const params =
+		typeof body === "object" && body !== null ? ((body as { params?: { offset?: unknown; maxOffset?: unknown } }).params ?? {}) : {};
+
+	if (response.status !== 400 || code !== "validation.pagination_offset_exceeded") {
+		throw new Error(`[http] offset ceiling not enforced: HTTP ${response.status}, code ${String(code)}`);
+	}
+	if (params.offset !== offset || params.maxOffset !== maxAcceptedOffset) {
+		throw new Error(`[http] offset ceiling params mismatch: ${JSON.stringify(params)}`);
+	}
+
+	printTable(
+		"Offset ceiling (single request, not throughput)",
+		["page", "offset", "maxOffset", "status", "code", "ms"],
+		[[String(offset + 1), String(offset), String(maxAcceptedOffset), String(response.status), code, String(elapsedMs)]],
+	);
+
+	return { ok: true, data: { offset, maxOffset: maxAcceptedOffset, status: response.status, code, elapsedMs } };
 });

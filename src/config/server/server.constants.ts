@@ -328,6 +328,15 @@ export const serverConstants = {
 		pagination: {
 			maxLimit: 500,
 			maxPage: 100_000,
+			/**
+			 * Hard ceiling on the row offset an offset page may walk: 10,000 rows.
+			 * At the 500-row max limit that is page 21; at the default 20-row
+			 * limit it is page 501. Offsets are rejected, not clamped, because a
+			 * deep OFFSET makes SQLite walk every skipped index entry and a unique
+			 * page value would also defeat the count cache. Cursor pagination has
+			 * no offset and is the supported way to read deeper.
+			 */
+			maxOffset: 10_000,
 		},
 		rateLimit: {
 			maxBuckets: 10_000,

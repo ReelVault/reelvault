@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { buildAdminPagination, buildPageResponse, parsePagination } from "@/integrations/drizzle-orm/query/pagination.utils";
 
 describe("QueryPagination", () => {
@@ -8,12 +9,43 @@ describe("QueryPagination", () => {
 		systemSettingsStore.clearRuntimeValues();
 	});
 
-	test("clamps page and limit to configured bounds", () => {
-		expect(parsePagination({ page: 200_000, limit: 9999 })).toEqual({
-			page: 100_000,
-			limit: 500,
-			offset: 49_999_500,
+	test("refuses a composite offset past the ceiling before opening a database client", () => {
+		// The guard is the invariant: a rejected page must not reach SQL at all.
+		const getClient = spyOn(databaseFactory, "getClient").mockImplementation(() => {
+			throw new Error("a rejected offset opened the database");
 		});
+		let error: unknown;
+		try {
+			parsePagination({ page: 200_000, limit: 9999 });
+		} catch (error_) {
+			error = error_;
+		}
+		try {
+			expect(error).toMatchObject({
+				category: "validation",
+				code: "validation.pagination_offset_exceeded",
+				params: { offset: 49_999_500, maxOffset: 10_000 },
+			});
+			expect(getClient).not.toHaveBeenCalled();
+		} finally {
+			getClient.mockRestore();
+		}
+	});
+
+	test("accepts the exact ceiling at both the widest and the narrowest limit", () => {
+		expect(parsePagination({ page: 21, limit: 500 })).toEqual({ page: 21, limit: 500, offset: 10_000 });
+		expect(parsePagination({ page: 10_001, limit: 1 })).toEqual({ page: 10_001, limit: 1, offset: 10_000 });
+	});
+
+	test("refuses the first offset one row past the ceiling", () => {
+		let error: unknown;
+		try {
+			parsePagination({ page: 10_002, limit: 1 });
+		} catch (error_) {
+			error = error_;
+		}
+
+		expect(error).toMatchObject({ category: "validation", code: "validation.pagination_offset_exceeded" });
 	});
 
 	test("wires the resolver clamp into parsePagination", () => {
