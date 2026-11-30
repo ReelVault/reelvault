@@ -1,0 +1,19 @@
+engine biome(1.0)
+language js(typescript, jsx)
+
+// `detach` consumes a promise without handling its rejection. Fire-and-forget
+// is only safe for helpers that catch and log their own errors; a direct call
+// to a network or provider operation has no such guarantee at the call site.
+//
+// A syntax rule cannot prove a callee is total, so it flags the calls whose
+// names mark them as external work: `fetch`, `*Fetch`, `*Request`, `*Invoke`,
+// `*Call`, `*Provider`, `*Api` and member calls such as `provider.fetch()`.
+// Local best-effort helpers (`flushSilently`, `checkExists`, …) and wrapped
+// IIFEs keep their existing, allowed form.
+//
+//     detach(fetch(url));        // rejected promise becomes unhandled
+//     detach(providerCall());    // same, one level removed
+`detach($argument)` as $detached where {
+	$argument <: JsCallExpression(callee=r"(?is)^(?:[A-Za-z_$][\w$]*\.)?(?:fetch|request|invoke|call|[A-Za-z_$][\w$]*(?:fetch|request|invoke|call|provider|api))$"),
+	register_diagnostic(span=$detached, message="Do not detach a call that can reject: wrap it in detachCatching or a helper that handles its own errors.")
+}

@@ -34,6 +34,10 @@
 		{
 			"path": "./scripts/lint/no-promise-all-in-transaction.grit",
 			"includes": ["**/src/**", "!**/packages/**"]
+		},
+		{
+			"path": "./scripts/lint/detach-provider-call.grit",
+			"includes": ["**/src/**", "!**/packages/**", "!**/src/**/*.test.ts", "!**/src/**/*.spec.ts"]
 		}
 	],
 	"assist": {

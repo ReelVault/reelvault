@@ -124,6 +124,7 @@ const REQUIRED_BIOME_PLUGINS = [
 	"./scripts/lint/no-todo-test.grit",
 	"./scripts/lint/no-lost-error-cause.grit",
 	"./scripts/lint/no-promise-all-in-transaction.grit",
+	"./scripts/lint/detach-provider-call.grit",
 ] as const;
 
 /** A lint severity, from the weakest to the strongest. */

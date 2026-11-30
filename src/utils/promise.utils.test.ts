@@ -1,9 +1,109 @@
-import { describe, expect, it, test } from "bun:test";
+import { describe, expect, it, spyOn, test } from "bun:test";
 import { getEventListeners } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { file, write } from "bun";
-import { createSemaphore, mapConcurrent, raceWithAbort, waitForFile } from "./promise.utils";
+import { DomainError } from "./domain.errors";
+import { createSemaphore, mapConcurrent, PromiseTimeoutError, raceWithAbort, runBounded, waitForFile } from "./promise.utils";
+
+describe("runBounded", () => {
+	test("throws the deadline error when the run never settles", async () => {
+		const never = Promise.withResolvers<string>();
+		let received: AbortSignal | undefined;
+
+		const pending = runBounded({
+			timeoutMs: 10,
+			label: "slow probe",
+			run: (signal) => {
+				received = signal;
+				return never.promise;
+			},
+		});
+
+		await expect(pending).rejects.toBeInstanceOf(PromiseTimeoutError);
+		expect(received?.aborted).toBe(true);
+	});
+
+	test("rejects with the caller's reason and keeps its cause", async () => {
+		const controller = new AbortController();
+		const cause = new Error("socket closed");
+		const reason = new DomainError("internal", "caller left", { code: "call.aborted", cause });
+		const never = Promise.withResolvers<string>();
+		let received: AbortSignal | undefined;
+
+		const pending = runBounded({
+			signal: controller.signal,
+			timeoutMs: 10_000,
+			label: "call",
+			run: (signal) => {
+				received = signal;
+				return never.promise;
+			},
+		});
+		controller.abort(reason);
+
+		await expect(pending).rejects.toBe(reason);
+		expect(received?.reason).toBe(reason);
+		expect(reason.cause).toBe(cause);
+	});
+
+	test("rejects before running when the caller is already aborted", async () => {
+		const controller = new AbortController();
+		const reason = new Error("gone");
+		controller.abort(reason);
+		let runs = 0;
+
+		await expect(
+			runBounded({
+				signal: controller.signal,
+				timeoutMs: 1000,
+				label: "call",
+				run: () => {
+					runs++;
+					return "value";
+				},
+			}),
+		).rejects.toBe(reason);
+		expect(runs).toBe(0);
+	});
+
+	test("returns the run's value and releases its listener and timer", async () => {
+		let received!: AbortSignal;
+		const clear = spyOn(globalThis, "clearTimeout");
+		try {
+			const result = await runBounded({
+				timeoutMs: 10_000,
+				label: "read",
+				run: (signal) => {
+					received = signal;
+					return "value";
+				},
+			});
+
+			expect(result).toBe("value");
+			expect(getEventListeners(received, "abort")).toHaveLength(0);
+			expect(clear).toHaveBeenCalled();
+		} finally {
+			clear.mockRestore();
+		}
+	});
+
+	test("preserves the original rejection and its cause", async () => {
+		const cause = new Error("disk read failed");
+		const failure = new DomainError("internal", "cannot read", { code: "storage.read_failed", cause });
+
+		await expect(
+			runBounded({
+				timeoutMs: 1000,
+				label: "read",
+				run: () => {
+					throw failure;
+				},
+			}),
+		).rejects.toBe(failure);
+		expect(failure.cause).toBe(cause);
+	});
+});
 
 describe("mapConcurrent", () => {
 	it("preserves order while enforcing the concurrency limit", async () => {

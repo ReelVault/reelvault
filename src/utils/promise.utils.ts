@@ -3,6 +3,7 @@ import { basename, dirname } from "node:path";
 import { file } from "bun";
 import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { createLogger } from "@/utils/logger.utils";
+import { timeoutSignal } from "./cancellation.utils";
 import { DomainError } from "./domain.errors";
 
 const logger = createLogger("PromiseUtils");
@@ -78,6 +79,45 @@ export async function withTimeout<T>(promise: Promise<T>, ms: number, label?: st
 		return await Promise.race([promise, timeout]);
 	} finally {
 		if (timer) clearTimeout(timer);
+	}
+}
+
+export interface RunBoundedOptions<T> {
+	signal?: AbortSignal | undefined;
+	timeoutMs: number;
+	label: string;
+	/** Receives the combined signal: the caller's cancellation and the deadline share one abort. */
+	run: (signal: AbortSignal) => T | Promise<T>;
+}
+
+/**
+ * Runs an operation with a deadline that also honours the caller's cancellation.
+ * `run` sees one combined signal; the deadline rejects with `PromiseTimeoutError`
+ * and the caller's reason is preserved verbatim. Listeners and the timer are
+ * released on every outcome.
+ */
+export async function runBounded<T>({ signal, timeoutMs, label, run }: RunBoundedOptions<T>): Promise<T> {
+	if (signal?.aborted) throw signal.reason ?? new Error(`${label} aborted`);
+
+	const effective = timeoutSignal(timeoutMs, signal);
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let onAbort: (() => void) | undefined;
+	const deadline = new Promise<never>((_resolve, reject) => {
+		onAbort = () => {
+			// The combined signal also aborts on the deadline; only a caller
+			// abort carries a reason that must replace the timeout error.
+			if (signal?.aborted) reject(signal.reason ?? new Error(`${label} aborted`));
+		};
+		effective.addEventListener("abort", onAbort, { once: true });
+		timer = setTimeout(() => reject(new PromiseTimeoutError(`${label} exceeded ${timeoutMs}ms timeout`)), timeoutMs);
+		timer.unref();
+	});
+
+	try {
+		return await Promise.race([Promise.resolve().then(() => run(effective)), deadline]);
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+		if (onAbort) effective.removeEventListener("abort", onAbort);
 	}
 }
 
