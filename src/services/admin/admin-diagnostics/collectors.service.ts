@@ -7,6 +7,7 @@ import { adminFfmpegCapabilitiesService } from "@/services/admin/admin-ffmpeg-ca
 import { readLogTailLines } from "@/services/admin/admin-logs/tail.utils";
 import { adminLogsService } from "@/services/admin/admin-logs.service";
 import { resourceAllocator } from "@/system/resource-allocator.service";
+import { storageHealthService } from "@/system/storage-health.service";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { DIAGNOSTICS_ERROR_ENTRIES } from "./diagnostics.constants";
 import type { DiagnosticsInput } from "./diagnostics.types";
@@ -52,6 +53,7 @@ function buildSystemView(): unknown {
 		},
 		resources: snapshot ? { cpu: snapshot.cpu, memory: snapshot.memory, disk: snapshot.disk, pressure: snapshot.pressure } : null,
 		alerts: resourceAllocator.getRecentAlerts(),
+		storageHealth: storageHealthService.getSnapshot(),
 	};
 }
 

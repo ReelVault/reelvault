@@ -18,6 +18,14 @@ test("keeps only the file name when redacting a filesystem path", () => {
 	expect(redactPath(String.raw`C:\Users\alice\ffmpeg.exe`)).toBe("ffmpeg.exe");
 });
 
+test("redacts a storage root and blocked file path to their leaves", () => {
+	expect(redactValue({ root: "/home/alice/bad-mount", path: "/home/alice/bad-mount/a.mkv", failures: 6 })).toEqual({
+		root: "bad-mount",
+		path: "a.mkv",
+		failures: 6,
+	});
+});
+
 test("redacts structured values by key before they reach the serializer", () => {
 	expect(
 		redactValue({

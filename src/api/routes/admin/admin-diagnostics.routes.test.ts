@@ -57,11 +57,12 @@ test("the diagnostics download serves a bounded zip with count headers to an adm
 	expect(response.headers.get("Content-Type")).toBe("application/zip");
 	expect(response.headers.get("Content-Disposition")).toMatch(CONTENT_DISPOSITION);
 	expect(response.headers.get("X-Diagnostics-Version")).toBe("1");
-	expect(response.headers.get("X-Diagnostics-Entries")).toBe("7");
+	expect(response.headers.get("X-Diagnostics-Entries")).toBe("8");
 
 	const bytes = new Uint8Array(await response.arrayBuffer());
 	expect(bytes[0]).toBe(0x50);
 	expect(bytes[1]).toBe(0x4b);
 	expect(bytes.byteLength).toBeLessThan(1024 * 1024);
 	expect(Object.keys(unzipSync(bytes)).toSorted()).toContain("manifest.json");
+	expect(Object.keys(unzipSync(bytes))).toContain("storage-health.json");
 });

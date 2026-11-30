@@ -1,7 +1,7 @@
 import { isRecord } from "@/utils/type.utils";
 
 const SENSITIVE_KEY = /(?:token|secret|password|credential|cookie|authorization|api[_-]?key)/i;
-const PATH_KEY = /^(?:binaryPath|driDevice|device|path|filePath|file|filename|rootDir|logFile)$/;
+const PATH_KEY = /^(?:binaryPath|driDevice|device|path|filePath|file|filename|root|rootDir|logFile)$/;
 const PATH_SEPARATOR = /[\\/]/;
 
 const JWT_PATTERN = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g;

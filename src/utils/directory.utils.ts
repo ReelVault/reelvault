@@ -2,14 +2,14 @@ import { rmSync } from "node:fs";
 import { mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { Glob } from "bun";
-import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { isMissingFile } from "./domain.errors";
 import { statWithTimeout } from "./file.utils";
 import { createLogger } from "./logger.utils";
 import { createInFlightCache, MemoryCache } from "./memory.cache";
 import { isVideoFile } from "./path.utils";
-import { mapConcurrent, PromiseTimeoutError, withTimeout } from "./promise.utils";
+import { mapConcurrent, PromiseTimeoutError } from "./promise.utils";
+import { withStorageHealth } from "./storage-health.ports";
 
 const logger = createLogger("DirUtils");
 
@@ -47,7 +47,9 @@ export interface DirectoryEntry {
 export async function readDirectoryEntries(directory: string): Promise<DirectoryEntry[]> {
 	// `readdir` has no abort parameter. A hung network mount would otherwise
 	// hold sidecar reads, log walks and cache reconciliation forever.
-	const entries = await withTimeout(readdir(directory, { withFileTypes: true }), FS_STAT_TIMEOUT_MS, `readdir ${directory}`);
+	const entries = await withStorageHealth(directory, (target) => readdir(target, { withFileTypes: true }), {
+		label: `readdir ${directory}`,
+	});
 
 	return entries.map((entry) => ({ name: entry.name, isFile: entry.isFile(), isDirectory: entry.isDirectory() }));
 }

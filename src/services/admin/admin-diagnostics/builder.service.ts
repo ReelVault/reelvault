@@ -52,6 +52,7 @@ function readmeText(input: DiagnosticsInput, logLines: number, errors: number): 
 		"- system.json: version, runtime, redacted environment, hardware and resource snapshot",
 		"- ffmpeg.json: FFmpeg capabilities and hardware acceleration",
 		"- activity.json: active stream and worker job counts",
+		"- storage-health.json: degraded storage roots and blocked file counts",
 		`- logs/server-tail.log: last ${logLines} lines of the active server log`,
 		`- logs/recent-errors.json: last ${errors} warn/error/fatal log entries`,
 		"",
@@ -85,10 +86,12 @@ export function buildDiagnosticsBundle(input: DiagnosticsInput): DiagnosticsBund
 	const lines = input.logLines.slice(-DIAGNOSTICS_LOG_LINES).map((line) => redactText(truncate(line, DIAGNOSTICS_MAX_LINE_CHARS)));
 	const errors = projectErrors(input.errorEntries);
 	const files: BundleFile[] = [];
+	const system = isRecord(input.system) ? input.system : {};
 
 	addJson(files, "system.json", input.system);
 	addJson(files, "ffmpeg.json", input.ffmpeg);
 	addJson(files, "activity.json", input.activity);
+	addJson(files, "storage-health.json", system.storageHealth ?? null);
 	files.push({ name: "logs/server-tail.log", bytes: encode(lines.join("\n")) });
 	addJson(files, "logs/recent-errors.json", errors);
 

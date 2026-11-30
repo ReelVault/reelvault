@@ -5,6 +5,10 @@ import { DIAGNOSTICS_LOG_LINES } from "./diagnostics.constants";
 import type { DiagnosticsInput } from "./diagnostics.types";
 
 const GENERATED_AT = "2026-01-01T12:00:00.000Z";
+const STORAGE_HEALTH = {
+	degradedRoots: [{ root: "/home/alice/bad-mount", failures: 6, distinctFiles: 3, reason: "read_timeout", remainingMs: 900_000 }],
+	blockedFiles: [{ path: "/home/alice/bad-mount/a.mkv", failures: 2, reason: "read_timeout", remainingMs: 86_400_000 }],
+};
 const decoder = new TextDecoder();
 
 function readEntry(entries: Record<string, Uint8Array>, name: string): string {
@@ -47,12 +51,13 @@ test("bundle carries the manifest, README and every diagnostics section", () => 
 		"logs/recent-errors.json",
 		"logs/server-tail.log",
 		"manifest.json",
+		"storage-health.json",
 		"system.json",
 	]);
 	expect(JSON.parse(readEntry(entries, "manifest.json"))).toMatchObject({
 		bundleVersion: 1,
 		generatedAt: GENERATED_AT,
-		counts: { entries: 7, logLines: 3, errorEntries: 1 },
+		counts: { entries: 8, logLines: 3, errorEntries: 1 },
 	});
 });
 
@@ -69,6 +74,20 @@ test("every entry has secrets, tokens, cookies and home paths replaced", () => {
 	expect(text).not.toContain("/home/alice");
 	expect(text).toContain("<redacted>");
 	expect(text).toContain("renderD128");
+});
+
+test("the storage-health section keeps failure counts but drops full home paths", () => {
+	const entries = unzipSync(buildDiagnosticsBundle(input({ system: { storageHealth: STORAGE_HEALTH } })).data);
+	const section = readEntry(entries, "storage-health.json");
+	const system = readEntry(entries, "system.json");
+
+	expect(JSON.parse(section)).toMatchObject({
+		degradedRoots: [{ root: "bad-mount", failures: 6, distinctFiles: 3, reason: "read_timeout" }],
+		blockedFiles: [{ path: "a.mkv", failures: 2 }],
+	});
+	expect(JSON.parse(system).storageHealth).toEqual(JSON.parse(section));
+	expect(section).not.toContain("/home/alice");
+	expect(system).not.toContain("/home/alice");
 });
 
 test("an oversized tail is capped and the archive stays under one megabyte", () => {

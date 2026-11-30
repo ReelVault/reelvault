@@ -2,16 +2,9 @@ import { readFileSync } from "node:fs";
 import { parse, resolve, sep } from "node:path";
 import { DAY, MINUTE } from "@/config/server/server.constants";
 import { createLogger } from "@/utils/logger.utils";
+import { registerStorageHealthPort, type StorageFailureReason } from "@/utils/storage-health.ports";
 
-/** Failures the background media paths can record against a file or its storage. */
-export type StorageFailureReason =
-	| "frame_timeout"
-	| "frame_error"
-	| "grid_timeout"
-	| "grid_error"
-	| "empty_sprite"
-	| "read_timeout"
-	| "io_error";
+export type { StorageFailureReason } from "@/utils/storage-health.ports";
 
 interface FileHealth {
 	failures: number;
@@ -334,3 +327,14 @@ export class StorageHealthService {
 }
 
 export const storageHealthService = new StorageHealthService();
+
+// The leaf filesystem helpers consult this instance through the ports module;
+// importing it here keeps the circuit breaker active in every process that
+// loads the trickplay and worker paths. The object shape exposes only what the
+// leaf layers need — the service's private clock stays private.
+registerStorageHealthPort({
+	getRootForPath: (path) => storageHealthService.getRootForPath(path),
+	isRootDegraded: (path) => storageHealthService.isRootDegraded(path),
+	recordFailure: (path, reason) => storageHealthService.recordFailure(path, reason),
+	recordSuccess: (path) => storageHealthService.recordSuccess(path),
+});

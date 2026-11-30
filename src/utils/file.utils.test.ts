@@ -10,11 +10,15 @@ import {
 	deleteFile,
 	downloadFile,
 	fileCacheKey,
+	fileExists,
+	getFileStats,
 	isRegularFile,
+	statWithTimeout,
 	withTempPath,
 	writeFileAtomic,
 	writeFileIfChanged,
 } from "./file.utils";
+import { registerStorageHealthPort, type StorageHealthPort } from "./storage-health.ports";
 
 const temporaryDirectories: string[] = [];
 
@@ -219,5 +223,42 @@ describe("checkFileExistence", () => {
 
 		// A name past the filesystem limit fails with ENAMETOOLONG, which says nothing about whether the file exists.
 		expect(await checkFileExistence(join(directory, "x".repeat(300)))).toBe("unavailable");
+	});
+});
+
+describe("bounded stats on a degraded root", () => {
+	afterEach(() => {
+		registerStorageHealthPort(undefined);
+	});
+
+	function degradedPort(root: string): StorageHealthPort {
+		return {
+			getRootForPath: () => root,
+			isRootDegraded: () => true,
+			recordFailure: () => undefined,
+			recordSuccess: () => undefined,
+		};
+	}
+
+	test("checks a degraded root as unavailable so removal keeps its records", async () => {
+		const root = "/reelvault-no-such-mount";
+		registerStorageHealthPort(degradedPort(root));
+
+		expect(await checkFileExistence(join(root, "movie.mkv"))).toBe("unavailable");
+	});
+
+	test("raises storage.unavailable from fileExists instead of answering false", async () => {
+		const root = "/reelvault-no-such-mount";
+		registerStorageHealthPort(degradedPort(root));
+
+		await expect(fileExists(join(root, "movie.mkv"))).rejects.toMatchObject({ category: "internal", code: "storage.unavailable" });
+		await expect(statWithTimeout(join(root, "movie.mkv"))).rejects.toMatchObject({
+			category: "internal",
+			code: "storage.unavailable",
+		});
+		await expect(getFileStats(join(root, "movie.mkv"))).rejects.toMatchObject({
+			category: "internal",
+			code: "storage.unavailable",
+		});
 	});
 });

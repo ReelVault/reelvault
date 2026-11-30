@@ -1,13 +1,13 @@
 import type { Stats } from "node:fs";
 import { chmod, copyFile, rename } from "node:fs/promises";
 import { file as bunFile, write as bunWrite } from "bun";
-import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { MIB } from "@/utils/bytes.utils";
 import { timeoutSignal } from "./cancellation.utils";
 import { DomainError, fsErrorCode, isMissingFile } from "./domain.errors";
 import { createLogger } from "./logger.utils";
 import { isVideoFile } from "./path.utils";
-import { PromiseTimeoutError, withTimeout } from "./promise.utils";
+import { PromiseTimeoutError } from "./promise.utils";
+import { getStorageHealthPort, storageUnavailableError, withStorageHealth } from "./storage-health.ports";
 import { isFiniteNumber, normalizeLower } from "./type.utils";
 import { guardedFetch } from "./url-guard.utils";
 
@@ -162,7 +162,11 @@ export async function readJsonFile(path: string, options?: ReadJsonOptions | num
 export async function getFileStats(path: string) {
 	try {
 		return await statWithTimeout(path);
-	} catch {
+	} catch (error) {
+		// A degraded mount is not a missing file: callers that use `null` to
+		// drop a record must see the typed error instead.
+		if (error instanceof DomainError && error.code === "storage.unavailable") throw error;
+
 		return null;
 	}
 }
@@ -177,15 +181,19 @@ export async function isRegularFile(path: string): Promise<boolean> {
  * not wedge the caller.
  */
 export async function statWithTimeout(path: string): Promise<Stats> {
-	return await withTimeout(bunFile(path).stat(), FS_STAT_TIMEOUT_MS, `stat ${path}`);
+	return await withStorageHealth(path, (target) => bunFile(target).stat(), { label: `stat ${path}` });
 }
 
 /**
- * Existence probe with the same deadline. `false` covers both "missing" and
- * "storage unavailable"; callers that must tell them apart use
- * {@link checkFileExistence}.
+ * Existence probe with the same deadline. A degraded root raises
+ * `storage.unavailable` instead of answering `false`, so playback and image
+ * paths never mistake a dead mount for a deleted file. Callers that can act on
+ * "unavailable" without throwing use {@link checkFileExistence}.
  */
 export async function fileExists(path: string): Promise<boolean> {
+	const health = getStorageHealthPort();
+	if (health?.isRootDegraded(path)) throw storageUnavailableError(path);
+
 	return (await checkFileExistence(path)) === "exists";
 }
 

@@ -1,12 +1,16 @@
 import { afterEach, expect, test } from "bun:test";
 import type { AdminStats } from "@reelvault/sdk/common";
 import type { LogTailEntry } from "@/services/admin/admin-logs/shared.types";
+import type { StorageHealthSnapshot } from "@/system/storage-health.service";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { collectDiagnosticsData } from "./collectors.service";
 
-afterEach(() => restoreModuleMocks());
+const SNAPSHOT: StorageHealthSnapshot = {
+	degradedRoots: [{ root: "/home/alice/bad-mount", failures: 6, distinctFiles: 3, reason: "read_timeout", remainingMs: 900_000 }],
+	blockedFiles: [{ path: "/home/alice/bad-mount/a.mkv", failures: 2, reason: "read_timeout", remainingMs: 86_400_000 }],
+};
 
-test("reads the bounded log tail once for both the raw lines and the error entries", async () => {
+function mockSources(): { readCount: () => number } {
 	const lines = ["[warn] disk nearly full", "[info] all good"];
 	const tail: LogTailEntry = {
 		lines,
@@ -32,10 +36,27 @@ test("reads the bounded log tail once for both the raw lines and the error entri
 			}),
 		},
 	});
+	mockModuleWithRealExports("@/system/storage-health.service", { storageHealthService: { getSnapshot: () => SNAPSHOT } });
+
+	return { readCount: () => reads };
+}
+
+afterEach(() => restoreModuleMocks());
+
+test("reads the bounded log tail once for both the raw lines and the error entries", async () => {
+	const { readCount } = mockSources();
 
 	const data = await collectDiagnosticsData();
 
-	expect(reads).toBe(1);
-	expect(data.logLines).toEqual(lines);
+	expect(readCount()).toBe(1);
+	expect(data.logLines).toEqual(["[warn] disk nearly full", "[info] all good"]);
 	expect(data.errorEntries).toMatchObject([{ levelName: "warn", msg: "[warn] disk nearly full" }]);
+});
+
+test("places the storage-health snapshot in the system view", async () => {
+	mockSources();
+
+	const data = await collectDiagnosticsData();
+
+	expect(data.system).toMatchObject({ storageHealth: SNAPSHOT });
 });

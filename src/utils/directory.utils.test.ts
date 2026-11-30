@@ -15,6 +15,7 @@ import {
 	scanFilesWithStats,
 } from "@/utils/directory.utils";
 import { readFile } from "@/utils/file.utils";
+import { registerStorageHealthPort, type StorageHealthPort } from "@/utils/storage-health.ports";
 
 describe("directory entries", () => {
 	test("reports each entry's name and type, and an unreadable directory as undefined", async () => {
@@ -155,6 +156,28 @@ describe("DirUtils", () => {
 			expect(files).toEqual([join(root, "movie.mp4")]);
 		} finally {
 			await removeTree(root);
+		}
+	});
+});
+
+describe("directory reads on a degraded root", () => {
+	const root = "/mnt/bad";
+	const degraded: StorageHealthPort = {
+		getRootForPath: () => root,
+		isRootDegraded: () => true,
+		recordFailure: () => undefined,
+		recordSuccess: () => undefined,
+	};
+
+	test("raises storage.unavailable instead of returning an empty listing", async () => {
+		registerStorageHealthPort(degraded);
+		try {
+			await expect(readDirectoryEntries(join(root, "Season 1"))).rejects.toMatchObject({
+				category: "internal",
+				code: "storage.unavailable",
+			});
+		} finally {
+			registerStorageHealthPort(undefined);
 		}
 	});
 });
