@@ -73,10 +73,14 @@ function relationsGroupOne(r: RelationsHelpers) {
 			paths: r.many.libraryPaths(),
 			mediaFiles: r.many.mediaFiles(),
 			mediaStats: r.one.libraryMediaStats(),
+			deleteOperations: r.many.libraryDeleteOperations(),
 			providerSettings: r.many.libraryProviderSettings(),
 			scanBlockedPaths: r.many.scanBlockedPaths(),
 			scanFindings: r.many.scanFindings(),
 			scanState: r.one.scanState(),
+		},
+		libraryDeleteOperations: {
+			library: r.one.libraries({ from: r.libraryDeleteOperations.libraryId, to: r.libraries.id }),
 		},
 		libraryMediaStats: {
 			library: r.one.libraries({ from: r.libraryMediaStats.libraryId, to: r.libraries.id }),

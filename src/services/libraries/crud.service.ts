@@ -13,7 +13,8 @@ import { librariesRepository } from "@/repositories/libraries.repository";
 import { libraryProviderSettingsRepository } from "@/repositories/library-provider-settings.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
-import { deleteWithArtifacts } from "@/services/artifacts/delete-with-artifacts";
+import { finalizeEntityDelete } from "@/services/artifacts/delete-with-artifacts";
+import { runMediaCleanupChunked } from "@/services/artifacts/media-cleanup.cleaner";
 import { libraryActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
 import { clearDefaultFacetCache } from "@/services/catalog/metadata/records/facets.cache";
 import { invalidateIngestLibrary } from "@/services/libraries/ingest-library.cache";
@@ -219,11 +220,14 @@ export async function updateLibrary<F extends string>(
 export async function deleteLibrary(libraryId: string, context?: AdminAuditContext): Promise<{ success: boolean }> {
 	return await runSafely(librariesLog, "delete", async () => {
 		const library = await librariesRepository.findWithPaths(libraryId);
+		if (!library) await librariesRepository.abandonLibraryDelete(libraryId);
 		assertFound(library, "Library", libraryId);
 
-		const cleanup = await librariesRepository.deleteWithDependents(libraryId);
-		await deleteWithArtifacts({
-			cleanup,
+		// Each page's files are deleted before the next page is read, and a
+		// failure leaves the resume marker retryable instead of reporting success.
+		// awaits: sequential — caches and audit are refreshed only after every page is gone
+		await runMediaCleanupChunked(librariesRepository.streamLibraryDeletePages(libraryId));
+		await finalizeEntityDelete({
 			resourceType: "library",
 			resourceId: libraryId,
 			before: library,

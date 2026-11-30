@@ -11,25 +11,74 @@ export interface MediaCleanupPlan {
 	subtitleIds?: readonly string[] | undefined;
 }
 
+export interface MediaCleanupCounts {
+	artifactStorageKeys: number;
+	subtitleFilePaths: number;
+	subtitleIds: number;
+}
+
+interface CleanupPaths {
+	artifacts: string[];
+	subtitles: string[];
+	derivedSubtitles: string[];
+}
+
+/** Resolves the plan to bounded, safe paths once, so the count and the delete agree. */
+function cleanupPaths(plan: MediaCleanupPlan): CleanupPaths {
+	return {
+		artifacts: plan.artifactStorageKeys.map((storageKey) => join(serverConfig.paths.artifacts, storageKey)),
+		subtitles: plan.subtitleFilePaths.filter((filePath): filePath is string =>
+			Boolean(filePath && isSubpath(filePath, serverConfig.paths.subtitles)),
+		),
+		derivedSubtitles: (plan.subtitleIds ?? []).map((id) => join(serverConfig.paths.subtitles, `${id}.vtt`)),
+	};
+}
+
 /**
  * Deletes artifact blobs, subtitle files and derived `<id>.vtt` paths after a
  * metadata/media-file/library delete. Subtitle paths outside the managed
  * directory are ignored; I/O fan-out is bounded by the configured budget.
  */
-export async function runMediaCleanup(plan: MediaCleanupPlan): Promise<void> {
-	const tasks: Array<() => Promise<unknown>> = [
-		...plan.artifactStorageKeys.map((storageKey) => async () => deleteFile(join(serverConfig.paths.artifacts, storageKey))),
-		...plan.subtitleFilePaths
-			.filter((filePath): filePath is string => Boolean(filePath && isSubpath(filePath, serverConfig.paths.subtitles)))
-			.map((filePath) => async () => deleteFile(filePath)),
-		...(plan.subtitleIds ?? []).map((id) => async () => deleteFile(join(serverConfig.paths.subtitles, `${id}.vtt`))),
-	];
-
-	await mapConcurrent(tasks, serverConfig.application.cleanupConcurrency, async (task) => task());
+export async function runMediaCleanup(plan: MediaCleanupPlan): Promise<MediaCleanupCounts> {
+	const paths = cleanupPaths(plan);
+	await mapConcurrent(
+		[...paths.artifacts, ...paths.subtitles, ...paths.derivedSubtitles],
+		serverConfig.application.cleanupConcurrency,
+		async (path) => {
+			await deleteFile(path);
+		},
+	);
 
 	if (plan.artifactStorageKeys.length > 0) {
 		// The media-artifacts service caches per-owner byte totals for quota/budget
 		// checks; files deleted straight off disk would otherwise keep counting.
 		mediaArtifactsService.invalidateByteTotals();
 	}
+
+	return {
+		artifactStorageKeys: paths.artifacts.length,
+		subtitleFilePaths: paths.subtitles.length,
+		subtitleIds: paths.derivedSubtitles.length,
+	};
+}
+
+/**
+ * Streaming variant for callers that collect a cleanup plan page by page (a
+ * library delete, a worker sweep): each page is consumed and deleted before the
+ * iterator is asked for the next one, so only one page's paths are in memory.
+ */
+export async function runMediaCleanupChunked(
+	pages: AsyncIterable<MediaCleanupPlan>,
+	options?: { onPageComplete?: (page: MediaCleanupPlan) => void | Promise<void> },
+): Promise<MediaCleanupCounts> {
+	const counts: MediaCleanupCounts = { artifactStorageKeys: 0, subtitleFilePaths: 0, subtitleIds: 0 };
+	for await (const page of pages) {
+		const pageCounts = await runMediaCleanup(page);
+		counts.artifactStorageKeys += pageCounts.artifactStorageKeys;
+		counts.subtitleFilePaths += pageCounts.subtitleFilePaths;
+		counts.subtitleIds += pageCounts.subtitleIds;
+		await options?.onPageComplete?.(page);
+	}
+
+	return counts;
 }

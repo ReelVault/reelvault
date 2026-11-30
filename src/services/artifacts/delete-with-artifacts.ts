@@ -3,9 +3,7 @@ import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { type MediaCleanupPlan, runMediaCleanup } from "./media-cleanup.cleaner";
 
-export interface DeleteWithArtifactsParams {
-	/** The artifact blobs and subtitle files the deleted row owned. */
-	cleanup: MediaCleanupPlan;
+export interface EntityDeleteFinalizer {
 	resourceType: string;
 	resourceId: string;
 	/** The snapshot of the row before it was deleted. */
@@ -14,6 +12,22 @@ export interface DeleteWithArtifactsParams {
 	invalidate: () => void | Promise<void>;
 	context: AdminAuditContext | undefined;
 	logger: Logger;
+}
+
+export interface DeleteWithArtifactsParams extends EntityDeleteFinalizer {
+	/** The artifact blobs and subtitle files the deleted row owned. */
+	cleanup: MediaCleanupPlan;
+}
+
+/**
+ * The cache refresh and audit entry shared by every entity delete. Callers that
+ * already streamed their own cleanup (library deletion) use this directly.
+ */
+export async function finalizeEntityDelete(params: EntityDeleteFinalizer): Promise<void> {
+	const { resourceType, resourceId, before, invalidate, context, logger } = params;
+
+	await invalidate();
+	recordAuditSafe({ action: "delete", resourceType, resourceId, before, context }, logger);
 }
 
 /**
@@ -26,11 +40,8 @@ export interface DeleteWithArtifactsParams {
  * between them.
  */
 export async function deleteWithArtifacts(params: DeleteWithArtifactsParams): Promise<void> {
-	const { cleanup, resourceType, resourceId, before, invalidate, context, logger } = params;
-
+	const { cleanup, ...finalizer } = params;
 	// awaits: sequential — the cache is invalidated after the media cleanup
 	await runMediaCleanup(cleanup);
-	await invalidate();
-
-	recordAuditSafe({ action: "delete", resourceType, resourceId, before, context }, logger);
+	await finalizeEntityDelete(finalizer);
 }

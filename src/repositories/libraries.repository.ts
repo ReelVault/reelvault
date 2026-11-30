@@ -21,7 +21,13 @@ import {
 	findWithPaths,
 	hasNameConflict,
 } from "./libraries/reads.reader";
-import { deleteWithDependents } from "./libraries/remove.writer";
+import {
+	abandonLibraryDelete,
+	type DeleteLibraryPagesOptions,
+	deleteWithDependents,
+	type LibraryDeleteResult,
+	streamLibraryDeletePages,
+} from "./libraries/remove.writer";
 import { clearStatsCaches, createLibraryStatsCaches, libraries } from "./libraries/shared.types";
 import {
 	create,
@@ -81,8 +87,16 @@ const overrides = {
 		return await update(caches, params);
 	},
 
-	async deleteWithDependents(libraryId: string): Promise<MediaCleanupData> {
-		return await deleteWithDependents(caches, libraryId);
+	async deleteWithDependents(libraryId: string, options?: DeleteLibraryPagesOptions): Promise<LibraryDeleteResult> {
+		return await deleteWithDependents(caches, libraryId, options);
+	},
+
+	streamLibraryDeletePages(libraryId: string, pageSize?: number): AsyncGenerator<MediaCleanupData, LibraryDeleteResult> {
+		return streamLibraryDeletePages(caches, libraryId, pageSize);
+	},
+
+	async abandonLibraryDelete(libraryId: string): Promise<void> {
+		await abandonLibraryDelete(libraryId);
 	},
 
 	async findMany<F extends string>(params: ProjectedSelectParams<F>): Promise<Array<SelectFields<LocalLibraryWithRelations, F>>> {
