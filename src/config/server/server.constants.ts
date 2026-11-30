@@ -17,7 +17,10 @@ export const RECOMMENDED_FFMPEG_MAJOR = 6;
 export const LIBRARY_SCAN_PRIORITY = -5;
 
 /** Hard body ceiling for image uploads; `images.maxUploadBytes` (a live setting) is enforced in the service. */
-export const IMAGE_UPLOAD_MAX_SIZE = "512m";
+export const IMAGE_UPLOAD_MAX_SIZE = "50m";
+
+/** Hard body ceiling for administrator database-backup uploads; matches the transport limit in index.ts. */
+export const DATABASE_BACKUP_UPLOAD_MAX_SIZE = "50m";
 
 /** Largest subtitle file an administrator can upload (SRT, WebVTT or ASS). */
 export const SUBTITLE_UPLOAD_MAX_SIZE = "1m";
