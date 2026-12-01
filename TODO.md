@@ -316,11 +316,13 @@ The audit found these still-rigid areas. Each item is written so it can be picke
 
 ### 5.4 Complete the preview-first surface
 
-- Settings import/reset dry-run, restore/update confirmation tokens with progress, and per-item results for sidecar rebuild and orphan metadata purge.
+- Per-item results for sidecar rebuild and orphan metadata purge; their existing dry runs still return only aggregate counts.
 
 ---
 
 ## Closed in 1.4.0 without action
+
+- **5.4 Destructive operation safeguards** — settings import/reset, database restore and update install/rollback now show a server-derived preview, require a single-use token bound to the reviewed state, and report live progress with a poll fallback. Restore audit survives the database swap through a boot-read marker.
 
 - **4.7 Trickplay storage migration and budget** — `admin:trickplay-storage` and the generated-file maintenance panel move generations between central and sidecar storage with a dry run and per-item results, rewire rows without changing artifact ids, and report orphan directories. The core artifact budget now stats the volume that holds the previews. Only recovery of pre-path-keyed blobs remains open.
 

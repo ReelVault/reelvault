@@ -1027,6 +1027,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 ### Features
 
+- **Destructive actions are preview-first** — settings import/reset, database restore and update install/rollback show a server-derived plan, require an explicit confirmation bound to that plan, and report live progress. A restore audit entry now survives the database swap.
 - **Per-library policies with inheritance** — administrators can override downloads, metadata refresh, artwork, recognition strategy, scanner depth/ignore rules and NFO lookup per library or path, with `null` meaning inherit and a read-only recognition preview before reclassifying files.
 - **Flexible sign-in and Kids profiles** — two-factor enforcement can target administrators or all accounts with an enrollment grace period, registration supports open/invite/domain-allowlist modes, and Kids profiles filter titles by content rating in Discover, Top 10 and Upcoming.
 - **More operational settings** — worker retries, backoff and grace periods, streaming timeouts, playback thresholds, notification timing and channel delivery are administrator settings with safe bounds instead of fixed constants.

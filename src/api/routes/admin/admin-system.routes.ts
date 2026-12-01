@@ -9,6 +9,7 @@ import {
 	AdminFilesystemBrowseSchema,
 	AdminResourcesResponseSchema,
 	AdminStatsSchema,
+	MaintenanceStatusSchema,
 	MetadataProviderConfigurationSchema,
 	OperationQueuedResponseSchema,
 	PaginatedResponseSchema,
@@ -20,6 +21,7 @@ import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
 import { BinaryResponseSchema, ClampedNumeric, paginationQueryFields, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { OperationIdParams } from "@/api/schemas/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { adminService } from "@/services/admin/admin.service";
@@ -27,6 +29,7 @@ import { adminAuditService } from "@/services/admin/admin-audit.service";
 import { adminFfmpegCapabilitiesService } from "@/services/admin/admin-ffmpeg-capabilities.service";
 import { adminResourcesService, RESOURCE_HISTORY_MAX_HOURS } from "@/services/admin/admin-resources.service";
 import { browseFilesystem } from "@/services/admin/filesystem/filesystem.service";
+import { getMaintenanceStatus } from "@/services/admin/maintenance-progress.publisher";
 import { getPermissions } from "@/services/auth/permission.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { metadataRefreshQueueService } from "@/services/catalog/metadata/refresh/metadata-refresh-queue.service";
@@ -78,6 +81,22 @@ export const adminSystemRoutes = adminShell({ tags: ["Admin"] })
 		"admin.audit": PaginatedResponseSchema(ProjectedResponseSchema(AdminAuditEntrySchema)),
 		"admin.filesystemBrowse": AdminFilesystemBrowseSchema,
 	})
+	.get(
+		"/maintenance/status/:operationId",
+		({ params }) => {
+			const status = getMaintenanceStatus(params.operationId);
+			if (!status) {
+				throw new DomainError("not_found", "Maintenance operation not found", { code: "maintenance.status_not_found" });
+			}
+
+			return status;
+		},
+		{
+			params: OperationIdParams,
+			response: { ...ROUTE_ERRORS.ADMIN, 200: MaintenanceStatusSchema },
+			detail: { description: "Poll fallback for the latest stage of a maintenance operation." },
+		},
+	)
 	.get("/filesystem/browse", async ({ query }) => await browseFilesystem(query.path), {
 		query: t.Object({
 			path: t.Optional(t.String()),
