@@ -6,6 +6,7 @@ import { type ProfileRow, profilesRepository } from "@/repositories/profiles.rep
 import { usersRepository } from "@/repositories/users.repository";
 import { apiKeysService } from "@/services/admin/api-keys.service";
 import { isSessionWithinPolicy } from "@/services/auth/session-policy.service";
+import { profileSessionLockService } from "@/services/users/profile-session-lock.service";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { isProfileUnlocked } from "@/utils/profile-unlock.utils";
@@ -209,10 +210,13 @@ export const sessionResolver = {
 		};
 		if (isBlockedAccount(user, now) || !isSessionWithinPolicy(viewerSession, policyInput, now)) return sessionResolver.anonymous();
 
+		// A session held in a switch-locked profile stays there whatever profile the cookie names.
+		const lockedProfile = await profileSessionLockService.lockedProfile(viewerSession.id, user.id);
+
 		return {
 			user,
 			session: viewerSession,
-			profile: await resolveCurrentProfile(request, selectedProfileId, unlockValue, user.id),
+			profile: lockedProfile ?? (await resolveCurrentProfile(request, selectedProfileId, unlockValue, user.id)),
 		};
 	},
 };

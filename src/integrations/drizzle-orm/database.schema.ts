@@ -34,6 +34,7 @@ import * as pluginStorage from "./schemas/plugin-storage.schema";
 import * as pluginUiOverrides from "./schemas/plugin-ui-overrides.schema";
 import * as profilePolicies from "./schemas/profile-policies.schema";
 import * as profilePreferenceOverrides from "./schemas/profile-preferences.schema";
+import * as profileSessionLocks from "./schemas/profile-session-locks.schema";
 import * as profileStreamPrefs from "./schemas/profile-stream-prefs.schema";
 import * as profiles from "./schemas/profiles.schema";
 import * as providers from "./schemas/providers.schema";
@@ -92,6 +93,7 @@ export const schema = {
 	...profiles,
 	...profilePolicies,
 	...profilePreferenceOverrides,
+	...profileSessionLocks,
 	...profileStreamPrefs,
 	...providers,
 	...systemSettings,

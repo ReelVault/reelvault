@@ -27,6 +27,7 @@ import { isProfileUnlocked, profilePinFingerprint, signProfileUnlock } from "@/u
 import { runSafely } from "@/utils/safe-execute.utils";
 import { clearWrongPins, pinAttemptStatus, recordWrongPin } from "./profile-pin-attempts.limiter";
 import { assertPolicyExists, type ResolvedProfilePolicy, resolvePolicyById, resolveProfilePolicy } from "./profile-policy.service";
+import { profileSessionLockService } from "./profile-session-lock.service";
 
 const EXTERNAL_AVATAR_URL_PATTERN = /^https?:\/\//i;
 /** Longest profile name the server stores. */
@@ -38,6 +39,8 @@ const AVATAR_URL_PATTERN = /^(https?:\/\/|\/v1\/images\/)/i;
 export interface ProfileSwitchContext {
 	activeProfileId?: string | undefined;
 	unlockToken?: string | undefined;
+	/** The sign-in session; a session-held lock outranks the profile the cookie names. */
+	sessionId?: string | undefined;
 }
 
 /** The request's active profile, which decides what this client may manage. */
@@ -76,6 +79,17 @@ async function assertSwitchAllowed(
 	}
 
 	return unlocked;
+}
+
+/** The profile a switch leaves: a session-held lock outranks the profile the cookie names. */
+async function findSwitchOrigin(userId: string | undefined, context: ProfileSwitchContext): Promise<ProfileRow | undefined> {
+	if (userId) {
+		const locked = await profileSessionLockService.lockedProfile(context.sessionId, userId);
+		if (locked) return locked;
+	}
+	if (!context.activeProfileId) return undefined;
+
+	return await profilesRepository.findByPrimaryId({ primaryId: context.activeProfileId });
 }
 
 function managementRefused(message: string, code: string): DomainError {
@@ -296,13 +310,10 @@ class ProfilesService {
 		context: ProfileSwitchContext = {},
 	): Promise<{ success: boolean; profileId: string; unlockToken: string | null }> {
 		return await runSafely(this, "switch", async () => {
-			const profile = await this.findOwnedProfile(body.profileId, userId);
-			// The selection cookie identifies the active profile even when its own PIN
-			// proof is missing — leaving a locked profile must still require the target PIN.
-			let active: ProfileRow | undefined;
-			if (context.activeProfileId) {
-				active = await profilesRepository.findByPrimaryId({ primaryId: context.activeProfileId });
-			}
+			// The session lock, or else the selection cookie, names the profile being left even when
+			// its own PIN proof is missing — leaving a locked profile must still require the target PIN.
+			const [profile, active] = await Promise.all([this.findOwnedProfile(body.profileId, userId), findSwitchOrigin(userId, context)]);
+
 			const hasUnlockProof = await assertSwitchAllowed(active, profile, userId, body, context);
 
 			if (profile.pin && !hasUnlockProof) {
@@ -339,6 +350,8 @@ class ProfilesService {
 			if (profile.pin) {
 				unlockToken = signProfileUnlock(profile.id, env.BETTER_AUTH_SECRET, profilePinFingerprint(profile.pin));
 			}
+
+			await profileSessionLockService.recordSwitch(context.sessionId, profile);
 
 			return { success: true, profileId: profile.id, unlockToken };
 		});

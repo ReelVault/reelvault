@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "498df4c4-92bb-4cb4-a985-3f6f180405ad",
+	"id": "004b1ea7-e694-4fa1-9c02-25729c4822e1",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -250,6 +250,10 @@
 		},
 		{
 			"name": "profile_preferences_overrides",
+			"entityType": "tables"
+		},
+		{
+			"name": "profile_session_locks",
 			"entityType": "tables"
 		},
 		{
@@ -5084,6 +5088,46 @@
 		},
 		{
 			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "session_id",
+			"entityType": "columns",
+			"table": "profile_session_locks"
+		},
+		{
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "profile_id",
+			"entityType": "columns",
+			"table": "profile_session_locks"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "created_at",
+			"entityType": "columns",
+			"table": "profile_session_locks"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "updated_at",
+			"entityType": "columns",
+			"table": "profile_session_locks"
+		},
+		{
+			"type": "text",
 			"notNull": true,
 			"autoincrement": false,
 			"default": null,
@@ -7842,6 +7886,28 @@
 			"table": "profile_preferences_overrides"
 		},
 		{
+			"columns": ["session_id"],
+			"tableTo": "session",
+			"columnsTo": ["id"],
+			"onUpdate": "NO ACTION",
+			"onDelete": "CASCADE",
+			"nameExplicit": false,
+			"name": "fk_profile_session_locks_session_id_session_id_fk",
+			"entityType": "fks",
+			"table": "profile_session_locks"
+		},
+		{
+			"columns": ["profile_id"],
+			"tableTo": "profiles",
+			"columnsTo": ["id"],
+			"onUpdate": "NO ACTION",
+			"onDelete": "CASCADE",
+			"nameExplicit": false,
+			"name": "fk_profile_session_locks_profile_id_profiles_id_fk",
+			"entityType": "fks",
+			"table": "profile_session_locks"
+		},
+		{
 			"columns": ["profile_id"],
 			"tableTo": "profiles",
 			"columnsTo": ["id"],
@@ -8550,6 +8616,13 @@
 			"nameExplicit": false,
 			"name": "profile_policies_pk",
 			"table": "profile_policies",
+			"entityType": "pks"
+		},
+		{
+			"columns": ["session_id"],
+			"nameExplicit": false,
+			"name": "profile_session_locks_pk",
+			"table": "profile_session_locks",
 			"entityType": "pks"
 		},
 		{

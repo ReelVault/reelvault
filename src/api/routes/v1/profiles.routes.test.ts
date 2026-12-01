@@ -7,7 +7,7 @@ import { profilesRepository } from "@/repositories/profiles.repository";
 import { hashProfilePin } from "@/utils/crypto.utils";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
-import { insertProfilePolicies } from "../../../../tests/helpers/rows.fixture";
+import { insertProfilePolicies, insertSessions } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 
 const UNLOCK_TOKEN_FORMAT = /^profile-3\.\d+\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+$/;
@@ -179,6 +179,63 @@ test("a locked profile selection switches to the adult profile when its PIN is s
 
 	expect(response.status).toBe(200);
 	expect(response.headers.getSetCookie().join("\n")).toContain("profile_unlock=");
+});
+
+/** A switch request that names no active profile, as a client that dropped its cookie sends it. */
+function switchWithoutCookie(profileId: string, pin?: string): Request {
+	return new Request("http://localhost/profiles/switch", {
+		method: "POST",
+		headers: { "content-type": "application/json", authorization: "Bearer test" },
+		body: JSON.stringify({ profileId, ...(pin ? { pin } : {}) }),
+	});
+}
+
+async function enterLockedProfile(): Promise<void> {
+	signInAsUser1();
+	await seedSwitchProfiles();
+	await insertSessions(client(), {
+		id: "user-1-session",
+		userId: "user-1",
+		token: "token-1",
+		expiresAt: new Date("2099-01-01T00:00:00.000Z"),
+	});
+	expect((await app.handle(switchWithoutCookie("profile-1"))).status).toBe(200);
+}
+
+test("a session that entered a switch-locked profile stays in it after the profile cookie is dropped", async () => {
+	await enterLockedProfile();
+
+	const response = await app.handle(switchWithoutCookie("profile-2"));
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "profile.pin_required" });
+	expect(await client().select().from(schema.profileSessionLocks).all()).toMatchObject([
+		{ sessionId: "user-1-session", profileId: "profile-1" },
+	]);
+});
+
+test("a session held in a restricted profile cannot change another profile's PIN after dropping the cookie", async () => {
+	await enterLockedProfile();
+
+	const response = await app.handle(
+		new Request("http://localhost/profiles/profile-3", {
+			method: "PATCH",
+			headers: { "content-type": "application/json", authorization: "Bearer test" },
+			body: JSON.stringify({ pin: "9999" }),
+		}),
+	);
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "profile.management_restricted" });
+});
+
+test("a switch that passes the target PIN releases the session lock", async () => {
+	await enterLockedProfile();
+
+	expect((await app.handle(switchWithoutCookie("profile-3", "1234"))).status).toBe(200);
+
+	expect(await client().select().from(schema.profileSessionLocks).all()).toEqual([]);
+	expect((await app.handle(switchWithoutCookie("profile-2"))).status).toBe(200);
 });
 
 const REMOVED_PROFILE_COOKIE = /current_profile_id=;.*(Max-Age=0|Expires=)/i;

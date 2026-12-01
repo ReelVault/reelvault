@@ -86,6 +86,18 @@ test("a rating policy publishes its allow-list with every other rule at its defa
 	expect(bootstrap.navigation.hidden).not.toContain("player");
 });
 
+test("an admin account acting as a switch-locked profile is offered no admin permissions or pages", async () => {
+	stubHealth();
+	const admin: User = { ...user, role: "admin" };
+	const locked = await seedProfile({ id: "kids", name: "Kids" }, { "profiles.lockSwitching": true });
+
+	const bootstrap = await buildBootstrap(admin, locked);
+
+	expect(bootstrap.session?.permissions).toEqual(["playback.play", "watchlist.manage.own"]);
+	expect(bootstrap.navigation.admin).toEqual([]);
+	expect(bootstrap.navigation.hidden).toContain("admin.settings");
+});
+
 test("an anonymous bootstrap carries no policy hint", async () => {
 	stubHealth();
 

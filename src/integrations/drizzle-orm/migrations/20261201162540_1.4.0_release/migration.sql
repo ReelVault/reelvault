@@ -82,6 +82,15 @@ CREATE TABLE `profile_policies` (
 	`updated_at` integer NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE `profile_session_locks` (
+	`session_id` text PRIMARY KEY,
+	`profile_id` text NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_profile_session_locks_session_id_session_id_fk` FOREIGN KEY (`session_id`) REFERENCES `session`(`id`) ON DELETE CASCADE,
+	CONSTRAINT `fk_profile_session_locks_profile_id_profiles_id_fk` FOREIGN KEY (`profile_id`) REFERENCES `profiles`(`id`) ON DELETE CASCADE
+);
+--> statement-breakpoint
 CREATE TABLE `scan_blocked_paths` (
 	`library_id` text NOT NULL,
 	`path` text NOT NULL,

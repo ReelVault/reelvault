@@ -76,6 +76,18 @@ export function getPermissions(user: Principal): Permission[] {
 	return user.role === "admin" ? [...ADMIN_PERMISSIONS] : [...USER_PERMISSIONS];
 }
 
+/**
+ * The permissions the client is told about for the active profile. A profile
+ * held by a switch-locking policy keeps only the self-service ones, matching
+ * the `adminOnly` guard that refuses it.
+ */
+export function getProfilePermissions(user: Principal, policy: Pick<ResolvedProfilePolicy, "lockSwitching"> | undefined): Permission[] {
+	const permissions = getPermissions(user);
+	if (!policy?.lockSwitching) return permissions;
+
+	return permissions.filter((permission) => USER_PERMISSIONS.includes(permission));
+}
+
 /** A role-based check for use beside the existing route guards, not instead of them. */
 export function hasPermission(user: Principal, permission: Permission): boolean {
 	return getPermissions(user).includes(permission);

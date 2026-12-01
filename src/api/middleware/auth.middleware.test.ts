@@ -1,10 +1,12 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { Profile } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
+import { profilePoliciesRepository } from "@/repositories/profile-policies.repository";
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { usersRepository } from "@/repositories/users.repository";
 import { apiKeysService } from "@/services/admin/api-keys.service";
+import { stubNoProfileSessionLocks } from "../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 
 function createMockProfile(overrides: Partial<Profile> = {}): Profile {
@@ -28,6 +30,10 @@ const [{ authMiddleware }, { auth }, { invalidateSessionCache }] = await Promise
 
 const originalGetSession = auth.api.getSession;
 const stubs: MethodStub[] = [];
+
+beforeEach(() => {
+	stubs.push(stubNoProfileSessionLocks());
+});
 
 afterEach(() => {
 	auth.api.getSession = originalGetSession;
@@ -281,6 +287,33 @@ test("adminOnly macro admits admins and auth macro admits signed-in users", asyn
 
 	const guarded = await probeApp().handle(new Request("http://localhost/guarded", { headers: { cookie: "session_token=abc" } }));
 	expect(await guarded.json()).toEqual({ ok: true });
+});
+
+test("adminOnly macro refuses an admin account acting as a switch-locked profile, and admits it under a policy without the lock", async () => {
+	mockSession({ ...SESSION_USER, role: "admin" });
+	stubs.push(
+		spyOnFindCached(createMockProfile({ id: "profile-1", userId: "user-1", policyId: "policy-kids" })),
+		stubMethod(profilePoliciesRepository, "findById", async (id: string) => ({
+			id,
+			name: "Kids",
+			description: null,
+			rules: { "profiles.lockSwitching": id === "policy-kids" },
+			createdAt: new Date("2026-08-01T00:00:00.000Z"),
+			updatedAt: new Date("2026-08-01T00:00:00.000Z"),
+		})),
+	);
+	const asProfile = () =>
+		probeApp().handle(new Request("http://localhost/admin", { headers: { cookie: "session_token=abc", "x-profile-id": "profile-1" } }));
+
+	const locked = await asProfile();
+
+	expect(locked.status).toBe(403);
+	expect(await locked.json()).toMatchObject({ code: "auth.admin_profile_restricted" });
+
+	stubs.splice(-2, 1)[0]?.restore();
+	stubs.push(spyOnFindCached(createMockProfile({ id: "profile-1", userId: "user-1", policyId: "policy-teens" })));
+
+	expect(await (await asProfile()).json()).toEqual({ ok: true });
 });
 
 test("profileRequired macro rejects signed-in users without an active profile", async () => {

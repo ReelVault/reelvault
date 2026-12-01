@@ -1,4 +1,5 @@
 import { auth } from "@/integrations/better-auth/better-auth.config";
+import { profileSessionLocksRepository } from "@/repositories/profile-session-locks.repository";
 import { type MethodStub, stubMethod } from "./method-stub.helper";
 
 // The resolver checks the per-user lifetime against the current clock, so the
@@ -31,4 +32,13 @@ export function stubSignedInSession(userId: string, role = "user"): MethodStub {
 			updatedAt: signedInAt(),
 		},
 	}));
+}
+
+/**
+ * For suites that stub the repositories instead of opening a test database: the
+ * session resolver also asks whether the session is held in a switch-locked
+ * profile, and this answers "no" without a database.
+ */
+export function stubNoProfileSessionLocks(): MethodStub {
+	return stubMethod(profileSessionLocksRepository, "findProfileId", async () => null);
 }

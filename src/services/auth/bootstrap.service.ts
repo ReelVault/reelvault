@@ -7,7 +7,7 @@ import { serverCapabilitiesService } from "@/services/server/server-capabilities
 import { type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profile-policy.service";
 import { profilesService } from "@/services/users/profiles.service";
 import { toPublicProfile, toPublicUser } from "./auth.service";
-import { getNavigation, getPermissions } from "./permission.service";
+import { getNavigation, getProfilePermissions } from "./permission.service";
 import { firstRunSetupService } from "./setup/first-run-setup.service";
 
 /** Oldest website build that understands this bootstrap payload and its permission strings. */
@@ -63,7 +63,7 @@ export async function buildBootstrap(user: User | null, profile: ProfileRow | nu
 		announcementService.getActive(),
 		resolveProfilePolicy(profile?.id),
 	]);
-	const permissions = getPermissions(user);
+	const permissions = getProfilePermissions(user, profilePolicy);
 
 	return {
 		server: {

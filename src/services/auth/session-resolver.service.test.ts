@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
+import { stubNoProfileSessionLocks } from "../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { sessionResolver } from "./session-resolver.service";
 
@@ -10,8 +11,10 @@ const FAR_FUTURE = new Date("2100-01-01T00:00:00.000Z");
 const PAST = new Date("2020-01-01T00:00:00.000Z");
 
 let getSessionStub: MethodStub | undefined;
+let locksStub: MethodStub | undefined;
 
 beforeEach(() => {
+	locksStub = stubNoProfileSessionLocks();
 	setSystemTime(NOW);
 	invalidateSessionCache();
 });
@@ -19,6 +22,7 @@ beforeEach(() => {
 afterEach(() => {
 	getSessionStub?.restore();
 	getSessionStub = undefined;
+	locksStub?.restore();
 	invalidateSessionCache();
 	setSystemTime();
 });

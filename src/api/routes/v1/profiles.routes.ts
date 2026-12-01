@@ -117,8 +117,9 @@ export const profilesRoutes = new Elysia({
 	)
 	.post(
 		"/switch",
-		async ({ body, cookie: { current_profile_id, profile_unlock }, request, user }) => {
+		async ({ body, cookie: { current_profile_id, profile_unlock }, request, user, session }) => {
 			const results = await profilesService.switch(body, user?.id, {
+				sessionId: session?.id,
 				activeProfileId:
 					typeof current_profile_id?.value === "string" ? current_profile_id.value : (request.headers.get("x-profile-id") ?? undefined),
 				unlockToken: typeof profile_unlock?.value === "string" ? profile_unlock.value : undefined,

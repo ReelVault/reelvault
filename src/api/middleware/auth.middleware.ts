@@ -11,6 +11,7 @@ import {
 	isWebAssetPath,
 } from "@/api/utils/route-classification.utils";
 import { type ResolvedSession, sessionResolver } from "@/services/auth/session-resolver.service";
+import { resolvePolicyById } from "@/services/users/profile-policy.service";
 import { assertProfileId, DomainError } from "@/utils/domain.errors";
 import { getNormalizedPathname } from "@/utils/http.utils";
 import { createLogger } from "@/utils/logger.utils";
@@ -90,10 +91,11 @@ export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
 			},
 		}),
 		adminOnly: (required: boolean) => ({
-			beforeHandle({ user }) {
+			async beforeHandle({ user, profile }) {
 				if (!required) return;
 
 				requireAdmin(user);
+				await requireUnlockedAdminProfile(profile);
 			},
 		}),
 		profileRequired: (required: boolean) => ({
@@ -111,6 +113,17 @@ export function requireUser(user: User | null): asserts user is User {
 		logger.debug("Session expired or invalid");
 		throw new DomainError("unauthorized", "Session expired or invalid", { code: "auth.session_invalid" });
 	}
+}
+
+/**
+ * A profile held by a switch-locking policy keeps no admin powers on an admin
+ * account: otherwise it could open the admin panel and lift its own policy.
+ */
+async function requireUnlockedAdminProfile(profile: { policyId: string | null } | null): Promise<void> {
+	if (!profile?.policyId) return;
+	if (!(await resolvePolicyById(profile.policyId)).lockSwitching) return;
+
+	throw new DomainError("forbidden", "This profile's policy does not allow admin access", { code: "auth.admin_profile_restricted" });
 }
 
 /** Narrows the derived user for handler bodies after the `adminOnly` macro guard. */

@@ -6,6 +6,7 @@ import type { AdminAuditRecord } from "@/services/admin/audit-context.types";
 import { clearConfirmations } from "@/services/admin/maintenance-confirmation.service";
 import type { UpdateActionPlan } from "@/services/updates/install/update-preview.service";
 import { updateInstallService } from "@/services/updates/update-install.service";
+import { stubNoProfileSessionLocks } from "../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { adminUpdateRoutes } from "./admin-update.routes";
@@ -61,6 +62,7 @@ beforeEach(() => {
 	clearConfirmations();
 	auditEntries.length = 0;
 	stubs.push(
+		stubNoProfileSessionLocks(),
 		stubMethod(auth.api, "getSession", async () => ({
 			user: {
 				id: "update-admin",
