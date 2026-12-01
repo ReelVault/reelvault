@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { join, resolve } from "node:path";
 import type {
 	BulkRefreshItem,
 	BulkSubtitleDeleteResult,
@@ -15,14 +16,20 @@ import type {
 	SubtitleSorting,
 	UpdateSubtitleRequest,
 } from "@reelvault/sdk/common";
-import { serverConfig } from "@/config/server/server.config";
 import { subtitleProviderService } from "@/plugins/capabilities/subtitle-provider.service";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
+import { mediaRepository } from "@/repositories/media-files.repository";
 import { subtitlesRepository } from "@/repositories/subtitles.repository";
+import {
+	computeSubtitleUploadKey,
+	resolveSubtitleUploadDirectory,
+	writeSubtitleUploadManifest,
+} from "@/services/subtitles/subtitle-upload-adoption.service";
 import { createDirectory } from "@/utils/directory.utils";
 import { assertFound, DomainError, errorCodeOf } from "@/utils/domain.errors";
 import { deleteFile } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
+import { normalizePath } from "@/utils/path.utils";
 import { invalidateResponseBodies } from "@/utils/response-body.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { resolveSubtitleType, toPublicSubtitle } from "./subtitle.mapper";
@@ -119,18 +126,49 @@ export class SubtitlesService {
 				});
 			}
 
-			await createDirectory(serverConfig.paths.subtitles);
-			const storedPath = join(serverConfig.paths.subtitles, `${crypto.randomUUID()}.${format}`);
+			const mediaPaths = await mediaRepository.findPathsByIds([body.mediaFileId]);
+			const media = mediaPaths.get(body.mediaFileId);
+			assertFound(media, "MediaFile", body.mediaFileId);
+			const filePath = normalizePath(resolve(media.filePath));
+			const label = body.label ?? null;
+			const identity = { filePath, language: body.language, label, format };
+			const directory = resolveSubtitleUploadDirectory(identity);
+			const fileName = `${crypto.randomUUID()}.${format}`;
+			const storedPath = join(directory, fileName);
+
+			// awaits: sequential — the directory must exist before the uploaded bytes are written
+			await createDirectory(directory);
 			await Bun.write(storedPath, text);
 
 			try {
-				return await this.create({
+				const created = await this.create({
 					mediaFileId: body.mediaFileId,
 					language: body.language,
 					format,
 					sourcePath: storedPath,
 					...(body.label === undefined ? {} : { label: body.label }),
 				});
+				const row = await subtitlesRepository.findByPrimaryId({ primaryId: created.id });
+				// A second upload in the same language returns the existing row; leave it untouched.
+				if (row?.filePath !== storedPath) {
+					throw new DomainError("conflict", "The media file already has an external subtitle in this language", {
+						code: "subtitle.upload_conflict",
+					});
+				}
+				await writeSubtitleUploadManifest(directory, {
+					version: 1,
+					pathKey: computeSubtitleUploadKey(identity),
+					filePath,
+					language: body.language,
+					label,
+					format,
+					fileName,
+					contentHash: createHash("sha256").update(text).digest("hex"),
+					size: Buffer.byteLength(text),
+					subtitleId: created.id,
+				});
+
+				return created;
 			} catch (error) {
 				await deleteFile(storedPath);
 				throw error;
