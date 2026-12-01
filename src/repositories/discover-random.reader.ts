@@ -11,6 +11,7 @@ import {
 	readCandidatePage,
 	toDiscoverCard,
 } from "./discover-card.reader";
+import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "./metadata-filters.utils";
 
 export interface RandomPickQuery {
 	type: "movie" | "episode" | "any";
@@ -18,6 +19,8 @@ export interface RandomPickQuery {
 	genreId?: string | undefined;
 	unwatched: boolean;
 	profileId: string;
+	/** Server-derived ceiling applied in SQL so a random pick can never be an excluded title. */
+	rating?: ContentRatingPolicyFilter | undefined;
 }
 
 /** A probe that misses every filter falls back to the full candidate scan. */
@@ -32,6 +35,12 @@ interface RowidRange {
 interface RandomSource {
 	range: RowidRange;
 	branch: (rowid?: number) => SQL;
+}
+
+function ratingFilter(policy: ContentRatingPolicyFilter | undefined): SQL {
+	if (!policy) return sql``;
+
+	return sql`and ${buildContentRatingPolicyFilter(policy)}`;
 }
 
 function genreFilter(metadataId: SQLiteColumn, genreId: string | undefined): SQL {
@@ -69,7 +78,7 @@ function movieBranch(query: RandomPickQuery, rowid?: number): SQL {
 	const anchor = rowid === undefined ? sql`` : sql`and ${schema.metadata}.rowid = ${rowid}`;
 
 	return buildDiscoverMovieBranch({
-		where: sql`and ${playable} ${genre} ${watched} ${anchor}`,
+		where: sql`and ${playable} ${genre} ${watched} ${ratingFilter(query.rating)} ${anchor}`,
 		available: sql`1`,
 		airDate: sql`${schema.metadata.releaseDate}`,
 	});
@@ -87,7 +96,7 @@ function episodeBranch(query: RandomPickQuery, rowid?: number): SQL {
 	const anchor = rowid === undefined ? sql`` : sql`and ${schema.episodes}.rowid = ${rowid}`;
 
 	return buildDiscoverEpisodeBranch({
-		where: sql`and ${seriesInLibrary} and ${playable} ${genre} ${watched} ${anchor}`,
+		where: sql`and ${seriesInLibrary} and ${playable} ${genre} ${watched} ${ratingFilter(query.rating)} ${anchor}`,
 		available: sql`1`,
 		airDate: sql`${schema.episodes.airDate}`,
 	});

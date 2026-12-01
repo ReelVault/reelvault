@@ -1,11 +1,9 @@
 import { findRandomPick } from "@/repositories/discover-random.reader";
-import { findCardContentRatings } from "@/repositories/metadata/kids-content.reader";
 import { CONTINUE_WATCHING_PROBE_LIMIT } from "@/services/playback/continue-watching.builder";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { assertProfileId, DomainError } from "@/utils/domain.errors";
-import { isRatingAllowedForKids } from "./kids-content.service";
-import { resolveProfilePolicy } from "./profile-policy.service";
+import { contentRatingPolicyForProfile } from "./kids-content.service";
 import { allowedMetadataIdsForProfile, isRestrictedProfile } from "./profile-rating.service";
 
 export interface RandomPickServiceQuery {
@@ -14,12 +12,6 @@ export interface RandomPickServiceQuery {
 	libraryId?: string | undefined;
 	genreId?: string | undefined;
 }
-
-/**
- * A bounded number of picks: the random reader does not know about ratings, so
- * a restricted profile rejects excluded cards and asks for another one.
- */
-const MAX_RANDOM_PICKS = 8;
 
 function noCandidates(type: "movie" | "episode" | "any", unwatched: boolean): DomainError {
 	return new DomainError("not_found", "No random pick available", {
@@ -65,34 +57,17 @@ export async function pickRandom(
 
 	const type = query.type ?? "any";
 	const unwatched = query.unwatched ?? false;
-	const readersQuery = { type, libraryId: query.libraryId, genreId: query.genreId, unwatched, profileId };
-
-	const policy = await resolveProfilePolicy(profileId);
+	// The ceiling is part of the SQL candidate set, so a pick is never drawn
+	// from excluded titles. Unrestricted profiles send no rating predicate at all.
+	const rating = await contentRatingPolicyForProfile(profileId);
+	throwIfAborted(signal);
+	const card = findRandomPick(
+		{ type, libraryId: query.libraryId, genreId: query.genreId, unwatched, profileId, ...(rating ? { rating } : {}) },
+		signal,
+	);
 	throwIfAborted(signal);
 
-	// Unrestricted profiles keep the original single read, unchanged.
-	if (policy.ceiling === "unrestricted" && policy.includeUnrated) {
-		const card = findRandomPick(readersQuery, signal);
-		throwIfAborted(signal);
+	if (card === null) throw noCandidates(type, unwatched);
 
-		if (card === null) throw noCandidates(type, unwatched);
-
-		return cardResult(card, unwatched);
-	}
-
-	for (let attempt = 0; attempt < MAX_RANDOM_PICKS; attempt++) {
-		throwIfAborted(signal);
-
-		const card = findRandomPick(readersQuery, signal);
-		throwIfAborted(signal);
-		if (card === null) throw noCandidates(type, unwatched);
-
-		const ratings = await findCardContentRatings([card]);
-		throwIfAborted(signal);
-		if (isRatingAllowedForKids(ratings.get(card.id), policy.ceiling, policy.includeUnrated)) {
-			return cardResult(card, unwatched);
-		}
-	}
-
-	throw noCandidates(type, unwatched);
+	return cardResult(card, unwatched);
 }
