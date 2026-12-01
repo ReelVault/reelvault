@@ -361,7 +361,7 @@ class SystemSettingsService {
 }
 
 /** The side effects a set of changed setting keys requires. */
-interface SettingsSideEffects {
+export interface SettingsSideEffects {
 	needsWatcherSync: boolean;
 	needsFfmpegReload: boolean;
 	changesProfileDefaults: boolean;
@@ -373,7 +373,7 @@ interface SettingsSideEffects {
 }
 
 /** Which runtime side effects the changed setting keys require. */
-function requiredSideEffects(keys: readonly SystemSettingKey[]): SettingsSideEffects {
+export function requiredSideEffects(keys: readonly SystemSettingKey[]): SettingsSideEffects {
 	const effects: SettingsSideEffects = {
 		needsWatcherSync: false,
 		needsFfmpegReload: false,
@@ -417,7 +417,7 @@ function requiredSideEffects(keys: readonly SystemSettingKey[]): SettingsSideEff
 }
 
 /** Per-key rules that reject a value before anything is persisted or mutated. */
-async function assertSettingAllowed(key: SystemSettingKey, parsedValue: unknown): Promise<void> {
+export async function assertSettingAllowed(key: SystemSettingKey, parsedValue: unknown): Promise<void> {
 	// Target definitions are JSON; validate here so a bad document never reaches the replication worker.
 	if (key === BACKUP_TARGETS_SETTING_KEY) parseBackupTargets(parsedValue);
 
@@ -457,7 +457,7 @@ export const systemSettingsService = new SystemSettingsService();
  * Only runs when one of the involved keys is part of the update, so a legacy
  * inconsistent DB state does not block unrelated edits.
  */
-function assertCrossFieldSettings(updates: Record<string, unknown>, afterValues: Map<SystemSettingKey, unknown>): void {
+export function assertCrossFieldSettings(updates: Record<string, unknown>, afterValues: Map<SystemSettingKey, unknown>): void {
 	const updatedKeys = new Set(Object.keys(updates).filter((key) => isSystemSettingKey(key)));
 	const getEffectiveNumber = (key: SystemSettingKey): number => {
 		const updated = afterValues.get(key);
@@ -511,7 +511,7 @@ function assertCrossFieldSettings(updates: Record<string, unknown>, afterValues:
 }
 
 /** A stale or misspelled key is refused, never dropped: the admin must not see "saved" for a setting that did not change. */
-function toSettingKey(key: string): SystemSettingKey {
+export function toSettingKey(key: string): SystemSettingKey {
 	if (!isSystemSettingKey(key)) {
 		throw new DomainError("validation", `Unknown setting "${key}"`, { code: "admin.settings.unknown_key", params: { key } });
 	}
