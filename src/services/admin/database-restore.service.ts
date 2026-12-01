@@ -13,6 +13,9 @@ import { throwIfAborted } from "@/utils/cancellation.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
+import { isNonEmptyString, isRecord } from "@/utils/type.utils";
+import { recordAuditSafe } from "./admin-audit.service";
+import { publishMaintenanceProgress } from "./maintenance-progress.publisher";
 import { type LibraryPathMapping, planPathRemap, validatePathRemap } from "./restore-path-remap.utils";
 
 /** Restore result plus the additive manifest status that authorized the swap. */
@@ -24,6 +27,86 @@ export interface RestoreOptions {
 	pathRemap?: readonly LibraryPathMapping[] | undefined;
 	/** Caller cancellation; checked only before the swap/restart is scheduled. */
 	signal?: AbortSignal | undefined;
+	/** Confirmation operation, used to label progress frames and the boot marker. */
+	operationId?: string | undefined;
+	actorUserId?: string | undefined;
+}
+
+/** Written before the detached swap: the restarted server reads it and reports the outcome. */
+export const RESTORE_MARKER_FILE_NAME = "database-restore.marker.json";
+
+export interface RestoreMarker {
+	fileName: string;
+	actorUserId: string;
+	operationId: string;
+	outcome: "pending" | "completed" | "failed";
+	/** Database file the detached helper swaps, recorded with the marker that describes it. */
+	path: string;
+}
+
+const markerLogger = createLogger("DatabaseRestoreMarker");
+
+function restoreMarkerPath(rootDir: string): string {
+	return join(rootDir, RESTORE_MARKER_FILE_NAME);
+}
+
+function isRestoreMarker(value: unknown): value is RestoreMarker {
+	return (
+		isRecord(value) &&
+		isNonEmptyString(value.fileName) &&
+		isNonEmptyString(value.actorUserId) &&
+		isNonEmptyString(value.operationId) &&
+		(value.outcome === "pending" || value.outcome === "completed" || value.outcome === "failed") &&
+		isNonEmptyString(value.path)
+	);
+}
+
+function reportProgress(operationId: string | undefined, stage: string): void {
+	if (!operationId) return;
+
+	publishMaintenanceProgress({ operationId, action: "database-restore", stage });
+}
+
+/**
+ * Reads and removes the swap marker left by a previous process. The terminal frame and
+ * the audit entry are written here: the old process is already gone when the swap ends.
+ */
+export async function consumeRestoreMarker(rootDir: string): Promise<void> {
+	const file = Bun.file(restoreMarkerPath(rootDir));
+	if (!(await file.exists())) return;
+
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(await file.text());
+	} catch {
+		parsed = undefined;
+	}
+	await file.delete();
+
+	if (!isRestoreMarker(parsed)) {
+		markerLogger.warn("Ignoring an unreadable database restore marker");
+		return;
+	}
+
+	const failed = parsed.outcome !== "completed";
+	publishMaintenanceProgress({
+		operationId: parsed.operationId,
+		action: "database-restore",
+		stage: failed ? "restore.failed" : "restore.completed",
+		completed: !failed,
+		failed,
+		message: `Restore from ${parsed.fileName} ${failed ? "failed" : "completed"}`,
+	});
+	recordAuditSafe(
+		{
+			action: "update",
+			resourceType: "database_restore",
+			resourceId: parsed.fileName,
+			after: { outcome: parsed.outcome, operationId: parsed.operationId },
+			context: { actorUserId: parsed.actorUserId },
+		},
+		markerLogger,
+	);
 }
 
 export interface RestorePreview {
@@ -138,65 +221,102 @@ export class DatabaseRestoreService {
 		cwd: string,
 		options: RestoreOptions = {},
 	): Promise<AdminDatabaseRestoreWithManifest> {
-		const { signal } = options;
+		const { signal, operationId, actorUserId } = options;
+		let swapScheduled = false;
 		return await runSafely(this, "restore", async () => {
-			throwIfAborted(signal);
-			const dbPath = join(rootDir, dbFileName);
-			const validation = await this.validate(fileName, dbPath, { ...options, enforceGuards: true });
-			throwIfAborted(signal);
-			if (!validation.diskSpace.sufficient) {
-				throw new DomainError("conflict", "Not enough disk space to stage a restore", {
-					code: "database.restore_insufficient_disk_space",
-					params: validation.diskSpace,
-				});
-			}
-
-			const stagedPath = `${dbPath}.restore`;
-			await Bun.write(stagedPath, Bun.file(validation.backup.filePath));
-			let preRestore: { fileName: string };
 			try {
 				throwIfAborted(signal);
-				if (validation.pathRemap.mappings.length > 0) {
-					const rewritten = databaseMaintenanceRepository.applyPathRemaps(stagedPath, validation.pathRemap.mappings);
-					this.logger.info("Remapped library paths in the staged restore", rewritten);
-				}
+				const dbPath = join(rootDir, dbFileName);
+				const validation = await this.validate(fileName, dbPath, { ...options, enforceGuards: true });
+				reportProgress(operationId, "restore.validated");
 				throwIfAborted(signal);
-				preRestore = await databaseBackupService.createBackup();
-			} catch (error) {
-				await Bun.file(stagedPath)
-					.delete()
-					.catch(() => {
-						// Best-effort cleanup: the restore is abandoned either way.
+				if (!validation.diskSpace.sufficient) {
+					throw new DomainError("conflict", "Not enough disk space to stage a restore", {
+						code: "database.restore_insufficient_disk_space",
+						params: validation.diskSpace,
 					});
+				}
 
+				const stagedPath = `${dbPath}.restore`;
+				reportProgress(operationId, "restore.staging");
+				await Bun.write(stagedPath, Bun.file(validation.backup.filePath));
+				let preRestore: { fileName: string };
+				try {
+					throwIfAborted(signal);
+					if (validation.pathRemap.mappings.length > 0) {
+						reportProgress(operationId, "restore.remapping");
+						const rewritten = databaseMaintenanceRepository.applyPathRemaps(stagedPath, validation.pathRemap.mappings);
+						this.logger.info("Remapped library paths in the staged restore", rewritten);
+					}
+					throwIfAborted(signal);
+					reportProgress(operationId, "restore.safety_backup");
+					preRestore = await databaseBackupService.createBackup();
+				} catch (error) {
+					await Bun.file(stagedPath)
+						.delete()
+						.catch(() => {
+							// Best-effort cleanup: the restore is abandoned either way.
+						});
+
+					throw error;
+				}
+
+				// The detached helper can no longer report through this process, so it leaves
+				// a marker in the data directory for the restarted server to read.
+				const marker: RestoreMarker = {
+					fileName: validation.backup.fileName,
+					actorUserId: actorUserId ?? "",
+					operationId: operationId ?? "",
+					outcome: "pending",
+					path: dbPath,
+				};
+				const markerPath = restoreMarkerPath(rootDir);
+				await Bun.write(markerPath, `${JSON.stringify(marker)}\n`);
+				const completedMarker = JSON.stringify({ ...marker, outcome: "completed" });
+				const failedMarker = JSON.stringify({ ...marker, outcome: "failed" });
+
+				// The swap is now inevitable: no cancellation checks past this point.
+				const helperScript = [
+					'while kill -0 "$1" 2>/dev/null; do sleep 0.5; done',
+					String.raw`if cp "$2" "$3" && rm -f "$2" "$3-wal" "$3-shm"; then printf "%s\n" "$6" > "$5"; else printf "%s\n" "$7" > "$5"; fi`,
+					'cd "$4" && exec ./start.sh',
+				].join("; ");
+
+				databaseMaintenanceService.invalidateIntegrityCache();
+				reportProgress(operationId, "restore.swap_scheduled");
+				swapScheduled = true;
+				detachedSpawn("sh", [
+					"-c",
+					helperScript,
+					"sh",
+					String(process.pid),
+					stagedPath,
+					dbPath,
+					cwd,
+					markerPath,
+					completedMarker,
+					failedMarker,
+				]);
+
+				this.logger.warn("Database restore scheduled — the server will restart", {
+					from: validation.backup.filePath,
+					to: dbPath,
+					preRestoreBackup: preRestore.fileName,
+				});
+				requestApplicationRestart();
+				reportProgress(operationId, "restore.restarting");
+
+				return {
+					success: true,
+					restarting: true,
+					restoredFrom: validation.backup.fileName,
+					preRestoreBackup: preRestore.fileName,
+					manifestStatus: validation.inspection.status === "legacy" ? "legacy" : "valid",
+				};
+			} catch (error) {
+				if (!swapScheduled) reportProgress(operationId, "restore.failed");
 				throw error;
 			}
-
-			// The swap is now inevitable: no cancellation checks past this point.
-			const helperScript = [
-				'while kill -0 "$1" 2>/dev/null; do sleep 0.5; done',
-				'cp "$2" "$3"',
-				'rm -f "$2" "$3-wal" "$3-shm"',
-				'cd "$4" && exec ./start.sh',
-			].join("; ");
-
-			databaseMaintenanceService.invalidateIntegrityCache();
-			detachedSpawn("sh", ["-c", helperScript, "sh", String(process.pid), stagedPath, dbPath, cwd]);
-
-			this.logger.warn("Database restore scheduled — the server will restart", {
-				from: validation.backup.filePath,
-				to: dbPath,
-				preRestoreBackup: preRestore.fileName,
-			});
-			requestApplicationRestart();
-
-			return {
-				success: true,
-				restarting: true,
-				restoredFrom: validation.backup.fileName,
-				preRestoreBackup: preRestore.fileName,
-				manifestStatus: validation.inspection.status === "legacy" ? "legacy" : "valid",
-			};
 		});
 	}
 

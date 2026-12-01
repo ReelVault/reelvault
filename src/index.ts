@@ -33,6 +33,7 @@ import {
 } from "./repositories/metadata-stats.repository";
 import { adminService } from "./services/admin/admin.service";
 import { adminFailureNotificationService } from "./services/admin/admin-failure-notification.service";
+import { consumeRestoreMarker } from "./services/admin/database-restore.service";
 import { migrateWithBackup } from "./services/admin/migration-safety.service";
 import { systemSettingsService } from "./services/admin/system-settings.service";
 import { registerAuthListeners } from "./services/auth/auth.service";
@@ -136,9 +137,13 @@ async function prepareStorageAndDatabase(): Promise<void> {
 	const { applied, backupPath } = await migrateWithBackup();
 	logger.info("Database migrations applied", { appliedMigrations: applied, preMigrationBackup: backupPath });
 
+	// A detached helper swaps the database after the old process exits, so its terminal
+	// progress and audit entry can only be written against the restored database here.
+	// awaits: sequential — the restore audit is written before the backfills touch the restored database
+	await consumeRestoreMarker(env.ROOT_DIR);
+
 	// Fill the denormalized fields for databases that predate their columns, so
 	// catalog lists and the recently-added rank never miss a title.
-	// awaits: sequential — all backfills run before the media stats are built
 	await backfillLatestMediaCreatedAt();
 	await backfillHasPoster();
 	await backfillRatingValue();
