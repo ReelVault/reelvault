@@ -28,6 +28,8 @@ const user: User = {
 	banReason: null,
 	banExpires: null,
 	twoFactorEnabled: false,
+	sessionLifetimeSeconds: null,
+	sessionIdleSeconds: null,
 	createdAt: NOW,
 	updatedAt: NOW,
 };

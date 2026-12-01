@@ -43,9 +43,9 @@ export const auth = betterAuth({
 	baseURL: baseUrl,
 	session: {
 		expiresIn: readSessionLifetimeSeconds(),
-		// Active playback refreshes the stored session hourly, so a long viewing
-		// session never reaches its expiry while the user is still watching.
-		updateAge: 60 * 60,
+		// `updatedAt` is the idle signal: refresh it at most once a minute while
+		// the user is active, so per-user idle timeouts below an hour stay accurate.
+		updateAge: 60,
 		cookieCache: {
 			enabled: true,
 			maxAge: 5 * 60,

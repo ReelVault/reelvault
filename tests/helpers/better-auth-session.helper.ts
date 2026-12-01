@@ -1,7 +1,9 @@
 import { auth } from "@/integrations/better-auth/better-auth.config";
 import { type MethodStub, stubMethod } from "./method-stub.helper";
 
-const SIGNED_IN_AT = new Date("2026-01-02T03:04:05.000Z");
+// The resolver checks the per-user lifetime against the current clock, so the
+// stub must be recent whenever it is installed, not a fixed historical date.
+const signedInAt = () => new Date(Date.now() - 60_000);
 
 /**
  * Makes better-auth report `userId` as the signed-in user for the rest of the test. Push the returned stub into the
@@ -15,8 +17,8 @@ export function stubSignedInSession(userId: string, role = "user"): MethodStub {
 			email: `${userId}@example.com`,
 			emailVerified: true,
 			image: null,
-			createdAt: SIGNED_IN_AT,
-			updatedAt: SIGNED_IN_AT,
+			createdAt: signedInAt(),
+			updatedAt: signedInAt(),
 			role,
 			twoFactorEnabled: false,
 			banned: false,
@@ -25,8 +27,8 @@ export function stubSignedInSession(userId: string, role = "user"): MethodStub {
 			id: `${userId}-session`,
 			userId,
 			expiresAt: new Date("2099-01-02T03:04:05.000Z"),
-			createdAt: SIGNED_IN_AT,
-			updatedAt: SIGNED_IN_AT,
+			createdAt: signedInAt(),
+			updatedAt: signedInAt(),
 		},
 	}));
 }

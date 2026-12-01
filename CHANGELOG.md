@@ -9,6 +9,7 @@
 - **Per-library provider priorities** — override the global metadata-provider order for a single library.
 - **Database restore from the admin panel** — restore a backup with confirmation; the server shuts down and restarts into the restored snapshot.
 - **New server settings** — enforce 2FA on login, watched-history retention, backup retention count, analytics window, custom scanner video extensions and ignore patterns, session lifetime, login rate-limit tuning, global rate-limit tuning.
+- **Per-user session policies** — administrators can set a session lifetime and an idle timeout for an account. Both are capped by the server-wide lifetime, idle is measured from the last session use on every request including cached ones, and changing a policy signs out that account's existing sessions.
 - **Scheduled database backups** — weekly backup worker alongside the existing manual backups.
 - **Plugin server-version floors** — catalog entries and `plugin.json` may declare `minServerVersion`; older servers refuse the install with a clear `plugin.server_too_old` error instead of breaking at runtime.
 

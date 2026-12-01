@@ -19,6 +19,8 @@ const mockUser: User = {
 	banned: false,
 	banReason: null,
 	banExpires: null,
+	sessionLifetimeSeconds: null,
+	sessionIdleSeconds: null,
 	createdAt: new Date(),
 	updatedAt: new Date(),
 };

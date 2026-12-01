@@ -82,6 +82,8 @@ CREATE TABLE `scan_blocked_paths` (
 	CONSTRAINT `fk_scan_blocked_paths_library_id_libraries_id_fk` FOREIGN KEY (`library_id`) REFERENCES `libraries`(`id`) ON DELETE CASCADE
 );
 --> statement-breakpoint
+ALTER TABLE `users` ADD `sessionLifetimeSeconds` integer;--> statement-breakpoint
+ALTER TABLE `users` ADD `sessionIdleSeconds` integer;--> statement-breakpoint
 ALTER TABLE `libraries` ADD `trickplay_storage_mode` text;--> statement-breakpoint
 ALTER TABLE `libraries` ADD `trickplay_auto_on_refresh` integer;--> statement-breakpoint
 ALTER TABLE `libraries` ADD `subtitle_storage_mode` text;--> statement-breakpoint

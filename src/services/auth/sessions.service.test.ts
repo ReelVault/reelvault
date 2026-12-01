@@ -39,7 +39,7 @@ async function seedSessions(): Promise<void> {
 		token: `token-${id}`,
 		ipAddress: "10.0.0.1",
 		userAgent: "Browser",
-		createdAt: new Date("2026-01-01T00:00:00.000Z"),
+		createdAt: new Date(Date.now() - 60_000),
 		updatedAt: new Date("2026-01-02T00:00:00.000Z"),
 		expiresAt,
 	});
@@ -151,8 +151,8 @@ describe("SessionsService.revoke", () => {
 					name: "Ann",
 					email: "ann@example.com",
 					emailVerified: true,
-					createdAt: new Date("2026-01-01T00:00:00.000Z"),
-					updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+					createdAt: new Date(Date.now() - 60_000),
+					updatedAt: new Date(Date.now() - 60_000),
 					role: "user",
 					banned: false,
 				},
@@ -160,8 +160,8 @@ describe("SessionsService.revoke", () => {
 					id: "session-2",
 					userId: "user-1",
 					expiresAt: FAR_FUTURE,
-					createdAt: new Date("2026-01-01T00:00:00.000Z"),
-					updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+					createdAt: new Date(Date.now() - 60_000),
+					updatedAt: new Date(Date.now() - 60_000),
 				},
 			});
 		});

@@ -19,6 +19,11 @@ import { type SessionActivity, sessionsRepository } from "@/repositories/session
 import { usersRepository } from "@/repositories/users.repository";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { type ActionViewer, adminUserActions } from "@/services/auth/admin-actions.service";
+import {
+	MIN_SESSION_IDLE_SECONDS,
+	MIN_SESSION_LIFETIME_SECONDS,
+	serverSessionLifetimeSeconds,
+} from "@/services/auth/session-policy.service";
 import { revokeUserSession, revokeUserSessions } from "@/services/auth/session-revocation.service";
 import { toSessionView } from "@/services/auth/sessions.service";
 import { parseRatingCeiling } from "@/services/users/profile-policy.service";
@@ -34,6 +39,39 @@ interface AdminUserUpdate {
 	role?: "admin" | "user" | undefined;
 	banned?: boolean | undefined;
 	banReason?: string | null | undefined;
+	sessionLifetimeSeconds?: number | null | undefined;
+	sessionIdleSeconds?: number | null | undefined;
+}
+
+/** Rejects an out-of-range policy instead of silently tightening or extending it. */
+function assertSessionPolicyUpdate(body: AdminUserUpdate, currentLifetimeSeconds: number | null): void {
+	const ceiling = serverSessionLifetimeSeconds();
+	const lifetime = body.sessionLifetimeSeconds === undefined ? currentLifetimeSeconds : body.sessionLifetimeSeconds;
+	const effectiveLifetime = lifetime ?? ceiling;
+	if (
+		body.sessionLifetimeSeconds !== undefined &&
+		body.sessionLifetimeSeconds !== null &&
+		(!Number.isInteger(body.sessionLifetimeSeconds) ||
+			body.sessionLifetimeSeconds < MIN_SESSION_LIFETIME_SECONDS ||
+			body.sessionLifetimeSeconds > ceiling)
+	) {
+		throw new DomainError("validation", "Session lifetime is outside the allowed range", {
+			code: "admin.session_lifetime_invalid",
+			params: { min: MIN_SESSION_LIFETIME_SECONDS, max: ceiling },
+		});
+	}
+	if (
+		body.sessionIdleSeconds !== undefined &&
+		body.sessionIdleSeconds !== null &&
+		(!Number.isInteger(body.sessionIdleSeconds) ||
+			body.sessionIdleSeconds < MIN_SESSION_IDLE_SECONDS ||
+			body.sessionIdleSeconds > effectiveLifetime)
+	) {
+		throw new DomainError("validation", "Session idle timeout is outside the allowed range", {
+			code: "admin.session_idle_invalid",
+			params: { min: MIN_SESSION_IDLE_SECONDS, max: effectiveLifetime },
+		});
+	}
 }
 
 interface AdminUserProfileUpdate {
@@ -254,6 +292,9 @@ class AdminUsersService {
 				await revokeUserSessions([userId]);
 			}
 
+			assertSessionPolicyUpdate(body, user.sessionLifetimeSeconds ?? null);
+			// awaits: sequential — the new policy must be stored before the audit reads the row back
+			await this.applySessionPolicy(userId, body);
 			const updated = await usersRepository.findById(userId);
 			assertFound(updated, "User", userId);
 			recordAuditSafe(
@@ -273,6 +314,18 @@ class AdminUsersService {
 
 			return toAdminUserWithActions(updated, undefined, { viewer, isLastAdmin });
 		});
+	}
+
+	/** Any policy change revokes live sessions so old limits cannot linger. */
+	private async applySessionPolicy(userId: string, body: AdminUserUpdate): Promise<void> {
+		if (body.sessionLifetimeSeconds === undefined && body.sessionIdleSeconds === undefined) return;
+
+		// awaits: sequential — the new limits must be stored before old sessions are revoked
+		await usersRepository.updateSessionPolicy(userId, {
+			...(body.sessionLifetimeSeconds === undefined ? {} : { sessionLifetimeSeconds: body.sessionLifetimeSeconds }),
+			...(body.sessionIdleSeconds === undefined ? {} : { sessionIdleSeconds: body.sessionIdleSeconds }),
+		});
+		await revokeUserSessions([userId]);
 	}
 
 	async delete(userId: string, context?: AdminAuditContext): Promise<SuccessResponse> {
@@ -507,6 +560,8 @@ function toAdminUser(user: AdminUserRow, activity?: SessionActivity): AdminUser 
 		banReason: user.banReason,
 		banExpires: user.banExpires?.toISOString() ?? null,
 		twoFactorEnabled: user.twoFactorEnabled,
+		sessionLifetimeSeconds: user.sessionLifetimeSeconds,
+		sessionIdleSeconds: user.sessionIdleSeconds,
 		createdAt: user.createdAt.toISOString(),
 		updatedAt: user.updatedAt.toISOString(),
 		lastActiveAt: activity?.lastActiveAt?.toISOString() ?? null,

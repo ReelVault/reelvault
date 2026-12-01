@@ -765,3 +765,33 @@ describe("last administrator boundary", () => {
 		expect(updated.role).toBe("admin");
 	});
 });
+
+describe("admin session policy updates", () => {
+	test("stores per-user limits in the row returned to the administrator", async () => {
+		const updated = await adminUsersService.update(
+			"user-1",
+			{ sessionLifetimeSeconds: 3_600, sessionIdleSeconds: 600 },
+			{ actorUserId: "admin-1", headers: new Headers() },
+		);
+
+		expect(updated).toMatchObject({ sessionLifetimeSeconds: 3_600, sessionIdleSeconds: 600 });
+		const rows = await selectUsers(client());
+		expect(rows.find((row) => row.id === "user-1")).toMatchObject({ sessionLifetimeSeconds: 3_600, sessionIdleSeconds: 600 });
+	});
+
+	test("refuses an idle timeout longer than the account lifetime", async () => {
+		await expect(
+			adminUsersService.update(
+				"user-1",
+				{ sessionLifetimeSeconds: 600, sessionIdleSeconds: 1_200 },
+				{ actorUserId: "admin-1", headers: new Headers() },
+			),
+		).rejects.toMatchObject({ code: "admin.session_idle_invalid" });
+	});
+
+	test("refuses values below the one-minute floor", async () => {
+		await expect(
+			adminUsersService.update("user-1", { sessionIdleSeconds: 10 }, { actorUserId: "admin-1", headers: new Headers() }),
+		).rejects.toMatchObject({ code: "admin.session_idle_invalid" });
+	});
+});

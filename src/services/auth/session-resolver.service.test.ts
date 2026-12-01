@@ -1,21 +1,26 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { sessionResolver } from "./session-resolver.service";
 
-const SIGNED_IN_AT = new Date("2026-01-02T03:04:05.000Z");
+const NOW = new Date("2026-06-01T12:00:00.000Z");
+const SIGNED_IN_AT = new Date("2026-06-01T11:59:00.000Z");
 const FAR_FUTURE = new Date("2100-01-01T00:00:00.000Z");
 const PAST = new Date("2020-01-01T00:00:00.000Z");
 
 let getSessionStub: MethodStub | undefined;
 
-beforeEach(() => invalidateSessionCache());
+beforeEach(() => {
+	setSystemTime(NOW);
+	invalidateSessionCache();
+});
 
 afterEach(() => {
 	getSessionStub?.restore();
 	getSessionStub = undefined;
 	invalidateSessionCache();
+	setSystemTime();
 });
 
 function cookieRequest(token: string): Request {
@@ -77,4 +82,47 @@ describe("session cookie account status", () => {
 		expect(resolved.user).toMatchObject({ id: "user-1", banned: true });
 		expect(resolved.session).toMatchObject({ id: "session-1", userId: "user-1" });
 	});
+});
+
+function stubPolicySession(token: string, createdAt: Date, updatedAt: Date, policy: Record<string, unknown>): void {
+	const payload = sessionPayload(token, false, null);
+	getSessionStub = stubMethod(betterAuthApi, "getSession", async () => ({
+		...payload,
+		user: { ...payload.user, ...policy },
+		session: { ...payload.session, createdAt, updatedAt },
+	}));
+}
+
+test("an idle session stops resolving even while the 5s session cache holds it", async () => {
+	stubPolicySession("idle-token", new Date("2026-06-01T09:00:00.000Z"), new Date("2026-06-01T11:00:00.000Z"), {
+		sessionIdleSeconds: 600,
+		sessionLifetimeSeconds: 86_400,
+	});
+
+	const first = await sessionResolver.fromSessionCookie(cookieRequest("idle-token"), undefined, undefined);
+	const second = await sessionResolver.fromSessionCookie(cookieRequest("idle-token"), undefined, undefined);
+
+	expect(first).toEqual({ user: null, session: null, profile: null });
+	expect(second).toEqual({ user: null, session: null, profile: null });
+});
+
+test("a session beyond its per-user lifetime stops resolving", async () => {
+	stubPolicySession("old-token", new Date("2026-05-31T11:59:00.000Z"), SIGNED_IN_AT, { sessionLifetimeSeconds: 600 });
+
+	expect(await sessionResolver.fromSessionCookie(cookieRequest("old-token"), undefined, undefined)).toEqual({
+		user: null,
+		session: null,
+		profile: null,
+	});
+});
+
+test("an active session within its policy still resolves", async () => {
+	stubPolicySession("active-token", new Date("2026-06-01T11:58:00.000Z"), new Date("2026-06-01T11:59:30.000Z"), {
+		sessionIdleSeconds: 600,
+		sessionLifetimeSeconds: 3_600,
+	});
+
+	const resolved = await sessionResolver.fromSessionCookie(cookieRequest("active-token"), undefined, undefined);
+
+	expect(resolved.session).toMatchObject({ id: "session-1", userId: "user-1" });
 });

@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "2964fcfa-b82f-4f86-9ce3-619cdffd4e57",
+	"id": "18fadfb8-e6cf-41b4-ab1a-1243fd9422f2",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -955,6 +955,26 @@
 			"default": "false",
 			"generated": null,
 			"name": "twoFactorEnabled",
+			"entityType": "columns",
+			"table": "users"
+		},
+		{
+			"type": "integer",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "sessionLifetimeSeconds",
+			"entityType": "columns",
+			"table": "users"
+		},
+		{
+			"type": "integer",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "sessionIdleSeconds",
 			"entityType": "columns",
 			"table": "users"
 		},

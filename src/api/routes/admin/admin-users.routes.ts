@@ -209,9 +209,11 @@ export const adminUsersRoutes = adminShell({ tags: ["Admin"] })
 				role: t.Optional(t.Union([t.Literal("admin"), t.Literal("user")])),
 				banned: t.Optional(t.Boolean()),
 				banReason: t.Optional(t.Nullable(t.String({ maxLength: 500 }))),
+				sessionLifetimeSeconds: t.Optional(t.Nullable(t.Integer({ minimum: 60 }))),
+				sessionIdleSeconds: t.Optional(t.Nullable(t.Integer({ minimum: 60 }))),
 			}),
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.user" },
-			detail: { description: "Change a user's role or account block status." },
+			detail: { description: "Change a user's role, account block status or session policy." },
 		},
 	)
 	.post(

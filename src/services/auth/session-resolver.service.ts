@@ -5,6 +5,7 @@ import { getOrSetSession } from "@/integrations/better-auth/better-auth.session-
 import { type ProfileRow, profilesRepository } from "@/repositories/profiles.repository";
 import { usersRepository } from "@/repositories/users.repository";
 import { apiKeysService } from "@/services/admin/api-keys.service";
+import { isSessionWithinPolicy } from "@/services/auth/session-policy.service";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { isProfileUnlocked } from "@/utils/profile-unlock.utils";
@@ -89,6 +90,8 @@ function toUser(value: Record<string, unknown>): User {
 		banReason: isNonEmptyString(value.banReason) ? value.banReason : null,
 		banExpires: banExpires instanceof Date ? banExpires : null,
 		twoFactorEnabled: value.twoFactorEnabled === true,
+		sessionLifetimeSeconds: readPolicySeconds(value, "sessionLifetimeSeconds"),
+		sessionIdleSeconds: readPolicySeconds(value, "sessionIdleSeconds"),
 	};
 }
 
@@ -116,6 +119,13 @@ function toDate(value: unknown): Date {
 		throw new DomainError("internal", "Better Auth returned an invalid user timestamp", { code: "auth.invalid_timestamp" });
 
 	return date;
+}
+
+/** Better Auth's user type predates the policy columns; read them without widening its contract. */
+function readPolicySeconds(user: object, key: string): number | null {
+	const value: unknown = Reflect.get(user, key);
+
+	return typeof value === "number" ? value : null;
 }
 
 /** Whether the request carries a credential the session resolver could act on. */
@@ -188,12 +198,20 @@ export const sessionResolver = {
 		}
 
 		const user = toUser(session.user);
+		const viewerSession = toSession(session.session);
+		const now = new Date();
 		// A ban must end every credential at once, including a still-valid cookie.
-		if (isBlockedAccount(user, new Date())) return sessionResolver.anonymous();
+		// The lifetime and idle checks run here as well, so the 5 s session cache
+		// cannot extend an expired or abandoned session by a few seconds.
+		const policyInput = {
+			sessionLifetimeSeconds: readPolicySeconds(session.user, "sessionLifetimeSeconds"),
+			sessionIdleSeconds: readPolicySeconds(session.user, "sessionIdleSeconds"),
+		};
+		if (isBlockedAccount(user, now) || !isSessionWithinPolicy(viewerSession, policyInput, now)) return sessionResolver.anonymous();
 
 		return {
 			user,
-			session: toSession(session.session),
+			session: viewerSession,
 			profile: await resolveCurrentProfile(request, selectedProfileId, unlockValue, user.id),
 		};
 	},

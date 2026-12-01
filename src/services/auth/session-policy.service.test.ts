@@ -1,0 +1,62 @@
+import { afterEach, expect, setSystemTime, test } from "bun:test";
+import { systemSettingsStore } from "@/config/system-settings.store";
+import { isSessionWithinPolicy, resolveSessionLimits, serverSessionLifetimeSeconds } from "./session-policy.service";
+
+const NOW = new Date("2026-06-01T12:00:00.000Z");
+
+afterEach(() => {
+	setSystemTime();
+	systemSettingsStore.clearRuntimeValues();
+});
+
+test("an account without overrides inherits the server lifetime and has no idle limit", () => {
+	setSystemTime(NOW);
+	systemSettingsStore.setRuntimeValue("auth.sessionLifetimeDays", 7);
+
+	expect(serverSessionLifetimeSeconds()).toBe(7 * 86_400);
+	expect(resolveSessionLimits({})).toEqual({ lifetimeSeconds: 7 * 86_400, idleSeconds: null });
+});
+
+test("per-user limits are clamped to the server ceiling and to their own lifetime", () => {
+	setSystemTime(NOW);
+	systemSettingsStore.setRuntimeValue("auth.sessionLifetimeDays", 2);
+
+	expect(resolveSessionLimits({ sessionLifetimeSeconds: 365 * 86_400 })).toEqual({
+		lifetimeSeconds: 2 * 86_400,
+		idleSeconds: null,
+	});
+	expect(resolveSessionLimits({ sessionLifetimeSeconds: 3_600, sessionIdleSeconds: 86_400 })).toEqual({
+		lifetimeSeconds: 3_600,
+		idleSeconds: 3_600,
+	});
+	expect(resolveSessionLimits({ sessionIdleSeconds: 1 })).toEqual({
+		lifetimeSeconds: 2 * 86_400,
+		idleSeconds: 60,
+	});
+	expect(resolveSessionLimits({ sessionLifetimeSeconds: 1 })).toEqual({
+		lifetimeSeconds: 60,
+		idleSeconds: null,
+	});
+});
+
+test("a session older than its lifetime or idle window stops resolving", () => {
+	setSystemTime(NOW);
+	systemSettingsStore.setRuntimeValue("auth.sessionLifetimeDays", 7);
+	const user = { sessionLifetimeSeconds: 600, sessionIdleSeconds: 120 };
+	const active = { createdAt: new Date("2026-06-01T11:59:00.000Z"), updatedAt: new Date("2026-06-01T11:59:30.000Z") };
+	const idle = { createdAt: new Date("2026-06-01T11:00:00.000Z"), updatedAt: new Date("2026-06-01T11:57:00.000Z") };
+	const expired = { createdAt: new Date("2026-06-01T11:00:00.000Z"), updatedAt: new Date("2026-06-01T11:59:59.000Z") };
+
+	expect(isSessionWithinPolicy(active, user, NOW)).toBe(true);
+	expect(isSessionWithinPolicy(idle, user, NOW)).toBe(false);
+	expect(isSessionWithinPolicy(expired, user, NOW)).toBe(false);
+});
+
+test("a per-user lifetime cannot outlive the server ceiling", () => {
+	setSystemTime(NOW);
+	systemSettingsStore.setRuntimeValue("auth.sessionLifetimeDays", 1);
+	const session = { createdAt: new Date("2026-05-30T12:00:00.000Z"), updatedAt: new Date("2026-06-01T11:59:00.000Z") };
+
+	expect(isSessionWithinPolicy(session, {}, NOW)).toBe(false);
+	expect(isSessionWithinPolicy(session, { sessionLifetimeSeconds: 3 * 86_400 }, NOW)).toBe(false);
+});

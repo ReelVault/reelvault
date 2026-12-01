@@ -19,6 +19,10 @@ export const users = sqliteTable("users", {
 	// Better Auth - Two Factor
 	twoFactorEnabled: integer("twoFactorEnabled", { mode: "boolean" }).notNull().default(false),
 
+	// Per-user session policy; null means inherit the server-wide lifetime and no idle timeout.
+	sessionLifetimeSeconds: integer("sessionLifetimeSeconds"),
+	sessionIdleSeconds: integer("sessionIdleSeconds"),
+
 	...timestampColumns,
 });
 

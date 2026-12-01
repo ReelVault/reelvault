@@ -129,6 +129,13 @@ const overrides = {
 		await getUsersRepository().update({ where: eq(users.table.id, userId), values: { role: "admin" } });
 	},
 
+	async updateSessionPolicy(
+		userId: string,
+		values: { sessionLifetimeSeconds?: number | null; sessionIdleSeconds?: number | null },
+	): Promise<void> {
+		await getUsersRepository().update({ where: eq(users.table.id, userId), values });
+	},
+
 	/**
 	 * Get a single user by a custom WHERE clause, with optional field projection.
 	 */
