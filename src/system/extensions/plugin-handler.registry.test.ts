@@ -23,6 +23,24 @@ describe("plugin handler table", () => {
 		expect(table.entries()).toEqual([]);
 	});
 
+	test("reports which plugins own a handler and forgets one after its last handler leaves", () => {
+		const table = new PluginHandlerTable<string>();
+		table.register("plugin-a", "first");
+		table.register("plugin-a", "second");
+		table.register("plugin-b", "other");
+
+		expect(table.has("plugin-a")).toBeTrue();
+		expect(table.has("plugin-b")).toBeTrue();
+		expect(table.has("plugin-c")).toBeFalse();
+
+		table.remove("plugin-a", "first");
+		expect(table.has("plugin-a")).toBeTrue();
+
+		table.remove("plugin-a", "second");
+		expect(table.has("plugin-a")).toBeFalse();
+		expect(table.has("plugin-b")).toBeTrue();
+	});
+
 	test("returns handlers and entries in plugin then registration order", () => {
 		const table = new PluginHandlerTable<string>();
 		table.register("plugin-a", "a1");

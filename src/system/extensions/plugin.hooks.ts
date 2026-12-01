@@ -59,6 +59,16 @@ export class PluginHookBus {
 		return table.register(pluginId, hook);
 	}
 
+	/** Hook points this plugin registered on, in declaration order; no handler is exposed. */
+	listHookNames(pluginId: string): PluginHookName[] {
+		const names: PluginHookName[] = [];
+		for (const name of Object.values(PLUGIN_HOOK_NAMES)) {
+			if (this.tables[name].has(pluginId)) names.push(name);
+		}
+
+		return names;
+	}
+
 	/**
 	 * Runs every hook of `name` in registration order. The candidate is cloned and
 	 * frozen once, so no hook can mutate the caller's object; a returned value is

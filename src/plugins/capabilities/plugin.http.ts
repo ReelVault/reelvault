@@ -21,17 +21,46 @@ const dnsCache = new MemoryCache<string[]>({ ttlMs: 60_000, maxSize: 200, name: 
 const PLUGIN_HTTP_QUOTA_WINDOW_MS = 60_000;
 const pluginHttpLimiter = new InMemoryRateLimiter();
 
+/** The limiter key of one plugin's request budget; the quota check and the usage read share it. */
+function pluginHttpQuotaKey(pluginId: string): string {
+	return `plugin:${pluginId}`;
+}
+
 /** Refuses a plugin that has spent its declared request budget for the current minute. */
 export function assertPluginHttpQuota(pluginId: string, requestsPerMinute: number | undefined): void {
 	if (requestsPerMinute === undefined) return;
 
-	const quota = pluginHttpLimiter.consume(`plugin:${pluginId}`, requestsPerMinute, PLUGIN_HTTP_QUOTA_WINDOW_MS);
+	const quota = pluginHttpLimiter.consume(pluginHttpQuotaKey(pluginId), requestsPerMinute, PLUGIN_HTTP_QUOTA_WINDOW_MS);
 	if (quota.allowed) return;
 
 	throw new DomainError("too_many_requests", `Plugin ${pluginId} exceeded its HTTP request quota`, {
 		code: "plugin.http.rate_limited",
 		params: { plugin: pluginId, max: requestsPerMinute, retryAfterSeconds: Math.ceil(quota.resetMs / 1000) },
 	});
+}
+
+/** Live use of one plugin's request budget. */
+export interface PluginHttpQuotaUsage {
+	/** Requests the plugin spent in the current one-minute window. */
+	requests: number;
+	/** Seconds until that window resets; absent until the first request starts a window, or when no quota is declared. */
+	resetSeconds?: number;
+}
+
+/**
+ * Reads how much of the plugin's request budget the current minute already
+ * spent. Reading never consumes a request, so an admin view cannot push a
+ * plugin over its limit. A plugin that has not made a request yet has no
+ * window to count down, so the reset time is omitted rather than reporting a
+ * full window that is not running.
+ */
+export function getPluginHttpQuotaUsage(pluginId: string, requestsPerMinute: number | undefined): PluginHttpQuotaUsage {
+	if (requestsPerMinute === undefined) return { requests: 0 };
+
+	const usage = pluginHttpLimiter.peek(pluginHttpQuotaKey(pluginId), requestsPerMinute);
+	if (usage === undefined) return { requests: 0 };
+
+	return { requests: usage.count, resetSeconds: Math.ceil(usage.resetMs / 1000) };
 }
 
 /**

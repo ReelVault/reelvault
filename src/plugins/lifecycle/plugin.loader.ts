@@ -33,7 +33,7 @@ import { mapConcurrent, withTimeout } from "@/utils/promise.utils";
 import { minServerVersionError } from "@/utils/semver.utils";
 import { isRecord } from "@/utils/type.utils";
 import { workerService } from "@/workers/worker.service";
-import { PluginScope } from "./host/plugin.scope";
+import { PluginScope, type PluginScopeRuntimeContributions } from "./host/plugin.scope";
 import { PluginDirectoryIndex } from "./host/plugin-directory.indexer";
 import { createPluginHost } from "./host/plugin-host.factory";
 import { assertRuntimeContributions } from "./manifest/plugin-contributions.validator";
@@ -80,6 +80,11 @@ export class PluginLoader {
 	/** Materialised module-graph directory of a currently loaded plugin, if any. */
 	getRuntimeDirectory(pluginId: string): string | undefined {
 		return this.pluginScopes.get(pluginId)?.getRuntimeDirectory();
+	}
+
+	/** What the plugin's scope registered during setup, or undefined while it is not loaded. */
+	getRuntimeContributions(pluginId: string): PluginScopeRuntimeContributions | undefined {
+		return this.pluginScopes.get(pluginId)?.runtimeContributions();
 	}
 
 	/** Resolves a plugin id to its directory name via the lockfile record, then the id→directory index. */

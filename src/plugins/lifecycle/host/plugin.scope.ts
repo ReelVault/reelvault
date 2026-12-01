@@ -68,6 +68,15 @@ export type PluginScopeApi = Pick<
 
 export type { ErasedPluginHandler as PluginEventHandlerErased } from "@/system/extensions/plugin.events";
 
+/** What one scope registered during setup, in the shape the manifest reconciliation compares. */
+export interface PluginScopeRuntimeContributions {
+	routes: Array<{ method: string; path: string; access: string }>;
+	jobs: string[];
+	events: string[];
+	operations: Array<{ id: string; phase: string }>;
+	providers: Array<{ id: string; kind: string }>;
+}
+
 export class PluginScope {
 	readonly logger = createLogger("PluginScope");
 	private readonly providers = new PluginEntityTable<MetadataProvider>("provider");
@@ -363,13 +372,7 @@ export class PluginScope {
 	}
 
 	/** What this scope registered during setup, in the shape the manifest reconciliation compares. */
-	runtimeContributions(): {
-		routes: Array<{ method: string; path: string; access: string }>;
-		jobs: string[];
-		events: string[];
-		operations: Array<{ id: string; phase: string }>;
-		providers: Array<{ id: string; kind: string }>;
-	} {
+	runtimeContributions(): PluginScopeRuntimeContributions {
 		return {
 			routes: this.httpRoutes.map((route) => ({ method: route.method, path: route.path, access: route.access ?? "user" })),
 			events: [...this.eventNames],

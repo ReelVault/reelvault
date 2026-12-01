@@ -11,6 +11,13 @@ export class PluginHandlerTable<THandler> {
 		return this.handlersByPlugin.size;
 	}
 
+	/** Whether this plugin still owns at least one handler; the handlers themselves stay private. */
+	has(pluginId: string): boolean {
+		const handlers = this.handlersByPlugin.get(pluginId);
+
+		return handlers !== undefined && handlers.size > 0;
+	}
+
 	register(pluginId: string, handler: THandler): () => void {
 		const handlers = this.handlersByPlugin.get(pluginId) ?? new Set<THandler>();
 		handlers.add(handler);

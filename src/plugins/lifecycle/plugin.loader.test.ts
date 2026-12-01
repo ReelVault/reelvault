@@ -66,6 +66,26 @@ describe("plugin loader lifecycle", () => {
 		]);
 	});
 
+	test("exposes the runtime contributions of a loaded plugin and forgets them on unload", async () => {
+		const { loader } = await createLoaderFixture();
+
+		await loader.load("lifecycle");
+
+		expect(loader.getRuntimeContributions("org.reelvault.lifecycle")).toEqual({
+			routes: [],
+			events: ["plugin.enabled", "plugin.disabled"],
+			jobs: [],
+			operations: [],
+			providers: [
+				{ id: "lifecycle-provider", kind: "metadata" },
+				{ id: "lifecycle-subtitle-provider", kind: "subtitle" },
+			],
+		});
+
+		await loader.unloadPlugin("org.reelvault.lifecycle");
+		expect(loader.getRuntimeContributions("org.reelvault.lifecycle")).toBeUndefined();
+	});
+
 	test("re-runs setup against the freshly installed module graph on reload", async () => {
 		const pluginsDirectory = await mkdtemp(join(tmpdir(), "reelvault-plugins-"));
 		temporaryDirectories.push(pluginsDirectory);

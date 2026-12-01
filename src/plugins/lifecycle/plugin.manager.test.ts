@@ -671,6 +671,37 @@ describe("PluginManager config writes and validation", () => {
 	});
 });
 
+describe("PluginManager contributions", () => {
+	test("reports the runtime snapshot while loaded and reads the manifest from disk after unload", async () => {
+		const manager = new PluginManager();
+		await manager.installFromDirectory(await writePackage("org.reelvault.contributions", "1.0.0"), { source: "test" });
+
+		expect(manager.getRuntimeContributions("org.reelvault.contributions")).toEqual({
+			routes: [],
+			events: [],
+			jobs: [],
+			operations: [],
+			providers: [],
+		});
+		expect((await manager.getManifest("org.reelvault.contributions")).version).toBe("1.0.0");
+
+		await manager.unload("org.reelvault.contributions");
+
+		expect(manager.getRuntimeContributions("org.reelvault.contributions")).toBeUndefined();
+		expect((await manager.getManifest("org.reelvault.contributions")).id).toBe("org.reelvault.contributions");
+	});
+
+	test("reports an id that is neither loaded nor installed as not found", async () => {
+		const manager = new PluginManager();
+
+		await expect(manager.getManifest("org.reelvault.absent-contributions")).rejects.toMatchObject({
+			category: "not_found",
+			code: "plugin.not_found",
+			params: { pluginId: "org.reelvault.absent-contributions" },
+		});
+	});
+});
+
 describe("plugin lifecycle guard", () => {
 	test("a timed-out operation reports its code and blocks later lifecycle work", async () => {
 		const config = new PluginConfig();

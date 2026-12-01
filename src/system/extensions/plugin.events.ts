@@ -42,6 +42,16 @@ export class PluginEventBus {
 		if (handlers.size === 0) this.handlersByEvent.delete(event);
 	}
 
+	/** Event names this plugin subscribed to, deduplicated and sorted; no handler is exposed. */
+	listEventNames(pluginId: string): PluginEventName[] {
+		const names: PluginEventName[] = [];
+		for (const [event, handlers] of this.handlersByEvent) {
+			if (handlers.has(pluginId)) names.push(event);
+		}
+
+		return names.toSorted((left, right) => left.localeCompare(right));
+	}
+
 	/** Fire-and-forget publish; failures are logged rather than surfaced to the caller. */
 	publish<TEvent extends PluginEventName>(event: TEvent, payload: PluginEventInput<TEvent>): void {
 		detach(this.emitLogged(event, payload));

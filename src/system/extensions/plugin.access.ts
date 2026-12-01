@@ -47,6 +47,13 @@ class PluginAccessBus {
 		this.policiesByPlugin.delete(pluginId);
 	}
 
+	/** Policy ids this plugin registered, in registration order; no policy object is exposed. */
+	listPolicyIds(pluginId: string): string[] {
+		const policies = this.policiesByPlugin.get(pluginId);
+
+		return policies === undefined ? [] : [...policies.keys()];
+	}
+
 	private async runPolicy(
 		pluginId: string,
 		policy: PluginAccessPolicy,

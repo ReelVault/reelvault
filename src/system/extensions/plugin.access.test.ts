@@ -26,6 +26,14 @@ describe("plugin access bus", () => {
 		});
 	});
 
+	test("lists a plugin's policy ids in registration order without exposing the policies", () => {
+		pluginAccessBus.register("org.example.access", { id: "first", beforeAccess: () => undefined });
+		pluginAccessBus.register("org.example.access", { id: "second", beforeAccess: () => undefined });
+
+		expect(pluginAccessBus.listPolicyIds("org.example.access")).toEqual(["first", "second"]);
+		expect(pluginAccessBus.listPolicyIds("org.example.absent")).toEqual([]);
+	});
+
 	test("stops denying once the plugin's policies are removed", async () => {
 		pluginAccessBus.register("org.example.access", {
 			id: "expired",

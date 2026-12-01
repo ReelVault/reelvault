@@ -98,6 +98,17 @@ describe("plugin hook bus", () => {
 		expect(shared.title).toBe("Changed after the hook");
 	});
 
+	test("lists the hook points a plugin registered on without exposing its handlers", () => {
+		const bus = new PluginHookBus();
+		bus.register("parser", "beforeMediaRecognition", () => undefined);
+		bus.register("parser", "beforeMetadataSave", () => undefined);
+		bus.register("other", "beforeArtifactCreate", () => undefined);
+
+		expect(bus.listHookNames("parser")).toEqual(["beforeMediaRecognition", "beforeMetadataSave"]);
+		expect(bus.listHookNames("other")).toEqual(["beforeArtifactCreate"]);
+		expect(bus.listHookNames("absent")).toEqual([]);
+	});
+
 	test("runs only the hooks registered for the named hook point", async () => {
 		const bus = new PluginHookBus();
 		bus.register("parser", "beforeMediaRecognition", ({ candidate: input }) => ({ ...input, title: input.title.replaceAll(".", " ") }));

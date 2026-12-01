@@ -118,6 +118,23 @@ unavailable there, and background work accumulates events into plugin storage in
   approval until it is renewed (`plugin.consent_required`). Legacy v1 manifests keep loading without
   a consent step.
 
+### Admin contribution view
+
+`GET /admin/plugins/:pluginId/contributions` (SDK `admin.getPluginContributions`) shows what a
+plugin declared and what it actually registered, without reading server internals. The response has
+two summaries with the same shape — `declared` from the manifest and `runtime` from the live scope
+and buses — covering routes, events, jobs, operations, providers, services, hooks and access
+policies. `quotas.declared` repeats the manifest ceilings and `quotas.usage` reports storage bytes
+(key-value plus blobs, one shared allowance) and HTTP requests spent in the current one-minute
+window with the seconds until it resets.
+
+Hooks and access policies are runtime-only kinds the manifest cannot declare, so their `declared`
+arrays are always empty. The view lists hook points, event names and policy ids, never a handler
+function, a candidate, a configuration value or a secret. The HTTP read peeks at the same limiter key as
+enforcement, so opening the admin page never consumes a plugin's request budget. A disabled or
+unloaded plugin still answers from the manifest on disk with an empty runtime summary; an id that
+is neither loaded nor installed is a not-found.
+
 ## ADR-0009 — plugin runtime isolation
 
 `docs/adr/0009-plugin-runtime.md` records the accepted 1.4.0 decision:

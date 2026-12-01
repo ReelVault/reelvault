@@ -63,6 +63,22 @@ describe("plugin event bus", () => {
 		expect(started).toEqual(["first", "second", "third"]);
 	});
 
+	it("lists the event names a plugin subscribed to, deduplicated and sorted, without exposing handlers", () => {
+		const bus = new PluginEventBus();
+		const stopFirst = bus.on("subscriber", "plugin.disabled", () => undefined);
+		bus.on("subscriber", "media.file.ready", () => undefined);
+		bus.on("subscriber", "plugin.disabled", () => undefined);
+		bus.on("other", "plugin.enabled", () => undefined);
+
+		expect(bus.listEventNames("subscriber")).toEqual(["media.file.ready", "plugin.disabled"]);
+		expect(bus.listEventNames("other")).toEqual(["plugin.enabled"]);
+		expect(bus.listEventNames("absent")).toEqual([]);
+
+		// One handler leaving does not remove the plugin while another subscription remains.
+		stopFirst();
+		expect(bus.listEventNames("subscriber")).toEqual(["media.file.ready", "plugin.disabled"]);
+	});
+
 	it("keeps other plugins' handlers after one plugin unsubscribes", async () => {
 		const bus = new PluginEventBus();
 		const received: string[] = [];

@@ -9,6 +9,7 @@ import {
 	PluginCatalogResultSchema,
 	PluginConfigDetailsSchema,
 	PluginConfigExportSchema,
+	PluginContributionsViewSchema,
 	PluginCspUpdateBodySchema,
 	PluginOperationStatsQuerySchema,
 	PluginOperationStatsViewSchema,
@@ -41,6 +42,7 @@ import {
 	resetPluginConfig,
 	updatePluginConfig,
 } from "@/services/admin/plugins/plugin-config.service";
+import { getPluginContributions } from "@/services/admin/plugins/plugin-contributions.service";
 import { approvePluginGrant, getPluginGrant, revokePluginGrant } from "@/services/admin/plugins/plugin-grants.service";
 import { getPluginOperationStats, resetPluginOperationCircuits } from "@/services/admin/plugins/plugin-operations.service";
 import {
@@ -71,6 +73,7 @@ export const adminPluginRoutes = adminShell()
 		"admin.plugins": t.Array(PluginAdminStatusSchema),
 		"admin.plugin": PluginAdminStatusSchema,
 		"admin.pluginConfig": PluginConfigDetailsSchema,
+		"admin.pluginContributions": PluginContributionsViewSchema,
 		"admin.pluginRepositories": t.Array(PluginRepositorySchema),
 		"admin.pluginRepository": PluginRepositorySchema,
 		"admin.pluginCatalog": PluginCatalogResultSchema,
@@ -122,6 +125,14 @@ export const adminPluginRoutes = adminShell()
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.plugin" },
 		detail: {
 			description: "Get the runtime status of a specific plugin.",
+		},
+	})
+	.get("/plugins/:pluginId/contributions", async ({ params }) => await getPluginContributions(params.pluginId), {
+		params: PluginIdParams,
+		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginContributions" },
+		detail: {
+			description:
+				"Compare what the plugin's manifest declares with what it registered at runtime, plus its live storage and HTTP quota use. Read-only; no handler, configuration value or secret is returned.",
 		},
 	})
 	.post("/plugins/:pluginId/reload", async ({ params, actor }) => await changePluginStatus("reload", params.pluginId, actor), {

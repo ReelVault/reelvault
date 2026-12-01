@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { assertPluginHttpQuota, guardedPluginFetch, isHostAllowed } from "./plugin.http";
+import { assertPluginHttpQuota, getPluginHttpQuotaUsage, guardedPluginFetch, isHostAllowed } from "./plugin.http";
 
 describe("isHostAllowed", () => {
 	it("allows everything when the allowlist is empty", () => {
@@ -162,5 +162,47 @@ describe("assertPluginHttpQuota", () => {
 		};
 
 		expect(failure()).toBeUndefined();
+	});
+});
+
+describe("getPluginHttpQuotaUsage", () => {
+	it("reports the requests spent in the window without consuming one", () => {
+		const pluginId = "org.reelvault.http-usage-count";
+		const clock = stubMethod(Date, "now", () => 1_000_000);
+		try {
+			assertPluginHttpQuota(pluginId, 3);
+			assertPluginHttpQuota(pluginId, 3);
+
+			expect(getPluginHttpQuotaUsage(pluginId, 3)).toEqual({ requests: 2, resetSeconds: 60 });
+
+			// Reading twice spends nothing: the third and last request still passes.
+			getPluginHttpQuotaUsage(pluginId, 3);
+			assertPluginHttpQuota(pluginId, 3);
+			expect(getPluginHttpQuotaUsage(pluginId, 3)).toEqual({ requests: 3, resetSeconds: 60 });
+		} finally {
+			clock.restore();
+		}
+	});
+
+	it("reports the seconds left in the current window", () => {
+		const pluginId = "org.reelvault.http-usage-window";
+		let now = 1_000_000;
+		const clock = stubMethod(Date, "now", () => now);
+		try {
+			assertPluginHttpQuota(pluginId, 5);
+			now += 15_000;
+
+			expect(getPluginHttpQuotaUsage(pluginId, 5)).toEqual({ requests: 1, resetSeconds: 45 });
+		} finally {
+			clock.restore();
+		}
+	});
+
+	it("reports no requests and no reset before a plugin's first request", () => {
+		expect(getPluginHttpQuotaUsage("org.reelvault.http-usage-unused", 5)).toEqual({ requests: 0 });
+	});
+
+	it("reports no requests and no reset for a plugin without a declared request quota", () => {
+		expect(getPluginHttpQuotaUsage("org.reelvault.http-usage-unlimited", undefined)).toEqual({ requests: 0 });
 	});
 });

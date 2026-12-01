@@ -1,6 +1,7 @@
 import type { InstallCatalogPluginResponse, PluginConfigDetails } from "@reelvault/sdk/common";
-import type { PluginRuntime, PluginStatus, SubtitleProvider, SubtitleProviderStatus } from "@reelvault/sdk/plugin";
+import type { PluginManifest, PluginRuntime, PluginStatus, SubtitleProvider, SubtitleProviderStatus } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
+import type { PluginScopeRuntimeContributions } from "@/plugins/lifecycle/host/plugin.scope";
 import { PluginConfig } from "@/plugins/lifecycle/plugin.config";
 import { PluginInstaller } from "@/plugins/lifecycle/plugin.installer";
 import { PluginLoader } from "@/plugins/lifecycle/plugin.loader";
@@ -9,6 +10,7 @@ import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginNotFoundError } from "@/plugins/shared/plugin.errors";
 import { consentFromManifest, type PluginConsent } from "@/services/plugins/plugin-grants.service";
 import { KeyedMutex } from "@/utils/concurrency.utils";
+import { directoryExists } from "@/utils/directory.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { getPluginConfigDetails, loadStoredConfig, writePluginConfig } from "./config.service";
 import { loadPlugin, reloadAllPlugins, reloadPlugin, setPluginEnabled, uninstallPlugin, unloadPlugin } from "./lifecycle.service";
@@ -66,11 +68,29 @@ export class PluginManager {
 
 	/** The permissions a plugin currently asks for, from its loaded manifest or from disk. */
 	async getDeclaredConsent(pluginId: string): Promise<PluginConsent> {
-		const manifest =
-			this.state.registry.get(pluginId)?.manifest ?? (await loadPluginManifest(await pluginDirectoryOf(this.state, pluginId)));
+		return consentFromManifest(await this.getManifest(pluginId));
+	}
+
+	/**
+	 * The plugin's manifest: the loaded one, or the one on disk for a disabled or
+	 * failed plugin. An id that is neither loaded nor installed is a not-found.
+	 */
+	async getManifest(pluginId: string): Promise<PluginManifest> {
+		const loaded = this.state.registry.get(pluginId);
+		if (loaded) return loaded.manifest;
+
+		const directory = await pluginDirectoryOf(this.state, pluginId);
+		if (!(await directoryExists(directory))) throw pluginNotFoundError(pluginId);
+
+		const manifest = await loadPluginManifest(directory);
 		if (manifest.id !== pluginId) throw pluginNotFoundError(pluginId);
 
-		return consentFromManifest(manifest);
+		return manifest;
+	}
+
+	/** What the plugin's scope registered during setup, or undefined while it is not loaded. */
+	getRuntimeContributions(pluginId: string): PluginScopeRuntimeContributions | undefined {
+		return this.state.loader.getRuntimeContributions(pluginId);
 	}
 
 	async load(pluginName: string): Promise<void> {
