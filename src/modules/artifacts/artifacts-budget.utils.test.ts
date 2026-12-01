@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import {
+	artifactVolumeRoot,
 	assertCoreArtifactsBudget,
 	computeAutoBudgetBytes,
 	isStorageBudgetError,
@@ -21,6 +23,14 @@ describe("computeAutoBudgetBytes", () => {
 		expect(computeAutoBudgetBytes(40 * GIBIBYTE)).toBe(5 * GIBIBYTE);
 		expect(computeAutoBudgetBytes(200 * GIBIBYTE)).toBe(10 * GIBIBYTE);
 		expect(computeAutoBudgetBytes(4096 * GIBIBYTE)).toBe(100 * GIBIBYTE);
+	});
+});
+
+describe("artifactVolumeRoot", () => {
+	test("resolves a sidecar artifact to the directory next to its video", () => {
+		expect(artifactVolumeRoot(join("/srv/media/Movies", ".reelvault-trickplay", "artifact-1"))).toBe(
+			join("/srv/media/Movies", ".reelvault-trickplay"),
+		);
 	});
 });
 

@@ -30,7 +30,9 @@ const libraryQueryMap: QueryMap<LocalLibraryFilters, LibrarySorting> = {
 	defaults: { sortBy: "name", sortOrder: "asc" },
 };
 
-export async function findActiveLibraryPaths(): Promise<Array<{ id: string; libraryId: string; path: string; isActive: boolean }>> {
+export async function findActiveLibraryPaths(): Promise<
+	Array<{ id: string; libraryId: string; path: string; isActive: boolean; subtitleStorageMode?: "global" | "sidecar" | null }>
+> {
 	const client = databaseFactory.getClient();
 
 	return await client
@@ -39,6 +41,7 @@ export async function findActiveLibraryPaths(): Promise<Array<{ id: string; libr
 			libraryId: schema.libraryPaths.libraryId,
 			path: schema.libraryPaths.path,
 			isActive: schema.libraryPaths.isActive,
+			subtitleStorageMode: schema.libraryPaths.subtitleStorageMode,
 		})
 		.from(schema.libraryPaths)
 		.where(eq(schema.libraryPaths.isActive, true));

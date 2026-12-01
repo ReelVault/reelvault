@@ -18,8 +18,8 @@ export async function writeCoreArtifact(artifact: PlaybackArtifactWrite, options
 	const reclaimedBytes = options?.reclaimedBytes ?? 0;
 
 	return await mediaArtifactsService.write(CORE_ARTIFACTS_OWNER, artifact, {
-		assertWithinQuota: (_ownerId, bytesAfterWrite, incomingBytes) =>
-			assertCoreArtifactsBudget(bytesAfterWrite, incomingBytes, undefined, reclaimedBytes),
+		assertWithinQuota: (_ownerId, bytesAfterWrite, incomingBytes, storagePath) =>
+			assertCoreArtifactsBudget(bytesAfterWrite, incomingBytes, undefined, reclaimedBytes, storagePath),
 		storage: options?.storage,
 	});
 }

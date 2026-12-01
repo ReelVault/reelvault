@@ -20,6 +20,9 @@ const FFMPEG_TONE_MAPPING_OPTIONS = ["auto", "none"] as const;
 const FFMPEG_TONE_MAP_ALGORITHM_OPTIONS = ["bt2390", "hable", "mobius", "reinhard"] as const;
 const AUDIO_LOUDNORM_OPTIONS = ["off", "auto", "on"] as const;
 
+const SUBTITLE_STORAGE_MODES = ["global", "sidecar"] as const;
+export type SubtitleStorageMode = (typeof SUBTITLE_STORAGE_MODES)[number];
+
 const creator = SystemSettingsCreator("streaming");
 
 export const STREAMING_SETTINGS_DEFINITIONS = defineSettings(
@@ -45,6 +48,8 @@ export const STREAMING_SETTINGS_DEFINITIONS = defineSettings(
 	creator.enum("audio.loudnorm", [...AUDIO_LOUDNORM_OPTIONS], "off"),
 	// Boost the centre channel when multichannel audio is folded down to stereo.
 	creator.boolean("audio.centerWeightedDownmix", false),
+	// Where WebVTT renditions extracted from embedded streams are written.
+	creator.enum("streaming.subtitleStorageMode", [...SUBTITLE_STORAGE_MODES], "global"),
 
 	creator.number("stream.maxSessions", 1, 100, 5),
 	creator.number("stream.maxSessionsPerUser", 1, 100, 3),

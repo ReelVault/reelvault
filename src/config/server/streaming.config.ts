@@ -137,6 +137,13 @@ export const streamingConfig = {
 		},
 	},
 
+	/** Where extracted WebVTT renditions are stored. */
+	subtitles: {
+		get storageMode() {
+			return systemSettingsStore.get("streaming.subtitleStorageMode");
+		},
+	},
+
 	/** Built-in trickplay (preview sprites) generation */
 	trickplay: {
 		get enabled() {
@@ -159,6 +166,24 @@ export const streamingConfig = {
 		},
 		get maxFramesPerFile() {
 			return systemSettingsStore.get("trickplay.maxFramesPerFile");
+		},
+		get pauseMemoryPercent() {
+			return systemSettingsStore.get("trickplay.pauseMemoryPercent");
+		},
+		get jobCooldownMs() {
+			return systemSettingsStore.get("trickplay.jobCooldownMs");
+		},
+		get frameTimeoutMs() {
+			return systemSettingsStore.get("trickplay.frameTimeoutMs");
+		},
+		get tileTimeoutMs() {
+			return systemSettingsStore.get("trickplay.tileTimeoutMs");
+		},
+		get gridConcurrencyMultiplier() {
+			return systemSettingsStore.get("trickplay.gridConcurrencyMultiplier");
+		},
+		get frameConcurrencyMultiplier() {
+			return systemSettingsStore.get("trickplay.frameConcurrencyMultiplier");
 		},
 	},
 

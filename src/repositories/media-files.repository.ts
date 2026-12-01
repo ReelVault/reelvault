@@ -28,6 +28,7 @@ import {
 	findMany,
 	findOrphanedMediaFileIds,
 	findPage,
+	findPathsByIds,
 	findRootsByMetadataId,
 	findSizesByIds,
 	findStatsByLibraryIdPage,
@@ -76,6 +77,7 @@ const overrides = {
 	deleteAudioStreams: mediaFileAudioStreams.delete,
 
 	findPage,
+	findPathsByIds,
 	findByIdForRead,
 	updateAndRead,
 	updatePaths,

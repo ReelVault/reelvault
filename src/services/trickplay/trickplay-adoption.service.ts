@@ -1,7 +1,7 @@
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { file } from "bun";
 import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
-import { assertCoreArtifactsBudget } from "@/modules/artifacts/artifacts-budget.utils";
+import { assertCoreArtifactsBudget, isStorageBudgetError } from "@/modules/artifacts/artifacts-budget.utils";
 import { TRICKPLAY_ARTIFACT_KIND } from "@/modules/trickplay/trickplay-artifacts.utils";
 import {
 	parseTrickplayManifest,
@@ -57,6 +57,22 @@ async function manifestBlobsExist(manifest: TrickplayManifest): Promise<boolean>
 	return checks.every(Boolean);
 }
 
+/** Check each volume that holds the adopted blobs, not just the central artifacts disk. */
+async function assertAdoptionBudget(specs: ReadonlyArray<{ storageKey: string }>): Promise<void> {
+	const storedBytes = await mediaArtifactsService.getStoredBytes(CORE_ARTIFACTS_OWNER);
+	const bytesByVolume = new Map<string, number>();
+	for (const spec of specs) {
+		const storagePath = resolveArtifactPath(spec.storageKey);
+		const stats = await getFileStats(storagePath);
+		const root = resolve(dirname(storagePath));
+		bytesByVolume.set(root, (bytesByVolume.get(root) ?? 0) + (stats?.size ?? 0));
+	}
+
+	for (const [root, incomingBytes] of bytesByVolume) {
+		await assertCoreArtifactsBudget(storedBytes + incomingBytes, incomingBytes, undefined, 0, join(root, "adoption-check"));
+	}
+}
+
 /**
  * A fresh database can reuse previews left on disk by an earlier one: the
  * artifact ids in the manifest are the ids in the cue track's URLs, so the
@@ -82,11 +98,12 @@ export async function adoptTrickplayPreviews(params: TrickplayAdoptionParams): P
 			storageKey: artifact.storageKey,
 		}));
 		try {
-			await mediaArtifactsService.adoptStored(CORE_ARTIFACTS_OWNER, specs, {
-				assertWithinQuota: (_ownerId, bytesAfterWrite, incomingBytes) => assertCoreArtifactsBudget(bytesAfterWrite, incomingBytes),
-			});
+			// awaits: sequential — the budget gate runs before rows are registered
+			await assertAdoptionBudget(specs);
+			await mediaArtifactsService.adoptStored(CORE_ARTIFACTS_OWNER, specs);
 		} catch (error) {
 			if (error instanceof DomainError && error.code === "artifact.file_missing") continue;
+			if (isStorageBudgetError(error)) continue;
 			throw error;
 		}
 

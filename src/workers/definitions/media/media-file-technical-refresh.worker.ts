@@ -7,6 +7,7 @@ import { videoParser } from "@/modules/scanner/probe/video-parser.service";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { mediaMarkersRepository } from "@/repositories/media-markers.repository";
 import { replaceChapters } from "@/services/media/media-files/chapters.service";
+import { resolveTrickplayAutoGeneration } from "@/services/trickplay/trickplay-storage.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertFound, toDomainError } from "@/utils/domain.errors";
 import { getFileStats } from "@/utils/file.utils";
@@ -94,7 +95,7 @@ export async function refreshMediaFileTechnicalData(mediaFileId: string, context
 		await replaceChapters(mediaFileId, mapChaptersToRows(probe.chapters ?? []));
 
 		// Built-in trickplay: regenerate previews after the technical revision changed.
-		if (serverConfig.trickplay.enabled && serverConfig.trickplay.autoOnRefresh) {
+		if (serverConfig.trickplay.enabled && (await resolveTrickplayAutoGeneration(mediaFile.libraryId, mediaFile.filePath))) {
 			await enqueueTrickplayGenerationForLibrary(mediaFileId, mediaFile.libraryId);
 		}
 

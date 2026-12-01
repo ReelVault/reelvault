@@ -12,9 +12,6 @@ import { createWorkerDefinition, type WorkerEnqueueOptions } from "@/workers/wor
 
 // ─── Worker Definition ────────────────────────────────────────────────────────
 
-/** A short gap between files keeps the queue from saturating a slow library disk. */
-const TRICKPLAY_JOB_COOLDOWN_MS = 5_000;
-
 export const trickplayGenerateWorker = createWorkerDefinition<{ mediaFileId: string }>(
 	"trickplay-generate",
 	() => serverConfig.workers.definitions.trickplayGenerate,
@@ -37,7 +34,7 @@ export const trickplayGenerateWorker = createWorkerDefinition<{ mediaFileId: str
 				}
 				// Storage-budget skips are reported once per window by the generator.
 
-				await Bun.sleep(TRICKPLAY_JOB_COOLDOWN_MS);
+				await Bun.sleep(serverConfig.trickplay.jobCooldownMs);
 
 				return result;
 			},

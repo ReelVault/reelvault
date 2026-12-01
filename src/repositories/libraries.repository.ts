@@ -45,7 +45,9 @@ const overrides = {
 		clearStatsCaches(caches);
 	},
 
-	async findActiveLibraryPaths(): Promise<Array<{ id: string; libraryId: string; path: string; isActive: boolean }>> {
+	async findActiveLibraryPaths(): Promise<
+		Array<{ id: string; libraryId: string; path: string; isActive: boolean; subtitleStorageMode?: "global" | "sidecar" | null }>
+	> {
 		return await findActiveLibraryPaths();
 	},
 

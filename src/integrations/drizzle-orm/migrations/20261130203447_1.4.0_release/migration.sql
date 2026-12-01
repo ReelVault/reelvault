@@ -83,8 +83,12 @@ CREATE TABLE `scan_blocked_paths` (
 );
 --> statement-breakpoint
 ALTER TABLE `libraries` ADD `trickplay_storage_mode` text;--> statement-breakpoint
+ALTER TABLE `libraries` ADD `trickplay_auto_on_refresh` integer;--> statement-breakpoint
+ALTER TABLE `libraries` ADD `subtitle_storage_mode` text;--> statement-breakpoint
 ALTER TABLE `libraries` ADD `scan_timeout_minutes` integer;--> statement-breakpoint
 ALTER TABLE `library_paths` ADD `trickplay_storage_mode` text;--> statement-breakpoint
+ALTER TABLE `library_paths` ADD `trickplay_auto_on_refresh` integer;--> statement-breakpoint
+ALTER TABLE `library_paths` ADD `subtitle_storage_mode` text;--> statement-breakpoint
 ALTER TABLE `media_file_audio_streams` ADD `is_visual_impaired` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `media_file_video_streams` ADD `color_range` text;--> statement-breakpoint
 ALTER TABLE `metadata` ADD `content_rating` text;--> statement-breakpoint
@@ -110,6 +114,8 @@ CREATE TABLE `__new_libraries` (
 	`metadata_storage_mode` text DEFAULT 'database' NOT NULL,
 	`sidecar_flavor` text DEFAULT 'reelvault' NOT NULL,
 	`trickplay_storage_mode` text,
+	`trickplay_auto_on_refresh` integer,
+	`subtitle_storage_mode` text,
 	`metadata_language` text,
 	`scan_timeout_minutes` integer,
 	`created_at` integer NOT NULL,
@@ -118,6 +124,7 @@ CREATE TABLE `__new_libraries` (
 	CONSTRAINT "libraries_metadata_storage_mode_check" CHECK("metadata_storage_mode" IN ('database', 'sidecar', 'database_and_sidecar')),
 	CONSTRAINT "libraries_sidecar_flavor_check" CHECK("sidecar_flavor" IN ('reelvault', 'kodi')),
 	CONSTRAINT "libraries_trickplay_storage_mode_check" CHECK("trickplay_storage_mode" IS NULL OR "trickplay_storage_mode" IN ('global', 'sidecar')),
+	CONSTRAINT "libraries_subtitle_storage_mode_check" CHECK("subtitle_storage_mode" IS NULL OR "subtitle_storage_mode" IN ('global', 'sidecar')),
 	CONSTRAINT "libraries_scan_timeout_minutes_check" CHECK("scan_timeout_minutes" IS NULL OR ("scan_timeout_minutes" >= 0 AND "scan_timeout_minutes" <= 1440))
 );
 --> statement-breakpoint
@@ -134,11 +141,14 @@ CREATE TABLE `__new_library_paths` (
 	`is_active` integer DEFAULT true NOT NULL,
 	`metadata_storage_mode` text,
 	`trickplay_storage_mode` text,
+	`trickplay_auto_on_refresh` integer,
+	`subtitle_storage_mode` text,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	CONSTRAINT `fk_library_paths_library_id_libraries_id_fk` FOREIGN KEY (`library_id`) REFERENCES `libraries`(`id`) ON DELETE CASCADE,
 	CONSTRAINT "library_paths_metadata_storage_mode_check" CHECK("metadata_storage_mode" IS NULL OR "metadata_storage_mode" IN ('database', 'sidecar', 'database_and_sidecar')),
-	CONSTRAINT "library_paths_trickplay_storage_mode_check" CHECK("trickplay_storage_mode" IS NULL OR "trickplay_storage_mode" IN ('global', 'sidecar'))
+	CONSTRAINT "library_paths_trickplay_storage_mode_check" CHECK("trickplay_storage_mode" IS NULL OR "trickplay_storage_mode" IN ('global', 'sidecar')),
+	CONSTRAINT "library_paths_subtitle_storage_mode_check" CHECK("subtitle_storage_mode" IS NULL OR "subtitle_storage_mode" IN ('global', 'sidecar'))
 );
 --> statement-breakpoint
 INSERT INTO `__new_library_paths`(`id`, `library_id`, `stable_key`, `path`, `is_active`, `metadata_storage_mode`, `created_at`, `updated_at`) SELECT `id`, `library_id`, `stable_key`, `path`, `is_active`, `metadata_storage_mode`, `created_at`, `updated_at` FROM `library_paths`;--> statement-breakpoint

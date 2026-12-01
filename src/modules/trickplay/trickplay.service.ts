@@ -17,9 +17,11 @@ import { isStorageBudgetError, resolveCoreArtifactsBudgetBytes } from "@/modules
 import { isCoreTrickplayArtifact, TRICKPLAY_ARTIFACT_KIND } from "@/modules/trickplay/trickplay-artifacts.utils";
 import { StorageBudgetTracker } from "@/modules/trickplay/trickplay-budget.tracker";
 import { padLastChunk, resolveTrickplayLayout, type TrickplayLayout } from "@/modules/trickplay/trickplay-layout.utils";
+import { scaleTrickplayConcurrency } from "@/modules/trickplay/trickplay-limits.utils";
 import {
 	computeTrickplayPathKey,
 	createTrickplayStorageKey,
+	resolveArtifactPath,
 	type TrickplayManifestArtifact,
 } from "@/modules/trickplay/trickplay-storage.utils";
 import { buildTrickplayCues, buildTrickplayVtt } from "@/modules/trickplay/trickplay-vtt.utils";
@@ -46,17 +48,11 @@ const CONTENT_TYPE_WEBP = "image/webp";
 const SOURCE_FIELDS = parseFields({ fields: "id,filePath,duration,size,sourceMtimeMs,libraryId" });
 const CONTENT_TYPE_VTT = "text/vtt";
 
-/** One frame is a small, bounded read; 30 s is already generous on slow storage (60 s after the slow-core scale). */
-const TRICKPLAY_FRAME_TIMEOUT_MS = MINUTE / 2;
 const TRICKPLAY_FRAME_ATTEMPTS = 2;
 /** Five seeks per process: a fifth of the old spawns, still far from a 25-decoder grid. */
 const TRICKPLAY_FRAME_BATCH_SIZE = 5;
-/** Laying out the already-extracted tiles is cheap; this bounds a wedged filter. */
-const TRICKPLAY_TILE_TIMEOUT_MS = 5 * MINUTE;
 /** A black tile keeps the sprite usable when one frame cannot be read. */
 const TRICKPLAY_PLACEHOLDER_TIMEOUT_MS = 30_000;
-/** Pause the generator while the host is this full; the ARC-aware reading makes it meaningful on ZFS. */
-const TRICKPLAY_PAUSE_MEMORY_PERCENT = 90;
 const TRICKPLAY_MEMORY_POLL_MS = 10_000;
 const TRICKPLAY_MEMORY_WAIT_MS = 5 * MINUTE;
 
@@ -169,6 +165,8 @@ export class TrickplayService {
 		if (durationSeconds <= 0) return { mediaFileId, frames: 0, sprites: 0, skipped: "no-duration" };
 
 		const pathKey = computeTrickplayPathKey(source.filePath);
+		// awaits: sequential — the storage mode is resolved before the previous generation is read
+		const storageMode = await resolveTrickplayStorageMode(source.libraryId, source.filePath);
 		const previousArtifacts = await listCoreTrickplayArtifacts(mediaFileId);
 		// Only a database with no rows for this file adopts previews. An existing
 		// generation is still regenerated on demand (admin regenerate, file change).
@@ -186,7 +184,8 @@ export class TrickplayService {
 		const previousArtifactBytes = await mediaArtifactsService.getStoredBytesByIds(mediaFileId, previousArtifactIds);
 		// Stop before touching the previous generation when even dropping this
 		// file's own artifacts would not bring core storage back under budget.
-		if (await this.exceedsArtifactBudget(previousArtifactBytes)) {
+		const budgetPath = resolveArtifactPath(createTrickplayStorageKey(storageMode, source.filePath, pathKey, "budget-check"));
+		if (await this.exceedsArtifactBudget(previousArtifactBytes, budgetPath)) {
 			return { mediaFileId, frames: 0, sprites: 0, skipped: "storage-budget" };
 		}
 
@@ -216,7 +215,7 @@ export class TrickplayService {
 			mediaFileId,
 			filePath: source.filePath,
 			pathKey,
-			storageMode: await resolveTrickplayStorageMode(source.libraryId, source.filePath),
+			storageMode,
 			sourceSize: source.size ?? null,
 			sourceMtimeMs: source.sourceMtimeMs ?? null,
 			tempDir,
@@ -353,7 +352,7 @@ export class TrickplayService {
 			throwIfAborted(signal);
 
 			const memoryPercent = resourceAllocator.getCurrentSnapshot()?.memory.percent ?? 0;
-			const pressure = memoryPercent >= TRICKPLAY_PAUSE_MEMORY_PERCENT;
+			const pressure = memoryPercent >= serverConfig.trickplay.pauseMemoryPercent;
 			const throttling = serverRescueService.isThrottling();
 			if (!(pressure || throttling)) return true;
 
@@ -365,9 +364,9 @@ export class TrickplayService {
 	}
 
 	/** Whether dropping this file's own artifacts would still leave core storage over budget. */
-	private async exceedsArtifactBudget(existingBytes: number): Promise<boolean> {
+	private async exceedsArtifactBudget(existingBytes: number, storagePath: string): Promise<boolean> {
 		const [budgetBytes, storedBytes] = await Promise.all([
-			resolveCoreArtifactsBudgetBytes(),
+			resolveCoreArtifactsBudgetBytes(storagePath),
 			mediaArtifactsService.getStoredBytes(CORE_ARTIFACTS_OWNER),
 		]);
 		if (storedBytes - existingBytes < budgetBytes) return false;
@@ -401,7 +400,7 @@ export class TrickplayService {
 		try {
 			rendered = await mapConcurrent(
 				chunks,
-				systemResourcesService.getTrickplayConcurrency(),
+				scaleTrickplayConcurrency(systemResourcesService.getTrickplayConcurrency(), serverConfig.trickplay.gridConcurrencyMultiplier),
 				async (chunkTimeMs, spriteIndex) => {
 					if (!(await this.waitForBackgroundHeadroom(runSignal, hooks))) {
 						throw new DomainError("timeout", "Trickplay paused while the server is under memory pressure", {
@@ -470,7 +469,7 @@ export class TrickplayService {
 			let successfulFrames = 0;
 			await mapConcurrent(
 				batches,
-				systemResourcesService.getTrickplayFrameConcurrency(),
+				scaleTrickplayConcurrency(systemResourcesService.getTrickplayFrameConcurrency(), serverConfig.trickplay.frameConcurrencyMultiplier),
 				async (batch) => {
 					throwIfAborted(signal);
 					if (storageHealthService.isFileBlocked(job.filePath)) {
@@ -497,7 +496,12 @@ export class TrickplayService {
 
 			const rows = Math.ceil(chunkTimeMs.length / layout.columns);
 			const command = buildSpriteTileCommand(join(framesDir, "frame_%04d.webp"), layout.columns, rows, "webp", spritePath);
-			const result = await this.runFfmpeg(job, command, systemResourcesService.scaledTimeoutMs(TRICKPLAY_TILE_TIMEOUT_MS), signal);
+			const result = await this.runFfmpeg(
+				job,
+				command,
+				systemResourcesService.scaledTimeoutMs(serverConfig.trickplay.tileTimeoutMs),
+				signal,
+			);
 
 			if (result.exitCode !== 0) {
 				const exitText = result.exitCode === null ? "signal" : String(result.exitCode);
@@ -534,7 +538,12 @@ export class TrickplayService {
 				height: job.layout.tileHeight,
 				format: "webp",
 			});
-			await this.runFfmpeg(job, command, systemResourcesService.scaledTimeoutMs(TRICKPLAY_FRAME_TIMEOUT_MS * batch.length), signal);
+			await this.runFfmpeg(
+				job,
+				command,
+				systemResourcesService.scaledTimeoutMs(serverConfig.trickplay.frameTimeoutMs * batch.length),
+				signal,
+			);
 			// One failing output makes ffmpeg exit non-zero while its siblings are
 			// still written, so each output is judged by the frame it produced.
 			for (const [index, frame] of batch.entries()) extracted[index] = file(frame.framePath).size > 0;
@@ -568,7 +577,7 @@ export class TrickplayService {
 						format: "webp",
 						outputPath: frame.framePath,
 					}),
-					systemResourcesService.scaledTimeoutMs(TRICKPLAY_FRAME_TIMEOUT_MS),
+					systemResourcesService.scaledTimeoutMs(serverConfig.trickplay.frameTimeoutMs),
 					signal,
 				);
 				if (result.exitCode === 0 && file(frame.framePath).size > 0) return true;

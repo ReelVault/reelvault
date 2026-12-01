@@ -153,7 +153,7 @@ export async function ingestMediaFileTask(
 		// awaits: sequential — subtitles are imported before trickplay is queued for the file
 		await importIngestSubtitles(createdMediaFile.id, data.filePath, dependencies);
 		// Built-in trickplay: generate previews for freshly ingested files.
-		await enqueueTrickplayIfEnabled(createdMediaFile.id, data.libraryId, dependencies);
+		await enqueueTrickplayIfEnabled(createdMediaFile.id, library, data.filePath, dependencies);
 
 		if (!created) {
 			// A retry can land here when the first attempt created the row but

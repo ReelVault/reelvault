@@ -41,7 +41,9 @@ function assertValidArtifactCandidate(original: ArtifactCreationCandidate, candi
  * artifacts budget — this service only stores and serves.
  */
 export interface ArtifactWriteOptions {
-	assertWithinQuota?: ((ownerId: string, bytesAfterWrite: number, incomingBytes: number) => void | Promise<void>) | undefined;
+	assertWithinQuota?:
+		| ((ownerId: string, bytesAfterWrite: number, incomingBytes: number, storagePath: string) => void | Promise<void>)
+		| undefined;
 	/** Used by the trickplay generator to keep artifact ids and paths stable across database resets. */
 	storage?: { artifactId: string; storageKey: string } | undefined;
 }
@@ -124,10 +126,14 @@ class MediaArtifactsService {
 		const incomingBytes = contentByteSize(artifact.content);
 		this.assertArtifactSize(incomingBytes, ownerId);
 
+		const id = options?.storage?.artifactId ?? crypto.randomUUID();
+		const storageKey = options?.storage?.storageKey ?? `${artifact.mediaFileId}/${id}`;
+		const artifactPath = this.storagePath(storageKey);
+
 		// Gate before any side effect: a rejected write must not run plugin hooks,
 		// touch the media row or leave a file behind.
 		const bytesAfterWrite = (await this.getStoredBytes(ownerId)) + incomingBytes;
-		await options?.assertWithinQuota?.(ownerId, bytesAfterWrite, incomingBytes);
+		await options?.assertWithinQuota?.(ownerId, bytesAfterWrite, incomingBytes, artifactPath);
 
 		const original = { mediaFileId: artifact.mediaFileId, kind: artifact.kind, contentType: artifact.contentType, size: incomingBytes };
 		const candidate = await pluginHookBus.run(PLUGIN_HOOK_NAMES.artifactCreate, original);
@@ -148,10 +154,7 @@ class MediaArtifactsService {
 			),
 		);
 
-		const id = options?.storage?.artifactId ?? crypto.randomUUID();
-		const storageKey = options?.storage?.storageKey ?? `${normalizedArtifact.mediaFileId}/${id}`;
 		const stableKey = createLocalStableKey({ namespace: "media-artifact", value: `${ownerId}:${storageKey}` });
-		const artifactPath = this.storagePath(storageKey);
 		if (isSidecarStorageKey(storageKey)) suppressWatcherPath(artifactPath);
 		const artifactDirectory = dirname(artifactPath);
 		// awaits: sequential — the directory exists before the artifact is written there
@@ -220,7 +223,7 @@ class MediaArtifactsService {
 
 			const bytesAfterWrite = (await this.getStoredBytes(ownerId)) + incomingBytes;
 			// awaits: sequential — the quota gate must pass before any row is inserted
-			await options?.assertWithinQuota?.(ownerId, bytesAfterWrite, incomingBytes);
+			await options?.assertWithinQuota?.(ownerId, bytesAfterWrite, incomingBytes, this.storagePath(specs[0]?.storageKey ?? ""));
 
 			const rows = await mediaArtifactsRepository.insertReturning({
 				values: specs.map((spec) => ({

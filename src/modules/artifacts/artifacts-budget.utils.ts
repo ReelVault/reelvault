@@ -1,4 +1,5 @@
 import { statfs } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { MIB } from "@/utils/bytes.utils";
 import { DomainError } from "@/utils/domain.errors";
@@ -19,7 +20,8 @@ interface ArtifactsVolume {
 	freeBytes: number;
 }
 
-const volumeCache = new MemoryCache<ArtifactsVolume>({ ttlMs: VOLUME_CACHE_TTL_MS, maxSize: 1, name: "artifacts-volume" });
+/** Keyed by volume root: sidecar previews can live on a library disk, not the central artifacts one. */
+const volumeCache = new MemoryCache<ArtifactsVolume>({ ttlMs: VOLUME_CACHE_TTL_MS, maxSize: 8, name: "artifacts-volume" });
 
 function budgetError(message: string, details: Record<string, number>): DomainError {
 	return new DomainError("validation", message, { code: "artifact.storage_budget_exceeded", details });
@@ -35,21 +37,41 @@ export function computeAutoBudgetBytes(volumeTotalBytes: number): number {
 	return clamp(Math.round(volumeTotalBytes * AUTO_BUDGET_CAPACITY_RATIO), AUTO_BUDGET_MIN_BYTES, AUTO_BUDGET_MAX_BYTES);
 }
 
-async function readArtifactsVolume(): Promise<ArtifactsVolume> {
-	return await volumeCache.getOrSet("volume", async () => {
-		const stats = await statfs(serverConfig.paths.artifacts);
+async function readVolume(root: string): Promise<ArtifactsVolume> {
+	return await volumeCache.getOrSet(root, async () => {
+		const stats = await statfs(root);
 
 		return { totalBytes: stats.blocks * stats.bsize, freeBytes: stats.bavail * stats.bsize };
 	});
 }
 
+async function readArtifactsVolume(): Promise<ArtifactsVolume> {
+	return await readVolume(serverConfig.paths.artifacts);
+}
+
+/** The volume root of a stored artifact — sidecar previews live on a library disk. */
+export function artifactVolumeRoot(storagePath: string): string {
+	return resolve(dirname(storagePath));
+}
+
+/** Reads the volume that holds a stored artifact; a directory path is accepted too. */
+export async function readArtifactsVolumeForPath(storagePath: string): Promise<ArtifactsVolume> {
+	return await readVolume(artifactVolumeRoot(storagePath));
+}
+
 /** Configured `system.artifacts.coreMaxStorageGb` in bytes, or the volume-derived auto budget when 0. */
-export async function resolveCoreArtifactsBudgetBytes(): Promise<number> {
+export async function resolveCoreArtifactsBudgetBytes(storagePath?: string): Promise<number> {
 	const configuredGb = serverConfig.artifacts.coreMaxStorageGb;
 	if (configuredGb > 0) return configuredGb * GIBIBYTE;
 
 	try {
-		return computeAutoBudgetBytes((await readArtifactsVolume()).totalBytes);
+		let volume: ArtifactsVolume;
+		if (storagePath) {
+			volume = await readArtifactsVolumeForPath(storagePath);
+		} else {
+			volume = await readArtifactsVolume();
+		}
+		return computeAutoBudgetBytes(volume.totalBytes);
 	} catch {
 		// Volume unreadable — fall back to the auto ceiling instead of blocking generation.
 		return AUTO_BUDGET_MAX_BYTES;
@@ -63,15 +85,16 @@ export async function resolveCoreArtifactsBudgetBytes(): Promise<number> {
 export async function assertCoreArtifactsBudget(
 	bytesAfterWrite: number,
 	incomingBytes: number,
-	readVolume: () => Promise<ArtifactsVolume> = readArtifactsVolume,
+	readVolumeForGate: () => Promise<ArtifactsVolume> = readArtifactsVolume,
 	reclaimableBytes = 0,
+	storagePath?: string,
 ): Promise<void> {
 	// A regeneration replaces the previous artifacts only after the new set is
 	// complete. Their bytes are still on disk during the write, but they are
 	// guaranteed to be deleted once the write succeeds, so the budget and the
 	// free-space floor must treat them as already reclaimed.
 	const effectiveBytes = Math.max(0, bytesAfterWrite - Math.max(0, reclaimableBytes));
-	const budgetBytes = await resolveCoreArtifactsBudgetBytes();
+	const budgetBytes = await resolveCoreArtifactsBudgetBytes(storagePath);
 	if (effectiveBytes > budgetBytes) {
 		throw budgetError(`Core artifact storage budget exceeded (${effectiveBytes}/${budgetBytes} bytes)`, {
 			bytesAfterWrite: effectiveBytes,
@@ -79,7 +102,7 @@ export async function assertCoreArtifactsBudget(
 		});
 	}
 
-	const volume = await readVolume().catch(() => null);
+	const volume = await readVolumeForGate().catch(() => null);
 	if (volume && volume.freeBytes + Math.max(0, reclaimableBytes) - incomingBytes < MIN_FREE_BYTES) {
 		throw budgetError("Core artifact write rejected: artifacts volume is low on free space", {
 			freeBytes: volume.freeBytes,

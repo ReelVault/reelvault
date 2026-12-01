@@ -3,7 +3,7 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { librariesRepository } from "@/repositories/libraries.repository";
 import type { LocalLibraryWithRelations } from "@/utils/library.types";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { resolveTrickplayStorageMode } from "./trickplay-storage.service";
+import { resolveTrickplayAutoGeneration, resolveTrickplayStorageMode } from "./trickplay-storage.service";
 
 const activeStubs: Array<{ restore(): void }> = [];
 
@@ -36,9 +36,19 @@ function libraryWith(
 	};
 }
 
+function autoLibraryWith(auto: boolean | null, pathAuto: boolean | null): LocalLibraryWithRelations {
+	const base = libraryWith(null, [{ path: "/media", mode: null }]);
+
+	return {
+		...base,
+		trickplayAutoOnRefresh: auto,
+		paths: base.paths.map((path) => ({ ...path, trickplayAutoOnRefresh: pathAuto })),
+	};
+}
+
 afterEach(() => {
 	for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
-	systemSettingsStore.deleteRuntimeValues(["trickplay.storageMode"]);
+	systemSettingsStore.deleteRuntimeValues(["trickplay.storageMode", "trickplay.autoOnRefresh"]);
 });
 
 describe("resolveTrickplayStorageMode", () => {
@@ -74,5 +84,27 @@ describe("resolveTrickplayStorageMode", () => {
 		);
 
 		expect(await resolveTrickplayStorageMode("lib-1", "/media/Movies/movie.mkv")).toBe("sidecar");
+	});
+});
+
+describe("resolveTrickplayAutoGeneration", () => {
+	test("uses the server default when the library is unknown", async () => {
+		systemSettingsStore.setRuntimeValue("trickplay.autoOnRefresh", false);
+		activeStubs.push(stubMethod(librariesRepository, "findWithPaths", async () => undefined));
+
+		expect(await resolveTrickplayAutoGeneration("missing", "/media/Movies/movie.mkv")).toBe(false);
+	});
+
+	test("a library override of false is honored, not treated as an absent value", async () => {
+		systemSettingsStore.setRuntimeValue("trickplay.autoOnRefresh", true);
+		activeStubs.push(stubMethod(librariesRepository, "findWithPaths", async () => autoLibraryWith(false, null)));
+
+		expect(await resolveTrickplayAutoGeneration("lib-1", "/media/Movies/movie.mkv")).toBe(false);
+	});
+
+	test("the longest matching path overrides the library", async () => {
+		activeStubs.push(stubMethod(librariesRepository, "findWithPaths", async () => autoLibraryWith(true, false)));
+
+		expect(await resolveTrickplayAutoGeneration("lib-1", "/media/Movies/movie.mkv")).toBe(false);
 	});
 });

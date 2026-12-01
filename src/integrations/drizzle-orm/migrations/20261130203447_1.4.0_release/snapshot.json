@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "be649c03-04ab-487f-92c2-3d4ae176dfef",
+	"id": "f00ccdd3-23a5-4529-a09c-bf922ecb3b49",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -1969,6 +1969,26 @@
 			"table": "libraries"
 		},
 		{
+			"type": "integer",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "trickplay_auto_on_refresh",
+			"entityType": "columns",
+			"table": "libraries"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "subtitle_storage_mode",
+			"entityType": "columns",
+			"table": "libraries"
+		},
+		{
 			"type": "text",
 			"notNull": false,
 			"autoincrement": false,
@@ -2075,6 +2095,26 @@
 			"default": null,
 			"generated": null,
 			"name": "trickplay_storage_mode",
+			"entityType": "columns",
+			"table": "library_paths"
+		},
+		{
+			"type": "integer",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "trickplay_auto_on_refresh",
+			"entityType": "columns",
+			"table": "library_paths"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "subtitle_storage_mode",
 			"entityType": "columns",
 			"table": "library_paths"
 		},
@@ -11836,6 +11876,12 @@
 			"table": "libraries"
 		},
 		{
+			"value": "\"subtitle_storage_mode\" IS NULL OR \"subtitle_storage_mode\" IN ('global', 'sidecar')",
+			"name": "libraries_subtitle_storage_mode_check",
+			"entityType": "checks",
+			"table": "libraries"
+		},
+		{
 			"value": "\"scan_timeout_minutes\" IS NULL OR (\"scan_timeout_minutes\" >= 0 AND \"scan_timeout_minutes\" <= 1440)",
 			"name": "libraries_scan_timeout_minutes_check",
 			"entityType": "checks",
@@ -11850,6 +11896,12 @@
 		{
 			"value": "\"trickplay_storage_mode\" IS NULL OR \"trickplay_storage_mode\" IN ('global', 'sidecar')",
 			"name": "library_paths_trickplay_storage_mode_check",
+			"entityType": "checks",
+			"table": "library_paths"
+		},
+		{
+			"value": "\"subtitle_storage_mode\" IS NULL OR \"subtitle_storage_mode\" IN ('global', 'sidecar')",
+			"name": "library_paths_subtitle_storage_mode_check",
 			"entityType": "checks",
 			"table": "library_paths"
 		},

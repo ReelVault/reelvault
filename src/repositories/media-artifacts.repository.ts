@@ -2,7 +2,9 @@ import type { PlaybackArtifactKind } from "@reelvault/sdk/common";
 import { and, asc, count, desc, eq, inArray, type SQL } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
+import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
 
 const mediaArtifacts = defineTableAccess("mediaArtifacts", {
 	primaryKeyColumn: "id",
@@ -79,6 +81,24 @@ const overrides = {
 
 	async findById(id: string, tx?: DatabaseTransaction) {
 		return await getMediaArtifactsRepository().selectFirst({ where: eq(mediaArtifacts.table.id, id), tx });
+	},
+
+	/** Rewrites storage identity after a blob moved; ids and cue-track URLs stay unchanged. */
+	async updateStorage(
+		updates: ReadonlyArray<{ id: string; storageKey: string; stableKey: string }>,
+		tx?: DatabaseTransaction,
+	): Promise<void> {
+		await runInTransaction(tx, async (activeTx) => {
+			await forEachChunked(updates, async (chunk) => {
+				for (const update of chunk) {
+					await getMediaArtifactsRepository().update({
+						primaryId: update.id,
+						values: { storageKey: update.storageKey, stableKey: update.stableKey },
+						tx: activeTx,
+					});
+				}
+			});
+		});
 	},
 };
 

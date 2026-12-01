@@ -4,6 +4,7 @@ import { idColumn, tableRef, timestampColumns } from "@/integrations/drizzle-orm
 
 const metadataStorageModes = ["database", "sidecar", "database_and_sidecar"] as const;
 const trickplayStorageModes = ["global", "sidecar"] as const;
+const subtitleStorageModes = ["global", "sidecar"] as const;
 
 export const libraries = sqliteTable(
 	"libraries",
@@ -18,6 +19,10 @@ export const libraries = sqliteTable(
 			.default("reelvault"),
 		// NULL = inherit the server-wide trickplay.storageMode setting.
 		trickplayStorageMode: text("trickplay_storage_mode", { enum: trickplayStorageModes }),
+		// NULL = inherit the server-wide trickplay.autoOnRefresh setting.
+		trickplayAutoOnRefresh: integer("trickplay_auto_on_refresh", { mode: "boolean" }),
+		// NULL = inherit the server-wide streaming.subtitleStorageMode setting.
+		subtitleStorageMode: text("subtitle_storage_mode", { enum: subtitleStorageModes }),
 		// Per-library metadata language override (ISO code like "pl" or "en-US");
 		// NULL = providers use their own configured language.
 		metadataLanguage: text("metadata_language"),
@@ -37,6 +42,10 @@ export const libraries = sqliteTable(
 			sql`${t.trickplayStorageMode} IS NULL OR ${t.trickplayStorageMode} IN ('global', 'sidecar')`,
 		),
 		check(
+			"libraries_subtitle_storage_mode_check",
+			sql`${t.subtitleStorageMode} IS NULL OR ${t.subtitleStorageMode} IN ('global', 'sidecar')`,
+		),
+		check(
 			"libraries_scan_timeout_minutes_check",
 			sql`${t.scanTimeoutMinutes} IS NULL OR (${t.scanTimeoutMinutes} >= 0 AND ${t.scanTimeoutMinutes} <= 1440)`,
 		),
@@ -54,6 +63,8 @@ export const libraryPaths = sqliteTable(
 		isActive: integer("is_active", { mode: "boolean" }).notNull().default(true),
 		metadataStorageMode: text("metadata_storage_mode", { enum: metadataStorageModes }),
 		trickplayStorageMode: text("trickplay_storage_mode", { enum: trickplayStorageModes }),
+		trickplayAutoOnRefresh: integer("trickplay_auto_on_refresh", { mode: "boolean" }),
+		subtitleStorageMode: text("subtitle_storage_mode", { enum: subtitleStorageModes }),
 
 		...timestampColumns,
 	},
@@ -68,6 +79,10 @@ export const libraryPaths = sqliteTable(
 		check(
 			"library_paths_trickplay_storage_mode_check",
 			sql`${t.trickplayStorageMode} IS NULL OR ${t.trickplayStorageMode} IN ('global', 'sidecar')`,
+		),
+		check(
+			"library_paths_subtitle_storage_mode_check",
+			sql`${t.subtitleStorageMode} IS NULL OR ${t.subtitleStorageMode} IN ('global', 'sidecar')`,
 		),
 	],
 );

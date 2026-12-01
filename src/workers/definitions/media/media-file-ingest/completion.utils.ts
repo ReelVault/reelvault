@@ -1,7 +1,9 @@
 import { serverConfig } from "@/config/server/server.config";
 import { librariesRepository } from "@/repositories/libraries.repository";
 import type { MediaFileCreateData } from "@/repositories/media-files/shared.utils";
+import { resolveTrickplayAutoGenerationForLibrary } from "@/services/trickplay/trickplay-storage.service";
 import { errorMessage } from "@/utils/domain.errors";
+import type { LocalLibraryWithRelations } from "@/utils/library.types";
 import type {
 	IngestCompletionInput,
 	IngestTarget,
@@ -21,11 +23,12 @@ export async function importIngestSubtitles(
 
 export async function enqueueTrickplayIfEnabled(
 	mediaFileId: string,
-	libraryId: string,
+	library: LocalLibraryWithRelations,
+	filePath: string,
 	dependencies: MediaFileIngestTaskDependencies,
 ): Promise<void> {
-	if (serverConfig.trickplay.enabled && serverConfig.trickplay.autoOnRefresh) {
-		await dependencies.enqueueTrickplayGeneration(mediaFileId, libraryId);
+	if (serverConfig.trickplay.enabled && resolveTrickplayAutoGenerationForLibrary(library, filePath)) {
+		await dependencies.enqueueTrickplayGeneration(mediaFileId, library.id);
 	}
 }
 
@@ -183,7 +186,7 @@ async function completeAdditionalTarget(
 ): Promise<void> {
 	// awaits: sequential — each follow-up step is queued only after the step before it has finished
 	await importIngestSubtitles(target.mediaFileId, input.data.filePath, dependencies);
-	await enqueueTrickplayIfEnabled(target.mediaFileId, input.data.libraryId, dependencies);
+	await enqueueTrickplayIfEnabled(target.mediaFileId, input.library, input.data.filePath, dependencies);
 	await enqueueCompletionAnalysis(target, input, dependencies);
 	await publishFreshIngest(target, input, dependencies);
 }

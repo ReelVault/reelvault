@@ -15,6 +15,13 @@ export const TRICKPLAY_SETTINGS_DEFINITIONS = defineSettings(
 	creator.number("trickplay.columns", 2, 10, 5),
 	// Upper bound on extracted frames per file (duration ÷ interval is clamped to it).
 	creator.number("trickplay.maxFramesPerFile", 300, 5000, 1200),
+	// Resource guards: defaults match the values used before these were settings.
+	creator.number("trickplay.pauseMemoryPercent", 50, 99, 90),
+	creator.number("trickplay.jobCooldownMs", 0, 60_000, 5_000),
+	creator.number("trickplay.frameTimeoutMs", 5_000, 300_000, 30_000),
+	creator.number("trickplay.tileTimeoutMs", 30_000, 900_000, 300_000),
+	creator.number("trickplay.gridConcurrencyMultiplier", 0.25, 4, 1),
+	creator.number("trickplay.frameConcurrencyMultiplier", 0.25, 4, 1),
 
 	// 0 = automatic: 5% of the artifacts volume capacity clamped to 5–100 GB.
 	// Caps every core-generated artifact (trickplay sprites and VTT today) —

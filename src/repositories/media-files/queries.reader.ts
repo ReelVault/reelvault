@@ -163,6 +163,36 @@ export async function findIdentitiesByIds(
 	);
 }
 
+export interface MediaFilePathInfo {
+	readonly filePath: string;
+	readonly libraryId: string;
+	readonly size: number | null;
+	readonly sourceMtimeMs: number | null;
+}
+
+/** Source identity for bulk derivative work — one chunked read, not a row read per file. */
+export async function findPathsByIds(ids: readonly string[]): Promise<Map<string, MediaFilePathInfo>> {
+	if (ids.length === 0) return new Map();
+
+	const rows = await mapChunked(ids, (chunkIds) =>
+		databaseFactory
+			.getClient()
+			.select({
+				id: schema.mediaFiles.id,
+				filePath: schema.mediaFiles.filePath,
+				libraryId: schema.mediaFiles.libraryId,
+				size: schema.mediaFiles.size,
+				sourceMtimeMs: schema.mediaFiles.sourceMtimeMs,
+			})
+			.from(schema.mediaFiles)
+			.where(inArray(schema.mediaFiles.id, chunkIds)),
+	);
+
+	return new Map(
+		rows.map((row) => [row.id, { filePath: row.filePath, libraryId: row.libraryId, size: row.size, sourceMtimeMs: row.sourceMtimeMs }]),
+	);
+}
+
 /** Which of the ids exist as media files — one read for bulk prechecks (chunked like every id list). */
 export async function findExistingIds(ids: readonly string[]): Promise<Set<string>> {
 	return await mediaFiles.findExistingIds(ids);
