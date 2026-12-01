@@ -299,7 +299,6 @@ The audit found these still-rigid areas. Each item is written so it can be picke
 
 ### 5.1 Identity and remaining policies
 
-- Kids rating enforcement currently covers Discover, Top 10 and Upcoming. Extend the same guard to catalog search/lists and to playback access, and include the resolved ceiling in the profile bootstrap so clients cannot request excluded titles by field projection.
 - Provider tags for recognition are still a fixed four-provider vocabulary; adding per-library tags requires a schema/contract decision and a preview of reclassified files.
 
 ### 5.2 Remaining constants
@@ -308,7 +307,8 @@ The audit found these still-rigid areas. Each item is written so it can be picke
 
 ### 5.3 Security and authorization
 
-- Per-user permission grants/revokes with non-grantable admin powers; scoped plugin grants whose hash covers the scope; per-user session lifetime and idle timeout; notification routing rules and a core webhook channel.
+- Per-user permission grants/revokes with non-grantable admin powers — **postponed**: needs its own design pass before any contract or schema work. `adminShell`/`requireAdmin` stay role-based in the meantime.
+- Scoped plugin grants whose hash covers the scope; per-user session lifetime and idle timeout; notification routing rules and a core webhook channel.
 - Invite tokens for `auth.registrationMode=invite` are process-local and have no issuance route; move them to a table with audit before relying on them in production.
 - Wire the `twoFactorMode` guard into the "at least one 2FA admin" check in `system-settings.service.ts`. Today that guard only covers the legacy boolean.
 - These need a dedicated security review before release; do not bundle them with a routine settings pass.
@@ -320,6 +320,9 @@ The audit found these still-rigid areas. Each item is written so it can be picke
 ---
 
 ## Closed in 1.4.0 without action
+
+- **Generic profile policies** — every profile can carry a content-rating ceiling, a playback block and a profile-creation block; Kids is a preset of that same policy. The server resolves the policy from stored rows, publishes a hint in bootstrap, and applies the ceiling in catalog lists and facets, search, details, discovery, random picks and the personal library reads before paging or projection. Playback and profile creation are refused in core before any plugin hook.
+- **5.1 Kids rating enforcement** — the ceiling now covers catalog browse and facets, direct title reads, search and discovery as well as playback access, and is included in the bootstrap profile so clients cannot request excluded titles by field projection.
 
 - **5.1 User data adoption** — `admin:user-data-adoption` reads identity-bearing rows from a verified backup, requires an explicit owner/profile map, reports conflicts per item and applies transactionally with audit and cache invalidation; no HTTP or plugin surface. Preferences whose JSON blob keys cannot be resolved are reported, never heuristically rewritten.
 

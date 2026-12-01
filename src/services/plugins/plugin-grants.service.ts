@@ -6,12 +6,26 @@ import { type PluginGrantRow, type PluginGrantValues, pluginGrantData } from "./
 /** Actor recorded on the legacy grants v1 plugins receive without an admin decision. */
 export const LEGACY_APPROVER = "legacy";
 
+/**
+ * The manifest declarations that widen what a granted capability can reach.
+ * They are derived from the manifest, never accepted from an approval request.
+ */
+export interface PluginConsentScope {
+	hosts: readonly string[];
+	quotas: Readonly<Record<string, number>>;
+	routes: ReadonlyArray<{ method: string; path: string; access: string }>;
+	providers: ReadonlyArray<{ id: string; kind: string }>;
+	operations: ReadonlyArray<{ id: string; phase: string; priority?: number | undefined }>;
+	csp: Readonly<Record<string, readonly string[]>>;
+}
+
 /** The manifest declarations an administrator consents to. */
 export interface PluginConsent {
 	pluginId: string;
 	apiVersion: 1 | 2;
 	capabilities: readonly PluginCapabilityName[];
 	permissions: readonly PluginPermission[];
+	scope?: PluginConsentScope | undefined;
 }
 
 /** The stored grant in API-friendly form; dates are ISO strings and a null revoke means active. */
@@ -25,19 +39,64 @@ export interface PluginGrant {
 	revokedAt: string | null;
 }
 
+function definedEntries<T>(record: Readonly<Record<string, T | undefined>>): Record<string, T> {
+	const result: Record<string, T> = {};
+	for (const [key, value] of Object.entries(record)) {
+		if (value !== undefined) result[key] = value;
+	}
+
+	return result;
+}
+
 export function consentFromManifest(manifest: PluginManifest): PluginConsent {
+	const contributes = manifest.contributes ?? {};
+	const quotas = definedEntries<number>(manifest.quotas ?? {});
+	const csp = definedEntries<readonly string[]>(manifest.csp ?? {});
 	return {
 		pluginId: manifest.id,
 		apiVersion: manifest.apiVersion ?? 1,
 		capabilities: manifest.capabilities,
 		permissions: manifest.permissions ?? [],
+		scope: {
+			hosts: manifest.hosts ?? [],
+			quotas,
+			routes: contributes.routes ?? [],
+			providers: contributes.providers ?? [],
+			operations: contributes.operations ?? [],
+			csp,
+		},
+	};
+}
+
+const EMPTY_SCOPE: PluginConsentScope = { hosts: [], quotas: {}, routes: [], providers: [], operations: [], csp: {} };
+
+function sortedEntries<T>(record: Readonly<Record<string, T>>): Array<[string, T]> {
+	return Object.entries(record).toSorted(([left], [right]) => left.localeCompare(right));
+}
+
+/** Canonical, order-independent form of the scope the administrator approved. */
+function canonicalScope(scope: PluginConsentScope): Record<string, unknown> {
+	return {
+		hosts: [...scope.hosts].toSorted(),
+		quotas: Object.fromEntries(sortedEntries(scope.quotas)),
+		routes: [...scope.routes]
+			.map((route) => ({ method: route.method, path: route.path, access: route.access }))
+			.toSorted((left, right) => left.method.localeCompare(right.method) || left.path.localeCompare(right.path)),
+		providers: [...scope.providers]
+			.map((provider) => ({ id: provider.id, kind: provider.kind }))
+			.toSorted((left, right) => left.id.localeCompare(right.id) || left.kind.localeCompare(right.kind)),
+		operations: [...scope.operations]
+			.map((operation) => ({ id: operation.id, phase: operation.phase, priority: operation.priority ?? null }))
+			.toSorted((left, right) => left.id.localeCompare(right.id) || left.phase.localeCompare(right.phase)),
+		csp: Object.fromEntries(sortedEntries(scope.csp).map(([key, values]) => [key, [...values].toSorted()])),
 	};
 }
 
 /**
  * Stable fingerprint of the declarations, not of the stored grant. Order does
- * not matter; a changed capability, permission name or reason does. The API
- * version is included so a legacy auto-grant cannot carry consent over to v2.
+ * not matter; a changed capability, permission, host, route, provider, operation
+ * or CSP source does. The API version is included so a legacy auto-grant cannot
+ * carry consent over to v2.
  */
 export function pluginPermissionsHash(consent: PluginConsent): string {
 	const declarations = {
@@ -46,6 +105,7 @@ export function pluginPermissionsHash(consent: PluginConsent): string {
 		permissions: consent.permissions
 			.map((permission) => ({ name: permission.name, reason: permission.reason }))
 			.toSorted((left, right) => left.name.localeCompare(right.name) || left.reason.localeCompare(right.reason)),
+		scope: canonicalScope(consent.scope ?? EMPTY_SCOPE),
 	};
 
 	return createHash("sha256").update(JSON.stringify(declarations)).digest("hex");

@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test";
 import { pluginGrantsRepository } from "@/repositories/plugin-grants.repository";
-import { type PluginConsent, pluginGrantsService, pluginPermissionsHash } from "@/services/plugins/plugin-grants.service";
+import {
+	type PluginConsent,
+	type PluginConsentScope,
+	pluginGrantsService,
+	pluginPermissionsHash,
+} from "@/services/plugins/plugin-grants.service";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 
 useTestDatabase();
@@ -15,9 +20,9 @@ const consent: PluginConsent = {
 	],
 };
 
-// sha256 of the canonical declarations: sorted capabilities and permissions,
-// with each permission reduced to its name and reason.
-const PINNED_HASH = "67efdece518309c42d4250457f32d72d546f42404ac61275bfc1172e281a7577";
+// sha256 of the canonical declarations: sorted capabilities, permissions and
+// scope, with each permission reduced to its name and reason.
+const PINNED_HASH = "6b482cdc759938ca299866f80a0acdd13eaf5fdb6f9bd1efabd7617e5a2b752b";
 
 test("the consent hash ignores declaration order and pins the canonical form", () => {
 	expect(pluginPermissionsHash(consent)).toBe(PINNED_HASH);
@@ -32,6 +37,27 @@ test("the consent hash ignores declaration order and pins the canonical form", (
 		}),
 	).toBe(PINNED_HASH);
 	expect(pluginPermissionsHash({ ...consent, permissions: [{ name: "eventHandler", reason: "write events" }] })).not.toBe(PINNED_HASH);
+});
+
+const scope: PluginConsentScope = {
+	hosts: ["a.example.com", "b.example.com"],
+	quotas: { httpRequestsPerMinute: 10 },
+	routes: [{ method: "GET", path: "/public", access: "user" }],
+	providers: [{ id: "search", kind: "search" }],
+	operations: [{ id: "beforeSearch", phase: "before" }],
+	csp: { "img-src": ["https://cdn.example.com"] },
+};
+
+test("the consent hash pins the declared scope independently of declaration order", () => {
+	const scoped: PluginConsent = { ...consent, scope };
+	const pinned = pluginPermissionsHash(scoped);
+
+	expect(pinned).not.toBe(PINNED_HASH);
+	expect(pluginPermissionsHash({ ...scoped, scope: { ...scope, hosts: [...scope.hosts].toReversed() } })).toBe(pinned);
+	expect(pluginPermissionsHash({ ...scoped, scope: { ...scope, hosts: ["evil.example.com", "b.example.com"] } })).not.toBe(pinned);
+	expect(
+		pluginPermissionsHash({ ...scoped, scope: { ...scope, routes: [{ method: "GET", path: "/public", access: "public" }] } }),
+	).not.toBe(pinned);
 });
 
 test("approving stores the granted capabilities, the hash and the approver in the database", async () => {

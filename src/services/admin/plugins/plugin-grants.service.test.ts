@@ -21,7 +21,7 @@ const manifest: PluginManifest = {
 		{ name: "storage", reason: "keep plugin state" },
 	],
 };
-const PINNED_HASH = "f1f2d82fabc7c724354eb1d72361e2bf4e8f09c142350c32624ece40ec1e4004";
+const PINNED_HASH = "0db25cc92b6a0bbd334a4c7931db76f0ade2d1ea9700f15d8b30ac99b53f0999";
 
 const stubs: Array<{ restore(): void }> = [];
 afterEach(() => {
@@ -79,6 +79,18 @@ test("a grant for different declarations is reported as outdated", async () => {
 		{ ...consentFromManifest(manifest), permissions: [{ name: "eventHandler", reason: "old reason" }] },
 		"admin-1",
 	);
+
+	expect((await getPluginGrant(PLUGIN_ID, ["plugin.manage"])).status).toBe("outdated");
+});
+
+test("a change to the declared scope marks an approval outdated", async () => {
+	const scopedManifest: PluginManifest = {
+		...manifest,
+		hosts: ["api.example.com"],
+		contributes: { routes: [{ method: "GET", path: "/public", access: "public" }] },
+	};
+	stubManifest(scopedManifest);
+	await pluginGrantsService.approve(consentFromManifest(manifest), "admin-1");
 
 	expect((await getPluginGrant(PLUGIN_ID, ["plugin.manage"])).status).toBe("outdated");
 });
