@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { createNotificationCoalescer } from "./notification-coalescer.service";
 import type { CoalesceItem } from "./notification-coalescer.types";
 
 afterEach(() => {
 	setSystemTime();
+	systemSettingsStore.clearRuntimeValues();
 });
 
 function additions(count: number): CoalesceItem[] {
@@ -80,5 +82,19 @@ describe("NotificationCoalescer", () => {
 		}
 
 		expect(coalescer.keyCount).toBe(64);
+	});
+
+	test("opens a new window after the configured quiet interval", () => {
+		setSystemTime(new Date(1_000_000));
+		systemSettingsStore.setRuntimeValue("notifications.coalesceQuietWindowMs", 60_000);
+		const coalescer = createNotificationCoalescer();
+		const items = additions(2);
+
+		expect(coalescer.coalesce("library_added:setting", items).status).toBe("digest");
+		setSystemTime(new Date(1_000_000 + 30_001));
+		expect(coalescer.coalesce("library_added:setting", items).status).toBe("suppressed");
+		// Every call refreshes the window, so it elapses 60 s after the last one.
+		setSystemTime(new Date(1_000_000 + 90_002));
+		expect(coalescer.coalesce("library_added:setting", items).status).toBe("digest");
 	});
 });

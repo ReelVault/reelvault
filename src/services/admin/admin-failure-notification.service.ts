@@ -1,4 +1,4 @@
-import { HOUR } from "@/config/server/server.constants";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import type { WorkerFailureDetails } from "@/repositories/worker-jobs/shared.types";
 import { notificationsService } from "@/services/notifications/notifications.service";
 import { createLogger } from "@/utils/logger.utils";
@@ -15,8 +15,6 @@ import { detachCatching } from "@/utils/promise.utils";
  * The dashboard receives these live, but only while an admin socket is open;
  * these notifications persist so the failure survives a missed window.
  */
-const DEDUP_WINDOW_MS = 6 * HOUR;
-
 /** Backups are checked on scheduler ticks, so their alerts share one stable key per condition. */
 const BACKUP_STALE_DEDUP_KEY = "backup:stale";
 export type BackupVerificationFailure = "quick_check" | "manifest";
@@ -31,7 +29,8 @@ class AdminFailureNotificationService {
 
 	/** Bounded dedup: one notification per distinct failure inside the window. */
 	private readonly recentFailures = new MemoryCache<boolean>({
-		ttlMs: DEDUP_WINDOW_MS,
+		expiresAt: () => Date.now() + systemSettingsStore.get("notifications.adminFailureDedupMs"),
+		sweepIntervalMs: 60_000,
 		maxSize: 50,
 		name: "adminFailures",
 	});

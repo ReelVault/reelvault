@@ -1,5 +1,6 @@
 import type { PlaybackDecision, StreamingSession, TranscodeConfig } from "@reelvault/sdk/common";
-import { FS_STAT_TIMEOUT_MS, serverConstants } from "@/config/server/server.constants";
+import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/ffmpeg.capabilities";
 import { killFfmpegProcessGracefully, waitForExitWithTimeout } from "@/integrations/ffmpeg/ffmpeg.process";
 import { ffmpegProcessTracker } from "@/integrations/ffmpeg/ffmpeg.process-tracker";
@@ -59,7 +60,7 @@ export class ProcessManager {
 					scope: "server",
 					limit: this.config.maxSessions,
 					active: this.store.attachedCount(),
-					retryAfterSeconds: serverConstants.stream.sessionLimitRetryAfterSeconds,
+					retryAfterSeconds: systemSettingsStore.get("stream.sessionLimitRetryAfterSeconds"),
 				},
 			});
 		}

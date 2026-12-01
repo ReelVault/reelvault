@@ -1,3 +1,4 @@
+import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { workerJobRepository } from "@/repositories/worker.repository";
@@ -5,20 +6,22 @@ import { createLogger } from "@/utils/logger.utils";
 import { RecurringTimer } from "@/utils/recurring-timer.utils";
 import { getWorkerRuntime } from "./worker.runtime";
 
-const DEFAULT_WATCHDOG_INTERVAL_MS = 5_000;
 // A 15 s poll gap is normal on a loaded slow box (SQLite checkpoint, GC) —
 // scale the stall threshold with measured core speed.
 function watchdogTimeoutMs() {
 	return systemResourcesService.scaledTimeoutMs(15_000);
 }
-/** Consecutive stalled checks before the watchdog escalates beyond nudging polling. */
-const ESCALATE_AFTER_STALLS = 3;
 
 export class WorkerWatchdogService {
 	readonly serviceName = "WorkerWatchdogService";
 	readonly logger = createLogger("WorkerWatchdogService");
 
-	private readonly checkTimer = new RecurringTimer(() => this.checkHealth(), DEFAULT_WATCHDOG_INTERVAL_MS);
+	// A function interval is re-read on every tick, so an administrator changing
+	// the check period takes effect without rebuilding the timer.
+	private readonly checkTimer = new RecurringTimer(
+		() => this.checkHealth(),
+		() => serverConfig.workers.scheduling.watchdogIntervalMs,
+	);
 	private readonly recoveryTimer = new RecurringTimer(async () => {
 		try {
 			await this.recoverOrphaned();
@@ -75,7 +78,7 @@ export class WorkerWatchdogService {
 		// Periodically recover orphaned running jobs.
 		this.recoveryTimer.start();
 
-		this.logger.info("Worker watchdog started", { checkIntervalMs: DEFAULT_WATCHDOG_INTERVAL_MS });
+		this.logger.info("Worker watchdog started", { checkIntervalMs: serverConfig.workers.scheduling.watchdogIntervalMs });
 	}
 
 	stop(): void {
@@ -101,6 +104,7 @@ export class WorkerWatchdogService {
 		const lastPollAt = this.getLastPollAtFn();
 		const elapsed = now - lastPollAt;
 		const timeout = watchdogTimeoutMs();
+		const escalateAfterStalls = serverConfig.workers.scheduling.watchdogEscalateAfterStalls;
 
 		if (elapsed > timeout) {
 			this.consecutiveFailures++;
@@ -111,9 +115,9 @@ export class WorkerWatchdogService {
 				thresholdMs: timeout,
 			});
 			this.onStallDetectedFn();
-			// Re-escalate every ESCALATE_AFTER_STALLS consecutive stalls: a genuinely
-			// wedged poll loop must keep getting nudged, not just once at exactly 3.
-			if (this.consecutiveFailures >= ESCALATE_AFTER_STALLS && this.consecutiveFailures % ESCALATE_AFTER_STALLS === 0) {
+			// Re-escalate every N consecutive stalls: a genuinely wedged poll loop
+			// must keep getting nudged, not just once at the first threshold.
+			if (this.consecutiveFailures >= escalateAfterStalls && this.consecutiveFailures % escalateAfterStalls === 0) {
 				this.logger.error("Worker polling stalled repeatedly — escalating", {
 					consecutiveFailures: this.consecutiveFailures,
 					elapsedMs: elapsed,

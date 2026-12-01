@@ -1,7 +1,6 @@
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { clamp } from "@/utils/math.utils";
 import { isFiniteNumber, isNullish } from "@/utils/type.utils";
-
-const COMPLETION_THRESHOLD = 0.9;
 
 export function normalizePlaybackPosition(position: number | null | undefined, duration: number): number {
 	// Server-side normalization: non-finite or missing positions collapse to 0,
@@ -14,7 +13,7 @@ export function normalizePlaybackPosition(position: number | null | undefined, d
 }
 
 export function isCompleted(position: number, duration: number): boolean {
-	return duration > 0 && position / duration >= COMPLETION_THRESHOLD;
+	return duration > 0 && position / duration >= systemSettingsStore.get("playback.completionThreshold");
 }
 
 /**

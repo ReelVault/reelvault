@@ -1,6 +1,6 @@
 import type { BunFile } from "bun";
-import { serverConfig } from "@/config/server/server.config";
 import { INIT_SEGMENT_FILE_NAME } from "@/modules/streaming/utils/segment-name.utils";
+import { initialSegmentTimeoutMs, seekSegmentTimeoutMs } from "@/modules/streaming/utils/stream-timings.utils";
 import { DomainError, isMissingFile } from "@/utils/domain.errors";
 import { fileExists, getBunFile } from "@/utils/file.utils";
 import { waitForFile } from "@/utils/promise.utils";
@@ -50,7 +50,7 @@ export class SegmentLookup {
 			return this.read(filePath);
 		}
 
-		const initialWaitMs = this.dependencies.initialWaitMs ?? serverConfig.stream.initialSegmentTimeoutMs;
+		const initialWaitMs = this.dependencies.initialWaitMs ?? initialSegmentTimeoutMs();
 		const initialFile = await this.waitThenRead(filePath, initialWaitMs, signal);
 		if (initialFile) return initialFile;
 
@@ -58,7 +58,7 @@ export class SegmentLookup {
 			throw new DomainError("not_found", "fMP4 init segment was not generated in time", { code: "init_segment_not_found" });
 
 		if (context.isSeeking()) {
-			const seekWaitMs = this.dependencies.seekWaitMs ?? serverConfig.stream.seekSegmentTimeoutMs;
+			const seekWaitMs = this.dependencies.seekWaitMs ?? seekSegmentTimeoutMs();
 			const seekFile = await this.waitThenRead(filePath, seekWaitMs, signal);
 			if (seekFile) return seekFile;
 

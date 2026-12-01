@@ -1,4 +1,4 @@
-import { serverConfig } from "@/config/server/server.config";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { normalizeStringList } from "@/modules/streaming/utils/string-list.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { detach } from "@/utils/promise.utils";
@@ -60,7 +60,7 @@ export class PlaybackSessionIdempotencyRegistry<T = unknown> {
 				} catch (error) {
 					reject(error);
 				} finally {
-					entry.expiresAt = Date.now() + serverConfig.stream.completedRequestTtlMs;
+					entry.expiresAt = Date.now() + systemSettingsStore.get("stream.completedRequestTtlMs");
 					this.removeExpiredEntriesIfDue();
 				}
 			})(),

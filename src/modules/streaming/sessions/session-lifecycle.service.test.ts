@@ -299,6 +299,20 @@ describe("session lifecycle service", () => {
 	});
 });
 
+describe("session lifecycle timing settings", () => {
+	test("uses the configured retry-after when the session limit is reached", async () => {
+		await seedViewer();
+		const mediaFileId = await seedMovieFile();
+		systemSettingsStore.setRuntimeValue("stream.sessionLimitRetryAfterSeconds", 45);
+		const { service } = createService({ reserveFails: true });
+
+		await expect(service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-retry")).rejects.toMatchObject({
+			code: "stream.limit_reached",
+			params: { retryAfterSeconds: 45 },
+		});
+	});
+});
+
 describe("session lifecycle authorization", () => {
 	afterEach(() => pluginPlaybackBus.offPlugin("org.example.guard"));
 
@@ -410,6 +424,17 @@ describe("session lifecycle selection and reclaim", () => {
 		expect(calls.releasedSessions).toEqual(["older"]);
 		expect(calls.registered).toHaveLength(1);
 		expect(session.heartbeatIntervalMs).toBe(10_000);
+	});
+
+	test("advertises the configured heartbeat cadence to the player", async () => {
+		await seedViewer();
+		const mediaFileId = await seedMovieFile();
+		systemSettingsStore.setRuntimeValue("stream.heartbeatIntervalMs", 25_000);
+		const { service } = createService();
+
+		const session = await service.createPlaybackSession({ mediaFileId }, "profile-1", "heartbeat-setting", "user-1");
+
+		expect(session.heartbeatIntervalMs).toBe(25_000);
 	});
 
 	test("an idempotent replay keeps the queue position resolved at creation", async () => {

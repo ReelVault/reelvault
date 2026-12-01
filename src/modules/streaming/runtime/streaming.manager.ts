@@ -17,6 +17,7 @@ import type {
 } from "@/modules/streaming/streaming.types";
 import { resolveSeekTimelineStart } from "@/modules/streaming/utils/seek-timeline.utils";
 import { PLAYLIST_FILE_NAME, parseSegmentName } from "@/modules/streaming/utils/segment-name.utils";
+import { cleanupIntervalMs, playlistTimeoutMs } from "@/modules/streaming/utils/stream-timings.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { detachCatching } from "@/utils/promise.utils";
@@ -106,7 +107,7 @@ class StreamingManager {
 		this.reaper.startInactivityTimer(
 			{
 				inactivityTimeout: () => serverConfig.stream.inactivityTimeoutMs,
-				cleanupInterval: config.cleanupInterval,
+				cleanupInterval: cleanupIntervalMs,
 				isBusy: (id) => this.hasInflightSegment(id),
 			},
 			(id, reason, shouldRelease) => this.releaseSession(id, reason, shouldRelease),
@@ -239,7 +240,7 @@ class StreamingManager {
 		return join(this.config.tempRootDir, sessionId, fileName);
 	}
 
-	waitForPlaylist(sessionId: string, timeoutMs = serverConfig.stream.playlistTimeoutMs, signal?: AbortSignal): Promise<void> {
+	waitForPlaylist(sessionId: string, timeoutMs = playlistTimeoutMs(), signal?: AbortSignal): Promise<void> {
 		return this.playlistWaiter.waitForPlaylist(
 			sessionId,
 			timeoutMs,
@@ -525,7 +526,7 @@ export const streamingManager = new StreamingManager({
 		return serverConfig.stream.inactivityTimeoutMs;
 	},
 	get cleanupInterval() {
-		return serverConfig.stream.cleanupIntervalMs;
+		return cleanupIntervalMs();
 	},
 	get tempRootDir() {
 		return serverConfig.paths.transcodes;

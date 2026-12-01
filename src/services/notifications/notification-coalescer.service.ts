@@ -5,6 +5,7 @@ import {
 	MAX_COALESCER_ITEMS_PER_KEY,
 	MAX_COALESCER_KEYS,
 	NOTIFICATION_QUIET_WINDOW_MS,
+	notificationQuietWindowMs,
 } from "./notification-coalescer.constants";
 import type { CoalesceItem, CoalesceOutcome } from "./notification-coalescer.types";
 
@@ -39,7 +40,9 @@ export function summarizeCoalescedItems(items: readonly CoalesceItem[]): Coalesc
  */
 export class NotificationCoalescer {
 	private readonly recent = new MemoryCache<Set<string>>({
-		ttlMs: NOTIFICATION_QUIET_WINDOW_MS,
+		// Per-insert expiry reads the live setting; the sweep cadence stays fixed.
+		expiresAt: () => Date.now() + notificationQuietWindowMs(),
+		sweepIntervalMs: NOTIFICATION_QUIET_WINDOW_MS,
 		maxSize: MAX_COALESCER_KEYS,
 		name: "notifications.coalescer",
 	});

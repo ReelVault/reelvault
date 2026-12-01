@@ -1,5 +1,4 @@
 import type { PlaybackDecision, PlaybackSession } from "@reelvault/sdk/common";
-import { serverConstants } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/ffmpeg.capabilities";
 import { assertFFMpegAvailable } from "@/integrations/ffmpeg/ffmpeg.environment";
@@ -226,7 +225,7 @@ export class SessionLifecycleService {
 			});
 			created = true;
 			await runtime.waitForPlaylist(replacementId);
-			runtime.scheduleGraceRelease(sessionId, serverConstants.stream.switchReleaseGraceMs, async () => {
+			runtime.scheduleGraceRelease(sessionId, systemSettingsStore.get("stream.switchReleaseGraceMs"), async () => {
 				await runtime.releaseSession(sessionId, "superseded-by-switch");
 			});
 
@@ -297,7 +296,7 @@ export class SessionLifecycleService {
 		const { scope, limit, active } = runtime.explainCapacityLimit(userId);
 		throw new DomainError("too_many_requests", "Concurrent streaming session limit reached. Try again when another stream ends.", {
 			code: "stream.limit_reached",
-			params: { scope, limit, active, retryAfterSeconds: serverConstants.stream.sessionLimitRetryAfterSeconds },
+			params: { scope, limit, active, retryAfterSeconds: systemSettingsStore.get("stream.sessionLimitRetryAfterSeconds") },
 		});
 	}
 
@@ -351,7 +350,7 @@ export class SessionLifecycleService {
 		if (!this.dependencies.runtime.tryReserveSoftwareTranscode(sessionId, limit)) {
 			throw new DomainError("too_many_requests", "Concurrent software transcode limit reached. Try again when another stream ends.", {
 				code: "stream.transcode_limit_reached",
-				params: { limit, retryAfterSeconds: serverConstants.stream.sessionLimitRetryAfterSeconds },
+				params: { limit, retryAfterSeconds: systemSettingsStore.get("stream.sessionLimitRetryAfterSeconds") },
 			});
 		}
 
@@ -480,7 +479,7 @@ export class SessionLifecycleService {
 				queue,
 				audioStreamIndex: audioStream?.index ?? null,
 				...subtitleFields(subtitle, playbackPreferences),
-				heartbeatIntervalMs: serverConstants.stream.heartbeatIntervalMs,
+				heartbeatIntervalMs: systemSettingsStore.get("stream.heartbeatIntervalMs"),
 			};
 		} catch (error) {
 			if (createdOperationId) await workerService.removeOperation(createdOperationId);

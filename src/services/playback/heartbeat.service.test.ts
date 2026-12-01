@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { SessionLifecycleState } from "@reelvault/sdk/common";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { insertProfiles, insertUsers, selectPlaybackProgress, updateMediaFileDuration } from "../../../tests/helpers/rows.fixture";
@@ -472,5 +473,47 @@ describe("heartbeat pending position flush", () => {
 
 		await service.flushAll();
 		expect((await storedPositions()).toSorted((a, b) => a - b)).toEqual([95, 185]);
+	});
+});
+
+describe("heartbeat timing settings", () => {
+	afterEach(() => systemSettingsStore.clearRuntimeValues());
+
+	test("waits for the configured window before persisting the next position", async () => {
+		systemSettingsStore.setRuntimeValue("playback.progressPersistWindowMs", 60_000);
+		const { service, calls, advanceTo } = createService();
+
+		advanceTo(0);
+		await service.execute("s-window-setting", { position: 10 });
+		advanceTo(30_000);
+		await service.execute("s-window-setting", { position: 20 });
+		advanceTo(60_000);
+		await service.execute("s-window-setting", { position: 30 });
+
+		expect(calls.progressUpdates.map((call) => call.progress)).toEqual([{ position: 10 }, { position: 30 }]);
+	});
+
+	test("a smaller discontinuity bound turns a modest jump into an immediate write", async () => {
+		systemSettingsStore.setRuntimeValue("playback.positionDiscontinuitySeconds", 5);
+		const { service, calls, advanceTo } = createService();
+
+		advanceTo(0);
+		await service.execute("s-jump-setting", { position: 100 });
+		advanceTo(1_000);
+		await service.execute("s-jump-setting", { position: 110 });
+
+		expect(calls.progressUpdates.map((call) => call.progress)).toEqual([{ position: 100 }, { position: 110 }]);
+	});
+
+	test("a larger backward tolerance keeps a small rewind inside the persist window", async () => {
+		systemSettingsStore.setRuntimeValue("playback.backwardPositionToleranceSeconds", 20);
+		const { service, calls, advanceTo } = createService();
+
+		advanceTo(0);
+		await service.execute("s-back-setting", { position: 100 });
+		advanceTo(1_000);
+		await service.execute("s-back-setting", { position: 90 });
+
+		expect(calls.progressUpdates.map((call) => call.progress)).toEqual([{ position: 100 }]);
 	});
 });

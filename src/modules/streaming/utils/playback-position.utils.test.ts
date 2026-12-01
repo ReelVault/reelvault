@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { computeProgressPercent, isCompleted, normalizePlaybackPosition, playedSecondsBetween } from "./playback-position.utils";
 
 describe("playback position utils", () => {
@@ -51,5 +52,16 @@ describe("playback position utils", () => {
 		expect(playedSecondsBetween(previous, 40, 16_000)).toBe(0);
 		expect(playedSecondsBetween(previous, 115, 1_000)).toBe(0);
 		expect(playedSecondsBetween(previous, 115, 0)).toBe(0);
+	});
+});
+
+describe("completion threshold setting", () => {
+	afterEach(() => systemSettingsStore.clearRuntimeValues());
+
+	test("counts a title watched only at the configured completion fraction", () => {
+		systemSettingsStore.setRuntimeValue("playback.completionThreshold", 1);
+
+		expect(isCompleted(90, 100)).toBe(false);
+		expect(isCompleted(100, 100)).toBe(true);
 	});
 });

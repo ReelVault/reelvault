@@ -1,5 +1,6 @@
 import type { WorkerDefinition, WorkerHandlerContext } from "@reelvault/sdk/common";
 import { MINUTE } from "@/config/server/server.constants";
+import { workerConfig } from "@/config/server/workers.config";
 import { RESTART_CAPPED_WORKER_IDS } from "@/config/worker-ids.utils";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { workerJobRepository } from "@/repositories/worker.repository";
@@ -40,8 +41,6 @@ const ABORT_ERRORS: Record<ExecutionAbortReason, { category: DomainErrorCategory
 	timeout: { category: "timeout", code: "worker.timed_out" },
 };
 
-/** How long a handler may ignore the abort signal after a timeout before its slot is reclaimed. */
-const FORCE_RELEASE_GRACE_MS = 10_000;
 /** Bound on `drain()` so a stuck handler cannot stall shutdown past the force-exit timer. */
 const DEFAULT_DRAIN_TIMEOUT_MS = 10_000;
 const DEFAULT_WORKER_TIMEOUT_MS = 5 * MINUTE;
@@ -61,13 +60,18 @@ export class WorkerExecutionPoolService {
 	private readonly runningCountByWorker = new Map<string, number>();
 	private runnerId = "default-runner";
 	private onSlotFreedCallback?: (() => void) | undefined;
-	private readonly forceReleaseGraceMs: number;
+	private readonly graceOverride: number | undefined;
 	private readonly terminalBatcher: WorkerTerminalBatcher;
 
 	/** The grace period and batch limits are injectable so both can be verified without waiting. */
-	constructor(forceReleaseGraceMs: number = FORCE_RELEASE_GRACE_MS, batching: TerminalBatchingOptions = {}) {
-		this.forceReleaseGraceMs = forceReleaseGraceMs;
+	constructor(forceReleaseGraceMs?: number, batching: TerminalBatchingOptions = {}) {
+		this.graceOverride = forceReleaseGraceMs;
 		this.terminalBatcher = new WorkerTerminalBatcher((message, error, context) => this.logger.error(message, error, context), batching);
+	}
+
+	/** How long a handler may ignore the abort signal before its slot is reclaimed — live for an injected override. */
+	private get forceReleaseGraceMs(): number {
+		return this.graceOverride ?? workerConfig.workers.scheduling.forceReleaseGraceMs;
 	}
 
 	setRunnerId(runnerId: string): void {

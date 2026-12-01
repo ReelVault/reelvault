@@ -1,5 +1,6 @@
 import type { RealtimeEventName, SessionLifecycleState, StreamHeartbeatResponse } from "@reelvault/sdk/common";
 import type { PluginEventInput } from "@reelvault/sdk/plugin";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { defaultRequireSession } from "@/modules/streaming/contracts.utils";
 import { streamingManager as streamingRuntimeService } from "@/modules/streaming/runtime/streaming.manager";
@@ -14,23 +15,25 @@ import { isFiniteNumber, isNullish } from "@/utils/type.utils";
 /**
  * Resume state is persisted at most once per window per session. The realtime
  * progress frame is still emitted on every heartbeat, so the UI keeps its
- * 10-second cadence while the database sees 2 writes/minute/session.
+ * cadence while the database sees far fewer writes.
  *
  * This is deliberately wall-clock and not scaled by the CPU speed factor: it
  * bounds how much playback a user can lose on a crash, which must not depend
- * on the host.
+ * on the host. Pruning walks the pending map and the live-session store (a
+ * full session scan), so it uses the same window instead of every heartbeat.
  */
-export const PROGRESS_PERSIST_WINDOW_MS = 30_000;
-
-/**
- * Pruning walks the pending map and the live-session store (a full session
- * scan), so it runs once per persist window instead of on every heartbeat.
- */
-const PROGRESS_PRUNE_INTERVAL_MS = PROGRESS_PERSIST_WINDOW_MS;
+function progressPersistWindowMs(): number {
+	return systemSettingsStore.get("playback.progressPersistWindowMs");
+}
 
 /** A jump this large (or a backwards jump beyond the tolerance) is a seek, not playback. */
-export const POSITION_DISCONTINUITY_SECONDS = 30;
-const BACKWARD_POSITION_TOLERANCE_SECONDS = 1;
+function positionDiscontinuitySeconds(): number {
+	return systemSettingsStore.get("playback.positionDiscontinuitySeconds");
+}
+
+function backwardPositionToleranceSeconds(): number {
+	return systemSettingsStore.get("playback.backwardPositionToleranceSeconds");
+}
 
 type PauseTransition = "paused" | "resumed";
 type TransitionEvent = "playback.paused" | "playback.resumed";
@@ -215,7 +218,7 @@ export class HeartbeatService {
 		const discontinuous = pending ? isPositionDiscontinuity(pending.lastPosition, position) : false;
 		const completed = isFiniteNumber(progress?.duration) && isCompleted(position, progress.duration);
 		const mustWrite =
-			transition === "paused" || discontinuous || completed || !pending || at - pending.lastPersistedAtMs >= PROGRESS_PERSIST_WINDOW_MS;
+			transition === "paused" || discontinuous || completed || !pending || at - pending.lastPersistedAtMs >= progressPersistWindowMs();
 
 		const entry: PendingProgress = {
 			sessionId,
@@ -243,7 +246,7 @@ export class HeartbeatService {
 		} catch (error) {
 			// Retry on the next heartbeat, not after another full window.
 			const retry = this.pending.get(sessionId);
-			if (retry) retry.lastPersistedAtMs = at - PROGRESS_PERSIST_WINDOW_MS;
+			if (retry) retry.lastPersistedAtMs = at - progressPersistWindowMs();
 			this.logger.error("Heartbeat progress write failed", error, { sessionId });
 
 			return false;
@@ -299,7 +302,7 @@ export class HeartbeatService {
 
 	/** Keeps pending progress bounded by the live session count and flushes sessions that already ended. */
 	private async prunePending(at: number, currentSessionId: string): Promise<void> {
-		if (this.pending.size === 0 || at - this.lastPrunedAtMs < PROGRESS_PRUNE_INTERVAL_MS) return;
+		if (this.pending.size === 0 || at - this.lastPrunedAtMs < progressPersistWindowMs()) return;
 
 		// Normal session ends flush through `playback.session.ended`; this scan is the
 		// fallback for an abrupt disconnect. It is cheap only once per window.
@@ -351,7 +354,7 @@ function isAutomatedOf(progress: HeartbeatProgress | undefined): boolean | undef
 }
 
 function isPositionDiscontinuity(previous: number, next: number): boolean {
-	return next < previous - BACKWARD_POSITION_TOLERANCE_SECONDS || next > previous + POSITION_DISCONTINUITY_SECONDS;
+	return next < previous - backwardPositionToleranceSeconds() || next > previous + positionDiscontinuitySeconds();
 }
 
 function progressContext(pending: PendingProgress): PlaybackCompletionContext {

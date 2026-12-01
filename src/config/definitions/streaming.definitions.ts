@@ -73,4 +73,18 @@ export const STREAMING_SETTINGS_DEFINITIONS = defineSettings(
 	creator.number("stream.hlsMaxMuxingQueueSize", 512, 8192, 2048),
 	// Quiet period after the last seek before the stream jumps; 0 seeks on every request.
 	creator.number("stream.seekDebounceMs", 0, 2000, 300),
+
+	// Playlist/segment waits scale with measured core speed (up to 2x) at the call
+	// site; the stored value is the base, so slow boxes keep their extra headroom.
+	creator.number("stream.playlistTimeoutMs", 5_000, 300_000, 30_000, { unit: "ms" }),
+	creator.number("stream.initialSegmentTimeoutMs", 1_000, 120_000, 8_000, { unit: "ms" }),
+	creator.number("stream.seekSegmentTimeoutMs", 1_000, 120_000, 10_000, { unit: "ms" }),
+	creator.number("stream.recoverySegmentTimeoutMs", 1_000, 120_000, 15_000, { unit: "ms" }),
+	// The heartbeat cadence is advertised to the player; the reaper's timer period
+	// is a function interval, so a change takes effect on the next tick.
+	creator.number("stream.heartbeatIntervalMs", 1_000, 120_000, 10_000, { unit: "ms" }),
+	creator.number("stream.cleanupIntervalMs", 1_000, 300_000, 10_000, { unit: "ms" }),
+	creator.number("stream.sessionLimitRetryAfterSeconds", 1, 300, 15, { unit: "s" }),
+	creator.number("stream.switchReleaseGraceMs", 0, 60_000, 2_000, { unit: "ms" }),
+	creator.number("stream.completedRequestTtlMs", 1_000, 3_600_000, 60_000, { unit: "ms" }),
 );

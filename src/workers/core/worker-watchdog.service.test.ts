@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { workerJobRepository } from "@/repositories/worker.repository";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../tests/helpers/worker-runtime.helper";
@@ -145,6 +146,22 @@ describe("WorkerWatchdogService.checkHealth", () => {
 		expect(escalations).toBe(1);
 	});
 
+	test("escalates after the configured number of consecutive stalls", () => {
+		runningJobs = 1;
+		let escalations = 0;
+		systemSettingsStore.setRuntimeValue("workers.scheduling.watchdogEscalateAfterStalls", 2);
+		const watchdog = createWatchdog(Date.now() - 120_000, {
+			escalated: () => {
+				escalations++;
+			},
+		});
+
+		checkHealth(watchdog);
+		expect(escalations).toBe(0);
+		checkHealth(watchdog);
+		expect(escalations).toBe(1);
+	});
+
 	test("a recovered poll resets the streak, so escalation needs 3 fresh stalls", () => {
 		runningJobs = 1;
 		let lastPollAt = Date.now() - 120_000;
@@ -239,6 +256,7 @@ describe("WorkerWatchdogService.recoverOrphaned", () => {
 
 afterEach(() => {
 	setSystemTime();
+	systemSettingsStore.clearRuntimeValues();
 	activeJobIds.length = 0;
 	runningJobs = 0;
 	restoreWorkerRuntime();

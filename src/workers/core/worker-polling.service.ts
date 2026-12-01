@@ -7,18 +7,6 @@ import { createLogger } from "@/utils/logger.utils";
 import { detach } from "@/utils/promise.utils";
 import { getWorkerRuntime } from "./worker.runtime";
 
-/** Upper bound for the idle-poll backoff (see scheduleNextPoll). */
-const IDLE_BACKOFF_CAP_MS = 15_000;
-
-/**
- * A worker id can be briefly absent while a plugin reloads, and the explicit
- * `unregisterWorker` path already cancels its pending jobs as the fast path.
- * Only jobs still pending after a full grace window are truly orphaned. Each
- * id is then handled once per process: a long-lived poll loop must neither
- * rewrite those rows again nor repeat the warning on every tick.
- */
-const UNREGISTERED_WORKER_GRACE_MS = 30_000;
-
 export class WorkerPollingService {
 	readonly serviceName = "WorkerPollingService";
 	readonly logger = createLogger("WorkerPollingService");
@@ -135,11 +123,11 @@ export class WorkerPollingService {
 
 		if (this.pollTimer) clearTimeout(this.pollTimer);
 
-		// Idle backoff: the base interval doubles per empty poll (cap 15s) so an
-		// quiet server stops paying one SELECT per second. Any enqueue resets it
-		// via triggerPoll; latency for real work is unchanged.
-		const pollIntervalMs = serverConfig.workers.scheduling.pollIntervalMs;
-		const backoffMultiplier = Math.min(2 ** Math.min(this.emptyPolls, 4), IDLE_BACKOFF_CAP_MS / pollIntervalMs);
+		// Idle backoff: the base interval doubles per empty poll so a quiet server
+		// stops paying one SELECT per second. Any enqueue resets it via triggerPoll;
+		// latency for real work is unchanged. Both bounds are live settings.
+		const { pollIntervalMs, idleBackoffCapMs } = serverConfig.workers.scheduling;
+		const backoffMultiplier = Math.min(2 ** Math.min(this.emptyPolls, 4), idleBackoffCapMs / pollIntervalMs);
 		const delay = Math.max(pollIntervalMs, Math.round(pollIntervalMs * backoffMultiplier));
 
 		this.pollTimer = setTimeout(() => {
@@ -183,7 +171,13 @@ export class WorkerPollingService {
 		return this.isRunning;
 	}
 
-	/** Terminalizes an orphaned worker's pending jobs once, after it stayed unknown for the grace window. */
+	/**
+	 * A worker id can be briefly absent while a plugin reloads, and the explicit
+	 * `unregisterWorker` path already cancels its pending jobs as the fast path.
+	 * Only jobs still pending after a full grace window are truly orphaned. Each
+	 * id is then handled once per process: a long-lived poll loop must neither
+	 * rewrite those rows again nor repeat the warning on every tick.
+	 */
 	private async handleUnregisteredWorker(workerId: string, now: Date): Promise<void> {
 		if (this.terminalizedUnregistered.has(workerId)) return;
 
@@ -192,7 +186,7 @@ export class WorkerPollingService {
 			firstSeenAt = now.getTime();
 			this.unregisteredSeenAt.set(workerId, firstSeenAt);
 		}
-		if (now.getTime() - firstSeenAt < UNREGISTERED_WORKER_GRACE_MS) return;
+		if (now.getTime() - firstSeenAt < serverConfig.workers.scheduling.unregisteredGraceMs) return;
 
 		this.terminalizedUnregistered.add(workerId);
 		try {

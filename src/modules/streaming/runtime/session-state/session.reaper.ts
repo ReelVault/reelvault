@@ -68,12 +68,14 @@ export class SessionReaper {
 	 * session a client is still watching.
 	 */
 	startInactivityTimer(
-		config: { inactivityTimeout: () => number; cleanupInterval: number; isBusy?: (sessionId: string) => boolean },
+		config: { inactivityTimeout: () => number; cleanupInterval: number | (() => number); isBusy?: (sessionId: string) => boolean },
 		releaseSession: (sessionId: string, reason: string, shouldRelease?: (session: { lastActivity: number }) => boolean) => Promise<unknown>,
 	): void {
+		const { cleanupInterval } = config;
+		const intervalMs = typeof cleanupInterval === "function" ? cleanupInterval : () => cleanupInterval;
 		this.cleanupTimer = new RecurringTimer(
 			() => this.runReaperTick(Date.now(), config, releaseSession),
-			config.cleanupInterval,
+			intervalMs,
 			(error) => {
 				this.logger.error("Streaming session reaper tick failed", error);
 			},
@@ -92,8 +94,7 @@ export class SessionReaper {
 		// only the terminated-history sweep below still has work to do.
 		if (sessions.length > 0) {
 			// Read the timeout per tick so a runtime settings change applies without
-			// restarting the reaper (`cleanupInterval` still needs a restart — it is
-			// the timer period itself).
+			// restarting the reaper. The timer period is a function interval too.
 			const timeout = config.inactivityTimeout();
 			const inactiveIds: string[] = [];
 			for (const session of sessions) {

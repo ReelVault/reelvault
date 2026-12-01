@@ -19,6 +19,7 @@ export const pluginConfig = {
 			return {
 				...serverConstants.plugins.notifications,
 				maxPerDayPerPlugin: systemSettingsStore.get("plugins.notifications.maxPerDayPerPlugin"),
+				channelDeliveryTimeoutMs: systemSettingsStore.get("notifications.channelDeliveryTimeoutMs"),
 			};
 		},
 		get artifacts() {

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bu
 import type { WorkerDefinition } from "@reelvault/sdk/common";
 import { eq } from "drizzle-orm";
 import { systemResourcesService } from "@/config/system-resources.service";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { workerJobRepository } from "@/repositories/worker.repository";
 // The service singleton installs the production runtime at import; the test restores it afterwards.
@@ -61,6 +62,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	setSystemTime();
+	systemSettingsStore.clearRuntimeValues();
 	for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
 	setWorkerRuntime({ registry: workerService.registry, pool: workerService.pool, queue: workerService.queue });
 });
@@ -169,6 +171,26 @@ describe("WorkerPollingService.poll", () => {
 });
 
 describe("WorkerPollingService unregistered workers", () => {
+	test("waits for the configured grace before failing an unregistered worker's job", async () => {
+		systemSettingsStore.setRuntimeValue("workers.scheduling.unregisteredGraceMs", 10_000);
+		setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
+		await insertJob("job-grace", "w-unknown");
+		const polling = new WorkerPollingService();
+		polling.start();
+		try {
+			await polling.poll();
+			setSystemTime(new Date("2026-01-01T00:00:09.000Z"));
+			await polling.poll();
+			expect((await jobRow("job-grace"))?.status).toBe("pending");
+
+			setSystemTime(new Date("2026-01-01T00:00:11.000Z"));
+			await polling.poll();
+			expect((await jobRow("job-grace"))?.status).toBe("failed");
+		} finally {
+			await polling.stop();
+		}
+	});
+
 	test("fails a long-unregistered worker's jobs once with a stable code and synced operation counters", async () => {
 		setSystemTime(new Date("2026-01-01T00:00:00.000Z"));
 		await db.client().insert(schema.workerOperations).values({

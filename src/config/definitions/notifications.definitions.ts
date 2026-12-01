@@ -34,4 +34,7 @@ export const NOTIFICATIONS_SETTINGS_DEFINITIONS = defineSettings(
 	timeOfDaySetting("notifications.quietHoursStart"),
 	timeOfDaySetting("notifications.quietHoursEnd"),
 	creator.number("notifications.channelLimitPerHour", 0, 1_000, 0),
+	creator.number("notifications.coalesceQuietWindowMs", 30_000, 3_600_000, 300_000, { unit: "ms" }),
+	creator.number("notifications.adminFailureDedupMs", 60_000, 86_400_000, 21_600_000, { unit: "ms" }),
+	creator.number("notifications.channelDeliveryTimeoutMs", 1_000, 60_000, 15_000, { unit: "ms" }),
 );
