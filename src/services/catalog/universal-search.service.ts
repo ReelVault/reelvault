@@ -8,7 +8,10 @@ import {
 import type { SearchOperationInput } from "@reelvault/sdk/plugin";
 import { Value } from "@sinclair/typebox/value";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { findCardContentRatings, type RatedCardKey } from "@/repositories/metadata/kids-content.reader";
 import { searchUniversal as readUniversalSearch } from "@/repositories/universal-search.reader";
+import { isRatingAllowedForKids } from "@/services/users/kids-content.service";
+import { resolveProfilePolicy } from "@/services/users/profile-policy.service";
 import { pluginOperationBus } from "@/system/extensions/plugin.operations";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
@@ -98,21 +101,33 @@ function validateSearchInput(input: SearchOperationInput): ValidatedSearchInput 
 	};
 }
 
-export async function searchUniversal(query: UniversalSearchQuery): Promise<UniversalSearchResponse> {
+/** A title hit is either a metadata row or, for an injected episode hit, an episode row. */
+function ratedKey(hit: { type: SearchResultType; id: string }): RatedCardKey | undefined {
+	if (hit.type === "movie" || hit.type === "tv_show") return { id: hit.id, type: "movie" };
+	if (hit.type === "episode") return { id: hit.id, type: "episode" };
+	return undefined;
+}
+
+export async function searchUniversal(query: UniversalSearchQuery, profileId?: string): Promise<UniversalSearchResponse> {
 	return await runSafely(searchLog, "searchUniversal", async () => {
 		const input = normalizeSearchInput(query);
 		let projection = parseFields({ fields: input.fields });
+		const policy = await resolveProfilePolicy(profileId);
+		const restricted = policy.ceiling !== "unrestricted" || !policy.includeUnrated;
 
 		const hits = await pluginOperationBus.run("search.query", input, async (operationInput) => {
 			const validated = validateSearchInput(operationInput);
 			projection = parseFields({ fields: validated.fields });
 
-			return await readUniversalSearch({
-				q: validated.q,
-				types: validated.types,
-				page: validated.page,
-				limit: validated.limit,
-			});
+			const read = (page: number, limit: number) => readUniversalSearch({ q: validated.q, types: validated.types, page, limit });
+			if (!restricted) return await read(validated.page, validated.limit);
+
+			// The reader counts and pages in SQL. For a restricted profile read the
+			// whole matched set first, so excluded titles cannot occupy a page slot
+			// or inflate the total; the probe's own count bounds this scan.
+			const probe = await read(1, 1);
+			if (probe.total <= 1) return probe;
+			return await read(1, probe.total);
 		});
 
 		// Projection is a transport concern: validate the full response the
@@ -123,6 +138,29 @@ export async function searchUniversal(query: UniversalSearchQuery): Promise<Univ
 			});
 		}
 
-		return { ...hits, data: hits.data.map((hit) => applyFields(hit, projection)) };
+		if (!restricted) return { ...hits, data: hits.data.map((hit) => applyFields(hit, projection)) };
+
+		// Filtering runs before the field projection: asking for `contentRating`
+		// in `fields` cannot resurrect a title the ceiling excludes.
+		const keys = hits.data.flatMap((hit) => {
+			const key = ratedKey(hit);
+			return key ? [key] : [];
+		});
+		const ratings = await findCardContentRatings(keys);
+		const allowed = hits.data.filter((hit) => {
+			const key = ratedKey(hit);
+			if (!key) return true;
+			return isRatingAllowedForKids(ratings.get(key.id), policy.ceiling, policy.includeUnrated);
+		});
+		const offset = (hits.page - 1) * hits.limit;
+		const totalPages = allowed.length > 0 ? Math.ceil(allowed.length / hits.limit) : 0;
+
+		return {
+			...hits,
+			total: allowed.length,
+			totalPages,
+			hasMore: hits.page < totalPages,
+			data: allowed.slice(offset, offset + hits.limit).map((hit) => applyFields(hit, projection)),
+		};
 	});
 }

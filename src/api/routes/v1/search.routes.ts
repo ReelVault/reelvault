@@ -24,7 +24,7 @@ export const searchRoutes = new Elysia({ prefix: "/search", tags: ["Search"] })
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.guard({ auth: true })
-	.get("/", async ({ query }) => await searchUniversal(query), {
+	.get("/", async ({ query, profile }) => await searchUniversal(query, profile?.id), {
 		rateLimit: routeLimit("universal-search", 120),
 		query: UniversalSearchQuerySchema,
 		response: { ...ROUTE_ERRORS.VALIDATED, 200: ProjectedSearchPageSchema },

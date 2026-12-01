@@ -1,10 +1,8 @@
 // awaits: sequential-file — ranking reads the playback rows written during setup
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
-import { insertProfiles, insertUsers } from "../../../tests/helpers/rows.fixture";
+import { seedRatedTitles } from "../../../tests/helpers/kids-policy.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { discoverTop10Service } from "./discover-top10.service";
 
@@ -13,18 +11,7 @@ const { client } = useTestDatabase();
 
 beforeEach(async () => {
 	const db = client();
-	await insertUsers(db, [
-		{ id: "user-1", name: "Kid", email: "kid@example.com", emailVerified: true },
-		{ id: "user-2", name: "Adult", email: "adult@example.com", emailVerified: true },
-	]);
-	await insertProfiles(db, [
-		{ id: "profile-kids", userId: "user-1", name: "Kids", kids: true },
-		{ id: "profile-adult", userId: "user-2", name: "Adult", kids: false },
-	]);
-	const gFile = await insertMovieMediaFile(db, "/movies/g.mkv", "movie-g");
-	const rFile = await insertMovieMediaFile(db, "/movies/r.mkv", "movie-r");
-	await db.update(schema.metadata).set({ contentRating: "G" }).where(eq(schema.metadata.id, "movie-g"));
-	await db.update(schema.metadata).set({ contentRating: "R" }).where(eq(schema.metadata.id, "movie-r"));
+	const { gFile, rFile } = await seedRatedTitles(db);
 	await db.insert(schema.playbackEvents).values([
 		{
 			id: "event-g",
@@ -59,4 +46,10 @@ test("a kids profile sees only top-10 titles at or below the server rating ceili
 
 	expect(kids.items.map((item) => [item.rank, item.metadata.id])).toEqual([[1, "movie-g"]]);
 	expect(adult.items.map((item) => item.metadata.id).toSorted()).toEqual(["movie-g", "movie-r"]);
+});
+
+test("an explicit ceiling on a non-kids profile is honored by the top-10 ranking", async () => {
+	const capped = await discoverTop10Service.getTop10({ window: "week", limit: 10 }, NOW, "profile-capped");
+
+	expect(capped.items.map((item) => [item.rank, item.metadata.id])).toEqual([[1, "movie-g"]]);
 });

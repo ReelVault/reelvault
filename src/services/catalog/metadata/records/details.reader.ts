@@ -26,6 +26,8 @@ import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { orderEpisodes, resolveEpisodeOrdering } from "@/services/playback/episode-order";
 import { computePlaybackProgress, computeSmartPlay } from "@/services/playback/playback-progress.aggregator";
 import { countSpecials, listedEpisodes, resolveSpecialsPolicy } from "@/services/playback/specials-policy";
+import { isRatingAllowedForKids } from "@/services/users/kids-content.service";
+import { type ProfilePolicy, resolveProfilePolicy } from "@/services/users/profile-policy.service";
 import { groupBy } from "@/utils/array.utils";
 import { assertFound, errorMessage } from "@/utils/domain.errors";
 import { runSafely } from "@/utils/safe-execute.utils";
@@ -170,11 +172,19 @@ async function loadRelatedSections(
 	metadata: MetadataWithRelation,
 	fields: string | undefined,
 	wants: (section: DetailsViewSection) => boolean,
+	policy: ProfilePolicy,
 ): Promise<RelatedSections> {
 	const related: RelatedSections = {};
 	if (wants("similar")) {
-		const page = await metadataRepository.findSimilarPage(metadata.id, { limit: DETAILS_SIMILAR_LIMIT, fields }, metadata);
-		related.similar = page.data;
+		// Read full rows first: a `fields` list may omit contentRating, and the
+		// ceiling must be applied before the response is projected.
+		const page = await metadataRepository.findSimilarPage(metadata.id, { limit: DETAILS_SIMILAR_LIMIT }, metadata);
+		let allowed = page.data;
+		if (policy.ceiling !== "unrestricted" || !policy.includeUnrated) {
+			allowed = page.data.filter((row) => isRatingAllowedForKids(row.contentRating, policy.ceiling, policy.includeUnrated));
+		}
+		const projection = parseFields({ fields });
+		related.similar = allowed.map((row) => applyFields(row, projection));
 	}
 	if (wants("collection") && metadata.collections[0]) {
 		related.collection = (await collectionRepository.findByIdForRead(metadata.collections[0].id)) ?? null;
@@ -231,6 +241,14 @@ export async function getDetailsView(
 	return await runSafely(metadataLog, "getDetailsView", async () => {
 		const metadata = await metadataRepository.findByIdForRead(metadataId);
 		assertFound(metadata, "Metadata", metadataId);
+		const policy = await resolveProfilePolicy(profileId);
+		// An excluded title is indistinguishable from a missing one: `fields`
+		// cannot name it into existence and a wider page limit cannot reach it.
+		assertFound(
+			isRatingAllowedForKids(metadata.contentRating, policy.ceiling, policy.includeUnrated) ? metadata : null,
+			"Metadata",
+			metadataId,
+		);
 
 		// Without `include`, only the four historical sections are served: `similar`
 		// and `collection` are opt-in reads and never run on the default path.
@@ -255,7 +273,7 @@ export async function getDetailsView(
 			wantSeasons,
 		});
 		const derived = deriveDetailsProgress(metadata, reads, profileId, wantUserState, wantSmartPlay);
-		const related = await loadRelatedSections(metadata, query?.fields, wants);
+		const related = await loadRelatedSections(metadata, query?.fields, wants, policy);
 
 		return assembleDetailsView({
 			metadata,

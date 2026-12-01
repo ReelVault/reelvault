@@ -4,12 +4,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DiscoverSection } from "@reelvault/sdk/common";
-import { eq } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
-import { insertProfiles, insertUsers } from "../../../tests/helpers/rows.fixture";
+import { seedRatedTitles } from "../../../tests/helpers/kids-policy.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { discoverService } from "./discover.service";
 import { discoverSnapshotStore } from "./discover-snapshot.store";
@@ -24,23 +21,12 @@ beforeEach(async () => {
 	discoverService.clearCache();
 	discoverService.setRefreshEnqueuer(async () => undefined);
 
-	const client = db.client();
-	await insertUsers(client, [
-		{ id: "user-1", name: "Kid", email: "kid@example.com", emailVerified: true },
-		{ id: "user-2", name: "Adult", email: "adult@example.com", emailVerified: true },
-	]);
-	await insertProfiles(client, [
-		{ id: "profile-kids", userId: "user-1", name: "Kids", kids: true },
-		{ id: "profile-adult", userId: "user-2", name: "Adult", kids: false },
-	]);
-	await insertMovieMediaFile(client, "/movies/g.mkv", "movie-g");
-	await insertMovieMediaFile(client, "/movies/r.mkv", "movie-r");
-	await client.update(schema.metadata).set({ contentRating: "G" }).where(eq(schema.metadata.id, "movie-g"));
-	await client.update(schema.metadata).set({ contentRating: "R" }).where(eq(schema.metadata.id, "movie-r"));
+	await seedRatedTitles(db.client());
 
 	const view = await buildDiscoverFullView("profile-kids");
 	await discoverSnapshotStore.put("profile-kids", view);
 	await discoverSnapshotStore.put("profile-adult", view);
+	await discoverSnapshotStore.put("profile-capped", view);
 });
 
 afterEach(() => {
@@ -59,4 +45,14 @@ test("a kids profile sees only titles allowed by the server rating ceiling", asy
 
 	expect(kids.view.recentlyAddedMovies?.map((item) => item.id)).toEqual(["movie-g"]);
 	expect([...(adult.view.recentlyAddedMovies?.map((item) => item.id) ?? [])].toSorted()).toEqual(["movie-g", "movie-r"]);
+});
+
+test("an explicit ceiling on a non-kids profile filters before the section limit and fields projection", async () => {
+	const sections: DiscoverSection[] = ["recentlyAddedMovies"];
+
+	const capped = await discoverService.getDiscoverViewWithMeta({ limit: 10, sections, fields: "id,title,contentRating" }, "profile-capped");
+	const adult = await discoverService.getDiscoverViewWithMeta({ limit: 10, sections, fields: "id,title,contentRating" }, "profile-adult");
+
+	expect(capped.view.recentlyAddedMovies?.map((item) => item.id)).toEqual(["movie-g"]);
+	expect(adult.view.recentlyAddedMovies?.map((item) => item.id).toSorted()).toEqual(["movie-g", "movie-r"]);
 });

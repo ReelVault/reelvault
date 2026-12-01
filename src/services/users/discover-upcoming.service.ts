@@ -5,7 +5,8 @@ import { findCardContentRatings } from "@/repositories/metadata/kids-content.rea
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { formatDateOnly, parseDateRangeBound } from "@/utils/time.utils";
-import { currentKidsRatingPolicy, isKidsProfile, isRatingAllowedForKids } from "./kids-content.service";
+import { isRatingAllowedForKids } from "./kids-content.service";
+import { resolveProfilePolicy } from "./profile-policy.service";
 
 export const UPCOMING_DEFAULT_DAYS = 30;
 export const UPCOMING_MAX_DAYS = 90;
@@ -55,19 +56,37 @@ export async function getUpcomingPage(query: UpcomingServiceQuery, signal?: Abor
 
 	const page = query.page ?? 1;
 	const limit = query.limit ?? UPCOMING_DEFAULT_LIMIT;
-	const result = findUpcoming({ from, to, libraryId: query.libraryId, type: query.type, page, limit }, signal);
-	let items: DiscoverCardRow[] = result.items;
-	if (await isKidsProfile(profileId)) {
-		// Cards do not carry a rating, so resolve it in one batched read. Episode
-		// ids resolve to their parent show's rating in the reader.
-		const ratings = await findCardContentRatings(items);
-		const { ceiling, includeUnrated } = currentKidsRatingPolicy();
-		items = items.filter((card) => isRatingAllowedForKids(ratings.get(card.id), ceiling, includeUnrated));
+	const candidates = { from, to, libraryId: query.libraryId, type: query.type };
+
+	const policy = await resolveProfilePolicy(profileId);
+	if (policy.ceiling === "unrestricted" && policy.includeUnrated) {
+		// Unrestricted profiles keep the original single paged read.
+		return upcomingPage(findUpcoming({ ...candidates, page, limit }, signal), page, limit);
 	}
+
+	// A restricted policy must be applied to every candidate before slicing, or
+	// the window total and the page offsets leak titles the profile cannot see.
+	// The probe's own window count bounds the full read: there is no arbitrary
+	// scan cap, and an empty range costs one query.
+	const probe = findUpcoming({ ...candidates, page: 1, limit: 1 }, signal);
+	throwIfAborted(signal);
+	const all = probe.total <= 1 ? probe.items : findUpcoming({ ...candidates, page: 1, limit: probe.total }, signal).items;
+	throwIfAborted(signal);
+
+	// Cards do not carry a rating, so resolve them in one batched read. Episode
+	// ids resolve to their parent show's rating in the reader.
+	const ratings = await findCardContentRatings(all);
+	const allowed = all.filter((card) => isRatingAllowedForKids(ratings.get(card.id), policy.ceiling, policy.includeUnrated));
+	const offset = (page - 1) * limit;
+
+	return upcomingPage({ items: allowed.slice(offset, offset + limit), total: allowed.length }, page, limit);
+}
+
+function upcomingPage(result: { items: DiscoverCardRow[]; total: number }, page: number, limit: number) {
 	const totalPages = Math.ceil(result.total / limit);
 
 	return {
-		data: items,
+		data: result.items,
 		page,
 		limit,
 		total: result.total,
