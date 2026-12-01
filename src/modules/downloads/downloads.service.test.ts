@@ -120,6 +120,13 @@ function artifactPath(downloadId: string, fileName: string): string {
 	return join(serverConfig.paths.downloads, downloadId, fileName);
 }
 
+// New downloads are keyed by source path + quality, never by their row id.
+const MOVIE_PATH_KEY = "2fbe707d07870b25e4d11c15107542d2cda6e52751f451a5147dd4fb7b820b6f";
+
+function processedArtifactPath(fileName: string): string {
+	return join(serverConfig.paths.downloads, "by-path", MOVIE_PATH_KEY.slice(0, 2), MOVIE_PATH_KEY, "720p-mobile", fileName);
+}
+
 /**
  * Stands in for the ffmpeg process only. `onRun` writes the artifact (or changes the
  * row) while the process runs; the process then exits with `exitCode`.
@@ -335,7 +342,7 @@ describe("DownloadsService.process", () => {
 			sizeBytes: 11,
 			fileName: "My.Movie.720p-mobile.mp4",
 		});
-		expect(await fileExists(artifactPath("dl-1", "My.Movie.720p-mobile.mp4"))).toBe(true);
+		expect(await fileExists(processedArtifactPath("My.Movie.720p-mobile.mp4"))).toBe(true);
 	});
 
 	test("sanitizes characters that are illegal in file names", async () => {
@@ -354,7 +361,7 @@ describe("DownloadsService.process", () => {
 		await downloadsService.process("dl-1");
 
 		expect(await downloadsRepository.findById("dl-1")).toMatchObject({ status: "failed", errorText: "download.ffmpeg_failed" });
-		expect(await fileExists(artifactPath("dl-1", "My.Movie.720p-mobile.mp4"))).toBe(false);
+		expect(await fileExists(processedArtifactPath("My.Movie.720p-mobile.mp4"))).toBe(false);
 	});
 
 	test("an empty artifact fails the job", async () => {
@@ -376,7 +383,7 @@ describe("DownloadsService.process", () => {
 		await downloadsService.process("dl-1");
 
 		expect(await downloadsRepository.findById("dl-1")).toMatchObject({ status: "cancelled" });
-		expect(await fileExists(artifactPath("dl-1", "My.Movie.720p-mobile.mp4"))).toBe(false);
+		expect(await fileExists(processedArtifactPath("My.Movie.720p-mobile.mp4"))).toBe(false);
 	});
 
 	test("an artifact that would exceed the storage quota fails the job with a storage limit", async () => {

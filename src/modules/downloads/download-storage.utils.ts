@@ -1,0 +1,156 @@
+import { createHash } from "node:crypto";
+import { join, resolve } from "node:path";
+import { file } from "bun";
+import { serverConfig } from "@/config/server/server.config";
+import { listDirectoryEntries } from "@/utils/directory.utils";
+import { writeFileIfChanged } from "@/utils/file.utils";
+import { normalizePath } from "@/utils/path.utils";
+
+export const DOWNLOAD_BY_PATH_DIRECTORY = "by-path";
+export const DOWNLOAD_MANIFEST_FILE = "manifest.json";
+
+const MANIFEST_VERSION = 1;
+const BUCKET_REGEX = /^[0-9a-f]{2}$/;
+const PATH_KEY_REGEX = /^[0-9a-f]{64}$/;
+const QUALITY_DIRECTORY_REGEX = /^[a-z0-9-]+$/;
+
+/**
+ * The identity that travels with a download artifact, so a fresh database can
+ * find the MP4 on disk again. The optional profile id is information for the
+ * operator: it never grants ownership, which an administrator must supply when
+ * adopting the artifact.
+ */
+export interface DownloadManifest {
+	readonly version: 1;
+	readonly pathKey: string;
+	readonly filePath: string;
+	readonly sourceSize: number | null;
+	readonly sourceMtimeMs: number | null;
+	readonly quality: string;
+	readonly fileName: string;
+	readonly profileId?: string | undefined;
+}
+
+/** Identity of the source file and quality, independent of any database row. */
+export function computeDownloadPathKey(filePath: string, quality: string): string {
+	return createHash("sha256")
+		.update(`${normalizePath(resolve(filePath))}${quality}`)
+		.digest("hex");
+}
+
+/** Bounded, path-keyed storage directory of a new download. */
+export function downloadDirectoryForPath(filePath: string, quality: string): string {
+	const pathKey = computeDownloadPathKey(filePath, quality);
+	return join(serverConfig.paths.downloads, DOWNLOAD_BY_PATH_DIRECTORY, pathKey.slice(0, 2), pathKey, quality);
+}
+
+export function downloadManifestPath(directory: string): string {
+	return join(directory, DOWNLOAD_MANIFEST_FILE);
+}
+
+export function serializeDownloadManifest(manifest: DownloadManifest): string {
+	return `${JSON.stringify(manifest, null, 2)}\n`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNullableNumber(value: unknown): value is number | null {
+	return value === null || (typeof value === "number" && Number.isFinite(value));
+}
+
+/** Reads untrusted manifest bytes; anything malformed is treated as absent. */
+export function parseDownloadManifest(raw: string): DownloadManifest | undefined {
+	let decoded: unknown;
+	try {
+		decoded = JSON.parse(raw);
+	} catch {
+		return undefined;
+	}
+	if (!isRecord(decoded) || decoded.version !== MANIFEST_VERSION) return undefined;
+	if (typeof decoded.pathKey !== "string" || !decoded.pathKey) return undefined;
+	if (typeof decoded.filePath !== "string" || !decoded.filePath) return undefined;
+	if (!(isNullableNumber(decoded.sourceSize) && isNullableNumber(decoded.sourceMtimeMs))) return undefined;
+	if (typeof decoded.quality !== "string" || !QUALITY_DIRECTORY_REGEX.test(decoded.quality)) return undefined;
+	if (
+		typeof decoded.fileName !== "string" ||
+		!decoded.fileName ||
+		decoded.fileName.includes("/") ||
+		decoded.fileName.includes("\\") ||
+		decoded.fileName.includes("..")
+	) {
+		return undefined;
+	}
+
+	return {
+		version: MANIFEST_VERSION,
+		pathKey: decoded.pathKey,
+		filePath: decoded.filePath,
+		sourceSize: decoded.sourceSize,
+		sourceMtimeMs: decoded.sourceMtimeMs,
+		quality: decoded.quality,
+		fileName: decoded.fileName,
+		...(typeof decoded.profileId === "string" ? { profileId: decoded.profileId } : {}),
+	};
+}
+
+/** A manifest that is missing or unreadable is never treated as adoptable. */
+export async function readDownloadManifest(directory: string): Promise<DownloadManifest | undefined> {
+	try {
+		const handle = file(downloadManifestPath(directory));
+		if (!(await handle.exists())) return undefined;
+
+		return parseDownloadManifest(await handle.text());
+	} catch {
+		return undefined;
+	}
+}
+
+export interface DownloadManifestWriteParams {
+	readonly directory: string;
+	readonly pathKey: string;
+	readonly filePath: string;
+	readonly sourceSize: number | null;
+	readonly sourceMtimeMs: number | null;
+	readonly quality: string;
+	readonly fileName: string;
+	readonly profileId?: string | undefined;
+}
+
+/** Written only after the MP4 and its completed row exist, so partial runs cannot be adopted. */
+export async function writeDownloadManifest(params: DownloadManifestWriteParams): Promise<void> {
+	const manifest: DownloadManifest = {
+		version: MANIFEST_VERSION,
+		pathKey: params.pathKey,
+		filePath: normalizePath(resolve(params.filePath)),
+		sourceSize: params.sourceSize,
+		sourceMtimeMs: params.sourceMtimeMs,
+		quality: params.quality,
+		fileName: params.fileName,
+		...(params.profileId ? { profileId: params.profileId } : {}),
+	};
+	await writeFileIfChanged(downloadManifestPath(params.directory), serializeDownloadManifest(manifest));
+}
+
+async function listMatchingDirectories(parent: string, pattern: RegExp): Promise<string[]> {
+	const entries = await listDirectoryEntries(parent);
+	if (!entries) return [];
+
+	return entries.filter((entry) => entry.isDirectory && pattern.test(entry.name)).map((entry) => join(parent, entry.name));
+}
+
+/** Every path-keyed directory that carries a manifest file, two bucket levels down at most. */
+export async function listDownloadManifestDirectories(): Promise<string[]> {
+	const root = join(serverConfig.paths.downloads, DOWNLOAD_BY_PATH_DIRECTORY);
+	const directories: string[] = [];
+	for (const bucket of await listMatchingDirectories(root, BUCKET_REGEX)) {
+		for (const key of await listMatchingDirectories(bucket, PATH_KEY_REGEX)) {
+			for (const quality of await listMatchingDirectories(key, QUALITY_DIRECTORY_REGEX)) {
+				if (await file(downloadManifestPath(quality)).exists()) directories.push(quality);
+			}
+		}
+	}
+
+	return directories;
+}

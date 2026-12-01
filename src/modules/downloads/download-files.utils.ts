@@ -3,11 +3,13 @@ import { join } from "node:path";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import type { DownloadRow } from "@/repositories/downloads.repository";
+import { mediaRepository } from "@/repositories/media-files.repository";
+import { downloadDirectoryForPath } from "./download-storage.utils";
 
 const FILE_EXTENSION_REGEX = /\.[^.]+$/;
 const ILLEGAL_FILENAME_CHARS_REGEX = /["\\/:*?<>|]+/g;
 
-/** The folder a download writes into: one per download, named after its id. */
+/** The legacy folder a download writes into: one per download, named after its id. */
 export function downloadDirectory(downloadId: string): string {
 	return join(serverConfig.paths.downloads, downloadId);
 }
@@ -25,20 +27,42 @@ export function downloadFilePath(downloadId: string, fileName: string): string {
 	return join(downloadDirectory(downloadId), fileName);
 }
 
+/**
+ * Where a finished artifact lives. Legacy rows keep their id-named folder;
+ * new ones are found from the source path and quality recorded in the row.
+ */
+export async function findDownloadFilePath(
+	row: Pick<DownloadRow, "id" | "mediaFileId" | "quality" | "fileName">,
+): Promise<string | undefined> {
+	if (!row.fileName) return undefined;
+
+	const legacy = downloadFilePath(row.id, row.fileName);
+	if (await file(legacy).exists()) return legacy;
+
+	const source = (await mediaRepository.findPathsByIds([row.mediaFileId])).get(row.mediaFileId);
+	if (!source?.filePath) return undefined;
+
+	const byPath = join(downloadDirectoryForPath(source.filePath, row.quality), row.fileName);
+	if (await file(byPath).exists()) return byPath;
+
+	return undefined;
+}
+
 /** Completed download as a file handle — never exposes the storage path. */
 export async function resolveDownloadFile(row: DownloadRow | null | undefined): Promise<{ fileName: string; blob: Blob } | null> {
 	if (row?.status !== "completed" || !row.fileName) return null;
 
-	const handle = file(downloadFilePath(row.id, row.fileName));
-	if (!(await handle.exists())) return null;
+	const path = await findDownloadFilePath(row);
+	if (!path) return null;
 
-	return { fileName: row.fileName, blob: handle };
+	return { fileName: row.fileName, blob: file(path) };
 }
 
 export async function deleteDownloadFile(row: DownloadRow): Promise<void> {
-	if (!row.fileName) return;
+	const path = await findDownloadFilePath(row);
+	if (!path) return;
 
-	await deleteDownloadOutput(downloadFilePath(row.id, row.fileName));
+	await deleteDownloadOutput(path);
 }
 
 /**

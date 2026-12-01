@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import type { AdminDownloadJobsQuery, BulkRefreshItem, Permission } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
@@ -9,8 +8,8 @@ import { episodesRepository } from "@/repositories/episodes.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { seasonsRepository } from "@/repositories/seasons.repository";
 import { toMap } from "@/utils/array.utils";
-import { type DirectoryEntry, readDirectoryEntries, removeTree } from "@/utils/directory.utils";
-import { assertFound, assertProfileId, DomainError, errorCodeOf, errorMessage, isMissingFile } from "@/utils/domain.errors";
+import { removeTree } from "@/utils/directory.utils";
+import { assertFound, assertProfileId, DomainError, errorCodeOf, errorMessage } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { detach } from "@/utils/promise.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
@@ -28,6 +27,7 @@ import { deleteDownloadFile, resolveDownloadFile } from "./download-files.utils"
 import { DEFAULT_DOWNLOAD_QUALITY, isDownloadQuality } from "./download-quality.utils";
 import { type DownloadJobView, type DownloadListView, displayOf, toDownloadView } from "./download-view.mapper";
 import { runBulkDownloadAction } from "./downloads-bulk.service";
+import { type OrphanArtifactsReport, reportOrphanArtifacts } from "./orphan-artifacts.service";
 import type { SmartDownloadPlan } from "./smart-downloads.planner";
 import { planSmartDownloadsForProfile, queueSmartDownloadsForProfile, type SmartDownloadBody } from "./smart-downloads.service";
 
@@ -38,9 +38,6 @@ const RETENTION_SWEEP_FIRST_DELAY_MS = 60_000;
 const RETENTION_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 /** Sweep rows are fetched in pages of this size; a shorter page is the last one. */
 const SWEEP_PAGE_SIZE = 500;
-/** Artifact directories are named after their download id, a UUID; anything else under the root is left alone. */
-const DOWNLOAD_ID_DIRECTORY_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ORPHAN_SWEEP_BATCH_SIZE = 500;
 /** A profile's download page is bounded independently of the system-wide pagination default. */
 const DOWNLOADS_PAGE_DEFAULT_LIMIT = 20;
 const DOWNLOADS_PAGE_MAX_LIMIT = 100;
@@ -555,38 +552,28 @@ class DownloadsService {
 		return { success: true };
 	}
 
+	/** Dry-run view of the artifact sweep, delegated so the boot path never deletes an adoptable directory. */
+	async reportOrphanArtifacts(): Promise<OrphanArtifactsReport> {
+		return await reportOrphanArtifacts();
+	}
+
 	/**
-	 * Removes artifact directories whose download row is gone. A row is written before
-	 * its directory exists, so a directory without a row belongs to a row deleted
-	 * without its file, typically after a crash between the two steps.
+	 * Removes legacy artifact directories whose download row is gone. A directory
+	 * with a manifest is adoptable after a database reset and is always kept.
 	 */
 	async sweepOrphanArtifacts(): Promise<{ removed: number }> {
-		const root = serverConfig.paths.downloads;
-		let entries: DirectoryEntry[];
-		try {
-			entries = await readDirectoryEntries(root);
-		} catch (error) {
-			if (isMissingFile(error)) return { removed: 0 };
-
-			throw error;
+		const report = await this.reportOrphanArtifacts();
+		if (report.adoptable.length > 0) {
+			this.logger.info("Keeping download artifacts that a fresh database can adopt", { count: report.adoptable.length });
 		}
-		const candidates = entries
-			.filter((entry) => entry.isDirectory && DOWNLOAD_ID_DIRECTORY_REGEX.test(entry.name))
-			.map((entry) => entry.name);
 
 		let removed = 0;
-		for (let offset = 0; offset < candidates.length; offset += ORPHAN_SWEEP_BATCH_SIZE) {
-			const batch = candidates.slice(offset, offset + ORPHAN_SWEEP_BATCH_SIZE);
-			const known = await downloadsRepository.findExistingIds(batch);
-			for (const id of batch) {
-				if (known.has(id)) continue;
-
-				try {
-					await removeTree(join(root, id));
-					removed++;
-				} catch (error) {
-					this.logger.warn("Could not remove the artifacts of a deleted download", { downloadId: id, error: errorMessage(error) });
-				}
+		for (const path of report.orphans) {
+			try {
+				await removeTree(path);
+				removed++;
+			} catch (error) {
+				this.logger.warn("Could not remove the artifacts of a deleted download", { path, error: errorMessage(error) });
 			}
 		}
 

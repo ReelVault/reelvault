@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { Logger } from "@reelvault/sdk";
 import type { Subprocess } from "bun";
 import { serverConfig } from "@/config/server/server.config";
@@ -12,8 +13,9 @@ import { DomainError, errorMessage } from "@/utils/domain.errors";
 import { getFileStats } from "@/utils/file.utils";
 import { clamp } from "@/utils/math.utils";
 import { detachCatching } from "@/utils/promise.utils";
-import { deleteDownloadOutput, downloadDirectory, downloadFileName, downloadFilePath } from "./download-files.utils";
+import { deleteDownloadOutput, downloadFileName } from "./download-files.utils";
 import { buildDownloadOutputArgs, ffmpegTimeToSeconds } from "./download-quality.utils";
+import { computeDownloadPathKey, downloadDirectoryForPath, writeDownloadManifest } from "./download-storage.utils";
 
 /** What a run shares with the service: its logger and the kill-switches of in-flight ffmpeg runs, keyed by download id. */
 export interface DownloadRunContext {
@@ -101,9 +103,9 @@ export async function runClaimedDownload(
 	context.abortHandles.set(row.id, abortProcess);
 
 	try {
-		const outputPath = await prepareOutput(row.id, row.quality, sourceFileName);
+		const output = await prepareOutput(row.id, row.quality, sourceFileName, filePath);
 		if (processState.aborted) {
-			await deleteDownloadOutput(outputPath);
+			await deleteDownloadOutput(output.outputPath);
 
 			return;
 		}
@@ -113,16 +115,20 @@ export async function runClaimedDownload(
 			filePath,
 			durationSeconds,
 			quality: row.quality,
-			outputPath,
+			outputPath: output.outputPath,
 			options,
 			processState,
 			abortProcess,
 		});
 		await finalizeDownload({
+			logger: context.logger,
 			downloadId: row.id,
 			profileId: row.profileId,
 			quality: row.quality,
-			outputPath,
+			sourceFilePath: filePath,
+			directory: output.directory,
+			fileName: output.fileName,
+			outputPath: output.outputPath,
 			exitCode,
 			aborted: processState.aborted,
 		});
@@ -134,14 +140,20 @@ export async function runClaimedDownload(
 	}
 }
 
-async function prepareOutput(downloadId: string, quality: string, sourceFileName: string): Promise<string> {
+async function prepareOutput(
+	downloadId: string,
+	quality: string,
+	sourceFileName: string,
+	sourceFilePath: string,
+): Promise<{ directory: string; fileName: string; outputPath: string }> {
 	const fileName = downloadFileName(sourceFileName, quality);
+	const directory = downloadDirectoryForPath(sourceFilePath, quality);
 
 	// awaits: sequential — the output directory exists before the file name is recorded
-	await createDirectory(downloadDirectory(downloadId));
+	await createDirectory(directory);
 	await downloadsRepository.update(downloadId, { fileName });
 
-	return downloadFilePath(downloadId, fileName);
+	return { directory, fileName, outputPath: join(directory, fileName) };
 }
 
 /** Progress writes must never reject into ffmpeg's callbacks: a failure is logged and the run goes on. */
@@ -213,14 +225,18 @@ function runFfmpeg(
 }
 
 async function finalizeDownload(params: {
+	logger: Logger;
 	downloadId: string;
 	profileId: string;
 	quality: DownloadQuality;
+	sourceFilePath: string;
+	directory: string;
+	fileName: string;
 	outputPath: string;
 	exitCode: number | null;
 	aborted: boolean;
 }): Promise<void> {
-	const { downloadId, profileId, quality, outputPath, exitCode, aborted } = params;
+	const { logger, downloadId, profileId, quality, sourceFilePath, directory, fileName, outputPath, exitCode, aborted } = params;
 
 	const fresh = await downloadsRepository.findById(downloadId);
 	if (fresh?.status === "cancelled") {
@@ -261,7 +277,27 @@ async function finalizeDownload(params: {
 		return;
 	}
 
-	if (!(await downloadsRepository.completeProcessing(downloadId, sizeBytes))) await deleteOutputUnlessCompleted(downloadId, outputPath);
+	if (!(await downloadsRepository.completeProcessing(downloadId, sizeBytes))) {
+		await deleteOutputUnlessCompleted(downloadId, outputPath);
+
+		return;
+	}
+
+	try {
+		const source = await getFileStats(sourceFilePath);
+		await writeDownloadManifest({
+			directory,
+			pathKey: computeDownloadPathKey(sourceFilePath, quality),
+			filePath: sourceFilePath,
+			sourceSize: source?.size ?? null,
+			sourceMtimeMs: source?.mtimeMs ?? null,
+			quality,
+			fileName,
+			profileId,
+		});
+	} catch (error) {
+		logger.warn("Could not write the download manifest", { downloadId, error: errorMessage(error) });
+	}
 }
 
 /** Drops the partial output and records why the download failed. */
