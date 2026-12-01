@@ -9,6 +9,7 @@ import {
 	findProgressUpdateData,
 	findViewerProfilesByMetadataId,
 	findWatchStateBulkData,
+	upsertAdoptedProgress,
 	upsertProgress,
 	upsertProgressBulk,
 } from "./playback/progress.repository";
@@ -35,6 +36,7 @@ export const playbackRepository = {
 	findWatchStateBulkData,
 	upsertProgress,
 	upsertProgressBulk,
+	upsertAdoptedProgress,
 	deleteProgress,
 	deleteProgressForFiles,
 	/** The ids among `fileIds` that exist as media files. */

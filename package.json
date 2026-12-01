@@ -30,7 +30,8 @@
 		"admin:trickplay-storage": "bun scripts/admin/trickplay-storage.script.ts",
 		"admin:downloads-adoption": "bun scripts/admin/downloads-adoption.script.ts",
 		"admin:images-adoption": "bun scripts/admin/images-adoption.script.ts",
-		"admin:subtitle-uploads": "bun scripts/admin/subtitle-uploads.script.ts"
+		"admin:subtitle-uploads": "bun scripts/admin/subtitle-uploads.script.ts",
+		"admin:user-data-adoption": "bun scripts/admin/user-data-adoption.script.ts"
 	},
 	"dependencies": {
 		"@better-auth/drizzle-adapter": "1.7.27",

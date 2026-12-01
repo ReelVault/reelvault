@@ -216,6 +216,56 @@ export async function upsertProgress({
 	});
 }
 
+/** Inserts an adopted progress row with its original dismissal timestamp; conflicts are reported by the planner, never merged. */
+export async function upsertAdoptedProgress({
+	id,
+	profileId,
+	fileId,
+	position,
+	duration,
+	completed,
+	audioStreamIndex,
+	subtitleId,
+	dismissedAt,
+	createdAt,
+	updatedAt,
+	tx,
+}: {
+	id: string;
+	profileId: string;
+	fileId: string;
+	position: number;
+	duration: number;
+	completed: boolean;
+	audioStreamIndex: number | null;
+	subtitleId: string | null;
+	dismissedAt: Date | null;
+	createdAt: Date;
+	updatedAt: Date;
+	tx?: DatabaseTransaction | undefined;
+}): Promise<boolean> {
+	const [created] = await databaseFactory
+		.getClient({ tx })
+		.insert(schema.playbackProgress)
+		.values({
+			id,
+			profileId,
+			mediaFileId: fileId,
+			position,
+			duration,
+			completed,
+			audioStreamIndex,
+			subtitleId,
+			dismissedAt,
+			createdAt,
+			updatedAt,
+		})
+		.onConflictDoNothing()
+		.returning({ id: schema.playbackProgress.id });
+
+	return created !== undefined;
+}
+
 /** Bulk variant of {@link upsertProgress}: one statement writes every file's row. */
 export async function upsertProgressBulk({
 	profileId,

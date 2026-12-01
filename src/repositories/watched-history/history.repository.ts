@@ -57,6 +57,25 @@ export interface RecordedViewing {
 	created: boolean;
 }
 
+export interface AdoptedViewingRecord extends ViewingRecord {
+	readonly id: string;
+	readonly isManual: boolean;
+	readonly createdAt: Date;
+	readonly updatedAt: Date;
+}
+
+/** Inserts a viewing with its original manual flag and timestamps; collisions are reported by the caller's plan, never merged here. */
+export async function insertAdoptedViewing(values: AdoptedViewingRecord, tx?: DatabaseTransaction): Promise<boolean> {
+	const [created] = await databaseFactory
+		.getClient({ tx })
+		.insert(schema.watchedHistory)
+		.values(values)
+		.onConflictDoNothing()
+		.returning({ id: schema.watchedHistory.id });
+
+	return created !== undefined;
+}
+
 /**
  * Records a viewing at an explicit time. The partial unique index on
  * (profile, file, UTC day) settles concurrent duplicates: the loser gets the

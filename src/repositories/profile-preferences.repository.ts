@@ -426,6 +426,19 @@ export class ProfilePreferencesRepository {
 		return await this.getEffective({ profileId: targetProfileId });
 	}
 
+	/** Persists validated override entries supplied by the user-data adoption writer. */
+	async adoptOverrides({
+		profileId,
+		entries,
+		tx,
+	}: {
+		profileId: string;
+		entries: Array<{ key: string; value: string }>;
+		tx?: DatabaseTransaction | undefined;
+	}): Promise<void> {
+		await this.setMany({ profileId, entries, tx });
+	}
+
 	private async setMany({
 		profileId,
 		entries,

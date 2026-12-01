@@ -4,6 +4,7 @@ import {
 	countAll,
 	deleteViewing,
 	deleteViewings,
+	insertAdoptedViewing,
 	isWatched,
 	pruneOlderThan,
 	recordPlay,
@@ -41,6 +42,8 @@ export const watchedHistoryRepository = {
 	recordPlays,
 	/** Records a completed viewing at an explicit time (manual entry). */
 	recordViewing,
+	/** Inserts an adopted viewing with its original manual flag and timestamps. */
+	insertAdoptedViewing,
 	/** Deletes one of the profile's own viewing rows. */
 	deleteViewing,
 	/** Deletes every listed viewing of one profile in one statement. */
