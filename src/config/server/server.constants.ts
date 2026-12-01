@@ -220,6 +220,15 @@ export const serverConstants = {
 				quality: 85,
 				withoutEnlargement: true,
 			},
+			// Library images keep their source aspect ratio: the client decides
+			// whether to show them square, 16:9 or anything else.
+			library: {
+				width: 1024,
+				height: 1024,
+				fit: "inside",
+				quality: 85,
+				withoutEnlargement: true,
+			},
 		} as const,
 	},
 	application: {

@@ -35,6 +35,8 @@ interface ServiceDependencies {
 	replacePersonImage: (personId: string, image: PersistedImageInput) => Promise<void>;
 	getProfileAvatarTarget: (profileId: string) => Promise<ImageOwnerTarget>;
 	replaceProfileAvatar: (profileId: string, image: PersistedImageInput) => Promise<{ imageId: string; avatarUrl: string }>;
+	getLibraryTarget: (libraryId: string) => Promise<ImageOwnerTarget>;
+	replaceLibraryImage: (libraryId: string, image: PersistedImageInput) => Promise<{ imageId: string }>;
 	fileExists: (path: string) => Promise<boolean>;
 	/** One bounded lookup per operation: the title's media path locates its library policy. */
 	findMediaPathForMetadata: (metadataId: string) => Promise<string | undefined>;
@@ -57,6 +59,8 @@ const defaultDependencies: ServiceDependencies = {
 	replacePersonImage: (personId, image) => imageRepository.replacePersonImage(personId, image),
 	getProfileAvatarTarget: (profileId) => imageRepository.getProfileAvatarTarget(profileId),
 	replaceProfileAvatar: (profileId, image) => imageRepository.replaceProfileAvatar(profileId, image),
+	getLibraryTarget: (libraryId) => imageRepository.getLibraryTarget(libraryId),
+	replaceLibraryImage: (libraryId, image) => imageRepository.replaceLibraryImage(libraryId, image),
 	fileExists: (path) => fileExists(path),
 	findMediaPathForMetadata: async (metadataId) => {
 		const files = await mediaRepository.findRootsByMetadataId(metadataId);
@@ -208,6 +212,21 @@ export class ImageProcessingService {
 					replace: (persisted) => this.dependencies.replaceProfileAvatar(profileId, persisted),
 				}),
 			{ logContext: { profileId } },
+		);
+	}
+
+	/** Library images keep their own aspect ratio; only the stored size is bounded. */
+	async replaceLibraryImageWithUpload(libraryId: string, uploaded: UploadedImage): Promise<{ imageId: string }> {
+		return await runSafely(
+			this,
+			"replaceLibraryImageWithUpload",
+			() =>
+				this.persistOwnerImage({
+					fetchTarget: () => this.dependencies.getLibraryTarget(libraryId),
+					persist: (target) => this.prepareUpload(uploaded, target, "library"),
+					replace: (persisted) => this.dependencies.replaceLibraryImage(libraryId, persisted),
+				}),
+			{ logContext: { libraryId } },
 		);
 	}
 

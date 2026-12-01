@@ -93,12 +93,12 @@ describe("route table", () => {
 			.filter((endpoint) => !routes.some((route) => route.method === endpoint.method && sameShape(route.path, endpoint.path)))
 			.map((endpoint) => `${endpoint.method} ${endpoint.path}`);
 
-		// @reelvault/sdk calls 404 endpoints (395 plus the 8 profile policy routes; 398 before the library findings, error
+		// @reelvault/sdk calls 406 endpoints (395 plus the 8 profile policy routes; 398 before the library findings, error
 		// check and media audit routes merged into the curation queue: 7 removed, 4
-		// added; 404 adds the admin plugin contributions view). The number guards
-		// against a vacuous scan: if the SDK source ever stops being parsed, this
-		// assertion fails.
-		expect(endpoints.length).toBe(404);
+		// added; 404 adds the admin plugin contributions view, 406 the library image
+		// upload and removal). The number guards against a vacuous scan: if the SDK
+		// source ever stops being parsed, this assertion fails.
+		expect(endpoints.length).toBe(406);
 		expect(missing).toEqual([]);
 	});
 });

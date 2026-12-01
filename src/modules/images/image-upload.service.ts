@@ -13,7 +13,8 @@ import { type OptimizedImageFields, toOptimizedImageFields } from "./optimized-i
 
 type ImageUploadTarget =
 	| { ownerType: "metadata"; ownerId: string; variant: CatalogImageType }
-	| { ownerType: "profile"; ownerId: string; variant: "avatar" };
+	| { ownerType: "profile"; ownerId: string; variant: "avatar" }
+	| { ownerType: "library"; ownerId: string; variant: "library" };
 
 export interface UploadedImage extends OptimizedImageFields {
 	localPath: string;

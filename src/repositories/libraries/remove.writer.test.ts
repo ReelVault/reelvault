@@ -109,6 +109,22 @@ describe("deleteWithDependents paging", () => {
 		expect(await client.select({ id: schema.libraries.id }).from(schema.libraries).where(eq(schema.libraries.id, libraryId))).toEqual([]);
 	});
 
+	test("deleting a library removes its image row once no owner references it", async () => {
+		const client = db.client();
+		const { libraryId } = await seedMedia(client, 1);
+		await client.insert(schema.images).values({
+			id: "library-image",
+			stableKey: "library-image-stable",
+			localPath: "/images/libraries/library-image.webp",
+			contentType: "image/webp",
+		});
+		await client.update(schema.libraries).set({ imageId: "library-image" }).where(eq(schema.libraries.id, libraryId));
+
+		await deleteWithDependents(createLibraryStatsCaches(), libraryId);
+
+		expect(await client.select({ id: schema.images.id }).from(schema.images)).toEqual([]);
+	});
+
 	test("resumes an interrupted delete without repeating a page's file cleanup", async () => {
 		const client = db.client();
 		const { mediaIds, libraryId } = await seedMedia(client, 4);

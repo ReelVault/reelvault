@@ -124,6 +124,16 @@ function createService(config: ServiceConfig = {}) {
 			return Promise.resolve({ ownerStableKey: `profile:${profileId}` });
 		},
 		replaceProfileAvatar: (profileId, image) => Promise.resolve({ imageId: image.stableKey, avatarUrl: `/avatars/${profileId}` }),
+		getLibraryTarget: (libraryId) => {
+			spies.targetsFetched.push(`library:${libraryId}`);
+
+			return Promise.resolve({ ownerStableKey: `library:${libraryId}` });
+		},
+		replaceLibraryImage: (libraryId, image) => {
+			spies.replaced.push({ owner: libraryId, stableKey: image.stableKey });
+
+			return Promise.resolve({ imageId: image.stableKey });
+		},
 		fileExists: (path) => {
 			spies.existenceChecks.push(path);
 

@@ -1,5 +1,6 @@
 import { createLibrary, deleteLibrary, getAllLibraries, getLibraryById, updateLibrary } from "./crud.service";
 import { getLibraryHealth } from "./health.service";
+import { removeLibraryImage, uploadLibraryImage } from "./image.service";
 import { cancelLibraryScans, getScanProgress, scanAllLibraries, scanLibrary, scanLibraryPath } from "./scans/scans.service";
 
 /** The library use cases: the library records, their scans, and the health checks of their paths. */
@@ -9,6 +10,8 @@ export const librariesService = {
 	create: createLibrary,
 	update: updateLibrary,
 	delete: deleteLibrary,
+	uploadImage: uploadLibraryImage,
+	removeImage: removeLibraryImage,
 	scan: scanLibrary,
 	scanAll: scanAllLibraries,
 	cancelScans: cancelLibraryScans,

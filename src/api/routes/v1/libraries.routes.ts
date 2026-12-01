@@ -3,6 +3,7 @@ import {
 	LibraryDetailSchema,
 	LibraryFiltersSchema,
 	LibraryHealthResponseSchema,
+	LibraryImageResponseSchema,
 	LibraryScanAllResponseSchema,
 	LibraryScanCancelResponseSchema,
 	LibrarySortingSchema,
@@ -10,6 +11,7 @@ import {
 	OperationQueuedResponseSchema,
 	PaginatedResponseSchema,
 	ProjectedResponseSchema,
+	SuccessResponseSchema,
 	UpdateLibrarySchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
@@ -20,6 +22,7 @@ import { commonModel, FieldsSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/
 import { LibraryScanProgressWithCountersResponseSchema } from "@/api/schemas/library-scan.schema";
 import { LibraryIdParams, LibraryPathParams } from "@/api/schemas/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
+import { IMAGE_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
 import { sidecarAssetsService } from "@/modules/metadata-sidecars/sidecar-assets.service";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { librariesService } from "@/services/libraries/libraries.service";
@@ -152,6 +155,36 @@ export const librariesRoutes = new Elysia({
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "success.response" },
 			detail: {
 				description: "Permanently remove a library and its configuration from the system.",
+			},
+		},
+	)
+	.post(
+		"/:libraryId/image",
+		async ({ params, body, user, request }) =>
+			await librariesService.uploadImage(params.libraryId, body.file, actorContext({ user, request })),
+		{
+			adminOnly: true,
+			params: LibraryIdParams,
+			body: t.Object({
+				// The live `images.maxUploadBytes` setting is enforced in the service;
+				// this only caps the HTTP body.
+				file: t.File({ type: "image/*", maxSize: IMAGE_UPLOAD_MAX_SIZE }),
+			}),
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: LibraryImageResponseSchema },
+			detail: {
+				description: "Upload and optimize an image for the library, replacing its previous image. The source aspect ratio is preserved.",
+			},
+		},
+	)
+	.delete(
+		"/:libraryId/image",
+		async ({ params, user, request }) => await librariesService.removeImage(params.libraryId, actorContext({ user, request })),
+		{
+			adminOnly: true,
+			params: LibraryIdParams,
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
+			detail: {
+				description: "Remove the library image; clients fall back to the library name's initials.",
 			},
 		},
 	)

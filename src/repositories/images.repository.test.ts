@@ -73,8 +73,44 @@ const REPLACEMENT_POSTER: PersistedImageInput = {
 	stableKey: "poster-stable-2",
 };
 
+const LIBRARY_IMAGE: PersistedImageInput = {
+	localPath: "/images/libraries/lib-1.webp",
+	contentType: "image/webp",
+	width: 1024,
+	height: 576,
+	fileSize: 20_000,
+	sourceHash: "library-hash-1",
+	stableKey: "library-stable-1",
+};
+
+const REPLACEMENT_LIBRARY_IMAGE: PersistedImageInput = {
+	...LIBRARY_IMAGE,
+	localPath: "/images/libraries/lib-1-replacement.webp",
+	sourceHash: "library-hash-2",
+	stableKey: "library-stable-2",
+};
+
 async function insertTitle(id: string): Promise<void> {
 	await db.client().insert(schema.metadata).values({ id, stableKey: id, title: id, type: "movie", releaseDate: "2020-01-01" });
+}
+
+async function insertLibrary(id: string): Promise<void> {
+	await db
+		.client()
+		.insert(schema.libraries)
+		.values({ id, name: `Library ${id}`, type: "movies" });
+}
+
+function storedLibraryImageId(libraryId: string): string | null {
+	const row = db.sqlite().query("SELECT image_id AS imageId FROM libraries WHERE id = ?").get(libraryId) as
+		| { imageId: string | null }
+		| undefined;
+
+	return row?.imageId ?? null;
+}
+
+function storedImageCount(): number {
+	return (db.sqlite().query("SELECT count(*) AS n FROM images").get() as { n: number }).n;
 }
 
 interface StoredImage {
@@ -193,6 +229,36 @@ describe("imageRepository poster presence", () => {
 		await imageRepository.markImageOptimizationVersion(id, 2, { width: 640, height: 960, fileSize: 12_345 });
 
 		expect(await imageRepository.findForFileRead(id)).toMatchObject({ width: 640, height: 960 });
+	});
+});
+
+describe("imageRepository library images", () => {
+	test("storing a library image replaces the previous one and clearing removes it", async () => {
+		await insertLibrary("lib-1");
+
+		const first = await imageRepository.replaceLibraryImage("lib-1", LIBRARY_IMAGE);
+		const stored = imageByPath(LIBRARY_IMAGE.localPath) as StoredImage;
+
+		expect(stored.id).toBe(first.imageId);
+		expect(stored).toMatchObject({ width: 1024, height: 576, stableKey: "library-stable-1" });
+		expect(storedLibraryImageId("lib-1")).toBe(first.imageId);
+
+		const replacement = await imageRepository.replaceLibraryImage("lib-1", REPLACEMENT_LIBRARY_IMAGE);
+
+		expect(storedLibraryImageId("lib-1")).toBe(replacement.imageId);
+		expect(imageByPath(LIBRARY_IMAGE.localPath)).toBeNull();
+		expect(storedImageCount()).toBe(1);
+
+		expect(await imageRepository.clearLibraryImage("lib-1")).toBe(replacement.imageId);
+		expect(storedLibraryImageId("lib-1")).toBeNull();
+		expect(storedImageCount()).toBe(0);
+	});
+
+	test("clearing a library without an image leaves the library untouched", async () => {
+		await insertLibrary("lib-1");
+
+		expect(await imageRepository.clearLibraryImage("lib-1")).toBeNull();
+		expect(storedLibraryImageId("lib-1")).toBeNull();
 	});
 });
 

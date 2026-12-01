@@ -1029,6 +1029,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 ### Features
 
+- **Library images** — administrators can upload, replace and remove an image for each library. The image keeps its source aspect ratio (bounded to 1024×1024), so clients decide how to frame it. Library navigation and lists show it, falling back to the library name's initials when there is none. Replacing or deleting a library cleans up its unreferenced image row.
 - **User data can be adopted after a database reset** — an admin CLI restores ratings, watchlist, viewing history, progress and preferences from a verified backup using explicit owner mappings, with dry-run plans and per-item conflict reports. Nothing is inferred from email, profile name or imported ids.
 - **Destructive actions are preview-first** — settings import/reset, database restore and update install/rollback show a server-derived plan, require an explicit confirmation bound to that plan, and report live progress. A restore audit entry now survives the database swap.
 - **Per-library policies with inheritance** — administrators can override downloads, metadata refresh, artwork, recognition strategy, scanner depth/ignore rules and NFO lookup per library or path, with `null` meaning inherit and a read-only recognition preview before reclassifying files.

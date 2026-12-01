@@ -318,6 +318,63 @@ const overrides = {
 		return { ownerStableKey: createLocalStableKey({ namespace: "profile", value: profileId }) };
 	},
 
+	async getLibraryTarget(libraryId: string): Promise<ImageOwnerTarget> {
+		const library = await findLibraryForImage(libraryId);
+
+		return {
+			ownerStableKey: createLocalStableKey({ namespace: "library", value: libraryId }),
+			currentLocalPath: await findImagePath(library.imageId),
+		};
+	},
+
+	async replaceLibraryImage(libraryId: string, image: PersistedImageInput): Promise<{ imageId: string }> {
+		const imageId = await replaceOwnerImage(
+			image,
+			async (tx) => await findLibraryForImage(libraryId, tx),
+			async (owner, persisted, tx) => {
+				const client = databaseFactory.getClient({ tx });
+				await client
+					.update(schema.libraries)
+					.set({ imageId: persisted.id, updatedAt: new Date() })
+					.where(eq(schema.libraries.id, libraryId));
+
+				return owner.imageId ? [owner.imageId] : [];
+			},
+		);
+
+		return { imageId };
+	},
+
+	/** Clears the library image and purges its row when nothing else references it. */
+	async clearLibraryImage(libraryId: string): Promise<string | null> {
+		const previousImageId = await databaseFactory.transaction(
+			async (tx) => {
+				const library = await findLibraryForImage(libraryId, tx);
+				if (!library.imageId) return null;
+
+				const client = databaseFactory.getClient({ tx });
+				await client.update(schema.libraries).set({ imageId: null, updatedAt: new Date() }).where(eq(schema.libraries.id, libraryId));
+				await deleteImageIfUnreferenced(library.imageId, tx);
+
+				return library.imageId;
+			},
+			{ immediate: true },
+		);
+		if (previousImageId) fileReadCache.delete(previousImageId);
+
+		return previousImageId;
+	},
+
+	/** Drops an image row once no owner references it; its file is reaped by the orphan sweep. */
+	async deleteImageIfUnreferenced(imageId: string, tx?: DatabaseTransaction): Promise<void> {
+		if (tx) {
+			await deleteImageIfUnreferenced(imageId, tx);
+		} else {
+			await databaseFactory.transaction(async (innerTx) => await deleteImageIfUnreferenced(imageId, innerTx), { immediate: true });
+		}
+		fileReadCache.delete(imageId);
+	},
+
 	async replaceProfileAvatar(profileId: string, image: PersistedImageInput): Promise<{ imageId: string; avatarUrl: string }> {
 		const { previousImageId: staleImageId, ...replaced } = await databaseFactory.transaction(
 			async (tx) => {
@@ -388,6 +445,18 @@ async function findMetadataForImage(metadataId: string, tx?: DatabaseTransaction
 	return metadata;
 }
 
+async function findLibraryForImage(libraryId: string, tx?: DatabaseTransaction): Promise<{ imageId: string | null }> {
+	const [library] = await databaseFactory
+		.getClient({ tx })
+		.select({ imageId: schema.libraries.imageId })
+		.from(schema.libraries)
+		.where(eq(schema.libraries.id, libraryId))
+		.limit(1);
+	if (!library) throw new DomainError("not_found", `Library ${libraryId} does not exist`, { code: "library.not_found" });
+
+	return library;
+}
+
 /**
  * Shared image replacement for an owner row: load the owner (its specific
  * not-found/ownership error stays in the loader), upsert the image, let the
@@ -398,7 +467,7 @@ async function replaceOwnerImage<TOwner>(
 	image: PersistedImageInput,
 	loadOwner: (tx: DatabaseTransaction) => Promise<TOwner>,
 	applyImage: (owner: TOwner, persisted: typeof schema.images.$inferSelect, tx: DatabaseTransaction) => Promise<string[]>,
-): Promise<void> {
+): Promise<string> {
 	const { persistedId, staleImageIds } = await databaseFactory.transaction(
 		async (tx) => {
 			const owner = await loadOwner(tx);
@@ -415,6 +484,8 @@ async function replaceOwnerImage<TOwner>(
 	// Dropped after the commit: a read inside the transaction would cache the row that is about to be deleted or updated.
 	fileReadCache.delete(persistedId);
 	for (const imageId of staleImageIds) fileReadCache.delete(imageId);
+
+	return persistedId;
 }
 
 /**
@@ -444,6 +515,7 @@ function isImageReferenced(imageId: string) {
 		OR EXISTS(SELECT 1 FROM ${schema.people} WHERE ${schema.people.imageId} = ${imageId})
 		OR EXISTS(SELECT 1 FROM ${schema.companies} WHERE ${schema.companies.imageId} = ${imageId})
 		OR EXISTS(SELECT 1 FROM ${schema.profiles} WHERE ${schema.profiles.avatarUrl} = ${AVATAR_URL_IMAGE_PREFIX} || ${imageId})
+		OR EXISTS(SELECT 1 FROM ${schema.libraries} WHERE ${schema.libraries.imageId} = ${imageId})
 	)`;
 }
 

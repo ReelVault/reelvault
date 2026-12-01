@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "004b1ea7-e694-4fa1-9c02-25729c4822e1",
+	"id": "3cd075e7-c507-4ece-a814-dc4a39865523",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -1963,6 +1963,16 @@
 			"default": null,
 			"generated": null,
 			"name": "type",
+			"entityType": "columns",
+			"table": "libraries"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "image_id",
 			"entityType": "columns",
 			"table": "libraries"
 		},
@@ -7391,6 +7401,17 @@
 			"table": "keyword_providers"
 		},
 		{
+			"columns": ["image_id"],
+			"tableTo": "images",
+			"columnsTo": ["id"],
+			"onUpdate": "NO ACTION",
+			"onDelete": "SET NULL",
+			"nameExplicit": false,
+			"name": "fk_libraries_image_id_images_id_fk",
+			"entityType": "fks",
+			"table": "libraries"
+		},
+		{
 			"columns": ["library_id"],
 			"tableTo": "libraries",
 			"columnsTo": ["id"],
@@ -9453,6 +9474,20 @@
 			"where": null,
 			"origin": "manual",
 			"name": "libraries_unique",
+			"entityType": "indexes",
+			"table": "libraries"
+		},
+		{
+			"columns": [
+				{
+					"value": "image_id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "libraries_image_idx",
 			"entityType": "indexes",
 			"table": "libraries"
 		},

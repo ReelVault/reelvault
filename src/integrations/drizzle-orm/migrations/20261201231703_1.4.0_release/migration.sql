@@ -102,6 +102,7 @@ CREATE TABLE `scan_blocked_paths` (
 --> statement-breakpoint
 ALTER TABLE `users` ADD `sessionLifetimeSeconds` integer;--> statement-breakpoint
 ALTER TABLE `users` ADD `sessionIdleSeconds` integer;--> statement-breakpoint
+ALTER TABLE `libraries` ADD `image_id` text REFERENCES images(id) ON DELETE SET NULL;--> statement-breakpoint
 ALTER TABLE `libraries` ADD `trickplay_storage_mode` text;--> statement-breakpoint
 ALTER TABLE `libraries` ADD `trickplay_auto_on_refresh` integer;--> statement-breakpoint
 ALTER TABLE `libraries` ADD `subtitle_storage_mode` text;--> statement-breakpoint
@@ -150,6 +151,7 @@ CREATE TABLE `__new_libraries` (
 	`id` text PRIMARY KEY,
 	`name` text NOT NULL,
 	`type` text NOT NULL,
+	`image_id` text,
 	`metadata_storage_mode` text DEFAULT 'database' NOT NULL,
 	`sidecar_flavor` text DEFAULT 'reelvault' NOT NULL,
 	`trickplay_storage_mode` text,
@@ -167,6 +169,7 @@ CREATE TABLE `__new_libraries` (
 	`scan_timeout_minutes` integer,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_libraries_image_id_images_id_fk` FOREIGN KEY (`image_id`) REFERENCES `images`(`id`) ON DELETE SET NULL,
 	CONSTRAINT "libraries_type_check" CHECK("type" IN ('movies', 'tv_shows', 'local_videos')),
 	CONSTRAINT "libraries_metadata_storage_mode_check" CHECK("metadata_storage_mode" IN ('database', 'sidecar', 'database_and_sidecar')),
 	CONSTRAINT "libraries_sidecar_flavor_check" CHECK("sidecar_flavor" IN ('reelvault', 'kodi')),
@@ -253,6 +256,7 @@ DROP INDEX IF EXISTS `subtitles_media_file_idx`;--> statement-breakpoint
 DROP INDEX IF EXISTS `worker_jobs_created_at_idx`;--> statement-breakpoint
 DROP INDEX IF EXISTS `people_name_idx`;--> statement-breakpoint
 CREATE UNIQUE INDEX `libraries_unique` ON `libraries` (`name`,`type`);--> statement-breakpoint
+CREATE INDEX `libraries_image_idx` ON `libraries` (`image_id`);--> statement-breakpoint
 CREATE UNIQUE INDEX `library_paths_unique` ON `library_paths` (`path`);--> statement-breakpoint
 CREATE INDEX `library_paths_library_idx` ON `library_paths` (`library_id`);--> statement-breakpoint
 CREATE UNIQUE INDEX `library_paths_stable_key_idx` ON `library_paths` (`stable_key`);--> statement-breakpoint

@@ -60,6 +60,7 @@ function relationsGroupOne(r: RelationsHelpers) {
 			people: r.many.people(),
 			episodes: r.many.episodes(),
 			seasons: r.many.seasons(),
+			libraries: r.many.libraries(),
 		},
 		keywords: {
 			providers: r.many.keywordProviders(),
@@ -70,6 +71,7 @@ function relationsGroupOne(r: RelationsHelpers) {
 			provider: r.one.providers({ from: r.keywordProviders.providerId, to: r.providers.id }),
 		},
 		libraries: {
+			image: r.one.images({ from: r.libraries.imageId, to: r.images.id }),
 			paths: r.many.libraryPaths(),
 			mediaFiles: r.many.mediaFiles(),
 			mediaStats: r.one.libraryMediaStats(),

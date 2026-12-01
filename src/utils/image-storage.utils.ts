@@ -46,6 +46,7 @@ const IMAGE_TYPE_FOLDER_MAP: ReadonlyArray<readonly [readonly string[], string]>
 	[["backdrop", "background", "fanart"], "backdrops"],
 	[["avatar"], "profiles"],
 	[["person", "profile", "actor"], "people"],
+	[["library"], "libraries"],
 ];
 
 function getSubfolderForImageType(imageType?: string): string {

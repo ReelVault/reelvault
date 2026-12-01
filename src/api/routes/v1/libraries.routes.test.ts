@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
+import { imageProcessingService } from "@/modules/images/image-processing.service";
+import { imageUploadService } from "@/modules/images/image-upload.service";
+import { imageRepository } from "@/repositories/images.repository";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
@@ -97,4 +100,54 @@ test("POST /libraries refuses scan timeouts outside zero to 1440 minutes", async
 
 	expect((await postLibrary(root, { name: "Too long", scanTimeoutMinutes: 1441 })).status).toBe(400);
 	expect((await postLibrary(root, { name: "Negative", scanTimeoutMinutes: -1 })).status).toBe(400);
+});
+
+test("POST /libraries/:id/image returns the stored image id and DELETE removes it", async () => {
+	const root = mkdtempSync(join(tmpdir(), "rv-library-image-"));
+	tempDirs.push(root);
+	stubs.push(
+		stubSignedInSession("admin-1", "admin"),
+		stubMethod(imageUploadService, "upload", () =>
+			Promise.resolve({
+				localPath: "/tmp/library-upload.png",
+				contentType: "image/webp",
+				width: 1,
+				height: 1,
+				fileSize: 68,
+				sourceHash: "upload-hash",
+			}),
+		),
+		stubMethod(imageProcessingService, "replaceLibraryImageWithUpload", () => Promise.resolve({ imageId: "image-1" })),
+		stubMethod(imageRepository, "clearLibraryImage", () => Promise.resolve("image-1")),
+	);
+
+	const created = await postLibrary(root, { name: "With image" });
+	const { id } = (await created.json()) as { id: string };
+
+	const form = new FormData();
+	const onePixelPng = Buffer.from(
+		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==",
+		"base64",
+	);
+	form.set("file", new File([onePixelPng], "library.png", { type: "image/png" }));
+	const uploaded = await app.handle(
+		new Request(`http://localhost/libraries/${id}/image`, {
+			method: "POST",
+			headers: { authorization: "Bearer test" },
+			body: form,
+		}),
+	);
+
+	expect(uploaded.status).toBe(200);
+	expect(await uploaded.json()).toEqual({ imageId: "image-1" });
+
+	const removed = await app.handle(
+		new Request(`http://localhost/libraries/${id}/image`, {
+			method: "DELETE",
+			headers: { authorization: "Bearer test" },
+		}),
+	);
+
+	expect(removed.status).toBe(200);
+	expect(await removed.json()).toEqual({ success: true });
 });

@@ -5,6 +5,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { findCleanupDataForMediaFileIds, type MediaCleanupData } from "@/integrations/drizzle-orm/utils/media-cleanup.reader";
+import { imageRepository } from "@/repositories/images.repository";
 import { hasCatalogMediaStats, rebuildCatalogFromLibraries } from "@/repositories/media-stats.repository";
 import { deleteOrphansByIds } from "@/repositories/metadata/cleanup.writer";
 import { refreshLatestMediaCreatedAt } from "@/repositories/metadata/media-presence.writer";
@@ -86,6 +87,29 @@ async function fetchMediaPage(libraryId: string, pageSize: number, cursor: strin
 		.where(and(eq(schema.mediaFiles.libraryId, libraryId), cursor ? gt(schema.mediaFiles.id, cursor) : undefined))
 		.orderBy(asc(schema.mediaFiles.id))
 		.limit(pageSize);
+}
+
+/** Deletes the library row and its remaining dependents, including an image nothing else references. */
+async function deleteLibraryRows(libraryId: string): Promise<void> {
+	await databaseFactory.transaction(async (tx) => {
+		const client = databaseFactory.getClient({ tx });
+		const [libraryImage] = await client
+			.select({ imageId: schema.libraries.imageId })
+			.from(schema.libraries)
+			.where(eq(schema.libraries.id, libraryId))
+			.limit(1);
+		await client.delete(schema.mediaFiles).where(eq(schema.mediaFiles.libraryId, libraryId));
+		await client.delete(schema.libraryMediaStats).where(eq(schema.libraryMediaStats.libraryId, libraryId));
+		// No FK on scan_state.library_id — delete the checkpoint explicitly so a
+		// removed library leaves no orphan resume state.
+		await client.delete(schema.scanState).where(eq(schema.scanState.libraryId, libraryId));
+		await client.delete(schema.libraryDeleteOperations).where(eq(schema.libraryDeleteOperations.libraryId, libraryId));
+		await client.delete(schema.libraries).where(eq(schema.libraries.id, libraryId));
+		// The deleted library no longer references its image; drop the row so the
+		// orphan sweep can reap the file. Images another owner still uses survive.
+		if (libraryImage?.imageId) await imageRepository.deleteImageIfUnreferenced(libraryImage.imageId, tx);
+		if (await hasCatalogMediaStats(tx)) await rebuildCatalogFromLibraries(tx);
+	});
 }
 
 /**
@@ -192,17 +216,7 @@ export async function* streamLibraryDeletePages(
 		await deleteOrphansByIds(metadataIds);
 	});
 
-	await databaseFactory.transaction(async (tx) => {
-		const client = databaseFactory.getClient({ tx });
-		await client.delete(schema.mediaFiles).where(eq(schema.mediaFiles.libraryId, libraryId));
-		await client.delete(schema.libraryMediaStats).where(eq(schema.libraryMediaStats.libraryId, libraryId));
-		// No FK on scan_state.library_id — delete the checkpoint explicitly so a
-		// removed library leaves no orphan resume state.
-		await client.delete(schema.scanState).where(eq(schema.scanState.libraryId, libraryId));
-		await client.delete(schema.libraryDeleteOperations).where(eq(schema.libraryDeleteOperations.libraryId, libraryId));
-		await client.delete(schema.libraries).where(eq(schema.libraries.id, libraryId));
-		if (await hasCatalogMediaStats(tx)) await rebuildCatalogFromLibraries(tx);
-	});
+	await deleteLibraryRows(libraryId);
 
 	clearStatsCaches(caches);
 
