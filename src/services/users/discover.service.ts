@@ -9,6 +9,7 @@ import { detachCatching } from "@/utils/promise.utils";
 import { queryTracingEnabled, runWithQueryScope } from "@/utils/query-scope.utils";
 import { discoverSnapshotStore } from "./discover-snapshot.store";
 import { buildDiscoverFallback, loadDiscoverGlobalData } from "./discover-view.builder";
+import { ratingFilterForProfile } from "./kids-content.service";
 
 /** Beyond this age a snapshot is too untrustworthy to serve whole rows from. */
 const MAX_SNAPSHOT_AGE_MS = DAY;
@@ -90,18 +91,22 @@ class DiscoverService {
 	private async buildDiscoverViewResult(query: DiscoverQuery, profileId?: string): Promise<DiscoverViewResult> {
 		assertProfileId(profileId);
 		const limit = clamp(query.limit ?? 10, 1, 50);
+		// awaits: sequential — the view is loaded before ratings are filtered out of it
 		const { full, stale } = await this.loadFullView(profileId);
 
-		const recommendations = full.recommendations.slice(0, limit);
-		const recommendedMovies = (full.recommendedMovies ?? []).slice(0, limit);
-		const recommendedShows = (full.recommendedShows ?? []).slice(0, limit);
+		// Ratings are filtered before slicing and field projection: a client cannot
+		// ask for an excluded title by naming its fields or by widening the limit.
+		const forKids = await ratingFilterForProfile<DiscoverRows[number]>(profileId, (row) => row.contentRating);
+		const recommendations = forKids(full.recommendations).slice(0, limit);
+		const recommendedMovies = forKids(full.recommendedMovies ?? []).slice(0, limit);
+		const recommendedShows = forKids(full.recommendedShows ?? []).slice(0, limit);
 		const sliced: Record<DiscoverSection, NonNullable<DiscoverResponse["recommendedMovies"]>> = {
-			recentlyAddedMovies: full.recentlyAddedMovies.slice(0, limit),
-			recentlyAddedShows: full.recentlyAddedShows.slice(0, limit),
+			recentlyAddedMovies: forKids(full.recentlyAddedMovies).slice(0, limit),
+			recentlyAddedShows: forKids(full.recentlyAddedShows).slice(0, limit),
 			recommendations,
 			recommendedMovies,
 			recommendedShows,
-			trending: full.trending.slice(0, limit),
+			trending: forKids(full.trending).slice(0, limit),
 		};
 
 		const fields = parseFields({ fields: query.fields });

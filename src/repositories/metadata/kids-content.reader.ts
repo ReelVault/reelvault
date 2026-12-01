@@ -1,0 +1,46 @@
+import { eq, inArray } from "drizzle-orm";
+import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
+
+export interface RatedCardKey {
+	id: string;
+	type: "movie" | "episode";
+}
+
+/**
+ * One batched rating lookup for discovery cards. Movie cards carry metadata ids;
+ * episode cards carry episode ids, so their ceiling is the parent show's rating.
+ * Missing ids stay absent from the map and are handled as unrated by the policy.
+ */
+export async function findCardContentRatings(cards: readonly RatedCardKey[]): Promise<Map<string, string | null>> {
+	const movieIds = cards.filter((card) => card.type === "movie").map((card) => card.id);
+	const episodeIds = cards.filter((card) => card.type === "episode").map((card) => card.id);
+	const ratings = new Map<string, string | null>();
+
+	const movieRows = await mapChunked(
+		movieIds,
+		async (ids) =>
+			await databaseFactory
+				.getClient()
+				.select({ id: schema.metadata.id, contentRating: schema.metadata.contentRating })
+				.from(schema.metadata)
+				.where(inArray(schema.metadata.id, ids)),
+	);
+	for (const row of movieRows) ratings.set(row.id, row.contentRating);
+
+	const episodeRows = await mapChunked(
+		episodeIds,
+		async (ids) =>
+			await databaseFactory
+				.getClient()
+				.select({ id: schema.episodes.id, contentRating: schema.metadata.contentRating })
+				.from(schema.episodes)
+				.innerJoin(schema.seasons, eq(schema.seasons.id, schema.episodes.seasonId))
+				.innerJoin(schema.metadata, eq(schema.metadata.id, schema.seasons.metadataId))
+				.where(inArray(schema.episodes.id, ids)),
+	);
+	for (const row of episodeRows) ratings.set(row.id, row.contentRating);
+
+	return ratings;
+}

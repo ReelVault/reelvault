@@ -1,8 +1,11 @@
 import { DAY } from "@/config/server/server.constants";
+import type { DiscoverCardRow } from "@/repositories/discover-card.reader";
 import { findUpcoming } from "@/repositories/discover-upcoming.reader";
+import { findCardContentRatings } from "@/repositories/metadata/kids-content.reader";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { formatDateOnly, parseDateRangeBound } from "@/utils/time.utils";
+import { currentKidsRatingPolicy, isKidsProfile, isRatingAllowedForKids } from "./kids-content.service";
 
 export const UPCOMING_DEFAULT_DAYS = 30;
 export const UPCOMING_MAX_DAYS = 90;
@@ -33,7 +36,7 @@ function addDays(day: string, days: number): string {
 	return formatDateOnly(new Date(Date.parse(`${day}T00:00:00.000Z`) + days * DAY), "utc");
 }
 
-export function getUpcomingPage(query: UpcomingServiceQuery, signal?: AbortSignal) {
+export async function getUpcomingPage(query: UpcomingServiceQuery, signal?: AbortSignal, profileId?: string) {
 	throwIfAborted(signal);
 
 	const today = formatDateOnly(new Date(), "utc");
@@ -53,10 +56,18 @@ export function getUpcomingPage(query: UpcomingServiceQuery, signal?: AbortSigna
 	const page = query.page ?? 1;
 	const limit = query.limit ?? UPCOMING_DEFAULT_LIMIT;
 	const result = findUpcoming({ from, to, libraryId: query.libraryId, type: query.type, page, limit }, signal);
+	let items: DiscoverCardRow[] = result.items;
+	if (await isKidsProfile(profileId)) {
+		// Cards do not carry a rating, so resolve it in one batched read. Episode
+		// ids resolve to their parent show's rating in the reader.
+		const ratings = await findCardContentRatings(items);
+		const { ceiling, includeUnrated } = currentKidsRatingPolicy();
+		items = items.filter((card) => isRatingAllowedForKids(ratings.get(card.id), ceiling, includeUnrated));
+	}
 	const totalPages = Math.ceil(result.total / limit);
 
 	return {
-		data: result.items,
+		data: items,
 		page,
 		limit,
 		total: result.total,

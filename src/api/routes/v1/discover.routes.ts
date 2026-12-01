@@ -58,17 +58,21 @@ export const discoverRoutes = new Elysia({
 			},
 		},
 	)
-	.get("/top10", ({ query }) => discoverTop10Service.getTop10({ ...query, window: query.window ?? "week" }), {
-		rateLimit: routeLimit("discover-top10", 30),
-		query: Top10QuerySchema,
-		response: { ...ROUTE_ERRORS.VALIDATED, 200: "discover.top10.response" },
-		...cached({ maxAge: TOP10_CACHE_MAX_AGE_SECONDS, private: true }),
-		detail: {
-			description:
-				"Server-wide top 10 by completed plays in the trailing week or month, with metadata cards visible to the active profile.",
+	.get(
+		"/top10",
+		({ query, profile }) => discoverTop10Service.getTop10({ ...query, window: query.window ?? "week" }, undefined, profile?.id),
+		{
+			rateLimit: routeLimit("discover-top10", 30),
+			query: Top10QuerySchema,
+			response: { ...ROUTE_ERRORS.VALIDATED, 200: "discover.top10.response" },
+			...cached({ maxAge: TOP10_CACHE_MAX_AGE_SECONDS, private: true }),
+			detail: {
+				description:
+					"Server-wide top 10 by completed plays in the trailing week or month, with metadata cards visible to the active profile.",
+			},
 		},
-	})
-	.get("/upcoming", ({ query, request }) => getUpcomingPage(query, request.signal), {
+	)
+	.get("/upcoming", ({ query, request, profile }) => getUpcomingPage(query, request.signal, profile?.id), {
 		rateLimit: routeLimit("discover-upcoming", 30),
 		query: UpcomingQuerySchema,
 		response: { ...ROUTE_ERRORS.VALIDATED, 200: UpcomingPageSchema },
