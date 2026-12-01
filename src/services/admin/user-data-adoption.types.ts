@@ -27,6 +27,15 @@ export interface AdoptionItem {
 	readonly detail?: string;
 }
 
+/** A validated row ready for the writer; ownership and target ids are already resolved. */
+export interface PreparedAdoptionRow {
+	readonly kind: AdoptionItem["kind"];
+	readonly sourceId: string;
+	readonly targetProfileId: string;
+	readonly values: Record<string, unknown>;
+	readonly note?: string;
+}
+
 export interface AdoptionPlan {
 	readonly dryRun: boolean;
 	readonly totals: Readonly<Record<AdoptionItem["kind"], number>>;
