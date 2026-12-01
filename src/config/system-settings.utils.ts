@@ -4,7 +4,7 @@ import { createValueCodecs, serializeStringArray, type ValueCodec } from "./valu
 export type KeyedDefinition<K extends string, T> = SettingDefinition<T> & { key: K };
 
 interface SettingBuilder {
-	string<K extends string>(key: K, defaultValue: string): KeyedDefinition<K, string>;
+	string<K extends string>(key: K, defaultValue: string, meta?: SettingMeta): KeyedDefinition<K, string>;
 	number<K extends string>(key: K, min: number, max: number, defaultValue: number, meta?: SettingMeta): KeyedDefinition<K, number>;
 	boolean<K extends string>(key: K, defaultValue: boolean, meta?: SettingMeta): KeyedDefinition<K, boolean>;
 	stringArray<K extends string>(key: K, defaultValue: readonly string[]): KeyedDefinition<K, string[]>;
@@ -36,11 +36,12 @@ function fromCodec<T>(codec: ValueCodec<T>, fallback: () => T) {
 
 export function SystemSettingsCreator(group: SettingGroup): SettingBuilder {
 	return {
-		string: (key, defaultValue) => ({
+		string: (key, defaultValue, meta = {}) => ({
 			key,
 			group,
 			type: "string",
 			default: defaultValue,
+			...meta,
 			parse: (raw) => stringCodec.parse(raw) ?? (defaultValue === "" ? "" : defaultValue.trim()),
 			// A setting whose default is empty must accept "" as a real value (e.g. hwaccelDevice);
 			// every other string setting still rejects an empty input.

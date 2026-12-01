@@ -244,6 +244,31 @@ describe("systemSettingsService export and import", () => {
 	});
 });
 
+describe("systemSettingsService secret redaction", () => {
+	// The stored form is the encrypted payload the webhook service writes, never the plaintext.
+	const CIPHERTEXT = "v1.AAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA";
+
+	test("publishes the webhook signing secret as a marker while the stored row keeps the ciphertext", async () => {
+		const grouped = await systemSettingsService.updateSettings({ "notifications.webhookSecretEncrypted": CIPHERTEXT });
+
+		expect(grouped.system.find((item) => item.key === "notifications.webhookSecretEncrypted")).toMatchObject({
+			value: "[REDACTED]",
+			isCustom: true,
+		});
+		expect(await systemSettingsRepository.list()).toEqual([
+			expect.objectContaining({ key: "notifications.webhookSecretEncrypted", value: CIPHERTEXT }),
+		]);
+	});
+
+	test("exports the webhook signing secret as a marker", async () => {
+		await systemSettingsService.updateSettings({ "notifications.webhookSecretEncrypted": CIPHERTEXT });
+
+		const exported = await systemSettingsService.exportSettings();
+
+		expect(exported.settings["notifications.webhookSecretEncrypted"]).toBe("[REDACTED]");
+	});
+});
+
 describe("systemSettingsService change tracking", () => {
 	test("saving records the administrator on each value and tells the other admin sessions which keys changed", async () => {
 		const broadcast = stubMethod(realtimeService, "broadcastToAdmins", () => undefined);

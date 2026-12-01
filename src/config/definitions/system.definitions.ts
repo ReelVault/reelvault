@@ -72,7 +72,7 @@ export const SYSTEM_SETTINGS_DEFINITIONS = defineSettings(
 	creator.number("system.database.backupRetentionCount", 1, 100, 7),
 	creator.boolean("system.database.backupUploadEnabled", false),
 	// Offsite backup targets as JSON; the backup-targets service owns validation and secret redaction.
-	creator.string("system.database.backupTargets", "[]"),
+	creator.string("system.database.backupTargets", "[]", { redaction: "structured" }),
 
 	// Default look-back for the admin analytics dashboard when no explicit range
 	// is requested (the "all" view).

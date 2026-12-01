@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test";
+import { SystemSettingsCreator } from "@/config/system-settings.utils";
 import { DomainError } from "@/utils/domain.errors";
-import { BACKUP_TARGETS_SETTING_KEY, parseBackupTargets, redactSettingValue } from "./backup-targets.validator";
+import {
+	BACKUP_TARGETS_SETTING_KEY,
+	parseBackupTargets,
+	redactSettingValue,
+	redactSettingValueForDefinition,
+} from "./backup-targets.validator";
 
 const S3_JSON = JSON.stringify([
 	{
@@ -79,4 +85,20 @@ test("publishes an empty target list for a settings value that cannot be validat
 
 test("leaves unrelated settings untouched", () => {
 	expect(redactSettingValue("system.database.backupRetentionCount", "7")).toBe("7");
+});
+
+test("does not parse a JSON document under a setting that is not marked structured", () => {
+	expect(redactSettingValue("system.announcement", '{"secret":"super-secret-key"}')).toBe('{"secret":"super-secret-key"}');
+});
+
+test("redacts a setting whose definition is marked secret", () => {
+	const secretDefinition = SystemSettingsCreator("system").string("test.futureSecret", "", { redaction: "secret" });
+
+	expect(redactSettingValueForDefinition(secretDefinition, "hunter2")).toBe("[REDACTED]");
+	expect(redactSettingValueForDefinition(secretDefinition, "")).toBe("");
+});
+
+test("redacts the webhook signing secret in a generic settings view", () => {
+	expect(redactSettingValue("notifications.webhookSecretEncrypted", "whsec_s3cr3t")).toBe("[REDACTED]");
+	expect(redactSettingValue("notifications.webhookSecretEncrypted", "")).toBe("");
 });

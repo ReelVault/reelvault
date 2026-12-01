@@ -41,5 +41,6 @@ export const NOTIFICATIONS_SETTINGS_DEFINITIONS = defineSettings(
 	// secret is stored encrypted and is never returned by a settings read.
 	creator.string("notifications.webhookUrl", ""),
 	creator.string("notifications.webhookTypes", ""),
-	creator.string("notifications.webhookSecretEncrypted", ""),
+	// Marked secret: every reads/export/audit view publishes a marker, never the ciphertext.
+	creator.string("notifications.webhookSecretEncrypted", "", { redaction: "secret" }),
 );

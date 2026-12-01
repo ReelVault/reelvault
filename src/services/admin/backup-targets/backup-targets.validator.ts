@@ -1,6 +1,8 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
+import { isSystemSettingKey, SYSTEM_SETTINGS } from "@/config/system-settings.definitions";
+import type { SettingDefinition } from "@/config/system-settings.types";
 import { DomainError } from "@/utils/domain.errors";
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/type.utils";
 import type { BackupTarget, RedactedBackupTarget } from "./backup-targets.types";
@@ -9,6 +11,9 @@ import type { BackupTarget, RedactedBackupTarget } from "./backup-targets.types"
 export const BACKUP_TARGETS_SETTING_KEY = "system.database.backupTargets";
 export const BACKUP_TARGETS_DEFAULT_VALUE = "[]";
 export const REDACTED_SECRET = "***";
+
+/** A fully secret setting publishes this marker instead of its value. */
+const REDACTED_VALUE = "[REDACTED]";
 
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const DEFAULT_RETENTION_COUNT = 7;
@@ -149,18 +154,28 @@ export function redactBackupTarget(target: BackupTarget): RedactedBackupTarget {
 }
 
 /**
- * Redacts one setting for any generic settings view or audit snapshot. An
- * unparsable document is published as the empty default rather than echoed.
+ * Redacts one value according to its definition's `redaction` metadata. An
+ * unmarked definition publishes the value unchanged; a `structured` value is
+ * the offsite backup-target document, whose validator masks its own secrets.
+ * Takes the definition so the decision does not depend on the key registry.
  */
-export function redactSettingValue(key: string, value: unknown): unknown {
-	if (key === "notifications.webhookSecretEncrypted") {
-		return typeof value === "string" && value.length > 0 ? "[REDACTED]" : value;
-	}
-	if (key !== BACKUP_TARGETS_SETTING_KEY || typeof value !== "string") return value;
+export function redactSettingValueForDefinition(definition: Pick<SettingDefinition, "redaction">, value: unknown): unknown {
+	if (definition.redaction === "secret") return typeof value === "string" && value.length > 0 ? REDACTED_VALUE : value;
+	if (definition.redaction !== "structured" || typeof value !== "string") return value;
 
 	try {
 		return JSON.stringify(parseBackupTargets(value).map((target) => redactBackupTarget(target)));
 	} catch {
 		return BACKUP_TARGETS_DEFAULT_VALUE;
 	}
+}
+
+/**
+ * Redacts one setting for any generic settings view or audit snapshot. An
+ * unparsable document is published as the empty default rather than echoed.
+ */
+export function redactSettingValue(key: string, value: unknown): unknown {
+	if (!isSystemSettingKey(key)) return value;
+
+	return redactSettingValueForDefinition(SYSTEM_SETTINGS[key], value);
 }
