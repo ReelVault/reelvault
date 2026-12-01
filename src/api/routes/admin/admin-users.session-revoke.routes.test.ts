@@ -1,0 +1,103 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { Elysia } from "elysia";
+import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
+import { auth } from "@/integrations/better-auth/better-auth.config";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { insertSessions, insertUsers, selectSessions } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { adminUsersRoutes } from "./admin-users.routes";
+
+const ADMIN_HEADERS = { authorization: "Bearer admin", "content-type": "application/json" };
+const db = useTestDatabase();
+const app = new Elysia({ prefix: "/admin" }).use(domainErrorsMiddleware).use(adminUsersRoutes);
+const stubs: MethodStub[] = [];
+
+function post(body: unknown): Request {
+	return new Request("http://localhost/admin/users/sessions/revoke", {
+		method: "POST",
+		headers: ADMIN_HEADERS,
+		body: JSON.stringify(body),
+	});
+}
+
+beforeEach(async () => {
+	await db.client().insert(schema.users).values({
+		id: "revoke-admin",
+		name: "revoke-admin",
+		email: "revoke-admin@example.com",
+		emailVerified: true,
+		role: "admin",
+	});
+	stubs.push(
+		stubMethod(auth.api, "getSession", async () => ({
+			user: {
+				id: "revoke-admin",
+				name: "revoke-admin",
+				email: "revoke-admin@example.com",
+				emailVerified: true,
+				role: "admin" as const,
+				banned: false,
+				createdAt: new Date(),
+				updatedAt: new Date(),
+			},
+			session: { id: "session-revoke-admin" },
+		})),
+	);
+	await insertSessions(db.client(), {
+		id: "admin-session",
+		userId: "revoke-admin",
+		token: "admin-token",
+		expiresAt: new Date("2027-01-01T00:00:00Z"),
+	});
+});
+
+afterEach(() => {
+	for (const stub of stubs.splice(0).toReversed()) stub.restore();
+});
+
+test("a scoped revocation preview matches users by role and revokes nothing", async () => {
+	await insertUsers(db.client(), [
+		{ id: "user-1", name: "One", email: "one@example.com", emailVerified: true },
+		{ id: "user-2", name: "Two", email: "two@example.com", emailVerified: true },
+	]);
+	await insertSessions(db.client(), [
+		{ id: "session-1", userId: "user-1", token: "token-1", expiresAt: new Date("2027-01-01T00:00:00Z") },
+		{ id: "session-2", userId: "user-2", token: "token-2", expiresAt: new Date("2027-01-01T00:00:00Z") },
+	]);
+
+	const response = await app.handle(post({ role: "user", dryRun: true }));
+
+	expect(response.status).toBe(200);
+	const body = await response.json();
+	expect(body).toMatchObject({ matched: 2, affected: 2 });
+	expect(body.results.map((result: { id: string; status: string }) => [result.id, result.status]).toSorted()).toEqual([
+		["user-1", "would_revoke"],
+		["user-2", "would_revoke"],
+	]);
+	expect((await selectSessions(db.client())).map((session) => session.id).toSorted()).toEqual(["admin-session", "session-1", "session-2"]);
+});
+
+test("the acting administrator is excluded even when explicitly listed", async () => {
+	const response = await app.handle(post({ userIds: ["revoke-admin"], excludeSelf: true }));
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({
+		matched: 1,
+		affected: 0,
+		results: [{ id: "revoke-admin", status: "skipped", errorCode: "admin.session_revoke.self_excluded" }],
+	});
+	expect((await selectSessions(db.client())).map((session) => session.id)).toEqual(["admin-session"]);
+});
+
+test("the last administrator keeps their session when self-exclusion is turned off", async () => {
+	const response = await app.handle(post({ userIds: ["revoke-admin"], excludeSelf: false }));
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({
+		matched: 1,
+		affected: 0,
+		results: [{ id: "revoke-admin", status: "skipped", errorCode: "admin.last_admin_protected" }],
+	});
+	expect((await selectSessions(db.client())).map((session) => session.id)).toEqual(["admin-session"]);
+});

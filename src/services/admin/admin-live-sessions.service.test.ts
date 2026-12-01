@@ -30,6 +30,7 @@ describe("AdminLiveSessionsService.terminateSessions", () => {
 		expect(result).toEqual({
 			terminated: 2,
 			failed: 1,
+			dryRun: false,
 			results: [
 				{ sessionId: "s-1", success: true },
 				{ sessionId: "s-2", success: false, errorCode: "stream.session_busy" },

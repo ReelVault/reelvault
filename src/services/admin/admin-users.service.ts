@@ -133,20 +133,6 @@ class AdminUsersService {
 		});
 	}
 
-	/** Ends every session of the listed users at once. */
-	async revokeSessionsForUsers(userIds: string[], context?: AdminAuditContext) {
-		return await runSafely(this, "revokeSessionsForUsers", async () => {
-			const revokedSessions = await revokeUserSessions(userIds);
-
-			recordAuditSafe(
-				{ action: "delete", resourceType: "user_session", resourceId: "bulk", after: { userIds, revokedSessions }, context },
-				this.logger,
-			);
-
-			return { revokedSessions };
-		});
-	}
-
 	async getById(userId: string, viewer?: ActionViewer): Promise<AdminUser> {
 		return await runSafely(this, "getById", async () => {
 			const user = await usersRepository.findById(userId);

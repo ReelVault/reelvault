@@ -1,0 +1,57 @@
+import { afterEach, expect, test } from "bun:test";
+import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
+import { insertAdminAuditLogs, insertUsers, selectAdminAuditLogs } from "../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { revokeSessionsForAdministration } from "./admin-user-sessions.service";
+
+const { client } = useTestDatabase();
+const context = { headers: new Headers(), actorUserId: "actor-admin" };
+
+afterEach(() => {
+	invalidateSessionCache();
+});
+
+test("refuses more than one hundred explicit targets", async () => {
+	const userIds = Array.from({ length: 101 }, (_, index) => `user-${index}`);
+
+	await expect(revokeSessionsForAdministration({ userIds }, context)).rejects.toMatchObject({
+		category: "validation",
+		code: "admin.session_revoke.too_many_targets",
+	});
+});
+
+test("the banned scope previews only blocked accounts", async () => {
+	await insertUsers(client(), [
+		{ id: "blocked-1", name: "Blocked", email: "blocked@example.com", emailVerified: true, banned: true },
+		{ id: "active-1", name: "Active", email: "active@example.com", emailVerified: true },
+	]);
+
+	const result = await revokeSessionsForAdministration({ banned: true, dryRun: true }, context);
+
+	expect(result).toEqual({ matched: 1, affected: 1, results: [{ id: "blocked-1", status: "would_revoke" }] });
+});
+
+test("a dry run writes no audit entry while a real revocation does", async () => {
+	await insertUsers(client(), [
+		{ id: "actor-admin", name: "Actor", email: "actor@example.com", emailVerified: true, role: "admin" },
+		{ id: "target-1", name: "Target", email: "target@example.com", emailVerified: true },
+	]);
+	await insertAdminAuditLogs(client(), {
+		id: "existing-audit",
+		action: "create",
+		resourceType: "probe",
+		resourceId: "probe-1",
+		summary: "seeded for the test",
+	});
+
+	await revokeSessionsForAdministration({ userIds: ["target-1"], dryRun: true }, context);
+	expect((await selectAdminAuditLogs(client())).map((entry) => entry.id)).toEqual(["existing-audit"]);
+
+	const revoked = await revokeSessionsForAdministration({ userIds: ["target-1"] }, context);
+	expect(revoked).toEqual({ matched: 1, affected: 1, results: [{ id: "target-1", status: "revoked" }] });
+	// Audits are detached writes; let the fire-and-forget insert settle before reading it back.
+	await new Promise<void>((resolve) => {
+		setTimeout(resolve, 0);
+	});
+	expect((await selectAdminAuditLogs(client())).map((entry) => entry.resourceType).toSorted()).toEqual(["probe", "user_session"]);
+});

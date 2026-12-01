@@ -9,7 +9,6 @@ import {
 	AdminFilesystemBrowseSchema,
 	AdminResourcesResponseSchema,
 	AdminStatsSchema,
-	ImageCachePurgeResultSchema,
 	MetadataProviderConfigurationSchema,
 	OperationQueuedResponseSchema,
 	PaginatedResponseSchema,
@@ -63,6 +62,14 @@ const ResourceHistoryHours = t.Optional(ClampedNumeric(1, RESOURCE_HISTORY_MAX_H
 /** Set on a stats response served from the stale snapshot while it revalidates. */
 const STATS_STALE_HEADER = "X-Admin-Stats-Stale";
 
+/** Preview counts and, for a dry run, the cache paths that would be unlinked (capped in the service). */
+const ImageCachePurgePreviewSchema = t.Object({
+	dryRun: t.Boolean(),
+	files: t.Integer({ minimum: 0 }),
+	bytes: t.Integer({ minimum: 0 }),
+	paths: t.Optional(t.Array(t.String())),
+});
+
 export const adminSystemRoutes = adminShell({ tags: ["Admin"] })
 	.model({
 		"admin.refreshMetadata": RefreshMetadataSchema,
@@ -103,14 +110,20 @@ export const adminSystemRoutes = adminShell({ tags: ["Admin"] })
 				"Retrieve server cache statistics: disk usage of transcode, image, and subtitle caches plus in-memory cache entry counts and hit rates.",
 		},
 	})
-	.post("/image-cache/purge", async () => await adminService.purgeImageCache(), {
-		rateLimit: routeLimit("admin-image-cache-purge", 10),
-		response: { ...ROUTE_ERRORS.ADMIN, 200: ImageCachePurgeResultSchema },
-		detail: {
-			description:
-				"Delete the optimized image copies. Originals are kept; each copy is rebuilt when it is requested again. Returns the files and bytes removed.",
+	.post(
+		"/image-cache/purge",
+		async ({ body, user, request }) =>
+			await adminService.purgeImageCache({ dryRun: body?.dryRun ?? true }, actorContext({ user, request })),
+		{
+			rateLimit: routeLimit("admin-image-cache-purge", 10),
+			body: t.Optional(t.Object({ dryRun: t.Optional(t.Boolean()) })),
+			response: { ...ROUTE_ERRORS.ADMIN, 200: ImageCachePurgePreviewSchema },
+			detail: {
+				description:
+					"Preview or delete the optimized image copies. Originals are kept; a deleted copy is rebuilt on its next request. Defaults to a dry run that removes nothing; pass dryRun: false to actually delete. The preview lists up to 100 cache paths.",
+			},
 		},
-	})
+	)
 	.get("/dashboard", async () => await adminService.dashboard(), {
 		response: {
 			200: t.Object({

@@ -15,6 +15,7 @@ import {
 	selectUsers,
 } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { revokeSessionsForAdministration } from "./admin-user-sessions.service";
 import { adminUsersService } from "./admin-users.service";
 
 const { client } = useTestDatabase();
@@ -463,9 +464,9 @@ describe("admin user sessions", () => {
 			{ id: "session-3", userId: "blocked-1", token: "token-3", expiresAt: new Date("2027-01-03T00:00:00Z") },
 		]);
 
-		const result = await adminUsersService.revokeSessionsForUsers(["user-1"], { headers: new Headers() });
+		const result = await revokeSessionsForAdministration({ userIds: ["user-1"] }, { headers: new Headers() });
 
-		expect(result).toEqual({ revokedSessions: 2 });
+		expect(result).toEqual({ matched: 1, affected: 1, results: [{ id: "user-1", status: "revoked" }] });
 		expect((await selectSessions(client())).map((session) => session.id)).toEqual(["session-3"]);
 	});
 });

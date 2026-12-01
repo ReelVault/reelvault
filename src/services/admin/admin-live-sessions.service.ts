@@ -178,10 +178,24 @@ class AdminLiveSessionsService {
 		return { canSafelyUpdate, warning };
 	}
 
-	/** Terminates each session on its own, so one failure does not stop the others; the outcome is audited with the reason. */
-	async terminateSessions(body: BulkTerminateSessions, context?: AdminAuditContext): Promise<BulkTerminateSessionsResult> {
+	/**
+	 * Terminates each session on its own, so one failure does not stop the others;
+	 * the outcome is audited with the reason. A dry run only inspects the live
+	 * session registry — it never releases a stream or emits playback events.
+	 */
+	async terminateSessions(
+		body: BulkTerminateSessions & { dryRun?: boolean | undefined },
+		context?: AdminAuditContext,
+	): Promise<BulkTerminateSessionsResult & { dryRun: boolean; wouldTerminate?: number }> {
+		const dryRun = body.dryRun === true;
 		const results: BulkTerminateSessionsResult["results"] = [];
 		for (const sessionId of unique(body.sessionIds)) {
+			if (dryRun) {
+				const known = Boolean(streamingManager.getSessionAccess(sessionId) ?? streamingManager.getTerminatedSession(sessionId));
+				results.push(known ? { sessionId, success: true } : { sessionId, success: false, errorCode: "stream.session_not_found" });
+				continue;
+			}
+
 			try {
 				await this.terminateSession(sessionId, body.reason);
 				results.push({ sessionId, success: true });
@@ -192,18 +206,21 @@ class AdminLiveSessionsService {
 
 		const terminated = results.filter((result) => result.success).length;
 		const failed = results.length - terminated;
-		recordAuditSafe(
-			{
-				action: "delete",
-				resourceType: "stream_session",
-				summary: body.reason ?? "admin.terminated",
-				after: { sessionIds: body.sessionIds, reason: body.reason, terminated, failed },
-				context,
-			},
-			this.logger,
-		);
+		// A dry run changes nothing, so there is no outcome to put on record.
+		if (!dryRun) {
+			recordAuditSafe(
+				{
+					action: "delete",
+					resourceType: "stream_session",
+					summary: body.reason ?? "admin.terminated",
+					after: { sessionIds: body.sessionIds, reason: body.reason, terminated, failed },
+					context,
+				},
+				this.logger,
+			);
+		}
 
-		return { terminated, failed, results };
+		return { terminated, failed, results, dryRun, ...(dryRun ? { wouldTerminate: terminated } : {}) };
 	}
 
 	/** The FFmpeg logs of a live or recently ended session as one zip, with a timeline of its runs. */

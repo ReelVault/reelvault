@@ -55,7 +55,17 @@ import {
 import { getPluginUiSettings, resetPluginUiSettings, updatePluginUiSettings } from "@/services/admin/plugins/plugin-ui.service";
 import { getPermissions } from "@/services/auth/permission.service";
 import { pluginAdminService } from "@/services/plugins/plugin-admin.service";
+import { DomainError } from "@/utils/domain.errors";
 import { adminShell } from "./admin-shell.routes";
+
+/** A preview needs no options; a real uninstall must echo the plugin id back. */
+const UninstallPluginBodySchema = t.Optional(t.Object({ dryRun: t.Optional(t.Boolean()), confirm: t.Optional(t.String()) }));
+const UninstallPluginPreviewSchema = t.Object({
+	pluginId: t.String(),
+	dryRun: t.Literal(true),
+	directories: t.Array(t.String()),
+	dataKeys: t.Array(t.String()),
+});
 
 export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 	.model({
@@ -420,13 +430,29 @@ export const adminPluginRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.post(
 		"/plugins/:pluginId/uninstall",
-		async ({ params, user, request }) => await adminPluginCatalogService.uninstall(params.pluginId, actorContext({ user, request })),
+		async ({ params, body, user, request }) => {
+			if (body?.dryRun === true) return await adminPluginCatalogService.previewUninstall(params.pluginId);
+
+			if (body?.confirm !== params.pluginId) {
+				throw new DomainError("validation", "Uninstall must be confirmed with the plugin id", {
+					code: "admin.plugin.uninstall_confirmation_required",
+					params: { pluginId: params.pluginId },
+				});
+			}
+
+			return await adminPluginCatalogService.uninstall(params.pluginId, actorContext({ user, request }));
+		},
 		{
 			params: PluginIdParams,
 			rateLimit: routeLimit("admin-plugin-uninstall", 10),
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "success.response" },
+			body: UninstallPluginBodySchema,
+			response: {
+				...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND,
+				200: t.Union([UninstallPluginPreviewSchema, t.Object({ success: t.Literal(true) })]),
+			},
 			detail: {
-				description: "Uninstall an installer-managed plugin: unload it, remove its directory, lockfile entry and stored data.",
+				description:
+					"Uninstall an installer-managed plugin: unload it, remove its directory, lockfile entry and stored data. Pass dryRun: true to list the directories and data keys that would be removed; the real action requires confirm to equal the plugin id.",
 			},
 		},
 	);

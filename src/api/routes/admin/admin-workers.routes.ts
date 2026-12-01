@@ -37,10 +37,19 @@ const AdminWorkerJobSchema = t.Object({
 	failure: t.Optional(t.Unknown()),
 });
 
-/** Shared body for the three cancel endpoints. */
+/** Shared body for the single-worker cancel endpoint. */
 function toCancelPendingResponse(count: number) {
 	return { success: true as const, cancelledCount: count };
 }
+
+/** Both cancel-all endpoints accept the same opt-in dry run. */
+const CancelAllBodySchema = t.Optional(t.Object({ dryRun: t.Optional(t.Boolean()) }));
+const CancelAllResponseSchema = t.Object({
+	success: t.Literal(true),
+	dryRun: t.Boolean(),
+	cancelledCount: t.Integer({ minimum: 0 }),
+	byWorker: t.Optional(t.Array(t.Object({ workerId: t.String(), count: t.Integer({ minimum: 0 }) }))),
+});
 
 export const adminWorkersRoutes = adminShell({ tags: ["Admin"] })
 	.model({
@@ -143,15 +152,25 @@ export const adminWorkersRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.post(
 		"/workers/cancel-all",
-		async ({ user, request }) => {
+		async ({ body, user, request }) => {
+			if (body?.dryRun === true) {
+				const { count, byWorker } = await adminWorkerOperationsService.previewCancelPendingItems();
+
+				return { success: true as const, dryRun: true, cancelledCount: count, byWorker };
+			}
+
 			const { count } = await adminWorkerOperationsService.cancelPendingItems(undefined, actorContext({ user, request }));
 
-			return toCancelPendingResponse(count);
+			return { success: true as const, dryRun: false, cancelledCount: count };
 		},
 		{
 			rateLimit: routeLimit("admin-workers-cancel-all", 10),
-			response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.cancelPendingResponse" },
-			detail: { description: "Cancel all pending items across all worker queues." },
+			body: CancelAllBodySchema,
+			response: { ...ROUTE_ERRORS.ADMIN, 200: CancelAllResponseSchema },
+			detail: {
+				description:
+					"Cancel all pending items across all worker queues. With dryRun: true nothing is cancelled and the response counts pending jobs per worker.",
+			},
 		},
 	)
 	.post(
@@ -211,15 +230,25 @@ export const adminWorkersRoutes = adminShell({ tags: ["Admin"] })
 	})
 	.post(
 		"/workers/operations/cancel-all",
-		async ({ user, request }) => {
+		async ({ body, user, request }) => {
+			if (body?.dryRun === true) {
+				const { count } = await adminWorkerOperationsService.previewCancelAllOperations();
+
+				return { success: true as const, dryRun: true, cancelledCount: count };
+			}
+
 			const { count } = await adminWorkerOperationsService.cancelAllOperations(actorContext({ user, request }));
 
-			return toCancelPendingResponse(count);
+			return { success: true as const, dryRun: false, cancelledCount: count };
 		},
 		{
 			rateLimit: routeLimit("admin-workers-operations-cancel-all", 10),
-			response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.cancelPendingResponse" },
-			detail: { description: "Cancel all active worker operations and their underlying jobs." },
+			body: CancelAllBodySchema,
+			response: { ...ROUTE_ERRORS.ADMIN, 200: CancelAllResponseSchema },
+			detail: {
+				description:
+					"Cancel all active worker operations and their underlying jobs. With dryRun: true nothing is cancelled and the response counts the active operations.",
+			},
 		},
 	)
 	.post(

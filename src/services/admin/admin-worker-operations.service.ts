@@ -205,6 +205,24 @@ export const adminWorkerOperationsService = {
 		return { success: true, resumed: result.resumed };
 	},
 
+	/** Read-only preview: `waiting` is the pending-job count of each registered worker. */
+	async previewCancelPendingItems(workerId?: string): Promise<{ count: number; byWorker: Array<{ workerId: string; count: number }> }> {
+		const summaries = await adminWorkerOperationsService.getWorkerSummaries();
+		const byWorker = summaries
+			.filter((summary) => !workerId || summary.id === workerId)
+			.map((summary) => ({ workerId: summary.id, count: summary.stats.waiting }))
+			.filter((entry) => entry.count > 0);
+
+		return { count: byWorker.reduce((sum, entry) => sum + entry.count, 0), byWorker };
+	},
+
+	/** Read-only preview of the active operations a cancel-all would stop. */
+	async previewCancelAllOperations(): Promise<{ count: number }> {
+		const page = await workerService.listOperations({ status: "active", limit: 1 });
+
+		return { count: page.total };
+	},
+
 	async cancelAllOperations(context?: AdminAuditContext): Promise<{ count: number }> {
 		const count = await workerService.cancelAllOperations();
 		recordAuditSafe(

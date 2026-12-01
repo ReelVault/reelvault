@@ -1,13 +1,21 @@
+import { readdir } from "node:fs/promises";
+import { join } from "node:path";
 import type { AdminCacheStats, AdminDashboardViewResponse, AdminStats, Permission } from "@reelvault/sdk/common";
 import { MINUTE } from "@/config/server/server.constants";
-import { imageMaintenanceService, type PurgeOptimizedCacheResult } from "@/modules/images/image-maintenance.service";
+import { systemResourcesService } from "@/config/system-resources.service";
+import { getOptimizedImageCacheDir } from "@/modules/images/image-cache-key.utils";
+import { imageMaintenanceService } from "@/modules/images/image-maintenance.service";
 import { pluginAdminService } from "@/services/plugins/plugin-admin.service";
+import { directoryExists } from "@/utils/directory.utils";
+import { getFileStats } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { MemoryCache } from "@/utils/memory.cache";
 import { cacheRegistrySnapshot } from "@/utils/memory-cache/cache-registry.registry";
-import { detachCatching } from "@/utils/promise.utils";
+import { detachCatching, mapConcurrent } from "@/utils/promise.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
+import { recordAuditSafe } from "./admin-audit.service";
 import { resourceSettings } from "./admin-resources.service";
+import type { AdminAuditContext } from "./audit-context.types";
 import { dashboardView } from "./dashboard/dashboard.service";
 import { computeStats, measureDiskCaches } from "./dashboard/stats.service";
 import { getMetadataProviderConfigurations } from "./metadata-providers/metadata-providers.service";
@@ -18,6 +26,37 @@ import { systemSettingsService } from "./system-settings.service";
 // re-run the aggregate for nothing.
 const STATS_CACHE_TTL_MS = 30_000;
 const DISK_STATS_CACHE_TTL_MS = MINUTE;
+/** A preview lists at most this many cache paths, so a large cache stays a small response. */
+const IMAGE_CACHE_PREVIEW_PATH_LIMIT = 100;
+
+interface ImageCachePurgeResult {
+	dryRun: boolean;
+	files: number;
+	bytes: number;
+	paths?: string[];
+}
+
+/** Enumerates the optimized copies without unlinking them, using the same directory as the real purge. */
+async function previewOptimizedImageCache(): Promise<{ files: number; bytes: number; paths: string[] }> {
+	const cacheDir = getOptimizedImageCacheDir();
+	let names: string[] = [];
+	if (await directoryExists(cacheDir)) names = await readdir(cacheDir);
+	const ioConcurrency = systemResourcesService.getIoConcurrency();
+	const entries = (
+		await mapConcurrent(names, ioConcurrency, async (name) => {
+			const path = join(cacheDir, name);
+			const stats = await getFileStats(path);
+
+			return stats?.isFile() ? { path, size: stats.size } : null;
+		})
+	).filter((entry): entry is { path: string; size: number } => entry !== null);
+
+	return {
+		files: entries.length,
+		bytes: entries.reduce((sum, entry) => sum + entry.size, 0),
+		paths: entries.slice(0, IMAGE_CACHE_PREVIEW_PATH_LIMIT).map((entry) => entry.path),
+	};
+}
 
 class AdminService {
 	readonly serviceName = "AdminService";
@@ -105,13 +144,29 @@ class AdminService {
 		return { timestamp: new Date().toISOString(), disk, memory: cacheRegistrySnapshot() };
 	}
 
-	/** Deletes the optimized image copies; the disk stats are measured again on the next read. */
-	async purgeImageCache(): Promise<PurgeOptimizedCacheResult> {
+	/**
+	 * Deletes the optimized image copies unless `dryRun` is set. A preview counts
+	 * the same files the purge would unlink and leaves every one of them in place.
+	 */
+	async purgeImageCache(options: { dryRun?: boolean } = {}, context?: AdminAuditContext): Promise<ImageCachePurgeResult> {
 		return await runSafely(this, "purgeImageCache", async () => {
+			if (options.dryRun === true) return { dryRun: true, ...(await previewOptimizedImageCache()) };
+
 			const result = await imageMaintenanceService.purgeOptimizedCache();
 			this.diskStatsCache.clear();
+			const preview = { dryRun: false as const, files: result.removedFiles, bytes: result.freedBytes };
+			recordAuditSafe(
+				{
+					action: "delete",
+					resourceType: "image_cache",
+					resourceId: "optimized",
+					after: { files: preview.files, bytes: preview.bytes },
+					context,
+				},
+				this.logger,
+			);
 
-			return result;
+			return preview;
 		});
 	}
 

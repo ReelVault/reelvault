@@ -9,8 +9,6 @@ import {
 	PaginatedResponseSchema,
 	ProfilePreferencesSchema,
 	ProjectedResponseSchema,
-	RevokeUsersSessionsResultSchema,
-	RevokeUsersSessionsSchema,
 	SuccessResponseSchema,
 	UpdateProfilePreferencesSchema,
 } from "@reelvault/sdk/common";
@@ -19,9 +17,32 @@ import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { UserIdParams, UserProfileIdParams, UserSessionParams } from "@/api/schemas/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
+import { revokeSessionsForAdministration } from "@/services/admin/admin-user-sessions.service";
 import { adminUsersService } from "@/services/admin/admin-users.service";
 import { actionViewer } from "@/services/auth/admin-actions.service";
 import { adminShell } from "./admin-shell.routes";
+
+/** Explicit ids and/or a scope; the server resolves both and applies the safety guards. */
+const RevokeSessionsWithScopeSchema = t.Object({
+	userIds: t.Optional(t.Array(t.String({ minLength: 1, maxLength: 64 }), { minItems: 1, maxItems: 100 })),
+	role: t.Optional(t.Union([t.Literal("admin"), t.Literal("user")])),
+	banned: t.Optional(t.Boolean()),
+	inactiveDays: t.Optional(t.Integer({ minimum: 1, maximum: 3650 })),
+	excludeSelf: t.Optional(t.Boolean()),
+	dryRun: t.Optional(t.Boolean()),
+});
+
+const RevokeSessionsPreviewResultSchema = t.Object({
+	matched: t.Integer({ minimum: 0 }),
+	affected: t.Integer({ minimum: 0 }),
+	results: t.Array(
+		t.Object({
+			id: t.String(),
+			status: t.Union([t.Literal("revoked"), t.Literal("would_revoke"), t.Literal("skipped")]),
+			errorCode: t.Optional(t.String()),
+		}),
+	),
+});
 
 export const adminUsersRoutes = adminShell({ tags: ["Admin"] })
 	.model({
@@ -92,13 +113,14 @@ export const adminUsersRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.post(
 		"/users/sessions/revoke",
-		async ({ body, user, request }) => await adminUsersService.revokeSessionsForUsers(body.userIds, actorContext({ user, request })),
+		async ({ body, user, request }) => await revokeSessionsForAdministration(body, actorContext({ user, request })),
 		{
-			body: RevokeUsersSessionsSchema,
+			body: RevokeSessionsWithScopeSchema,
 			rateLimit: routeLimit("admin-user-sessions-revoke", 10),
-			response: { ...ROUTE_ERRORS.ADMIN, 200: RevokeUsersSessionsResultSchema },
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: RevokeSessionsPreviewResultSchema },
 			detail: {
-				description: "End every session of several users at once (up to 100 users). The change is audited.",
+				description:
+					"End the sessions of up to 100 users, selected explicitly or by role, block state and inactivity. The acting administrator and the last remaining admin are never revoked. With dryRun: true nothing is revoked and the response reports what would be affected; real revocations are audited.",
 			},
 		},
 	)

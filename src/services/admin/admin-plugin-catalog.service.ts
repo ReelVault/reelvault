@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type {
 	InstallCatalogPluginResponse,
 	PluginCatalogResult,
@@ -5,11 +6,18 @@ import type {
 	PluginValidationResult,
 	UpdatePluginRepositoryBody,
 } from "@reelvault/sdk/common";
+import { serverConfig } from "@/config/server/server.config";
+import { pluginStorageService } from "@/plugins/capabilities/plugin.storage";
 import { pluginCatalogService } from "@/plugins/catalog/plugin-catalog.service";
+import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
+import { pluginBlobData } from "@/services/plugins/plugin-data.service";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { recordAuditSafe } from "./admin-audit.service";
 import type { AdminAuditContext } from "./audit-context.types";
+
+/** Bound the blob-key enumeration in the preview; the storage service applies its own cap. */
+const UNINSTALL_PREVIEW_BLOB_LIMIT = 1000;
 
 export const adminPluginCatalogService = {
 	logger: createLogger("AdminPluginCatalog"),
@@ -143,7 +151,32 @@ export const adminPluginCatalogService = {
 		return await pluginCatalogService.validateArchive(file);
 	},
 
-	async uninstall(pluginId: string, context: AdminAuditContext): Promise<{ success: boolean }> {
+	/** Read-only preview of the package directory and stored keys an uninstall would remove. */
+	async previewUninstall(pluginId: string): Promise<{ pluginId: string; dryRun: true; directories: string[]; dataKeys: string[] }> {
+		const records = await pluginManager.getInstalledRecords();
+		const installed =
+			records.some((record) => record.id === pluginId) || pluginManager.getStatus().some((status) => status.id === pluginId);
+		if (!installed)
+			throw new DomainError("not_found", `Plugin is not installed: ${pluginId}`, {
+				code: "plugin.not_installed",
+				params: { plugin: pluginId },
+			});
+
+		const record = records.find((item) => item.id === pluginId);
+		const [storageKeys, blobs] = await Promise.all([
+			pluginStorageService.list(pluginId),
+			pluginBlobData.findByPlugin(pluginId, { limit: UNINSTALL_PREVIEW_BLOB_LIMIT }),
+		]);
+
+		return {
+			pluginId,
+			dryRun: true,
+			directories: [join(serverConfig.paths.plugins, record?.record.directory ?? pluginId)],
+			dataKeys: [...storageKeys.map((key) => `storage:${key}`), ...blobs.map((blob) => `blob:${blob.key}`)],
+		};
+	},
+
+	async uninstall(pluginId: string, context: AdminAuditContext): Promise<{ success: true }> {
 		await pluginCatalogService.uninstallPlugin(pluginId);
 		recordAuditSafe(
 			{
