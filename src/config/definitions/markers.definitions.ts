@@ -13,7 +13,7 @@ export type SegmentMode = (typeof SEGMENT_MODES)[number];
 const SEGMENT_MODE_SETTING_OPTIONS = ["", ...SEGMENT_MODES] as const;
 
 function segmentModeSetting<T extends SegmentType>(type: T) {
-	return creator.enum(`markers.segmentMode.${type}`, [...SEGMENT_MODE_SETTING_OPTIONS], "");
+	return creator.enum(`markers.segmentMode.${type}`, SEGMENT_MODE_SETTING_OPTIONS, "");
 }
 
 /**

@@ -333,6 +333,34 @@ describe("PluginScope accessors", () => {
 		scope.setUiManifest({ name: "UI", version: "1.0.0", entry: "./ui.js" });
 		expect(scope.getUiManifest()?.name).toBe("UI");
 	});
+
+	test("carries the manifest's declared outbound hosts and quotas", () => {
+		expect(scope.getHttpHosts()).toEqual([]);
+		scope.setHttpHosts(["api.example"]);
+		expect(scope.getHttpHosts()).toEqual(["api.example"]);
+
+		expect(scope.getQuotas()).toBeUndefined();
+		scope.setQuotas({ storageBytes: 1024, httpRequestsPerMinute: 60 });
+		expect(scope.getQuotas()).toEqual({ storageBytes: 1024, httpRequestsPerMinute: 60 });
+	});
+
+	test("snapshots the routes, jobs and providers setup registered", () => {
+		scope.addProvider(createProvider("catalog"));
+		scope.addSubtitleProvider(createSubtitleProvider("subtitles"));
+		scope.addJob({ name: "refresh", handler: () => undefined });
+		scope.addHttpRoute({ method: "GET", path: "/items", handler: async () => ({ body: null }) });
+
+		expect(scope.runtimeContributions()).toEqual({
+			routes: [{ method: "GET", path: "/items", access: "user" }],
+			events: [],
+			jobs: ["refresh"],
+			operations: [],
+			providers: [
+				{ id: "catalog", kind: "metadata" },
+				{ id: "subtitles", kind: "subtitle" },
+			],
+		});
+	});
 });
 
 describe("PluginScope service cleanup", () => {

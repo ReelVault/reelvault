@@ -8,11 +8,10 @@ import {
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { CollectionIdParams } from "@/api/schemas/route-params.schema";
-import { actorContext } from "@/api/utils/audit-context.utils";
 import { collectionsService } from "@/services/catalog/collections.service";
 import { adminShell } from "./admin-shell.routes";
 
-export const adminCollectionsRoutes = adminShell({ tags: ["Admin"] })
+export const adminCollectionsRoutes = adminShell()
 	.model({
 		"admin.collection": ProjectedResponseSchema(CollectionWithRelationsSchema),
 		"admin.updateCollection": UpdateCollectionSchema,
@@ -20,8 +19,7 @@ export const adminCollectionsRoutes = adminShell({ tags: ["Admin"] })
 	})
 	.patch(
 		"/collections/:collectionId",
-		async ({ params, body, query, user, request }) =>
-			await collectionsService.update(params.collectionId, body, query, actorContext({ user, request })),
+		async ({ params, body, query, actor }) => await collectionsService.update(params.collectionId, body, query, actor),
 		{
 			rateLimit: routeLimit("admin-collections-update", 30),
 			params: CollectionIdParams,
@@ -33,8 +31,7 @@ export const adminCollectionsRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.put(
 		"/collections/:collectionId/order",
-		async ({ params, body, user, request }) =>
-			await collectionsService.updateManualOrder(params.collectionId, body.metadataIds, actorContext({ user, request })),
+		async ({ params, body, actor }) => await collectionsService.updateManualOrder(params.collectionId, body.metadataIds, actor),
 		{
 			rateLimit: routeLimit("admin-collections-order", 30),
 			params: CollectionIdParams,

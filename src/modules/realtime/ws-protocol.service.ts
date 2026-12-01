@@ -7,7 +7,7 @@ import { profilesRepository } from "@/repositories/profiles.repository";
 import { DomainError } from "@/utils/domain.errors";
 import { InMemoryRateLimiter } from "@/utils/in-memory.limiter";
 import { safeParseJson } from "@/utils/json.utils";
-import { isProfileUnlocked } from "@/utils/profile-unlock.utils";
+import { isProfileLocked } from "@/utils/profile-unlock.utils";
 import { isRecord } from "@/utils/type.utils";
 import { realtimeService } from "./realtime.service";
 import type { RealtimeSocket } from "./realtime.types";
@@ -91,7 +91,7 @@ export const wsProtocol = {
 		// A PIN-protected profile must not be reachable by passing profileId as a
 		// query param: the signed unlock cookie proves the PIN was entered, exactly
 		// like authMiddleware for HTTP requests.
-		if (requested.pin && !isProfileUnlocked(requested, unlockToken, env.BETTER_AUTH_SECRET)) {
+		if (isProfileLocked(requested, unlockToken, env.BETTER_AUTH_SECRET)) {
 			throw new DomainError("forbidden", "Profile is locked", { code: "auth.profile_locked" });
 		}
 	},

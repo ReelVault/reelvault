@@ -6,30 +6,19 @@ import type {
 	ProfilePolicyTemplate,
 	UpdateProfilePolicy,
 } from "@reelvault/sdk/common";
+import { DEFAULT_SEEDED_TEMPLATE_IDS, PROFILE_POLICY_TEMPLATES, RATING_SCALES } from "@/config/profile-policy-templates.config";
 import { serverConfig } from "@/config/server/server.config";
 import { countContentRatings } from "@/repositories/metadata/content-rating.reader";
-import { type ProfilePolicyRow, profilePoliciesRepository } from "@/repositories/profile-policies.repository";
+import { profilePoliciesRepository } from "@/repositories/profile-policies.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
-import { DEFAULT_SEEDED_TEMPLATE_IDS, PROFILE_POLICY_TEMPLATES, RATING_SCALES } from "@/services/users/profile-policy.service";
-import { profilePolicyRuleRegistry, toPublicDefinition, toStoredRules } from "@/services/users/profile-policy-rules.registry";
+import { listProfilePolicies, toProfilePolicy } from "@/services/users/profile-policy.service";
+import { profilePolicyRuleRegistry, toPublicDefinition } from "@/services/users/profile-policy-rules.registry";
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 
 const RESOURCE_TYPE = "profile_policy";
-
-function toProfilePolicy(row: ProfilePolicyRow, profileCount: number): ProfilePolicy {
-	return {
-		id: row.id,
-		name: row.name,
-		description: row.description,
-		rules: toStoredRules(row.rules),
-		profileCount,
-		createdAt: row.createdAt.toISOString(),
-		updatedAt: row.updatedAt.toISOString(),
-	};
-}
 
 function normalizeName(name: string): string {
 	const trimmed = name.trim();
@@ -53,11 +42,7 @@ class ProfilePoliciesService {
 	readonly logger = createLogger("ProfilePoliciesService");
 
 	async list(): Promise<ProfilePolicy[]> {
-		return await runSafely(this, "list", async () => {
-			const [rows, counts] = await Promise.all([profilePoliciesRepository.list(), profilePoliciesRepository.countProfilesByPolicy()]);
-
-			return rows.map((row) => toProfilePolicy(row, counts.get(row.id) ?? 0));
-		});
+		return await runSafely(this, "list", async () => await listProfilePolicies());
 	}
 
 	async create(body: CreateProfilePolicy, context?: AdminAuditContext): Promise<ProfilePolicy> {

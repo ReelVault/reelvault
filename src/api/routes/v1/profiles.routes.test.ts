@@ -47,6 +47,34 @@ test("profile preferences endpoint rejects unauthenticated requests", async () =
 	expect(response.status).toBe(401);
 });
 
+test("a signed-in member without admin permissions lists every policy in its wire shape", async () => {
+	await insertProfilePolicies(client(), {
+		id: "policy-kids",
+		name: "Kids",
+		description: "Under 12",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": ["G", "PG"] },
+		createdAt: new Date("2026-01-01T00:00:00.000Z"),
+		updatedAt: new Date("2026-01-02T03:04:05.000Z"),
+	});
+	await client().update(schema.profiles).set({ policyId: "policy-kids" }).where(eq(schema.profiles.id, "profile-1"));
+	signInAsUser1();
+
+	const response = await app.handle(new Request("http://localhost/profiles/policies", { headers: { authorization: "Bearer test" } }));
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual([
+		{
+			id: "policy-kids",
+			name: "Kids",
+			description: "Under 12",
+			rules: { "content.restrictRatings": true, "content.allowedRatings": ["G", "PG"] },
+			profileCount: 1,
+			createdAt: "2026-01-01T00:00:00.000Z",
+			updatedAt: "2026-01-02T03:04:05.000Z",
+		},
+	]);
+});
+
 test("profile preferences store an update and read it back for an authorized profile", async () => {
 	signInAsUser1();
 

@@ -40,6 +40,19 @@ function identity(title: string, year?: number): MediaIdentity {
 	return { title, type: "movie", year };
 }
 
+test("reads a provider id a plugin registered from the file name", () => {
+	expect(extractPathProviderIds(["Show [anilistid-16498]"], ["anilist"])).toEqual({ anilist: "16498" });
+	expect(parseFileName("Show [anilistid-16498] S01E01.mkv", ["anilist"])).toMatchObject({
+		title: "Show",
+		season: 1,
+		episode: 1,
+	});
+});
+
+test("ignores a provider tag until that provider is registered", () => {
+	expect(extractPathProviderIds(["Show [anilistid-16498]"])).toEqual({});
+});
+
 describe("parseFileName", () => {
 	describe("movie names with a year", () => {
 		const cases: Array<[string, string, number | undefined]> = [

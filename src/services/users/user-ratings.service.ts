@@ -13,6 +13,7 @@ import { runSafely } from "@/utils/safe-execute.utils";
 import { isNotNullish } from "@/utils/type.utils";
 
 import { invalidateProfileCaches } from "./cache-invalidation.cache";
+import { assertTitleAllowedForProfile } from "./content-rating.service";
 import { assertMetadataExists } from "./metadata-existence.utils";
 
 /** Buckets the exact 0–10 value onto the profile's 0–2 like scale. */
@@ -39,7 +40,9 @@ export const userRatingsService = {
 		return await runSafely(userRatingsService, "rate", async () => {
 			assertProfileId(profileId);
 
+			// awaits: sequential — the title must exist and be allowed before its rating is stored
 			await assertMetadataExists([body.metadataId]);
+			await assertTitleAllowedForProfile(profileId, body.metadataId);
 
 			const value = body.ratingValue;
 			let rating: number;

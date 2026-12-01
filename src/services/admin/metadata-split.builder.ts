@@ -1,6 +1,5 @@
 // awaits: sequential-file — the plan is fully resolved before the single write transaction starts
-import { PROVIDER_ID_TAG_PATTERN } from "@/modules/recognition/utils/recognition.constants";
-import { extractPathProviderIds } from "@/modules/recognition/utils/recognition.utils";
+import { extractPathProviderIds, stripKnownProviderIdTags } from "@/modules/recognition/utils/recognition.utils";
 import {
 	countHistoryByMediaFiles,
 	countProgressByMediaFiles,
@@ -36,7 +35,7 @@ const WHITESPACE_PATTERN = /\s+/g;
 type GroupInfo = Pick<MetadataSplitGroup, "label" | "grouping" | "providerIds">;
 
 function cleanFolderTitle(folder: string): string {
-	return folder.replaceAll(PROVIDER_ID_TAG_PATTERN, "").replaceAll(DOT_UNDERSCORE_PATTERN, " ").replaceAll(WHITESPACE_PATTERN, " ").trim();
+	return stripKnownProviderIdTags(folder).replaceAll(DOT_UNDERSCORE_PATTERN, " ").replaceAll(WHITESPACE_PATTERN, " ").trim();
 }
 
 function fileGroup(

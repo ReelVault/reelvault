@@ -1,4 +1,6 @@
 import type { ProfilePolicyRuleDefinition, ProfilePolicyRuleValue } from "@reelvault/sdk/common";
+import { CORE_POLICY_RULE_KEYS } from "@/config/profile-policy-rules.config";
+import { createValueCodecs } from "@/config/value-codecs.utils";
 import { DomainError } from "@/utils/domain.errors";
 
 type RuleType = ProfilePolicyRuleDefinition["type"];
@@ -24,11 +26,13 @@ export type PolicyRuleInput<T extends ProfilePolicyRuleValue = ProfilePolicyRule
 
 const MAX_STRING_LENGTH = 200;
 const MAX_ARRAY_ITEMS = 500;
+const codecs = createValueCodecs();
+const booleanCodec = codecs.boolean();
 
 /** Builders shared by core and plugin rules, so both validate the same way. */
 export const policyRule = {
 	boolean(key: string, defaultValue: boolean, extra: { dependsOn?: string } = {}): PolicyRuleInput<boolean> {
-		return { key, type: "boolean", default: defaultValue, ...extra, validate: (value) => (typeof value === "boolean" ? value : null) };
+		return { key, type: "boolean", default: defaultValue, ...extra, validate: booleanCodec.accept };
 	},
 
 	number(
@@ -45,7 +49,7 @@ export const policyRule = {
 			min,
 			max,
 			...extra,
-			validate: (value) => (typeof value === "number" && Number.isFinite(value) && value >= min && value <= max ? value : null),
+			validate: codecs.number(min, max).accept,
 		};
 	},
 
@@ -68,7 +72,7 @@ export const policyRule = {
 			default: defaultValue,
 			options,
 			...extra,
-			validate: (value) => options.find((option) => option === value) ?? null,
+			validate: codecs.enum(options).accept,
 		};
 	},
 
@@ -155,17 +159,6 @@ function typedRuleFromPluginInput(fullKey: string, input: Parameters<typeof rule
 			throw mismatch();
 	}
 }
-
-/** Keys core reads; plugins never use these names. */
-export const CORE_POLICY_RULE_KEYS = {
-	restrictRatings: "content.restrictRatings",
-	allowedRatings: "content.allowedRatings",
-	includeUnrated: "content.includeUnrated",
-	blockPlayback: "playback.block",
-	blockDownloads: "downloads.block",
-	blockProfileCreation: "profiles.blockCreation",
-	lockSwitching: "profiles.lockSwitching",
-} as const;
 
 const CORE_RULES: readonly PolicyRuleInput[] = [
 	policyRule.boolean(CORE_POLICY_RULE_KEYS.restrictRatings, false),

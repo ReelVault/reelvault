@@ -10,7 +10,6 @@ import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { BinaryResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { LogFileQuery } from "@/api/schemas/route-params.schema";
-import { actorContext } from "@/api/utils/audit-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { adminLogsService } from "@/services/admin/admin-logs.service";
 import { adminShell } from "./admin-shell.routes";
@@ -21,7 +20,7 @@ const ProjectedAdminLogsPageSchema = t.Object({
 	data: t.Array(ProjectedResponseSchema(AdminLogEntrySchema)),
 });
 
-export const adminLogsRoutes = adminShell({ tags: ["Admin"] })
+export const adminLogsRoutes = adminShell()
 	.get("/logs/files", async () => await adminLogsService.listLogFiles(), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: t.Array(AdminLogFileInfoSchema) },
 		detail: {
@@ -66,27 +65,23 @@ export const adminLogsRoutes = adminShell({ tags: ["Admin"] })
 			},
 		},
 	)
-	.delete(
-		"/logs",
-		async ({ query, user, request }) => await adminLogsService.deleteLogFile(query.fileId, actorContext({ user, request })),
-		{
-			query: t.Object({
-				fileId: t.String({ minLength: 1, description: "Path or identifier of the log file to delete." }),
-			}),
-			response: {
-				...ROUTE_ERRORS.ADMIN_NOT_FOUND,
-				200: SuccessResponseSchema,
-			},
-			detail: {
-				description: "Delete a server or FFmpeg log file.",
-			},
+	.delete("/logs", async ({ query, actor }) => await adminLogsService.deleteLogFile(query.fileId, actor), {
+		query: t.Object({
+			fileId: t.String({ minLength: 1, description: "Path or identifier of the log file to delete." }),
+		}),
+		response: {
+			...ROUTE_ERRORS.ADMIN_NOT_FOUND,
+			200: SuccessResponseSchema,
 		},
-	)
+		detail: {
+			description: "Delete a server or FFmpeg log file.",
+		},
+	})
 	.delete(
 		"/logs/cleanup",
-		async ({ query, user, request }) => {
+		async ({ query, request, actor }) => {
 			const dryRun = query.dryRun === true;
-			const result = await adminLogsService.purgeOldLogs(query.retentionDays, actorContext({ user, request }), request.signal, dryRun);
+			const result = await adminLogsService.purgeOldLogs(query.retentionDays, actor, request.signal, dryRun);
 
 			return { ...result, dryRun };
 		},

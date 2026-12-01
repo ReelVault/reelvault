@@ -5,6 +5,7 @@ import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute.utils";
 import { parseDateRangeBound } from "@/utils/time.utils";
+import { contentRatingPolicyForProfile } from "./content-rating.service";
 
 /** Literal CSV header: every export has these ten columns in this order. */
 export const HISTORY_EXPORT_CSV_HEADER = "title,type,year,season,episode,watchedAt,position,duration,completed,source";
@@ -120,7 +121,7 @@ export const historyExportService: SafeExecuteContext & { createExport: (options
 	logger: createLogger("HistoryExportService"),
 
 	async createExport(options) {
-		return await runSafely(historyExportService, "createExport", () => {
+		return await runSafely(historyExportService, "createExport", async () => {
 			const format = parseFormat(options.format);
 			const from = parseBound(options.from, "from");
 			const to = parseBound(options.to, "to");
@@ -128,7 +129,10 @@ export const historyExportService: SafeExecuteContext & { createExport: (options
 				throw new DomainError("validation", "Invalid history export date range", { code: "history.export.invalid_date_range" });
 			}
 
-			const rows = streamHistoryExportRows({ profileId: options.profileId, from, to, signal: options.signal });
+			// The export renders the same watch records the history list shows, so a
+			// title blocked after it was watched stays out of it too.
+			const contentRatingPolicy = await contentRatingPolicyForProfile(options.profileId);
+			const rows = streamHistoryExportRows({ profileId: options.profileId, from, to, signal: options.signal, contentRatingPolicy });
 
 			return {
 				body: createExportStream(rows, format, options.signal),

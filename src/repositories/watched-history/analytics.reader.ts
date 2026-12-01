@@ -3,6 +3,7 @@ import { type SQLiteColumn, unionAll } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { metadataImageOn, metadataOn, posterImagesOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
+import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/metadata-filters.utils";
 import type { TopWatchedRow } from "./top-media.mapper";
 
 /**
@@ -104,9 +105,14 @@ function watchedPlays({ profileId, since, until }: { profileId?: string | undefi
 /**
  * Sums `plays` per title and keeps the `limit` titles with the most time played. Aggregating first and joining the
  * metadata/poster graphs afterwards ({@link selectTopMedia}) keeps the join work to the top rows. A media type filter
- * joins metadata before the limit so it shrinks the grouped set.
+ * or a content-rating ceiling joins metadata before the limit so it shrinks the grouped set.
  */
-function aggregateTitleTotals(plays: AnalyticsPlays, limit: number, mediaType?: "movie" | "tv_show") {
+function aggregateTitleTotals(
+	plays: AnalyticsPlays,
+	limit: number,
+	mediaType?: "movie" | "tv_show",
+	contentRatingPolicy?: ContentRatingPolicyFilter,
+) {
 	let totalsQuery = databaseFactory
 		.getClient()
 		.select({
@@ -118,10 +124,15 @@ function aggregateTitleTotals(plays: AnalyticsPlays, limit: number, mediaType?: 
 		.from(plays)
 		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, plays.mediaFileId))
 		.$dynamic();
-	if (mediaType) totalsQuery = totalsQuery.innerJoin(schema.metadata, metadataOn(schema.mediaFiles.metadataId));
+	const titleConditions: SQL[] = [];
+	if (mediaType) titleConditions.push(eq(schema.metadata.type, mediaType));
+	if (mediaType || contentRatingPolicy) {
+		totalsQuery = totalsQuery.innerJoin(schema.metadata, metadataOn(schema.mediaFiles.metadataId));
+	}
+	if (contentRatingPolicy) titleConditions.push(buildContentRatingPolicyFilter(contentRatingPolicy));
 
 	return totalsQuery
-		.where(mediaType ? eq(schema.metadata.type, mediaType) : undefined)
+		.where(titleConditions.length > 0 ? and(...titleConditions) : undefined)
 		.groupBy(schema.mediaFiles.metadataId)
 		.orderBy(desc(sql`sum(coalesce(${plays.durationWatched}, 0))`))
 		.limit(limit)
@@ -134,8 +145,9 @@ export async function findTopWatchedMedia(options: {
 	until?: Date | undefined;
 	limit?: number | undefined;
 	mediaType?: "movie" | "tv_show" | undefined;
+	contentRatingPolicy?: ContentRatingPolicyFilter | undefined;
 }): Promise<TopWatchedRow[]> {
-	const totals = aggregateTitleTotals(watchedPlays(options), options.limit ?? 10, options.mediaType);
+	const totals = aggregateTitleTotals(watchedPlays(options), options.limit ?? 10, options.mediaType, options.contentRatingPolicy);
 
 	return await selectTopMedia(totals);
 }

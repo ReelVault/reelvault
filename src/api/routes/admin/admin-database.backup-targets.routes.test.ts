@@ -15,10 +15,10 @@ import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { selectAdminAuditLogs } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../../tests/helpers/wait.helper";
-import { adminBackupTargetsRoutes } from "./admin-backup-targets.routes";
+import { adminDatabaseRoutes } from "./admin-database.routes";
 
 const db = useTestDatabase();
-const app = new Elysia({ prefix: "/admin" }).use(domainErrorsMiddleware).use(adminBackupTargetsRoutes);
+const app = new Elysia({ prefix: "/admin" }).use(domainErrorsMiddleware).use(adminDatabaseRoutes);
 const headers = { authorization: "Bearer admin" };
 const stubs: Array<{ restore(): void }> = [];
 let targetDir: string;

@@ -2,6 +2,7 @@ import { Elysia } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware } from "@/api/middleware/rate-limit.middleware";
 import { commonModel } from "@/api/schemas/common.schema";
+import { actorContext } from "@/api/utils/audit-context.utils";
 
 /**
  * Shared shell for admin route modules: shared models, session derive,
@@ -15,7 +16,17 @@ import { commonModel } from "@/api/schemas/common.schema";
  * on admin.routes.ts) because Elysia resolves model-name references per
  * instance at the type level — a parent-only registration is a type error in
  * every module.
+ *
+ * `actor` is the audit context of the caller, derived once here so a handler
+ * passes it to the service instead of rebuilding it on every call. The derive
+ * sits after the auth middleware, so `user` is already resolved.
  */
 export function adminShell<const Prefix extends string = "">(options?: { prefix?: Prefix; tags?: string[] }) {
-	return new Elysia(options).use(commonModel).use(authMiddleware).use(rateLimitMiddleware).guard({ adminOnly: true });
+	// Every admin module is tagged `Admin`; a caller only names a prefix.
+	return new Elysia({ tags: ["Admin"], ...options })
+		.use(commonModel)
+		.use(authMiddleware)
+		.use(rateLimitMiddleware)
+		.derive(({ user, request }) => ({ actor: actorContext({ user, request }) }))
+		.guard({ adminOnly: true });
 }

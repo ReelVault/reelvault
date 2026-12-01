@@ -15,9 +15,10 @@ import {
 import { profileDefaultPreferences } from "@/config/profile-default-preferences.config";
 import {
 	isProfilePreferenceKey,
-	PROFILE_PREFERENCE_DEFINITIONS,
-	type ProfilePreferenceDefinition,
+	NULLABLE_PREFERENCE_KEYS,
 	type ProfilePreferenceKey,
+	parseProfilePreference,
+	serializeProfilePreference,
 } from "@/config/profile-preferences.definitions";
 import { MINUTE } from "@/config/server/server.constants";
 import { createValueCodecs } from "@/config/value-codecs.utils";
@@ -103,15 +104,12 @@ export interface SmartPlayPreferences {
 	episodeOrders: Record<string, EpisodeOrdering>;
 }
 
-/** Blank audio/subtitle language (or fallback list) means "cleared" — stored as null and never persisted. */
-const NULLABLE_LANGUAGE_KEYS = new Set<string>(["audioLanguage", "subtitleLanguage", "subtitleFallbackLanguages"]);
-
 type PreferenceFieldValue = string | boolean | number | null | undefined;
 
 function normalizePreferenceValue(key: ProfilePreferenceKey, value: PreferenceFieldValue): PreferenceFieldValue {
 	if (value === undefined) return undefined;
 
-	if (NULLABLE_LANGUAGE_KEYS.has(key) && typeof value === "string" && value.trim() === "") return null;
+	if (NULLABLE_PREFERENCE_KEYS.has(key) && typeof value === "string" && value.trim() === "") return null;
 
 	return value;
 }
@@ -122,8 +120,7 @@ function mergePreferenceOverrides(profileId: string, overrides: ProfilePreferenc
 	for (const [key, raw] of Object.entries(overrides)) {
 		if (!isProfilePreferenceKey(key)) continue;
 
-		const definition: ProfilePreferenceDefinition = PROFILE_PREFERENCE_DEFINITIONS[key];
-		const value = definition.parse(raw);
+		const value = parseProfilePreference(key, raw);
 		if (value !== null) parsed[key] = value;
 	}
 
@@ -385,12 +382,11 @@ export class ProfilePreferencesRepository {
 		for (const key of Object.keys(body)) {
 			if (!isProfilePreferenceKey(key)) continue;
 
-			const definition: ProfilePreferenceDefinition = PROFILE_PREFERENCE_DEFINITIONS[key];
 			const value = normalizePreferenceValue(key, body[key]);
 			if (value === undefined) continue;
 
 			if (value === null || value === defaults[key]) removals.push(key);
-			else upserts.push({ key, value: definition.serialize(value) });
+			else upserts.push({ key, value: serializeProfilePreference(key, value) });
 		}
 
 		await this.deleteMany({ profileId, keys: removals, tx });

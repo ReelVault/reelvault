@@ -1,8 +1,10 @@
-import { and, eq, gte, inArray, lt, min } from "drizzle-orm";
+import { and, eq, gte, inArray, lt, min, type SQL } from "drizzle-orm";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
+import { metadataOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
+import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/metadata-filters.utils";
 import { unique } from "@/utils/array.utils";
 import { formatDateOnly } from "@/utils/time.utils";
 
@@ -24,15 +26,21 @@ export interface InsightAggregate {
  * Grouping happens in memory: the triple-strftime GROUP BY forced a temp B-tree
  * over the whole window (≈125 ms per call on a 100k-row profile history), while
  * the raw fetch rides the (profile_id, watched_at) index and the per-row local
- * date components are computed once in JS.
+ * date components are computed once in JS. A content-rating ceiling joins the
+ * title first, so a play of a title the profile may not see never reaches a total.
  */
-export async function findInsightAggregates(profileId: string, since?: Date, until?: Date): Promise<InsightAggregate[]> {
-	const conditions = [eq(schema.watchedHistory.profileId, profileId)];
+export async function findInsightAggregates(
+	profileId: string,
+	since?: Date,
+	until?: Date,
+	contentRatingPolicy?: ContentRatingPolicyFilter,
+): Promise<InsightAggregate[]> {
+	const conditions: SQL[] = [eq(schema.watchedHistory.profileId, profileId)];
 	if (since) conditions.push(gte(schema.watchedHistory.watchedAt, since));
 
 	if (until) conditions.push(lt(schema.watchedHistory.watchedAt, until));
 
-	const rows = await databaseFactory
+	let query = databaseFactory
 		.getClient()
 		.select({
 			metadataId: schema.mediaFiles.metadataId,
@@ -42,7 +50,13 @@ export async function findInsightAggregates(profileId: string, since?: Date, unt
 		})
 		.from(schema.watchedHistory)
 		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.watchedHistory.mediaFileId))
-		.where(and(...conditions));
+		.$dynamic();
+	if (contentRatingPolicy) {
+		query = query.innerJoin(schema.metadata, metadataOn(schema.mediaFiles.metadataId));
+		conditions.push(buildContentRatingPolicyFilter(contentRatingPolicy));
+	}
+
+	const rows = await query.where(and(...conditions));
 
 	const groups = new Map<string, InsightAggregate>();
 	for (const row of rows) {

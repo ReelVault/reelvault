@@ -22,7 +22,6 @@ import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
 import { BinaryResponseSchema, ClampedNumeric, paginationQueryFields, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { OperationIdParams } from "@/api/schemas/route-params.schema";
-import { actorContext } from "@/api/utils/audit-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { adminService } from "@/services/admin/admin.service";
 import { adminAuditService } from "@/services/admin/admin-audit.service";
@@ -74,7 +73,7 @@ const ImageCachePurgePreviewSchema = t.Object({
 	paths: t.Optional(t.Array(t.String())),
 });
 
-export const adminSystemRoutes = adminShell({ tags: ["Admin"] })
+export const adminSystemRoutes = adminShell()
 	.model({
 		"admin.refreshMetadata": RefreshMetadataSchema,
 		"admin.stats": AdminStatsSchema,
@@ -130,20 +129,15 @@ export const adminSystemRoutes = adminShell({ tags: ["Admin"] })
 				"Retrieve server cache statistics: disk usage of transcode, image, and subtitle caches plus in-memory cache entry counts and hit rates.",
 		},
 	})
-	.post(
-		"/image-cache/purge",
-		async ({ body, user, request }) =>
-			await adminService.purgeImageCache({ dryRun: body?.dryRun ?? true }, actorContext({ user, request })),
-		{
-			rateLimit: routeLimit("admin-image-cache-purge", 10),
-			body: t.Optional(t.Object({ dryRun: t.Optional(t.Boolean()) })),
-			response: { ...ROUTE_ERRORS.ADMIN, 200: ImageCachePurgePreviewSchema },
-			detail: {
-				description:
-					"Preview or delete the optimized image copies. Originals are kept; a deleted copy is rebuilt on its next request. Defaults to a dry run that removes nothing; pass dryRun: false to actually delete. The preview lists up to 100 cache paths.",
-			},
+	.post("/image-cache/purge", async ({ body, actor }) => await adminService.purgeImageCache({ dryRun: body?.dryRun ?? true }, actor), {
+		rateLimit: routeLimit("admin-image-cache-purge", 10),
+		body: t.Optional(t.Object({ dryRun: t.Optional(t.Boolean()) })),
+		response: { ...ROUTE_ERRORS.ADMIN, 200: ImageCachePurgePreviewSchema },
+		detail: {
+			description:
+				"Preview or delete the optimized image copies. Originals are kept; a deleted copy is rebuilt on its next request. Defaults to a dry run that removes nothing; pass dryRun: false to actually delete. The preview lists up to 100 cache paths.",
 		},
-	)
+	})
 	.get("/dashboard", async () => await adminService.dashboard(), {
 		response: {
 			200: t.Object({
@@ -257,8 +251,8 @@ export const adminSystemRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.delete(
 		"/metadata/orphans",
-		async ({ status, user, request }) => {
-			const queued = await metadataService.deleteOrphans(actorContext({ user, request }));
+		async ({ status, actor }) => {
+			const queued = await metadataService.deleteOrphans(actor);
 
 			return status(202, { success: true, operationId: queued.operationId, status: "pending" });
 		},
@@ -274,8 +268,8 @@ export const adminSystemRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.post(
 		"/refresh-metadata",
-		async ({ body, status, user, request }) => {
-			const task = await metadataRefreshQueueService.queue(body, actorContext({ user, request }));
+		async ({ body, status, actor }) => {
+			const task = await metadataRefreshQueueService.queue(body, actor);
 			if (!task)
 				throw new DomainError("internal", "Metadata refresh operation was not created", { code: "admin.metadata.refresh_not_created" });
 
@@ -300,7 +294,7 @@ export const adminSystemRoutes = adminShell({ tags: ["Admin"] })
 		},
 		detail: { description: "Read the core notification webhook routing; the signing secret is never returned." },
 	})
-	.patch("/notification-webhook", async ({ body, user, request }) => await setWebhookConfig(body, actorContext({ user, request })), {
+	.patch("/notification-webhook", async ({ body, actor }) => await setWebhookConfig(body, actor), {
 		body: t.Object({
 			url: t.String({ maxLength: 2048 }),
 			types: t.Array(t.String({ maxLength: 100 }), { maxItems: 64 }),

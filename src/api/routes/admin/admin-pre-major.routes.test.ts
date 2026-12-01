@@ -7,10 +7,10 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { preMajorChecklistService } from "@/services/admin/pre-major-checklist.service";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { adminPreMajorRoutes } from "./admin-pre-major.routes";
+import { adminStatusRoutes } from "./admin-status.routes";
 
 const db = useTestDatabase();
-const app = new Elysia({ prefix: "/admin" }).use(domainErrorsMiddleware).use(adminPreMajorRoutes);
+const app = new Elysia({ prefix: "/admin" }).use(domainErrorsMiddleware).use(adminStatusRoutes);
 const stubs: MethodStub[] = [];
 
 beforeEach(() => clearRateLimitBuckets());

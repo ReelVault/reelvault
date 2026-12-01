@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { systemSettingsStore } from "./system-settings.store";
+import { serializeSettingValue, systemSettingsStore } from "./system-settings.store";
 
 describe("SystemSettingsStore", () => {
 	// The store is process-wide, so every test starts from the defaults.
@@ -23,6 +23,11 @@ describe("SystemSettingsStore", () => {
 		const origins = systemSettingsStore.get("network.allowedOrigins");
 		origins.push("mutated-entry");
 		expect(systemSettingsStore.get("network.allowedOrigins")).not.toContain("mutated-entry");
+	});
+
+	test("serializes an array as a JSON list", () => {
+		expect(serializeSettingValue(["en", "de"])).toBe('["en","de"]');
+		expect(serializeSettingValue([])).toBe("[]");
 	});
 
 	test("an out-of-range value falls back to the default instead of being stored", () => {

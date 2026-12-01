@@ -1,6 +1,10 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { clearPolicyState, UP_TO_PG } from "../../../tests/helpers/kids-policy.fixture";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import {
+	insertProfilePolicies,
 	insertProfiles,
 	insertUsers,
 	insertWatchedHistory,
@@ -177,5 +181,69 @@ describe("WatchedHistoryService sync", () => {
 		await watchedHistoryService.sync({ mediaFileId: fileId, isFullWatch: true }, "profile-1");
 
 		expect(await selectWatchedHistory(db.client())).toHaveLength(1);
+	});
+});
+
+describe("WatchedHistoryService sync rating ceiling", () => {
+	let allowedFile = "";
+	let blockedFile = "";
+
+	async function seedRatedFile(path: string, metadataId: string, rating: string): Promise<string> {
+		const fileId = await insertMovieMediaFile(db.client(), path, metadataId);
+		await db.client().update(schema.metadata).set({ contentRating: rating }).where(eq(schema.metadata.id, metadataId));
+		await updateMediaFileDuration(db.client(), fileId, 600);
+
+		return fileId;
+	}
+
+	beforeEach(async () => {
+		await insertProfilePolicies(db.client(), {
+			id: "policy-kids",
+			name: "Kids",
+			rules: { "content.restrictRatings": true, "content.allowedRatings": UP_TO_PG, "content.includeUnrated": false },
+		});
+		await insertProfiles(db.client(), [
+			{ id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" },
+			{ id: "profile-adult", userId: "user-1", name: "Adult" },
+		]);
+		allowedFile = await seedRatedFile("/media/rated-g.mkv", "movie-g", "G");
+		blockedFile = await seedRatedFile("/media/rated-r.mkv", "movie-r", "R");
+	});
+
+	afterEach(clearPolicyState);
+
+	test("refuses to record a play of a title above the ceiling", async () => {
+		await expect(watchedHistoryService.sync({ mediaFileId: blockedFile }, "profile-kids")).rejects.toMatchObject({
+			category: "not_found",
+			code: "entity.not_found",
+			params: { entityType: "Metadata", entityId: "movie-r" },
+		});
+		expect(await selectWatchedHistory(db.client())).toEqual([]);
+	});
+
+	test("refuses to mark a title above the ceiling watched", async () => {
+		await expect(watchedHistoryService.sync({ mediaFileId: blockedFile, isFullWatch: true }, "profile-kids")).rejects.toMatchObject({
+			category: "not_found",
+			code: "entity.not_found",
+			params: { entityType: "Metadata", entityId: "movie-r" },
+		});
+		expect(await selectPlaybackProgress(db.client())).toEqual([]);
+		expect(await selectWatchedHistory(db.client())).toEqual([]);
+	});
+
+	test("records a play of an allowed title for a restricted profile", async () => {
+		await watchedHistoryService.sync({ mediaFileId: allowedFile }, "profile-kids");
+
+		expect(await selectWatchedHistory(db.client())).toMatchObject([
+			{ profileId: "profile-kids", mediaFileId: allowedFile, isFullWatch: false },
+		]);
+	});
+
+	test("records a title above the kids ceiling for an unrestricted profile", async () => {
+		await watchedHistoryService.sync({ mediaFileId: blockedFile, isFullWatch: true }, "profile-adult");
+
+		expect(await selectPlaybackProgress(db.client())).toMatchObject([
+			{ profileId: "profile-adult", mediaFileId: blockedFile, position: 600, duration: 600, completed: true },
+		]);
 	});
 });

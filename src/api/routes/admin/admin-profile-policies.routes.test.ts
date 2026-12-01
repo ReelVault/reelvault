@@ -53,6 +53,33 @@ test("creates a policy with normalized rules and lists it with its profile count
 	]);
 });
 
+test("the admin policy list returns a stored policy in its wire shape", async () => {
+	await insertProfilePolicies(db.client(), {
+		id: "policy-kids",
+		name: "Kids",
+		description: "Under 12",
+		rules: { "content.restrictRatings": true },
+		createdAt: new Date("2026-01-01T00:00:00.000Z"),
+		updatedAt: new Date("2026-01-02T03:04:05.000Z"),
+	});
+	await insertProfiles(db.client(), { id: "kid", userId: "admin-1", name: "Kid", policyId: "policy-kids" });
+
+	const response = await call("GET", "/profile-policies");
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual([
+		{
+			id: "policy-kids",
+			name: "Kids",
+			description: "Under 12",
+			rules: { "content.restrictRatings": true },
+			profileCount: 1,
+			createdAt: "2026-01-01T00:00:00.000Z",
+			updatedAt: "2026-01-02T03:04:05.000Z",
+		},
+	]);
+});
+
 test("refuses an unknown rule key and stores nothing", async () => {
 	const response = await call("POST", "/profile-policies", { name: "Typo", rules: { "playback.blok": true } });
 

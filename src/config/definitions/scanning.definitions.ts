@@ -8,7 +8,7 @@ export type ScanMode = (typeof SCAN_MODE_OPTIONS)[number];
 export const SCANNING_SETTINGS_DEFINITIONS = defineSettings(
 	// Full re-probes every file on each scan; incremental re-probes only new
 	// files and files whose size or mtime drifted. Unset keeps the full scan.
-	creator.enum("scanning.scanMode", [...SCAN_MODE_OPTIONS], "full"),
+	creator.enum("scanning.scanMode", SCAN_MODE_OPTIONS, "full"),
 	creator.boolean("scanning.autoWatcherEnabled", true),
 	creator.number("scanning.autoWatcherDelaySeconds", 2, 600, 30),
 	creator.number("scanning.autoWatcherCooldownSeconds", 0, 3600, 120),

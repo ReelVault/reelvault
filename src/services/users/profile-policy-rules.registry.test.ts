@@ -27,6 +27,26 @@ test("an out-of-range plugin value is refused and a stored invalid value falls b
 	expect(profilePolicyRuleRegistry.resolve({ "plugin.bedtime.maxMinutes": "soon" })["plugin.bedtime.maxMinutes"]).toBe(120);
 });
 
+test("rule builders accept exactly the values their codec accepts", () => {
+	const enabled = policyRule.boolean("plugin.bedtime.enabled", true);
+	const minutes = policyRule.number("plugin.bedtime.maxMinutes", 0, 60, 30);
+	const mode = policyRule.enum("plugin.bedtime.mode", ["calm", "strict"], "calm");
+
+	expect(enabled.validate(true)).toBe(true);
+	expect(enabled.validate(false)).toBe(false);
+	expect(enabled.validate("true")).toBeNull();
+
+	expect(minutes.validate(0)).toBe(0);
+	expect(minutes.validate(60)).toBe(60);
+	expect(minutes.validate(-1)).toBeNull();
+	expect(minutes.validate(61)).toBeNull();
+	expect(minutes.validate("30")).toBeNull();
+
+	expect(mode.validate("strict")).toBe("strict");
+	expect(mode.validate("other")).toBeNull();
+	expect(mode.validate(1)).toBeNull();
+});
+
 test("values of a disabled plugin's rules stay stored until it returns", () => {
 	const stored = { "plugin.bedtime.maxMinutes": 45 };
 

@@ -18,7 +18,7 @@ Before you start any item:
 
 ## Part 1 — Deferred changes to returned data or to the SDK contract
 
-### 2. Person biographies are always in the provider's default language
+### 1. Person biographies are always in the provider's default language
 
 **Where:**
 
@@ -53,47 +53,6 @@ so a Polish library shows Polish titles next to English biographies.
 **Acceptance:** a test registers a real provider whose `getPersonDetails` records the hints it got and
 asserts the stored biography for a person linked to a `metadataLanguage: "pl"` library. Do not stub the
 provider service; register the provider the way `tests/plugins/provider.events.test.ts` does.
-
-### 3. `jobs.enqueueMany` reports the batch's operation id on every handle
-
-**Where:** `pluginJobsService.enqueueMany` in `src/plugins/capabilities/plugin.jobs.ts`. Each item may
-carry its own `options.operationId`, which is honored when the job is stored
-(`operationId: item.options?.operationId ?? opId`), but the returned handles are built as
-`queuedItems.map((item) => ({ id: item.id, name, operationId }))` — always the batch's operation.
-
-**Problem:** a plugin that put an item into its own operation receives a `PluginJobHandle` naming a
-different operation, so tracking that job's progress through the handle follows the wrong operation.
-
-**Why deferred:** it changes what a plugin receives in `PluginJobHandle.operationId`.
-
-**Proposed change:** return each item's effective operation id:
-`items.map((item, index) => ({ id: queuedItems[index].id, name, operationId: item.options?.operationId ?? operationId }))`.
-First confirm `workerService.addItems` returns its results in input order (deduplicated items come
-back as the existing job); if not, map by job id instead of by index. Document in the SDK that the
-handle's `operationId` is per item.
-
-**Acceptance:** a test in `src/plugins/capabilities/` enqueues two items, one with its own
-`operationId`, and asserts both handles' `operationId` literals and the stored `worker_jobs` rows.
-
-### 4. Plugin jobs can declare any number of attempts
-
-**Where:** `pluginJobsService.register` in `src/plugins/capabilities/plugin.jobs.ts` passes
-`attempts: job.options?.attempts` straight to `workerService.registerWorker`. Concurrency and timeout
-are clamped right next to it (`clampPluginJobConcurrency`, `clampPluginJobTimeout` with
-`MAX_PLUGIN_JOB_TIMEOUT_MS`); attempts are not. The retry loop is in
-`src/workers/core/worker-pool.service.ts` (`if (item.attempts < item.maxAttempts)`).
-
-**Problem:** a plugin can register a job with `attempts: 1_000_000`; a permanently failing job then
-retries forever (bounded only by its backoff), occupying worker slots and filling the job history.
-
-**Why deferred:** a cap changes behavior a plugin explicitly declared.
-
-**Proposed change:** add `MAX_PLUGIN_JOB_ATTEMPTS` (suggested 25) next to `MAX_PLUGIN_JOB_TIMEOUT_MS`
-and a `clampPluginJobAttempts` with the same shape as the other two (`Math.floor`, minimum 1). Mention
-the cap in the SDK's `PluginJobOptions.attempts` doc comment and in the CHANGELOG.
-
-**Acceptance:** a test registers a plugin job with `attempts: 1000` and asserts the registered
-worker's `maxAttempts` is 25.
 
 ---
 

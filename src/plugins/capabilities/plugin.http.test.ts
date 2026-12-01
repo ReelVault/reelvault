@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { guardedPluginFetch, isHostAllowed } from "./plugin.http";
+import { assertPluginHttpQuota, guardedPluginFetch, isHostAllowed } from "./plugin.http";
 
 describe("isHostAllowed", () => {
 	it("allows everything when the allowlist is empty", () => {
@@ -96,6 +96,31 @@ describe("guardedPluginFetch", () => {
 		}
 	});
 
+	it("refuses a host outside the manifest's declared list", async () => {
+		await expect(guardedPluginFetch("http://undeclared.example/x", undefined, ["1.1.1.1"])).rejects.toMatchObject({
+			category: "forbidden",
+			code: "plugin.http.host_not_declared",
+		});
+	});
+
+	it("allows a host declared by the manifest", async () => {
+		const calls: string[] = [];
+		const fetchStub = stubMethod(globalThis, "fetch", (input: RequestInfo | URL) => {
+			if (input instanceof URL) calls.push(input.href);
+			else if (typeof input === "string") calls.push(input);
+			else calls.push(input.url);
+
+			return Promise.resolve(new Response("ok"));
+		});
+
+		try {
+			await guardedPluginFetch("http://1.1.1.1/media", undefined, ["1.1.1.1"]);
+		} finally {
+			fetchStub.restore();
+		}
+		expect(calls).toEqual(["http://1.1.1.1/media"]);
+	});
+
 	it("allows plain http to a public address", async () => {
 		const calls: string[] = [];
 		globalThis.fetch = ((input: RequestInfo | URL) => {
@@ -108,5 +133,34 @@ describe("guardedPluginFetch", () => {
 
 		await guardedPluginFetch("http://1.1.1.1/media");
 		expect(calls).toEqual(["http://1.1.1.1/media"]);
+	});
+});
+
+describe("assertPluginHttpQuota", () => {
+	it("allows the declared number of requests and refuses the next one", () => {
+		const pluginId = "org.reelvault.http-quota";
+
+		assertPluginHttpQuota(pluginId, 2);
+		assertPluginHttpQuota(pluginId, 2);
+
+		expect(() => assertPluginHttpQuota(pluginId, 2)).toThrow(
+			expect.objectContaining({ category: "too_many_requests", code: "plugin.http.rate_limited" }),
+		);
+	});
+
+	it("does not limit a plugin without a declared request quota", () => {
+		const pluginId = "org.reelvault.http-unlimited";
+		const failure = () => {
+			try {
+				assertPluginHttpQuota(pluginId, undefined);
+				assertPluginHttpQuota(pluginId, undefined);
+
+				return undefined;
+			} catch (error) {
+				return error;
+			}
+		};
+
+		expect(failure()).toBeUndefined();
 	});
 });

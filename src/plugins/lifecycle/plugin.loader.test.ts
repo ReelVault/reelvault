@@ -474,13 +474,16 @@ async function createLoaderFixture(): Promise<{ loader: PluginLoader; registry: 
 async function createVersionedPluginFixture(
 	directoryName: string,
 	manifest: PluginManifest,
+	entrySource = "export default { setup: async () => undefined };\n",
+	extraFiles: Record<string, string> = {},
 ): Promise<{ loader: PluginLoader; registry: PluginRegistry }> {
 	const pluginsDirectory = await mkdtemp(join(tmpdir(), "reelvault-plugins-"));
 	temporaryDirectories.push(pluginsDirectory);
 	const pluginDirectory = join(pluginsDirectory, directoryName);
 	await mkdir(pluginDirectory, { recursive: true });
 	await write(join(pluginDirectory, "plugin.json"), JSON.stringify(manifest));
-	await write(join(pluginDirectory, "index.mjs"), "export default { setup: async () => undefined };\n");
+	await write(join(pluginDirectory, "index.mjs"), entrySource);
+	for (const [name, contents] of Object.entries(extraFiles)) await write(join(pluginDirectory, name), contents);
 	const registry = new PluginRegistry();
 	const config: Pick<PluginConfig, "load"> = { load: async () => ({}) };
 
@@ -664,6 +667,130 @@ describe("plugin loader consent enforcement", () => {
 			legacy: true,
 			revokedAt: null,
 		});
+	});
+});
+
+describe("plugin loader manifest contributions", () => {
+	test("loads a v2 manifest whose declared contributions match the runtime", async () => {
+		const manifest = {
+			id: "org.reelvault.contributions",
+			name: "Contributions fixture",
+			version: "1.0.0",
+			entry: "./index.mjs",
+			capabilities: ["eventHandler", "jobs", "httpRoute", "searchHooks", "pluginService"],
+			apiVersion: 2,
+			permissions: [
+				{ name: "eventHandler", reason: "observe library events" },
+				{ name: "jobs", reason: "queue refreshes" },
+				{ name: "httpRoute", reason: "serve the plugin route" },
+				{ name: "searchHooks", reason: "rewrite search queries" },
+				{ name: "pluginService", reason: "provide the catalog service" },
+			],
+			contributes: {
+				events: ["library.scan.started"],
+				jobs: ["refresh"],
+				routes: [{ method: "GET", path: "/items", access: "user" }],
+				operations: [{ id: "search.query", phase: "before" }],
+				services: [{ id: "example.catalog", version: "1.0.0" }],
+			},
+		} satisfies PluginManifest;
+		const source = `export default {
+  async setup(host) {
+    await host.jobs.register({ name: "refresh", handler() {} });
+    await host.routes.register({ method: "GET", path: "/items", handler() { return { body: { ok: true } }; } });
+    host.operations.before("search.query", (input) => input);
+    host.services.provide({ id: "example.catalog", version: "1.0.0" }, { ping() {} });
+    host.events.on("library.scan.started", () => undefined);
+  }
+};
+`;
+		const { loader, registry } = await createVersionedPluginFixture("contributions", manifest, source);
+		await pluginGrantsService.approve(consentFromManifest(manifest), "admin-1");
+
+		await loader.load("contributions");
+
+		expect(registry.get("org.reelvault.contributions")?.state).toBe("enabled");
+		await loader.unloadPlugin("org.reelvault.contributions");
+	});
+
+	test("a manifest storage quota reaches the host storage capability", async () => {
+		const manifest = {
+			id: "org.reelvault.storage-quota",
+			name: "Storage quota fixture",
+			version: "1.0.0",
+			entry: "./index.mjs",
+			capabilities: ["storage"],
+			apiVersion: 2,
+			permissions: [{ name: "storage", reason: "keep a small settings record" }],
+			quotas: { storageBytes: 10 },
+		} satisfies PluginManifest;
+		const source = `export default {
+  async setup(host) {
+    await host.storage.set("settings", "123456789");
+  }
+};
+`;
+		const { loader, registry } = await createVersionedPluginFixture("storage-quota", manifest, source);
+		await pluginGrantsService.approve(consentFromManifest(manifest), "admin-1");
+
+		await expect(loader.load("storage-quota")).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.storage_quota_exceeded",
+		});
+		expect(registry.getFailedStatuses()).toMatchObject([
+			{ id: "org.reelvault.storage-quota", state: "failed", errorCode: "plugin.storage_quota_exceeded" },
+		]);
+	});
+
+	test("loads the UI manifest path the manifest declares", async () => {
+		const manifest = {
+			id: "org.reelvault.ui-path",
+			name: "UI path fixture",
+			version: "1.0.0",
+			entry: "./index.mjs",
+			capabilities: ["eventHandler"],
+			apiVersion: 2,
+			permissions: [{ name: "eventHandler", reason: "observe events" }],
+			contributes: { ui: "./ui-alt.json" },
+		} satisfies PluginManifest;
+		const { loader, registry } = await createVersionedPluginFixture("ui-path", manifest, undefined, {
+			"ui-alt.json": JSON.stringify({ name: "Alternate UI", version: "1.0.0" }),
+		});
+		await pluginGrantsService.approve(consentFromManifest(manifest), "admin-1");
+
+		await loader.load("ui-path");
+
+		expect(registry.getUiManifest("org.reelvault.ui-path")?.name).toBe("Alternate UI");
+		await loader.unloadPlugin("org.reelvault.ui-path");
+	});
+
+	test("refuses a v2 manifest whose runtime registration is not declared", async () => {
+		const manifest = {
+			id: "org.reelvault.contributions-mismatch",
+			name: "Contribution mismatch fixture",
+			version: "1.0.0",
+			entry: "./index.mjs",
+			capabilities: ["jobs"],
+			apiVersion: 2,
+			permissions: [{ name: "jobs", reason: "queue refreshes" }],
+			contributes: { jobs: ["declared"] },
+		} satisfies PluginManifest;
+		const source = `export default {
+  async setup(host) {
+    await host.jobs.register({ name: "registered", handler() {} });
+  }
+};
+`;
+		const { loader, registry } = await createVersionedPluginFixture("contributions-mismatch", manifest, source);
+		await pluginGrantsService.approve(consentFromManifest(manifest), "admin-1");
+
+		await expect(loader.load("contributions-mismatch")).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.contributions_mismatch",
+		});
+		expect(registry.getFailedStatuses()).toMatchObject([
+			{ id: "org.reelvault.contributions-mismatch", state: "failed", errorCode: "plugin.contributions_mismatch" },
+		]);
 	});
 });
 

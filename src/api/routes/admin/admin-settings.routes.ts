@@ -15,7 +15,6 @@ import type { Static } from "@sinclair/typebox";
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { actorContext } from "@/api/utils/audit-context.utils";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { consumeConfirmation, issueConfirmation, verifyConfirmation } from "@/services/admin/maintenance-confirmation.service";
 import { publishMaintenanceProgress } from "@/services/admin/maintenance-progress.publisher";
@@ -141,7 +140,7 @@ function resetWrite(context: AdminAuditContext) {
 	return async (keys: readonly string[]): Promise<SystemSettingsGrouped> => await systemSettingsService.resetSettings([...keys], context);
 }
 
-export const adminSettingsRoutes = adminShell({ tags: ["Admin"] })
+export const adminSettingsRoutes = adminShell()
 	.model({
 		"admin.systemSettings": SystemSettingsGroupedSchema,
 		"admin.updateSystemSettings": UpdateSystemSettingsSchema,
@@ -158,21 +157,17 @@ export const adminSettingsRoutes = adminShell({ tags: ["Admin"] })
 			description: "Retrieve all dynamic system settings grouped by domain.",
 		},
 	})
-	.patch(
-		"/settings",
-		async ({ body, user, request }) => await systemSettingsService.updateSettings(body, actorContext({ user, request })),
-		{
-			rateLimit: routeLimit("admin-settings-update", 30),
-			body: "admin.updateSystemSettings",
-			response: {
-				...ROUTE_ERRORS.VALIDATED_ADMIN,
-				200: "admin.systemSettings",
-			},
-			detail: {
-				description: "Update one or more dynamic system settings in real time.",
-			},
+	.patch("/settings", async ({ body, actor }) => await systemSettingsService.updateSettings(body, actor), {
+		rateLimit: routeLimit("admin-settings-update", 30),
+		body: "admin.updateSystemSettings",
+		response: {
+			...ROUTE_ERRORS.VALIDATED_ADMIN,
+			200: "admin.systemSettings",
 		},
-	)
+		detail: {
+			description: "Update one or more dynamic system settings in real time.",
+		},
+	})
 	.get("/settings/export", async () => await systemSettingsService.exportSettings(), {
 		rateLimit: routeLimit("admin-settings-export", 10),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.systemSettingsExport" },
@@ -203,10 +198,9 @@ export const adminSettingsRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.post(
 		"/settings/import",
-		async ({ body, user, request }) => {
+		async ({ body, user, actor }) => {
 			assertUserId(user?.id);
 			const { confirmToken, dryRun, ...payload } = body;
-			const context = actorContext({ user, request });
 
 			return await applySettings({
 				action: "settings-import",
@@ -215,7 +209,7 @@ export const adminSettingsRoutes = adminShell({ tags: ["Admin"] })
 				confirmToken,
 				dryRun,
 				actorUserId: user.id,
-				write: importWrite(body, context),
+				write: importWrite(body, actor),
 			});
 		},
 		{
@@ -256,10 +250,9 @@ export const adminSettingsRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.post(
 		"/settings/reset",
-		async ({ body, user, request }) => {
+		async ({ body, user, actor }) => {
 			assertUserId(user?.id);
 			const { confirmToken, dryRun, ...payload } = body ?? {};
-			const context = actorContext({ user, request });
 
 			return await applySettings({
 				action: "settings-reset",
@@ -268,7 +261,7 @@ export const adminSettingsRoutes = adminShell({ tags: ["Admin"] })
 				confirmToken,
 				dryRun,
 				actorUserId: user.id,
-				write: resetWrite(context),
+				write: resetWrite(actor),
 			});
 		},
 		{

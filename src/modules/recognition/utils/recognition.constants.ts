@@ -5,16 +5,41 @@ export const YEAR_TITLE_PATTERN = /^(?:19|20)\d{2}$/;
 /** A season folder: `Season 3`, `Sezon 3`, `S3` (the number captured) or `Specials` (season 0, no capture). */
 export const SEASON_FOLDER_PATTERN = /^(?:(?:Season|Sezon|S)\s*(\d+)|Specials$)/i;
 
+/** Provider names every installation recognises with or without a matching plugin loaded. */
+export const CORE_PROVIDER_IDS = ["tmdb", "tvdb", "imdb", "anidb"] as const;
+
+const tagPatterns = new Map<string, RegExp>();
+
+function escapeRegExp(value: string): string {
+	return value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+}
+
 /**
- * Provider id tags media managers append to names, e.g. `[tmdbid-329]`, `{imdb-tt0107290}`, `(tvdbid=121361)`.
- * One source for both patterns: the strip pattern removes every tag, the capture pattern reads its `provider` and `id`.
+ * Provider id tags media managers append to names, e.g. `[tmdbid-329]`,
+ * `{imdb-tt0107290}`, `(tvdbid=121361)` or `[anilistid-123]` for a provider a
+ * plugin registered. The provider vocabulary is the runtime list, so a new
+ * provider needs no pattern change.
  */
-const PROVIDER_ID_TAG_SOURCE = String.raw`\s*[[{(]\s*(?<provider>tmdb|tvdb|imdb|anidb)(?:id)?[\s:=-]*(?<id>[a-z0-9]+)\s*[\]})]`;
+export function providerIdTagPattern(providerIds: readonly string[]): RegExp {
+	const ids = [...new Set(providerIds.map((id) => id.trim().toLowerCase()).filter(Boolean))].toSorted(
+		(left, right) => right.length - left.length,
+	);
+	const cacheKey = ids.join(",");
+	const cached = tagPatterns.get(cacheKey);
+	if (cached) return cached;
 
-export const PROVIDER_ID_TAG_PATTERN = new RegExp(PROVIDER_ID_TAG_SOURCE, "gi");
+	const alternation = ids.length === 0 ? "(?!)" : ids.map((id) => escapeRegExp(id)).join("|");
+	const pattern = new RegExp(String.raw`\s*[[{(]\s*(?<provider>${alternation})(?:id)?[\s:=-]*(?<id>[a-z0-9]+)\s*[\]})]`, "gi");
+	if (tagPatterns.size >= 16) tagPatterns.clear();
+	tagPatterns.set(cacheKey, pattern);
 
-/** The provider and id a tag carries: `[tmdbid-329]` → tmdb / 329, `{imdb-tt0107290}` → imdb / tt0107290. */
-export const PROVIDER_ID_TAG_CAPTURE_PATTERN = new RegExp(PROVIDER_ID_TAG_SOURCE, "gi");
+	return pattern;
+}
+
+/** Removes provider id tags for the given vocabulary, leaving other bracketed text untouched. */
+export function stripProviderIdTags(text: string, providerIds: readonly string[]): string {
+	return text.replaceAll(providerIdTagPattern(providerIds), "");
+}
 
 export const TMDB_ID_PATTERN = /^\d+$/;
 

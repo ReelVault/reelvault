@@ -15,9 +15,9 @@ import {
 	selectPlaybackProgress,
 } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { adminProgressTransferRoutes } from "./admin-progress-transfer.routes";
+import { adminUsersRoutes } from "./admin-users.routes";
 
-const app = new Elysia({ prefix: "/admin" }).use(domainErrorsMiddleware).use(adminProgressTransferRoutes);
+const app = new Elysia({ prefix: "/admin" }).use(domainErrorsMiddleware).use(adminUsersRoutes);
 const db = useTestDatabase();
 const stubs: MethodStub[] = [];
 const body = { sourceProfileId: "source", targetProfileId: "target", metadataId: "show", mode: "copy" } as const;

@@ -8,6 +8,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { isNullish } from "@/utils/type.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { pluginBlobsService } from "./plugin.blobs";
+import { pluginStorageService } from "./plugin.storage";
 
 // Blobs are written to the migrated test database and to the test blob root, so the
 // tests read back rows and files. Nothing is stubbed.
@@ -113,6 +114,29 @@ describe("pluginBlobsService.put", () => {
 
 		expect(metadata.size).toBe(1);
 		expect((await storedBlobs()).map((row) => row.key).toSorted()).toEqual(["existing.bin", "settings.json"]);
+	});
+
+	test("rejects a blob that would exceed the manifest combined storage quota", async () => {
+		await pluginStorageService.set(PLUGIN, "state", "1234567890");
+
+		await expect(
+			pluginBlobsService.put(PLUGIN, "settings.bin", bytes("abcd"), { contentType: "text/plain", expiresInMs: 60_000 }, 15),
+		).rejects.toMatchObject({ category: "validation", code: "plugin.storage_quota_exceeded" });
+		expect(await storedBlobs()).toEqual([]);
+	});
+
+	test("accepts a blob that fills the manifest combined storage quota exactly", async () => {
+		await pluginStorageService.set(PLUGIN, "state", "1234567890");
+
+		const metadata = await pluginBlobsService.put(
+			PLUGIN,
+			"settings.bin",
+			bytes("abc"),
+			{ contentType: "text/plain", expiresInMs: 60_000 },
+			15,
+		);
+
+		expect(metadata.size).toBe(3);
 	});
 
 	test("replaces an entry under the same key and removes the file it replaced", async () => {

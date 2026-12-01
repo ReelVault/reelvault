@@ -1,6 +1,7 @@
 import type { MetadataType } from "@reelvault/sdk/common";
 import { DAY } from "@/config/server/server.constants";
-import { cosineSimilarity, type RecommendationFeatureKind, releaseYear } from "@/utils/recommendation-feature.utils";
+import { releaseYear } from "@/utils/media-match/normalize.utils";
+import { cosineSimilarity, type RecommendationFeatureKind } from "@/utils/recommendation-feature.utils";
 import {
 	RECOMMENDATION_CAST_EVIDENCE_SCORE,
 	RECOMMENDATION_CAST_EVIDENCE_WEIGHT,
@@ -108,7 +109,7 @@ function freshness(candidate: RecommendationCandidate, nowMs: number): number {
 }
 
 function eraSimilarity(candidate: RecommendationCandidate, preferredYear: number | null): number {
-	const year = releaseYear(candidate.releaseDate);
+	const year = releaseYear(candidate.releaseDate, { minYear: 1801 }) ?? null;
 	if (year === null || preferredYear === null) return 0.5;
 
 	return Math.max(0, 1 - Math.abs(year - preferredYear) / RECOMMENDATION_ERA_SIGMA_YEARS);

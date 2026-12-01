@@ -64,13 +64,6 @@ export function crewRoleWeight(titlesWithJob: number, typeTitles: number, credit
 	return Math.min(1, coverage / creditsPerTitle);
 }
 
-/** Release year from an ISO date, or null when the date is missing or implausible. */
-export function releaseYear(releaseDate: string): number | null {
-	const year = Number.parseInt(releaseDate.slice(0, 4), 10);
-
-	return Number.isFinite(year) && year > 1800 ? year : null;
-}
-
 export function recommendationFeatureKey(kind: RecommendationFeatureKind, id: string): string {
 	return `${kind}\u0000${id}`;
 }

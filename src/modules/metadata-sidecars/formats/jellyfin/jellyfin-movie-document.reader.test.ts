@@ -52,10 +52,10 @@ describe("JellyfinFormatAdapter movie documents", () => {
 		const document = await adapter.read({
 			documentPath: "/media/Movie/movie.nfo",
 			content:
-				'<movie><uniqueid type="imdb" default="true">tt1375666</uniqueid><uniqueid type="tmdb">27205</uniqueid><uniqueid type="tvdb">121361</uniqueid></movie>',
+				'<movie><uniqueid type="imdb" default="true">tt1375666</uniqueid><uniqueid type="tmdb">27205</uniqueid><uniqueid type="tvdb">121361</uniqueid><uniqueid type="anilist">16498</uniqueid></movie>',
 		});
 
-		expect(document?.identifiers).toEqual({ imdb: "tt1375666", tmdb: "27205", tvdb: "121361" });
+		expect(document?.identifiers).toEqual({ imdb: "tt1375666", tmdb: "27205", tvdb: "121361", anilist: "16498" });
 	});
 
 	test("maps the legacy id element via tt-prefix or moviedb attribute, dropping bare digits", async () => {

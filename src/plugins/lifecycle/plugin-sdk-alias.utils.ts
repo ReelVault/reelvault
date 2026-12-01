@@ -3,6 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { errorMessage } from "@/utils/domain.errors";
 import { writeFileIfChanged } from "@/utils/file.utils";
+import { safeParseJson } from "@/utils/json.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { isRecord } from "@/utils/type.utils";
 
@@ -15,16 +16,40 @@ import { isRecord } from "@/utils/type.utils";
  * imported; all other specifiers fall through to ordinary resolution.
  */
 
-/** SDK subpaths a plugin may import at runtime, mapped to the installed package's dist files. */
-const SDK_SHIM_ENTRIES = [
-	{ specifier: ".", dist: "dist/index.mjs" },
-	{ specifier: "./client", dist: "dist/client/index.mjs" },
-	{ specifier: "./common", dist: "dist/common/index.mjs" },
-	{ specifier: "./plugin", dist: "dist/plugin/index.mjs" },
-	{ specifier: "./ui", dist: "dist/ui/index.mjs" },
-	{ specifier: "./ui/schema", dist: "dist/ui/schema.mjs" },
-	{ specifier: "./testing", dist: "dist/testing/index.mjs" },
-] as const;
+interface SdkShimEntry {
+	specifier: string;
+	dist: string;
+}
+
+/** The ESM target of one `exports` entry: a string, or the `import.default` condition. */
+function importTarget(value: unknown): string | undefined {
+	if (typeof value === "string") return value;
+	if (!isRecord(value)) return undefined;
+
+	const importCondition = value.import;
+	if (typeof importCondition === "string") return importCondition;
+	if (!isRecord(importCondition) || typeof importCondition.default !== "string") return undefined;
+
+	return importCondition.default;
+}
+
+/**
+ * Every subpath the installed SDK exports, read from its own manifest. A new
+ * SDK subpath therefore becomes importable to plugins without a server change;
+ * the shim cannot drift behind the package it mirrors.
+ */
+function sdkShimEntries(sdkRoot: string): { entries: SdkShimEntry[]; version: string } | null {
+	const manifest: unknown = safeParseJson(readFileSync(join(sdkRoot, "package.json"), "utf8"));
+	if (!(isRecord(manifest) && isRecord(manifest.exports))) return null;
+
+	const entries: SdkShimEntry[] = [];
+	for (const [specifier, target] of Object.entries(manifest.exports)) {
+		const dist = importTarget(target);
+		if (specifier !== "./package.json" && dist) entries.push({ specifier, dist });
+	}
+
+	return { entries, version: typeof manifest.version === "string" ? manifest.version : "0.0.0" };
+}
 
 /**
  * Successful materialisations per plugins directory, memoised for the process:
@@ -69,10 +94,17 @@ async function materializePluginSdkShim(pluginsDirectory: string): Promise<boole
 
 	const sdkRoot = join(serverRoot, "node_modules", "@reelvault", "sdk");
 	const shimDir = join(pluginsDirectory, "node_modules", "@reelvault", "sdk");
+	const sdk = sdkShimEntries(sdkRoot);
+	if (!sdk) {
+		logger.warn("Could not read the SDK exports map — plugins importing the SDK by name may fail to load", { sdkRoot });
+
+		return false;
+	}
+
 	const exportsMap: Record<string, string> = { "./package.json": "./package.json" };
 	const files: Array<{ path: string; contents: string }> = [];
 
-	for (const entry of SDK_SHIM_ENTRIES) {
+	for (const entry of sdk.entries) {
 		const target = join(sdkRoot, entry.dist);
 		if (!existsSync(target)) continue;
 
@@ -87,7 +119,7 @@ async function materializePluginSdkShim(pluginsDirectory: string): Promise<boole
 		return false;
 	}
 
-	const manifest = { name: "@reelvault/sdk", version: "1.0.0", type: "module", exports: exportsMap };
+	const manifest = { name: "@reelvault/sdk", version: sdk.version, type: "module", exports: exportsMap };
 	try {
 		// awaits: sequential — the shim directory exists before its package.json is written
 		await mkdir(join(pluginsDirectory, "node_modules", "@reelvault"), { recursive: true });

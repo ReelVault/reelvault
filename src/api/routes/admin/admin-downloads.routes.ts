@@ -20,7 +20,7 @@ const ProjectedDownloadsResponseSchema = t.Object({
 	data: t.Array(ProjectedResponseSchema(AdminDownloadJobSchema)),
 });
 
-export const adminDownloadsRoutes = adminShell({ prefix: "/downloads", tags: ["Admin"] })
+export const adminDownloadsRoutes = adminShell({ prefix: "/downloads" })
 	.get("/jobs", async ({ query, user }) => await downloadsService.listAllPage(query, getPermissions(user)), {
 		rateLimit: routeLimit("admin-downloads-jobs", 60),
 		query: AdminDownloadJobsQuerySchema,

@@ -1,10 +1,38 @@
 import type { EffectiveProfilePolicy } from "@reelvault/sdk/common";
 import type { PluginPolicyRuleInput } from "@reelvault/sdk/plugin";
+import { currentPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context";
 import { resolveProfilePolicy, toEffectiveProfilePolicy } from "@/services/users/profile-policy.service";
 import { profilePolicyRuleRegistry, ruleFromPluginInput } from "@/services/users/profile-policy-rules.registry";
+import { DomainError } from "@/utils/domain.errors";
 
 /** Local keys follow the same shape as the segments of a full rule key. */
 const LOCAL_KEY_PATTERN = /^[a-zA-Z][a-zA-Z0-9-]*(\.[a-zA-Z0-9-]+)*$/;
+
+/**
+ * The profile a plugin may read. A plugin request is bound to one profile, and
+ * asking for another — or for any profile through a public route — is refused.
+ * A job, scheduled task or other background call has no request: it is trusted
+ * plugin code acting for the profile it names, which is how an enforcer reaches
+ * the profile its job targets.
+ */
+function scopedProfileId(requested: string): string {
+	const context = currentPluginRequestContext();
+	if (!context) return requested;
+
+	if (context.isPublic || !context.user.id || !context.profileId) {
+		throw new DomainError("forbidden", "Plugin profile policy requires a profile-bound request", {
+			code: "plugin.profile_policy_context_required",
+		});
+	}
+
+	if (requested !== context.profileId) {
+		throw new DomainError("forbidden", "Plugin profile policy profile differs from the request profile", {
+			code: "plugin.profile_policy_profile_forbidden",
+		});
+	}
+
+	return requested;
+}
 
 /**
  * The `profilePolicy` capability: plugin rules join the administrator's policy
@@ -21,6 +49,8 @@ export const pluginProfilePoliciesService = {
 	},
 
 	async getForProfile(profileId: string): Promise<EffectiveProfilePolicy> {
-		return toEffectiveProfilePolicy(await resolveProfilePolicy(profileId));
+		const scopedId = scopedProfileId(profileId);
+
+		return toEffectiveProfilePolicy(await resolveProfilePolicy(scopedId));
 	},
 };

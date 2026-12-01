@@ -27,17 +27,17 @@ const creator = SystemSettingsCreator("streaming");
 
 export const STREAMING_SETTINGS_DEFINITIONS = defineSettings(
 	creator.string("ffmpeg.path", "ffmpeg"),
-	creator.enum("ffmpeg.preset", [...FFMPEG_PRESET_OPTIONS], "veryfast"),
+	creator.enum("ffmpeg.preset", FFMPEG_PRESET_OPTIONS, "veryfast"),
 
 	creator.number("ffmpeg.crf", 0, 51, 23),
 	creator.number("ffmpeg.threads", 0, 64, 0),
 
-	creator.enum("ffmpeg.hwaccel", [...FFMPEG_HWACCEL_OPTIONS], "auto"),
+	creator.enum("ffmpeg.hwaccel", FFMPEG_HWACCEL_OPTIONS, "auto"),
 	creator.string("ffmpeg.hwaccelDevice", ""),
 	// `auto` = tone-map HDR10/HLG/DV sources to SDR during transcode when a
 	// supported filter (tonemapx / zscale+tonemap) is available in this ffmpeg.
-	creator.enum("ffmpeg.toneMapping", [...FFMPEG_TONE_MAPPING_OPTIONS], "auto"),
-	creator.enum("ffmpeg.toneMapAlgorithm", [...FFMPEG_TONE_MAP_ALGORITHM_OPTIONS], "bt2390"),
+	creator.enum("ffmpeg.toneMapping", FFMPEG_TONE_MAPPING_OPTIONS, "auto"),
+	creator.enum("ffmpeg.toneMapAlgorithm", FFMPEG_TONE_MAP_ALGORITHM_OPTIONS, "bt2390"),
 	creator.number("ffmpeg.gracefulShutdownTimeoutMs", 1000, Number.MAX_SAFE_INTEGER, 5000),
 	// Bitrate of transcoded AAC audio in kbps; 192 is the value used before this setting existed.
 	creator.number("ffmpeg.audioBitrateKbps", 64, 512, 192),
@@ -45,11 +45,11 @@ export const STREAMING_SETTINGS_DEFINITIONS = defineSettings(
 	creator.boolean("ffmpeg.downmixToStereo", false),
 	// EBU R128 normalization of transcoded multichannel audio. `auto` applies it
 	// only on a downmix; `on` applies it to every multichannel transcode.
-	creator.enum("audio.loudnorm", [...AUDIO_LOUDNORM_OPTIONS], "off"),
+	creator.enum("audio.loudnorm", AUDIO_LOUDNORM_OPTIONS, "off"),
 	// Boost the centre channel when multichannel audio is folded down to stereo.
 	creator.boolean("audio.centerWeightedDownmix", false),
 	// Where WebVTT renditions extracted from embedded streams are written.
-	creator.enum("streaming.subtitleStorageMode", [...SUBTITLE_STORAGE_MODES], "global"),
+	creator.enum("streaming.subtitleStorageMode", SUBTITLE_STORAGE_MODES, "global"),
 
 	creator.number("stream.maxSessions", 1, 100, 5),
 	creator.number("stream.maxSessionsPerUser", 1, 100, 3),

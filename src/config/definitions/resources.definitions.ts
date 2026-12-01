@@ -4,7 +4,7 @@ import { defineSettings, SystemSettingsCreator } from "@/config/system-settings.
 const creator = SystemSettingsCreator("resources");
 
 export const RESOURCES_SETTINGS_DEFINITIONS = defineSettings(
-	creator.enum("system.resources.cpuProfile", [...CPU_PROFILE_OPTIONS], "balanced"),
+	creator.enum("system.resources.cpuProfile", CPU_PROFILE_OPTIONS, "balanced"),
 
 	creator.number("system.resources.maxCpuCores", 0, 256, 0),
 	creator.number("system.resources.reservedCoresForWeb", 0, 64, 0),

@@ -63,6 +63,18 @@ describe("plugin storage", () => {
 		}
 	});
 
+	test("refuses a write that would exceed the manifest storage quota and keeps the stored value", async () => {
+		await pluginStorageService.set("org.reelvault.quota", "first", "12345", 10);
+
+		await expect(pluginStorageService.set("org.reelvault.quota", "second", "123456", 10)).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.storage_quota_exceeded",
+		});
+
+		const rows = await db.client().select({ key: schema.pluginStorage.key, value: schema.pluginStorage.value }).from(schema.pluginStorage);
+		expect(rows).toEqual([{ key: "first", value: '"12345"' }]);
+	});
+
 	test("caps the returned keys at ten thousand", async () => {
 		const client = db.client();
 		for (let start = 0; start < 10_001; start += 500) {

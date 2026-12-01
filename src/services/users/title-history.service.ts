@@ -11,6 +11,7 @@ import { createLogger } from "@/utils/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute.utils";
 import { parseDateRangeBound } from "@/utils/time.utils";
 import { invalidateProfileCaches } from "./cache-invalidation.cache";
+import { assertTitleAllowedForProfile } from "./content-rating.service";
 import { allowedMetadataIdsForProfile } from "./profile-rating.service";
 
 /** SDK optional fields do not include `undefined`; callers pass parsed values that may be absent. */
@@ -122,6 +123,9 @@ export const titleHistoryService: TitleHistoryService = {
 		return await runSafely(titleHistoryService, "addViewing", async () => {
 			assertProfileId(profileId);
 			if (!(await titleExists(metadataId))) throw titleNotFound(metadataId);
+			// A manual viewing is a write the filtered history would hide, so it is
+			// refused with the same 404 the read answers, before any row is written.
+			await assertTitleAllowedForProfile(profileId, metadataId);
 
 			const watchedAt = watchedDate(body.watchedAt);
 			const mediaFile = await findMediaFileForTitle(metadataId, body.mediaFileId, body.episodeId);

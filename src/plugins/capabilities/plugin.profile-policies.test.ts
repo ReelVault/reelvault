@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { type PluginRequestContext, runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context";
 import { profilePolicyRuleRegistry } from "@/services/users/profile-policy-rules.registry";
 import { insertProfilePolicies, insertProfiles, insertUsers } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
@@ -10,18 +11,61 @@ afterEach(() => {
 	profilePolicyRuleRegistry.unregisterSource("bedtime");
 });
 
-test("a plugin rule is stored under the plugin namespace and read back for a profile", async () => {
-	const { key } = pluginProfilePoliciesService.defineRule("bedtime", { key: "maxMinutes", type: "number", default: 120, min: 0, max: 600 });
+const kidRequest: PluginRequestContext = {
+	pluginId: "bedtime",
+	user: { id: "user-1", role: "user" },
+	profileId: "kid",
+	isPublic: false,
+};
+
+async function seedPolicyProfiles(): Promise<void> {
 	await insertUsers(db.client(), { id: "user-1", name: "Parent", email: "parent@example.com", emailVerified: true });
 	await insertProfilePolicies(db.client(), { id: "policy-kids", name: "Kids", rules: { "plugin.bedtime.maxMinutes": 45 } });
 	await insertProfiles(db.client(), [
 		{ id: "kid", userId: "user-1", name: "Kid", policyId: "policy-kids" },
 		{ id: "parent", userId: "user-1", name: "Parent" },
 	]);
+}
+
+test("a plugin rule is stored under the plugin namespace and read for the request profile", async () => {
+	const { key } = pluginProfilePoliciesService.defineRule("bedtime", { key: "maxMinutes", type: "number", default: 120, min: 0, max: 600 });
+	await seedPolicyProfiles();
+
+	const policy = await runWithPluginRequestContext(kidRequest, () => pluginProfilePoliciesService.getForProfile("kid"));
 
 	expect(key).toBe("plugin.bedtime.maxMinutes");
-	expect((await pluginProfilePoliciesService.getForProfile("kid")).rules[key]).toBe(45);
-	expect((await pluginProfilePoliciesService.getForProfile("parent")).rules[key]).toBe(120);
+	expect(policy.rules[key]).toBe(45);
+});
+
+test("a plugin request cannot read another profile's policy", async () => {
+	await seedPolicyProfiles();
+
+	await expect(runWithPluginRequestContext(kidRequest, () => pluginProfilePoliciesService.getForProfile("parent"))).rejects.toMatchObject({
+		category: "forbidden",
+		code: "plugin.profile_policy_profile_forbidden",
+	});
+});
+
+test("a public plugin route cannot read a profile policy", async () => {
+	const publicRequest: PluginRequestContext = {
+		pluginId: "bedtime",
+		user: { id: "", role: "public" },
+		isPublic: true,
+	};
+
+	await expect(runWithPluginRequestContext(publicRequest, () => pluginProfilePoliciesService.getForProfile("kid"))).rejects.toMatchObject({
+		category: "forbidden",
+		code: "plugin.profile_policy_context_required",
+	});
+});
+
+test("a background job reads the policy of the profile it names", async () => {
+	pluginProfilePoliciesService.defineRule("bedtime", { key: "maxMinutes", type: "number", default: 120, min: 0, max: 600 });
+	await seedPolicyProfiles();
+
+	const policy = await pluginProfilePoliciesService.getForProfile("parent");
+
+	expect(policy.rules["plugin.bedtime.maxMinutes"]).toBe(120);
 });
 
 test("unregistering the rule removes it from the editor's rule list", () => {

@@ -9,7 +9,7 @@ import { isSessionWithinPolicy } from "@/services/auth/session-policy.service";
 import { profileSessionLockService } from "@/services/users/profile-session-lock.service";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
-import { isProfileUnlocked } from "@/utils/profile-unlock.utils";
+import { isProfileLocked } from "@/utils/profile-unlock.utils";
 import { isNonEmptyString } from "@/utils/type.utils";
 
 const logger = createLogger("SessionResolver");
@@ -50,7 +50,7 @@ function extractSessionToken(headers: Headers): string | undefined {
  * present a PIN, so they must not select a locked profile either.
  */
 function resolveUnlockedProfile(ownedProfile: ProfileRow | null, unlockToken: string | undefined): ProfileRow | null {
-	if (ownedProfile?.pin && !isProfileUnlocked(ownedProfile, unlockToken, env.BETTER_AUTH_SECRET)) return null;
+	if (isProfileLocked(ownedProfile, unlockToken, env.BETTER_AUTH_SECRET)) return null;
 
 	return ownedProfile;
 }

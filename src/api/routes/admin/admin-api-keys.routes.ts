@@ -10,11 +10,10 @@ import { requireAdmin } from "@/api/middleware/auth.middleware";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { IdParams } from "@/api/schemas/route-params.schema";
-import { actorContext } from "@/api/utils/audit-context.utils";
 import { apiKeysService } from "@/services/admin/api-keys.service";
 import { adminShell } from "./admin-shell.routes";
 
-export const adminApiKeysRoutes = adminShell({ tags: ["Admin"] })
+export const adminApiKeysRoutes = adminShell()
 	.get("/api-keys", async () => await apiKeysService.list(), {
 		rateLimit: routeLimit("admin-api-keys-list", 60),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: ApiKeyListSchema },
@@ -24,7 +23,7 @@ export const adminApiKeysRoutes = adminShell({ tags: ["Admin"] })
 	})
 	.post(
 		"/api-keys",
-		async ({ body, user, request, status }) => {
+		async ({ body, user, actor, status }) => {
 			requireAdmin(user);
 
 			return status(
@@ -36,7 +35,7 @@ export const adminApiKeysRoutes = adminShell({ tags: ["Admin"] })
 						expiresAtDays: body.expiresAtDays,
 						creatorUserId: user.id,
 					},
-					actorContext({ user, request }),
+					actor,
 				),
 			);
 		},
@@ -49,35 +48,27 @@ export const adminApiKeysRoutes = adminShell({ tags: ["Admin"] })
 			},
 		},
 	)
-	.patch(
-		"/api-keys/:id",
-		async ({ params, body, user, request }) => await apiKeysService.update(params.id, body, actorContext({ user, request })),
-		{
-			rateLimit: routeLimit("admin-api-keys-update", 30),
-			params: IdParams,
-			body: UpdateApiKeyRequestSchema,
-			response: { ...ROUTE_ERRORS.ADMIN, 200: ApiKeySchema },
-			detail: {
-				description: "Rename an API key or change its expiry. The secret does not change; rotate the key for a new one.",
-			},
+	.patch("/api-keys/:id", async ({ params, body, actor }) => await apiKeysService.update(params.id, body, actor), {
+		rateLimit: routeLimit("admin-api-keys-update", 30),
+		params: IdParams,
+		body: UpdateApiKeyRequestSchema,
+		response: { ...ROUTE_ERRORS.ADMIN, 200: ApiKeySchema },
+		detail: {
+			description: "Rename an API key or change its expiry. The secret does not change; rotate the key for a new one.",
 		},
-	)
-	.post(
-		"/api-keys/:id/rotate",
-		async ({ params, user, request }) => await apiKeysService.rotate(params.id, actorContext({ user, request })),
-		{
-			rateLimit: routeLimit("admin-api-keys-rotate", 10),
-			params: IdParams,
-			response: { ...ROUTE_ERRORS.ADMIN, 200: ApiKeyCreatedSchema },
-			detail: {
-				description: "Replace an API key's secret. The new secret is returned exactly once and the old one stops working at once.",
-			},
+	})
+	.post("/api-keys/:id/rotate", async ({ params, actor }) => await apiKeysService.rotate(params.id, actor), {
+		rateLimit: routeLimit("admin-api-keys-rotate", 10),
+		params: IdParams,
+		response: { ...ROUTE_ERRORS.ADMIN, 200: ApiKeyCreatedSchema },
+		detail: {
+			description: "Replace an API key's secret. The new secret is returned exactly once and the old one stops working at once.",
 		},
-	)
+	})
 	.delete(
 		"/api-keys/:id",
-		async ({ params, user, request }) => {
-			await apiKeysService.revoke(params.id, actorContext({ user, request }));
+		async ({ params, actor }) => {
+			await apiKeysService.revoke(params.id, actor);
 
 			return { success: true };
 		},

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isProfileUnlocked, profilePinFingerprint, signProfileUnlock, verifyProfileUnlock } from "./profile-unlock.utils";
+import { isProfileLocked, isProfileUnlocked, profilePinFingerprint, signProfileUnlock, verifyProfileUnlock } from "./profile-unlock.utils";
 
 const SECRET = "test-secret-key";
 
@@ -63,5 +63,32 @@ describe("isProfileUnlocked", () => {
 		expect(isProfileUnlocked({ id: "profile-2", pin }, token, SECRET)).toBeFalse();
 		expect(isProfileUnlocked({ id: "profile-1", pin: "$argon2id$new-hash" }, token, SECRET)).toBeFalse();
 		expect(isProfileUnlocked({ id: "profile-1", pin }, undefined, SECRET)).toBeFalse();
+	});
+});
+
+describe("isProfileLocked", () => {
+	const pin = "$argon2id$stored-hash";
+
+	test("is false without a profile or without a stored PIN", () => {
+		expect(isProfileLocked(null, undefined, SECRET)).toBeFalse();
+		expect(isProfileLocked({ id: "profile-1", pin: null }, undefined, SECRET)).toBeFalse();
+	});
+
+	test("is true for a PIN-protected profile without its token", () => {
+		expect(isProfileLocked({ id: "profile-1", pin }, undefined, SECRET)).toBeTrue();
+	});
+
+	test("is false for a valid token bound to the current PIN", () => {
+		const token = signProfileUnlock("profile-1", SECRET, profilePinFingerprint(pin), 60);
+
+		expect(isProfileLocked({ id: "profile-1", pin }, token, SECRET)).toBeFalse();
+	});
+
+	test("stays true for a token of another profile or a changed PIN", () => {
+		const other = signProfileUnlock("profile-2", SECRET, profilePinFingerprint(pin), 60);
+		const stale = signProfileUnlock("profile-1", SECRET, profilePinFingerprint("old-hash"), 60);
+
+		expect(isProfileLocked({ id: "profile-1", pin }, other, SECRET)).toBeTrue();
+		expect(isProfileLocked({ id: "profile-1", pin }, stale, SECRET)).toBeTrue();
 	});
 });

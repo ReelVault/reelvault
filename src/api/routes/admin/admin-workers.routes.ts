@@ -24,7 +24,6 @@ import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { AdminWorkerOperationSchema } from "@/api/schemas/library-scan.schema";
 import { JobIdParams, OperationIdParams, WorkerIdParams } from "@/api/schemas/route-params.schema";
-import { actorContext } from "@/api/utils/audit-context.utils";
 import { adminWorkerOperationsService } from "@/services/admin/admin-worker-operations.service";
 import { adminShell } from "./admin-shell.routes";
 
@@ -51,7 +50,7 @@ const CancelAllResponseSchema = t.Object({
 	byWorker: t.Optional(t.Array(t.Object({ workerId: t.String(), count: t.Integer({ minimum: 0 }) }))),
 });
 
-export const adminWorkersRoutes = adminShell({ tags: ["Admin"] })
+export const adminWorkersRoutes = adminShell()
 	.model({
 		"admin.workerSummaries": t.Array(WorkerSummarySchema),
 		"admin.workerJobs": PaginatedResponseSchema(ProjectedResponseSchema(AdminWorkerJobSchema)),
@@ -87,8 +86,8 @@ export const adminWorkersRoutes = adminShell({ tags: ["Admin"] })
 	})
 	.post(
 		"/workers/:workerId/run",
-		async ({ params, body, user, request }) => {
-			return await adminWorkerOperationsService.runWorker(params.workerId, body, actorContext({ user, request }));
+		async ({ params, body, actor }) => {
+			return await adminWorkerOperationsService.runWorker(params.workerId, body, actor);
 		},
 		{
 			rateLimit: routeLimit("admin-workers-run", 20),
@@ -101,8 +100,8 @@ export const adminWorkersRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.post(
 		"/workers/categories/:category/run",
-		async ({ params, user, request }) => {
-			return await adminWorkerOperationsService.runWorkerCategory(params.category, actorContext({ user, request }));
+		async ({ params, actor }) => {
+			return await adminWorkerOperationsService.runWorkerCategory(params.category, actor);
 		},
 		{
 			rateLimit: routeLimit("admin-workers-category-run", 20),
@@ -113,8 +112,8 @@ export const adminWorkersRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.post(
 		"/workers/:workerId/cancel",
-		async ({ params, user, request }) => {
-			const { count } = await adminWorkerOperationsService.cancelPendingItems(params.workerId, actorContext({ user, request }));
+		async ({ params, actor }) => {
+			const { count } = await adminWorkerOperationsService.cancelPendingItems(params.workerId, actor);
 
 			return toCancelPendingResponse(count);
 		},
@@ -127,8 +126,8 @@ export const adminWorkersRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.put(
 		"/workers/:workerId/triggers",
-		async ({ params, body, user, request }) => {
-			return await adminWorkerOperationsService.updateWorkerTriggers(params.workerId, body.triggers, actorContext({ user, request }));
+		async ({ params, body, actor }) => {
+			return await adminWorkerOperationsService.updateWorkerTriggers(params.workerId, body.triggers, actor);
 		},
 		{
 			rateLimit: routeLimit("admin-workers-triggers", 20),
@@ -140,8 +139,7 @@ export const adminWorkersRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.put(
 		"/workers/:workerId/enabled",
-		async ({ params, body, user, request }) =>
-			await adminWorkerOperationsService.setScheduleEnabled(params.workerId, body.enabled, actorContext({ user, request })),
+		async ({ params, body, actor }) => await adminWorkerOperationsService.setScheduleEnabled(params.workerId, body.enabled, actor),
 		{
 			rateLimit: routeLimit("admin-workers-enabled", 20),
 			params: WorkerIdParams,
@@ -152,14 +150,14 @@ export const adminWorkersRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.post(
 		"/workers/cancel-all",
-		async ({ body, user, request }) => {
+		async ({ body, actor }) => {
 			if (body?.dryRun === true) {
 				const { count, byWorker } = await adminWorkerOperationsService.previewCancelPendingItems();
 
 				return { success: true as const, dryRun: true, cancelledCount: count, byWorker };
 			}
 
-			const { count } = await adminWorkerOperationsService.cancelPendingItems(undefined, actorContext({ user, request }));
+			const { count } = await adminWorkerOperationsService.cancelPendingItems(undefined, actor);
 
 			return { success: true as const, dryRun: false, cancelledCount: count };
 		},
@@ -175,8 +173,8 @@ export const adminWorkersRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.post(
 		"/workers/purge-history",
-		async ({ body, user, request }) => {
-			return await adminWorkerOperationsService.purgeHistory(body ?? {}, actorContext({ user, request }));
+		async ({ body, actor }) => {
+			return await adminWorkerOperationsService.purgeHistory(body ?? {}, actor);
 		},
 		{
 			rateLimit: routeLimit("admin-workers-purge-history", 10),
@@ -201,27 +199,19 @@ export const adminWorkersRoutes = adminShell({ tags: ["Admin"] })
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.workerJob" },
 		detail: { description: "Retrieve a single worker job with its status, progress, and result/error." },
 	})
-	.post(
-		"/workers/jobs/:jobId/cancel",
-		async ({ params, user, request }) => await adminWorkerOperationsService.cancelItem(params.jobId, actorContext({ user, request })),
-		{
-			rateLimit: routeLimit("admin-workers-jobs-cancel", 30),
-			params: JobIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_CONFLICT, 200: SuccessResponseSchema },
-			detail: { description: "Cancel a pending or running worker job." },
-		},
-	)
+	.post("/workers/jobs/:jobId/cancel", async ({ params, actor }) => await adminWorkerOperationsService.cancelItem(params.jobId, actor), {
+		rateLimit: routeLimit("admin-workers-jobs-cancel", 30),
+		params: JobIdParams,
+		response: { ...ROUTE_ERRORS.ADMIN_CONFLICT, 200: SuccessResponseSchema },
+		detail: { description: "Cancel a pending or running worker job." },
+	})
 
-	.post(
-		"/workers/jobs/:jobId/retry",
-		async ({ params, user, request }) => await adminWorkerOperationsService.retryItem(params.jobId, actorContext({ user, request })),
-		{
-			rateLimit: routeLimit("admin-workers-jobs-retry", 30),
-			params: JobIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_CONFLICT, 200: WorkerRetryResponseSchema },
-			detail: { description: "Re-enqueue a failed worker job as a new task with the same payload; the failed job stays in its history." },
-		},
-	)
+	.post("/workers/jobs/:jobId/retry", async ({ params, actor }) => await adminWorkerOperationsService.retryItem(params.jobId, actor), {
+		rateLimit: routeLimit("admin-workers-jobs-retry", 30),
+		params: JobIdParams,
+		response: { ...ROUTE_ERRORS.ADMIN_CONFLICT, 200: WorkerRetryResponseSchema },
+		detail: { description: "Re-enqueue a failed worker job as a new task with the same payload; the failed job stays in its history." },
+	})
 	.get("/workers/operations", async ({ query }) => await adminWorkerOperationsService.getOperations(query), {
 		rateLimit: routeLimit("admin-workers-operations-list", 120),
 		query: t.Composite([PaginationSchema, t.Object({ status: t.Optional(WorkerStatusFilterSchema) })]),
@@ -230,14 +220,14 @@ export const adminWorkersRoutes = adminShell({ tags: ["Admin"] })
 	})
 	.post(
 		"/workers/operations/cancel-all",
-		async ({ body, user, request }) => {
+		async ({ body, actor }) => {
 			if (body?.dryRun === true) {
 				const { count } = await adminWorkerOperationsService.previewCancelAllOperations();
 
 				return { success: true as const, dryRun: true, cancelledCount: count };
 			}
 
-			const { count } = await adminWorkerOperationsService.cancelAllOperations(actorContext({ user, request }));
+			const { count } = await adminWorkerOperationsService.cancelAllOperations(actor);
 
 			return { success: true as const, dryRun: false, cancelledCount: count };
 		},
@@ -253,8 +243,7 @@ export const adminWorkersRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.post(
 		"/workers/operations/:operationId/resume",
-		async ({ params, user, request }) =>
-			await adminWorkerOperationsService.resumeOperation(params.operationId, actorContext({ user, request })),
+		async ({ params, actor }) => await adminWorkerOperationsService.resumeOperation(params.operationId, actor),
 		{
 			params: OperationIdParams,
 			rateLimit: routeLimit("admin-workers-operations-resume", 20),
@@ -287,8 +276,7 @@ export const adminWorkersRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.post(
 		"/workers/operations/:operationId/cancel",
-		async ({ params, user, request }) =>
-			await adminWorkerOperationsService.cancelOperation(params.operationId, actorContext({ user, request })),
+		async ({ params, actor }) => await adminWorkerOperationsService.cancelOperation(params.operationId, actor),
 		{
 			rateLimit: routeLimit("admin-workers-operations-cancel", 20),
 			params: OperationIdParams,

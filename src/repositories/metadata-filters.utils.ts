@@ -483,12 +483,20 @@ export type MetadataRepositoryFilters = Omit<
 	contentRatingPolicy?: ContentRatingPolicyFilter | undefined;
 };
 
-/** Applied explicitly by the list and facet readers; deliberately not a public filter key. */
+/**
+ * Applied explicitly by the list and facet readers; deliberately not a public filter key.
+ *
+ * The stored rating is compared by its trimmed value, matching `isRatingAllowed`:
+ * a padded `" PG "` passes a list that names `"PG"`, and a whitespace-only rating
+ * counts as unrated. The policy's own values are compared verbatim — that is what
+ * the in-memory decision does with the set it is handed.
+ */
 export function buildContentRatingPolicyFilter(value: ContentRatingPolicyFilter): SQL {
-	const allowed = value.allowedRatings.length === 0 ? sql`0 = 1` : inArray(schema.metadata.contentRating, [...value.allowedRatings]);
+	const rating = sql`trim(${schema.metadata.contentRating})`;
+	const allowed = value.allowedRatings.length === 0 ? sql`0 = 1` : inArray(rating, [...value.allowedRatings]);
 	if (!value.includeUnrated) return allowed;
 
-	return anyOf(allowed, isNull(schema.metadata.contentRating), eq(schema.metadata.contentRating, ""));
+	return anyOf(allowed, isNull(schema.metadata.contentRating), eq(rating, ""));
 }
 
 export const metadataQueryMap: QueryMap<MetadataRepositoryFilters, MetadataSorting> = {

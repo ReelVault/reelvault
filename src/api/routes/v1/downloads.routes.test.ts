@@ -8,7 +8,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../../tests/helpers/media.fixture";
 import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
-import { insertProfiles, insertVerifiedUser } from "../../../../tests/helpers/rows.fixture";
+import { insertProfilePolicies, insertProfiles, insertVerifiedUser } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { downloadsRoutes } from "./downloads.routes";
 
@@ -121,6 +121,18 @@ async function seedSeriesFile(): Promise<string> {
 
 	return file.id;
 }
+
+test("GET /v1/downloads/:jobId/file refuses a profile whose policy blocks downloads", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-1", mediaFileId });
+	await insertProfilePolicies(client(), { id: "policy-blocked", name: "Blocked", rules: { "downloads.block": true } });
+	await client().update(schema.profiles).set({ policyId: "policy-blocked" }).where(eq(schema.profiles.id, "profile-1"));
+
+	const response = await app.handle(new Request("http://localhost/v1/downloads/dl-1/file", { headers: HEADERS }));
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "profile.downloads_blocked" });
+});
 
 test("GET /v1/downloads pages with the default limit and reports the page envelope", async () => {
 	systemSettingsStore.setRuntimeValue("downloads.maxStorageBytesPerProfile", 1000);

@@ -1,4 +1,7 @@
+import { findCardContentRatings, type RatedCardKey } from "@/repositories/metadata/content-rating.reader";
 import type { ContentRatingPolicyFilter } from "@/repositories/metadata-filters.utils";
+import { unique } from "@/utils/array.utils";
+import { assertExists } from "@/utils/domain.errors";
 import { allowsAllContent, type ResolvedProfilePolicy, resolveProfilePolicy } from "./profile-policy.service";
 
 export type RatingPredicate<T> = (item: T) => boolean;
@@ -53,4 +56,28 @@ export async function ratingFilterForProfile<T>(
 	const allowed = await ratingPredicateForProfile(profileId, ratingOf);
 
 	return (items) => items.filter((item) => allowed(item));
+}
+
+/**
+ * Refuses the titles the profile's ceiling hides, for writes a read would filter.
+ * The policy is resolved once for the whole call, and an unrestricted profile
+ * returns before any rating lookup, so its writes stay unchanged.
+ */
+export async function assertTitlesAllowedForProfile(profileId: string, metadataIds: readonly string[]): Promise<void> {
+	if (metadataIds.length === 0) return;
+
+	const policy = await resolveProfilePolicy(profileId);
+	if (allowsAllContent(policy)) return;
+
+	const ratings = await findCardContentRatings(unique(metadataIds).map((id): RatedCardKey => ({ id, type: "movie" })));
+	for (const metadataId of metadataIds) assertExists(isRatingAllowed(ratings.get(metadataId), policy), "Metadata", metadataId);
+}
+
+/**
+ * One-title guard for a write that names a single title. A blocked title is
+ * reported exactly as reads report it — as a title that does not exist for this
+ * profile — so a write cannot confirm a title the reads would hide.
+ */
+export async function assertTitleAllowedForProfile(profileId: string, metadataId: string): Promise<void> {
+	await assertTitlesAllowedForProfile(profileId, [metadataId]);
 }

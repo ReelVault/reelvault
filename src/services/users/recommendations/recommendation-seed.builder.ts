@@ -1,7 +1,7 @@
 import type { MetadataType } from "@reelvault/sdk/common";
 import { DAY } from "@/config/server/server.constants";
 import type { RecommendationSeedRow } from "@/repositories/discover-recommendations.reader";
-import { releaseYear } from "@/utils/recommendation-feature.utils";
+import { releaseYear } from "@/utils/media-match/normalize.utils";
 import {
 	RECOMMENDATION_MAX_NEGATIVE_SEEDS,
 	RECOMMENDATION_MAX_SEEDS,
@@ -99,7 +99,7 @@ function addWatchedSeed(accumulator: SeedAccumulator, input: RecommendationSeedR
 	accumulator.positive.push({ metadataId: input.metadataId, type: input.type, weight, watchlistOnly: false });
 	accumulator.watchedWeight += weight;
 
-	const year = releaseYear(input.releaseDate);
+	const year = releaseYear(input.releaseDate, { minYear: 1801 }) ?? null;
 	if (year !== null) {
 		accumulator.yearWeightedSum += year * weight;
 		accumulator.yearWeight += weight;

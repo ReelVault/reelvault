@@ -3,6 +3,9 @@ import {
 	AdminDatabaseBackupWithManifestSchema,
 	AdminDatabaseRestorePreviewSchema,
 	AdminDatabaseRestoreWithManifestSchema,
+	BackupTargetIdParamsSchema,
+	BackupTargetListSchema,
+	BackupTargetResultSchema,
 	DatabaseMigrationStatusSchema,
 	LibraryPathMappingSchema,
 	SuccessResponseSchema,
@@ -13,12 +16,13 @@ import { ADMIN_MAINTENANCE_WINDOW_MS } from "@/api/api.constants";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { BinaryResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { FileNameParams } from "@/api/schemas/route-params.schema";
-import { actorContext } from "@/api/utils/audit-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { env } from "@/config/env.config";
 import { DATABASE_BACKUP_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
+import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { hashBackupFile } from "@/services/admin/backup-file-hash.utils";
+import { backupTargetsService } from "@/services/admin/backup-targets/backup-targets.service";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
 import { databaseMaintenanceService } from "@/services/admin/database-maintenance.service";
 import { databaseRestoreService, type RestorePreview } from "@/services/admin/database-restore.service";
@@ -27,6 +31,21 @@ import { createLogger } from "@/utils/logger.utils";
 import { adminShell } from "./admin-shell.routes";
 
 const databaseRestoreLogger = createLogger("AdminDatabaseRestore");
+const backupTargetsLogger = createLogger("AdminBackupTargets");
+
+function auditBackupTarget(id: string, origin: string, result: unknown, context: AdminAuditContext): void {
+	recordAuditSafe(
+		{
+			action: "update",
+			resourceType: "backup_target",
+			resourceId: id,
+			summary: `origin: ${origin}`,
+			after: result,
+			context,
+		},
+		backupTargetsLogger,
+	);
+}
 
 /** The integrity check is cached; these headers make its age visible without changing the body. */
 const INTEGRITY_CHECKED_AT_HEADER = "X-Admin-Integrity-Checked-At";
@@ -67,7 +86,7 @@ async function restoreFingerprint(preview: RestorePreview, force: boolean): Prom
 	});
 }
 
-function recordBackupCreated(backupFileName: string, sizeBytes: number, origin: string, context: ReturnType<typeof actorContext>): void {
+function recordBackupCreated(backupFileName: string, sizeBytes: number, origin: string, context: AdminAuditContext): void {
 	recordAuditSafe(
 		{
 			action: "create",
@@ -81,7 +100,7 @@ function recordBackupCreated(backupFileName: string, sizeBytes: number, origin: 
 	);
 }
 
-export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
+export const adminDatabaseRoutes = adminShell()
 	.get("/database/backups", async () => await databaseBackupService.listBackups(), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminDatabaseBackupWithManifestListSchema },
 		detail: {
@@ -90,9 +109,9 @@ export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 	})
 	.post(
 		"/database/backups",
-		async ({ status, user, request }) => {
+		async ({ status, actor }) => {
 			const backup = await databaseBackupService.createBackup();
-			recordBackupCreated(backup.fileName, backup.sizeBytes, "manual", actorContext({ user, request }));
+			recordBackupCreated(backup.fileName, backup.sizeBytes, "manual", actor);
 
 			return status(201, backup);
 		},
@@ -106,9 +125,9 @@ export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.post(
 		"/database/backups/upload",
-		async ({ body, status, user, request }) => {
+		async ({ body, status, actor }) => {
 			const backup = await databaseBackupService.uploadBackup(body.file);
-			recordBackupCreated(backup.fileName, backup.sizeBytes, "upload", actorContext({ user, request }));
+			recordBackupCreated(backup.fileName, backup.sizeBytes, "upload", actor);
 
 			return status(201, backup);
 		},
@@ -206,7 +225,7 @@ export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.post(
 		"/database/restore",
-		async ({ body, user, request, status }) => {
+		async ({ body, user, request, actor, status }) => {
 			const preview = await databaseRestoreService.preview(body.fileName, env.ROOT_DIR, env.DB_FILE_NAME, {
 				force: body.force,
 				pathRemap: body.pathRemap,
@@ -232,7 +251,7 @@ export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 					resourceType: "database_restore",
 					resourceId: body.fileName,
 					after: { restarting: result.restarting, operationId },
-					context: actorContext({ user, request }),
+					context: actor,
 				},
 				databaseRestoreLogger,
 			);
@@ -251,7 +270,7 @@ export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.delete(
 		"/database/backups/:fileName",
-		async ({ params, user, request }) => {
+		async ({ params, actor }) => {
 			const success = await databaseBackupService.deleteBackup(params.fileName);
 			if (success) {
 				recordAuditSafe(
@@ -260,7 +279,7 @@ export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 						resourceType: "database_backup",
 						resourceId: params.fileName,
 						summary: "origin: manual",
-						context: actorContext({ user, request }),
+						context: actor,
 					},
 					databaseRestoreLogger,
 				);
@@ -277,5 +296,40 @@ export const adminDatabaseRoutes = adminShell({ tags: ["Admin"] })
 			detail: {
 				description: "Delete an existing database backup.",
 			},
+		},
+	)
+	.get("/backups/targets", () => backupTargetsService.list(), {
+		rateLimit: routeLimit("admin-backup-targets-list", 60),
+		response: { ...ROUTE_ERRORS.ADMIN, 200: BackupTargetListSchema },
+		detail: { description: "List offsite backup targets with their last success, failure and age. Secrets are redacted." },
+	})
+	.post(
+		"/backups/targets/:id/test",
+		async ({ params, request, actor, status }) => {
+			const result = await backupTargetsService.test(params.id, request.signal);
+			auditBackupTarget(params.id, "test", result, actor);
+
+			return status(200, result);
+		},
+		{
+			rateLimit: routeLimit("admin-backup-target-test", 10),
+			params: BackupTargetIdParamsSchema,
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: BackupTargetResultSchema },
+			detail: { description: "Check connectivity to one offsite backup target without copying a backup." },
+		},
+	)
+	.post(
+		"/backups/targets/:id/run",
+		async ({ params, request, actor, status }) => {
+			const result = await backupTargetsService.run(params.id, request.signal);
+			auditBackupTarget(params.id, "run", result, actor);
+
+			return status(200, result);
+		},
+		{
+			rateLimit: routeLimit("admin-backup-target-run", 5),
+			params: BackupTargetIdParamsSchema,
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: BackupTargetResultSchema },
+			detail: { description: "Replicate the latest verified backup to one target and apply that target's retention." },
 		},
 	);

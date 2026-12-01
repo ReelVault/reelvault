@@ -151,8 +151,12 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 	)
 	.get(
 		"/:jobId/file",
-		async ({ params, profile }) => {
-			const result = await downloadsService.resolveFileForProfile(params.jobId, requireProfileId(profile));
+		async ({ params, user, profile }) => {
+			const profileId = requireProfileId(profile);
+			const mediaFileId = await downloadsService.mediaFileIdForProfile(params.jobId, profileId);
+			// awaits: sequential — access is checked before the file is resolved
+			await assertRouteMediaAccess({ user, profile }, mediaFileId, "download");
+			const result = await downloadsService.resolveFileForProfile(params.jobId, profileId);
 
 			return attachmentResponse(result.blob, {
 				filename: result.fileName,

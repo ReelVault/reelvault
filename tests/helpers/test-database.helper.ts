@@ -6,6 +6,7 @@ import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/dat
 import { profilePoliciesRepository } from "@/repositories/profile-policies.repository";
 import { profileSessionLocksRepository } from "@/repositories/profile-session-locks.repository";
 import { profilesRepository } from "@/repositories/profiles.repository";
+import { workerJobRepository } from "@/repositories/worker.repository";
 import { removeTreeSync } from "@/utils/directory.utils";
 
 /**
@@ -36,6 +37,8 @@ export function useTestDatabase(): {
 		profilePoliciesRepository.invalidate();
 		profilesRepository.invalidateAllCached();
 		profileSessionLocksRepository.invalidateAll();
+		// Worker dashboard stats are process-wide and keyed "all"; a previous file's empty DB must not answer this one.
+		workerJobRepository.clearStatsCache();
 		spies = [
 			spyOn(databaseFactory, "getClient").mockImplementation((options) => current().getClient(options)),
 			spyOn(databaseFactory, "transaction").mockImplementation((callback, options) => current().transaction(callback, options)),

@@ -4,7 +4,8 @@ import { playbackProgressService } from "@/services/playback/playback-progress.s
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { assertProfileId, DomainError } from "@/utils/domain.errors";
 import { contentRatingPolicyForProfile } from "./content-rating.service";
-import { allowedMetadataIdsForProfile, isRestrictedProfile } from "./profile-rating.service";
+import { allowsAllContent, resolveProfilePolicy } from "./profile-policy.service";
+import { allowedMetadataIdsForProfile } from "./profile-rating.service";
 
 export interface RandomPickServiceQuery {
 	type?: "movie" | "episode" | "any" | undefined;
@@ -35,13 +36,15 @@ export async function continueWatchingForProfile(
 	limit: number | undefined,
 	query: Parameters<typeof playbackProgressService.getContinueWatching>[2],
 ) {
-	const restricted = await isRestrictedProfile(profileId);
+	const policy = await resolveProfilePolicy(profileId);
+	const restricted = !allowsAllContent(policy);
 	const result = await playbackProgressService.getContinueWatching(profileId, restricted ? CONTINUE_WATCHING_PROBE_LIMIT : limit, query);
 	if (!restricted) return result;
 
 	const allowed = await allowedMetadataIdsForProfile(
 		profileId,
 		result.data.map((item) => item.metadata.id),
+		policy,
 	);
 
 	return { data: result.data.filter((item) => allowed.has(item.metadata.id)).slice(0, limit ?? 12) };

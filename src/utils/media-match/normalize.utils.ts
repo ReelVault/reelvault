@@ -119,6 +119,18 @@ export function extractYear(date: string | undefined): number | undefined {
 	return year > 0 ? year : undefined;
 }
 
+/**
+ * Release year from an ISO date, with an optional plausible-year floor. Sidecar
+ * snapshots keep any positive year; recommendations reject dates on or before
+ * 1800 so a typo cannot skew the era preference.
+ */
+export function releaseYear(date: string | null | undefined, options: { minYear?: number } = {}): number | undefined {
+	if (!date) return undefined;
+	const year = extractYear(date.slice(0, 4));
+
+	return year !== undefined && year >= (options.minYear ?? 1) ? year : undefined;
+}
+
 /** Release years this far apart still name the same title; a file's year may be off by one. */
 export const YEAR_TOLERANCE = 1;
 

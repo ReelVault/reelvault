@@ -1,34 +1,44 @@
 import {
+	DerivativesSummarySchema,
 	OperationQueuedResponseSchema,
 	TrickplayDeleteResultSchema,
+	TrickplayOrphanDeleteRequestSchema,
+	TrickplayOrphanDeleteResultSchema,
 	TrickplayRegenerateRequestSchema,
 	TrickplayRegenerationQueuedSchema,
 	TrickplayRegenerationReportSchema,
 	TrickplayStatsSchema,
+	TrickplayStorageMigrationRequestSchema,
+	TrickplayStorageMigrationResultSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { MediaFileIdParams, OperationIdParams } from "@/api/schemas/route-params.schema";
-import { actorContext } from "@/api/utils/audit-context.utils";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { trickplayAdminService } from "@/services/trickplay/trickplay-admin.service";
+import {
+	deleteOrphanTrickplayDirectories,
+	migrateTrickplayStorage,
+	reportTrickplayStorage,
+} from "@/services/trickplay/trickplay-storage-migration.service";
 import { unique } from "@/utils/array.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { adminShell } from "./admin-shell.routes";
 
 const trickplayAuditLogger = createLogger("AdminTrickplayRoutes");
+const derivativesAuditLogger = createLogger("AdminDerivativesRoutes");
 /** Most files one regeneration request queues; the rest are reported as remaining for a later request. */
 const REGENERATE_MAX_FILES = 2000;
 
-export const adminTrickplayRoutes = adminShell({ prefix: "/trickplay", tags: ["Admin"] })
-	.get("/stats", async () => await trickplayAdminService.stats(), {
+export const adminTrickplayRoutes = adminShell()
+	.get("/trickplay/stats", async () => await trickplayAdminService.stats(), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: TrickplayStatsSchema },
 		detail: { description: "Counts of media files with and without built-in trickplay previews, plus core artifact storage usage." },
 	})
-	.get("/artifacts/stats", async () => ({ artifacts: await mediaArtifactsService.countByOwnerAndKind() }), {
+	.get("/trickplay/artifacts/stats", async () => ({ artifacts: await mediaArtifactsService.countByOwnerAndKind() }), {
 		response: {
 			...ROUTE_ERRORS.ADMIN,
 			200: t.Object({
@@ -38,8 +48,8 @@ export const adminTrickplayRoutes = adminShell({ prefix: "/trickplay", tags: ["A
 		detail: { description: "Artifact rows per owner (core or plugin) and kind, for the storage overview." },
 	})
 	.delete(
-		"/media/:mediaFileId",
-		async ({ params, user, request }) => {
+		"/trickplay/media/:mediaFileId",
+		async ({ params, actor }) => {
 			const result = { ...(await trickplayAdminService.deletePreviews([params.mediaFileId])), dryRun: false };
 			recordAuditSafe(
 				{
@@ -47,7 +57,7 @@ export const adminTrickplayRoutes = adminShell({ prefix: "/trickplay", tags: ["A
 					resourceType: "trickplay",
 					resourceId: params.mediaFileId,
 					summary: `${result.artifacts} trickplay artifact(s) removed`,
-					context: actorContext({ user, request }),
+					context: actor,
 				},
 				trickplayAuditLogger,
 			);
@@ -61,8 +71,8 @@ export const adminTrickplayRoutes = adminShell({ prefix: "/trickplay", tags: ["A
 		},
 	)
 	.post(
-		"/media/delete",
-		async ({ body, user, request }) => {
+		"/trickplay/media/delete",
+		async ({ body, actor }) => {
 			const dryRun = body.dryRun === true;
 			const result = await trickplayAdminService.deletePreviews(body.mediaFileIds, { dryRun });
 			// A dry run removes nothing, so there is no change to put on record.
@@ -73,7 +83,7 @@ export const adminTrickplayRoutes = adminShell({ prefix: "/trickplay", tags: ["A
 						resourceType: "trickplay",
 						summary: `${result.artifacts} trickplay artifact(s) removed from ${result.mediaFiles} media file(s)`,
 						after: { mediaFileIds: body.mediaFileIds },
-						context: actorContext({ user, request }),
+						context: actor,
 					},
 					trickplayAuditLogger,
 				);
@@ -92,7 +102,7 @@ export const adminTrickplayRoutes = adminShell({ prefix: "/trickplay", tags: ["A
 		},
 	)
 	.post(
-		"/generate/:mediaFileId",
+		"/trickplay/generate/:mediaFileId",
 		async ({ params, status }) => {
 			const { operationId } = await trickplayAdminService.enqueueGeneration(params.mediaFileId);
 
@@ -108,7 +118,7 @@ export const adminTrickplayRoutes = adminShell({ prefix: "/trickplay", tags: ["A
 		},
 	)
 	.post(
-		"/generate-all",
+		"/trickplay/generate-all",
 		async ({ status }) => {
 			const mediaFileIds = await trickplayAdminService.findMediaFileIdsMissingTrickplay();
 			// One batched enqueue (shared operation, chunked inserts) instead of a
@@ -127,7 +137,7 @@ export const adminTrickplayRoutes = adminShell({ prefix: "/trickplay", tags: ["A
 		},
 	)
 	.post(
-		"/regenerate",
+		"/trickplay/regenerate",
 		async ({ body, status }) => {
 			const scopes =
 				body.scope === "titles" ? unique(body.ids).map((id) => ({ kind: "title" as const, id })) : [{ kind: body.scope, id: body.id }];
@@ -156,7 +166,7 @@ export const adminTrickplayRoutes = adminShell({ prefix: "/trickplay", tags: ["A
 		},
 	)
 	.get(
-		"/operations/:operationId/report",
+		"/trickplay/operations/:operationId/report",
 		async ({ params }) => {
 			if (!(await trickplayAdminService.isGenerationOperation(params.operationId))) {
 				throw new DomainError("not_found", "Trickplay operation was not found", {
@@ -171,5 +181,62 @@ export const adminTrickplayRoutes = adminShell({ prefix: "/trickplay", tags: ["A
 			params: OperationIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: TrickplayRegenerationReportSchema },
 			detail: { description: "Outcome counts of a trickplay operation, including the jobs the storage budget skipped." },
+		},
+	)
+	.get("/derivatives/summary", async () => ({ trickplay: await reportTrickplayStorage() }), {
+		response: { ...ROUTE_ERRORS.ADMIN, 200: DerivativesSummarySchema },
+		detail: { description: "Where generated previews are stored and which old directories are unreachable." },
+	})
+	.post(
+		"/derivatives/trickplay/migrate",
+		async ({ body, actor }) => {
+			const result = await migrateTrickplayStorage(body);
+			if (!body.dryRun) {
+				recordAuditSafe(
+					{
+						action: "update",
+						resourceType: "trickplay",
+						resourceId: "storage",
+						summary: `${result.items.filter((item) => item.status === "moved").length} generation(s) moved to ${result.to}`,
+						after: { to: result.to, libraryId: body.libraryId },
+						context: actor,
+					},
+					derivativesAuditLogger,
+				);
+			}
+
+			return result;
+		},
+		{
+			rateLimit: routeLimit("admin-derivatives-trickplay-migrate", 5),
+			body: TrickplayStorageMigrationRequestSchema,
+			response: { ...ROUTE_ERRORS.ADMIN, 200: TrickplayStorageMigrationResultSchema },
+			detail: { description: "Move trickplay generations between central and sidecar storage; dry run changes nothing." },
+		},
+	)
+	.post(
+		"/derivatives/trickplay/orphans",
+		async ({ body, actor }) => {
+			const result = await deleteOrphanTrickplayDirectories({ dryRun: body.dryRun, onlyPaths: body.paths });
+			if (!result.dryRun) {
+				recordAuditSafe(
+					{
+						action: "delete",
+						resourceType: "trickplay",
+						resourceId: "orphans",
+						summary: `${result.deleted} orphan directory(ies) removed`,
+						context: actor,
+					},
+					derivativesAuditLogger,
+				);
+			}
+
+			return result;
+		},
+		{
+			rateLimit: routeLimit("admin-derivatives-trickplay-orphans", 5),
+			body: TrickplayOrphanDeleteRequestSchema,
+			response: { ...ROUTE_ERRORS.ADMIN, 200: TrickplayOrphanDeleteResultSchema },
+			detail: { description: "Preview or delete unreferenced trickplay directories; a dry run is the default." },
 		},
 	);

@@ -22,10 +22,3 @@ export async function allowedMetadataIdsForProfile(
 
 	return new Set(cards.filter((card) => isRatingAllowed(ratings.get(card.id), active)).map((card) => card.id));
 }
-
-/** True when a profile needs its lists filtered before they are sliced. */
-export async function isRestrictedProfile(profileId: string | undefined): Promise<boolean> {
-	const policy = await resolveProfilePolicy(profileId);
-
-	return !allowsAllContent(policy);
-}

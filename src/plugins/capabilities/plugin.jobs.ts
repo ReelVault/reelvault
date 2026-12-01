@@ -167,7 +167,25 @@ export const pluginJobsService = {
 			},
 		);
 
-		return queuedItems.map((item) => ({ id: item.id, name, operationId }));
+		// A dedupe hit returns the existing row (and its operation) appended after
+		// the inserted rows, so index-based mapping would report the batch's
+		// operation for an item that carried its own. Match deduped items by key
+		// and keep the remaining inserts in input order.
+		const operationIdsByDedupeKey = new Map<string, string | undefined>();
+		const operationIdsWithoutDedupe: Array<string | undefined> = [];
+		for (const item of items) {
+			const effective = item.options?.operationId ?? operationId;
+			if (item.options?.dedupeKey) operationIdsByDedupeKey.set(item.options.dedupeKey, effective);
+			else operationIdsWithoutDedupe.push(effective);
+		}
+
+		let nextWithoutDedupe = 0;
+
+		return queuedItems.map((item) => ({
+			id: item.id,
+			name,
+			operationId: item.dedupeKey ? operationIdsByDedupeKey.get(item.dedupeKey) : operationIdsWithoutDedupe[nextWithoutDedupe++],
+		}));
 	},
 
 	async unregister(names: readonly string[]): Promise<void> {

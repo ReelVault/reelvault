@@ -18,22 +18,24 @@ import { applyFields } from "@/integrations/drizzle-orm/query/parsing/fields.par
 import { parseStandardQuery } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { imageUploadService } from "@/modules/images/image-upload.service";
-import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
 import { type ProfileRow, profilesRepository } from "@/repositories/profiles.repository";
-import { hashProfilePin, verifyProfilePin } from "@/utils/crypto.utils";
+import { verifyProfilePin } from "@/utils/crypto.utils";
 import { assertFound, assertUserId, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { isProfileUnlocked, profilePinFingerprint, signProfileUnlock } from "@/utils/profile-unlock.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { clearWrongPins, pinAttemptStatus, recordWrongPin } from "./profile-pin-attempts.limiter";
 import { assertPolicyExists, type ResolvedProfilePolicy, resolvePolicyById, resolveProfilePolicy } from "./profile-policy.service";
+import {
+	clearProfilePreferences,
+	copyProfilePreferences,
+	readProfilePreferences,
+	saveProfilePreferences,
+} from "./profile-preferences.service";
 import { profileSessionLockService } from "./profile-session-lock.service";
+import { assertProfileFields, assertProfileNameAvailable, normalizeProfilePin, requireOwnedProfile } from "./profile-writes.service";
 
 const EXTERNAL_AVATAR_URL_PATTERN = /^https?:\/\//i;
-/** Longest profile name the server stores. */
-const MAX_PROFILE_NAME_LENGTH = 100;
-/** An avatar is an absolute web URL or a local image path the server issued; a `javascript:` or `data:` URL is refused. */
-const AVATAR_URL_PATTERN = /^(https?:\/\/|\/v1\/images\/)/i;
 
 /** The request's active profile selection and the proof it already passed a PIN, if any. */
 export interface ProfileSwitchContext {
@@ -124,20 +126,6 @@ async function assertCanManage(
 		throw managementRefused("Changing a profile policy needs an active unrestricted profile", "profile.policy_change_needs_profile");
 }
 
-/** Refuses the values a profile row must not hold: an over-long name, or an avatar that is not a web or local image URL. */
-function assertProfileFields(fields: { name?: string | undefined; avatarUrl?: string | null | undefined }): void {
-	if (fields.name !== undefined && fields.name.length > MAX_PROFILE_NAME_LENGTH) {
-		throw new DomainError("validation", `Profile name must not exceed ${MAX_PROFILE_NAME_LENGTH} characters`, {
-			code: "profile.name_too_long",
-			params: { maxLength: MAX_PROFILE_NAME_LENGTH },
-		});
-	}
-
-	if (typeof fields.avatarUrl === "string" && !AVATAR_URL_PATTERN.test(fields.avatarUrl)) {
-		throw new DomainError("validation", "Profile avatar must be a web URL or a local image path", { code: "profile.avatar_url_invalid" });
-	}
-}
-
 class ProfilesService {
 	readonly serviceName = "ProfilesService";
 	readonly logger = createLogger("ProfilesService");
@@ -216,18 +204,17 @@ class ProfilesService {
 				}
 			}
 
-			const isExists = await profilesRepository.isNameTaken({ userId, name: body.name });
-			if (isExists) throw new DomainError("conflict", "Profile with the same name already exists", { code: "profile.name_conflict" });
+			await assertProfileNameAvailable({ userId, name: body.name });
 
 			// The source profile is checked before anything is created; the copy itself runs after the profile exists.
 			const { copyPreferencesFromProfileId, ...profileBody } = body;
 			if (copyPreferencesFromProfileId) await this.findOwnedProfile(copyPreferencesFromProfileId, userId);
 
-			const payload = { ...profileBody, pin: await hashProfilePin(profileBody.pin) };
+			const payload = { ...profileBody, pin: await normalizeProfilePin(profileBody.pin, "leave") };
 			const profile = await profilesRepository.createAndRead(userId, payload, query);
 			assertFound(profile, "Profile", "newly created");
 			if (copyPreferencesFromProfileId) {
-				await profilePreferencesRepository.copyFrom({ sourceProfileId: copyPreferencesFromProfileId, targetProfileId: profile.id });
+				await copyProfilePreferences(copyPreferencesFromProfileId, profile.id);
 			}
 
 			return this.#stripPin(await this.localizeAndPersistAvatar(profile.id, profile));
@@ -273,16 +260,11 @@ class ProfilesService {
 			// Renaming onto a sibling's name would otherwise die on the unique
 			// index as a raw 500 — same pre-check the create path runs.
 			if (body.name !== undefined && body.name !== profile.name) {
-				const nameTaken = await profilesRepository.isNameTaken({ userId, name: body.name, excludeId: profileId });
-				if (nameTaken) throw new DomainError("conflict", "Profile with the same name already exists", { code: "profile.name_conflict" });
+				await assertProfileNameAvailable({ userId, name: body.name, excludeId: profileId });
 			}
 
-			// An omitted PIN leaves the stored one alone; an explicit null removes it. Dropping the null
-			// here (hashProfilePin returns undefined for it) made removal a silent no-op.
-			let pin: string | null | undefined = null;
-			if (body.pin !== null) {
-				pin = await hashProfilePin(body.pin);
-			}
+			// An omitted PIN leaves the stored one alone; an explicit null removes it.
+			const pin = await normalizeProfilePin(body.pin, "leave");
 			const payload = { ...body, pin };
 			const result = await profilesRepository.updateAndRead(profileId, payload, query);
 			assertFound(result, "Profile", profileId);
@@ -361,7 +343,7 @@ class ProfilesService {
 		return await runSafely(this, "getPreferences", async () => {
 			await this.findOwnedProfile(profileId, userId);
 
-			return await profilePreferencesRepository.getEffective({ profileId });
+			return await readProfilePreferences(profileId);
 		});
 	}
 
@@ -378,7 +360,7 @@ class ProfilesService {
 		return await runSafely(this, "updatePreferences", async () => {
 			await this.findOwnedProfile(profileId, userId);
 
-			return await profilePreferencesRepository.applyUpdate({ profileId, body });
+			return await saveProfilePreferences(profileId, body);
 		});
 	}
 
@@ -387,7 +369,7 @@ class ProfilesService {
 		return await runSafely(this, "copyPreferences", async () => {
 			await Promise.all([this.findOwnedProfile(profileId, userId), this.findOwnedProfile(sourceProfileId, userId)]);
 
-			return await profilePreferencesRepository.copyFrom({ sourceProfileId, targetProfileId: profileId });
+			return await copyProfilePreferences(sourceProfileId, profileId);
 		});
 	}
 
@@ -400,7 +382,7 @@ class ProfilesService {
 		return await runSafely(this, "resetPreferences", async () => {
 			await this.findOwnedProfile(profileId, userId);
 
-			return await profilePreferencesRepository.reset({ profileId });
+			return await clearProfilePreferences(profileId);
 		});
 	}
 
@@ -418,13 +400,7 @@ class ProfilesService {
 
 	/** Fetches a profile and asserts the authenticated user owns it (404, then 403). */
 	private async findOwnedProfile(profileId: string, userId?: string): Promise<ProfileRow> {
-		assertUserId(userId);
-		const profile = await profilesRepository.findByPrimaryId({ primaryId: profileId });
-		assertFound(profile, "Profile", profileId);
-		if (profile.userId !== userId)
-			throw new DomainError("forbidden", "Profile does not belong to the authenticated user", { code: "profile.not_owned" });
-
-		return profile;
+		return await requireOwnedProfile({ userId, profileId, onForeign: "forbidden" });
 	}
 }
 

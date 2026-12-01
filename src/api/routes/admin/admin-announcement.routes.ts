@@ -2,7 +2,6 @@ import { AdminCreateAnnouncementSchema, AnnouncementSchema, SuccessResponseSchem
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { actorContext } from "@/api/utils/audit-context.utils";
 import { announcementService } from "@/services/admin/announcement.service";
 import { adminShell } from "./admin-shell.routes";
 
@@ -16,7 +15,7 @@ const UpdateAnnouncementBodySchema = t.Partial(CreateAnnouncementBodySchema);
 
 // adminShell's adminOnly guard is the settings.manage check: the admin role owns
 // that permission, and every other role is refused before the handler runs.
-export const adminAnnouncementRoutes = adminShell({ tags: ["Admin"] })
+export const adminAnnouncementRoutes = adminShell()
 	.model({
 		"admin.announcement": t.Nullable(AnnouncementSchema),
 		"admin.createAnnouncement": CreateAnnouncementBodySchema,
@@ -37,7 +36,7 @@ export const adminAnnouncementRoutes = adminShell({ tags: ["Admin"] })
 			},
 		},
 	)
-	.post("/announcement", async ({ body, user, request }) => await announcementService.save(body, actorContext({ user, request })), {
+	.post("/announcement", async ({ body, actor }) => await announcementService.save(body, actor), {
 		rateLimit: routeLimit("admin-announcement-create", 30),
 		body: "admin.createAnnouncement",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: AnnouncementSchema },
@@ -45,7 +44,7 @@ export const adminAnnouncementRoutes = adminShell({ tags: ["Admin"] })
 			description: "Create or replace the announcement banner. The server assigns its id and updatedAt.",
 		},
 	})
-	.put("/announcement", async ({ body, user, request }) => await announcementService.save(body, actorContext({ user, request })), {
+	.put("/announcement", async ({ body, actor }) => await announcementService.save(body, actor), {
 		rateLimit: routeLimit("admin-announcement-update", 30),
 		body: "admin.updateAnnouncement",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: AnnouncementSchema },
@@ -55,8 +54,8 @@ export const adminAnnouncementRoutes = adminShell({ tags: ["Admin"] })
 	})
 	.delete(
 		"/announcement",
-		async ({ user, request }) => {
-			await announcementService.remove(actorContext({ user, request }));
+		async ({ actor }) => {
+			await announcementService.remove(actor);
 
 			return { success: true };
 		},

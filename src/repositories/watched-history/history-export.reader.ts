@@ -4,6 +4,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { type CreatedAtCursor, keysetWhere } from "@/integrations/drizzle-orm/query/keyset/keyset-cursor.utils";
 import { metadataOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
+import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/metadata-filters.utils";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 
 /** A row of the merged watch-history export. `season`/`episode` are null for movies. */
@@ -30,13 +31,16 @@ export interface HistoryExportReaderOptions {
 	from?: Date | undefined;
 	to?: Date | undefined;
 	signal?: AbortSignal | undefined;
+	/** Server-derived ceiling; a title the profile may not see stays out of its export. */
+	contentRatingPolicy?: ContentRatingPolicyFilter | undefined;
 }
 
-function historyArm(profileId: string, from: Date | undefined, to: Date | undefined, metadataId?: string) {
-	const conditions: Array<SQL | undefined> = [eq(schema.watchedHistory.profileId, profileId)];
-	if (from) conditions.push(gte(schema.watchedHistory.watchedAt, from));
-	if (to) conditions.push(lte(schema.watchedHistory.watchedAt, to));
+function historyArm(options: HistoryExportReaderOptions, metadataId?: string) {
+	const conditions: Array<SQL | undefined> = [eq(schema.watchedHistory.profileId, options.profileId)];
+	if (options.from) conditions.push(gte(schema.watchedHistory.watchedAt, options.from));
+	if (options.to) conditions.push(lte(schema.watchedHistory.watchedAt, options.to));
 	if (metadataId) conditions.push(eq(schema.mediaFiles.metadataId, metadataId));
+	if (options.contentRatingPolicy) conditions.push(buildContentRatingPolicyFilter(options.contentRatingPolicy));
 
 	return databaseFactory
 		.getClient()
@@ -61,14 +65,15 @@ function historyArm(profileId: string, from: Date | undefined, to: Date | undefi
 		.where(and(...conditions));
 }
 
-function eventArm(profileId: string, from: Date | undefined, to: Date | undefined, metadataId?: string) {
+function eventArm(options: HistoryExportReaderOptions, metadataId?: string) {
 	const conditions: Array<SQL | undefined> = [
-		eq(schema.playbackEvents.profileId, profileId),
+		eq(schema.playbackEvents.profileId, options.profileId),
 		inArray(schema.playbackEvents.eventKind, ["stop", "complete"]),
 	];
-	if (from) conditions.push(gte(schema.playbackEvents.createdAt, from));
-	if (to) conditions.push(lte(schema.playbackEvents.createdAt, to));
+	if (options.from) conditions.push(gte(schema.playbackEvents.createdAt, options.from));
+	if (options.to) conditions.push(lte(schema.playbackEvents.createdAt, options.to));
 	if (metadataId) conditions.push(eq(schema.playbackEvents.metadataId, metadataId));
+	if (options.contentRatingPolicy) conditions.push(buildContentRatingPolicyFilter(options.contentRatingPolicy));
 
 	// A completion saved by the progress path leaves both a full-watch history
 	// row and a `complete` event. Keep the history row and drop its event twin.
@@ -138,8 +143,7 @@ function toExportRow(row: {
 }
 
 async function findPage(options: HistoryExportReaderOptions, cursor: CreatedAtCursor | undefined) {
-	const { profileId, from, to } = options;
-	const combined = unionAll(historyArm(profileId, from, to), eventArm(profileId, from, to)).as("history_export_rows");
+	const combined = unionAll(historyArm(options), eventArm(options)).as("history_export_rows");
 	const rows = await databaseFactory
 		.getClient()
 		.select()
@@ -211,10 +215,8 @@ function toIso(value: Date | string | number | null | undefined): string | null 
  * uses, narrowed to one metadata id (episodes share their show's metadata id).
  */
 export async function findTitleHistoryPage(options: TitleHistoryReaderOptions): Promise<TitleHistoryPageData> {
-	const { profileId, metadataId, from, to, limit, offset, includeEpisodes } = options;
-	const combined = unionAll(historyArm(profileId, from, to, metadataId), eventArm(profileId, from, to, metadataId)).as(
-		"title_history_rows",
-	);
+	const { metadataId, limit, offset, includeEpisodes } = options;
+	const combined = unionAll(historyArm(options, metadataId), eventArm(options, metadataId)).as("title_history_rows");
 
 	const [rows, aggregates] = await Promise.all([
 		databaseFactory.getClient().select().from(combined).orderBy(desc(combined.watchedAt), desc(combined.id)).limit(limit).offset(offset),

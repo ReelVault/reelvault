@@ -1,6 +1,16 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { HistoryExportRow } from "@/repositories/watched-history/history-export.reader";
+import { clearPolicyState, insertPolicyProfiles } from "../../../tests/helpers/kids-policy.fixture";
+import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
+import { insertWatchedHistory } from "../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { createExportStream, historyExportService } from "./history-export.service";
+
+const db = useTestDatabase();
+
+afterEach(clearPolicyState);
 
 const HEADER = "title,type,year,season,episode,watchedAt,position,duration,completed,source";
 
@@ -136,4 +146,66 @@ test("refuses an inverted date range with a stable code", async () => {
 		category: "validation",
 		code: "history.export.invalid_date_range",
 	});
+});
+
+async function exportedTitles(profileId: string): Promise<string[]> {
+	const { body } = await historyExportService.createExport({ profileId });
+	const csv = await new Response(body).text();
+
+	return csv
+		.trim()
+		.split("\n")
+		.slice(1)
+		.map((line) => line.slice(0, line.indexOf(",")));
+}
+
+test("leaves a title above the profile's ceiling out of its export", async () => {
+	const client = db.client();
+	await insertPolicyProfiles(client);
+	const allowedFile = await insertMovieMediaFile(client, "/media/allowed.mkv", "movie-g");
+	const blockedFile = await insertMovieMediaFile(client, "/media/blocked.mkv", "movie-r");
+	await client.update(schema.metadata).set({ contentRating: "G" }).where(eq(schema.metadata.id, "movie-g"));
+	await client.update(schema.metadata).set({ contentRating: "R" }).where(eq(schema.metadata.id, "movie-r"));
+
+	for (const profileId of ["profile-kids", "profile-adult"]) {
+		await insertWatchedHistory(client, [
+			{
+				id: `${profileId}-allowed`,
+				mediaFileId: allowedFile,
+				profileId,
+				durationWatched: 600,
+				isFullWatch: false,
+				watchedAt: new Date("2026-01-02T00:00:00Z"),
+				createdAt: new Date(),
+				updatedAt: new Date(),
+			},
+			{
+				id: `${profileId}-blocked`,
+				mediaFileId: blockedFile,
+				profileId,
+				durationWatched: 600,
+				isFullWatch: false,
+				watchedAt: new Date("2026-01-03T00:00:00Z"),
+				createdAt: new Date(),
+				updatedAt: new Date(),
+			},
+		]);
+		// A stopped play of the blocked title reaches the export through the events arm.
+		await client.insert(schema.playbackEvents).values({
+			id: `${profileId}-blocked-event`,
+			profileId,
+			mediaFileId: blockedFile,
+			metadataId: "movie-r",
+			sessionId: `${profileId}-blocked-session`,
+			eventKind: "stop",
+			position: 300,
+			duration: 1200,
+			createdAt: new Date("2026-01-04T00:00:00Z"),
+		});
+	}
+
+	const kids = await historyExportService.createExport({ profileId: "profile-kids" });
+
+	expect(await new Response(kids.body).text()).toBe(`${HEADER}\nmovie-g,movie,2020,,,2026-01-02T00:00:00.000Z,600,,false,history\n`);
+	expect((await exportedTitles("profile-adult")).toSorted()).toEqual(["movie-g", "movie-r", "movie-r"]);
 });

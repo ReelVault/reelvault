@@ -5,10 +5,10 @@ import { auth } from "@/integrations/better-auth/better-auth.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { adminDerivativesRoutes } from "./admin-derivatives.routes";
+import { adminTrickplayRoutes } from "./admin-trickplay.routes";
 
 const db = useTestDatabase();
-const app = new Elysia().use(domainErrorsMiddleware).use(adminDerivativesRoutes);
+const app = new Elysia().use(domainErrorsMiddleware).use(adminTrickplayRoutes);
 const stubs: MethodStub[] = [];
 
 async function signInAsAdmin(): Promise<void> {

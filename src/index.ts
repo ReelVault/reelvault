@@ -12,8 +12,10 @@ import { ffMpegService } from "./integrations/ffmpeg/ffmpeg.service";
 import { assertFFProbeAvailable } from "./integrations/ffprobe/ffprobe.environment";
 import { downloadsService } from "./modules/downloads/downloads.service";
 import { realtimeService } from "./modules/realtime/realtime.service";
+import { registerProviderIdSource } from "./modules/recognition/utils/recognition.utils";
 import { streamingManager } from "./modules/streaming/runtime/streaming.manager";
 import { registerStreamingLifecycle } from "./modules/streaming/runtime/streaming.runtime";
+import { providerService } from "./plugins/capabilities/provider.service";
 import { pluginManager } from "./plugins/lifecycle/plugin.manager";
 import { onNotificationChannelFailure } from "./plugins/runtime/notification-channel.registry";
 import {
@@ -206,6 +208,9 @@ async function checkDependencies(): Promise<void> {
  * so the first worker poll already sees the streams, the rescue state and the running counts.
  */
 function registerRuntimeProviders(): void {
+	// Recognition reads provider tags from the live registry, so a plugin provider is matched by name too.
+	registerProviderIdSource(() => providerService.getAll().map((provider) => provider.id));
+
 	// Streaming lifecycle callbacks must be configured before any session can start.
 	registerStreamingLifecycle();
 

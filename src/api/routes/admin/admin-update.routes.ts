@@ -9,8 +9,8 @@ import { t } from "elysia";
 import { ADMIN_MAINTENANCE_WINDOW_MS } from "@/api/api.constants";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { actorContext } from "@/api/utils/audit-context.utils";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
+import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { consumeConfirmation, issueConfirmation, verifyConfirmation } from "@/services/admin/maintenance-confirmation.service";
 import { getPermissions } from "@/services/auth/permission.service";
 import type { UpdateActionPreview } from "@/services/updates/install/update-preview.service";
@@ -48,7 +48,7 @@ interface ConfirmedActionInput {
 	force: boolean | undefined;
 	token: string | undefined;
 	actorUserId: string;
-	context: ReturnType<typeof actorContext>;
+	context: AdminAuditContext;
 }
 
 /** Verifies the state-bound token, then consumes it and audits before the action can restart the server. */
@@ -76,7 +76,7 @@ async function confirmedAction(input: ConfirmedActionInput) {
 	return updateInstallService.startRollback(target, actorUserId || null, { force, operationId });
 }
 
-export const adminUpdateRoutes = adminShell({ prefix: "/update", tags: ["Admin"] })
+export const adminUpdateRoutes = adminShell({ prefix: "/update" })
 	.model({
 		"admin.updateStatus": AdminUpdateStatusSchema,
 		"admin.updateInstall": AdminUpdateInstallResponseSchema,
@@ -114,14 +114,14 @@ export const adminUpdateRoutes = adminShell({ prefix: "/update", tags: ["Admin"]
 	)
 	.post(
 		"/install",
-		async ({ body, user, request }) =>
+		async ({ body, user, actor }) =>
 			await confirmedAction({
 				action: "update-install",
 				target: body.target,
 				force: body.force,
 				token: body.confirmToken,
 				actorUserId: user?.id ?? "",
-				context: actorContext({ user, request }),
+				context: actor,
 			}),
 		{
 			// Successful starts are rare, but a refused attempt (streams, missing
@@ -151,14 +151,14 @@ export const adminUpdateRoutes = adminShell({ prefix: "/update", tags: ["Admin"]
 	)
 	.post(
 		"/rollback",
-		async ({ body, user, request }) =>
+		async ({ body, user, actor }) =>
 			await confirmedAction({
 				action: "update-rollback",
 				target: body.target,
 				force: body.force,
 				token: body.confirmToken,
 				actorUserId: user?.id ?? "",
-				context: actorContext({ user, request }),
+				context: actor,
 			}),
 		{
 			rateLimit: routeLimit("admin-update-rollback", 3, ADMIN_MAINTENANCE_WINDOW_MS),

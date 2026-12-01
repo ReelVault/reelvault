@@ -13,7 +13,6 @@ import type {
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
-import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { type SessionActivity, sessionsRepository } from "@/repositories/sessions.repository";
 import { usersRepository } from "@/repositories/users.repository";
@@ -27,8 +26,14 @@ import {
 import { revokeUserSession, revokeUserSessions } from "@/services/auth/session-revocation.service";
 import { toSessionView } from "@/services/auth/sessions.service";
 import { assertPolicyExists } from "@/services/users/profile-policy.service";
+import { clearProfilePreferences, readProfilePreferences, saveProfilePreferences } from "@/services/users/profile-preferences.service";
+import {
+	assertProfileFields,
+	assertProfileNameAvailable,
+	normalizeProfilePin,
+	requireOwnedProfile,
+} from "@/services/users/profile-writes.service";
 import { hasEntry } from "@/utils/array.utils";
-import { hashProfilePin } from "@/utils/crypto.utils";
 import { assertExists, assertFound, assertPresent, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
@@ -359,40 +364,35 @@ class AdminUsersService {
 
 	async createProfile(userId: string, body: AdminCreateUserProfile, context?: AdminAuditContext): Promise<AdminUserProfile> {
 		return await runSafely(this, "createProfile", async () => {
-			const [userExists, isNameTaken] = await Promise.all([
-				usersRepository.isExists({ primaryId: userId }),
-				profilesRepository.isNameTaken({ userId, name: body.name }),
-			]);
-			assertExists(userExists, "User", userId);
+			assertProfileFields(body);
+			assertExists(await usersRepository.isExists({ primaryId: userId }), "User", userId);
 			// A policy's creation block applies to a profile acting for itself; an
 			// administrator does not act from a profile, so it never applies here.
+			// awaits: sequential — the policy and name are refused before any PIN work
 			await assertPolicyExists(body.policyId);
-			if (isNameTaken) throw new DomainError("conflict", "Profile with the same name already exists", { code: "profile.name_conflict" });
-
-			let pin: string | undefined;
-			if (body.pin) {
-				pin = await hashProfilePin(body.pin);
-			}
+			await assertProfileNameAvailable({ userId, name: body.name });
+			const pin = await normalizeProfilePin(body.pin, "clear");
 
 			const profile = await profilesRepository.createAndRead(userId, {
 				name: body.name,
 				policyId: body.policyId ?? null,
-				...(pin === undefined ? {} : { pin }),
+				...(pin === undefined || pin === null ? {} : { pin }),
 				...(body.avatarUrl ? { avatarUrl: body.avatarUrl } : {}),
 			});
 			assertFound(profile, "Profile", body.name);
+			const created = toAdminUserProfile(profile);
 			recordAuditSafe(
 				{
 					action: "create",
 					resourceType: "profile",
 					resourceId: profile.id,
-					after: profile,
+					after: created,
 					context,
 				},
 				this.logger,
 			);
 
-			return toAdminUserProfile(profile);
+			return created;
 		});
 	}
 
@@ -400,7 +400,7 @@ class AdminUsersService {
 		return await runSafely(this, "getProfilePreferences", async () => {
 			const profile = await this.getOwnedProfile(userId, profileId);
 
-			return await profilePreferencesRepository.getEffective({ profileId: profile.id });
+			return await readProfilePreferences(profile.id);
 		});
 	}
 
@@ -412,7 +412,7 @@ class AdminUsersService {
 	): Promise<ProfilePreferences> {
 		return await runSafely(this, "updateProfilePreferences", async () => {
 			const profile = await this.getOwnedProfile(userId, profileId);
-			const preferences = await profilePreferencesRepository.applyUpdate({ profileId: profile.id, body });
+			const preferences = await saveProfilePreferences(profile.id, body);
 			recordAuditSafe(
 				{
 					action: "update",
@@ -431,7 +431,7 @@ class AdminUsersService {
 	async resetProfilePreferences(userId: string, profileId: string, context?: AdminAuditContext): Promise<ProfilePreferences> {
 		return await runSafely(this, "resetProfilePreferences", async () => {
 			const profile = await this.getOwnedProfile(userId, profileId);
-			const preferences = await profilePreferencesRepository.reset({ profileId: profile.id });
+			const preferences = await clearProfilePreferences(profile.id);
 			recordAuditSafe(
 				{
 					action: "delete",
@@ -454,21 +454,15 @@ class AdminUsersService {
 		context?: AdminAuditContext,
 	): Promise<AdminUserProfile> {
 		return await runSafely(this, "updateProfile", async () => {
+			assertProfileFields(body);
 			const profile = await this.getOwnedProfile(userId, profileId);
 			if (body.name !== undefined && body.name !== profile.name) {
-				const nameTaken = await profilesRepository.isNameTaken({ userId, name: body.name, excludeId: profile.id });
-				if (nameTaken) throw new DomainError("conflict", "Profile with the same name already exists", { code: "profile.name_conflict" });
+				await assertProfileNameAvailable({ userId, name: body.name, excludeId: profile.id });
 			}
 
 			if (body.policyId !== undefined) await assertPolicyExists(body.policyId);
 			const payload: AdminUserProfileUpdate = { ...body };
-			if (body.pin !== undefined) {
-				if (body.pin) {
-					payload.pin = await hashProfilePin(body.pin);
-				} else {
-					payload.pin = null;
-				}
-			}
+			if (body.pin !== undefined) payload.pin = await normalizeProfilePin(body.pin, "clear");
 
 			let updated = profile;
 			if (hasEntry(payload)) {
@@ -479,8 +473,8 @@ class AdminUsersService {
 					action: "update",
 					resourceType: "profile",
 					resourceId: profileId,
-					before: profile,
-					after: updated,
+					before: toAdminUserProfile(profile),
+					after: toAdminUserProfile(updated),
 					context,
 				},
 				this.logger,
@@ -493,14 +487,13 @@ class AdminUsersService {
 	async deleteProfile(userId: string, profileId: string, context?: AdminAuditContext): Promise<SuccessResponse> {
 		return await runSafely(this, "deleteProfile", async () => {
 			const profile = await this.getOwnedProfile(userId, profileId);
-			await profilesRepository.delete({ primaryId: profile.id });
-			profilesRepository.invalidateCached(profile.id);
+			await profilesRepository.deleteOwned({ profileId: profile.id, userId });
 			recordAuditSafe(
 				{
 					action: "delete",
 					resourceType: "profile",
 					resourceId: profileId,
-					before: profile,
+					before: toAdminUserProfile(profile),
 					context,
 				},
 				this.logger,
@@ -511,10 +504,7 @@ class AdminUsersService {
 	}
 
 	private async getOwnedProfile(userId: string, profileId: string) {
-		const profile = await profilesRepository.findByUserAndId(userId, profileId);
-		assertFound(profile, "Profile", profileId);
-
-		return profile;
+		return await requireOwnedProfile({ userId, profileId, onForeign: "not_found" });
 	}
 
 	/** Demoting or deleting the only remaining admin would lock the server out. */

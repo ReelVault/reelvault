@@ -2,7 +2,6 @@ import { PaginatedResponseSchema, ProjectedResponseSchema } from "@reelvault/sdk
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { BinaryResponseSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { actorContext } from "@/api/utils/audit-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { orphanSidecarsService } from "@/services/admin/orphan-sidecars/orphan-sidecars.service";
 import { sidecarRebuildService } from "@/services/admin/sidecar-rebuild/sidecar-rebuild.service";
@@ -75,7 +74,7 @@ const RebuildSummarySchema = t.Object({
  * writes an audit entry. All routes inherit the `adminOnly` shell guard — no
  * new permission is introduced.
  */
-export const adminSidecarsRoutes = adminShell({ tags: ["Admin"] })
+export const adminSidecarsRoutes = adminShell()
 	.get("/sidecars/orphans", async ({ query }) => await orphanSidecarsService.list(query), {
 		rateLimit: routeLimit("admin-sidecars-list", 120),
 		query: OrphanSidecarsQuerySchema,
@@ -87,8 +86,8 @@ export const adminSidecarsRoutes = adminShell({ tags: ["Admin"] })
 	})
 	.get(
 		"/sidecars/orphans/export",
-		async ({ query, user, request }) => {
-			const exported = await orphanSidecarsService.exportReport(query, actorContext({ user, request }));
+		async ({ query, actor }) => {
+			const exported = await orphanSidecarsService.exportReport(query, actor);
 
 			return attachmentResponse(exported.body, { filename: exported.filename, contentType: exported.contentType });
 		},
@@ -102,36 +101,28 @@ export const adminSidecarsRoutes = adminShell({ tags: ["Admin"] })
 			},
 		},
 	)
-	.delete(
-		"/sidecars/orphans",
-		async ({ body, user, request }) => await orphanSidecarsService.deleteOrphans(body, actorContext({ user, request })),
-		{
-			rateLimit: routeLimit("admin-sidecars-delete", 20),
-			body: DeleteOrphansBodySchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: t.Object({ deletedCount: t.Integer({ minimum: 0 }) }) },
-			detail: {
-				description:
-					"Delete one or many reported orphan sidecars. The relative paths must still appear in the current report and `confirm: true` is required; the deletion is audited.",
-			},
+	.delete("/sidecars/orphans", async ({ body, actor }) => await orphanSidecarsService.deleteOrphans(body, actor), {
+		rateLimit: routeLimit("admin-sidecars-delete", 20),
+		body: DeleteOrphansBodySchema,
+		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: t.Object({ deletedCount: t.Integer({ minimum: 0 }) }) },
+		detail: {
+			description:
+				"Delete one or many reported orphan sidecars. The relative paths must still appear in the current report and `confirm: true` is required; the deletion is audited.",
 		},
-	)
-	.post(
-		"/sidecars/orphans/move",
-		async ({ body, user, request }) => await orphanSidecarsService.moveOrphans(body, actorContext({ user, request })),
-		{
-			rateLimit: routeLimit("admin-sidecars-move", 20),
-			body: MoveOrphansBodySchema,
-			response: {
-				...ROUTE_ERRORS.VALIDATED_ADMIN,
-				409: "error.response",
-				200: t.Object({ movedCount: t.Integer({ minimum: 0 }), targetFolder: t.String() }),
-			},
-			detail: {
-				description:
-					"Move reported orphan sidecars into a folder inside an active library path, refusing traversal and existing destinations. The move is audited.",
-			},
+	})
+	.post("/sidecars/orphans/move", async ({ body, actor }) => await orphanSidecarsService.moveOrphans(body, actor), {
+		rateLimit: routeLimit("admin-sidecars-move", 20),
+		body: MoveOrphansBodySchema,
+		response: {
+			...ROUTE_ERRORS.VALIDATED_ADMIN,
+			409: "error.response",
+			200: t.Object({ movedCount: t.Integer({ minimum: 0 }), targetFolder: t.String() }),
 		},
-	)
+		detail: {
+			description:
+				"Move reported orphan sidecars into a folder inside an active library path, refusing traversal and existing destinations. The move is audited.",
+		},
+	})
 	.post("/sidecars/rebuild/dry-run", async ({ body }) => await sidecarRebuildService.dryRun(body), {
 		rateLimit: routeLimit("admin-sidecars-rebuild-dry-run", 20),
 		body: RebuildBodySchema,
@@ -150,20 +141,16 @@ export const adminSidecarsRoutes = adminShell({ tags: ["Admin"] })
 				"Count the managed NFO documents a rebuild would plan for a library or selected titles without writing to disk. Missing media paths are reported, not treated as an error.",
 		},
 	})
-	.post(
-		"/sidecars/rebuild",
-		async ({ body, user, request }) => await sidecarRebuildService.rebuild(body, actorContext({ user, request })),
-		{
-			rateLimit: routeLimit("admin-sidecars-rebuild", 10),
-			body: RebuildBodySchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: RebuildSummarySchema },
-			detail: {
-				description:
-					"Regenerate managed NFO documents from the database for a library or selected titles. Existing files are backed up as `.bak` unless `noOverwrite` is set; each run returns written, skipped and failed counts, and is audited.",
-			},
+	.post("/sidecars/rebuild", async ({ body, actor }) => await sidecarRebuildService.rebuild(body, actor), {
+		rateLimit: routeLimit("admin-sidecars-rebuild", 10),
+		body: RebuildBodySchema,
+		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: RebuildSummarySchema },
+		detail: {
+			description:
+				"Regenerate managed NFO documents from the database for a library or selected titles. Existing files are backed up as `.bak` unless `noOverwrite` is set; each run returns written, skipped and failed counts, and is audited.",
 		},
-	)
-	.post("/sidecars/save", async ({ body, user, request }) => await sidecarRebuildService.saveTitle(body, actorContext({ user, request })), {
+	})
+	.post("/sidecars/save", async ({ body, actor }) => await sidecarRebuildService.saveTitle(body, actor), {
 		rateLimit: routeLimit("admin-sidecars-save", 30),
 		body: t.Object({ metadataId: t.String({ minLength: 1, maxLength: 128 }), noOverwrite: t.Optional(t.Boolean()) }),
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: RebuildSummarySchema },

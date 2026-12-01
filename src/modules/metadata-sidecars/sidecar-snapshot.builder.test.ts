@@ -42,6 +42,12 @@ describe("seasonSnapshot / episodeSnapshot builders", () => {
 		expect(placed.seasonNumber).toBe(2);
 	});
 
+	test("keeps a positive year even below the recommendation plausibility floor", () => {
+		const snapshot = seasonSnapshot({ name: "S", seasonNumber: 1, airDate: "1800-01-01" });
+
+		expect(snapshot.year).toBe(1800);
+	});
+
 	test("malformed dates do not produce a year", () => {
 		const snapshot = seasonSnapshot({ name: "S", seasonNumber: 1, airDate: "not-a-date" });
 		expect(snapshot.year).toBeUndefined();

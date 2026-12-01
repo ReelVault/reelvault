@@ -27,6 +27,27 @@ describe("plugin sdk shim", () => {
 		}
 	});
 
+	test("exposes every SDK export subpath, including common/images", async () => {
+		const pluginsDirectory = await mkdtemp(join(tmpdir(), `reelvault-plugin-shim-images-${process.pid}-`));
+		try {
+			const pluginDirectory = join(pluginsDirectory, "org.example.images");
+			await mkdir(pluginDirectory, { recursive: true });
+			await writeFile(join(pluginDirectory, "images.js"), 'export * from "@reelvault/sdk/common/images";\n');
+
+			await ensurePluginSdkShim(pluginsDirectory);
+
+			const plugin = await import(join(pluginDirectory, "images.js"));
+			const host = await import("@reelvault/sdk/common/images");
+			expect(plugin.IMAGE_SUPPORTED_WIDTHS).toBe(host.IMAGE_SUPPORTED_WIDTHS);
+
+			const shimManifest = await Bun.file(join(pluginsDirectory, "node_modules", "@reelvault", "sdk", "package.json")).json();
+			const sdkManifest = await Bun.file(join(import.meta.dir, "../../../node_modules/@reelvault/sdk/package.json")).json();
+			expect(shimManifest.version).toBe(sdkManifest.version);
+		} finally {
+			await removeTree(pluginsDirectory);
+		}
+	});
+
 	test("lets an installed plugin import the ui schema subpath by package name", async () => {
 		const pluginsDirectory = await mkdtemp(join(tmpdir(), `reelvault-plugin-shim-schema-${process.pid}-`));
 		try {

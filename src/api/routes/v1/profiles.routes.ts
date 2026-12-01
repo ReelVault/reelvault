@@ -20,7 +20,7 @@ import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.mid
 import { commonModel, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { IdParams } from "@/api/schemas/route-params.schema";
 import { serverConfig } from "@/config/server/server.config";
-import { profilePoliciesService } from "@/services/admin/profile-policies.service";
+import { listProfilePolicies } from "@/services/users/profile-policy.service";
 import { profilesService } from "@/services/users/profiles.service";
 import { getCookieDomainFromOrigin } from "@/utils/cookie-domain.utils";
 
@@ -54,7 +54,7 @@ export const profilesRoutes = new Elysia({
 			description: "Retrieve all profiles associated with the authenticated user account.",
 		},
 	})
-	.get("/policies", async () => await profilePoliciesService.list(), {
+	.get("/policies", async () => await listProfilePolicies(), {
 		response: { ...ROUTE_ERRORS.AUTH, 200: ProfilePolicyListSchema },
 		detail: {
 			description: "List the profile policies an administrator defined, for assigning one to a profile of this account.",

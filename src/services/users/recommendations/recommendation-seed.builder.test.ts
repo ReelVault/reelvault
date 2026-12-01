@@ -52,6 +52,14 @@ describe("recommendation seeds", () => {
 		expect(result.positive[0]?.watchlistOnly).toBeFalse();
 	});
 
+	test("preferred year rejects implausible dates and accepts a plausible one", () => {
+		const watched = (releaseDate: string) =>
+			seed({ releaseDate, watchCount: 1, completionRatio: 1, isFullWatch: true, lastWatchedAt: NOW });
+
+		expect(buildRecommendationSeeds([watched("1800-01-01")], NOW).preferredYear).toBeNull();
+		expect(buildRecommendationSeeds([watched("1801-01-01")], NOW).preferredYear).toBe(1801);
+	});
+
 	test("weights a 5-of-10 show at 0.65", () => {
 		const input = seed({
 			type: "tv_show",

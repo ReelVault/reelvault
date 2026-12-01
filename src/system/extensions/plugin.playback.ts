@@ -9,6 +9,10 @@ import { withTimeout } from "@/utils/promise.utils";
  * before core reserves a stream slot. A denial stops session creation; a plugin
  * that fails or times out is treated as a denial so a broken authorizer cannot
  * silently open playback.
+ *
+ * The registered object is the host's stable delegate, not the slot a plugin
+ * mutates: it resolves the plugin's current `authorize` on every call, so a
+ * replacement after setup is honored and still passes the capability gate.
  */
 class PluginPlaybackBus {
 	readonly serviceName = "PluginPlaybackBus";

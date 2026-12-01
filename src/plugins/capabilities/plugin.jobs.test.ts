@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { inArray } from "drizzle-orm";
 import { systemResourcesService } from "@/config/system-resources.service";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { workerOperationsService } from "@/workers/core/worker-operations.service";
 import { workerService } from "@/workers/worker.service";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { pluginJobsService } from "./plugin.jobs";
 
-useTestDatabase();
+const { client } = useTestDatabase();
 
 const MAX_PLUGIN_JOB_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 const MAX_PLUGIN_JOB_ATTEMPTS = 25;
@@ -81,6 +83,33 @@ describe("plugin job name validation", () => {
 });
 
 describe("plugin job enqueue operations", () => {
+	test("reports each item's own operation id on its handle", async () => {
+		const names = await pluginJobsService.register("org.reelvault.own-op", [{ name: "batch", handler: async () => undefined }]);
+		registered.push(names);
+
+		const ownOperation = await workerOperationsService.create({ type: "org.reelvault.own-op:batch" });
+		const handles = await pluginJobsService.enqueueMany("org.reelvault.own-op", "batch", [
+			{ data: { index: 1 }, options: { operationId: ownOperation.id } },
+			{ data: { index: 2 } },
+		]);
+		const [first, second] = handles;
+
+		expect(first?.operationId).toBe(ownOperation.id);
+		const rows = await client()
+			.select({ id: schema.workerJobs.id, operationId: schema.workerJobs.operationId })
+			.from(schema.workerJobs)
+			.where(
+				inArray(
+					schema.workerJobs.id,
+					handles.map((handle) => handle.id),
+				),
+			);
+		const operationIds = new Map(rows.map((row) => [row.id, row.operationId]));
+
+		expect(operationIds.get(first?.id ?? "")).toBe(ownOperation.id);
+		expect(operationIds.get(second?.id ?? "")).toBe(second?.operationId);
+	});
+
 	test("records the plugin as the operation reference for a batch enqueue", async () => {
 		const names = await pluginJobsService.register("org.reelvault.ref", [{ name: "batch", handler: async () => undefined }]);
 		registered.push(names);

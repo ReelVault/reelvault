@@ -22,6 +22,7 @@ import { runSafely } from "@/utils/safe-execute.utils";
 import { isNotNullish } from "@/utils/type.utils";
 
 import { invalidateProfileCaches } from "./cache-invalidation.cache";
+import { assertTitleAllowedForProfile, assertTitlesAllowedForProfile } from "./content-rating.service";
 import { assertMetadataExists } from "./metadata-existence.utils";
 import { allowsAllContent, resolveProfilePolicy } from "./profile-policy.service";
 import { allowedMetadataIdsForProfile } from "./profile-rating.service";
@@ -118,8 +119,9 @@ class WatchlistService {
 	async add(metadataId: string, profileId?: string) {
 		return await runSafely(this, "add", async () => {
 			assertProfileId(profileId);
-			// awaits: sequential — the metadata must exist before it is added to the watchlist
+			// awaits: sequential — the metadata must exist and be allowed before it is added to the watchlist
 			await assertMetadataExists([metadataId]);
+			await assertTitleAllowedForProfile(profileId, metadataId);
 
 			await watchlistRepository.insert({ values: { profileId, metadataId } });
 			invalidateProfileCaches(profileId);
@@ -157,8 +159,9 @@ class WatchlistService {
 				});
 			}
 
-			// awaits: sequential — a failed insert stops the removal, so the list is never half-updated
+			// awaits: sequential — a failed existence or rating check stops the removal, so the list is never half-updated
 			await assertMetadataExists(add);
+			await assertTitlesAllowedForProfile(profileId, add);
 			const added = await watchlistRepository.insertMany(profileId, add);
 			const removed = await watchlistRepository.removeMany(profileId, remove);
 			invalidateProfileCaches(profileId);
@@ -204,8 +207,11 @@ class WatchlistService {
 	async toggle(body: CreateWatchlist, profileId?: string) {
 		return await runSafely(this, "toggle", async () => {
 			assertProfileId(profileId);
-			// awaits: sequential — the metadata must exist before the watchlist is toggled
+			// awaits: sequential — the metadata must exist before its current state decides whether the toggle adds
 			await assertMetadataExists([body.metadataId]);
+			const inWatchlist = await watchlistRepository.isWatchlisted(profileId, body.metadataId);
+			// Removing a title a policy now hides must stay possible; only the add direction needs the ceiling.
+			if (!inWatchlist) await assertTitleAllowedForProfile(profileId, body.metadataId);
 
 			const result = await watchlistRepository.toggle({ metadataId: body.metadataId, profileId });
 			invalidateProfileCaches(profileId);

@@ -7,12 +7,12 @@ import { auth } from "@/integrations/better-auth/better-auth.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { adminDiagnosticsRoutes } from "./admin-diagnostics.routes";
+import { adminStatusRoutes } from "./admin-status.routes";
 
 const CONTENT_DISPOSITION = /^attachment; filename="reelvault-diagnostics-/;
 
 const db = useTestDatabase();
-const app = new Elysia({ prefix: "/admin" }).use(domainErrorsMiddleware).use(adminDiagnosticsRoutes);
+const app = new Elysia({ prefix: "/admin" }).use(domainErrorsMiddleware).use(adminStatusRoutes);
 const stubs: MethodStub[] = [];
 
 beforeEach(() => clearRateLimitBuckets());

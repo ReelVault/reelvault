@@ -10,7 +10,7 @@ import { pluginArtifactsService } from "@/plugins/capabilities/plugin.artifacts"
 import { pluginBlobsService } from "@/plugins/capabilities/plugin.blobs";
 import { pluginFfmpegService } from "@/plugins/capabilities/plugin.ffmpeg";
 import { pluginHistoryService } from "@/plugins/capabilities/plugin.history";
-import { guardedPluginFetch } from "@/plugins/capabilities/plugin.http";
+import { assertPluginHttpQuota, guardedPluginFetch } from "@/plugins/capabilities/plugin.http";
 import { pluginMarkersService } from "@/plugins/capabilities/plugin.markers";
 import { pluginMediaService } from "@/plugins/capabilities/plugin.media";
 import { pluginMediaWriteService } from "@/plugins/capabilities/plugin.media-write";
@@ -206,22 +206,29 @@ function buildRoutesCapability(scope: PluginScopeApi): PluginHost["routes"] {
 }
 
 function buildStorageCapability(pluginId: string, scope: PluginScopeApi): PluginHost["storage"] {
+	const maxBytes = () => scope.getQuotas()?.storageBytes;
+
 	return {
 		get: async (key) => withCapability(scope, "storage", () => pluginStorageService.get(pluginId, key)),
-		set: async (key, value) => withCapability(scope, "storage", () => pluginStorageService.set(pluginId, key, value)),
-		update: async (key, updater) => withCapability(scope, "storage", () => pluginStorageService.update(pluginId, key, updater)),
+		set: async (key, value) => withCapability(scope, "storage", () => pluginStorageService.set(pluginId, key, value, maxBytes())),
+		update: async (key, updater) => withCapability(scope, "storage", () => pluginStorageService.update(pluginId, key, updater, maxBytes())),
 		delete: async (key) => withCapability(scope, "storage", () => pluginStorageService.delete(pluginId, key)),
 		putBlob: async (key, content, options) =>
-			withCapability(scope, "storage", () => pluginBlobsService.put(pluginId, key, content, options)),
+			withCapability(scope, "storage", () => pluginBlobsService.put(pluginId, key, content, options, maxBytes())),
 		getBlob: async (key) => withCapability(scope, "storage", () => pluginBlobsService.get(pluginId, key)),
 		deleteBlob: async (key) => withCapability(scope, "storage", () => pluginBlobsService.delete(pluginId, key)),
 		list: async (prefix) => withCapability(scope, "storage", () => pluginStorageService.list(pluginId, prefix)),
 	};
 }
 
-function buildHttpCapability(scope: PluginScopeApi): PluginHost["http"] {
+function buildHttpCapability(pluginId: string, scope: PluginScopeApi): PluginHost["http"] {
 	return {
-		fetch: async (input, init) => withCapability(scope, "httpFetch", () => guardedPluginFetch(input, init)),
+		fetch: async (input, init) =>
+			withCapability(scope, "httpFetch", () => {
+				assertPluginHttpQuota(pluginId, scope.getQuotas()?.httpRequestsPerMinute);
+
+				return guardedPluginFetch(input, init, scope.getHttpHosts());
+			}),
 	};
 }
 
@@ -303,6 +310,11 @@ function buildAuthProvidersCapability(pluginId: string, scope: PluginScopeApi): 
  * The optional `playbackAuthorize` slot. A plugin replaces `authorize` on this
  * object during setup to decide whether a session may start; `terminate` stays
  * host-owned so a plugin can end a running session through the streaming manager.
+ *
+ * The bus is handed `delegate`, never `playback`: the plugin owns the method on
+ * `playback`, so the delegate reads whatever function the plugin installed at
+ * call time and runs it through the capability gate. Registering `playback` itself
+ * would let a replacement skip the gate, and a copy would ignore the replacement.
  */
 function buildPlaybackCapability(pluginId: string, scope: PluginScopeApi): PluginHost["playback"] {
 	if (!scope.hasCapability("playbackAuthorize")) return undefined;
@@ -316,7 +328,12 @@ function buildPlaybackCapability(pluginId: string, scope: PluginScopeApi): Plugi
 				return outcome !== "unknown";
 			}),
 	};
-	scope.registerPlaybackAuthorization(pluginId, playback);
+
+	const delegate: PluginPlaybackAuthorization = {
+		authorize: (context) => withCapability(scope, "playbackAuthorize", () => playback.authorize(context)),
+		terminate: (sessionId, reason) => playback.terminate(sessionId, reason),
+	};
+	scope.registerPlaybackAuthorization(pluginId, delegate);
 
 	return playback;
 }
@@ -406,7 +423,7 @@ export function createPluginHost(
 		tasks: buildTasksCapability(scope),
 		routes: buildRoutesCapability(scope),
 		storage: buildStorageCapability(pluginId, scope),
-		http: buildHttpCapability(scope),
+		http: buildHttpCapability(pluginId, scope),
 		markers: buildMarkersCapability(pluginId, scope),
 		events: buildEventsCapability(pluginId, scope),
 		profilePolicies: buildProfilePoliciesCapability(pluginId, scope),

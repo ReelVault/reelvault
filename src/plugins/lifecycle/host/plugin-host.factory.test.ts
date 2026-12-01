@@ -10,6 +10,7 @@ import type {
 	PluginHttpRoute,
 	PluginJobDefinition,
 	PluginJobHandle,
+	PluginManifest,
 	PluginNotificationChannel,
 	PluginOperationId,
 	PluginOperationPhase,
@@ -25,6 +26,7 @@ import { closePluginRooms } from "@/plugins/runtime/plugin.rooms";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import type { PluginHookName } from "@/system/extensions/plugin.hooks";
 import { type PluginOperationRegistration, pluginOperationBus } from "@/system/extensions/plugin.operations";
+import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
 import { pluginServicesBus } from "@/system/extensions/plugin.services";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
@@ -61,6 +63,9 @@ class ScopeSpy implements PluginScopeApi {
 
 	registerPlaybackAuthorization(pluginId: string, authorization: PluginPlaybackAuthorization): void {
 		this.playbackAuthorizations.push({ pluginId, authorization });
+		// The real scope keeps the slot in the bus; the spy does the same so tests
+		// observe what playback runs, not just what the host registered.
+		pluginPlaybackBus.register(pluginId, authorization);
 	}
 
 	trackRoomScope(pluginId: string): void {
@@ -93,6 +98,26 @@ class ScopeSpy implements PluginScopeApi {
 	readonly hooks: string[] = [];
 	readonly policies: PluginAccessPolicy[] = [];
 	readonly operations: Array<{ pluginId: string; id: PluginOperationId; phase: PluginOperationPhase }> = [];
+
+	private httpHosts: readonly string[] = [];
+
+	setHttpHosts(hosts: readonly string[]): void {
+		this.httpHosts = hosts;
+	}
+
+	getHttpHosts(): readonly string[] {
+		return this.httpHosts;
+	}
+
+	private quotas: PluginManifest["quotas"];
+
+	setQuotas(quotas: PluginManifest["quotas"]): void {
+		this.quotas = quotas;
+	}
+
+	getQuotas(): PluginManifest["quotas"] {
+		return this.quotas;
+	}
 
 	useCapability(name: PluginCapabilityName): void {
 		this.used.push(name);
@@ -189,6 +214,7 @@ function useHostFixtures(): void {
 		scope.cleanupNotificationChannels();
 		closePluginRooms("org.reelvault.hosted");
 		pluginWriteBus.offPlugin("org.reelvault.hosted");
+		pluginPlaybackBus.offPlugin("org.reelvault.hosted");
 		for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
 	});
 }
@@ -327,6 +353,39 @@ describe("createPluginHost notifications and http", () => {
 		await dispatchNotificationToChannels({ id: "n-hosted", userId: "user-1", type: "info", title: "Plugin delivery" });
 
 		expect(delivered).toEqual(["Plugin delivery"]);
+	});
+
+	test("http fetch enforces the manifest request quota", async () => {
+		scope.setQuotas({ httpRequestsPerMinute: 1 });
+		const fetchStub = stubMethod(globalThis, "fetch", () => Promise.resolve(new Response("ok")));
+
+		try {
+			await host.http.fetch("http://1.1.1.1/first");
+			await expect(host.http.fetch("http://1.1.1.1/second")).rejects.toMatchObject({
+				category: "too_many_requests",
+				code: "plugin.http.rate_limited",
+			});
+		} finally {
+			fetchStub.restore();
+		}
+	});
+
+	test("storage writes enforce the manifest storage quota", async () => {
+		scope.setQuotas({ storageBytes: 10 });
+
+		await expect(host.storage.set("settings", "123456789")).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.storage_quota_exceeded",
+		});
+	});
+
+	test("http fetch refuses a host the manifest did not declare", async () => {
+		scope.setHttpHosts(["api.example"]);
+
+		await expect(host.http.fetch("http://undeclared.example/file")).rejects.toMatchObject({
+			category: "forbidden",
+			code: "plugin.http.host_not_declared",
+		});
 	});
 
 	test("http fetch is capability-gated before the guarded fetch rejects a non-http URL", async () => {
@@ -542,13 +601,45 @@ describe("plugin playback host capability", () => {
 	test("the declared playback slot defaults to allow and is registered for its plugin", async () => {
 		scope.declarePlaybackCapability();
 		authorizedHost = makeHost(scope);
+		const context = { sessionId: "s1", mediaFileId: "file-1", profileId: "profile-1", userId: "user-1" };
+
+		await expect(authorizedHost.playback?.authorize(context)).resolves.toEqual({ allowed: true });
+		const registration = scope.playbackAuthorizations[0];
+		if (!registration) throw new Error("playback authorization was not registered");
+		expect(registration.pluginId).toBe("org.reelvault.hosted");
+		await expect(registration.authorization.authorize(context)).resolves.toEqual({ allowed: true });
+	});
+
+	test("a plugin that replaces authorize after setup decides the next session", async () => {
+		const realScope = new PluginScope();
+		realScope.bindPluginId("org.reelvault.hosted");
+		realScope.setDeclaredCapabilities(["playbackAuthorize"]);
+		const playbackHost = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope);
+		const playback = playbackHost.playback;
+		if (!playback) throw new Error("playback capability was not created");
+
+		playback.authorize = () => Promise.resolve({ allowed: false, code: "after_curfew" });
 
 		await expect(
-			authorizedHost.playback?.authorize({ sessionId: "s1", mediaFileId: "file-1", profileId: "profile-1", userId: "user-1" }),
-		).resolves.toEqual({ allowed: true });
-		const registration = scope.playbackAuthorizations[0];
-		expect(registration?.pluginId).toBe("org.reelvault.hosted");
-		expect(registration?.authorization).toBe(authorizedHost.playback);
+			pluginPlaybackBus.authorize({ sessionId: "s1", mediaFileId: "file-1", profileId: "profile-1", userId: "user-1" }),
+		).rejects.toMatchObject({
+			category: "forbidden",
+			code: "stream.plugin_denied",
+			params: { pluginId: "org.reelvault.hosted", reason: "after_curfew" },
+		});
+	});
+
+	test("a replaced authorizer still passes the capability gate", async () => {
+		scope.declarePlaybackCapability();
+		const playbackHost = makeHost(scope);
+		const playback = playbackHost.playback;
+		if (!playback) throw new Error("playback capability was not created");
+		playback.authorize = () => Promise.resolve({ allowed: true });
+
+		await expect(
+			pluginPlaybackBus.authorize({ sessionId: "s1", mediaFileId: "file-1", profileId: "profile-1", userId: "user-1" }),
+		).resolves.toBeUndefined();
+		expect(scope.used).toEqual(["playbackAuthorize"]);
 	});
 
 	test("playback terminate delegates to the streaming manager and reports whether a session closed", async () => {

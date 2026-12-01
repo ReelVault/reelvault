@@ -19,6 +19,7 @@ import { userRatingsRepository } from "@/repositories/user-ratings.repository";
 import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
 import { watchlistRepository } from "@/repositories/watchlist.repository";
 import { invalidateProfileCaches, type ProfileInvalidationScope } from "@/services/users/cache-invalidation.cache";
+import { assertTitlesAllowedForProfile } from "@/services/users/content-rating.service";
 import { MAX_STATUSES_IDS } from "@/services/users/watchlist.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { trimAndFilter, unique } from "@/utils/array.utils";
@@ -168,6 +169,11 @@ async function prepareBulkWatchUpdates(fileIds: string[], profileId: string): Pr
 			recordsPlay: row.completed !== true,
 		});
 	}
+
+	// Marking watched writes history and progress a filtered read would hide, so the
+	// whole batch is refused before the transaction opens. One policy resolution and
+	// one rating read cover every title the batch touches.
+	await assertTitlesAllowedForProfile(profileId, unique(updates.map((update) => update.metadataId)));
 
 	return updates;
 }

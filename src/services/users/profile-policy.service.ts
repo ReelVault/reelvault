@@ -1,8 +1,9 @@
-import type { EffectiveProfilePolicy, ProfilePolicyRuleValue, ProfilePolicyTemplate } from "@reelvault/sdk/common";
+import type { EffectiveProfilePolicy, ProfilePolicy, ProfilePolicyRuleValue } from "@reelvault/sdk/common";
+import { CORE_POLICY_FLAG_RULES, CORE_POLICY_RULE_KEYS } from "@/config/profile-policy-rules.config";
 import { type ProfilePolicyRow, profilePoliciesRepository } from "@/repositories/profile-policies.repository";
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { DomainError } from "@/utils/domain.errors";
-import { CORE_POLICY_RULE_KEYS, profilePolicyRuleRegistry } from "./profile-policy-rules.registry";
+import { profilePolicyRuleRegistry, toStoredRules } from "./profile-policy-rules.registry";
 
 /**
  * The rules core enforces for one profile, resolved from its policy row. The
@@ -22,19 +23,37 @@ export interface ResolvedProfilePolicy {
 	readonly rules: Readonly<Record<string, ProfilePolicyRuleValue>>;
 }
 
+type CorePolicyFlag = keyof typeof CORE_POLICY_FLAG_RULES;
+
+function isCorePolicyFlag(name: string): name is CorePolicyFlag {
+	return Object.hasOwn(CORE_POLICY_FLAG_RULES, name);
+}
+
+const CORE_POLICY_FLAG_NAMES = Object.keys(CORE_POLICY_FLAG_RULES).filter((name) => isCorePolicyFlag(name));
+
+/** Every boolean flag is read from its declared rule; the field names are not repeated in `fromRules`. */
+function projectFlags(rules: Readonly<Record<string, ProfilePolicyRuleValue>>): Record<CorePolicyFlag, boolean> {
+	const flags: Record<string, boolean> = {};
+	for (const name of CORE_POLICY_FLAG_NAMES) flags[name] = rules[CORE_POLICY_FLAG_RULES[name]] === true;
+
+	if (hasEveryCorePolicyFlag(flags)) return flags;
+
+	throw new DomainError("internal", "Core policy flag projection is incomplete", { code: "profile_policy.flags_incomplete" });
+}
+
+function hasEveryCorePolicyFlag(flags: Record<string, boolean>): flags is Record<CorePolicyFlag, boolean> {
+	return CORE_POLICY_FLAG_NAMES.every((name) => typeof flags[name] === "boolean");
+}
+
 function fromRules(id: string | null, name: string | null, rules: Readonly<Record<string, ProfilePolicyRuleValue>>): ResolvedProfilePolicy {
-	const flag = (key: string) => rules[key] === true;
 	const ratings = rules[CORE_POLICY_RULE_KEYS.allowedRatings];
 
 	return {
 		id,
 		name,
-		allowedRatings: flag(CORE_POLICY_RULE_KEYS.restrictRatings) ? new Set(Array.isArray(ratings) ? ratings : []) : null,
+		allowedRatings: rules[CORE_POLICY_RULE_KEYS.restrictRatings] === true ? new Set(Array.isArray(ratings) ? ratings : []) : null,
 		includeUnrated: rules[CORE_POLICY_RULE_KEYS.includeUnrated] !== false,
-		blockPlayback: flag(CORE_POLICY_RULE_KEYS.blockPlayback),
-		blockDownloads: flag(CORE_POLICY_RULE_KEYS.blockDownloads),
-		blockProfileCreation: flag(CORE_POLICY_RULE_KEYS.blockProfileCreation),
-		lockSwitching: flag(CORE_POLICY_RULE_KEYS.lockSwitching),
+		...projectFlags(rules),
 		rules,
 	};
 }
@@ -86,41 +105,22 @@ export function toEffectiveProfilePolicy(policy: ResolvedProfilePolicy): Effecti
 	return { id: policy.id, name: policy.name, rules: { ...policy.rules } };
 }
 
-/**
- * Rating scales the server can order, youngest audience first. They only help
- * an editor build an allow-list ("up to PG-13"); enforcement is the list itself,
- * so a rating system missing here still works when its values are listed.
- */
-export const RATING_SCALES: ReadonlyArray<{ id: string; values: readonly string[] }> = [
-	{ id: "us-mpa", values: ["G", "PG", "PG-13", "R", "NC-17"] },
-	{ id: "us-tv", values: ["TV-Y", "TV-Y7", "TV-G", "TV-PG", "TV-14", "TV-MA"] },
-];
+/** The wire shape of one policy, shared by the member list and the admin list. */
+export function toProfilePolicy(row: ProfilePolicyRow, profileCount: number): ProfilePolicy {
+	return {
+		id: row.id,
+		name: row.name,
+		description: row.description,
+		rules: toStoredRules(row.rules),
+		profileCount,
+		createdAt: row.createdAt.toISOString(),
+		updatedAt: row.updatedAt.toISOString(),
+	};
+}
 
-const KIDS_RATINGS = ["G", "PG", "TV-Y", "TV-Y7", "TV-G", "TV-PG"];
-const TEEN_RATINGS = [...KIDS_RATINGS, "PG-13", "TV-14"];
+/** Every policy a profile can be assigned, with the number of profiles using it, in name order. */
+export async function listProfilePolicies(): Promise<ProfilePolicy[]> {
+	const [rows, counts] = await Promise.all([profilePoliciesRepository.list(), profilePoliciesRepository.countProfilesByPolicy()]);
 
-const K = CORE_POLICY_RULE_KEYS;
-
-/** Starting points offered when an administrator creates a policy; `DEFAULT_SEEDED_TEMPLATE_IDS` are also the first-start seed. */
-export const PROFILE_POLICY_TEMPLATES: readonly ProfilePolicyTemplate[] = [
-	{
-		id: "kids",
-		name: "Kids",
-		rules: {
-			[K.restrictRatings]: true,
-			[K.allowedRatings]: KIDS_RATINGS,
-			[K.includeUnrated]: false,
-			[K.blockProfileCreation]: true,
-			[K.lockSwitching]: true,
-		},
-	},
-	{
-		id: "teens",
-		name: "Teens",
-		rules: { [K.restrictRatings]: true, [K.allowedRatings]: TEEN_RATINGS, [K.includeUnrated]: false, [K.blockProfileCreation]: true },
-	},
-	{ id: "browse-only", name: "Browse only", rules: { [K.blockPlayback]: true, [K.blockDownloads]: true } },
-	{ id: "no-downloads", name: "No downloads", rules: { [K.blockDownloads]: true } },
-];
-
-export const DEFAULT_SEEDED_TEMPLATE_IDS: readonly string[] = ["kids", "teens"];
+	return rows.map((row) => toProfilePolicy(row, counts.get(row.id) ?? 0));
+}

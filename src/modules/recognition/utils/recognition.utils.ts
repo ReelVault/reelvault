@@ -4,12 +4,13 @@ import { MemoryCache } from "@/utils/memory.cache";
 import { RESOLUTION_NOISE, SCENE_NOISE } from "@/utils/release-tags.constants";
 import {
 	BRACKETED_YEAR_PATTERN,
+	CORE_PROVIDER_IDS,
 	EPISODE_FILE_PATTERN,
 	IMDB_ID_PATTERN,
 	LEADING_YEAR_PATTERN,
-	PROVIDER_ID_TAG_CAPTURE_PATTERN,
-	PROVIDER_ID_TAG_PATTERN,
+	providerIdTagPattern,
 	SEASON_FOLDER_PATTERN,
+	stripProviderIdTags,
 	TMDB_ID_PATTERN,
 	YEAR_FOLDER_PATTERN,
 	YEAR_TITLE_PATTERN,
@@ -37,20 +38,38 @@ function cleanTitle(str: string): string {
 const NO_MATCH = Symbol("NO_MATCH");
 const parseCache = new MemoryCache<MediaIdentity | typeof NO_MATCH>({ ttlMs: -1, maxSize: 10_000, name: "parse" });
 
-export function parseFileName(fileName: string): MediaIdentity | null {
-	const cached = parseCache.get(fileName);
+let providerIdSource: () => readonly string[] = () => CORE_PROVIDER_IDS;
+
+/** The composition root points this at the live provider registry; tests and pure callers use the core names. */
+export function registerProviderIdSource(source: () => readonly string[]): void {
+	providerIdSource = source;
+}
+
+function currentProviderIds(): readonly string[] {
+	return [...CORE_PROVIDER_IDS, ...providerIdSource()];
+}
+
+/** Strips tags for the current runtime vocabulary (the scanner and admin split use this). */
+export function stripKnownProviderIdTags(text: string): string {
+	return stripProviderIdTags(text, currentProviderIds());
+}
+
+export function parseFileName(fileName: string, providerIds: readonly string[] = currentProviderIds()): MediaIdentity | null {
+	// Plugin providers come and go, so the cache key includes the vocabulary it was parsed with.
+	const cacheKey = `${providerIds.toSorted().join(",")}\u0000${fileName}`;
+	const cached = parseCache.get(cacheKey);
 	if (cached !== null) {
 		return cached === NO_MATCH ? null : { ...cached };
 	}
 
-	const parsed = parseFileNameUncached(fileName);
-	parseCache.set(fileName, parsed ?? NO_MATCH);
+	const parsed = parseFileNameUncached(fileName, providerIds);
+	parseCache.set(cacheKey, parsed ?? NO_MATCH);
 
 	return parsed ? { ...parsed } : null;
 }
 
-function parseFileNameUncached(fileName: string): MediaIdentity | null {
-	const nameWithoutExt = fileName.replace(EXT_PATTERN, "").replace(PROVIDER_ID_TAG_PATTERN, "");
+function parseFileNameUncached(fileName: string, providerIds: readonly string[]): MediaIdentity | null {
+	const nameWithoutExt = stripProviderIdTags(fileName.replace(EXT_PATTERN, ""), providerIds);
 
 	// 1. Series marker (SxxExx / NxN): title/year come from the anchored
 	// pattern, the season/episode numbers from the shared extractor.
@@ -237,14 +256,25 @@ export function episodeRangeTargets(identity: MediaIdentity | null | undefined):
  * The TMDB and IMDb ids a media manager named in the path (`[tmdbid-329]`, `{imdb-tt0107290}`). The parts are
  * checked nearest first, so a file's own name beats its folders; the first valid id of each provider wins.
  */
-export function extractPathProviderIds(parts: readonly string[]): Record<string, string> {
+function acceptsProviderId(provider: string, id: string): boolean {
+	if (provider === "imdb") return IMDB_ID_PATTERN.test(id);
+	if (provider === "tmdb" || provider === "tvdb" || provider === "anidb") return TMDB_ID_PATTERN.test(id);
+
+	return true;
+}
+
+export function extractPathProviderIds(
+	parts: readonly string[],
+	providerIds: readonly string[] = currentProviderIds(),
+): Record<string, string> {
 	const ids: Record<string, string> = {};
+	const pattern = providerIdTagPattern(providerIds);
 	for (const part of parts.toReversed()) {
-		for (const match of part.matchAll(PROVIDER_ID_TAG_CAPTURE_PATTERN)) {
+		for (const match of part.matchAll(pattern)) {
 			const provider = match.groups?.provider?.toLowerCase();
 			const id = match.groups?.id ?? "";
-			if (provider === "tmdb" && ids.tmdb === undefined && TMDB_ID_PATTERN.test(id)) ids.tmdb = id;
-			if (provider === "imdb" && ids.imdb === undefined && IMDB_ID_PATTERN.test(id)) ids.imdb = id.toLowerCase();
+			if (!(provider && id) || ids[provider] !== undefined || !acceptsProviderId(provider, id)) continue;
+			ids[provider] = provider === "imdb" ? id.toLowerCase() : id;
 		}
 	}
 

@@ -4,6 +4,7 @@ import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { contentByteSize, createDirectoryOnce, writeFileWithRollback } from "@/plugins/shared/plugin.file-record.utils";
 import { type DatabaseTransaction, type PluginBlobRow, pluginBlobData } from "@/services/plugins/plugin-data.service";
+import { assertPluginStorageQuota, withPluginStorageQuota } from "@/services/plugins/plugin-storage-quota.service";
 import { KeyedMutex } from "@/utils/concurrency.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { deleteFile } from "@/utils/file.utils";
@@ -23,45 +24,53 @@ class PluginBlobsService {
 			}),
 	);
 
-	async put(pluginId: string, key: string, content: Blob | Uint8Array, options: PluginBlobWriteOptions): Promise<PluginBlobMetadata> {
+	async put(
+		pluginId: string,
+		key: string,
+		content: Blob | Uint8Array,
+		options: PluginBlobWriteOptions,
+		maxBytes?: number,
+	): Promise<PluginBlobMetadata> {
 		assertStorageKey(key);
 		assertPluginBlobWrite(content, options);
 
 		return await this.operationQueue.runExclusive(pluginId, async () => {
-			await this.removeExpiredForPluginKey(pluginId, key);
-			const size = contentByteSize(content);
+			return await withPluginStorageQuota(pluginId, maxBytes, async () => {
+				await this.removeExpiredForPluginKey(pluginId, key);
+				const size = contentByteSize(content);
 
-			const storageKey = crypto.randomUUID();
-			const now = new Date();
-			const expiresAt = new Date(now.getTime() + options.expiresInMs);
-			await this.ensureStorageDirectory();
+				const storageKey = crypto.randomUUID();
+				const now = new Date();
+				const expiresAt = new Date(now.getTime() + options.expiresInMs);
+				await this.ensureStorageDirectory();
 
-			let current: PluginBlobRow | undefined;
-			// The file is copied before the transaction, so the database write lock is not held for the copy.
-			// A rejected row (quota) removes the file again through writeFileWithRollback.
-			await writeFileWithRollback(this.storagePath(storageKey), content, () =>
-				pluginBlobData.transaction(async (tx) => {
-					current = await pluginBlobData.findEntry(pluginId, key, tx);
-					await this.assertWithinPluginQuota(pluginId, size, current, tx);
-					await pluginBlobData.set(
-						{
-							pluginId,
-							key,
-							storageKey,
-							contentType: options.contentType,
-							size,
-							expiresAt,
-							createdAt: now,
-							updatedAt: now,
-						},
-						tx,
-					);
-				}),
-			);
+				let current: PluginBlobRow | undefined;
+				// The file is copied before the transaction, so the database write lock is not held for the copy.
+				// A rejected row (quota) removes the file again through writeFileWithRollback.
+				await writeFileWithRollback(this.storagePath(storageKey), content, () =>
+					pluginBlobData.transaction(async (tx) => {
+						current = await pluginBlobData.findEntry(pluginId, key, tx);
+						await this.assertWithinPluginQuota(pluginId, size, current, tx, maxBytes);
+						await pluginBlobData.set(
+							{
+								pluginId,
+								key,
+								storageKey,
+								contentType: options.contentType,
+								size,
+								expiresAt,
+								createdAt: now,
+								updatedAt: now,
+							},
+							tx,
+						);
+					}),
+				);
 
-			if (current) await deleteFile(this.storagePath(current.storageKey));
+				if (current) await deleteFile(this.storagePath(current.storageKey));
 
-			return { key, contentType: options.contentType, size, createdAt: now.toISOString(), expiresAt: expiresAt.toISOString() };
+				return { key, contentType: options.contentType, size, createdAt: now.toISOString(), expiresAt: expiresAt.toISOString() };
+			});
 		});
 	}
 
@@ -150,6 +159,7 @@ class PluginBlobsService {
 		newEntrySize: number,
 		replacing: PluginBlobRow | undefined,
 		tx: DatabaseTransaction,
+		maxBytes: number | undefined,
 	): Promise<void> {
 		const totalSize = (await pluginBlobData.sumSizeByPlugin(pluginId, tx)) - (replacing?.size ?? 0) + newEntrySize;
 		if (totalSize > serverConfig.plugins.blobs.maxStorageBytes) {
@@ -158,6 +168,15 @@ class PluginBlobsService {
 				params: { maxBytes: serverConfig.plugins.blobs.maxStorageBytes },
 			});
 		}
+		if (maxBytes === undefined) return;
+
+		await assertPluginStorageQuota({
+			pluginId,
+			maxBytes,
+			additionalBytes: newEntrySize,
+			replacingBytes: replacing?.size ?? 0,
+			tx,
+		});
 	}
 
 	private async removeExpiredForPluginKey(pluginId: string, key: string): Promise<void> {

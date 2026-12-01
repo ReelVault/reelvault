@@ -9,7 +9,7 @@ export const TRICKPLAY_SETTINGS_DEFINITIONS = defineSettings(
 	creator.boolean("trickplay.enabled", true),
 	creator.boolean("trickplay.autoOnRefresh", true),
 	// Default for libraries without an explicit per-library override.
-	creator.enum("trickplay.storageMode", [...TRICKPLAY_STORAGE_MODES], "global"),
+	creator.enum("trickplay.storageMode", TRICKPLAY_STORAGE_MODES, "global"),
 	creator.number("trickplay.intervalSeconds", 2, 60, 10),
 	creator.number("trickplay.tileWidth", 160, 640, 320),
 	creator.number("trickplay.columns", 2, 10, 5),

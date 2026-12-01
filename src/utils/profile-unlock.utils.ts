@@ -61,6 +61,20 @@ export function isProfileUnlocked(
 	return unlock?.profileId === profile.id && unlock.pinFingerprint === profilePinFingerprint(profile.pin);
 }
 
+/**
+ * True when a PIN-protected profile still needs its PIN: no stored PIN means
+ * unlocked, and a valid token bound to the current PIN unlocks it.
+ */
+export function isProfileLocked(
+	profile: { id: string; pin: string | null | undefined } | null | undefined,
+	unlockToken: string | undefined,
+	secret: string,
+): boolean {
+	if (!profile?.pin) return false;
+
+	return !isProfileUnlocked(profile, unlockToken, secret);
+}
+
 export function signProfileUnlock(profileId: string, secret: string, pinFingerprint = "", ttlSeconds = PROFILE_UNLOCK_TTL_SECONDS): string {
 	const expiresAt = Math.floor(Date.now() / 1000) + ttlSeconds;
 	const payload = `${profileId}${TOKEN_SEPARATOR}${expiresAt}${TOKEN_SEPARATOR}${pinFingerprint}`;

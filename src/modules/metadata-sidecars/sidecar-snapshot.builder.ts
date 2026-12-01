@@ -1,4 +1,4 @@
-import { extractYear } from "@/utils/media-match/normalize.utils";
+import { releaseYear } from "@/utils/media-match/normalize.utils";
 import type { SidecarSnapshotDocument } from "./sidecar.types";
 
 export interface SeasonSnapshotInput {
@@ -51,11 +51,6 @@ export function snapshotDocument(
 		ratings: [],
 		...fields,
 	};
-}
-
-/** Release year of an ISO release date (`2024-05-01` → 2024); `undefined` when there is no date. */
-export function releaseYear(releaseDate: string | null | undefined): number | undefined {
-	return releaseDate ? extractYear(releaseDate.slice(0, 4)) : undefined;
 }
 
 function createLocalSnapshot(

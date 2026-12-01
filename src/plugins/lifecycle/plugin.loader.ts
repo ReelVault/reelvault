@@ -28,7 +28,7 @@ import { directoryExists } from "@/utils/directory.utils";
 import { DomainError, errorMessage } from "@/utils/domain.errors";
 import { readJsonFile } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
-import { isSubpath } from "@/utils/path.utils";
+import { isSubpath, resolveWithin } from "@/utils/path.utils";
 import { mapConcurrent, withTimeout } from "@/utils/promise.utils";
 import { minServerVersionError } from "@/utils/semver.utils";
 import { isRecord } from "@/utils/type.utils";
@@ -36,6 +36,7 @@ import { workerService } from "@/workers/worker.service";
 import { PluginScope } from "./host/plugin.scope";
 import { PluginDirectoryIndex } from "./host/plugin-directory.indexer";
 import { createPluginHost } from "./host/plugin-host.factory";
+import { assertRuntimeContributions } from "./manifest/plugin-contributions.validator";
 import { validatePluginUiManifest } from "./manifest/ui.validator";
 import type { PluginConfig } from "./plugin.config";
 import { PluginInstaller } from "./plugin.installer";
@@ -185,8 +186,13 @@ export class PluginLoader {
 	}
 
 	/** Loads the optional ui.json into the scope; a malformed manifest skips UI contributions, not the plugin. */
-	private async loadUiManifest(pluginDir: string, scope: PluginScope): Promise<void> {
-		const uiManifestPath = join(pluginDir, "ui.json");
+	private async loadUiManifest(pluginDir: string, scope: PluginScope, declaredPath = "./ui.json"): Promise<void> {
+		const uiManifestPath = resolveWithin(pluginDir, declaredPath);
+		if (!uiManifestPath) {
+			this.logger.warn("Skipping plugin ui.json outside its package", { pluginDir, declaredPath });
+
+			return;
+		}
 		const uiManifestRaw = await readJsonFile<unknown>(uiManifestPath, { silent: true, maxSize: MAX_UI_MANIFEST_BYTES });
 		if (uiManifestRaw === null) return;
 
@@ -307,7 +313,7 @@ export class PluginLoader {
 			this.registry.advance(manifest.id, "validated", "config");
 
 			// awaits: sequential — the UI manifest is attached to the scope before the plugin is imported
-			await this.loadUiManifest(pluginDir, scope);
+			await this.loadUiManifest(pluginDir, scope, loadedManifest.contributes?.ui ?? "./ui.json");
 
 			const loadedPlugin = await this.runPluginStep("import", serverConfig.plugins.lifecycle.loadTimeoutMs, () =>
 				this.importPlugin(loadedManifest, runtimeDirectory),
@@ -366,6 +372,9 @@ export class PluginLoader {
 		this.registry.markPhase(manifest.id, "setup");
 		const pluginLogger = createLogger(`Plugin:${manifest.id}`);
 		scope.setDeclaredCapabilities(manifest.capabilities);
+		// A v2 manifest's hosts and quotas are consent-bound; v1 manifests have neither.
+		scope.setHttpHosts(manifest.apiVersion === 2 ? (manifest.hosts ?? []) : []);
+		scope.setQuotas(manifest.apiVersion === 2 ? manifest.quotas : undefined);
 		// Bind the id before setup(): host capabilities usable during setup
 		// (notification channels) need the namespace, not just lifecycle hooks.
 		scope.bindPluginId(manifest.id);
@@ -382,6 +391,23 @@ export class PluginLoader {
 		await scope.registerJobs(manifest.id);
 		scope.registerHttpRoutes(manifest.id);
 		this.registry.markPhase(manifest.id, "activation");
+
+		// A manifest that declares its contributions promises exactly the set it registers.
+		const registered = scope.runtimeContributions();
+		assertRuntimeContributions(manifest, {
+			...registered,
+			providers: [
+				...registered.providers,
+				...pluginAuthProviderBus
+					.list()
+					.filter((provider) => provider.pluginId === manifest.id)
+					.map((provider) => ({ id: provider.id, kind: "auth" })),
+			],
+			services: pluginServicesBus
+				.list()
+				.filter((service) => service.pluginId === manifest.id)
+				.map((service) => ({ id: service.id, version: service.version })),
+		});
 
 		const runtime = this.registerLoadedPlugin(manifest, plugin, configDefinition, scope);
 

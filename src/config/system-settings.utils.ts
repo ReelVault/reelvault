@@ -1,5 +1,5 @@
 import type { SettingDefinition, SettingGroup, SettingMeta } from "./system-settings.types";
-import { createValueCodecs, type ValueCodec } from "./value-codecs.utils";
+import { createValueCodecs, serializeStringArray, type ValueCodec } from "./value-codecs.utils";
 
 export type KeyedDefinition<K extends string, T> = SettingDefinition<T> & { key: K };
 
@@ -8,7 +8,7 @@ interface SettingBuilder {
 	number<K extends string>(key: K, min: number, max: number, defaultValue: number, meta?: SettingMeta): KeyedDefinition<K, number>;
 	boolean<K extends string>(key: K, defaultValue: boolean, meta?: SettingMeta): KeyedDefinition<K, boolean>;
 	stringArray<K extends string>(key: K, defaultValue: readonly string[]): KeyedDefinition<K, string[]>;
-	enum<K extends string, T extends string>(key: K, options: T[], defaultValue: T): KeyedDefinition<K, T>;
+	enum<K extends string, T extends string>(key: K, options: readonly T[], defaultValue: T): KeyedDefinition<K, T>;
 }
 
 /** Builds a settings record from each definition's own key, so the two cannot drift apart. */
@@ -73,9 +73,9 @@ export function SystemSettingsCreator(group: SettingGroup): SettingBuilder {
 			type: "string_array",
 			default: [...defaultValue],
 			...fromCodec(stringArrayCodec, () => [...defaultValue]),
-			serialize: (val) => JSON.stringify(Array.isArray(val) ? val : []),
+			serialize: serializeStringArray,
 		}),
-		enum: <K extends string, T extends string>(key: K, options: T[], defaultValue: T) => ({
+		enum: <K extends string, T extends string>(key: K, options: readonly T[], defaultValue: T) => ({
 			key,
 			group,
 			type: "enum" as const,

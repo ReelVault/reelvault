@@ -18,7 +18,9 @@ import { decodeCursorFor, encodeCursor } from "@/integrations/drizzle-orm/query/
 import { createPageResponse, parsePagination } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { mediaRepository } from "@/repositories/media-files.repository";
+import type { ContentRatingPolicyFilter } from "@/repositories/metadata-filters.utils";
 import { buildHourlyHeatmap, recentDayKeys } from "@/repositories/watched-history/analytics.utils";
+import type { InsightAggregate } from "@/repositories/watched-history/insights.reader";
 import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
 import { allowedMetadataIdsForProfile } from "@/services/users/profile-rating.service";
@@ -29,6 +31,7 @@ import { createLogger } from "@/utils/logger.utils";
 import { assertPaginationMode } from "@/utils/pagination.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { clearProfileInsights, invalidateProfileCaches, profileInsightsCache, wrappedInsightsCache } from "./cache-invalidation.cache";
+import { assertTitleAllowedForProfile, contentRatingPolicyForProfile } from "./content-rating.service";
 import { allowsAllContent, resolveProfilePolicy } from "./profile-policy.service";
 
 const RANGE_DAYS: Record<InsightsRange, number> = { "7d": 7, "30d": 30, "90d": 90, "1y": 365, all: 365 };
@@ -122,8 +125,11 @@ export const watchedHistoryService = {
 			assertProfileId(profileId);
 
 			// A stale catalog id would otherwise surface as an FK violation (500).
-			const mediaFile = await mediaRepository.findByIdForRead(body.mediaFileId, { fields: "id,duration" });
+			const mediaFile = await mediaRepository.findByIdForRead(body.mediaFileId, { fields: "id,metadataId,duration" });
 			assertFound(mediaFile, "MediaFile", body.mediaFileId);
+			// History is a read-filtered list, so its writes answer the same 404 for a
+			// title the profile's ceiling hides instead of recording it behind the filter.
+			await assertTitleAllowedForProfile(profileId, mediaFile.metadataId);
 
 			// A finished file takes the playback path: progress and history are written in one
 			// transaction (a second mark adds no history row), the title leaves the watchlist when
@@ -143,7 +149,10 @@ export const watchedHistoryService = {
 
 	async getInsights(range: InsightsRange, profileId?: string): Promise<ProfileInsights> {
 		assertProfileId(profileId);
-		const cacheKey = `${profileId}:insights:${range}`;
+		const contentRatingPolicy = await contentRatingPolicyForProfile(profileId);
+		// A policy change does not reach this cache, so the ceiling is part of the key:
+		// a tightened policy computes a fresh page instead of serving the old one.
+		const cacheKey = `${profileId}:insights:${range}:${ratingCacheFingerprint(contentRatingPolicy)}`;
 
 		return await profileInsightsCache.getOrSet(cacheKey, async () => {
 			const now = new Date();
@@ -158,15 +167,19 @@ export const watchedHistoryService = {
 				since = firstWatchedAt ?? new Date(0);
 			}
 
+			// An all-time total has no earlier window to compare against.
+			let previousRowsPromise: Promise<InsightAggregate[]>;
+			if (isAllTime) previousRowsPromise = Promise.resolve([]);
+			else previousRowsPromise = watchedHistoryRepository.findInsightAggregates(profileId, previousSince, since, contentRatingPolicy);
+
 			const [currentRows, previousRows, topMoviesRaw, topShowsRaw] = await Promise.all([
-				watchedHistoryRepository.findInsightAggregates(profileId, since, now),
-				isAllTime ? Promise.resolve([]) : watchedHistoryRepository.findInsightAggregates(profileId, previousSince, since),
-				watchedHistoryRepository.findTopWatchedMedia({ profileId, since, limit: 10, mediaType: "movie" }),
-				watchedHistoryRepository.findTopWatchedMedia({ profileId, since, limit: 10, mediaType: "tv_show" }),
+				watchedHistoryRepository.findInsightAggregates(profileId, since, now, contentRatingPolicy),
+				previousRowsPromise,
+				watchedHistoryRepository.findTopWatchedMedia({ profileId, since, limit: 10, mediaType: "movie", contentRatingPolicy }),
+				watchedHistoryRepository.findTopWatchedMedia({ profileId, since, limit: 10, mediaType: "tv_show", contentRatingPolicy }),
 			]);
 
 			const totalMinutes = sumMinutes(currentRows);
-			// An all-time total has no earlier window to compare against.
 			const previousPeriodMinutes = isAllTime ? null : sumMinutes(previousRows);
 			let spanDays = days;
 			if (isAllTime) {
@@ -215,16 +228,32 @@ export const watchedHistoryService = {
 
 	async getWrapped(year: number, profileId?: string): Promise<WrappedInsights> {
 		assertProfileId(profileId);
-		const cacheKey = `${profileId}:wrapped:${year}`;
+		const contentRatingPolicy = await contentRatingPolicyForProfile(profileId);
+		// Same rule as the insight page: the ceiling is part of the cache key.
+		const cacheKey = `${profileId}:wrapped:${year}:${ratingCacheFingerprint(contentRatingPolicy)}`;
 
 		return await wrappedInsightsCache.getOrSet(cacheKey, async () => {
 			const since = new Date(year, 0, 1, 0, 0, 0);
 			const until = new Date(year + 1, 0, 1, 0, 0, 0);
 
 			const [rows, moviesRaw, showsRaw] = await Promise.all([
-				watchedHistoryRepository.findInsightAggregates(profileId, since, until),
-				watchedHistoryRepository.findTopWatchedMedia({ profileId, since, until, limit: ALL_TITLES_LIMIT, mediaType: "movie" }),
-				watchedHistoryRepository.findTopWatchedMedia({ profileId, since, until, limit: ALL_TITLES_LIMIT, mediaType: "tv_show" }),
+				watchedHistoryRepository.findInsightAggregates(profileId, since, until, contentRatingPolicy),
+				watchedHistoryRepository.findTopWatchedMedia({
+					profileId,
+					since,
+					until,
+					limit: ALL_TITLES_LIMIT,
+					mediaType: "movie",
+					contentRatingPolicy,
+				}),
+				watchedHistoryRepository.findTopWatchedMedia({
+					profileId,
+					since,
+					until,
+					limit: ALL_TITLES_LIMIT,
+					mediaType: "tv_show",
+					contentRatingPolicy,
+				}),
 			]);
 
 			const totalMinutes = sumMinutes(rows);
@@ -316,6 +345,17 @@ export const watchedHistoryService = {
 /** Watched seconds as whole minutes. */
 function toWatchedMinutes(durationSum: number): number {
 	return Math.round(durationSum / 60);
+}
+
+/**
+ * The rating rules a cached insight page was computed under. A policy change
+ * produces a new key, so the old page expires by TTL instead of serving a title
+ * the profile may no longer see.
+ */
+function ratingCacheFingerprint(policy: ContentRatingPolicyFilter | undefined): string {
+	if (!policy) return "all-ratings";
+
+	return `${policy.includeUnrated ? "with" : "without"}-unrated:${[...policy.allowedRatings].toSorted().join("|")}`;
 }
 
 function sumWatchCounts(rows: Array<{ watchCount: number }>): number {

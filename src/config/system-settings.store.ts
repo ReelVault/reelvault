@@ -2,6 +2,7 @@ import { DomainError } from "@/utils/domain.errors";
 import { isRecord } from "@/utils/type.utils";
 import { isSystemSettingKey, SYSTEM_SETTINGS, type SystemSettingKey, type SystemSettingValue } from "./system-settings.definitions";
 import type { SettingDefinition } from "./system-settings.types";
+import { serializeStringArray } from "./value-codecs.utils";
 
 /**
  * Defaults/overrides may be arrays or objects. They are returned as shallow
@@ -31,7 +32,7 @@ function cloneSettingValue(value: unknown, _key?: SystemSettingKey): unknown {
  */
 export function serializeSettingValue(value: unknown): string {
 	if (typeof value === "string") return value;
-	if (Array.isArray(value)) return JSON.stringify(value);
+	if (Array.isArray(value)) return serializeStringArray(value);
 	return String(value);
 }
 

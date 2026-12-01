@@ -9,6 +9,7 @@ import type {
 	PluginHttpRoute,
 	PluginJobDefinition,
 	PluginJobHandle,
+	PluginManifest,
 	PluginNotificationChannel,
 	PluginOperationId,
 	PluginPlaybackAuthorization,
@@ -17,7 +18,7 @@ import type {
 	SubtitleProvider,
 } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
-import { guardedPluginFetch } from "@/plugins/capabilities/plugin.http";
+import { assertPluginHttpQuota, guardedPluginFetch } from "@/plugins/capabilities/plugin.http";
 import { type PluginJobBatchItem, type PluginJobBatchOptions, pluginJobsService } from "@/plugins/capabilities/plugin.jobs";
 import { removePluginRuntime } from "@/plugins/lifecycle/plugin-runtime.service";
 import { PluginEntityTable } from "@/plugins/lifecycle/registry/plugin-entity.registry";
@@ -45,6 +46,8 @@ export type PluginScopeApi = Pick<
 	PluginScope,
 	| "useCapability"
 	| "hasCapability"
+	| "getHttpHosts"
+	| "getQuotas"
 	| "registerNotificationChannelScope"
 	| "registerPlaybackAuthorization"
 	| "addAnalyzer"
@@ -76,6 +79,10 @@ export class PluginScope {
 	private readonly jobNames = new Set<string>();
 	/** Namespaced worker ids registered for this scope — the only ids teardown may unregister. */
 	private readonly registeredJobIds = new Set<string>();
+	/** Operation contributions as registered, for the manifest reconciliation. */
+	private readonly operations: Array<{ id: string; phase: string }> = [];
+	/** Event names this scope subscribed to, for the manifest reconciliation. */
+	private readonly eventNames: string[] = [];
 	private readonly routeKeys = new Set<string>();
 	private readonly unsubscribers: Array<() => void> = [];
 	private declaredCapabilities: ReadonlySet<PluginCapabilityName> | null = null;
@@ -83,6 +90,8 @@ export class PluginScope {
 	private grantedCapabilities: ReadonlySet<PluginCapabilityName> | null = null;
 	private legacyGrant = true;
 	private uiManifestData?: PluginUiManifest | undefined;
+	private httpHosts: readonly string[] = [];
+	private quotas: PluginManifest["quotas"];
 	private pluginId?: string | undefined;
 	private runtimeDirectory?: string | undefined;
 
@@ -96,6 +105,24 @@ export class PluginScope {
 
 	setDeclaredCapabilities(capabilities: readonly PluginCapabilityName[]): void {
 		this.declaredCapabilities = new Set(capabilities);
+	}
+
+	/** The outbound hosts a v2 manifest declares; an empty list leaves the fetch unrestricted by the manifest. */
+	setHttpHosts(hosts: readonly string[]): void {
+		this.httpHosts = hosts;
+	}
+
+	getHttpHosts(): readonly string[] {
+		return this.httpHosts;
+	}
+
+	/** The v2 manifest's resource limits, or undefined for a legacy manifest without quotas. */
+	setQuotas(quotas: PluginManifest["quotas"]): void {
+		this.quotas = quotas;
+	}
+
+	getQuotas(): PluginManifest["quotas"] {
+		return this.quotas;
 	}
 
 	/** Binds the consent the loader resolved before the plugin's setup() can use any capability. */
@@ -217,10 +244,16 @@ export class PluginScope {
 	}
 
 	async initializeProviders(config: PluginHost["config"]): Promise<void> {
+		const providerHttp = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			// Provider traffic is plugin traffic: the manifest's request quota covers it too.
+			assertPluginHttpQuota(this.pluginId ?? "unbound", this.quotas?.httpRequestsPerMinute);
+
+			return guardedPluginFetch(input, init);
+		};
 		const initialize = async (provider: MetadataProvider | SubtitleProvider): Promise<void> => {
 			await provider.initialize({
 				logger: createLogger(`Provider:${provider.id}`),
-				http: guardedPluginFetch,
+				http: providerHttp,
 				config,
 			});
 		};
@@ -329,8 +362,30 @@ export class PluginScope {
 		return this.uiManifestData;
 	}
 
+	/** What this scope registered during setup, in the shape the manifest reconciliation compares. */
+	runtimeContributions(): {
+		routes: Array<{ method: string; path: string; access: string }>;
+		jobs: string[];
+		events: string[];
+		operations: Array<{ id: string; phase: string }>;
+		providers: Array<{ id: string; kind: string }>;
+	} {
+		return {
+			routes: this.httpRoutes.map((route) => ({ method: route.method, path: route.path, access: route.access ?? "user" })),
+			events: [...this.eventNames],
+			jobs: [...this.jobNames],
+			operations: [...this.operations],
+			providers: [
+				...this.providers.getAll().map((provider) => ({ id: provider.id, kind: "metadata" })),
+				...this.subtitleProviders.getAll().map((provider) => ({ id: provider.id, kind: "subtitle" })),
+				...this.analyzers.getAll().map((analyzer) => ({ id: analyzer.id, kind: "analyzer" })),
+			],
+		};
+	}
+
 	subscribe(pluginId: string, event: PluginEventName, handler: ErasedPluginHandler): void {
 		this.track(pluginEventBus.on(pluginId, event, handler));
+		this.eventNames.push(event);
 	}
 
 	subscribeHook<N extends PluginHookName>(pluginId: string, name: N, hook: PluginCandidateHook<N>): void {
@@ -344,6 +399,7 @@ export class PluginScope {
 	/** Registers one typed operation contribution and remembers how to remove it on cleanup. */
 	subscribeOperation<TId extends PluginOperationId>(registration: PluginOperationRegistration<TId>): void {
 		this.track(pluginOperationBus.register(registration));
+		this.operations.push({ id: registration.id, phase: registration.phase });
 	}
 
 	/** A plugin's profile policy rule leaves the editor when the plugin unloads; stored values stay. */

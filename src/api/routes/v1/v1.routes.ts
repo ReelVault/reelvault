@@ -15,9 +15,9 @@ import { imagesRoutes } from "./images.routes";
 import { keywordsRoutes } from "./keywords.routes";
 import { librariesRoutes } from "./libraries.routes";
 import { meRoutes } from "./me.routes";
+import { nextUpRoutes, subtitleDelayRoutes } from "./me-preferences.routes";
 import { mediaFilesRoutes } from "./media-files.routes";
 import { metadataRoutes } from "./metadata.routes";
-import { nextUpRoutes } from "./next-up.routes";
 import { notificationsRoutes } from "./notifications.routes";
 import { peopleRoutes } from "./people.routes";
 import { playbackSessionsRoutes } from "./playback-sessions.routes";
@@ -28,7 +28,6 @@ import { providersRoutes } from "./providers.routes";
 import { searchRoutes } from "./search.routes";
 import { seasonsRoutes } from "./seasons.routes";
 import { setupRoutes } from "./setup.routes";
-import { subtitleDelayRoutes } from "./subtitle-delay.routes";
 import { subtitlesRoutes } from "./subtitles.routes";
 import { twoFactorRoutes } from "./two-factor.routes";
 

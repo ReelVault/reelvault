@@ -9,7 +9,7 @@ import { stubSignedInSession } from "../../../../tests/helpers/better-auth-sessi
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { subtitleDelayRoutes } from "./subtitle-delay.routes";
+import { subtitleDelayRoutes } from "./me-preferences.routes";
 
 const app = new Elysia().use(domainErrorsMiddleware).use(subtitleDelayRoutes);
 const { client } = useTestDatabase();

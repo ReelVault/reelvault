@@ -9,13 +9,12 @@ import {
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { IdParams } from "@/api/schemas/route-params.schema";
-import { actorContext } from "@/api/utils/audit-context.utils";
 import { mergeMetadataTitles, previewMetadataMerge } from "@/services/admin/metadata-merge.service";
 import { previewMetadataSplit, splitMetadataTitle } from "@/services/admin/metadata-split.service";
 import { adminShell } from "./admin-shell.routes";
 
 /** Manual merge and split of duplicate titles. Both preview endpoints are read-only. */
-export const adminMergeSplitRoutes = adminShell({ tags: ["Admin"] })
+export const adminMergeSplitRoutes = adminShell()
 	.post(
 		"/metadata/:id/merge/preview",
 		async ({ params, body }) => await previewMetadataMerge({ targetId: params.id, sourceIds: body.sourceIds }),
@@ -32,8 +31,7 @@ export const adminMergeSplitRoutes = adminShell({ tags: ["Admin"] })
 	)
 	.post(
 		"/metadata/:id/merge",
-		async ({ params, body, user, request }) =>
-			await mergeMetadataTitles({ targetId: params.id, sourceIds: body.sourceIds }, actorContext({ user, request })),
+		async ({ params, body, actor }) => await mergeMetadataTitles({ targetId: params.id, sourceIds: body.sourceIds }, actor),
 		{
 			rateLimit: routeLimit("admin-metadata-merge", 10),
 			params: IdParams,
@@ -55,18 +53,13 @@ export const adminMergeSplitRoutes = adminShell({ tags: ["Admin"] })
 				"Preview a split by library or folder without writing anything. Folder groups with provider id tags are grouped by provider id (DEC-02); other folders are grouped by name. Reports the new titles, files, seasons, provider links and conflicts. Stable codes: metadata.split.foreign_metadata, metadata.split.no_files, metadata.split.no_op.",
 		},
 	})
-	.post(
-		"/metadata/:id/split",
-		async ({ params, body, user, request }) =>
-			await splitMetadataTitle({ metadataId: params.id, ...body }, actorContext({ user, request })),
-		{
-			rateLimit: routeLimit("admin-metadata-split", 10),
-			params: IdParams,
-			body: MetadataSplitBodySchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: MetadataSplitResultSchema },
-			detail: {
-				description:
-					"Split a title into one metadata record per library or folder group. The largest group stays on the original. New records carry only title, type and year plus a provider link when an id can be derived safely from the folder path; media files, seasons and dependent rows follow their group. The operation is audited with counts.",
-			},
+	.post("/metadata/:id/split", async ({ params, body, actor }) => await splitMetadataTitle({ metadataId: params.id, ...body }, actor), {
+		rateLimit: routeLimit("admin-metadata-split", 10),
+		params: IdParams,
+		body: MetadataSplitBodySchema,
+		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: MetadataSplitResultSchema },
+		detail: {
+			description:
+				"Split a title into one metadata record per library or folder group. The largest group stays on the original. New records carry only title, type and year plus a provider link when an id can be derived safely from the folder path; media files, seasons and dependent rows follow their group. The operation is audited with counts.",
 		},
-	);
+	});

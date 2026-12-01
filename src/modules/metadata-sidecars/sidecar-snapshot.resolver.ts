@@ -3,8 +3,9 @@ import { episodesRepository } from "@/repositories/episodes.repository";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { seasonsRepository } from "@/repositories/seasons.repository";
 import { DomainError } from "@/utils/domain.errors";
+import { releaseYear } from "@/utils/media-match/normalize.utils";
 import type { SidecarSnapshotDocument, SidecarSnapshotResolver } from "./sidecar.types";
-import { episodeSnapshot, releaseYear, seasonSnapshot, snapshotDocument } from "./sidecar-snapshot.builder";
+import { episodeSnapshot, seasonSnapshot, snapshotDocument } from "./sidecar-snapshot.builder";
 
 export class DatabaseSidecarSnapshotResolver implements SidecarSnapshotResolver {
 	async metadata(metadataId: string): Promise<SidecarSnapshotDocument> {

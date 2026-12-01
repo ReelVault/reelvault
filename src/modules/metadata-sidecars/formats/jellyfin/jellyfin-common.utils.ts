@@ -32,12 +32,16 @@ export function validTmdb(value: string | undefined): string | undefined {
 	return value && NUMERIC_ID_REGEX.test(value) ? value : undefined;
 }
 
-function readUniqueId(node: Readonly<Record<string, unknown>>, type: string): string | undefined {
+/** Every typed `<uniqueid>` value, including provider ids core does not know (plugin providers). */
+function readUniqueIds(node: Readonly<Record<string, unknown>>): Record<string, string> {
+	const identifiers: Record<string, string> = {};
 	for (const uniqueId of readXmlObjects(node, "uniqueid")) {
-		if (readXmlAttr(uniqueId, "type") === type) return readXmlValue(uniqueId);
+		const type = readXmlAttr(uniqueId, "type")?.trim().toLowerCase();
+		const value = readXmlValue(uniqueId)?.trim();
+		if (type && value) identifiers[type] = value;
 	}
 
-	return undefined;
+	return identifiers;
 }
 
 /** Kodi's legacy `<id>`: typed via `moviedb="…"` or an imdb tt-number. Bare
@@ -54,12 +58,13 @@ function readLegacyId(node: Readonly<Record<string, unknown>>, namespace: "imdb"
 /** imdb/tmdb/tvdb identifiers from a `<movie>`/`<tvshow>`/`<season>`/`<episodedetails>` element,
  * covering the Kodi/Plex `<uniqueid type="…">` form and Jellyfin's flat elements. */
 export function toIdentifiers(node: Readonly<Record<string, unknown>>): ExternalIdentifiers {
+	const unique = readUniqueIds(node);
+
 	return toExternalIdentifiers({
-		imdb: validImdb(
-			readUniqueId(node, "imdb") ?? readXmlText(node, "imdbid") ?? readXmlText(node, "imdb_id") ?? readLegacyId(node, "imdb"),
-		),
-		tmdb: validTmdb(readUniqueId(node, "tmdb") ?? readXmlText(node, "tmdbid") ?? readLegacyId(node, "tmdb")),
-		tvdb: validTmdb(readUniqueId(node, "tvdb") ?? readXmlText(node, "tvdbid") ?? readLegacyId(node, "tvdb")),
+		...unique,
+		imdb: validImdb(readXmlText(node, "imdbid") ?? readXmlText(node, "imdb_id") ?? readLegacyId(node, "imdb") ?? unique.imdb),
+		tmdb: validTmdb(readXmlText(node, "tmdbid") ?? readLegacyId(node, "tmdb") ?? unique.tmdb),
+		tvdb: validTmdb(readXmlText(node, "tvdbid") ?? readLegacyId(node, "tvdb") ?? unique.tvdb),
 	});
 }
 

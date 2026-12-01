@@ -1,35 +1,62 @@
 import type { ProfilePreferenceDefaults } from "@reelvault/sdk/common";
+import { type AdminPreferenceKey, type NullablePreferenceKey, PROFILE_PREFERENCE_DEFINITIONS } from "./profile-preferences.definitions";
+import type { SystemSettingValue } from "./system-settings.definitions";
 import { systemSettingsStore } from "./system-settings.store";
 
-/** Admin-configurable preference defaults inherited by every profile without sparse overrides. */
+type PreferenceKey = keyof typeof PROFILE_PREFERENCE_DEFINITIONS;
+type FixedPreferenceKey = Exclude<PreferenceKey, AdminPreferenceKey>;
+
+/** The admin setting of a preference, read through the store so a runtime override wins over the shipped default. */
+function adminPreferenceDefault<K extends AdminPreferenceKey>(key: K): SystemSettingValue<`profiles.defaultPreferences.${K}`> {
+	return systemSettingsStore.get(`profiles.defaultPreferences.${key}`);
+}
+
+/** A cleared nullable language is "" through the settings API and null for a profile. */
+function nullablePreferenceDefault(key: NullablePreferenceKey): string | null {
+	const value = systemSettingsStore.get(`profiles.defaultPreferences.${key}`);
+
+	return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/** A preference without an admin setting always uses its shipped default. */
+function fixedPreferenceDefault<K extends FixedPreferenceKey>(key: K): (typeof PROFILE_PREFERENCE_DEFINITIONS)[K]["default"] {
+	return PROFILE_PREFERENCE_DEFINITIONS[key].default;
+}
+
+/**
+ * Admin-configurable preference defaults inherited by every profile without
+ * sparse overrides. Every key is a `profiles.defaultPreferences.*` setting; the
+ * shipped value, the admin flag and the nullable flag live once, in
+ * `PROFILE_PREFERENCE_DEFINITIONS`.
+ */
 export function profileDefaultPreferences(): ProfilePreferenceDefaults {
 	return {
-		language: systemSettingsStore.get("profiles.defaultPreferences.language"),
-		theme: systemSettingsStore.get("profiles.defaultPreferences.theme"),
-		autoplay: systemSettingsStore.get("profiles.defaultPreferences.autoplay"),
-		autoSkipIntro: systemSettingsStore.get("profiles.defaultPreferences.autoSkipIntro"),
-		autoSkipCredits: systemSettingsStore.get("profiles.defaultPreferences.autoSkipCredits"),
-		autoSkipRecap: systemSettingsStore.get("profiles.defaultPreferences.autoSkipRecap"),
-		audioLanguage: systemSettingsStore.get("profiles.defaultPreferences.audioLanguage") || null,
-		// Fixed default: an unconfigured profile keeps the per-title pin behavior of earlier releases.
-		audioLanguageMode: "pinned",
-		subtitleLanguage: systemSettingsStore.get("profiles.defaultPreferences.subtitleLanguage") || null,
-		subtitleFallbackLanguages: systemSettingsStore.get("profiles.defaultPreferences.subtitleFallbackLanguages") || null,
-		subtitlesEnabled: systemSettingsStore.get("profiles.defaultPreferences.subtitlesEnabled"),
-		forcedSubtitlesOnly: systemSettingsStore.get("profiles.defaultPreferences.forcedSubtitlesOnly"),
-		autoForcedSubtitles: systemSettingsStore.get("profiles.defaultPreferences.autoForcedSubtitles"),
-		preferHearingImpaired: systemSettingsStore.get("profiles.defaultPreferences.preferHearingImpaired"),
-		continueWatchingMinutes: systemSettingsStore.get("profiles.defaultPreferences.continueWatchingMinutes"),
-		resumeRewindSeconds: systemSettingsStore.get("profiles.defaultPreferences.resumeRewindSeconds"),
-		watchlistAutoRemoveWatched: systemSettingsStore.get("profiles.defaultPreferences.watchlistAutoRemoveWatched"),
-		hideRatingOverlay: false,
-		hdrMode: "auto",
-		maxStreamingBitrateKbps: 0,
-		mutedNotificationTypes: "",
-		hiddenPages: "",
-		subtitleSize: systemSettingsStore.get("profiles.defaultPreferences.subtitleSize"),
-		subtitlePosition: systemSettingsStore.get("profiles.defaultPreferences.subtitlePosition"),
-		subtitleColor: systemSettingsStore.get("profiles.defaultPreferences.subtitleColor"),
-		subtitleBackground: systemSettingsStore.get("profiles.defaultPreferences.subtitleBackground"),
+		language: adminPreferenceDefault("language"),
+		theme: adminPreferenceDefault("theme"),
+		autoplay: adminPreferenceDefault("autoplay"),
+		autoSkipIntro: adminPreferenceDefault("autoSkipIntro"),
+		autoSkipCredits: adminPreferenceDefault("autoSkipCredits"),
+		autoSkipRecap: adminPreferenceDefault("autoSkipRecap"),
+		audioLanguage: nullablePreferenceDefault("audioLanguage"),
+		// Fixed defaults: an unconfigured profile keeps the per-title pin behavior of earlier releases.
+		audioLanguageMode: fixedPreferenceDefault("audioLanguageMode"),
+		subtitleLanguage: nullablePreferenceDefault("subtitleLanguage"),
+		subtitleFallbackLanguages: nullablePreferenceDefault("subtitleFallbackLanguages"),
+		subtitlesEnabled: adminPreferenceDefault("subtitlesEnabled"),
+		forcedSubtitlesOnly: adminPreferenceDefault("forcedSubtitlesOnly"),
+		autoForcedSubtitles: adminPreferenceDefault("autoForcedSubtitles"),
+		preferHearingImpaired: adminPreferenceDefault("preferHearingImpaired"),
+		continueWatchingMinutes: adminPreferenceDefault("continueWatchingMinutes"),
+		resumeRewindSeconds: adminPreferenceDefault("resumeRewindSeconds"),
+		watchlistAutoRemoveWatched: adminPreferenceDefault("watchlistAutoRemoveWatched"),
+		hideRatingOverlay: fixedPreferenceDefault("hideRatingOverlay"),
+		hdrMode: fixedPreferenceDefault("hdrMode"),
+		maxStreamingBitrateKbps: fixedPreferenceDefault("maxStreamingBitrateKbps"),
+		mutedNotificationTypes: fixedPreferenceDefault("mutedNotificationTypes"),
+		hiddenPages: fixedPreferenceDefault("hiddenPages"),
+		subtitleSize: adminPreferenceDefault("subtitleSize"),
+		subtitlePosition: adminPreferenceDefault("subtitlePosition"),
+		subtitleColor: adminPreferenceDefault("subtitleColor"),
+		subtitleBackground: adminPreferenceDefault("subtitleBackground"),
 	};
 }

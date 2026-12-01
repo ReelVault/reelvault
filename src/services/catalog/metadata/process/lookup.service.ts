@@ -15,6 +15,18 @@ import type { MetadataProcessResult, MetadataProcessState } from "./shared.types
 
 type LocalMetadata = Awaited<ReturnType<typeof metadataRepository.findByTitleAndType>>;
 
+/** Core ids stay first; a plugin provider's namespace follows in stable order. */
+const CORE_IDENTIFIER_ORDER = ["tmdb", "imdb"] as const;
+
+function identifierNamespaces(identifiers: Readonly<Record<string, string>>): string[] {
+	const core = CORE_IDENTIFIER_ORDER.filter((namespace) => Boolean(identifiers[namespace]));
+	const plugin = Object.keys(identifiers)
+		.filter((namespace) => namespace !== "tmdb" && namespace !== "imdb" && Boolean(identifiers[namespace]))
+		.toSorted();
+
+	return [...core, ...plugin];
+}
+
 /** Deterministic slug for sidecar-derived external ids / genre ids. */
 function slugify(value: string): string {
 	return normalizeForMatching(value).replaceAll(" ", "-");
@@ -66,7 +78,7 @@ export async function findMetadataByIdentifiers(
 	  }
 	| undefined
 > {
-	for (const namespace of ["tmdb", "imdb"] as const) {
+	for (const namespace of identifierNamespaces(sidecar.identifiers)) {
 		const externalId = sidecar.identifiers[namespace];
 		if (!externalId) continue;
 
@@ -102,12 +114,10 @@ export async function createSidecarMetadata(
 	const title = sidecar.title;
 	if (!title) return undefined;
 
-	let identifier: { readonly providerId: "tmdb" | "imdb"; readonly externalId: string } | undefined;
-	if (sidecar.identifiers.tmdb) {
-		identifier = { providerId: "tmdb", externalId: sidecar.identifiers.tmdb };
-	} else if (sidecar.identifiers.imdb) {
-		identifier = { providerId: "imdb", externalId: sidecar.identifiers.imdb };
-	}
+	const preferred = identifierNamespaces(sidecar.identifiers)[0];
+	const identifier: { readonly providerId: string; readonly externalId: string } | undefined = preferred
+		? { providerId: preferred, externalId: sidecar.identifiers[preferred] ?? "" }
+		: undefined;
 
 	const externalId = identifier?.externalId ?? `nfo-${slugify(title)}${sidecar.year ? `-${sidecar.year}` : ""}`;
 	state.logger.info("Importing metadata from local sidecar", { type, title, source: identifier?.providerId ?? "sidecar" });

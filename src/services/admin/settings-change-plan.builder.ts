@@ -1,10 +1,11 @@
 import type { SettingsChangePlan, SettingsChangePlanItem } from "@reelvault/sdk/common";
 import { SETTING_KEYS, SYSTEM_SETTINGS } from "@/config/system-settings.definitions";
-import { serializeSettingValue, systemSettingsStore } from "@/config/system-settings.store";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { redactSettingValue } from "./backup-targets/backup-targets.validator";
 import {
 	assertCrossFieldSettings,
 	assertSettingAllowed,
+	parseSettingValue,
 	requiredSideEffects,
 	type SettingsSideEffects,
 	systemSettingsService,
@@ -39,8 +40,7 @@ function effectNames(effects: SettingsSideEffects): string[] {
 
 async function parseProposedValue(key: SettingKey, target: unknown): Promise<{ ok: true; value: unknown } | { ok: false; code: string }> {
 	try {
-		const parsed = SYSTEM_SETTINGS[key].validate(serializeSettingValue(target));
-		if (parsed === null) return { ok: false, code: "admin.settings.invalid_value" };
+		const parsed = parseSettingValue(key, target);
 		await assertSettingAllowed(key, parsed);
 
 		return { ok: true, value: parsed };

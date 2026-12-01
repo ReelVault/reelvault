@@ -1,4 +1,4 @@
-import type { ImportSystemSettings, SystemSettingsExport } from "@reelvault/sdk/common";
+import type { ImportSystemSettings, SystemSettingItemView, SystemSettingsExport } from "@reelvault/sdk/common";
 import { rateLimitOverrideIssues } from "@/config/rate-limit-overrides.utils";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
@@ -30,24 +30,29 @@ import { recordAuditSafe } from "./admin-audit.service";
 import { refreshFfmpegCapabilities } from "./admin-ffmpeg-capabilities.service";
 import { BACKUP_TARGETS_SETTING_KEY, parseBackupTargets, redactSettingValue } from "./backup-targets/backup-targets.validator";
 
-interface SystemSettingItemView {
-	key: string;
-	group: SettingGroup;
-	type: string;
-	value: unknown;
-	default: unknown;
-	options?: string[];
-	isCustom: boolean;
-	/** When a custom value was last saved; absent for defaults. */
-	updatedAt?: string;
-	/** The administrator who saved the custom value (null when none is known). */
-	lastModifiedBy?: string | null;
-}
-
 /** The rows read at init, pinned to the store revision they were loaded with. */
 interface CachedSettingRows {
 	revision: number;
 	rowsByKey: Map<string, SystemSettingRow>;
+}
+
+/**
+ * Strict validation of a client-supplied value: an invalid value must fail the
+ * request instead of silently persisting the definition default over the
+ * configured one. The update path and the import preview share it, so a plan
+ * can never accept a value the apply step refuses.
+ */
+export function parseSettingValue<K extends SystemSettingKey>(key: K, rawValue: unknown): SystemSettingValue<K> {
+	const def = SYSTEM_SETTINGS[key];
+	const parsedValue = def.validate(serializeSettingValue(rawValue));
+	if (parsedValue === null) {
+		throw new DomainError("validation", `Invalid value for setting "${key}"`, {
+			code: "admin.settings.invalid_value",
+			params: { key, ...(def.min === undefined ? {} : { min: def.min }), ...(def.max === undefined ? {} : { max: def.max }) },
+		});
+	}
+
+	return parsedValue;
 }
 
 class SystemSettingsService {
@@ -180,18 +185,9 @@ class SystemSettingsService {
 		key: K,
 		rawValue: unknown,
 	): { parsedValue: SystemSettingValue<K>; finalSerialized: string } {
-		const def = SYSTEM_SETTINGS[key];
-		// Strict validation: an invalid client value must fail the request instead
-		// of silently persisting the definition default over the configured value.
-		const parsedValue = def.validate(serializeSettingValue(rawValue));
-		if (parsedValue === null) {
-			throw new DomainError("validation", `Invalid value for setting "${key}"`, {
-				code: "admin.settings.invalid_value",
-				params: { key, ...(def.min === undefined ? {} : { min: def.min }), ...(def.max === undefined ? {} : { max: def.max }) },
-			});
-		}
+		const parsedValue = parseSettingValue(key, rawValue);
 
-		return { parsedValue, finalSerialized: def.serialize(parsedValue) };
+		return { parsedValue, finalSerialized: SYSTEM_SETTINGS[key].serialize(parsedValue) };
 	}
 
 	async updateSettings(

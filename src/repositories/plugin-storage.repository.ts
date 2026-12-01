@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNull, lte, or, sum } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lte, or, sql, sum } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -20,6 +20,17 @@ export const pluginStorageRepository = {
 			.limit(1);
 
 		return entry?.value;
+	},
+
+	/** UTF-8 bytes of every key-value entry of one plugin, for its manifest storage quota. */
+	async sumValueBytesByPlugin(pluginId: string, tx?: DatabaseTransaction): Promise<number> {
+		const [row] = await databaseFactory
+			.getClient({ tx })
+			.select({ totalBytes: sql<number>`coalesce(sum(length(cast(${pluginStorageRepository.table.value} as blob))), 0)` })
+			.from(pluginStorageRepository.table)
+			.where(eq(pluginStorageRepository.table.pluginId, pluginId));
+
+		return row?.totalBytes ?? 0;
 	},
 
 	async set(pluginId: string, key: string, value: string): Promise<void> {

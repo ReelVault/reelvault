@@ -1,4 +1,5 @@
 import { pluginStorageData } from "@/services/plugins/plugin-data.service";
+import { assertPluginStorageQuota, withPluginStorageQuota } from "@/services/plugins/plugin-storage-quota.service";
 import { KeyedMutex } from "@/utils/concurrency.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
@@ -34,19 +35,32 @@ class PluginStorageService {
 		}
 	}
 
-	async set(pluginId: string, key: string, value: unknown): Promise<void> {
+	async set(pluginId: string, key: string, value: unknown, maxBytes?: number): Promise<void> {
 		assertStorageKey(key);
 		const serialized = serializeStorageValue(value);
-		await pluginStorageData.set(pluginId, key, serialized);
+		const serializedBytes = new TextEncoder().encode(serialized).length;
+
+		await withPluginStorageQuota(pluginId, maxBytes, async () => {
+			if (maxBytes !== undefined) {
+				const current = await pluginStorageData.findValue(pluginId, key);
+				await assertPluginStorageQuota({
+					pluginId,
+					maxBytes,
+					additionalBytes: serializedBytes,
+					replacingBytes: current === undefined ? 0 : new TextEncoder().encode(current).length,
+				});
+			}
+			await pluginStorageData.set(pluginId, key, serialized);
+		});
 	}
 
-	async update(pluginId: string, key: string, updater: (current: unknown) => unknown): Promise<unknown> {
+	async update(pluginId: string, key: string, updater: (current: unknown) => unknown, maxBytes?: number): Promise<unknown> {
 		assertStorageKey(key);
 
 		return await this.updateMutex.runExclusive(`${pluginId}:${key}`, async () => {
 			const current = await this.get(pluginId, key);
 			const next = await updater(current);
-			await this.set(pluginId, key, next);
+			await this.set(pluginId, key, next, maxBytes);
 
 			return next;
 		});

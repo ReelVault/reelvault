@@ -12,7 +12,12 @@ import {
 	insertUsers,
 } from "../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
-import { type MetadataRepositoryFilters, metadataQueryMap } from "./metadata-filters.utils";
+import {
+	buildContentRatingPolicyFilter,
+	type ContentRatingPolicyFilter,
+	type MetadataRepositoryFilters,
+	metadataQueryMap,
+} from "./metadata-filters.utils";
 
 const db = useTestDatabase();
 
@@ -316,5 +321,59 @@ describe("watched status filter", () => {
 			"no-progress",
 			"other-profile",
 		]);
+	});
+});
+
+const RATED_TITLES = [
+	{ id: "r-blank", contentRating: "   " },
+	{ id: "r-g", contentRating: "G" },
+	{ id: "r-padded-pg", contentRating: " PG " },
+	{ id: "r-pg", contentRating: "PG" },
+	{ id: "r-r", contentRating: "R" },
+	{ id: "r-unrated", contentRating: null },
+] as const;
+
+async function ratedTitleIds(policy: ContentRatingPolicyFilter): Promise<string[]> {
+	const rows = await db
+		.client()
+		.select({ id: schema.metadata.id })
+		.from(schema.metadata)
+		.where(buildContentRatingPolicyFilter(policy))
+		.orderBy(schema.metadata.id);
+
+	return rows.map((row) => row.id);
+}
+
+describe("content rating policy filter", () => {
+	async function seedRatedTitles(): Promise<void> {
+		await insertMetadata(
+			db.client(),
+			RATED_TITLES.map(({ id, contentRating }) => ({
+				id,
+				stableKey: id,
+				title: id,
+				type: "movie",
+				releaseDate: "2020-01-01",
+				contentRating,
+			})),
+		);
+	}
+
+	test("a padded stored rating matches the policy value it trims to", async () => {
+		await seedRatedTitles();
+
+		expect(await ratedTitleIds({ allowedRatings: ["PG"], includeUnrated: false })).toEqual(["r-padded-pg", "r-pg"]);
+	});
+
+	test("a whitespace-only rating counts as unrated, like an empty rating", async () => {
+		await seedRatedTitles();
+
+		expect(await ratedTitleIds({ allowedRatings: ["PG"], includeUnrated: true })).toEqual(["r-blank", "r-padded-pg", "r-pg", "r-unrated"]);
+	});
+
+	test("an empty allow-list still reaches unrated titles when the policy keeps them", async () => {
+		await seedRatedTitles();
+
+		expect(await ratedTitleIds({ allowedRatings: [], includeUnrated: true })).toEqual(["r-blank", "r-unrated"]);
 	});
 });

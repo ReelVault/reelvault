@@ -1,7 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { HydratedWatchlistItemSchema, PaginatedResponseSchema } from "@reelvault/sdk/common";
 import { Value } from "@sinclair/typebox/value";
-import { insertMetadata, insertProfiles, insertUsers, selectWatchlist } from "../../../tests/helpers/rows.fixture";
+import { clearPolicyState, insertPolicyProfiles } from "../../../tests/helpers/kids-policy.fixture";
+import { insertMetadata, insertProfiles, insertUsers, insertWatchlist, selectWatchlist } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { watchlistService } from "./watchlist.service";
 
@@ -113,5 +114,64 @@ describe("WatchlistService bulk update and clear", () => {
 			code: "watchlist.bulk_conflict",
 		});
 		expect(await watchlistMetadataIds()).toEqual([]);
+	});
+});
+
+describe("WatchlistService rating ceiling", () => {
+	beforeEach(async () => {
+		await insertPolicyProfiles(db.client());
+		await insertMetadata(db.client(), [
+			{ id: "movie-g", stableKey: "movie-g", title: "G", type: "movie", releaseDate: "2020-01-01", contentRating: "G" },
+			{ id: "movie-padded-pg", stableKey: "movie-padded-pg", title: "PG", type: "movie", releaseDate: "2020-01-01", contentRating: " PG " },
+			{ id: "movie-r", stableKey: "movie-r", title: "R", type: "movie", releaseDate: "2020-01-01", contentRating: "R" },
+		]);
+	});
+
+	afterEach(clearPolicyState);
+
+	test("adding a title above the ceiling is refused and stores nothing", async () => {
+		await expect(watchlistService.add("movie-r", "profile-kids")).rejects.toMatchObject({
+			category: "not_found",
+			code: "entity.not_found",
+			params: { entityType: "Metadata", entityId: "movie-r" },
+		});
+		expect(await watchlistMetadataIds()).toEqual([]);
+	});
+
+	test("toggling a title above the ceiling is refused and stores nothing", async () => {
+		await expect(watchlistService.toggle({ metadataId: "movie-r" }, "profile-kids")).rejects.toMatchObject({
+			category: "not_found",
+			code: "entity.not_found",
+			params: { entityType: "Metadata", entityId: "movie-r" },
+		});
+		expect(await watchlistMetadataIds()).toEqual([]);
+	});
+
+	test("a title the ceiling now hides can still be toggled off the watchlist", async () => {
+		await insertWatchlist(db.client(), { profileId: "profile-kids", metadataId: "movie-r" });
+
+		expect(await watchlistService.toggle({ metadataId: "movie-r" }, "profile-kids")).toEqual({ added: false });
+		expect(await watchlistMetadataIds()).toEqual([]);
+	});
+
+	test("a bulk add is refused whole when one title is above the ceiling", async () => {
+		await expect(watchlistService.bulkUpdate({ add: ["movie-g", "movie-r"] }, "profile-kids")).rejects.toMatchObject({
+			code: "entity.not_found",
+			params: { entityType: "Metadata", entityId: "movie-r" },
+		});
+		expect(await watchlistMetadataIds()).toEqual([]);
+	});
+
+	test("a restricted profile stores an allowed title, including a padded rating", async () => {
+		await watchlistService.add("movie-padded-pg", "profile-kids");
+		await watchlistService.toggle({ metadataId: "movie-g" }, "profile-kids");
+
+		expect(await watchlistMetadataIds()).toEqual(["movie-g", "movie-padded-pg"]);
+	});
+
+	test("an unrestricted profile stores a title above the kids ceiling", async () => {
+		await watchlistService.add("movie-r", "profile-adult");
+
+		expect(await watchlistMetadataIds()).toEqual(["movie-r"]);
 	});
 });
