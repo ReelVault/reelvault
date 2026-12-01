@@ -26,7 +26,11 @@
 		"db:backup": "bun scripts/admin/database.script.ts backup",
 		"doctor": "bun scripts/admin/doctor.script.ts",
 		"admin:reset-password": "bun scripts/admin/reset-password.script.ts",
-		"admin:two-factor-enforcement": "bun scripts/admin/two-factor-enforcement.script.ts"
+		"admin:two-factor-enforcement": "bun scripts/admin/two-factor-enforcement.script.ts",
+		"admin:trickplay-storage": "bun scripts/admin/trickplay-storage.script.ts",
+		"admin:downloads-adoption": "bun scripts/admin/downloads-adoption.script.ts",
+		"admin:images-adoption": "bun scripts/admin/images-adoption.script.ts",
+		"admin:subtitle-uploads": "bun scripts/admin/subtitle-uploads.script.ts"
 	},
 	"dependencies": {
 		"@better-auth/drizzle-adapter": "1.7.27",
