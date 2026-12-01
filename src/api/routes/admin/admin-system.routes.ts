@@ -33,6 +33,7 @@ import { getMaintenanceStatus } from "@/services/admin/maintenance-progress.publ
 import { getPermissions } from "@/services/auth/permission.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { metadataRefreshQueueService } from "@/services/catalog/metadata/refresh/metadata-refresh-queue.service";
+import { getWebhookConfig, setWebhookConfig } from "@/services/notifications/notification-webhook.service";
 import { DomainError } from "@/utils/domain.errors";
 import { RefreshMetadataSchema } from "./admin.schema";
 import { adminShell } from "./admin-shell.routes";
@@ -291,4 +292,23 @@ export const adminSystemRoutes = adminShell({ tags: ["Admin"] })
 				description: "Manually trigger a metadata refresh task for one metadata entry.",
 			},
 		},
-	);
+	)
+	.get("/notification-webhook", () => getWebhookConfig(), {
+		response: {
+			...ROUTE_ERRORS.ADMIN,
+			200: t.Object({ url: t.String(), types: t.Array(t.String()), hasSecret: t.Boolean() }),
+		},
+		detail: { description: "Read the core notification webhook routing; the signing secret is never returned." },
+	})
+	.patch("/notification-webhook", async ({ body, user, request }) => await setWebhookConfig(body, actorContext({ user, request })), {
+		body: t.Object({
+			url: t.String({ maxLength: 2048 }),
+			types: t.Array(t.String({ maxLength: 100 }), { maxItems: 64 }),
+			secret: t.Optional(t.String({ maxLength: 4096 })),
+		}),
+		response: {
+			...ROUTE_ERRORS.ADMIN,
+			200: t.Object({ url: t.String(), types: t.Array(t.String()), hasSecret: t.Boolean() }),
+		},
+		detail: { description: "Configure the signed HTTPS webhook and which notification types it receives." },
+	});

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+	assertPluginNotificationType,
 	categoryForNotification,
 	isCriticalNotification,
 	isDigestNotification,
@@ -26,6 +27,15 @@ describe("notification category classification", () => {
 		expect(isCriticalNotification("security_alert", "security")).toBe(true);
 		expect(isCriticalNotification("backup_verification_failed", "system")).toBe(true);
 		expect(isCriticalNotification("new_episode", "library")).toBe(false);
+	});
+
+	test("refuses plugin-authored security and critical notification types", () => {
+		expect(() => assertPluginNotificationType("security_alert", "org.example.plugin")).toThrow(
+			expect.objectContaining({ code: "plugin.notification_type_reserved" }),
+		);
+		expect(() => assertPluginNotificationType("backup_stale", "org.example.plugin")).toThrow(
+			expect.objectContaining({ code: "plugin.notification_type_reserved" }),
+		);
 	});
 
 	test("recognizes only the five stable categories and digest types", () => {

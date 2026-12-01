@@ -16,7 +16,7 @@ import { MemoryCache } from "@/utils/memory.cache";
 import { detach, detachCatching } from "@/utils/promise.utils";
 import { invalidateProfileResponseBodies, invalidateResponseBodies } from "@/utils/response-body.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
-import { categoryForNotification } from "./notification-categories";
+import { assertPluginNotificationType, categoryForNotification } from "./notification-categories";
 import { notificationCoalescer } from "./notification-coalescer.service";
 import type { CoalesceItem } from "./notification-coalescer.types";
 import { type BufferedNotification, type DigestNotification, NotificationDeliveryBuffer } from "./notification-delivery.buffer";
@@ -28,6 +28,7 @@ import {
 	pluginNotificationQuotaError,
 } from "./notification-fanout.service";
 import { parseMutedNotificationTypes } from "./notification-mute.utils";
+import { dispatchWebhookCatching } from "./notification-webhook.service";
 
 // Clients poll unread-count on an interval; a short TTL absorbs the poll storm
 // and every mutation below invalidates eagerly, so badge updates stay immediate.
@@ -49,7 +50,7 @@ function episodeLabel(season: number, episode: number): string {
 }
 
 /** The one created-notification shape the plugin bus, delivery channels and realtime derive from. */
-interface NotificationEvent {
+export interface NotificationEvent {
 	id: string;
 	userId: string;
 	profileId?: string | undefined;
@@ -107,6 +108,7 @@ class NotificationsService {
 			}
 
 			const sourcePluginId = options?.sourcePluginId ?? null;
+			assertPluginNotificationType(notification.type, sourcePluginId);
 			if (sourcePluginId && (await this.pluginNotificationSlots(sourcePluginId)) <= 0) {
 				throw pluginNotificationQuotaError(sourcePluginId);
 			}
@@ -525,6 +527,7 @@ class NotificationsService {
 		// error isolation).
 		const { id, userId, profileId, type, title, message, link, data } = notification;
 		detach(dispatchNotificationToChannels({ id, userId, profileId, type, title, message, link, data }));
+		dispatchWebhookCatching(notification);
 	}
 
 	private async assertProfileBelongsToUser(userId: string, profileId?: string): Promise<void> {
@@ -555,6 +558,8 @@ class NotificationsService {
 		notification: Omit<CreateNotification, "userId">,
 		options?: { sourcePluginId?: string | undefined; skipOwnershipCheck?: boolean | undefined },
 	): Promise<number> {
+		assertPluginNotificationType(notification.type, options?.sourcePluginId);
+
 		return await createUserNotificationFanout(
 			{
 				assertProfileBelongsToUser: (userId, profileId) => this.assertProfileBelongsToUser(userId, profileId),

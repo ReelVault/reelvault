@@ -1,3 +1,5 @@
+import { DomainError } from "@/utils/domain.errors";
+
 /**
  * Notification categories are derived from stable notification types, never from
  * free-form titles. An unknown core type falls into `system`; a plugin-authored
@@ -52,6 +54,21 @@ export function categoryForNotification(type: string, sourcePluginId?: string | 
 
 export function isCriticalNotification(type: string, category: NotificationCategory): boolean {
 	return category === "security" || CRITICAL_TYPES.has(type);
+}
+
+/**
+ * A plugin may notify about its own domain, but may not mint a security notice
+ * or one of the server's critical types — doing so would bypass opt-out and
+ * impersonate an administrator alert.
+ */
+export function assertPluginNotificationType(type: string, sourcePluginId: string | null | undefined): void {
+	if (!sourcePluginId) return;
+	if (categoryForNotification(type, sourcePluginId) === "security" || CRITICAL_TYPES.has(type)) {
+		throw new DomainError("validation", "A plugin cannot emit a reserved notification type", {
+			code: "plugin.notification_type_reserved",
+			params: { type },
+		});
+	}
 }
 
 export function isDigestNotification(type: string): boolean {

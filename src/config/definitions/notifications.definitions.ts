@@ -37,4 +37,9 @@ export const NOTIFICATIONS_SETTINGS_DEFINITIONS = defineSettings(
 	creator.number("notifications.coalesceQuietWindowMs", 30_000, 3_600_000, 300_000, { unit: "ms" }),
 	creator.number("notifications.adminFailureDedupMs", 60_000, 86_400_000, 21_600_000, { unit: "ms" }),
 	creator.number("notifications.channelDeliveryTimeoutMs", 1_000, 60_000, 15_000, { unit: "ms" }),
+	// Core webhook. The URL and the type list are ordinary settings; the signing
+	// secret is stored encrypted and is never returned by a settings read.
+	creator.string("notifications.webhookUrl", ""),
+	creator.string("notifications.webhookTypes", ""),
+	creator.string("notifications.webhookSecretEncrypted", ""),
 );

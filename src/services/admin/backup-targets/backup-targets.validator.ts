@@ -153,6 +153,9 @@ export function redactBackupTarget(target: BackupTarget): RedactedBackupTarget {
  * unparsable document is published as the empty default rather than echoed.
  */
 export function redactSettingValue(key: string, value: unknown): unknown {
+	if (key === "notifications.webhookSecretEncrypted") {
+		return typeof value === "string" && value.length > 0 ? "[REDACTED]" : value;
+	}
 	if (key !== BACKUP_TARGETS_SETTING_KEY || typeof value !== "string") return value;
 
 	try {

@@ -62,6 +62,23 @@ export function createHash(algorithm: ConstructorParameters<typeof Bun.CryptoHas
 	return wrapper;
 }
 
+/** HMAC via the same native hasher, for signing outbound webhook payloads. */
+export function createHmac(algorithm: ConstructorParameters<typeof Bun.CryptoHasher>[0], key: string): Hasher {
+	const hasher = new CryptoHasher(algorithm, key);
+	const wrapper: Hasher = {
+		update(data) {
+			hasher.update(data);
+
+			return wrapper;
+		},
+		digest(encoding) {
+			return hasher.digest(encoding);
+		},
+	};
+
+	return wrapper;
+}
+
 /**
  * Cryptographically secure integer in `[min, max]` (inclusive). Uses rejection
  * sampling to avoid modulo bias — never use `Math.random()` for codes/secrets.

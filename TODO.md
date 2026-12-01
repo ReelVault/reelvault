@@ -308,7 +308,8 @@ The audit found these still-rigid areas. Each item is written so it can be picke
 ### 5.3 Security and authorization
 
 - Per-user permission grants/revokes with non-grantable admin powers — **postponed**: needs its own design pass before any contract or schema work. `adminShell`/`requireAdmin` stay role-based in the meantime.
-- Scoped plugin grants whose hash covers the scope; per-user session lifetime and idle timeout; notification routing rules and a core webhook channel.
+-
+
 - Invite tokens for `auth.registrationMode=invite` are process-local and have no issuance route; move them to a table with audit before relying on them in production.
 - Wire the `twoFactorMode` guard into the "at least one 2FA admin" check in `system-settings.service.ts`. Today that guard only covers the legacy boolean.
 - These need a dedicated security review before release; do not bundle them with a routine settings pass.
@@ -323,6 +324,7 @@ The audit found these still-rigid areas. Each item is written so it can be picke
 
 - **Generic profile policies** — every profile can carry a content-rating ceiling, a playback block and a profile-creation block; Kids is a preset of that same policy. The server resolves the policy from stored rows, publishes a hint in bootstrap, and applies the ceiling in catalog lists and facets, search, details, discovery, random picks and the personal library reads before paging or projection. Playback and profile creation are refused in core before any plugin hook.
 - **5.1 Kids rating enforcement** — the ceiling now covers catalog browse and facets, direct title reads, search and discovery as well as playback access, and is included in the bootstrap profile so clients cannot request excluded titles by field projection.
+- **5.3 Plugin, session and notification security** — plugin consent fingerprints declared scope as well as capabilities; accounts can carry a session lifetime and idle timeout capped by the server setting; a signed, SSRF-guarded core webhook can be enabled with per-type routing and encrypted secret storage.
 
 - **5.1 User data adoption** — `admin:user-data-adoption` reads identity-bearing rows from a verified backup, requires an explicit owner/profile map, reports conflicts per item and applies transactionally with audit and cache invalidation; no HTTP or plugin surface. Preferences whose JSON blob keys cannot be resolved are reported, never heuristically rewritten.
 
