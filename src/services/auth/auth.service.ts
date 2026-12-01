@@ -10,6 +10,7 @@ import type {
 	User,
 } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
+import { DAY } from "@/config/server/server.constants";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { toAuthFailure } from "@/integrations/better-auth/better-auth.failures";
 import { wireAuthUserCreated } from "@/integrations/better-auth/better-auth.ports";
@@ -29,6 +30,31 @@ const LOGIN_ACCOUNT_WINDOW_MS = 5 * 60_000;
  * attempts against one account can sidestep. Ceiling configurable for soak
  * tests via REELVAULT_LOGIN_ACCOUNT_MAX_ATTEMPTS (see env.ts). */
 const loginAccountLimiter = new InMemoryRateLimiter();
+
+/** Whether any account could need TOTP; lets the common path skip a user lookup. */
+export function twoFactorEnforcementEnabled(): boolean {
+	return serverConfig.auth.twoFactorMode !== "off" || serverConfig.auth.enforceTwoFactor;
+}
+
+/**
+ * The one 2FA decision for every login path. New accounts get a bounded grace
+ * window to enroll; after it, the account needs a configured second factor.
+ * Nothing in the request can grant a per-user exemption.
+ */
+export function assertTwoFactorLoginAllowed(user: Pick<User, "role" | "createdAt" | "twoFactorEnabled">): void {
+	const mode = serverConfig.auth.twoFactorMode;
+	const required = mode === "all" || (mode === "admins" && user.role === "admin") || serverConfig.auth.enforceTwoFactor;
+	if (!required || user.twoFactorEnabled) return;
+
+	const graceDays = serverConfig.auth.twoFactorEnrollmentGraceDays;
+	const createdAt = user.createdAt instanceof Date ? user.createdAt.getTime() : Number.NaN;
+	const ageMs = Date.now() - createdAt;
+	if (graceDays > 0 && Number.isFinite(ageMs) && ageMs >= 0 && ageMs < graceDays * DAY) return;
+
+	throw new DomainError("forbidden", "Two-factor authentication is required for this account", {
+		code: "auth.two_factor_required",
+	});
+}
 
 /**
  * Hands Better Auth its application reactions. Every user Better Auth creates
@@ -52,6 +78,7 @@ export const authService = {
 				email: body.email,
 				password: body.password,
 				name: body.username,
+				inviteToken: request.headers.get("x-registration-invite") ?? undefined,
 			});
 
 			if (!response.ok) throw await toAuthFailure(response);
@@ -87,13 +114,9 @@ export const authService = {
 			// Instance-wide policy: an account without configured TOTP cannot sign
 			// in while enforcement is on. Checked before credential verification so
 			// the rejection never depends on the password being right.
-			if (serverConfig.auth.enforceTwoFactor) {
+			if (twoFactorEnforcementEnabled()) {
 				const user = await usersRepository.findByEmail(body.email.trim());
-				if (user && !user.twoFactorEnabled) {
-					throw new DomainError("forbidden", "Two-factor authentication is required for authService account", {
-						code: "auth.two_factor_required",
-					});
-				}
+				if (user) assertTwoFactorLoginAllowed(user);
 			}
 
 			const response = await betterAuthApi.signInEmail({

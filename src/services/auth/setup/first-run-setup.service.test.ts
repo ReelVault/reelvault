@@ -1,10 +1,12 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { env } from "@/config/env.config";
+import { HOUR } from "@/config/server/server.constants";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { usersRepository } from "@/repositories/users.repository";
 import { insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { firstRunSetupService } from "./first-run-setup.service";
+import { firstRunSetupService, issueRegistrationInvite } from "./first-run-setup.service";
 
 const { client } = useTestDatabase();
 
@@ -18,6 +20,7 @@ const originalSignUp = betterAuthApi.signUpEmail;
 
 afterEach(() => {
 	betterAuthApi.signUpEmail = originalSignUp;
+	systemSettingsStore.clearRuntimeValues();
 });
 
 function stubSignUp(): void {
@@ -126,5 +129,119 @@ describe("firstRunSetupService", () => {
 				code: "auth.setup_completed",
 			});
 		});
+	});
+});
+
+describe("firstRunSetupService registration policy", () => {
+	const NEW_USER = { name: "New User", email: "new@example.com", password: "correct-horse-battery" };
+	let signedUpEmails: string[] = [];
+
+	function setMode(mode: "off" | "open" | "invite" | "domain_allowlist"): void {
+		systemSettingsStore.setRuntimeValue("auth.registrationMode", mode);
+		systemSettingsStore.setRuntimeValue("auth.allowRegistration", false);
+	}
+
+	beforeEach(async () => {
+		signedUpEmails = [];
+		betterAuthApi.signUpEmail = (input) => {
+			signedUpEmails.push(input.email);
+
+			return Promise.resolve(new Response(JSON.stringify({ token: null }), { status: 200 }));
+		};
+		await insertUsers(client(), { id: "existing-admin", name: "Admin", email: "admin@example.com", emailVerified: true, role: "admin" });
+	});
+
+	test("off refuses registration without calling sign-up", async () => {
+		setMode("off");
+
+		await expect(firstRunSetupService.registerUser(NEW_USER)).rejects.toMatchObject({
+			category: "forbidden",
+			code: "auth.registration_disabled",
+		});
+		expect(signedUpEmails).toEqual([]);
+	});
+
+	test("open allows registration", async () => {
+		setMode("open");
+
+		const response = await firstRunSetupService.registerUser(NEW_USER);
+
+		expect(response.status).toBe(200);
+		expect(signedUpEmails).toEqual(["new@example.com"]);
+	});
+
+	test("domain_allowlist accepts a configured domain case-insensitively and refuses others", async () => {
+		setMode("domain_allowlist");
+		systemSettingsStore.setRuntimeValue("auth.registrationAllowedDomains", " Example.com , @other.test ");
+
+		const allowed = await firstRunSetupService.registerUser({ ...NEW_USER, email: "student@EXAMPLE.com" });
+		await expect(firstRunSetupService.registerUser({ ...NEW_USER, email: "outsider@elsewhere.test" })).rejects.toMatchObject({
+			category: "forbidden",
+			code: "auth.registration_domain_not_allowed",
+		});
+
+		expect(allowed.status).toBe(200);
+		expect(signedUpEmails).toEqual(["student@EXAMPLE.com"]);
+	});
+
+	test("domain_allowlist fails closed when no domains are configured", async () => {
+		setMode("domain_allowlist");
+		systemSettingsStore.setRuntimeValue("auth.registrationAllowedDomains", "");
+
+		await expect(firstRunSetupService.registerUser(NEW_USER)).rejects.toMatchObject({
+			category: "forbidden",
+			code: "auth.registration_domain_not_allowed",
+		});
+		expect(signedUpEmails).toEqual([]);
+	});
+
+	test("invite requires a valid single-use token", async () => {
+		setMode("invite");
+		systemSettingsStore.setRuntimeValue("auth.registrationInviteTtlHours", 1);
+		const token = issueRegistrationInvite();
+
+		await expect(firstRunSetupService.registerUser(NEW_USER)).rejects.toMatchObject({ code: "auth.registration_invite_invalid" });
+		await expect(firstRunSetupService.registerUser({ ...NEW_USER, inviteToken: "forged" })).rejects.toMatchObject({
+			code: "auth.registration_invite_invalid",
+		});
+		const response = await firstRunSetupService.registerUser({ ...NEW_USER, inviteToken: token });
+		await expect(firstRunSetupService.registerUser({ ...NEW_USER, inviteToken: token })).rejects.toMatchObject({
+			code: "auth.registration_invite_invalid",
+		});
+
+		expect(response.status).toBe(200);
+		expect(signedUpEmails).toEqual(["new@example.com"]);
+	});
+
+	test("invite refuses an expired token", async () => {
+		setMode("invite");
+		systemSettingsStore.setRuntimeValue("auth.registrationInviteTtlHours", 1);
+		const expired = issueRegistrationInvite(Date.now() - 2 * HOUR);
+
+		await expect(firstRunSetupService.registerUser({ ...NEW_USER, inviteToken: expired })).rejects.toMatchObject({
+			code: "auth.registration_invite_invalid",
+		});
+		expect(signedUpEmails).toEqual([]);
+	});
+
+	test("legacy allowRegistration opens the default off mode", async () => {
+		setMode("off");
+		systemSettingsStore.setRuntimeValue("auth.allowRegistration", true);
+
+		const response = await firstRunSetupService.registerUser(NEW_USER);
+
+		expect(response.status).toBe(200);
+		expect(signedUpEmails).toEqual(["new@example.com"]);
+	});
+
+	test("legacy allowRegistration cannot bypass an explicit invite mode", async () => {
+		systemSettingsStore.setRuntimeValue("auth.registrationMode", "invite");
+		systemSettingsStore.setRuntimeValue("auth.allowRegistration", true);
+
+		await expect(firstRunSetupService.registerUser(NEW_USER)).rejects.toMatchObject({
+			category: "forbidden",
+			code: "auth.registration_invite_invalid",
+		});
+		expect(signedUpEmails).toEqual([]);
 	});
 });

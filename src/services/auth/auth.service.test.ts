@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { serverConfig } from "@/config/server/server.config";
+import { DAY } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import type { ProfileRow } from "@/repositories/profiles.repository";
 import { usersRepository } from "@/repositories/users.repository";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { authService, toPublicProfile } from "./auth.service";
+import { firstRunSetupService } from "./setup/first-run-setup.service";
 
 const originalEnforceDescriptor = Object.getOwnPropertyDescriptor(serverConfig.auth, "enforceTwoFactor");
 
@@ -43,22 +45,94 @@ describe("toPublicProfile", () => {
 	});
 });
 
-describe("authService.login enforceTwoFactor", () => {
-	test("rejects accounts without configured TOTP while enforcement is on", async () => {
-		setEnforceTwoFactor(true);
+describe("authService.login two-factor policy", () => {
+	const OLD_ACCOUNT = new Date("2020-01-01T00:00:00.000Z");
+	const NEW_ACCOUNT = new Date(Date.now() - DAY);
+
+	let currentUser: { role: string; createdAt: Date; twoFactorEnabled?: boolean | undefined };
+
+	function setupLogin(user: { role: string; createdAt: Date; twoFactorEnabled?: boolean | undefined }): void {
+		currentUser = user;
 		stubs.push(
-			stubMethod(usersRepository, "findByEmail", () => ({ id: "u1", twoFactorEnabled: false })),
+			stubMethod(usersRepository, "findByEmail", () => ({ id: "u1", ...currentUser })),
 			stubMethod(betterAuthApi, "signInEmail", () => new Response("{}", { status: 200 })),
 		);
+	}
 
-		let failure: { code?: string } | undefined;
+	async function loginAs(email: string): Promise<string | number> {
 		try {
-			await authService.login({ email: "no-totp@example.com", password: "pw" }, loginRequest());
+			return (await authService.login({ email, password: "pw" }, loginRequest())).status;
 		} catch (error) {
-			failure = error as { code?: string };
+			return (error as { code?: string }).code ?? "unexpected";
 		}
+	}
 
-		expect(failure?.code).toBe("auth.two_factor_required");
+	test("legacy enforcement rejects an account without configured TOTP", async () => {
+		setEnforceTwoFactor(true);
+		setupLogin({ role: "user", createdAt: OLD_ACCOUNT });
+
+		expect(await loginAs("legacy@example.com")).toBe("auth.two_factor_required");
+	});
+
+	test("mode off allows a sign-in without a second factor", async () => {
+		setEnforceTwoFactor(false);
+		systemSettingsStore.setRuntimeValue("auth.twoFactorMode", "off");
+		setupLogin({ role: "user", createdAt: OLD_ACCOUNT });
+
+		expect(await loginAs("mode-off@example.com")).toBe(200);
+	});
+
+	test("mode admins requires TOTP only from administrators", async () => {
+		setEnforceTwoFactor(false);
+		systemSettingsStore.setRuntimeValue("auth.twoFactorMode", "admins");
+		setupLogin({ role: "user", createdAt: OLD_ACCOUNT });
+		expect(await loginAs("plain-user@example.com")).toBe(200);
+
+		currentUser = { role: "admin", createdAt: OLD_ACCOUNT };
+		expect(await loginAs("admin-user@example.com")).toBe("auth.two_factor_required");
+	});
+
+	test("mode all requires TOTP from every account unless it is enrolled", async () => {
+		setEnforceTwoFactor(false);
+		systemSettingsStore.setRuntimeValue("auth.twoFactorMode", "all");
+		setupLogin({ role: "user", createdAt: OLD_ACCOUNT });
+		expect(await loginAs("all-user@example.com")).toBe("auth.two_factor_required");
+
+		currentUser = { role: "user", createdAt: OLD_ACCOUNT, twoFactorEnabled: true };
+		expect(await loginAs("all-enrolled@example.com")).toBe(200);
+	});
+
+	test("new accounts sign in during the enrollment grace but not after it", async () => {
+		setEnforceTwoFactor(false);
+		systemSettingsStore.setRuntimeValue("auth.twoFactorMode", "all");
+		systemSettingsStore.setRuntimeValue("auth.twoFactorEnrollmentGraceDays", 2);
+		setupLogin({ role: "user", createdAt: NEW_ACCOUNT });
+		expect(await loginAs("grace-new@example.com")).toBe(200);
+
+		currentUser = { role: "user", createdAt: OLD_ACCOUNT };
+		expect(await loginAs("grace-old@example.com")).toBe("auth.two_factor_required");
+	});
+});
+
+describe("authService.register", () => {
+	test("forwards the invite header as registration proof", async () => {
+		let deliveredToken: string | undefined;
+		stubs.push(
+			stubMethod(firstRunSetupService, "registerUser", (input: { inviteToken?: string | undefined }) => {
+				deliveredToken = input.inviteToken;
+
+				return Promise.resolve(new Response("{}", { status: 200 }));
+			}),
+		);
+		const request = new Request("http://localhost:3030/v1/auth/register", {
+			method: "POST",
+			headers: { "x-registration-invite": "invite-token-123" },
+		});
+
+		const response = await authService.register({ email: "new@example.com", password: "password-1", username: "new-user" }, request);
+
+		expect(response.status).toBe(200);
+		expect(deliveredToken).toBe("invite-token-123");
 	});
 });
 

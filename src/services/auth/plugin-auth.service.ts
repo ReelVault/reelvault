@@ -7,13 +7,12 @@ import type {
 	PluginAuthMethod,
 	PluginAuthResult,
 } from "@reelvault/sdk/plugin";
-import { serverConfig } from "@/config/server/server.config";
 import { issueSession } from "@/integrations/better-auth/better-auth.session";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginAuthRepository } from "@/repositories/plugin-auth.repository";
 import { usersRepository } from "@/repositories/users.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
-import { toPublicUser } from "@/services/auth/auth.service";
+import { assertTwoFactorLoginAllowed, toPublicUser } from "@/services/auth/auth.service";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { rewriteCookieDomain } from "@/utils/cookie-domain.utils";
 import { DomainError } from "@/utils/domain.errors";
@@ -314,7 +313,12 @@ export class AuthPluginService {
 		// Better Auth creates the second-factor challenge in an after-hook of
 		// /sign-in/*, which needs a password. A plugin login therefore never
 		// issues a session for a 2FA account — it must use the password flow.
-		if (user.twoFactorEnabled || serverConfig.auth.enforceTwoFactor) {
+		// Every other account goes through the same mode/grace decision as a
+		// password login. A claim that promotes to admin counts as an admin for
+		// this decision, so an identity provider cannot grant an exempt admin.
+		const roleForPolicy = claims?.role === "admin" ? "admin" : user.role;
+		assertTwoFactorLoginAllowed({ ...user, role: roleForPolicy });
+		if (user.twoFactorEnabled) {
 			throw new DomainError("forbidden", "Two-factor authentication is required for this account", {
 				code: "auth.two_factor_required",
 			});

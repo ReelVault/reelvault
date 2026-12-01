@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { PluginAuthClaims, PluginAuthCompleteResult, PluginAuthProvider } from "@reelvault/sdk/plugin";
+import { eq } from "drizzle-orm";
+import { DAY } from "@/config/server/server.constants";
+import { systemSettingsStore } from "@/config/system-settings.store";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
@@ -91,6 +95,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
+	systemSettingsStore.clearRuntimeValues();
 	pluginAuthProviderBus.offPlugin(PLUGIN_ID);
 });
 
@@ -200,6 +205,67 @@ describe("plugin password login", () => {
 		const logs = JSON.stringify(await selectAdminAuditLogs(client()));
 		expect(logs).toContain("auth.invalid_credentials");
 		expect(logs).not.toContain("TOP-SECRET");
+	});
+});
+
+describe("plugin login two-factor policy", () => {
+	const OLD_ACCOUNT = new Date("2020-01-01T00:00:00.000Z");
+
+	function useMode(mode: "off" | "admins" | "all"): void {
+		systemSettingsStore.setRuntimeValue("auth.enforceTwoFactor", false);
+		systemSettingsStore.setRuntimeValue("auth.twoFactorMode", mode);
+	}
+
+	test("mode admins refuses administrators and allows ordinary users", async () => {
+		useMode("admins");
+		await seedUser("user-1", "alice@example.com", { createdAt: OLD_ACCOUNT });
+		register(async () => ({ externalId: "ext-1", email: "alice@example.com" }));
+
+		expect((await login()).status).toBe(200);
+		await client().update(schema.users).set({ role: "admin" }).where(eq(schema.users.id, "user-1"));
+
+		await expect(login()).rejects.toMatchObject({ category: "forbidden", code: "auth.two_factor_required" });
+		expect(issued).toEqual([{ userId: "user-1" }]);
+	});
+
+	test("mode all refuses accounts past the enrollment grace", async () => {
+		useMode("all");
+		systemSettingsStore.setRuntimeValue("auth.twoFactorEnrollmentGraceDays", 2);
+		await seedUser("user-1", "alice@example.com", { createdAt: OLD_ACCOUNT });
+		register(async () => ({ externalId: "ext-1", email: "alice@example.com" }));
+
+		await expect(login()).rejects.toMatchObject({ category: "forbidden", code: "auth.two_factor_required" });
+		expect(issued).toEqual([]);
+	});
+
+	test("a newly created account can use plugin login during the grace", async () => {
+		useMode("all");
+		systemSettingsStore.setRuntimeValue("auth.twoFactorEnrollmentGraceDays", 2);
+		await seedUser("user-1", "alice@example.com", { createdAt: new Date(Date.now() - DAY) });
+		register(async () => ({ externalId: "ext-1", email: "alice@example.com" }));
+
+		expect((await login()).status).toBe(200);
+		expect(issued).toEqual([{ userId: "user-1" }]);
+	});
+
+	test("claims cannot promote an account to an exempt admin in a redirect flow", async () => {
+		useMode("admins");
+		await seedUser("user-1", "alice@example.com", { createdAt: OLD_ACCOUNT });
+		registerInteractive(
+			redirectProvider(() => ({
+				role: "admin",
+				email: "alice@example.com",
+			})),
+		);
+
+		const challenge = await begin("oidc", "login");
+		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+		await expect(complete("oidc", { methodId: "login", state: challenge.state })).rejects.toMatchObject({
+			category: "forbidden",
+			code: "auth.two_factor_required",
+		});
+		expect(issued).toEqual([]);
+		expect(await selectUsers(client())).toMatchObject([{ id: "user-1", role: "user" }]);
 	});
 });
 
