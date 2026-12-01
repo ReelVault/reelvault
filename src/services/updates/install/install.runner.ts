@@ -10,7 +10,14 @@ import { assertChecksumMatches } from "@/utils/crypto.utils";
 import { DomainError, errorCodeOf } from "@/utils/domain.errors";
 import { guardedFetch } from "@/utils/url-guard.utils";
 import { applyServerUpdate, applyWebUpdate } from "./apply.service";
-import { assertNotCancelled, recordComponentFailure, removeScratchDirectories, setJob, type UpdateInstallState } from "./shared.types";
+import {
+	assertNotCancelled,
+	publishJobProgress,
+	recordComponentFailure,
+	removeScratchDirectories,
+	setJob,
+	type UpdateInstallState,
+} from "./shared.types";
 
 /** Release archives reach ~250 MB compressed (~1 GB uncompressed with ffmpeg). */
 const MAX_ARCHIVE_BYTES = 1024 * MIB;
@@ -77,6 +84,8 @@ export async function runInstall(
 				await applyServerUpdate(state, download.filePath, release.version);
 				// The swap has set the restart state; the note stays on the job until the restarted server takes over.
 				setJob(state, "restarting", 97, note);
+				// The install work is done; the restarted server takes over the still-running job state.
+				if (state.job) publishJobProgress(state.job, "completed", "restart scheduled", "completed");
 			}
 		} finally {
 			// A cleanup failure (EBUSY/EPERM on a Windows temp dir) must not turn a
@@ -120,7 +129,9 @@ export async function runInstall(
 /** A cancelled install leaves the running version alone, removes its scratch files and records no failure. */
 async function finishCancelledInstall(state: UpdateInstallState, target: UpdateComponent, historyId: string | null): Promise<void> {
 	state.logger.info(`Update install for ${target} cancelled`);
+	const job = state.job;
 	state.job = null;
+	if (job) publishJobProgress(job, "cancelled");
 	removeScratchDirectories(state, [STAGING_DIR, PENDING_DIR]);
 	await updateHistoryService.cancel(historyId);
 }

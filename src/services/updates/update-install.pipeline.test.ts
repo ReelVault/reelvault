@@ -9,9 +9,11 @@ import { SERVER_VERSION } from "@/config/version.constants";
 import type { ArchiveFetcher } from "@/plugins/catalog/plugin-package/download.fetcher";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
 import { databaseMaintenanceService } from "@/services/admin/database-maintenance.service";
+import type { PublishProgressInput } from "@/services/admin/maintenance-progress.publisher";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { detach } from "@/utils/promise.utils";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { insertUsers } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
@@ -21,6 +23,37 @@ import { DISCARD_DIR } from "./update-environment.utils";
 import { updateHistoryService } from "./update-history.service";
 import { UpdateInstallService } from "./update-install.service";
 import { releaseAssetName } from "./update-release.utils";
+
+interface ProgressEvent {
+	operationId: string;
+	action: string;
+	stage: string;
+	completed: boolean;
+	failed: boolean;
+}
+
+const progressEvents: ProgressEvent[] = [];
+mockModuleWithRealExports("@/services/admin/maintenance-progress.publisher", {
+	publishMaintenanceProgress: (input: PublishProgressInput) => {
+		progressEvents.push({
+			operationId: input.operationId,
+			action: input.action,
+			stage: input.stage,
+			completed: input.completed === true,
+			failed: input.failed === true,
+		});
+
+		return {
+			operationId: input.operationId,
+			action: input.action,
+			stage: input.stage,
+			...(input.target ? { target: input.target } : {}),
+			at: new Date().toISOString(),
+			completed: input.completed === true,
+			failed: input.failed === true,
+		};
+	},
+});
 
 // Run history is written through the real update_history table; the rows are the assertion.
 const db = useTestDatabase();
@@ -174,9 +207,11 @@ async function historyRows() {
 const stubs: MethodStub[] = [];
 afterEach(() => {
 	serveWrongSums = false;
+	progressEvents.length = 0;
 	for (const stub of stubs.splice(0)) stub.restore();
 });
 afterAll(() => {
+	restoreModuleMocks();
 	detach(archiveServer.stop(true));
 	for (const dir of tempDirs.splice(0)) removeTreeSync(dir);
 });
@@ -193,11 +228,18 @@ describe("server update pipeline (local HTTP archive)", () => {
 		expect(started).toEqual({ started: true, target: "server", version: NEW_SERVER });
 
 		await waitFor(() => scheduler.calls.length > 0, PIPELINE_WAIT_ATTEMPTS);
+		await waitFor(() => progressEvents.some((event) => event.stage === "completed"), PIPELINE_WAIT_ATTEMPTS);
 		expect(service.getLastError("server")).toBeNull();
 		expect(service.getJob()?.target).toBe("server");
 		expect(service.getJob()?.state).toBe("restarting");
 		expect(service.getJob()?.message).toContain("reelvault_backup_test.sqlite");
 		expect(scheduler.calls).toEqual(["restart"]);
+		expect(progressEvents.map((event) => event.stage)).toEqual(
+			expect.arrayContaining(["downloading", "verifying", "extracting", "swapping", "restarting", "completed"]),
+		);
+		expect(new Set(progressEvents.map((event) => event.operationId)).size).toBe(1);
+		expect(progressEvents[0]?.action).toBe("update-install");
+		expect(progressEvents.at(-1)).toMatchObject({ stage: "completed", completed: true, failed: false });
 
 		// New server is live, web was NOT touched
 		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe(NEW_SERVER);
@@ -222,6 +264,7 @@ describe("server update pipeline (local HTTP archive)", () => {
 		await waitFor(() => service.getJob() === null, PIPELINE_WAIT_ATTEMPTS);
 
 		expect(service.getLastError("server")).toBe("update.checksum_mismatch");
+		expect(progressEvents).toContainEqual(expect.objectContaining({ stage: "failed", failed: true }));
 		expect(scheduler.calls).toEqual([]);
 		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe(OLD_SERVER);
 		expect(existsSync(join(root, ".previous"))).toBe(false);
@@ -424,6 +467,7 @@ describe("server update cancel", () => {
 		await waitFor(async () => (await historyRows()).some((row) => row.status === "cancelled"), PIPELINE_WAIT_ATTEMPTS);
 
 		expect(await historyRows()).toEqual([expect.objectContaining({ action: "install", target: "server", status: "cancelled" })]);
+		expect(progressEvents).toContainEqual(expect.objectContaining({ stage: "cancelled" }));
 		expect(service.getJob()).toBeNull();
 		expect(service.getLastError("server")).toBeNull();
 		expect(scheduler.calls).toEqual([]);
@@ -470,8 +514,12 @@ describe("web update pipeline (local HTTP zip, no restart)", () => {
 		expect(service.isRollbackAvailable("server")).toBe(false);
 
 		// Web rollback is also restart-free
+		progressEvents.length = 0;
 		const rolledBack = service.startRollback("web");
 		expect(rolledBack.version).toBe(OLD_WEB);
+		expect(progressEvents.map((event) => event.stage)).toEqual(["rollback.preparing", "rollback.swapping", "completed"]);
+		expect(progressEvents[0]?.action).toBe("update-rollback");
+		expect(progressEvents.at(-1)).toMatchObject({ completed: true, failed: false });
 		expect(service.getJob()).toBeNull();
 		expect(scheduler.calls).toEqual([]);
 		expect(readFileSync(join(root, "web", "index.html"), "utf8")).toContain(`v${OLD_WEB}`);

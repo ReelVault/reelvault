@@ -9,7 +9,7 @@ import { removeTreeSync } from "@/utils/directory.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { safeParseJson } from "@/utils/json.utils";
 import { isRecord } from "@/utils/type.utils";
-import { assertNotCancelled, setJob, type UpdateInstallState } from "./shared.types";
+import { assertNotCancelled, publishJobProgress, setJob, type UpdateInstallState } from "./shared.types";
 
 const MAX_UNCOMPRESSED_BYTES = 2 * GIB;
 /** Server archives include a bundled runtime and FFmpeg; extraction may legitimately take much longer. */
@@ -34,7 +34,9 @@ export async function applyWebUpdate(state: UpdateInstallState, archivePath: str
 	const replacedWebVersion = readInstalledWebVersion(state.root) ?? "";
 	swapWebDirectory(state.root, stagingRoot, replacedWebVersion);
 
+	const job = state.job;
 	state.job = null;
+	if (job) publishJobProgress(job, "completed", null, "completed");
 	state.logger.info(`Web UI updated to ${version} — live without a restart`, { previousVersion: replacedWebVersion });
 }
 

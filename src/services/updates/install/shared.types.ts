@@ -1,7 +1,16 @@
 import { join } from "node:path";
+import type { MaintenanceAction } from "@reelvault/sdk/common";
+import { resolveWebVersion } from "@/config/server/web-dist.utils";
+import { SERVER_VERSION } from "@/config/version.constants";
 import type { ArchiveFetcher } from "@/plugins/catalog/plugin-package/download.fetcher";
 import { adminFailureNotificationService } from "@/services/admin/admin-failure-notification.service";
-import type { UpdateComponent, UpdateFlavor, UpdateInstallType } from "@/services/updates/update-environment.utils";
+import { publishMaintenanceProgress } from "@/services/admin/maintenance-progress.publisher";
+import {
+	readInstalledWebVersion,
+	type UpdateComponent,
+	type UpdateFlavor,
+	type UpdateInstallType,
+} from "@/services/updates/update-environment.utils";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { DomainError } from "@/utils/domain.errors";
 import type { createLogger } from "@/utils/logger.utils";
@@ -9,9 +18,13 @@ import type { createLogger } from "@/utils/logger.utils";
 /** Caller options for an install or rollback. `force` lets a server restart go ahead while streams play. */
 export interface UpdateActionOptions {
 	force?: boolean | undefined;
+	/** Confirmation's operation id, used as the correlation id of the progress events. */
+	operationId?: string | undefined;
 }
 
 export type UpdateJobState = "downloading" | "verifying" | "extracting" | "swapping" | "restarting";
+export type UpdateProgressAction = Extract<MaintenanceAction, "update-install" | "update-rollback">;
+export type UpdateProgressTerminal = "completed" | "failed";
 
 export interface UpdateJob {
 	target: UpdateComponent;
@@ -20,6 +33,8 @@ export interface UpdateJob {
 	message: string | null;
 	startedAt: string;
 	targetVersion: string;
+	operationId: string;
+	action: UpdateProgressAction;
 }
 
 /**
@@ -46,20 +61,45 @@ export interface UpdateInstallState {
 	lastWebError: string | null;
 }
 
+/** Rollback reports its own stage names for the swap; the status DTO keeps the existing job states. */
+function stageOf(job: UpdateJob): UpdateJobState | "rollback.swapping" {
+	if (job.action === "update-rollback" && job.state === "swapping") return "rollback.swapping";
+
+	return job.state;
+}
+
+/** Emits the job's stage to admins, with the operation id from the confirmation (or a generated one). */
+export function publishJobProgress(job: UpdateJob, stage: string, message: string | null = null, terminal?: UpdateProgressTerminal): void {
+	publishMaintenanceProgress({
+		operationId: job.operationId,
+		action: job.action,
+		stage,
+		target: job.target,
+		percent: job.progressPercent,
+		...(message ? { message } : {}),
+		completed: terminal === "completed",
+		failed: terminal === "failed",
+	});
+}
+
 export function setJob(state: UpdateInstallState, jobState: UpdateJobState, progressPercent: number, message: string | null): void {
 	if (!state.job) return;
 
 	state.job = { ...state.job, state: jobState, progressPercent, message };
+	publishJobProgress(state.job, stageOf(state.job), message);
 }
 
-export function beginJob(
-	state: UpdateInstallState,
-	target: UpdateComponent,
-	jobState: UpdateJobState,
-	progressPercent: number,
-	targetVersion: string,
-): void {
-	state.job = { target, state: jobState, progressPercent, message: null, startedAt: new Date().toISOString(), targetVersion };
+export function beginJob(state: UpdateInstallState, job: Omit<UpdateJob, "startedAt">, initialStage?: string): void {
+	const started: UpdateJob = { ...job, startedAt: new Date().toISOString() };
+	state.job = started;
+	publishJobProgress(started, initialStage ?? stageOf(started));
+}
+
+/** The version a run replaces: the running server, or the installed web UI. */
+export function installedVersion(state: UpdateInstallState, target: UpdateComponent): string | null {
+	if (target === "server") return SERVER_VERSION;
+
+	return readInstalledWebVersion(state.root) ?? resolveWebVersion();
 }
 
 export function setLastError(state: UpdateInstallState, target: UpdateComponent, message: string | null): void {
@@ -74,7 +114,9 @@ export function recordComponentFailure(
 	failure: { errorCode: string; error: unknown; logMessage: string; notifiedVersion: string | null },
 ): void {
 	setLastError(state, target, failure.errorCode);
+	const job = state.job;
 	state.job = null;
+	if (job) publishJobProgress(job, "failed", failure.errorCode, "failed");
 	state.logger.error(failure.logMessage, failure.error);
 	adminFailureNotificationService.notifyUpdateFailed(target, failure.notifiedVersion);
 }

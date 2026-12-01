@@ -3,7 +3,7 @@ import type { UpdateComponent } from "@/services/updates/update-environment.util
 import { updateHistoryService } from "@/services/updates/update-history.service";
 import { swapBackFromPrevious } from "@/services/updates/update-swap.utils";
 import { errorCodeOf } from "@/utils/domain.errors";
-import { recordComponentFailure, setJob, type UpdateInstallState } from "./shared.types";
+import { publishJobProgress, recordComponentFailure, setJob, type UpdateInstallState } from "./shared.types";
 
 /**
  * Swaps the previous version back into place. Returns the failure code, or null when the swap went through.
@@ -14,7 +14,9 @@ export function runRollback(state: UpdateInstallState, target: UpdateComponent):
 		if (target === "web") {
 			// Static files — the rollback swap is live immediately, no restart.
 			const restoredVersion = swapBackFromPrevious(state.root, "web");
+			const job = state.job;
 			state.job = null;
+			if (job) publishJobProgress(job, "completed", null, "completed");
 			state.logger.info(`Web UI rolled back to ${restoredVersion} — live without a restart`, {});
 		} else if (process.platform === "win32") {
 			// The swap of locked directories happens in the post-exit script.
@@ -24,6 +26,7 @@ export function runRollback(state: UpdateInstallState, target: UpdateComponent):
 			setJob(state, "restarting", 97, null);
 			state.logger.info(`Rolling server back to ${restoredVersion} — restarting`, { runningVersion: SERVER_VERSION });
 		}
+		if (target !== "web" && state.job) publishJobProgress(state.job, "completed", "restart scheduled", "completed");
 
 		return null;
 	} catch (error) {

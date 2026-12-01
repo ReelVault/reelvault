@@ -1,12 +1,4 @@
-import { resolveWebVersion } from "@/config/server/web-dist.utils";
-import { SERVER_VERSION } from "@/config/version.constants";
-import {
-	DISCARD_DIR,
-	PENDING_DIR,
-	readInstalledWebVersion,
-	STAGING_DIR,
-	type UpdateComponent,
-} from "@/services/updates/update-environment.utils";
+import { DISCARD_DIR, PENDING_DIR, STAGING_DIR, type UpdateComponent } from "@/services/updates/update-environment.utils";
 import { updateHistoryService } from "@/services/updates/update-history.service";
 import { readPreviousVersion } from "@/services/updates/update-swap.utils";
 import { DomainError } from "@/utils/domain.errors";
@@ -22,6 +14,8 @@ import {
 import { recordRollback, runRollback } from "./rollback.service";
 import {
 	beginJob,
+	installedVersion,
+	publishJobProgress,
 	removeScratchDirectories,
 	setLastError,
 	type UpdateActionOptions,
@@ -46,7 +40,15 @@ export async function startInstall(
 	await assertDiskSpace(state, target, release);
 
 	state.cancelController = new AbortController();
-	beginJob(state, target, "downloading", 5, release.version);
+	beginJob(state, {
+		target,
+		state: "downloading",
+		progressPercent: 5,
+		message: null,
+		targetVersion: release.version,
+		operationId: options.operationId ?? crypto.randomUUID(),
+		action: "update-install",
+	});
 	setLastError(state, target, null);
 	// The run is on record before any restart it may trigger, so the row survives the restart.
 	const historyId = await updateHistoryService.begin({
@@ -73,7 +75,20 @@ export function startRollback(
 	const restoredVersion = readPreviousVersion(state.root, target);
 	const fromVersion = installedVersion(state, target);
 
-	beginJob(state, target, "swapping", 90, restoredVersion);
+	beginJob(
+		state,
+		{
+			target,
+			state: "swapping",
+			progressPercent: 90,
+			message: null,
+			targetVersion: restoredVersion,
+			operationId: options.operationId ?? crypto.randomUUID(),
+			action: "update-rollback",
+		},
+		"rollback.preparing",
+	);
+	if (state.job) publishJobProgress(state.job, "rollback.swapping");
 
 	const failure = runRollback(state, target);
 	// The swap already happened; a history write that fails is logged, never left as an unhandled rejection.
@@ -114,11 +129,4 @@ export function cleanupStaleArtifacts(state: UpdateInstallState): void {
 	removeScratchDirectories(state, [STAGING_DIR, PENDING_DIR, DISCARD_DIR], (dir, error) =>
 		state.logger.debug("Could not remove stale update directory", { dir, error }),
 	);
-}
-
-/** The version a run replaces: the running server, or the installed web UI. */
-function installedVersion(state: UpdateInstallState, target: UpdateComponent): string | null {
-	if (target === "server") return SERVER_VERSION;
-
-	return readInstalledWebVersion(state.root) ?? resolveWebVersion();
 }

@@ -4,6 +4,7 @@ import { createLogger } from "@/utils/logger.utils";
 import { cancelInstall, cleanupStaleArtifacts, startInstall, startRollback } from "./install/actions.service";
 import { defaultRestartScheduler } from "./install/restart.scheduler";
 import type { RestartScheduler, UpdateActionOptions, UpdateInstallState, UpdateJob } from "./install/shared.types";
+import { buildUpdateActionPlan, type UpdateActionPreview } from "./install/update-preview.service";
 import {
 	detectFlavor,
 	detectInstallType,
@@ -76,6 +77,16 @@ export class UpdateInstallService {
 	/** Removes scratch directories left behind by an interrupted update. */
 	cleanupStaleArtifacts(): void {
 		cleanupStaleArtifacts(this.state);
+	}
+
+	/** Read-only description of an install: runs its guards, starts no job and writes no history. */
+	async previewInstall(target: UpdateComponent, force = false): Promise<UpdateActionPreview> {
+		return await buildUpdateActionPlan(this.state, "update-install", target, force);
+	}
+
+	/** Read-only description of a rollback, using the same guards as the real action. */
+	async previewRollback(target: UpdateComponent, force = false): Promise<UpdateActionPreview> {
+		return await buildUpdateActionPlan(this.state, "update-rollback", target, force);
 	}
 
 	async startInstall(
