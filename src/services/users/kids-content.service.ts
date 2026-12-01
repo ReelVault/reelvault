@@ -1,4 +1,5 @@
 import { serverConfig } from "@/config/server/server.config";
+import type { ContentRatingPolicyFilter } from "@/repositories/metadata-filters.utils";
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { type RatingCeiling, resolveProfilePolicy } from "./profile-policy.service";
 
@@ -21,6 +22,9 @@ const RATING_RANK: Readonly<Record<string, number>> = Object.freeze({
 	"TV-MA": 4,
 });
 
+/** Every title rating the server knows, so the SQL predicate matches the in-memory decision. */
+export const CONTENT_RATING_VALUES = Object.keys(RATING_RANK);
+
 export type KidsContentRating = RatingCeiling;
 export type KidsRatingPredicate<T> = (item: T) => boolean;
 export type KidsRatingFilter<T> = (items: readonly T[]) => T[];
@@ -37,6 +41,20 @@ export function isRatingAllowedForKids(rating: string | null | undefined, ceilin
 	if (rank === undefined || max === undefined) return false;
 
 	return rank <= max;
+}
+
+/**
+ * A SQL-ready predicate for catalog lists and facets. Returning `undefined` for
+ * unrestricted profiles keeps their queries and counts byte-for-byte unchanged.
+ */
+export async function contentRatingPolicyForProfile(profileId: string | undefined): Promise<ContentRatingPolicyFilter | undefined> {
+	const policy = await resolveProfilePolicy(profileId);
+	if (policy.ceiling === "unrestricted") return undefined;
+
+	return {
+		allowedRatings: CONTENT_RATING_VALUES.filter((rating) => isRatingAllowedForKids(rating, policy.ceiling, policy.includeUnrated)),
+		includeUnrated: policy.includeUnrated,
+	};
 }
 
 /** One snapshot of the server-wide policy per request. */

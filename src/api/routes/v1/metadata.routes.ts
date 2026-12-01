@@ -306,7 +306,7 @@ export const metadataRoutes = new Elysia({
 			detail: { description: "Remove one of the active profile's own viewing rows of this title." },
 		},
 	)
-	.get("/:metadataId", async ({ params, query }) => await metadataService.getById(params.metadataId, query), {
+	.get("/:metadataId", async ({ params, query, profile }) => await metadataService.getById(params.metadataId, query, profile?.id), {
 		params: MetadataIdParams,
 		query: "fields.schema",
 		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.schema" },

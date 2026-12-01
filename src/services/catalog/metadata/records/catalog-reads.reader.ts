@@ -22,6 +22,8 @@ import type {
 } from "@/repositories/metadata-filters.utils";
 import { searchGlobal as searchGlobalIndex } from "@/repositories/metadata-search.reader";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
+import { contentRatingPolicyForProfile } from "@/services/users/kids-content.service";
+import { allowedMetadataIdsForProfile } from "@/services/users/profile-rating.service";
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { clamp } from "@/utils/math.utils";
 import { assertPaginationMode } from "@/utils/pagination.utils";
@@ -66,10 +68,10 @@ function composeProfileScopedDate(viewerProfileId: string | undefined, date: str
 type RepositoryFilterViewKeys = "fields" | "cursor" | "sortBy" | "sortOrder" | "unwatchedFirst" | "groupBy" | "foldersFirst";
 
 /** The single query-to-repository translation shared by list and facet reads. */
-function toRepositoryFilters<F extends string>(
+async function toRepositoryFilters<F extends string>(
 	query: (CatalogListQuery<F> & FacetQuery) | undefined,
 	viewerProfileId: string | undefined,
-): MetadataRepositoryFilters & Pick<CatalogListQuery<F>, RepositoryFilterViewKeys> {
+): Promise<MetadataRepositoryFilters & Pick<CatalogListQuery<F>, RepositoryFilterViewKeys>> {
 	const {
 		watchedStatus: _clientWatchedStatus,
 		userRating: _clientUserRating,
@@ -84,11 +86,13 @@ function toRepositoryFilters<F extends string>(
 	const inWatchlist = composeProfileScopedBoolean(viewerProfileId, query?.watchlist);
 	const lastWatchedFrom = composeProfileScopedDate(viewerProfileId, query?.lastWatchedFrom);
 	const lastWatchedTo = composeProfileScopedDate(viewerProfileId, query?.lastWatchedTo);
+	const contentRatingPolicy = await contentRatingPolicyForProfile(viewerProfileId);
 
 	return {
 		...clientFilters,
 		hasMediaFiles: query?.hasMediaFiles ?? true,
 		viewerProfileId,
+		...(contentRatingPolicy ? { contentRatingPolicy } : {}),
 		...(watchedStatus ? { watchedStatus } : {}),
 		...(userRating ? { userRating } : {}),
 		...(inWatchlist ? { watchlist: inWatchlist } : {}),
@@ -128,7 +132,7 @@ export async function getAll<F extends string>(
 		assertPaginationMode(query ?? {});
 		assertProfileForFilters(query, viewerProfileId);
 
-		return await metadataRepository.findPage(toRepositoryFilters(query, viewerProfileId));
+		return await metadataRepository.findPage(await toRepositoryFilters(query, viewerProfileId));
 	});
 }
 
@@ -175,7 +179,7 @@ export async function getFacets(query?: MetadataFilters & FacetQuery, viewerProf
 	return await runSafely(metadataLog, "getFacets", async () => {
 		assertProfileForFilters(query, viewerProfileId);
 		const facets = normalizeFacets(query?.facets);
-		const filters: MetadataRepositoryFilters = toRepositoryFilters(query, viewerProfileId);
+		const filters: MetadataRepositoryFilters = await toRepositoryFilters(query, viewerProfileId);
 		const isDefaultSet = facets.length === DEFAULT_FACETS.length && facets.every((name, index) => name === DEFAULT_FACETS[index]);
 		if (!isDefaultSet) return await metadataRepository.findFacets(filters, facets, viewerProfileId);
 
@@ -188,8 +192,14 @@ export async function getFacets(query?: MetadataFilters & FacetQuery, viewerProf
 export async function getById<F extends string>(
 	metadataId: string,
 	query?: FieldsQuery<F>,
+	viewerProfileId?: string,
 ): Promise<SelectFields<MetadataWithRelation, F>> {
 	return await runSafely(metadataLog, "getById", async () => {
+		// A title above the profile ceiling is indistinguishable from a missing
+		// one, and the `fields` query cannot be used to read it by id.
+		if (!(await allowedMetadataIdsForProfile(viewerProfileId, [metadataId])).has(metadataId))
+			assertFound(undefined, "Metadata", metadataId);
+
 		const metadata = await metadataRepository.findByIdForRead(metadataId, query);
 
 		assertFound(metadata, "Metadata", metadataId);

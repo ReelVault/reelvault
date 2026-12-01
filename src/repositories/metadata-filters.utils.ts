@@ -457,6 +457,16 @@ export interface RepositoryGenreFilter {
 	mode: "any" | "all";
 }
 
+/**
+ * Server-derived content-rating ceiling. The service resolves it from the
+ * stored profile policy; it is never a client-supplied list filter, so a
+ * `fields` or `limit` query cannot opt out of it.
+ */
+export interface ContentRatingPolicyFilter {
+	allowedRatings: readonly string[];
+	includeUnrated: boolean;
+}
+
 export type MetadataRepositoryFilters = Omit<
 	MetadataFilters,
 	"watchedStatus" | "userRating" | "watchlist" | "lastWatchedFrom" | "lastWatchedTo" | "genreIds" | "genreMode"
@@ -470,7 +480,16 @@ export type MetadataRepositoryFilters = Omit<
 	genreIds?: string | RepositoryGenreFilter | undefined;
 	/** Viewer profile resolved by the service; used only for profile-scoped ordering. */
 	viewerProfileId?: string | undefined;
+	contentRatingPolicy?: ContentRatingPolicyFilter | undefined;
 };
+
+/** Applied explicitly by the list and facet readers; deliberately not a public filter key. */
+export function buildContentRatingPolicyFilter(value: ContentRatingPolicyFilter): SQL {
+	const allowed = value.allowedRatings.length === 0 ? sql`0 = 1` : inArray(schema.metadata.contentRating, [...value.allowedRatings]);
+	if (!value.includeUnrated) return allowed;
+
+	return anyOf(allowed, isNull(schema.metadata.contentRating), eq(schema.metadata.contentRating, ""));
+}
 
 export const metadataQueryMap: QueryMap<MetadataRepositoryFilters, MetadataSorting> = {
 	filters: {

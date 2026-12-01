@@ -3,9 +3,11 @@ import { and, eq, isNotNull, ne, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { combineFilters } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { buildWhereConditions } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { resolutionBucketExpression } from "@/repositories/media-files/filters.utils";
 import {
+	buildContentRatingPolicyFilter,
 	buildUserRatingFilter,
 	buildWatchedStatusFilter,
 	type MetadataRepositoryFilters,
@@ -85,7 +87,9 @@ function whereForFacet(filters: MetadataRepositoryFilters, name: MetadataFacetNa
 		if (coerceBoolean(remaining.available)) Reflect.deleteProperty(remaining, "available");
 	}
 
-	return buildWhereConditions(applyGenreMode(remaining), metadataQueryMap.filters);
+	const publicWhere = buildWhereConditions(applyGenreMode(remaining), metadataQueryMap.filters);
+	const ratingWhere = remaining.contentRatingPolicy ? buildContentRatingPolicyFilter(remaining.contentRatingPolicy) : undefined;
+	return combineFilters([publicWhere, ratingWhere]);
 }
 
 // Same ISO-year probe the global filter options use, so decade/year buckets agree with them.

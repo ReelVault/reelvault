@@ -26,6 +26,7 @@ import {
 } from "@/integrations/drizzle-orm/query/keyset/keyset-cursor.utils";
 import { createPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { combineFilters } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import {
 	buildOrderBy,
 	buildWhereConditions,
@@ -44,6 +45,7 @@ import { type CatalogGroup, groupOrderBy, type MetadataGroupBy, readOptionalGrou
 import { withNewContentFields } from "@/repositories/metadata/new-content.mapper";
 import {
 	buildCollectionOrderBy,
+	buildContentRatingPolicyFilter,
 	buildWatchedStatusFilter,
 	lastWatchedAtSql,
 	type MetadataRepositoryFilters,
@@ -64,6 +66,9 @@ import {
 	metadataTable,
 	preparedFindRootsById,
 } from "./shared.utils";
+
+/** Counts must vary with the server-derived policy, which is not a public filter. */
+const COUNT_FILTER_KEYS = { ...metadataQueryMap.filters, contentRatingPolicy: true };
 
 /** The host-owned content rating of one title; `undefined` when the id is gone. */
 export async function findContentRating(metadataId: string): Promise<string | null | undefined> {
@@ -338,7 +343,9 @@ export async function findPage<F extends string>(
 
 	const { pagination, fields, sorting, filters: rawFilters } = parseWithFilters<F, MetadataRepositoryFilters, MetadataSorting>(query);
 	const filters = applyGenreMode(rawFilters);
-	const where = buildWhereConditions(filters, metadataQueryMap.filters);
+	const publicWhere = buildWhereConditions(filters, metadataQueryMap.filters);
+	const ratingWhere = filters?.contentRatingPolicy ? buildContentRatingPolicyFilter(filters.contentRatingPolicy) : undefined;
+	const where = combineFilters([publicWhere, ratingWhere]);
 	// Keyset cursor serves title/sortTitle (both directions) and descending
 	// createdAt. A page-numbered request without a cursor still uses offset
 	// paging, otherwise page 2 and later would keep repeating the first page.
@@ -384,7 +391,7 @@ export async function findPage<F extends string>(
 		requiredFields,
 		fields,
 	};
-	const countPromise = cachedCount("metadata", filterSignature(filters, metadataQueryMap.filters), () => metadataTable.count({ where }));
+	const countPromise = cachedCount("metadata", filterSignature(filters, COUNT_FILTER_KEYS), () => metadataTable.count({ where }));
 	const groupsPromise = readOptionalGroups(where, groupBy);
 
 	if (keysetMode !== undefined && cursorMode) {

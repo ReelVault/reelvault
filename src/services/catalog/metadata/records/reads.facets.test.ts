@@ -2,8 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { FacetResults } from "@reelvault/sdk/common";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
+import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { getFacets } from "./catalog-reads.reader";
 import { clearDefaultFacetCache } from "./facets.cache";
+
+useTestDatabase();
 
 const stubs: Array<{ restore(): void }> = [];
 const result: FacetResults = { genre: { action: { value: "action", count: 2, exhaustive: true } } };
