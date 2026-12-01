@@ -17,3 +17,6 @@ export interface RecognitionResult {
 export interface RecognitionStrategy {
 	recognize(context: PathContext): RecognitionResult | null;
 }
+
+/** Path/library policy values that select a recognition ordering. */
+export type RecognitionStrategyName = "auto" | "movies_first" | "series_first" | "name_only";

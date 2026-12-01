@@ -12,6 +12,7 @@ import {
 	UNPADDED_SEASON_NFO,
 } from "@/modules/metadata-sidecars/saver/sidecar-path.policy";
 import { readSeasonFolderNumber } from "@/modules/recognition/utils/recognition.utils";
+import { resolveNfoCaseInsensitive, resolveNfoLookupDepth } from "@/services/policies/library-policy.service";
 import { fileExists } from "@/utils/file.utils";
 import { MemoryCache } from "@/utils/memory.cache";
 import { getFileNameWithoutExt } from "@/utils/path.utils";
@@ -33,13 +34,12 @@ interface DirectoryNames {
 	readonly folded: Set<string>;
 }
 
-const MAX_SERIES_LOOKUP_DEPTH = 3;
+const DEFAULT_SERIES_LOOKUP_DEPTH = 3;
+const MAX_SERIES_LOOKUP_DEPTH = 10;
 const DIRECTORY_CACHE_TTL_MS = 60_000;
 const DIRECTORY_CACHE_MAX_ENTRIES = 512;
 /** ~4 MiB of UTF-16 name data on top of the 512-directory entry cap. */
 const DIRECTORY_CACHE_MAX_WEIGHT_BYTES = 4 * 1024 * 1024;
-/** Windows and macOS resolve names case-insensitively; Linux does not. */
-const CASE_INSENSITIVE_FILE_NAMES = process.platform === "win32" || process.platform === "darwin";
 /** One readdir per directory replaces the 13 per-candidate stats a video used to cost. */
 const directoryEntries = new MemoryCache<DirectoryNames>({
 	ttlMs: DIRECTORY_CACHE_TTL_MS,
@@ -109,7 +109,12 @@ export async function locateLocalNfoChain(
 	const directory = dirname(videoPath);
 	const baseName = getFileNameWithoutExt(videoPath);
 	const lowerBaseName = baseName.toLowerCase();
-	const caseInsensitive = options?.caseInsensitive ?? CASE_INSENSITIVE_FILE_NAMES;
+	const [resolvedDepth, resolvedCaseInsensitive] = await Promise.all([
+		resolveNfoLookupDepth(videoPath),
+		resolveNfoCaseInsensitive(videoPath),
+	]);
+	const lookupDepth = boundLookupDepth(resolvedDepth);
+	const caseInsensitive = options?.caseInsensitive ?? resolvedCaseInsensitive;
 
 	if (kind === "movie") {
 		return {
@@ -149,8 +154,14 @@ export async function locateLocalNfoChain(
 			],
 			caseInsensitive,
 		),
-		seriesDocument: await findUpwards(directory, [SERIES_NFO, REELVAULT_SERIES_NFO], caseInsensitive),
+		seriesDocument: await findUpwards(directory, [SERIES_NFO, REELVAULT_SERIES_NFO], caseInsensitive, lookupDepth),
 	};
+}
+
+function boundLookupDepth(depth: number): number {
+	if (!Number.isFinite(depth)) return DEFAULT_SERIES_LOOKUP_DEPTH;
+
+	return Math.min(MAX_SERIES_LOOKUP_DEPTH, Math.max(1, Math.trunc(depth)));
 }
 
 async function firstExisting(candidates: string[], caseInsensitive: boolean): Promise<string | undefined> {
@@ -162,9 +173,14 @@ async function firstExisting(candidates: string[], caseInsensitive: boolean): Pr
 }
 
 /** Nearest ancestor directory containing any of `fileNames` (first name wins per level). */
-async function findUpwards(startDirectory: string, fileNames: readonly string[], caseInsensitive: boolean): Promise<string | undefined> {
+async function findUpwards(
+	startDirectory: string,
+	fileNames: readonly string[],
+	caseInsensitive: boolean,
+	maxDepth: number,
+): Promise<string | undefined> {
 	let directory = startDirectory;
-	for (let depth = 0; depth < MAX_SERIES_LOOKUP_DEPTH; depth++) {
+	for (let depth = 0; depth < maxDepth; depth++) {
 		for (const fileName of fileNames) {
 			const candidate = join(directory, fileName);
 			if (await hasDirectoryEntry(candidate, caseInsensitive)) return candidate;

@@ -4,6 +4,24 @@ import { normalizePath } from "@/utils/path.utils";
 /** Items a scan loop handles between `sleep(0)` yields, so a large library walk cannot hold the event loop. */
 export const SCAN_YIELD_INTERVAL = 5_000;
 
+/**
+ * A configured pattern list containing this sentinel opts out of the fixed
+ * safety rules (hidden segments, temp suffixes and `sample.*` files).
+ * Everything else in the list is still applied as a wildcard pattern.
+ */
+export const SCAN_DEFAULT_RULES_OPT_OUT = "!defaults";
+
+export const MIN_SCAN_DEPTH = 1;
+export const MAX_SCAN_DEPTH = 64;
+export const DEFAULT_SCAN_DEPTH = 10;
+
+/** A configured depth is bounded before it reaches the filesystem walk. */
+export function boundScanMaxDepth(depth: number): number {
+	if (!Number.isFinite(depth)) return DEFAULT_SCAN_DEPTH;
+
+	return Math.min(MAX_SCAN_DEPTH, Math.max(MIN_SCAN_DEPTH, Math.trunc(depth)));
+}
+
 /** Normalized `root/` prefixes shared by the path filters and the per-root removal baseline. */
 export function rootPathPrefixes(roots: readonly string[]): string[] {
 	return roots.map((root) => {

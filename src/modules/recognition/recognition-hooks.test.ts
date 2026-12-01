@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
+import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { recognizeWithPluginHooks } from "./recognition.service";
+
+// The hook path resolves the path's recognition strategy from the database.
+useTestDatabase();
 
 const MEDIA_PATH = "/library/Example Movie (2024)/Example Movie (2024).mkv";
 const unsubscribers: Array<() => void> = [];

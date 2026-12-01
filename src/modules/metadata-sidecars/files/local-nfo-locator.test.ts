@@ -2,8 +2,11 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { useTempDir } from "../../../../tests/helpers/temp-dir.helper";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { invalidateLocalNfoDirectoryCache, locateLocalNfoChain } from "./local-nfo.locator";
 
+// The locator resolves path policies from the database; give it a migrated DB.
+useTestDatabase();
 const tempDir = useTempDir("reelvault-nfo-locator-");
 let root: string;
 let movieDir: string;

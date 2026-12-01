@@ -1,5 +1,15 @@
 import { describe, expect, it } from "bun:test";
-import { filterPathsWithinRoots, isMassRemoval } from "./scanner.utils";
+import { boundScanMaxDepth, filterPathsWithinRoots, isMassRemoval } from "./scanner.utils";
+
+describe("boundScanMaxDepth", () => {
+	it("clamps a configured depth into the bounded walk range", () => {
+		expect(boundScanMaxDepth(0)).toBe(1);
+		expect(boundScanMaxDepth(-5)).toBe(1);
+		expect(boundScanMaxDepth(1000)).toBe(64);
+		expect(boundScanMaxDepth(2.9)).toBe(2);
+		expect(boundScanMaxDepth(Number.NaN)).toBe(10);
+	});
+});
 
 describe("filterPathsWithinRoots", () => {
 	it("keeps only paths inside the scanned roots and rejects a sibling folder that shares the name prefix", () => {

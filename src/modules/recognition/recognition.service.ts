@@ -1,8 +1,9 @@
 import type { MediaRecognitionCandidate } from "@reelvault/sdk/plugin";
+import { resolveRecognitionStrategy } from "@/services/policies/library-policy.service";
 import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { createLogger } from "@/utils/logger.utils";
 import { normalizePath } from "@/utils/path.utils";
-import type { PathContext, RecognitionResult, RecognitionStrategy } from "./recognition.types";
+import type { PathContext, RecognitionResult, RecognitionStrategy, RecognitionStrategyName } from "./recognition.types";
 import { moviesBasicStrategy } from "./strategies/movies-basic.strategy";
 import { moviesCategorizedStrategy } from "./strategies/movies-categorized.strategy";
 import { seriesBasicStrategy } from "./strategies/series-basic.strategy";
@@ -10,23 +11,31 @@ import { seriesCategorizedStrategy } from "./strategies/series-categorized.strat
 
 const logger = createLogger("RecognitionService");
 
-const strategies: readonly RecognitionStrategy[] = [
+const autoStrategies: readonly RecognitionStrategy[] = [
 	seriesCategorizedStrategy, // 1. Try: series / season / file
 	seriesBasicStrategy, // 2. Try: series / file (S01E01)
 	moviesCategorizedStrategy, // 3. Try: movie / file
 	moviesBasicStrategy, // 4. Last resort: bare file
 ];
 
+/** Every ordering keeps the bare-file fallback except `name_only`, which is folder-agnostic by design. */
+const strategyOrders: Record<RecognitionStrategyName, readonly RecognitionStrategy[]> = {
+	auto: autoStrategies,
+	movies_first: [moviesCategorizedStrategy, moviesBasicStrategy, seriesCategorizedStrategy, seriesBasicStrategy],
+	series_first: autoStrategies,
+	name_only: [moviesBasicStrategy],
+};
+
 export const recognitionService = {
 	serviceName: "RecognitionService",
 	logger,
 
-	recognize(filePath: string): RecognitionResult | null {
+	recognize(filePath: string, strategy: RecognitionStrategyName = "auto"): RecognitionResult | null {
 		const context = createPathContext(filePath);
 		if (!context) return null;
 
-		for (const strategy of strategies) {
-			const result = strategy.recognize(context);
+		for (const candidate of strategyOrders[strategy]) {
+			const result = candidate.recognize(context);
 			if (result) {
 				return result;
 			}
@@ -59,7 +68,8 @@ function createPathContext(filePath: string): PathContext | null {
  * missing numbers) drops the recognition.
  */
 export async function recognizeWithPluginHooks(filePath: string): Promise<RecognitionResult | null> {
-	const result = recognitionService.recognize(filePath);
+	const strategy = await resolveRecognitionStrategy(filePath);
+	const result = recognitionService.recognize(filePath, strategy);
 	if (!result) return null;
 
 	const candidate = await pluginHookBus.run(PLUGIN_HOOK_NAMES.mediaRecognition, {

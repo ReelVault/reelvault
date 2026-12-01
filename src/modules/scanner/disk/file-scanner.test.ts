@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { scanFiles as actualScanFiles, scanFilesWithStats as actualScanFilesWithStats, removeTreeSync } from "@/utils/directory.utils";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { FileScannerService, fileScannerService, matchesIgnorePattern } from "./file.scanner";
+
+// The scanner resolves path policies from the database; give it a migrated DB.
+useTestDatabase();
 
 // The mock replaces the module, so the real implementations are captured before
 // it lands: a mock that called back into the module it replaces would recurse.

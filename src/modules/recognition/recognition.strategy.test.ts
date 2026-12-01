@@ -1,0 +1,50 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
+import { recognitionService, recognizeWithPluginHooks } from "./recognition.service";
+
+const EPISODE_PATH = "/media/Series/Breaking Bad (2008)/Season 02/S02E01.mkv";
+
+afterEach(() => {
+	restoreModuleMocks();
+});
+
+describe("recognition strategy orderings", () => {
+	test("auto keeps the categorized-series-first order", () => {
+		expect(recognitionService.recognize(EPISODE_PATH, "auto")).toMatchObject({
+			type: "tv_show",
+			identity: { title: "Breaking Bad", year: 2008, season: 2, episode: 1 },
+		});
+	});
+
+	test("series_first keeps the series-first order", () => {
+		expect(recognitionService.recognize(EPISODE_PATH, "series_first")).toMatchObject({
+			type: "tv_show",
+			identity: { title: "Breaking Bad", season: 2, episode: 1 },
+		});
+	});
+
+	test("movies_first recognizes from the movie folder before the season folder", () => {
+		expect(recognitionService.recognize(EPISODE_PATH, "movies_first")).toMatchObject({
+			type: "movie",
+			identity: { title: "Season 02" },
+		});
+	});
+
+	test("name_only ignores the folder chain and reads the file name", () => {
+		expect(recognitionService.recognize(EPISODE_PATH, "name_only")).toMatchObject({
+			type: "movie",
+			identity: { title: "S02E01", season: 2, episode: 1 },
+		});
+	});
+
+	test("recognizeWithPluginHooks uses the strategy resolved for the media path", async () => {
+		mockModuleWithRealExports("@/services/policies/library-policy.service", {
+			resolveRecognitionStrategy: () => Promise.resolve("name_only"),
+		});
+
+		await expect(recognizeWithPluginHooks(EPISODE_PATH)).resolves.toMatchObject({
+			type: "movie",
+			identity: { title: "S02E01" },
+		});
+	});
+});

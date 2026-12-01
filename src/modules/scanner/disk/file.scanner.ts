@@ -1,8 +1,9 @@
-import { basename, resolve } from "node:path";
+import { basename, relative, resolve } from "node:path";
 import { sleep } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { SCAN_YIELD_INTERVAL } from "@/modules/scanner/utils/scanner.utils";
+import { boundScanMaxDepth, SCAN_DEFAULT_RULES_OPT_OUT, SCAN_YIELD_INTERVAL } from "@/modules/scanner/utils/scanner.utils";
+import { resolveScanIgnorePatterns, resolveScanMaxDepth } from "@/services/policies/library-policy.service";
 import { timeoutSignal } from "@/utils/cancellation.utils";
 import { type ScannedFileEntry, scanFiles, scanFilesWithStats } from "@/utils/directory.utils";
 import { createLogger } from "@/utils/logger.utils";
@@ -20,13 +21,14 @@ interface ScanOptions {
 function resolveScanOptions(options: ScanOptions): {
 	paths: string[];
 	extensions: readonly string[];
-	maxDepth: number;
+	maxDepth: number | undefined;
 	signal: AbortSignal | undefined;
 } {
 	return {
 		paths: options.paths,
 		extensions: options.extensions ?? serverConfig.media.supportedVideoExtensions,
-		maxDepth: options.maxDepth ?? 10,
+		// An explicit depth (a caller's narrow scan) wins over the path policy.
+		maxDepth: options.maxDepth === undefined ? undefined : boundScanMaxDepth(options.maxDepth),
 		signal: options.signal,
 	};
 }
@@ -114,13 +116,14 @@ export class FileScannerService {
 			paths,
 			systemResourcesService.getScannerConcurrency(),
 			async (path) => {
-				// Patterns are cloned on every serverConfig read — resolve once per
-				// root instead of once per file.
-				const patterns = serverConfig.media.ignorePatterns;
+				// Policies are path-scoped: the longest matching library path wins.
+				// Resolve once per root instead of once per file.
+				const [patterns, policyDepth] = await Promise.all([resolveScanIgnorePatterns(path), resolveScanMaxDepth(path)]);
+				const effectiveDepth = maxDepth ?? boundScanMaxDepth(policyDepth);
 				// The timeout signal stops the real glob; the race below guarantees the
 				// scan moves on even if the filesystem call ignores the abort.
 				const scanSignal = timeoutSignal(this.pathScanTimeoutMs, signal);
-				const scanPromise = scanRoot(path, extensions, maxDepth, scanSignal);
+				const scanPromise = scanRoot(path, extensions, effectiveDepth, scanSignal);
 
 				try {
 					return (await withTimeout(scanPromise, this.pathScanTimeoutMs, `Library path scan ${path}`)).filter(
@@ -216,7 +219,7 @@ export function matchesIgnorePattern(filePath: string, rootPath: string, pattern
 
 	const normalized = filePath.replaceAll("\\", "/").toLowerCase();
 	const root = normalizeIgnoreRoot(rootPath);
-	const relative = normalized.startsWith(`${root}/`) ? normalized.slice(root.length + 1) : normalized;
+	const scanRelative = normalized.startsWith(`${root}/`) ? normalized.slice(root.length + 1) : normalized;
 	let segments: string[] | undefined;
 
 	return patterns.some((pattern) => {
@@ -226,9 +229,9 @@ export function matchesIgnorePattern(filePath: string, rootPath: string, pattern
 		// Name-only patterns match any path segment, so ignoring a folder name
 		// skips everything inside it; separator-bearing patterns match the
 		// scan-relative path.
-		if (compiled.pathScoped) return compiled.regex.test(relative);
+		if (compiled.pathScoped) return compiled.regex.test(scanRelative);
 
-		segments ??= relative.split("/");
+		segments ??= scanRelative.split("/");
 
 		return segments.some((segment) => compiled.regex.test(segment));
 	});
@@ -262,9 +265,17 @@ export function isIgnoredRelativePath(filePath: string): boolean {
 }
 
 function isIgnoredPath(filePath: string, rootPath: string, patterns: readonly string[]): boolean {
-	if (EXTRA_FILE_NAME_PATTERN.test(basename(filePath))) return true;
+	// An explicit `!defaults` entry opts out of the fixed rules; wildcard
+	// patterns still apply, so a library can swap the defaults for its own list.
+	const fixedRules = !patterns.includes(SCAN_DEFAULT_RULES_OPT_OUT);
+	if (fixedRules) {
+		const relativePath = relative(rootPath, filePath).replaceAll("\\", "/");
+		if (isIgnoredRelativePath(relativePath) || EXTRA_FILE_NAME_PATTERN.test(basename(filePath))) return true;
+	}
 
-	return matchesIgnorePattern(filePath, rootPath, patterns);
+	const configured = fixedRules ? patterns : patterns.filter((pattern) => pattern !== SCAN_DEFAULT_RULES_OPT_OUT);
+
+	return matchesIgnorePattern(filePath, rootPath, configured);
 }
 
 export const fileScannerService = new FileScannerService();
