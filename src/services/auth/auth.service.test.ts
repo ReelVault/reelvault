@@ -3,10 +3,9 @@ import { serverConfig } from "@/config/server/server.config";
 import { DAY } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
-import type { ProfileRow } from "@/repositories/profiles.repository";
 import { usersRepository } from "@/repositories/users.repository";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { authService, toPublicProfile } from "./auth.service";
+import { authService } from "./auth.service";
 import { firstRunSetupService } from "./setup/first-run-setup.service";
 
 const originalEnforceDescriptor = Object.getOwnPropertyDescriptor(serverConfig.auth, "enforceTwoFactor");
@@ -27,26 +26,6 @@ afterEach(() => {
 function loginRequest(): Request {
 	return new Request("http://localhost:3030/v1/auth/login", { method: "POST" });
 }
-
-describe("toPublicProfile", () => {
-	test("publishes the kids flag on the signed-in profile", () => {
-		const row: ProfileRow = {
-			id: "profile-1",
-			userId: "user-1",
-			name: "Kids",
-			avatarUrl: null,
-			pin: "hashed-pin",
-			kids: true,
-			ratingCeiling: null,
-			blockPlayback: false,
-			blockProfileCreation: false,
-			createdAt: new Date("2026-01-01T00:00:00.000Z"),
-			updatedAt: new Date("2026-01-02T00:00:00.000Z"),
-		};
-
-		expect(toPublicProfile(row).kids).toBe(true);
-	});
-});
 
 describe("authService.login two-factor policy", () => {
 	const OLD_ACCOUNT = new Date("2020-01-01T00:00:00.000Z");

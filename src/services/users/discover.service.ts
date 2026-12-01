@@ -7,9 +7,9 @@ import { createLogger } from "@/utils/logger.utils";
 import { clamp } from "@/utils/math.utils";
 import { detachCatching } from "@/utils/promise.utils";
 import { queryTracingEnabled, runWithQueryScope } from "@/utils/query-scope.utils";
+import { ratingFilterForProfile } from "./content-rating.service";
 import { discoverSnapshotStore } from "./discover-snapshot.store";
 import { buildDiscoverFallback, loadDiscoverGlobalData } from "./discover-view.builder";
-import { ratingFilterForProfile } from "./kids-content.service";
 
 /** Beyond this age a snapshot is too untrustworthy to serve whole rows from. */
 const MAX_SNAPSHOT_AGE_MS = DAY;

@@ -1,8 +1,7 @@
 // awaits: sequential-file — the details reads use the catalog rows written during setup
 import { afterEach, expect, test } from "bun:test";
-import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { seedRatedTitles } from "../../../../../tests/helpers/kids-policy.fixture";
+import { clearPolicyState, seedRatedTitles } from "../../../../../tests/helpers/kids-policy.fixture";
 import { insertGenres } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { getDetailsView } from "./details.reader";
@@ -10,12 +9,11 @@ import { getDetailsView } from "./details.reader";
 const db = useTestDatabase();
 
 afterEach(() => {
-	systemSettingsStore.clearRuntimeValues();
+	clearPolicyState();
 });
 
 test("details hides a title above the kids ceiling while the adult view keeps it", async () => {
 	await seedRatedTitles(db.client());
-	systemSettingsStore.setRuntimeValue("profiles.kids.maxContentRating", "PG");
 
 	await expect(getDetailsView("movie-r", "profile-kids", undefined, { include: [] })).rejects.toMatchObject({
 		category: "not_found",
@@ -28,7 +26,6 @@ test("details hides a title above the kids ceiling while the adult view keeps it
 
 test("requesting the rating field cannot resurrect an excluded details title", async () => {
 	await seedRatedTitles(db.client());
-	systemSettingsStore.setRuntimeValue("profiles.kids.maxContentRating", "PG");
 
 	await expect(
 		getDetailsView("movie-r", "profile-kids", undefined, { include: [], fields: "id,title,contentRating" }),
@@ -55,7 +52,6 @@ test("the similar section of an allowed title excludes titles above the ceiling"
 		{ metadataId: "movie-g", genreId: "genre-1" },
 		{ metadataId: "movie-r", genreId: "genre-1" },
 	]);
-	systemSettingsStore.setRuntimeValue("profiles.kids.maxContentRating", "PG");
 
 	const kids = await getDetailsView("movie-g", "profile-kids", undefined, { include: ["similar"] });
 	const adult = await getDetailsView("movie-g", "profile-adult", undefined, { include: ["similar"] });

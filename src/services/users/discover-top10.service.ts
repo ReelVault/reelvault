@@ -2,7 +2,7 @@ import type { MetadataWithRelation } from "@reelvault/sdk/common";
 import { findTop10Ranking, type Top10Ranking, type Top10Type, type Top10Window } from "@/repositories/discover-top10.reader";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { clamp } from "@/utils/math.utils";
-import { ratingPredicateForProfile } from "./kids-content.service";
+import { ratingPredicateForProfile } from "./content-rating.service";
 
 /** Short enough that a freshly finished title reaches the list quickly. */
 export const TOP10_CACHE_MAX_AGE_SECONDS = 60;

@@ -4,7 +4,14 @@ import { imageProcessingService } from "@/modules/images/image-processing.servic
 import { hashProfilePin } from "@/utils/crypto.utils";
 import { verifyProfileUnlock } from "@/utils/profile-unlock.utils";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { insertProfiles, insertUsers, type ProfileInsert, type ProfileRow, selectProfiles } from "../../../tests/helpers/rows.fixture";
+import {
+	insertProfilePolicies,
+	insertProfiles,
+	insertUsers,
+	type ProfileInsert,
+	type ProfileRow,
+	selectProfiles,
+} from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { clearWrongPins, recordWrongPin } from "./profile-pin-attempts.limiter";
 import { profilesService } from "./profiles.service";
@@ -44,6 +51,11 @@ async function kidsPinHash(): Promise<string | null> {
 beforeEach(async () => {
 	for (const key of ATTEMPT_KEYS) clearWrongPins(key);
 	await seedAccounts();
+	await insertProfilePolicies(db.client(), {
+		id: "policy-kids",
+		name: "Kids",
+		rules: { "profiles.lockSwitching": true, "profiles.blockCreation": true },
+	});
 });
 
 afterEach(() => {
@@ -112,18 +124,18 @@ describe("profilesService.switch", () => {
 	});
 });
 
-describe("profilesService.switch kids guard", () => {
+describe("profilesService.switch locked-profile guard", () => {
 	test("refuses to leave a kids profile without the target PIN", async () => {
-		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", kids: true, pin: await kidsPinHash() });
+		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids", pin: await kidsPinHash() });
 		await seedProfile({ id: "profile-adult", userId: "user-1", name: "Adult", pin: await hashProfilePin("1234") });
 
 		await expect(
 			profilesService.switch({ profileId: "profile-adult" }, "user-1", { activeProfileId: "profile-kids" }),
-		).rejects.toMatchObject({ category: "forbidden", code: "profile.kids_switch_locked" });
+		).rejects.toMatchObject({ category: "forbidden", code: "profile.switch_locked" });
 	});
 
 	test("needs a PIN on the target before a kids profile may be left", async () => {
-		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", kids: true, pin: await kidsPinHash() });
+		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids", pin: await kidsPinHash() });
 		await seedProfile({ id: "profile-adult", userId: "user-1", name: "Adult" });
 
 		await expect(
@@ -132,7 +144,7 @@ describe("profilesService.switch kids guard", () => {
 	});
 
 	test("leaves a kids profile with the target PIN", async () => {
-		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", kids: true, pin: await kidsPinHash() });
+		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids", pin: await kidsPinHash() });
 		await seedProfile({ id: "profile-adult", userId: "user-1", name: "Adult", pin: await hashProfilePin("1234") });
 
 		const opened = await profilesService.switch({ profileId: "profile-adult", pin: "1234" }, "user-1", { activeProfileId: "profile-kids" });
@@ -142,7 +154,7 @@ describe("profilesService.switch kids guard", () => {
 	});
 
 	test("leaves a kids profile with a proof already issued for the target", async () => {
-		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", kids: true, pin: await kidsPinHash() });
+		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids", pin: await kidsPinHash() });
 		await seedProfile({ id: "profile-adult", userId: "user-1", name: "Adult", pin: await hashProfilePin("1234") });
 		const earlierUnlock = await profilesService.switch({ profileId: "profile-adult", pin: "1234" }, "user-1");
 
@@ -155,7 +167,7 @@ describe("profilesService.switch kids guard", () => {
 	});
 
 	test("refuses a proof issued for a different profile", async () => {
-		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", kids: true, pin: await kidsPinHash() });
+		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids", pin: await kidsPinHash() });
 		await seedProfile({ id: "profile-adult", userId: "user-1", name: "Adult", pin: await hashProfilePin("1234") });
 		await seedProfile({ id: "profile-other-adult", userId: "user-1", name: "Other", pin: await hashProfilePin("5678") });
 		const otherUnlock = await profilesService.switch({ profileId: "profile-other-adult", pin: "5678" }, "user-1");
@@ -165,12 +177,18 @@ describe("profilesService.switch kids guard", () => {
 				activeProfileId: "profile-kids",
 				unlockToken: otherUnlock.unlockToken ?? undefined,
 			}),
-		).rejects.toMatchObject({ category: "forbidden", code: "profile.kids_switch_locked" });
+		).rejects.toMatchObject({ category: "forbidden", code: "profile.switch_locked" });
 	});
 
 	test("applies the normal PIN rule when switching between kids profiles", async () => {
-		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", kids: true, pin: await kidsPinHash() });
-		await seedProfile({ id: "profile-kids-target", userId: "user-1", name: "Other Kids", kids: true, pin: await hashProfilePin("1234") });
+		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids", pin: await kidsPinHash() });
+		await seedProfile({
+			id: "profile-kids-target",
+			userId: "user-1",
+			name: "Other Kids",
+			policyId: "policy-kids",
+			pin: await hashProfilePin("1234"),
+		});
 
 		await expect(
 			profilesService.switch({ profileId: "profile-kids-target" }, "user-1", { activeProfileId: "profile-kids" }),
@@ -223,11 +241,18 @@ describe("profilesService.create", () => {
 		expect((await selectProfiles(db.client())).map((row) => row.avatarUrl)).toEqual(["/v1/images/avatar-1"]);
 	});
 
-	test("stores the kids flag given at creation and returns it", async () => {
-		const profile = await profilesService.create({ name: "Kids", kids: true }, undefined, "user-1");
+	test("stores the policy given at creation", async () => {
+		const profile = await profilesService.create({ name: "Kids", policyId: "policy-kids" }, undefined, "user-1");
 
-		expect(profile.kids).toBe(true);
-		expect((await storedProfile(profile.id))?.kids).toBe(true);
+		expect((await storedProfile(profile.id))?.policyId).toBe("policy-kids");
+	});
+
+	test("refuses a policy id that names no policy and stores no profile", async () => {
+		await expect(profilesService.create({ name: "Kids", policyId: "policy-missing" }, undefined, "user-1")).rejects.toMatchObject({
+			category: "validation",
+			code: "profile.policy_unknown",
+		});
+		expect(await selectProfiles(db.client())).toEqual([]);
 	});
 
 	test("answers profile.name_conflict when creating a profile with a sibling's name", async () => {
@@ -250,23 +275,23 @@ describe("profilesService.create", () => {
 		expect((await storedProfile(profile.id))?.avatarUrl).toBe("/v1/images/local-avatar");
 	});
 
-	test("refuses to create a profile when an existing profile blocks creation", async () => {
-		await seedProfile({ id: "blocked", userId: "user-1", name: "Restricted", blockProfileCreation: true });
+	test("refuses to create a profile while the active profile's policy blocks creation", async () => {
+		await seedProfile({ id: "kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
 
-		await expect(profilesService.create({ name: "Alex" }, undefined, "user-1")).rejects.toMatchObject({
+		await expect(profilesService.create({ name: "Alex" }, undefined, "user-1", { activeProfileId: "kids" })).rejects.toMatchObject({
 			category: "forbidden",
 			code: "profile.creation_blocked",
 		});
-		expect((await selectProfiles(db.client())).map((row) => row.name)).toEqual(["Restricted"]);
+		expect((await selectProfiles(db.client())).map((row) => row.name)).toEqual(["Kids"]);
 	});
 
-	test("keeps creation open for a kids profile with no explicit block column", async () => {
-		await seedProfile({ id: "kids", userId: "user-1", name: "Kids", kids: true });
+	test("a parent profile keeps creating profiles while a sibling's policy blocks creation", async () => {
+		await seedProfile({ id: "kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+		await seedProfile({ id: "parent", userId: "user-1", name: "Parent" });
 
-		const created = await profilesService.create({ name: "Alex" }, undefined, "user-1");
+		await profilesService.create({ name: "Alex" }, undefined, "user-1", { activeProfileId: "parent" });
 
-		expect(created.name).toBe("Alex");
-		expect((await selectProfiles(db.client())).map((row) => row.name)).toEqual(["Kids", "Alex"]);
+		expect((await selectProfiles(db.client())).map((row) => row.name).toSorted()).toEqual(["Alex", "Kids", "Parent"]);
 	});
 });
 
@@ -312,13 +337,51 @@ describe("profilesService.update", () => {
 		expect((await storedProfile("profile-1"))?.avatarUrl).toBe("/v1/images/old.png");
 	});
 
-	test("changes a kids profile back to a regular profile", async () => {
-		await seedProfile({ id: "profile-1", userId: "user-1", name: "Kids", kids: true });
+	test("an unrestricted active profile releases another profile from its policy", async () => {
+		await seedProfile({ id: "kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+		await seedProfile({ id: "parent", userId: "user-1", name: "Parent" });
 
-		const updated = await profilesService.update("profile-1", { kids: false }, undefined, "user-1");
+		await profilesService.update("kids", { policyId: null }, undefined, "user-1", { activeProfileId: "parent" });
 
-		expect(updated.kids).toBe(false);
-		expect((await storedProfile("profile-1"))?.kids).toBe(false);
+		expect((await storedProfile("kids"))?.policyId).toBeNull();
+	});
+
+	test("a restricted profile cannot lift its own policy", async () => {
+		await seedProfile({ id: "kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+
+		await expect(
+			profilesService.update("kids", { policyId: null }, undefined, "user-1", { activeProfileId: "kids" }),
+		).rejects.toMatchObject({ category: "forbidden", code: "profile.management_restricted" });
+		expect((await storedProfile("kids"))?.policyId).toBe("policy-kids");
+	});
+
+	test("a restricted profile cannot set another profile's PIN", async () => {
+		await seedProfile({ id: "kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+		const parentPin = await kidsPinHash();
+		await seedProfile({ id: "parent", userId: "user-1", name: "Parent", pin: parentPin });
+
+		await expect(profilesService.update("parent", { pin: "1111" }, undefined, "user-1", { activeProfileId: "kids" })).rejects.toMatchObject(
+			{ category: "forbidden", code: "profile.management_restricted" },
+		);
+		expect((await storedProfile("parent"))?.pin).toBe(parentPin);
+	});
+
+	test("a restricted profile may still rename itself", async () => {
+		await seedProfile({ id: "kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+
+		await profilesService.update("kids", { name: "Dino" }, undefined, "user-1", { activeProfileId: "kids" });
+
+		expect(await storedProfile("kids")).toMatchObject({ name: "Dino", policyId: "policy-kids" });
+	});
+
+	test("releasing a policy without an active profile is refused", async () => {
+		await seedProfile({ id: "kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+
+		await expect(profilesService.update("kids", { policyId: null }, undefined, "user-1")).rejects.toMatchObject({
+			category: "forbidden",
+			code: "profile.policy_change_needs_profile",
+		});
+		expect((await storedProfile("kids"))?.policyId).toBe("policy-kids");
 	});
 
 	test("keeps the PIN and the avatar when an update leaves them out", async () => {

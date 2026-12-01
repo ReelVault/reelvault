@@ -1,13 +1,13 @@
 import type { PluginAccessContext } from "@reelvault/sdk/plugin";
 import type { SessionAccessInfo } from "@/modules/streaming/runtime/session-state/session.store";
-import { type ProfilePolicy, resolveProfilePolicy } from "@/services/users/profile-policy.service";
+import { type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profile-policy.service";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { DomainError } from "@/utils/domain.errors";
 
 type MediaAccessResource = PluginAccessContext["resource"];
 
 /** The core reads the policy from the database; a caller may only narrow the seam, never supply a hint. */
-type PolicyResolver = (profileId: string) => Promise<Pick<ProfilePolicy, "blockPlayback">>;
+type PolicyResolver = (profileId: string) => Promise<Pick<ResolvedProfilePolicy, "blockPlayback" | "blockDownloads">>;
 
 type StreamAccessChecker = (input: {
 	userId: string;
@@ -55,6 +55,8 @@ export async function assertActiveStreamAccess({
 	const policy = await resolvePolicy(profileId);
 	if (policy.blockPlayback)
 		throw new DomainError("forbidden", "Playback is not available for this profile", { code: "profile.playback_blocked" });
+	if (resource === "download" && policy.blockDownloads)
+		throw new DomainError("forbidden", "Downloads are not available for this profile", { code: "profile.downloads_blocked" });
 
 	const decision = await check({ userId, profileId, mediaFileId, resource });
 	if (decision) {

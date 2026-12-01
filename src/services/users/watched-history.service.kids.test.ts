@@ -8,7 +8,6 @@ import {
 	insertPolicyProfiles,
 	POLICY_PROFILE_IDS,
 	RESTRICTED_PROFILE_IDS,
-	setKidsCeiling,
 } from "../../../tests/helpers/kids-policy.fixture";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { insertWatchedHistory } from "../../../tests/helpers/rows.fixture";
@@ -19,7 +18,6 @@ const { client } = useTestDatabase();
 
 beforeEach(async () => {
 	clearCountCache();
-	setKidsCeiling();
 	await insertPolicyProfiles(client());
 
 	const fileR = await insertMovieMediaFile(client(), "/media/r-rated.mkv", "movie-r");

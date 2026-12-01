@@ -29,7 +29,7 @@ import { createLogger } from "@/utils/logger.utils";
 import { assertPaginationMode } from "@/utils/pagination.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { clearProfileInsights, invalidateProfileCaches, profileInsightsCache, wrappedInsightsCache } from "./cache-invalidation.cache";
-import { resolveProfilePolicy } from "./profile-policy.service";
+import { allowsAllContent, resolveProfilePolicy } from "./profile-policy.service";
 
 const RANGE_DAYS: Record<InsightsRange, number> = { "7d": 7, "30d": 30, "90d": 90, "1y": 365, all: 365 };
 /** All-time totals cover every play, but the chart shows only the most recent month. */
@@ -68,7 +68,7 @@ export const watchedHistoryService = {
 			const fields = parseFields({ fields: query.fields });
 
 			const policy = await resolveProfilePolicy(profileId);
-			if (policy.ceiling === "unrestricted" && policy.includeUnrated) {
+			if (allowsAllContent(policy)) {
 				const page = await watchedHistoryRepository.findPage(profileId, query);
 
 				return { ...page, data: page.data.map((row) => applyFields(row, fields)) };

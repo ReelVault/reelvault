@@ -17,6 +17,7 @@ import { wireAuthUserCreated } from "@/integrations/better-auth/better-auth.port
 import { type ProfileRow, profilesRepository } from "@/repositories/profiles.repository";
 import { usersRepository } from "@/repositories/users.repository";
 import { firstRunSetupService } from "@/services/auth/setup/first-run-setup.service";
+import { type ResolvedProfilePolicy, resolvePolicyById, toEffectiveProfilePolicy } from "@/services/users/profile-policy.service";
 import { rewriteCookieDomain } from "@/utils/cookie-domain.utils";
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { InMemoryRateLimiter } from "@/utils/in-memory.limiter";
@@ -146,11 +147,12 @@ export const authService = {
 	},
 
 	getMe(session?: Session | null, user?: User | null, profile?: ProfileRow | null): Promise<SessionResponse> {
-		return runSafely(authService, "getMe", () => ({
-			session: session ? toPublicSession(session) : null,
-			user: user ? toPublicUser(user) : null,
-			profile: profile ? toPublicProfile(profile) : null,
-		}));
+		return runSafely(authService, "getMe", async () => {
+			let publicProfile: AuthProfile | null = null;
+			if (profile) publicProfile = toPublicProfile(profile, await resolvePolicyById(profile.policyId));
+
+			return { session: session ? toPublicSession(session) : null, user: user ? toPublicUser(user) : null, profile: publicProfile };
+		});
 	},
 };
 
@@ -178,16 +180,15 @@ export function toPublicUser(user: User): AuthUser {
 	};
 }
 
-export function toPublicProfile(profile: ProfileRow): AuthProfile {
+/** The session copy of a profile carries its resolved policy, so clients never derive restrictions themselves. */
+export function toPublicProfile(profile: ProfileRow, policy: ResolvedProfilePolicy): AuthProfile {
 	return {
 		id: profile.id,
 		userId: profile.userId,
 		name: profile.name,
 		avatarUrl: profile.avatarUrl,
-		kids: profile.kids,
-		ratingCeiling: profile.ratingCeiling,
-		blockPlayback: profile.blockPlayback,
-		blockProfileCreation: profile.blockProfileCreation,
+		policyId: profile.policyId,
+		policy: toEffectiveProfilePolicy(policy),
 		createdAt: serializeDate(profile.createdAt),
 		updatedAt: serializeDate(profile.updatedAt),
 	};

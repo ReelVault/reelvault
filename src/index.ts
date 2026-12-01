@@ -35,6 +35,7 @@ import { adminService } from "./services/admin/admin.service";
 import { adminFailureNotificationService } from "./services/admin/admin-failure-notification.service";
 import { consumeRestoreMarker } from "./services/admin/database-restore.service";
 import { migrateWithBackup } from "./services/admin/migration-safety.service";
+import { profilePoliciesService } from "./services/admin/profile-policies.service";
 import { systemSettingsService } from "./services/admin/system-settings.service";
 import { registerAuthListeners } from "./services/auth/auth.service";
 import { firstRunSetupService } from "./services/auth/setup/first-run-setup.service";
@@ -166,6 +167,11 @@ async function loadRuntimeSettings(): Promise<void> {
 	// A typo in an allowed-origin entry would otherwise fail silently at CORS time.
 	const unusableOrigins = serverConfig.network.allowedOrigins.filter((origin) => !isUsableOriginEntry(origin));
 	if (unusableOrigins.length > 0) logger.warn("Ignoring unusable allowed-origin entries", { entries: unusableOrigins });
+
+	// A failed seed only means no default policies yet: the server must still boot.
+	await profilePoliciesService
+		.seedDefaults()
+		.catch((error: unknown) => logger.warn("Default profile policies were not created", { error }));
 }
 
 async function checkDependencies(): Promise<void> {

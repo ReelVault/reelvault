@@ -32,6 +32,7 @@ import * as pluginGrants from "./schemas/plugin-grants.schema";
 import * as pluginRepositories from "./schemas/plugin-repositories.schema";
 import * as pluginStorage from "./schemas/plugin-storage.schema";
 import * as pluginUiOverrides from "./schemas/plugin-ui-overrides.schema";
+import * as profilePolicies from "./schemas/profile-policies.schema";
 import * as profilePreferenceOverrides from "./schemas/profile-preferences.schema";
 import * as profileStreamPrefs from "./schemas/profile-stream-prefs.schema";
 import * as profiles from "./schemas/profiles.schema";
@@ -89,6 +90,7 @@ export const schema = {
 	...playbackProgress,
 	...resourceMetrics,
 	...profiles,
+	...profilePolicies,
 	...profilePreferenceOverrides,
 	...profileStreamPrefs,
 	...providers,

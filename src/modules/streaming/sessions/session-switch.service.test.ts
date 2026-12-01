@@ -5,6 +5,7 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { SOFTWARE_HWACCEL } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import type { SessionLifecycleRuntime } from "@/modules/streaming/sessions/session-lifecycle.service";
+import { unrestrictedPolicy } from "@/services/users/profile-policy.service";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -140,7 +141,7 @@ function createService(mediaFileId: string, options: SwitchOptions = {}) {
 		},
 		assertEnvironment: () => "/usr/bin/ffmpeg",
 		authorizePlayback: () => Promise.resolve(),
-		resolvePolicy: async () => ({ ceiling: "unrestricted", includeUnrated: true, blockPlayback: false, blockProfileCreation: false }),
+		resolvePolicy: async () => unrestrictedPolicy(),
 	};
 
 	return { service: new SessionLifecycleService(dependencies), calls, scheduledReleases, contexts, profileSessions, reserveQueue };

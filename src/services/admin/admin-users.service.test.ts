@@ -4,9 +4,9 @@ import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { getOrSetSession, invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { realtimeService } from "@/modules/realtime/realtime.service";
-import { adminAuditRepository } from "@/repositories/admin-audit.repository";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import {
+	insertProfilePolicies,
 	insertProfiles,
 	insertSessions,
 	insertUsers,
@@ -492,11 +492,16 @@ describe("admin user profiles", () => {
 		expect((await selectProfiles(client()))[0]?.pin).toBeNull();
 	});
 
-	test("creates a kids profile with the flag stored and mapped back", async () => {
-		const profile = await adminUsersService.createProfile("user-1", { name: "Kids", kids: true }, { headers: new Headers() });
+	test("creates a profile under a policy and refuses an unknown policy id", async () => {
+		await insertProfilePolicies(client(), { id: "policy-kids", name: "Kids", rules: { "playback.block": true } });
 
-		expect(profile.kids).toBe(true);
-		expect((await selectProfiles(client()))[0]?.kids).toBe(true);
+		const profile = await adminUsersService.createProfile("user-1", { name: "Kids", policyId: "policy-kids" }, { headers: new Headers() });
+		await expect(
+			adminUsersService.createProfile("user-1", { name: "Other", policyId: "policy-missing" }, { headers: new Headers() }),
+		).rejects.toMatchObject({ category: "validation", code: "profile.policy_unknown" });
+
+		expect(profile.policyId).toBe("policy-kids");
+		expect((await selectProfiles(client())).map((row) => row.policyId)).toEqual(["policy-kids"]);
 	});
 
 	test("refuses a duplicate profile name", async () => {
@@ -567,32 +572,14 @@ describe("admin user profiles", () => {
 	});
 });
 
-describe("admin profile creation block", () => {
-	test("refuses to create a profile when the account has a creation block", async () => {
-		await insertProfiles(client(), { id: "blocked", userId: "user-1", name: "Restricted", blockProfileCreation: true });
+describe("admin profile creation", () => {
+	test("an administrator creates a profile even when a profile of the account blocks creation", async () => {
+		await insertProfilePolicies(client(), { id: "policy-kids", name: "Kids", rules: { "profiles.blockCreation": true } });
+		await insertProfiles(client(), { id: "blocked", userId: "user-1", name: "Restricted", policyId: "policy-kids" });
 
-		await expect(adminUsersService.createProfile("user-1", { name: "Guest" }, { headers: new Headers() })).rejects.toMatchObject({
-			category: "forbidden",
-			code: "profile.creation_blocked",
-		});
-		expect((await selectProfiles(client())).map((profile) => profile.name)).toEqual(["Restricted"]);
-	});
+		await adminUsersService.createProfile("user-1", { name: "Guest" }, { headers: new Headers() });
 
-	test("records the override when an administrator lifts a creation block", async () => {
-		await insertProfiles(client(), { id: "blocked", userId: "user-1", name: "Restricted", blockProfileCreation: true });
-
-		const profile = await adminUsersService.createProfile(
-			"user-1",
-			{ name: "Guest" },
-			{ actorUserId: "admin-1", headers: new Headers() },
-			{ overrideCreationBlock: true },
-		);
-
-		expect(profile.name).toBe("Guest");
-		const { data } = await adminAuditRepository.findMany({ page: 1, limit: 10, resourceType: "profile" });
-		expect(data).toMatchObject([
-			{ action: "create", resourceId: profile.id, summary: "Administrator overrode the profile creation block" },
-		]);
+		expect((await selectProfiles(client())).map((profile) => profile.name).toSorted()).toEqual(["Guest", "Restricted"]);
 	});
 
 	test("keeps the last administrator protected while profiles exist", async () => {
@@ -653,13 +640,13 @@ describe("admin profile updates", () => {
 		expect(cleared.avatarUrl).toBeNull();
 	});
 
-	test("marks an existing profile as a kids profile", async () => {
+	test("assigns a policy to an existing profile", async () => {
+		await insertProfilePolicies(client(), { id: "policy-kids", name: "Kids", rules: { "playback.block": true } });
 		await insertProfiles(client(), { id: "profile-1", userId: "user-1", name: "Main" });
 
-		const updated = await adminUsersService.updateProfile("user-1", "profile-1", { kids: true }, { headers: new Headers() });
+		await adminUsersService.updateProfile("user-1", "profile-1", { policyId: "policy-kids" }, { headers: new Headers() });
 
-		expect(updated.kids).toBe(true);
-		expect((await selectProfiles(client()))[0]?.kids).toBe(true);
+		expect((await selectProfiles(client()))[0]?.policyId).toBe("policy-kids");
 	});
 
 	test("keeps the profile and its PIN when no field changes", async () => {

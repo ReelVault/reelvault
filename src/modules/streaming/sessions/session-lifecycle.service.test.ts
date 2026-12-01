@@ -6,6 +6,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { SOFTWARE_HWACCEL } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
 import { SeriesPreferencesService } from "@/services/playback/series-preferences.service";
+import { unrestrictedPolicy } from "@/services/users/profile-policy.service";
 import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
@@ -183,12 +184,7 @@ function createService(
 		authorizePlayback: options.blockPlayback
 			? () => Promise.reject(new Error("plugin authorization must not run for a blocked profile"))
 			: (authorization) => pluginPlaybackBus.authorize(authorization),
-		resolvePolicy: async () => ({
-			ceiling: "unrestricted",
-			includeUnrated: true,
-			blockPlayback: options.blockPlayback === true,
-			blockProfileCreation: false,
-		}),
+		resolvePolicy: async () => ({ ...unrestrictedPolicy(), blockPlayback: options.blockPlayback === true }),
 	};
 
 	return { service: new SessionLifecycleService(dependencies), calls };

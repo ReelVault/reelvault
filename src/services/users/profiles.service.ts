@@ -26,7 +26,7 @@ import { createLogger } from "@/utils/logger.utils";
 import { isProfileUnlocked, profilePinFingerprint, signProfileUnlock } from "@/utils/profile-unlock.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { clearWrongPins, pinAttemptStatus, recordWrongPin } from "./profile-pin-attempts.limiter";
-import { parseRatingCeiling } from "./profile-policy.service";
+import { assertPolicyExists, type ResolvedProfilePolicy, resolvePolicyById, resolveProfilePolicy } from "./profile-policy.service";
 
 const EXTERNAL_AVATAR_URL_PATTERN = /^https?:\/\//i;
 /** Longest profile name the server stores. */
@@ -40,32 +40,74 @@ export interface ProfileSwitchContext {
 	unlockToken?: string | undefined;
 }
 
-/** DEC-03: leaving a kids profile needs proof the target adult profile was unlocked; returns whether a token supplied it. */
-function assertKidsSwitchAllowed(
+/** The request's active profile, which decides what this client may manage. */
+export interface ProfileActorContext {
+	activeProfileId?: string | undefined;
+}
+
+/**
+ * Leaving a profile whose policy locks switching needs proof the target profile
+ * was unlocked, unless the target runs under the same policy (one kid's profile
+ * to a sibling's). Returns whether an unlock token supplied the proof.
+ */
+async function assertSwitchAllowed(
 	active: ProfileRow | undefined,
 	target: ProfileRow,
 	userId: string | undefined,
 	body: SwitchProfile,
 	context: ProfileSwitchContext,
-): boolean {
-	const leavingKids = active?.kids === true && active.userId === userId && !target.kids;
-	if (!leavingKids) return false;
+): Promise<boolean> {
+	if (!active || active.userId !== userId || active.id === target.id) return false;
+	const activePolicy = await resolvePolicyById(active.policyId);
+	if (!activePolicy.lockSwitching || target.policyId === active.policyId) return false;
 
 	// With no PIN on the target there is no proof an adult could supply here.
 	if (!target.pin) {
-		throw new DomainError("forbidden", "The target profile needs a PIN before leaving a kids profile", {
+		throw new DomainError("forbidden", "The target profile needs a PIN before leaving a locked profile", {
 			code: "profile.pin_required",
 		});
 	}
 
 	const unlocked = isProfileUnlocked(target, context.unlockToken, env.BETTER_AUTH_SECRET);
 	if (!(body.pin || unlocked)) {
-		throw new DomainError("forbidden", "Switching out of a kids profile requires the target PIN", {
-			code: "profile.kids_switch_locked",
+		throw new DomainError("forbidden", "Switching out of a locked profile requires the target PIN", {
+			code: "profile.switch_locked",
 		});
 	}
 
 	return unlocked;
+}
+
+function managementRefused(message: string, code: string): DomainError {
+	return new DomainError("forbidden", message, { code });
+}
+
+/** Fields a restricted profile may still change on itself. */
+const SELF_EDITABLE_FIELDS = new Set(["name", "avatarUrl"]);
+
+/**
+ * What a client acting as `activeProfileId` may do to the account's profiles.
+ * A restricted profile edits only its own name and avatar; changing which
+ * policy a profile runs under, or removing a restricted profile, needs an
+ * active profile without a policy, so a restriction is never lifted from
+ * inside it.
+ */
+async function assertCanManage(
+	actor: ProfileActorContext,
+	target: ProfileRow | undefined,
+	change: { fields?: readonly string[]; policyChange?: boolean; deletion?: boolean },
+): Promise<void> {
+	const activePolicy: ResolvedProfilePolicy = await resolveProfilePolicy(actor.activeProfileId);
+	if (activePolicy.id !== null) {
+		const editsSelf = target?.id === actor.activeProfileId;
+		const onlySelfFields = (change.fields ?? []).every((field) => SELF_EDITABLE_FIELDS.has(field));
+		if (!(editsSelf && onlySelfFields && !change.policyChange && !change.deletion))
+			throw managementRefused("A restricted profile cannot manage profiles", "profile.management_restricted");
+	}
+
+	const touchesPolicy = change.policyChange === true || (change.deletion === true && target?.policyId);
+	if (touchesPolicy && !actor.activeProfileId)
+		throw managementRefused("Changing a profile policy needs an active unrestricted profile", "profile.policy_change_needs_profile");
 }
 
 /** Refuses the values a profile row must not hold: an over-long name, or an avatar that is not a web or local image URL. */
@@ -133,16 +175,22 @@ class ProfilesService {
 		}
 	}
 
-	async create<F extends string>(body: CreateProfile, query?: FieldsQuery<F>, userId?: string): Promise<SelectFields<ProfileRow, F>> {
+	async create<F extends string>(
+		body: CreateProfile,
+		query?: FieldsQuery<F>,
+		userId?: string,
+		actor: ProfileActorContext = {},
+	): Promise<SelectFields<ProfileRow, F>> {
 		return await runSafely(this, "create", async () => {
 			assertUserId(userId);
 			assertProfileFields(body);
-			// A creation block is carried by an explicit profile column, never by
-			// the Kids preset alone. The server decides from stored rows; a client
-			// hint cannot lift the block.
-			const owned = await profilesRepository.findByUserId(userId);
-			if (owned.some((profile) => profile.blockProfileCreation))
-				throw new DomainError("forbidden", "This account cannot create more profiles", { code: "profile.creation_blocked" });
+			// The block belongs to the active profile's policy: a parent keeps
+			// creating profiles while a kid's profile, when active, cannot.
+			const activePolicy = await resolveProfilePolicy(actor.activeProfileId);
+			if (activePolicy.blockProfileCreation)
+				throw new DomainError("forbidden", "This profile cannot create profiles", { code: "profile.creation_blocked" });
+			// A new profile may start restricted from anywhere; only lifting a policy is guarded.
+			await assertPolicyExists(body.policyId);
 
 			// Administrative quota (0 = unlimited) — keep self-hosted instances from
 			// unbounded profile growth.
@@ -158,14 +206,10 @@ class ProfilesService {
 			if (isExists) throw new DomainError("conflict", "Profile with the same name already exists", { code: "profile.name_conflict" });
 
 			// The source profile is checked before anything is created; the copy itself runs after the profile exists.
-			const { copyPreferencesFromProfileId, ratingCeiling, ...profileBody } = body;
+			const { copyPreferencesFromProfileId, ...profileBody } = body;
 			if (copyPreferencesFromProfileId) await this.findOwnedProfile(copyPreferencesFromProfileId, userId);
 
-			const payload = {
-				...profileBody,
-				pin: await hashProfilePin(profileBody.pin),
-				...(ratingCeiling === undefined ? {} : { ratingCeiling: parseRatingCeiling(ratingCeiling) ?? null }),
-			};
+			const payload = { ...profileBody, pin: await hashProfilePin(profileBody.pin) };
 			const profile = await profilesRepository.createAndRead(userId, payload, query);
 			assertFound(profile, "Profile", "newly created");
 			if (copyPreferencesFromProfileId) {
@@ -200,11 +244,17 @@ class ProfilesService {
 		body: UpdateProfile,
 		query?: FieldsQuery<F>,
 		userId?: string,
+		actor: ProfileActorContext = {},
 	): Promise<SelectFields<ProfileRow, F>> {
 		return await runSafely(this, "update", async () => {
 			assertUserId(userId);
 			assertProfileFields(body);
 			const profile = await this.findOwnedProfile(profileId, userId);
+			// A key sent as undefined by an in-process caller changes nothing, so it is not a field being set.
+			const fields = Object.keys(body).filter((key) => Reflect.get(body, key) !== undefined);
+			const policyChange = "policyId" in body && body.policyId !== profile.policyId;
+			await assertCanManage(actor, profile, { fields, policyChange });
+			if (policyChange) await assertPolicyExists(body.policyId);
 
 			// Renaming onto a sibling's name would otherwise die on the unique
 			// index as a raw 500 — same pre-check the create path runs.
@@ -219,11 +269,7 @@ class ProfilesService {
 			if (body.pin !== null) {
 				pin = await hashProfilePin(body.pin);
 			}
-			const payload = {
-				...body,
-				pin,
-				...(body.ratingCeiling === undefined ? {} : { ratingCeiling: parseRatingCeiling(body.ratingCeiling) }),
-			};
+			const payload = { ...body, pin };
 			const result = await profilesRepository.updateAndRead(profileId, payload, query);
 			assertFound(result, "Profile", profileId);
 
@@ -231,11 +277,12 @@ class ProfilesService {
 		});
 	}
 
-	async delete(profileId: string, userId?: string): Promise<{ success: boolean }> {
+	async delete(profileId: string, userId?: string, actor: ProfileActorContext = {}): Promise<{ success: boolean }> {
 		return await runSafely(this, "delete", async () => {
 			assertUserId(userId);
-			// awaits: sequential — the profile must belong to the user before it is deleted
-			await this.findOwnedProfile(profileId, userId);
+			// awaits: sequential — ownership and the actor's rights are checked before the delete
+			const profile = await this.findOwnedProfile(profileId, userId);
+			await assertCanManage(actor, profile, { deletion: true });
 
 			await profilesRepository.deleteOwned({ profileId, userId });
 
@@ -251,12 +298,12 @@ class ProfilesService {
 		return await runSafely(this, "switch", async () => {
 			const profile = await this.findOwnedProfile(body.profileId, userId);
 			// The selection cookie identifies the active profile even when its own PIN
-			// proof is missing — leaving a kids profile must still require the target PIN.
+			// proof is missing — leaving a locked profile must still require the target PIN.
 			let active: ProfileRow | undefined;
 			if (context.activeProfileId) {
 				active = await profilesRepository.findByPrimaryId({ primaryId: context.activeProfileId });
 			}
-			const hasUnlockProof = assertKidsSwitchAllowed(active, profile, userId, body, context);
+			const hasUnlockProof = await assertSwitchAllowed(active, profile, userId, body, context);
 
 			if (profile.pin && !hasUnlockProof) {
 				// Wrong PINs are counted per user and profile; the reply tells the client how many remain.

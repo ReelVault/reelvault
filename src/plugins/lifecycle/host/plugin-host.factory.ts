@@ -16,6 +16,7 @@ import { pluginMediaService } from "@/plugins/capabilities/plugin.media";
 import { pluginMediaWriteService } from "@/plugins/capabilities/plugin.media-write";
 import { pluginMetadataService } from "@/plugins/capabilities/plugin.metadata";
 import { pluginMetadataWriteService } from "@/plugins/capabilities/plugin.metadata-write";
+import { pluginProfilePoliciesService } from "@/plugins/capabilities/plugin.profile-policies";
 import { pluginStorageService } from "@/plugins/capabilities/plugin.storage";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { createPluginRooms } from "@/plugins/runtime/plugin.rooms";
@@ -239,6 +240,19 @@ function buildEventsCapability(pluginId: string, scope: PluginScopeApi): PluginH
 	};
 }
 
+function buildProfilePoliciesCapability(pluginId: string, scope: PluginScopeApi): PluginHost["profilePolicies"] {
+	return {
+		defineRule: (rule) =>
+			withCapability(scope, "profilePolicy", () => {
+				const { key, unregister } = pluginProfilePoliciesService.defineRule(pluginId, rule);
+				scope.trackPolicyRule(unregister);
+
+				return key;
+			}),
+		getForProfile: async (profileId) => withCapability(scope, "profilePolicy", () => pluginProfilePoliciesService.getForProfile(profileId)),
+	};
+}
+
 function buildHooksCapability(pluginId: string, scope: PluginScopeApi): PluginHost["hooks"] {
 	return {
 		beforeArtifactCreate: (handler) =>
@@ -395,6 +409,7 @@ export function createPluginHost(
 		http: buildHttpCapability(scope),
 		markers: buildMarkersCapability(pluginId, scope),
 		events: buildEventsCapability(pluginId, scope),
+		profilePolicies: buildProfilePoliciesCapability(pluginId, scope),
 		hooks: buildHooksCapability(pluginId, scope),
 		operations: buildOperationsCapability(pluginId, scope),
 		access: buildAccessCapability(pluginId, scope),

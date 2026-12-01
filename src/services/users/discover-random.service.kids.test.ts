@@ -5,7 +5,6 @@ import {
 	insertPolicyProfiles,
 	RESTRICTED_PROFILE_IDS,
 	setContentRating,
-	setKidsCeiling,
 } from "../../../tests/helpers/kids-policy.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { pickRandom } from "./discover-random.service";
@@ -13,7 +12,6 @@ import { pickRandom } from "./discover-random.service";
 const { client } = useTestDatabase();
 
 beforeEach(async () => {
-	setKidsCeiling();
 	await insertPolicyProfiles(client());
 });
 

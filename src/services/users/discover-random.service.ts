@@ -3,7 +3,7 @@ import { CONTINUE_WATCHING_PROBE_LIMIT } from "@/services/playback/continue-watc
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { assertProfileId, DomainError } from "@/utils/domain.errors";
-import { contentRatingPolicyForProfile } from "./kids-content.service";
+import { contentRatingPolicyForProfile } from "./content-rating.service";
 import { allowedMetadataIdsForProfile, isRestrictedProfile } from "./profile-rating.service";
 
 export interface RandomPickServiceQuery {

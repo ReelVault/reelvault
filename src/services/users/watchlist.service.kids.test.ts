@@ -5,7 +5,6 @@ import {
 	insertPolicyProfiles,
 	POLICY_PROFILE_IDS,
 	RESTRICTED_PROFILE_IDS,
-	setKidsCeiling,
 } from "../../../tests/helpers/kids-policy.fixture";
 import { insertMetadata, insertWatchlist } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
@@ -14,7 +13,6 @@ import { watchlistService } from "./watchlist.service";
 const { client } = useTestDatabase();
 
 beforeEach(async () => {
-	setKidsCeiling();
 	await insertPolicyProfiles(client());
 	await insertMetadata(client(), [
 		{ id: "movie-g", stableKey: "movie-g", title: "G", type: "movie", releaseDate: "2020-01-01", contentRating: "G" },

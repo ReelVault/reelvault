@@ -4,7 +4,7 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { healthService } from "@/services/server/health.service";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { insertProfiles, insertUsers } from "../../../tests/helpers/rows.fixture";
+import { insertProfilePolicies, insertProfiles, insertUsers } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { buildBootstrap } from "./bootstrap.service";
 
@@ -39,55 +39,48 @@ function stubHealth(): void {
 	stubs.push(stubMethod(healthService, "check", () => Promise.resolve({ status: "ok" })));
 }
 
-async function seedProfile(values: { id: string; name: string; kids?: boolean; blockPlayback?: boolean; blockProfileCreation?: boolean }) {
+async function seedProfile(values: { id: string; name: string }, rules?: Record<string, unknown>) {
 	await insertUsers(db.client(), { id: user.id, name: user.name, email: user.email, emailVerified: true });
-	await insertProfiles(db.client(), { userId: user.id, ...values });
+	if (rules) await insertProfilePolicies(db.client(), { id: `policy-${values.id}`, name: `Policy ${values.name}`, rules });
+	await insertProfiles(db.client(), { userId: user.id, ...values, policyId: rules ? `policy-${values.id}` : null });
 	const profile = await profilesRepository.findByPrimaryId({ primaryId: values.id });
 	if (!profile) throw new Error(`Profile ${values.id} was not stored`);
 
 	return profile;
 }
 
-test("publishes a playback block as a session hint and hides playback navigation", async () => {
+test("a policy that blocks playback reaches the session profile and hides only the player", async () => {
 	stubHealth();
-	const profile = await seedProfile({ id: "locked", name: "Locked", blockPlayback: true });
+	const profile = await seedProfile({ id: "locked", name: "Locked" }, { "playback.block": true });
 
 	const bootstrap = await buildBootstrap(user, profile);
 
-	expect(bootstrap.session?.profilePolicy).toEqual({
-		ceiling: "unrestricted",
-		includeUnrated: true,
-		blockPlayback: true,
-		blockProfileCreation: false,
+	expect(bootstrap.session?.profile?.policyId).toBe("policy-locked");
+	expect(bootstrap.session?.profile?.policy).toMatchObject({
+		id: "policy-locked",
+		name: "Policy Locked",
+		rules: { "playback.block": true, "content.restrictRatings": false, "downloads.block": false },
 	});
-	// The bootstrap response schema keeps declared fields; this is the hint a client receives.
-	expect(bootstrap.session?.profile).toMatchObject({
-		ratingCeiling: "unrestricted",
-		blockPlayback: true,
-		blockProfileCreation: false,
-	});
-	expect(bootstrap.navigation.user).toEqual(["watchlist"]);
 	expect(bootstrap.navigation.hidden).toContain("player");
+	expect(bootstrap.navigation.hidden).not.toContain("library");
 });
 
-test("a kids profile without explicit columns keeps the preset and offers playback", async () => {
+test("a rating policy publishes its allow-list with every other rule at its default", async () => {
 	stubHealth();
-	systemSettingsStore.setRuntimeValue("profiles.kids.maxContentRating", "PG");
-	systemSettingsStore.setRuntimeValue("profiles.kids.includeUnrated", false);
-	const profile = await seedProfile({ id: "kids", name: "Kids", kids: true });
+	const profile = await seedProfile(
+		{ id: "kids", name: "Kids" },
+		{ "content.restrictRatings": true, "content.allowedRatings": ["G", "PG"], "content.includeUnrated": false },
+	);
 
 	const bootstrap = await buildBootstrap(user, profile);
 
-	expect(bootstrap.session?.profilePolicy).toEqual({
-		ceiling: "PG",
-		includeUnrated: false,
-		blockPlayback: false,
-		blockProfileCreation: false,
-	});
-	expect(bootstrap.session?.profile).toMatchObject({
-		ratingCeiling: "PG",
-		blockPlayback: false,
-		blockProfileCreation: false,
+	expect(bootstrap.session?.profile?.policy.rules).toMatchObject({
+		"content.restrictRatings": true,
+		"content.allowedRatings": ["G", "PG"],
+		"content.includeUnrated": false,
+		"playback.block": false,
+		"profiles.blockCreation": false,
+		"profiles.lockSwitching": false,
 	});
 	expect(bootstrap.navigation.user).toContain("player");
 	expect(bootstrap.navigation.hidden).not.toContain("player");

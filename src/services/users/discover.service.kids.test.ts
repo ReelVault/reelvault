@@ -5,8 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DiscoverSection } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
-import { systemSettingsStore } from "@/config/system-settings.store";
-import { seedRatedTitles } from "../../../tests/helpers/kids-policy.fixture";
+import { clearPolicyState, seedRatedTitles } from "../../../tests/helpers/kids-policy.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { discoverService } from "./discover.service";
 import { discoverSnapshotStore } from "./discover-snapshot.store";
@@ -30,14 +29,13 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-	systemSettingsStore.clearRuntimeValues();
+	clearPolicyState();
 	discoverSnapshotStore.setDirectory(() => serverConfig.paths.cache);
 	discoverService.setRefreshEnqueuer(undefined);
 	rmSync(cacheDir, { recursive: true, force: true });
 });
 
 test("a kids profile sees only titles allowed by the server rating ceiling", async () => {
-	systemSettingsStore.setRuntimeValue("profiles.kids.maxContentRating", "PG");
 	const sections: DiscoverSection[] = ["recentlyAddedMovies"];
 
 	const kids = await discoverService.getDiscoverViewWithMeta({ limit: 10, sections }, "profile-kids");

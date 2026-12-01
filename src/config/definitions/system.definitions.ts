@@ -46,13 +46,8 @@ export const SYSTEM_SETTINGS_DEFINITIONS = defineSettings(
 	creator.boolean("auth.enforceTwoFactor", false),
 	creator.enum("auth.twoFactorMode", ["off", "admins", "all"], "off"),
 	creator.number("auth.twoFactorEnrollmentGraceDays", 0, 30, 0, { unit: "days" }),
-	// Server-wide ceiling for Kids profiles; individual profiles may tighten it.
-	creator.enum(
-		"profiles.kids.maxContentRating",
-		["G", "PG", "PG-13", "R", "NC-17", "TV-Y", "TV-Y7", "TV-G", "TV-PG", "TV-14", "TV-MA", "unrestricted"],
-		"PG",
-	),
-	creator.boolean("profiles.kids.includeUnrated", false),
+	// Creates the Kids and Teens profile policies at startup while no policy exists; off keeps the list empty.
+	creator.boolean("profiles.policies.seedDefaults", true),
 	creator.number("auth.sessionLifetimeDays", 1, 365, AUTH_SESSION_LIFETIME_DAYS, {
 		unit: "days",
 		restartRequired: true,

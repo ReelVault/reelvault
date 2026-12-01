@@ -120,12 +120,9 @@ export const platformConfig = {
 		get defaultPreferences(): ProfilePreferenceDefaults {
 			return profileDefaultPreferences();
 		},
-		kids: {
-			get maxContentRating() {
-				return systemSettingsStore.get("profiles.kids.maxContentRating");
-			},
-			get includeUnrated() {
-				return systemSettingsStore.get("profiles.kids.includeUnrated");
+		policies: {
+			get seedDefaults(): boolean {
+				return systemSettingsStore.get("profiles.policies.seedDefaults");
 			},
 		},
 	},

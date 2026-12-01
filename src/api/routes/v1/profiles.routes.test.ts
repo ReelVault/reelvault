@@ -7,6 +7,7 @@ import { profilesRepository } from "@/repositories/profiles.repository";
 import { hashProfilePin } from "@/utils/crypto.utils";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
+import { insertProfilePolicies } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 
 const UNLOCK_TOKEN_FORMAT = /^profile-3\.\d+\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+$/;
@@ -140,7 +141,8 @@ test("profile switch returns the unlock token in the body only for native shells
 });
 
 async function seedSwitchProfiles(): Promise<void> {
-	await client().update(schema.profiles).set({ kids: true }).where(eq(schema.profiles.id, "profile-1"));
+	await insertProfilePolicies(client(), { id: "policy-locked", name: "Locked", rules: { "profiles.lockSwitching": true } });
+	await client().update(schema.profiles).set({ policyId: "policy-locked" }).where(eq(schema.profiles.id, "profile-1"));
 	profilesRepository.invalidateCached("profile-1");
 	await client()
 		.insert(schema.profiles)
@@ -159,17 +161,17 @@ function switchFromKids(pin?: string): Request {
 	});
 }
 
-test("a kids profile selection refuses the switch to a PIN-protected adult profile without its PIN", async () => {
+test("a locked profile selection refuses the switch to a PIN-protected adult profile without its PIN", async () => {
 	signInAsUser1();
 	await seedSwitchProfiles();
 
 	const response = await app.handle(switchFromKids());
 
 	expect(response.status).toBe(403);
-	expect(await response.json()).toMatchObject({ code: "profile.kids_switch_locked" });
+	expect(await response.json()).toMatchObject({ code: "profile.switch_locked" });
 });
 
-test("a kids profile selection switches to the adult profile when its PIN is supplied", async () => {
+test("a locked profile selection switches to the adult profile when its PIN is supplied", async () => {
 	signInAsUser1();
 	await seedSwitchProfiles();
 

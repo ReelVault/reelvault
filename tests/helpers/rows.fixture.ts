@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { profilePoliciesRepository } from "@/repositories/profile-policies.repository";
 import type { useTestDatabase } from "./test-database.helper";
 
 /**
@@ -31,6 +32,12 @@ export async function insertVerifiedUser(client: TestClient, id: string, name: s
 
 export async function insertProfiles(client: TestClient, values: Insertable<typeof schema.profiles>): Promise<void> {
 	await client.insert(schema.profiles).values(rowsOf(values));
+}
+
+/** Inserts policy rows and drops the policy snapshot, so the next read sees them. */
+export async function insertProfilePolicies(client: TestClient, values: Insertable<typeof schema.profilePolicies>): Promise<void> {
+	await client.insert(schema.profilePolicies).values(rowsOf(values));
+	profilePoliciesRepository.invalidate();
 }
 
 export async function insertSessions(client: TestClient, values: Insertable<typeof schema.sessions>): Promise<void> {

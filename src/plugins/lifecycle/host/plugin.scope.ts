@@ -59,6 +59,7 @@ export type PluginScopeApi = Pick<
 	| "subscribeHook"
 	| "subscribeAccessPolicy"
 	| "subscribeOperation"
+	| "trackPolicyRule"
 	| "trackRoomScope"
 >;
 
@@ -343,6 +344,11 @@ export class PluginScope {
 	/** Registers one typed operation contribution and remembers how to remove it on cleanup. */
 	subscribeOperation<TId extends PluginOperationId>(registration: PluginOperationRegistration<TId>): void {
 		this.track(pluginOperationBus.register(registration));
+	}
+
+	/** A plugin's profile policy rule leaves the editor when the plugin unloads; stored values stay. */
+	trackPolicyRule(unregister: () => void): void {
+		this.track(unregister);
 	}
 
 	/** Remembers an unsubscribe function so `cleanup` can run it. */

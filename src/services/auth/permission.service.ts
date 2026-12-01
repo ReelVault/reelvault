@@ -1,5 +1,5 @@
 import type { BootstrapResponse, Permission, User } from "@reelvault/sdk/common";
-import type { ProfilePolicy } from "@/services/users/profile-policy.service";
+import type { ResolvedProfilePolicy } from "@/services/users/profile-policy.service";
 
 /** The account shape the permission decision needs; `null` is an anonymous request. */
 type Principal = Pick<User, "role"> | null | undefined;
@@ -7,7 +7,7 @@ type Principal = Pick<User, "role"> | null | undefined;
 type Navigation = BootstrapResponse["navigation"];
 
 /** Only the two policy flags that change which pages this session should be offered. */
-type NavigationPolicy = Pick<ProfilePolicy, "blockPlayback" | "blockProfileCreation">;
+type NavigationPolicy = Pick<ResolvedProfilePolicy, "blockPlayback" | "blockProfileCreation">;
 
 /**
  * Admin owns every server-owned permission. The `adminOnly` route macro stays
@@ -88,7 +88,7 @@ export function hasPermission(user: Principal, permission: Permission): boolean 
  */
 export function getNavigation(permissions: readonly Permission[], policy?: NavigationPolicy): Navigation {
 	const isAdmin = permissions.includes("admin.access");
-	const canPlay = permissions.includes("playback.play") && policy?.blockPlayback !== true;
+	const canPlay = permissions.includes("playback.play");
 	const canManageWatchlist = permissions.includes("watchlist.manage.own");
 	const hidden = [
 		...(isAdmin ? [] : ADMIN_ROUTE_IDS),
@@ -98,6 +98,8 @@ export function getNavigation(permissions: readonly Permission[], policy?: Navig
 	// Profile management lives on "my"; a profile that forbids creating siblings
 	// must not offer that page even though its role still holds playback.play.
 	if (policy?.blockProfileCreation === true && !hidden.includes("my")) hidden.push("my");
+	// A policy that blocks playback keeps browsing: only the player page goes.
+	if (policy?.blockPlayback === true && !hidden.includes("player")) hidden.push("player");
 
 	return {
 		admin: isAdmin ? [...ADMIN_ROUTE_IDS] : [],

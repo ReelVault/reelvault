@@ -8,10 +8,10 @@ import {
 import type { SearchOperationInput } from "@reelvault/sdk/plugin";
 import { Value } from "@sinclair/typebox/value";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
-import { findCardContentRatings, type RatedCardKey } from "@/repositories/metadata/kids-content.reader";
+import { findCardContentRatings, type RatedCardKey } from "@/repositories/metadata/content-rating.reader";
 import { searchUniversal as readUniversalSearch } from "@/repositories/universal-search.reader";
-import { isRatingAllowedForKids } from "@/services/users/kids-content.service";
-import { resolveProfilePolicy } from "@/services/users/profile-policy.service";
+import { isRatingAllowed } from "@/services/users/content-rating.service";
+import { allowsAllContent, resolveProfilePolicy } from "@/services/users/profile-policy.service";
 import { pluginOperationBus } from "@/system/extensions/plugin.operations";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
@@ -113,7 +113,7 @@ export async function searchUniversal(query: UniversalSearchQuery, profileId?: s
 		const input = normalizeSearchInput(query);
 		let projection = parseFields({ fields: input.fields });
 		const policy = await resolveProfilePolicy(profileId);
-		const restricted = policy.ceiling !== "unrestricted" || !policy.includeUnrated;
+		const restricted = !allowsAllContent(policy);
 
 		const hits = await pluginOperationBus.run("search.query", input, async (operationInput) => {
 			const validated = validateSearchInput(operationInput);
@@ -150,7 +150,7 @@ export async function searchUniversal(query: UniversalSearchQuery, profileId?: s
 		const allowed = hits.data.filter((hit) => {
 			const key = ratedKey(hit);
 			if (!key) return true;
-			return isRatingAllowedForKids(ratings.get(key.id), policy.ceiling, policy.includeUnrated);
+			return isRatingAllowed(ratings.get(key.id), policy);
 		});
 		const offset = (hits.page - 1) * hits.limit;
 		const totalPages = allowed.length > 0 ? Math.ceil(allowed.length / hits.limit) : 0;

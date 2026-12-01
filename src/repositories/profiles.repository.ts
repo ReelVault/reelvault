@@ -17,7 +17,7 @@ const profiles = defineTableAccess("profiles", {
 	primaryKeyColumn: "id",
 });
 
-/** The stored row: unlike the SDK DTO, `kids` is always present after the 1.4.0 migration. */
+/** The stored row: unlike the SDK DTO, `policyId` is always present (null when unrestricted). */
 export type ProfileRow = typeof schema.profiles.$inferSelect;
 
 /**
@@ -69,6 +69,11 @@ const overrides = {
 		return await readProfileCached(profileId);
 	},
 
+	/** Drops every cached profile: a restore or a fresh test database replaces the rows underneath. */
+	invalidateAllCached(): void {
+		profileCache.clear();
+	},
+
 	/** Drops any cached auth-context copy of the profile (call after direct mutations). */
 	invalidateCached(profileId: string): void {
 		profileCache.delete(profileId);
@@ -97,7 +102,7 @@ const overrides = {
 				name: body.name,
 				avatarUrl: body.avatarUrl,
 				pin: body.pin,
-				kids: body.kids ?? false,
+				policyId: body.policyId ?? null,
 			})
 			.returning();
 

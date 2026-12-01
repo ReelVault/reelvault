@@ -23,7 +23,7 @@ import { isNotNullish } from "@/utils/type.utils";
 
 import { invalidateProfileCaches } from "./cache-invalidation.cache";
 import { assertMetadataExists } from "./metadata-existence.utils";
-import { resolveProfilePolicy } from "./profile-policy.service";
+import { allowsAllContent, resolveProfilePolicy } from "./profile-policy.service";
 import { allowedMetadataIdsForProfile } from "./profile-rating.service";
 
 /** Hard cap for batch status checks (guards against giant query strings). */
@@ -49,7 +49,7 @@ class WatchlistService {
 			const readQuery = { ...pageQuery, ...watched, profileId };
 			const policy = await resolveProfilePolicy(profileId);
 
-			if (policy.ceiling === "unrestricted" && policy.includeUnrated) {
+			if (allowsAllContent(policy)) {
 				// Hydration returns full watchlist rows plus their metadata cards; a field
 				// projection would drop `profileId`/`updatedAt`, which the hydrated
 				// response schema requires — so `fields` is ignored in that mode.

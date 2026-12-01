@@ -22,7 +22,7 @@ import type {
 } from "@/repositories/metadata-filters.utils";
 import { searchGlobal as searchGlobalIndex } from "@/repositories/metadata-search.reader";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
-import { contentRatingPolicyForProfile } from "@/services/users/kids-content.service";
+import { contentRatingPolicyForProfile } from "@/services/users/content-rating.service";
 import { allowedMetadataIdsForProfile } from "@/services/users/profile-rating.service";
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { clamp } from "@/utils/math.utils";

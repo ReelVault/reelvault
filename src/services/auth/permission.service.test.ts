@@ -83,11 +83,11 @@ test("anonymous navigation offers no pages", () => {
 	});
 });
 
-test("a playback block hides playback pages even for an administrator", () => {
+test("a policy playback block hides only the player, even for an administrator", () => {
 	expect(getNavigation(getPermissions({ role: "admin" }), { blockPlayback: true, blockProfileCreation: false })).toEqual({
 		admin: ADMIN_PAGES,
-		user: ["watchlist"],
-		hidden: ["home", "library", "search", "history", "collections", "player", "settings", "my"],
+		user: USER_PAGES,
+		hidden: ["player"],
 		pluginPages: [],
 	});
 });

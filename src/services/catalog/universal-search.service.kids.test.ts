@@ -1,19 +1,17 @@
 // awaits: sequential-file — search reads the catalog rows and ratings written during setup
 import { afterEach, expect, test } from "bun:test";
-import { systemSettingsStore } from "@/config/system-settings.store";
-import { seedRatedTitles } from "../../../tests/helpers/kids-policy.fixture";
+import { clearPolicyState, seedRatedTitles } from "../../../tests/helpers/kids-policy.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { searchUniversal } from "./universal-search.service";
 
 const db = useTestDatabase();
 
 afterEach(() => {
-	systemSettingsStore.clearRuntimeValues();
+	clearPolicyState();
 });
 
 test("search hides an excluded title from a kids profile but leaves an adult page unchanged", async () => {
 	await seedRatedTitles(db.client());
-	systemSettingsStore.setRuntimeValue("profiles.kids.maxContentRating", "PG");
 	const query = { q: "matrix", page: 1, limit: 24 };
 
 	const kids = await searchUniversal(query, "profile-kids");
@@ -28,7 +26,6 @@ test("search hides an excluded title from a kids profile but leaves an adult pag
 
 test("asking for contentRating in fields cannot resurrect an excluded search hit", async () => {
 	await seedRatedTitles(db.client());
-	systemSettingsStore.setRuntimeValue("profiles.kids.maxContentRating", "PG");
 
 	const query = { q: "matrix", fields: "id,title,contentRating", limit: 24 };
 	const kids = await searchUniversal(query, "profile-kids");

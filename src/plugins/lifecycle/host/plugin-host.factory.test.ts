@@ -67,6 +67,12 @@ class ScopeSpy implements PluginScopeApi {
 		this.roomScopes.push(pluginId);
 	}
 
+	readonly policyRuleCleanups: Array<() => void> = [];
+
+	trackPolicyRule(unregister: () => void): void {
+		this.policyRuleCleanups.push(unregister);
+	}
+
 	registerNotificationChannelScope(channel: PluginNotificationChannel): void {
 		// Register into the real in-process registry so a test can observe delivery.
 		this.channelUnregisters.push(registerNotificationChannel("org.reelvault.hosted", channel));

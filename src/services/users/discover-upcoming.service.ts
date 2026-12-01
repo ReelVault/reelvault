@@ -1,12 +1,12 @@
 import { DAY } from "@/config/server/server.constants";
 import type { DiscoverCardRow } from "@/repositories/discover-card.reader";
 import { findUpcoming } from "@/repositories/discover-upcoming.reader";
-import { findCardContentRatings } from "@/repositories/metadata/kids-content.reader";
+import { findCardContentRatings } from "@/repositories/metadata/content-rating.reader";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { formatDateOnly, parseDateRangeBound } from "@/utils/time.utils";
-import { isRatingAllowedForKids } from "./kids-content.service";
-import { resolveProfilePolicy } from "./profile-policy.service";
+import { isRatingAllowed } from "./content-rating.service";
+import { allowsAllContent, resolveProfilePolicy } from "./profile-policy.service";
 
 export const UPCOMING_DEFAULT_DAYS = 30;
 export const UPCOMING_MAX_DAYS = 90;
@@ -59,7 +59,7 @@ export async function getUpcomingPage(query: UpcomingServiceQuery, signal?: Abor
 	const candidates = { from, to, libraryId: query.libraryId, type: query.type };
 
 	const policy = await resolveProfilePolicy(profileId);
-	if (policy.ceiling === "unrestricted" && policy.includeUnrated) {
+	if (allowsAllContent(policy)) {
 		// Unrestricted profiles keep the original single paged read.
 		return upcomingPage(findUpcoming({ ...candidates, page, limit }, signal), page, limit);
 	}
@@ -76,7 +76,7 @@ export async function getUpcomingPage(query: UpcomingServiceQuery, signal?: Abor
 	// Cards do not carry a rating, so resolve them in one batched read. Episode
 	// ids resolve to their parent show's rating in the reader.
 	const ratings = await findCardContentRatings(all);
-	const allowed = all.filter((card) => isRatingAllowedForKids(ratings.get(card.id), policy.ceiling, policy.includeUnrated));
+	const allowed = all.filter((card) => isRatingAllowed(ratings.get(card.id), policy));
 	const offset = (page - 1) * limit;
 
 	return upcomingPage({ items: allowed.slice(offset, offset + limit), total: allowed.length }, page, limit);

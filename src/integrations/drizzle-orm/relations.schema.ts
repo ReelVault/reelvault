@@ -243,8 +243,12 @@ function relationsGroupThree(r: RelationsHelpers) {
 		profilePreferenceOverrides: {
 			profile: r.one.profiles({ from: r.profilePreferenceOverrides.profileId, to: r.profiles.id }),
 		},
+		profilePolicies: {
+			profiles: r.many.profiles(),
+		},
 		profiles: {
 			user: r.one.users({ from: r.profiles.userId, to: r.users.id }),
+			policy: r.one.profilePolicies({ from: r.profiles.policyId, to: r.profilePolicies.id }),
 			notifications: r.many.notifications(),
 			watchlist: r.many.watchlist(),
 			userRatings: r.many.userRatings(),

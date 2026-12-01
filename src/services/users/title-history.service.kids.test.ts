@@ -6,7 +6,6 @@ import {
 	POLICY_PROFILE_IDS,
 	RESTRICTED_PROFILE_IDS,
 	setContentRating,
-	setKidsCeiling,
 } from "../../../tests/helpers/kids-policy.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { titleHistoryService } from "./title-history.service";
@@ -14,7 +13,6 @@ import { titleHistoryService } from "./title-history.service";
 const { client } = useTestDatabase();
 
 beforeEach(async () => {
-	setKidsCeiling();
 	await insertPolicyProfiles(client());
 	await setContentRating(client(), "movie-r", "R");
 

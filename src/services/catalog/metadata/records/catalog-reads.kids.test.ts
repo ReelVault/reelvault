@@ -2,12 +2,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
-import {
-	clearPolicyState,
-	insertPolicyProfiles,
-	RESTRICTED_PROFILE_IDS,
-	setKidsCeiling,
-} from "../../../../../tests/helpers/kids-policy.fixture";
+import { clearPolicyState, insertPolicyProfiles, RESTRICTED_PROFILE_IDS } from "../../../../../tests/helpers/kids-policy.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { getAll, getById, getFacets } from "./catalog-reads.reader";
 import { clearDefaultFacetCache } from "./facets.cache";
@@ -17,7 +12,6 @@ const db = useTestDatabase();
 beforeEach(async () => {
 	clearCountCache();
 	clearDefaultFacetCache();
-	setKidsCeiling();
 	const client = db.client();
 	await insertPolicyProfiles(client);
 	await client.insert(schema.metadata).values([

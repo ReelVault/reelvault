@@ -26,7 +26,7 @@ import {
 } from "@/services/auth/session-policy.service";
 import { revokeUserSession, revokeUserSessions } from "@/services/auth/session-revocation.service";
 import { toSessionView } from "@/services/auth/sessions.service";
-import { parseRatingCeiling } from "@/services/users/profile-policy.service";
+import { assertPolicyExists } from "@/services/users/profile-policy.service";
 import { hasEntry } from "@/utils/array.utils";
 import { hashProfilePin } from "@/utils/crypto.utils";
 import { assertExists, assertFound, assertPresent, DomainError } from "@/utils/domain.errors";
@@ -78,20 +78,12 @@ interface AdminUserProfileUpdate {
 	name?: string;
 	avatarUrl?: string | null | undefined;
 	pin?: string | null | undefined;
-	kids?: boolean | undefined;
-	ratingCeiling?: string | null | undefined;
-	blockPlayback?: boolean | undefined;
-	blockProfileCreation?: boolean | undefined;
+	policyId?: string | null | undefined;
 }
 
 interface AdminUserActionContext {
 	viewer?: ActionViewer | undefined;
 	isLastAdmin?: boolean | undefined;
-}
-
-/** An administrator must opt in explicitly to create a profile past a stored creation block. */
-export interface AdminCreateProfileOptions {
-	overrideCreationBlock?: boolean | undefined;
 }
 
 function viewerFromContext(context: AdminAuditContext | undefined): ActionViewer | undefined {
@@ -365,24 +357,16 @@ class AdminUsersService {
 		});
 	}
 
-	async createProfile(
-		userId: string,
-		body: AdminCreateUserProfile,
-		context?: AdminAuditContext,
-		options?: AdminCreateProfileOptions,
-	): Promise<AdminUserProfile> {
+	async createProfile(userId: string, body: AdminCreateUserProfile, context?: AdminAuditContext): Promise<AdminUserProfile> {
 		return await runSafely(this, "createProfile", async () => {
-			const [userExists, isNameTaken, ownedProfiles] = await Promise.all([
+			const [userExists, isNameTaken] = await Promise.all([
 				usersRepository.isExists({ primaryId: userId }),
 				profilesRepository.isNameTaken({ userId, name: body.name }),
-				profilesRepository.findByUserId(userId),
 			]);
 			assertExists(userExists, "User", userId);
-			const overrideCreationBlock = options?.overrideCreationBlock === true;
-			// The admin path obeys the same block as the self-service path. An
-			// explicit override is the only way past it, and it is always audited.
-			if (ownedProfiles.some((profile) => profile.blockProfileCreation) && !overrideCreationBlock)
-				throw new DomainError("forbidden", "This account cannot create more profiles", { code: "profile.creation_blocked" });
+			// A policy's creation block applies to a profile acting for itself; an
+			// administrator does not act from a profile, so it never applies here.
+			await assertPolicyExists(body.policyId);
 			if (isNameTaken) throw new DomainError("conflict", "Profile with the same name already exists", { code: "profile.name_conflict" });
 
 			let pin: string | undefined;
@@ -392,10 +376,7 @@ class AdminUsersService {
 
 			const profile = await profilesRepository.createAndRead(userId, {
 				name: body.name,
-				kids: body.kids ?? false,
-				ratingCeiling: parseRatingCeiling(body.ratingCeiling) ?? null,
-				blockPlayback: body.blockPlayback ?? false,
-				blockProfileCreation: body.blockProfileCreation ?? false,
+				policyId: body.policyId ?? null,
 				...(pin === undefined ? {} : { pin }),
 				...(body.avatarUrl ? { avatarUrl: body.avatarUrl } : {}),
 			});
@@ -405,8 +386,7 @@ class AdminUsersService {
 					action: "create",
 					resourceType: "profile",
 					resourceId: profile.id,
-					after: overrideCreationBlock ? { ...profile, creationBlockOverridden: true } : profile,
-					summary: overrideCreationBlock ? "Administrator overrode the profile creation block" : undefined,
+					after: profile,
 					context,
 				},
 				this.logger,
@@ -480,10 +460,8 @@ class AdminUsersService {
 				if (nameTaken) throw new DomainError("conflict", "Profile with the same name already exists", { code: "profile.name_conflict" });
 			}
 
-			const payload: AdminUserProfileUpdate = {
-				...body,
-				...(body.ratingCeiling === undefined ? {} : { ratingCeiling: parseRatingCeiling(body.ratingCeiling) }),
-			};
+			if (body.policyId !== undefined) await assertPolicyExists(body.policyId);
+			const payload: AdminUserProfileUpdate = { ...body };
 			if (body.pin !== undefined) {
 				if (body.pin) {
 					payload.pin = await hashProfilePin(body.pin);
@@ -576,10 +554,7 @@ function toAdminUserProfile(profile: NonNullable<Awaited<ReturnType<typeof profi
 		name: profile.name,
 		avatarUrl: profile.avatarUrl,
 		hasPin: Boolean(profile.pin),
-		kids: profile.kids,
-		ratingCeiling: profile.ratingCeiling,
-		blockPlayback: profile.blockPlayback,
-		blockProfileCreation: profile.blockProfileCreation,
+		policyId: profile.policyId,
 		createdAt: profile.createdAt.toISOString(),
 		updatedAt: profile.updatedAt.toISOString(),
 	};

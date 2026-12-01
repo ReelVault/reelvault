@@ -3,6 +3,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { profilePoliciesRepository } from "@/repositories/profile-policies.repository";
+import { profilesRepository } from "@/repositories/profiles.repository";
 import { removeTreeSync } from "@/utils/directory.utils";
 
 /**
@@ -29,6 +31,9 @@ export function useTestDatabase(): {
 		tempDir = mkdtempSync(join(tmpdir(), "rv-test-db-"));
 		factory = new DatabaseFactory(join(tempDir, "test.sqlite"));
 		factory.migrate();
+		// Policy and profile caches are process-wide; a fresh database must not see the previous test's rows.
+		profilePoliciesRepository.invalidate();
+		profilesRepository.invalidateAllCached();
 		spies = [
 			spyOn(databaseFactory, "getClient").mockImplementation((options) => current().getClient(options)),
 			spyOn(databaseFactory, "transaction").mockImplementation((callback, options) => current().transaction(callback, options)),

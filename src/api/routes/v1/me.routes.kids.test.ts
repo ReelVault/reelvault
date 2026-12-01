@@ -9,7 +9,7 @@ import { profilesRepository } from "@/repositories/profiles.repository";
 import { invalidateResponseBodies } from "@/utils/response-body.cache";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
-import { insertPlaybackProgress, insertProfiles, insertUsers } from "../../../../tests/helpers/rows.fixture";
+import { insertPlaybackProgress, insertProfilePolicies, insertProfiles, insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 
 const { meRoutes: routes } = await import("./me.routes");
@@ -33,14 +33,18 @@ async function read(profileId: string, query = ""): Promise<Array<{ metadata: { 
 
 beforeEach(async () => {
 	invalidateResponseBodies();
-	systemSettingsStore.setRuntimeValue("profiles.kids.maxContentRating", "PG");
 	for (const id of profileIds) profilesRepository.invalidateCached(id);
 	stubs.push(stubSignedInSession("user-1"));
 	await insertUsers(client(), { id: "user-1", name: "Viewer", email: "viewer@example.com", emailVerified: true });
+	await insertProfilePolicies(client(), {
+		id: "policy-pg",
+		name: "Up to PG",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": ["G", "PG"], "content.includeUnrated": false },
+	});
 	await insertProfiles(client(), [
-		{ id: "profile-kids", userId: "user-1", name: "Kids", kids: true },
-		{ id: "profile-adult", userId: "user-1", name: "Adult", kids: false },
-		{ id: "profile-capped", userId: "user-1", name: "Capped", kids: false, ratingCeiling: "PG" },
+		{ id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-pg" },
+		{ id: "profile-adult", userId: "user-1", name: "Adult" },
+		{ id: "profile-capped", userId: "user-1", name: "Capped", policyId: "policy-pg" },
 	]);
 	const fileR = await insertMovieMediaFile(client(), "/media/r.mkv", "movie-r");
 	const fileG = await insertMovieMediaFile(client(), "/media/g.mkv", "movie-g");

@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "0d8a7e6b-6761-47b8-9e43-889fbb162799",
+	"id": "498df4c4-92bb-4cb4-a985-3f6f180405ad",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -242,6 +242,10 @@
 		},
 		{
 			"name": "plugin_ui_overrides",
+			"entityType": "tables"
+		},
+		{
+			"name": "profile_policies",
 			"entityType": "tables"
 		},
 		{
@@ -4970,6 +4974,66 @@
 		},
 		{
 			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "id",
+			"entityType": "columns",
+			"table": "profile_policies"
+		},
+		{
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "name",
+			"entityType": "columns",
+			"table": "profile_policies"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "description",
+			"entityType": "columns",
+			"table": "profile_policies"
+		},
+		{
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "'{}'",
+			"generated": null,
+			"name": "rules",
+			"entityType": "columns",
+			"table": "profile_policies"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "created_at",
+			"entityType": "columns",
+			"table": "profile_policies"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "updated_at",
+			"entityType": "columns",
+			"table": "profile_policies"
+		},
+		{
+			"type": "text",
 			"notNull": true,
 			"autoincrement": false,
 			"default": null,
@@ -5129,42 +5193,12 @@
 			"table": "profiles"
 		},
 		{
-			"type": "integer",
-			"notNull": true,
-			"autoincrement": false,
-			"default": "false",
-			"generated": null,
-			"name": "kids",
-			"entityType": "columns",
-			"table": "profiles"
-		},
-		{
 			"type": "text",
 			"notNull": false,
 			"autoincrement": false,
 			"default": null,
 			"generated": null,
-			"name": "rating_ceiling",
-			"entityType": "columns",
-			"table": "profiles"
-		},
-		{
-			"type": "integer",
-			"notNull": true,
-			"autoincrement": false,
-			"default": "false",
-			"generated": null,
-			"name": "block_playback",
-			"entityType": "columns",
-			"table": "profiles"
-		},
-		{
-			"type": "integer",
-			"notNull": true,
-			"autoincrement": false,
-			"default": "false",
-			"generated": null,
-			"name": "block_profile_creation",
+			"name": "policy_id",
 			"entityType": "columns",
 			"table": "profiles"
 		},
@@ -7841,6 +7875,17 @@
 			"table": "profiles"
 		},
 		{
+			"columns": ["policy_id"],
+			"tableTo": "profile_policies",
+			"columnsTo": ["id"],
+			"onUpdate": "NO ACTION",
+			"onDelete": "SET NULL",
+			"nameExplicit": false,
+			"name": "fk_profiles_policy_id_profile_policies_id_fk",
+			"entityType": "fks",
+			"table": "profiles"
+		},
+		{
 			"columns": ["library_id"],
 			"tableTo": "libraries",
 			"columnsTo": ["id"],
@@ -8498,6 +8543,13 @@
 			"nameExplicit": false,
 			"name": "plugin_repositories_pk",
 			"table": "plugin_repositories",
+			"entityType": "pks"
+		},
+		{
+			"columns": ["id"],
+			"nameExplicit": false,
+			"name": "profile_policies_pk",
+			"table": "profile_policies",
 			"entityType": "pks"
 		},
 		{
@@ -11104,6 +11156,20 @@
 		{
 			"columns": [
 				{
+					"value": "name",
+					"isExpression": false
+				}
+			],
+			"isUnique": true,
+			"where": null,
+			"origin": "manual",
+			"name": "profile_policies_name_unique",
+			"entityType": "indexes",
+			"table": "profile_policies"
+		},
+		{
+			"columns": [
+				{
 					"value": "metadata_id",
 					"isExpression": false
 				}
@@ -11144,6 +11210,20 @@
 			"where": null,
 			"origin": "manual",
 			"name": "profiles_user_idx",
+			"entityType": "indexes",
+			"table": "profiles"
+		},
+		{
+			"columns": [
+				{
+					"value": "policy_id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "profiles_policy_idx",
 			"entityType": "indexes",
 			"table": "profiles"
 		},
@@ -12367,12 +12447,6 @@
 			"name": "plugin_blobs_size_check",
 			"entityType": "checks",
 			"table": "plugin_blobs"
-		},
-		{
-			"value": "\"rating_ceiling\" IS NULL OR \"rating_ceiling\" IN ('G', 'PG', 'PG-13', 'R', 'NC-17', 'TV-Y', 'TV-Y7', 'TV-G', 'TV-PG', 'TV-14', 'TV-MA', 'unrestricted')",
-			"name": "profiles_rating_ceiling_check",
-			"entityType": "checks",
-			"table": "profiles"
 		},
 		{
 			"value": "\"entity_type\" IN ('movie', 'tv_show', 'collection', 'company', 'genre', 'keyword', 'person', 'season', 'episode')",

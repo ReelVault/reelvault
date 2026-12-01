@@ -3,6 +3,7 @@ import {
 	CreateProfileSchema,
 	PaginatedResponseSchema,
 	ProfileFiltersSchema,
+	ProfilePolicyListSchema,
 	ProfilePreferenceDefaultsSchema,
 	ProfilePreferencesSchema,
 	ProfileSchema,
@@ -19,6 +20,7 @@ import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.mid
 import { commonModel, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { IdParams } from "@/api/schemas/route-params.schema";
 import { serverConfig } from "@/config/server/server.config";
+import { profilePoliciesService } from "@/services/admin/profile-policies.service";
 import { profilesService } from "@/services/users/profiles.service";
 import { getCookieDomainFromOrigin } from "@/utils/cookie-domain.utils";
 
@@ -52,14 +54,24 @@ export const profilesRoutes = new Elysia({
 			description: "Retrieve all profiles associated with the authenticated user account.",
 		},
 	})
-	.post("/", async ({ body, query, user }) => await profilesService.create(body, query, user?.id), {
-		body: "profile.create.body",
-		query: "fields.schema",
-		response: { ...ROUTE_ERRORS.VALIDATED, 201: "profile.schema" },
+	.get("/policies", async () => await profilePoliciesService.list(), {
+		response: { ...ROUTE_ERRORS.AUTH, 200: ProfilePolicyListSchema },
 		detail: {
-			description: "Create a new profile for the authenticated account.",
+			description: "List the profile policies an administrator defined, for assigning one to a profile of this account.",
 		},
 	})
+	.post(
+		"/",
+		async ({ body, query, user, profile }) => await profilesService.create(body, query, user?.id, { activeProfileId: profile?.id }),
+		{
+			body: "profile.create.body",
+			query: "fields.schema",
+			response: { ...ROUTE_ERRORS.VALIDATED, 201: "profile.schema" },
+			detail: {
+				description: "Create a new profile for the authenticated account.",
+			},
+		},
+	)
 	.get("/:id", async ({ params, query, user }) => await profilesService.getById(params.id, query, user?.id), {
 		params: IdParams,
 		query: "fields.schema",
@@ -68,19 +80,24 @@ export const profilesRoutes = new Elysia({
 			description: "Retrieve detailed information about a specific profile by its ID.",
 		},
 	})
-	.patch("/:id", async ({ params, body, query, user }) => await profilesService.update(params.id, body, query, user?.id), {
-		params: IdParams,
-		body: "profile.update.body",
-		query: "fields.schema",
-		response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "profile.schema" },
-		detail: {
-			description: "Modify an existing profile's settings or information.",
+	.patch(
+		"/:id",
+		async ({ params, body, query, user, profile }) =>
+			await profilesService.update(params.id, body, query, user?.id, { activeProfileId: profile?.id }),
+		{
+			params: IdParams,
+			body: "profile.update.body",
+			query: "fields.schema",
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "profile.schema" },
+			detail: {
+				description: "Modify an existing profile. A restricted active profile may change only its own name and avatar.",
+			},
 		},
-	})
+	)
 	.delete(
 		"/:id",
 		async ({ params, user, profile, cookie: { current_profile_id, profile_unlock } }) => {
-			const result = await profilesService.delete(params.id, user?.id);
+			const result = await profilesService.delete(params.id, user?.id, { activeProfileId: profile?.id });
 			// Deleting the profile this client is acting as must not leave its id (and PIN unlock proof)
 			// in cookies — every later request would otherwise resolve a profile that no longer exists.
 			if (profile?.id === params.id) {

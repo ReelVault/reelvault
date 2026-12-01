@@ -1,8 +1,7 @@
 // awaits: sequential-file — ranking reads the playback rows written during setup
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { seedRatedTitles } from "../../../tests/helpers/kids-policy.fixture";
+import { clearPolicyState, seedRatedTitles } from "../../../tests/helpers/kids-policy.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { discoverTop10Service } from "./discover-top10.service";
 
@@ -35,12 +34,10 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
-	systemSettingsStore.clearRuntimeValues();
+	clearPolicyState();
 });
 
 test("a kids profile sees only top-10 titles at or below the server rating ceiling", async () => {
-	systemSettingsStore.setRuntimeValue("profiles.kids.maxContentRating", "PG");
-
 	const kids = await discoverTop10Service.getTop10({ window: "week", limit: 10 }, NOW, "profile-kids");
 	const adult = await discoverTop10Service.getTop10({ window: "week", limit: 10 }, NOW, "profile-adult");
 
