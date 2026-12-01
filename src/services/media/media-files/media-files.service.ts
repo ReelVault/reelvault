@@ -1,4 +1,3 @@
-import { getAuditStatus, queueAudit } from "./audit.service";
 import { reassign } from "./maintenance/reassign.service";
 import { refresh, refreshAll, refreshMany, update } from "./maintenance/refresh.service";
 import { relocate, remove as removeForPlugin } from "./maintenance/relocate.service";
@@ -18,7 +17,7 @@ import { scan } from "./scan.service";
 
 /**
  * The media file use cases, grouped by concern in this folder: reads, markers,
- * maintenance (refresh, reassign, remove), the audit and the health scan.
+ * maintenance (refresh, reassign, remove) and the health scan.
  */
 export const mediaService = {
 	getAll,
@@ -39,8 +38,6 @@ export const mediaService = {
 	refreshAll,
 	scan,
 	reassign,
-	queueAudit,
-	getAuditStatus,
 	deleteMany,
 	delete: deleteOne,
 	/** Host-authorized move/rename and plugin delete, with library confinement. */

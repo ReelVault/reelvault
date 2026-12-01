@@ -110,14 +110,6 @@ export async function insertWorkerOperations(client: TestClient, values: Inserta
 	await client.insert(schema.workerOperations).values(rowsOf(values));
 }
 
-export async function updateWorkerOperation(
-	client: TestClient,
-	id: string,
-	changes: Partial<typeof schema.workerOperations.$inferInsert>,
-): Promise<void> {
-	await client.update(schema.workerOperations).set(changes).where(eq(schema.workerOperations.id, id));
-}
-
 export async function insertResourceMetrics(client: TestClient, values: Insertable<typeof schema.resourceMetrics>): Promise<void> {
 	await client.insert(schema.resourceMetrics).values(rowsOf(values));
 }

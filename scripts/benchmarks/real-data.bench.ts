@@ -340,7 +340,7 @@ const ROUTE_MATRIX: readonly MatrixEntry[] = [
 	["genre detail", "/v1/genres/{genreId}"],
 	["season detail", "/v1/seasons/{seasonId}"],
 	["episode detail", "/v1/episodes/{episodeId}"],
-	["library scan-findings", "/v1/libraries/{libraryId}/scan-findings"],
+	["curation findings", "/v1/admin/curation/findings?libraryId={libraryId}"],
 	// paged lists
 	["seasons page=2", "/v1/seasons?limit=24&page=2"],
 	["episodes page=2", "/v1/episodes?limit=24&page=2"],

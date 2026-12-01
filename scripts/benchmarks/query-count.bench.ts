@@ -39,7 +39,7 @@ const { adminAuditRepository } = await import("@/repositories/admin-audit.reposi
 const { playbackViewService } = await import("@/services/media/playback-view.service");
 const { SidecarMetadataStorageService } = await import("@/modules/metadata-sidecars/sidecar-metadata-storage.service");
 const { playbackProgressService } = await import("@/services/playback/playback-progress.service");
-const { librariesService } = await import("@/services/libraries/libraries.service");
+const { listFindings } = await import("@/services/admin/curation/curation.service");
 const { loadRelations } = await import("@/repositories/metadata-relations.repository");
 
 export const meta = { description: "Statement-count audit (queries per operation, targets gate --strict)" };
@@ -121,11 +121,10 @@ function repositoryOperationCases(): OperationCase[] {
 			run: () => genreRepository.findByIdForRead("genre-0"),
 		},
 		{
-			// The findings statement carries the library-existence flag in its
-			// counts row, so the not-found check needs no round trip.
-			name: "librariesService.getScanFindings (findings + existence flag)",
-			target: 1,
-			run: () => librariesService.getScanFindings(LIBRARY_ID),
+			// One page, its count, and the blocked paths of the one library on it.
+			name: "curation listFindings (one library)",
+			target: 3,
+			run: () => listFindings({ libraryId: LIBRARY_ID }),
 		},
 		{
 			name: "collectionRepository.findPage (24, cold count)",

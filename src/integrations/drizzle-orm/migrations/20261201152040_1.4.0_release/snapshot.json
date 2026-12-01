@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "18fadfb8-e6cf-41b4-ab1a-1243fd9422f2",
+	"id": "0d8a7e6b-6761-47b8-9e43-889fbb162799",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -5502,9 +5502,39 @@
 			"type": "text",
 			"notNull": true,
 			"autoincrement": false,
+			"default": "'scan'",
+			"generated": null,
+			"name": "source",
+			"entityType": "columns",
+			"table": "scan_findings"
+		},
+		{
+			"type": "text",
+			"notNull": true,
+			"autoincrement": false,
 			"default": null,
 			"generated": null,
 			"name": "reason",
+			"entityType": "columns",
+			"table": "scan_findings"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "media_file_id",
+			"entityType": "columns",
+			"table": "scan_findings"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "detail",
 			"entityType": "columns",
 			"table": "scan_findings"
 		},
@@ -7833,6 +7863,17 @@
 			"table": "scan_findings"
 		},
 		{
+			"columns": ["media_file_id"],
+			"tableTo": "media_files",
+			"columnsTo": ["id"],
+			"onUpdate": "NO ACTION",
+			"onDelete": "CASCADE",
+			"nameExplicit": false,
+			"name": "fk_scan_findings_media_file_id_media_files_id_fk",
+			"entityType": "fks",
+			"table": "scan_findings"
+		},
+		{
 			"columns": ["seasonId"],
 			"tableTo": "seasons",
 			"columnsTo": ["id"],
@@ -8194,7 +8235,7 @@
 			"table": "scan_blocked_paths"
 		},
 		{
-			"columns": ["library_id", "file_path"],
+			"columns": ["library_id", "file_path", "source"],
 			"nameExplicit": false,
 			"name": "scan_findings_pk",
 			"entityType": "pks",
@@ -11205,6 +11246,38 @@
 		{
 			"columns": [
 				{
+					"value": "media_file_id",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "scan_findings_media_file_idx",
+			"entityType": "indexes",
+			"table": "scan_findings"
+		},
+		{
+			"columns": [
+				{
+					"value": "source",
+					"isExpression": false
+				},
+				{
+					"value": "ignored_at",
+					"isExpression": false
+				}
+			],
+			"isUnique": false,
+			"where": null,
+			"origin": "manual",
+			"name": "scan_findings_source_idx",
+			"entityType": "indexes",
+			"table": "scan_findings"
+		},
+		{
+			"columns": [
+				{
 					"value": "library_id",
 					"isExpression": false
 				},
@@ -12308,7 +12381,13 @@
 			"table": "providers"
 		},
 		{
-			"value": "\"reason\" IN ('recognition_failed', 'type_mismatch', 'no_metadata_match', 'probe_failed')",
+			"value": "\"source\" IN ('scan', 'audit', 'decode')",
+			"name": "scan_findings_source_check",
+			"entityType": "checks",
+			"table": "scan_findings"
+		},
+		{
+			"value": "\"reason\" IN ('recognition_failed', 'type_mismatch', 'no_metadata_match', 'probe_failed', 'suspect_match', 'decode_errors')",
 			"name": "scan_findings_reason_check",
 			"entityType": "checks",
 			"table": "scan_findings"

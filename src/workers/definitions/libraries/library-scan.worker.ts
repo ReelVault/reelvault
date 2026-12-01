@@ -77,7 +77,7 @@ const defaultDependencies: LibraryScanTaskDependencies = {
 		scanFindingsRepository.pruneStale(libraryId, scannedFilePaths, scannedRoots),
 	filterBlockedPaths: (libraryId, filePaths) => scanBlockedPathsRepository.filterUnblocked(libraryId, filePaths),
 	updateScanProgress: (operationId, progress) => workerOperationRepository.writeScanProgress(operationId, progress),
-	countFailedFiles: (libraryId) => Promise.resolve(scanFindingsRepository.listWithCounts(libraryId).counts.active),
+	countFailedFiles: (libraryId) => scanFindingsRepository.countActiveScanFindings(libraryId),
 	now: () => Date.now(),
 };
 

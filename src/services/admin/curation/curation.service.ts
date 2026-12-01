@@ -1,11 +1,15 @@
+import { type CurationCandidatesResponse, type CurationFinding, type CurationSource, CurationSuspectSchema } from "@reelvault/sdk/common";
+import { Value } from "@sinclair/typebox/value";
 import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { parseFileName } from "@/modules/recognition/utils/recognition.utils";
+import { providerService } from "@/plugins/capabilities/provider.service";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { isBlockedPath, scanBlockedPathsRepository } from "@/repositories/scan-blocked-paths.repository";
-import { type CurationFindingItem, type CurationFindingsQuery, scanFindingsRepository } from "@/repositories/scan-findings.repository";
+import { type CurationFindingRow, type CurationFindingsQuery, scanFindingsRepository } from "@/repositories/scan-findings.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { getLibraryForScan } from "@/services/libraries/crud.service";
-import { DomainError, errorCodeOf } from "@/utils/domain.errors";
+import { assertFound, DomainError, errorCodeOf } from "@/utils/domain.errors";
 import { mapLibraryType } from "@/utils/media-metadata.utils";
 import { normalizePath } from "@/utils/path.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
@@ -22,6 +26,7 @@ function tooManyIds(count: number): DomainError {
 export interface CurationListQuery {
 	libraryId?: string | undefined;
 	status?: "active" | "ignored" | "all" | undefined;
+	source?: CurationFindingsQuery["source"] | undefined;
 	reason?: CurationFindingsQuery["reason"] | undefined;
 	q?: string | undefined;
 	blocked?: boolean | undefined;
@@ -44,15 +49,37 @@ export interface CurationAction {
 	dependencies?: Parameters<typeof curatedIngest>[0]["dependencies"] | undefined;
 }
 
+/** The stored `detail` is written by the audit and decode runs; a row whose payload no longer parses shows without it. */
+function parseDetail(detail: string | null): unknown {
+	if (detail === null) return null;
+	try {
+		return JSON.parse(detail);
+	} catch {
+		return null;
+	}
+}
+
+function toCurationFinding(row: CurationFindingRow): CurationFinding {
+	const { detail, ...finding } = row;
+	const payload = parseDetail(detail);
+
+	return {
+		...finding,
+		suspect: row.source === "audit" && Value.Check(CurationSuspectSchema, payload) ? payload : null,
+		decodeErrors: row.source === "decode" && typeof payload === "string" ? payload : null,
+	};
+}
+
 /** Curator findings page — server-side paging, filters and search, with the blocked flag per row. */
 export async function listFindings(
 	query: CurationListQuery,
-): Promise<{ page: number; limit: number; total: number; totalPages: number; hasMore: boolean; data: CurationFindingItem[] }> {
+): Promise<{ page: number; limit: number; total: number; totalPages: number; hasMore: boolean; data: CurationFinding[] }> {
 	return await runSafely(curatorLog, "listFindings", async () => {
 		const pagination = resolvePageParams(query, { defaultLimit: 50 });
 		const { data, total } = await scanFindingsRepository.findCurationPage({
 			libraryId: query.libraryId,
 			status: query.status,
+			source: query.source,
 			reason: query.reason,
 			q: query.q,
 			blocked: query.blocked,
@@ -60,7 +87,7 @@ export async function listFindings(
 			limit: pagination.limit,
 		});
 
-		return { ...buildAdminPagination({ total, ...pagination }), data };
+		return { ...buildAdminPagination({ total, ...pagination }), data: data.map((row) => toCurationFinding(row)) };
 	});
 }
 
@@ -157,5 +184,62 @@ export async function setBlockedPaths(
 		}
 
 		return { results: paths.map((path) => ({ id: path, ok: true })), changedPaths };
+	});
+}
+
+/** Ignores findings of one source until they are restored; each path reports whether it had a finding. */
+export async function setFindingsIgnored(
+	input: CurationAction & { source: CurationSource; filePaths: readonly string[]; ignored: boolean },
+): Promise<{ results: CurationItemResult[] }> {
+	return await runSafely(curatorLog, "setFindingsIgnored", async () => {
+		const filePaths = [...new Set(input.filePaths)];
+		if (filePaths.length > CURATION_BULK_LIMIT) {
+			throw tooManyIds(filePaths.length);
+		}
+
+		await getLibraryForScan(input.libraryId, { fields: "id" });
+		const updated = new Set(await scanFindingsRepository.setIgnored(input.libraryId, input.source, filePaths, input.ignored));
+		const results = filePaths.map((filePath) =>
+			updated.has(filePath) ? { id: filePath, ok: true } : { id: filePath, ok: false, code: "admin.curation.finding_not_found" },
+		);
+
+		recordAuditSafe(
+			{
+				action: "update",
+				resourceType: "curation_ignore",
+				resourceId: input.libraryId,
+				after: { source: input.source, ignored: input.ignored, paths: [...updated] },
+				context: input.context,
+			},
+			curatorLog.logger,
+		);
+
+		return { results };
+	});
+}
+
+/** Searches the providers for the title parsed from a scan finding's file name. Runs on request only; only `no_metadata_match` findings are searched. */
+export async function getFindingCandidates(libraryId: string, filePath: string): Promise<CurationCandidatesResponse> {
+	return await runSafely(curatorLog, "getFindingCandidates", async () => {
+		const [library, finding] = await Promise.all([
+			getLibraryForScan(libraryId, { fields: "id,type" }),
+			scanFindingsRepository.findByPath(libraryId, filePath),
+		]);
+		assertFound(finding, "Scan finding", filePath);
+
+		const identity = parseFileName(finding.fileName);
+		const searchTitle = identity?.title ?? null;
+		const searchYear = identity?.year ?? null;
+		if (finding.reason !== "no_metadata_match" || searchTitle === null) {
+			return { searchTitle, searchYear, candidates: [] };
+		}
+
+		const candidates = await providerService.search({
+			type: mapLibraryType(library.type),
+			title: searchTitle,
+			...(searchYear === null ? {} : { year: searchYear }),
+		});
+
+		return { searchTitle, searchYear, candidates };
 	});
 }

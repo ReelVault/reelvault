@@ -79,40 +79,23 @@ describe("scanFindingsRepository", () => {
 		]);
 	});
 
-	test("list filters by status", async () => {
+	test("a rescan keeps a finding ignored, and restoring it returns it to the active count", async () => {
 		const repository = createRepository();
 		await repository.upsert({ libraryId: "lib-1", filePath: "/media/a.mkv", fileName: "a.mkv", reason: "type_mismatch" });
-		await repository.upsert({ libraryId: "lib-1", filePath: "/media/b.mkv", fileName: "b.mkv", reason: "no_metadata_match" });
-		await repository.setIgnored("lib-1", "/media/b.mkv", true);
-
-		expect(await repository.list("lib-1", "active")).toEqual([{ filePath: "/media/a.mkv", fileName: "a.mkv", reason: "type_mismatch" }]);
-		expect(await repository.list("lib-1", "ignored")).toEqual([
-			{ filePath: "/media/b.mkv", fileName: "b.mkv", reason: "no_metadata_match" },
-		]);
-		expect(await repository.list("lib-1")).toHaveLength(2);
-	});
-
-	test("a rescan keeps a finding ignored, and restoring it returns it to the active list", async () => {
-		const repository = createRepository();
-		await repository.upsert({ libraryId: "lib-1", filePath: "/media/a.mkv", fileName: "a.mkv", reason: "type_mismatch" });
-		expect(await repository.setIgnored("lib-1", "/media/a.mkv", true)).toBe(true);
-
+		await repository.upsert({ libraryId: "lib-1", filePath: "/media/b.mkv", fileName: "b.mkv", reason: "type_mismatch" });
+		expect(await repository.setIgnored("lib-1", "scan", ["/media/a.mkv"], true)).toEqual(["/media/a.mkv"]);
 		await repository.upsert({ libraryId: "lib-1", filePath: "/media/a.mkv", fileName: "a.mkv", reason: "no_metadata_match" });
 
-		expect(await repository.list("lib-1", "active")).toEqual([]);
-		expect(await repository.list("lib-1", "ignored")).toEqual([
-			{ filePath: "/media/a.mkv", fileName: "a.mkv", reason: "no_metadata_match" },
-		]);
+		expect(await repository.countActiveScanFindings("lib-1")).toBe(1);
 
-		expect(await repository.setIgnored("lib-1", "/media/a.mkv", false)).toBe(true);
-		expect(await repository.list("lib-1", "active")).toHaveLength(1);
-		expect(await repository.list("lib-1", "ignored")).toEqual([]);
+		await repository.setIgnored("lib-1", "scan", ["/media/a.mkv"], false);
+		expect(await repository.countActiveScanFindings("lib-1")).toBe(2);
 	});
 
 	test("setIgnored and findByPath report a missing finding", async () => {
 		const repository = createRepository();
 
-		expect(await repository.setIgnored("lib-1", "/media/missing.mkv", true)).toBe(false);
+		expect(await repository.setIgnored("lib-1", "scan", ["/media/missing.mkv"], true)).toEqual([]);
 		expect(await repository.findByPath("lib-1", "/media/missing.mkv")).toBeNull();
 
 		await repository.upsert({ libraryId: "lib-1", filePath: "/media/a.mkv", fileName: "a.mkv", reason: "probe_failed" });
@@ -126,49 +109,60 @@ describe("scanFindingsRepository", () => {
 	test("pruneStale also drops an ignored finding whose file is gone", async () => {
 		const repository = createRepository();
 		await repository.upsert({ libraryId: "lib-1", filePath: "/media/a.mkv", fileName: "a.mkv", reason: "type_mismatch" });
-		await repository.setIgnored("lib-1", "/media/a.mkv", true);
+		await repository.setIgnored("lib-1", "scan", ["/media/a.mkv"], true);
 
 		await repository.pruneStale("lib-1", [], ["/media"]);
 
-		expect(repository.listWithCounts("lib-1").counts).toEqual({ active: 0, ignored: 0 });
+		expect(await repository.list("lib-1")).toEqual([]);
 	});
 });
 
-describe("scanFindingsRepository.listWithCounts", () => {
-	test("returns the filtered findings with both status counts", async () => {
-		const repository = createRepository();
-		await repository.upsert({ libraryId: "lib-1", filePath: "/media/a.mkv", fileName: "a.mkv", reason: "type_mismatch" });
-		await repository.upsert({ libraryId: "lib-1", filePath: "/media/b.mkv", fileName: "b.mkv", reason: "no_metadata_match" });
-		await repository.setIgnored("lib-1", "/media/b.mkv", true);
-
-		expect(repository.listWithCounts("lib-1", "active")).toEqual({
-			items: [{ filePath: "/media/a.mkv", fileName: "a.mkv", reason: "type_mismatch" }],
-			counts: { active: 1, ignored: 1 },
-			libraryExists: true,
-		});
-		expect(repository.listWithCounts("lib-1", "ignored")).toEqual({
-			items: [{ filePath: "/media/b.mkv", fileName: "b.mkv", reason: "no_metadata_match" }],
-			counts: { active: 1, ignored: 1 },
-			libraryExists: true,
-		});
-		expect(repository.listWithCounts("lib-1")).toEqual({
-			items: [
-				{ filePath: "/media/a.mkv", fileName: "a.mkv", reason: "type_mismatch" },
-				{ filePath: "/media/b.mkv", fileName: "b.mkv", reason: "no_metadata_match" },
-			],
-			counts: { active: 1, ignored: 1 },
-			libraryExists: true,
-		});
-		expect(repository.listWithCounts("lib-2").counts).toEqual({ active: 0, ignored: 0 });
+describe("scanFindingsRepository audit and decode findings", () => {
+	const decodeFinding = (libraryId: string, filePath: string, detail: string) => ({
+		libraryId,
+		filePath,
+		fileName: filePath.slice(filePath.lastIndexOf("/") + 1),
+		reason: "decode_errors" as const,
+		mediaFileId: null,
+		detail,
 	});
 
-	test("reports a missing library row in the counts row", () => {
+	test("a later run updates the finding and keeps an administrator's ignore", async () => {
 		const repository = createRepository();
+		await repository.upsertDerived("decode", [decodeFinding("lib-1", "/media/a.mkv", '"first"')]);
+		await repository.setIgnored("lib-1", "decode", ["/media/a.mkv"], true);
 
-		expect(repository.listWithCounts("lib-missing")).toEqual({
-			items: [],
-			counts: { active: 0, ignored: 0 },
-			libraryExists: false,
-		});
+		await repository.upsertDerived("decode", [decodeFinding("lib-1", "/media/a.mkv", '"second"')]);
+
+		const page = await repository.findCurationPage({ source: "decode", status: "ignored", page: 1, limit: 10 });
+		expect(page.data.map((row) => ({ filePath: row.filePath, detail: row.detail, status: row.status }))).toEqual([
+			{ filePath: "/media/a.mkv", detail: '"second"', status: "ignored" },
+		]);
+	});
+
+	test("ingesting a file drops its scan finding and keeps its decode finding", async () => {
+		const repository = createRepository();
+		await repository.upsert({ libraryId: "lib-1", filePath: "/media/a.mkv", fileName: "a.mkv", reason: "probe_failed" });
+		await repository.upsertDerived("decode", [decodeFinding("lib-1", "/media/a.mkv", '"broken"')]);
+
+		await repository.remove("lib-1", "/media/a.mkv");
+
+		const page = await repository.findCurationPage({ page: 1, limit: 10 });
+		expect(page.data.map((row) => `${row.source}:${row.filePath}`)).toEqual(["decode:/media/a.mkv"]);
+	});
+
+	test("removeUnseen drops only the run's libraries' findings written before the run started", async () => {
+		const repository = createRepository();
+		await repository.upsertDerived("decode", [
+			decodeFinding("lib-1", "/media/a.mkv", '"old"'),
+			decodeFinding("lib-2", "/media2/b.mkv", '"old"'),
+		]);
+
+		await repository.removeUnseen("decode", new Date(Date.now() - 60_000), ["lib-1"]);
+		expect((await repository.findCurationPage({ page: 1, limit: 10 })).total).toBe(2);
+
+		await repository.removeUnseen("decode", new Date(Date.now() + 60_000), ["lib-1"]);
+		const page = await repository.findCurationPage({ page: 1, limit: 10 });
+		expect(page.data.map((row) => row.filePath)).toEqual(["/media2/b.mkv"]);
 	});
 });

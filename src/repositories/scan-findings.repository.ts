@@ -1,6 +1,5 @@
-import type { ScanFindingStatus } from "@reelvault/sdk/common";
-import { and, eq, inArray, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
-import type { ScanFindingReason } from "@/integrations/drizzle-orm/constants/scan-findings.constants";
+import { and, eq, inArray, isNotNull, isNull, lt, type SQL, sql } from "drizzle-orm";
+import type { ScanFindingReason, ScanFindingSource } from "@/integrations/drizzle-orm/constants/scan-findings.constants";
 import { type DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -24,9 +23,20 @@ export interface ScanFindingItem {
 	reason: ScanFindingReason;
 }
 
+/** An `audit` or `decode` finding; `detail` is the source's JSON payload, stored as written. */
+export interface DerivedFindingInput {
+	libraryId: string;
+	filePath: string;
+	fileName: string;
+	reason: ScanFindingReason;
+	mediaFileId: string | null;
+	detail: string;
+}
+
 export interface CurationFindingsQuery {
 	libraryId?: string | undefined;
 	status?: "active" | "ignored" | "all" | undefined;
+	source?: ScanFindingSource | undefined;
 	reason?: ScanFindingReason | undefined;
 	q?: string | undefined;
 	blocked?: boolean | undefined;
@@ -34,11 +44,16 @@ export interface CurationFindingsQuery {
 	limit: number;
 }
 
-export interface CurationFindingItem extends ScanFindingItem {
+export interface CurationFindingRow extends ScanFindingItem {
 	libraryId: string;
+	source: ScanFindingSource;
 	status: "active" | "ignored";
 	blocked: boolean;
+	mediaFileId: string | null;
+	detail: string | null;
 }
+
+const SCAN_SOURCE: ScanFindingSource = "scan";
 
 export class ScanFindingsRepository {
 	readonly table = schema.scanFindings;
@@ -66,97 +81,111 @@ export class ScanFindingsRepository {
 					libraryId: input.libraryId,
 					filePath: input.filePath,
 					fileName: input.fileName,
+					source: SCAN_SOURCE,
 					reason: input.reason,
 				},
-				target: [scanFindingsAccess.table.libraryId, scanFindingsAccess.table.filePath],
+				target: [scanFindingsAccess.table.libraryId, scanFindingsAccess.table.filePath, scanFindingsAccess.table.source],
 				set: { fileName: input.fileName, reason: input.reason, updatedAt: new Date() },
 				tx: activeTx,
 			});
 		}, tx);
 	}
 
+	/** Drops the scan finding of a path once the file was ingested; audit and decode findings stay. */
 	async remove(libraryId: string, filePath: string, tx?: DatabaseTransaction): Promise<void> {
 		await this.write(async (activeTx) => {
 			await this.database
 				.getClient({ tx: activeTx })
 				.delete(this.table)
-				.where(and(eq(this.table.libraryId, libraryId), eq(this.table.filePath, filePath)));
+				.where(and(eq(this.table.libraryId, libraryId), eq(this.table.filePath, filePath), eq(this.table.source, SCAN_SOURCE)));
 		}, tx);
 	}
 
-	/** Bulk delete chunked to SQLite's bound-variable limit (one statement per chunk). */
+	/** Bulk delete of scan findings, chunked to SQLite's bound-variable limit (one statement per chunk). */
 	async removeMany(libraryId: string, filePaths: readonly string[], tx?: DatabaseTransaction): Promise<void> {
 		await this.write(async (activeTx) => {
 			await forEachChunked(filePaths, async (chunk) => {
 				await this.database
 					.getClient({ tx: activeTx })
 					.delete(this.table)
-					.where(and(eq(this.table.libraryId, libraryId), inArray(this.table.filePath, chunk)));
+					.where(and(eq(this.table.libraryId, libraryId), eq(this.table.source, SCAN_SOURCE), inArray(this.table.filePath, chunk)));
 			});
 		}, tx);
 	}
 
-	/** Findings of one status; with no status, every finding (pruning needs both). */
-	async list(libraryId: string, status?: ScanFindingStatus, tx?: DatabaseTransaction): Promise<ScanFindingItem[]> {
-		const conditions = [eq(this.table.libraryId, libraryId)];
-		if (status) conditions.push(status === "ignored" ? isNotNull(this.table.ignoredAt) : isNull(this.table.ignoredAt));
-
+	/** Every scan finding of a library, whatever its status (pruning needs both). */
+	async list(libraryId: string, tx?: DatabaseTransaction): Promise<ScanFindingItem[]> {
 		return await this.database
 			.getClient({ tx })
 			.select({ filePath: this.table.filePath, fileName: this.table.fileName, reason: this.table.reason })
 			.from(this.table)
-			.where(and(...conditions))
+			.where(and(eq(this.table.libraryId, libraryId), eq(this.table.source, SCAN_SOURCE)))
 			.orderBy(this.table.filePath);
 	}
 
+	/** Active scan findings of a library: the files its scans could not ingest. */
+	async countActiveScanFindings(libraryId: string): Promise<number> {
+		return await this.database
+			.getClient()
+			.$count(this.table, and(eq(this.table.libraryId, libraryId), eq(this.table.source, SCAN_SOURCE), isNull(this.table.ignoredAt)));
+	}
+
 	/**
-	 * Findings of one status plus the active/ignored counts for the status tabs
-	 * in ONE statement: the data rows UNION a single counts row (an empty path
-	 * marks it). The counts row also carries whether the library row exists, so
-	 * the caller's not-found check costs no extra round trip (with warm caches
-	 * the check bought nothing at all).
+	 * Writes audit or decode findings. A row that already exists keeps its `ignoredAt`, so an
+	 * ignored finding stays ignored when a later run finds it again; `updatedAt` marks it as
+	 * seen by this run for `removeUnseen`.
 	 */
-	listWithCounts(
-		libraryId: string,
-		status?: ScanFindingStatus,
-	): { items: ScanFindingItem[]; counts: { active: number; ignored: number }; libraryExists: boolean } {
-		let statusCondition = sql``;
-		if (status === "ignored") statusCondition = sql`AND ignored_at IS NOT NULL`;
-		else if (status === "active") statusCondition = sql`AND ignored_at IS NULL`;
-		const rows = this.database.getClient().all<{
-			filePath: string;
-			fileName: string;
-			reason: ScanFindingReason;
-			activeCount: number | null;
-			ignoredCount: number | null;
-			libraryExists: number | null;
-		}>(sql`
-			SELECT file_path AS filePath, file_name AS fileName, reason AS reason, NULL AS activeCount, NULL AS ignoredCount, NULL AS libraryExists
-			FROM scan_findings
-			WHERE library_id = ${libraryId} ${statusCondition}
-			UNION ALL
-			SELECT '', '', '', coalesce(sum(CASE WHEN ignored_at IS NULL THEN 1 ELSE 0 END), 0), coalesce(sum(CASE WHEN ignored_at IS NOT NULL THEN 1 ELSE 0 END), 0), (SELECT count(*) FROM libraries WHERE id = ${libraryId})
-			FROM scan_findings
-			WHERE library_id = ${libraryId}
-			ORDER BY filePath
-		`);
+	async upsertDerived(source: Exclude<ScanFindingSource, "scan">, findings: readonly DerivedFindingInput[]): Promise<void> {
+		if (findings.length === 0) return;
+		const now = new Date();
 
-		const items: ScanFindingItem[] = [];
-		let active = 0;
-		let ignored = 0;
-		let libraryExists = false;
-		for (const row of rows) {
-			if (row.filePath.length === 0) {
-				active = row.activeCount ?? 0;
-				ignored = row.ignoredCount ?? 0;
-				libraryExists = row.libraryExists === 1;
-				continue;
-			}
+		await this.write(async () => {
+			await forEachChunked(findings, async (chunk) => {
+				await this.database
+					.getClient()
+					.insert(this.table)
+					.values(chunk.map((finding) => ({ ...finding, source, createdAt: now, updatedAt: now })))
+					.onConflictDoUpdate({
+						target: [this.table.libraryId, this.table.filePath, this.table.source],
+						set: {
+							fileName: sql`excluded.file_name`,
+							reason: sql`excluded.reason`,
+							mediaFileId: sql`excluded.media_file_id`,
+							detail: sql`excluded.detail`,
+							updatedAt: now,
+						},
+					});
+			});
+		});
+	}
 
-			items.push({ filePath: row.filePath, fileName: row.fileName, reason: row.reason });
-		}
+	/** Drops the findings of one source about media files a run checked and found clean. */
+	async removeForMediaFiles(source: Exclude<ScanFindingSource, "scan">, mediaFileIds: readonly string[]): Promise<void> {
+		await this.write(async () => {
+			await forEachChunked(mediaFileIds, async (chunk) => {
+				await this.database
+					.getClient()
+					.delete(this.table)
+					.where(and(eq(this.table.source, source), inArray(this.table.mediaFileId, chunk)));
+			});
+		});
+	}
 
-		return { items, counts: { active, ignored }, libraryExists };
+	/**
+	 * After a complete run: drops the findings of one source the run did not write again, so a
+	 * file that is clean now (or was never reached again) leaves the queue. `libraryIds` limits
+	 * the sweep to the libraries the run covered; omitted, it covers every library.
+	 */
+	async removeUnseen(source: Exclude<ScanFindingSource, "scan">, runStartedAt: Date, libraryIds?: readonly string[]): Promise<void> {
+		const conditions = [eq(this.table.source, source), lt(this.table.updatedAt, runStartedAt)];
+		if (libraryIds) conditions.push(inArray(this.table.libraryId, [...libraryIds]));
+
+		await this.write(async () => {
+			await this.database
+				.getClient()
+				.delete(this.table)
+				.where(and(...conditions));
+		});
 	}
 
 	/**
@@ -164,9 +193,10 @@ export class ScanFindingsRepository {
 	 * substring search over the path and name. `blocked` is a correlated probe
 	 * on the blocked-path table, so filtering never loads the whole block list.
 	 */
-	async findCurationPage(query: CurationFindingsQuery): Promise<{ data: CurationFindingItem[]; total: number }> {
+	async findCurationPage(query: CurationFindingsQuery): Promise<{ data: CurationFindingRow[]; total: number }> {
 		const conditions: SQL[] = [];
 		if (query.libraryId) conditions.push(eq(this.table.libraryId, query.libraryId));
+		if (query.source) conditions.push(eq(this.table.source, query.source));
 		if (query.status === "active") conditions.push(isNull(this.table.ignoredAt));
 		else if (query.status === "ignored") conditions.push(isNotNull(this.table.ignoredAt));
 		if (query.reason) conditions.push(eq(this.table.reason, query.reason));
@@ -188,12 +218,15 @@ export class ScanFindingsRepository {
 					libraryId: this.table.libraryId,
 					filePath: this.table.filePath,
 					fileName: this.table.fileName,
+					source: this.table.source,
 					reason: this.table.reason,
+					mediaFileId: this.table.mediaFileId,
+					detail: this.table.detail,
 					ignored: this.table.ignoredAt,
 				})
 				.from(this.table)
 				.where(where)
-				.orderBy(this.table.libraryId, this.table.filePath)
+				.orderBy(this.table.libraryId, this.table.filePath, this.table.source)
 				.limit(query.limit)
 				.offset((query.page - 1) * query.limit),
 			client.$count(this.table, where),
@@ -211,39 +244,42 @@ export class ScanFindingsRepository {
 				libraryId: row.libraryId,
 				filePath: row.filePath,
 				fileName: row.fileName,
+				source: row.source,
 				reason: row.reason,
 				status: row.ignored === null ? "active" : "ignored",
 				blocked: isBlockedPath(row.filePath, blockedByLibrary.get(row.libraryId) ?? []),
+				mediaFileId: row.mediaFileId,
+				detail: row.detail,
 			})),
 			total,
 		};
 	}
 
+	/** The scan finding of a path: the file a curator can match or import. */
 	async findByPath(libraryId: string, filePath: string): Promise<ScanFindingItem | null> {
 		const [finding] = await this.database
 			.getClient()
 			.select({ filePath: this.table.filePath, fileName: this.table.fileName, reason: this.table.reason })
 			.from(this.table)
-			.where(and(eq(this.table.libraryId, libraryId), eq(this.table.filePath, filePath)))
+			.where(and(eq(this.table.libraryId, libraryId), eq(this.table.filePath, filePath), eq(this.table.source, SCAN_SOURCE)))
 			.limit(1);
 
 		return finding ?? null;
 	}
 
-	/** Ignores a finding, or restores it when `ignored` is false. Resolves false when no finding has that path. */
-	async setIgnored(libraryId: string, filePath: string, ignored: boolean, tx?: DatabaseTransaction): Promise<boolean> {
+	/** Ignores findings of one source, or restores them when `ignored` is false. Resolves the paths that had a finding. */
+	async setIgnored(libraryId: string, source: ScanFindingSource, filePaths: readonly string[], ignored: boolean): Promise<string[]> {
 		const updated = await this.write(
-			async (activeTx) =>
+			async () =>
 				await this.database
-					.getClient({ tx: activeTx })
+					.getClient()
 					.update(this.table)
 					.set({ ignoredAt: ignored ? new Date() : null })
-					.where(and(eq(this.table.libraryId, libraryId), eq(this.table.filePath, filePath)))
+					.where(and(eq(this.table.libraryId, libraryId), eq(this.table.source, source), inArray(this.table.filePath, [...filePaths])))
 					.returning({ filePath: this.table.filePath }),
-			tx,
 		);
 
-		return updated.length > 0;
+		return updated.map((row) => row.filePath);
 	}
 
 	/**

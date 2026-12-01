@@ -6,7 +6,6 @@ import {
 	CreateMediaFileSchema,
 	MarkerImportResultSchema,
 	MediaChapterSchema,
-	MediaFileAuditStatusSchema,
 	MediaFileFiltersSchema,
 	MediaFileSortingSchema,
 	MediaMarkerFiltersSchema,
@@ -25,14 +24,13 @@ import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
 import { BinaryResponseSchema, ClampedNumeric, commonModel, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { MediaFileWithTechnicalStreamsSchema } from "@/api/schemas/media-file-technical.schema";
-import { MediaFileArtifactParams, MediaFileIdParams, OperationIdParams } from "@/api/schemas/route-params.schema";
+import { MediaFileArtifactParams, MediaFileIdParams } from "@/api/schemas/route-params.schema";
 import { assertRouteMediaAccess } from "@/api/utils/access-context.utils";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { mediaService } from "@/services/media/media-files/media-files.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
-import { DomainError } from "@/utils/domain.errors";
 
 export const mediaFilesRoutes = new Elysia({
 	prefix: "/media-files",
@@ -47,39 +45,8 @@ export const mediaFilesRoutes = new Elysia({
 		"media-files.create.body": CreateMediaFileSchema,
 		"media-files.update.body": UpdateMediaFileSchema,
 		"media-files.reassign.body": ReassignMediaFileSchema,
-		"media-files.audit.status": MediaFileAuditStatusSchema,
 	})
 	.guard({ auth: true })
-	.get(
-		"/audit",
-		async ({ status, user, request }) => {
-			// State-changing GET: browsers send this header cross-site, so refuse it
-			// instead of letting a link/navigation queue a server-wide sweep.
-			if (request.headers.get("sec-fetch-site") === "cross-site") {
-				throw new DomainError("forbidden", "Cross-site requests cannot queue the media audit", { code: "media.audit_cross_site" });
-			}
-
-			return status(202, await mediaService.queueAudit(actorContext({ user, request })));
-		},
-		{
-			adminOnly: true,
-			rateLimit: routeLimit("media-files-audit", 10),
-			deduplicate: {},
-			response: { ...ROUTE_ERRORS.ADMIN, 202: OperationQueuedResponseSchema },
-			detail: {
-				description:
-					"Queue a full media-file audit (metadata mismatches, sequel errors, year discrepancies). Returns 202; poll GET /media-files/audit/:operationId for the report.",
-			},
-		},
-	)
-	.get("/audit/:operationId", async ({ params }) => await mediaService.getAuditStatus(params.operationId), {
-		adminOnly: true,
-		params: OperationIdParams,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: "media-files.audit.status" },
-		detail: {
-			description: "Poll a queued media-file audit operation; `result` is populated once it completes.",
-		},
-	})
 	.get("/", async ({ query }) => await mediaService.getAll(query), {
 		query: listQuerySchema({ filters: MediaFileFiltersSchema, sorting: MediaFileSortingSchema }),
 		response: { ...ROUTE_ERRORS.AUTH, 200: "media-files.paginated.schema" },

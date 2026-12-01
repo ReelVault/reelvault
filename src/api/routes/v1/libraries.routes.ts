@@ -1,8 +1,6 @@
 import {
 	CreateLibrarySchema,
 	LibraryDetailSchema,
-	LibraryErrorsCheckRequestSchema,
-	LibraryErrorsCheckStatusSchema,
 	LibraryFiltersSchema,
 	LibraryHealthResponseSchema,
 	LibraryScanAllResponseSchema,
@@ -12,21 +10,15 @@ import {
 	OperationQueuedResponseSchema,
 	PaginatedResponseSchema,
 	ProjectedResponseSchema,
-	ScanFindingCandidatesResponseSchema,
-	ScanFindingIgnoredResponseSchema,
-	ScanFindingStatusSchema,
-	ScanFindingsResponseSchema,
 	UpdateLibrarySchema,
-	UpdateScanFindingSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
-import { LIBRARY_REFRESH_WINDOW_MS } from "@/api/api.constants";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
 import { commonModel, FieldsSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { LibraryScanProgressWithCountersResponseSchema } from "@/api/schemas/library-scan.schema";
-import { LibraryIdParams, LibraryPathParams, OperationIdParams } from "@/api/schemas/route-params.schema";
+import { LibraryIdParams, LibraryPathParams } from "@/api/schemas/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { sidecarAssetsService } from "@/modules/metadata-sidecars/sidecar-assets.service";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
@@ -45,24 +37,8 @@ export const librariesRoutes = new Elysia({
 		"libraries.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(LibraryWithRelationsSchema)),
 		"libraries.create.body": CreateLibrarySchema,
 		"libraries.update.body": UpdateLibrarySchema,
-		"libraries.checkErrors.body": LibraryErrorsCheckRequestSchema,
-		"libraries.scanFinding.update.body": UpdateScanFindingSchema,
 	})
 	.guard({ auth: true })
-	.post(
-		"/check-errors",
-		async ({ body, status, user, request }) =>
-			status(202, await librariesService.checkErrors(body.libraryPaths, actorContext({ user, request }))),
-		{
-			adminOnly: true,
-			rateLimit: routeLimit("library-errors-check", 1, LIBRARY_REFRESH_WINDOW_MS),
-			body: "libraries.checkErrors.body",
-			response: { ...ROUTE_ERRORS.ADMIN, 202: OperationQueuedResponseSchema },
-			detail: {
-				description: "Queue an FFmpeg decode-error check for the supplied library paths.",
-			},
-		},
-	)
 	.get("/scan-progress", async () => await librariesService.getScanProgress(), {
 		adminOnly: true,
 		rateLimit: routeLimit("library-scan-progress", 120),
@@ -79,15 +55,6 @@ export const librariesRoutes = new Elysia({
 		detail: {
 			description:
 				"Each library's paths as they are now: whether the path exists on disk, whether the filesystem watcher covers it, and when the library was last scanned.",
-		},
-	})
-	.get("/check-errors/:operationId", async ({ params }) => await librariesService.getErrorsCheckStatus(params.operationId), {
-		adminOnly: true,
-		rateLimit: routeLimit("library-errors-check-status", 120),
-		params: OperationIdParams,
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: LibraryErrorsCheckStatusSchema },
-		detail: {
-			description: "Status of a check queued by POST /libraries/check-errors. The result is set once the check has completed.",
 		},
 	})
 	.get("/", async ({ query }) => await librariesService.getAll(query), {
@@ -161,48 +128,6 @@ export const librariesRoutes = new Elysia({
 		},
 		detail: { description: "List ignored local sidecar assets inside configured library roots." },
 	})
-	.get("/:libraryId/scan-findings", async ({ params, query }) => await librariesService.getScanFindings(params.libraryId, query.status), {
-		adminOnly: true,
-		rateLimit: routeLimit("library-scan-findings", 30),
-		params: LibraryIdParams,
-		query: t.Object({ status: t.Optional(ScanFindingStatusSchema) }),
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: ScanFindingsResponseSchema },
-		detail: {
-			description:
-				"List files the scans could not ingest (unknown structure, library type mismatch, no metadata match) in one status, active by default. `counts` covers both statuses.",
-		},
-	})
-	.patch(
-		"/:libraryId/scan-findings",
-		async ({ params, body, user, request }) =>
-			await librariesService.setScanFindingIgnored(params.libraryId, body.filePath, body.ignored, actorContext({ user, request })),
-		{
-			adminOnly: true,
-			rateLimit: routeLimit("library-scan-finding-update", 120),
-			params: LibraryIdParams,
-			body: "libraries.scanFinding.update.body",
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: ScanFindingIgnoredResponseSchema },
-			detail: {
-				description:
-					"Ignore a scan finding until it is restored. An ignored finding stays ignored through later scans; `ignored: false` restores it.",
-			},
-		},
-	)
-	.get(
-		"/:libraryId/scan-findings/candidates",
-		async ({ params, query }) => await librariesService.getScanFindingCandidates(params.libraryId, query.filePath),
-		{
-			adminOnly: true,
-			rateLimit: routeLimit("library-scan-finding-candidates", 20),
-			params: LibraryIdParams,
-			query: t.Object({ filePath: t.String({ minLength: 1 }) }),
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: ScanFindingCandidatesResponseSchema },
-			detail: {
-				description:
-					"Search the metadata providers for the title parsed from a finding's file name. Runs only when requested, never during a scan.",
-			},
-		},
-	)
 	.patch(
 		"/:libraryId",
 		async ({ params, body, query, user, request }) =>

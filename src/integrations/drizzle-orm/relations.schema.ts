@@ -96,6 +96,7 @@ function relationsGroupOne(r: RelationsHelpers) {
 		},
 		scanFindings: {
 			library: r.one.libraries({ from: r.scanFindings.libraryId, to: r.libraries.id }),
+			mediaFile: r.one.mediaFiles({ from: r.scanFindings.mediaFileId, to: r.mediaFiles.id }),
 		},
 		scanState: {
 			library: r.one.libraries({ from: r.scanState.libraryId, to: r.libraries.id }),
@@ -107,6 +108,7 @@ function relationsGroupOne(r: RelationsHelpers) {
 			subtitles: r.many.subtitles(),
 			ingestState: r.one.mediaFileIngestState(),
 			interruptedSessions: r.many.interruptedPlaybackSessions(),
+			scanFindings: r.many.scanFindings(),
 			library: r.one.libraries({ from: r.mediaFiles.libraryId, to: r.libraries.id }),
 			metadata: r.one.metadata({ from: r.mediaFiles.metadataId, to: r.metadata.id }),
 			movie: r.one.movies({ from: r.mediaFiles.movieId, to: r.movies.id }),

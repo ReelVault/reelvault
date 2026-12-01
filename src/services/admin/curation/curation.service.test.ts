@@ -2,13 +2,14 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { FFProbeResult } from "@/integrations/ffprobe/ffprobe.types";
 import { videoParser } from "@/modules/scanner/probe/video-parser.service";
+import { providerService } from "@/plugins/capabilities/provider.service";
 import { scanBlockedPathsRepository } from "@/repositories/scan-blocked-paths.repository";
 import { defaultDependencies } from "@/workers/definitions/media/media-file-ingest/dependencies.utils";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../../tests/helpers/wait.helper";
-import { bulkMatchFindings, listFindings, setBlockedPaths } from "./curation.service";
+import { bulkMatchFindings, getFindingCandidates, listFindings, setBlockedPaths, setFindingsIgnored } from "./curation.service";
 
 // Probe and stats are the external boundaries; metadata, findings, media files and
 // audit rows are real test-database rows.
@@ -79,9 +80,13 @@ describe("curator findings report", () => {
 				libraryId: "lib-1",
 				filePath: paths[1],
 				fileName: "Beta (2021).mkv",
+				source: "scan",
 				reason: "no_metadata_match",
 				status: "active",
 				blocked: false,
+				mediaFileId: null,
+				suspect: null,
+				decodeErrors: null,
 			},
 		]);
 
@@ -170,5 +175,107 @@ describe("curator blocked paths", () => {
 		expect(outcome.changedPaths).toEqual(paths);
 		expect(await scanBlockedPathsRepository.list("lib-1")).toEqual([]);
 		expect(await auditResourceTypes()).toEqual([]);
+	});
+});
+
+describe("curator findings from every source", () => {
+	test("lists decode findings with FFmpeg's messages and filters the queue by source", async () => {
+		await db
+			.client()
+			.insert(schema.scanFindings)
+			.values({
+				libraryId: "lib-1",
+				filePath: paths[0],
+				fileName: "Alpha (2020).mkv",
+				source: "decode",
+				reason: "decode_errors",
+				detail: JSON.stringify("[h264 @ 0x1] error while decoding MB 3 4"),
+			});
+
+		const decode = await listFindings({ source: "decode" });
+		expect(decode.data).toEqual([
+			{
+				libraryId: "lib-1",
+				filePath: paths[0],
+				fileName: "Alpha (2020).mkv",
+				source: "decode",
+				reason: "decode_errors",
+				status: "active",
+				blocked: false,
+				mediaFileId: null,
+				suspect: null,
+				decodeErrors: "[h264 @ 0x1] error while decoding MB 3 4",
+			},
+		]);
+		expect((await listFindings({})).total).toBe(3);
+	});
+});
+
+describe("curator ignore", () => {
+	test("ignores and restores findings of one source and reports a path without one", async () => {
+		const ignored = await setFindingsIgnored({
+			libraryId: "lib-1",
+			source: "scan",
+			filePaths: [paths[0], "/media/missing.mkv"],
+			ignored: true,
+		});
+
+		expect(ignored.results).toEqual([
+			{ id: paths[0], ok: true },
+			{ id: "/media/missing.mkv", ok: false, code: "admin.curation.finding_not_found" },
+		]);
+		expect((await listFindings({ status: "ignored" })).data.map((item) => item.filePath)).toEqual([paths[0]]);
+
+		await setFindingsIgnored({ libraryId: "lib-1", source: "scan", filePaths: [paths[0]], ignored: false });
+		expect((await listFindings({ status: "ignored" })).total).toBe(0);
+	});
+
+	test("ignoring an audit finding leaves the scan finding of the same path active", async () => {
+		await db.client().insert(schema.scanFindings).values({
+			libraryId: "lib-1",
+			filePath: paths[0],
+			fileName: "Alpha (2020).mkv",
+			source: "audit",
+			reason: "suspect_match",
+			detail: null,
+		});
+
+		await setFindingsIgnored({ libraryId: "lib-1", source: "audit", filePaths: [paths[0]], ignored: true });
+
+		const active = await listFindings({ status: "active" });
+		expect(active.data.map((item) => `${item.source}:${item.filePath}`)).toEqual([`scan:${paths[0]}`, `scan:${paths[1]}`]);
+	});
+});
+
+describe("curator candidate search", () => {
+	test("searches the parsed title and year of a no-match finding", async () => {
+		const providers = [{ providerId: "tmdb", results: [{ externalId: "603", title: "Alpha", releaseDate: "2020-05-01" }] }];
+		const search = stubMethod(providerService, "search", () => Promise.resolve(providers));
+		stubs.push(search);
+
+		const response = await getFindingCandidates("lib-1", paths[0]);
+
+		expect(search.calls).toEqual([[{ type: "movie", title: "Alpha", year: 2020 }]]);
+		expect(response).toEqual({ searchTitle: "Alpha", searchYear: 2020, candidates: providers });
+	});
+
+	test("does not search a finding that failed for another reason", async () => {
+		await db.client().insert(schema.scanFindings).values({
+			libraryId: "lib-1",
+			filePath: "/media/Gamma.2019.mkv",
+			fileName: "Gamma.2019.mkv",
+			reason: "probe_failed",
+		});
+		const search = stubMethod(providerService, "search", () => Promise.resolve([]));
+		stubs.push(search);
+
+		const response = await getFindingCandidates("lib-1", "/media/Gamma.2019.mkv");
+
+		expect(search.calls).toEqual([]);
+		expect(response).toEqual({ searchTitle: "Gamma", searchYear: 2019, candidates: [] });
+	});
+
+	test("refuses a path that has no scan finding", async () => {
+		await expect(getFindingCandidates("lib-1", "/media/missing.mkv")).rejects.toMatchObject({ code: "entity.not_found" });
 	});
 });

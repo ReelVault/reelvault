@@ -4,13 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import {
-	insertLibraries,
-	insertLibraryPaths,
-	insertWorkerJobs,
-	insertWorkerOperations,
-	updateWorkerOperation,
-} from "../../../tests/helpers/rows.fixture";
+import { insertLibraries, insertLibraryPaths, insertWorkerOperations } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { librariesService } from "./libraries.service";
 import { libraryWatcherService } from "./watching/library-watcher.service";
@@ -83,39 +77,5 @@ describe("library health", () => {
 			],
 		});
 		expect(health.data).toContainEqual({ libraryId: "lib-2", lastScanAt: null, paths: [] });
-	});
-
-	test("an error check reports no result while it runs and its findings once it has completed", async () => {
-		const result = {
-			libraryPaths: ["/media"],
-			scannedFiles: 3,
-			cleanFiles: 2,
-			problematicFiles: [{ filePath: "/media/broken.mkv", errors: "Invalid NAL unit size" }],
-		};
-		await insertWorkerOperations(client(), { id: "op-1", type: "library-errors-check", status: "running", progressPercent: 40 });
-		// The job already carries a result, so only the operation's status keeps it hidden while the check runs.
-		await insertWorkerJobs(client(), {
-			id: "job-1",
-			workerId: "library-errors-check",
-			operationId: "op-1",
-			data: "{}",
-			status: "completed",
-			runAt: new Date(),
-			result: JSON.stringify(result),
-		});
-
-		expect(await librariesService.getErrorsCheckStatus("op-1")).toEqual({
-			status: "running",
-			progressPercent: 40,
-			result: null,
-		});
-
-		await updateWorkerOperation(client(), "op-1", { status: "completed", progressPercent: 100 });
-
-		expect(await librariesService.getErrorsCheckStatus("op-1")).toEqual({
-			status: "completed",
-			progressPercent: 100,
-			result,
-		});
 	});
 });

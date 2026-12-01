@@ -1,8 +1,12 @@
-import type { MediaFileAuditResponse } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { workerSchedulesRepository } from "@/repositories/worker-schedules.repository";
-import { buildMediaFileAuditReport, catalogChangedSinceAudit, isAuditSuspect } from "@/services/media/media-files/media-file-audit.utils";
+import {
+	catalogChangedSinceAudit,
+	isAuditSuspect,
+	type MediaAuditRunResult,
+	runMediaFileAudit,
+} from "@/services/media/media-files/media-file-audit.utils";
 import { DomainError, withDomainError } from "@/utils/domain.errors";
 import type { ApplicationContext } from "@/utils/task-context.types";
 import { toApplicationContext } from "@/workers/utils/task-context.mapper";
@@ -53,15 +57,15 @@ export const mediaMatchAuditScanWorker = createWorkerDefinition<MediaMatchAuditS
 	[{ id: "media-audit-weekly", type: "weekly", dayOfWeek: 0, timeOfDay: "04:30" }],
 );
 
-/** The single bounded report job: one set-based, paged pass over audit rows. */
-export const mediaFileAuditReportWorker = createWorkerDefinition<MediaFileAuditReportData, MediaFileAuditResponse>(
+/** The single bounded audit job: one set-based, paged pass over audit rows that fills the curation queue. */
+export const mediaFileAuditReportWorker = createWorkerDefinition<MediaFileAuditReportData, MediaAuditRunResult>(
 	"media-files-audit",
 	() => serverConfig.workers.definitions.mediaFileAuditReport,
 	async ({ data, signal, updateProgress }) => {
 		signal.throwIfAborted();
 		const totalFiles = (await mediaRepository.getCatalogAuditRevision()).fileCount;
 
-		return await buildMediaFileAuditReport({
+		return await runMediaFileAudit({
 			changedSinceSeconds: data.changedSinceSeconds ?? null,
 			onPage: async (scanned) => {
 				signal.throwIfAborted();
@@ -73,7 +77,7 @@ export const mediaFileAuditReportWorker = createWorkerDefinition<MediaFileAuditR
 
 const mediaFileAuditReportEnqueue = defineWorkerEnqueue<MediaFileAuditReportData>(mediaFileAuditReportWorker.id, (data) => ({
 	// An incremental pass is not equivalent to a full sweep: a manual request
-	// must not fold into a narrow "since" job and receive a partial report.
+	// must not fold into a narrow "since" job and skip the unchanged files.
 	dedupeKey:
 		data.changedSinceSeconds === null || data.changedSinceSeconds === undefined ? "media-files-audit:all" : "media-files-audit:incremental",
 	reference: { type: "media-files", id: "all" },

@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { WorkerDefinition, WorkerHandlerContext } from "@reelvault/sdk";
+import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { workerJobRepository } from "@/repositories/worker.repository";
 import type { WorkerItem } from "@/repositories/worker-jobs/shared.types";
 import { workerOperationRepository } from "@/repositories/worker-operation.repository";
 import { workerSchedulesRepository } from "@/repositories/worker-schedules.repository";
-import { buildMediaFileAuditReport } from "@/services/media/media-files/media-file-audit.utils";
+import { runMediaFileAudit } from "@/services/media/media-files/media-file-audit.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { setWorkerRuntime } from "@/workers/core/worker.runtime";
 import { WorkerQueueService } from "@/workers/core/worker-queue.service";
@@ -135,7 +136,7 @@ describe("media file audit task", () => {
 		});
 		activeStubs.push(passes);
 
-		await expect(buildMediaFileAuditReport()).resolves.toEqual({ totalFilesChecked: 1_000, suspectCount: 0, suspects: [] });
+		await expect(runMediaFileAudit()).resolves.toEqual({ totalFilesChecked: 1_000, suspectCount: 0 });
 		expect(passes.calls).toHaveLength(1);
 	});
 
@@ -159,9 +160,34 @@ describe("media file audit task", () => {
 		expect(sinceSeconds).toBe(Math.floor(completedAt.getTime() / 1000));
 
 		const report = await mediaFileAuditReportWorker.handler(reportHandlerContext({ changedSinceSeconds: sinceSeconds }));
-		expect(report.totalFilesChecked).toBe(1);
-		expect(report.suspects.map((item) => item.mediaFileId)).toEqual([changedId]);
-		expect(report.suspects[0]?.reasons.map((reason) => reason.code)).toEqual(["title_mismatch"]);
+		expect(report).toEqual({ totalFilesChecked: 1, suspectCount: 1 });
+		const findings = await database.client().select().from(schema.scanFindings);
+		expect(findings.map((row) => ({ mediaFileId: row.mediaFileId, source: row.source, reason: row.reason }))).toEqual([
+			{ mediaFileId: changedId, source: "audit", reason: "suspect_match" },
+		]);
+		expect(JSON.parse(findings[0]?.detail ?? "{}").reasons.map((reason: { code: string }) => reason.code)).toEqual(["title_mismatch"]);
+	});
+
+	test("a full audit keeps an ignored suspect ignored and drops the finding of a file that looks right again", async () => {
+		const ignoredId = await insertMovieMediaFile(database.client(), "/media/unrelated.mkv", "zebra-documentary");
+		const fixedId = await insertMovieMediaFile(database.client(), "/media/Other.2020.mkv", "unrelated-title");
+		await runMediaFileAudit();
+		await database
+			.client()
+			.update(schema.scanFindings)
+			.set({ ignoredAt: new Date() })
+			.where(eq(schema.scanFindings.mediaFileId, ignoredId));
+		expect(new Set((await database.client().select().from(schema.scanFindings)).map((row) => row.mediaFileId))).toEqual(
+			new Set([ignoredId, fixedId]),
+		);
+
+		await database.client().update(schema.metadata).set({ title: "Other" }).where(eq(schema.metadata.id, "unrelated-title"));
+		await runMediaFileAudit();
+
+		const findings = await database.client().select().from(schema.scanFindings);
+		expect(findings.map((row) => ({ mediaFileId: row.mediaFileId, ignored: row.ignoredAt !== null }))).toEqual([
+			{ mediaFileId: ignoredId, ignored: true },
+		]);
 	});
 
 	test("an unchanged catalog after a completed audit queues no report job", async () => {

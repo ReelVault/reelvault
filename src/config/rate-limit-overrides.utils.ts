@@ -12,6 +12,7 @@ const WHOLE_NUMBER_PATTERN = /^[1-9][0-9]*$/;
 export const TUNABLE_RATE_LIMIT_BUCKETS: ReadonlySet<string> = new Set([
 	"admin-analytics",
 	"admin-audit-summary",
+	"admin-curation-findings",
 	"admin-downloads-jobs",
 	"admin-live-activity",
 	"admin-processes-list",
@@ -20,7 +21,6 @@ export const TUNABLE_RATE_LIMIT_BUCKETS: ReadonlySet<string> = new Set([
 	"admin-workers-jobs-list",
 	"admin-workers-operations-list",
 	"admin-workers-watchdog",
-	"library-scan-findings",
 	"subtitle-content",
 ]);
 

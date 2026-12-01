@@ -116,6 +116,9 @@ ALTER TABLE `profiles` ADD `kids` integer DEFAULT false NOT NULL;--> statement-b
 ALTER TABLE `profiles` ADD `rating_ceiling` text;--> statement-breakpoint
 ALTER TABLE `profiles` ADD `block_playback` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `profiles` ADD `block_profile_creation` integer DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE `scan_findings` ADD `source` text DEFAULT 'scan' NOT NULL;--> statement-breakpoint
+ALTER TABLE `scan_findings` ADD `media_file_id` text REFERENCES media_files(id) ON DELETE CASCADE;--> statement-breakpoint
+ALTER TABLE `scan_findings` ADD `detail` text;--> statement-breakpoint
 ALTER TABLE `subtitles` ADD `machine_translated` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `subtitles` ADD `foreign_parts_only` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `subtitles` ADD `fps` real;--> statement-breakpoint
@@ -225,6 +228,29 @@ INSERT INTO `__new_profiles`(`id`, `userId`, `name`, `avatar_url`, `pin`, `creat
 DROP TABLE `profiles`;--> statement-breakpoint
 ALTER TABLE `__new_profiles` RENAME TO `profiles`;--> statement-breakpoint
 PRAGMA foreign_keys=ON;--> statement-breakpoint
+PRAGMA foreign_keys=OFF;--> statement-breakpoint
+CREATE TABLE `__new_scan_findings` (
+	`library_id` text NOT NULL,
+	`file_path` text NOT NULL,
+	`file_name` text NOT NULL,
+	`source` text DEFAULT 'scan' NOT NULL,
+	`reason` text NOT NULL,
+	`media_file_id` text,
+	`detail` text,
+	`ignored_at` integer,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `scan_findings_pk` PRIMARY KEY(`library_id`, `file_path`, `source`),
+	CONSTRAINT `fk_scan_findings_library_id_libraries_id_fk` FOREIGN KEY (`library_id`) REFERENCES `libraries`(`id`) ON DELETE CASCADE,
+	CONSTRAINT `fk_scan_findings_media_file_id_media_files_id_fk` FOREIGN KEY (`media_file_id`) REFERENCES `media_files`(`id`) ON DELETE CASCADE,
+	CONSTRAINT "scan_findings_source_check" CHECK("source" IN ('scan', 'audit', 'decode')),
+	CONSTRAINT "scan_findings_reason_check" CHECK("reason" IN ('recognition_failed', 'type_mismatch', 'no_metadata_match', 'probe_failed', 'suspect_match', 'decode_errors'))
+);
+--> statement-breakpoint
+INSERT INTO `__new_scan_findings`(`library_id`, `file_path`, `file_name`, `reason`, `ignored_at`, `created_at`, `updated_at`) SELECT `library_id`, `file_path`, `file_name`, `reason`, `ignored_at`, `created_at`, `updated_at` FROM `scan_findings`;--> statement-breakpoint
+DROP TABLE `scan_findings`;--> statement-breakpoint
+ALTER TABLE `__new_scan_findings` RENAME TO `scan_findings`;--> statement-breakpoint
+PRAGMA foreign_keys=ON;--> statement-breakpoint
 DROP INDEX IF EXISTS `media_files_created_at_idx`;--> statement-breakpoint
 DROP INDEX IF EXISTS `media_files_file_name_idx`;--> statement-breakpoint
 DROP INDEX IF EXISTS `metadata_type_created_idx`;--> statement-breakpoint
@@ -238,6 +264,8 @@ CREATE INDEX `library_paths_library_idx` ON `library_paths` (`library_id`);--> s
 CREATE UNIQUE INDEX `library_paths_stable_key_idx` ON `library_paths` (`stable_key`);--> statement-breakpoint
 CREATE UNIQUE INDEX `profiles_unique` ON `profiles` (`name`,`userId`);--> statement-breakpoint
 CREATE INDEX `profiles_user_idx` ON `profiles` (`userId`);--> statement-breakpoint
+CREATE INDEX `scan_findings_media_file_idx` ON `scan_findings` (`media_file_id`);--> statement-breakpoint
+CREATE INDEX `scan_findings_source_idx` ON `scan_findings` (`source`,`ignored_at`);--> statement-breakpoint
 CREATE INDEX `library_delete_operations_state_updated_idx` ON `library_delete_operations` (`state`,`updated_at`);--> statement-breakpoint
 CREATE INDEX `media_chapters_media_file_start_idx` ON `media_chapters` (`media_file_id`,`start_seconds`);--> statement-breakpoint
 CREATE INDEX `media_chapters_media_file_index_idx` ON `media_chapters` (`media_file_id`,`chapter_index`);--> statement-breakpoint

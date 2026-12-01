@@ -1,47 +1,69 @@
-import type { MediaFileAuditItem, MediaFileAuditReason, MediaFileAuditResponse } from "@reelvault/sdk/common";
+import type { CurationSuspect, MediaFileAuditReason } from "@reelvault/sdk/common";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { recognitionService } from "@/modules/recognition/recognition.service";
 import { parseFileName } from "@/modules/recognition/utils/recognition.utils";
 import { type MediaFileAuditRow, mediaRepository } from "@/repositories/media-files.repository";
+import { type DerivedFindingInput, scanFindingsRepository } from "@/repositories/scan-findings.repository";
 import { exceedsYearTolerance, extractYear } from "@/utils/media-match/normalize.utils";
 import { rankCandidates } from "@/utils/media-match/ranking.utils";
 import { isSequelMismatch, REVIEW_MATCH_SCORE } from "@/utils/media-match/score.constants";
-import { mapLibraryType } from "@/utils/media-metadata.utils";
 
-const SEVERITY_WEIGHTS: Record<string, number> = { high: 3, low: 1, medium: 2 };
-
-export interface MediaAuditReportOptions {
-	/** Epoch seconds of the last completed audit; only rows touched since then are scanned. */
+export interface MediaAuditRunOptions {
+	/** Epoch seconds of the last completed audit; only rows touched since then are checked. */
 	changedSinceSeconds?: number | null;
-	/** Called once per page with the number of rows scanned so far. */
-	onPage?: ((scanned: number) => Promise<void>) | undefined;
+	/** Called once per page with the number of rows checked so far. */
+	onPage?: ((checked: number) => Promise<void>) | undefined;
+}
+
+export interface MediaAuditRunResult {
+	totalFilesChecked: number;
+	suspectCount: number;
 }
 
 /**
- * Scans audit rows in pages through one set-based projection and returns the
- * full report. Shared by the `/media-files/audit` queued worker and any
- * in-process caller; yields between pages so the event loop is never starved.
+ * Checks audit rows in pages through one set-based projection and writes the
+ * outcome to the curation queue: a suspect file becomes (or stays) an `audit`
+ * finding, a checked file that looks right loses its finding. A full run then
+ * drops the findings it did not reach again. Yields between pages so the event
+ * loop is never starved.
  */
-export async function buildMediaFileAuditReport(options: MediaAuditReportOptions = {}): Promise<MediaFileAuditResponse> {
-	const suspects: MediaFileAuditItem[] = [];
-	let scanned = 0;
+export async function runMediaFileAudit(options: MediaAuditRunOptions = {}): Promise<MediaAuditRunResult> {
+	const runStartedAt = new Date();
+	const changedSinceSeconds = options.changedSinceSeconds ?? null;
+	let checked = 0;
+	let suspectCount = 0;
 	const totalFilesChecked = await mediaRepository.scanAuditRows(async (rows) => {
+		const suspects: DerivedFindingInput[] = [];
+		const cleanIds: string[] = [];
 		for (const row of rows) {
 			const suspect = auditMediaFileRow(row);
-			if (suspect) suspects.push(suspect);
+			if (suspect) {
+				suspects.push({
+					libraryId: row.libraryId,
+					filePath: row.filePath,
+					fileName: row.fileName,
+					reason: "suspect_match",
+					mediaFileId: row.mediaFileId,
+					detail: JSON.stringify(suspect),
+				});
+			} else {
+				cleanIds.push(row.mediaFileId);
+			}
 		}
 
-		scanned += rows.length;
-		// awaits: sequential — publish the page's progress before yielding to HTTP
-		await options.onPage?.(scanned);
+		// awaits: sequential — the page's findings are written before its progress is published
+		await scanFindingsRepository.upsertDerived("audit", suspects);
+		await scanFindingsRepository.removeForMediaFiles("audit", cleanIds);
+		suspectCount += suspects.length;
+		checked += rows.length;
+		// awaits: sequential — progress is published before the loop yields to HTTP
+		await options.onPage?.(checked);
 		await Bun.sleep(0);
-	}, options.changedSinceSeconds ?? null);
+	}, changedSinceSeconds);
 
-	return {
-		totalFilesChecked,
-		suspectCount: suspects.length,
-		suspects: sortAuditSuspects(suspects),
-	};
+	if (changedSinceSeconds === null) await scanFindingsRepository.removeUnseen("audit", runStartedAt);
+
+	return { totalFilesChecked, suspectCount };
 }
 
 /**
@@ -122,7 +144,7 @@ export async function isAuditSuspect(mediaFileId: string): Promise<boolean> {
 	return row ? auditMediaFileRow(row) !== null : false;
 }
 
-export function auditMediaFileRow(row: MediaFileAuditRow): MediaFileAuditItem | null {
+export function auditMediaFileRow(row: MediaFileAuditRow): CurationSuspect | null {
 	const recognized = recognizeMediaFile(row);
 	const reasons: MediaFileAuditReason[] = [];
 
@@ -167,12 +189,6 @@ export function auditMediaFileRow(row: MediaFileAuditRow): MediaFileAuditItem | 
 	if (reasons.length === 0) return null;
 
 	return {
-		mediaFileId: row.mediaFileId,
-		fileName: row.fileName,
-		filePath: row.filePath,
-		libraryId: row.libraryId,
-		...(row.libraryName ? { libraryName: row.libraryName } : {}),
-		mediaType: mapLibraryType(row.libraryType),
 		currentMetadata: {
 			id: row.metadataId,
 			title: row.metadataTitle,
@@ -186,20 +202,4 @@ export function auditMediaFileRow(row: MediaFileAuditRow): MediaFileAuditItem | 
 		reasons,
 		similarityScore: simScore,
 	};
-}
-
-export function sortAuditSuspects(suspects: MediaFileAuditItem[]): MediaFileAuditItem[] {
-	// Precompute max severity once per suspect — computing it inside the
-	// comparator would run it O(n log n) times per element.
-	const maxSeverity = new Map<MediaFileAuditItem, number>(
-		suspects.map((s) => [s, Math.max(...s.reasons.map((r) => SEVERITY_WEIGHTS[r.severity] ?? 0))]),
-	);
-
-	return suspects.toSorted((a, b) => {
-		const maxSevA = maxSeverity.get(a) ?? 0;
-		const maxSevB = maxSeverity.get(b) ?? 0;
-		if (maxSevA !== maxSevB) return maxSevB - maxSevA;
-
-		return a.similarityScore - b.similarityScore;
-	});
 }

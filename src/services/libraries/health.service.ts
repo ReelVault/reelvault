@@ -1,30 +1,12 @@
-import {
-	type LibraryErrorsCheckResult,
-	LibraryErrorsCheckResultSchema,
-	type LibraryErrorsCheckStatus,
-	type LibraryHealth,
-	type LibraryHealthResponse,
-	type LibraryPathHealth,
-} from "@reelvault/sdk/common";
+import type { LibraryHealth, LibraryHealthResponse, LibraryPathHealth } from "@reelvault/sdk/common";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { librariesRepository } from "@/repositories/libraries.repository";
-import { readCompletedOperationResult } from "@/repositories/worker-jobs/result.reader";
 import { workerOperationRepository } from "@/repositories/worker-operation.repository";
-import { recordAuditSafe } from "@/services/admin/admin-audit.service";
-import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { librariesLog } from "@/services/libraries/libraries.logger";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
 import { toMap } from "@/utils/array.utils";
-import { DomainError } from "@/utils/domain.errors";
 import { mapConcurrent } from "@/utils/promise.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
-import {
-	createLibraryErrorsCheckDedupeKey,
-	enqueueLibraryErrorsCheck,
-	type LibraryErrorsCheckData,
-	normalizeLibraryPaths,
-} from "@/workers/definitions/libraries/library-errors-check.worker";
-import { enqueueDeduped } from "@/workers/utils/enqueue-deduped.utils";
 import { describePath } from "./shared.utils";
 
 /** Most libraries one health report covers; the admin libraries page lists libraries on one page anyway. */
@@ -41,56 +23,6 @@ function unwatchableCodeOf(reason: string): UnwatchableCode {
 	if (reason.startsWith("watcher_error")) return "library.watcher_error";
 
 	return "library.watch_failed";
-}
-
-export async function checkLibraryErrors(libraryPaths: string[], context?: AdminAuditContext) {
-	return await runSafely(librariesLog, "checkErrors", async () => {
-		const normalizedPaths = normalizeLibraryPaths(libraryPaths);
-		if (normalizedPaths.length === 0)
-			throw new DomainError("validation", "At least one library path is required", { code: "library.path_required" });
-
-		const data: LibraryErrorsCheckData = { libraryPaths: normalizedPaths };
-		const dedupeKey = createLibraryErrorsCheckDedupeKey(normalizedPaths);
-		const enqueued = await enqueueDeduped({
-			targets: [{ workerId: "library-errors-check", dedupeKey }],
-			type: "library-errors-check",
-			reference: { type: "library-errors", id: dedupeKey },
-			label: "library error check",
-			enqueue: (operationId) => enqueueLibraryErrorsCheck(data, { operationId }),
-			onDeduped: () => librariesLog.logger.info("Library error check is already running — the request was folded into it", { dedupeKey }),
-		});
-
-		recordAuditSafe(
-			{
-				action: "create",
-				resourceType: "library_errors_check",
-				resourceId: enqueued.operationId,
-				after: { operationId: enqueued.operationId, libraryPaths: normalizedPaths },
-				context,
-			},
-			librariesLog.logger,
-		);
-
-		return enqueued;
-	});
-}
-
-/** Status of a check queued by `checkErrors`; the result is read from the finished job once the check has completed. */
-export async function getLibraryErrorsCheckStatus(operationId: string): Promise<LibraryErrorsCheckStatus> {
-	return await runSafely(librariesLog, "getErrorsCheckStatus", async () => {
-		const { workerService } = await import("@/workers/worker.service");
-		const operation = await workerService.getOperation(operationId);
-		if (operation?.type !== "library-errors-check") {
-			throw new DomainError("not_found", "Error check operation not found", { code: "library.errors_check_not_found" });
-		}
-
-		let result: LibraryErrorsCheckResult | null = null;
-		if (operation.status === "completed") {
-			result = await readCompletedOperationResult(operationId, LibraryErrorsCheckResultSchema);
-		}
-
-		return { status: operation.status, progressPercent: operation.progressPercent, result };
-	});
 }
 
 /** Every library's paths as they are now: whether each exists, whether the watcher covers it, and when the library was last scanned. */
