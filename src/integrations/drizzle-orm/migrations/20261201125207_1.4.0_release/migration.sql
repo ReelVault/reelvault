@@ -111,6 +111,9 @@ ALTER TABLE `metadata` ADD `content_rating` text;--> statement-breakpoint
 ALTER TABLE `metadata` ADD `has_poster` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `metadata` ADD `rating_value` real;--> statement-breakpoint
 ALTER TABLE `profiles` ADD `kids` integer DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE `profiles` ADD `rating_ceiling` text;--> statement-breakpoint
+ALTER TABLE `profiles` ADD `block_playback` integer DEFAULT false NOT NULL;--> statement-breakpoint
+ALTER TABLE `profiles` ADD `block_profile_creation` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `subtitles` ADD `machine_translated` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `subtitles` ADD `foreign_parts_only` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `subtitles` ADD `fps` real;--> statement-breakpoint
@@ -199,6 +202,27 @@ INSERT INTO `__new_library_paths`(`id`, `library_id`, `stable_key`, `path`, `is_
 DROP TABLE `library_paths`;--> statement-breakpoint
 ALTER TABLE `__new_library_paths` RENAME TO `library_paths`;--> statement-breakpoint
 PRAGMA foreign_keys=ON;--> statement-breakpoint
+PRAGMA foreign_keys=OFF;--> statement-breakpoint
+CREATE TABLE `__new_profiles` (
+	`id` text PRIMARY KEY,
+	`userId` text NOT NULL,
+	`name` text NOT NULL,
+	`avatar_url` text,
+	`pin` text,
+	`kids` integer DEFAULT false NOT NULL,
+	`rating_ceiling` text,
+	`block_playback` integer DEFAULT false NOT NULL,
+	`block_profile_creation` integer DEFAULT false NOT NULL,
+	`created_at` integer NOT NULL,
+	`updated_at` integer NOT NULL,
+	CONSTRAINT `fk_profiles_userId_users_id_fk` FOREIGN KEY (`userId`) REFERENCES `users`(`id`) ON DELETE CASCADE,
+	CONSTRAINT "profiles_rating_ceiling_check" CHECK("rating_ceiling" IS NULL OR "rating_ceiling" IN ('G', 'PG', 'PG-13', 'R', 'NC-17', 'TV-Y', 'TV-Y7', 'TV-G', 'TV-PG', 'TV-14', 'TV-MA', 'unrestricted'))
+);
+--> statement-breakpoint
+INSERT INTO `__new_profiles`(`id`, `userId`, `name`, `avatar_url`, `pin`, `created_at`, `updated_at`) SELECT `id`, `userId`, `name`, `avatar_url`, `pin`, `created_at`, `updated_at` FROM `profiles`;--> statement-breakpoint
+DROP TABLE `profiles`;--> statement-breakpoint
+ALTER TABLE `__new_profiles` RENAME TO `profiles`;--> statement-breakpoint
+PRAGMA foreign_keys=ON;--> statement-breakpoint
 DROP INDEX IF EXISTS `media_files_created_at_idx`;--> statement-breakpoint
 DROP INDEX IF EXISTS `media_files_file_name_idx`;--> statement-breakpoint
 DROP INDEX IF EXISTS `metadata_type_created_idx`;--> statement-breakpoint
@@ -210,6 +234,8 @@ CREATE UNIQUE INDEX `libraries_unique` ON `libraries` (`name`,`type`);--> statem
 CREATE UNIQUE INDEX `library_paths_unique` ON `library_paths` (`path`);--> statement-breakpoint
 CREATE INDEX `library_paths_library_idx` ON `library_paths` (`library_id`);--> statement-breakpoint
 CREATE UNIQUE INDEX `library_paths_stable_key_idx` ON `library_paths` (`stable_key`);--> statement-breakpoint
+CREATE UNIQUE INDEX `profiles_unique` ON `profiles` (`name`,`userId`);--> statement-breakpoint
+CREATE INDEX `profiles_user_idx` ON `profiles` (`userId`);--> statement-breakpoint
 CREATE INDEX `library_delete_operations_state_updated_idx` ON `library_delete_operations` (`state`,`updated_at`);--> statement-breakpoint
 CREATE INDEX `media_chapters_media_file_start_idx` ON `media_chapters` (`media_file_id`,`start_seconds`);--> statement-breakpoint
 CREATE INDEX `media_chapters_media_file_index_idx` ON `media_chapters` (`media_file_id`,`chapter_index`);--> statement-breakpoint

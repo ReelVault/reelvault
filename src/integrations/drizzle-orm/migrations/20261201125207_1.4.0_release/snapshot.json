@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "7d1d8139-5885-4be0-bbf8-a5022eea0c4f",
+	"id": "2964fcfa-b82f-4f86-9ce3-619cdffd4e57",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -5115,6 +5115,36 @@
 			"default": "false",
 			"generated": null,
 			"name": "kids",
+			"entityType": "columns",
+			"table": "profiles"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "rating_ceiling",
+			"entityType": "columns",
+			"table": "profiles"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "false",
+			"generated": null,
+			"name": "block_playback",
+			"entityType": "columns",
+			"table": "profiles"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "false",
+			"generated": null,
+			"name": "block_profile_creation",
 			"entityType": "columns",
 			"table": "profiles"
 		},
@@ -12244,6 +12274,12 @@
 			"name": "plugin_blobs_size_check",
 			"entityType": "checks",
 			"table": "plugin_blobs"
+		},
+		{
+			"value": "\"rating_ceiling\" IS NULL OR \"rating_ceiling\" IN ('G', 'PG', 'PG-13', 'R', 'NC-17', 'TV-Y', 'TV-Y7', 'TV-G', 'TV-PG', 'TV-14', 'TV-MA', 'unrestricted')",
+			"name": "profiles_rating_ceiling_check",
+			"entityType": "checks",
+			"table": "profiles"
 		},
 		{
 			"value": "\"entity_type\" IN ('movie', 'tv_show', 'collection', 'company', 'genre', 'keyword', 'person', 'season', 'episode')",

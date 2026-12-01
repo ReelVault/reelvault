@@ -1,5 +1,6 @@
 import { serverConfig } from "@/config/server/server.config";
 import { profilesRepository } from "@/repositories/profiles.repository";
+import { type RatingCeiling, resolveProfilePolicy } from "./profile-policy.service";
 
 /**
  * Coarse MPAA/TV ordering used for the server-wide Kids ceiling. Two scales
@@ -20,7 +21,7 @@ const RATING_RANK: Readonly<Record<string, number>> = Object.freeze({
 	"TV-MA": 4,
 });
 
-export type KidsContentRating = NonNullable<typeof serverConfig.profiles.kids.maxContentRating>;
+export type KidsContentRating = RatingCeiling;
 export type KidsRatingPredicate<T> = (item: T) => boolean;
 export type KidsRatingFilter<T> = (items: readonly T[]) => T[];
 
@@ -63,11 +64,10 @@ export async function ratingPredicateForProfile<T>(
 	profileId: string | undefined,
 	ratingOf: (item: T) => string | null | undefined,
 ): Promise<KidsRatingPredicate<T>> {
-	if (!(await isKidsProfile(profileId))) return () => true;
+	const policy = await resolveProfilePolicy(profileId);
+	if (policy.ceiling === "unrestricted" && policy.includeUnrated) return () => true;
 
-	const { ceiling, includeUnrated } = currentKidsRatingPolicy();
-
-	return (item) => isRatingAllowedForKids(ratingOf(item), ceiling, includeUnrated);
+	return (item) => isRatingAllowedForKids(ratingOf(item), policy.ceiling, policy.includeUnrated);
 }
 
 export async function ratingFilterForProfile<T>(

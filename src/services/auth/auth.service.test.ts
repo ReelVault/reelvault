@@ -37,6 +37,9 @@ describe("toPublicProfile", () => {
 			avatarUrl: null,
 			pin: "hashed-pin",
 			kids: true,
+			ratingCeiling: null,
+			blockPlayback: false,
+			blockProfileCreation: false,
 			createdAt: new Date("2026-01-01T00:00:00.000Z"),
 			updatedAt: new Date("2026-01-02T00:00:00.000Z"),
 		};
