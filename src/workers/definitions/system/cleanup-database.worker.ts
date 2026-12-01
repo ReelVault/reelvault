@@ -20,7 +20,7 @@ export const cleanupDatabaseWorker = defineMaintenanceWorker({
 		// Better Auth only deletes an expired session when its token is presented
 		// again; sessions abandoned by users would otherwise accumulate forever.
 		const [deletedCount, expiredSessionsCount, prunedPlaybackEventsCount] = await Promise.all([
-			workerOperationsService.cleanupExpired(),
+			workerOperationsService.cleanupExpired(serverConfig.database.operationRetentionDays),
 			sessionsRepository.deleteExpired(),
 			// Playback events are opt-in analytics: 0 keeps every event.
 			playbackEventsService.applyRetention(serverConfig.database.playbackEventsRetentionDays),

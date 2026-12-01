@@ -147,8 +147,8 @@ export const workerOperationRepository = {
 		return finalizeTerminalOperations(now, retentionDays);
 	},
 
-	cleanupExpired(now: Date = new Date()) {
-		return cleanupExpiredOperations(now);
+	cleanupExpired(now: Date = new Date(), retentionDays = 7) {
+		return cleanupExpiredOperations(now, retentionDays);
 	},
 
 	purgeTerminalOperations(options: TerminalRowsPurgeOptions = {}) {

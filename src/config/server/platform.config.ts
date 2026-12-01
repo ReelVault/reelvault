@@ -45,6 +45,9 @@ export const platformConfig = {
 	/** Database Runtime Retention */
 	database: {
 		...serverConstants.database,
+		get operationRetentionDays() {
+			return systemSettingsStore.get("system.database.operationRetentionDays") || 7;
+		},
 		get operationRetentionMs() {
 			const days = systemSettingsStore.get("system.database.operationRetentionDays") || 7;
 

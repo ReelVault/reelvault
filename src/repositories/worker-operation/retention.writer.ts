@@ -35,11 +35,11 @@ export async function finalizeTerminalOperations(now: Date = new Date(), retenti
 }
 
 /** Deletes expired terminal operations and their jobs. Returns how many operations were deleted. */
-export async function cleanupExpiredOperations(now: Date = new Date()): Promise<number> {
+export async function cleanupExpiredOperations(now: Date = new Date(), retentionDays = 7): Promise<number> {
 	// Stamp terminal operations with a retention deadline first — without this
 	// the cleanup worker only ever saw rows that already had `retentionUntil`
 	// (none), so it was a permanent no-op.
-	await finalizeTerminalOperations(now);
+	await finalizeTerminalOperations(now, retentionDays);
 
 	const expired = await databaseFactory
 		.getClient()

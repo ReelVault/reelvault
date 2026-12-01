@@ -1,3 +1,4 @@
+import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { workerJobRepository } from "@/repositories/worker.repository";
 import { getWorkerRuntime } from "@/workers/core/worker.runtime";
@@ -19,7 +20,7 @@ export const cleanupWorkerHistoryWorker = defineMaintenanceWorker({
 	run: async () => {
 		const result = await workerService.purgeHistory({
 			status: "all_terminal",
-			olderThanDays: 7,
+			olderThanDays: serverConfig.database.operationRetentionDays,
 		});
 
 		// Honour each worker's configured retention (removeOnComplete/removeOnFail)

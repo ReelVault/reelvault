@@ -221,8 +221,10 @@ export const workerOperationsService = {
 			: workerOperationRepository.purgeTerminalOperations(filter);
 	},
 
-	cleanupExpired(): Promise<number> {
-		return workerOperationRepository.cleanupExpired();
+	cleanupExpired(retentionDays?: number): Promise<number> {
+		return retentionDays === undefined
+			? workerOperationRepository.cleanupExpired()
+			: workerOperationRepository.cleanupExpired(new Date(), retentionDays);
 	},
 
 	async remove(id: string): Promise<void> {
