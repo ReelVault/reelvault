@@ -114,6 +114,7 @@ function createService(
 		reserveResults?: boolean[];
 		profileSessions?: Array<{ sessionId: string; mediaFileId: string }>;
 		softwareTranscodeLimitReached?: boolean;
+		blockPlayback?: boolean;
 	} = {},
 ) {
 	const calls = {
@@ -177,7 +178,17 @@ function createService(
 		},
 		publisher: (event) => calls.published.push(event),
 		assertEnvironment: () => "/usr/bin/ffmpeg",
-		authorizePlayback: (authorization) => pluginPlaybackBus.authorize(authorization),
+		// A blocked profile must be refused here; if the plugin runs first, its
+		// distinct code surfaces and the playback-block assertion fails.
+		authorizePlayback: options.blockPlayback
+			? () => Promise.reject(new Error("plugin authorization must not run for a blocked profile"))
+			: (authorization) => pluginPlaybackBus.authorize(authorization),
+		resolvePolicy: async () => ({
+			ceiling: "unrestricted",
+			includeUnrated: true,
+			blockPlayback: options.blockPlayback === true,
+			blockProfileCreation: false,
+		}),
 	};
 
 	return { service: new SessionLifecycleService(dependencies), calls };
@@ -354,6 +365,22 @@ describe("session lifecycle authorization", () => {
 
 		expect(calls.registered).toEqual([session.sessionId]);
 		expect(received).toEqual([{ sessionId: session.sessionId, mediaFileId, profileId: "profile-1", userId: "user-1" }]);
+	});
+
+	test("a blocked profile refuses before the plugin and before any slot is reserved", async () => {
+		await seedViewer();
+		const mediaFileId = await seedMovieFile();
+		const { service, calls } = createService({ blockPlayback: true });
+
+		await expect(service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-blocked", "user-1")).rejects.toMatchObject({
+			category: "forbidden",
+			code: "profile.playback_blocked",
+		});
+		expect(calls.registered).toEqual([]);
+		expect(calls.prepared).toEqual([]);
+		expect(calls.releasedReservations).toEqual([]);
+		const operations = await db.client().select({ id: schema.workerOperations.id }).from(schema.workerOperations);
+		expect(operations).toEqual([]);
 	});
 });
 

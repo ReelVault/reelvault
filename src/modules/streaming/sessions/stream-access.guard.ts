@@ -1,9 +1,13 @@
 import type { PluginAccessContext } from "@reelvault/sdk/plugin";
 import type { SessionAccessInfo } from "@/modules/streaming/runtime/session-state/session.store";
+import { type ProfilePolicy, resolveProfilePolicy } from "@/services/users/profile-policy.service";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { DomainError } from "@/utils/domain.errors";
 
 type MediaAccessResource = PluginAccessContext["resource"];
+
+/** The core reads the policy from the database; a caller may only narrow the seam, never supply a hint. */
+type PolicyResolver = (profileId: string) => Promise<Pick<ProfilePolicy, "blockPlayback">>;
 
 type StreamAccessChecker = (input: {
 	userId: string;
@@ -33,16 +37,24 @@ export async function assertActiveStreamAccess({
 	mediaFileId,
 	resource = "stream",
 	check = defaultStreamAccessCheck,
+	resolvePolicy = resolveProfilePolicy,
 }: {
 	userId?: string | undefined;
 	profileId?: string | undefined;
 	mediaFileId: string;
 	resource?: MediaAccessResource | undefined;
 	check?: StreamAccessChecker | undefined;
+	resolvePolicy?: PolicyResolver | undefined;
 }): Promise<void> {
 	if (!userId) throw new DomainError("unauthorized", "Session expired or invalid", { code: "stream.session_expired" });
 
 	if (!profileId) throw new DomainError("unauthorized", "An active profile is required to stream media", { code: "auth.profile_required" });
+
+	// The core decision comes first: a plugin is optional, so it must never be
+	// the only thing standing between a blocked profile and its media.
+	const policy = await resolvePolicy(profileId);
+	if (policy.blockPlayback)
+		throw new DomainError("forbidden", "Playback is not available for this profile", { code: "profile.playback_blocked" });
 
 	const decision = await check({ userId, profileId, mediaFileId, resource });
 	if (decision) {

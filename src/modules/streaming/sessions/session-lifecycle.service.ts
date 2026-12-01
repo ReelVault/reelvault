@@ -20,6 +20,7 @@ import { liveSessionsRepository } from "@/repositories/live-sessions.repository"
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
 import { episodeQueueService, type SessionQueue } from "@/services/playback/episode-queue.service";
+import { resolveProfilePolicy } from "@/services/users/profile-policy.service";
 import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
@@ -80,6 +81,7 @@ export interface ServiceDependencies {
 	publisher: (event: PlaybackSessionStartedEvent) => void;
 	assertEnvironment: typeof assertFFMpegAvailable;
 	authorizePlayback: typeof pluginPlaybackBus.authorize;
+	resolvePolicy: typeof resolveProfilePolicy;
 }
 
 const defaultDependencies: ServiceDependencies = {
@@ -88,6 +90,7 @@ const defaultDependencies: ServiceDependencies = {
 	publisher: publishSessionStarted,
 	assertEnvironment: assertFFMpegAvailable,
 	authorizePlayback: (context) => pluginPlaybackBus.authorize(context),
+	resolvePolicy: (profileId) => resolveProfilePolicy(profileId),
 };
 
 export class SessionLifecycleService {
@@ -332,9 +335,9 @@ export class SessionLifecycleService {
 	}
 
 	/**
-	 * Plugin authorization and the software-encoder slot must both happen before
-	 * a slot is reserved, so a refusal never unwinds a live stream. Returns
-	 * whether a software slot was taken (still safe to release after register).
+	 * The core profile block, plugin authorization and the software-encoder slot
+	 * must all happen before a slot is reserved, so a refusal never unwinds a live
+	 * stream. Returns whether a software slot was taken (safe to release after register).
 	 */
 	private async authorizeAndReserveSoftware(
 		sessionId: string,
@@ -343,6 +346,10 @@ export class SessionLifecycleService {
 		profileId: string,
 		userId: string | undefined,
 	): Promise<boolean> {
+		const policy = await this.dependencies.resolvePolicy(profileId);
+		if (policy.blockPlayback)
+			throw new DomainError("forbidden", "Playback is not available for this profile", { code: "profile.playback_blocked" });
+
 		await this.dependencies.authorizePlayback({ sessionId, mediaFileId: fileId, profileId, userId: userId ?? "" });
 		if (!usesSoftwareVideoEncode(decision, getEffectiveHwaccel().type)) return false;
 

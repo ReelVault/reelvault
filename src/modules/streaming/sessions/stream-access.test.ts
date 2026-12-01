@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { assertActiveStreamAccess, resolveSessionAccess } from "./stream-access.guard";
 
 describe("stream access guard", () => {
+	const allowed = () => Promise.resolve({ blockPlayback: false });
+
 	test("requires a valid session and active profile before checking the media", async () => {
 		const check = async () => null;
 		await expect(assertActiveStreamAccess({ mediaFileId: "file", check })).rejects.toMatchObject({
@@ -22,8 +24,22 @@ describe("stream access guard", () => {
 			return Promise.resolve(null);
 		};
 
-		await assertActiveStreamAccess({ userId: "user", profileId: "profile", mediaFileId: "file", resource: "download", check });
-		await assertActiveStreamAccess({ userId: "user", profileId: "profile", mediaFileId: "file", resource: "subtitle", check });
+		await assertActiveStreamAccess({
+			userId: "user",
+			profileId: "profile",
+			mediaFileId: "file",
+			resource: "download",
+			check,
+			resolvePolicy: allowed,
+		});
+		await assertActiveStreamAccess({
+			userId: "user",
+			profileId: "profile",
+			mediaFileId: "file",
+			resource: "subtitle",
+			check,
+			resolvePolicy: allowed,
+		});
 
 		expect(resources).toEqual(["download", "subtitle"]);
 	});
@@ -35,10 +51,56 @@ describe("stream access guard", () => {
 				userId: "user",
 				profileId: "profile",
 				mediaFileId: "file",
+				resolvePolicy: allowed,
 				check: (input) =>
 					Promise.resolve(
 						input.profileId === "profile" ? { code: "stream.region_blocked", message: "Not available in your region" } : null,
 					),
+			}),
+		).rejects.toMatchObject({ category: "forbidden", code: "stream.region_blocked" });
+	});
+});
+
+describe("stream access profile policy", () => {
+	const blocked = () => Promise.resolve({ blockPlayback: true });
+	const allowed = () => Promise.resolve({ blockPlayback: false });
+
+	test("refuses stream, download and subtitle access when playback is blocked", async () => {
+		for (const resource of ["stream", "download", "subtitle"] as const) {
+			await expect(
+				assertActiveStreamAccess({
+					userId: "user",
+					profileId: "blocked-profile",
+					mediaFileId: "file",
+					resource,
+					resolvePolicy: blocked,
+					// The core check runs first; reaching the plugin would surface this instead.
+					check: () => Promise.reject(new Error("plugin policy must not run")),
+				}),
+			).rejects.toMatchObject({ category: "forbidden", code: "profile.playback_blocked" });
+		}
+	});
+
+	test("allows access when playback is not blocked", async () => {
+		await expect(
+			assertActiveStreamAccess({
+				userId: "user",
+				profileId: "open-profile",
+				mediaFileId: "file",
+				resolvePolicy: allowed,
+				check: () => Promise.resolve(null),
+			}),
+		).resolves.toBeUndefined();
+	});
+
+	test("leaves the decision to the plugin policy when playback is not blocked", async () => {
+		await expect(
+			assertActiveStreamAccess({
+				userId: "user",
+				profileId: "open-profile",
+				mediaFileId: "file",
+				resolvePolicy: allowed,
+				check: () => Promise.resolve({ code: "stream.region_blocked", message: "Not available in your region" }),
 			}),
 		).rejects.toMatchObject({ category: "forbidden", code: "stream.region_blocked" });
 	});

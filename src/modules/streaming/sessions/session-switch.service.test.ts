@@ -140,6 +140,7 @@ function createService(mediaFileId: string, options: SwitchOptions = {}) {
 		},
 		assertEnvironment: () => "/usr/bin/ffmpeg",
 		authorizePlayback: () => Promise.resolve(),
+		resolvePolicy: async () => ({ ceiling: "unrestricted", includeUnrated: true, blockPlayback: false, blockProfileCreation: false }),
 	};
 
 	return { service: new SessionLifecycleService(dependencies), calls, scheduledReleases, contexts, profileSessions, reserveQueue };

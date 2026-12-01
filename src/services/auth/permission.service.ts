@@ -1,9 +1,13 @@
 import type { BootstrapResponse, Permission, User } from "@reelvault/sdk/common";
+import type { ProfilePolicy } from "@/services/users/profile-policy.service";
 
 /** The account shape the permission decision needs; `null` is an anonymous request. */
 type Principal = Pick<User, "role"> | null | undefined;
 
 type Navigation = BootstrapResponse["navigation"];
+
+/** Only the two policy flags that change which pages this session should be offered. */
+type NavigationPolicy = Pick<ProfilePolicy, "blockPlayback" | "blockProfileCreation">;
 
 /**
  * Admin owns every server-owned permission. The `adminOnly` route macro stays
@@ -77,20 +81,28 @@ export function hasPermission(user: Principal, permission: Permission): boolean 
 	return getPermissions(user).includes(permission);
 }
 
-/** Static navigation ids derived only from the permissions the session actually holds. */
-export function getNavigation(permissions: readonly Permission[]): Navigation {
+/**
+ * Static navigation ids derived from the permissions the session holds and the
+ * profile policy the server resolved. This is a hint for the client only: every
+ * request is still authorized server-side.
+ */
+export function getNavigation(permissions: readonly Permission[], policy?: NavigationPolicy): Navigation {
 	const isAdmin = permissions.includes("admin.access");
-	const canPlay = permissions.includes("playback.play");
+	const canPlay = permissions.includes("playback.play") && policy?.blockPlayback !== true;
 	const canManageWatchlist = permissions.includes("watchlist.manage.own");
+	const hidden = [
+		...(isAdmin ? [] : ADMIN_ROUTE_IDS),
+		...(canPlay ? [] : PLAYBACK_ROUTE_IDS),
+		...(canManageWatchlist ? [] : WATCHLIST_ROUTE_IDS),
+	];
+	// Profile management lives on "my"; a profile that forbids creating siblings
+	// must not offer that page even though its role still holds playback.play.
+	if (policy?.blockProfileCreation === true && !hidden.includes("my")) hidden.push("my");
 
 	return {
 		admin: isAdmin ? [...ADMIN_ROUTE_IDS] : [],
 		user: [...(canPlay ? PLAYBACK_ROUTE_IDS : []), ...(canManageWatchlist ? WATCHLIST_ROUTE_IDS : [])],
-		hidden: [
-			...(isAdmin ? [] : ADMIN_ROUTE_IDS),
-			...(canPlay ? [] : PLAYBACK_ROUTE_IDS),
-			...(canManageWatchlist ? [] : WATCHLIST_ROUTE_IDS),
-		],
+		hidden,
 		pluginPages: [],
 	};
 }
