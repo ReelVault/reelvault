@@ -1027,6 +1027,9 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 ### Features
 
+- **Per-library policies with inheritance** — administrators can override downloads, metadata refresh, artwork, recognition strategy, scanner depth/ignore rules and NFO lookup per library or path, with `null` meaning inherit and a read-only recognition preview before reclassifying files.
+- **Flexible sign-in and Kids profiles** — two-factor enforcement can target administrators or all accounts with an enrollment grace period, registration supports open/invite/domain-allowlist modes, and Kids profiles filter titles by content rating in Discover, Top 10 and Upcoming.
+- **More operational settings** — worker retries, backoff and grace periods, streaming timeouts, playback thresholds, notification timing and channel delivery are administrator settings with safe bounds instead of fixed constants.
 - **Offline copies and artwork survive a fresh database** — downloads, uploaded subtitles and images are keyed by the source path or owner identity with a manifest, and can be adopted back into a new database instead of being re-downloaded or deleted. Administrators get dry-run commands and orphan reports for each.
 - **Preview-first administration** — image-cache purges, worker cancel-all, bulk session revocation, live-session termination and plugin uninstall now support dry runs and per-item results; destructive uninstall requires the plugin id as confirmation.
 - **Trickplay survives a fresh database** — when the same libraries are imported again, previews already on disk are reused instead of every file regenerating them. New previews can be stored centrally or beside their videos, selected globally and overridden per library or library path; automatic generation can be disabled per library. An `admin:trickplay-storage` command moves existing generations between the two locations and reports orphaned files.

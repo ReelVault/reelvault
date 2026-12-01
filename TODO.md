@@ -295,21 +295,23 @@ leaves no sidecar subtitle directory behind; a dry run lists orphans without del
 
 ## Part 5 — remaining major-release openings
 
-The audit following the generated-file work found these still-rigid areas. Each item is written so it can be picked up without re-reading the whole audit.
+The audit found these still-rigid areas. Each item is written so it can be picked up without re-reading the whole audit.
 
-### 5.1 Data identity and policies
+### 5.1 Identity and remaining policies
 
-- Per-library/per-path policies for downloads, metadata refresh, recognition strategy, artwork, scanner ignore rules and NFO depth, all with `null = inherit` and a dry-run preview before reclassification. Reuse the longest-path resolver already used by trickplay and subtitle storage modes.
-- Kids profiles currently only gate the exit PIN; add a server-enforced content-rating policy used by catalog, search, Discover and playback.
-- Optional stable-key adoption for user data (ratings, watchlist, history, progress, preferences) with explicit profile/owner mapping and conflict reports.
+- Optional stable-key adoption for user data (ratings, watchlist, history, progress, preferences) with explicit owner/profile mapping and conflict reports. Do not merge conflicts silently.
+- Kids rating enforcement currently covers Discover, Top 10 and Upcoming. Extend the same guard to catalog search/lists and to playback access, and include the resolved ceiling in the profile bootstrap so clients cannot request excluded titles by field projection.
+- Provider tags for recognition are still a fixed four-provider vocabulary; adding per-library tags requires a schema/contract decision and a preview of reclassified files.
 
-### 5.2 Settings instead of constants
+### 5.2 Remaining constants
 
-- Streaming timeouts, session/cache bounds, worker attempts/backoff/grace/watchdog, download caps and sweep cadence, playback completion threshold, notification timing, diagnostics and Discover limits. Keep today's literals as defaults with hard bounds.
+- Download caps and sweep cadence, diagnostics/log/audit export caps, Discover list sizes and recommendation limits, session cache bounds, backup-staleness multiplier and update-check TTLs. Keep today's literals as defaults with hard bounds.
 
 ### 5.3 Security and authorization
 
-- 2FA scope (`off|admins|all`) with audited per-user overrides and enrollment grace; registration modes; per-user permission grants with non-grantable admin powers; scoped plugin grants whose hash covers the scope; per-user session lifetime and idle timeout; notification routing rules and a core webhook channel.
+- Per-user permission grants/revokes with non-grantable admin powers; scoped plugin grants whose hash covers the scope; per-user session lifetime and idle timeout; notification routing rules and a core webhook channel.
+- Invite tokens for `auth.registrationMode=invite` are process-local and have no issuance route; move them to a table with audit before relying on them in production.
+- Wire the `twoFactorMode` guard into the "at least one 2FA admin" check in `system-settings.service.ts`. Today that guard only covers the legacy boolean.
 - These need a dedicated security review before release; do not bundle them with a routine settings pass.
 
 ### 5.4 Complete the preview-first surface
