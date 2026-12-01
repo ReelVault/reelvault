@@ -6,6 +6,7 @@ import { adminBackupTargetsRoutes } from "./admin-backup-targets.routes";
 import { adminCollectionsRoutes } from "./admin-collections.routes";
 import { adminCurationRoutes } from "./admin-curation.routes";
 import { adminDatabaseRoutes } from "./admin-database.routes";
+import { adminDerivativesRoutes } from "./admin-derivatives.routes";
 import { adminDiagnosticsRoutes } from "./admin-diagnostics.routes";
 import { adminDownloadsRoutes } from "./admin-downloads.routes";
 import { adminLiveSessionsRoutes } from "./admin-live-sessions.routes";
@@ -42,6 +43,7 @@ export const adminRoutes = new Elysia({
 	.use(adminDatabaseRoutes)
 	.use(adminBackupTargetsRoutes)
 	.use(adminTrickplayRoutes)
+	.use(adminDerivativesRoutes)
 	.use(adminDownloadsRoutes)
 	.use(adminCollectionsRoutes)
 	.use(adminCurationRoutes)
