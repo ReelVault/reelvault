@@ -299,7 +299,6 @@ The audit found these still-rigid areas. Each item is written so it can be picke
 
 ### 5.1 Identity and remaining policies
 
-- Optional stable-key adoption for user data (ratings, watchlist, history, progress, preferences) with explicit owner/profile mapping and conflict reports. Do not merge conflicts silently.
 - Kids rating enforcement currently covers Discover, Top 10 and Upcoming. Extend the same guard to catalog search/lists and to playback access, and include the resolved ceiling in the profile bootstrap so clients cannot request excluded titles by field projection.
 - Provider tags for recognition are still a fixed four-provider vocabulary; adding per-library tags requires a schema/contract decision and a preview of reclassified files.
 
@@ -321,6 +320,8 @@ The audit found these still-rigid areas. Each item is written so it can be picke
 ---
 
 ## Closed in 1.4.0 without action
+
+- **5.1 User data adoption** — `admin:user-data-adoption` reads identity-bearing rows from a verified backup, requires an explicit owner/profile map, reports conflicts per item and applies transactionally with audit and cache invalidation; no HTTP or plugin surface. Preferences whose JSON blob keys cannot be resolved are reported, never heuristically rewritten.
 
 - **5.4 Destructive operation safeguards** — settings import/reset, database restore and update install/rollback now show a server-derived preview, require a single-use token bound to the reviewed state, and report live progress with a poll fallback. Restore audit survives the database swap through a boot-read marker.
 
