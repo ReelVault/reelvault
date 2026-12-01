@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, isNotNull, ne } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
@@ -47,13 +47,16 @@ export async function findCardContentRatings(cards: readonly RatedCardKey[]): Pr
 
 /** Every distinct non-empty rating in the catalog with its title count, most common first. */
 export async function countContentRatings(): Promise<Array<{ value: string; titleCount: number }>> {
+	// The policy compares trimmed ratings; the editor's suggestions must name the
+	// same values a policy will match, not a padded catalog spelling.
+	const rating = sql<string>`trim(${schema.metadata.contentRating})`;
 	const rows = await databaseFactory
 		.getClient()
-		.select({ value: schema.metadata.contentRating, titleCount: count() })
+		.select({ value: rating, titleCount: count() })
 		.from(schema.metadata)
-		.where(and(isNotNull(schema.metadata.contentRating), ne(schema.metadata.contentRating, "")))
-		.groupBy(schema.metadata.contentRating)
-		.orderBy(desc(count()), asc(schema.metadata.contentRating));
+		.where(and(isNotNull(schema.metadata.contentRating), ne(rating, "")))
+		.groupBy(rating)
+		.orderBy(desc(count()), asc(rating));
 
 	return rows.flatMap((row) => (row.value ? [{ value: row.value, titleCount: row.titleCount }] : []));
 }
