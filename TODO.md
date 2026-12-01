@@ -255,43 +255,72 @@ a process/worker boundary can stop it.
 **Risks:** this is the largest item here: serialization boundaries, capability proxies, dev reload,
 logging and the plugin security model. Do not mix it with unrelated feature work.
 
-### 4.7 Trickplay storage migration and legacy adoption
+### 4.7 Legacy trickplay recovery
 
-**Where:** `src/modules/trickplay/trickplay-storage.utils.ts`,
-`src/services/trickplay/trickplay-adoption.service.ts`,
-`src/services/artifacts/media-artifacts.service.ts`, `scripts/admin/`.
+**Where:** `src/services/trickplay/trickplay-storage-migration.service.ts`, `scripts/admin/`.
 
-**Current state:** new trickplay generations are keyed by the video's path, carry a manifest and are
-adopted by a fresh database. Existing generations written before that layout live under
-`data/artifacts/<old media file id>/` with no manifest and no recorded source path. Changing
-`trickplay.storageMode` (globally or per library) only affects future generations; previews already
-written stay where they are and are adopted from either location.
+**Current state:** new generations are path-keyed with a manifest, adopted by a fresh database, and
+`admin:trickplay-storage` moves them between central and sidecar storage with a dry run and per-item
+results. Generations written before the path-keyed layout live under
+`data/artifacts/<old media file id>/` with no manifest and no recorded source path. The command's
+`orphans` report lists them, but cannot safely say which video they belong to.
 
-**Proposed change:**
-
-1. Add an admin command that moves trickplay artifacts between the central artifacts root and the
-   hidden sidecar directory next to each video, with `--dry-run` and a per-library scope.
-2. Update each row's storage key in the same transaction that moves the blobs, keeping artifact ids
-   unchanged so cue-track URLs keep working; write the manifest for every moved generation.
-3. Handle files in read-only libraries and conflicting sidecar directories as per-item results, not
-   a whole-batch failure.
-4. Make the core artifact budget check the volume that actually holds the previews when a library
-   uses sidecar mode; today it stats the central artifacts volume for every generation.
-5. Add a separate recovery pass for legacy generations: use a backup of the previous database to map
-   old media file ids to current paths by `file_path`, then register or move the orphaned blobs.
-   Without such a backup those files cannot be safely identified — regenerate them and leave the
-   old blobs for an administrator to remove.
+**Proposed change:** add a recovery mode that uses a backup of the previous database to map old media
+file ids to current paths by `file_path`, then registers or moves the orphaned blobs. Without such a
+backup those files cannot be identified — regenerate them and leave the old blobs for an
+administrator to remove explicitly.
 
 **Acceptance:**
 
-- After a global→sidecar or sidecar→global run, the player serves every preview with the same URLs.
-- A dry run changes neither rows nor files.
-- A failed item leaves the original generation playable and names the video in the result.
-- A legacy recovery with a matching backup adopts the old sprites without running ffmpeg.
+- A recovery with a matching backup adopts the old sprites without running ffmpeg.
+- A recovery without a backup refuses to guess and reports the unmapped directories.
+
+### 4.8 Subtitle cache cleanup in sidecar mode
+
+**Where:** `src/modules/subtitles/subtitle-file.cleaner.ts`,
+`src/services/artifacts/media-cleanup.cleaner.ts`, `src/modules/subtitles/subtitle-extractor.service.ts`.
+
+**Current state:** extracted WebVTT files are path-keyed with a manifest and reused after a database
+reset. In sidecar mode they live in `.reelvault-subtitles/` next to the video. The existing cleaners
+only know the central `data/subtitles/<subtitleId>.vtt` path, so deleting a subtitle or a library can
+leave a sidecar rendition behind (the video itself is unaffected).
+
+**Proposed change:** carry the source media path through the cleanup plans and delete both the legacy
+and the resolved path, with per-item results. Add an orphan report for unreferenced subtitle caches.
+
+**Acceptance:** deleting a subtitle removes its cached VTT in both storage modes; deleting a library
+leaves no sidecar subtitle directory behind; a dry run lists orphans without deleting them.
+
+---
+
+## Part 5 — remaining major-release openings
+
+The audit following the generated-file work found these still-rigid areas. Each item is written so it can be picked up without re-reading the whole audit.
+
+### 5.1 Data identity and policies
+
+- Per-library/per-path policies for downloads, metadata refresh, recognition strategy, artwork, scanner ignore rules and NFO depth, all with `null = inherit` and a dry-run preview before reclassification. Reuse the longest-path resolver already used by trickplay and subtitle storage modes.
+- Kids profiles currently only gate the exit PIN; add a server-enforced content-rating policy used by catalog, search, Discover and playback.
+- Optional stable-key adoption for user data (ratings, watchlist, history, progress, preferences) with explicit profile/owner mapping and conflict reports.
+
+### 5.2 Settings instead of constants
+
+- Streaming timeouts, session/cache bounds, worker attempts/backoff/grace/watchdog, download caps and sweep cadence, playback completion threshold, notification timing, diagnostics and Discover limits. Keep today's literals as defaults with hard bounds.
+
+### 5.3 Security and authorization
+
+- 2FA scope (`off|admins|all`) with audited per-user overrides and enrollment grace; registration modes; per-user permission grants with non-grantable admin powers; scoped plugin grants whose hash covers the scope; per-user session lifetime and idle timeout; notification routing rules and a core webhook channel.
+- These need a dedicated security review before release; do not bundle them with a routine settings pass.
+
+### 5.4 Complete the preview-first surface
+
+- Settings import/reset dry-run, restore/update confirmation tokens with progress, and per-item results for sidecar rebuild and orphan metadata purge.
 
 ---
 
 ## Closed in 1.4.0 without action
+
+- **4.7 Trickplay storage migration and budget** — `admin:trickplay-storage` and the generated-file maintenance panel move generations between central and sidecar storage with a dry run and per-item results, rewire rows without changing artifact ids, and report orphan directories. The core artifact budget now stats the volume that holds the previews. Only recovery of pre-path-keyed blobs remains open.
 
 - **3.3 FTS ranking** — the ranking already shipped in 1.4.0 (candidate cap, prefix hits first and the fuzzy pass) is the accepted product decision, and no further candidate-cap or trigram rewrite is planned.
 - **3.4 Collection poster previews** — a maintained preview table is not worth four invalidation paths; the fast path already returns the exact distinct-poster result.

@@ -1027,7 +1027,12 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 ### Features
 
-- **Trickplay survives a fresh database** — when the same libraries are imported again, previews already on disk are reused instead of every file regenerating them. New previews can be stored centrally or beside their videos, selected globally and overridden per library or library path.
+- **Offline copies and artwork survive a fresh database** — downloads, uploaded subtitles and images are keyed by the source path or owner identity with a manifest, and can be adopted back into a new database instead of being re-downloaded or deleted. Administrators get dry-run commands and orphan reports for each.
+- **Preview-first administration** — image-cache purges, worker cancel-all, bulk session revocation, live-session termination and plugin uninstall now support dry runs and per-item results; destructive uninstall requires the plugin id as confirmation.
+- **Trickplay survives a fresh database** — when the same libraries are imported again, previews already on disk are reused instead of every file regenerating them. New previews can be stored centrally or beside their videos, selected globally and overridden per library or library path; automatic generation can be disabled per library. An `admin:trickplay-storage` command moves existing generations between the two locations and reports orphaned files.
+- **Extracted subtitle cache survives a fresh database** — WebVTT renditions of embedded tracks are keyed by the video path with a manifest, so re-importing the same libraries reuses them instead of extracting again. Administrators can store them centrally or beside the videos, globally or per library.
+- **Generated-file maintenance panel** — administrators can see where preview generations live, preview and apply a move between central and sidecar storage, and review or remove orphaned preview directories with confirmation.
+- **Trickplay tuning in settings** — memory threshold, per-file cooldown, ffmpeg timeouts and sprite/frame concurrency multipliers are now administrator settings with safe bounds instead of fixed constants.
 - **Schema-only plugin slots** — `ui.json` slot contributions accept an inline `schema` or a `schemaRef` like pages and dialogs, use the same schema validation and are inlined into the aggregated manifest. Dashboard sections can now be filled without a custom-element bundle.
 - **Plugin permission consent** — plugins using manifest v2 stay disabled until an administrator approves the permissions they request and the reasons for them. Changing a declared capability or reason revokes the approval until it is renewed, and approvals and revocations appear in the audit log. Older plugins keep loading without a consent step.
 - **Plugin search interception** — plugins can rewrite a universal-search query before the core search runs, or reorder and replace the returned page. Queries and responses that break the search contract are refused with stable validation codes.
@@ -1127,6 +1132,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 ### Fixes
 
+- **The worker-history retention setting is now honored.** Daily and weekly cleanup use the configured operation-retention days instead of a fixed seven days.
 - **A cache load can no longer overwrite a newer write.** When loading finishes after a write, the written value stays in place instead of being replaced by the older value the load started with.
 - **Four-digit seasons are recognized again.** A name such as `S1000E01` is parsed as season 1000, episode 1 instead of being treated as a movie.
 - **Plugin history reads follow the calling request's profile.** History is now available only while handling a plugin HTTP route and is scoped to that request's profile; a different or missing profile is refused, so a plugin cannot read another profile's viewing habits or read from a background job.
