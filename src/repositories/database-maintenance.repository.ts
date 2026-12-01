@@ -7,7 +7,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { DomainError } from "@/utils/domain.errors";
 
 /** Opens a backup read-only; a file that cannot be read yields no answer rather than throwing at the caller. */
-function readBackupDatabase<T>(path: string, read: (db: Database) => T): T | null {
+export function readBackupDatabase<T>(path: string, read: (db: Database) => T): T | null {
 	try {
 		const db = new Database(path, { readonly: true });
 		try {
