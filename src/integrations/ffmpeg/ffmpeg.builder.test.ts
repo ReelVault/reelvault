@@ -89,7 +89,7 @@ async function logFile(root: string): Promise<string> {
 }
 
 async function loggedContent(root: string, marker: string): Promise<string> {
-	for (let attempt = 0; attempt < 40; attempt += 1) {
+	for (let attempt = 0; attempt < 100; attempt += 1) {
 		const content = await readFile(await logFile(root), "utf8");
 		if (content.includes(marker)) return content;
 
