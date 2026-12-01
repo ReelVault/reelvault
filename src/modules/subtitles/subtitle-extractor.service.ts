@@ -1,9 +1,12 @@
 import { rename } from "node:fs/promises";
+import { basename, dirname } from "node:path";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { FFMPEG_TIMEOUT_MS, FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
+import { adoptCachedSubtitleVtt, writeSubtitleCacheManifest } from "@/services/subtitles/subtitle-cache.service";
+import { resolveSubtitleStorageMode } from "@/services/subtitles/subtitle-storage.service";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { createDirectory } from "@/utils/directory.utils";
 import { createTempPath, deleteFile, fileExists } from "@/utils/file.utils";
@@ -13,6 +16,7 @@ import { createSemaphore, detachCatching, withTimeout } from "@/utils/promise.ut
 import { buildWebVttBatchExtractionArgs } from "./extract/ffmpeg-args.builder";
 import type { SubtitleContent } from "./subtitle-content.resolver";
 import { subtitleVttPath } from "./subtitle-path.utils";
+import { type SubtitleManifestRendition, subtitleVttPathFor } from "./subtitle-storage.utils";
 
 interface FfmpegRunResult {
 	exitCode: number | null;
@@ -24,6 +28,8 @@ interface ServiceDependencies {
 	mediaFileExists: (path: string) => Promise<boolean>;
 	subtitlesPath: () => string;
 	getConcurrency: () => number;
+	/** Path policy; omitted by tests that pin the legacy cache directory. */
+	vttPath?: (mediaFilePath: string, subtitleId: string) => Promise<string>;
 }
 
 const defaultDependencies: ServiceDependencies = {
@@ -33,6 +39,8 @@ const defaultDependencies: ServiceDependencies = {
 	mediaFileExists: (path) => fileExists(path),
 	subtitlesPath: () => serverConfig.paths.subtitles,
 	getConcurrency: () => systemResourcesService.getHeavySubprocessConcurrency(),
+	vttPath: async (mediaFilePath, subtitleId) =>
+		subtitleVttPathFor(await resolveSubtitleStorageMode(mediaFilePath), mediaFilePath, subtitleId),
 };
 
 export interface SubtitleExtractionTrack {
@@ -62,6 +70,12 @@ export class SubtitleExtractorService {
 
 	constructor(dependencies: ServiceDependencies = defaultDependencies) {
 		this.dependencies = dependencies;
+	}
+
+	private async cachePathFor(mediaFilePath: string, subtitleId: string): Promise<string> {
+		if (this.dependencies.vttPath) return await this.dependencies.vttPath(mediaFilePath, subtitleId);
+
+		return subtitleVttPath(this.dependencies.subtitlesPath(), subtitleId);
 	}
 
 	async extractToVtt(
@@ -117,8 +131,13 @@ export class SubtitleExtractorService {
 				continue;
 			}
 
-			const cacheFilePath = subtitleVttPath(this.dependencies.subtitlesPath(), track.subtitleId);
-			if (await fileExists(cacheFilePath)) {
+			const adoptedPath = await adoptCachedSubtitleVtt({
+				mediaFilePath,
+				streamIndex: track.streamIndex,
+				subtitleId: track.subtitleId,
+			});
+			const cacheFilePath = adoptedPath ?? (await this.cachePathFor(mediaFilePath, track.subtitleId));
+			if (adoptedPath || (await fileExists(cacheFilePath))) {
 				cachedResults.set(track.subtitleId, {
 					subtitleId: track.subtitleId,
 					status: "extracted",
@@ -179,16 +198,18 @@ export class SubtitleExtractorService {
 		tracks: readonly SubtitleExtractionTrack[],
 		signal?: AbortSignal,
 	): Promise<Map<string, SubtitleExtractionResult>> {
-		const outputs = tracks.map((track) => {
-			const cacheFilePath = subtitleVttPath(this.dependencies.subtitlesPath(), track.subtitleId);
+		const outputs = await Promise.all(
+			tracks.map(async (track) => {
+				const cacheFilePath = await this.cachePathFor(mediaFilePath, track.subtitleId);
 
-			return { track, cacheFilePath, tempFilePath: createTempPath(cacheFilePath, ".tmp") };
-		});
+				return { track, cacheFilePath, tempFilePath: createTempPath(cacheFilePath, ".tmp") };
+			}),
+		);
 		const results = new Map<string, SubtitleExtractionResult>();
 
 		try {
 			// awaits: sequential — the output directory exists before ffmpeg writes into it
-			await createDirectory(this.dependencies.subtitlesPath());
+			await createDirectory(dirname(outputs[0]?.cacheFilePath ?? this.dependencies.subtitlesPath()));
 			const runResult = await this.dependencies.runFfmpeg(
 				buildWebVttBatchExtractionArgs(
 					mediaFilePath,
@@ -217,6 +238,19 @@ export class SubtitleExtractorService {
 					status: "extracted",
 					content: { contentType: "text/vtt", file: file(output.cacheFilePath) },
 				});
+			}
+
+			if (this.dependencies.vttPath) {
+				const renditions: SubtitleManifestRendition[] = [];
+				for (const output of outputs) {
+					if (results.get(output.track.subtitleId)?.status !== "extracted") continue;
+					renditions.push({
+						subtitleId: output.track.subtitleId,
+						streamIndex: output.track.streamIndex,
+						fileName: basename(output.cacheFilePath),
+					});
+				}
+				if (renditions.length > 0) await writeSubtitleCacheManifest(mediaFilePath, renditions);
 			}
 		} catch (error) {
 			this.logger.error("Error during batched subtitle extraction", error, { mediaFilePath });

@@ -1,0 +1,48 @@
+import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { serverConfig } from "@/config/server/server.config";
+import {
+	computeSubtitlePathKey,
+	parseSubtitleManifest,
+	resolveSubtitleDirectory,
+	serializeSubtitleManifest,
+	subtitleVttPathFor,
+} from "./subtitle-storage.utils";
+
+const FILE_PATH = "/media/Movies/movie.mkv";
+const PATH_KEY = "bf6f1a2faebc629f714a91b7177ce4d848ef66bc03affd5ed7d06402c55b1d28";
+
+describe("subtitle storage paths", () => {
+	test("keys the video by the SHA-256 of its absolute path", () => {
+		expect(computeSubtitlePathKey(FILE_PATH)).toBe(PATH_KEY);
+	});
+
+	test("groups a global cache under the video's path key", () => {
+		expect(resolveSubtitleDirectory("global", FILE_PATH)).toBe(
+			join(serverConfig.paths.subtitles, "by-path", PATH_KEY.slice(0, 2), PATH_KEY),
+		);
+	});
+
+	test("places a sidecar cache next to the video", () => {
+		expect(subtitleVttPathFor("sidecar", FILE_PATH, "sub-1")).toBe(join("/media/Movies", ".reelvault-subtitles", "sub-1.vtt"));
+	});
+});
+
+describe("subtitle cache manifest", () => {
+	test("round-trips the stream identity a fresh database needs", () => {
+		const manifest = {
+			version: 1 as const,
+			pathKey: PATH_KEY,
+			filePath: FILE_PATH,
+			size: 4_096,
+			mtimeMs: 1_700_000_000_000,
+			renditions: [{ subtitleId: "sub-1", streamIndex: 2, fileName: "sub-1.vtt" }],
+		};
+
+		expect(parseSubtitleManifest(serializeSubtitleManifest(manifest))).toEqual(manifest);
+	});
+
+	test("rejects a malformed manifest", () => {
+		expect(parseSubtitleManifest(JSON.stringify({ version: 1, renditions: "nope" }))).toBeUndefined();
+	});
+});
