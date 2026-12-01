@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { PersistedImageInput } from "@/repositories/images.repository";
+import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { ImageProcessingService } from "./image-processing.service";
 import type { UploadedImage } from "./image-upload.service";
 
@@ -37,6 +39,26 @@ interface ServiceConfig {
 	fileExists?: boolean | undefined;
 	downloadErrorFor?: ((url: string) => Error | undefined) | undefined;
 	adoptable?: PersistedImageInput | undefined;
+	mediaPath?: string | undefined;
+}
+
+const db = useTestDatabase();
+
+async function seedArtworkPolicy(policy: "download" | "local_only" | "none", level: "path" | "library"): Promise<void> {
+	const client = db.client();
+	const [library] = await client
+		.insert(schema.libraries)
+		.values({ name: `Library ${policy} ${level}`, type: "movies", artworkPolicy: level === "library" ? policy : undefined })
+		.returning({ id: schema.libraries.id });
+	if (!library) throw new Error("Expected the library insert to return a row");
+
+	await client.insert(schema.libraryPaths).values({
+		libraryId: library.id,
+		stableKey: `path-${policy}-${level}`,
+		path: "/media",
+		// NULL at path level inherits the library override; "inherit" is a value.
+		artworkPolicy: level === "path" ? policy : undefined,
+	});
 }
 
 function createService(config: ServiceConfig = {}) {
@@ -107,6 +129,7 @@ function createService(config: ServiceConfig = {}) {
 
 			return Promise.resolve(config.fileExists ?? true);
 		},
+		findMediaPathForMetadata: () => Promise.resolve(config.mediaPath),
 		getSharpConcurrency: () => 2,
 		downloadAndPrepare: (url, target, variant, imageType) => {
 			spies.downloads.push({
@@ -330,5 +353,55 @@ describe("ImageProcessingService processMetadata", () => {
 		]);
 		expect(spies.downloads).toEqual([]);
 		expect(spies.replaced).toEqual([{ owner: "s1", stableKey: PERSISTED.stableKey }]);
+	});
+});
+
+describe("ImageProcessingService library artwork policy", () => {
+	test("none skips every provider artwork download and leaves existing artwork untouched", async () => {
+		await seedArtworkPolicy("none", "path");
+		const { service, spies } = createService({ mediaPath: "/media/movie.mkv", currentLocalPath: "/images/poster.webp" });
+
+		await service.processMetadata("m1", [{ type: "poster", url: "https://x/poster.jpg" }]);
+
+		expect(spies.downloads).toEqual([]);
+		expect(spies.existenceChecks).toEqual([]);
+		expect(spies.replaced).toEqual([]);
+	});
+
+	test("local_only keeps local sidecar artwork but never fetches a provider URL", async () => {
+		await seedArtworkPolicy("local_only", "path");
+		const { service, spies } = createService({ mediaPath: "/media/movie.mkv" });
+
+		await service.processMetadata("m1", [
+			{ type: "poster", url: "https://x/poster.jpg" },
+			{ type: "backdrop", url: "/media/Alien/backdrop.jpg" },
+			{ type: "logo", url: "https://x/logo.jpg" },
+		]);
+
+		expect(spies.downloads).toEqual([]);
+		expect(spies.localArtwork).toEqual([
+			{ sourcePath: "/media/Alien/backdrop.jpg", variant: "backdrop", imageType: "backdrop", ownerStableKey: "meta:m1" },
+		]);
+		expect(spies.replaced).toEqual([{ owner: "m1", stableKey: PERSISTED.stableKey }]);
+	});
+
+	test("a library-level none policy skips a season's provider artwork", async () => {
+		await seedArtworkPolicy("none", "library");
+		const { service, spies } = createService({ mediaPath: "/media/movie.mkv" });
+
+		await service.processSeason({ metadataId: "m1", seasonId: "s1", imagesUrl: "https://x/season.jpg" });
+
+		expect(spies.targetsFetched).toEqual([]);
+		expect(spies.downloads).toEqual([]);
+		expect(spies.replaced).toEqual([]);
+	});
+
+	test("download keeps fetching provider artwork when the library opts in", async () => {
+		await seedArtworkPolicy("download", "path");
+		const { service, spies } = createService({ mediaPath: "/media/movie.mkv" });
+
+		await service.replaceProviderArtwork("m1", { posterPath: "https://x/poster.jpg" });
+
+		expect(spies.downloads.map((download) => download.url)).toEqual(["https://x/poster.jpg"]);
 	});
 });

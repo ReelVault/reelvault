@@ -30,7 +30,7 @@ describe("media file refresh operation", () => {
 			{ worker: "technical", input: "media-1", options: { operationId: "operation-1" } },
 			{
 				worker: "metadata",
-				input: { metadataId: "metadata-1" },
+				input: { metadataId: "metadata-1", trigger: "scan" },
 				options: { operationId: "operation-1", dependsOnTaskIds: ["technical-1"] },
 			},
 		]);

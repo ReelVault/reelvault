@@ -69,7 +69,7 @@ class MetadataRefreshQueueService {
 					fetchPage: (cursor) => metadataRepository.findIdsPage(cursor, METADATA_REFRESH_ENQUEUE_PAGE_SIZE),
 					onPage: async (rows) => {
 						const stored = await enqueueManyMetadataRefresh(
-							rows.map(({ id }) => ({ metadataId: id })),
+							rows.map(({ id }) => ({ metadataId: id, trigger: "bulk" as const })),
 							{ operationId: opId },
 						);
 						if (stored.some((item) => item.operationId === opId)) attachment.attached = true;

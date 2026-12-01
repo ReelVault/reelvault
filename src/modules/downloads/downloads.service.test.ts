@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawn } from "bun";
+import { eq } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -63,6 +64,25 @@ async function seedLibrary(): Promise<void> {
 		{ ...movieFile, id: "file-no-duration", fileName: "Clip.mkv", filePath: "/media/clip.mkv", duration: 0 },
 		{ ...movieFile, id: "file-no-path", fileName: "Gone.mkv", filePath: "", duration: 3_600 },
 	]);
+}
+
+async function seedLibraryPath(
+	path: string,
+	policies: { path?: "inherit" | "enabled" | "disabled"; library?: "inherit" | "enabled" | "disabled" } = {},
+): Promise<void> {
+	const client = db.client();
+	await client
+		.update(schema.libraries)
+		.set({ downloadsPolicy: policies.library ?? "inherit" })
+		.where(eq(schema.libraries.id, "lib-1"));
+	await client.insert(schema.libraryPaths).values({
+		id: `path-${path}`,
+		libraryId: "lib-1",
+		stableKey: `path-${path}`,
+		path,
+		// NULL at path level inherits the library override; "inherit" is a value.
+		downloadsPolicy: policies.path,
+	});
 }
 
 async function seedSeason(): Promise<void> {
@@ -257,6 +277,51 @@ describe("DownloadsService.prepare", () => {
 
 		expect(view.quality).toBe("720p-mobile");
 		expect(await workerService.findActiveItem(downloadsProcessWorker.id, view.id)).toMatchObject({ id: expect.any(String) });
+	});
+});
+
+describe("DownloadsService library policy", () => {
+	test("refuses a download whose source path opts out, without leaking the media file id", async () => {
+		await seedLibraryPath("/media", { path: "disabled" });
+
+		let thrown: unknown;
+		try {
+			await downloadsService.prepare("profile-1", "file-1");
+		} catch (error) {
+			thrown = error;
+		}
+
+		expect(thrown).toMatchObject({ code: "downloads.disabled", category: "forbidden" });
+		expect(JSON.stringify(thrown)).not.toContain("file-1");
+		expect(await downloadsRepository.findByProfile("profile-1")).toEqual([]);
+	});
+
+	test("refuses a download whose library opts out while its path inherits", async () => {
+		await seedLibraryPath("/media", { library: "disabled" });
+
+		await expect(downloadsService.prepare("profile-1", "file-1")).rejects.toMatchObject({ code: "downloads.disabled" });
+		expect(await downloadsRepository.findByProfile("profile-1")).toEqual([]);
+	});
+
+	test("queues a download when the path opts in, but the server kill-switch still wins", async () => {
+		await seedLibraryPath("/media", { path: "enabled" });
+
+		const view = await downloadsService.prepare("profile-1", "file-1");
+		expect(view.status).toBe("pending");
+
+		systemSettingsStore.setRuntimeValue("downloads.enabled", false);
+		await expect(downloadsService.prepare("profile-1", "file-2")).rejects.toMatchObject({ code: "downloads.disabled" });
+	});
+
+	test("refuses a smart plan whose episode paths opt out", async () => {
+		await seedSeason();
+		await seedLibraryPath("/tv", { path: "disabled" });
+
+		await expect(downloadsService.smartDownloadPlan("profile-1", { metadataId: "show-1" })).rejects.toMatchObject({
+			code: "downloads.disabled",
+			category: "forbidden",
+		});
+		expect(await downloadsRepository.findByProfile("profile-1")).toEqual([]);
 	});
 });
 

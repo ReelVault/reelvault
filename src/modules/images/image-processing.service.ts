@@ -1,8 +1,10 @@
 import { isAbsolute } from "node:path";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { type ImageOwnerTarget, imageRepository, type PersistedImageInput } from "@/repositories/images.repository";
+import { mediaRepository } from "@/repositories/media-files.repository";
 import { findAdoptableImage } from "@/services/images/image-adoption.service";
 import { recordImageManifest } from "@/services/images/image-manifest.utils";
+import { resolveArtworkPolicy } from "@/services/policies/library-policy.service";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { errorMessage } from "@/utils/domain.errors";
 import { fileExists } from "@/utils/file.utils";
@@ -20,6 +22,8 @@ export interface ImageProcess {
 	type: CatalogImageType;
 }
 
+type ArtworkPolicy = Awaited<ReturnType<typeof resolveArtworkPolicy>>;
+
 interface ServiceDependencies {
 	getMetadataTarget: (metadataId: string, type: CatalogImageType) => Promise<ImageOwnerTarget>;
 	replaceMetadataImage: (metadataId: string, type: CatalogImageType, image: PersistedImageInput) => Promise<void>;
@@ -32,6 +36,8 @@ interface ServiceDependencies {
 	getProfileAvatarTarget: (profileId: string) => Promise<ImageOwnerTarget>;
 	replaceProfileAvatar: (profileId: string, image: PersistedImageInput) => Promise<{ imageId: string; avatarUrl: string }>;
 	fileExists: (path: string) => Promise<boolean>;
+	/** One bounded lookup per operation: the title's media path locates its library policy. */
+	findMediaPathForMetadata: (metadataId: string) => Promise<string | undefined>;
 	getSharpConcurrency: () => number;
 	downloadAndPrepare: ImageDownloadPipeline["downloadAndPrepare"];
 	prepareLocalArtwork: ImageDownloadPipeline["prepareLocalArtwork"];
@@ -52,6 +58,11 @@ const defaultDependencies: ServiceDependencies = {
 	getProfileAvatarTarget: (profileId) => imageRepository.getProfileAvatarTarget(profileId),
 	replaceProfileAvatar: (profileId, image) => imageRepository.replaceProfileAvatar(profileId, image),
 	fileExists: (path) => fileExists(path),
+	findMediaPathForMetadata: async (metadataId) => {
+		const files = await mediaRepository.findRootsByMetadataId(metadataId);
+
+		return files.find((file) => file.filePath)?.filePath;
+	},
 	getSharpConcurrency: () => systemResourcesService.getSharpConcurrency(),
 	downloadAndPrepare: (url, target, variant, imageType, signal) =>
 		imageDownloadPipeline.downloadAndPrepare(url, target, variant, imageType, signal),
@@ -61,6 +72,14 @@ const defaultDependencies: ServiceDependencies = {
 	findAdoptableImage: (ownerStableKey, imageType) => findAdoptableImage(ownerStableKey, imageType),
 	recordManifest: (ownerStableKey, imageType, image) => recordImageManifest(ownerStableKey, imageType, image),
 };
+
+/** Provider URLs need a `download` policy; local sidecar art survives `local_only`. */
+function artworkAllowed(policy: ArtworkPolicy, url: string): boolean {
+	if (policy === "none") return false;
+	if (policy === "local_only") return isAbsolute(url);
+
+	return true;
+}
 
 export class ImageProcessingService {
 	readonly serviceName = "ImageProcessingService";
@@ -78,13 +97,16 @@ export class ImageProcessingService {
 			this,
 			"processMetadata",
 			async () => {
+				// One policy resolution for the whole batch. Skipping leaves any
+				// already-persisted artwork in place; nothing is deleted.
+				const policy = await this.artworkPolicyFor(metadataId);
 				await mapConcurrent(
 					images,
 					// Each item is a sharp decode+encode — derive from measured capacity.
 					this.dependencies.getSharpConcurrency,
 					async (image) => {
 						throwIfAborted(signal);
-						if (!image.url) return;
+						if (!(image.url && artworkAllowed(policy, image.url))) return;
 
 						// A single dead provider URL must not abort the batch — the other
 						// images are still valid and get persisted.
@@ -137,6 +159,8 @@ export class ImageProcessingService {
 		artwork: { posterPath?: string | null | undefined; backdropPath?: string | null | undefined; logoPath?: string | null | undefined },
 		signal?: AbortSignal,
 	): Promise<void> {
+		if ((await this.artworkPolicyFor(metadataId)) !== "download") return;
+
 		await Promise.all([
 			artwork.posterPath ? this.replaceMetadataImage(metadataId, "poster", artwork.posterPath, signal) : Promise.resolve(),
 			artwork.backdropPath ? this.replaceMetadataImage(metadataId, "backdrop", artwork.backdropPath, signal) : Promise.resolve(),
@@ -197,6 +221,8 @@ export class ImageProcessingService {
 			this,
 			"processSeason",
 			async () => {
+				if (!artworkAllowed(await this.artworkPolicyFor(input.metadataId), input.imagesUrl)) return;
+
 				await this.syncOwnerImage({
 					url: input.imagesUrl,
 					force: input.force === true,
@@ -221,6 +247,8 @@ export class ImageProcessingService {
 			this,
 			"processEpisode",
 			async () => {
+				if (!artworkAllowed(await this.artworkPolicyFor(input.metadataId), input.imagesUrl)) return;
+
 				await this.syncOwnerImage({
 					url: input.imagesUrl,
 					force: input.force === true,
@@ -254,6 +282,14 @@ export class ImageProcessingService {
 			},
 			{ logContext: { personId } },
 		);
+	}
+
+	/** One path lookup and one resolver call per operation; no media path means no override. */
+	private async artworkPolicyFor(metadataId: string): Promise<ArtworkPolicy> {
+		const filePath = await this.dependencies.findMediaPathForMetadata(metadataId);
+		if (!filePath) return "download";
+
+		return await resolveArtworkPolicy(filePath);
 	}
 
 	/** Fetches the owner target, persists one image and hands it to the owner

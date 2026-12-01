@@ -17,10 +17,18 @@ export async function resolvePathPolicy<T>(
 	libraryValue: (entry: LibraryPathPolicies) => T | null | undefined,
 ): Promise<T> {
 	const target = resolve(filePath);
+	let entries: LibraryPathPolicies[];
+	try {
+		entries = await librariesRepository.findActiveLibraryPaths();
+	} catch {
+		// Policy lookup is best-effort: a temporarily unavailable settings table
+		// must not stop a scan or an import. The server default applies.
+		return fallback;
+	}
 	let bestLength = -1;
 	let best: T | null | undefined;
 	let libraryOverride: T | null | undefined;
-	for (const entry of await librariesRepository.findActiveLibraryPaths()) {
+	for (const entry of entries) {
 		const root = resolve(entry.path);
 		if (root.length <= bestLength || (target !== root && !isSubpath(target, root))) continue;
 		bestLength = root.length;

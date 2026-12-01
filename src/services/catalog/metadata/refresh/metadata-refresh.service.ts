@@ -3,8 +3,10 @@ import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { mergeProviderMetadata, type ProviderContribution } from "@/plugins/capabilities/metadata-aggregator.service";
+import { mediaRepository } from "@/repositories/media-files.repository";
 import { processPersonImages } from "@/services/catalog/metadata/providers/metadata-create.utils";
 import { applyMetadataCandidate, toMetadataCandidate } from "@/services/catalog/metadata/providers/metadata-normalization.mapper";
+import { resolveMetadataRefreshPolicy } from "@/services/policies/library-policy.service";
 import { hasEntry } from "@/utils/array.utils";
 import { assertFound, errorMessage } from "@/utils/domain.errors";
 import type { CatalogImageType } from "@/utils/image-storage.utils";
@@ -35,8 +37,13 @@ type RefreshedMetadataValues = Pick<
 	| "hasMissingTranslation"
 >;
 
+/** Automatic callers (scan, scheduled sweep, bulk admin action) opt in to the library policy gate. */
+export type MetadataRefreshTrigger = "explicit" | "scan" | "scheduled" | "bulk";
+
 export interface MetadataRefreshDependencies {
 	findMetadata(metadataId: string): Promise<RefreshableMetadata | undefined>;
+	/** One bounded lookup per refresh; a title without media files keeps the default policy. */
+	findMediaFilePath?(metadataId: string): Promise<string | undefined>;
 	getLockedFields?(metadataId: string): Promise<string[]>;
 	fetchProviderDetails(
 		providerId: string,
@@ -101,6 +108,8 @@ export class MetadataRefreshService {
 			signal?: AbortSignal | undefined;
 			/** Already-fetched provider results, keyed by provider id — avoids a second network round-trip after linking a provider. */
 			prefetchedProviders?: Readonly<Record<string, ProviderMetadataResult>> | undefined;
+			/** Set by scan/scheduled/bulk callers. An omitted trigger is an explicit single-title refresh. */
+			trigger?: MetadataRefreshTrigger | undefined;
 		} = {},
 	): Promise<{ metadataId: string; providerId: string }> {
 		return await runSafely(
@@ -110,6 +119,20 @@ export class MetadataRefreshService {
 				options.signal?.throwIfAborted();
 				const existing = await this.dependencies.findMetadata(metadataId);
 				assertFound(existing, "Metadata", metadataId);
+
+				// An explicit single-id refresh (omitted or "explicit" trigger) deliberately
+				// bypasses the gate: even in a `never` library an admin can still refresh
+				// that one title. Only automatic callers pass a scan/scheduled/bulk trigger,
+				// and `never`/`manual` skip them without touching providers, persisted
+				// metadata, sidecars or events.
+				if (isAutomaticRefresh(options.trigger) && !(await this.isRefreshAllowed(existing.id))) {
+					this.logger.info("Skipping automatic metadata refresh — library policy disallows it", {
+						metadataId: existing.id,
+						trigger: options.trigger,
+					});
+
+					return { metadataId: existing.id, providerId: existing.primaryProviderId ?? "" };
+				}
 
 				const lockedFields = (await this.dependencies.getLockedFields?.(metadataId)) ?? [];
 				const lockedSet = new Set(lockedFields);
@@ -154,6 +177,14 @@ export class MetadataRefreshService {
 			},
 			{ logContext: { metadataId, correlationId: options.correlationId, operationId: options.operationId } },
 		);
+	}
+
+	/** One path lookup and one policy resolution for the whole refresh. */
+	private async isRefreshAllowed(metadataId: string): Promise<boolean> {
+		const filePath = await (this.dependencies.findMediaFilePath?.(metadataId) ?? findMediaFilePath(metadataId));
+		if (!filePath) return true;
+
+		return (await resolveMetadataRefreshPolicy(filePath)) === "auto";
 	}
 
 	/** Queues poster, backdrop, logo, person and season/episode artwork for a refreshed title. */
@@ -254,6 +285,17 @@ export class MetadataRefreshService {
 
 		return { providerId: aggregated.primaryProviderId, metadata: aggregated.metadata };
 	}
+}
+
+function isAutomaticRefresh(trigger: MetadataRefreshTrigger | undefined): boolean {
+	return trigger === "scan" || trigger === "scheduled" || trigger === "bulk";
+}
+
+/** The first file of a title locates its library path; an empty title keeps the default policy. */
+async function findMediaFilePath(metadataId: string): Promise<string | undefined> {
+	const files = await mediaRepository.findRootsByMetadataId(metadataId);
+
+	return files.find((file) => file.filePath)?.filePath;
 }
 
 function toRefreshedMetadataValues(metadata: ProviderMetadataResult, lockedSet: Set<string>): Partial<RefreshedMetadataValues> {

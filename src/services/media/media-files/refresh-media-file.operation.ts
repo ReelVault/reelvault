@@ -13,7 +13,10 @@ export interface MediaFileRefreshOperationDependencies {
 	findById(mediaFileId: string): Promise<{ id: string; metadataId: string } | undefined>;
 	findActive(workerId: string, dedupeKey: string): Promise<ActiveWorkerItem | undefined>;
 	scheduleTechnical(mediaFileId: string, options: TaskSchedulingOptions): Promise<ActiveWorkerItem>;
-	scheduleMetadata(data: { metadataId: string }, options: TaskSchedulingOptions): Promise<ActiveWorkerItem>;
+	scheduleMetadata(
+		data: { metadataId: string; trigger?: "scan" | "scheduled" | "bulk" },
+		options: TaskSchedulingOptions,
+	): Promise<ActiveWorkerItem>;
 }
 
 const defaultDependencies: MediaFileRefreshOperationDependencies = {
@@ -58,7 +61,7 @@ export class MediaFileRefreshService {
 				const metadataTask =
 					activeMetadata ??
 					(await this.dependencies.scheduleMetadata(
-						{ metadataId },
+						{ metadataId, trigger: "scan" },
 						{
 							...options,
 							dependsOnTaskIds: [technicalTask.id],

@@ -7,8 +7,11 @@ import { toApplicationContext } from "@/workers/utils/task-context.mapper";
 import { defineWorkerEnqueue } from "@/workers/utils/worker-enqueue.utils";
 import { createWorkerDefinition } from "@/workers/worker.types";
 
+export type MetadataRefreshTrigger = "explicit" | "scan" | "scheduled" | "bulk";
+
 export interface MetadataRefreshData {
 	metadataId: string;
+	trigger?: MetadataRefreshTrigger | undefined;
 }
 
 export interface MetadataRefreshResult {
@@ -33,6 +36,7 @@ export async function refreshMetadataTask(data: MetadataRefreshData, context: Ap
 			context.signal?.throwIfAborted();
 
 			const result = await metadataRefreshService.refresh(data.metadataId, {
+				trigger: data.trigger,
 				correlationId: context.correlationId,
 				operationId: context.operationId,
 				signal: context.signal,

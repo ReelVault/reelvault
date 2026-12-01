@@ -7,6 +7,7 @@ import { type DownloadRow, downloadsRepository } from "@/repositories/downloads.
 import { episodesRepository } from "@/repositories/episodes.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { seasonsRepository } from "@/repositories/seasons.repository";
+import { resolveDownloadsPolicy } from "@/services/policies/library-policy.service";
 import { toMap } from "@/utils/array.utils";
 import { removeTree } from "@/utils/directory.utils";
 import { assertFound, assertProfileId, DomainError, errorCodeOf, errorMessage } from "@/utils/domain.errors";
@@ -76,6 +77,18 @@ function assertDownloadsAvailable(profileId: string | undefined): asserts profil
 	assertProfileId(profileId);
 	if (!serverConfig.downloads.enabled)
 		throw new DomainError("forbidden", "Downloads are disabled on this server", { code: "downloads.disabled" });
+}
+
+/** The library/path veto carries no media file id: ids are not user-facing error data. */
+function downloadsDisabled(): DomainError {
+	return new DomainError("forbidden", "Downloads are disabled for this library", { code: "downloads.disabled" });
+}
+
+/** One resolver call per distinct source path, so a bulk plan never turns into a per-row DB storm. */
+async function assertDownloadsEnabledForPaths(paths: readonly string[]): Promise<void> {
+	for (const filePath of new Set(paths.filter(Boolean))) {
+		if ((await resolveDownloadsPolicy(filePath)) === "disabled") throw downloadsDisabled();
+	}
 }
 
 /** The file goes before its row, so a failed removal keeps the row to retry. */
@@ -183,6 +196,7 @@ class DownloadsService {
 
 			const mediaFile = await findDownloadSource(mediaFileId);
 			assertFound(mediaFile, "MediaFile", mediaFileId);
+			await assertDownloadsEnabledForPaths([mediaFile.filePath]);
 			if (quality !== "original" && !(mediaFile.duration && mediaFile.duration > 0)) {
 				throw new DomainError("validation", "Transcoded download requires a known file duration", { code: "downloads.duration_unknown" });
 			}
@@ -272,7 +286,13 @@ class DownloadsService {
 		return await runSafely(this, "smartDownloadPlan", async () => {
 			assertDownloadsAvailable(profileId);
 
-			return await planSmartDownloadsForProfile(profileId, body);
+			const plan = await planSmartDownloadsForProfile(profileId, body);
+			if (plan.queue.length > 0) {
+				const paths = await mediaRepository.findPathsByIds(plan.queue.map((item) => item.mediaFileId));
+				await assertDownloadsEnabledForPaths(plan.queue.map((item) => paths.get(item.mediaFileId)?.filePath ?? ""));
+			}
+
+			return plan;
 		});
 	}
 
