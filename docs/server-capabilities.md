@@ -70,6 +70,25 @@ Decision builders live in `src/services/auth/`:
 route already resolved. `withActions()` attaches the block without shipping `actions: undefined`.
 The route or service that builds the DTO owns the call — the client never builds an action.
 
+### Live playback progress and the rating ceiling
+
+The profile rating ceiling (`allowedRatings`, `includeUnrated`) filters catalog reads and guards
+manual watch-state writes: watchlist, ratings, watched history, manual viewings and the bulk
+"mark watched" action refuse a hidden title through `assertTitleAllowedForProfile` /
+`assertTitlesAllowedForProfile`
+(`src/services/users/content-rating.service.ts`).
+
+The live progress write (`updatePlaybackProgress`, used by the playback-session heartbeat and the
+player's progress endpoint) is deliberately **not** rating-guarded. A heartbeat arrives after
+playback started, so refusing it would drop the viewer's position and the completion row for a
+stream the server is already serving; a ceiling changed mid-session would leave that stream unable
+to report anything. Stopping playback is the profile policy rule `blockPlayback`, checked when a
+stream session starts and on stream access (`profile.playback_blocked`) — not the rating filter's
+job.
+
+This is a documented boundary, not a forgotten check. Adding a rating assertion to the live write
+path would change playback behavior and needs a product decision first.
+
 ### Adding a permission
 
 1. Add the literal to `PermissionSchema` in the SDK (`sdk/common/contract/actions.ts`) and add its

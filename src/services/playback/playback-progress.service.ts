@@ -260,6 +260,12 @@ async function updatePlaybackProgress(
 ): Promise<{ success: true }> {
 	return await runSafely(serviceContext, "updatePlaybackProgress", async () => {
 		assertProfileId(profileId);
+		// Live heartbeats and the player's progress write are deliberately not rating-guarded: the
+		// write arrives after playback started, so a refusal would only lose the position and the
+		// completion row of a stream the server already serves (and a ceiling changed mid-session
+		// would leave that stream unable to report anything). The profile rating ceiling filters
+		// reads and guards manual watch-state writes (watchlist, ratings, history, bulk mark-watched);
+		// stopping playback is the `blockPlayback` policy rule, checked when a stream session starts.
 		const { mediaFile, existingProgress } = await playbackRepository.findProgressUpdateData(fileId, profileId);
 		assertFound(mediaFile, "MediaFile", fileId);
 
