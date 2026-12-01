@@ -11,6 +11,7 @@ import { createLogger } from "@/utils/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute.utils";
 import { parseDateRangeBound } from "@/utils/time.utils";
 import { invalidateProfileCaches } from "./cache-invalidation.cache";
+import { allowedMetadataIdsForProfile } from "./profile-rating.service";
 
 /** SDK optional fields do not include `undefined`; callers pass parsed values that may be absent. */
 type LooseOptional<T> = { [K in keyof T]?: T[K] | undefined };
@@ -84,6 +85,7 @@ export const titleHistoryService: TitleHistoryService = {
 		return await runSafely(titleHistoryService, "getHistory", async () => {
 			assertProfileId(profileId);
 			if (!(await titleExists(metadataId))) throw titleNotFound(metadataId);
+			if (!(await allowedMetadataIdsForProfile(profileId, [metadataId])).has(metadataId)) throw titleNotFound(metadataId);
 
 			const from = parseDate(query.from, "history.title.invalid_date", "from");
 			const to = parseDate(query.to, "history.title.invalid_date", "to");

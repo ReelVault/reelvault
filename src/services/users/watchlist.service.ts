@@ -11,6 +11,8 @@ import type {
 	WatchlistSorting,
 	WatchlistStatusesResponse,
 } from "@reelvault/sdk/common";
+import { createPageResponse, parsePagination } from "@/integrations/drizzle-orm/query/pagination.utils";
+import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { watchlistRepository } from "@/repositories/watchlist.repository";
 import { toMap, unique } from "@/utils/array.utils";
@@ -21,9 +23,14 @@ import { isNotNullish } from "@/utils/type.utils";
 
 import { invalidateProfileCaches } from "./cache-invalidation.cache";
 import { assertMetadataExists } from "./metadata-existence.utils";
+import { resolveProfilePolicy } from "./profile-policy.service";
+import { allowedMetadataIdsForProfile } from "./profile-rating.service";
 
 /** Hard cap for batch status checks (guards against giant query strings). */
 export const MAX_STATUSES_IDS = 500;
+
+/** A restricted read walks the unfiltered list in bounded pages before slicing it. */
+const MAX_RATING_READ_PAGE = 500;
 
 class WatchlistService {
 	readonly serviceName = "WatchlistService";
@@ -36,33 +43,76 @@ class WatchlistService {
 		return await runSafely(this, "getAll", async () => {
 			assertProfileId(profileId);
 			const { hydrate, fields, watched: clientWatched, ...pageQuery } = query ?? {};
-			// Hydration returns full watchlist rows plus their metadata cards; a field
-			// projection would drop `profileId`/`updatedAt`, which the hydrated
-			// response schema requires — so `fields` is ignored in that mode.
 			// `watched` is rebound to the viewer profile here: a query-string profileId
 			// (or a second profile's watched state) can never steer this filter.
-			const page = await watchlistRepository.findPage({
-				...pageQuery,
-				...(hydrate || fields === undefined ? {} : { fields }),
-				...(clientWatched === undefined ? {} : { watched: { profileId, watched: clientWatched } }),
+			const watched = clientWatched === undefined ? {} : { watched: { profileId, watched: clientWatched } };
+			const readQuery = { ...pageQuery, ...watched, profileId };
+			const policy = await resolveProfilePolicy(profileId);
+
+			if (policy.ceiling === "unrestricted" && policy.includeUnrated) {
+				// Hydration returns full watchlist rows plus their metadata cards; a field
+				// projection would drop `profileId`/`updatedAt`, which the hydrated
+				// response schema requires — so `fields` is ignored in that mode.
+				const page = await watchlistRepository.findPage({
+					...readQuery,
+					...(hydrate || fields === undefined ? {} : { fields }),
+				});
+				return await this.hydrateOrProject(page, hydrate, fields);
+			}
+
+			// A restricted policy is applied to every row before the page is cut:
+			// `fields` cannot hide the metadata id from the filter, and `limit` only
+			// ever selects from titles the profile may see.
+			const probe = await watchlistRepository.findPage({ ...readQuery, limit: 1, page: 1 });
+			const all: Watchlist[] = [];
+			for (let pageNumber = 1; pageNumber <= Math.ceil(probe.total / MAX_RATING_READ_PAGE); pageNumber++) {
+				const chunk = await watchlistRepository.findPage({ ...readQuery, limit: MAX_RATING_READ_PAGE, page: pageNumber });
+				all.push(...chunk.data);
+			}
+			const allowed = await allowedMetadataIdsForProfile(
 				profileId,
-			});
-			if (!hydrate || page.data.length === 0) return page;
+				all.map((item) => item.metadataId),
+				policy,
+			);
+			const visible = all.filter((item) => allowed.has(item.metadataId));
+			const pagination = parsePagination(query ?? {});
 
-			// One batched card fetch replaces the client's second request (the old
-			// list→metadata waterfall). Titles missing their metadata row (deleted
-			// from the catalog) drop out, matching what the hydration used to return.
-			const cards = await metadataRepository.findManyByIdsWithRelations(unique(page.data.map((item) => item.metadataId)));
-			const cardsById = toMap(cards, (card) => card.id);
-			const data = page.data
-				.map((item) => {
-					const metadata = cardsById.get(item.metadataId);
-					return metadata ? { ...item, metadata } : undefined;
-				})
-				.filter((item) => isNotNullish(item));
-
-			return { ...page, data };
+			return await this.hydrateOrProject(
+				createPageResponse({
+					total: visible.length,
+					pagination,
+					data: visible.slice(pagination.offset, pagination.offset + pagination.limit),
+				}),
+				hydrate,
+				fields,
+			);
 		});
+	}
+
+	private async hydrateOrProject<F extends string>(
+		page: PaginatedResponse<Watchlist>,
+		hydrate: boolean | undefined,
+		fields: F | undefined,
+	): Promise<PaginatedResponse<SelectFields<Watchlist, F>> | PaginatedResponse<HydratedWatchlistItem>> {
+		if (!hydrate || page.data.length === 0) {
+			const projected = page.data.map((row) => applyFields(row, parseFields({ fields })));
+
+			return { ...page, data: projected };
+		}
+
+		// One batched card fetch replaces the client's second request (the old
+		// list→metadata waterfall). Titles missing their metadata row (deleted
+		// from the catalog) drop out, matching what the hydration used to return.
+		const cards = await metadataRepository.findManyByIdsWithRelations(unique(page.data.map((item) => item.metadataId)));
+		const cardsById = toMap(cards, (card) => card.id);
+		const data = page.data
+			.map((item) => {
+				const metadata = cardsById.get(item.metadataId);
+				return metadata ? { ...item, metadata } : undefined;
+			})
+			.filter((item) => isNotNullish(item));
+
+		return { ...page, data };
 	}
 
 	async add(metadataId: string, profileId?: string) {

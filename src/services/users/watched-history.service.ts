@@ -14,18 +14,22 @@ import type {
 	WrappedInsights,
 } from "@reelvault/sdk/common";
 import { DAY } from "@/config/server/server.constants";
+import { decodeCursorFor, encodeCursor } from "@/integrations/drizzle-orm/query/keyset/keyset-cursor.utils";
+import { createPageResponse, parsePagination } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { buildHourlyHeatmap, recentDayKeys } from "@/repositories/watched-history/analytics.utils";
 import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
+import { allowedMetadataIdsForProfile } from "@/services/users/profile-rating.service";
 import { toTopWatchedMedia } from "@/services/users/top-media.mapper";
-import { maxBy } from "@/utils/array.utils";
+import { maxBy, unique } from "@/utils/array.utils";
 import { assertFound, assertProfileId } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { assertPaginationMode } from "@/utils/pagination.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { clearProfileInsights, invalidateProfileCaches, profileInsightsCache, wrappedInsightsCache } from "./cache-invalidation.cache";
+import { resolveProfilePolicy } from "./profile-policy.service";
 
 const RANGE_DAYS: Record<InsightsRange, number> = { "7d": 7, "30d": 30, "90d": 90, "1y": 365, all: 365 };
 /** All-time totals cover every play, but the chart shows only the most recent month. */
@@ -38,6 +42,8 @@ const WRAPPED_TOP_LIMIT = 5;
  * title, not only the ones the list shows.
  */
 const ALL_TITLES_LIMIT = Number.MAX_SAFE_INTEGER;
+/** A restricted read walks the unfiltered history in bounded pages before slicing it. */
+const MAX_RATING_READ_PAGE = 500;
 
 export const watchedHistoryService = {
 	serviceName: "WatchedHistoryService",
@@ -59,11 +65,55 @@ export const watchedHistoryService = {
 		return await runSafely(watchedHistoryService, "getAll", async () => {
 			assertProfileId(profileId);
 			assertPaginationMode(query);
-
-			const page = await watchedHistoryRepository.findPage(profileId, query);
 			const fields = parseFields({ fields: query.fields });
 
-			return { ...page, data: page.data.map((row) => applyFields(row, fields)) };
+			const policy = await resolveProfilePolicy(profileId);
+			if (policy.ceiling === "unrestricted" && policy.includeUnrated) {
+				const page = await watchedHistoryRepository.findPage(profileId, query);
+
+				return { ...page, data: page.data.map((row) => applyFields(row, fields)) };
+			}
+
+			// Keyset and offset pages both slice after the ceiling: a play of an
+			// excluded title can never consume a slot or inflame the total.
+			const probe = await watchedHistoryRepository.findPage(profileId, { ...query, cursor: undefined, limit: 1, page: 1 });
+			const all: WatchedHistoryWithRelations[] = [];
+			for (let pageNumber = 1; pageNumber <= Math.ceil(probe.total / MAX_RATING_READ_PAGE); pageNumber++) {
+				const chunk = await watchedHistoryRepository.findPage(profileId, {
+					...query,
+					cursor: undefined,
+					limit: MAX_RATING_READ_PAGE,
+					page: pageNumber,
+				});
+				all.push(...chunk.data);
+			}
+			const allowed = await allowedMetadataIdsForProfile(profileId, unique(all.map((row) => row.metadata.id)), policy);
+			const visible = all.filter((row) => allowed.has(row.metadata.id));
+
+			const sortBy = query.sortBy ?? "watchedAt";
+			const sortOrder = query.sortOrder ?? "desc";
+			const cursorMode = sortBy === "watchedAt" && sortOrder === "desc";
+			const cursor = decodeCursorFor(query.cursor, cursorMode, "Pagination cursor requires descending watchedAt sorting");
+			let seeked = visible;
+			if (cursor) {
+				const position = new Date(cursor.createdAt);
+				seeked = visible.filter((row) => row.watchedAt < position || (row.watchedAt.getTime() === cursor.createdAt && row.id < cursor.id));
+			}
+			const pagination = parsePagination(query);
+			const offset = cursor ? 0 : pagination.offset;
+			const data = seeked.slice(offset, offset + pagination.limit);
+			const page = createPageResponse({
+				total: visible.length,
+				pagination: cursor ? { ...pagination, page: 1, offset: 0 } : pagination,
+				data: data.map((row) => applyFields(row, fields)),
+			});
+
+			if (!cursor || data.length === 0 || seeked.length <= offset + data.length) return page;
+
+			const last = data.at(-1);
+			if (!last) return page;
+
+			return { ...page, nextCursor: encodeCursor({ createdAt: last.watchedAt.getTime(), id: last.id }) };
 		});
 	},
 

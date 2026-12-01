@@ -17,12 +17,17 @@ import { nextUpEpisodes, resolveSpecialsPolicy } from "./specials-policy";
 /** SDK optional fields do not include `undefined`; callers pass parsed query values that may be absent. */
 export type LooseOptional<T> = { [K in keyof T]?: T[K] | undefined };
 
+/** Builder's own maximum page size; a rating filter over-fetches to this before the client-facing slice. */
+export const CONTINUE_WATCHING_PROBE_LIMIT = 50;
+
 export interface ContinueWatchingOptions {
 	sort?: LooseOptional<ContinueWatchingSorting> | undefined;
 	pinnedIds?: readonly string[] | undefined;
 	includeDismissed?: boolean | undefined;
 	specialsPolicies?: Readonly<Record<string, SpecialsPolicy>> | undefined;
 	episodeOrders?: Readonly<Record<string, EpisodeOrdering>> | undefined;
+	/** Resolved from the active profile before building; excluded titles never reach sorting or slicing. */
+	ratingFilter?: ((metadataId: string) => boolean) | undefined;
 }
 
 type ContinueCandidate = ContinueWatchingItem & { updatedAt: Date; addedAt: number };
@@ -289,6 +294,13 @@ function selectCandidates(
 	return selected;
 }
 
+function visibleMetadataList(
+	metadataList: ContinueWatchingData["metadataList"],
+	ratingFilter: ContinueWatchingOptions["ratingFilter"],
+): ContinueWatchingData["metadataList"] {
+	return ratingFilter ? metadataList.filter((m) => ratingFilter(m.id)) : metadataList;
+}
+
 export function buildContinueWatching(
 	data: ContinueWatchingData,
 	limit: number,
@@ -296,7 +308,7 @@ export function buildContinueWatching(
 	options: ContinueWatchingOptions = {},
 ): ContinueWatchingItem[] {
 	const { progressRows, metadataList, mediaFiles, seasons, episodes, backdrops } = data;
-	const { sort, pinnedIds, includeDismissed = false, specialsPolicies = {}, episodeOrders = {} } = options;
+	const { sort, pinnedIds, includeDismissed = false, specialsPolicies = {}, episodeOrders = {}, ratingFilter } = options;
 
 	if (progressRows.length === 0) {
 		return [];
@@ -307,7 +319,7 @@ export function buildContinueWatching(
 		(b) => b.metadataId,
 		(b) => ({ imageId: b.imageId, updatedAt: b.imageUpdatedAt }),
 	);
-	const metadataById = toMap(metadataList, (m) => m.id);
+	const metadataById = toMap(visibleMetadataList(metadataList, ratingFilter), (m) => m.id);
 	const seasonById = toMap(seasons, (s) => s.id);
 
 	const progressByMetadataId = groupBy(progressRows, (row) => row.metadataId);
@@ -356,7 +368,7 @@ export function buildContinueWatching(
 	const direction = resolveSortOrder(sort ?? {}) === "asc" ? 1 : -1;
 	selected.sort((a, b) => compareCandidates(a, b, sortBy, direction));
 
-	const clampedLimit = clamp(limit, 1, 50);
+	const clampedLimit = clamp(limit, 1, CONTINUE_WATCHING_PROBE_LIMIT);
 
 	return selected.slice(0, clampedLimit).map(({ updatedAt: _, addedAt: __, ...item }) => item);
 }

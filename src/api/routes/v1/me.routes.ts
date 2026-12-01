@@ -60,6 +60,7 @@ import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { authService } from "@/services/auth/auth.service";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
 import { seriesPreferencesService } from "@/services/playback/series-preferences.service";
+import { continueWatchingForProfile } from "@/services/users/discover-random.service";
 import { historyExportService } from "@/services/users/history-export.service";
 import { userRatingsService } from "@/services/users/user-ratings.service";
 import { watchedHistoryService } from "@/services/users/watched-history.service";
@@ -125,12 +126,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	// --- PLAYBACK & CONTINUE WATCHING ---
 	.get(
 		"/continue-watching",
-		async ({ query, profile }) =>
-			await playbackProgressService.getContinueWatching(requireProfileId(profile), query.limit, {
-				sortBy: query.sortBy,
-				sortOrder: query.sortOrder,
-				includeDismissed: query.includeDismissed,
-			}),
+		async ({ query, profile }) => await continueWatchingForProfile(requireProfileId(profile), query.limit, query),
 		{
 			query: continueWatchingQuerySchema,
 			response: { ...ROUTE_ERRORS.AUTH, 200: ContinueWatchingResponseSchema },
