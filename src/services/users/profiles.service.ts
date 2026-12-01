@@ -26,6 +26,7 @@ import { createLogger } from "@/utils/logger.utils";
 import { isProfileUnlocked, profilePinFingerprint, signProfileUnlock } from "@/utils/profile-unlock.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { clearWrongPins, pinAttemptStatus, recordWrongPin } from "./profile-pin-attempts.limiter";
+import { parseRatingCeiling } from "./profile-policy.service";
 
 const EXTERNAL_AVATAR_URL_PATTERN = /^https?:\/\//i;
 /** Longest profile name the server stores. */
@@ -136,12 +137,19 @@ class ProfilesService {
 		return await runSafely(this, "create", async () => {
 			assertUserId(userId);
 			assertProfileFields(body);
+			// A creation block is carried by an explicit profile column, never by
+			// the Kids preset alone. The server decides from stored rows; a client
+			// hint cannot lift the block.
+			const owned = await profilesRepository.findByUserId(userId);
+			if (owned.some((profile) => profile.blockProfileCreation))
+				throw new DomainError("forbidden", "This account cannot create more profiles", { code: "profile.creation_blocked" });
+
 			// Administrative quota (0 = unlimited) — keep self-hosted instances from
 			// unbounded profile growth.
 			const maxProfiles = serverConfig.profiles.maxProfilesPerUser;
 			if (maxProfiles > 0) {
-				const owned = await profilesRepository.countByUserId(userId);
-				if (owned >= maxProfiles) {
+				const profileCount = await profilesRepository.countByUserId(userId);
+				if (profileCount >= maxProfiles) {
 					throw new DomainError("conflict", `Profile limit reached (${maxProfiles} per user)`, { code: "profile.limit_reached" });
 				}
 			}
@@ -150,10 +158,14 @@ class ProfilesService {
 			if (isExists) throw new DomainError("conflict", "Profile with the same name already exists", { code: "profile.name_conflict" });
 
 			// The source profile is checked before anything is created; the copy itself runs after the profile exists.
-			const { copyPreferencesFromProfileId, ...profileBody } = body;
+			const { copyPreferencesFromProfileId, ratingCeiling, ...profileBody } = body;
 			if (copyPreferencesFromProfileId) await this.findOwnedProfile(copyPreferencesFromProfileId, userId);
 
-			const payload = { ...profileBody, pin: await hashProfilePin(profileBody.pin) };
+			const payload = {
+				...profileBody,
+				pin: await hashProfilePin(profileBody.pin),
+				...(ratingCeiling === undefined ? {} : { ratingCeiling: parseRatingCeiling(ratingCeiling) ?? null }),
+			};
 			const profile = await profilesRepository.createAndRead(userId, payload, query);
 			assertFound(profile, "Profile", "newly created");
 			if (copyPreferencesFromProfileId) {
@@ -207,7 +219,11 @@ class ProfilesService {
 			if (body.pin !== null) {
 				pin = await hashProfilePin(body.pin);
 			}
-			const payload = { ...body, pin };
+			const payload = {
+				...body,
+				pin,
+				...(body.ratingCeiling === undefined ? {} : { ratingCeiling: parseRatingCeiling(body.ratingCeiling) }),
+			};
 			const result = await profilesRepository.updateAndRead(profileId, payload, query);
 			assertFound(result, "Profile", profileId);
 

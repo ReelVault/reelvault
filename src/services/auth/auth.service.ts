@@ -185,6 +185,9 @@ export function toPublicProfile(profile: ProfileRow): AuthProfile {
 		name: profile.name,
 		avatarUrl: profile.avatarUrl,
 		kids: profile.kids,
+		ratingCeiling: profile.ratingCeiling,
+		blockPlayback: profile.blockPlayback,
+		blockProfileCreation: profile.blockProfileCreation,
 		createdAt: serializeDate(profile.createdAt),
 		updatedAt: serializeDate(profile.updatedAt),
 	};

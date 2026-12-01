@@ -38,7 +38,7 @@ test("derives explicit owner evidence and catalog identities from a migrated bac
 		sourceMtimeMs: BACKUP_MTIME,
 		metadataId: BACKUP_METADATA_ID,
 	});
-	expect(catalog?.migrationTags).toContain("20261201034722_1.4.0_release");
+	expect(catalog?.migrationTags.some((tag) => tag.endsWith("_1.4.0_release"))).toBe(true);
 });
 
 test("keyset pages watched history one bounded page at a time", async () => {

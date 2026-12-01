@@ -249,6 +249,25 @@ describe("profilesService.create", () => {
 
 		expect((await storedProfile(profile.id))?.avatarUrl).toBe("/v1/images/local-avatar");
 	});
+
+	test("refuses to create a profile when an existing profile blocks creation", async () => {
+		await seedProfile({ id: "blocked", userId: "user-1", name: "Restricted", blockProfileCreation: true });
+
+		await expect(profilesService.create({ name: "Alex" }, undefined, "user-1")).rejects.toMatchObject({
+			category: "forbidden",
+			code: "profile.creation_blocked",
+		});
+		expect((await selectProfiles(db.client())).map((row) => row.name)).toEqual(["Restricted"]);
+	});
+
+	test("keeps creation open for a kids profile with no explicit block column", async () => {
+		await seedProfile({ id: "kids", userId: "user-1", name: "Kids", kids: true });
+
+		const created = await profilesService.create({ name: "Alex" }, undefined, "user-1");
+
+		expect(created.name).toBe("Alex");
+		expect((await selectProfiles(db.client())).map((row) => row.name)).toEqual(["Kids", "Alex"]);
+	});
 });
 
 describe("profilesService.update", () => {

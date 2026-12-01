@@ -1,5 +1,6 @@
 import { serverConfig } from "@/config/server/server.config";
 import { profilesRepository } from "@/repositories/profiles.repository";
+import { DomainError } from "@/utils/domain.errors";
 
 /** Same vocabulary as the server-wide Kids ceiling, reused for every profile. */
 export const RATING_CEILING_OPTIONS = [
@@ -23,6 +24,12 @@ const RATING_CEILING_SET = new Set<string>(RATING_CEILING_OPTIONS);
 
 export function isRatingCeiling(value: string): value is RatingCeiling {
 	return RATING_CEILING_SET.has(value);
+}
+
+/** Rejects an unknown ceiling instead of silently treating it as unrestricted. */
+export function parseRatingCeiling(value: string | null | undefined): string | null | undefined {
+	if (value === undefined || value === null || isRatingCeiling(value)) return value;
+	throw new DomainError("validation", "Unsupported rating ceiling", { code: "profile.invalid_rating_ceiling" });
 }
 
 export interface ProfilePolicy {

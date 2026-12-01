@@ -4,6 +4,7 @@ import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { getOrSetSession, invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { realtimeService } from "@/modules/realtime/realtime.service";
+import { adminAuditRepository } from "@/repositories/admin-audit.repository";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import {
 	insertProfiles,
@@ -563,6 +564,44 @@ describe("admin user profiles", () => {
 			code: "entity.not_found",
 		});
 		expect(await selectProfiles(client())).toHaveLength(1);
+	});
+});
+
+describe("admin profile creation block", () => {
+	test("refuses to create a profile when the account has a creation block", async () => {
+		await insertProfiles(client(), { id: "blocked", userId: "user-1", name: "Restricted", blockProfileCreation: true });
+
+		await expect(adminUsersService.createProfile("user-1", { name: "Guest" }, { headers: new Headers() })).rejects.toMatchObject({
+			category: "forbidden",
+			code: "profile.creation_blocked",
+		});
+		expect((await selectProfiles(client())).map((profile) => profile.name)).toEqual(["Restricted"]);
+	});
+
+	test("records the override when an administrator lifts a creation block", async () => {
+		await insertProfiles(client(), { id: "blocked", userId: "user-1", name: "Restricted", blockProfileCreation: true });
+
+		const profile = await adminUsersService.createProfile(
+			"user-1",
+			{ name: "Guest" },
+			{ actorUserId: "admin-1", headers: new Headers() },
+			{ overrideCreationBlock: true },
+		);
+
+		expect(profile.name).toBe("Guest");
+		const { data } = await adminAuditRepository.findMany({ page: 1, limit: 10, resourceType: "profile" });
+		expect(data).toMatchObject([
+			{ action: "create", resourceId: profile.id, summary: "Administrator overrode the profile creation block" },
+		]);
+	});
+
+	test("keeps the last administrator protected while profiles exist", async () => {
+		await adminUsersService.createProfile("admin-1", { name: "Root" }, { headers: new Headers() });
+
+		await expect(adminUsersService.delete("admin-1", { actorUserId: "user-1", headers: new Headers() })).rejects.toMatchObject({
+			category: "conflict",
+			code: "admin.last_admin_protected",
+		});
 	});
 });
 
