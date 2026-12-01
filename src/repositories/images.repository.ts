@@ -61,6 +61,26 @@ const fileReadCache = new MemoryCache<ImageFileRead>({
 });
 
 const overrides = {
+	/** Rows that already claim either identity of an image adopted from a manifest. */
+	async findImageAdoptionRows(stableKey: string, localPath: string) {
+		return await databaseFactory
+			.getClient()
+			.select({ stableKey: schema.images.stableKey, localPath: schema.images.localPath })
+			.from(schema.images)
+			.where(or(eq(schema.images.stableKey, stableKey), eq(schema.images.localPath, localPath)))
+			.limit(2);
+	},
+
+	/** Registers a row for a blob that is already on disk; never overwrites another owner's row. */
+	async adoptImage(image: PersistedImageInput) {
+		const [row] = await images.insertReturning({
+			values: { ...imageRowValues(image), stableKey: image.stableKey },
+			onConflict: "doNothing",
+		});
+
+		return row;
+	},
+
 	async findForFileRead(imageId: string): Promise<ImageFileRead | undefined> {
 		const cached = fileReadCache.get(imageId);
 		if (cached) return cached;
@@ -498,16 +518,19 @@ async function upsertImage(image: PersistedImageInput, tx?: DatabaseTransaction)
 	return await databaseFactory.transaction(async (innerTx) => await upsertImageOnce(image, innerTx));
 }
 
-async function upsertImageOnce(image: PersistedImageInput, tx: DatabaseTransaction) {
-	const optimizationVersion = serverConstants.images.currentOptimizationVersion;
-	const values = {
+function imageRowValues(image: PersistedImageInput) {
+	return {
 		localPath: image.localPath,
 		contentType: image.contentType,
 		width: image.width,
 		height: image.height,
 		fileSize: image.fileSize,
-		optimizationVersion,
+		optimizationVersion: serverConstants.images.currentOptimizationVersion,
 	};
+}
+
+async function upsertImageOnce(image: PersistedImageInput, tx: DatabaseTransaction) {
+	const values = imageRowValues(image);
 	const client = databaseFactory.getClient({ tx });
 
 	try {

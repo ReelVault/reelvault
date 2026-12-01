@@ -6,6 +6,7 @@ import type { SharpImageOptions } from "@/integrations/sharp/sharp.types";
 import { createImageTemporaryPath } from "@/modules/images/image-temp-path.utils";
 import { toOptimizedImageFields } from "@/modules/images/optimized-image.utils";
 import type { ImageOwnerTarget, PersistedImageInput } from "@/repositories/images.repository";
+import { recordImageManifest } from "@/services/images/image-manifest.utils";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { createDirectory } from "@/utils/directory.utils";
 import { DomainError, errorMessage } from "@/utils/domain.errors";
@@ -28,6 +29,7 @@ interface ServiceDependencies {
 	resolveVariant: (variant: CatalogImageType | "avatar") => SharpImageOptions;
 	imageTmpPath: () => string;
 	imagesRoot: () => string;
+	recordManifest: (ownerStableKey: string, imageType: string, image: PersistedImageInput) => Promise<void>;
 }
 
 const defaultDependencies: ServiceDependencies = {
@@ -44,6 +46,7 @@ const defaultDependencies: ServiceDependencies = {
 	resolveVariant: (variant) => serverConfig.images.variants[variant],
 	imageTmpPath: () => serverConfig.paths.imageTmp,
 	imagesRoot: () => serverConfig.paths.images,
+	recordManifest: (ownerStableKey, imageType, image) => recordImageManifest(ownerStableKey, imageType, image),
 };
 
 export class ImageDownloadPipeline {
@@ -121,6 +124,8 @@ export class ImageDownloadPipeline {
 			imageType,
 			sourceHash: source.sourceHash,
 		});
+
+		await this.dependencies.recordManifest(target.ownerStableKey, imageType, { ...source, ...placed });
 
 		return { ...source, ...placed };
 	}

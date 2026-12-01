@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { basename, join } from "node:path";
+import { IMAGE_MANIFEST_GRACE_MS } from "@/config/definitions/images.definitions";
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
@@ -9,6 +10,7 @@ import { imageCacheEviction } from "@/modules/images/cache/image-cache.eviction"
 import { sourceVersionCache } from "@/modules/images/cache/source-version.cache";
 import { getOptimizedImageCacheDir, getRegisteredImageIdFromCacheKey } from "@/modules/images/image-cache-key.utils";
 import { imageRepository } from "@/repositories/images.repository";
+import { listManifestProtectedPaths } from "@/services/images/image-manifest.utils";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { directoryExists, scanFilesWithStats } from "@/utils/directory.utils";
 import { DomainError } from "@/utils/domain.errors";
@@ -25,6 +27,10 @@ export interface PurgeOrphanedImagesResult {
 	scannedCount: number;
 	deletedCount: number;
 	freedBytes: number;
+	/** Files a valid manifest still names; they stay available for adoption. */
+	manifestCandidates: string[];
+	/** Files the sweep considers orphaned, including those left alone by a dry run. */
+	orphanCandidates: string[];
 }
 
 export interface PurgeOptimizedCacheResult {
@@ -68,7 +74,10 @@ class ImageMaintenanceService {
 		});
 	}
 
-	async purgeOrphanedImages(options: { minAgeMs?: number } = {}, signal?: AbortSignal): Promise<PurgeOrphanedImagesResult> {
+	async purgeOrphanedImages(
+		options: { minAgeMs?: number; dryRun?: boolean | undefined } = {},
+		signal?: AbortSignal,
+	): Promise<PurgeOrphanedImagesResult> {
 		return await runSafely(
 			this,
 			"purgeOrphanedImages",
@@ -81,24 +90,35 @@ class ImageMaintenanceService {
 				const imagesDir = serverConfig.paths.images;
 
 				if (!(await directoryExists(imagesDir))) {
-					return { scannedCount: 0, deletedCount: 0, freedBytes: 0 };
+					return { scannedCount: 0, deletedCount: 0, freedBytes: 0, manifestCandidates: [], orphanCandidates: [] };
 				}
 
+				// The manifest listing and the directory walk are independent reads.
 				// dot: true — the images root owns dot-dirs (.tmp/.cache) whose stale
 				// files this sweep is responsible for.
-				const scannedFiles = await scanFilesWithStats(imagesDir, ["webp", "jpeg", "jpg", "png", "tmp"], 10, signal, {
-					dot: true,
-				});
+				const [manifestPaths, scannedFiles] = await Promise.all([
+					listManifestProtectedPaths(imagesDir),
+					scanFilesWithStats(imagesDir, ["webp", "jpeg", "jpg", "png", "tmp"], 10, signal, { dot: true }),
+				]);
 
 				let deletedCount = 0;
 				let freedBytes = 0;
+				const manifestCandidates: string[] = [];
+				const orphanCandidates: string[] = [];
 
 				for (const entry of scannedFiles) {
 					throwIfAborted(signal);
-					if (
-						this.shouldPurgeFile(entry.filePath, entry.mtimeMs, { now, minAgeMs, localPaths, imageIds }) &&
-						(await deleteFile(entry.filePath))
-					) {
+					if (!this.shouldPurgeFile(entry.filePath, entry.mtimeMs, { now, minAgeMs, localPaths, imageIds })) continue;
+
+					// Manifests are written before the database row: keep their blobs
+					// long enough for adoption to recreate it after a reset.
+					if (manifestPaths.has(normalizePath(entry.filePath)) && now - entry.mtimeMs < IMAGE_MANIFEST_GRACE_MS) {
+						manifestCandidates.push(entry.filePath);
+						continue;
+					}
+
+					orphanCandidates.push(entry.filePath);
+					if (!options.dryRun && (await deleteFile(entry.filePath))) {
 						deletedCount++;
 						freedBytes += entry.size;
 					}
@@ -108,6 +128,8 @@ class ImageMaintenanceService {
 					scannedCount: scannedFiles.length,
 					deletedCount,
 					freedBytes,
+					manifestCandidates,
+					orphanCandidates,
 				};
 			},
 			{ errorMessage: "Failed to purge orphaned image files" },

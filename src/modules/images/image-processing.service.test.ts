@@ -22,10 +22,21 @@ const UPLOADED: UploadedImage = {
 	sourceHash: "upload-hash",
 };
 
+const ADOPTED: PersistedImageInput = {
+	localPath: "/images/posters/adopted.webp",
+	contentType: "image/webp",
+	width: 640,
+	height: 360,
+	fileSize: 12,
+	sourceHash: "adopted-hash",
+	stableKey: "v1:local:adopted",
+};
+
 interface ServiceConfig {
 	currentLocalPath?: string | undefined;
 	fileExists?: boolean | undefined;
 	downloadErrorFor?: ((url: string) => Error | undefined) | undefined;
+	adoptable?: PersistedImageInput | undefined;
 }
 
 function createService(config: ServiceConfig = {}) {
@@ -41,6 +52,8 @@ function createService(config: ServiceConfig = {}) {
 		placedUploads: [] as Array<{ ownerStableKey: string; imageType: string; sourceHash: string }>,
 		existenceChecks: [] as string[],
 		localArtwork: [] as Array<{ sourcePath: string; variant: string; imageType: string; ownerStableKey: string }>,
+		adoptions: [] as string[],
+		manifests: [] as Array<{ owner: string; imageType: string; stableKey: string }>,
 	};
 	const service = new ImageProcessingService({
 		getMetadataTarget: (metadataId, type) => {
@@ -116,6 +129,16 @@ function createService(config: ServiceConfig = {}) {
 
 			return Promise.resolve(PERSISTED);
 		},
+		findAdoptableImage: (ownerStableKey, imageType) => {
+			spies.adoptions.push(`${ownerStableKey}:${imageType}`);
+
+			return Promise.resolve(config.adoptable);
+		},
+		recordManifest: (owner, imageType, image) => {
+			spies.manifests.push({ owner, imageType, stableKey: image.stableKey });
+
+			return Promise.resolve();
+		},
 	});
 
 	return { service, spies };
@@ -146,6 +169,16 @@ describe("ImageProcessingService", () => {
 			},
 		]);
 		expect(spies.replaced).toEqual([{ owner: "s1", stableKey: "v1:local:stable" }]);
+	});
+
+	test("processSeason relinks an owner from a manifest without downloading", async () => {
+		const { service, spies } = createService({ adoptable: ADOPTED });
+
+		await service.processSeason({ metadataId: "m1", seasonId: "s1", imagesUrl: "https://x/poster.jpg" });
+
+		expect(spies.adoptions).toEqual(["season:m1:s1:poster"]);
+		expect(spies.downloads).toEqual([]);
+		expect(spies.replaced).toEqual([{ owner: "s1", stableKey: "v1:local:adopted" }]);
 	});
 
 	test("processSeason ignores the existing file when force is set", async () => {
@@ -275,6 +308,7 @@ describe("ImageProcessingService processMetadata", () => {
 
 		expect(spies.placedUploads).toEqual([{ ownerStableKey: "meta:m1", imageType: "poster", sourceHash: "upload-hash" }]);
 		expect(spies.replaced).toEqual([{ owner: "m1", stableKey: "meta:m1:poster" }]);
+		expect(spies.manifests).toEqual([{ owner: "meta:m1", imageType: "poster", stableKey: "meta:m1:poster" }]);
 	});
 
 	test("replaceProfileAvatarWithUpload returns the avatar URL from the repository", async () => {

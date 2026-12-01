@@ -1,7 +1,15 @@
+import { DAY } from "@/config/server/server.constants";
 import { defineSettings, SystemSettingsCreator } from "@/config/system-settings.utils";
 import { MIB } from "@/utils/bytes.utils";
 
 const creator = SystemSettingsCreator("images");
+
+/**
+ * How long an orphaned file named in a valid manifest is kept so adoption can
+ * find it after a database reset. Becomes an `images.*` setting once the sweep
+ * needs a configurable window.
+ */
+export const IMAGE_MANIFEST_GRACE_MS = DAY;
 
 export const IMAGES_SETTINGS_DEFINITIONS = defineSettings(
 	creator.number("images.defaultQuality", 10, 100, 60),

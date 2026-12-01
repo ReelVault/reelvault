@@ -1,6 +1,8 @@
 import { isAbsolute } from "node:path";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { type ImageOwnerTarget, imageRepository, type PersistedImageInput } from "@/repositories/images.repository";
+import { findAdoptableImage } from "@/services/images/image-adoption.service";
+import { recordImageManifest } from "@/services/images/image-manifest.utils";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { errorMessage } from "@/utils/domain.errors";
 import { fileExists } from "@/utils/file.utils";
@@ -34,6 +36,8 @@ interface ServiceDependencies {
 	downloadAndPrepare: ImageDownloadPipeline["downloadAndPrepare"];
 	prepareLocalArtwork: ImageDownloadPipeline["prepareLocalArtwork"];
 	placeAtStablePath: ImageDownloadPipeline["placeAtStablePath"];
+	findAdoptableImage: (ownerStableKey: string, imageType: string) => Promise<PersistedImageInput | undefined>;
+	recordManifest: (ownerStableKey: string, imageType: string, image: PersistedImageInput) => Promise<void>;
 }
 
 const defaultDependencies: ServiceDependencies = {
@@ -54,6 +58,8 @@ const defaultDependencies: ServiceDependencies = {
 	prepareLocalArtwork: (sourcePath, target, variant, imageType, signal) =>
 		imageDownloadPipeline.prepareLocalArtwork(sourcePath, target, variant, imageType, signal),
 	placeAtStablePath: (localPath, source) => imageDownloadPipeline.placeAtStablePath(localPath, source),
+	findAdoptableImage: (ownerStableKey, imageType) => findAdoptableImage(ownerStableKey, imageType),
+	recordManifest: (ownerStableKey, imageType, image) => recordImageManifest(ownerStableKey, imageType, image),
 };
 
 export class ImageProcessingService {
@@ -295,6 +301,18 @@ export class ImageProcessingService {
 		const target = await fetchTarget();
 		if (!force && target.currentLocalPath && (await this.dependencies.fileExists(target.currentLocalPath))) return;
 
+		// A fresh database has no path yet, but the artwork can still be on disk.
+		// Relink it from its manifest instead of asking the provider again.
+		if (!target.currentLocalPath) {
+			const adoptable = await this.dependencies.findAdoptableImage(target.ownerStableKey, imageType);
+			if (adoptable) {
+				await replace(adoptable);
+				this.gc.tick();
+
+				return;
+			}
+		}
+
 		// Sidecar artwork paths can go stale (source deleted after import) — skip
 		// instead of failing the job and retrying a missing source until the
 		// attempts are exhausted.
@@ -321,8 +339,11 @@ export class ImageProcessingService {
 			imageType,
 			sourceHash: uploaded.sourceHash,
 		});
+		const persisted = { ...uploaded, ...placed };
 
-		return { ...uploaded, ...placed };
+		await this.dependencies.recordManifest(target.ownerStableKey, imageType, persisted);
+
+		return persisted;
 	}
 }
 

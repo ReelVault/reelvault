@@ -31,6 +31,7 @@ interface PipelineSpies {
 	createdDirectories: string[];
 	existingPaths: Set<string>;
 	localCopies: Array<{ from: string; to: string }>;
+	manifests: Array<{ owner: string; imageType: string; stableKey: string }>;
 }
 
 function createPipeline(config: PipelineConfig = {}): { pipeline: ImageDownloadPipeline; spies: PipelineSpies } {
@@ -41,6 +42,7 @@ function createPipeline(config: PipelineConfig = {}): { pipeline: ImageDownloadP
 		createdDirectories: [],
 		existingPaths: new Set(),
 		localCopies: [],
+		manifests: [],
 	};
 	const pipeline = new ImageDownloadPipeline({
 		download: async (url, destination, downloadOptions) => {
@@ -89,6 +91,11 @@ function createPipeline(config: PipelineConfig = {}): { pipeline: ImageDownloadP
 		resolveVariant: (variant) => ({ width: variant === "poster" ? 1000 : 1920, height: null, quality: 75 }),
 		imageTmpPath: () => "/images/.tmp",
 		imagesRoot: () => "/images",
+		recordManifest: (owner, imageType, image) => {
+			spies.manifests.push({ owner, imageType, stableKey: image.stableKey });
+
+			return Promise.resolve();
+		},
 	});
 
 	return { pipeline, spies };
@@ -112,6 +119,7 @@ describe("ImageDownloadPipeline", () => {
 		});
 		expect(spies.createdDirectories).toEqual(["/images/.tmp", "/images/posters"]);
 		expect(spies.renamed).toEqual([[expect.stringMatching(TEMP_WEBP_PATH), STABLE_PATH]]);
+		expect(spies.manifests).toEqual([{ owner: "owner-key", imageType: "poster", stableKey: STABLE_KEY }]);
 	});
 
 	test("discards the temporary file when the stable path already exists", async () => {
