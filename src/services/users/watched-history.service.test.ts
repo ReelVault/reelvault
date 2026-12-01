@@ -124,6 +124,54 @@ describe("WatchedHistoryService getInsights", () => {
 	});
 });
 
+describe("WatchedHistoryService getInsights rating ceiling", () => {
+	afterEach(clearPolicyState);
+
+	test("all-time daily average starts at the first play the profile may see", async () => {
+		await insertProfilePolicies(db.client(), {
+			id: "policy-kids",
+			name: "Kids",
+			rules: { "content.restrictRatings": true, "content.allowedRatings": UP_TO_PG, "content.includeUnrated": false },
+		});
+		await insertProfiles(db.client(), [{ id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" }]);
+		clearPolicyState();
+		watchedHistoryService.clearCache("profile-kids");
+
+		const hiddenFile = await insertMovieMediaFile(db.client(), "/media/hidden-r.mkv", "movie-hidden-r");
+		await db.client().update(schema.metadata).set({ contentRating: "R" }).where(eq(schema.metadata.id, "movie-hidden-r"));
+		const allowedFile = await insertMovieMediaFile(db.client(), "/media/allowed-g.mkv", "movie-allowed-g");
+		await db.client().update(schema.metadata).set({ contentRating: "G" }).where(eq(schema.metadata.id, "movie-allowed-g"));
+
+		// The hidden play is older, but the all-time window must start at the allowed one.
+		await insertWatchedHistory(db.client(), {
+			id: "hidden-play",
+			mediaFileId: hiddenFile,
+			profileId: "profile-kids",
+			durationWatched: 600,
+			isFullWatch: false,
+			watchedAt: new Date(Date.now() - 29 * 86_400_000),
+			createdAt: new Date(),
+			updatedAt: new Date(),
+		});
+		await insertWatchedHistory(db.client(), {
+			id: "allowed-play",
+			mediaFileId: allowedFile,
+			profileId: "profile-kids",
+			durationWatched: 600,
+			isFullWatch: false,
+			watchedAt: new Date(Date.now() - 3 * 86_400_000),
+			createdAt: new Date(),
+			updatedAt: new Date(),
+		});
+
+		const insights = await watchedHistoryService.getInsights("all", "profile-kids");
+
+		// The window covers four calendar days (three full days plus the elapsed one): 10 / 4 rounds to 3.
+		expect(insights.totalMinutes).toBe(10);
+		expect(insights.dailyAverageMinutes).toBe(3);
+	});
+});
+
 describe("WatchedHistoryService getWrapped", () => {
 	test("lists at most five most-watched movies", async () => {
 		const year = new Date().getFullYear();

@@ -88,13 +88,25 @@ export async function findInsightAggregates(
 	return [...groups.values()];
 }
 
-/** The profile's earliest recorded watch, or null when it has no history. */
-export async function findFirstWatchedAt(profileId: string): Promise<Date | null> {
-	const rows = await databaseFactory
+/**
+ * The profile's earliest recorded watch, or null when it has no history. A
+ * content-rating ceiling joins the title, so the all-time window starts at the
+ * first play the profile may still see — the same rows its totals count.
+ */
+export async function findFirstWatchedAt(profileId: string, contentRatingPolicy?: ContentRatingPolicyFilter): Promise<Date | null> {
+	const conditions: SQL[] = [eq(schema.watchedHistory.profileId, profileId)];
+	let query = databaseFactory
 		.getClient()
 		.select({ first: min(schema.watchedHistory.watchedAt) })
 		.from(schema.watchedHistory)
-		.where(eq(schema.watchedHistory.profileId, profileId));
+		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.watchedHistory.mediaFileId))
+		.$dynamic();
+	if (contentRatingPolicy) {
+		query = query.innerJoin(schema.metadata, metadataOn(schema.mediaFiles.metadataId));
+		conditions.push(buildContentRatingPolicyFilter(contentRatingPolicy));
+	}
+
+	const rows = await query.where(and(...conditions));
 
 	return rows[0]?.first ?? null;
 }

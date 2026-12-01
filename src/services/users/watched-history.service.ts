@@ -163,7 +163,7 @@ export const watchedHistoryService = {
 
 			if (isAllTime) {
 				// All time starts at the profile's first play; without history the epoch is the only bound.
-				const firstWatchedAt = await watchedHistoryRepository.findFirstWatchedAt(profileId);
+				const firstWatchedAt = await watchedHistoryRepository.findFirstWatchedAt(profileId, contentRatingPolicy);
 				since = firstWatchedAt ?? new Date(0);
 			}
 
