@@ -30,9 +30,35 @@ const libraryQueryMap: QueryMap<LocalLibraryFilters, LibrarySorting> = {
 	defaults: { sortBy: "name", sortOrder: "asc" },
 };
 
-export async function findActiveLibraryPaths(): Promise<
-	Array<{ id: string; libraryId: string; path: string; isActive: boolean; subtitleStorageMode?: "global" | "sidecar" | null }>
-> {
+export interface LibraryPathPolicies {
+	readonly id: string;
+	readonly libraryId: string;
+	readonly path: string;
+	readonly isActive: boolean;
+	readonly subtitleStorageMode?: "global" | "sidecar" | null;
+	readonly trickplayStorageMode?: "global" | "sidecar" | null;
+	readonly trickplayAutoOnRefresh?: boolean | null;
+	readonly metadataStorageMode?: "database" | "sidecar" | "database_and_sidecar" | null;
+	readonly downloadsPolicy?: "inherit" | "enabled" | "disabled" | null;
+	readonly metadataRefreshPolicy?: "inherit" | "auto" | "manual" | "never" | null;
+	readonly recognitionStrategy?: "inherit" | "auto" | "movies_first" | "series_first" | "name_only" | null;
+	readonly artworkPolicy?: "inherit" | "download" | "local_only" | "none" | null;
+	readonly scanIgnorePatterns?: string | null;
+	readonly scanMaxDepth?: number | null;
+	readonly nfoLookupDepth?: number | null;
+	readonly nfoCaseInsensitive?: boolean | null;
+	readonly libraryDownloadsPolicy?: "inherit" | "enabled" | "disabled" | null;
+	readonly libraryMetadataRefreshPolicy?: "inherit" | "auto" | "manual" | "never" | null;
+	readonly libraryRecognitionStrategy?: "inherit" | "auto" | "movies_first" | "series_first" | "name_only" | null;
+	readonly libraryArtworkPolicy?: "inherit" | "download" | "local_only" | "none" | null;
+	readonly libraryScanIgnorePatterns?: string | null;
+	readonly libraryScanMaxDepth?: number | null;
+	readonly libraryNfoLookupDepth?: number | null;
+	readonly libraryNfoCaseInsensitive?: boolean | null;
+}
+
+/** Active library paths with both path-level and library-level policy overrides. */
+export async function findActiveLibraryPaths(): Promise<LibraryPathPolicies[]> {
 	const client = databaseFactory.getClient();
 
 	return await client
@@ -42,8 +68,28 @@ export async function findActiveLibraryPaths(): Promise<
 			path: schema.libraryPaths.path,
 			isActive: schema.libraryPaths.isActive,
 			subtitleStorageMode: schema.libraryPaths.subtitleStorageMode,
+			trickplayStorageMode: schema.libraryPaths.trickplayStorageMode,
+			trickplayAutoOnRefresh: schema.libraryPaths.trickplayAutoOnRefresh,
+			metadataStorageMode: schema.libraryPaths.metadataStorageMode,
+			downloadsPolicy: schema.libraryPaths.downloadsPolicy,
+			metadataRefreshPolicy: schema.libraryPaths.metadataRefreshPolicy,
+			recognitionStrategy: schema.libraryPaths.recognitionStrategy,
+			artworkPolicy: schema.libraryPaths.artworkPolicy,
+			scanIgnorePatterns: schema.libraryPaths.scanIgnorePatterns,
+			scanMaxDepth: schema.libraryPaths.scanMaxDepth,
+			nfoLookupDepth: schema.libraryPaths.nfoLookupDepth,
+			nfoCaseInsensitive: schema.libraryPaths.nfoCaseInsensitive,
+			libraryDownloadsPolicy: schema.libraries.downloadsPolicy,
+			libraryMetadataRefreshPolicy: schema.libraries.metadataRefreshPolicy,
+			libraryRecognitionStrategy: schema.libraries.recognitionStrategy,
+			libraryArtworkPolicy: schema.libraries.artworkPolicy,
+			libraryScanIgnorePatterns: schema.libraries.scanIgnorePatterns,
+			libraryScanMaxDepth: schema.libraries.scanMaxDepth,
+			libraryNfoLookupDepth: schema.libraries.nfoLookupDepth,
+			libraryNfoCaseInsensitive: schema.libraries.nfoCaseInsensitive,
 		})
 		.from(schema.libraryPaths)
+		.innerJoin(schema.libraries, eq(schema.libraryPaths.libraryId, schema.libraries.id))
 		.where(eq(schema.libraryPaths.isActive, true));
 }
 

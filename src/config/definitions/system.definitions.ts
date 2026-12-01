@@ -18,6 +18,10 @@ export const SYSTEM_SETTINGS_DEFINITIONS = defineSettings(
 	creator.number("collections.minimalToShow", 1, Number.MAX_SAFE_INTEGER, 2),
 
 	creator.boolean("auth.allowRegistration", false),
+	// Broader registration policy; `off` matches the legacy allowRegistration=false behavior.
+	creator.enum("auth.registrationMode", ["off", "open", "invite", "domain_allowlist"], "off"),
+	creator.string("auth.registrationAllowedDomains", ""),
+	creator.number("auth.registrationInviteTtlHours", 1, 168, 24, { unit: "hours" }),
 
 	creator.number("plugins.providers.detailsCacheTtlMs", 10_000, Number.MAX_SAFE_INTEGER, 300_000),
 	creator.string("plugins.http.allowedDomains", ""),
@@ -38,8 +42,17 @@ export const SYSTEM_SETTINGS_DEFINITIONS = defineSettings(
 	// Runtime log level; the default follows LOG_LEVEL from the environment.
 	creator.enum("system.logs.level", ["trace", "debug", "info", "warn", "error", "fatal"], env.LOG_LEVEL),
 
-	// Require every account to have TOTP configured before sign-in is accepted.
+	// Legacy switch kept for compatibility; the mode below is the preferred control.
 	creator.boolean("auth.enforceTwoFactor", false),
+	creator.enum("auth.twoFactorMode", ["off", "admins", "all"], "off"),
+	creator.number("auth.twoFactorEnrollmentGraceDays", 0, 30, 0, { unit: "days" }),
+	// Server-wide ceiling for Kids profiles; individual profiles may tighten it.
+	creator.enum(
+		"profiles.kids.maxContentRating",
+		["G", "PG", "PG-13", "R", "NC-17", "TV-Y", "TV-Y7", "TV-G", "TV-PG", "TV-14", "TV-MA", "unrestricted"],
+		"PG",
+	),
+	creator.boolean("profiles.kids.includeUnrated", false),
 	creator.number("auth.sessionLifetimeDays", 1, 365, AUTH_SESSION_LIFETIME_DAYS, {
 		unit: "days",
 		restartRequired: true,

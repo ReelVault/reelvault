@@ -20,6 +20,7 @@ import {
 	findPage,
 	findWithPaths,
 	hasNameConflict,
+	type LibraryPathPolicies,
 } from "./libraries/reads.reader";
 import {
 	abandonLibraryDelete,
@@ -45,9 +46,7 @@ const overrides = {
 		clearStatsCaches(caches);
 	},
 
-	async findActiveLibraryPaths(): Promise<
-		Array<{ id: string; libraryId: string; path: string; isActive: boolean; subtitleStorageMode?: "global" | "sidecar" | null }>
-	> {
+	async findActiveLibraryPaths(): Promise<LibraryPathPolicies[]> {
 		return await findActiveLibraryPaths();
 	},
 

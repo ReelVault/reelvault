@@ -85,10 +85,26 @@ CREATE TABLE `scan_blocked_paths` (
 ALTER TABLE `libraries` ADD `trickplay_storage_mode` text;--> statement-breakpoint
 ALTER TABLE `libraries` ADD `trickplay_auto_on_refresh` integer;--> statement-breakpoint
 ALTER TABLE `libraries` ADD `subtitle_storage_mode` text;--> statement-breakpoint
+ALTER TABLE `libraries` ADD `downloads_policy` text;--> statement-breakpoint
+ALTER TABLE `libraries` ADD `metadata_refresh_policy` text;--> statement-breakpoint
+ALTER TABLE `libraries` ADD `recognition_strategy` text;--> statement-breakpoint
+ALTER TABLE `libraries` ADD `artwork_policy` text;--> statement-breakpoint
+ALTER TABLE `libraries` ADD `scan_ignore_patterns` text;--> statement-breakpoint
+ALTER TABLE `libraries` ADD `scan_max_depth` integer;--> statement-breakpoint
+ALTER TABLE `libraries` ADD `nfo_lookup_depth` integer;--> statement-breakpoint
+ALTER TABLE `libraries` ADD `nfo_case_insensitive` integer;--> statement-breakpoint
 ALTER TABLE `libraries` ADD `scan_timeout_minutes` integer;--> statement-breakpoint
 ALTER TABLE `library_paths` ADD `trickplay_storage_mode` text;--> statement-breakpoint
 ALTER TABLE `library_paths` ADD `trickplay_auto_on_refresh` integer;--> statement-breakpoint
 ALTER TABLE `library_paths` ADD `subtitle_storage_mode` text;--> statement-breakpoint
+ALTER TABLE `library_paths` ADD `downloads_policy` text;--> statement-breakpoint
+ALTER TABLE `library_paths` ADD `metadata_refresh_policy` text;--> statement-breakpoint
+ALTER TABLE `library_paths` ADD `recognition_strategy` text;--> statement-breakpoint
+ALTER TABLE `library_paths` ADD `artwork_policy` text;--> statement-breakpoint
+ALTER TABLE `library_paths` ADD `scan_ignore_patterns` text;--> statement-breakpoint
+ALTER TABLE `library_paths` ADD `scan_max_depth` integer;--> statement-breakpoint
+ALTER TABLE `library_paths` ADD `nfo_lookup_depth` integer;--> statement-breakpoint
+ALTER TABLE `library_paths` ADD `nfo_case_insensitive` integer;--> statement-breakpoint
 ALTER TABLE `media_file_audio_streams` ADD `is_visual_impaired` integer DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE `media_file_video_streams` ADD `color_range` text;--> statement-breakpoint
 ALTER TABLE `metadata` ADD `content_rating` text;--> statement-breakpoint
@@ -116,6 +132,14 @@ CREATE TABLE `__new_libraries` (
 	`trickplay_storage_mode` text,
 	`trickplay_auto_on_refresh` integer,
 	`subtitle_storage_mode` text,
+	`downloads_policy` text,
+	`metadata_refresh_policy` text,
+	`recognition_strategy` text,
+	`artwork_policy` text,
+	`scan_ignore_patterns` text,
+	`scan_max_depth` integer,
+	`nfo_lookup_depth` integer,
+	`nfo_case_insensitive` integer,
 	`metadata_language` text,
 	`scan_timeout_minutes` integer,
 	`created_at` integer NOT NULL,
@@ -125,6 +149,12 @@ CREATE TABLE `__new_libraries` (
 	CONSTRAINT "libraries_sidecar_flavor_check" CHECK("sidecar_flavor" IN ('reelvault', 'kodi')),
 	CONSTRAINT "libraries_trickplay_storage_mode_check" CHECK("trickplay_storage_mode" IS NULL OR "trickplay_storage_mode" IN ('global', 'sidecar')),
 	CONSTRAINT "libraries_subtitle_storage_mode_check" CHECK("subtitle_storage_mode" IS NULL OR "subtitle_storage_mode" IN ('global', 'sidecar')),
+	CONSTRAINT "libraries_downloads_policy_check" CHECK("downloads_policy" IS NULL OR "downloads_policy" IN ('inherit', 'enabled', 'disabled')),
+	CONSTRAINT "libraries_metadata_refresh_policy_check" CHECK("metadata_refresh_policy" IS NULL OR "metadata_refresh_policy" IN ('inherit', 'auto', 'manual', 'never')),
+	CONSTRAINT "libraries_recognition_strategy_check" CHECK("recognition_strategy" IS NULL OR "recognition_strategy" IN ('inherit', 'auto', 'movies_first', 'series_first', 'name_only')),
+	CONSTRAINT "libraries_artwork_policy_check" CHECK("artwork_policy" IS NULL OR "artwork_policy" IN ('inherit', 'download', 'local_only', 'none')),
+	CONSTRAINT "libraries_scan_max_depth_check" CHECK("scan_max_depth" IS NULL OR ("scan_max_depth" >= 1 AND "scan_max_depth" <= 64)),
+	CONSTRAINT "libraries_nfo_lookup_depth_check" CHECK("nfo_lookup_depth" IS NULL OR ("nfo_lookup_depth" >= 1 AND "nfo_lookup_depth" <= 10)),
 	CONSTRAINT "libraries_scan_timeout_minutes_check" CHECK("scan_timeout_minutes" IS NULL OR ("scan_timeout_minutes" >= 0 AND "scan_timeout_minutes" <= 1440))
 );
 --> statement-breakpoint
@@ -143,12 +173,26 @@ CREATE TABLE `__new_library_paths` (
 	`trickplay_storage_mode` text,
 	`trickplay_auto_on_refresh` integer,
 	`subtitle_storage_mode` text,
+	`downloads_policy` text,
+	`metadata_refresh_policy` text,
+	`recognition_strategy` text,
+	`artwork_policy` text,
+	`scan_ignore_patterns` text,
+	`scan_max_depth` integer,
+	`nfo_lookup_depth` integer,
+	`nfo_case_insensitive` integer,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
 	CONSTRAINT `fk_library_paths_library_id_libraries_id_fk` FOREIGN KEY (`library_id`) REFERENCES `libraries`(`id`) ON DELETE CASCADE,
 	CONSTRAINT "library_paths_metadata_storage_mode_check" CHECK("metadata_storage_mode" IS NULL OR "metadata_storage_mode" IN ('database', 'sidecar', 'database_and_sidecar')),
 	CONSTRAINT "library_paths_trickplay_storage_mode_check" CHECK("trickplay_storage_mode" IS NULL OR "trickplay_storage_mode" IN ('global', 'sidecar')),
-	CONSTRAINT "library_paths_subtitle_storage_mode_check" CHECK("subtitle_storage_mode" IS NULL OR "subtitle_storage_mode" IN ('global', 'sidecar'))
+	CONSTRAINT "library_paths_subtitle_storage_mode_check" CHECK("subtitle_storage_mode" IS NULL OR "subtitle_storage_mode" IN ('global', 'sidecar')),
+	CONSTRAINT "library_paths_downloads_policy_check" CHECK("downloads_policy" IS NULL OR "downloads_policy" IN ('inherit', 'enabled', 'disabled')),
+	CONSTRAINT "library_paths_metadata_refresh_policy_check" CHECK("metadata_refresh_policy" IS NULL OR "metadata_refresh_policy" IN ('inherit', 'auto', 'manual', 'never')),
+	CONSTRAINT "library_paths_recognition_strategy_check" CHECK("recognition_strategy" IS NULL OR "recognition_strategy" IN ('inherit', 'auto', 'movies_first', 'series_first', 'name_only')),
+	CONSTRAINT "library_paths_artwork_policy_check" CHECK("artwork_policy" IS NULL OR "artwork_policy" IN ('inherit', 'download', 'local_only', 'none')),
+	CONSTRAINT "library_paths_scan_max_depth_check" CHECK("scan_max_depth" IS NULL OR ("scan_max_depth" >= 1 AND "scan_max_depth" <= 64)),
+	CONSTRAINT "library_paths_nfo_lookup_depth_check" CHECK("nfo_lookup_depth" IS NULL OR ("nfo_lookup_depth" >= 1 AND "nfo_lookup_depth" <= 10))
 );
 --> statement-breakpoint
 INSERT INTO `__new_library_paths`(`id`, `library_id`, `stable_key`, `path`, `is_active`, `metadata_storage_mode`, `created_at`, `updated_at`) SELECT `id`, `library_id`, `stable_key`, `path`, `is_active`, `metadata_storage_mode`, `created_at`, `updated_at` FROM `library_paths`;--> statement-breakpoint

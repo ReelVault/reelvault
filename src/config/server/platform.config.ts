@@ -120,6 +120,14 @@ export const platformConfig = {
 		get defaultPreferences(): ProfilePreferenceDefaults {
 			return profileDefaultPreferences();
 		},
+		kids: {
+			get maxContentRating() {
+				return systemSettingsStore.get("profiles.kids.maxContentRating");
+			},
+			get includeUnrated() {
+				return systemSettingsStore.get("profiles.kids.includeUnrated");
+			},
+		},
 	},
 
 	/** Network & Allowed Origins */
@@ -141,6 +149,21 @@ export const platformConfig = {
 		...serverConstants.auth,
 		get enforceTwoFactor() {
 			return systemSettingsStore.get("auth.enforceTwoFactor");
+		},
+		get twoFactorMode() {
+			return systemSettingsStore.get("auth.twoFactorMode");
+		},
+		get twoFactorEnrollmentGraceDays() {
+			return systemSettingsStore.get("auth.twoFactorEnrollmentGraceDays");
+		},
+		get registrationMode() {
+			return systemSettingsStore.get("auth.registrationMode");
+		},
+		get registrationAllowedDomains() {
+			return systemSettingsStore.get("auth.registrationAllowedDomains");
+		},
+		get registrationInviteTtlHours() {
+			return systemSettingsStore.get("auth.registrationInviteTtlHours");
 		},
 		get loginAccountMaxAttempts() {
 			return env.REELVAULT_LOGIN_ACCOUNT_MAX_ATTEMPTS ?? systemSettingsStore.get("auth.rateLimit.loginAccountMaxAttempts");

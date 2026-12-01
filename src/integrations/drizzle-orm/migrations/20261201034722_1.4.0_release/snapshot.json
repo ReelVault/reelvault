@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "f00ccdd3-23a5-4529-a09c-bf922ecb3b49",
+	"id": "7d1d8139-5885-4be0-bbf8-a5022eea0c4f",
 	"prevIds": ["0b885e5d-f7e0-476a-a9af-04177126a45b"],
 	"ddl": [
 		{
@@ -1994,6 +1994,86 @@
 			"autoincrement": false,
 			"default": null,
 			"generated": null,
+			"name": "downloads_policy",
+			"entityType": "columns",
+			"table": "libraries"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "metadata_refresh_policy",
+			"entityType": "columns",
+			"table": "libraries"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "recognition_strategy",
+			"entityType": "columns",
+			"table": "libraries"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "artwork_policy",
+			"entityType": "columns",
+			"table": "libraries"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "scan_ignore_patterns",
+			"entityType": "columns",
+			"table": "libraries"
+		},
+		{
+			"type": "integer",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "scan_max_depth",
+			"entityType": "columns",
+			"table": "libraries"
+		},
+		{
+			"type": "integer",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "nfo_lookup_depth",
+			"entityType": "columns",
+			"table": "libraries"
+		},
+		{
+			"type": "integer",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "nfo_case_insensitive",
+			"entityType": "columns",
+			"table": "libraries"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
 			"name": "metadata_language",
 			"entityType": "columns",
 			"table": "libraries"
@@ -2115,6 +2195,86 @@
 			"default": null,
 			"generated": null,
 			"name": "subtitle_storage_mode",
+			"entityType": "columns",
+			"table": "library_paths"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "downloads_policy",
+			"entityType": "columns",
+			"table": "library_paths"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "metadata_refresh_policy",
+			"entityType": "columns",
+			"table": "library_paths"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "recognition_strategy",
+			"entityType": "columns",
+			"table": "library_paths"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "artwork_policy",
+			"entityType": "columns",
+			"table": "library_paths"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "scan_ignore_patterns",
+			"entityType": "columns",
+			"table": "library_paths"
+		},
+		{
+			"type": "integer",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "scan_max_depth",
+			"entityType": "columns",
+			"table": "library_paths"
+		},
+		{
+			"type": "integer",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "nfo_lookup_depth",
+			"entityType": "columns",
+			"table": "library_paths"
+		},
+		{
+			"type": "integer",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "nfo_case_insensitive",
 			"entityType": "columns",
 			"table": "library_paths"
 		},
@@ -11882,6 +12042,42 @@
 			"table": "libraries"
 		},
 		{
+			"value": "\"downloads_policy\" IS NULL OR \"downloads_policy\" IN ('inherit', 'enabled', 'disabled')",
+			"name": "libraries_downloads_policy_check",
+			"entityType": "checks",
+			"table": "libraries"
+		},
+		{
+			"value": "\"metadata_refresh_policy\" IS NULL OR \"metadata_refresh_policy\" IN ('inherit', 'auto', 'manual', 'never')",
+			"name": "libraries_metadata_refresh_policy_check",
+			"entityType": "checks",
+			"table": "libraries"
+		},
+		{
+			"value": "\"recognition_strategy\" IS NULL OR \"recognition_strategy\" IN ('inherit', 'auto', 'movies_first', 'series_first', 'name_only')",
+			"name": "libraries_recognition_strategy_check",
+			"entityType": "checks",
+			"table": "libraries"
+		},
+		{
+			"value": "\"artwork_policy\" IS NULL OR \"artwork_policy\" IN ('inherit', 'download', 'local_only', 'none')",
+			"name": "libraries_artwork_policy_check",
+			"entityType": "checks",
+			"table": "libraries"
+		},
+		{
+			"value": "\"scan_max_depth\" IS NULL OR (\"scan_max_depth\" >= 1 AND \"scan_max_depth\" <= 64)",
+			"name": "libraries_scan_max_depth_check",
+			"entityType": "checks",
+			"table": "libraries"
+		},
+		{
+			"value": "\"nfo_lookup_depth\" IS NULL OR (\"nfo_lookup_depth\" >= 1 AND \"nfo_lookup_depth\" <= 10)",
+			"name": "libraries_nfo_lookup_depth_check",
+			"entityType": "checks",
+			"table": "libraries"
+		},
+		{
 			"value": "\"scan_timeout_minutes\" IS NULL OR (\"scan_timeout_minutes\" >= 0 AND \"scan_timeout_minutes\" <= 1440)",
 			"name": "libraries_scan_timeout_minutes_check",
 			"entityType": "checks",
@@ -11902,6 +12098,42 @@
 		{
 			"value": "\"subtitle_storage_mode\" IS NULL OR \"subtitle_storage_mode\" IN ('global', 'sidecar')",
 			"name": "library_paths_subtitle_storage_mode_check",
+			"entityType": "checks",
+			"table": "library_paths"
+		},
+		{
+			"value": "\"downloads_policy\" IS NULL OR \"downloads_policy\" IN ('inherit', 'enabled', 'disabled')",
+			"name": "library_paths_downloads_policy_check",
+			"entityType": "checks",
+			"table": "library_paths"
+		},
+		{
+			"value": "\"metadata_refresh_policy\" IS NULL OR \"metadata_refresh_policy\" IN ('inherit', 'auto', 'manual', 'never')",
+			"name": "library_paths_metadata_refresh_policy_check",
+			"entityType": "checks",
+			"table": "library_paths"
+		},
+		{
+			"value": "\"recognition_strategy\" IS NULL OR \"recognition_strategy\" IN ('inherit', 'auto', 'movies_first', 'series_first', 'name_only')",
+			"name": "library_paths_recognition_strategy_check",
+			"entityType": "checks",
+			"table": "library_paths"
+		},
+		{
+			"value": "\"artwork_policy\" IS NULL OR \"artwork_policy\" IN ('inherit', 'download', 'local_only', 'none')",
+			"name": "library_paths_artwork_policy_check",
+			"entityType": "checks",
+			"table": "library_paths"
+		},
+		{
+			"value": "\"scan_max_depth\" IS NULL OR (\"scan_max_depth\" >= 1 AND \"scan_max_depth\" <= 64)",
+			"name": "library_paths_scan_max_depth_check",
+			"entityType": "checks",
+			"table": "library_paths"
+		},
+		{
+			"value": "\"nfo_lookup_depth\" IS NULL OR (\"nfo_lookup_depth\" >= 1 AND \"nfo_lookup_depth\" <= 10)",
+			"name": "library_paths_nfo_lookup_depth_check",
 			"entityType": "checks",
 			"table": "library_paths"
 		},
