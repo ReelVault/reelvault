@@ -1,5 +1,5 @@
 import type { FieldsConfig, SelectFields } from "@reelvault/sdk/common";
-import { getTableColumns, type SQL, type Table } from "drizzle-orm";
+import { getTableColumns, type SQL } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTables, DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -31,8 +31,8 @@ export async function selectManyWithFields<TTable extends DatabaseTables>(
 	return await applyWindow(baseQuery, rest);
 }
 
-function buildProjection(
-	repository: { tableName: string; table: Table },
+function buildProjection<TTable extends DatabaseTables>(
+	repository: TableAccessBase<TTable>,
 	fieldsKey: string,
 	fields: readonly string[],
 	required: readonly string[],

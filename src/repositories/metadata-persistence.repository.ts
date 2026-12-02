@@ -126,14 +126,12 @@ class MetadataPersistenceRepository {
 						),
 					);
 
-				if (conflicting.length > 0) {
-					// Route every conflict through the merge path: it repoints movie/
-					// episode ids BEFORE deleting the duplicate metadata, so the FK
-					// cascade cannot delete the just-repointed media files (and their
-					// progress/history/markers) along with the duplicate's movie row.
-					for (const conflict of conflicting) {
-						await metadataMergeRepository.merge(metadataId, conflict.id, type);
-					}
+				// Route every conflict through the merge path: it repoints movie/
+				// episode ids BEFORE deleting the duplicate metadata, so the FK
+				// cascade cannot delete the just-repointed media files (and their
+				// progress/history/markers) along with the duplicate's movie row.
+				for (const conflict of conflicting) {
+					await metadataMergeRepository.merge(metadataId, conflict.id, type);
 				}
 
 				const before = await readMetadataStatsRow(metadataId, tx);
