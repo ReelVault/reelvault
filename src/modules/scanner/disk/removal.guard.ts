@@ -96,6 +96,11 @@ export class RemovalGuard {
 			uniqueCandidates,
 			this.dependencies.getIoConcurrency(),
 			async (candidatePath) => {
+				// Once one stat reports unreliable storage the result is already
+				// `skipRemovals`; probing the remaining candidates would cost one
+				// timeout each for an answer that cannot change anything.
+				if (storage.unavailable) return;
+
 				const state = await this.dependencies.existence(candidatePath);
 				states.set(candidatePath, state);
 				if (state === "exists") {

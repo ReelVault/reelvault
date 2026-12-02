@@ -477,6 +477,48 @@ describe("RealtimeService resync replay", () => {
 	});
 });
 
+describe("RealtimeService playback-session replay", () => {
+	test("replays a subscribed playback session's missed events and omits another session's", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		const live = recordingSocket();
+		service.register({
+			connectionId: "conn-live",
+			userId: "user-1",
+			profileId: "profile-1",
+			sessionId: "auth-1",
+			socket: live.socket,
+		});
+		service.subscribeToPlaybackSession("conn-live", "play-1");
+		service.sendToSession("play-1", "playback:session:seeked", { sessionId: "play-1", startTime: 30 });
+		service.sendToSession("play-2", "playback:session:seeked", { sessionId: "play-2", startTime: 45 });
+		service.unregister("conn-live");
+
+		const replay = recordingSocket();
+		service.register({
+			connectionId: "conn-replay",
+			userId: "user-1",
+			profileId: "profile-1",
+			sessionId: "auth-1",
+			socket: replay.socket,
+		});
+		service.subscribeToPlaybackSession("conn-replay", "play-1");
+		service.resync("conn-replay", { since: 0, scope: "profile:profile-1" });
+
+		expect(replay.messages.map((message) => JSON.parse(message))).toEqual([
+			{
+				version: 1,
+				type: "playback:session:seeked",
+				seq: 1,
+				timestamp: FIXED_TIMESTAMP,
+				data: { sessionId: "play-1", startTime: 30 },
+				payload: { sessionId: "play-1", startTime: 30 },
+				occurredAt: FIXED_TIMESTAMP,
+			},
+			{ type: "resync.complete", version: 1, seq: 2, occurredAt: FIXED_TIMESTAMP },
+		]);
+	});
+});
+
 describe("RealtimeService replay byte cap", () => {
 	test("keeps a burst of large events under the byte cap and replays the retained tail in order", () => {
 		service = new RealtimeService(() => FIXED_NOW);

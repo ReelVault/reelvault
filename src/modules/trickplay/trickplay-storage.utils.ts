@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { TrickplayStorageMode } from "@/config/definitions/trickplay.definitions";
 import { serverConfig } from "@/config/server/server.config";
 import { DomainError } from "@/utils/domain.errors";
-import { normalizePath } from "@/utils/path.utils";
+import { isSubpath, normalizePath } from "@/utils/path.utils";
 
 export const TRICKPLAY_SIDECAR_DIR = ".reelvault-trickplay";
 export const TRICKPLAY_MANIFEST_FILE = "manifest.json";
@@ -11,6 +11,8 @@ export const TRICKPLAY_MANIFEST_FILE = "manifest.json";
 const GLOBAL_PREFIX = "trickplay/global/";
 const SIDECAR_PREFIX = "trickplay/sidecar/";
 const BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
+const BUCKET_PATTERN = /^[0-9a-f]{2}$/;
+const PATH_KEY_PATTERN = /^[0-9a-f]{64}$/;
 const MANIFEST_VERSION = 1;
 
 export interface TrickplayManifestArtifact {
@@ -84,7 +86,8 @@ export function createTrickplayStorageKey(mode: TrickplayStorageMode, filePath: 
 function parsePathKeyFromGlobalKey(storageKey: string): { bucket: string; pathKey: string; artifactId: string } | undefined {
 	const remainder = storageKey.slice(GLOBAL_PREFIX.length);
 	const [bucket, pathKey, artifactId, ...extra] = remainder.split("/");
-	if (bucket?.length !== 2 || !pathKey || !artifactId || extra.length > 0) return undefined;
+	if (!(bucket && BUCKET_PATTERN.test(bucket) && pathKey && PATH_KEY_PATTERN.test(pathKey) && artifactId)) return undefined;
+	if (extra.length > 0) return undefined;
 
 	return { bucket, pathKey, artifactId };
 }
@@ -124,11 +127,25 @@ export function resolveArtifactPath(storageKey: string): string {
 	}
 
 	// Rows written before the path-keyed layout stay readable where they are.
-	return join(serverConfig.paths.artifacts, storageKey);
+	const legacyPath = resolve(join(serverConfig.paths.artifacts, storageKey));
+	if (!isSubpath(legacyPath, serverConfig.paths.artifacts)) {
+		throw new DomainError("internal", "Invalid trickplay artifact storage key", { code: "artifact.invalid_storage_key" });
+	}
+
+	return legacyPath;
 }
 
 export function serializeTrickplayManifest(manifest: TrickplayManifest): string {
 	return `${JSON.stringify(manifest, null, 2)}\n`;
+}
+
+/** The content types a preview generation stores; anything else cannot be adopted. */
+export function toTrickplayManifestContentType(value: string): TrickplayManifestArtifact["contentType"] {
+	if (value === "image/webp" || value === "text/vtt") return value;
+
+	throw new DomainError("validation", "Trickplay artifact content type cannot be adopted", {
+		code: "trickplay.migration_unsupported_content_type",
+	});
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

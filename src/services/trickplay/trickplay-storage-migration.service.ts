@@ -14,6 +14,7 @@ import {
 	TRICKPLAY_MANIFEST_FILE,
 	type TrickplayManifest,
 	type TrickplayManifestArtifact,
+	toTrickplayManifestContentType,
 } from "@/modules/trickplay/trickplay-storage.utils";
 import { mediaArtifactsRepository } from "@/repositories/media-artifacts.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
@@ -25,7 +26,7 @@ import { fileExists, getFileStats } from "@/utils/file.utils";
 import { suppressWatcherPath } from "@/utils/watcher-write-suppression.utils";
 
 type ArtifactRow = Awaited<ReturnType<typeof mediaArtifactsRepository.findByPluginId>>[number];
-type StorageMode = "global" | "sidecar";
+export type StorageMode = "global" | "sidecar";
 
 export interface TrickplayStorageReport {
 	readonly generations: number;
@@ -60,13 +61,6 @@ function firstRow(rows: readonly ArtifactRow[]): ArtifactRow {
 	if (!row) throw new DomainError("internal", "Trickplay generation has no artifacts", { code: "trickplay.migration_empty_generation" });
 
 	return row;
-}
-
-function manifestContentType(value: string): TrickplayManifestArtifact["contentType"] {
-	if (value === "image/webp" || value === "text/vtt") return value;
-	throw new DomainError("validation", "Trickplay artifact content type cannot be adopted", {
-		code: "trickplay.migration_unsupported_content_type",
-	});
 }
 
 function isCrossDevice(error: unknown): boolean {
@@ -208,7 +202,7 @@ async function moveGeneration(options: MoveGenerationOptions): Promise<void> {
 			const destination = resolveArtifactPath(storageKey);
 			await moveArtifact(from, destination);
 			moved.push({ from, to: destination });
-			artifacts.push({ id: row.id, contentType: manifestContentType(row.contentType), storageKey });
+			artifacts.push({ id: row.id, contentType: toTrickplayManifestContentType(row.contentType), storageKey });
 		}
 		// awaits: sequential — rows are rewired before the manifest records their new keys
 		await mediaArtifactsRepository.updateStorage(

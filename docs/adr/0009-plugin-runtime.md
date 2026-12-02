@@ -1,6 +1,6 @@
 # ADR 0009 — Plugin runtime isolation for 1.4.0
 
-- **Status:** Accepted for 1.4.0. Process isolation is deferred to 1.4.x as optional hardening.
+- **Status:** Accepted for 1.4.0. Process isolation is deferred to 1.4.x as optional hardening. TODO 4.6 is closed against this decision; the worker/process boundary and its infinite-loop acceptance belong to that follow-up.
 - **Date:** 2026-11-28
 - **Owner:** Plugin architect (WP C1)
 - **Sources:** master plan §C.2, D-009, §15; `plugin.loader.ts`; `plugin-host.factory.ts`; `sdk/plugin/**`; `sdk/testing/**`; the nine `plugins/plugins/*`; security tests in `tests/security/plugin-*.test.ts`.

@@ -11,16 +11,8 @@ import { createLogger } from "@/utils/logger.utils";
 import { isNotNullish } from "@/utils/type.utils";
 import { cancelPending, cascadeCancel, terminalizeRunning } from "./cancellation.writer";
 import { loadParentStatuses } from "./intake.repository";
-import {
-	applyOperationCounts,
-	type ClaimNextInput,
-	items,
-	operations,
-	RELEASE_CLAIM,
-	toOperationCounts,
-	type WorkerFailureDetails,
-	type WorkerItem,
-} from "./shared.types";
+import type { ClaimNextInput, WorkerFailureDetails, WorkerItem } from "./shared.types";
+import { applyOperationCounts, items, operations, RELEASE_CLAIM, toOperationCounts } from "./shared.utils";
 
 /**
  * Claims every runnable job for one worker in a single transaction, up to
@@ -198,18 +190,66 @@ async function claimRunnableItems(tx: DatabaseTransaction, input: ClaimNextInput
 }
 
 /**
+ * Returns the rows of a claim pass that was superseded before it could start
+ * them. The claim token guard keeps a row another pass already recovered; the
+ * attempt is refunded because it never ran, and the operation counters move
+ * back to pending.
+ */
+export async function releaseClaimed(claims: ReadonlyArray<Pick<WorkerItem, "id" | "claimToken">>): Promise<number> {
+	const byToken = new Map<string, string[]>();
+	for (const claim of claims) {
+		if (!claim.claimToken) continue;
+
+		const ids = byToken.get(claim.claimToken) ?? [];
+		ids.push(claim.id);
+		byToken.set(claim.claimToken, ids);
+	}
+	if (byToken.size === 0) return 0;
+
+	const now = new Date();
+	let released = 0;
+	await databaseFactory.transaction(async (tx) => {
+		for (const [claimToken, ids] of byToken) {
+			const rows = await tx
+				.update(items)
+				.set({
+					status: "pending",
+					attempts: sql`MAX(${items.attempts} - 1, 0)`,
+					progressPercent: null,
+					startedAt: null,
+					...RELEASE_CLAIM,
+					updatedAt: now,
+				})
+				.where(and(inArray(items.id, ids), eq(items.status, "running"), eq(items.claimToken, claimToken)))
+				.returning({ id: items.id, operationId: items.operationId });
+
+			released += rows.length;
+			await applyOperationCounts(toOperationCounts(rows), (operationId, amount) =>
+				workerOperationRepository.markJobRetried(operationId, now, tx, amount),
+			);
+		}
+	});
+
+	return released;
+}
+
+/**
  * Records a task's progress on its job row and on the operation that groups it.
  * Both rows move in one transaction: two independent writes let a crash between
  * them leave the operation's progress behind the job's.
  */
 export async function updateProgress(id: string, progressPercent: number, claimToken?: string, operationId?: string): Promise<void> {
 	await databaseFactory.transaction(async (tx) => {
-		await tx
+		// The operation row follows only when this attempt still owns the job: a
+		// stale handler from a force-released attempt must not move the
+		// operation's percentage backwards after a newer attempt started.
+		const updated = await tx
 			.update(items)
 			.set({ progressPercent, updatedAt: new Date() })
-			.where(and(eq(items.id, id), ...(claimToken ? [eq(items.claimToken, claimToken)] : [])));
+			.where(and(eq(items.id, id), ...(claimToken ? [eq(items.claimToken, claimToken)] : [])))
+			.returning({ id: items.id });
 
-		if (operationId) await workerOperationRepository.updateProgress(operationId, progressPercent, tx);
+		if (updated.length > 0 && operationId) await workerOperationRepository.updateProgress(operationId, progressPercent, tx);
 	});
 }
 

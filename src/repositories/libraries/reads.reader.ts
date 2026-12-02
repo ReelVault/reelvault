@@ -14,7 +14,8 @@ import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/tab
 import { defineFindByIdForRead } from "@/repositories/find-by-id-for-read.utils";
 import type { LocalLibraryFilters, LocalLibraryType, LocalLibraryWithRelations } from "@/utils/library.types";
 import { loadRelations, toLibraryWithRelations } from "./relations.utils";
-import { type LibraryStatsCaches, libraries } from "./shared.types";
+import type { LibraryStatsCaches } from "./shared.types";
+import { libraries } from "./shared.utils";
 
 const libraryQueryMap: QueryMap<LocalLibraryFilters, LibrarySorting> = {
 	filters: {

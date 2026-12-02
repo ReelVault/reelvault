@@ -15,8 +15,8 @@ beforeEach(async () => {
 	mediaFileId = await insertMovieMediaFile(client, "/media/movie.mkv");
 });
 
-async function insertDownload(id: string, status: DownloadStatus): Promise<void> {
-	await db.client().insert(schema.downloads).values({ id, profileId: "profile-1", mediaFileId, status });
+async function insertDownload(id: string, status: DownloadStatus, createdAt = new Date()): Promise<void> {
+	await db.client().insert(schema.downloads).values({ id, profileId: "profile-1", mediaFileId, status, createdAt });
 }
 
 describe("downloadsRepository terminal transitions", () => {
@@ -83,5 +83,34 @@ describe("downloadsRepository terminal transitions", () => {
 		expect(await downloadsRepository.findById("dl-pending")).toMatchObject({ status: "pending", errorText: null });
 		expect(await downloadsRepository.findById("dl-processing")).toMatchObject({ status: "pending", errorText: null });
 		expect(await downloadsRepository.findById("dl-cancelled")).toMatchObject({ status: "cancelled" });
+	});
+});
+
+describe("downloadsRepository profile page ordering", () => {
+	const CREATED_AT = new Date("2026-11-01T20:00:00.000Z");
+
+	async function seedTiedDownloads(): Promise<void> {
+		for (const id of ["dl-a", "dl-b", "dl-c"]) await insertDownload(id, "completed", CREATED_AT);
+	}
+
+	test("a descending page orders equal timestamps by descending id", async () => {
+		await seedTiedDownloads();
+
+		const page = await downloadsRepository.findProfilePage({ profileId: "profile-1", limit: 10, offset: 0 });
+
+		expect(page.data.map((row) => row.id)).toEqual(["dl-c", "dl-b", "dl-a"]);
+	});
+
+	test("an ascending page orders equal timestamps by ascending id", async () => {
+		await seedTiedDownloads();
+
+		const page = await downloadsRepository.findProfilePage({
+			profileId: "profile-1",
+			limit: 10,
+			offset: 0,
+			sortOrder: "asc",
+		});
+
+		expect(page.data.map((row) => row.id)).toEqual(["dl-a", "dl-b", "dl-c"]);
 	});
 });

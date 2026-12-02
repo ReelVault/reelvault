@@ -1,5 +1,6 @@
 import { beforeEach, expect, setSystemTime, test } from "bun:test";
 import Elysia from "elysia";
+import { serverConfig } from "@/config/server/server.config";
 import { domainErrorsMiddleware } from "./domain-errors.middleware";
 import { clearRateLimitBuckets, isExemptFromGlobalLimit, rateLimitMiddleware } from "./rate-limit.middleware";
 
@@ -146,4 +147,47 @@ test("perParam gives each value of a route parameter its own bucket", async () =
 	expect(chattyFirst.status).toBe(200);
 	expect(chattySecond.status).toBe(429);
 	expect(quiet.status).toBe(200);
+});
+
+test("distinct invalid parameter ids share one bucket", async () => {
+	const app = new Elysia()
+		.use(domainErrorsMiddleware)
+		.use(rateLimitMiddleware)
+		.get("/plugins/:pluginId/run", () => "ok", {
+			rateLimit: { name: "per-param-invalid-test", max: 1, windowMs: 60_000, perParam: "pluginId" },
+		});
+
+	const first = await app.handle(new Request("http://localhost/plugins/bad!one/run"));
+	const second = await app.handle(new Request("http://localhost/plugins/bad!two/run"));
+
+	expect(first.status).toBe(200);
+	expect(second.status).toBe(429);
+});
+
+test("ten thousand invalid parameter ids leave a live bucket's remaining count untouched", async () => {
+	const originalMaxBuckets = serverConfig.api.rateLimit.maxBuckets;
+	serverConfig.api.rateLimit.maxBuckets = 10_000;
+	try {
+		const app = new Elysia()
+			.use(domainErrorsMiddleware)
+			.use(rateLimitMiddleware)
+			.get("/plugins/:pluginId/run", () => "ok", {
+				rateLimit: { name: "per-param-crowding-test", max: 20_000, windowMs: 60_000, perParam: "pluginId" },
+			});
+
+		const first = await app.handle(new Request("http://localhost/plugins/chatty/run"));
+		expect(first.headers.get("X-RateLimit-Remaining")).toBe("19999");
+
+		// Unsafe ids must share one bucket. If each minted its own key, the cap
+		// would evict the oldest live bucket long before the loop ends.
+		for (let index = 0; index < 10_000; index++) {
+			await app.handle(new Request(`http://localhost/plugins/bad!${index}/run`));
+		}
+
+		const second = await app.handle(new Request("http://localhost/plugins/chatty/run"));
+		expect(second.status).toBe(200);
+		expect(second.headers.get("X-RateLimit-Remaining")).toBe("19998");
+	} finally {
+		serverConfig.api.rateLimit.maxBuckets = originalMaxBuckets;
+	}
 });

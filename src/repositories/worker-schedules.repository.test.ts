@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import type { TaskTrigger } from "@reelvault/sdk/common";
 import { sql } from "drizzle-orm";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
 import { workerSchedulesRepository } from "./worker-schedules.repository";
 
@@ -12,6 +14,22 @@ function nextRunAtSeconds(): Record<string, number | null> {
 
 	return Object.fromEntries(rows.map((row) => [row.worker_id, row.next_run_at]));
 }
+
+describe("workerSchedulesRepository.getAllTriggers", () => {
+	test("a legacy non-empty trigger list without the flag still counts as an override", async () => {
+		const triggers: TaskTrigger[] = [{ id: "legacy-trigger", type: "interval", intervalMinutes: 15 }];
+		await client().insert(schema.workerSchedules).values({
+			id: "legacy-schedule",
+			workerId: "legacy",
+			triggers,
+			hasTriggerOverride: false,
+		});
+
+		const allTriggers = await workerSchedulesRepository.getAllTriggers();
+
+		expect(allTriggers.get("legacy")).toEqual({ triggers, hasTriggerOverride: true });
+	});
+});
 
 describe("workerSchedulesRepository.setNextRunAtMany", () => {
 	test("upserts armed deadlines, clears an existing deadline, and creates no row for a null one", async () => {

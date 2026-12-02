@@ -30,7 +30,7 @@ describe("withEtagResponse", () => {
 		expect(response.headers.get("Vary")).toBe("Accept-Encoding, Cookie");
 		expect(response.headers.get("Cache-Control")).toBe("private, no-cache");
 		expect(response.headers.get("ETag")).toMatch(etagPattern);
-		expect(set.headers.Vary).toBe("Accept-Encoding, Cookie");
+		expect(set.headers.vary).toBe("Accept-Encoding, Cookie");
 		expect(set.headers["Cache-Control"]).toBe("private, no-cache");
 		expect(set.headers.ETag).toMatch(etagPattern);
 		expect(await response.text()).toBe('{"hello":"world"}');
@@ -107,6 +107,14 @@ describe("withEtagResponse", () => {
 		expect(response.headers.get("Content-Encoding")).toBe("gzip");
 		const body = gunzipSync(new Uint8Array(await response.arrayBuffer())).toString("utf-8");
 		expect(body).toBe(`{"text":"${text}"}`);
+	});
+
+	test("keeps Origin in Vary when the response is built", async () => {
+		const set: { headers: Record<string, unknown> } = { headers: { vary: "Origin" } };
+		const response = await withEtagResponse(makeRequest(), set, () => Promise.resolve({ hello: "world" }));
+
+		expect(response.headers.get("Vary")).toBe("Origin, Accept-Encoding, Cookie");
+		expect(set.headers.vary).toBe("Origin, Accept-Encoding, Cookie");
 	});
 });
 

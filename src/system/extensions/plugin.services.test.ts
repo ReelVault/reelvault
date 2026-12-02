@@ -51,7 +51,10 @@ describe("plugin service registry", () => {
 			"plugin.service_duplicate",
 		);
 		const dispose = pluginServicesBus.provide(PROVIDER_B, { id: "org.example.store", version: "2.1.0" }, { value: 2 });
-		expect(typeof dispose).toBe("function");
+		expect(pluginServicesBus.get("org.example.store", "2.1.0")).toEqual({ value: 2 });
+
+		dispose();
+		expect(pluginServicesBus.get("org.example.store", "2.1.0")).toBeUndefined();
 	});
 
 	test("require distinguishes missing, incompatible and malformed ranges", () => {

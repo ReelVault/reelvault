@@ -9,6 +9,7 @@ import type { SharpImageOptions } from "@/integrations/sharp/sharp.types";
 import { imageCacheEviction } from "@/modules/images/cache/image-cache.eviction";
 import { sourceVersionCache } from "@/modules/images/cache/source-version.cache";
 import { getOptimizedImageCacheDir, getRegisteredImageIdFromCacheKey } from "@/modules/images/image-cache-key.utils";
+import { clearImageVariantCache, forgetImageVariant } from "@/modules/images/image-variant.cache";
 import { imageRepository } from "@/repositories/images.repository";
 import { listManifestProtectedPaths } from "@/services/images/image-manifest.utils";
 import { throwIfAborted } from "@/utils/cancellation.utils";
@@ -69,6 +70,9 @@ class ImageMaintenanceService {
 			const removed = removedSizes.filter((size): size is number => size !== null);
 
 			imageCacheEviction.forget(cacheDir);
+			// Descriptors hold a BunFile and stat of the files just removed; a kept
+			// descriptor would serve a deleted path until its TTL expires.
+			clearImageVariantCache();
 
 			return { removedFiles: removed.length, freedBytes: removed.reduce((sum, size) => sum + size, 0) };
 		});
@@ -119,6 +123,7 @@ class ImageMaintenanceService {
 
 					orphanCandidates.push(entry.filePath);
 					if (!options.dryRun && (await deleteFile(entry.filePath))) {
+						forgetImageVariant(basename(entry.filePath));
 						deletedCount++;
 						freedBytes += entry.size;
 					}

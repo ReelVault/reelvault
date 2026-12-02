@@ -14,7 +14,9 @@ const PLUGIN_HTTP_TIMEOUT_MS = 30_000;
 const SETTING_ALLOWED_DOMAINS = "plugins.http.allowedDomains";
 
 const LOCAL_HOST_SUFFIXES = [".local", ".localhost", ".internal", ".home.arpa"];
-
+/** The port a scheme uses when the URL names none, so an explicit `:443` and an omitted port compare equal. */
+const DEFAULT_PROTOCOL_PORTS: Readonly<Record<string, string>> = { "http:": "80", "https:": "443" };
+const EXPLICIT_PORT = /:\d+$/;
 /** Resolved-address cache bounds DNS lookups while still defeating rebinding within the TTL. */
 const dnsCache = new MemoryCache<string[]>({ ttlMs: 60_000, maxSize: 200, name: "plugin-http-dns" });
 /** The manifest's `httpRequestsPerMinute` is a fixed one-minute window per plugin. */
@@ -63,6 +65,11 @@ export function getPluginHttpQuotaUsage(pluginId: string, requestsPerMinute: num
 	return { requests: usage.count, resetSeconds: Math.ceil(usage.resetMs / 1000) };
 }
 
+/** Hostname matching shared by the admin allowlist and the manifest's declared hosts: a grant covers its subdomains. */
+function matchesHostOrSubdomain(host: string, entry: string): boolean {
+	return host === entry || host.endsWith(`.${entry}`);
+}
+
 /**
  * Pure domain check (unit-tested): `allowed` is a comma-separated list; empty
  * list = every public host allowed. A list entry also covers its subdomains.
@@ -76,7 +83,77 @@ export function isHostAllowed(hostname: string, allowedList: string): boolean {
 
 	const host = normalizeLower(hostname);
 
-	return allowed.some((entry) => host === entry || host.endsWith(`.${entry}`));
+	return allowed.some((entry) => matchesHostOrSubdomain(host, entry));
+}
+
+/** One manifest host grant: a hostname, plus a scheme and/or port when the entry names them. */
+interface DeclaredHost {
+	hostname: string;
+	/** Only set when the entry writes a scheme; absent means any http(s) scheme. */
+	protocol?: string | undefined;
+	/** Only set when the entry writes a port; absent means any port. */
+	port?: string | undefined;
+}
+
+/** The URL's port, including the scheme default — so `https://host:443` and `https://host` compare equal. */
+function effectivePort(url: URL): string {
+	if (url.port !== "") return url.port;
+
+	return DEFAULT_PROTOCOL_PORTS[url.protocol] ?? "";
+}
+
+/**
+ * Reads one manifest `hosts` entry as a grant. A bare entry is parsed as
+ * `https://` only to obtain its hostname; whether the scheme and port were
+ * actually written decides whether they constrain the request.
+ */
+function parseDeclaredHost(entry: string): DeclaredHost | undefined {
+	const trimmed = entry.trim();
+	if (trimmed === "") return undefined;
+
+	const schemeEnd = trimmed.indexOf("://");
+	const authority = schemeEnd === -1 ? trimmed : trimmed.slice(schemeEnd + 3);
+	const hostPort = authority.split("/")[0] ?? "";
+
+	let url: URL;
+	try {
+		url = new URL(schemeEnd === -1 ? `https://${trimmed}` : trimmed);
+	} catch {
+		return undefined;
+	}
+
+	const hostname = normalizeLower(url.hostname);
+	if (hostname === "") return undefined;
+
+	return {
+		hostname,
+		protocol: schemeEnd === -1 ? undefined : url.protocol,
+		port: EXPLICIT_PORT.test(hostPort) ? effectivePort(url) : undefined,
+	};
+}
+
+/**
+ * Whether a request URL is covered by the manifest's declared hosts. A grant
+ * matches its hostname and subdomains; a written scheme or port must match the
+ * request's, while an omitted one keeps the documented any-scheme/any-port
+ * meaning. The manifest validator guarantees the entry syntax; a malformed
+ * entry that slips through simply grants nothing.
+ */
+export function isDeclaredHostAllowed(url: URL, declaredHosts: readonly string[] | undefined): boolean {
+	if (declaredHosts === undefined || declaredHosts.length === 0) return true;
+
+	const hostname = normalizeLower(url.hostname);
+	const protocol = url.protocol;
+	const port = effectivePort(url);
+
+	return declaredHosts.some((entry) => {
+		const declared = parseDeclaredHost(entry);
+		if (!declared) return false;
+		if (!matchesHostOrSubdomain(hostname, declared.hostname)) return false;
+		if (declared.protocol !== undefined && declared.protocol !== protocol) return false;
+
+		return declared.port === undefined || declared.port === port;
+	});
 }
 
 /**
@@ -85,8 +162,8 @@ export function isHostAllowed(hostname: string, allowedList: string): boolean {
  * IP-literal rejection. DNS-resolved private addresses are rejected by the
  * shared guard itself.
  */
-function assertPluginHostAllowed(hostname: string, declaredHosts: readonly string[] | undefined): void {
-	if (declaredHosts && declaredHosts.length > 0 && !isHostAllowed(hostname, declaredHosts.join(","))) {
+function assertPluginHostAllowed(hostname: string, url: URL, declaredHosts: readonly string[] | undefined): void {
+	if (!isDeclaredHostAllowed(url, declaredHosts)) {
 		throw new DomainError("forbidden", `Plugin fetch to '${hostname}' is outside the hosts declared in its manifest`, {
 			code: "plugin.http.host_not_declared",
 			params: { host: hostname },
@@ -134,7 +211,7 @@ export function guardedPluginFetch(input: RequestInfo | URL, init?: RequestInit,
 		signal,
 		allowedProtocols: PLUGIN_HTTP_PROTOCOLS,
 		maxRedirects: MAX_REDIRECTS,
-		assertHostAllowed: (hostname) => assertPluginHostAllowed(hostname, declaredHosts),
+		assertHostAllowed: (hostname, url) => assertPluginHostAllowed(hostname, url, declaredHosts),
 		dnsCache,
 	});
 }

@@ -2,8 +2,10 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
-import { refreshLatestMediaCreatedAt } from "@/repositories/metadata/media-presence.writer";
+import { refreshCastOrder } from "@/repositories/metadata/cast-order.writer";
+import { refreshMediaSummaries } from "@/repositories/metadata/media-summaries.writer";
 import { refreshRatingValue } from "@/repositories/metadata/rating-value.writer";
+import { copyStreamPrefsToTarget } from "@/repositories/metadata-merge.repository";
 import {
 	deleteEpisodeRows,
 	deleteMetadataRows,
@@ -62,6 +64,9 @@ async function applySourcePlan(targetId: string, source: SourcePlan, tx: Databas
 		source.collections.map((row) => ({ ...row, metadataId: targetId })),
 		tx,
 	);
+	// Per-title language choices describe the title and follow it; the target's
+	// choice wins where both titles store one for the same profile.
+	await copyStreamPrefsToTarget(targetId, source.sourceId, tx);
 	await moveProfileLinks({
 		table: schema.watchlist,
 		sourceId: source.sourceId,
@@ -85,7 +90,8 @@ async function applyPlan(plan: MergePlan): Promise<void> {
 	await databaseFactory.transaction(
 		async (tx) => {
 			for (const source of plan.sourcePlans) await applySourcePlan(plan.targetId, source, tx);
-			await refreshLatestMediaCreatedAt([plan.targetId], tx);
+			await refreshMediaSummaries([plan.targetId], tx);
+			await refreshCastOrder([plan.targetId], tx);
 			await refreshRatingValue([plan.targetId], tx);
 		},
 		{ immediate: true },

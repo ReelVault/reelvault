@@ -1,11 +1,33 @@
 import { serverConfig } from "@/config/server/server.config";
 
+/**
+ * Every key that arrives after the map is full shares this bucket. It cannot
+ * collide with a normal key (those never contain NUL), and it reserves the last
+ * slot so a live client's login/2FA counter is never evicted to make room.
+ */
+const OVERFLOW_BUCKET_KEY = "\u0000overflow";
+
+interface Bucket {
+	startedAt: number;
+	lastAccess: number;
+	count: number;
+	windowMs: number;
+}
+
+interface RateLimitResult {
+	allowed: boolean;
+	remaining: number;
+	resetMs: number;
+}
+
 export class InMemoryRateLimiter {
-	private readonly buckets = new Map<string, { startedAt: number; lastAccess: number; count: number; windowMs: number }>();
+	private readonly buckets = new Map<string, Bucket>();
 	/** Sweeps run from `consume` at most once per cleanup window. A timer would outlive the server's shutdown. */
 	private lastSweepAt = 0;
+	/** The at-cap sweep is throttled too: a flood of new keys must not rescan the full map per request. */
+	private lastCapacitySweepAt = Number.NEGATIVE_INFINITY;
 
-	consume(key: string, max: number, windowMs: number, now = Date.now()): { allowed: boolean; remaining: number; resetMs: number } {
+	consume(key: string, max: number, windowMs: number, now = Date.now()): RateLimitResult {
 		if (now - this.lastSweepAt >= serverConfig.api.rateLimit.cleanupWindowMs) {
 			this.lastSweepAt = now;
 			this.sweep(now);
@@ -15,30 +37,58 @@ export class InMemoryRateLimiter {
 		if (!current || now - current.startedAt >= windowMs) {
 			if (current) this.buckets.delete(key);
 
-			if (this.buckets.size >= serverConfig.api.rateLimit.maxBuckets) {
-				this.evictOldest();
-			}
+			const targetKey = this.bucketKeyForNewEntry(key, now);
+			const target = this.buckets.get(targetKey);
+			// The overflow bucket may already hold other clients' requests; add to
+			// its counter instead of replacing it — unless its own window elapsed.
+			if (target && now - target.startedAt < target.windowMs) return this.recordHit(targetKey, target, max, now);
 
-			this.buckets.set(key, { startedAt: now, lastAccess: now, count: 1, windowMs });
-
-			return { allowed: true, remaining: max - 1, resetMs: windowMs };
+			return this.startBucket(targetKey, max, windowMs, now);
 		}
 
+		return this.recordHit(key, current, max, now);
+	}
+
+	/**
+	 * A new key gets its own bucket while room remains. At the cap, expired
+	 * buckets are dropped first; if every bucket is still live the request goes
+	 * to the shared overflow bucket instead of evicting another client's counter.
+	 */
+	private bucketKeyForNewEntry(key: string, now: number): string {
+		// One slot stays reserved for the overflow bucket.
+		const normalCapacity = Math.max(0, serverConfig.api.rateLimit.maxBuckets - 1);
+		if (this.buckets.size < normalCapacity) return key;
+
+		if (now - this.lastCapacitySweepAt >= serverConfig.api.rateLimit.cleanupWindowMs) {
+			this.lastCapacitySweepAt = now;
+			this.sweep(now);
+		}
+
+		return this.buckets.size < normalCapacity ? key : OVERFLOW_BUCKET_KEY;
+	}
+
+	private startBucket(key: string, max: number, windowMs: number, now: number): RateLimitResult {
+		this.buckets.set(key, { startedAt: now, lastAccess: now, count: 1, windowMs });
+
+		return { allowed: true, remaining: max - 1, resetMs: windowMs };
+	}
+
+	private recordHit(key: string, bucket: Bucket, max: number, now: number): RateLimitResult {
 		// Re-insert to keep LRU order (most recently accessed at the tail).
 		this.buckets.delete(key);
-		current.lastAccess = now;
+		bucket.lastAccess = now;
+		const resetMs = bucket.windowMs - (now - bucket.startedAt);
 
-		if (current.count >= max) {
-			this.buckets.set(key, current);
-			const resetMs = windowMs - (now - current.startedAt);
+		if (bucket.count >= max) {
+			this.buckets.set(key, bucket);
 
 			return { allowed: false, remaining: 0, resetMs };
 		}
 
-		current.count += 1;
-		this.buckets.set(key, current);
+		bucket.count += 1;
+		this.buckets.set(key, bucket);
 
-		return { allowed: true, remaining: max - current.count, resetMs: windowMs - (now - current.startedAt) };
+		return { allowed: true, remaining: max - bucket.count, resetMs };
 	}
 
 	/**

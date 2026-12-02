@@ -103,9 +103,11 @@ function selectUpsertProgressPrepared(hasAudio: boolean, hasSubtitle: boolean) {
 
 /** Distinct profiles that have watched any file of this metadata row. */
 export async function findViewerProfilesByMetadataId(metadataId: string): Promise<Array<{ profileId: string; userId: string }>> {
+	// A profile with progress on several files of one title joins once per file;
+	// the caller (notification fan-out) needs one row per profile.
 	return await databaseFactory
 		.getClient()
-		.select({ profileId: schema.playbackProgress.profileId, userId: schema.profiles.userId })
+		.selectDistinct({ profileId: schema.playbackProgress.profileId, userId: schema.profiles.userId })
 		.from(schema.playbackProgress)
 		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.playbackProgress.mediaFileId))
 		.innerJoin(schema.profiles, eq(schema.profiles.id, schema.playbackProgress.profileId))

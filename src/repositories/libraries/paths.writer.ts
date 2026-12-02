@@ -7,7 +7,7 @@ import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.ty
 import { createLocalStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
 import { toMap } from "@/utils/array.utils";
 import { DomainError } from "@/utils/domain.errors";
-import { libraryPaths } from "./shared.types";
+import { libraryPaths } from "./shared.utils";
 
 /**
  * Replaces a library's paths with the given set: paths no longer listed are dropped, the rest are upserted.

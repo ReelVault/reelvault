@@ -81,6 +81,26 @@ describe("findDocumentsByNames", () => {
 			"/lib/show/movie.reelvault.nfo",
 		]);
 	});
+
+	test("keeps one document per directory, preferring the standard name", () => {
+		const bothDialects = new Map<string, { files: string[]; subdirectories: string[] }>([
+			["/lib", { files: ["/lib/movie.reelvault.nfo", "/lib/movie.nfo"], subdirectories: ["/lib/show"] }],
+			["/lib/show", { files: ["/lib/show/tvshow.reelvault.nfo", "/lib/show/tvshow.nfo"], subdirectories: [] }],
+		]);
+
+		expect(findDocumentsByNames(bothDialects, "/lib", ["movie.nfo", "movie.reelvault.nfo"])).toEqual(["/lib/movie.nfo"]);
+		expect(findDocumentsByNames(bothDialects, "/lib", ["tvshow.nfo", "tvshow.reelvault.nfo"])).toEqual(["/lib/show/tvshow.nfo"]);
+	});
+
+	test("ignores hidden, temporary and sample documents relative to the root", () => {
+		const ignored = new Map<string, { files: string[]; subdirectories: string[] }>([
+			["/lib", { files: ["/lib/movie.nfo", "/lib/sample.nfo"], subdirectories: [] }],
+			["/lib/.recycle", { files: ["/lib/.recycle/movie.nfo"], subdirectories: [] }],
+			["/lib/backup~", { files: ["/lib/backup~/movie.nfo"], subdirectories: [] }],
+		]);
+
+		expect(findDocumentsByNames(ignored, "/lib", ["movie.nfo", "movie.reelvault.nfo"])).toEqual(["/lib/movie.nfo"]);
+	});
 });
 
 async function defaultListEntries(directory: string) {

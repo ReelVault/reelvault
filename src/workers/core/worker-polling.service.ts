@@ -197,6 +197,18 @@ export class WorkerPollingService {
 		}
 	}
 
+	/** A superseded claim pass never starts its rows; a failed release leaves them to lease recovery. */
+	private async releaseSupersededClaims(claimed: ReadonlyArray<{ id: string; claimToken: string | null }>): Promise<void> {
+		if (claimed.length === 0) return;
+
+		try {
+			const released = await workerJobRepository.releaseClaimed(claimed);
+			this.logger.debug("Released a superseded poll's claimed jobs", { released });
+		} catch (error) {
+			this.logger.error("Could not release a superseded poll's claimed jobs", error);
+		}
+	}
+
 	/** Claims every eligible worker in one write transaction, then starts the claimed jobs. */
 	private async claimAll(input: {
 		workerIds: string[];
@@ -204,8 +216,9 @@ export class WorkerPollingService {
 		maxGlobalPool: number;
 		activeJobIds: string[];
 		now: Date;
+		generation: number;
 	}): Promise<void> {
-		const { workerIds, runtime, maxGlobalPool, activeJobIds, now } = input;
+		const { workerIds, runtime, maxGlobalPool, activeJobIds, now, generation } = input;
 		const entries: Array<{ input: ClaimNextInput; definition: NonNullable<ReturnType<typeof runtime.registry.get>>; max: number }> = [];
 		let remainingSlots = maxGlobalPool - runtime.pool.totalRunningCount;
 
@@ -246,6 +259,15 @@ export class WorkerPollingService {
 		// The claim is one transaction; a stop during it leaves rows running for
 		// the watchdog to recover rather than starting a handler after drain.
 		if (!this.isRunningNow()) return;
+
+		// The watchdog superseded this pass while it was claiming. Starting these
+		// rows alongside the replacement pass would exceed the global pool cap, so
+		// hand them back to the queue instead.
+		if (generation !== this.pollGeneration) {
+			await this.releaseSupersededClaims(batches.flat());
+
+			return;
+		}
 
 		for (const [index, claimedItems] of batches.entries()) {
 			const definition = entries[index]?.definition;
@@ -295,7 +317,7 @@ export class WorkerPollingService {
 			// so they cannot be recovered again within this tick.
 			const activeJobIds = runtime.pool.getActiveJobIds();
 
-			await this.claimAll({ workerIds: pendingWorkerIds, runtime, maxGlobalPool, activeJobIds, now });
+			await this.claimAll({ workerIds: pendingWorkerIds, runtime, maxGlobalPool, activeJobIds, now, generation });
 		} finally {
 			// A superseded poll must not clear the flag of the poll that replaced it.
 			if (generation === this.pollGeneration) {

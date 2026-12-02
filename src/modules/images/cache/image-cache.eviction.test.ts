@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { basename } from "node:path";
+import { mkdtemp, readdir, rm, utimes } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { write } from "bun";
+import { clearImageVariantCache, getCachedImageVariant, rememberImageVariant } from "@/modules/images/image-variant.cache";
+import { deleteFile, getFileStats } from "@/utils/file.utils";
 import { ImageCacheEviction } from "./image-cache.eviction";
 
 const CACHE_DIR = "/images/.cache";
@@ -39,8 +44,29 @@ function fillEntries(entries: Map<string, { mtimeMs: number }>, count: number, f
 	}
 }
 
-async function sweepDue(harness: Harness): Promise<void> {
-	for (let writes = 0; writes < 500; writes++) await harness.eviction.evictIfDue(CACHE_DIR);
+async function sweepDue(eviction: ImageCacheEviction, cacheDir = CACHE_DIR): Promise<void> {
+	for (let writes = 0; writes < 500; writes++) await eviction.evictIfDue(cacheDir);
+}
+
+/** A real cache directory whose files are actually deleted, so a descriptor cannot outlive its file. */
+function createRealEviction(maxEntries: number): ImageCacheEviction {
+	return new ImageCacheEviction({
+		listDirectory: (path) => readdir(path),
+		getStats: (path) => getFileStats(path),
+		deleteFile: (path) => deleteFile(path),
+		getIoConcurrency: () => 4,
+		getMaxEntries: () => maxEntries,
+	});
+}
+
+async function seedVariantFile(directory: string, name: string, mtimeSeconds: number): Promise<string> {
+	const path = join(directory, name);
+	await write(path, new Uint8Array(16));
+	const stamp = new Date(mtimeSeconds * 1_000);
+	await utimes(path, stamp, stamp);
+	rememberImageVariant(basename(path), path, "image/webp");
+
+	return path;
 }
 
 describe("ImageCacheEviction", () => {
@@ -68,7 +94,7 @@ describe("ImageCacheEviction", () => {
 		const harness = createHarness();
 		fillEntries(harness.entries, 5_000, 1);
 
-		await sweepDue(harness);
+		await sweepDue(harness.eviction);
 
 		expect(harness.deleted).toEqual([]);
 		expect(harness.entries.size).toBe(5_000);
@@ -78,7 +104,7 @@ describe("ImageCacheEviction", () => {
 		const harness = createHarness(1_000);
 		fillEntries(harness.entries, 1_010, 1);
 
-		await sweepDue(harness);
+		await sweepDue(harness.eviction);
 
 		expect(harness.deleted).toHaveLength(10);
 		expect(harness.entries.size).toBe(1_000);
@@ -88,7 +114,7 @@ describe("ImageCacheEviction", () => {
 		const harness = createHarness();
 		fillEntries(harness.entries, 5_020, 1);
 
-		await sweepDue(harness);
+		await sweepDue(harness.eviction);
 
 		expect(harness.entries.size).toBe(5_000);
 		for (let index = 0; index < 20; index++) expect(harness.entries.has(`${CACHE_DIR}/entry-${index}.webp`)).toBeFalse();
@@ -104,7 +130,7 @@ describe("ImageCacheEviction", () => {
 		const unreadableFile = `${CACHE_DIR}/unreadable.webp`;
 		harness.unreadable.add(unreadableFile);
 
-		await sweepDue(harness);
+		await sweepDue(harness.eviction);
 
 		expect(harness.deleted).toEqual([unreadableFile]);
 		expect(harness.entries.size).toBe(5_000);
@@ -114,7 +140,7 @@ describe("ImageCacheEviction", () => {
 		const harness = createHarness();
 		fillEntries(harness.entries, 3, 1);
 
-		await sweepDue(harness);
+		await sweepDue(harness.eviction);
 
 		expect(harness.deleted).toEqual([]);
 		expect(harness.entries.size).toBe(3);
@@ -124,7 +150,7 @@ describe("ImageCacheEviction", () => {
 		const harness = createHarness();
 		fillEntries(harness.entries, 5_001, 1);
 
-		await sweepDue(harness);
+		await sweepDue(harness.eviction);
 		expect(harness.deleted).toHaveLength(1);
 
 		await harness.eviction.evictIfDue(CACHE_DIR);
@@ -138,7 +164,7 @@ describe("ImageCacheEviction steady-state eviction", () => {
 		fillEntries(harness.entries, 5_000, 1);
 
 		// First sweep reconciles the directory and seeds the write order.
-		await sweepDue(harness);
+		await sweepDue(harness.eviction);
 		expect(harness.deleted).toEqual([]);
 
 		// The oldest file is written again, then a new file pushes the tracked
@@ -147,7 +173,7 @@ describe("ImageCacheEviction steady-state eviction", () => {
 		harness.eviction.recordWrite(CACHE_DIR, "entry-5000.webp");
 		harness.entries.set(`${CACHE_DIR}/entry-5000.webp`, { mtimeMs: 2 });
 
-		await sweepDue(harness);
+		await sweepDue(harness.eviction);
 
 		expect(harness.deleted).toEqual([`${CACHE_DIR}/entry-1.webp`]);
 		expect(harness.entries.has(`${CACHE_DIR}/entry-0.webp`)).toBeTrue();
@@ -226,5 +252,50 @@ describe("ImageCacheEviction first sweep", () => {
 
 		expect(deleted).toContain(lateWrite);
 		expect(entries.size).toBe(5_000);
+	});
+});
+
+describe("ImageCacheEviction descriptor invalidation", () => {
+	test("drops the descriptor of the file a reconcile deletes and keeps the surviving one", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-image-eviction-"));
+		try {
+			const oldest = await seedVariantFile(directory, "img-old_384_0_60_v1.webp", 1);
+			const newest = await seedVariantFile(directory, "img-new_384_0_60_v1.webp", 2);
+			const eviction = createRealEviction(1);
+
+			await sweepDue(eviction, directory);
+
+			expect(await Bun.file(oldest).exists()).toBeFalse();
+			expect(getCachedImageVariant(basename(oldest))).toBeUndefined();
+			expect(await Bun.file(newest).exists()).toBeTrue();
+			expect(getCachedImageVariant(basename(newest))?.byteLength).toBe(16);
+		} finally {
+			clearImageVariantCache();
+			await rm(directory, { recursive: true, force: true });
+		}
+	});
+
+	test("drops the descriptor of the file a steady-state sweep deletes", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-image-eviction-"));
+		try {
+			const first = await seedVariantFile(directory, "img-first_384_0_60_v1.webp", 1);
+			const second = await seedVariantFile(directory, "img-second_384_0_60_v1.webp", 2);
+			const eviction = createRealEviction(2);
+			// The first sweep reconciles the directory and seeds the write order; both files fit.
+			await sweepDue(eviction, directory);
+			expect(await Bun.file(first).exists()).toBeTrue();
+
+			const third = await seedVariantFile(directory, "img-third_384_0_60_v1.webp", 3);
+			eviction.recordWrite(directory, basename(third));
+			await sweepDue(eviction, directory);
+
+			expect(await Bun.file(first).exists()).toBeFalse();
+			expect(getCachedImageVariant(basename(first))).toBeUndefined();
+			expect(getCachedImageVariant(basename(second))?.byteLength).toBe(16);
+			expect(getCachedImageVariant(basename(third))?.byteLength).toBe(16);
+		} finally {
+			clearImageVariantCache();
+			await rm(directory, { recursive: true, force: true });
+		}
 	});
 });

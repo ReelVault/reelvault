@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { createLibraryStatsCaches } from "@/repositories/libraries/shared.types";
+import { createLibraryStatsCaches } from "@/repositories/libraries/shared.utils";
 import { rebuildMediaStats, resetCatalogMediaStatsCache } from "@/repositories/media-stats.repository";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
@@ -56,6 +56,14 @@ async function countLibraryMedia(client: ReturnType<typeof db.client>, libraryId
 	return rows.length;
 }
 
+function storedRuntime(metadataId: string): number | null {
+	const row = db.sqlite().query("SELECT runtime_seconds AS value FROM metadata WHERE id = ?").get(metadataId) as
+		| { value: number | null }
+		| undefined;
+
+	return row?.value ?? null;
+}
+
 /** A second library with one 500-byte file keeps the rebuilt catalog stats nonzero. */
 async function seedStatsBaseline(client: ReturnType<typeof db.client>): Promise<void> {
 	await client.insert(schema.libraries).values({ id: "other-lib", name: "Other Movies", type: "movies" });
@@ -78,6 +86,41 @@ async function seedStatsBaseline(client: ReturnType<typeof db.client>): Promise<
 	});
 	await rebuildMediaStats();
 }
+
+describe("deleteWithDependents summaries", () => {
+	test("deleting a library lowers the runtime of a title shared with another library", async () => {
+		const client = db.client();
+		const { mediaIds, libraryId } = await seedMedia(client, 1);
+		const [file] = await client
+			.select({
+				metadataId: schema.mediaFiles.metadataId,
+				movieId: schema.mediaFiles.movieId,
+			})
+			.from(schema.mediaFiles)
+			.where(eq(schema.mediaFiles.id, mediaIds[0] ?? ""));
+		if (!file) throw new Error("Expected the seeded media file");
+
+		await client
+			.update(schema.mediaFiles)
+			.set({ duration: 7_200 })
+			.where(eq(schema.mediaFiles.id, mediaIds[0] ?? ""));
+		await client.insert(schema.libraries).values({ id: "second-lib", name: "Second", type: "movies" });
+		await client.insert(schema.mediaFiles).values({
+			id: "second-file",
+			libraryId: "second-lib",
+			metadataId: file.metadataId,
+			movieId: file.movieId,
+			filePath: "/media/second.mkv",
+			fileName: "second.mkv",
+			duration: 1_200,
+		});
+		await client.update(schema.metadata).set({ runtimeSeconds: 7_200 }).where(eq(schema.metadata.id, file.metadataId));
+
+		await deleteWithDependents(createLibraryStatsCaches(), libraryId);
+
+		expect(storedRuntime(file.metadataId)).toBe(1_200);
+	});
+});
 
 describe("deleteWithDependents paging", () => {
 	test("deletes each page's files before collecting the next page", async () => {

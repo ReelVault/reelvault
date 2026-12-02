@@ -1,10 +1,13 @@
 import { afterEach, expect, test } from "bun:test";
+import { gunzipSync } from "node:zlib";
 import Elysia from "elysia";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { DomainError } from "@/utils/domain.errors";
+import { invalidateResponseBodies } from "@/utils/response-body.cache";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { domainErrorsMiddleware } from "./domain-errors.middleware";
 import { requestDedupMiddleware } from "./request-dedup.middleware";
+import { responseCacheMiddleware } from "./response-cache.middleware";
 
 // Concurrency is driven by gates instead of sleeps: a handler parks on `release`
 // until the test has issued the competing request and let pending microtasks run.
@@ -340,4 +343,64 @@ test("a follower receives the leader's status(202) code and body, not the status
 	expect(leaderRes.status).toBe(202);
 	expect(followerRes.status).toBe(202);
 	expect(await followerRes.json()).toEqual({ queued: true });
+});
+
+test("does not hand a compressed leader body to a follower that asked for identity", async () => {
+	const release = gate();
+	const items = Array.from({ length: 200 }, (_, i) => ({ id: i, payload: `Item ${i} `.repeat(100) }));
+	const app = new Elysia()
+		.use(requestDedupMiddleware)
+		.use(responseCacheMiddleware)
+		.get(
+			"/encoded",
+			async () => {
+				await release.promise;
+
+				return { items };
+			},
+			{ cache: { maxAge: 60 }, deduplicate: {} },
+		);
+
+	const leader = app.handle(new Request("http://localhost/encoded", { headers: { "accept-encoding": "gzip" } }));
+	const follower = app.handle(new Request("http://localhost/encoded", { headers: { "accept-encoding": "identity" } }));
+	await settle();
+	release.open();
+
+	const [leaderRes, followerRes] = await Promise.all([leader, follower]);
+	expect(leaderRes.headers.get("content-encoding")).toBe("gzip");
+	expect(JSON.parse(gunzipSync(Buffer.from(await leaderRes.arrayBuffer())).toString("utf-8"))).toEqual({ items });
+	expect(followerRes.headers.get("content-encoding")).toBeNull();
+	expect(await followerRes.json()).toEqual({ items });
+});
+
+test("does not hand the leader's 304 to a follower that sent no validator", async () => {
+	const release = gate();
+	let hold = false;
+	const app = new Elysia()
+		.use(requestDedupMiddleware)
+		.use(responseCacheMiddleware)
+		.get(
+			"/revalidated",
+			async () => {
+				if (hold) await release.promise;
+
+				return { data: "revalidated" };
+			},
+			{ cache: { maxAge: 60 }, deduplicate: {} },
+		);
+	const first = await app.handle(new Request("http://localhost/revalidated"));
+	const etag = first.headers.get("ETag") ?? "";
+	invalidateResponseBodies();
+	hold = true;
+
+	const leader = app.handle(new Request("http://localhost/revalidated", { headers: { "if-none-match": etag } }));
+	const follower = app.handle(new Request("http://localhost/revalidated"));
+	await settle();
+	release.open();
+
+	const [leaderRes, followerRes] = await Promise.all([leader, follower]);
+	expect(leaderRes.status).toBe(304);
+	expect(await leaderRes.text()).toBe("");
+	expect(followerRes.status).toBe(200);
+	expect(await followerRes.json()).toEqual({ data: "revalidated" });
 });

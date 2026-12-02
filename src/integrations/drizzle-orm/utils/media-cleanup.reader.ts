@@ -5,11 +5,18 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 
+interface SubtitleMediaFileReference {
+	subtitleId: string;
+	mediaFilePath: string;
+}
+
 export interface MediaCleanupData {
 	artifactStorageKeys: string[];
 	/** Null subtitles are dropped by library deletes, mapped through by the others. */
 	subtitleFilePaths: Array<string | null>;
 	subtitleIds: string[];
+	/** The video each subtitle belongs to, so its path-keyed and sidecar renditions can be removed. */
+	subtitleMediaFilePaths?: SubtitleMediaFileReference[];
 }
 
 /**
@@ -18,7 +25,7 @@ export interface MediaCleanupData {
  * the others map the null through so the cleanup step can decide.
  */
 export function toMediaCleanupData(
-	subtitles: ReadonlyArray<{ id: string; filePath: string | null }>,
+	subtitles: ReadonlyArray<{ id: string; filePath: string | null; mediaFilePath: string | null }>,
 	artifacts: ReadonlyArray<{ storageKey: string }>,
 	{ filterNullSubtitlePaths = false }: { filterNullSubtitlePaths?: boolean } = {},
 ): MediaCleanupData {
@@ -28,6 +35,9 @@ export function toMediaCleanupData(
 			? subtitles.flatMap((subtitle) => (subtitle.filePath ? [subtitle.filePath] : []))
 			: subtitles.map((subtitle) => subtitle.filePath),
 		subtitleIds: subtitles.map((subtitle) => subtitle.id),
+		subtitleMediaFilePaths: subtitles.flatMap((subtitle) =>
+			subtitle.mediaFilePath ? [{ subtitleId: subtitle.id, mediaFilePath: subtitle.mediaFilePath }] : [],
+		),
 	};
 }
 
@@ -52,7 +62,7 @@ export async function findMediaCleanupData({
 		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.mediaArtifacts.mediaFileId))
 		.where(where);
 	const subtitles = await client
-		.select({ id: schema.subtitles.id, filePath: schema.subtitles.filePath })
+		.select({ id: schema.subtitles.id, filePath: schema.subtitles.filePath, mediaFilePath: schema.mediaFiles.filePath })
 		.from(schema.subtitles)
 		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.subtitles.mediaFileId))
 		.where(where);
@@ -64,8 +74,9 @@ type CleanupClient = ReturnType<typeof databaseFactory.getClient>;
 
 function selectSubtitleRefsByMediaFileIds(client: CleanupClient, mediaFileIds: readonly string[]) {
 	return client
-		.select({ id: schema.subtitles.id, filePath: schema.subtitles.filePath })
+		.select({ id: schema.subtitles.id, filePath: schema.subtitles.filePath, mediaFilePath: schema.mediaFiles.filePath })
 		.from(schema.subtitles)
+		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.subtitles.mediaFileId))
 		.where(inArray(schema.subtitles.mediaFileId, [...mediaFileIds]));
 }
 

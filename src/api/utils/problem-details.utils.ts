@@ -14,8 +14,10 @@ const KNOWN_CODES: ReadonlySet<string> = new Set([
 	"too_many_requests",
 	"internal",
 	"validation.invalid_request",
+	"validation.payload_too_large",
 	"entity.not_found",
 	"rate_limit.exceeded",
+	"client.closed_request",
 ]);
 const KNOWN_PREFIXES = ["validation.", "auth.", "entity.", "rate_limit."] as const;
 const KNOWN_SUFFIXES: ReadonlySet<string> = new Set([
@@ -36,7 +38,9 @@ const STATUS_TITLES: Record<number, string> = {
 	404: "Not Found",
 	408: "Request Timeout",
 	409: "Conflict",
+	413: "Content Too Large",
 	429: "Too Many Requests",
+	499: "Client Closed Request",
 	500: "Internal Server Error",
 };
 const STATUS_DETAILS: Record<number, string> = {
@@ -46,7 +50,9 @@ const STATUS_DETAILS: Record<number, string> = {
 	404: "The requested resource was not found.",
 	408: "The request could not be completed in time.",
 	409: "The request conflicts with the current state of the resource.",
+	413: "The request body is larger than the server accepts.",
 	429: "Too many requests were sent. Try again later.",
+	499: "The client closed the connection before the response was sent.",
 	500: "An unexpected error occurred.",
 };
 

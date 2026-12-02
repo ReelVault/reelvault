@@ -27,6 +27,7 @@ const secondDefinition: WorkerDefinition = { ...definition, id: "w-poll-2" };
 const started: string[] = [];
 const runningCounts = new Map<string, number>();
 let totalRunning = 0;
+let maxRunning = 0;
 let activeJobIds: string[] = [];
 const activeStubs: Array<{ restore(): void }> = [];
 
@@ -50,6 +51,7 @@ beforeEach(() => {
 				start: (_definition, item) => {
 					started.push(item.id);
 					totalRunning += 1;
+					maxRunning = Math.max(maxRunning, totalRunning);
 				},
 			},
 		}),
@@ -57,6 +59,7 @@ beforeEach(() => {
 	started.length = 0;
 	runningCounts.clear();
 	totalRunning = 0;
+	maxRunning = 0;
 	activeJobIds = [];
 });
 
@@ -167,6 +170,78 @@ describe("WorkerPollingService.poll", () => {
 		expect(started).toHaveLength(1);
 		const pending = [await jobRow("job-a1"), await jobRow("job-a2"), await jobRow("job-b1")].filter((row) => row?.status === "pending");
 		expect(pending).toHaveLength(2);
+	});
+});
+
+describe("WorkerPollingService superseded polls", () => {
+	test("a poll superseded during its claim releases its rows instead of overshooting the pool cap", async () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getWorkerPoolMaxConcurrent", () => 2));
+		await insertJob("job-a1", "w-poll", { runAt: new Date(Date.now() - 4000) });
+		await insertJob("job-a2", "w-poll", { runAt: new Date(Date.now() - 3000) });
+		await insertJob("job-b1", "w-poll-2", { runAt: new Date(Date.now() - 2000) });
+		await insertJob("job-b2", "w-poll-2", { runAt: new Date(Date.now() - 1000) });
+
+		let claims = 0;
+		let releaseFirstClaim!: () => void;
+		const firstClaimHeld = new Promise<void>((resolve) => {
+			releaseFirstClaim = resolve;
+		});
+		const realClaim = workerJobRepository.claimNextBatchMany.bind(workerJobRepository);
+		activeStubs.push(
+			stubMethod(workerJobRepository, "claimNextBatchMany", async (...args: Parameters<typeof realClaim>) => {
+				const batches = await realClaim(...args);
+				claims++;
+				// Hold the first pass after its real claim, so the watchdog supersedes it
+				// while its rows are already `running` but not yet started.
+				if (claims === 1) await firstClaimHeld;
+
+				return batches;
+			}),
+		);
+
+		let releaseFinished!: () => void;
+		const releaseDone = new Promise<void>((resolve) => {
+			releaseFinished = resolve;
+		});
+		const realRelease = workerJobRepository.releaseClaimed.bind(workerJobRepository);
+		activeStubs.push(
+			stubMethod(workerJobRepository, "releaseClaimed", async (...args: Parameters<typeof realRelease>) => {
+				const released = await realRelease(...args);
+				releaseFinished();
+
+				return released;
+			}),
+		);
+
+		const polling = new WorkerPollingService();
+		polling.start();
+		try {
+			await until(() => claims === 1);
+			polling.recoverFromStall();
+			// The replacement poll claims the other worker's rows while the first claim is held.
+			await until(() => started.length === 2);
+			expect(maxRunning).toBe(2);
+
+			releaseFirstClaim();
+			await releaseDone;
+
+			// The superseded pass never started its rows: the cap held and they returned to pending.
+			expect(maxRunning).toBe(2);
+			expect(started).toHaveLength(2);
+			const rows = await db.client().select().from(schema.workerJobs);
+			expect(
+				rows
+					.filter((row) => row.status === "running")
+					.map((row) => row.id)
+					.toSorted(),
+			).toEqual([...started].toSorted());
+			const released = rows.filter((row) => row.status === "pending");
+			expect(released).toHaveLength(2);
+			expect(released.every((row) => row.claimToken === null && row.startedAt === null && row.attempts === 0)).toBe(true);
+		} finally {
+			releaseFirstClaim();
+			await polling.stop();
+		}
 	});
 });
 

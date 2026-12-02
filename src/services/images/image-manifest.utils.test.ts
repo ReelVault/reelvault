@@ -9,6 +9,7 @@ import {
 	MAX_IMAGE_MANIFEST_ENTRIES,
 	parseImageManifest,
 	readImageManifest,
+	recordImageManifest,
 	writeImageManifest,
 } from "./image-manifest.utils";
 
@@ -67,6 +68,33 @@ describe("image manifest", () => {
 		expect(stored).toHaveLength(200);
 		expect(stored[0]?.imageType).toBe("type-2");
 		expect(stored.at(-1)?.imageType).toBe("type-201");
+	});
+
+	test("keeps every entry when one owner's poster, backdrop and logo are recorded together", async () => {
+		const persisted = {
+			localPath: "/images/posters/blob.webp",
+			contentType: "image/webp",
+			width: 320,
+			height: 240,
+			fileSize: 4,
+			sourceHash: "9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a",
+			stableKey: "v1:local:literal-stable",
+		};
+
+		await Promise.all([
+			recordImageManifest(OWNER, "poster", { ...persisted, stableKey: "poster-key" }, root),
+			recordImageManifest(OWNER, "backdrop", { ...persisted, stableKey: "backdrop-key" }, root),
+			recordImageManifest(OWNER, "logo", { ...persisted, stableKey: "logo-key" }, root),
+		]);
+
+		const stored = (await readImageManifest(root, OWNER))?.entries ?? [];
+		expect(
+			stored.map((entry) => [entry.imageType, entry.stableKey]).toSorted((a, b) => `${a[0]}:${a[1]}`.localeCompare(`${b[0]}:${b[1]}`)),
+		).toEqual([
+			["backdrop", "backdrop-key"],
+			["logo", "logo-key"],
+			["poster", "poster-key"],
+		]);
 	});
 
 	test("treats corrupt and wrong-version manifests as absent", () => {

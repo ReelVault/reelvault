@@ -25,6 +25,12 @@ describe("acceptsStaticEncoding", () => {
 		expect(acceptsStaticEncoding("gzip;q=0, *", "br")).toBe(true);
 	});
 
+	test("an explicit q=0 refusal wins over the wildcard", () => {
+		expect(acceptsStaticEncoding("gzip;q=0, *", "gzip")).toBe(false);
+		expect(acceptsStaticEncoding("*, gzip;q=0", "gzip")).toBe(false);
+		expect(acceptsStaticEncoding("*;q=0", "br")).toBe(false);
+	});
+
 	test("refuses a missing header", () => {
 		expect(acceptsStaticEncoding(null, "br")).toBe(false);
 		expect(acceptsStaticEncoding("", "gzip")).toBe(false);

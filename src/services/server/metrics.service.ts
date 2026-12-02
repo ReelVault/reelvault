@@ -9,8 +9,8 @@ import { playbackEventsRepository } from "@/repositories/playback-events.reposit
 import { workerJobRepository } from "@/repositories/worker.repository";
 import type { WorkerItemStats } from "@/repositories/worker-jobs/shared.types";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
-import { discoverRefreshMetrics } from "@/services/users/discover-refresh.metrics";
-import { discoverSnapshotStore } from "@/services/users/discover-snapshot.store";
+import { discoverRefreshMetrics } from "@/services/users/discover/discover-refresh.metrics";
+import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";
 import { createLogger } from "@/utils/logger.utils";
 
 const logger = createLogger("MetricsService");

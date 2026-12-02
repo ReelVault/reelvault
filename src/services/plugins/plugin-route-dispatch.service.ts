@@ -1,6 +1,6 @@
 import type { PluginHttpStream, PluginRouteAccess } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
-import { type PluginRequestContext, runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context";
+import { type PluginRequestContext, runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { PluginRouteValidationError, pluginRoutesRegistry } from "@/plugins/runtime/plugin.routes";
 import { pluginUserData } from "@/services/plugins/plugin-data.service";

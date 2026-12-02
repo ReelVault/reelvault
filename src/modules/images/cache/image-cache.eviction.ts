@@ -1,6 +1,7 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { systemResourcesService } from "@/config/system-resources.service";
+import { forgetImageVariant } from "@/modules/images/image-variant.cache";
 import { deleteFile, getFileStats } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
@@ -16,6 +17,8 @@ interface ServiceDependencies {
 	getIoConcurrency: () => number;
 	/** Max cached entries; injected so tests pin the cap instead of reading host RAM. */
 	getMaxEntries: () => number;
+	/** Drops the in-memory response descriptor of a deleted cache file; the variant key is its file name. */
+	forgetVariant: (variantKey: string) => void;
 }
 
 const defaultDependencies: ServiceDependencies = {
@@ -24,6 +27,7 @@ const defaultDependencies: ServiceDependencies = {
 	deleteFile: (path) => deleteFile(path),
 	getIoConcurrency: () => systemResourcesService.getIoConcurrency(),
 	getMaxEntries: () => systemResourcesService.getRamScaled(64, 1000, 20_000),
+	forgetVariant: (variantKey) => forgetImageVariant(variantKey),
 };
 
 export class ImageCacheEviction {
@@ -102,6 +106,7 @@ export class ImageCacheEviction {
 		const excess = sorted.slice(0, excessLength);
 		if (excess.length > 0) {
 			await mapConcurrent(excess, this.dependencies.getIoConcurrency(), (entry) => this.dependencies.deleteFile(entry.path));
+			for (const entry of excess) this.dependencies.forgetVariant(entry.name);
 			this.logger.debug("Evicted stale optimized-image cache entries", { evicted: excess.length, kept: maxEntries });
 		}
 
@@ -130,7 +135,10 @@ export class ImageCacheEviction {
 		}
 
 		await mapConcurrent(toEvict, this.dependencies.getIoConcurrency(), (name) => this.dependencies.deleteFile(join(cacheDir, name)));
-		for (const name of toEvict) tracked.delete(name);
+		for (const name of toEvict) {
+			tracked.delete(name);
+			this.dependencies.forgetVariant(name);
+		}
 		this.logger.debug("Evicted stale optimized-image cache entries", { evicted: toEvict.length, kept: maxEntries });
 	}
 }

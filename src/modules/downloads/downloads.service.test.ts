@@ -125,6 +125,22 @@ async function seedSeason(): Promise<void> {
 	]);
 }
 
+/** The second episode row of the same physical file as `ep-file-1`: a range import owns both. */
+async function seedRangeEpisode(): Promise<void> {
+	await seedSeason();
+	await db.client().insert(schema.mediaFiles).values({
+		id: "ep-file-2",
+		libraryId: "lib-1",
+		metadataId: "show-1",
+		episodeId: "ep-2",
+		fileName: "e1.mkv",
+		filePath: "/tv/e1.mkv",
+		size: 600,
+		duration: 1_500,
+		isDefault: true,
+	});
+}
+
 async function insertDownload(values: Partial<DownloadInsert> & Pick<DownloadInsert, "id">): Promise<void> {
 	await db
 		.client()
@@ -278,6 +294,186 @@ describe("DownloadsService.prepare", () => {
 		expect(view.quality).toBe("720p-mobile");
 		expect(await workerService.findActiveItem(downloadsProcessWorker.id, view.id)).toMatchObject({ id: expect.any(String) });
 	});
+
+	test("refuses a second active download of the same title and quality for another profile", async () => {
+		const first = await downloadsService.prepare("profile-1", "file-1");
+
+		await expect(downloadsService.prepare("profile-2", "file-1")).rejects.toMatchObject({
+			code: "downloads.in_progress",
+			category: "conflict",
+		});
+		expect(await downloadsRepository.findById(first.id)).toMatchObject({ status: "pending" });
+		expect(await downloadsRepository.findByProfile("profile-2")).toEqual([]);
+	});
+});
+
+const SHARED_FILE_NAME = "My.Movie.720p-mobile.mp4";
+const SHARED_BYTES = "video-bytes";
+
+async function shareMovieArtifact(): Promise<{ firstId: string; secondId: string }> {
+	const first = await downloadsService.prepare("profile-1", "file-1");
+	fakeFfmpeg(0, (outputPath) => writeFileSync(outputPath, SHARED_BYTES));
+	await downloadsService.process(first.id);
+	const second = await downloadsService.prepare("profile-2", "file-1");
+
+	return { firstId: first.id, secondId: second.id };
+}
+
+describe("DownloadsService shared artifacts", () => {
+	test("gives both profiles a completed row over one artifact", async () => {
+		const { firstId, secondId } = await shareMovieArtifact();
+
+		expect(await downloadsRepository.findById(firstId)).toMatchObject({
+			status: "completed",
+			fileName: SHARED_FILE_NAME,
+			sizeBytes: SHARED_BYTES.length,
+		});
+		expect(await downloadsRepository.findById(secondId)).toMatchObject({
+			status: "completed",
+			fileName: SHARED_FILE_NAME,
+			sizeBytes: SHARED_BYTES.length,
+		});
+		expect(await fileExists(processedArtifactPath(SHARED_FILE_NAME))).toBe(true);
+
+		const [firstFile, secondFile] = await Promise.all([
+			downloadsService.resolveFileForProfile(firstId, "profile-1"),
+			downloadsService.resolveFileForProfile(secondId, "profile-2"),
+		]);
+		expect(await firstFile.blob.text()).toBe(SHARED_BYTES);
+		expect(await secondFile.blob.text()).toBe(SHARED_BYTES);
+	});
+
+	test("keeps the shared artifact while another profile's completed download still serves it", async () => {
+		const { firstId, secondId } = await shareMovieArtifact();
+
+		await downloadsService.deleteForProfile(firstId, "profile-1");
+
+		expect(await downloadsRepository.findById(firstId)).toBeUndefined();
+		expect(await fileExists(processedArtifactPath(SHARED_FILE_NAME))).toBe(true);
+		const file = await downloadsService.resolveFileForProfile(secondId, "profile-2");
+		expect(await file.blob.text()).toBe(SHARED_BYTES);
+	});
+
+	test("refuses a second active download of another episode in the same range file", async () => {
+		await seedRangeEpisode();
+		const first = await downloadsService.prepare("profile-1", "ep-file-1");
+
+		await expect(downloadsService.prepare("profile-2", "ep-file-2")).rejects.toMatchObject({
+			code: "downloads.in_progress",
+			category: "conflict",
+		});
+		expect(await downloadsRepository.findById(first.id)).toMatchObject({ status: "pending" });
+		expect(await downloadsRepository.findByProfile("profile-2")).toEqual([]);
+	});
+
+	test("shares one artifact between two episodes of the same range file", async () => {
+		await seedRangeEpisode();
+		const first = await downloadsService.prepare("profile-1", "ep-file-1");
+		fakeFfmpeg(0, (outputPath) => writeFileSync(outputPath, SHARED_BYTES));
+		await downloadsService.process(first.id);
+
+		const second = await downloadsService.prepare("profile-2", "ep-file-2");
+
+		expect(await downloadsRepository.findById(first.id)).toMatchObject({
+			status: "completed",
+			fileName: "e1.720p-mobile.mp4",
+		});
+		expect(await downloadsRepository.findById(second.id)).toMatchObject({
+			status: "completed",
+			fileName: "e1.720p-mobile.mp4",
+		});
+		const [firstFile, secondFile] = await Promise.all([
+			downloadsService.resolveFileForProfile(first.id, "profile-1"),
+			downloadsService.resolveFileForProfile(second.id, "profile-2"),
+		]);
+		expect(await firstFile.blob.text()).toBe(SHARED_BYTES);
+		expect(await secondFile.blob.text()).toBe(SHARED_BYTES);
+
+		await downloadsService.deleteForProfile(first.id, "profile-1");
+		const remaining = await downloadsService.resolveFileForProfile(second.id, "profile-2");
+		expect(await remaining.blob.text()).toBe(SHARED_BYTES);
+	});
+});
+
+describe("DownloadsService shared artifact cleanup", () => {
+	test("keeps the artifact when a cancelled run shares it with a completed row", async () => {
+		await insertDownload({ id: "dl-done", status: "completed", sizeBytes: SHARED_BYTES.length, fileName: SHARED_FILE_NAME });
+		await insertDownload({ id: "dl-run", status: "pending", profileId: "profile-2" });
+		fakeFfmpeg(0, async (outputPath) => {
+			writeFileSync(outputPath, "partial");
+			await downloadsRepository.update("dl-run", { status: "cancelled" });
+		});
+
+		await downloadsService.process("dl-run");
+
+		expect(await downloadsRepository.findById("dl-run")).toMatchObject({ status: "cancelled" });
+		expect(await fileExists(processedArtifactPath(SHARED_FILE_NAME))).toBe(true);
+		const file = await downloadsService.resolveFileForProfile("dl-done", "profile-1");
+		expect(file.fileName).toBe(SHARED_FILE_NAME);
+	});
+
+	test("keeps the shared artifact when a cancelled stale row is removed", async () => {
+		await insertDownload({ id: "dl-done", status: "completed", sizeBytes: SHARED_BYTES.length, fileName: SHARED_FILE_NAME });
+		await insertDownload({
+			id: "dl-stale",
+			status: "failed",
+			profileId: "profile-2",
+			fileName: SHARED_FILE_NAME,
+		});
+		mkdirSync(join(serverConfig.paths.downloads, "by-path", MOVIE_PATH_KEY.slice(0, 2), MOVIE_PATH_KEY, "720p-mobile"), {
+			recursive: true,
+		});
+		writeFileSync(processedArtifactPath(SHARED_FILE_NAME), SHARED_BYTES);
+
+		await downloadsService.cancelForProfile("dl-stale", "profile-2");
+
+		expect(await downloadsRepository.findById("dl-stale")).toMatchObject({ status: "cancelled" });
+		expect(await fileExists(processedArtifactPath(SHARED_FILE_NAME))).toBe(true);
+		const file = await downloadsService.resolveFileForProfile("dl-done", "profile-1");
+		expect(await file.blob.text()).toBe(SHARED_BYTES);
+	});
+
+	test("removes the shared artifact when the last completed download is deleted", async () => {
+		const { firstId, secondId } = await shareMovieArtifact();
+
+		await downloadsService.deleteForProfile(firstId, "profile-1");
+		await downloadsService.deleteForProfile(secondId, "profile-2");
+
+		expect(await fileExists(processedArtifactPath(SHARED_FILE_NAME))).toBe(false);
+		expect(await downloadsRepository.findByProfile("profile-1")).toEqual([]);
+		expect(await downloadsRepository.findByProfile("profile-2")).toEqual([]);
+	});
+
+	test("retention keeps an artifact that a recent completed download still serves", async () => {
+		systemSettingsStore.setRuntimeValue("downloads.retentionDays", 14);
+		await insertDownload({
+			id: "dl-old",
+			status: "completed",
+			sizeBytes: SHARED_BYTES.length,
+			fileName: SHARED_FILE_NAME,
+			updatedAt: daysAgo(30),
+		});
+		await insertDownload({
+			id: "dl-recent",
+			status: "completed",
+			profileId: "profile-2",
+			sizeBytes: SHARED_BYTES.length,
+			fileName: SHARED_FILE_NAME,
+			updatedAt: new Date(),
+		});
+		mkdirSync(join(serverConfig.paths.downloads, "by-path", MOVIE_PATH_KEY.slice(0, 2), MOVIE_PATH_KEY, "720p-mobile"), {
+			recursive: true,
+		});
+		writeFileSync(processedArtifactPath(SHARED_FILE_NAME), SHARED_BYTES);
+
+		expect(await downloadsService.sweepExpired()).toEqual({ removed: 1 });
+
+		expect(await downloadsRepository.findById("dl-old")).toBeUndefined();
+		expect(await downloadsRepository.findById("dl-recent")).toMatchObject({ id: "dl-recent", status: "completed" });
+		expect(await fileExists(processedArtifactPath(SHARED_FILE_NAME))).toBe(true);
+		const file = await downloadsService.resolveFileForProfile("dl-recent", "profile-2");
+		expect(await file.blob.text()).toBe(SHARED_BYTES);
+	});
 });
 
 describe("DownloadsService library policy", () => {
@@ -356,7 +552,7 @@ describe("DownloadsService job ownership", () => {
 
 		await expect(downloadsService.cancelForProfile("dl-1", "profile-1")).rejects.toMatchObject({
 			code: "completed_download_cancel",
-			category: "validation",
+			category: "conflict",
 		});
 	});
 });

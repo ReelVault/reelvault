@@ -9,7 +9,7 @@ import { sanitizeLogValue } from "@/utils/logging/sanitize.utils";
 import { detachCatching } from "@/utils/promise.utils";
 import { decryptSecret, encryptSecret } from "@/utils/secret-crypto.utils";
 import { guardedFetch } from "@/utils/url-guard.utils";
-import { categoryForNotification, isCriticalNotification } from "./notification-categories";
+import { categoryForNotification, isCriticalNotification } from "./notification-categories.policy";
 import type { NotificationEvent } from "./notifications.service";
 
 const logger = createLogger("NotificationWebhook");

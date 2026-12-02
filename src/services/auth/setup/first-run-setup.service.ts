@@ -6,8 +6,9 @@ import { HOUR } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { toAuthFailure } from "@/integrations/better-auth/better-auth.failures";
+import { type RegistrationInviteReservation, registrationInvitesRepository } from "@/repositories/registration-invites.repository";
 import { usersRepository } from "@/repositories/users.repository";
-import { constantTimeEquals } from "@/utils/crypto.utils";
+import { constantTimeEquals, createHash } from "@/utils/crypto.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
@@ -29,8 +30,14 @@ interface CreateUserInput {
 
 const LEADING_AT_PATTERN = /^@/;
 const MAX_REGISTRATION_INVITES = 256;
-/** Single-use invite tokens live only in this process; a restart invalidates them (no table in this phase). */
-const inviteExpiryById = new Map<string, number>();
+
+export interface IssuedRegistrationInvite {
+	id: string;
+	/** The raw token handed to the administrator; only its hash is stored. */
+	token: string;
+	/** Epoch milliseconds at which the invite stops being usable. */
+	expiresAt: number;
+}
 
 /** Which registration policy applies. The legacy flag only opens the default `off` mode. */
 export function effectiveRegistrationMode(): "off" | "open" | "invite" | "domain_allowlist" {
@@ -40,38 +47,29 @@ export function effectiveRegistrationMode(): "off" | "open" | "invite" | "domain
 	return systemSettingsStore.get("auth.allowRegistration") ? "open" : "off";
 }
 
-/** Host-issued invite proof. Not exposed on a route yet; callers must authenticate before issuing one. */
-export function issueRegistrationInvite(now: number = Date.now()): string {
-	pruneInvites(now);
-	if (inviteExpiryById.size >= MAX_REGISTRATION_INVITES) {
+function hashInviteToken(token: string): string {
+	return createHash("sha256").update(token).digest("hex");
+}
+
+/** Host-issued invite proof; the admin route authenticates the caller before issuing one. */
+export async function issueRegistrationInvite(now: number = Date.now(), createdByUserId?: string): Promise<IssuedRegistrationInvite> {
+	const nowDate = new Date(now);
+	await registrationInvitesRepository.deleteExpired(nowDate, MAX_REGISTRATION_INVITES);
+	if ((await registrationInvitesRepository.countActive(nowDate)) >= MAX_REGISTRATION_INVITES) {
 		throw new DomainError("too_many_requests", "Registration invite registry is full", {
 			code: "auth.registration_invite_limit",
 		});
 	}
 
 	const token = randomBytes(24).toString("base64url");
-	inviteExpiryById.set(token, now + serverConfig.auth.registrationInviteTtlHours * HOUR);
+	const expiresAt = now + serverConfig.auth.registrationInviteTtlHours * HOUR;
+	const inserted = await registrationInvitesRepository.create({
+		tokenHash: hashInviteToken(token),
+		expiresAt: new Date(expiresAt),
+		createdByUserId,
+	});
 
-	return token;
-}
-
-function pruneInvites(now: number): void {
-	for (const [token, expiresAt] of inviteExpiryById) {
-		if (now > expiresAt) inviteExpiryById.delete(token);
-	}
-}
-
-/** Reserves an unexpired invite; the caller restores it if the sign-up write fails. */
-function takeInvite(token: string | undefined, now: number): number | undefined {
-	if (!token) return undefined;
-
-	pruneInvites(now);
-	const expiresAt = inviteExpiryById.get(token);
-	if (expiresAt === undefined) return undefined;
-
-	inviteExpiryById.delete(token);
-
-	return expiresAt;
+	return { id: inserted.id, token, expiresAt };
 }
 
 function assertAllowedEmailDomain(email: string): void {
@@ -126,21 +124,33 @@ class FirstRunSetupService {
 			}
 
 			const now = Date.now();
-			const reservedInvite = mode === "invite" ? takeInvite(input.inviteToken, now) : undefined;
+			let reservedInvite: RegistrationInviteReservation | undefined;
+			if (mode === "invite" && input.inviteToken) {
+				reservedInvite = await registrationInvitesRepository.consume(hashInviteToken(input.inviteToken), new Date(now));
+			}
 			if (mode === "invite" && reservedInvite === undefined) {
 				throw new DomainError("forbidden", "Registration requires a valid invite", { code: "auth.registration_invite_invalid" });
 			}
 			if (mode === "domain_allowlist") assertAllowedEmailDomain(input.email);
 
 			const { name, email, password } = input;
+			let response: Response;
 			try {
-				return await betterAuthApi.signUpEmail({ name, email, password });
+				response = await betterAuthApi.signUpEmail({ name, email, password });
 			} catch (error) {
-				// Failed sign-ups must not burn a shared invite.
-				if (reservedInvite !== undefined && input.inviteToken) inviteExpiryById.set(input.inviteToken, reservedInvite);
-
+				// A failed sign-up must not burn a shared invite.
+				await this.releaseInvite(reservedInvite?.id);
 				throw error;
 			}
+
+			if (!response.ok) {
+				await this.releaseInvite(reservedInvite?.id);
+				return response;
+			}
+
+			if (reservedInvite) await this.markInviteConsumedBy(reservedInvite.id, email);
+
+			return response;
 		});
 	}
 
@@ -182,6 +192,29 @@ class FirstRunSetupService {
 				password: body.password,
 			}),
 		);
+	}
+
+	/** Returns a reservation from a failed sign-up; a storage failure is logged, never allowed to mask the sign-up error. */
+	private async releaseInvite(inviteId: string | undefined): Promise<void> {
+		if (!inviteId) return;
+
+		try {
+			await registrationInvitesRepository.release(inviteId);
+		} catch (error) {
+			this.logger.warn("Failed to release a registration invite reservation", { error, inviteId });
+		}
+	}
+
+	/** Audit-only update after a successful sign-up; the account exists either way, so a failure is logged. */
+	private async markInviteConsumedBy(inviteId: string, email: string): Promise<void> {
+		try {
+			const user = await usersRepository.findByEmail(email);
+			if (!user) return;
+
+			await registrationInvitesRepository.markConsumedBy(inviteId, user.id);
+		} catch (error) {
+			this.logger.warn("Failed to record the registration invite consumer", { error, inviteId });
+		}
 	}
 
 	private async withExclusiveOperation<T>(operation: () => Promise<T>): Promise<T> {

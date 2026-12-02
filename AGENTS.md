@@ -272,6 +272,7 @@ src/
 ### File names
 
 - A file is `<subject>.<role>.ts`, where the role suffix says what the file does. Reuse the existing suffixes: `service`, `repository`, `schema`, `routes`, `reader`, `writer`, `mapper`, `validator`, `guard`, `middleware`, `cache`, `factory`, `runtime`, `adapter`, `store`, `runner`, `scheduler`, `policy`, `manager`, `loader`, `parser`, `builder`, `registry`, `utils`, `types`, `constants`, `config`, `definitions`, `bench`, `resolver`, `strategy`, `publisher`, `importer`, `tracker`, `pipeline`, `cleaner`, `extractor`, `watcher`, `operation`, `limiter`, `aggregator`, `errors`, `failures`, `environment`, `plugin`, `scanner`, `processor`, `matcher`, `logger`, `recorder`, `monitor`, `initializer`, `reaper`, `seeker`, `coordinator`, `lookup`, `waiter`, `selector`, `locator`, `walker`, `exporter`, `eviction`, `diagnostics`, `indexer`, `fetcher`, `hardener`, `fanout`, `projection`, `allocator`, `connection`, `installer`, `history`, `report`, `ports`, `events`, `hooks`, `access`. Test-only helpers use `.helper.ts` or `.fixture.ts`, scripts use `.script.ts`, and the preload is `tests/test.preload.ts`.
+- Also established and allowed: `worker`, `args`, `filters`, `threads`, `rooms`, `scope`, `stream`, `planner`, `detector`, `graph`, `batches`, `blobs`, `operations`, `playback`, `media`, `metadata`, `storage`, `http`, `jobs`, `markers`, `process`, `process-runner`, `process-tracker`, `probe-budgets`, `transcode-args`, `keyframe-probe`, `hls-muxer`, `frame-extract`, `operation-log`, `manifest`, `metrics`, `status`, `session`, `session-cache`, `api`, `write`, `services`, `operation-reliability`, `profile-policies`, `media-write`, `metadata-write`, `capabilities`, `actions`.
 - Don't invent a new suffix without asking. Don't use `.common`, `.helpers`, `.misc`, `.validation` (use `.validator`), `.schemas` (use `.schema`) or `.definition` (use `.definitions`).
 - The only files without a role suffix are `index.ts` entry points and barrels.
 - A test file is `<subject>.test.ts`, named after the module it covers; a second file for one module names the behavior (`media-files.reassign.test.ts`).
@@ -292,7 +293,7 @@ Know when a piece of code runs before you put it somewhere.
 | `repositories/`             | per request only (data access)                                                                      | no global mutable state beyond bounded caches                                          |
 | `api/`                      | per request only (HTTP transport)                                                                   | no global mutable state                                                                |
 
-Shutdown order (the `shutdownSteps` list in `src/index.ts`): systemd-watchdog, streaming, realtime, http, library-watchers, resource-allocator, system-resources, server-rescue, workers, download-sweeps, ffmpeg, plugins, database. Streaming closes before realtime because ending sessions emits session-ended frames and plugin events to a still-live realtime service; intake stops early and the database closes last.
+Shutdown order (the `shutdownSteps` list in `src/index.ts`): systemd-watchdog, streaming, playback-progress, realtime, http, library-watchers, resource-allocator, system-resources, server-rescue, workers, sidecar-artwork, download-sweeps, ffmpeg, plugins, database. Streaming closes before realtime because ending sessions emits session-ended frames and plugin events to a still-live realtime service; playback-progress flushes the coalesced heartbeat positions after streaming and before realtime and the database close; intake stops early and the database closes last.
 
 Before you add or move a file, check this section. If no folder fits, ask the user instead of creating one. Moves and renames are refactors and get no CHANGELOG entry.
 
@@ -308,7 +309,7 @@ Before you add or move a file, check this section. If no folder fits, ask the us
 
 ## Runtime invariants
 
-- In `src/index.ts`, `domainErrorsMiddleware` is registered before `httpExceptionPlugin()`.
+- `createHttpApp()` fixes the middleware order from `src/index.ts`: `domainErrorsMiddleware`, security headers, request logger, request dedup, response cache, compression, CORS, request body limit, OpenAPI, client IP, rate limit, API router, metrics, then the web UI wildcard.
 - Keep the polling fallback in `waitForFile`. `fs.watch` alone misses events on some filesystems.
 - Serve media as lazy `BunFile`. Thread `request.signal` through call chains. Call `throwIfAborted` before acquiring a semaphore.
 - Caches are bounded (TTL or LRU, with named constants), and writes invalidate them. Timers are `.unref()` and cleared on shutdown.

@@ -1,7 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { eq } from "drizzle-orm";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { resolveLibraryLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
+import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { insertLibraries, insertLibraryPaths } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { deleteLibrary, getAllLibraries, getLibraryById, updateLibrary } from "./crud.service";
@@ -17,6 +24,44 @@ describe("deleteLibrary", () => {
 		await deleteLibrary(library.id);
 
 		expect(await resolveLibraryLanguage(library.id)).toBeUndefined();
+	});
+
+	test("removes the sidecar subtitle directory of the library's videos", async () => {
+		const libraryRoot = await mkdtemp(join(tmpdir(), "rv-library-subtitles-"));
+		try {
+			const videoDirectory = join(libraryRoot, "Movie (2020)");
+			const mediaFileId = await insertMovieMediaFile(db.client(), join(videoDirectory, "movie.mkv"), "sidecar-movie");
+			const [mediaFile] = await db
+				.client()
+				.select({ libraryId: schema.mediaFiles.libraryId })
+				.from(schema.mediaFiles)
+				.where(eq(schema.mediaFiles.id, mediaFileId));
+			if (!mediaFile) throw new Error("Expected the seeded media file");
+			await insertLibraryPaths(db.client(), {
+				libraryId: mediaFile.libraryId,
+				stableKey: `sidecar-${mediaFile.libraryId}`,
+				path: libraryRoot,
+			});
+			await db.client().insert(schema.subtitles).values({
+				id: "subtitle-sidecar",
+				mediaFileId,
+				language: "en",
+				format: "vtt",
+				type: "embedded",
+				streamIndex: 2,
+			});
+			const sidecarDirectory = join(videoDirectory, ".reelvault-subtitles");
+			await mkdir(sidecarDirectory, { recursive: true });
+			await writeFile(join(sidecarDirectory, "subtitle-sidecar.vtt"), "WEBVTT\n");
+			await writeFile(join(sidecarDirectory, "manifest.json"), "{}\n");
+
+			await deleteLibrary(mediaFile.libraryId);
+
+			expect(existsSync(join(sidecarDirectory, "subtitle-sidecar.vtt"))).toBe(false);
+			expect(existsSync(sidecarDirectory)).toBe(false);
+		} finally {
+			await rm(libraryRoot, { recursive: true, force: true });
+		}
 	});
 });
 

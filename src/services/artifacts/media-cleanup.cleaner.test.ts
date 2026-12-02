@@ -1,13 +1,21 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
+import { subtitleVttPathFor } from "@/modules/subtitles/subtitle-storage.utils";
 import { type MediaCleanupPlan, runMediaCleanupChunked } from "./media-cleanup.cleaner";
 
 const prefix = `cleanup-test-${process.pid}`;
 const createdPaths: string[] = [];
 
-function seedPlan(label: string): { plan: MediaCleanupPlan; artifact: string; subtitle: string; derived: string; outside: string } {
+function seedPlan(label: string): {
+	plan: MediaCleanupPlan;
+	artifact: string;
+	subtitle: string;
+	derived: string;
+	pathKeyed: string;
+	outside: string;
+} {
 	mkdirSync(serverConfig.paths.artifacts, { recursive: true });
 	mkdirSync(serverConfig.paths.subtitles, { recursive: true });
 
@@ -15,11 +23,16 @@ function seedPlan(label: string): { plan: MediaCleanupPlan; artifact: string; su
 	const subtitle = join(serverConfig.paths.subtitles, `${prefix}-${label}.vtt`);
 	const subtitleId = `${prefix}-${label}-derived`;
 	const derived = join(serverConfig.paths.subtitles, `${subtitleId}.vtt`);
+	const mediaFilePath = `/media/${prefix}-${label}.mkv`;
+	const pathKeyed = subtitleVttPathFor("global", mediaFilePath, subtitleId);
 	const outside = join(serverConfig.paths.artifacts, `${prefix}-${label}-outside.vtt`);
 	for (const path of [artifact, subtitle, derived, outside]) {
 		writeFileSync(path, "cleanup fixture");
 		createdPaths.push(path);
 	}
+	mkdirSync(dirname(pathKeyed), { recursive: true });
+	writeFileSync(pathKeyed, "cleanup fixture");
+	createdPaths.push(pathKeyed);
 
 	return {
 		plan: {
@@ -27,10 +40,12 @@ function seedPlan(label: string): { plan: MediaCleanupPlan; artifact: string; su
 			// The outside path and the null are both ignored by the cleaner.
 			subtitleFilePaths: [subtitle, outside, null],
 			subtitleIds: [subtitleId],
+			subtitleMediaFilePaths: [{ subtitleId, mediaFilePath }],
 		},
 		artifact,
 		subtitle,
 		derived,
+		pathKeyed,
 		outside,
 	};
 }
@@ -70,9 +85,11 @@ describe("runMediaCleanupChunked", () => {
 		expect(existsSync(first.artifact)).toBe(false);
 		expect(existsSync(first.subtitle)).toBe(false);
 		expect(existsSync(first.derived)).toBe(false);
+		expect(existsSync(first.pathKeyed)).toBe(false);
 		expect(existsSync(second.artifact)).toBe(false);
 		expect(existsSync(second.subtitle)).toBe(false);
 		expect(existsSync(second.derived)).toBe(false);
+		expect(existsSync(second.pathKeyed)).toBe(false);
 		expect(existsSync(first.outside)).toBe(true);
 		expect(existsSync(second.outside)).toBe(true);
 	});
@@ -101,5 +118,6 @@ describe("runMediaCleanupChunked", () => {
 		expect(existsSync(second.artifact)).toBe(false);
 		expect(existsSync(second.subtitle)).toBe(false);
 		expect(existsSync(second.derived)).toBe(false);
+		expect(existsSync(second.pathKeyed)).toBe(false);
 	});
 });

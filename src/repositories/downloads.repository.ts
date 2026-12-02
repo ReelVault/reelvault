@@ -1,18 +1,21 @@
 import type { AdminDownloadJobsQuery, MetadataType } from "@reelvault/sdk/common";
-import { and, asc, count, desc, eq, getTableColumns, gte, inArray, isNull, lt, lte, ne, sql } from "drizzle-orm";
-import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
+import { and, asc, count, desc, eq, getTableColumns, gte, inArray, isNotNull, isNull, lt, lte, ne, sql } from "drizzle-orm";
+import type { DownloadQuality, DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { anyOf, filterEquals, filterInArray, filterLike, parseIdList } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
-import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
+import { applySorting, withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { DomainError } from "@/utils/domain.errors";
 import { parseDateBound } from "@/utils/time.utils";
 
 export type DownloadRow = typeof schema.downloads.$inferSelect;
-type DownloadInsert = Pick<typeof schema.downloads.$inferInsert, "profileId" | "mediaFileId" | "quality">;
+type DownloadInsert = Pick<
+	typeof schema.downloads.$inferInsert,
+	"profileId" | "mediaFileId" | "quality" | "status" | "progressPercent" | "sizeBytes" | "fileName"
+>;
 type DownloadUpdate = Partial<Pick<DownloadRow, "status" | "progressPercent" | "sizeBytes" | "fileName" | "errorText">>;
 
 /** Bounds the list queries (admin/user download pages) — no unbounded selects. */
@@ -76,6 +79,36 @@ function watchedProgressJoin(days: number) {
 /** Only finished, unpinned rows are candidates; a pin is a row in `download_pins`. */
 function autoDeleteCandidateWhere() {
 	return and(eq(downloads.table.status, "completed"), isNull(schema.downloadPins.downloadId));
+}
+
+/**
+ * Downloads whose media file lives at the same source path. The artifact is keyed
+ * by path and quality, and a multi-episode range file owns one row per episode, so
+ * the media-file id alone would split one artifact into several references. The
+ * episode-id predicate keeps the lookup on the matching partial path index.
+ */
+async function sameSourcePath(mediaFileId: string) {
+	const [source] = await databaseFactory
+		.getClient()
+		.select({ filePath: schema.mediaFiles.filePath, episodeId: schema.mediaFiles.episodeId })
+		.from(schema.mediaFiles)
+		.where(eq(schema.mediaFiles.id, mediaFileId))
+		.limit(1);
+	if (!source) return sql`0 = 1`;
+
+	return inArray(
+		downloads.table.mediaFileId,
+		databaseFactory
+			.getClient()
+			.select({ id: schema.mediaFiles.id })
+			.from(schema.mediaFiles)
+			.where(
+				and(
+					eq(schema.mediaFiles.filePath, source.filePath),
+					source.episodeId === null ? isNull(schema.mediaFiles.episodeId) : isNotNull(schema.mediaFiles.episodeId),
+				),
+			),
+	);
 }
 
 export interface DownloadProfilePageQuery {
@@ -174,8 +207,9 @@ const overrides = {
 	async findProfilePage(query: DownloadProfilePageQuery): Promise<{ data: DownloadProfilePageRow[]; total: number }> {
 		const where = profilePageWhere(query);
 		const sortBy = query.sortBy ?? DOWNLOAD_SORT_DEFAULTS.sortBy;
+		const sortOrder = query.sortOrder ?? DOWNLOAD_SORT_DEFAULTS.sortOrder;
 		const orderColumn = PROFILE_SORT_COLUMNS[sortBy];
-		const order = query.sortOrder === "asc" ? asc(orderColumn) : desc(orderColumn);
+		const order = withTiebreaker(sortOrder === "asc" ? asc(orderColumn) : desc(orderColumn), downloads.table.id, sortOrder);
 		const columns = {
 			...getTableColumns(downloads.table),
 			metadataId: schema.metadata.id,
@@ -197,7 +231,7 @@ const overrides = {
 				.leftJoin(schema.episodes, eq(schema.mediaFiles.episodeId, schema.episodes.id))
 				.leftJoin(schema.seasons, eq(schema.episodes.seasonId, schema.seasons.id))
 				.where(where)
-				.orderBy(order, asc(downloads.table.id))
+				.orderBy(order)
 				.limit(query.limit)
 				.offset(query.offset),
 			client
@@ -356,6 +390,39 @@ const overrides = {
 				eq(downloads.table.profileId, profileId),
 				eq(downloads.table.mediaFileId, mediaFileId),
 				inArray(downloads.table.status, ["pending", "processing"]),
+			),
+		});
+	},
+
+	/**
+	 * True while any profile has this source path at this quality waiting or running.
+	 * A second run would write the same file another profile is reading.
+	 */
+	async hasActiveByMediaAndQuality(mediaFileId: string, quality: DownloadQuality): Promise<boolean> {
+		return await downloads.isExists({
+			where: and(
+				await sameSourcePath(mediaFileId),
+				eq(downloads.table.quality, quality),
+				inArray(downloads.table.status, ["pending", "processing"]),
+			),
+		});
+	},
+
+	/** A finished row for this source path and quality: another profile reuses its MP4 instead of transcoding again. */
+	async findCompletedByMediaAndQuality(mediaFileId: string, quality: DownloadQuality): Promise<DownloadRow | undefined> {
+		return await downloads.selectFirst({
+			where: and(await sameSourcePath(mediaFileId), eq(downloads.table.quality, quality), eq(downloads.table.status, "completed")),
+		});
+	},
+
+	/** True while a completed row other than `downloadId` serves the same source path at the same quality. */
+	async hasOtherCompletedByMediaAndQuality(mediaFileId: string, quality: DownloadQuality, downloadId: string): Promise<boolean> {
+		return await downloads.isExists({
+			where: and(
+				await sameSourcePath(mediaFileId),
+				eq(downloads.table.quality, quality),
+				eq(downloads.table.status, "completed"),
+				ne(downloads.table.id, downloadId),
 			),
 		});
 	},

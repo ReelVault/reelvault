@@ -29,22 +29,22 @@ export class SessionReservationTracker {
 		return typeof this.maxSessionsPerUserResolver === "function" ? this.maxSessionsPerUserResolver() : this.maxSessionsPerUserResolver;
 	}
 
-	reserve(sessionId: string, userId?: string): boolean {
+	reserve(sessionId: string, userId?: string, excludeSessionId?: string): boolean {
 		const alreadyAllocated = this.store.isAttached(sessionId) || this.reservedIds.has(sessionId);
 
 		let activeUserSessions: number | undefined;
 		let reservedUserSessions: number | undefined;
 
 		if (userId && this.maxSessionsPerUser !== undefined) {
-			({ active: activeUserSessions, reserved: reservedUserSessions } = this.countUserSessions(userId, sessionId));
+			({ active: activeUserSessions, reserved: reservedUserSessions } = this.countUserSessions(userId, excludeSessionId));
 		}
 
 		const canReserve = canReserveStreamingSession({
-			activeSessions: this.store.attachedCount(),
+			activeSessions: this.store.attachedCount(excludeSessionId),
 			// A session mid seek-restart is both attached and force-reserved — counting
 			// its reservation on top of the attached slot double-books it and causes
 			// spurious capacity rejections. Only count slots without a process.
-			reservedSessions: this.countReservedNotActive(),
+			reservedSessions: this.countReservedNotActive(excludeSessionId),
 			maxSessions: this.maxSessions,
 			activeUserSessions,
 			reservedUserSessions,
@@ -116,17 +116,19 @@ export class SessionReservationTracker {
 		let reserved = 0;
 		for (const [id, uid] of this.sessionUsers) {
 			if (uid !== userId) continue;
+			if (id === excludeId) continue;
 
 			if (this.store.isAttached(id)) active++;
-			else if (this.reservedIds.has(id) && id !== excludeId) reserved++;
+			else if (this.reservedIds.has(id)) reserved++;
 		}
 
 		return { active, reserved };
 	}
 
-	private countReservedNotActive(): number {
+	private countReservedNotActive(excludeId?: string): number {
 		let count = 0;
 		for (const id of this.reservedIds) {
+			if (id === excludeId) continue;
 			if (!this.store.isAttached(id)) count++;
 		}
 

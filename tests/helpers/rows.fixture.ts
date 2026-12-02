@@ -91,6 +91,10 @@ export async function selectAdminAuditLogs(client: TestClient) {
 	return await client.select().from(schema.adminAuditLogs);
 }
 
+export async function selectRegistrationInvites(client: TestClient) {
+	return await client.select().from(schema.registrationInvites);
+}
+
 export async function insertAdminAuditLogs(client: TestClient, values: Insertable<typeof schema.adminAuditLogs>): Promise<void> {
 	await client.insert(schema.adminAuditLogs).values(rowsOf(values));
 }

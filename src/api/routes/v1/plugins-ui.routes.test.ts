@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -8,8 +8,21 @@ import { serverConfig } from "@/config/server/server.config";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { removeTreeSync } from "@/utils/directory.utils";
+import { isRegularFile } from "@/utils/file.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { pluginsUiRoutes } from "./plugins-ui.routes";
+
+let regularFileCalls = 0;
+const realIsRegularFile = isRegularFile;
+
+mockModuleWithRealExports("@/utils/file.utils", {
+	isRegularFile: async (path: string) => {
+		regularFileCalls += 1;
+
+		return await realIsRegularFile(path);
+	},
+});
 
 const PLUGIN_ID = "org.example.ui";
 const DIRECTORY = "ui-test-plugin-dir";
@@ -25,6 +38,7 @@ beforeEach(() => {
 	pluginDir = join(root, DIRECTORY);
 	mkdirSync(pluginDir);
 	pluginState = "enabled";
+	regularFileCalls = 0;
 
 	originalPluginsPath = serverConfig.paths.plugins;
 	serverConfig.paths.plugins = root;
@@ -38,6 +52,10 @@ afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
 	serverConfig.paths.plugins = originalPluginsPath;
 	removeTreeSync(root);
+});
+
+afterAll(() => {
+	restoreModuleMocks();
 });
 
 function writeAsset(relative: string, content: string): void {
@@ -151,4 +169,23 @@ test("keeps an existing CORS origin instead of overwriting it with a wildcard", 
 
 	expect(await response.text()).toBe('console.log("ui");');
 	expect(response.headers.get("access-control-allow-origin")).toBe("https://ui.example.test");
+});
+
+test("refuses to serve a directory as a plugin UI file", async () => {
+	mkdirSync(join(pluginDir, "dist", "ui", "assets"), { recursive: true });
+
+	const response = await get("dist/ui/assets");
+	const payload = (await response.json()) as { code: string };
+
+	expect(response.status).toBe(404);
+	expect(payload.code).toBe("plugin_ui.asset_not_found");
+});
+
+test("does not stat a missing plugin UI asset twice within the cache window", async () => {
+	const first = await get("dist/ui/missing-bundle.js");
+	const second = await get("dist/ui/missing-bundle.js");
+
+	expect(first.status).toBe(404);
+	expect(second.status).toBe(404);
+	expect(regularFileCalls).toBe(1);
 });

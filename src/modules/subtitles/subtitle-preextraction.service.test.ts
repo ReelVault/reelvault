@@ -71,6 +71,43 @@ describe("bounded embedded subtitle pre-extraction", () => {
 		expect(result).toEqual({ extracted: 0, skipped: 200 });
 	});
 
+	test("a full budget stops the next pass after the first eight tracks were warmed", async () => {
+		let cachedBytes = 0;
+		const { dependencies, extractedIds } = harness(
+			Array.from({ length: 12 }, (_, index) => embedded(`text-${index}`)),
+			{ cachedVttBytes: async () => cachedBytes },
+		);
+
+		const first = await preExtractTextSubtitles(dependencies);
+		cachedBytes = 128 * MIB;
+		const second = await preExtractTextSubtitles(dependencies);
+
+		expect(first.extracted).toBe(8);
+		expect(extractedIds).toEqual(Array.from({ length: 8 }, (_, index) => `text-${index}`));
+		expect(second).toEqual({ extracted: 0, skipped: 200 });
+	});
+
+	test("a second pass extracts the tracks left uncached by the first", async () => {
+		const cached = new Set<string>();
+		const { dependencies, extractedIds } = harness(
+			Array.from({ length: 12 }, (_, index) => embedded(`text-${index}`)),
+			{
+				hasCachedVtt: async (id) => cached.has(id),
+				extract: (id) => {
+					cached.add(id);
+					extractedIds.push(id);
+
+					return Promise.resolve(null);
+				},
+			},
+		);
+
+		await preExtractTextSubtitles(dependencies);
+		await preExtractTextSubtitles(dependencies);
+
+		expect(extractedIds).toEqual(Array.from({ length: 12 }, (_, index) => `text-${index}`));
+	});
+
 	test("an aborted pass does not start another extraction", async () => {
 		const { dependencies, extractedIds } = harness(Array.from({ length: 8 }, (_, index) => embedded(`text-${index}`)));
 		const controller = new AbortController();

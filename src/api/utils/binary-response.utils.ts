@@ -1,4 +1,4 @@
-import { notModifiedResponse } from "@/api/utils/http-response.utils";
+import { mergeVary, notModifiedResponse } from "@/api/utils/http-response.utils";
 import { matchesIfNoneMatch } from "@/utils/http.utils";
 
 /**
@@ -24,7 +24,9 @@ function binaryHeaders({ contentType, etag, cacheControl, extraHeaders }: Binary
 	const headers = new Headers(extraHeaders);
 	headers.set("Content-Type", contentType);
 	headers.set("Cache-Control", cacheControl);
-	headers.set("Vary", "Accept-Encoding");
+	// Preserve a Vary the caller already carried (CORS writes `Origin`); the
+	// built Response's headers replace the ones Elysia collected.
+	headers.set("Vary", mergeVary(headers.get("Vary"), "Accept-Encoding"));
 	if (etag) headers.set("ETag", etag);
 
 	return headers;
@@ -69,8 +71,8 @@ export function binaryFileResponse(
 	const headers = binaryHeaders({ contentType, etag, cacheControl, extraHeaders: options?.headers });
 	if (options?.lastModifiedMs !== undefined) headers.set("Last-Modified", new Date(options.lastModifiedMs).toUTCString());
 	if (etag && matchesIfNoneMatch(ifNoneMatch, etag)) return notModifiedResponse(headers);
-	if (notModifiedSince(options?.ifModifiedSince, options?.lastModifiedMs)) return notModifiedResponse(headers);
-
+	// RFC 9110 §13.1.3: when If-None-Match is present, a recipient must ignore If-Modified-Since.
+	if (!ifNoneMatch && notModifiedSince(options?.ifModifiedSince, options?.lastModifiedMs)) return notModifiedResponse(headers);
 	return new Response(file, { status: 200, headers });
 }
 

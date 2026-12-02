@@ -82,6 +82,116 @@ describe("plugin job name validation", () => {
 	});
 });
 
+describe("plugin job enqueue option limits", () => {
+	async function registerJob(pluginId: string, name = "limits"): Promise<string> {
+		const names = await pluginJobsService.register(pluginId, [{ name, handler: async () => undefined }]);
+		registered.push(names);
+
+		return names[0] ?? "";
+	}
+
+	test("clamps enqueue attempts into the plugin range between one and twenty-five", async () => {
+		await registerJob("org.reelvault.limits");
+
+		const one = await pluginJobsService.enqueue("org.reelvault.limits", "limits", {}, { attempts: 1 });
+		const cap = await pluginJobsService.enqueue("org.reelvault.limits", "limits", {}, { attempts: 25 });
+		const above = await pluginJobsService.enqueue("org.reelvault.limits", "limits", {}, { attempts: 26 });
+		const huge = await pluginJobsService.enqueue("org.reelvault.limits", "limits", {}, { attempts: 1_000_000 });
+		const floored = await pluginJobsService.enqueue(
+			"org.reelvault.limits",
+			"limits",
+			{},
+			{
+				attempts: 0,
+				backoff: { type: "fixed", delayMs: -250 },
+			},
+		);
+
+		const rows = await client()
+			.select({
+				id: schema.workerJobs.id,
+				maxAttempts: schema.workerJobs.maxAttempts,
+				backoffType: schema.workerJobs.backoffType,
+				backoffDelayMs: schema.workerJobs.backoffDelayMs,
+			})
+			.from(schema.workerJobs)
+			.where(inArray(schema.workerJobs.id, [one.id, cap.id, above.id, huge.id, floored.id]));
+		const byId = new Map(rows.map((row) => [row.id, row]));
+
+		expect(byId.get(one.id)).toMatchObject({ maxAttempts: 1 });
+		expect(byId.get(cap.id)).toMatchObject({ maxAttempts: 25 });
+		expect(byId.get(above.id)).toMatchObject({ maxAttempts: 25 });
+		expect(byId.get(huge.id)).toMatchObject({ maxAttempts: 25 });
+		expect(byId.get(floored.id)).toMatchObject({ maxAttempts: 1, backoffType: "fixed", backoffDelayMs: 0 });
+	});
+
+	test.each([Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY])(
+		"refuses enqueue attempts of %p instead of storing an invalid retry count",
+		async (attempts) => {
+			await registerJob("org.reelvault.limits");
+
+			await expect(pluginJobsService.enqueue("org.reelvault.limits", "limits", {}, { attempts })).rejects.toMatchObject({
+				category: "validation",
+				code: "plugin.job_options_invalid",
+			});
+			expect(await client().select().from(schema.workerJobs)).toEqual([]);
+			expect(await client().select().from(schema.workerOperations)).toEqual([]);
+		},
+	);
+
+	test("refuses an enqueue with a non-finite backoff delay", async () => {
+		await registerJob("org.reelvault.limits");
+
+		await expect(
+			pluginJobsService.enqueue(
+				"org.reelvault.limits",
+				"limits",
+				{},
+				{
+					backoff: { type: "fixed", delayMs: Number.POSITIVE_INFINITY },
+				},
+			),
+		).rejects.toMatchObject({ category: "validation", code: "plugin.job_options_invalid" });
+		expect(await client().select().from(schema.workerJobs)).toEqual([]);
+	});
+
+	test("refuses the whole batch when one item carries an invalid option", async () => {
+		await registerJob("org.reelvault.limits", "batch");
+
+		await expect(
+			pluginJobsService.enqueueMany("org.reelvault.limits", "batch", [
+				{ data: { index: 1 }, options: { attempts: 5 } },
+				{ data: { index: 2 }, options: { attempts: Number.NaN } },
+			]),
+		).rejects.toMatchObject({ category: "validation", code: "plugin.job_options_invalid" });
+		expect(await client().select().from(schema.workerJobs)).toEqual([]);
+		expect(await client().select().from(schema.workerOperations)).toEqual([]);
+	});
+
+	test("clamps each item's attempts in a batch", async () => {
+		await registerJob("org.reelvault.limits", "batch");
+
+		const handles = await pluginJobsService.enqueueMany("org.reelvault.limits", "batch", [
+			{ data: { index: 1 }, options: { attempts: 1_000_000 } },
+			{ data: { index: 2 }, options: { attempts: 3 } },
+		]);
+
+		const rows = await client()
+			.select({ id: schema.workerJobs.id, maxAttempts: schema.workerJobs.maxAttempts })
+			.from(schema.workerJobs)
+			.where(
+				inArray(
+					schema.workerJobs.id,
+					handles.map((handle) => handle.id),
+				),
+			);
+		const attemptsById = new Map(rows.map((row) => [row.id, row.maxAttempts]));
+
+		expect(attemptsById.get(handles[0]?.id ?? "")).toBe(25);
+		expect(attemptsById.get(handles[1]?.id ?? "")).toBe(3);
+	});
+});
+
 describe("plugin job enqueue operations", () => {
 	test("reports each item's own operation id on its handle", async () => {
 		const names = await pluginJobsService.register("org.reelvault.own-op", [{ name: "batch", handler: async () => undefined }]);

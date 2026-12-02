@@ -42,7 +42,7 @@ interface TitleCandidate {
 }
 
 /**
- * Cheap index seek over `metadata_title_id_idx` for titles starting with the
+ * Cheap index seek over `metadata_title_id_latest_media_idx` for titles starting with the
  * term. bm25 can bury an exact title in the FTS top-N, so these rows keep the
  * pool fair; the diacritic-aware ordering still happens in JS.
  */

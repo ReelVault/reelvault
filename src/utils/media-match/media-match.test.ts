@@ -1,17 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { seededRandom } from "../../../tests/helpers/random.helper";
 import { bigramDice, writeBigramCodes } from "./bigram.utils";
 import { boundedLevenshtein, fuzzyTitleDistance, fuzzyTitleDistancePrepared, prepareFuzzyQuery } from "./fuzzy.matcher";
 import { extractYear, normalizeForFuzzy, normalizeTitle } from "./normalize.utils";
 import { generateQueryVariants } from "./query-variants.utils";
 import { pickBestMatch, pickBestMatchFromScored, rankCandidates } from "./ranking.utils";
-import { isSequelMismatch, prepareTitleCached, scoreCandidate } from "./score.constants";
-import {
-	normalizeSearchText,
-	prepareSearchNeedle,
-	titlePrefixPatterns,
-	titleSearchRelevance,
-	titleSearchRelevancePrepared,
-} from "./search-relevance.utils";
+import { isSequelMismatch, prepareTitleCached, scoreCandidate } from "./score.matcher";
+import { normalizeSearchText, prepareSearchNeedle, titlePrefixPatterns, titleSearchRelevancePrepared } from "./search-relevance.utils";
 
 /** Independent multiset-intersection Dice coefficient — the value the hash table must reproduce. */
 function referenceBigramDice(a: readonly number[], b: readonly number[]): number {
@@ -30,17 +25,6 @@ function referenceBigramDice(a: readonly number[], b: readonly number[]): number
 	}
 
 	return (2 * matches) / (a.length + b.length);
-}
-
-function seededRandom(seed: number): () => number {
-	let state = seed >>> 0;
-	return () => {
-		state = (state + 0x6d2b79f5) >>> 0;
-		let value = Math.imul(state ^ (state >>> 15), 1 | state);
-		value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
-
-		return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
-	};
 }
 
 describe("normalizeForFuzzy", () => {
@@ -338,32 +322,34 @@ describe("titlePrefixPatterns", () => {
 });
 
 describe("titleSearchRelevance", () => {
+	const relevance = (term: string, title: string): number => titleSearchRelevancePrepared(prepareSearchNeedle(term), title);
+
 	test("matches a title across query whitespace and punctuation", () => {
-		expect(titleSearchRelevance("dom  dobry", "Dom dobry")).toBe(0);
-		expect(titleSearchRelevance("dom\tdobry", "Dom dobry")).toBe(0);
-		expect(titleSearchRelevance("dom!", "Dom")).toBe(0);
-		expect(titleSearchRelevance("spider-man", "Spider-Man")).toBe(0);
-		expect(titleSearchRelevance("spider-man", "Spider Man 2")).toBe(1);
+		expect(relevance("dom  dobry", "Dom dobry")).toBe(0);
+		expect(relevance("dom\tdobry", "Dom dobry")).toBe(0);
+		expect(relevance("dom!", "Dom")).toBe(0);
+		expect(relevance("spider-man", "Spider-Man")).toBe(0);
+		expect(relevance("spider-man", "Spider Man 2")).toBe(1);
 	});
 
 	test("ranks an exact diacritic-insensitive title above titles that merely start with it", () => {
-		expect(titleSearchRelevance("zolc", "Żółć")).toBe(0);
-		expect(titleSearchRelevance("zolc", "Żółć 2")).toBe(1);
-		expect(titleSearchRelevance("zolc", "Zolcik")).toBe(2);
+		expect(relevance("zolc", "Żółć")).toBe(0);
+		expect(relevance("zolc", "Żółć 2")).toBe(1);
+		expect(relevance("zolc", "Zolcik")).toBe(2);
 	});
 
 	test("ranks a later whole word above an occurrence inside a word", () => {
-		expect(titleSearchRelevance("dom", "Wielki dom")).toBe(3);
-		expect(titleSearchRelevance("dom", "Niedomówienie")).toBe(4);
-		expect(titleSearchRelevance("dom", "Bezdomny dom")).toBe(3);
+		expect(relevance("dom", "Wielki dom")).toBe(3);
+		expect(relevance("dom", "Niedomówienie")).toBe(4);
+		expect(relevance("dom", "Bezdomny dom")).toBe(3);
 	});
 
 	test("keeps a digit as part of a word", () => {
-		expect(titleSearchRelevance("dom", "Dom2")).toBe(2);
+		expect(relevance("dom", "Dom2")).toBe(2);
 	});
 
 	test("puts a title with no literal occurrence in the last tier", () => {
-		expect(titleSearchRelevance("dom", "Matrix")).toBe(5);
+		expect(relevance("dom", "Matrix")).toBe(5);
 	});
 
 	test("ranks every candidate from one prepared needle", () => {

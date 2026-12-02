@@ -1,10 +1,15 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { openapi } from "@elysiajs/openapi";
 import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
+import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { removeTreeSync } from "@/utils/directory.utils";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../../tests/helpers/media.fixture";
 import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
@@ -35,6 +40,28 @@ interface BulkResult {
 	results: Array<{ id: string; ok: boolean; code?: string }>;
 }
 
+interface ProblemEnvelope {
+	type: string;
+	title: string;
+	status: number;
+	detail: string;
+	instance: string;
+	statusCode: number;
+	code: string;
+}
+
+interface OpenApiResponse {
+	content?: Record<string, { schema?: Record<string, unknown> } | undefined> | undefined;
+}
+
+interface OpenApiOperation {
+	responses?: Record<string, OpenApiResponse>;
+}
+
+interface OpenApiDocument {
+	paths?: Record<string, { get?: OpenApiOperation | undefined; post?: OpenApiOperation | undefined } | undefined> | undefined;
+}
+
 const app = new Elysia({ prefix: "/v1" }).use(domainErrorsMiddleware).use(downloadsRoutes);
 const { client } = useTestDatabase();
 const stubs: MethodStub[] = [];
@@ -62,6 +89,7 @@ beforeEach(async () => {
 afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
 	systemSettingsStore.clearRuntimeValues();
+	removeTreeSync(serverConfig.paths.downloads);
 });
 
 async function get(path: string) {
@@ -129,9 +157,83 @@ test("GET /v1/downloads/:jobId/file refuses a profile whose policy blocks downlo
 	await client().update(schema.profiles).set({ policyId: "policy-blocked" }).where(eq(schema.profiles.id, "profile-1"));
 
 	const response = await app.handle(new Request("http://localhost/v1/downloads/dl-1/file", { headers: HEADERS }));
+	const body = (await response.json()) as ProblemEnvelope;
 
 	expect(response.status).toBe(403);
-	expect(await response.json()).toMatchObject({ code: "profile.downloads_blocked" });
+	expect(response.headers.get("content-type")).toStartWith("application/problem+json");
+	expect(body).toMatchObject({
+		title: "Forbidden",
+		status: 403,
+		detail: "You do not have permission to perform this request.",
+		instance: "/v1/downloads/dl-1/file",
+		statusCode: 403,
+		code: "profile.downloads_blocked",
+	});
+});
+
+test("GET /v1/downloads/:jobId/status answers 200 null for a missing or not-owned job", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-owned", mediaFileId });
+	await seedDownload({ id: "dl-foreign", mediaFileId, profileId: "profile-2" });
+
+	const owned = await app.handle(new Request("http://localhost/v1/downloads/dl-owned/status", { headers: HEADERS }));
+	const missing = await app.handle(new Request("http://localhost/v1/downloads/dl-missing/status", { headers: HEADERS }));
+	const foreign = await app.handle(new Request("http://localhost/v1/downloads/dl-foreign/status", { headers: HEADERS }));
+
+	expect(owned.status).toBe(200);
+	expect(await owned.json()).toMatchObject({ id: "dl-owned" });
+	expect(missing.status).toBe(200);
+	expect(await missing.json()).toBeNull();
+	expect(foreign.status).toBe(200);
+	expect(await foreign.json()).toBeNull();
+});
+
+test("GET /v1/downloads/:jobId/status answers 401 in the standard error envelope without a session", async () => {
+	const response = await app.handle(new Request("http://localhost/v1/downloads/dl-1/status"));
+	const body = (await response.json()) as ProblemEnvelope;
+
+	expect(response.status).toBe(401);
+	expect(response.headers.get("content-type")).toStartWith("application/problem+json");
+	expect(body).toMatchObject({
+		type: "https://reelvault.org/problems/auth.session_invalid",
+		title: "Unauthorized",
+		status: 401,
+		detail: "Authentication is required.",
+		instance: "/v1/downloads/dl-1/status",
+		statusCode: 401,
+		code: "auth.session_invalid",
+	});
+});
+
+test("GET /v1/downloads/:jobId/file serves a completed job's artifact as an attachment", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-file", mediaFileId, status: "completed", fileName: "Heat.mp4" });
+	const artifactPath = join(serverConfig.paths.downloads, "dl-file", "Heat.mp4");
+	mkdirSync(join(serverConfig.paths.downloads, "dl-file"), { recursive: true });
+	writeFileSync(artifactPath, "mp4-bytes");
+
+	const response = await app.handle(new Request("http://localhost/v1/downloads/dl-file/file", { headers: HEADERS }));
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("content-type")).toBe("video/mp4");
+	expect(response.headers.get("content-disposition")).toBe("attachment; filename*=UTF-8''Heat.mp4");
+	expect(await response.text()).toBe("mp4-bytes");
+});
+
+test("the downloads OpenAPI contract documents the guard errors, the binary file and the null status", async () => {
+	const docsApp = new Elysia().use(openapi({ path: "/openapi" })).use(new Elysia({ prefix: "/v1" }).use(downloadsRoutes));
+	const response = await docsApp.handle(new Request("http://localhost/openapi/json"));
+	const document = (await response.json()) as OpenApiDocument;
+
+	const fileResponses = document.paths?.["/v1/downloads/{jobId}/file"]?.get?.responses ?? {};
+	const statusResponses = document.paths?.["/v1/downloads/{jobId}/status"]?.get?.responses ?? {};
+	const cancelResponses = document.paths?.["/v1/downloads/{jobId}/cancel"]?.post?.responses ?? {};
+
+	expect(Object.keys(fileResponses).toSorted()).toEqual(["200", "401", "403", "404"]);
+	expect(fileResponses["200"]?.content?.["application/json"]?.schema).toEqual({});
+	expect(Object.keys(statusResponses).toSorted()).toEqual(["200", "401"]);
+	expect(statusResponses["200"]?.content?.["application/json"]?.schema?.nullable).toBe(true);
+	expect(Object.keys(cancelResponses).toSorted()).toEqual(["200", "401", "404", "409"]);
 });
 
 test("GET /v1/downloads pages with the default limit and reports the page envelope", async () => {
@@ -308,6 +410,26 @@ test("GET /v1/downloads/auto-delete/preview reports the count and configured ret
 
 	expect(response.status).toBe(200);
 	expect(body).toEqual({ count: 1, retentionDays: 14 });
+});
+
+test("POST /v1/downloads/:jobId/cancel answers 409 in the problem envelope for a completed job", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-completed", mediaFileId, status: "completed", sizeBytes: 5, fileName: "movie.mp4" });
+
+	const response = await app.handle(new Request("http://localhost/v1/downloads/dl-completed/cancel", { method: "POST", headers: HEADERS }));
+	const body = (await response.json()) as ProblemEnvelope;
+
+	expect(response.status).toBe(409);
+	expect(response.headers.get("content-type")).toStartWith("application/problem+json");
+	expect(body).toMatchObject({
+		type: "about:blank",
+		title: "Conflict",
+		status: 409,
+		detail: "The request conflicts with the current state of the resource.",
+		instance: "/v1/downloads/dl-completed/cancel",
+		statusCode: 409,
+		code: "completed_download_cancel",
+	});
 });
 
 test("POST /v1/downloads/bulk deletes each owned job in one bounded request", async () => {

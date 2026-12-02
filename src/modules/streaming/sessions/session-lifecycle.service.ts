@@ -58,7 +58,7 @@ export interface SessionLifecycleRuntime {
 	releaseSession(sessionId: string, reason: string): Promise<SessionReleaseOutcome>;
 	listSessionsForProfile(profileId: string): Array<{ sessionId: string; mediaFileId: string }>;
 	getTerminatedSession(sessionId: string): TerminatedSessionEntry | undefined;
-	reserveSession(sessionId: string, userId?: string): boolean;
+	reserveSession(sessionId: string, userId?: string, excludeSessionId?: string): boolean;
 	tryReserveSoftwareTranscode(sessionId: string, limit: number): boolean;
 	releaseSoftwareTranscode(sessionId: string): void;
 	explainCapacityLimit(userId?: string): { scope: "user" | "server"; limit: number; active: number };
@@ -292,8 +292,11 @@ export class SessionLifecycleService {
 		preserveSessionId?: string,
 	): Promise<void> {
 		const { runtime } = this.dependencies;
-		if (runtime.reserveSession(sessionId, userId)) return;
-		if ((await this.reclaimSameTitleSession(profileId, mediaFileId, preserveSessionId)) && runtime.reserveSession(sessionId, userId))
+		if (runtime.reserveSession(sessionId, userId, preserveSessionId)) return;
+		if (
+			(await this.reclaimSameTitleSession(profileId, mediaFileId, preserveSessionId)) &&
+			runtime.reserveSession(sessionId, userId, preserveSessionId)
+		)
 			return;
 
 		const { scope, limit, active } = runtime.explainCapacityLimit(userId);
@@ -454,7 +457,14 @@ export class SessionLifecycleService {
 
 			createdOperationId = operation.id;
 			const task = await this.dependencies.enqueueStreamInit(
-				{ sessionId, mediaFileId: file.id, filePath: file.filePath, decision, ...(startTime > 0 ? { startTime } : {}) },
+				{
+					sessionId,
+					mediaFileId: file.id,
+					filePath: file.filePath,
+					decision,
+					...(startTime > 0 ? { startTime } : {}),
+					...(preserveSessionId ? { excludeSessionId: preserveSessionId } : {}),
+				},
 				{ operationId: operation.id },
 			);
 

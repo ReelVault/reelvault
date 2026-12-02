@@ -139,4 +139,8 @@ export const ROUTE_ERRORS = {
 	},
 	/** Admin route with a 409 conflict (e.g. enable/disable state transitions). */
 	ADMIN_CONFLICT: { 401: ERROR_RESPONSE, 403: ERROR_RESPONSE, 404: ERROR_RESPONSE, 409: ERROR_RESPONSE },
+	/** Profile-gated route with a 404 (entity may not exist or may belong to another profile). */
+	FORBIDDEN_NOT_FOUND: { 401: ERROR_RESPONSE, 403: ERROR_RESPONSE, 404: ERROR_RESPONSE },
+	/** Profile-gated route with a 404 and a conflict. */
+	FORBIDDEN_CONFLICT: { 401: ERROR_RESPONSE, 403: ERROR_RESPONSE, 404: ERROR_RESPONSE, 409: ERROR_RESPONSE },
 } as const;

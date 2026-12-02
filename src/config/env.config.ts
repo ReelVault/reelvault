@@ -5,7 +5,7 @@ import { type SchemaOptions, type TSchema, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { errorMessage } from "@/utils/domain.errors";
 
-const DEFAULT_ROOT_DIR = "../data";
+const DEFAULT_ROOT_DIR = "./data";
 const DEFAULT_APP_PORT = 3030;
 const SECRETS_FILE_NAME = "secrets.env";
 const PERSISTED_SECRET_KEYS = ["SETUP_TOKEN", "BETTER_AUTH_SECRET"] as const;

@@ -47,10 +47,8 @@ import {
 	buildCollectionOrderBy,
 	buildContentRatingPolicyFilter,
 	buildWatchedStatusFilter,
-	lastWatchedAtSql,
 	type MetadataRepositoryFilters,
 	metadataQueryMap,
-	titleMatchFilter,
 } from "@/repositories/metadata-filters.utils";
 import { type MoreLikeThisSource, getMoreLikeThis as recommendMoreLikeThis } from "@/repositories/metadata-recommendations.reader";
 import { loadMergedDetailRow } from "@/repositories/metadata-relations/relations.loader";
@@ -215,7 +213,6 @@ interface OrderByOptions {
 	usesCreatedAtCursorOrder: boolean;
 	sorting: MetadataSorting | undefined;
 	collectionIds: string | undefined;
-	viewerProfileId: string | undefined;
 	unwatchedProfileId: string | undefined;
 	groupOrder: SQL | undefined;
 }
@@ -225,7 +222,6 @@ function resolveOrderBy({
 	usesCreatedAtCursorOrder,
 	sorting,
 	collectionIds,
-	viewerProfileId,
 	unwatchedProfileId,
 	groupOrder,
 }: OrderByOptions): SQL | undefined {
@@ -235,10 +231,7 @@ function resolveOrderBy({
 	} else if (sorting?.sortBy === "collectionOrder") {
 		ordered = buildCollectionOrderBy(collectionIds, sorting.sortOrder ?? "asc");
 	} else {
-		let orderMap = metadataQueryMap.orderBy;
-		if (viewerProfileId) orderMap = { ...metadataQueryMap.orderBy, lastWatchedAt: lastWatchedAtSql(viewerProfileId) };
-
-		const baseOrderBy = buildOrderBy(sorting, orderMap, metadataQueryMap.defaults);
+		const baseOrderBy = buildOrderBy(sorting, metadataQueryMap.orderBy, metadataQueryMap.defaults);
 		// Tiebreaker keeps offset pagination deterministic for non-unique keys.
 		if (baseOrderBy) ordered = withTiebreaker(baseOrderBy, schema.metadata.id, resolveSortOrder(sorting, metadataQueryMap.defaults));
 	}
@@ -346,6 +339,7 @@ export async function findPage<F extends string>(
 	const publicWhere = buildWhereConditions(filters, metadataQueryMap.filters);
 	const ratingWhere = filters?.contentRatingPolicy ? buildContentRatingPolicyFilter(filters.contentRatingPolicy) : undefined;
 	const where = combineFilters([publicWhere, ratingWhere]);
+	const recentSort = sorting?.sortBy === "recentlyAdded" || sorting?.sortBy === "addedAt";
 	// Keyset cursor serves title/sortTitle (both directions) and descending
 	// createdAt. A page-numbered request without a cursor still uses offset
 	// paging, otherwise page 2 and later would keep repeating the first page.
@@ -356,7 +350,6 @@ export async function findPage<F extends string>(
 	const hasCustomOrder = unwatchedProfileId !== undefined || groupOrder !== undefined;
 	const keysetMode = resolveKeysetMode(query, sorting, hasCustomOrder);
 	const cursorMode = keysetMode !== undefined && (query?.cursor !== undefined || pagination.page <= 1);
-	const usesCreatedAtCursorOrder = keysetMode?.sort === "createdAt";
 
 	const cursor = decodeCursorForMode(
 		query?.cursor,
@@ -365,16 +358,15 @@ export async function findPage<F extends string>(
 		"Pagination cursor requires a keyset sorting",
 	);
 	const cursorWhere = cursor && keysetMode ? keysetWhereFor(keysetMode, cursor) : undefined;
-	let combinedWhere = where;
+	let combinedWhere = recentSort ? and(where, sql`${schema.metadata.type} IN ('movie', 'tv_show')`) : where;
 	if (cursorWhere) {
-		combinedWhere = where ? and(where, cursorWhere) : cursorWhere;
+		combinedWhere = combinedWhere ? and(combinedWhere, cursorWhere) : cursorWhere;
 	}
 
 	const orderBy = resolveOrderBy({
-		usesCreatedAtCursorOrder,
+		usesCreatedAtCursorOrder: keysetMode?.sort === "createdAt",
 		sorting,
 		collectionIds: filters?.collectionIds,
-		viewerProfileId: filters?.viewerProfileId,
 		unwatchedProfileId,
 		groupOrder,
 	});
@@ -447,14 +439,6 @@ export async function findManyByIdsWithRelations(
 	if (metadataIds.length === 0) return [];
 
 	return await mapChunked([...metadataIds], (idChunk) => findMany({ where: inArray(schema.metadata.id, idChunk), tx }));
-}
-
-/** Local existence probe by exact title (or original title) and type. */
-export async function findByTitleAndType(type: "movie" | "tv_show", title: string) {
-	return await findFirst({
-		where: and(eq(schema.metadata.type, type), titleMatchFilter(title, "exact")),
-		fields: parseFields({ fields: "id,title,releaseDate,stableKey" }),
-	});
 }
 
 /** First provider link (external id + provider name) for a metadata row. */
@@ -585,15 +569,12 @@ export async function findById<F extends string>({
  */
 async function rankRecentlyAddedIds(type: "movie" | "tv_show", limit: number): Promise<string[]> {
 	const client = databaseFactory.getClient();
-	// The maintained `latest_media_created_at` turns this from a correlated MAX
-	// over every title (≈25 ms per type on 50k titles) into one partial-index
-	// seek: the `metadata_type_latest_media_idx` index carries type, the stamp
-	// and the id tiebreaker, and excludes no-file titles.
+	const t = schema.metadata;
 	const ranked = await client
-		.select({ id: schema.metadata.id })
-		.from(schema.metadata)
-		.where(and(eq(schema.metadata.type, type), isNotNull(schema.metadata.latestMediaCreatedAt)))
-		.orderBy(desc(schema.metadata.latestMediaCreatedAt), desc(schema.metadata.id))
+		.select({ id: t.id })
+		.from(t)
+		.where(and(eq(t.type, type), sql`${t.type} IN ('movie', 'tv_show')`, isNotNull(t.latestMediaCreatedAt)))
+		.orderBy(desc(t.latestMediaCreatedAt), desc(t.id))
 		.limit(limit);
 
 	return ranked.map((row) => row.id);

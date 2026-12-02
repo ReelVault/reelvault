@@ -217,6 +217,17 @@ describe("mediaFileProcessor.process multi-episode files", () => {
 		]);
 	});
 
+	test("resolves both episodes of an E-joined range file", async () => {
+		stubPhysicalFile();
+		stubMetadata((episode) => ({ metadataId: "meta-1", movieId: null, episodeId: `ep-${episode}` }));
+
+		const result = await mediaFileProcessor.process("tv_show", "/media/Show/Season 1/Show.S01E01E02.mkv");
+		const processed = result && !("skipReason" in result) ? result : undefined;
+
+		expect(processed?.episodeId).toBe("ep-1");
+		expect(processed?.additionalTargets).toEqual([{ metadataId: "meta-1", movieId: null, episodeId: "ep-2" }]);
+	});
+
 	test("a failing episode does not stop the other episodes of the file", async () => {
 		stubPhysicalFile();
 		resolveMetadata = (input) => {
@@ -242,4 +253,18 @@ describe("mediaFileProcessor.process multi-episode files", () => {
 
 		expect(processed?.additionalTargets).toBeUndefined();
 	});
+
+	test.each(["Show.S01E01.10bit.mkv", "Show.S01E01.8bit.mkv", "Show.S01E01.12bit.mkv", "Show.S01E01.5.1.mkv", "Show.S01E01.2ch.mkv"])(
+		"imports a bit-depth or audio-layout tail as one episode (%s)",
+		async (fileName) => {
+			stubPhysicalFile();
+			stubMetadata((episode) => ({ metadataId: "meta-1", movieId: null, episodeId: `ep-${episode}` }));
+
+			const result = await mediaFileProcessor.process("tv_show", `/media/Show/Season 1/${fileName}`);
+			const processed = result && !("skipReason" in result) ? result : undefined;
+
+			expect(processed?.episodeId).toBe("ep-1");
+			expect(processed?.additionalTargets).toBeUndefined();
+		},
+	);
 });

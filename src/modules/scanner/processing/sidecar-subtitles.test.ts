@@ -38,6 +38,18 @@ describe("parseSidecarSubtitleName", () => {
 		});
 	});
 
+	test("reads a sole hi token as Hindi", () => {
+		expect(parseSidecarSubtitleName("Show", "Show.hi.srt")).toMatchObject({ language: "hin", isHearingImpaired: false });
+	});
+
+	test("reads hi beside another language as the hearing-impaired flag", () => {
+		expect(parseSidecarSubtitleName("Show", "Show.en.hi.srt")).toMatchObject({ language: "en", isHearingImpaired: true });
+	});
+
+	test("keeps the three-letter Hindi spelling as Hindi", () => {
+		expect(parseSidecarSubtitleName("Show", "Show.hin.srt")).toMatchObject({ language: "hin", isHearingImpaired: false });
+	});
+
 	test("rejects subtitles belonging to a different video", () => {
 		expect(parseSidecarSubtitleName("Movie (2010)", "Other Show S01E01.pl.srt")).toBeNull();
 		expect(parseSidecarSubtitleName("Movie (2010)", "Movie (2010).srt.bak")).toBeNull();

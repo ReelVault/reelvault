@@ -1,4 +1,5 @@
 import { t } from "elysia";
+import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
 import { PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
 
 /** Shared route-param schemas — one definition per path parameter so ID
@@ -72,4 +73,4 @@ export const FileNameParams = idParams("fileName");
 
 export const LogFileQuery = t.Object({ fileId: t.Optional(t.String()) });
 
-export const PluginArchiveUpload = t.Object({ file: t.File({ maxSize: "200m" }) });
+export const PluginArchiveUpload = t.Object({ file: t.File({ maxSize: MAX_REQUEST_BODY_BYTES }) });

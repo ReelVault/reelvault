@@ -60,7 +60,7 @@ import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { authService } from "@/services/auth/auth.service";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
 import { seriesPreferencesService } from "@/services/playback/series-preferences.service";
-import { continueWatchingForProfile } from "@/services/users/discover-random.service";
+import { continueWatchingForProfile } from "@/services/users/discover/discover-random.service";
 import { historyExportService } from "@/services/users/history-export.service";
 import { userRatingsService } from "@/services/users/user-ratings.service";
 import { watchedHistoryService } from "@/services/users/watched-history.service";
@@ -494,7 +494,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		...cached({ maxAge: 10, private: true }),
 		detail: { description: "List ratings; `ratingValue` is returned, filters and sort use the 0–2 `rating` bucket." },
 	})
-	.post("/ratings", async ({ body, profile }) => await userRatingsService.rate(body, requireProfileId(profile)), {
+	.post("/ratings", async ({ body, profile, status }) => status(201, await userRatingsService.rate(body, requireProfileId(profile))), {
 		body: "me.userRating.create.body",
 		response: { ...ROUTE_ERRORS.VALIDATED, 201: "me.userRating.schema" },
 		detail: {

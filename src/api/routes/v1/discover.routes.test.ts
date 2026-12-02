@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,8 +11,9 @@ import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { profilesRepository } from "@/repositories/profiles.repository";
-import { discoverService } from "@/services/users/discover.service";
-import { discoverSnapshotStore } from "@/services/users/discover-snapshot.store";
+import { discoverService } from "@/services/users/discover/discover.service";
+import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";
+import { invalidateResponseBodies } from "@/utils/response-body.cache";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import {
 	insertEpisodes,
@@ -157,6 +158,7 @@ async function seedSeries(id: string, title: string, libraryId: string, episodes
 }
 
 beforeEach(async () => {
+	invalidateResponseBodies();
 	clearRateLimitBuckets();
 	profilesRepository.invalidateCached("profile-1");
 	profilesRepository.invalidateCached("profile-2");
@@ -173,7 +175,9 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+	setSystemTime();
 	for (const stub of stubs.splice(0)) stub.restore();
+	invalidateResponseBodies();
 	profilesRepository.invalidateCached("profile-1");
 	profilesRepository.invalidateCached("profile-2");
 	clearRateLimitBuckets();
@@ -499,13 +503,15 @@ test("exposes staleness of a served snapshot on the response header", async () =
 });
 
 test("keeps the new-content fields on every discover section", async () => {
+	const latestMediaCreatedAt = new Date("2026-06-15T12:34:56.000Z");
+	setSystemTime(new Date("2026-06-16T00:00:00.000Z"));
 	const directory = mkdtempSync(join(tmpdir(), "rv-discover-new-content-"));
 	discoverSnapshotStore.setDirectory(() => directory);
 	discoverService.setRefreshEnqueuer(noopEnqueue);
 	discoverService.clearCache();
 	signIn();
 	await seedMovie("movie-new", "Fresh", "2026-01-01", "lib-1");
-	await db.client().update(schema.metadata).set({ latestMediaCreatedAt: new Date() }).where(eq(schema.metadata.id, "movie-new"));
+	await db.client().update(schema.metadata).set({ latestMediaCreatedAt }).where(eq(schema.metadata.id, "movie-new"));
 	const [card] = (await metadataRepository.findRecentlyAddedByTypes(["movie"], 1)).get("movie") ?? [];
 	if (card === undefined) throw new Error("Expected the seeded movie");
 
@@ -531,8 +537,11 @@ test("keeps the new-content fields on every discover section", async () => {
 
 		expect(response.status).toBe(200);
 		for (const section of ["recentlyAddedMovies", "recommendations", "recommendedMovies", "trending"]) {
-			expect(body[section]?.[0]).toMatchObject({ id: "movie-new", newContent: "title" });
-			expect(typeof body[section]?.[0]?.latestMediaCreatedAt).toBe("string");
+			expect(body[section]?.[0]).toMatchObject({
+				id: "movie-new",
+				newContent: "title",
+				latestMediaCreatedAt: "2026-06-15T12:34:56.000Z",
+			});
 		}
 	} finally {
 		discoverSnapshotStore.setDirectory(() => serverConfig.paths.cache);

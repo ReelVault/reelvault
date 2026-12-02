@@ -7,6 +7,7 @@ import { type CacheOptions, cacheControlFor, cached } from "@/api/middleware/res
 import { BinaryNotModifiedSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { ImageIdParams } from "@/api/schemas/route-params.schema";
 import { binaryFileResponse } from "@/api/utils/binary-response.utils";
+import { headersFromRecord } from "@/api/utils/http-response.utils";
 import { imagesService } from "@/modules/images/images.service";
 
 // Variants are content-addressed by image id, requested options and source
@@ -27,7 +28,7 @@ export const imagesRoutes = new Elysia({
 	// model changes.
 	.get(
 		"/:imageId",
-		async ({ params, query, headers, request }) => {
+		async ({ params, query, headers, request, set }) => {
 			const width = query.width ?? query.w;
 			const height = query.height ?? query.h;
 			const quality = query.quality ?? query.q;
@@ -36,6 +37,7 @@ export const imagesRoutes = new Elysia({
 			const image = await imagesService.getOptimizedById(params.imageId, imageQuery, request.signal);
 
 			return binaryFileResponse(image.file, image.contentType, IMAGE_CACHE_CONTROL, headers["if-none-match"], {
+				headers: headersFromRecord(set.headers),
 				etag: image.etag,
 				lastModifiedMs: image.lastModifiedMs,
 				ifModifiedSince: headers["if-modified-since"],

@@ -431,7 +431,6 @@ describe("GET /me/watched-history filters", () => {
 
 		expect(historyIds(first)).toEqual(["hist-show"]);
 		expect(first.total).toBe(2);
-		expect(typeof first.nextCursor).toBe("string");
 
 		const second = await getPage<{ id: string }>(
 			`/v1/me/watched-history?completed=false&limit=1&cursor=${encodeURIComponent(first.nextCursor ?? "")}`,

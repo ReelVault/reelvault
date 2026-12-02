@@ -74,6 +74,43 @@ test("offline rebuild writes a catalog database from the sidecars and media file
 	}
 });
 
+test("skips an oversized ReelVault NFO and imports the valid title beside it", async () => {
+	const directory = await mkdtemp(join(tmpdir(), "reelvault-rebuild-oversized-"));
+	const oversizedDirectory = join(directory, "Oversized");
+	const validDirectory = join(directory, "Valid");
+	const outputDatabasePath = join(directory, "catalog.sqlite");
+	const oversizedDocument = `<reelvault>${"x".repeat(2 * 1024 * 1024)}</reelvault>`;
+	await Promise.all([mkdir(oversizedDirectory), mkdir(validDirectory)]);
+	await Promise.all([
+		writeFile(join(oversizedDirectory, "movie.reelvault.nfo"), oversizedDocument),
+		writeFile(join(oversizedDirectory, "Oversized.mkv"), "video"),
+		writeFile(join(validDirectory, "movie.nfo"), "<movie><title>Valid Movie</title></movie>"),
+		writeFile(join(validDirectory, "Valid.mkv"), "video"),
+	]);
+	try {
+		const report = await new SqliteOfflineCatalogRebuildService().rebuild({
+			libraries: [{ id: crypto.randomUUID(), type: "movies", paths: [directory] }],
+			outputDatabasePath,
+		});
+
+		expect(report).toEqual({
+			importedMovies: 1,
+			importedMediaFiles: 1,
+			skipped: [{ path: join(oversizedDirectory, "movie.reelvault.nfo"), reason: "unsupported or invalid movie sidecar" }],
+		});
+
+		const catalog = new Database(outputDatabasePath, { readonly: true });
+		try {
+			expect(catalog.query("SELECT title FROM metadata").all()).toEqual([{ title: "Valid Movie" }]);
+			expect(catalog.query("SELECT file_name FROM media_files").all()).toEqual([{ file_name: "Valid.mkv" }]);
+		} finally {
+			catalog.close();
+		}
+	} finally {
+		await removeTree(directory);
+	}
+});
+
 test("imports 1,000 episodes in one transaction with no episode-existence selects", async () => {
 	const directory = await mkdtemp(join(tmpdir(), "reelvault-rebuild-large-"));
 	const showDirectory = join(directory, "Show");

@@ -1,22 +1,46 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { env } from "@/config/env.config";
 import { HOUR } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
+import { createRegistrationInvitesRepository } from "@/repositories/registration-invites.repository";
 import { usersRepository } from "@/repositories/users.repository";
-import { insertUsers } from "../../../../tests/helpers/rows.fixture";
+import { insertUsers, selectRegistrationInvites } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { firstRunSetupService, issueRegistrationInvite } from "./first-run-setup.service";
 
-const { client } = useTestDatabase();
+const db = useTestDatabase();
 
 const TEST_TOKEN = "test-setup-token-0123456789abcdef";
+const MAX_ACTIVE_INVITES = 256;
 
 const ADMIN_INPUT = { name: "Setup Admin", email: "admin@example.com", password: "correct-horse-battery" };
+const NEW_USER = { name: "New User", email: "new@example.com", password: "correct-horse-battery" };
+
+let signedUpEmails: string[] = [];
+
+function hashToken(token: string): string {
+	return createHash("sha256").update(token).digest("hex");
+}
+
+function setMode(mode: "off" | "open" | "invite" | "domain_allowlist"): void {
+	systemSettingsStore.setRuntimeValue("auth.registrationMode", mode);
+	systemSettingsStore.setRuntimeValue("auth.allowRegistration", false);
+}
 
 // Better Auth owns the sign-up write. The stub stands in for that one call by writing the user row
 // through the real table, so setup status and the administrator role are read back from the database.
 const originalSignUp = betterAuthApi.signUpEmail;
+
+beforeEach(() => {
+	signedUpEmails = [];
+	betterAuthApi.signUpEmail = (input) => {
+		signedUpEmails.push(input.email);
+
+		return Promise.resolve(new Response(JSON.stringify({ token: null }), { status: 200 }));
+	};
+});
 
 afterEach(() => {
 	betterAuthApi.signUpEmail = originalSignUp;
@@ -25,7 +49,7 @@ afterEach(() => {
 
 function stubSignUp(): void {
 	betterAuthApi.signUpEmail = async (input) => {
-		await insertUsers(client(), { id: "setup-user", name: input.name, email: input.email, emailVerified: true });
+		await insertUsers(db.client(), { id: "setup-user", name: input.name, email: input.email, emailVerified: true });
 
 		return new Response(JSON.stringify({ token: null }), { status: 200 });
 	};
@@ -121,7 +145,7 @@ describe("firstRunSetupService", () => {
 	});
 
 	test("createAdmin still refuses once setup is completed", async () => {
-		await insertUsers(client(), { id: "existing-admin", name: "Existing", email: "existing@example.com", emailVerified: true });
+		await insertUsers(db.client(), { id: "existing-admin", name: "Existing", email: "existing@example.com", emailVerified: true });
 
 		await withFlag("false", async () => {
 			await expect(firstRunSetupService.createAdmin({ ...ADMIN_INPUT, token: null })).rejects.toMatchObject({
@@ -133,22 +157,8 @@ describe("firstRunSetupService", () => {
 });
 
 describe("firstRunSetupService registration policy", () => {
-	const NEW_USER = { name: "New User", email: "new@example.com", password: "correct-horse-battery" };
-	let signedUpEmails: string[] = [];
-
-	function setMode(mode: "off" | "open" | "invite" | "domain_allowlist"): void {
-		systemSettingsStore.setRuntimeValue("auth.registrationMode", mode);
-		systemSettingsStore.setRuntimeValue("auth.allowRegistration", false);
-	}
-
 	beforeEach(async () => {
-		signedUpEmails = [];
-		betterAuthApi.signUpEmail = (input) => {
-			signedUpEmails.push(input.email);
-
-			return Promise.resolve(new Response(JSON.stringify({ token: null }), { status: 200 }));
-		};
-		await insertUsers(client(), { id: "existing-admin", name: "Admin", email: "admin@example.com", emailVerified: true, role: "admin" });
+		await insertUsers(db.client(), { id: "existing-admin", name: "Admin", email: "admin@example.com", emailVerified: true, role: "admin" });
 	});
 
 	test("off refuses registration without calling sign-up", async () => {
@@ -195,35 +205,6 @@ describe("firstRunSetupService registration policy", () => {
 		expect(signedUpEmails).toEqual([]);
 	});
 
-	test("invite requires a valid single-use token", async () => {
-		setMode("invite");
-		systemSettingsStore.setRuntimeValue("auth.registrationInviteTtlHours", 1);
-		const token = issueRegistrationInvite();
-
-		await expect(firstRunSetupService.registerUser(NEW_USER)).rejects.toMatchObject({ code: "auth.registration_invite_invalid" });
-		await expect(firstRunSetupService.registerUser({ ...NEW_USER, inviteToken: "forged" })).rejects.toMatchObject({
-			code: "auth.registration_invite_invalid",
-		});
-		const response = await firstRunSetupService.registerUser({ ...NEW_USER, inviteToken: token });
-		await expect(firstRunSetupService.registerUser({ ...NEW_USER, inviteToken: token })).rejects.toMatchObject({
-			code: "auth.registration_invite_invalid",
-		});
-
-		expect(response.status).toBe(200);
-		expect(signedUpEmails).toEqual(["new@example.com"]);
-	});
-
-	test("invite refuses an expired token", async () => {
-		setMode("invite");
-		systemSettingsStore.setRuntimeValue("auth.registrationInviteTtlHours", 1);
-		const expired = issueRegistrationInvite(Date.now() - 2 * HOUR);
-
-		await expect(firstRunSetupService.registerUser({ ...NEW_USER, inviteToken: expired })).rejects.toMatchObject({
-			code: "auth.registration_invite_invalid",
-		});
-		expect(signedUpEmails).toEqual([]);
-	});
-
 	test("legacy allowRegistration opens the default off mode", async () => {
 		setMode("off");
 		systemSettingsStore.setRuntimeValue("auth.allowRegistration", true);
@@ -243,5 +224,125 @@ describe("firstRunSetupService registration policy", () => {
 			code: "auth.registration_invite_invalid",
 		});
 		expect(signedUpEmails).toEqual([]);
+	});
+});
+
+describe("firstRunSetupService registration invites", () => {
+	beforeEach(async () => {
+		setMode("invite");
+		systemSettingsStore.setRuntimeValue("auth.registrationInviteTtlHours", 1);
+		await insertUsers(db.client(), { id: "existing-admin", name: "Admin", email: "admin@example.com", emailVerified: true, role: "admin" });
+	});
+
+	test("invite requires a valid single-use token", async () => {
+		const invite = await issueRegistrationInvite();
+
+		await expect(firstRunSetupService.registerUser(NEW_USER)).rejects.toMatchObject({ code: "auth.registration_invite_invalid" });
+		await expect(firstRunSetupService.registerUser({ ...NEW_USER, inviteToken: "forged" })).rejects.toMatchObject({
+			code: "auth.registration_invite_invalid",
+		});
+		const response = await firstRunSetupService.registerUser({ ...NEW_USER, inviteToken: invite.token });
+		await expect(firstRunSetupService.registerUser({ ...NEW_USER, inviteToken: invite.token })).rejects.toMatchObject({
+			code: "auth.registration_invite_invalid",
+		});
+
+		expect(response.status).toBe(200);
+		expect(signedUpEmails).toEqual(["new@example.com"]);
+	});
+
+	test("invite refuses an expired token", async () => {
+		const expired = await issueRegistrationInvite(Date.now() - 2 * HOUR);
+
+		await expect(firstRunSetupService.registerUser({ ...NEW_USER, inviteToken: expired.token })).rejects.toMatchObject({
+			code: "auth.registration_invite_invalid",
+		});
+		expect(signedUpEmails).toEqual([]);
+	});
+
+	test("a successful registration records the account that consumed the invite", async () => {
+		const invite = await issueRegistrationInvite();
+		betterAuthApi.signUpEmail = async (input) => {
+			await insertUsers(db.client(), { id: "invited-user", name: input.name, email: input.email, emailVerified: true });
+
+			return new Response(JSON.stringify({ token: null }), { status: 200 });
+		};
+
+		await firstRunSetupService.registerUser({ ...NEW_USER, inviteToken: invite.token });
+
+		const [row] = await selectRegistrationInvites(db.client());
+		expect(row).toMatchObject({ consumedByUserId: "invited-user" });
+	});
+
+	test("a failed sign-up releases the invite so a retry can succeed", async () => {
+		const invite = await issueRegistrationInvite();
+		const failure = new Error("sign-up failed");
+		betterAuthApi.signUpEmail = () => Promise.reject(failure);
+
+		await expect(firstRunSetupService.registerUser({ ...NEW_USER, inviteToken: invite.token })).rejects.toBe(failure);
+
+		const [released] = await selectRegistrationInvites(db.client());
+		expect(released?.consumedAt).toBeNull();
+
+		betterAuthApi.signUpEmail = async (input) => {
+			await insertUsers(db.client(), { id: "retry-user", name: input.name, email: input.email, emailVerified: true });
+
+			return new Response(JSON.stringify({ token: null }), { status: 200 });
+		};
+		const response = await firstRunSetupService.registerUser({ ...NEW_USER, inviteToken: invite.token });
+
+		expect(response.status).toBe(200);
+		const [retried] = await selectRegistrationInvites(db.client());
+		expect(retried).toMatchObject({ consumedByUserId: "retry-user" });
+	});
+});
+
+describe("registration invite storage", () => {
+	test("stores only the SHA-256 hash of an issued token", async () => {
+		const invite = await issueRegistrationInvite();
+
+		const [row] = await selectRegistrationInvites(db.client());
+		expect(row?.tokenHash).toBe(hashToken(invite.token));
+		expect(row?.tokenHash).not.toBe(invite.token);
+	});
+
+	test("records the administrator who issued the invite", async () => {
+		await issueRegistrationInvite(Date.now(), "admin-1");
+
+		const [row] = await selectRegistrationInvites(db.client());
+		expect(row?.createdByUserId).toBe("admin-1");
+	});
+
+	test("an issued invite is consumable through a fresh repository instance", async () => {
+		const invite = await issueRegistrationInvite();
+		const freshRepository = createRegistrationInvitesRepository();
+
+		const reservation = await freshRepository.consume(hashToken(invite.token), new Date());
+
+		expect(reservation?.id).toBe(invite.id);
+	});
+
+	test("issuing an invite prunes the expired ones", async () => {
+		const repository = createRegistrationInvitesRepository();
+		const now = Date.now();
+		const expiredHash = hashToken("expired-invite");
+		await repository.create({ tokenHash: expiredHash, expiresAt: new Date(now - HOUR) });
+
+		await issueRegistrationInvite(now);
+
+		const rows = await selectRegistrationInvites(db.client());
+		expect(rows.some((row) => row.tokenHash === expiredHash)).toBe(false);
+	});
+
+	test("refuses to issue an invite past the active cap", async () => {
+		const repository = createRegistrationInvitesRepository();
+		const now = Date.now();
+		for (let index = 0; index < MAX_ACTIVE_INVITES; index += 1) {
+			await repository.create({ tokenHash: hashToken(`active-${index}`), expiresAt: new Date(now + HOUR) });
+		}
+
+		await expect(issueRegistrationInvite(now)).rejects.toMatchObject({
+			category: "too_many_requests",
+			code: "auth.registration_invite_limit",
+		});
 	});
 });

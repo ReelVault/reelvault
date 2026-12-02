@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import type { OutgoingNotification, PluginNotificationChannel } from "@reelvault/sdk/plugin";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { notificationChannelLimiter } from "@/services/notifications/notification-channel-limit";
+import { notificationChannelLimiter } from "@/services/notifications/notification-channel.limiter";
 import { waitFor } from "../../../tests/helpers/wait.helper";
 import { dispatchNotificationToChannels, onNotificationChannelFailure, registerNotificationChannel } from "./notification-channel.registry";
 

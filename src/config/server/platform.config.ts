@@ -138,7 +138,6 @@ export const platformConfig = {
 		},
 	},
 
-	shutdown: serverConstants.shutdown,
 	security: serverConstants.security,
 	compression: serverConstants.compression,
 

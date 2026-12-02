@@ -1,6 +1,13 @@
 {
 	"version": 2,
 	"skills": {
+		"api-and-interface-design": {
+			"source": "addyosmani/agent-skills",
+			"commit": "e997ac5b9a74eab332d5e9793bb38a38c8cfdd74",
+			"sourceType": "github",
+			"skillPath": "skills/api-and-interface-design/SKILL.md",
+			"computedHash": "f8cb4ee59fe787bf94bfe40086ca4652d3cb738e16805d10acca2da3b80a001e"
+		},
 		"api-error-design": {
 			"source": "samber/developer-platform-skills",
 			"commit": "c042e5dc688e541c5078206dba695157d63961fa",
@@ -8,6 +15,20 @@
 			"skillPath": "skills/api-error-design/SKILL.md",
 			"computedHash": "1553c05921de444c2b44a9827edc5566dd5fa3a32cef6a43475d73959b172aad",
 			"installMode": "copy"
+		},
+		"code-review": {
+			"source": "mattpocock/skills",
+			"commit": "fe3b143d813e0d9f0b22531e4e4c5f239745d643",
+			"sourceType": "github",
+			"skillPath": "skills/engineering/code-review/SKILL.md",
+			"computedHash": "ce86b40a3d1648a0018b712f0c70704e6c2316b2a9b9e915ab116916a31273dc"
+		},
+		"code-review-and-quality": {
+			"source": "addyosmani/agent-skills",
+			"commit": "e997ac5b9a74eab332d5e9793bb38a38c8cfdd74",
+			"sourceType": "github",
+			"skillPath": "skills/code-review-and-quality/SKILL.md",
+			"computedHash": "c04b5cb0f38ea3aec41b0219478124a9b38d467c3cecd82cdf0ad694d9403628"
 		},
 		"drizzle-orm-patterns": {
 			"source": "giuseppe-trisciuoglio/developer-kit",
@@ -33,6 +54,13 @@
 			"computedHash": "3720071b84c8ee80bd5649dbc66da14a5a7b94262c672ca56bcb5b7480b463c4",
 			"installMode": "copy"
 		},
+		"performance-optimization": {
+			"source": "addyosmani/agent-skills",
+			"commit": "e997ac5b9a74eab332d5e9793bb38a38c8cfdd74",
+			"sourceType": "github",
+			"skillPath": "skills/performance-optimization/SKILL.md",
+			"computedHash": "5408f84feeed8c4e5abf5ee6b557e6d4e22a838c95e9d98bf64f49f4d1d16c7e"
+		},
 		"security-review": {
 			"source": "getsentry/skills",
 			"commit": "a582c51ee29d0f35e6ac321340796f77d43da733",
@@ -40,6 +68,13 @@
 			"skillPath": "skills/security-review/SKILL.md",
 			"computedHash": "4af8c6b37142b46cbbca40d5f5e6c505699b8785486a7306faf1b79dcce7ff47",
 			"installMode": "copy"
+		},
+		"typescript-best-practices": {
+			"source": "cursor/plugins",
+			"commit": "49bee94fc8ff73daa26479d9e228131f4ade5d49",
+			"sourceType": "github",
+			"skillPath": "harness/pstack/claude-code/skills/typescript-best-practices/SKILL.md",
+			"computedHash": "fb35e49d1b6a48fa42d81fff0e4e9834b8f98e0ebcf188203680f1f4265df690"
 		}
 	}
 }

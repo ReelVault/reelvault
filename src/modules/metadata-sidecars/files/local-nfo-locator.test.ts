@@ -127,8 +127,39 @@ describe("locateLocalNfoChain name matching and caching", () => {
 		writeFileSync(video, "x");
 		writeFileSync(join(dir, "CASE.FILM.NFO"), "x");
 
-		expect((await locateLocalNfoChain(video, "movie", { caseInsensitive: true })).movieDocument).toBe(join(dir, "case.film.nfo"));
+		expect((await locateLocalNfoChain(video, "movie", { caseInsensitive: true })).movieDocument).toBe(join(dir, "CASE.FILM.NFO"));
 		expect((await locateLocalNfoChain(video, "movie", { caseInsensitive: false })).movieDocument).toBeUndefined();
+	});
+
+	test("returns the real on-disk name for a case-insensitive movie document", async () => {
+		const dir = join(root, "Upper Film (2026)");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, "upper.mkv"), "x");
+		writeFileSync(join(dir, "MOVIE.NFO"), "x");
+
+		expect((await locateLocalNfoChain(join(dir, "upper.mkv"), "movie", { caseInsensitive: true })).movieDocument).toBe(
+			join(dir, "MOVIE.NFO"),
+		);
+		expect((await locateLocalNfoChain(join(dir, "upper.mkv"), "movie", { caseInsensitive: false })).movieDocument).toBeUndefined();
+	});
+
+	test("returns the real on-disk names for case-insensitive episode and series documents", async () => {
+		const series = join(root, "Upper Show (2025)");
+		const season = join(series, "Season 01");
+		mkdirSync(season, { recursive: true });
+		writeFileSync(join(season, "SHOW.mkv"), "x");
+		writeFileSync(join(season, "SHOW.NFO"), "x");
+		writeFileSync(join(series, "TVSHOW.NFO"), "x");
+
+		const chain = await locateLocalNfoChain(join(season, "SHOW.mkv"), "tv_show", { caseInsensitive: true });
+
+		expect(chain.episodeDocument).toBe(join(season, "SHOW.NFO"));
+		expect(chain.seriesDocument).toBe(join(series, "TVSHOW.NFO"));
+
+		const strict = await locateLocalNfoChain(join(season, "SHOW.mkv"), "tv_show", { caseInsensitive: false });
+
+		expect(strict.episodeDocument).toBeUndefined();
+		expect(strict.seriesDocument).toBeUndefined();
 	});
 
 	test("retries a directory whose listing failed instead of caching it as empty", async () => {

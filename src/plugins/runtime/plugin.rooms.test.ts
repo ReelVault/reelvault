@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { PluginRoomMessage } from "@reelvault/sdk/plugin";
+import { DomainError } from "@/utils/domain.errors";
 import {
 	closePluginRooms,
 	createPluginRooms,
@@ -191,16 +192,21 @@ describe("plugin room lifecycle", () => {
 	});
 
 	test("the capability gate runs before every room operation", () => {
+		const denied = new DomainError("validation", "The plugin capability was not granted", {
+			code: "plugin.capability_not_granted",
+			params: { capability: "realtimeRooms" },
+		});
 		let refuse = false;
 		const { rooms, deliveries, gateCalls } = fixture(() => {
-			if (refuse) throw new Error("undeclared");
+			if (refuse) throw denied;
 		});
 		const room = rooms.open("watch-1");
 		refuse = true;
 
-		expect(() => room.addMember({ userId: "user-1" })).toThrow("undeclared");
-		expect(() => room.members()).toThrow("undeclared");
-		expect(() => room.send("play", null)).toThrow("undeclared");
+		const expected = expect.objectContaining({ category: "validation", code: "plugin.capability_not_granted" });
+		expect(() => room.addMember({ userId: "user-1" })).toThrow(expected);
+		expect(() => room.members()).toThrow(expected);
+		expect(() => room.send("play", null)).toThrow(expected);
 		expect(deliveries).toEqual([]);
 		expect(gateCalls()).toBe(4);
 	});

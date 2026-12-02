@@ -5,7 +5,7 @@ import { mediaRepository } from "@/repositories/media-files.repository";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
-import { deleteWithArtifacts } from "@/services/artifacts/delete-with-artifacts";
+import { deleteWithArtifacts } from "@/services/artifacts/delete-with-artifacts.operation";
 import { runBulkItems } from "@/services/catalog/catalog.utils";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { assertNoActiveStreamsForMediaFileIds } from "@/services/playback/active-streams.guard";

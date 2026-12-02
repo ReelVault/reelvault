@@ -51,6 +51,26 @@ const idsOf = async (q: string): Promise<string[]> => {
 	return page.data.map((row) => row.id);
 };
 
+describe("subtitlesRepository.findEmbeddedCandidates", () => {
+	test("returns embedded tracks in a stable stream order and resumes from the requested offset", async () => {
+		await db
+			.client()
+			.insert(schema.subtitles)
+			.values([
+				{ id: "track-y", mediaFileId: fileIds.alpha, language: "en", format: "subrip", type: "embedded", streamIndex: 5 },
+				{ id: "track-z", mediaFileId: fileIds.alpha, language: "en", format: "subrip", type: "embedded", streamIndex: 2 },
+				{ id: "track-w", mediaFileId: fileIds.alpha, language: "en", format: "subrip", type: "embedded", streamIndex: 9 },
+				{ id: "track-x", mediaFileId: fileIds.alpha, language: "en", format: "subrip", type: "embedded", streamIndex: 7 },
+			]);
+
+		const first = await subtitlesRepository.findEmbeddedCandidates(2, 0);
+		const second = await subtitlesRepository.findEmbeddedCandidates(2, 2);
+
+		expect(first.map((row) => row.id)).toEqual(["track-z", "track-y"]);
+		expect(second.map((row) => row.id)).toEqual(["track-x", "track-w"]);
+	});
+});
+
 describe("subtitlesRepository.findPage text query", () => {
 	test("matches the label case-insensitively", async () => {
 		expect(await idsOf("ENGLISH")).toEqual(["s1"]);

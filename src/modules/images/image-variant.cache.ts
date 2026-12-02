@@ -65,6 +65,19 @@ export function getCachedImageVariant(variantKey: string): CachedImageVariant | 
 	return variants.get(variantKey) ?? undefined;
 }
 
+/**
+ * Drops one descriptor after its cache file is deleted. The variant key is the
+ * cache file name; a later request finds no descriptor and rebuilds the variant.
+ */
+export function forgetImageVariant(variantKey: string): void {
+	variants.delete(variantKey);
+}
+
+/** Drops every descriptor; a later request re-derives each one from the file on disk. */
+export function clearImageVariantCache(): void {
+	variants.clear();
+}
+
 /** Drops every in-memory descriptor of one image after its row or file is removed. */
 export function invalidateImageVariants(imageId: string): void {
 	const prefix = `${imageId}_`;

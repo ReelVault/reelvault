@@ -1,4 +1,4 @@
-import type { NotificationCategory } from "./notification-categories";
+import type { NotificationCategory } from "./notification-categories.policy";
 import { summarizeCoalescedItems } from "./notification-coalescer.service";
 import type { CoalesceItem } from "./notification-coalescer.types";
 import type { DeliveryDecision } from "./notification-delivery.policy";

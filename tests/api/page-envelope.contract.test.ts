@@ -35,7 +35,6 @@ describe("page envelope contract", () => {
 
 			for (const envelope of envelopes) {
 				expect(envelope.totalPages).toBe(fixture.totalPages);
-				expect(typeof envelope.hasMore).toBe("boolean");
 				expect(envelope.hasMore).toBe(fixture.hasMore);
 			}
 		});

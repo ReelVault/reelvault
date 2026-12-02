@@ -1,6 +1,6 @@
 import type { EffectiveProfilePolicy } from "@reelvault/sdk/common";
 import type { PluginPolicyRuleInput } from "@reelvault/sdk/plugin";
-import { currentPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context";
+import { currentPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { resolveProfilePolicy, toEffectiveProfilePolicy } from "@/services/users/profile-policy.service";
 import { profilePolicyRuleRegistry, ruleFromPluginInput } from "@/services/users/profile-policy-rules.registry";
 import { DomainError } from "@/utils/domain.errors";

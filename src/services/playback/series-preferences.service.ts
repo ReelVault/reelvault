@@ -11,8 +11,8 @@ import { assertProfileId, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { invalidateProfileResponseBodies } from "@/utils/response-body.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
-import { effectiveEpisodeOrder, resolveEpisodeOrdering } from "./episode-order";
-import { resolveSpecialsPolicy } from "./specials-policy";
+import { effectiveEpisodeOrder, resolveEpisodeOrdering } from "./episode-order.resolver";
+import { resolveSpecialsPolicy } from "./specials.policy";
 
 export interface SeriesPreferencesRepo {
 	getSeriesSpecialsPolicies(input: { profileId: string }): Promise<Record<string, SpecialsPolicy>>;

@@ -12,11 +12,13 @@ import { removeTreeSync } from "@/utils/directory.utils";
 /**
  * Gives every test in the calling file its own migrated SQLite database and routes the
  * shared `databaseFactory` to it. Call once at the top level of a test file; the
- * returned `client` reads the current test's database for seeding and assertions, and
- * `sqlite` is the raw handle for the statements the query builder cannot express.
+ * returned `client` reads the current test's database for seeding and assertions,
+ * `db` is the same connection with the relation graph for `db.query.*` traversals,
+ * and `sqlite` is the raw handle for the statements the query builder cannot express.
  */
 export function useTestDatabase(): {
 	client: () => ReturnType<DatabaseFactory["getClient"]>;
+	db: () => DatabaseFactory["db"];
 	sqlite: () => DatabaseFactory["sqlite"];
 } {
 	let factory: DatabaseFactory | undefined;
@@ -51,5 +53,5 @@ export function useTestDatabase(): {
 		removeTreeSync(tempDir);
 	});
 
-	return { client: () => current().getClient(), sqlite: () => current().sqlite };
+	return { client: () => current().getClient(), db: () => current().db, sqlite: () => current().sqlite };
 }

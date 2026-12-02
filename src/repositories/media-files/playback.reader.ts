@@ -185,17 +185,6 @@ function auditRows<TSelection extends Record<string, SQLiteColumn | SQL>>(select
 		.innerJoin(schema.metadata, eq(schema.mediaFiles.metadataId, schema.metadata.id));
 }
 
-export async function findAuditRow(mediaFileId: string) {
-	const [row] = await auditRows(mediaFileAuditProjection)
-		.innerJoin(schema.libraries, eq(schema.mediaFiles.libraryId, schema.libraries.id))
-		.leftJoin(schema.episodes, eq(schema.mediaFiles.episodeId, schema.episodes.id))
-		.leftJoin(schema.seasons, eq(schema.episodes.seasonId, schema.seasons.id))
-		.where(eq(schema.mediaFiles.id, mediaFileId))
-		.limit(1);
-
-	return row;
-}
-
 /** The catalog fingerprint used to decide whether a full audit has work to do. */
 export interface CatalogAuditRevision {
 	fileCount: number;

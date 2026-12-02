@@ -78,5 +78,13 @@ describe("http.utils", () => {
 			expect(matchesIfNoneMatch(null, '"abc"')).toBe(false);
 			expect(matchesIfNoneMatch('"other"', '"abc"')).toBe(false);
 		});
+
+		it("weak-compares a strong validator against a weak ETag and inside a list", () => {
+			expect(matchesIfNoneMatch('"abc"', 'W/"abc"')).toBe(true);
+			expect(matchesIfNoneMatch('"stale", W/"abc"', '"abc"')).toBe(true);
+			expect(matchesIfNoneMatch('"stale", "abc"', 'W/"abc"')).toBe(true);
+			expect(matchesIfNoneMatch('W/"other"', 'W/"abc"')).toBe(false);
+			expect(matchesIfNoneMatch("*", 'W/"abc"')).toBe(true);
+		});
 	});
 });

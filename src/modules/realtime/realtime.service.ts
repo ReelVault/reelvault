@@ -346,6 +346,11 @@ export class RealtimeService {
 		const scopes = new Set<RealtimeScope>(["global", `user:${connection.userId}`]);
 		if (connection.profileId) scopes.add(`profile:${connection.profileId}`);
 		if (connection.sessionId) scopes.add(`session:${connection.sessionId}`);
+		// `sendToSession` fans out to playback-session subscribers too, so a replay
+		// that only knew the auth session silently dropped those events.
+		for (const playbackSessionId of this.registry.getPlaybackSessionIds(connection.connectionId)) {
+			scopes.add(`session:${playbackSessionId}`);
+		}
 		if (connection.isAdmin) scopes.add("admin");
 
 		return scopes;

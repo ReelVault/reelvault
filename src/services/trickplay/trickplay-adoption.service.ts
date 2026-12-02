@@ -16,7 +16,7 @@ import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.serv
 import { DomainError } from "@/utils/domain.errors";
 import { getFileStats, writeFileIfChanged } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
-import { normalizePath } from "@/utils/path.utils";
+import { isSubpath, normalizePath, resolveConfinedRealPath } from "@/utils/path.utils";
 import { suppressWatcherPath } from "@/utils/watcher-write-suppression.utils";
 
 export interface TrickplayAdoptionParams {
@@ -46,10 +46,33 @@ function manifestMatches(manifest: TrickplayManifest, params: TrickplayAdoptionP
 	return manifest.frames > 0 && manifest.sprites > 0 && manifest.artifacts.length > 0;
 }
 
-async function manifestBlobsExist(manifest: TrickplayManifest): Promise<boolean> {
+/**
+ * The manifest travels with the blobs and is untrusted: every key must stay in
+ * the directory it was read from, even after a symlink is followed.
+ */
+async function resolveConfinedArtifactPaths(manifest: TrickplayManifest, directory: string): Promise<string[] | undefined> {
+	const paths: string[] = [];
+	for (const artifact of manifest.artifacts) {
+		let artifactPath: string;
+		try {
+			artifactPath = resolveArtifactPath(artifact.storageKey);
+		} catch (error) {
+			if (error instanceof DomainError && error.code === "artifact.invalid_storage_key") return undefined;
+			throw error;
+		}
+		if (!isSubpath(artifactPath, directory)) return undefined;
+		const real = await resolveConfinedRealPath(artifactPath, [directory]);
+		if (real.status !== "confined") return undefined;
+		paths.push(real.path);
+	}
+
+	return paths;
+}
+
+async function manifestBlobsExist(paths: readonly string[]): Promise<boolean> {
 	const checks = await Promise.all(
-		manifest.artifacts.map(async (artifact) => {
-			const stats = await getFileStats(resolveArtifactPath(artifact.storageKey));
+		paths.map(async (artifactPath) => {
+			const stats = await getFileStats(artifactPath);
 			return stats?.isFile() === true && stats.size > 0;
 		}),
 	);
@@ -88,7 +111,9 @@ export async function adoptTrickplayPreviews(params: TrickplayAdoptionParams): P
 		const manifestFile = file(join(directory, TRICKPLAY_MANIFEST_FILE));
 		if (!(await manifestFile.exists())) continue;
 		const manifest = parseTrickplayManifest(await manifestFile.text());
-		if (!(manifest && manifestMatches(manifest, params) && (await manifestBlobsExist(manifest)))) continue;
+		if (!(manifest && manifestMatches(manifest, params))) continue;
+		const artifactPaths = await resolveConfinedArtifactPaths(manifest, directory);
+		if (!(artifactPaths && (await manifestBlobsExist(artifactPaths)))) continue;
 
 		const specs = manifest.artifacts.map((artifact) => ({
 			id: artifact.id,
@@ -100,9 +125,10 @@ export async function adoptTrickplayPreviews(params: TrickplayAdoptionParams): P
 		try {
 			// awaits: sequential — the budget gate runs before rows are registered
 			await assertAdoptionBudget(specs);
-			await mediaArtifactsService.adoptStored(CORE_ARTIFACTS_OWNER, specs);
+			await mediaArtifactsService.adoptStored(CORE_ARTIFACTS_OWNER, specs, { allowedRoots: [directory] });
 		} catch (error) {
-			if (error instanceof DomainError && error.code === "artifact.file_missing") continue;
+			if (error instanceof DomainError && (error.code === "artifact.file_missing" || error.code === "artifact.invalid_storage_key"))
+				continue;
 			if (isStorageBudgetError(error)) continue;
 			throw error;
 		}

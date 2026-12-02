@@ -10,7 +10,8 @@ import {
 	assertNoActiveStreams,
 	assertRollbackPreconditions,
 } from "./preconditions.guard";
-import { installedVersion, type UpdateInstallState, type UpdateProgressAction } from "./shared.types";
+import type { UpdateInstallState, UpdateProgressAction } from "./shared.types";
+import { installedVersion } from "./shared.utils";
 
 /** What the admin is asked to confirm; every field also binds the single-use token to this state. */
 export interface UpdateActionPlan {

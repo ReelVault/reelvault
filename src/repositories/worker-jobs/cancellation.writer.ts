@@ -7,15 +7,8 @@ import { workerOperationRepository } from "@/repositories/worker-operation.repos
 import { toMap, unique } from "@/utils/array.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { isNullish } from "@/utils/type.utils";
-import {
-	ACTIVE_JOB_STATUSES,
-	applyOperationCounts,
-	items,
-	RELEASE_CLAIM,
-	runningJobWhere,
-	toOperationCounts,
-	type WorkerItem,
-} from "./shared.types";
+import type { WorkerItem } from "./shared.types";
+import { ACTIVE_JOB_STATUSES, applyOperationCounts, items, RELEASE_CLAIM, runningJobWhere, toOperationCounts } from "./shared.utils";
 
 export async function cancelPending(id: string, tx?: DatabaseTransaction): Promise<boolean> {
 	// Without a caller's transaction, the item, its operation counter and its dependents change together or not at all.

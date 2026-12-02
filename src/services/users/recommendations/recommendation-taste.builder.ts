@@ -183,8 +183,3 @@ export function closestSeed(
 
 	return best;
 }
-
-/** Closest single seed similarity: a candidate can qualify by mirroring one loved title. */
-export function maximumSeedSimilarity(candidate: RecommendationItemVector, seedVectors: readonly RecommendationSeedVector[]): number {
-	return closestSeed(candidate, seedVectors)?.similarity ?? 0;
-}

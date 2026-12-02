@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { Database } from "bun:sqlite";
+import { describe, expect, spyOn, test } from "bun:test";
+import { eq, like } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
@@ -218,5 +219,43 @@ describe("admin audit activity", () => {
 
 		const remaining = await client.select({ resourceType: schema.adminAuditLogs.resourceType }).from(schema.adminAuditLogs);
 		expect(remaining).toEqual([{ resourceType: "user" }]);
+	});
+
+	test("prunes old audit rows in bounded batches", async () => {
+		const repository = new AdminAuditRepository();
+		for (let index = 0; index < 5; index++) await repository.insert({ action: "create", resourceType: `resource-${index}` });
+		await repository.insert({ action: "update", resourceType: "recent" });
+
+		const now = Date.now();
+		const client = databaseFactory.getClient();
+		await client
+			.update(schema.adminAuditLogs)
+			.set({ createdAt: new Date(now - 10 * 86_400_000) })
+			.where(like(schema.adminAuditLogs.resourceType, "resource-%"));
+		await client
+			.update(schema.adminAuditLogs)
+			.set({ createdAt: new Date(now) })
+			.where(eq(schema.adminAuditLogs.resourceType, "recent"));
+
+		// The DELETE count is the invariant: five old rows at two per statement
+		// need three bounded statements, not one unbounded write.
+		const originalQuery = Database.prototype.query;
+		let deleteStatements = 0;
+		const querySpy = spyOn(Database.prototype, "query").mockImplementation(function (this: Database, sql: string) {
+			if (sql.includes('delete from "admin_audit_logs"')) deleteStatements++;
+
+			return originalQuery.call(this, sql);
+		} as typeof originalQuery);
+		let deleted = 0;
+		try {
+			deleted = await repository.pruneOlderThan(new Date(now - 86_400_000), 2);
+		} finally {
+			querySpy.mockRestore();
+		}
+
+		expect(deleted).toBe(5);
+		expect(deleteStatements).toBe(3);
+		const remaining = await client.select({ resourceType: schema.adminAuditLogs.resourceType }).from(schema.adminAuditLogs);
+		expect(remaining).toEqual([{ resourceType: "recent" }]);
 	});
 });

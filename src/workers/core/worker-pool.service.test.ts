@@ -4,10 +4,14 @@ import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { type WorkerItem, workerJobRepository } from "@/repositories/worker.repository";
 import { DomainError } from "@/utils/domain.errors";
+import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { withTopLevelTransactionCount } from "../../../tests/helpers/transaction-count.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
+import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../tests/helpers/worker-runtime.helper";
+import { setWorkerRuntime } from "./worker.runtime";
 import { WorkerExecutionPoolService } from "./worker-pool.service";
+import { WorkerWatchdogService } from "./worker-watchdog.service";
 
 // Jobs, schedule stats and admin notifications run against the migrated test database. Every job goes
 // through the real claim, so the pool gets the runner, claim token and attempt count a production run gets.
@@ -20,6 +24,7 @@ const TIMEOUT_MESSAGE = "Execution timed out after 5ms";
 const BACKOFF_DELAY_MS = 5000;
 
 let pool: WorkerExecutionPoolService;
+const activeStubs: MethodStub[] = [];
 
 beforeEach(() => {
 	pool = new WorkerExecutionPoolService();
@@ -28,6 +33,8 @@ beforeEach(() => {
 
 afterEach(async () => {
 	await pool.drain();
+	for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
+	restoreWorkerRuntime();
 	setSystemTime();
 });
 
@@ -58,11 +65,8 @@ async function insertPendingJob(maxAttempts: number, workerId = WORKER_ID, jobId
 }
 
 /** Claims the pending job the way the poller does, so the pool receives the row a production run would. */
-async function claimJob(workerId = WORKER_ID): Promise<WorkerItem> {
-	const [item] = await workerJobRepository.claimNextBatch(
-		{ workerId, runnerId: RUNNER_ID, concurrency: 1, timeoutMs: 60_000, now: new Date() },
-		1,
-	);
+async function claimJob(workerId = WORKER_ID, timeoutMs = 60_000): Promise<WorkerItem> {
+	const [item] = await workerJobRepository.claimNextBatch({ workerId, runnerId: RUNNER_ID, concurrency: 1, timeoutMs, now: new Date() }, 1);
 	if (!item) throw new Error("Expected the pending job to be claimed");
 
 	return item;
@@ -363,6 +367,73 @@ describe("worker execution pool: aborts and timeouts", () => {
 			expect(await jobRow()).toMatchObject({ status: "failed" });
 		} finally {
 			release();
+			await shortGracePool.drain();
+		}
+	});
+});
+
+describe("worker execution pool: force-release finalization", () => {
+	test("keeps a force-released timed-out job out of recovery until its finalize write lands", async () => {
+		const jobId = "job-finalize-race";
+		await insertPendingJob(3, WORKER_ID, jobId);
+		const shortGracePool = new WorkerExecutionPoolService(30);
+		shortGracePool.setRunnerId(RUNNER_ID);
+		// The watchdog reads the pool the release is happening in.
+		setWorkerRuntime(
+			createMockWorkerRuntime({
+				pool: {
+					get totalRunningCount() {
+						return shortGracePool.totalRunningCount;
+					},
+					getActiveJobIds: () => shortGracePool.getActiveJobIds(),
+				},
+			}),
+		);
+
+		const realFail = workerJobRepository.fail.bind(workerJobRepository);
+		let failEntered = false;
+		let releaseFail!: () => void;
+		const failGate = new Promise<void>((resolve) => {
+			releaseFail = resolve;
+		});
+		activeStubs.push(
+			stubMethod(workerJobRepository, "fail", async (...args: Parameters<typeof realFail>) => {
+				failEntered = true;
+				await failGate;
+
+				return await realFail(...args);
+			}),
+		);
+
+		let releaseHandler!: () => void;
+		const handlerGate = new Promise<void>((resolve) => {
+			releaseHandler = resolve;
+		});
+		try {
+			shortGracePool.start(
+				makeDefinition(async () => {
+					await handlerGate; // deliberately ignores the abort signal
+					return { ok: true };
+				}, 5),
+				// The lease expires with the timeout, exactly as it does in production.
+				await claimJob(WORKER_ID, 5),
+			);
+			// The grace timer released the slot; the forced finalize is now blocked at its write.
+			await waitFor(() => failEntered);
+
+			// The lease is stored in whole seconds: move the clock past it before the sweep.
+			setSystemTime(new Date(Date.now() + 2_000));
+			// The row is still `running` with an expired lease: recovery must not claim it.
+			const watchdog = new WorkerWatchdogService();
+			watchdog.setRunnerId(RUNNER_ID);
+			expect(await watchdog.recoverOrphaned()).toBe(0);
+
+			releaseFail();
+			await waitFor(async () => (await jobRow(jobId))?.status === "failed");
+			expect(await jobRow(jobId)).toMatchObject({ status: "failed", error: "Execution timed out and did not stop after the grace period" });
+		} finally {
+			releaseFail();
+			releaseHandler();
 			await shortGracePool.drain();
 		}
 	});

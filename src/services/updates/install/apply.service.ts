@@ -9,7 +9,8 @@ import { removeTreeSync } from "@/utils/directory.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { safeParseJson } from "@/utils/json.utils";
 import { isRecord } from "@/utils/type.utils";
-import { assertNotCancelled, publishJobProgress, setJob, type UpdateInstallState } from "./shared.types";
+import type { UpdateInstallState } from "./shared.types";
+import { assertNotCancelled, publishJobProgress, setJob } from "./shared.utils";
 
 const MAX_UNCOMPRESSED_BYTES = 2 * GIB;
 /** Server archives include a bundled runtime and FFmpeg; extraction may legitimately take much longer. */

@@ -17,6 +17,7 @@ import {
 	complete,
 	fail,
 	recoverOrphanedRunning,
+	releaseClaimed,
 	requeueRunning,
 	retry,
 	updateProgress,
@@ -95,6 +96,7 @@ class WorkerJobRepository {
 		this.oldestPendingCache.clear();
 	}
 	readonly recoverOrphanedRunning = recoverOrphanedRunning;
+	readonly releaseClaimed = releaseClaimed;
 	readonly trim = trim;
 	readonly trimMany = trimMany;
 	readonly purgeTerminalJobs = purgeTerminalJobs;

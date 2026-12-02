@@ -19,7 +19,7 @@ import {
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
-import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { BinaryResponseSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { JobIdParams, MetadataIdParams } from "@/api/schemas/route-params.schema";
 import { assertRouteMediaAccess, requireProfileId } from "@/api/utils/access-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
@@ -87,7 +87,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 		{
 			rateLimit: routeLimit("downloads-bulk", 30),
 			body: BulkDownloadsBodySchema,
-			response: { ...ROUTE_ERRORS.AUTH, 429: "error.response", 200: BulkDownloadsResponseSchema },
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 429: "error.response", 200: BulkDownloadsResponseSchema },
 			detail: {
 				description:
 					"Cancel, retry or delete up to 50 of the calling profile's downloads in one bounded request. Each job reports its own outcome; the per-job routes remain available.",
@@ -102,7 +102,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 			rateLimit: routeLimit("downloads-smart-plan", 30),
 			params: MetadataIdParams,
 			query: SmartDownloadLimitQuerySchema,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: SmartDownloadPlanSchema },
+			response: { ...ROUTE_ERRORS.FORBIDDEN_NOT_FOUND, 200: SmartDownloadPlanSchema },
 			detail: {
 				description: "Preview a series' smart-download queue from its first unwatched episode, with downloaded/total progress.",
 			},
@@ -126,12 +126,18 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 	)
 	.get(
 		"/:jobId/status",
-		async ({ params, profile, user }) =>
-			await downloadsService.getJobViewForProfile(params.jobId, requireProfileId(profile), getPermissions(user)),
+		async ({ params, profile, user }) => {
+			const view = await downloadsService.getJobViewForProfile(params.jobId, requireProfileId(profile), getPermissions(user));
+
+			// Elysia serializes a top-level null as an empty body; the poll contract is JSON null.
+			return Response.json(view);
+		},
 		{
 			params: JobIdParams,
-			response: { 200: t.Nullable(DownloadJobSchema), 404: "error.response" },
-			detail: { description: "Status of a single download job owned by the calling profile." },
+			response: { ...ROUTE_ERRORS.AUTH, 200: t.Nullable(DownloadJobSchema) },
+			detail: {
+				description: "Poll a single download job owned by the calling profile. A missing or not-owned job answers 200 with `null`.",
+			},
 		},
 	)
 	.put(
@@ -167,12 +173,13 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 		},
 		{
 			params: JobIdParams,
+			response: { ...ROUTE_ERRORS.FORBIDDEN_NOT_FOUND, ...BinaryResponseSchema },
 			detail: { description: "Download the finished MP4 file (completed jobs only)." },
 		},
 	)
 	.post("/:jobId/cancel", async ({ params, profile }) => await downloadsService.cancelForProfile(params.jobId, requireProfileId(profile)), {
 		params: JobIdParams,
-		response: { 200: SuccessResponseSchema, 404: "error.response", 409: "error.response" },
+		response: { ...ROUTE_ERRORS.AUTH, 404: "error.response", 409: "error.response", 200: SuccessResponseSchema },
 		detail: { description: "Cancel a pending or running download; its partial file is removed." },
 	})
 	.post(
@@ -186,12 +193,12 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 		{
 			rateLimit: routeLimit("downloads-retry", 10),
 			params: JobIdParams,
-			response: { 200: DownloadJobSchema, 404: "error.response", 409: "error.response" },
+			response: { ...ROUTE_ERRORS.FORBIDDEN_CONFLICT, 200: DownloadJobSchema },
 			detail: { description: "Queue a new download of the same file and quality after a failed or cancelled one." },
 		},
 	)
 	.delete("/:jobId", async ({ params, profile }) => await downloadsService.deleteForProfile(params.jobId, requireProfileId(profile)), {
 		params: JobIdParams,
-		response: { 200: SuccessResponseSchema, 404: "error.response" },
+		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: SuccessResponseSchema },
 		detail: { description: "Delete a download (and its file) owned by the calling profile." },
 	});

@@ -36,8 +36,10 @@ import {
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { resolutionBucketExpression } from "@/repositories/media-files/filters.utils";
+import { DomainError } from "@/utils/domain.errors";
 import { ftsMatchQuery } from "@/utils/media-match/fts-query.utils";
-import { REVIEW_MATCH_SCORE } from "@/utils/media-match/score.constants";
+import { REVIEW_MATCH_SCORE } from "@/utils/media-match/score.matcher";
+import { parseDateRangeBound } from "@/utils/time.utils";
 import { coerceBoolean, isFiniteNumber } from "@/utils/type.utils";
 
 type MetadataRelationFilter = "library" | "company" | "genre" | "keyword" | "collection" | "cast" | "crew" | "file";
@@ -70,12 +72,14 @@ function buildTitleSearchFilter(term: string): SQL {
 }
 
 /**
- * Catalog `q`: the same FTS5 prefix matcher global search uses, plus an exact
- * id lookup. FTS5 virtual tables cannot be expressed by drizzle-kit, so the
- * virtual table name and its tokenized column stay literal here; the real
- * table's columns are interpolated from `schema`.
+ * `q` for every resource that searches titles: the same FTS5 prefix matcher
+ * global search uses, plus an exact id lookup. FTS5 virtual tables cannot be
+ * expressed by drizzle-kit, so the virtual table name and its tokenized column
+ * stay literal here; the real table's columns are interpolated from `schema`.
+ * Callers scope the candidate set to their own rows; `undefined` means the
+ * term has no usable token and the caller decides what an empty term means.
  */
-function buildQFilter(term: string): SQL | undefined {
+export function buildQFilter(term: string): SQL | undefined {
 	const searchTerm = term.trim();
 	if (!searchTerm) return undefined;
 
@@ -95,15 +99,24 @@ function buildDecadeFilter(decade: number): SQL | undefined {
 	return and(gte(schema.metadata.releaseDate, `${decade}-01-01`), lte(schema.metadata.releaseDate, `${decade + 9}-12-31`));
 }
 
-function parseISODate(value: string): Date | undefined {
-	const date = new Date(value);
+/**
+ * One date bound from a list filter. A `YYYY-MM-DD` value spans the whole UTC
+ * day, so `addedTo=2024-01-31` includes that day; a full timestamp stays exact
+ * (see `parseDateRangeBound`). The shared parser reports an unparsable value as
+ * an invalid `Date`, which is rejected here with the stable validation code
+ * instead of silently dropping the filter.
+ */
+function parseTimestampBound(value: string, bound: "from" | "to", field: string): Date {
+	const date = parseDateRangeBound(value, bound);
+	if (Number.isNaN(date.getTime())) {
+		throw new DomainError("validation", `Invalid date for ${field}`, { code: "validation.invalid_date", params: { field } });
+	}
 
-	return Number.isNaN(date.getTime()) ? undefined : date;
+	return date;
 }
 
-function buildTimestampBound(column: SQLiteColumn, value: string, bound: "from" | "to"): SQL | undefined {
-	const date = parseISODate(value);
-	if (!date) return undefined;
+function buildTimestampBound(column: SQLiteColumn, value: string, bound: "from" | "to", field: string): SQL {
+	const date = parseTimestampBound(value, bound, field);
 
 	return bound === "from" ? gte(column, date) : lte(column, date);
 }
@@ -348,9 +361,9 @@ function buildWatchlistFilter(filter: ProfileScopedBooleanFilter): SQL {
 }
 
 /** History window for the viewer profile, joined through the watched file. */
-function buildLastWatchedFilter(filter: ProfileScopedDateFilter, bound: "from" | "to"): SQL | undefined {
-	const date = parseISODate(filter.date);
-	if (!date) return undefined;
+function buildLastWatchedFilter(filter: ProfileScopedDateFilter, bound: "from" | "to"): SQL {
+	const field = bound === "from" ? "lastWatchedFrom" : "lastWatchedTo";
+	const date = parseTimestampBound(filter.date, bound, field);
 
 	const condition = bound === "from" ? gte(schema.watchedHistory.watchedAt, date) : lte(schema.watchedHistory.watchedAt, date);
 
@@ -411,22 +424,6 @@ function buildRatingBound(bound: "from" | "to", value: number): SQL | undefined 
 	return bound === "from" ? filterGte(schema.metadata.ratingValue, value) : filterLte(schema.metadata.ratingValue, value);
 }
 
-/** Latest history timestamp for a title; profile-scoped when the viewer is known. */
-export function lastWatchedAtSql(profileId?: string): SQL {
-	const conditions = [eq(schema.mediaFiles.metadataId, schema.metadata.id)];
-	if (profileId) conditions.push(eq(schema.watchedHistory.profileId, profileId));
-
-	return sql`(SELECT MAX(${schema.watchedHistory.watchedAt})
-		FROM ${schema.watchedHistory}
-		INNER JOIN ${schema.mediaFiles} ON ${schema.mediaFiles.id} = ${schema.watchedHistory.mediaFileId}
-		WHERE ${sql.join(conditions, sql` AND `)})`;
-}
-
-/** Longest linked file, matching the runtime filter's "any linked file" rule. */
-export function runtimeSql(): SQL {
-	return sql`(SELECT MAX(${schema.mediaFiles.duration}) FROM ${schema.mediaFiles} WHERE ${schema.mediaFiles.metadataId} = ${schema.metadata.id})`;
-}
-
 function buildLowConfidenceFilter(lowConfidence: boolean | string): SQL | undefined {
 	const enabled = coerceBoolean(lowConfidence);
 	if (!enabled) return undefined;
@@ -478,7 +475,7 @@ export type MetadataRepositoryFilters = Omit<
 	lastWatchedFrom?: ProfileScopedDateFilter | undefined;
 	lastWatchedTo?: ProfileScopedDateFilter | undefined;
 	genreIds?: string | RepositoryGenreFilter | undefined;
-	/** Viewer profile resolved by the service; used only for profile-scoped ordering. */
+	/** Viewer profile resolved by the service; used only for profile-scoped filters. */
 	viewerProfileId?: string | undefined;
 	contentRatingPolicy?: ContentRatingPolicyFilter | undefined;
 };
@@ -499,6 +496,11 @@ export function buildContentRatingPolicyFilter(value: ContentRatingPolicyFilter)
 	return anyOf(allowed, isNull(schema.metadata.contentRating), eq(rating, ""));
 }
 
+/**
+ * The public metadata sorts the repository serves. `lastWatchedAt` is
+ * profile-scoped, so no global index can seek it; the SDK schema omits it and
+ * query validation refuses the value.
+ */
 export const metadataQueryMap: QueryMap<MetadataRepositoryFilters, MetadataSorting> = {
 	filters: {
 		title: (value: string) => buildTitleSearchFilter(value),
@@ -510,8 +512,8 @@ export const metadataQueryMap: QueryMap<MetadataRepositoryFilters, MetadataSorti
 		decade: (value: number) => buildDecadeFilter(value),
 		releaseDateFrom: (value: string) => filterGte(schema.metadata.releaseDate, value),
 		releaseDateTo: (value: string) => filterLte(schema.metadata.releaseDate, value),
-		addedFrom: (value: string) => buildTimestampBound(schema.metadata.latestMediaCreatedAt, value, "from"),
-		addedTo: (value: string) => buildTimestampBound(schema.metadata.latestMediaCreatedAt, value, "to"),
+		addedFrom: (value: string) => buildTimestampBound(schema.metadata.latestMediaCreatedAt, value, "from", "addedFrom"),
+		addedTo: (value: string) => buildTimestampBound(schema.metadata.latestMediaCreatedAt, value, "to", "addedTo"),
 		status: (value: string) => filterEquals(schema.metadata.status, value),
 		statuses: (value: string) => filterInArray(schema.metadata.status, parseCommaSeparated(value)),
 		hasMediaFiles: (value: boolean | string) => buildHasMediaFilesFilter(value),
@@ -567,10 +569,9 @@ export const metadataQueryMap: QueryMap<MetadataRepositoryFilters, MetadataSorti
 		recentlyAdded: schema.metadata.latestMediaCreatedAt,
 		addedAt: schema.metadata.latestMediaCreatedAt,
 		rating: schema.metadata.ratingValue,
-		runtime: runtimeSql(),
-		lastWatchedAt: lastWatchedAtSql(),
+		runtime: schema.metadata.runtimeSeconds,
 		collectionOrder: sql`(SELECT MIN(${schema.metadataCollections.sortOrder}) FROM ${schema.metadataCollections} WHERE ${schema.metadataCollections.metadataId} = ${schema.metadata.id})`,
-		castOrder: sql`(SELECT CASE WHEN MIN(${schema.metadataCast.sortOrder}) < 0 THEN 9999 ELSE MIN(${schema.metadataCast.sortOrder}) END FROM ${schema.metadataCast} WHERE ${schema.metadataCast.metadataId} = ${schema.metadata.id})`,
+		castOrder: schema.metadata.castOrder,
 	},
 	defaults: { sortBy: "title", sortOrder: "asc" },
 };

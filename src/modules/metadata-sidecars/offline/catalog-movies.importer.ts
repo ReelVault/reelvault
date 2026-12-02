@@ -1,9 +1,10 @@
 import type { Database } from "bun:sqlite";
-import { basename, dirname } from "node:path";
+import { basename, dirname, relative } from "node:path";
 import type { OfflineRebuildIssue } from "@/modules/metadata-sidecars/offline-rebuild.types";
 import { MOVIE_DOCUMENT_NAMES } from "@/modules/metadata-sidecars/saver/sidecar-path.policy";
+import { isIgnoredFixedPath } from "@/modules/scanner/disk/file.scanner";
 import { isVideoFile } from "@/utils/path.utils";
-import { CatalogImporter, type CollectImportDocumentsOptions, insertMetadataRow } from "./catalog-importer.utils";
+import { CatalogImporter, type CollectImportDocumentsOptions, insertMetadataRow } from "./catalog-importer.operation";
 import { type CatalogDirectoryNode, findDocumentsByNames, findMatchingFiles } from "./catalog-tree.walker";
 
 export class CatalogMoviesImporter extends CatalogImporter {
@@ -15,6 +16,8 @@ export class CatalogMoviesImporter extends CatalogImporter {
 		skipped: OfflineRebuildIssue[],
 	): CollectImportDocumentsOptions {
 		const documents = findDocumentsByNames(tree, root, MOVIE_DOCUMENT_NAMES);
+		const claimedVideoPaths = new Set<string>();
+		const isClaimableVideo = (path: string): boolean => isVideoFile(path) && !isIgnoredFixedPath(relative(root, path));
 
 		return {
 			documents,
@@ -37,7 +40,10 @@ export class CatalogMoviesImporter extends CatalogImporter {
 				// Only videos sitting NEXT TO the movie.nfo belong to this movie — a
 				// recursive scan would let one root-level sidecar claim every video in
 				// the subtree (episode folders included).
-				for (const videoPath of findMatchingFiles(tree, directory, (path) => isVideoFile(path), { recursive: false })) {
+				for (const videoPath of findMatchingFiles(tree, directory, isClaimableVideo, { recursive: false })) {
+					if (claimedVideoPaths.has(videoPath)) continue;
+
+					claimedVideoPaths.add(videoPath);
 					const id = crypto.randomUUID();
 					database.run(
 						"INSERT INTO media_files (id, library_id, metadata_id, movie_id, file_path, file_name, is_default, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",

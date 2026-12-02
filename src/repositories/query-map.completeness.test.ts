@@ -48,7 +48,12 @@ const maps = [
 	{
 		name: "watchlist",
 		check: () =>
-			checkQueryMapCompleteness({ filters: WatchlistFiltersSchema, sorting: WatchlistSortingSchema, queryMap: watchlistQueryMap }),
+			checkQueryMapCompleteness({
+				filters: WatchlistFiltersSchema,
+				sorting: WatchlistSortingSchema,
+				queryMap: watchlistQueryMap,
+				internalFilters: ["contentRatingPolicy"],
+			}),
 	},
 	{
 		name: "watched history",
@@ -57,6 +62,7 @@ const maps = [
 				filters: WatchedHistoryFiltersSchema,
 				sorting: WatchedHistorySortingSchema,
 				queryMap: watchedHistoryQueryMap,
+				internalFilters: ["contentRatingPolicy"],
 			}),
 	},
 	{

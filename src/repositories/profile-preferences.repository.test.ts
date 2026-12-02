@@ -140,6 +140,36 @@ describe("profilePreferencesRepository: series specials policies", () => {
 
 		expect(await createRepository().getSeriesSpecialsPolicies({ profileId: "p-invalid" })).toEqual({});
 	});
+
+	test("two concurrent policy writes keep both entries", async () => {
+		await seedProfile("p-race");
+		const repository = createRepository();
+
+		await Promise.all([
+			repository.setSeriesSpecialsPolicy({ profileId: "p-race", metadataId: "meta-1", policy: "hidden" }),
+			repository.setSeriesSpecialsPolicy({ profileId: "p-race", metadataId: "meta-2", policy: "seasonZero" }),
+		]);
+
+		expect(await repository.getSeriesSpecialsPolicies({ profileId: "p-race" })).toEqual({
+			"meta-1": "hidden",
+			"meta-2": "seasonZero",
+		});
+	});
+
+	test("two concurrent subtitle-delay writes keep both entries", async () => {
+		await seedProfile("p-delay-race");
+		const repository = createRepository();
+
+		await Promise.all([
+			repository.setSubtitleDelay({ profileId: "p-delay-race", scope: "file", id: "file-1", delayMs: 500 }),
+			repository.setSubtitleDelay({ profileId: "p-delay-race", scope: "file", id: "file-2", delayMs: -250 }),
+		]);
+
+		expect((await repository.getSubtitleDelays({ profileId: "p-delay-race" })).files).toEqual({
+			"file-1": 500,
+			"file-2": -250,
+		});
+	});
 });
 
 describe("profilePreferencesRepository: next up rules", () => {

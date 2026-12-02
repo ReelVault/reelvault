@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { type PluginRequestContext, runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context";
+import { type PluginRequestContext, runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { profilePolicyRuleRegistry } from "@/services/users/profile-policy-rules.registry";
 import { insertProfilePolicies, insertProfiles, insertUsers } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";

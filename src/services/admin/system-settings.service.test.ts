@@ -7,7 +7,7 @@ import { libraryWatcherService } from "@/services/libraries/watching/library-wat
 import { currentLogLevel, setLogLevel } from "@/utils/logger.utils";
 import { getCachedResponseBody, responseCacheKey, setCachedResponseBody } from "@/utils/response-body.cache";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { selectAdminAuditLogs } from "../../../tests/helpers/rows.fixture";
+import { insertUsers, selectAdminAuditLogs } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { systemSettingsService } from "./system-settings.service";
 
@@ -30,6 +30,45 @@ describe("systemSettingsService.updateSettings validation", () => {
 
 		expect(await systemSettingsRepository.list()).toEqual([]);
 		expect(systemSettingsStore.get("auth.enforceTwoFactor")).toBe(false);
+	});
+});
+
+describe("systemSettingsService two-factor mode validation", () => {
+	test("refuses the admins and all modes while no administrator has two-factor enabled", async () => {
+		await expect(systemSettingsService.updateSettings({ "auth.twoFactorMode": "admins" })).rejects.toMatchObject({
+			category: "validation",
+			code: "auth.two_factor_requires_admin",
+		});
+		await expect(systemSettingsService.updateSettings({ "auth.twoFactorMode": "all" })).rejects.toMatchObject({
+			category: "validation",
+			code: "auth.two_factor_requires_admin",
+		});
+
+		expect(await systemSettingsRepository.list()).toEqual([]);
+		expect(systemSettingsStore.get("auth.twoFactorMode")).toBe("off");
+	});
+
+	test("accepts off while no administrator has two-factor enabled", async () => {
+		await systemSettingsService.updateSettings({ "auth.twoFactorMode": "off" });
+
+		expect(await systemSettingsRepository.list()).toEqual([]);
+		expect(systemSettingsStore.get("auth.twoFactorMode")).toBe("off");
+	});
+
+	test("accepts the admins mode once an administrator has two-factor enabled", async () => {
+		await insertUsers(db.client(), {
+			id: "admin-1",
+			name: "Admin",
+			email: "admin@example.com",
+			emailVerified: true,
+			role: "admin",
+			twoFactorEnabled: true,
+		});
+
+		await systemSettingsService.updateSettings({ "auth.twoFactorMode": "admins" });
+
+		expect(await systemSettingsRepository.list()).toEqual([expect.objectContaining({ key: "auth.twoFactorMode", value: "admins" })]);
+		expect(systemSettingsStore.get("auth.twoFactorMode")).toBe("admins");
 	});
 });
 

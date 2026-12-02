@@ -1,5 +1,17 @@
 import { expect, test } from "bun:test";
+import { serverConfig } from "@/config/server/server.config";
 import { InMemoryRateLimiter } from "./in-memory.limiter";
+
+/** Runs `body` with a small bucket cap so the capacity path is reachable; restores the shared config afterwards. */
+function withMaxBuckets<T>(maxBuckets: number, body: () => T): T {
+	const original = serverConfig.api.rateLimit.maxBuckets;
+	serverConfig.api.rateLimit.maxBuckets = maxBuckets;
+	try {
+		return body();
+	} finally {
+		serverConfig.api.rateLimit.maxBuckets = original;
+	}
+}
 
 test("a bucket whose window is longer than the sweep interval survives a sweep", () => {
 	const limiter = new InMemoryRateLimiter();
@@ -31,4 +43,50 @@ test("InMemoryRateLimiter keeps buckets in LRU order and evicts the least recent
 	expect(limiter.peek("k2", 10, 4000)).toBeUndefined();
 	expect(limiter.peek("k1", 10, 4000)?.count).toBe(2);
 	expect(limiter.peek("k3", 10, 4000)?.count).toBe(1);
+});
+
+test("a full limiter keeps live buckets and counts new keys in one overflow bucket", () => {
+	withMaxBuckets(3, () => {
+		const limiter = new InMemoryRateLimiter();
+		const windowMs = 60_000;
+
+		limiter.consume("victim", 2, windowMs, 1000);
+		limiter.consume("other", 2, windowMs, 1000);
+
+		// The cap reserves one slot for the shared overflow bucket.
+		expect(limiter.consume("third", 2, 1000, 1000).allowed).toBe(true);
+		expect(limiter.consume("fourth", 2, 1000, 1000).allowed).toBe(true);
+		expect(limiter.consume("fifth", 2, 1000, 1000).allowed).toBe(false);
+
+		// Neither live bucket was evicted to make room for the overflow keys.
+		expect(limiter.peek("victim", 2, 1000)?.count).toBe(1);
+		expect(limiter.peek("other", 2, 1000)?.count).toBe(1);
+		expect(limiter.consume("victim", 2, windowMs, 1000).allowed).toBe(true);
+		expect(limiter.peek("victim", 2, 1000)?.count).toBe(2);
+
+		// Once the shared overflow window ends, a new key gets a fresh bucket.
+		expect(limiter.consume("fifth", 2, 1000, 2500).allowed).toBe(true);
+	});
+});
+
+test("expired buckets are dropped before the overflow bucket is used", () => {
+	withMaxBuckets(4, () => {
+		const limiter = new InMemoryRateLimiter();
+
+		limiter.consume("live", 5, 60_000, 1000);
+		limiter.consume("expired-a", 5, 1000, 1000);
+		limiter.consume("expired-b", 5, 1000, 1000);
+
+		// At the cap, the two expired buckets are swept, so "fresh" gets its own bucket.
+		expect(limiter.consume("fresh", 5, 60_000, 2000).allowed).toBe(true);
+		expect(limiter.peek("fresh", 5, 2000)?.count).toBe(1);
+		expect(limiter.peek("live", 5, 2000)?.count).toBe(1);
+
+		// The normal slots are full again, so a second unseen key shares the overflow bucket.
+		expect(limiter.consume("fresh-2", 5, 60_000, 2000).allowed).toBe(true);
+		expect(limiter.consume("fresh-3", 5, 60_000, 2000).allowed).toBe(true);
+		expect(limiter.peek("fresh-3", 5, 2000)).toBeUndefined();
+		expect(limiter.peek("fresh-2", 5, 2000)?.count).toBe(1);
+		expect(limiter.peek("live", 5, 2000)?.count).toBe(1);
+	});
 });

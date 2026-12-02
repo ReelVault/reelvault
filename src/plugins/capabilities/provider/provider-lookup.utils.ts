@@ -4,7 +4,7 @@ import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { createLogger } from "@/utils/logger.utils";
 import { rankCandidates } from "@/utils/media-match/ranking.utils";
-import type { ScoredCandidate } from "@/utils/media-match/score.constants";
+import type { ScoredCandidate } from "@/utils/media-match/score.matcher";
 import type { SafeExecuteContext } from "@/utils/safe-execute.utils";
 import { searchWithVariants } from "./query-variants.service";
 

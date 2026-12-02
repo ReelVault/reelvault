@@ -31,7 +31,8 @@ export interface LocalNfoLookupOptions {
 
 interface DirectoryNames {
 	readonly exact: Set<string>;
-	readonly folded: Set<string>;
+	/** Folded name to the directory entry as it is spelled on disk. */
+	readonly folded: Map<string, string>;
 }
 
 const DEFAULT_SERIES_LOOKUP_DEPTH = 3;
@@ -48,7 +49,7 @@ const directoryEntries = new MemoryCache<DirectoryNames>({
 	weigh: (names) => {
 		let bytes = 0;
 		for (const name of names.exact) bytes += name.length * 2;
-		for (const name of names.folded) bytes += name.length * 2;
+		for (const actual of names.folded.values()) bytes += actual.length * 2;
 
 		return bytes;
 	},
@@ -78,19 +79,28 @@ async function listDirectoryNames(directory: string): Promise<DirectoryNames | u
 	}
 	const listing: DirectoryNames = {
 		exact: new Set(names),
-		folded: new Set(names.map((name) => name.toLowerCase())),
+		folded: new Map(names.map((name) => [name.toLowerCase(), name])),
 	};
 	directoryEntries.set(directory, listing);
 
 	return listing;
 }
 
-async function hasDirectoryEntry(candidate: string, caseInsensitive: boolean): Promise<boolean> {
-	const names = await listDirectoryNames(dirname(candidate));
-	if (names === undefined) return await fileExists(candidate);
-
+/**
+ * Resolves a candidate path to the directory entry that actually exists. An
+ * exact match keeps the requested spelling; a case-insensitive match returns
+ * the on-disk name, so callers stat a real path on a case-sensitive filesystem.
+ */
+async function resolveDirectoryEntry(candidate: string, caseInsensitive: boolean): Promise<string | undefined> {
+	const directory = dirname(candidate);
+	const names = await listDirectoryNames(directory);
 	const name = basename(candidate);
-	return caseInsensitive ? names.folded.has(name.toLowerCase()) : names.exact.has(name);
+	if (names === undefined) return (await fileExists(candidate)) ? candidate : undefined;
+	if (names.exact.has(name)) return candidate;
+
+	const actual = caseInsensitive ? names.folded.get(name.toLowerCase()) : undefined;
+
+	return actual === undefined ? undefined : join(directory, actual);
 }
 
 /**
@@ -166,7 +176,8 @@ function boundLookupDepth(depth: number): number {
 
 async function firstExisting(candidates: string[], caseInsensitive: boolean): Promise<string | undefined> {
 	for (const candidate of candidates) {
-		if (await hasDirectoryEntry(candidate, caseInsensitive)) return candidate;
+		const resolved = await resolveDirectoryEntry(candidate, caseInsensitive);
+		if (resolved) return resolved;
 	}
 
 	return undefined;
@@ -182,8 +193,8 @@ async function findUpwards(
 	let directory = startDirectory;
 	for (let depth = 0; depth < maxDepth; depth++) {
 		for (const fileName of fileNames) {
-			const candidate = join(directory, fileName);
-			if (await hasDirectoryEntry(candidate, caseInsensitive)) return candidate;
+			const resolved = await resolveDirectoryEntry(join(directory, fileName), caseInsensitive);
+			if (resolved) return resolved;
 		}
 
 		const parent = dirname(directory);

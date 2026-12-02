@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { assertPluginHttpQuota, getPluginHttpQuotaUsage, guardedPluginFetch, isHostAllowed } from "./plugin.http";
+import { assertPluginHttpQuota, getPluginHttpQuotaUsage, guardedPluginFetch, isDeclaredHostAllowed, isHostAllowed } from "./plugin.http";
 
 describe("isHostAllowed", () => {
 	it("allows everything when the allowlist is empty", () => {
@@ -24,6 +24,53 @@ describe("isHostAllowed", () => {
 
 	it("is case-insensitive and trims entries", () => {
 		expect(isHostAllowed("API.TMDB.ORG", " api.tmdb.org , other.org ")).toBeTrue();
+	});
+});
+
+describe("isDeclaredHostAllowed", () => {
+	it("leaves the fetch unrestricted when the manifest declares no hosts", () => {
+		expect(isDeclaredHostAllowed(new URL("http://api.example.com:8080/x"), [])).toBeTrue();
+		expect(isDeclaredHostAllowed(new URL("https://api.example.com/x"), undefined)).toBeTrue();
+	});
+
+	it("requires the scheme an entry writes", () => {
+		const declared = ["https://api.example.com"];
+
+		expect(isDeclaredHostAllowed(new URL("https://api.example.com/x"), declared)).toBeTrue();
+		expect(isDeclaredHostAllowed(new URL("http://api.example.com/x"), declared)).toBeFalse();
+	});
+
+	it("requires the port an entry writes", () => {
+		const declared = ["api.example.com:8443"];
+
+		expect(isDeclaredHostAllowed(new URL("https://api.example.com:8443/x"), declared)).toBeTrue();
+		expect(isDeclaredHostAllowed(new URL("http://api.example.com:8443/x"), declared)).toBeTrue();
+		expect(isDeclaredHostAllowed(new URL("https://api.example.com/x"), declared)).toBeFalse();
+		expect(isDeclaredHostAllowed(new URL("https://api.example.com:9443/x"), declared)).toBeFalse();
+	});
+
+	it("treats an omitted scheme and port as any scheme and port", () => {
+		const declared = ["api.example.com"];
+
+		expect(isDeclaredHostAllowed(new URL("https://api.example.com/x"), declared)).toBeTrue();
+		expect(isDeclaredHostAllowed(new URL("http://api.example.com/x"), declared)).toBeTrue();
+		expect(isDeclaredHostAllowed(new URL("http://api.example.com:8080/x"), declared)).toBeTrue();
+	});
+
+	it("covers subdomains of a declared host but not sibling domains", () => {
+		const declared = ["https://themoviedb.org"];
+
+		expect(isDeclaredHostAllowed(new URL("https://themoviedb.org/x"), declared)).toBeTrue();
+		expect(isDeclaredHostAllowed(new URL("https://api.themoviedb.org/x"), declared)).toBeTrue();
+		expect(isDeclaredHostAllowed(new URL("https://notthemoviedb.org/x"), declared)).toBeFalse();
+	});
+
+	it("requires both the scheme and the port when an entry writes both", () => {
+		const declared = ["https://api.example.com:8443"];
+
+		expect(isDeclaredHostAllowed(new URL("https://api.example.com:8443/x"), declared)).toBeTrue();
+		expect(isDeclaredHostAllowed(new URL("http://api.example.com:8443/x"), declared)).toBeFalse();
+		expect(isDeclaredHostAllowed(new URL("https://api.example.com/x"), declared)).toBeFalse();
 	});
 });
 
@@ -133,6 +180,40 @@ describe("guardedPluginFetch", () => {
 
 		await guardedPluginFetch("http://1.1.1.1/media");
 		expect(calls).toEqual(["http://1.1.1.1/media"]);
+	});
+});
+
+describe("guardedPluginFetch declared host grants", () => {
+	it("allows a host whose manifest entry writes a scheme and refuses the other scheme", async () => {
+		const fetchStub = stubMethod(globalThis, "fetch", () => Promise.resolve(new Response("ok")));
+
+		try {
+			const response = await guardedPluginFetch("https://1.1.1.1/media", undefined, ["https://1.1.1.1"]);
+			expect(response.status).toBe(200);
+
+			await expect(guardedPluginFetch("http://1.1.1.1/media", undefined, ["https://1.1.1.1"])).rejects.toMatchObject({
+				category: "forbidden",
+				code: "plugin.http.host_not_declared",
+			});
+		} finally {
+			fetchStub.restore();
+		}
+	});
+
+	it("allows a host whose manifest entry writes a port and refuses the default port", async () => {
+		const fetchStub = stubMethod(globalThis, "fetch", () => Promise.resolve(new Response("ok")));
+
+		try {
+			const response = await guardedPluginFetch("https://1.1.1.1:8443/media", undefined, ["1.1.1.1:8443"]);
+			expect(response.status).toBe(200);
+
+			await expect(guardedPluginFetch("https://1.1.1.1/media", undefined, ["1.1.1.1:8443"])).rejects.toMatchObject({
+				category: "forbidden",
+				code: "plugin.http.host_not_declared",
+			});
+		} finally {
+			fetchStub.restore();
+		}
 	});
 });
 

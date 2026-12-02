@@ -9,10 +9,10 @@ import type { ContinueWatchingData } from "@/modules/streaming/streaming.types";
 import { computeProgressPercent } from "@/modules/streaming/utils/playback-position.utils";
 import { groupBy, toMap } from "@/utils/array.utils";
 import { clamp } from "@/utils/math.utils";
-import { orderEpisodes, resolveEpisodeOrdering } from "./episode-order";
+import { orderEpisodes, resolveEpisodeOrdering } from "./episode-order.resolver";
 import { isProgressCompleted, latestProgressByEpisode } from "./progress.utils";
 import { findMostRecentProgress, nextEpisodeAfter, selectPreferredMediaFile } from "./smart-play.resolver";
-import { nextUpEpisodes, resolveSpecialsPolicy } from "./specials-policy";
+import { nextUpEpisodes, resolveSpecialsPolicy } from "./specials.policy";
 
 /** SDK optional fields do not include `undefined`; callers pass parsed query values that may be absent. */
 export type LooseOptional<T> = { [K in keyof T]?: T[K] | undefined };

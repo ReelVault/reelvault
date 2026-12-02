@@ -32,6 +32,9 @@ export class PlaylistService {
 		try {
 			await runtime.waitForPlaylist(sessionId, undefined, signal);
 		} catch (error) {
+			// A client that disconnected mid-wait is not a server failure: rethrow
+			// the abort so the HTTP layer answers 499 instead of logging a 500.
+			if (signal?.aborted || signal?.reason === error) throw error;
 			if (error instanceof DomainError) throw error;
 
 			throw new DomainError("internal", errorMessage(error), { cause: error, code: "stream.playlist_unavailable" });

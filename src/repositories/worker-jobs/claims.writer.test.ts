@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { cancelRunningWithSchedule, complete, type ScheduleFold } from "./claims.writer";
+import { cancelRunningWithSchedule, complete, type ScheduleFold, updateProgress } from "./claims.writer";
 
 const { sqlite } = useTestDatabase();
 
@@ -49,6 +49,40 @@ function operationCounters(): OperationCounters {
 		)
 		.get() as OperationCounters;
 }
+
+function jobProgressPercent(id: string): number | null {
+	const row = sqlite().query("SELECT progress_percent AS progress FROM worker_jobs WHERE id = ?").get(id) as {
+		progress: number | null;
+	} | null;
+
+	return row?.progress ?? null;
+}
+
+function operationProgressPercent(): number | null {
+	const row = sqlite().query("SELECT progress_percent AS progress FROM worker_operations WHERE id = 'op-1'").get() as {
+		progress: number | null;
+	} | null;
+
+	return row?.progress ?? null;
+}
+
+describe("progress writes", () => {
+	test("a stale claim token writes neither the job nor the operation progress", async () => {
+		seedOperation(2);
+		seedRunningJobs(2);
+		sqlite().run("UPDATE worker_operations SET progress_percent = 40 WHERE id = 'op-1'");
+
+		await updateProgress("job-0", 90, "stale-token", "op-1");
+
+		expect(jobProgressPercent("job-0")).toBeNull();
+		expect(operationProgressPercent()).toBe(40);
+
+		await updateProgress("job-0", 75, "token-0", "op-1");
+
+		expect(jobProgressPercent("job-0")).toBe(75);
+		expect(operationProgressPercent()).toBe(75);
+	});
+});
 
 describe("terminal job writes", () => {
 	test("keeps exact operation counters across 100 completions of one operation", async () => {

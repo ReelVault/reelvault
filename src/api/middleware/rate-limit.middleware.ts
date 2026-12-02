@@ -12,6 +12,21 @@ import { isRecord } from "@/utils/type.utils";
 const rateLimiter = new InMemoryRateLimiter();
 
 /**
+ * A route parameter may become a bucket segment only when it is a bounded,
+ * safe identifier. Anything else shares one constant bucket: appending an
+ * arbitrary value let a caller mint unlimited buckets and push live login/2FA
+ * counters out of the limiter at its cap.
+ */
+const SAFE_PER_PARAM_PATTERN = /^[A-Za-z0-9_.:-]{1,64}$/;
+const UNSAFE_PER_PARAM_SEGMENT = "~invalid";
+
+function perParamBucketSegment(value: unknown): string {
+	if (typeof value === "string" && SAFE_PER_PARAM_PATTERN.test(value)) return value;
+
+	return UNSAFE_PER_PARAM_SEGMENT;
+}
+
+/**
  * The rate-limit budget of a route: the bucket name, the request count and the
  * window they count in.
  *
@@ -108,9 +123,10 @@ export const rateLimitMiddleware = new Elysia({ name: "RateLimitMiddleware" })
 				// "anonymous" bucket — five bad logins must not lock out the world).
 				const identity = profileId ?? userId ?? `ip:${getClientIp(request, server)}`;
 				// `perParam` gives every value of a route parameter (e.g. a plugin id) its own bucket,
-				// so one chatty plugin cannot exhaust the budget of all the others.
-				const scoped = options.perParam ? params?.[options.perParam] : undefined;
-				const key = `${options.name}${typeof scoped === "string" ? `:${scoped}` : ""}:${identity}`;
+				// so one chatty plugin cannot exhaust the budget of all the others. Values that fail
+				// the bounded safe-id shape share one bucket instead of minting a new one.
+				const scoped = options.perParam ? perParamBucketSegment(params?.[options.perParam]) : "";
+				const key = `${options.name}${scoped ? `:${scoped}` : ""}:${identity}`;
 				const result = rateLimiter.consume(key, routeMax, options.windowMs);
 				// The route's budget is reported on every answer, so clients can pace themselves before a 429.
 				setRateLimitHeaders(set.headers, routeMax, result.remaining, result.resetMs);

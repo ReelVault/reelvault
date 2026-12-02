@@ -80,4 +80,21 @@ describe("binaryFileResponse", () => {
 		expect(response.status).toBe(304);
 		expect(response.headers.get("Last-Modified")).toBe("Tue, 14 Nov 2023 22:13:20 GMT");
 	});
+
+	test("ignores If-Modified-Since when If-None-Match does not match", () => {
+		const response = binaryFileResponse(file(1_234), "image/webp", CACHE_CONTROL, '"stale"', {
+			lastModifiedMs: 1_700_000_000_000,
+			ifModifiedSince: "Wed, 15 Nov 2023 22:13:20 GMT",
+		});
+
+		expect(response.status).toBe(200);
+	});
+
+	test("keeps Origin in Vary when the headers already carry it", () => {
+		const response = binaryFileResponse(file(1_234), "image/webp", CACHE_CONTROL, null, {
+			headers: { vary: "Origin" },
+		});
+
+		expect(response.headers.get("Vary")).toBe("Origin, Accept-Encoding");
+	});
 });

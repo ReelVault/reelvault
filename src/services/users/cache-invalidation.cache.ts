@@ -2,7 +2,7 @@ import type { ProfileInsights, WrappedInsights } from "@reelvault/sdk/common";
 import { clearDefaultFacetCacheForProfile } from "@/services/catalog/metadata/records/facets.cache";
 import { MemoryCache } from "@/utils/memory.cache";
 import { invalidateProfileResponseBodies, invalidateProgressResponseBodies } from "@/utils/response-body.cache";
-import { discoverService } from "./discover.service";
+import { discoverService } from "./discover/discover.service";
 
 const INSIGHTS_CACHE_TTL_MS = 30_000;
 const INSIGHTS_CACHE_MAX_SIZE = 200;

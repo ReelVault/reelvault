@@ -16,7 +16,7 @@ import { MemoryCache } from "@/utils/memory.cache";
 import { detach, detachCatching } from "@/utils/promise.utils";
 import { invalidateProfileResponseBodies, invalidateResponseBodies } from "@/utils/response-body.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
-import { assertPluginNotificationType, categoryForNotification } from "./notification-categories";
+import { assertPluginNotificationType, categoryForNotification } from "./notification-categories.policy";
 import { notificationCoalescer } from "./notification-coalescer.service";
 import type { CoalesceItem } from "./notification-coalescer.types";
 import { type BufferedNotification, type DigestNotification, NotificationDeliveryBuffer } from "./notification-delivery.buffer";

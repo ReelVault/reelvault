@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { MIB } from "@/utils/bytes.utils";
 import { DomainError } from "@/utils/domain.errors";
+import { getFileStats } from "@/utils/file.utils";
 import { clamp } from "@/utils/math.utils";
 import { MemoryCache } from "@/utils/memory.cache";
 
@@ -37,9 +38,29 @@ export function computeAutoBudgetBytes(volumeTotalBytes: number): number {
 	return clamp(Math.round(volumeTotalBytes * AUTO_BUDGET_CAPACITY_RATIO), AUTO_BUDGET_MIN_BYTES, AUTO_BUDGET_MAX_BYTES);
 }
 
+/**
+ * `statfs` needs an existing path. An artifact directory is created on the first
+ * write into it, so a new media-file directory has no volume of its own yet;
+ * measure the nearest ancestor that exists instead of falling back to the
+ * auto-budget ceiling.
+ */
+async function existingAncestorFor(path: string): Promise<string> {
+	let current = resolve(path);
+	let stats = await getFileStats(current);
+	while (!stats) {
+		const parent = dirname(current);
+		if (parent === current) break;
+		current = parent;
+		stats = await getFileStats(current);
+	}
+
+	return current;
+}
+
 async function readVolume(root: string): Promise<ArtifactsVolume> {
-	return await volumeCache.getOrSet(root, async () => {
-		const stats = await statfs(root);
+	const volumeRoot = await existingAncestorFor(root);
+	return await volumeCache.getOrSet(volumeRoot, async () => {
+		const stats = await statfs(volumeRoot);
 
 		return { totalBytes: stats.blocks * stats.bsize, freeBytes: stats.bavail * stats.bsize };
 	});
@@ -54,7 +75,10 @@ export function artifactVolumeRoot(storagePath: string): string {
 	return resolve(dirname(storagePath));
 }
 
-/** Reads the volume that holds a stored artifact; a directory path is accepted too. */
+/**
+ * Reads the volume that holds a stored artifact; a directory path is accepted
+ * too, including one the first write has not created yet.
+ */
 export async function readArtifactsVolumeForPath(storagePath: string): Promise<ArtifactsVolume> {
 	return await readVolume(artifactVolumeRoot(storagePath));
 }

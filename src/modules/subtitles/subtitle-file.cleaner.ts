@@ -2,7 +2,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { deleteFile } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { isSubpath } from "@/utils/path.utils";
-import { subtitleVttPath } from "./subtitle-path.utils";
+import { subtitleVttLocations } from "./subtitle-storage.utils";
 
 interface SubtitleRowReference {
 	type: string;
@@ -19,6 +19,20 @@ const defaultDependencies: ServiceDependencies = {
 	subtitlesPath: () => serverConfig.paths.subtitles,
 };
 
+interface SubtitleVttDeleteParams {
+	readonly subtitlesRoot: string;
+	readonly subtitleId: string;
+	readonly mediaFilePath?: string | null | undefined;
+	readonly deleteFile: (path: string) => Promise<boolean>;
+}
+
+/** Deletes every known rendition of one subtitle, confined to the subtitles and sidecar roots. */
+export async function deleteSubtitleVttArtifacts(params: SubtitleVttDeleteParams): Promise<void> {
+	for (const location of subtitleVttLocations(params.subtitlesRoot, params.mediaFilePath, params.subtitleId)) {
+		if (isSubpath(location.path, location.root)) await params.deleteFile(location.path);
+	}
+}
+
 export class SubtitleFileCleaner {
 	readonly serviceName = "SubtitleFileCleaner";
 	readonly logger = createLogger("SubtitleFileCleaner");
@@ -30,18 +44,26 @@ export class SubtitleFileCleaner {
 	}
 
 	/** Drops only the extracted WebVTT cache for a subtitle — used when a row update invalidates its content. */
-	async deleteExtractedVtt(subtitleId: string): Promise<void> {
-		await this.dependencies.deleteFile(subtitleVttPath(this.dependencies.subtitlesPath(), subtitleId));
+	async deleteExtractedVtt(subtitleId: string, mediaFilePath?: string | null): Promise<void> {
+		await deleteSubtitleVttArtifacts({
+			subtitlesRoot: this.dependencies.subtitlesPath(),
+			subtitleId,
+			mediaFilePath,
+			deleteFile: this.dependencies.deleteFile,
+		});
 	}
 
-	async deleteArtifacts(subtitleId: string, subtitle: SubtitleRowReference): Promise<void> {
+	async deleteArtifacts(subtitleId: string, subtitle: SubtitleRowReference, mediaFilePath?: string | null): Promise<void> {
 		const subtitlesPath = this.dependencies.subtitlesPath();
-		const deletions: Array<Promise<boolean>> = [this.dependencies.deleteFile(subtitleVttPath(subtitlesPath, subtitleId))];
+		await deleteSubtitleVttArtifacts({
+			subtitlesRoot: subtitlesPath,
+			subtitleId,
+			mediaFilePath,
+			deleteFile: this.dependencies.deleteFile,
+		});
 		if (subtitle.type === "external" && subtitle.filePath && isSubpath(subtitle.filePath, subtitlesPath)) {
-			deletions.push(this.dependencies.deleteFile(subtitle.filePath));
+			await this.dependencies.deleteFile(subtitle.filePath);
 		}
-
-		await Promise.all(deletions);
 	}
 }
 

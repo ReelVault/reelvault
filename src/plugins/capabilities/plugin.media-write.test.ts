@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
-import { insertLibraryPaths, selectAdminAuditLogs, selectMediaFiles } from "../../../tests/helpers/rows.fixture";
+import { insertLibraries, insertLibraryPaths, selectAdminAuditLogs, selectMediaFiles } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
 import { pluginMediaWriteService } from "./plugin.media-write";
@@ -68,6 +68,33 @@ describe("plugin media writes", () => {
 		expect(result.filePath).toBe(join(root, "Subs", "movie.mkv"));
 		expect(await selectMediaFiles(db.client())).toMatchObject([{ id: fileId, filePath: join(root, "Subs", "movie.mkv") }]);
 		expect(existsSync(join(root, "Subs", "movie.mkv"))).toBe(true);
+	});
+
+	test("moves a file into an absolute directory inside its own library root", async () => {
+		const { root, fileId } = await seedFile();
+		const target = join(root, "Absolute");
+		mkdirSync(target);
+
+		const result = await pluginMediaWriteService.move(PLUGIN_ID, fileId, target);
+
+		expect(result.filePath).toBe(join(target, "movie.mkv"));
+		expect(await selectMediaFiles(db.client())).toMatchObject([{ id: fileId, filePath: join(target, "movie.mkv") }]);
+		expect(existsSync(join(target, "movie.mkv"))).toBe(true);
+	});
+
+	test("refuses an absolute move into another library's root", async () => {
+		const { root, fileId } = await seedFile();
+		const otherRoot = mkdtempSync(join(tmpdir(), "rv-plugin-media-other-"));
+		tempDirs.push(otherRoot);
+		const [otherLibrary] = await insertLibraries(db.client(), { name: "Other", type: "movies" });
+		await insertLibraryPaths(db.client(), { libraryId: otherLibrary?.id ?? "", path: otherRoot, stableKey: "other-root" });
+
+		await expect(pluginMediaWriteService.move(PLUGIN_ID, fileId, otherRoot)).rejects.toMatchObject({
+			code: "plugin.media.target_invalid",
+		});
+		expect(await selectMediaFiles(db.client())).toMatchObject([{ id: fileId, filePath: join(root, "movie.mkv") }]);
+		expect(existsSync(join(root, "movie.mkv"))).toBe(true);
+		expect(existsSync(join(otherRoot, "movie.mkv"))).toBe(false);
 	});
 
 	test("deletes the row without the file by default", async () => {

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import type { StreamingSession } from "@reelvault/sdk/common";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { killFfmpegProcessGracefully } from "@/integrations/ffmpeg/ffmpeg.process";
@@ -69,7 +70,7 @@ export class SessionReaper {
 	 */
 	startInactivityTimer(
 		config: { inactivityTimeout: () => number; cleanupInterval: number | (() => number); isBusy?: (sessionId: string) => boolean },
-		releaseSession: (sessionId: string, reason: string, shouldRelease?: (session: { lastActivity: number }) => boolean) => Promise<unknown>,
+		releaseSession: (sessionId: string, reason: string, shouldRelease?: (session: StreamingSession) => boolean) => Promise<unknown>,
 	): void {
 		const { cleanupInterval } = config;
 		const intervalMs = typeof cleanupInterval === "function" ? cleanupInterval : () => cleanupInterval;
@@ -87,7 +88,7 @@ export class SessionReaper {
 	runReaperTick(
 		now: number,
 		config: { inactivityTimeout: () => number; isBusy?: (sessionId: string) => boolean },
-		releaseSession: (sessionId: string, reason: string, shouldRelease?: (session: { lastActivity: number }) => boolean) => Promise<unknown>,
+		releaseSession: (sessionId: string, reason: string, shouldRelease?: (session: StreamingSession) => boolean) => Promise<unknown>,
 	): void {
 		const sessions = this.store.values();
 		// An empty store has neither inactive sessions nor stale reservations;
@@ -155,7 +156,10 @@ export class SessionReaper {
 
 							this.logger.warn("Releasing session reservations stuck without a running process", { sessionIds: staleIds });
 							await mapConcurrent(staleIds, systemResourcesService.getHeavySubprocessConcurrency(), (id) =>
-								releaseSession(id, "reservation-deadline"),
+								// A process may attach while the worker-operations read is in
+								// flight; claimRelease re-checks that the session is still
+								// process-less before ending it.
+								releaseSession(id, "reservation-deadline", (session) => session.state === "creating" && isNullish(session.process)),
 							);
 						} catch {
 							// releaseSession owns its error reporting; reaping must keep running.

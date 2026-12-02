@@ -1,14 +1,5 @@
-import { MINUTE } from "@/config/server/server.constants";
 import type { schema } from "@/integrations/drizzle-orm/database.schema";
-import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
-import { MemoryCache } from "@/utils/memory.cache";
-
-export const libraries = defineTableAccess("libraries", {
-	primaryKeyColumn: "id",
-});
-export const libraryPaths = defineTableAccess("libraryPaths", {
-	primaryKeyColumn: "id",
-});
+import type { MemoryCache } from "@/utils/memory.cache";
 
 export interface LibraryStats {
 	totalMediaFiles: number;
@@ -32,24 +23,4 @@ export interface LibraryRelations {
 export interface LibraryStatsCaches {
 	readonly libraryStatsCache: MemoryCache<LibraryStats>;
 	readonly pathStatsCache: MemoryCache<LibraryPathStats>;
-}
-
-export function createLibraryStatsCaches(): LibraryStatsCaches {
-	return {
-		libraryStatsCache: new MemoryCache<LibraryStats>({
-			ttlMs: MINUTE,
-			maxSize: 100,
-			name: "library-stats",
-		}),
-		pathStatsCache: new MemoryCache<LibraryPathStats>({
-			ttlMs: MINUTE,
-			maxSize: 500,
-			name: "library-path-stats",
-		}),
-	};
-}
-
-export function clearStatsCaches(caches: LibraryStatsCaches): void {
-	caches.libraryStatsCache.clear();
-	caches.pathStatsCache.clear();
 }

@@ -2,10 +2,10 @@ import { latencyCells, measureAsync, printTable, suiteArgs, summarizeLatencies, 
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearRecommendationFeatureStats } from "@/repositories/discover-recommendations.reader";
-import { discoverService } from "@/services/users/discover.service";
-import { discoverRefreshMetrics } from "@/services/users/discover-refresh.metrics";
-import { discoverSnapshotStore } from "@/services/users/discover-snapshot.store";
-import { buildDiscoverFullView, loadDiscoverGlobalData } from "@/services/users/discover-view.builder";
+import { discoverService } from "@/services/users/discover/discover.service";
+import { discoverRefreshMetrics } from "@/services/users/discover/discover-refresh.metrics";
+import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";
+import { buildDiscoverFullView, loadDiscoverGlobalData } from "@/services/users/discover/discover-view.builder";
 import { refreshDiscoverSnapshots } from "@/workers/definitions/users/discover-recommendations-refresh.worker";
 import { seedCatalog } from "./lib/seed.utils";
 

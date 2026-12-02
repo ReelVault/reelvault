@@ -2,7 +2,7 @@ import { join, resolve } from "node:path";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { listDirectoryEntries } from "@/utils/directory.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
-import { toIgnoredAsset } from "./local-artwork.selector";
+import { selectIgnoredAssets } from "./local-artwork.selector";
 import type { IgnoredLocalAsset } from "./local-media.utils";
 
 /** Bounds so a pathological tree cannot exhaust memory or hang the request. */
@@ -21,7 +21,7 @@ async function visit(directory: string, depth: number, counter: { entries: numbe
 
 	const entries = (await listDirectoryEntries(directory)) ?? [];
 	const directories: string[] = [];
-	const local: IgnoredLocalAsset[] = [];
+	const files: string[] = [];
 
 	for (const entry of entries) {
 		if (counter.entries >= MAX_ENTRIES) break;
@@ -32,7 +32,7 @@ async function visit(directory: string, depth: number, counter: { entries: numbe
 			// Skip hidden/system dirs (.git, caches) — they never hold sidecars.
 			if (!entry.name.startsWith(".")) directories.push(path);
 		} else if (entry.isFile) {
-			local.push(...toIgnoredAsset(path));
+			files.push(path);
 		}
 	}
 
@@ -43,5 +43,5 @@ async function visit(directory: string, depth: number, counter: { entries: numbe
 		signal,
 	);
 
-	return [...local, ...nested.flat()];
+	return [...selectIgnoredAssets(files), ...nested.flat()];
 }

@@ -50,6 +50,7 @@ async function seedMovie(libraryA: string, libraryB: string, titleA: string, tit
 			movieId: "m-original",
 			filePath: `/media/${titleA}/one.mkv`,
 			fileName: "one.mkv",
+			duration: 1_800,
 		},
 		{
 			id: "f-b",
@@ -58,6 +59,7 @@ async function seedMovie(libraryA: string, libraryB: string, titleA: string, tit
 			movieId: "m-original",
 			filePath: `/media/${titleB}/two.mkv`,
 			fileName: "two.mkv",
+			duration: 2_700,
 		},
 	]);
 }
@@ -92,10 +94,17 @@ test("split by library creates a minimal title and keeps the largest group on th
 	expect(result.counts).toMatchObject({ groupsCreated: 1, mediaFilesMoved: 1, mediaFilesKept: 1 });
 	expect(result.newMetadataIds).toHaveLength(1);
 	const created = (await selectMetadata(db.client())).find((row) => row.id !== "original");
-	expect(created).toMatchObject({ title: "Show (Films B)", type: "movie", releaseDate: "2020-01-01", primaryProviderId: null });
+	expect(created).toMatchObject({
+		title: "Show (Films B)",
+		type: "movie",
+		releaseDate: "2020-01-01",
+		primaryProviderId: null,
+		runtimeSeconds: 2_700,
+	});
 	const files = await selectMediaFiles(db.client());
 	expect(files.find((file) => file.id === "f-a")?.metadataId).toBe("original");
 	expect(files.find((file) => file.id === "f-b")?.metadataId).toBe(created?.id);
+	expect((await selectMetadata(db.client())).find((row) => row.id === "original")).toMatchObject({ runtimeSeconds: 1_800 });
 	expect(await db.client().select().from(schema.movies)).toHaveLength(2);
 
 	await waitFor(async () => (await selectAdminAuditLogs(db.client())).length > 0);

@@ -98,6 +98,72 @@ describe("CatalogSeriesImporter", () => {
 	});
 });
 
+describe("CatalogSeriesImporter offline rebuild rules", () => {
+	test("imports one title when both NFO names share a folder and skips hidden and sample videos", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-series-dialects-"));
+		const showDirectory = join(root, "Show");
+		await mkdir(join(showDirectory, ".recycle"), { recursive: true });
+		await Promise.all([
+			writeFile(join(showDirectory, "tvshow.nfo"), "<tvshow><title>Standard Show</title></tvshow>"),
+			writeFile(
+				join(showDirectory, "tvshow.reelvault.nfo"),
+				'<reelvault><reelvaultSchemaVersion>1</reelvaultSchemaVersion><snapshot>{"reelvaultSchemaVersion":1,"title":"Snapshot Show","identifiers":{}}</snapshot></reelvault>',
+			),
+			writeFile(join(showDirectory, "S01E01.mkv"), "video"),
+			writeFile(join(showDirectory, "sample.mkv"), "video"),
+			writeFile(join(showDirectory, ".hidden.mkv"), "video"),
+			writeFile(join(showDirectory, ".recycle", "S01E09.mkv"), "video"),
+		]);
+		const database = await createTestDatabase();
+		try {
+			const tree = await new CatalogTreeWalker({ listEntries: listRealEntries, getIoConcurrency: () => 4 }).collect(root);
+			const skipped: Array<{ path: string; reason: string }> = [];
+
+			const result = await new CatalogSeriesImporter().import(database, "library-1", root, tree, skipped);
+
+			expect(result).toEqual({ entries: 1, mediaFiles: 1 });
+			expect(skipped).toEqual([]);
+			expect(database.query("SELECT title FROM metadata").all()).toEqual([{ title: "Standard Show" }]);
+			expect(database.query("SELECT episode_number FROM episodes ORDER BY episode_number").all()).toEqual([{ episode_number: 1 }]);
+			expect(database.query("SELECT file_name FROM media_files").all()).toEqual([{ file_name: "S01E01.mkv" }]);
+			database.close();
+		} finally {
+			await removeTree(root);
+		}
+	});
+
+	test("imports every episode a range file covers", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-series-range-"));
+		const showDirectory = join(root, "Show");
+		await mkdir(showDirectory, { recursive: true });
+		await Promise.all([
+			writeFile(join(showDirectory, "tvshow.nfo"), "<tvshow><title>Range Show</title></tvshow>"),
+			writeFile(join(showDirectory, "Range.Show.S01E01-E03.mkv"), "video"),
+		]);
+		const database = await createTestDatabase();
+		try {
+			const tree = await new CatalogTreeWalker({ listEntries: listRealEntries, getIoConcurrency: () => 4 }).collect(root);
+			const skipped: Array<{ path: string; reason: string }> = [];
+
+			const result = await new CatalogSeriesImporter().import(database, "library-1", root, tree, skipped);
+
+			expect(result).toEqual({ entries: 1, mediaFiles: 3 });
+			expect(skipped).toEqual([]);
+			expect(database.query("SELECT episode_number FROM episodes ORDER BY episode_number").all()).toEqual([
+				{ episode_number: 1 },
+				{ episode_number: 2 },
+				{ episode_number: 3 },
+			]);
+			expect(database.query("SELECT COUNT(*) AS count FROM media_files WHERE file_name = 'Range.Show.S01E01-E03.mkv'").get()).toEqual({
+				count: 3,
+			});
+			database.close();
+		} finally {
+			await removeTree(root);
+		}
+	});
+});
+
 async function listRealEntries(directory: string) {
 	const entries = await readdir(directory, { withFileTypes: true });
 

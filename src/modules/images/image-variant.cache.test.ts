@@ -6,7 +6,9 @@ import { file as bunFile, write } from "bun";
 import { SystemResourcesService } from "@/config/system-resources.service";
 import { MIB } from "@/utils/bytes.utils";
 import {
+	clearImageVariantCache,
 	createImageVariantCache,
+	forgetImageVariant,
 	getCachedImageVariant,
 	imageVariantCacheBudget,
 	imageVariantEtag,
@@ -57,6 +59,38 @@ describe("image variant response cache", () => {
 
 		expect(getCachedImageVariant(key)).toBeUndefined();
 		await rm(join(path, ".."), { recursive: true, force: true });
+	});
+
+	test("forgets one variant's descriptor and keeps a different image cached", async () => {
+		const forgotten = await variantFile("img-forget");
+		const survivor = await variantFile("img-forget-other");
+		await write(forgotten.path, new Uint8Array(16));
+		await write(survivor.path, new Uint8Array(32));
+		rememberImageVariant(forgotten.key, forgotten.path, "image/webp");
+		rememberImageVariant(survivor.key, survivor.path, "image/webp");
+
+		forgetImageVariant(forgotten.key);
+
+		expect(getCachedImageVariant(forgotten.key)).toBeUndefined();
+		expect(getCachedImageVariant(survivor.key)?.byteLength).toBe(32);
+		await rm(join(forgotten.path, ".."), { recursive: true, force: true });
+		await rm(join(survivor.path, ".."), { recursive: true, force: true });
+	});
+
+	test("clearing the cache drops every image's descriptor", async () => {
+		const first = await variantFile("img-clear-first");
+		const second = await variantFile("img-clear-second");
+		await write(first.path, new Uint8Array(8));
+		await write(second.path, new Uint8Array(8));
+		rememberImageVariant(first.key, first.path, "image/webp");
+		rememberImageVariant(second.key, second.path, "image/webp");
+
+		clearImageVariantCache();
+
+		expect(getCachedImageVariant(first.key)).toBeUndefined();
+		expect(getCachedImageVariant(second.key)).toBeUndefined();
+		await rm(join(first.path, ".."), { recursive: true, force: true });
+		await rm(join(second.path, ".."), { recursive: true, force: true });
 	});
 
 	test("scales the descriptor byte budget with installed memory", () => {

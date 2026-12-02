@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { workerJobRepository } from "@/repositories/worker.repository";
+import { seededRandom } from "../../../tests/helpers/random.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { attachedToOperation, enqueueWithOperation } from "./worker-operation.service";
 import { workerOperationsService } from "./worker-operations.service";
@@ -11,17 +12,6 @@ const KEYS = ["key-a", "key-b", "key-c"];
 const STEPS = ["enqueue", "duplicate", "failing", "cancel"] as const;
 
 type Step = (typeof STEPS)[number];
-
-function seededRandom(seed: number): () => number {
-	let state = seed >>> 0;
-	return () => {
-		state = (state + 0x6d2b79f5) >>> 0;
-		let value = Math.imul(state ^ (state >>> 15), 1 | state);
-		value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
-
-		return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
-	};
-}
 
 function enqueueUnder(operationId: string, key: string) {
 	return workerJobRepository.enqueue({

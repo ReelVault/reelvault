@@ -11,6 +11,8 @@ export interface StreamInitData {
 	decision: PlaybackDecision;
 	/** Non-zero only for a replacement session started by an in-session switch. */
 	startTime?: number | undefined;
+	/** The session this replacement supersedes; its slot does not block the replacement's start. */
+	excludeSessionId?: string | undefined;
 }
 
 export interface StreamInitResult {
@@ -25,6 +27,8 @@ export interface StreamSessionStartInput {
 	startTime: number;
 	/** Where the new playlist's timeline begins — a keyframe for direct-stream resumes. */
 	timelineStart: number;
+	/** Session this replacement supersedes; its slot is discounted from the server cap. */
+	excludeSessionId?: string | undefined;
 	operationId?: string | undefined;
 	signal?: AbortSignal | undefined;
 }
@@ -45,6 +49,7 @@ const defaultDependencies: StreamInitializerDependencies = {
 			decision: input.decision,
 			startTime: input.startTime,
 			timelineStart: input.timelineStart,
+			excludeSessionId: input.excludeSessionId,
 			operationId: input.operationId,
 			signal: input.signal,
 		}),
@@ -80,6 +85,7 @@ export class StreamInitializer {
 					decision: data.decision,
 					startTime,
 					timelineStart,
+					excludeSessionId: data.excludeSessionId,
 					operationId: context.correlationId,
 					signal: context.signal,
 				});

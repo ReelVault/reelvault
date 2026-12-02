@@ -1,7 +1,8 @@
 import { Elysia } from "elysia";
 import { serializedBodyCache } from "@/api/middleware/serialized-body.cache";
 import { buildJsonResponse, jsonEtag } from "@/api/utils/etag.utils";
-import { getResponseStatus, requestIdentityKey } from "@/utils/http.utils";
+import { mergeVary, unwrapRouteResponse } from "@/api/utils/http-response.utils";
+import { requestIdentityKey } from "@/utils/http.utils";
 import {
 	type CachedResponseBody,
 	getCachedResponseBody,
@@ -105,13 +106,18 @@ export const responseCacheMiddleware = new Elysia({ name: "ResponseCache" })
 
 			return {
 				async beforeHandle(context): Promise<Response | undefined> {
-					const { request } = context;
+					const { request, set } = context;
 					if (request.method !== "GET") return undefined;
+
+					// A handler that builds its own Response must see the fields the
+					// cached representation varies on before it runs.
+					set.headers.vary = mergeVary(set.headers.vary, vary);
 
 					// A session that resolved to no user (revoked/expired) must never be
 					// served a cached private body — read through to the auth-guarded
-					// handler, which rejects it.
-					if ("user" in context && context.user === null) return undefined;
+					// handler, which rejects it. A public cache holds no per-user body,
+					// and an anonymous request is its normal reader.
+					if (options.private && "user" in context && context.user === null) return undefined;
 
 					// Standard HTTP revalidation request: read through to the handler
 					// (the fresh body may still yield a 304 via its freshly computed ETag).
@@ -121,23 +127,24 @@ export const responseCacheMiddleware = new Elysia({ name: "ResponseCache" })
 					if (!entry) return undefined;
 
 					// responseFromBody sets Cache-Control, Vary and ETag on the Response itself.
-					return await responseFromBody(request, entry, cacheControl, vary);
+					return await responseFromBody(request, entry, cacheControl, mergeVary(set.headers.vary, vary));
 				},
 				async afterHandle(context): Promise<Response | undefined> {
 					const { set, request } = context;
-					const status = getResponseStatus(set);
+					const { status, body: responseBody } = unwrapRouteResponse(context.responseValue, set);
 					if (status !== 200) return undefined;
 
 					if (request.method !== "GET") return undefined;
 
+					const varyValue = mergeVary(set.headers.vary, vary);
 					set.headers["Cache-Control"] = cacheControl;
-					set.headers.Vary = vary;
+					set.headers.vary = varyValue;
 
-					if (context.responseValue instanceof Response) return undefined;
+					if (responseBody instanceof Response) return undefined;
 
-					const body = typeof context.responseValue === "string" ? context.responseValue : JSON.stringify(context.responseValue);
-					if (isRecord(context.responseValue)) {
-						serializedBodyCache.set(context.responseValue, body);
+					const body = typeof responseBody === "string" ? responseBody : JSON.stringify(responseBody);
+					if (isRecord(responseBody)) {
+						serializedBodyCache.set(responseBody, body);
 					}
 
 					const etag = jsonEtag(body);
@@ -154,7 +161,7 @@ export const responseCacheMiddleware = new Elysia({ name: "ResponseCache" })
 						setCachedResponseBody(cacheKeyFor(request, resolveProfileId(context)), entry);
 					}
 
-					return await responseFromBody(request, entry, cacheControl, vary);
+					return await responseFromBody(request, entry, cacheControl, varyValue);
 				},
 			};
 		},

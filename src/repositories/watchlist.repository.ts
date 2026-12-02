@@ -16,7 +16,7 @@ import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunki
 import { definePagedFind } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
-import { titleMatchFilter } from "@/repositories/metadata-filters.utils";
+import { buildContentRatingPolicyFilter, buildQFilter, type ContentRatingPolicyFilter } from "@/repositories/metadata-filters.utils";
 import { coerceBoolean } from "@/utils/type.utils";
 
 const watchlist = defineTableAccess("watchlist", {
@@ -26,6 +26,8 @@ const watchlist = defineTableAccess("watchlist", {
 /** `watched` is scoped to the viewer profile; the query-string value never carries a profile id. */
 export type WatchlistRepositoryFilters = Omit<WatchlistFilters, "watched"> & {
 	watched?: { profileId: string; watched: NonNullable<WatchlistFilters["watched"]> } | undefined;
+	/** Server-derived rating ceiling; deliberately not a public filter key. */
+	contentRatingPolicy?: ContentRatingPolicyFilter | undefined;
 };
 
 /** Correlated metadata probe: every catalog filter stays usable by COUNT without a join. */
@@ -65,10 +67,8 @@ export const watchlistQueryMap: QueryMap<WatchlistRepositoryFilters, WatchlistSo
 	filters: {
 		profileId: (value: string) => filterEquals(schema.watchlist.profileId, value),
 		metadataId: (value: string) => filterEquals(schema.watchlist.metadataId, value),
-		q: (value: string) => {
-			const term = value.trim();
-			return metadataMatches(term ? titleMatchFilter(term, "contains-or-id") : sql`1 = 0`);
-		},
+		// FTS5 candidates keep the probe bounded; an empty term matches no rows.
+		q: (value: string) => metadataMatches(buildQFilter(value) ?? sql`1 = 0`),
 		type: (value: "movie" | "tv_show") => metadataMatches(eq(schema.metadata.type, value)),
 		libraryIds: (value: string) =>
 			filterM2M(
@@ -89,6 +89,7 @@ export const watchlistQueryMap: QueryMap<WatchlistRepositoryFilters, WatchlistSo
 		yearFrom: (value: number) => metadataMatches(filterGte(schema.metadata.releaseDate, `${value}-01-01`)),
 		yearTo: (value: number) => metadataMatches(filterLte(schema.metadata.releaseDate, `${value}-12-31`)),
 		watched: ({ profileId, watched }) => watchedMatches({ profileId, watched }),
+		contentRatingPolicy: (value: ContentRatingPolicyFilter) => metadataMatches(buildContentRatingPolicyFilter(value)),
 	},
 	orderBy: {
 		createdAt: schema.watchlist.createdAt,

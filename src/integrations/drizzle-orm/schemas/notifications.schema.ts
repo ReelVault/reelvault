@@ -25,7 +25,9 @@ export const notifications = sqliteTable(
 	(table) => [
 		index("notifications_user_created_idx").on(table.userId, table.createdAt),
 		index("notifications_profile_created_idx").on(table.profileId, table.createdAt),
-		index("notifications_user_read_idx").on(table.userId, table.readAt),
+		// The unread list filters (userId, read_at IS NULL) and orders by
+		// created_at; the old two-column index left every unread row to a sort.
+		index("notifications_user_read_created_idx").on(table.userId, table.readAt, table.createdAt),
 		index("notifications_plugin_created_idx").on(table.sourcePluginId, table.createdAt),
 	],
 );

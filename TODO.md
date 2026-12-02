@@ -151,8 +151,8 @@ under that name today.
 | Stream access             | `pluginAccessBus` (exists; widen `resource` to `download`, `subtitle`)                                                                                                                 | —                                                                                              | `assertActiveStreamAccess()` in `src/modules/streaming/sessions/stream-access.guard.ts`; download routes in `src/api/routes/v1/downloads.routes.ts` via `src/modules/downloads/downloads.service.ts`                                                                                                                                  |
 | Seeking                   | `beforeSeek`: `{ sessionId, position }` → clamp, refuse                                                                                                                                | `playback.seeked` (proposed)                                                                   | `seek()` in `src/modules/streaming/seeking/seek.service.ts`                                                                                                                                                                                                                                                                           |
 | Pause, resume, completion | —                                                                                                                                                                                      | `playback.paused`, `playback.resumed`, `playback.completed` (proposed)                         | `execute()` in `src/services/playback/heartbeat.service.ts`; `updatePlaybackProgress()` in `src/services/playback/playback-progress.service.ts` (the `completesTitle` branch marks a title watched)                                                                                                                                   |
-| Recommendations           | `beforeRecommendationsRank`: `{ profileId, items: [{ metadataId, score }] }` → own multipliers, exclusions, injected titles (validate that every id exists and the profile may see it) | —                                                                                              | `getRecommendations()` in `src/services/users/discover.service.ts`: after `scored.sort(...)`, before `applyDiversityFilter(...)` — re-sort after the hook                                                                                                                                                                             |
-| Trending                  | `beforeTrendingRank`: `{ items: [{ metadataId, score }] }`                                                                                                                             | —                                                                                              | `buildTrending()` in `src/services/users/discover-recommendations.service.ts`, before `scored.sort(...)`                                                                                                                                                                                                                              |
+| Recommendations           | `beforeRecommendationsRank`: `{ profileId, items: [{ metadataId, score }] }` → own multipliers, exclusions, injected titles (validate that every id exists and the profile may see it) | —                                                                                              | `getRecommendations()` in `src/services/users/discover/discover.service.ts`: after `scored.sort(...)`, before `applyDiversityFilter(...)` — re-sort after the hook                                                                                                                                                                    |
+| Trending                  | `beforeTrendingRank`: `{ items: [{ metadataId, score }] }`                                                                                                                             | —                                                                                              | `buildTrending()` in `src/services/users/discover/discover-recommendations.service.ts`, before `scored.sort(...)`                                                                                                                                                                                                                     |
 | File recognition          | `beforeMediaRecognition` (exists)                                                                                                                                                      | `media.file.identified` (exists)                                                               | `recognizeWithPluginHooks()` in `src/modules/recognition/recognition.service.ts`                                                                                                                                                                                                                                                      |
 | Metadata save             | `beforeMetadataSave` (exists)                                                                                                                                                          | `metadata.saved`, `metadata.refreshed` (exist)                                                 | `src/services/catalog/metadata/providers/metadata-create.utils.ts`; `src/services/catalog/metadata/refresh/metadata-refresh.runtime.ts` (`transformMetadata`)                                                                                                                                                                         |
 | Search                    | `beforeSearch`: `{ term, limit }` → rewrite the query (synonyms, transliteration); `afterSearchRank`: `{ titles, people, collections, genres }` → reorder or filter                    | `metadata.search.requested` (exists)                                                           | `searchGlobal()` in `src/services/catalog/metadata/records/reads.reader.ts` (the service entry); the query itself is `searchGlobal()` in `src/repositories/metadata-search.reader.ts`                                                                                                                                                 |
@@ -178,120 +178,27 @@ under that name today.
 
 ---
 
-## Part 4 — Remaining reliability work
-
-This part records the hang, resource and administration work that was deliberately left after the
-1.3.4 reliability pass. Unless an item says otherwise, the acceptance criteria keep the current API
-response shape, SDK types and database schema. An item that needs a contract change says so
-explicitly; do not start one of those without approval for the release that owns it.
-
-### 4.6 Full plugin isolation
-
-**Where:** `src/plugins/lifecycle/plugin.loader.ts`,
-`src/plugins/runtime/plugin.routes.ts`, `src/plugins/capabilities/provider/*`,
-`src/system/extensions/plugin.*`, `src/plugins/capabilities/plugin.jobs.ts`.
-
-**Current state:** plugin code now has deadlines around setup, lifecycle hooks, provider calls,
-route handlers and HTTP fetches. The code still runs in the server process. A synchronous infinite
-loop, a blocking native call or a runaway memory allocation cannot be interrupted by a timeout; only
-a process/worker boundary can stop it.
-
-**Proposed change:**
-
-1. Run plugin entry code in a worker thread or child process, with capability proxies over IPC.
-2. Terminate the worker on timeout or unload; recreate on enable.
-3. Keep the public plugin SDK surface unchanged by proxying the existing host capabilities.
-4. Start with the highest-risk surfaces: route handlers, providers, jobs, hooks. Lifecycle can follow.
-5. Keep a feature flag for compatibility while the official plugins migrate.
-
-**Acceptance:**
-
-- A plugin with `setup() { while (true) {} }` cannot stall HTTP, WebSocket, playback or shutdown.
-- Unload terminates the worker and releases its memory.
-- Provider/job/hook latency stays within the current budgets.
-- Official plugins and the plugin SDK contract work unchanged from the plugin author's point of view.
-
-**Risks:** this is the largest item here: serialization boundaries, capability proxies, dev reload,
-logging and the plugin security model. Do not mix it with unrelated feature work.
-
-### 4.7 Legacy trickplay recovery
-
-**Where:** `src/services/trickplay/trickplay-storage-migration.service.ts`, `scripts/admin/`.
-
-**Current state:** new generations are path-keyed with a manifest, adopted by a fresh database, and
-`admin:trickplay-storage` moves them between central and sidecar storage with a dry run and per-item
-results. Generations written before the path-keyed layout live under
-`data/artifacts/<old media file id>/` with no manifest and no recorded source path. The command's
-`orphans` report lists them, but cannot safely say which video they belong to.
-
-**Proposed change:** add a recovery mode that uses a backup of the previous database to map old media
-file ids to current paths by `file_path`, then registers or moves the orphaned blobs. Without such a
-backup those files cannot be identified — regenerate them and leave the old blobs for an
-administrator to remove explicitly.
-
-**Acceptance:**
-
-- A recovery with a matching backup adopts the old sprites without running ffmpeg.
-- A recovery without a backup refuses to guess and reports the unmapped directories.
-
-### 4.8 Subtitle cache cleanup in sidecar mode
-
-**Where:** `src/modules/subtitles/subtitle-file.cleaner.ts`,
-`src/services/artifacts/media-cleanup.cleaner.ts`, `src/modules/subtitles/subtitle-extractor.service.ts`.
-
-**Current state:** extracted WebVTT files are path-keyed with a manifest and reused after a database
-reset. In sidecar mode they live in `.reelvault-subtitles/` next to the video. The existing cleaners
-only know the central `data/subtitles/<subtitleId>.vtt` path, so deleting a subtitle or a library can
-leave a sidecar rendition behind (the video itself is unaffected).
-
-**Proposed change:** carry the source media path through the cleanup plans and delete both the legacy
-and the resolved path, with per-item results. Add an orphan report for unreferenced subtitle caches.
-
-**Acceptance:** deleting a subtitle removes its cached VTT in both storage modes; deleting a library
-leaves no sidecar subtitle directory behind; a dry run lists orphans without deleting them.
-
----
-
-## Part 5 — remaining major-release openings
-
-The audit found these still-rigid areas. Each item is written so it can be picked up without re-reading the whole audit.
-
-### 5.1 Identity and remaining policies
-
-- Provider tags for recognition are still a fixed four-provider vocabulary; adding per-library tags requires a schema/contract decision and a preview of reclassified files.
-
-### 5.2 Remaining constants
-
-- Download caps and sweep cadence, diagnostics/log/audit export caps, Discover list sizes and recommendation limits, session cache bounds, backup-staleness multiplier and update-check TTLs. Keep today's literals as defaults with hard bounds.
-
-### 5.3 Security and authorization
-
-- Per-user permission grants/revokes with non-grantable admin powers — **postponed**: needs its own design pass before any contract or schema work. `adminShell`/`requireAdmin` stay role-based in the meantime.
--
-
-- Invite tokens for `auth.registrationMode=invite` are process-local and have no issuance route; move them to a table with audit before relying on them in production.
-- Wire the `twoFactorMode` guard into the "at least one 2FA admin" check in `system-settings.service.ts`. Today that guard only covers the legacy boolean.
-- These need a dedicated security review before release; do not bundle them with a routine settings pass.
-
-### 5.4 Complete the preview-first surface
-
-- Per-item results for sidecar rebuild and orphan metadata purge; their existing dry runs still return only aggregate counts.
-
----
-
 ## Closed in 1.4.0 without action
+
+- **4.6 Full plugin isolation** — closed by the accepted ADR 0009 (`docs/adr/0009-plugin-runtime.md`): 1.4.0 ships hardened in-process plugins, and process/worker isolation is deferred to 1.4.x as optional hardening. The spike (`scripts/spikes/plugin-isolation/`) shows a child process + JSON-RPC is a fault boundary, not a security boundary, and the SDK capability contract needs changes outside 1.4.0. The infinite-loop acceptance stays the target for that follow-up, not a 1.4.0 blocker.
 
 - **Generic profile policies** — policies are named, administrator-defined rows whose rules come from a code registry (one JSON column, no migration per rule); a profile points at one policy or none, and Kids, Teens, Browse only and No downloads are templates. Plugins add rules through the `profilePolicy` capability. A restricted active profile can no longer change PINs, policies or other profiles.
 - **5.1 Rating enforcement** — a policy's allowed-ratings list covers catalog browse and facets, direct title reads, search and discovery as well as playback access, and is included in the bootstrap profile so clients cannot request excluded titles by field projection.
+- **5.1 Provider tags** — recognition keeps the fixed core vocabulary (`tmdb`, `tvdb`, `imdb`, `anidb`) plus providers a plugin registers; per-library tags would need a schema and settings contract plus a preview of reclassified files, so the current contract stays for 1.4.0.
+- **5.2 Remaining constants** — download caps and sweep cadence, diagnostics/log/audit export caps, Discover list sizes and recommendation limits, session cache bounds, the backup-staleness multiplier and update-check TTLs stay as code defaults with hard bounds; no settings expansion in 1.4.0.
 - **5.3 Plugin, session and notification security** — plugin consent fingerprints declared scope as well as capabilities; accounts can carry a session lifetime and idle timeout capped by the server setting; a signed, SSRF-guarded core webhook can be enabled with per-type routing and encrypted secret storage.
+- **5.3 Per-user permission grants** — deferred, not an open 1.4.0 defect: grants and revokes with non-grantable admin powers need their own design and security pass, and `adminShell`/`requireAdmin` stay role-based. The legacy two-factor gap is closed: saving `auth.twoFactorMode` as `admins` or `all` is refused with `auth.two_factor_requires_admin` while no administrator has two-factor authentication, the same guard as `auth.enforceTwoFactor`.
 
 - **5.1 User data adoption** — `admin:user-data-adoption` reads identity-bearing rows from a verified backup, requires an explicit owner/profile map, reports conflicts per item and applies transactionally with audit and cache invalidation; no HTTP or plugin surface. Preferences whose JSON blob keys cannot be resolved are reported, never heuristically rewritten.
 
 - **5.4 Destructive operation safeguards** — settings import/reset, database restore and update install/rollback now show a server-derived preview, require a single-use token bound to the reviewed state, and report live progress with a poll fallback. Restore audit survives the database swap through a boot-read marker.
+- **5.4 Per-item preview results** — aggregate dry-run counts are the accepted preview contract for sidecar rebuild and orphan metadata purge; a per-item payload would change the route and SDK contract, so it is outside 1.4.0.
 
-- **4.7 Trickplay storage migration and budget** — `admin:trickplay-storage` and the generated-file maintenance panel move generations between central and sidecar storage with a dry run and per-item results, rewire rows without changing artifact ids, and report orphan directories. The core artifact budget now stats the volume that holds the previews. Only recovery of pre-path-keyed blobs remains open.
+- **4.7 Trickplay storage migration and budget** — `admin:trickplay-storage` and the generated-file maintenance panel move generations between central and sidecar storage with a dry run and per-item results, rewire rows without changing artifact ids, and report orphan directories. The core artifact budget now stats the volume that holds the previews. Pre-path-keyed blobs are recovered from a previous database backup (`recover --from-backup=<path>`); without one the command reports them as unmapped.
 
 - **3.3 FTS ranking** — the ranking already shipped in 1.4.0 (candidate cap, prefix hits first and the fuzzy pass) is the accepted product decision, and no further candidate-cap or trigram rewrite is planned.
 - **3.4 Collection poster previews** — a maintained preview table is not worth four invalidation paths; the fast path already returns the exact distinct-poster result.
 - **3.6 Similar scoring precomputation** — the generation cache and one-statement trait load removed the cost that motivated precomputation, so a maintained trait vector is not worth it.
 - **4.11 Route-specific HTTP timeouts** — the proxy timeout policy is documented in `docs/http-timeouts.md`; the app keeps its current timeout until Bun exposes a per-route one.
+
+- **A9 Compression double-serialization (closed)** — the compression middleware stringifies an under-1-KiB JSON body to measure it, then Elysia serializes the same body again. Measured 2026-12-02 with the real middleware on a 535-byte JSON body (`accept-encoding: gzip, deflate, br`, 150 warmups / 300 samples, p50, three runs): 3,180–3,570 ns/request in the lean stack and 4,240–4,940 ns with security headers. Returning the measured bytes as a `Response` costs ~11% on p50 medians in this harness (4,860–5,230 vs 4,240–4,940 ns; the earlier harness measured +31–33%) because Elysia re-wraps every returned `Response`; a marker `Response` bypassed by a custom public `ElysiaAdapter`/`BunAdapter.handler.mapEarlyResponse` measured 3,560–3,630 ns against the lean 3,180–3,570 ns, no win. Returning the serialized string was inside noise here (3,340–3,470 ns; an earlier harness measured −4–9%) and does not typecheck: `MapResponse` is `Response | void`. A global `onAfterHandle` returning the string typechecks because the plugin schema is empty, but a route with `response: { 200: t.Object(...) }` answers 422 — the string is validated against the object schema — so it cannot be global. No Elysia-supported, type-safe path removes the duplicate serialization; revisit when `MapResponse` accepts a pre-serialized body or Elysia stops re-wrapping a returned `Response` (see `docs/architecture.md`).

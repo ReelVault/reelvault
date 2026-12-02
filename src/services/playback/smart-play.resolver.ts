@@ -3,7 +3,7 @@ import type { SmartPlaySuggestion } from "@/modules/streaming/streaming.types";
 import { groupBy, toMap } from "@/utils/array.utils";
 import { extractYear } from "@/utils/media-match/normalize.utils";
 import { isNullish } from "@/utils/type.utils";
-import { orderEpisodes } from "./episode-order";
+import { orderEpisodes } from "./episode-order.resolver";
 import { isProgressCompleted, latestProgressByEpisode } from "./progress.utils";
 
 /** Optional display fields a client can use to label a smart-play suggestion. */

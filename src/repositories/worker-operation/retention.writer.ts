@@ -4,8 +4,9 @@ import { DAY, serverConstants } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { collectKeysetPages } from "@/integrations/drizzle-orm/query/keyset/keyset-pages.utils";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
-import { type TerminalRowsPurgeOptions, terminalStatusWhere } from "@/repositories/worker-jobs/shared.types";
-import { jobs, operations, TERMINAL_STATUSES } from "./shared.types";
+import type { TerminalRowsPurgeOptions } from "@/repositories/worker-jobs/shared.types";
+import { terminalStatusWhere } from "@/repositories/worker-jobs/shared.utils";
+import { jobs, operations, TERMINAL_STATUSES } from "./shared.utils";
 
 /** Stamps terminal operations that have no retention deadline yet. Returns how many were stamped. */
 export async function finalizeTerminalOperations(now: Date = new Date(), retentionDays = 7): Promise<number> {

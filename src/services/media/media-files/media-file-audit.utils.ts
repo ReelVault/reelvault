@@ -6,7 +6,7 @@ import { type MediaFileAuditRow, mediaRepository } from "@/repositories/media-fi
 import { type DerivedFindingInput, scanFindingsRepository } from "@/repositories/scan-findings.repository";
 import { exceedsYearTolerance, extractYear } from "@/utils/media-match/normalize.utils";
 import { rankCandidates } from "@/utils/media-match/ranking.utils";
-import { isSequelMismatch, REVIEW_MATCH_SCORE } from "@/utils/media-match/score.constants";
+import { isSequelMismatch, REVIEW_MATCH_SCORE } from "@/utils/media-match/score.matcher";
 
 export interface MediaAuditRunOptions {
 	/** Epoch seconds of the last completed audit; only rows touched since then are checked. */
@@ -135,13 +135,6 @@ function tvNumberReasons(row: MediaFileAuditRow, recognized: RecognizedIdentity)
 	}
 
 	return reasons;
-}
-
-/** Whether the media file still looks mismatched; a file that is gone is not suspect. */
-export async function isAuditSuspect(mediaFileId: string): Promise<boolean> {
-	const row = await mediaRepository.findAuditRow(mediaFileId);
-
-	return row ? auditMediaFileRow(row) !== null : false;
 }
 
 export function auditMediaFileRow(row: MediaFileAuditRow): CurationSuspect | null {

@@ -11,7 +11,6 @@ import type {
 	WatchlistSorting,
 	WatchlistStatusesResponse,
 } from "@reelvault/sdk/common";
-import { createPageResponse, parsePagination } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { watchlistRepository } from "@/repositories/watchlist.repository";
@@ -22,16 +21,11 @@ import { runSafely } from "@/utils/safe-execute.utils";
 import { isNotNullish } from "@/utils/type.utils";
 
 import { invalidateProfileCaches } from "./cache-invalidation.cache";
-import { assertTitleAllowedForProfile, assertTitlesAllowedForProfile } from "./content-rating.service";
+import { assertTitleAllowedForProfile, assertTitlesAllowedForProfile, contentRatingPolicyForProfile } from "./content-rating.service";
 import { assertMetadataExists } from "./metadata-existence.utils";
-import { allowsAllContent, resolveProfilePolicy } from "./profile-policy.service";
-import { allowedMetadataIdsForProfile } from "./profile-rating.service";
 
 /** Hard cap for batch status checks (guards against giant query strings). */
 export const MAX_STATUSES_IDS = 500;
-
-/** A restricted read walks the unfiltered list in bounded pages before slicing it. */
-const MAX_RATING_READ_PAGE = 500;
 
 class WatchlistService {
 	readonly serviceName = "WatchlistService";
@@ -48,45 +42,21 @@ class WatchlistService {
 			// (or a second profile's watched state) can never steer this filter.
 			const watched = clientWatched === undefined ? {} : { watched: { profileId, watched: clientWatched } };
 			const readQuery = { ...pageQuery, ...watched, profileId };
-			const policy = await resolveProfilePolicy(profileId);
-
-			if (allowsAllContent(policy)) {
-				// Hydration returns full watchlist rows plus their metadata cards; a field
-				// projection would drop `profileId`/`updatedAt`, which the hydrated
-				// response schema requires — so `fields` is ignored in that mode.
-				const page = await watchlistRepository.findPage({
-					...readQuery,
-					...(hydrate || fields === undefined ? {} : { fields }),
-				});
-				return await this.hydrateOrProject(page, hydrate, fields);
-			}
-
-			// A restricted policy is applied to every row before the page is cut:
+			// A restricted policy is applied by SQL before the page is cut:
 			// `fields` cannot hide the metadata id from the filter, and `limit` only
 			// ever selects from titles the profile may see.
-			const probe = await watchlistRepository.findPage({ ...readQuery, limit: 1, page: 1 });
-			const all: Watchlist[] = [];
-			for (let pageNumber = 1; pageNumber <= Math.ceil(probe.total / MAX_RATING_READ_PAGE); pageNumber++) {
-				const chunk = await watchlistRepository.findPage({ ...readQuery, limit: MAX_RATING_READ_PAGE, page: pageNumber });
-				all.push(...chunk.data);
-			}
-			const allowed = await allowedMetadataIdsForProfile(
-				profileId,
-				all.map((item) => item.metadataId),
-				policy,
-			);
-			const visible = all.filter((item) => allowed.has(item.metadataId));
-			const pagination = parsePagination(query ?? {});
+			const contentRatingPolicy = await contentRatingPolicyForProfile(profileId);
 
-			return await this.hydrateOrProject(
-				createPageResponse({
-					total: visible.length,
-					pagination,
-					data: visible.slice(pagination.offset, pagination.offset + pagination.limit),
-				}),
-				hydrate,
-				fields,
-			);
+			// Hydration returns full watchlist rows plus their metadata cards; a field
+			// projection would drop `profileId`/`updatedAt`, which the hydrated
+			// response schema requires — so `fields` is ignored in that mode.
+			const page = await watchlistRepository.findPage({
+				...readQuery,
+				...(contentRatingPolicy ? { contentRatingPolicy } : {}),
+				...(hydrate || fields === undefined ? {} : { fields }),
+			});
+
+			return await this.hydrateOrProject(page, hydrate, fields);
 		});
 	}
 

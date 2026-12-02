@@ -47,6 +47,8 @@ interface ManagerStartInput {
 	startTime?: number | undefined;
 	operationId?: string | undefined;
 	timelineStart?: number | undefined;
+	/** The session this start replaces; its slot does not count against the server cap. */
+	excludeSessionId?: string | undefined;
 	signal?: AbortSignal | undefined;
 }
 
@@ -125,6 +127,7 @@ class StreamingManager {
 		startTime = 0,
 		operationId,
 		timelineStart = startTime,
+		excludeSessionId,
 		signal,
 	}: ManagerStartInput): Promise<void> {
 		const session = this.store.get(sessionId);
@@ -143,6 +146,7 @@ class StreamingManager {
 				decision,
 				startTime,
 				timelineStart,
+				excludeSessionId,
 				operationId,
 				signal,
 			});
@@ -296,6 +300,11 @@ class StreamingManager {
 		return session?.state === "active" ? session.startTime : undefined;
 	}
 
+	/** First segment number the running process writes; undefined until a process is attached. */
+	getFirstSegmentIndex(sessionId: string): number | undefined {
+		return this.store.getFirstSegmentIndex(sessionId);
+	}
+
 	/** Position a quality/track switch must resume from (heartbeat or stream start). */
 	getSessionPosition(sessionId: string): number {
 		return this.store.getPosition(sessionId);
@@ -357,8 +366,8 @@ class StreamingManager {
 		await this.processManager.removeTempDirectory(tempDir);
 	}
 
-	reserveSession(sessionId: string, userId?: string): boolean {
-		return this.reservations.reserve(sessionId, userId);
+	reserveSession(sessionId: string, userId?: string, excludeSessionId?: string): boolean {
+		return this.reservations.reserve(sessionId, userId, excludeSessionId);
 	}
 
 	explainCapacityLimit(userId?: string): { scope: "user" | "server"; limit: number; active: number } {

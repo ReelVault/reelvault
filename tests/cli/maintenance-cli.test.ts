@@ -86,4 +86,31 @@ describe("maintenance commands", () => {
 		}
 		expect(result.exitCode).toBe(result.output.includes("✖") ? 1 : 0);
 	});
+
+	test("trickplay recovery without a backup refuses and reports the directories unmapped", async () => {
+		const result = await runScript(["scripts/admin/trickplay-storage.script.ts", "recover"]);
+
+		expect(result.exitCode).toBe(1);
+		expect(result.output).toContain('"fromBackup": null');
+		expect(result.output).toContain("Recovery needs --from-backup=<path>");
+	});
+
+	test("trickplay recovery with a missing backup file fails", async () => {
+		const result = await runScript([
+			"scripts/admin/trickplay-storage.script.ts",
+			"recover",
+			"--from-backup=missing-previous-database.sqlite",
+		]);
+
+		expect(result.exitCode).toBe(1);
+		expect(result.output).toContain("Backup database not found");
+	});
+
+	test("subtitle cache orphans default to a dry run", async () => {
+		const result = await runScript(["scripts/admin/subtitle-cache.script.ts", "orphans"]);
+
+		expect(result.exitCode).toBe(0);
+		expect(result.output).toContain('"deletedCount": 0');
+		expect(result.output).toContain('"orphanCandidates": []');
+	});
 });

@@ -1,11 +1,12 @@
-import { dirname, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { assertFound, DomainError } from "@/utils/domain.errors";
-import { isRegularFile } from "@/utils/file.utils";
+import { getFileStats } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { resolveConfinedRealPath } from "@/utils/path.utils";
 import { withTimeout } from "@/utils/promise.utils";
+import { decodeSubtitleBytes } from "./subtitle-encoding.utils";
 import { subtitleExtractorService } from "./subtitle-extractor.service";
 import { isBitmapSubtitleFormat } from "./subtitle-formats.utils";
 import type { SubtitleContentInfo } from "./subtitle-info.cache";
@@ -42,9 +43,17 @@ export async function readExternalSubtitle(info: SubtitleContentInfo, subtitlesR
 	if (info.mediaFilePath) roots.push(dirname(resolve(info.mediaFilePath)));
 	const real = await resolveConfinedRealPath(info.filePath, roots);
 	if (real.status !== "confined") return null;
-	if (!(await isRegularFile(real.path))) return null;
 
-	return { contentType: info.format === "vtt" ? "text/vtt" : "text/plain; charset=utf-8", file: Bun.file(real.path) };
+	const stats = await getFileStats(real.path);
+	if (!stats?.isFile() || stats.size > serverConfig.plugins.subtitles.maxSizeBytes) return null;
+
+	const source = Bun.file(real.path);
+	const text = decodeSubtitleBytes(await withTimeout(source.bytes(), FS_STAT_TIMEOUT_MS, "read subtitle content"));
+
+	return {
+		contentType: info.format === "vtt" ? "text/vtt" : "text/plain; charset=utf-8",
+		file: new File([text], basename(real.path), { lastModified: stats.mtimeMs }),
+	};
 }
 
 /** The served content type comes from the bytes, never from the stored header alone. */

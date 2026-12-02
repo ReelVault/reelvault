@@ -12,6 +12,7 @@ import { companiesRepository } from "@/repositories/companies.repository";
 import { episodesRepository } from "@/repositories/episodes.repository";
 import { genreRepository } from "@/repositories/genres.repository";
 import { keywordsRepository } from "@/repositories/keywords.repository";
+import { refreshCastOrder } from "@/repositories/metadata/cast-order.writer";
 import { refreshRatingValue } from "@/repositories/metadata/rating-value.writer";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { metadataExternalIdsRepository } from "@/repositories/metadata-external-ids.repository";
@@ -182,13 +183,16 @@ class MetadataPersistenceRepository {
 		return await databaseFactory.transaction(async (tx) => {
 			await this.deleteUnlockedRelations(metadataId, lockedSet, tx, CREDIT_RELATIONS);
 
-			return await peopleRepository.processMetadataCredits({
+			const personImages = await peopleRepository.processMetadataCredits({
 				metadataId,
 				providerName,
 				cast: isCastLocked ? undefined : metadata.cast,
 				crew: isCrewLocked ? undefined : metadata.crew,
 				tx,
 			});
+			await refreshCastOrder([metadataId], tx);
+
+			return personImages;
 		});
 	}
 
@@ -383,7 +387,10 @@ class MetadataPersistenceRepository {
 
 		await this.processMetadataRelations(metadataId, providerName, metadata, tx, locked);
 
-		return await processCredits();
+		const personImages = await processCredits();
+		await refreshCastOrder([metadataId], tx);
+
+		return personImages;
 	}
 }
 

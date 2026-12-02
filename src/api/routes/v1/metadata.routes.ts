@@ -41,7 +41,7 @@ import { manualViewingBodySchema, titleHistoryQuerySchema, titleHistoryResponseS
 import { requireProfileId } from "@/api/utils/access-context.utils";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { withEtagResponse } from "@/api/utils/etag.utils";
-import { IMAGE_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
+import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { episodeQueueService } from "@/services/playback/episode-queue.service";
@@ -148,15 +148,20 @@ export const metadataRoutes = new Elysia({
 			description: "Deprecated: use GET /v1/search. Searches titles, people, collections and genres in one request.",
 		},
 	})
-	.post("/", async ({ body, query, user, request }) => await metadataService.create(body, query, actorContext({ user, request })), {
-		adminOnly: true,
-		body: "metadata.create.body",
-		query: "fields.schema",
-		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 201: "metadata.schema" },
-		detail: {
-			description: "Add a new metadata entry to the system.",
+	.post(
+		"/",
+		async ({ body, query, user, request, status }) =>
+			status(201, await metadataService.create(body, query, actorContext({ user, request }))),
+		{
+			adminOnly: true,
+			body: "metadata.create.body",
+			query: "fields.schema",
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 201: "metadata.schema" },
+			detail: {
+				description: "Add a new metadata entry to the system.",
+			},
 		},
-	})
+	)
 	.get("/:metadataId/images/options", async ({ params }) => await metadataService.getImageOptions(params.metadataId), {
 		params: MetadataIdParams,
 		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: t.Array(CatalogImageOptionSchema) },
@@ -185,7 +190,7 @@ export const metadataRoutes = new Elysia({
 				type: CatalogImageTypeSchema,
 				// The real limit is the live `images.maxUploadBytes` setting (enforced
 				// in the service); this is only the protocol ceiling for the body.
-				file: t.File({ type: "image/*", maxSize: IMAGE_UPLOAD_MAX_SIZE }),
+				file: t.File({ type: "image/*", maxSize: MAX_REQUEST_BODY_BYTES }),
 			}),
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
 			detail: { description: "Upload, optimize and activate a custom poster, backdrop or logo." },

@@ -5,7 +5,7 @@ import { playbackRepository } from "@/repositories/playback.repository";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
 import { unitOfWorkRepository } from "@/repositories/unit-of-work.repository";
 import { watchlistRepository } from "@/repositories/watchlist.repository";
-import { discoverService } from "@/services/users/discover.service";
+import { discoverService } from "@/services/users/discover/discover.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";

@@ -78,6 +78,30 @@ describe("pre-migration backup", () => {
 		expect(sqliteFiles(backupsDir)).toEqual([]);
 	});
 
+	test("uses the stored backups folder for the pre-migration snapshot", async () => {
+		const { factory } = createCase("stored-backups");
+		const storedBackupsDir = join(root, "stored-backups");
+		// The schema from before `last_modified_by` existed: the settings cache has not
+		// loaded yet when the backup is written, so only the original columns are read.
+		factory.sqlite.run(
+			"CREATE TABLE system_settings (key text PRIMARY KEY, value text NOT NULL, created_at integer NOT NULL, updated_at integer NOT NULL)",
+		);
+		factory.sqlite.run("INSERT INTO system_settings (key, value, created_at, updated_at) VALUES (?, ?, ?, ?)", [
+			"paths.backups",
+			storedBackupsDir,
+			Date.now(),
+			Date.now(),
+		]);
+		// Force the pending-migration path without rebuilding every prior schema version.
+		activeStubs.push(stubMethod(factory, "getMigrationStatus", () => ({ tags: ["pending"], applied: 0 })));
+		activeStubs.push(stubMethod(factory, "migrate", () => ({ applied: 1 })));
+
+		const { backupPath } = await migrateWithBackup({ factory });
+
+		expect(backupPath?.startsWith(join(storedBackupsDir, "pre-migration-"))).toBe(true);
+		expect(sqliteFiles(storedBackupsDir)).toHaveLength(1);
+	});
+
 	test("creates no backup when no migration is pending", async () => {
 		const { factory, backupsDir } = createCase("clean");
 		factory.migrate();

@@ -8,9 +8,10 @@ import { findCleanupDataForMediaFileIds, type MediaCleanupData } from "@/integra
 import { imageRepository } from "@/repositories/images.repository";
 import { hasCatalogMediaStats, rebuildCatalogFromLibraries } from "@/repositories/media-stats.repository";
 import { deleteOrphansByIds } from "@/repositories/metadata/cleanup.writer";
-import { refreshLatestMediaCreatedAt } from "@/repositories/metadata/media-presence.writer";
+import { refreshMediaSummaries } from "@/repositories/metadata/media-summaries.writer";
 import { DomainError } from "@/utils/domain.errors";
-import { clearStatsCaches, type LibraryStatsCaches } from "./shared.types";
+import type { LibraryStatsCaches } from "./shared.types";
+import { clearStatsCaches } from "./shared.utils";
 
 type DeleteOperation = typeof schema.libraryDeleteOperations.$inferSelect;
 
@@ -209,8 +210,8 @@ export async function* streamLibraryDeletePages(
 
 	// Titles shared with another library stay; titles whose only files were here
 	// are removed. Both steps re-check their inputs, so a resumed pass repeats safely.
-	// awaits: sequential — the presence stamp is read from media rows before the orphan titles are deleted
-	await refreshLatestMediaCreatedAt([...operation.candidateMetadataIds]);
+	// awaits: sequential — the media summaries are read from media rows before the orphan titles are deleted
+	await refreshMediaSummaries([...operation.candidateMetadataIds]);
 	// The final transaction rebuilds stats only after these orphan titles are gone.
 	await forEachChunked(operation.candidateMetadataIds, async (metadataIds) => {
 		await deleteOrphansByIds(metadataIds);

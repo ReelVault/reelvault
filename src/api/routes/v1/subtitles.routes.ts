@@ -20,6 +20,7 @@ import { SubtitleWithFlagsSchema } from "@/api/schemas/media-file-technical.sche
 import { IdParams, ProviderIdParams } from "@/api/schemas/route-params.schema";
 import { assertRouteMediaAccess } from "@/api/utils/access-context.utils";
 import { binaryFileResponse } from "@/api/utils/binary-response.utils";
+import { headersFromRecord } from "@/api/utils/http-response.utils";
 import { SUBTITLE_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
 import { subtitlesService } from "@/modules/subtitles/subtitles.service";
 
@@ -109,7 +110,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 			},
 		},
 	)
-	.post("/", async ({ body }) => await subtitlesService.create(body), {
+	.post("/", async ({ body, status }) => status(201, await subtitlesService.create(body)), {
 		adminOnly: true,
 		body: "subtitle.create.body",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 201: "subtitle.schema" },
@@ -119,7 +120,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 	})
 	.get(
 		"/:id/content",
-		async ({ params, headers, request, user, profile }) => {
+		async ({ params, headers, request, user, profile, set }) => {
 			// Subtitle content is stream-adjacent: it must honour the same plugin
 			// access policies (e.g. parental control) as the media stream itself,
 			// not just "is signed in".
@@ -129,7 +130,9 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 			await assertRouteMediaAccess({ user, profile }, subtitle.mediaFileId, "subtitle");
 			const content = await subtitlesService.getContent(params.id, request.signal);
 
-			return binaryFileResponse(content.file, content.contentType, SUBTITLE_CACHE_CONTROL, headers["if-none-match"]);
+			return binaryFileResponse(content.file, content.contentType, SUBTITLE_CACHE_CONTROL, headers["if-none-match"], {
+				headers: headersFromRecord(set.headers),
+			});
 		},
 		{
 			profileRequired: true,

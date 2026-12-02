@@ -18,11 +18,13 @@ import {
 import { createPageResponse, parsePagination } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { combineFilters } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
+import { withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { cachedCount, filterSignature } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { metadataImageOn, metadataOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
-import { titleMatchFilter } from "@/repositories/metadata-filters.utils";
+import { buildContentRatingPolicyFilter, buildQFilter, type ContentRatingPolicyFilter } from "@/repositories/metadata-filters.utils";
 import { unique } from "@/utils/array.utils";
 import { DomainError } from "@/utils/domain.errors";
+import { parseDateRangeBound } from "@/utils/time.utils";
 import { coerceBoolean } from "@/utils/type.utils";
 import { watchedHistory } from "./shared.schema";
 
@@ -39,8 +41,9 @@ function filesMatching(condition: SQL): SQL {
 	);
 }
 
+/** A date-only bound spans its whole UTC day; a full timestamp stays exact. */
 function watchedAtFilter(value: string, bound: "from" | "to"): SQL {
-	const date = new Date(value);
+	const date = parseDateRangeBound(value, bound);
 	if (Number.isNaN(date.getTime())) {
 		throw new DomainError("validation", "Invalid watched-at date", { code: "validation.invalid_date", params: { field: "watchedAt" } });
 	}
@@ -48,13 +51,17 @@ function watchedAtFilter(value: string, bound: "from" | "to"): SQL {
 	return bound === "from" ? gte(schema.watchedHistory.watchedAt, date) : lte(schema.watchedHistory.watchedAt, date);
 }
 
+/** The public filters plus the server-derived rating ceiling; the ceiling is not a query-string key. */
+export type WatchedHistoryRepositoryFilters = WatchedHistoryFilters & {
+	contentRatingPolicy?: ContentRatingPolicyFilter | undefined;
+};
+
 /** The public filter contract: one SQL handler per declared key, shared by the page and its COUNT. */
-export const watchedHistoryQueryMap: QueryMap<WatchedHistoryFilters, WatchedHistorySorting> = {
+export const watchedHistoryQueryMap: QueryMap<WatchedHistoryRepositoryFilters, WatchedHistorySorting> = {
 	filters: {
-		q: (value: string) => {
-			const term = value.trim();
-			return filesMatching(term ? titleMatchFilter(term, "contains-or-id") : sql`1 = 0`);
-		},
+		// FTS5 candidates keep the scan bounded to the profile's rows; an empty
+		// term deliberately matches no rows instead of falling back to the list.
+		q: (value: string) => filesMatching(buildQFilter(value) ?? sql`1 = 0`),
 		metadataId: (value: string) => filesMatching(eq(schema.mediaFiles.metadataId, value)),
 		libraryId: (value: string) =>
 			inArray(
@@ -69,6 +76,7 @@ export const watchedHistoryQueryMap: QueryMap<WatchedHistoryFilters, WatchedHist
 		completed: (value: boolean | string) => eq(schema.watchedHistory.isFullWatch, coerceBoolean(value)),
 		watchedAtFrom: (value: string) => watchedAtFilter(value, "from"),
 		watchedAtTo: (value: string) => watchedAtFilter(value, "to"),
+		contentRatingPolicy: (value: ContentRatingPolicyFilter) => filesMatching(buildContentRatingPolicyFilter(value)),
 	},
 	orderBy: {
 		watchedAt: schema.watchedHistory.watchedAt,
@@ -83,18 +91,20 @@ export interface WatchedHistoryPageOptions {
 	sortOrder?: "asc" | "desc" | undefined;
 	/** Keyset position — takes precedence over offset and forces watchedAt-desc ordering. */
 	cursor?: CreatedAtCursor | undefined;
-	filters?: WatchedHistoryFilters | undefined;
+	filters?: WatchedHistoryRepositoryFilters | undefined;
 }
 
 /** Cursor mode orders by the full key (watchedAt, id); the offset path adds the
- * id tiebreaker so pages stay deterministic for equal timestamps. */
+ * id tiebreaker so pages stay deterministic for equal timestamps. Both terms
+ * follow the sort direction — a DESC sort with an ASC id is a mixed-direction
+ * ORDER BY that SQLite can only serve with a temp B-tree. */
 function orderByFor(cursor: CreatedAtCursor | undefined, sortColumn: SQLWrapper, sortOrder: "asc" | "desc"): SQL[] {
-	if (cursor) return [sql`${desc(schema.watchedHistory.watchedAt)}, ${desc(schema.watchedHistory.id)}`];
+	if (cursor) return [withTiebreaker(desc(schema.watchedHistory.watchedAt), schema.watchedHistory.id, "desc")];
 
-	return [sortOrder === "asc" ? asc(sortColumn) : desc(sortColumn), sql`${schema.watchedHistory.id}`];
+	return [withTiebreaker(sortOrder === "asc" ? asc(sortColumn) : desc(sortColumn), schema.watchedHistory.id, sortOrder)];
 }
 
-export async function countForProfile(profileId: string, filters?: WatchedHistoryFilters): Promise<number> {
+export async function countForProfile(profileId: string, filters?: WatchedHistoryRepositoryFilters): Promise<number> {
 	const where = combineFilters([
 		eq(schema.watchedHistory.profileId, profileId),
 		buildWhereConditions(filters, watchedHistoryQueryMap.filters),
@@ -156,7 +166,7 @@ export async function findWatchedWithMedia(profileId: string, options: WatchedHi
 
 export async function findWatchedPage(
 	profileId: string,
-	query: CursorPaginationQuery & FieldsQuery & WatchedHistoryFilters & WatchedHistorySorting,
+	query: CursorPaginationQuery & FieldsQuery & WatchedHistoryRepositoryFilters & WatchedHistorySorting,
 ): Promise<PaginatedResponse<WatchedHistoryWithRelations>> {
 	const pagination = parsePagination(query);
 	const sortBy = query.sortBy ?? "watchedAt";

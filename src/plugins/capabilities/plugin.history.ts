@@ -1,5 +1,5 @@
 import type { PluginHistoryEntry, PluginHistoryReadOptions, PluginHistoryStats, PluginHistoryStatsOptions } from "@reelvault/sdk/plugin";
-import { currentPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context";
+import { currentPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { pluginHistoryData } from "@/services/plugins/plugin-data.service";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";

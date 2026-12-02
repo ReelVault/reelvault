@@ -1,8 +1,7 @@
-import { MIB } from "@/utils/bytes.utils";
 import { createHttpApp } from "./api/http-app.factory";
 import { env } from "./config/env.config";
 import { serverConfig } from "./config/server/server.config";
-import { RECOMMENDED_FFMPEG_MAJOR } from "./config/server/server.constants";
+import { MAX_REQUEST_BODY_BYTES, RECOMMENDED_FFMPEG_MAJOR } from "./config/server/server.constants";
 import { systemResourcesService } from "./config/system-resources.service";
 import { SERVER_VERSION } from "./config/version.constants";
 import { databaseFactory } from "./integrations/drizzle-orm/database.factory";
@@ -24,9 +23,11 @@ import {
 	rebuildMediaStats,
 	resetCatalogMediaStatsCache,
 } from "./repositories/media-stats.repository";
+import { backfillCastOrder } from "./repositories/metadata/cast-order.writer";
 import { backfillLatestMediaCreatedAt } from "./repositories/metadata/media-presence.writer";
 import { backfillHasPoster } from "./repositories/metadata/poster-presence.writer";
 import { backfillRatingValue } from "./repositories/metadata/rating-value.writer";
+import { backfillRuntimeSeconds } from "./repositories/metadata/runtime-seconds.writer";
 import {
 	hasCatalogMetadataStats as hasMetadataStats,
 	initializeCatalogMetadataStatsCache as initializeMetadataStatsCache,
@@ -50,7 +51,7 @@ import { updateHistoryService } from "./services/updates/update-history.service"
 import { updateInstallService } from "./services/updates/update-install.service";
 import { registerCatalogWriteInvalidation } from "./system/extensions/catalog-write.events";
 import { resourceAllocator } from "./system/resource-allocator.service";
-import { cleanupStartupDirectories, ensureDataDirectories } from "./system/server-data.utils";
+import { ensureDatabaseDirectory, prepareRuntimeDirectories } from "./system/server-data.utils";
 import { serverRescueService } from "./system/server-rescue.service";
 import { Shutdown, type ShutdownStep, setActiveShutdown } from "./system/shutdown.service";
 import { systemdWatchdogService } from "./system/systemd-watchdog.service";
@@ -66,8 +67,9 @@ const FFMPEG_MAJOR_VERSION_REGEX = /^n?(\d+)/;
 /** Wildcard binds are reachable from any network the host is on. */
 const PUBLIC_BIND_HOSTS: ReadonlySet<string> = new Set(["0.0.0.0", "::", "*"]);
 
-// Per-step shutdown budgets. The global 30 s timer is the last resort: one slow
-// step must not skip the FFmpeg kill, plugin unload or database close.
+// Per-step shutdown budgets. The global timer is derived from their sum (plus
+// the final log flush and a margin) so one slow step cannot skip the FFmpeg
+// kill, plugin unload or database close.
 const SHUTDOWN_FAST_STEP_MS = 3_000;
 const SHUTDOWN_HTTP_STEP_MS = 8_000;
 const SHUTDOWN_WORKERS_STEP_MS = 12_000;
@@ -127,19 +129,31 @@ async function buildMetadataStatsIfMissing(): Promise<void> {
 	await initializeMetadataStatsCache();
 }
 
-/** Creates the data directories, applies migrations and seeds the state the first request reads. */
-async function prepareStorageAndDatabase(): Promise<void> {
-	logger.info("Checking directories and files...");
-	// awaits: sequential — the data directories exist before startup cleanup runs
-	await ensureDataDirectories();
-	await cleanupStartupDirectories({ includeTempDirectories: true });
-	updateInstallService.cleanupStaleArtifacts();
+/**
+ * Prepares only what the migration and the settings load need: the directory
+ * that holds the SQLite file. Every other data directory follows `paths.*`,
+ * whose stored value is readable only after the settings have loaded.
+ */
+async function prepareDatabaseStorage(): Promise<void> {
+	logger.info("Checking database directory...");
+	await ensureDatabaseDirectory();
 
-	// Apply pending schema migrations before any repository touches the DB.
+	// Apply pending schema migrations before any repository touches the DB. The
+	// pre-migration snapshot reads its own stored `paths.backups` override.
 	logger.info("Applying database migrations...");
 	const { applied, backupPath } = await migrateWithBackup();
 	logger.info("Database migrations applied", { appliedMigrations: applied, preMigrationBackup: backupPath });
+}
 
+/** Creates and wipes the data directories from the effective settings. Runs after `loadRuntimeSettings`. */
+async function prepareRuntimeStorage(): Promise<void> {
+	logger.info("Checking directories and files...");
+	await prepareRuntimeDirectories();
+	updateInstallService.cleanupStaleArtifacts();
+}
+
+/** Seeds the state the first request reads, once the schema and settings are ready. */
+async function prepareDatabaseState(): Promise<void> {
 	// A detached helper swaps the database after the old process exits, so its terminal
 	// progress and audit entry can only be written against the restored database here.
 	// awaits: sequential — the restore audit is written before the backfills touch the restored database
@@ -148,6 +162,8 @@ async function prepareStorageAndDatabase(): Promise<void> {
 	// Fill the denormalized fields for databases that predate their columns, so
 	// catalog lists and the recently-added rank never miss a title.
 	await backfillLatestMediaCreatedAt();
+	await backfillRuntimeSeconds();
+	await backfillCastOrder();
 	await backfillHasPoster();
 	await backfillRatingValue();
 	await buildMediaStatsIfMissing();
@@ -268,8 +284,10 @@ async function startServices(): Promise<void> {
 async function setupServer(): Promise<void> {
 	try {
 		// awaits: sequential — each step needs the state the one before it sets up
-		await prepareStorageAndDatabase();
+		await prepareDatabaseStorage();
 		await loadRuntimeSettings();
+		await prepareRuntimeStorage();
+		await prepareDatabaseState();
 		await checkDependencies();
 		registerRuntimeProviders();
 		await startServices();
@@ -402,7 +420,7 @@ const shutdownSteps: ShutdownStep[] = [
 ];
 
 // Setup graceful shutdown
-const shutdownHandler = new Shutdown(shutdownSteps);
+const shutdownHandler = new Shutdown(shutdownSteps, { logFlushBudgetMs: SHUTDOWN_LOG_FLUSH_MS });
 setActiveShutdown(shutdownHandler);
 shutdownHandler.init();
 
@@ -412,7 +430,7 @@ try {
 		{
 			port: env.APP_PORT,
 			hostname: serverConfig.network.host,
-			maxRequestBodySize: 50 * MIB,
+			maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
 			// Bun's default (10s) kills idle sockets mid-request — the playlist endpoint
 			// legitimately blocks server-side for up to ~60s on slow storage while ffmpeg
 			// produces the first manifest, which the client saw as an empty failed response.

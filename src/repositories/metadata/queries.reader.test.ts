@@ -8,22 +8,12 @@ import {
 } from "@/integrations/drizzle-orm/query/keyset/keyset-cursor.utils";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { metadataQueryMap } from "@/repositories/metadata-filters.utils";
+import { seededRandom } from "../../../tests/helpers/random.helper";
 import { insertMetadata } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { findPage, type MetadataPage } from "./queries.reader";
 
 const db = useTestDatabase();
-
-function seededRandom(seed: number): () => number {
-	let state = seed >>> 0;
-	return () => {
-		state = (state + 0x6d2b79f5) >>> 0;
-		let value = Math.imul(state ^ (state >>> 15), 1 | state);
-		value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
-
-		return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
-	};
-}
 
 // The count cache is process-wide; another file's page can seed the same signature.
 beforeEach(clearCountCache);
@@ -387,7 +377,7 @@ describe("metadata keyset seek plans", () => {
 
 		const plan = explainSeekPlan(where, metadataQueryMap.orderBy.title, "asc");
 
-		expect(plan).toContain("SEARCH metadata USING COVERING INDEX metadata_title_id_idx");
+		expect(plan).toContain("SEARCH metadata USING COVERING INDEX metadata_title_id_latest_media_idx");
 		expect(plan).not.toContain("SCAN");
 		expect(plan).not.toContain("TEMP B-TREE");
 	});

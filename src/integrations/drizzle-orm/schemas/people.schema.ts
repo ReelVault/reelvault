@@ -25,6 +25,10 @@ export const people = sqliteTable(
 		// The list page sorts by name and appends the id as a tiebreaker; the
 		// composite covers both.
 		index("people_name_id_idx").on(t.name, t.id),
+		// createdAt/updatedAt are exposed sorts; the id tiebreaker makes a
+		// single-column index leave the last term to a temp B-tree.
+		index("people_created_id_idx").on(t.createdAt, t.id),
+		index("people_updated_id_idx").on(t.updatedAt, t.id),
 		...namedEntityImageIndexes("people", t),
 		check("people_gender_check", sql`${t.gender} IS NULL OR ${t.gender} IN ('male', 'female', 'other')`),
 		check(

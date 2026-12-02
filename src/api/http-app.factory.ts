@@ -6,6 +6,7 @@ import { compressionMiddleware } from "./middleware/compression.middleware";
 import { domainErrorsMiddleware } from "./middleware/domain-errors.middleware";
 import { openapiMiddleware } from "./middleware/openapi.middleware";
 import { rateLimitMiddleware } from "./middleware/rate-limit.middleware";
+import { requestBodyLimitMiddleware } from "./middleware/request-body-limit.middleware";
 import { requestDedupMiddleware } from "./middleware/request-dedup.middleware";
 import { requestLoggerMiddleware } from "./middleware/request-logger.middleware";
 import { responseCacheMiddleware } from "./middleware/response-cache.middleware";
@@ -78,6 +79,8 @@ export function createHttpApp(): HttpApp {
 				],
 			}),
 		)
+		// Before parsing, auth or rate limiting: an oversized declared body never reaches a handler.
+		.use(requestBodyLimitMiddleware)
 		// Public API reference; OPENAPI_DOCS_ENABLED=false unregisters it entirely.
 		.use(openapiMiddleware)
 		// Must precede every consumer of the client IP (rate limiter, auth, audit).

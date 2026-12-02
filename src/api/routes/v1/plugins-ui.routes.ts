@@ -9,7 +9,8 @@ import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginUiSettingsService } from "@/plugins/lifecycle/plugin-ui-settings.service";
 import { DomainError } from "@/utils/domain.errors";
-import { fileExists } from "@/utils/file.utils";
+import { isRegularFile } from "@/utils/file.utils";
+import { MemoryCache } from "@/utils/memory.cache";
 import { contentTypeForPath, MIME_TYPES } from "@/utils/mime.utils";
 import { getExtension, isSubpath } from "@/utils/path.utils";
 
@@ -24,6 +25,31 @@ const SERVABLE_EXTENSIONS = new Set(Object.keys(MIME_TYPES).filter((ext) => !NON
 
 /** Bound the upward search for a plugin SPA entry so a bad request cannot walk the filesystem. */
 const MAX_SPA_FALLBACK_DEPTH = 8;
+
+/**
+ * Plugin bundles are public and exempt from the global rate limit, so a
+ * repeated miss would otherwise stat the disk on every request. A missing path
+ * is remembered briefly and the cache is bounded; a rebuilt plugin heals after
+ * one TTL window.
+ */
+const MISSING_ASSET_CACHE_MAX_ENTRIES = 512;
+const MISSING_ASSET_TTL_MS = 30_000;
+const missingAssetCache = new MemoryCache<true>({
+	ttlMs: MISSING_ASSET_TTL_MS,
+	maxSize: MISSING_ASSET_CACHE_MAX_ENTRIES,
+	name: "plugin-ui.missing-asset",
+});
+
+/** Whether the path is a regular file on disk; directories and misses are remembered for one TTL window. */
+async function isServablePluginFile(path: string): Promise<boolean> {
+	if (missingAssetCache.has(path)) return false;
+
+	if (await isRegularFile(path)) return true;
+
+	missingAssetCache.set(path, true);
+
+	return false;
+}
 
 function safePath(base: string, relative: string): string | null {
 	const resolved = resolve(base, relative);
@@ -43,7 +69,7 @@ async function resolveSpaFallback(pluginDir: string, resolved: string): Promise<
 
 	for (let depth = 0; depth <= MAX_SPA_FALLBACK_DEPTH; depth++) {
 		const candidate = join(current, "index.html");
-		if (await fileExists(candidate)) return candidate;
+		if (await isServablePluginFile(candidate)) return candidate;
 
 		if (current === root) return null;
 
@@ -110,7 +136,9 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 			}
 
 			let assetPath: string | null = resolved;
-			if (!(await fileExists(resolved))) {
+			// A directory is not a file: Bun.file(dir) would answer 200 and abort
+			// the body, so only a regular file counts as a direct hit.
+			if (!(await isServablePluginFile(resolved))) {
 				// Extension-less request → SPA deep link, serve the nearest index.html.
 				assetPath = null;
 				if (!extension) assetPath = await resolveSpaFallback(pluginDir, resolved);

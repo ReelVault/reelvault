@@ -1,6 +1,6 @@
 import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { file as bunFile } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
@@ -11,6 +11,31 @@ import { createLogger } from "@/utils/logger.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
 
 const logger = createLogger("ServerDataUtils");
+
+/**
+ * Creates only the directory that holds the SQLite file. Every other data
+ * directory follows the configurable `paths.*` settings, whose stored values
+ * are readable only after the database is open, migrated and the runtime
+ * settings have loaded.
+ */
+export async function ensureDatabaseDirectory(): Promise<void> {
+	const sqlitePath = serverConfig.paths.sqlite;
+	await createDirectory(dirname(sqlitePath));
+
+	if (!(await fileExists(sqlitePath))) throw new DomainError("internal", "No database file", { code: "database.file_missing" });
+}
+
+/**
+ * Creates and wipes the data directories from the effective (post-init)
+ * settings. Call only after `systemSettingsService.init()`: before that,
+ * `serverConfig.paths.*` returns the definition defaults instead of the
+ * stored overrides.
+ */
+export async function prepareRuntimeDirectories(): Promise<void> {
+	// awaits: sequential — the data directories exist before startup cleanup runs
+	await ensureDataDirectories();
+	await cleanupStartupDirectories({ includeTempDirectories: true });
+}
 
 export async function ensureDataDirectories(): Promise<void> {
 	if (!(await fileExists(serverConfig.paths.sqlite)))

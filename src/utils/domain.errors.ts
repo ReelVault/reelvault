@@ -10,6 +10,7 @@ export type DomainErrorCategory =
 	| "forbidden"
 	| "not_found"
 	| "conflict"
+	| "payload_too_large"
 	| "timeout"
 	| "too_many_requests"
 	| "internal";

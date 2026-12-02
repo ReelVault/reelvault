@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { MediaIdentity } from "@reelvault/sdk/common";
+import { seededRandom } from "../../../../tests/helpers/random.helper";
 import {
 	episodeRangeSpan,
 	episodeRangeTargets,
@@ -10,17 +11,6 @@ import {
 	resolveEpisodeNumbers,
 	resolveShowTitle,
 } from "./recognition.utils";
-
-function seededRandom(seed: number): () => number {
-	let state = seed >>> 0;
-	return () => {
-		state = (state + 0x6d2b79f5) >>> 0;
-		let value = Math.imul(state ^ (state >>> 15), 1 | state);
-		value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
-
-		return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
-	};
-}
 
 describe("extractPathProviderIds", () => {
 	test("takes the nearest valid id of each provider, so the file name beats its folders", () => {
@@ -150,13 +140,29 @@ describe("multi-episode ranges and copy suffixes", () => {
 		expect(parseFileName("Show.S01E01-E02.mkv")).toMatchObject({ title: "Show", season: 1, episode: 1, episodeEnd: 2 });
 	});
 
+	test.each(["Show.S01E01.E02.mkv", "Show.S01E01 E02.mkv", "Show.S01E01E02.mkv"])("parses an E-prefixed range tail (%s)", (fileName) => {
+		expect(parseFileName(fileName)).toMatchObject({ title: "Show", season: 1, episode: 1, episodeEnd: 2 });
+	});
+
 	test("parses a bare range in a season folder", () => {
 		expect(extractSeasonEpisode("Show - 01-02.mkv")).toEqual({ episode: 1, episodeEnd: 2 });
+	});
+
+	test("parses a hyphenated range after a 1x01 marker", () => {
+		expect(parseFileName("Show.1x01-03.mkv")).toMatchObject({ title: "Show", season: 1, episode: 1, episodeEnd: 3 });
 	});
 
 	test("does not read 1080p as a range end", () => {
 		expect(parseFileName("Show.S01E01-1080p.mkv")).toEqual({ title: "Show", type: "episode", season: 1, episode: 1, year: undefined });
 	});
+
+	test.each(["Show.S01E01.10bit.mkv", "Show.S01E01.8bit.mkv", "Show.S01E01.12bit.mkv", "Show.S01E01.5.1.mkv", "Show.S01E01.2ch.mkv"])(
+		"does not read a bit-depth or audio-layout tail as a range (%s)",
+		(fileName) => {
+			expect(parseFileName(fileName)).toEqual({ title: "Show", type: "episode", season: 1, episode: 1, year: undefined });
+			expect(extractSeasonEpisode(fileName)).toEqual({ season: 1, episode: 1 });
+		},
+	);
 
 	test("drops a descending range", () => {
 		expect(parseFileName("Show.S01E05-E02.mkv")).toEqual({ title: "Show", type: "episode", season: 1, episode: 5, year: undefined });
@@ -215,8 +221,8 @@ describe("episode marker delegation edge cases", () => {
 		expect(parseFileName("Show - 01 - S01E02.mkv")).toMatchObject({ season: 1, episode: 2 });
 	});
 
-	test("reads a dotted range after a 1x01 marker", () => {
-		expect(parseFileName("Show.1x01.02.mkv")).toMatchObject({ title: "Show", season: 1, episode: 1, episodeEnd: 2 });
+	test("does not read a bare dot number after a 1x01 marker as a range", () => {
+		expect(parseFileName("Show.1x01.02.mkv")).toEqual({ title: "Show", type: "episode", season: 1, episode: 1, year: undefined });
 	});
 
 	test("keeps a copy suffix out of the episode branch", () => {
@@ -271,6 +277,10 @@ describe("episodeRangeSpan and episodeRangeTargets", () => {
 
 		expect(episodeRangeSpan(range)).toBe(3);
 		expect(episodeRangeTargets(range)).toEqual([3, 4, 5]);
+	});
+
+	test("expands an E-joined double episode into both episodes", () => {
+		expect(episodeRangeTargets(parseFileName("Show.S01E01E02.mkv"))).toEqual([1, 2]);
 	});
 
 	test("treats an over-long range as scene noise", () => {
@@ -378,10 +388,16 @@ describe("resolveShowTitle", () => {
 describe("readSeasonFolderNumber", () => {
 	test.each([
 		["Season 1", 1],
+		["Season.3", 3],
+		["Season_3", 3],
+		["Season-3", 3],
+		["Season 3 Extras", 3],
 		["Sezon 1", 1],
 		["S1", 1],
 		["Specials", 0],
 		["Staffel 1", undefined],
+		["S01E01", undefined],
+		["S01x02", undefined],
 	])("reads the season of folder %p as %p", (folderName, seasonNumber) => {
 		expect(readSeasonFolderNumber(folderName)).toBe(seasonNumber);
 	});

@@ -5,7 +5,7 @@ import {
 	prepareTitleCached,
 	type ScoredCandidate,
 	scoreCandidate,
-} from "./score.constants";
+} from "./score.matcher";
 
 /** Ranks candidates against the title/year we're looking for, best first. */
 export function rankCandidates<T extends MatchCandidate>(

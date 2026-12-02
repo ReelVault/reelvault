@@ -6,7 +6,8 @@ import { hasEntry } from "@/utils/array.utils";
 import type { LocalCreateLibrary, LocalLibraryWithRelations, LocalUpdateLibrary } from "@/utils/library.types";
 import { replacePaths } from "./paths.writer";
 import { findById } from "./reads.reader";
-import { clearStatsCaches, type LibraryStatsCaches, libraries } from "./shared.types";
+import type { LibraryStatsCaches } from "./shared.types";
+import { clearStatsCaches, libraries } from "./shared.utils";
 
 export interface LibraryCreateParams<F extends string> {
 	values: LocalCreateLibrary;

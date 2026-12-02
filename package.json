@@ -31,6 +31,7 @@
 		"admin:downloads-adoption": "bun scripts/admin/downloads-adoption.script.ts",
 		"admin:images-adoption": "bun scripts/admin/images-adoption.script.ts",
 		"admin:subtitle-uploads": "bun scripts/admin/subtitle-uploads.script.ts",
+		"admin:subtitle-cache": "bun scripts/admin/subtitle-cache.script.ts",
 		"admin:user-data-adoption": "bun scripts/admin/user-data-adoption.script.ts"
 	},
 	"dependencies": {

@@ -13,7 +13,7 @@ import { librariesRepository } from "@/repositories/libraries.repository";
 import { libraryProviderSettingsRepository } from "@/repositories/library-provider-settings.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
-import { finalizeEntityDelete } from "@/services/artifacts/delete-with-artifacts";
+import { finalizeEntityDelete } from "@/services/artifacts/delete-with-artifacts.operation";
 import { runMediaCleanupChunked } from "@/services/artifacts/media-cleanup.cleaner";
 import { libraryActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
 import { clearDefaultFacetCache } from "@/services/catalog/metadata/records/facets.cache";

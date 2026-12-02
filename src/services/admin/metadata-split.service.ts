@@ -2,7 +2,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { createChildStableKey, createLocalMetadataStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
-import { refreshLatestMediaCreatedAt } from "@/repositories/metadata/media-presence.writer";
+import { refreshMediaSummaries } from "@/repositories/metadata/media-summaries.writer";
 import { refreshRatingValue } from "@/repositories/metadata/rating-value.writer";
 import {
 	insertCollectionRows,
@@ -82,7 +82,7 @@ async function applyPlan(plan: SplitPlan): Promise<void> {
 	await databaseFactory.transaction(
 		async (tx) => {
 			for (const group of plan.groups) await applyGroup(plan, group, tx);
-			await refreshLatestMediaCreatedAt([plan.metadata.id, ...plan.newMetadataIds.values()], tx);
+			await refreshMediaSummaries([plan.metadata.id, ...plan.newMetadataIds.values()], tx);
 			await refreshRatingValue([plan.metadata.id, ...plan.newMetadataIds.values()], tx);
 		},
 		{ immediate: true },

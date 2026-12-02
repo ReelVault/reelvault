@@ -16,6 +16,13 @@ describe("recognition strategy orderings", () => {
 		});
 	});
 
+	test.each(["Season.3", "Season_3"])("a %s folder is the show's season, not its title", (folderName) => {
+		expect(recognitionService.recognize(`/tv/Show/${folderName}/Show.S03E01.mkv`, "auto")).toMatchObject({
+			type: "tv_show",
+			identity: { title: "Show", season: 3, episode: 1 },
+		});
+	});
+
 	test("series_first keeps the series-first order", () => {
 		expect(recognitionService.recognize(EPISODE_PATH, "series_first")).toMatchObject({
 			type: "tv_show",

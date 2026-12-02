@@ -30,9 +30,16 @@ export const episodes = sqliteTable(
 		uniqueIndex("episodes_stable_key_idx").on(t.stableKey),
 		index("episodes_season_number_idx").on(t.seasonId, t.episodeNumber),
 		index("episodes_image_idx").on(t.imageId),
+		// The upcoming calendar seeks a date range and orders by (air_date, id);
+		// without this it walks every episode of every show and sorts.
+		index("episodes_air_date_id_idx").on(t.airDate, t.id),
 		// The list page sorts by episode_number and appends the id as a
 		// tiebreaker; the composite covers both.
 		index("episodes_number_id_idx").on(t.episodeNumber, t.id),
+		// Every other exposed sort needs its tiebreaker in the same composite.
+		index("episodes_title_id_idx").on(t.title, t.id),
+		index("episodes_created_id_idx").on(t.createdAt, t.id),
+		index("episodes_updated_id_idx").on(t.updatedAt, t.id),
 		check("episodes_type_check", sql`${t.episodeType} IN ('regular', 'special')`),
 		check("episodes_number_check", sql`${t.episodeNumber} >= 0`),
 	],

@@ -1,7 +1,9 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
+import { join } from "node:path";
 import type { Logger } from "@reelvault/sdk/common";
+import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { scanFilesWithStats as actualScanFilesWithStats } from "@/utils/directory.utils";
+import { directoryExists as actualDirectoryExists, scanFilesWithStats as actualScanFilesWithStats } from "@/utils/directory.utils";
 import { deleteFile as actualDeleteFile } from "@/utils/file.utils";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
@@ -12,12 +14,15 @@ import { cleanupOrphanSubtitlesWorker } from "./cleanup-orphan-subtitles.worker"
 // before they land: a mock that called back into the module it replaces would
 // recurse. The subtitle rows are real: the sweep reads them from the test database.
 const db = useTestDatabase();
+const realDirectoryExists = actualDirectoryExists;
 const realScanFilesWithStats = actualScanFilesWithStats;
 const realDeleteFile = actualDeleteFile;
 
+let directoryExistsImpl = realDirectoryExists;
 let scanFilesWithStatsImpl = realScanFilesWithStats;
 let deleteFileImpl: (path: string) => Promise<boolean> = realDeleteFile;
 mockModuleWithRealExports("@/utils/directory.utils", {
+	directoryExists: (path: string) => directoryExistsImpl(path),
 	scanFilesWithStats: (...args: Parameters<typeof scanFilesWithStatsImpl>) => scanFilesWithStatsImpl(...args),
 });
 mockModuleWithRealExports("@/utils/file.utils", {
@@ -27,6 +32,7 @@ mockModuleWithRealExports("@/utils/file.utils", {
 const HOUR_MS = 3_600_000;
 
 afterEach(() => {
+	directoryExistsImpl = realDirectoryExists;
 	scanFilesWithStatsImpl = realScanFilesWithStats;
 	deleteFileImpl = realDeleteFile;
 });
@@ -75,10 +81,14 @@ test("deletes only extracted files without a subtitle row", async () => {
 		filePath: "/subs/keep.vtt",
 		streamIndex: null,
 	});
+	const subtitlesRoot = serverConfig.paths.subtitles;
+	const keepPath = join(subtitlesRoot, "keep.vtt");
+	const orphanPath = join(subtitlesRoot, "orphan.vtt");
+	directoryExistsImpl = (path) => Promise.resolve(path === subtitlesRoot);
 	scanFilesWithStatsImpl = () =>
 		Promise.resolve([
-			{ filePath: "/subs/keep.vtt", size: 10, mtimeMs: olderThanGrace },
-			{ filePath: "/subs/orphan.vtt", size: 10, mtimeMs: olderThanGrace },
+			{ filePath: keepPath, size: 10, mtimeMs: olderThanGrace },
+			{ filePath: orphanPath, size: 10, mtimeMs: olderThanGrace },
 		]);
 	const deleted: string[] = [];
 	deleteFileImpl = (path: string) => {
@@ -89,15 +99,53 @@ test("deletes only extracted files without a subtitle row", async () => {
 
 	const result = await runSweep();
 
-	expect(deleted).toEqual(["/subs/orphan.vtt"]);
+	expect(deleted).toEqual([orphanPath]);
 	expect(result).toEqual({ success: true, deleted: 1 });
 });
 
 test("keeps an orphan newer than the grace period — an extraction may still be running", async () => {
-	scanFilesWithStatsImpl = () => Promise.resolve([{ filePath: "/subs/orphan.vtt", size: 10, mtimeMs: Date.now() }]);
+	const subtitlesRoot = serverConfig.paths.subtitles;
+	directoryExistsImpl = (path) => Promise.resolve(path === subtitlesRoot);
+	scanFilesWithStatsImpl = () => Promise.resolve([{ filePath: join(subtitlesRoot, "orphan.vtt"), size: 10, mtimeMs: Date.now() }]);
 	deleteFileImpl = () => Promise.resolve(true);
 
 	const result = await runSweep();
 
 	expect(result).toEqual({ success: true, deleted: 0 });
+});
+
+test("removes an orphan from the path-keyed tree and keeps a referenced rendition", async () => {
+	const olderThanGrace = Date.now() - HOUR_MS;
+	const mediaFileId = await insertMovieMediaFile(db.client(), "/media/Keep (2020)/keep.mkv", "metadata-keep-path");
+	await db.client().insert(schema.subtitles).values({
+		id: "keep",
+		mediaFileId,
+		language: "en",
+		format: "vtt",
+		type: "external",
+		filePath: "/subs/keep.vtt",
+		streamIndex: null,
+	});
+	const byPathRoot = join(serverConfig.paths.subtitles, "by-path");
+	directoryExistsImpl = (path) => Promise.resolve(path === byPathRoot);
+	scanFilesWithStatsImpl = (basePath) =>
+		Promise.resolve(
+			basePath === byPathRoot
+				? [
+						{ filePath: join(byPathRoot, "ab", "hash", "keep.vtt"), size: 10, mtimeMs: olderThanGrace },
+						{ filePath: join(byPathRoot, "ab", "hash", "orphan.vtt"), size: 10, mtimeMs: olderThanGrace },
+					]
+				: [],
+		);
+	const deleted: string[] = [];
+	deleteFileImpl = (path: string) => {
+		deleted.push(path);
+
+		return Promise.resolve(true);
+	};
+
+	const result = await runSweep();
+
+	expect(deleted).toEqual([join(byPathRoot, "ab", "hash", "orphan.vtt")]);
+	expect(result).toEqual({ success: true, deleted: 1 });
 });

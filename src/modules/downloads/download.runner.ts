@@ -13,7 +13,7 @@ import { DomainError, errorMessage } from "@/utils/domain.errors";
 import { getFileStats } from "@/utils/file.utils";
 import { clamp } from "@/utils/math.utils";
 import { detachCatching } from "@/utils/promise.utils";
-import { deleteDownloadOutput, downloadFileName } from "./download-files.utils";
+import { deleteDownloadOutputIfUnreferenced, downloadFileName } from "./download-files.utils";
 import { buildDownloadOutputArgs, ffmpegTimeToSeconds } from "./download-quality.utils";
 import { computeDownloadPathKey, downloadDirectoryForPath, writeDownloadManifest } from "./download-storage.utils";
 
@@ -105,7 +105,12 @@ export async function runClaimedDownload(
 	try {
 		const output = await prepareOutput(row.id, row.quality, sourceFileName, filePath);
 		if (processState.aborted) {
-			await deleteDownloadOutput(output.outputPath);
+			await deleteDownloadOutputIfUnreferenced({
+				downloadId: row.id,
+				mediaFileId: row.mediaFileId,
+				quality: row.quality,
+				outputPath: output.outputPath,
+			});
 
 			return;
 		}
@@ -124,6 +129,7 @@ export async function runClaimedDownload(
 			logger: context.logger,
 			downloadId: row.id,
 			profileId: row.profileId,
+			mediaFileId: row.mediaFileId,
 			quality: row.quality,
 			sourceFilePath: filePath,
 			directory: output.directory,
@@ -228,6 +234,7 @@ async function finalizeDownload(params: {
 	logger: Logger;
 	downloadId: string;
 	profileId: string;
+	mediaFileId: string;
 	quality: DownloadQuality;
 	sourceFilePath: string;
 	directory: string;
@@ -236,11 +243,12 @@ async function finalizeDownload(params: {
 	exitCode: number | null;
 	aborted: boolean;
 }): Promise<void> {
-	const { logger, downloadId, profileId, quality, sourceFilePath, directory, fileName, outputPath, exitCode, aborted } = params;
+	const { logger, downloadId, profileId, mediaFileId, quality, sourceFilePath, directory, fileName, outputPath, exitCode, aborted } =
+		params;
 
 	const fresh = await downloadsRepository.findById(downloadId);
 	if (fresh?.status === "cancelled") {
-		await deleteDownloadOutput(outputPath);
+		await deleteDownloadOutputIfUnreferenced({ downloadId, mediaFileId, quality, outputPath });
 
 		return;
 	}
@@ -250,13 +258,19 @@ async function finalizeDownload(params: {
 	if (aborted && exitCode !== 0) {
 		// awaits: sequential — the row is requeued before the status check decides whether to delete the output
 		await downloadsRepository.requeueIfActive(downloadId);
-		await deleteOutputUnlessCompleted(downloadId, outputPath);
+		await deleteOutputUnlessCompleted(downloadId, mediaFileId, quality, outputPath);
 
 		return;
 	}
 
 	if (exitCode !== 0) {
-		await failFinalizing(downloadId, outputPath, quality === "original" ? "download.source_not_mp4" : "download.ffmpeg_failed");
+		await failFinalizing({
+			downloadId,
+			mediaFileId,
+			quality,
+			outputPath,
+			errorText: quality === "original" ? "download.source_not_mp4" : "download.ffmpeg_failed",
+		});
 
 		return;
 	}
@@ -264,7 +278,7 @@ async function finalizeDownload(params: {
 	const outputStats = await getFileStats(outputPath);
 	const sizeBytes = outputStats?.size ?? 0;
 	if (sizeBytes === 0) {
-		await failFinalizing(downloadId, outputPath, "download.empty_output");
+		await failFinalizing({ downloadId, mediaFileId, quality, outputPath, errorText: "download.empty_output" });
 
 		return;
 	}
@@ -272,13 +286,13 @@ async function finalizeDownload(params: {
 	const maxBytes = serverConfig.downloads.maxStorageBytesPerProfile;
 	const usedBytes = await downloadsRepository.storageUsedByProfile(profileId);
 	if (maxBytes > 0 && usedBytes + sizeBytes > maxBytes) {
-		await failFinalizing(downloadId, outputPath, "download.storage_limit");
+		await failFinalizing({ downloadId, mediaFileId, quality, outputPath, errorText: "download.storage_limit" });
 
 		return;
 	}
 
 	if (!(await downloadsRepository.completeProcessing(downloadId, sizeBytes))) {
-		await deleteOutputUnlessCompleted(downloadId, outputPath);
+		await deleteOutputUnlessCompleted(downloadId, mediaFileId, quality, outputPath);
 
 		return;
 	}
@@ -301,18 +315,32 @@ async function finalizeDownload(params: {
 }
 
 /** Drops the partial output and records why the download failed. */
-async function failFinalizing(downloadId: string, outputPath: string, errorText: string): Promise<void> {
+async function failFinalizing(params: {
+	downloadId: string;
+	mediaFileId: string;
+	quality: DownloadQuality;
+	outputPath: string;
+	errorText: string;
+}): Promise<void> {
+	const { downloadId, mediaFileId, quality, outputPath, errorText } = params;
 	if (await downloadsRepository.failIfActive(downloadId, errorText)) {
-		await deleteDownloadOutput(outputPath);
+		await deleteDownloadOutputIfUnreferenced({ downloadId, mediaFileId, quality, outputPath });
 
 		return;
 	}
 
-	await deleteOutputUnlessCompleted(downloadId, outputPath);
+	await deleteOutputUnlessCompleted(downloadId, mediaFileId, quality, outputPath);
 }
 
-/** A failed or cancelled finalization owns the partial file; a completed row keeps it. */
-async function deleteOutputUnlessCompleted(downloadId: string, outputPath: string): Promise<void> {
+/** A failed or cancelled finalization owns the partial file; a completed row or a shared artifact does not. */
+async function deleteOutputUnlessCompleted(
+	downloadId: string,
+	mediaFileId: string,
+	quality: DownloadQuality,
+	outputPath: string,
+): Promise<void> {
 	const row = await downloadsRepository.findById(downloadId);
-	if (row?.status !== "completed") await deleteDownloadOutput(outputPath);
+	if (row?.status !== "completed") {
+		await deleteDownloadOutputIfUnreferenced({ downloadId, mediaFileId, quality, outputPath });
+	}
 }

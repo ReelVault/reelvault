@@ -98,6 +98,8 @@ export class PluginScope {
 	/** Capabilities the administrator granted; null with the legacy flag means all declarations are usable. */
 	private grantedCapabilities: ReadonlySet<PluginCapabilityName> | null = null;
 	private legacyGrant = true;
+	/** Set once teardown starts; every capability use after that is refused. */
+	private disposed = false;
 	private uiManifestData?: PluginUiManifest | undefined;
 	private httpHosts: readonly string[] = [];
 	private quotas: PluginManifest["quotas"];
@@ -141,6 +143,13 @@ export class PluginScope {
 	}
 
 	useCapability(capability: PluginCapabilityName): void {
+		// A retained host must not keep writing after unload: fail closed before any side effect.
+		if (this.disposed) {
+			throw new DomainError("forbidden", `Plugin scope is disposed; capability '${capability}' is no longer usable`, {
+				code: "plugin.scope_disposed",
+				params: { capability },
+			});
+		}
 		// Fail fast: a missing declaration must stop real side effects at registration time.
 		if (this.declaredCapabilities && !this.declaredCapabilities.has(capability)) {
 			throw new DomainError("validation", `Plugin uses capability '${capability}' that is missing from plugin.json`, {
@@ -428,6 +437,8 @@ export class PluginScope {
 	}
 
 	async cleanup(): Promise<void> {
+		this.disposed = true;
+
 		for (const unsubscribe of this.unsubscribers.toReversed()) unsubscribe();
 		if (this.pluginId) {
 			pluginWriteBus.offPlugin(this.pluginId);

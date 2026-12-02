@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { PluginHttpRoute, PluginManifest, PluginRuntime, ReelVaultPlugin } from "@reelvault/sdk/plugin";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { type PluginRequestContext, runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context";
+import { type PluginRequestContext, runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginRoutesRegistry } from "@/plugins/runtime/plugin.routes";
 import { pluginRouteDispatchService } from "@/services/plugins/plugin-route-dispatch.service";

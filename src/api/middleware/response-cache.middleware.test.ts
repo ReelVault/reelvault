@@ -92,3 +92,79 @@ describe("responseCacheMiddleware", () => {
 		expect(await second.json()).toEqual({ key: "rv_key-b" });
 	});
 });
+
+describe("responseCacheMiddleware anonymous and rebuilt responses", () => {
+	test("serves a public cached route to an anonymous request from the body cache", async () => {
+		let runs = 0;
+		const app = new Elysia()
+			.derive({ as: "global" }, () => ({ user: null }))
+			.use(responseCacheMiddleware)
+			.get("/anonymous-public", () => ({ run: ++runs }), { cache: { maxAge: 60 } });
+
+		const first = await app.handle(new Request("http://localhost/anonymous-public"));
+		const second = await app.handle(new Request("http://localhost/anonymous-public"));
+
+		expect(await first.json()).toEqual({ run: 1 });
+		expect(await second.json()).toEqual({ run: 1 });
+	});
+
+	test("a revoked session reads through a private cache instead of receiving the cached body", async () => {
+		let runs = 0;
+		let revoked = false;
+		const app = new Elysia()
+			.derive({ as: "global" }, () => ({ user: revoked ? null : { id: "user-1" } }))
+			.use(responseCacheMiddleware)
+			.get("/private-revoked", () => ({ run: ++runs }), { cache: { maxAge: 60, private: true } });
+		const request = () => new Request("http://localhost/private-revoked", { headers: { cookie: "session=abc" } });
+
+		const first = await app.handle(request());
+		revoked = true;
+		const second = await app.handle(request());
+
+		expect(await first.json()).toEqual({ run: 1 });
+		expect(await second.json()).toEqual({ run: 2 });
+	});
+
+	test("a cached GET returning status(200, body) stores the body, not the status wrapper", async () => {
+		const app = new Elysia()
+			.use(responseCacheMiddleware)
+			.get("/explicit-status", ({ status }) => status(200, { data: "explicit" }), { cache: { maxAge: 60 } });
+
+		const first = await app.handle(new Request("http://localhost/explicit-status"));
+		const second = await app.handle(new Request("http://localhost/explicit-status"));
+
+		expect(await first.json()).toEqual({ data: "explicit" });
+		expect(await second.json()).toEqual({ data: "explicit" });
+		expect(second.headers.get("ETag")).toMatch(ETAG_PATTERN);
+	});
+
+	test("keeps Origin in Vary when a cached body is rebuilt", async () => {
+		const app = new Elysia()
+			.onBeforeHandle(({ set }) => {
+				set.headers.vary = "Origin";
+			})
+			.use(responseCacheMiddleware)
+			.get("/cors-cached", () => ({ data: "cors" }), { cache: { maxAge: 60 } });
+
+		const miss = await app.handle(new Request("http://localhost/cors-cached"));
+		const hit = await app.handle(new Request("http://localhost/cors-cached"));
+
+		expect(miss.headers.get("Vary")).toBe("Origin, Accept-Encoding");
+		expect(hit.headers.get("Vary")).toBe("Origin, Accept-Encoding");
+	});
+
+	test("hands the handler the Vary fields for a Response it builds itself", async () => {
+		const app = new Elysia()
+			.onBeforeHandle(({ set }) => {
+				set.headers.vary = "Origin";
+			})
+			.use(responseCacheMiddleware)
+			.get("/handler-response", ({ set }) => new Response("bytes", { headers: { vary: String(set.headers.vary) } }), {
+				cache: { maxAge: 60, private: true },
+			});
+
+		const response = await app.handle(new Request("http://localhost/handler-response"));
+
+		expect(response.headers.get("Vary")).toBe("Origin, Accept-Encoding, Cookie");
+	});
+});

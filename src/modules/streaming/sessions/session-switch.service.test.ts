@@ -1,9 +1,12 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import type { CreatePlaybackSession } from "@reelvault/sdk/common";
+import { spawn } from "bun";
 import { eq } from "drizzle-orm";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { SOFTWARE_HWACCEL } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
+import { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
+import { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
 import type { SessionLifecycleRuntime } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { unrestrictedPolicy } from "@/services/users/profile-policy.service";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
@@ -61,6 +64,8 @@ interface SwitchOptions {
 	playlistFails?: boolean;
 	reserveResults?: boolean[];
 	profileSessions?: Array<{ sessionId: string; mediaFileId: string }>;
+	serverCap?: number;
+	perUserCap?: number;
 }
 
 function createService(mediaFileId: string, options: SwitchOptions = {}) {
@@ -68,7 +73,7 @@ function createService(mediaFileId: string, options: SwitchOptions = {}) {
 		reserved: [] as string[],
 		registered: [] as string[],
 		prepared: [] as string[],
-		enqueued: [] as Array<{ sessionId: string; startTime: number | undefined }>,
+		enqueued: [] as Array<{ sessionId: string; startTime: number | undefined; excludeSessionId: string | undefined }>,
 		waited: [] as string[],
 		released: [] as Array<{ sessionId: string; reason: string }>,
 		releasedReservations: [] as string[],
@@ -79,6 +84,16 @@ function createService(mediaFileId: string, options: SwitchOptions = {}) {
 	const contexts = new Map<string, ReturnType<SessionLifecycleRuntime["getSessionContext"]>>();
 	const reserveQueue = options.reserveResults ? [...options.reserveResults] : undefined;
 	const profileSessions = options.profileSessions ?? [];
+	const sessionStore = options.serverCap === undefined ? undefined : new SessionStore();
+	const reservations =
+		sessionStore && options.serverCap !== undefined
+			? new SessionReservationTracker(
+					sessionStore,
+					options.serverCap,
+					options.perUserCap === undefined ? undefined : () => options.perUserCap,
+				)
+			: undefined;
+	const fakeProcess = sessionStore ? spawn(["true"]) : undefined;
 
 	const runtime: SessionLifecycleRuntime = {
 		isProfileTerminatedRecently: () => null,
@@ -102,16 +117,23 @@ function createService(mediaFileId: string, options: SwitchOptions = {}) {
 		},
 		listSessionsForProfile: () => profileSessions,
 		getTerminatedSession: () => undefined,
-		reserveSession: (sessionId) => {
+		reserveSession: (sessionId, userId, excludeSessionId) => {
 			calls.reserved.push(sessionId);
+
+			if (reservations) return reservations.reserve(sessionId, userId, excludeSessionId);
 
 			return reserveQueue?.shift() ?? true;
 		},
 		tryReserveSoftwareTranscode: () => true,
 		releaseSoftwareTranscode: () => undefined,
 		explainCapacityLimit: () => ({ scope: "server" as const, limit: 2, active: 2 }),
-		registerSession: (sessionId) => {
+		registerSession: (sessionId, data) => {
 			calls.registered.push(sessionId);
+			if (sessionStore && fakeProcess) {
+				sessionStore.register({ ...data, id: sessionId, tempDir: `/tmp/reelvault-switch/${sessionId}` });
+				sessionStore.attachProcess(sessionId, fakeProcess, 0);
+				reservations?.markStarted(sessionId);
+			}
 		},
 		prepareSession: (sessionId) => {
 			calls.prepared.push(sessionId);
@@ -131,7 +153,7 @@ function createService(mediaFileId: string, options: SwitchOptions = {}) {
 
 	const dependencies: ServiceDependencies = {
 		enqueueStreamInit: (data) => {
-			calls.enqueued.push({ sessionId: data.sessionId, startTime: data.startTime });
+			calls.enqueued.push({ sessionId: data.sessionId, startTime: data.startTime, excludeSessionId: data.excludeSessionId });
 
 			return Promise.resolve({ operationId: `op-${data.sessionId}` });
 		},
@@ -180,7 +202,7 @@ describe("session switch service", () => {
 		expect(result.positionSeconds).toBe(120);
 		expect(result.playlistUrl).toBe(`/v1/playback-sessions/${result.sessionId}/playlist`);
 		expect(result.mode).toBe("transcode");
-		expect(calls.enqueued.at(-1)).toEqual({ sessionId: result.sessionId, startTime: 120 });
+		expect(calls.enqueued.at(-1)).toEqual({ sessionId: result.sessionId, startTime: 120, excludeSessionId: oldId });
 		expect(calls.reserved).toContain(result.sessionId);
 		expect(calls.waited).toEqual([result.sessionId]);
 		expect(calls.scheduled).toHaveLength(1);
@@ -228,6 +250,33 @@ describe("session switch service", () => {
 
 		// The old session's saved user wins over a caller that merely presents a profile.
 		expect(calls.published.at(-1)).toEqual({ sessionId: result.sessionId, userId: "user-1" });
+	});
+});
+
+describe("switch at the session capacity", () => {
+	test("replaces the profile's own session at the per-user cap", async () => {
+		const { mediaFileId } = await seed();
+		const { service } = createService(mediaFileId, { serverCap: 10, perUserCap: 1 });
+		const oldId = await startSession(mediaFileId, service);
+
+		const result = await service.switchPlaybackSession(oldId, switchRequest({ maxBitrateKbps: 900 }), "profile-1", undefined, "user-1");
+
+		expect(result.replacedSessionId).toBe(oldId);
+		expect(result.sessionId).not.toBe(oldId);
+	});
+
+	test("a server-cap switch replaces the profile's session and exempts its slot for the worker", async () => {
+		const { mediaFileId } = await seed();
+		const { service, calls } = createService(mediaFileId, { serverCap: 1 });
+		const oldId = await startSession(mediaFileId, service);
+
+		const result = await service.switchPlaybackSession(oldId, switchRequest({ maxBitrateKbps: 900 }), "profile-1", undefined, "user-1");
+
+		expect(result.replacedSessionId).toBe(oldId);
+		expect(result.sessionId).not.toBe(oldId);
+		// The worker must know which session the replacement supersedes, or its
+		// first process start is refused by the server cap again.
+		expect(calls.enqueued.at(-1)?.excludeSessionId).toBe(oldId);
 	});
 });
 

@@ -55,23 +55,26 @@ title and feeds the denormalized summary below. Client DTOs expose the derived f
 
 ## Denormalizations
 
-1.4.0 stores three cheap summaries on `metadata` so list routes avoid per-row `EXISTS`/`MAX`
+1.4.0 stores five cheap summaries on `metadata` so list routes avoid per-row `EXISTS`/`MAX`
 probes. Every summary has **one definition** shared by the live writer, the boot backfill and the
 drift check:
 
-| Column                                          | Derived from                                                                                                                                                   | Maintained by                                                              |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `has_poster` (boolean, not null, default false) | Existence of a `metadata_images` row of type `poster`.                                                                                                         | `poster-presence.writer.ts` after image writes.                            |
-| `rating_value` (real, nullable)                 | Canonical provider rating normalized to 0–10, rounded to two decimals: most votes wins; ties break by source, raw value and max value. `NULL` = no usable row. | `rating-value.writer.ts` after rating writes.                              |
-| `latest_media_created_at` (timestamp, nullable) | `MAX(media_files.created_at)` for the title.                                                                                                                   | `media-presence.writer.ts` after media-file writes/removals/reassignments. |
+| Column                                          | Derived from                                                                                                                                                   | Maintained by                                                                         |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `has_poster` (boolean, not null, default false) | Existence of a `metadata_images` row of type `poster`.                                                                                                         | `poster-presence.writer.ts` after image writes.                                       |
+| `rating_value` (real, nullable)                 | Canonical provider rating normalized to 0–10, rounded to two decimals: most votes wins; ties break by source, raw value and max value. `NULL` = no usable row. | `rating-value.writer.ts` after rating writes.                                         |
+| `latest_media_created_at` (timestamp, nullable) | `MAX(media_files.created_at)` for the title.                                                                                                                   | `media-presence.writer.ts` after media-file writes/removals/reassignments.            |
+| `runtime_seconds` (integer, nullable)           | `MAX(media_files.duration)` in seconds across the title's files; `NULL` when no linked file has a duration.                                                    | `runtime-seconds.writer.ts` after media-file writes/removals/reassignments/re-probes. |
+| `cast_order` (integer, not null, default 9999)  | `MIN(metadata_cast.sort_order)` with a negative minimum mapped to the `9999` sentinel; `9999` when the title has no cast.                                      | `cast-order.writer.ts` after credit syncs, removals and merges.                       |
 
 Writers accept an optional `DatabaseTransaction` so the summary is refreshed in the same
 transaction as the source write. `src/index.ts` runs the idempotent backfills at boot, in order,
 before media stats are built (`// awaits: sequential`). `bun run db:check` reports any disagreement
-in `hasPoster` or `ratingValue`; matching composite indexes (`metadata_has_poster_type_title_id_idx`,
-`metadata_rating_value_id_idx`, `metadata_type_latest_media_title_id_idx`, …) keep the corresponding
-filters and sorts off a temp B-tree. Never hand-update these columns and never add a second
-definition of their derivation.
+in `hasPoster`, `ratingValue`, `runtimeSeconds` or `castOrder`; matching composite indexes
+(`metadata_has_poster_type_title_id_idx`, `metadata_rating_value_id_idx`,
+`metadata_latest_media_id_type_idx`, `metadata_runtime_seconds_id_idx`, `metadata_cast_order_id_idx`, …)
+keep the corresponding filters and sorts off a temp B-tree. Never hand-update these columns and
+never add a second definition of their derivation.
 
 ## Scan counters
 
@@ -120,15 +123,19 @@ So an incremental scan of three discovered files with two changed ones reports
 - There is exactly **one unreleased migration folder**. Until the release is tagged, delete and
   regenerate that same folder for every further schema change. A tagged migration is frozen; the
   next schema change starts a new `<next-version>_release` folder.
-- The current 1.4.0 folder (`20261201125207_1.4.0_release`) creates `download_pins` and
-  `playback_events` (with its indexes and a partial unique index on terminal events), adds
-  `metadata.has_poster` and `metadata.rating_value`, `profiles.kids`, the nullable
-  `trickplay_storage_mode`, `trickplay_auto_on_refresh`, `subtitle_storage_mode`, `downloads_policy`, `metadata_refresh_policy`, `recognition_strategy`, `artwork_policy` and the scanner overrides on `libraries` and `library_paths`, and the
-  `worker_operations` scan counters (`scan_phase`, `total_files`, `analyzed_files`,
-  `changed_files`, `skipped_files`, `failed_files`), the partial unique index
-  `history_profile_media_day_uidx` on `watched_history`, plus the query indexes. The
-  `has_poster`/`rating_value`/`latest_media_created_at` backfills run at boot, not in the
-  migration SQL; `playback_events` has no backfill or drift check.
+- The current 1.4.0 folder (`20261202033639_1.4.0_release`) creates `catalog_metadata_stats`,
+  `download_pins`, `library_delete_operations`, `media_chapters`,
+  `playback_events` (with its indexes and a partial unique index on terminal events), `plugin_grants`,
+  `profile_policies`, `profile_session_locks`, `registration_invites` and `scan_blocked_paths`, and rebuilds `libraries`, `library_paths`
+  and `scan_findings` for their new columns. It adds `metadata.has_poster`, `metadata.rating_value`,
+  `metadata.runtime_seconds` and `metadata.cast_order`, the nullable `trickplay_storage_mode`, `trickplay_auto_on_refresh`,
+  `subtitle_storage_mode`, `downloads_policy`, `metadata_refresh_policy`, `recognition_strategy`,
+  `artwork_policy` and the scanner overrides on `libraries` and `library_paths`, `profiles.policy_id`,
+  `watched_history.is_manual`, and the `worker_operations` scan counters (`scan_phase`,
+  `total_files`, `analyzed_files`, `changed_files`, `skipped_files`, `failed_files`), the partial
+  unique index `history_profile_media_day_manual_uidx` on `watched_history`, plus the query
+  indexes. The `has_poster`/`rating_value`/`latest_media_created_at`/`runtime_seconds`/`cast_order`
+  backfills run at boot, not in the migration SQL; `playback_events` has no backfill or drift check.
 - `bun run lint migrations` fails when the schema changed without a migration. `bun run db:check`
   runs `PRAGMA quick_check`, the denormalization drift checks and backup-manifest verification.
   `bun run db:migrate` applies pending migrations; `bun run db:backup` writes a consistent snapshot

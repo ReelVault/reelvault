@@ -36,7 +36,7 @@ const ALLOWANCES: Record<string, { count: number; reason: string }> = {
 	"repositories/metadata/derived-column.writer.ts": { count: 1, reason: "programmer invariant when wiring a derived column" },
 	// Abort fallbacks in bounded filesystem/promise primitives; callers map them to domain codes.
 	"utils/directory.utils.ts": { count: 1, reason: "abort fallback in a bounded directory read" },
-	"utils/promise.utils.ts": { count: 9, reason: "abort fallbacks in shared promise primitives" },
+	"utils/promise.utils.ts": { count: 7, reason: "abort fallbacks in shared promise primitives" },
 };
 
 function sourceFiles(directory: string): string[] {

@@ -19,11 +19,9 @@ import { useTestDatabase } from "../../../../tests/helpers/test-database.helper"
 import { useTimeZone } from "../../../../tests/helpers/time-zone.helper";
 import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../../tests/helpers/worker-runtime.helper";
 import {
-	auditMediaFileTask,
 	enqueueMediaFileAuditReport,
 	type MediaFileAuditReportData,
 	mediaFileAuditReportWorker,
-	mediaFileAuditWorker,
 	mediaMatchAuditScanWorker,
 	scanMediaMatchAuditTask,
 } from "./media-file-audit.worker";
@@ -33,7 +31,7 @@ const database = useTestDatabase();
 // The weekly trigger's Sunday 04:30 is a wall-clock time in computeNextRunAt.
 useTimeZone("UTC");
 
-const definitions: WorkerDefinition[] = [mediaFileAuditWorker, mediaFileAuditReportWorker, mediaMatchAuditScanWorker];
+const definitions: WorkerDefinition[] = [mediaFileAuditReportWorker, mediaMatchAuditScanWorker];
 const activeStubs: Array<{ restore(): void }> = [];
 
 beforeEach(() => {
@@ -105,20 +103,7 @@ async function auditJobs(operationId: string): Promise<WorkerItem[]> {
 	return await workerJobRepository.findByOperation(operationId, 100);
 }
 
-describe("media file audit task", () => {
-	test("reports a file whose name does not match its assigned title as a suspect", async () => {
-		const mediaFileId = await insertMovieMediaFile(database.client(), "/media/unrelated.mkv", "zebra-documentary");
-
-		await expect(auditMediaFileTask({ mediaFileId })).resolves.toEqual({ mediaFileId, suspect: true });
-	});
-
-	test("reports a matching file and a missing row as not suspect", async () => {
-		const mediaFileId = await insertMovieMediaFile(database.client(), "/media/Movie.2020.mkv", "Movie");
-
-		await expect(auditMediaFileTask({ mediaFileId })).resolves.toEqual({ mediaFileId, suspect: false });
-		await expect(auditMediaFileTask({ mediaFileId: "missing" })).resolves.toEqual({ mediaFileId: "missing", suspect: false });
-	});
-
+describe("media match audit scan", () => {
 	test("queues one full-catalog report job and scans 1,000 files in one set-based pass", async () => {
 		await insertBulkFiles(1_000);
 		const operationId = "operation-bulk";
@@ -288,7 +273,6 @@ describe("media audit weekly schedule", () => {
 			const scanJob = items.find((job) => job.workerId === mediaMatchAuditScanWorker.id);
 			expect(items.filter((job) => job.workerId === mediaMatchAuditScanWorker.id)).toHaveLength(1);
 			expect(items.filter((job) => job.workerId === mediaFileAuditReportWorker.id)).toHaveLength(0);
-			expect(items.filter((job) => job.workerId === mediaFileAuditWorker.id)).toHaveLength(0);
 
 			await expect(scanMediaMatchAuditTask({}, { operationId: scanJob?.operationId ?? undefined })).resolves.toEqual({
 				requested: 0,

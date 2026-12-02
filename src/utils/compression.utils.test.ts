@@ -42,6 +42,17 @@ describe("negotiateEncoding", () => {
 		expect(negotiateEncoding("gzip, deflate, br, zstd;q=0", 1_024)).toBe("gzip");
 	});
 
+	test("a wildcard-only client gets the best encoding for the body size", () => {
+		expect(negotiateEncoding("*")).toBe("zstd");
+		expect(negotiateEncoding("*", 1_024)).toBe("gzip");
+	});
+
+	test("a wildcard does not re-enable an explicitly refused encoding", () => {
+		expect(negotiateEncoding("gzip;q=0, *")).toBe("zstd");
+		expect(negotiateEncoding("gzip;q=0, *", 1_024)).toBe("zstd");
+		expect(negotiateEncoding("br;q=0, *", FAST_GZIP_MAX_BYTES + 1)).toBe("zstd");
+	});
+
 	test("keeps the same encoding for a header after a burst of other headers", () => {
 		const browser = "gzip, deflate, br, zstd";
 		expect(negotiateEncoding(browser)).toBe("zstd");

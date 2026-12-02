@@ -60,7 +60,3 @@ export function titleSearchRelevancePrepared(needle: string, title: string): num
 
 	return best;
 }
-
-export function titleSearchRelevance(term: string, title: string): number {
-	return titleSearchRelevancePrepared(prepareSearchNeedle(term), title);
-}

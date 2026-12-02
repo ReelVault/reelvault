@@ -3,7 +3,8 @@ import type { UpdateComponent } from "@/services/updates/update-environment.util
 import { updateHistoryService } from "@/services/updates/update-history.service";
 import { swapBackFromPrevious } from "@/services/updates/update-swap.utils";
 import { errorCodeOf } from "@/utils/domain.errors";
-import { publishJobProgress, recordComponentFailure, setJob, type UpdateInstallState } from "./shared.types";
+import type { UpdateInstallState } from "./shared.types";
+import { publishJobProgress, recordComponentFailure, setJob } from "./shared.utils";
 
 /**
  * Swaps the previous version back into place. Returns the failure code, or null when the swap went through.

@@ -2,6 +2,7 @@ import type { PlaybackDecision, StreamingSession, TranscodeConfig } from "@reelv
 import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/ffmpeg.capabilities";
+import { segmentStartNumber } from "@/integrations/ffmpeg/ffmpeg.hls-muxer";
 import { killFfmpegProcessGracefully, waitForExitWithTimeout } from "@/integrations/ffmpeg/ffmpeg.process";
 import { ffmpegProcessTracker } from "@/integrations/ffmpeg/ffmpeg.process-tracker";
 import type { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
@@ -20,6 +21,8 @@ interface ProcessStartInput {
 	decision: PlaybackDecision;
 	startTime: number;
 	timelineStart: number;
+	/** The session this start replaces; its attached slot is discounted from the server cap. */
+	excludeSessionId?: string | undefined;
 	operationId?: string | undefined;
 	signal?: AbortSignal | undefined;
 }
@@ -45,6 +48,7 @@ export class ProcessManager {
 		decision,
 		startTime,
 		timelineStart,
+		excludeSessionId,
 		operationId,
 		signal,
 	}: ProcessStartInput): Promise<void> {
@@ -52,14 +56,17 @@ export class ProcessManager {
 
 		// Capacity counts sessions that already ran a process; a restart (seek,
 		// software fallback) re-enters through here and keeps its reserved slot.
+		// A switch replacement discounts the session it supersedes: the old one is
+		// still attached until the new playlist is playable.
 		const isRestart = session.generation > 0;
-		if (!isRestart && this.store.attachedCount() >= this.config.maxSessions) {
+		const attachedSessions = this.store.attachedCount(excludeSessionId);
+		if (!isRestart && attachedSessions >= this.config.maxSessions) {
 			throw new DomainError("too_many_requests", `Concurrent stream limit reached (${this.config.maxSessions})`, {
 				code: "stream.limit_reached",
 				params: {
 					scope: "server",
 					limit: this.config.maxSessions,
-					active: this.store.attachedCount(),
+					active: attachedSessions,
 					retryAfterSeconds: systemSettingsStore.get("stream.sessionLimitRetryAfterSeconds"),
 				},
 			});
@@ -94,8 +101,11 @@ export class ProcessManager {
 			// A worker timeout may fire while ffmpeg was spawning; the job is
 			// already failed then, so the fresh process must not attach.
 			signal?.throwIfAborted();
+			// The muxer numbers segments from the requested source offset, not from
+			// the timeline start a direct-stream keyframe probe may move back.
+			const firstSegmentIndex = segmentStartNumber(startTime, this.config);
 			// Atomic: refuses a session whose release was claimed while ffmpeg spawned.
-			this.store.attachProcess(sessionId, process, timelineStart);
+			this.store.attachProcess(sessionId, process, timelineStart, firstSegmentIndex);
 		} catch (error) {
 			ffmpegProcessTracker.markIntentionalKill(sessionId);
 

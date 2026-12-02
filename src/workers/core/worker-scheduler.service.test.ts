@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { WorkerDefinition } from "@reelvault/sdk/common";
+import type { TaskTrigger, WorkerDefinition } from "@reelvault/sdk/common";
 import { MINUTE } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { workerJobRepository } from "@/repositories/worker.repository";
@@ -7,7 +7,7 @@ import { workerSchedulesRepository } from "@/repositories/worker-schedules.repos
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../tests/helpers/worker-runtime.helper";
-import { setWorkerRuntime } from "./worker.runtime";
+import { getWorkerRuntime, setWorkerRuntime } from "./worker.runtime";
 import { WorkerQueueService } from "./worker-queue.service";
 import { WorkerSchedulerService } from "./worker-scheduler.service";
 
@@ -75,6 +75,28 @@ describe("WorkerSchedulerService.evaluateTriggers", () => {
 
 		// A later minute must not re-fire the startup trigger.
 		await scheduler.evaluateTriggers(new Date((ANCHOR_MINUTE + 1) * MINUTE));
+		expect(await queuedJobs()).toHaveLength(1);
+	});
+
+	test("retries a startup trigger whose enqueue failed, then never runs it again", async () => {
+		const worker = def("w-startup-retry", {
+			defaultTriggers: [{ id: "t-retry", type: "startup" }],
+			// A payload that cannot be serialized makes the real enqueue reject.
+			schedule: { cron: "0 4 * * *", data: { attempt: 1n } },
+		});
+		defs = [worker];
+		const scheduler = new WorkerSchedulerService();
+
+		await scheduler.evaluateTriggers(ANCHOR);
+		expect(await queuedJobs()).toEqual([]);
+
+		// The next pass retries the failed startup once, under its own minute key.
+		defs = [{ ...worker, schedule: { cron: "0 4 * * *", data: { attempt: 1 } } }];
+		await scheduler.evaluateTriggers(new Date((ANCHOR_MINUTE + 1) * MINUTE));
+		expect(await queuedJobs()).toEqual([{ workerId: "w-startup-retry", dedupeKey: `startup:${ANCHOR_MINUTE + 1}` }]);
+
+		// The startup succeeded, so later passes do not run it again.
+		await scheduler.evaluateTriggers(new Date((ANCHOR_MINUTE + 2) * MINUTE));
 		expect(await queuedJobs()).toHaveLength(1);
 	});
 
@@ -154,6 +176,33 @@ describe("WorkerSchedulerService.evaluateTriggers", () => {
 	});
 });
 
+describe("WorkerSchedulerService scheduled enqueue", () => {
+	test("removes the fresh operation when a scheduled enqueue loses the dedupe race", async () => {
+		defs = [def("w-race", { defaultTriggers: [{ id: "t-race", type: "interval", intervalMinutes: 30 }] })];
+		// The winning row exists, but the scheduler's pre-check misses it — the window
+		// between `findActive` and the insert where another path enqueued the same key.
+		await db
+			.client()
+			.insert(schema.workerJobs)
+			.values({
+				id: "job-race-winner",
+				workerId: "w-race",
+				data: "{}",
+				status: "pending",
+				dedupeKey: "schedule:w-race",
+				runAt: new Date((ANCHOR_MINUTE - 60) * MINUTE),
+			});
+		await workerSchedulesRepository.setNextRunAt("w-race", new Date((ANCHOR_MINUTE - 60) * MINUTE));
+		activeStubs.push(stubMethod(getWorkerRuntime().queue, "findActive", async () => undefined));
+
+		await new WorkerSchedulerService().evaluateTriggers(ANCHOR);
+
+		// The enqueue attached to the winner's row, so the operation it created has no jobs.
+		expect(await db.client().select().from(schema.workerOperations)).toEqual([]);
+		expect(await queuedJobs()).toEqual([{ workerId: "w-race", dedupeKey: "schedule:w-race" }]);
+	});
+});
+
 describe("WorkerSchedulerService pause and resume", () => {
 	test("a paused worker fires neither its startup trigger nor an overdue deadline", async () => {
 		defs = [def("w-paused", { defaultTriggers: [{ id: "t4", type: "startup" }] })];
@@ -217,6 +266,10 @@ describe("WorkerSchedulerService trigger management", () => {
 
 		await scheduler.updateWorkerTriggers("w-x", [{ id: "c1", type: "daily", timeOfDay: "04:30" }]);
 		expect(scheduler.getTriggersForWorker("w-x")).toEqual([{ id: "c1", type: "daily", timeOfDay: "04:30" }]);
+		expect(await workerSchedulesRepository.getSchedule("w-x")).toMatchObject({
+			triggers: [{ id: "c1", type: "daily", timeOfDay: "04:30" }],
+			hasTriggerOverride: true,
+		});
 
 		// The stored deadline is the next local 04:30, which is in the future.
 		const armed = await nextRunOf("w-x");
@@ -226,6 +279,42 @@ describe("WorkerSchedulerService trigger management", () => {
 		// The custom trigger replaced the startup default — no startup firing anymore.
 		await scheduler.evaluateTriggers(ANCHOR);
 		expect(await queuedJobs()).toEqual([]);
+	});
+
+	test.each(["24:00", "12:60", "25:99"])("refuses the non-existent daily time %s", async (timeOfDay) => {
+		defs = [def("w-time")];
+		const scheduler = new WorkerSchedulerService();
+
+		await expect(scheduler.updateWorkerTriggers("w-time", [{ id: "bad-time", type: "daily", timeOfDay }])).rejects.toMatchObject({
+			category: "validation",
+			code: "worker.schedule_time_invalid",
+		});
+		expect(await workerSchedulesRepository.getSchedule("w-time")).toBeUndefined();
+	});
+
+	test("refuses a weekly trigger with a non-existent time", async () => {
+		defs = [def("w-time")];
+		const scheduler = new WorkerSchedulerService();
+
+		await expect(
+			scheduler.updateWorkerTriggers("w-time", [{ id: "bad-weekly", type: "weekly", timeOfDay: "24:00", dayOfWeek: 3 }]),
+		).rejects.toMatchObject({ category: "validation", code: "worker.schedule_time_invalid" });
+		expect(await workerSchedulesRepository.getSchedule("w-time")).toBeUndefined();
+	});
+
+	test("stores the boundary times of a daily trigger and a weekly trigger", async () => {
+		defs = [def("w-time")];
+		const triggers: TaskTrigger[] = [
+			{ id: "midnight", type: "daily", timeOfDay: "00:00" },
+			{ id: "last-minute", type: "daily", timeOfDay: "23:59" },
+			{ id: "weekly", type: "weekly", timeOfDay: "23:59", dayOfWeek: 3 },
+		];
+		const scheduler = new WorkerSchedulerService();
+
+		await scheduler.updateWorkerTriggers("w-time", triggers);
+
+		expect((await workerSchedulesRepository.getSchedule("w-time"))?.triggers).toEqual(triggers);
+		expect(scheduler.getTriggersForWorker("w-time")).toEqual(triggers);
 	});
 
 	test("updateWorkerTriggers refuses malformed triggers and stores none of them", async () => {
@@ -248,6 +337,54 @@ describe("WorkerSchedulerService trigger management", () => {
 		await scheduler.updateWorkerTriggers("w-y", [{ id: "ok", type: "interval", intervalMinutes: 15 }]);
 		expect((await workerSchedulesRepository.getSchedule("w-y"))?.triggers).toEqual([{ id: "ok", type: "interval", intervalMinutes: 15 }]);
 		expect(scheduler.getTriggersForWorker("w-y")).toEqual([{ id: "ok", type: "interval", intervalMinutes: 15 }]);
+	});
+});
+
+describe("WorkerSchedulerService trigger overrides", () => {
+	test("clearing every trigger stores an empty override that survives a restart", async () => {
+		defs = [def("w-cleared", { defaultTriggers: [{ id: "default-daily", type: "daily", timeOfDay: "04:30" }] })];
+		const scheduler = new WorkerSchedulerService();
+		await scheduler.updateWorkerTriggers("w-cleared", [{ id: "c1", type: "interval", intervalMinutes: 15 }]);
+
+		expect(await scheduler.updateWorkerTriggers("w-cleared", [])).toEqual([]);
+		expect(scheduler.getTriggersForWorker("w-cleared")).toEqual([]);
+		expect(await workerSchedulesRepository.getSchedule("w-cleared")).toMatchObject({
+			triggers: [],
+			hasTriggerOverride: true,
+			nextRunAt: null,
+		});
+
+		// A pass after the clear arms no deadline from the definition defaults.
+		await scheduler.evaluateTriggers(ANCHOR);
+		expect(await queuedJobs()).toEqual([]);
+		expect(await nextRunOf("w-cleared")).toBeNull();
+
+		const restarted = new WorkerSchedulerService();
+		await restarted.init();
+		try {
+			expect(restarted.getTriggersForWorker("w-cleared")).toEqual([]);
+		} finally {
+			restarted.dispose();
+		}
+	});
+
+	test("a telemetry-only schedule row still uses the definition defaults", async () => {
+		const defaults: TaskTrigger[] = [{ id: "default-interval", type: "interval", intervalMinutes: 30 }];
+		defs = [def("w-telemetry", { defaultTriggers: defaults })];
+		// Created by a deadline write, not a trigger update: its empty list is not an override.
+		await workerSchedulesRepository.setNextRunAt("w-telemetry", new Date(Date.now() + MINUTE));
+
+		const scheduler = new WorkerSchedulerService();
+		await scheduler.init();
+		try {
+			expect(scheduler.getTriggersForWorker("w-telemetry")).toEqual(defaults);
+			expect(await workerSchedulesRepository.getSchedule("w-telemetry")).toMatchObject({
+				triggers: [],
+				hasTriggerOverride: false,
+			});
+		} finally {
+			scheduler.dispose();
+		}
 	});
 });
 

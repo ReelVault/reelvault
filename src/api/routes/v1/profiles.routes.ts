@@ -20,6 +20,7 @@ import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.mid
 import { commonModel, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { IdParams } from "@/api/schemas/route-params.schema";
 import { serverConfig } from "@/config/server/server.config";
+import { PROFILE_AVATAR_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
 import { listProfilePolicies } from "@/services/users/profile-policy.service";
 import { profilesService } from "@/services/users/profiles.service";
 import { getCookieDomainFromOrigin } from "@/utils/cookie-domain.utils";
@@ -62,7 +63,8 @@ export const profilesRoutes = new Elysia({
 	})
 	.post(
 		"/",
-		async ({ body, query, user, profile }) => await profilesService.create(body, query, user?.id, { activeProfileId: profile?.id }),
+		async ({ body, query, user, profile, status }) =>
+			status(201, await profilesService.create(body, query, user?.id, { activeProfileId: profile?.id })),
 		{
 			body: "profile.create.body",
 			query: "fields.schema",
@@ -158,7 +160,7 @@ export const profilesRoutes = new Elysia({
 	)
 	.post("/:id/avatar", async ({ params, body, user }) => await profilesService.uploadAvatar(params.id, body.file, user?.id), {
 		params: IdParams,
-		body: t.Object({ file: t.File({ type: "image/*", maxSize: "2m" }) }),
+		body: t.Object({ file: t.File({ type: "image/*", maxSize: PROFILE_AVATAR_UPLOAD_MAX_SIZE }) }),
 		response: {
 			...ROUTE_ERRORS.VALIDATED_NOT_FOUND,
 			200: t.Object({ avatarUrl: t.String() }),

@@ -2,8 +2,14 @@ export const YEAR_FOLDER_PATTERN = /^(?:19|20)\d{2}(?:-(?:19|20)?\d{2})?$/;
 
 export const YEAR_TITLE_PATTERN = /^(?:19|20)\d{2}$/;
 
-/** A season folder: `Season 3`, `Sezon 3`, `S3` (the number captured) or `Specials` (season 0, no capture). */
-export const SEASON_FOLDER_PATTERN = /^(?:(?:Season|Sezon|S)\s*(\d+)|Specials$)/i;
+/**
+ * A season folder: `Season 3`, `Season.3`, `Season_3`, `Sezon 3`, `S3` (the
+ * number captured) or `Specials` (season 0, no capture). The separators match
+ * the rest of the parser. A directory named like a file marker (`S01E01`,
+ * `S01x02`) is not a season folder: the number must be a complete run and must
+ * not be followed by an `E`/`x` and another number.
+ */
+export const SEASON_FOLDER_PATTERN = /^(?:(?:Season|Sezon|S)[\s._-]*(\d+)(?!\d)(?![\s._-]*[ex]\d)|Specials$)/i;
 
 /** Provider names every installation recognises with or without a matching plugin loaded. */
 export const CORE_PROVIDER_IDS = ["tmdb", "tvdb", "imdb", "anidb"] as const;
@@ -57,12 +63,16 @@ export const LEADING_YEAR_PATTERN = /^(?:\((?<parenYear>(?:19|20)\d{2})\)|(?<das
 export const EPISODE_FILE_PATTERN =
 	// The bare-number branch deliberately refuses `_` as its leading separator:
 	// a `_001`-style suffix marks a duplicate/part of the same title, not an
-	// episode (dot/space/hyphen separators still produce episodes). The `(?!\d)`
-	// range tail keeps `01-1080p` from reading as the range `01-10`. The explicit
-	// `S` season allows four digits (`S012E03`, `S1000E01`); bare-number and `NxN`
-	// seasons stay capped at two digits so a year such as `Show.2024` stays a
-	// movie. Episodes allow four digits (`S01E1000`, One Piece); a bare number
-	// reaches four digits only after an `E`/`EP`/`odcinek` prefix or a dash
-	// (`One.Piece.E1000`, `One Piece - 1000`). The `(?!\d)` after an episode
-	// refuses a five-digit run instead of truncating it.
-	/(?:s(?<season>\d{1,4})e(?<episode>\d{1,4})(?!\d)(?:[-_. ]{1,2}e?(?<range_end>\d{1,3})(?!\d))?|(?<season_alt>\d{1,2})x(?<episode_alt>\d{1,2})(?:[-_. ]{1,2}e?(?<range_end_alt>\d{1,2})(?!\d))?|(?:^|[\s.-])(?:e|ep|odcinek)?[\s.-]*(?<episode_only>(?<=(?:^|[\s.-])(?:e|ep|odcinek)[\s.-]*|-[\s.-]*)\d{1,4}|\d{1,3})(?:[-_. ]{1,2}e?(?<range_end_only>\d{1,3})(?!\d))?(?:[\s._-]|$))/i;
+	// episode (dot/space/hyphen separators still produce episodes). A range tail
+	// must be unambiguous: a hyphen (`-E02`, `-02`) or an `E`-prefixed suffix
+	// (`E02`, `.E02`, ` E02`), including the common `S01E01E02` spelling. A bare
+	// dot/space plus digits is scene noise — `10bit`,
+	// `12bit`, `5.1` and `2ch` are technical tags, not the end of an episode
+	// range. The `(?!\d)` tail keeps `01-1080p` from reading as the range `01-10`.
+	// The explicit `S` season allows four digits (`S012E03`, `S1000E01`);
+	// bare-number and `NxN` seasons stay capped at two digits so a year such as
+	// `Show.2024` stays a movie. Episodes allow four digits (`S01E1000`, One
+	// Piece); a bare number reaches four digits only after an `E`/`EP`/`odcinek`
+	// prefix or a dash (`One.Piece.E1000`, `One Piece - 1000`). The `(?!\d)` after
+	// an episode refuses a five-digit run instead of truncating it.
+	/(?:s(?<season>\d{1,4})e(?<episode>\d{1,4})(?!\d)(?:(?:-e?|[._ ]{1,2}e|e)(?<range_end>\d{1,3})(?!\d))?|(?<season_alt>\d{1,2})x(?<episode_alt>\d{1,2})(?:(?:-e?|[._ ]{1,2}e|e)(?<range_end_alt>\d{1,2})(?!\d))?|(?:^|[\s.-])(?:e|ep|odcinek)?[\s.-]*(?<episode_only>(?<=(?:^|[\s.-])(?:e|ep|odcinek)[\s.-]*|-[\s.-]*)\d{1,4}|\d{1,3})(?:(?:-e?|[._ ]{1,2}e|e)(?<range_end_only>\d{1,3})(?!\d))?(?:[\s._-]|$))/i;

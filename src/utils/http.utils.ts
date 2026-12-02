@@ -33,24 +33,30 @@ export function getResponseStatus(set: { status?: number | string }, fallback = 
 	return typeof set.status === "number" ? set.status : fallback;
 }
 
+/** RFC 9110 weak comparison ignores the `W/` prefix on either validator. */
+function stripWeakPrefix(validator: string): string {
+	return validator.startsWith("W/") ? validator.slice(2) : validator;
+}
+
 /**
  * RFC 9110 If-None-Match evaluation: a comma-separated list of validators
- * matches when any candidate equals the ETag or its weak form `W/` + ETag.
+ * matches when any candidate equals the ETag under weak comparison, so a weak
+ * validator matches its strong form in both directions.
  */
 export function matchesIfNoneMatch(ifNoneMatch: string | null | undefined, etag: string): boolean {
 	if (!ifNoneMatch) return false;
 
-	// Fast path: a single, whitespace-free strong validator (the common case)
-	// needs no split. Lists and weak validators use the matcher below.
-	if (!(ifNoneMatch.includes(",") || ifNoneMatch.startsWith("W/")) && ifNoneMatch === ifNoneMatch.trim()) {
-		return ifNoneMatch === "*" || ifNoneMatch === etag;
-	}
+	const header = ifNoneMatch.trim();
+	const target = stripWeakPrefix(etag);
 
-	return ifNoneMatch.split(",").some((candidate) => {
+	// Fast path: a single validator needs no split.
+	if (!header.includes(",") && header !== "*") return stripWeakPrefix(header) === target;
+
+	return header.split(",").some((candidate) => {
 		const value = candidate.trim();
 
 		// RFC 9110: `*` matches any existing representation.
-		return value === "*" || value === etag || value === `W/${etag}`;
+		return value === "*" || stripWeakPrefix(value) === target;
 	});
 }
 

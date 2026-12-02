@@ -2,6 +2,7 @@ import { type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { DAY } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/metadata-filters.utils";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { formatDateOnly } from "@/utils/time.utils";
 import {
@@ -22,6 +23,8 @@ export interface UpcomingQuery {
 	type?: "movie" | "episode" | "any" | undefined;
 	page: number;
 	limit: number;
+	/** Server-derived rating ceiling applied to both branches; not a client parameter. */
+	contentRatingPolicy?: ContentRatingPolicyFilter | undefined;
 }
 
 /**
@@ -38,9 +41,10 @@ function dateInRange(date: SQLiteColumn, query: UpcomingQuery): SQL {
 function movieBranch(query: UpcomingQuery): SQL {
 	const inLibrary = mediaFileExists(sql`${schema.mediaFiles.metadataId} = ${schema.metadata.id}`, query.libraryId);
 	const available = mediaFileExists(sql`${schema.mediaFiles.movieId} = ${schema.movies.id}`, query.libraryId);
+	const allowed = query.contentRatingPolicy ? sql`and ${buildContentRatingPolicyFilter(query.contentRatingPolicy)}` : sql``;
 
 	return buildDiscoverMovieBranch({
-		where: sql`and ${dateInRange(schema.metadata.releaseDate, query)} and ${inLibrary}`,
+		where: sql`and ${dateInRange(schema.metadata.releaseDate, query)} and ${inLibrary} ${allowed}`,
 		available: sql`case when ${available} then 1 else 0 end`,
 		airDate: sql`substr(${schema.metadata.releaseDate}, 1, 10)`,
 	});
@@ -50,9 +54,10 @@ function episodeBranch(query: UpcomingQuery): SQL {
 	// The series must be in a library even when this particular episode has no file yet.
 	const seriesInLibrary = mediaFileExists(sql`${schema.mediaFiles.metadataId} = ${schema.metadata.id}`, query.libraryId);
 	const available = mediaFileExists(sql`${schema.mediaFiles.episodeId} = ${schema.episodes.id}`, query.libraryId);
+	const allowed = query.contentRatingPolicy ? sql`and ${buildContentRatingPolicyFilter(query.contentRatingPolicy)}` : sql``;
 
 	return buildDiscoverEpisodeBranch({
-		where: sql`and ${schema.episodes.airDate} is not null and ${dateInRange(schema.episodes.airDate, query)} and ${seriesInLibrary}`,
+		where: sql`and ${schema.episodes.airDate} is not null and ${dateInRange(schema.episodes.airDate, query)} and ${seriesInLibrary} ${allowed}`,
 		available: sql`case when ${available} then 1 else 0 end`,
 		airDate: sql`substr(${schema.episodes.airDate}, 1, 10)`,
 	});

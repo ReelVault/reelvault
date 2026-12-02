@@ -14,11 +14,11 @@ import type {
 	SmartPlaySuggestion,
 } from "@/modules/streaming/streaming.types";
 import { groupBy, toMap } from "@/utils/array.utils";
-import { orderEpisodes } from "./episode-order";
+import { orderEpisodes } from "./episode-order.resolver";
 import { isNextUpRejected, selectNextUpProgress } from "./next-up-rules.policy";
-import { getPlaybackItemStatus } from "./playback-status.reader";
+import { getPlaybackItemStatus } from "./playback-status.utils";
 import { selectEpisodeSmartPlay, selectMovieSmartPlay, smartPlayDisplayByFileId, withSmartPlayDisplay } from "./smart-play.resolver";
-import { countSpecials, isSpecialEpisode, nextUpEpisodes } from "./specials-policy";
+import { countSpecials, isSpecialEpisode, nextUpEpisodes } from "./specials.policy";
 
 type ProgressByMediaFile = Map<string, PlaybackProgressItem>;
 

@@ -264,13 +264,18 @@ export function isIgnoredRelativePath(filePath: string): boolean {
 	return false;
 }
 
+/** The fixed scanner rules that apply to any path relative to the scan root. */
+export function isIgnoredFixedPath(relativePath: string): boolean {
+	return isIgnoredRelativePath(relativePath) || EXTRA_FILE_NAME_PATTERN.test(basename(relativePath));
+}
+
 function isIgnoredPath(filePath: string, rootPath: string, patterns: readonly string[]): boolean {
 	// An explicit `!defaults` entry opts out of the fixed rules; wildcard
 	// patterns still apply, so a library can swap the defaults for its own list.
 	const fixedRules = !patterns.includes(SCAN_DEFAULT_RULES_OPT_OUT);
 	if (fixedRules) {
 		const relativePath = relative(rootPath, filePath).replaceAll("\\", "/");
-		if (isIgnoredRelativePath(relativePath) || EXTRA_FILE_NAME_PATTERN.test(basename(filePath))) return true;
+		if (isIgnoredFixedPath(relativePath)) return true;
 	}
 
 	const configured = fixedRules ? patterns : patterns.filter((pattern) => pattern !== SCAN_DEFAULT_RULES_OPT_OUT);

@@ -16,14 +16,14 @@ export const RECOMMENDED_FFMPEG_MAJOR = 6;
 /** Queue priority for library scans: interactive work runs before bulk jobs (lower runs first, default 0). */
 export const LIBRARY_SCAN_PRIORITY = -5;
 
-/** Hard body ceiling for image uploads; `images.maxUploadBytes` (a live setting) is enforced in the service. */
-export const IMAGE_UPLOAD_MAX_SIZE = "50m";
-
-/** Hard body ceiling for administrator database-backup uploads; matches the transport limit in index.ts. */
-export const DATABASE_BACKUP_UPLOAD_MAX_SIZE = "50m";
+/** Transport ceiling for any request body, enforced by Bun after the early body-size gate. */
+export const MAX_REQUEST_BODY_BYTES = 50 * MIB;
 
 /** Largest subtitle file an administrator can upload (SRT, WebVTT or ASS). */
-export const SUBTITLE_UPLOAD_MAX_SIZE = "1m";
+export const SUBTITLE_UPLOAD_MAX_SIZE = MIB;
+
+/** Hard body ceiling for a profile avatar; the route's file schema uses the same value. */
+export const PROFILE_AVATAR_UPLOAD_MAX_SIZE = 2 * MIB;
 
 /**
  * Hard deadline for a single filesystem stat. A dead NFS/CIFS mount can hang
@@ -63,9 +63,6 @@ export const serverConstants = {
 		backups: join(env.ROOT_DIR, "backups"),
 		updateState: join(env.ROOT_DIR, "update-state.json"),
 		sqlite: join(env.ROOT_DIR, env.DB_FILE_NAME),
-	},
-	shutdown: {
-		timeoutMs: 30_000,
 	},
 	security: {
 		hstsMaxAgeSeconds: 31_536_000,
@@ -314,7 +311,7 @@ export const serverConstants = {
 			loadConcurrency: 4,
 			disposeConcurrency: 8,
 			// Per-plugin cap on onDisable/onUnload during process shutdown — well
-			// under shutdown.timeoutMs so one hung plugin cannot force-kill the exit.
+			// under the plugin step's budget so one hung plugin cannot force-kill the exit.
 			unloadTimeoutMs: 5_000,
 		},
 	},
@@ -331,7 +328,6 @@ export const serverConstants = {
 			libraryErrorsCheck: { concurrency: 1, timeoutMs: 6 * HOUR, attempts: 1, removeOnComplete: 100, removeOnFail: 100 },
 			libraryScan: { concurrency: 1, timeoutMs: 2 * HOUR, removeOnComplete: 100, removeOnFail: 100 },
 			mediaFilesRefreshAll: { concurrency: 1, timeoutMs: 30 * MINUTE, attempts: 1, removeOnComplete: 100, removeOnFail: 100 },
-			mediaMatchAudit: { concurrency: 4, timeoutMs: MINUTE, attempts: 1, removeOnComplete: 100, removeOnFail: 100 },
 			mediaMatchAuditScan: { concurrency: 1, timeoutMs: 30 * MINUTE, attempts: 1, removeOnComplete: 50, removeOnFail: 50 },
 			// Full-catalog CPU scan — one at a time, generous stall timeout.
 			mediaFileAuditReport: { concurrency: 1, timeoutMs: HOUR, attempts: 1, removeOnComplete: 50, removeOnFail: 50 },

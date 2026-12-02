@@ -8,14 +8,8 @@ import type { WorkerItemSummary } from "@/repositories/worker.repository";
 import { readWorkerJobSummaryPage } from "@/repositories/worker-job.projection";
 import { unique } from "@/utils/array.utils";
 import { EMPTY_SCAN_PROGRESS, type ScanProgress } from "./scan-progress.types";
-import {
-	ACTIVE_STATUSES,
-	jobs,
-	operations,
-	type WorkerOperation,
-	type WorkerOperationRecord,
-	type WorkerOperationStatus,
-} from "./shared.types";
+import type { WorkerOperation, WorkerOperationRecord, WorkerOperationStatus } from "./shared.types";
+import { ACTIVE_STATUSES, jobs, operations } from "./shared.utils";
 
 const operationsAccess = defineTableAccess("workerOperations", { primaryKeyColumn: "id" });
 const jobsAccess = defineTableAccess("workerJobs", { primaryKeyColumn: "id" });

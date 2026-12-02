@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtemp, rm, statfs } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import {
@@ -6,6 +8,7 @@ import {
 	assertCoreArtifactsBudget,
 	computeAutoBudgetBytes,
 	isStorageBudgetError,
+	readArtifactsVolumeForPath,
 	resolveCoreArtifactsBudgetBytes,
 } from "./artifacts-budget.utils";
 
@@ -39,6 +42,38 @@ describe("resolveCoreArtifactsBudgetBytes", () => {
 		systemSettingsStore.setRuntimeValue("system.artifacts.coreMaxStorageGb", 7);
 
 		expect(await resolveCoreArtifactsBudgetBytes()).toBe(7 * GIBIBYTE);
+	});
+
+	test("resolves the auto budget of a new directory from its nearest existing ancestor", async () => {
+		systemSettingsStore.setRuntimeValue("system.artifacts.coreMaxStorageGb", 0);
+		const root = await mkdtemp(join(tmpdir(), "reelvault-artifacts-budget-"));
+		try {
+			const stats = await statfs(root);
+			const expectedBudget = Math.min(Math.max(Math.round(stats.blocks * stats.bsize * 0.05), 5 * GIBIBYTE), 100 * GIBIBYTE);
+
+			const existing = await resolveCoreArtifactsBudgetBytes(join(root, "artifact"));
+			const missing = await resolveCoreArtifactsBudgetBytes(join(root, "new", "nested", "artifact"));
+
+			expect(existing).toBe(expectedBudget);
+			expect(missing).toBe(expectedBudget);
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("readArtifactsVolumeForPath", () => {
+	test("reads the volume of the nearest existing ancestor of a missing directory", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-artifacts-volume-"));
+		try {
+			const stats = await statfs(root);
+
+			const volume = await readArtifactsVolumeForPath(join(root, "new", "nested", "artifact"));
+
+			expect(volume.totalBytes).toBe(stats.blocks * stats.bsize);
+		} finally {
+			await rm(root, { recursive: true, force: true });
+		}
 	});
 });
 

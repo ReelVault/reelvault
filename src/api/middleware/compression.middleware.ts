@@ -1,8 +1,7 @@
 import { Elysia } from "elysia";
-import { headersFromRecord } from "@/api/utils/http-response.utils";
+import { headersFromRecord, mergeVary, unwrapRouteResponse } from "@/api/utils/http-response.utils";
 import { serverConfig } from "@/config/server/server.config";
 import { compressBuffer, negotiateEncoding } from "@/utils/compression.utils";
-import { getResponseStatus } from "@/utils/http.utils";
 import { isRecord, normalizeLower } from "@/utils/type.utils";
 import { serializedBodyCache } from "./serialized-body.cache";
 
@@ -12,8 +11,8 @@ function matchesType(contentType: string, pattern: string): boolean {
 	return contentType === pattern;
 }
 
-const compressibleTypes = new Set(serverConfig.compression.types);
-const excludedTypes = new Set(serverConfig.compression.excludeTypes);
+const compressibleTypes = new Set(serverConfig.compression.types.map(normalizeLower));
+const excludedTypes = new Set(serverConfig.compression.excludeTypes.map(normalizeLower));
 
 function shouldCompress(contentType: string, size: number): boolean {
 	if (size < serverConfig.compression.minSizeBytes) return false;
@@ -83,7 +82,9 @@ export const compressionMiddleware = new Elysia({ name: "Compression" })
 		if (!negotiateEncoding(acceptEncoding)) return undefined;
 
 		const setContentType = set.headers["content-type"];
-		const body = responseBodyBytes(responseValue);
+		const { status, body: responseBody } = unwrapRouteResponse(responseValue, set);
+		if (responseBody instanceof Response) return undefined;
+		const body = responseBodyBytes(responseBody);
 		if (!body || body.bytes.byteLength < serverConfig.compression.minSizeBytes) return undefined;
 
 		// Negotiation needs the body size: small bodies prefer gzip's sync path
@@ -99,10 +100,10 @@ export const compressionMiddleware = new Elysia({ name: "Compression" })
 		set.headers["content-encoding"] = encoding;
 		set.headers["content-length"] = String(compressed.byteLength);
 		set.headers["content-type"] = contentType;
-		set.headers.vary = "Accept-Encoding";
+		set.headers.vary = mergeVary(set.headers.vary, "Accept-Encoding");
 
 		return new Response(compressed, {
-			status: getResponseStatus(set),
+			status,
 			headers: headersFromRecord(set.headers),
 		});
 	})

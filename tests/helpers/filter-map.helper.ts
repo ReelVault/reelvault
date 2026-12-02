@@ -35,8 +35,10 @@ export function checkQueryMapCompleteness<TFilters extends object, TSorting exte
 	filters: unknown;
 	sorting: unknown;
 	queryMap: QueryMap<TFilters, TSorting>;
+	/** Server-derived keys (never accepted from the client) that are not part of the public schema. */
+	internalFilters?: readonly string[] | undefined;
 }): QueryMapGaps {
-	const { filters, sorting, queryMap } = options;
+	const { filters, sorting, queryMap, internalFilters = [] } = options;
 	const schemaFilters = declaredKeys(filters).toSorted();
 	const mapFilters = Object.keys(queryMap.filters).toSorted();
 	const sortBy = isRecord(sorting) && isRecord(sorting.properties) ? sorting.properties.sortBy : undefined;
@@ -46,7 +48,7 @@ export function checkQueryMapCompleteness<TFilters extends object, TSorting exte
 	return {
 		missingFilters: schemaFilters.filter((key) => !mapFilters.includes(key)),
 		missingSorts: schemaSorts.filter((key) => !mapSorts.includes(key)),
-		extraFilters: mapFilters.filter((key) => !schemaFilters.includes(key)),
+		extraFilters: mapFilters.filter((key) => !(schemaFilters.includes(key) || internalFilters.includes(key))),
 		extraSorts: mapSorts.filter((key) => !schemaSorts.includes(key)),
 	};
 }

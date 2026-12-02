@@ -171,6 +171,10 @@ function relationsGroupTwo(r: RelationsHelpers) {
 		downloads: {
 			profile: r.one.profiles({ from: r.downloads.profileId, to: r.profiles.id }),
 			mediaFile: r.one.mediaFiles({ from: r.downloads.mediaFileId, to: r.mediaFiles.id }),
+			pin: r.one.downloadPins({ from: r.downloads.id, to: r.downloadPins.downloadId }),
+		},
+		downloadPins: {
+			download: r.one.downloads({ from: r.downloadPins.downloadId, to: r.downloads.id }),
 		},
 		metadataCollections: {
 			metadata: r.one.metadata({ from: r.metadataCollections.metadataId, to: r.metadata.id }),
@@ -261,6 +265,7 @@ function relationsGroupThree(r: RelationsHelpers) {
 			preferences: r.many.profilePreferenceOverrides(),
 			streamPrefs: r.many.profileStreamPrefs(),
 			downloads: r.many.downloads(),
+			sessionLocks: r.many.profileSessionLocks(),
 		},
 		providers: {
 			collections: r.many.collectionProviders(),
@@ -288,6 +293,11 @@ function relationsGroupThree(r: RelationsHelpers) {
 		},
 		sessions: {
 			user: r.one.users({ from: r.sessions.userId, to: r.users.id }),
+			profileLock: r.one.profileSessionLocks({ from: r.sessions.id, to: r.profileSessionLocks.sessionId }),
+		},
+		profileSessionLocks: {
+			session: r.one.sessions({ from: r.profileSessionLocks.sessionId, to: r.sessions.id }),
+			profile: r.one.profiles({ from: r.profileSessionLocks.profileId, to: r.profiles.id }),
 		},
 		subtitles: {
 			mediaFile: r.one.mediaFiles({ from: r.subtitles.mediaFileId, to: r.mediaFiles.id }),

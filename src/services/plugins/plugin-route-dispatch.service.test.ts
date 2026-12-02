@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { PluginHttpRequest, PluginHttpRoute, PluginManifest, PluginRuntime, ReelVaultPlugin } from "@reelvault/sdk/plugin";
 import { Type } from "@sinclair/typebox";
-import { currentPluginRequestContext, type PluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context";
+import { currentPluginRequestContext, type PluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginRoutesRegistry } from "@/plugins/runtime/plugin.routes";
 import { insertUsers } from "../../../tests/helpers/rows.fixture";

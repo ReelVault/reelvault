@@ -58,6 +58,15 @@ describe("playlist service", () => {
 		});
 	});
 
+	test("an already-aborted playlist wait propagates the abort instead of an internal error", async () => {
+		const controller = new AbortController();
+		const abortReason = new DOMException("The client disconnected", "AbortError");
+		controller.abort(abortReason);
+		const service = createService({ waitForPlaylistError: abortReason });
+
+		await expect(service.get("session-1", controller.signal)).rejects.toBe(abortReason);
+	});
+
 	test("returns the cached copy while the playlist file is unchanged", async () => {
 		await writePlaylist(PLAYLIST);
 		const service = createService();

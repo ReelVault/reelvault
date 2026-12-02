@@ -29,7 +29,7 @@ const API_ORIGIN_META_TAG = '<meta name="reelvault-api-origin" content="same-ori
 
 let indexEntryCache: { key: string; body: Buffer } | undefined;
 
-/** Stat fields the handler needs; plain data so `assets/` entries can be cached. */
+/** Stat fields the handler needs; plain data for the ETag and entry cache key. */
 interface FileStatView {
 	mtimeMs: number;
 	size: number;
@@ -45,51 +45,39 @@ async function statOrNull(path: string): Promise<FileStatView | null> {
 }
 
 /**
- * Stats for immutable `assets/` files, keyed by path. Names are content-hashed
- * and served `immutable`, so a cached entry never goes stale in place; the cap
- * only bounds a long-lived process.
+ * A deploy swaps the whole web dist in place: an old content-hashed asset can
+ * disappear while the process keeps running. A cached "exists" would answer
+ * 200 with the old Content-Length and then abort the body on ENOENT, so every
+ * request stats the path. Only a miss is cached: it is bounded and short-lived,
+ * and it stops a repeated 404 from turning into an unbounded stat per request.
  */
-const ASSET_STAT_CACHE_MAX_ENTRIES = 512;
-const assetStatCache = new MemoryCache<FileStatView>({
-	ttlMs: -1, // content-hashed names never change in place
-	maxSize: ASSET_STAT_CACHE_MAX_ENTRIES,
-	name: "web.asset-stat",
+const MISSING_PATH_CACHE_MAX_ENTRIES = 512;
+const MISSING_PATH_TTL_MS = 60_000;
+const missingPathCache = new MemoryCache<true>({
+	ttlMs: MISSING_PATH_TTL_MS,
+	maxSize: MISSING_PATH_CACHE_MAX_ENTRIES,
+	name: "web.missing-path",
 });
 
-/**
- * Sidecar existence/size, keyed by sidecar path. A short TTL lets a deploy that
- * adds (or removes) a sidecar under an already-cached path heal on its own;
- * cached misses are kept so a request stats each candidate at most once.
- */
-const SIDECAR_STAT_CACHE_MAX_ENTRIES = 512;
-const SIDECAR_STAT_TTL_MS = 60_000;
-const sidecarStatCache = new MemoryCache<{ stat: FileStatView | null }>({
-	ttlMs: SIDECAR_STAT_TTL_MS,
-	maxSize: SIDECAR_STAT_CACHE_MAX_ENTRIES,
-	name: "web.sidecar-stat",
-});
+/** Stats a servable file, remembering a miss for one TTL window; null means "not a file on disk". */
+async function statServableFile(path: string): Promise<FileStatView | null> {
+	if (missingPathCache.has(path)) return null;
 
-/** Stats a compressed sidecar once per path per TTL window; null means "no usable sidecar". */
-async function statSidecar(sidecarPath: string): Promise<FileStatView | null> {
-	const cached = sidecarStatCache.get(sidecarPath);
-	if (cached) return cached.stat;
+	const fileStat = await statOrNull(path);
+	if (!fileStat?.isFile) {
+		missingPathCache.set(path, true);
 
-	const stat = await statOrNull(sidecarPath);
-	const usable = stat?.isFile ? stat : null;
-	sidecarStatCache.set(sidecarPath, { stat: usable });
+		return null;
+	}
 
-	return usable;
+	return fileStat;
 }
 
 async function statIndexEntry(root: string): Promise<FileStatView | null> {
-	return await statOrNull(join(root, HTML_ENTRY));
+	return await statServableFile(join(root, HTML_ENTRY));
 }
 
-/**
- * Stat for the requested path, plus whether it is the app entry. `/` and
- * `/index.html` resolve straight to index.html; `assets/` stats come from the
- * immutable-path cache; everything else stats the file. Null when missing.
- */
+/** Stat for the requested path, plus whether it is the app entry. Null when missing. */
 async function resolveEntryStat(
 	root: string,
 	relativePath: string,
@@ -99,17 +87,7 @@ async function resolveEntryStat(
 		return { isHtmlEntry: true, fileStat: await statIndexEntry(root) };
 	}
 
-	if (relativePath.startsWith(ASSETS_PREFIX)) {
-		const cached = assetStatCache.get(filePath);
-		if (cached) return { isHtmlEntry: false, fileStat: cached };
-
-		const fileStat = await statOrNull(filePath);
-		if (fileStat?.isFile) assetStatCache.set(filePath, fileStat);
-
-		return { isHtmlEntry: false, fileStat };
-	}
-
-	return { isHtmlEntry: false, fileStat: await statOrNull(filePath) };
+	return { isHtmlEntry: false, fileStat: await statServableFile(filePath) };
 }
 
 async function loadIndexEntry(root: string, fileStat: FileStatView): Promise<Buffer> {
@@ -223,7 +201,7 @@ async function selectRepresentation(entry: ServableEntry, request: Request): Pro
 
 			// Vite names the gzip sidecar `.gz`, not `.gzip`.
 			const sidecarPath = `${entry.filePath}.${candidate === "br" ? "br" : "gz"}`;
-			const sidecarStat = await statSidecar(sidecarPath);
+			const sidecarStat = await statServableFile(sidecarPath);
 			if (!sidecarStat) continue;
 
 			path = sidecarPath;

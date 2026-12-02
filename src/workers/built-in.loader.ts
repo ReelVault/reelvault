@@ -16,7 +16,6 @@ const BUILT_IN_WORKERS = [
 	async () => (await import("./definitions/libraries/library-errors-check.worker")).libraryErrorsCheckWorker,
 	async () => (await import("./definitions/libraries/library-scan.worker")).libraryScanWorker,
 	async () => (await import("./definitions/media/media-file-analysis.worker")).mediaFileAnalysisWorker,
-	async () => (await import("./definitions/media/media-file-audit.worker")).mediaFileAuditWorker,
 	async () => (await import("./definitions/media/media-file-audit.worker")).mediaFileAuditReportWorker,
 	async () => (await import("./definitions/media/media-file-audit.worker")).mediaMatchAuditScanWorker,
 	async () => (await import("./definitions/media/media-file-ingest.worker")).mediaFileIngestWorker,

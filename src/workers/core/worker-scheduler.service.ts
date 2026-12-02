@@ -18,12 +18,10 @@ import { createLogger } from "@/utils/logger.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
 import { RecurringTimer } from "@/utils/recurring-timer.utils";
 import { pickDefined } from "@/utils/type.utils";
-import { computeNextRunAt } from "@/workers/utils/worker-policy.utils";
+import { computeNextRunAt, parseTimeOfDay } from "@/workers/utils/worker-policy.utils";
 import { applyStats } from "@/workers/utils/worker-stats.mapper";
 import { getWorkerRuntime } from "./worker.runtime";
 import { attachedToOperation, enqueueWithOperation } from "./worker-operation.service";
-
-const TIME_OF_DAY_REGEX = /^\d{2}:\d{2}$/;
 
 function defaultConcurrency(def: WorkerDefinition): number {
 	return def.concurrency ?? 1;
@@ -50,6 +48,8 @@ export class WorkerSchedulerService {
 	readonly logger = createLogger("WorkerSchedulerService");
 
 	private readonly customTriggers = new Map<string, TaskTrigger[]>();
+	/** Workers whose startup trigger has not been enqueued yet — retried on the next pass. */
+	private readonly startupRetryWorkers = new Set<string>();
 	private lastEvaluatedAt?: Date | undefined;
 	private hasRunStartupTriggers = false;
 	private isEvaluating = false;
@@ -63,8 +63,10 @@ export class WorkerSchedulerService {
 		this.logger.info("Initializing worker scheduler service...");
 		try {
 			const persisted = await workerSchedulesRepository.getAllTriggers();
-			for (const [workerId, triggers] of persisted.entries()) {
-				this.customTriggers.set(workerId, triggers);
+			for (const [workerId, override] of persisted.entries()) {
+				// A telemetry-only row stores `triggers: []` with the flag off; it
+				// must keep falling back to the definition defaults.
+				if (override.hasTriggerOverride) this.customTriggers.set(workerId, override.triggers);
 			}
 		} catch (error) {
 			this.logger.error("Failed to load persisted worker triggers", error);
@@ -97,7 +99,10 @@ export class WorkerSchedulerService {
 		const currentMinute = Math.floor(now.getTime() / MINUTE);
 		const previousMinute = this.lastEvaluatedAt ? Math.floor(this.lastEvaluatedAt.getTime() / MINUTE) : currentMinute;
 		const isStartup = !this.hasRunStartupTriggers;
-		if (!isStartup && currentMinute <= previousMinute) return;
+		const isRetryingStartup = this.startupRetryWorkers.size > 0;
+		// A retry pass may run within the same minute as the failed one, so it
+		// bypasses the once-per-minute guard.
+		if (!(isStartup || isRetryingStartup) && currentMinute <= previousMinute) return;
 
 		this.hasRunStartupTriggers = true;
 		this.lastEvaluatedAt = now;
@@ -107,16 +112,8 @@ export class WorkerSchedulerService {
 		const scheduleRows = await workerSchedulesRepository.getAllSchedules();
 		const isPaused = (workerId: string) => scheduleRows.get(workerId)?.isEnabled === false;
 
-		if (isStartup) {
-			const startupWorkers = definitions.filter((def) => {
-				if (isPaused(def.id)) return false;
-
-				return this.getTriggersForWorker(def.id).some((t) => t.type === "startup");
-			});
-			await mapConcurrent(startupWorkers, systemResourcesService.getIoConcurrency(), async (def) => {
-				this.logger.info("Triggering worker on startup", { workerId: def.id });
-				await this.enqueueScheduled(def.id, `startup:${currentMinute}`, def.schedule?.data);
-			});
+		if (isStartup || isRetryingStartup) {
+			await this.runStartupTriggers(definitions, isStartup, isPaused, currentMinute);
 		}
 
 		// Deadline-based scheduling: every worker carries a persisted nextRunAt.
@@ -173,6 +170,35 @@ export class WorkerSchedulerService {
 		]);
 	}
 
+	/**
+	 * Runs every startup trigger on the first pass and only the failed ones on
+	 * later passes; a successful startup is never rerun.
+	 */
+	private async runStartupTriggers(
+		definitions: WorkerDefinition[],
+		isStartup: boolean,
+		isPaused: (workerId: string) => boolean,
+		currentMinute: number,
+	): Promise<void> {
+		for (const workerId of this.startupRetryWorkers) {
+			if (!definitions.some((def) => def.id === workerId)) this.startupRetryWorkers.delete(workerId);
+		}
+
+		const startupWorkers = definitions.filter((def) => {
+			if (isPaused(def.id)) return false;
+			if (isStartup) return this.getTriggersForWorker(def.id).some((t) => t.type === "startup");
+
+			return this.startupRetryWorkers.has(def.id);
+		});
+
+		await mapConcurrent(startupWorkers, systemResourcesService.getIoConcurrency(), async (def) => {
+			this.logger.info("Triggering worker on startup", { workerId: def.id });
+			const queued = await this.enqueueScheduled(def.id, `startup:${currentMinute}`, def.schedule?.data);
+			if (queued) this.startupRetryWorkers.delete(def.id);
+			else this.startupRetryWorkers.add(def.id);
+		});
+	}
+
 	/** One cheap check per minute; the alert itself deduplicates across ticks. */
 	private async checkBackupStale(now: Date, isEnabled: boolean): Promise<void> {
 		if (!isEnabled) return;
@@ -193,10 +219,13 @@ export class WorkerSchedulerService {
 				if (existing) return true;
 			}
 
+			// The pre-check above is only an optimization: another path can insert the
+			// same dedupe key before this enqueue lands. Drop the freshly created
+			// operation when the job attached to the winner's row instead.
 			await enqueueWithOperation(
 				{ type: workerId, reference: { type: "worker", id: workerId } },
 				(opId) => getWorkerRuntime().queue.enqueue(workerId, data, { dedupeKey, operationId: opId }),
-				{ operationId },
+				{ operationId, isAttached: attachedToOperation },
 			);
 
 			return true;
@@ -213,10 +242,10 @@ export class WorkerSchedulerService {
 	}
 
 	getTriggersForWorker(workerId: string): TaskTrigger[] {
+		// Only a stored override sets an entry, and an override may be empty: that
+		// is how an administrator clears every trigger.
 		const custom = this.customTriggers.get(workerId);
-		// An empty custom list (side effect of a telemetry-only schedules row)
-		// falls back to the definition defaults — only a non-empty override governs.
-		if (custom && custom.length > 0) return custom;
+		if (custom) return custom;
 
 		const def = getWorkerRuntime().registry.get(workerId);
 
@@ -390,7 +419,7 @@ export class WorkerSchedulerService {
 	}
 
 	private validateTrigger(trigger: TaskTrigger, workerId: string, index: number): void {
-		if ((trigger.type === "daily" || trigger.type === "weekly") && !(trigger.timeOfDay && TIME_OF_DAY_REGEX.test(trigger.timeOfDay))) {
+		if ((trigger.type === "daily" || trigger.type === "weekly") && parseTimeOfDay(trigger.timeOfDay) === null) {
 			throw new DomainError("validation", `Worker "${workerId}" trigger[${index}] (${trigger.type}) requires valid "timeOfDay" (HH:MM)`, {
 				code: "worker.schedule_time_invalid",
 			});

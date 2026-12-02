@@ -75,6 +75,21 @@ test("a signed-in member without admin permissions lists every policy in its wir
 	]);
 });
 
+test("POST /profiles answers 201 with the created profile", async () => {
+	signInAsUser1();
+
+	const response = await app.handle(
+		new Request("http://localhost/profiles", {
+			method: "POST",
+			headers: { "content-type": "application/json", authorization: "Bearer test" },
+			body: JSON.stringify({ name: "Cy" }),
+		}),
+	);
+
+	expect(response.status).toBe(201);
+	expect(await response.json()).toMatchObject({ name: "Cy", userId: "user-1" });
+});
+
 test("profile preferences store an update and read it back for an authorized profile", async () => {
 	signInAsUser1();
 

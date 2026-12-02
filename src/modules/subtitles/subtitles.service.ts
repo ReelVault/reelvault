@@ -183,6 +183,10 @@ export class SubtitlesService {
 			// An in-flight extraction read the old row; let it settle before the VTT
 			// is dropped, or it can rename the old cues back after the delete.
 			await subtitleExtractorService.waitForInFlight(id);
+			let previousMediaFilePath: string | null = null;
+			if (previous) {
+				previousMediaFilePath = (await mediaRepository.findForSubtitleExtraction(previous.mediaFileId))?.filePath ?? null;
+			}
 
 			const updatedEntity = await subtitlesRepository.updateAndRead(id, body);
 			assertFound(updatedEntity, "Subtitle", id);
@@ -196,9 +200,9 @@ export class SubtitlesService {
 			// request re-extracts from the updated row instead of serving stale cues.
 			if (previous && (previous.filePath !== updatedEntity.filePath || previous.type !== updatedEntity.type)) {
 				// A replaced external file would otherwise leak on disk.
-				await subtitleFileCleaner.deleteArtifacts(id, previous);
+				await subtitleFileCleaner.deleteArtifacts(id, previous, previousMediaFilePath);
 			} else {
-				await subtitleFileCleaner.deleteExtractedVtt(id);
+				await subtitleFileCleaner.deleteExtractedVtt(id, previousMediaFilePath);
 			}
 
 			// Cached subtitle lists/detail (60-300 s) must not outlive the write.
@@ -234,8 +238,9 @@ export class SubtitlesService {
 			await subtitleExtractorService.waitForInFlight(id);
 			const subtitle = await subtitlesRepository.deleteAndReturn(id);
 			assertFound(subtitle, "Subtitle", id);
+			const mediaFilePath = (await mediaRepository.findForSubtitleExtraction(subtitle.mediaFileId))?.filePath ?? null;
 			// awaits: sequential — the cache is invalidated after the artifacts are gone, so no read refills it from them
-			await subtitleFileCleaner.deleteArtifacts(id, subtitle);
+			await subtitleFileCleaner.deleteArtifacts(id, subtitle, mediaFilePath);
 			// A content read can load the row between the first invalidation and
 			// the delete; drop what that read cached after the row is gone.
 			await subtitleInfoCache.invalidateAndWait(id);

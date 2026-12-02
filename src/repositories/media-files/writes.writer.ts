@@ -14,7 +14,9 @@ import {
 	type MediaFileStatsRow,
 	mediaFileStatsColumns,
 } from "@/repositories/media-stats.repository";
-import { markLatestMediaCreatedAt, refreshLatestMediaCreatedAt } from "@/repositories/metadata/media-presence.writer";
+import { markLatestMediaCreatedAt } from "@/repositories/metadata/media-presence.writer";
+import { refreshMediaSummaries } from "@/repositories/metadata/media-summaries.writer";
+import { refreshRuntimeSeconds } from "@/repositories/metadata/runtime-seconds.writer";
 import { hasEntry } from "@/utils/array.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { findByLibraryAndPaths, findByPrimaryId, findCleanupData, findCleanupDataByMediaFileIds } from "./queries.reader";
@@ -97,7 +99,7 @@ export async function deleteAndGetCleanup(mediaFileId: string) {
 	const cleanup = await databaseFactory.transaction(async (tx) => {
 		const result = await findCleanupData(mediaFileId, tx);
 		const removed = await removeMediaFileRows(eq(mediaFiles.primaryKeyColumn, mediaFileId), tx);
-		await refreshLatestMediaCreatedAt(
+		await refreshMediaSummaries(
 			removed.map((row) => row.metadataId),
 			tx,
 		);
@@ -151,8 +153,8 @@ export async function reassign({
 		});
 
 		if (existingFile) {
-			if (existingFile.metadataId !== metadataId) await refreshLatestMediaCreatedAt([existingFile.metadataId], tx);
-			await markLatestMediaCreatedAt(metadataId, existingFile.createdAt, tx);
+			const affectedMetadataIds = existingFile.metadataId === metadataId ? [metadataId] : [existingFile.metadataId, metadataId];
+			await refreshMediaSummaries(affectedMetadataIds, tx);
 			await applyMediaFileFlagDelta(
 				existingFile.libraryId,
 				Number(Boolean(movieId)) - Number(Boolean(existingFile.movieId)),
@@ -180,6 +182,7 @@ export async function replaceTechnicalData({
 		const existing = await client
 			.select({
 				libraryId: schema.mediaFiles.libraryId,
+				metadataId: schema.mediaFiles.metadataId,
 				size: schema.mediaFiles.size,
 				qualityTag: schema.mediaFiles.qualityTag,
 			})
@@ -205,6 +208,7 @@ export async function replaceTechnicalData({
 		await replaceStreams(mediaFileId, data, tx);
 		await replaceEmbeddedSubtitles(mediaFileId, data.subtitles ?? [], tx);
 		if (existing) {
+			await refreshRuntimeSeconds([existing.metadataId], tx);
 			await applyMediaFileSizeDelta(existing.libraryId, size - (existing.size ?? 0), tx);
 			await applyMediaFileQualityDelta(existing.libraryId, Number(Boolean(data.qualityTag)) - Number(Boolean(existing.qualityTag)), tx);
 		}
@@ -279,6 +283,7 @@ export async function createWithStreams(data: MediaFileCreateData, tx?: Database
 		});
 
 		await markLatestMediaCreatedAt(createdMediaFile.metadataId, createdMediaFile.createdAt, runTx);
+		await refreshRuntimeSeconds([createdMediaFile.metadataId], runTx);
 		await applyMediaFileStats([createdMediaFile], 1, runTx);
 
 		return { mediaFile: createdMediaFile, created: true };
@@ -373,7 +378,7 @@ export async function deleteByLibraryAndPaths({
 				ids.push(row.id);
 			}
 		});
-		await refreshLatestMediaCreatedAt([...affectedMetadataIds], runTx);
+		await refreshMediaSummaries([...affectedMetadataIds], runTx);
 
 		return ids;
 	});
@@ -395,7 +400,7 @@ export async function deleteByIds(ids: string[], tx?: DatabaseTransaction): Prom
 			for (const row of removed) affectedMetadataIds.add(row.metadataId);
 			count += removed.length;
 		});
-		await refreshLatestMediaCreatedAt([...affectedMetadataIds], runTx);
+		await refreshMediaSummaries([...affectedMetadataIds], runTx);
 
 		return count;
 	});

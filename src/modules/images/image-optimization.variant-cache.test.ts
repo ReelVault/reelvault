@@ -7,6 +7,7 @@ import sharp from "sharp";
 import { serverConfig } from "@/config/server/server.config";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { sourceVersionCache } from "./cache/source-version.cache";
+import { imageMaintenanceService } from "./image-maintenance.service";
 import { imageOptimizationService } from "./image-optimization.service";
 import { invalidateImageVariants } from "./image-variant.cache";
 
@@ -63,6 +64,34 @@ describe("image optimization immutable variants", () => {
 			expect(after.etag).toBe('"fae5408afd029679b22bf199a58d48a5"');
 		} finally {
 			invalidateImageVariants("img-version");
+			version.restore();
+			serverConfig.paths.images = previousImagesPath;
+			await rm(testRoot, { recursive: true, force: true });
+		}
+	});
+
+	it("rebuilds a variant after a cache purge instead of serving the deleted file", async () => {
+		const previousImagesPath = serverConfig.paths.images;
+		const testRoot = await mkdtemp(join(tmpdir(), "reelvault-image-purge-"));
+		serverConfig.paths.images = testRoot;
+		const version = stubMethod(sourceVersionCache, "read", () => Promise.resolve("v1"));
+		const sourcePath = await seedSource(testRoot, { r: 70, g: 80, b: 90 });
+		const cachePath = join(testRoot, ".cache", "img-purge_1000_0_60_v1.webp");
+
+		try {
+			await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000 }, "img-purge");
+			expect(await Bun.file(cachePath).exists()).toBeTrue();
+
+			const purge = await imageMaintenanceService.purgeOptimizedCache();
+			expect(purge.removedFiles).toBe(1);
+			expect(await Bun.file(cachePath).exists()).toBeFalse();
+
+			const rebuilt = await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000 }, "img-purge");
+
+			expect(await Bun.file(cachePath).exists()).toBeTrue();
+			expect(Buffer.from(await rebuilt.file.arrayBuffer())).toEqual(await readFile(cachePath));
+		} finally {
+			invalidateImageVariants("img-purge");
 			version.restore();
 			serverConfig.paths.images = previousImagesPath;
 			await rm(testRoot, { recursive: true, force: true });

@@ -29,7 +29,7 @@ import {
 	type LibraryDeleteResult,
 	streamLibraryDeletePages,
 } from "./libraries/remove.writer";
-import { clearStatsCaches, createLibraryStatsCaches, libraries } from "./libraries/shared.types";
+import { clearStatsCaches, createLibraryStatsCaches, libraries } from "./libraries/shared.utils";
 import {
 	create,
 	createAndRead,

@@ -5,11 +5,11 @@ import { groupBy, toMap } from "@/utils/array.utils";
 import { assertFound, assertProfileId } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
-import { orderEpisodes, resolveEpisodeOrdering } from "./episode-order";
+import { orderEpisodes, resolveEpisodeOrdering } from "./episode-order.resolver";
 import { isNextUpRejected, isRewatching, selectNextUpProgress } from "./next-up-rules.policy";
 import { isProgressCompleted, latestProgressByEpisode } from "./progress.utils";
 import { findMostRecentProgress, selectPreferredMediaFile } from "./smart-play.resolver";
-import { isSpecialEpisode, nextUpEpisodes, resolveSpecialsPolicy } from "./specials-policy";
+import { isSpecialEpisode, nextUpEpisodes, resolveSpecialsPolicy } from "./specials.policy";
 
 type SeriesData = NonNullable<Awaited<ReturnType<typeof defaultPlaybackRepository.findPlaybackProgressAndSmartPlayData>>>;
 type ProgressRow = SeriesData["progressRows"][number];

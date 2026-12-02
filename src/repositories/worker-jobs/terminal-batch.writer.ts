@@ -6,7 +6,8 @@ import { errorMessage } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { cascadeCancel, terminalizeRunning } from "./cancellation.writer";
 import { complete, type FailOptions, fail, type ScheduleFold, terminalizeSchedule } from "./claims.writer";
-import { applyOperationCounts, type items, RELEASE_CLAIM, type WorkerFailureDetails } from "./shared.types";
+import type { WorkerFailureDetails } from "./shared.types";
+import { applyOperationCounts, type items, RELEASE_CLAIM } from "./shared.utils";
 
 /** One terminal outcome queued by the pool. The operation id and kind are the batch key. */
 export type TerminalBatchEntry =

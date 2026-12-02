@@ -10,14 +10,8 @@ import { assertChecksumMatches } from "@/utils/crypto.utils";
 import { DomainError, errorCodeOf } from "@/utils/domain.errors";
 import { guardedFetch } from "@/utils/url-guard.utils";
 import { applyServerUpdate, applyWebUpdate } from "./apply.service";
-import {
-	assertNotCancelled,
-	publishJobProgress,
-	recordComponentFailure,
-	removeScratchDirectories,
-	setJob,
-	type UpdateInstallState,
-} from "./shared.types";
+import type { UpdateInstallState } from "./shared.types";
+import { assertNotCancelled, publishJobProgress, recordComponentFailure, removeScratchDirectories, setJob } from "./shared.utils";
 
 /** Release archives reach ~250 MB compressed (~1 GB uncompressed with ffmpeg). */
 const MAX_ARCHIVE_BYTES = 1024 * MIB;

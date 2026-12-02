@@ -111,6 +111,13 @@ describe("computeNextRunAt", () => {
 		expect(computeNextRunAt([], undefined, new Date())).toBeNull();
 	});
 
+	test("never arms a daily or weekly trigger with a non-existent time", () => {
+		const from = new Date(2026, 8, 15, 12, 0);
+
+		expect(computeNextRunAt(triggers("daily", { timeOfDay: "24:00" }), undefined, from)).toBeNull();
+		expect(computeNextRunAt(triggers("weekly", { timeOfDay: "12:60", dayOfWeek: 3 }), undefined, from)).toBeNull();
+	});
+
 	// Cron fields: a listed or stepped minute is the next fire time; the step's end and off-step minutes are skipped.
 	test.each([
 		{ label: "a weekday at a fixed time", from: new Date(2026, 6, 23, 12, 0), expr: "0 3 * * 5", next: new Date(2026, 6, 24, 3, 0) },

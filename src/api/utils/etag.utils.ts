@@ -1,5 +1,5 @@
 import { hash as bunHash } from "bun";
-import { notModifiedResponse } from "@/api/utils/http-response.utils";
+import { mergeVary, notModifiedResponse } from "@/api/utils/http-response.utils";
 import { serverConfig } from "@/config/server/server.config";
 import { compressBuffer, negotiateEncoding } from "@/utils/compression.utils";
 import { matchesIfNoneMatch, requestIdentityKey } from "@/utils/http.utils";
@@ -98,15 +98,16 @@ export async function withEtagResponse<T>(
 	const cacheKey = options ? requestIdentityKey(request, { profileId: options.profileId }) : undefined;
 
 	const respond = async (body: string, etag: string): Promise<Response> => {
+		const vary = mergeVary(set.headers.vary, ETAG_VARY);
 		set.headers.ETag = etag;
-		set.headers.Vary = ETAG_VARY;
+		set.headers.vary = vary;
 		set.headers["Cache-Control"] = ETAG_CACHE_CONTROL;
 
 		return await buildJsonResponse({
 			body,
 			etag,
 			cacheControl: ETAG_CACHE_CONTROL,
-			vary: ETAG_VARY,
+			vary,
 			acceptEncoding,
 			ifNoneMatch,
 		});

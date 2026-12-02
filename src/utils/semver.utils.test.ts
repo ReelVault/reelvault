@@ -1,17 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { SERVER_VERSION } from "@/config/version.constants";
+import { seededRandom } from "../../tests/helpers/random.helper";
 import { isNewerVersion, minServerVersionError, requiresNewerServer } from "./semver.utils";
-
-function seededRandom(seed: number): () => number {
-	let state = seed >>> 0;
-	return () => {
-		state = (state + 0x6d2b79f5) >>> 0;
-		let value = Math.imul(state ^ (state >>> 15), 1 | state);
-		value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
-
-		return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
-	};
-}
 
 describe("isNewerVersion", () => {
 	test("detects newer patch, minor and major", () => {

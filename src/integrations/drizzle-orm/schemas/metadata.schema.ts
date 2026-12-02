@@ -64,6 +64,20 @@ export const metadata = sqliteTable(
 		 * partial index below instead of scanning every title with a correlated MAX.
 		 */
 		latestMediaCreatedAt: integer("latest_media_created_at", { mode: "timestamp" }),
+		/**
+		 * Longest linked file duration in seconds — `MAX(media_files.duration)`
+		 * across the title's files, maintained by the media-file writers. NULL
+		 * means no linked file has a duration. The runtime sort reads this column
+		 * instead of a correlated MAX per title.
+		 */
+		runtimeSeconds: integer("runtime_seconds"),
+		/**
+		 * Cast prominence sentinel: `MIN(metadata_cast.sort_order)` with an
+		 * unranked (`-1`) minimum mapped to `9999`; `9999` when the title has no
+		 * cast. Maintained by the credit writers so the castOrder sort reads one
+		 * indexed column instead of a correlated MIN per title.
+		 */
+		castOrder: integer("cast_order").notNull().default(9999),
 
 		...timestampColumns,
 	},
@@ -84,7 +98,9 @@ export const metadata = sqliteTable(
 		// ORDER BY` — sorting the entire filtered set before LIMIT/OFFSET, which
 		// grew with catalog size and offset. These composites let the index cover
 		// the full ORDER BY, so LIMIT/OFFSET walks the index directly.
-		index("metadata_title_id_idx").on(t.title, t.id),
+		// The trailing latest_media_created_at lets the untyped added-date filter
+		// evaluate its range from the index instead of reading every title row.
+		index("metadata_title_id_latest_media_idx").on(t.title, t.id, t.latestMediaCreatedAt),
 		// Browse-by-letter and sortTitle ordering use COALESCE(sort_title, title)
 		// COLLATE NOCASE — this composite covers both the expression sort and the
 		// unfiltered variant (the single-column twin was dropped).
@@ -94,31 +110,56 @@ export const metadata = sqliteTable(
 		index("metadata_match_score_id_idx").on(t.matchScore, t.id),
 		index("metadata_updated_at_id_idx").on(t.updatedAt, t.id),
 		// The typed browse (type filter + title sort) needs the id in the index:
-		// (type, title) alone leaves the tiebreaker to a temp B-tree.
-		index("metadata_type_title_id_idx").on(t.type, t.title, t.id),
+		// (type, title) alone leaves the tiebreaker to a temp B-tree. The trailing
+		// latest_media_created_at covers the typed added-date range predicate.
+		index("metadata_type_title_id_latest_media_idx").on(t.type, t.title, t.id, t.latestMediaCreatedAt),
 		// Poster-filtered lists filter on has_poster and type, then sort by title
 		// with id as the tiebreaker; the composite covers the full ORDER BY.
 		index("metadata_has_poster_type_title_id_idx").on(t.hasPoster, t.type, t.title, t.id),
+		// Without a `type` filter, the index above leaves `type` between the
+		// filter and the ORDER BY columns, so SQLite sorts every poster match.
+		index("metadata_has_poster_title_id_idx").on(t.hasPoster, t.title, t.id),
 		// Rating range filters and sorts append id as the tiebreaker; the composite
 		// keeps the whole ORDER BY on the index instead of sorting the filtered set.
 		index("metadata_rating_value_id_idx").on(t.ratingValue, t.id),
+		// Runtime and castOrder sorts append id as the tiebreaker. The typed twins
+		// serve the type-filtered browse; both sorts are public and a missing
+		// composite leaves the whole result in a temp B-tree.
+		index("metadata_runtime_seconds_id_idx").on(t.runtimeSeconds, t.id),
+		index("metadata_cast_order_id_idx").on(t.castOrder, t.id),
+		index("metadata_type_runtime_seconds_id_idx").on(t.type, t.runtimeSeconds, t.id),
+		index("metadata_type_cast_order_id_idx").on(t.type, t.castOrder, t.id),
 		// The same for the typed browse sorted by created_at.
 		index("metadata_type_created_id_idx").on(t.type, t.createdAt, t.id),
 		// Admin dashboard counters scan only these columns.
 		index("metadata_admin_stats_idx").on(t.type, t.matchScore, t.hasMissingTranslation),
-		// Recently-added ranks by the latest media-file timestamp. Deliberately a
-		// full index: a partial `WHERE latest_media_created_at IS NOT NULL` index
-		// made SQLite choose it for unfiltered pages and then sort in a temp
-		// B-tree (deep offset 6 ms → 29 ms); the full index leaves those pages on
-		// the sort-title index while still serving the rank as a covering seek.
-		index("metadata_type_latest_media_idx").on(t.type, t.latestMediaCreatedAt, t.id),
-		// 1.4.0 year/decade and added-date filters rank by (release_date or
-		// latest_media_created_at, title, id). The old single-column indexes left
-		// the title/id part of that ORDER BY to a temp B-tree.
+		// Recently-added ranks by the maintained latest media-file stamp. The
+		// index is partial on the two catalog types so the untyped added-date
+		// filter cannot use it: a latest-first index lets SQLite seek the date
+		// range and then sort the matches (a range on the leading column cannot
+		// also provide the default `title, id` order). The rank query and the
+		// recentlyAdded/addedAt sorts state the type domain explicitly, so the
+		// planner can use the index; NULL stamps stay in it and sort last.
+		index("metadata_latest_media_id_type_idx").on(t.latestMediaCreatedAt, t.id, t.type).where(sql`${t.type} IN ('movie', 'tv_show')`),
+		// 1.4.0 year/decade filters rank by (release_date, title, id). The old
+		// single-column indexes left the title/id part of that ORDER BY to a
+		// temp B-tree.
 		index("metadata_type_release_date_title_id_idx").on(t.type, t.releaseDate, t.title, t.id),
 		index("metadata_release_date_title_id_idx").on(t.releaseDate, t.title, t.id),
-		index("metadata_type_latest_media_title_id_idx").on(t.type, t.latestMediaCreatedAt, t.title, t.id),
-		index("metadata_latest_media_title_id_idx").on(t.latestMediaCreatedAt, t.title, t.id),
+		// No index leads with `latest_media_created_at` for the untyped added-date
+		// filter: a date-first index makes SQLite seek the range and then sort
+		// every match, because a range on the leading column cannot also provide
+		// the default `title, id` order. The title index above already carries
+		// that order, so the filter is a bounded scan with no temp B-tree.
+		// The scanner's per-file identity probe looks up type+title and falls back
+		// to type+original_title; without this, the original-title arm degrades to
+		// scanning every title of the type.
+		index("metadata_type_original_title_idx").on(t.type, t.originalTitle),
+		// status/originCountry are exposed equality filters and the default
+		// browse order is title, id; the composite seeks the filter value and
+		// walks the index in page order instead of scanning the title index.
+		index("metadata_status_title_id_idx").on(t.status, t.title, t.id),
+		index("metadata_origin_country_title_id_idx").on(t.originCountry, t.title, t.id),
 		check("metadata_type_check", sql`${t.type} IN ('movie', 'tv_show')`),
 		check(
 			"metadata_numeric_values_check",

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +6,20 @@ import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from "
 import { Elysia } from "elysia";
 import { env } from "@/config/env.config";
 import { removeTreeSync } from "@/utils/directory.utils";
+import { getFileStats } from "@/utils/file.utils";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { webStaticPlugin } from "./web-static.plugin";
+
+let statCalls = 0;
+const realGetFileStats = getFileStats;
+
+mockModuleWithRealExports("@/utils/file.utils", {
+	getFileStats: async (path: string) => {
+		statCalls += 1;
+
+		return await realGetFileStats(path);
+	},
+});
 
 let webRoot: string | undefined;
 
@@ -49,6 +62,10 @@ afterEach(() => {
 	}
 
 	env.APP_WEB_DIST = undefined;
+});
+
+afterAll(() => {
+	restoreModuleMocks();
 });
 
 describe("webStaticPlugin", () => {
@@ -328,5 +345,34 @@ describe("webStaticPlugin conditional requests with sidecars", () => {
 		const html = await response.text();
 		expect(html).toContain('meta name="reelvault-api-origin" content="same-origin"');
 		expect(html).toContain("ReelVault SPA");
+	});
+});
+
+describe("webStaticPlugin after an in-place deploy", () => {
+	test("answers 404 when a previously served asset was deleted", async () => {
+		const root = seedWebRoot();
+		env.APP_WEB_DIST = root;
+
+		const first = await get("/assets/app-Q1W2E3.js");
+		expect(first.status).toBe(200);
+		expect(await first.text()).toBe("console.log('app');");
+
+		rmSync(join(root, "assets", "app-Q1W2E3.js"));
+
+		const second = await get("/assets/app-Q1W2E3.js");
+		expect(second.status).toBe(404);
+		expect(await second.text()).toBe("Not Found");
+	});
+
+	test("does not stat a missing asset twice within the cache window", async () => {
+		env.APP_WEB_DIST = seedWebRoot();
+		statCalls = 0;
+
+		const first = await get("/assets/missing-Q1W2E3.js");
+		const second = await get("/assets/missing-Q1W2E3.js");
+
+		expect(first.status).toBe(404);
+		expect(second.status).toBe(404);
+		expect(statCalls).toBe(1);
 	});
 });

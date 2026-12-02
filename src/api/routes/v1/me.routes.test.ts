@@ -297,7 +297,7 @@ test("POST /me/ratings stores an exact 0-10 value and returns it on the DTO", as
 
 	const response = await postRating({ metadataId: "meta-exact", ratingValue: 8.5 });
 
-	expect(response.status).toBe(200);
+	expect(response.status).toBe(201);
 	expect(await response.json()).toMatchObject({ metadataId: "meta-exact", rating: 2, ratingValue: 8.5 });
 	expect(await client().select().from(schema.userRatings)).toMatchObject([
 		{ profileId: "profile-1", metadataId: "meta-exact", rating: 2, ratingValue: 8.5 },
@@ -320,7 +320,7 @@ test("POST /me/ratings derives the like bucket from fixed 0-10 boundaries", asyn
 		const response = await postRating({ metadataId: "meta-bounds", ratingValue });
 		const [row] = await client().select().from(schema.userRatings);
 
-		expect(response.status).toBe(200);
+		expect(response.status).toBe(201);
 		expect(await response.json()).toMatchObject({ rating, ratingValue });
 		expect(row).toMatchObject({ rating, ratingValue });
 	}
@@ -333,7 +333,7 @@ test("POST /me/ratings with only a like bucket leaves the exact value cleared", 
 
 	const response = await postRating({ metadataId: "meta-like", rating: 1 });
 
-	expect(response.status).toBe(200);
+	expect(response.status).toBe(201);
 	expect(await response.json()).toMatchObject({ rating: 1, ratingValue: null });
 	expect(await client().select().from(schema.userRatings)).toMatchObject([{ metadataId: "meta-like", rating: 1, ratingValue: null }]);
 });
@@ -355,11 +355,11 @@ test("POST /me/ratings with a null value keeps the bucket and clears the number"
 	await postRating({ metadataId: "meta-clear", ratingValue: 7.5 });
 
 	const kept = await postRating({ metadataId: "meta-clear", ratingValue: null });
-	expect(kept.status).toBe(200);
+	expect(kept.status).toBe(201);
 	expect(await kept.json()).toMatchObject({ rating: 2, ratingValue: null });
 
 	const explicit = await postRating({ metadataId: "meta-clear", rating: 1, ratingValue: null });
-	expect(explicit.status).toBe(200);
+	expect(explicit.status).toBe(201);
 	expect(await explicit.json()).toMatchObject({ rating: 1, ratingValue: null });
 	expect(await client().select().from(schema.userRatings)).toMatchObject([{ metadataId: "meta-clear", rating: 1, ratingValue: null }]);
 });
@@ -370,7 +370,7 @@ test("ratings written for one profile stay out of the other profile's list", asy
 	await postRating({ metadataId: "meta-isolated", ratingValue: 8 }, "profile-1");
 
 	const other = await postRating({ metadataId: "meta-isolated", ratingValue: 3 }, "profile-2");
-	expect(other.status).toBe(200);
+	expect(other.status).toBe(201);
 
 	const rows = await client().select().from(schema.userRatings);
 	expect(rows.find((row) => row.profileId === "profile-1")).toMatchObject({ rating: 2, ratingValue: 8 });
@@ -385,7 +385,7 @@ test("ratings written for one profile stay out of the other profile's list", asy
 test("PUT /me/ratings/:metadataId updates an existing rating and answers 200", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	await insertMovieMediaFile(client(), "/media/rated-put.mkv", "meta-put");
-	expect((await postRating({ metadataId: "meta-put", rating: 0 })).status).toBe(200);
+	expect((await postRating({ metadataId: "meta-put", rating: 0 })).status).toBe(201);
 
 	const response = await app.handle(
 		new Request("http://localhost/me/ratings/meta-put", {

@@ -86,6 +86,8 @@ export function seedCatalog(db: Database, options: CatalogSeedOptions): number {
 
 	if (options.series) seedSeries(db, { series: options.series, matchScore: options.matchScore ?? false, now });
 
+	if (options.technicalFilters) seedTechnicalSummaries(db);
+
 	db.run("COMMIT");
 	db.run("PRAGMA foreign_keys = ON");
 	if (options.analyze) db.run("ANALYZE");
@@ -201,6 +203,24 @@ function seedTechnicalFilters(db: Database, options: CatalogSeedOptions, now: nu
 	seedTechnicalColumns(db, options, now);
 	seedTechnicalStreams(db, options, now);
 	seedTechnicalProfileState(db, options, now);
+}
+
+/**
+ * Fills the metadata summaries the media and credit writers maintain. The
+ * seeder writes rows directly, so it derives them once from the same rule the
+ * writers use: MAX file duration and MIN cast order with the 9999 sentinel.
+ * Runs after every branch (movies and series) has inserted its rows.
+ */
+function seedTechnicalSummaries(db: Database): void {
+	db.run(
+		`UPDATE metadata SET
+			runtime_seconds = (SELECT MAX(duration) FROM media_files WHERE media_files.metadata_id = metadata.id),
+			cast_order = COALESCE(
+				(SELECT CASE WHEN MIN(sort_order) < 0 THEN 9999 ELSE MIN(sort_order) END
+					FROM metadata_cast WHERE metadata_cast.metadata_id = metadata.id),
+				9999
+			)`,
+	);
 }
 
 function seedTechnicalColumns(db: Database, options: CatalogSeedOptions, now: number): void {

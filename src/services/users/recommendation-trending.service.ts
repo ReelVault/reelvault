@@ -69,13 +69,3 @@ export function scoreTrending(
 
 	return scored.slice(0, limit);
 }
-
-/** Unranked trending, kept for callers that do not expose the plugin seam. */
-export function buildTrending(
-	activityRows: Array<{ metadataId: string | null; playCount: number }>,
-	recentlyAdded: MetadataWithRelation[],
-	limit: number,
-	knownMap: Map<string, MetadataWithRelation>,
-): MetadataWithRelation[] {
-	return scoreTrending(activityRows, recentlyAdded, limit, knownMap).map((entry) => entry.item);
-}

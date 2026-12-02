@@ -2,8 +2,10 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
-import type { DownloadRow } from "@/repositories/downloads.repository";
+import type { DownloadQuality } from "@/integrations/drizzle-orm/constants/downloads.constants";
+import { type DownloadRow, downloadsRepository } from "@/repositories/downloads.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
+import { isRegularFile } from "@/utils/file.utils";
 import { downloadDirectoryForPath } from "./download-storage.utils";
 
 const FILE_EXTENSION_REGEX = /\.[^.]+$/;
@@ -58,11 +60,55 @@ export async function resolveDownloadFile(row: DownloadRow | null | undefined): 
 	return { fileName: row.fileName, blob: file(path) };
 }
 
+/** A completed row this profile can reuse instead of transcoding the same source and quality again. */
+export async function insertSharedCompletedDownload(params: {
+	profileId: string;
+	mediaFileId: string;
+	sourceFilePath: string;
+	quality: DownloadQuality;
+}): Promise<DownloadRow | null> {
+	const completed = await downloadsRepository.findCompletedByMediaAndQuality(params.mediaFileId, params.quality);
+	if (!completed?.fileName) return null;
+
+	const artifactPath = join(downloadDirectoryForPath(params.sourceFilePath, params.quality), completed.fileName);
+	if (!(await isRegularFile(artifactPath))) return null;
+
+	return await downloadsRepository.insert({
+		profileId: params.profileId,
+		mediaFileId: params.mediaFileId,
+		quality: params.quality,
+		status: "completed",
+		progressPercent: 100,
+		sizeBytes: completed.sizeBytes,
+		fileName: completed.fileName,
+	});
+}
+
 export async function deleteDownloadFile(row: DownloadRow): Promise<void> {
 	const path = await findDownloadFilePath(row);
 	if (!path) return;
 
+	// A legacy id-named folder belongs to this row alone. A path-keyed artifact is
+	// shared by every completed row for the same file and quality, so the last
+	// reference removes it, not the first one to be deleted or cancelled.
+	const legacyPath = downloadFilePath(row.id, row.fileName ?? "");
+	if (path !== legacyPath && (await downloadsRepository.hasOtherCompletedByMediaAndQuality(row.mediaFileId, row.quality, row.id))) {
+		return;
+	}
+
 	await deleteDownloadOutput(path);
+}
+
+/** A run's own cleanup must leave an artifact another completed row still serves. */
+export async function deleteDownloadOutputIfUnreferenced(params: {
+	downloadId: string;
+	mediaFileId: string;
+	quality: DownloadQuality;
+	outputPath: string;
+}): Promise<void> {
+	if (await downloadsRepository.hasOtherCompletedByMediaAndQuality(params.mediaFileId, params.quality, params.downloadId)) return;
+
+	await deleteDownloadOutput(params.outputPath);
 }
 
 /**

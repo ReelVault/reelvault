@@ -15,6 +15,142 @@ import { getWorkerRuntime } from "./worker.runtime";
 
 /** Cancelled jobs re-read per page during resume — bounded memory for huge operations. */
 const RESUME_PAGE_SIZE = 5000;
+const resumeLog = createLogger("WorkerOperationsService");
+
+/**
+ * Whether a cancelled row's dependency has already been re-enqueued (or was
+ * never part of this resume). A dependency without a replacement keeps its
+ * stored id: when it points at a cancelled row, `claimBlocker` cancels the
+ * child on the next poll instead of letting it run before its prerequisite.
+ */
+function resumeDependencyReady(
+	item: WorkerItem,
+	replacementIds: ReadonlyMap<string, string>,
+	insertedOldIds: ReadonlySet<string>,
+): boolean {
+	const dependencyId = item.dependsOnJobId;
+	if (!dependencyId) return true;
+	if (!replacementIds.has(dependencyId)) return true;
+
+	return insertedOldIds.has(dependencyId);
+}
+
+function groupByWorker(items: readonly WorkerItem[]): Map<string, WorkerItem[]> {
+	const byWorker = new Map<string, WorkerItem[]>();
+	for (const item of items) {
+		const group = byWorker.get(item.workerId) ?? [];
+		group.push(item);
+		byWorker.set(item.workerId, group);
+	}
+
+	return byWorker;
+}
+
+function resumeReplacementId(item: WorkerItem, replacementIds: ReadonlyMap<string, string>): string {
+	const replacementId = replacementIds.get(item.id);
+	if (!replacementId) {
+		throw new DomainError("internal", `Resume lost the replacement id for task ${item.id}`, {
+			code: "worker.resume_state_invalid",
+		});
+	}
+
+	return replacementId;
+}
+
+/** The enqueue entry for one cancelled row, with its dependency remapped to the replacement's id. */
+function buildResumeEntry(item: WorkerItem, operationId: string, replacementIds: ReadonlyMap<string, string>) {
+	const dependsOnJobId = item.dependsOnJobId;
+
+	return {
+		id: resumeReplacementId(item, replacementIds),
+		data: safeParseJson(item.data) ?? item.data,
+		options: {
+			operationId,
+			// Preserve scheduling metadata; attempts reset to a fresh budget.
+			priority: item.priority,
+			attempts: item.maxAttempts,
+			backoff: { type: item.backoffType, delayMs: item.backoffDelayMs },
+			...(item.dedupeKey ? { dedupeKey: item.dedupeKey } : {}),
+			...(item.referenceType && item.referenceId ? { reference: { type: item.referenceType, id: item.referenceId } } : {}),
+			...(dependsOnJobId ? { dependsOnJobId: replacementIds.get(dependsOnJobId) ?? dependsOnJobId } : {}),
+		},
+	};
+}
+
+/** Enqueues one ready layer, worker group by worker group, and records which replacements were actually stored. */
+async function enqueueResumeLayer(
+	layer: readonly WorkerItem[],
+	operationId: string,
+	replacementIds: Map<string, string>,
+	insertedOldIds: Set<string>,
+): Promise<number> {
+	let resumed = 0;
+	for (const [workerId, group] of groupByWorker(layer)) {
+		const definition = getWorkerRuntime().registry.get(workerId);
+		if (!definition) {
+			for (const item of group) replacementIds.delete(item.id);
+			resumeLog.warn("Skipping resume group — worker is no longer registered", {
+				workerId,
+				operationId,
+				items: group.length,
+			});
+			continue;
+		}
+
+		const queued = await getWorkerRuntime().queue.enqueueMany(
+			workerId,
+			group.map((item) => buildResumeEntry(item, operationId, replacementIds)),
+			// The operation total was pre-set by the caller — per-insert increments
+			// would double it and skew completion.
+			{ countOperationTotals: false },
+		);
+
+		// A dedupe hit returns the existing active row instead of inserting the
+		// replacement, so drop its mapping: children keep the old id rather than
+		// referencing a row that was never written.
+		const queuedIds = new Set(queued.map((row) => row.id));
+		for (const item of group) {
+			const replacementId = replacementIds.get(item.id);
+			if (replacementId && queuedIds.has(replacementId)) insertedOldIds.add(item.id);
+			else replacementIds.delete(item.id);
+		}
+		resumed += group.length;
+	}
+
+	return resumed;
+}
+
+/**
+ * Re-enqueues one page. Layers run parents before children: the enqueue
+ * validates every dependency against stored rows, so a batch may not insert a
+ * parent that a sibling in the same batch depends on.
+ */
+async function enqueueResumePage(
+	items: readonly WorkerItem[],
+	operationId: string,
+	replacementIds: Map<string, string>,
+	insertedOldIds: Set<string>,
+): Promise<number> {
+	let resumed = 0;
+	let pending: readonly WorkerItem[] = items;
+	while (pending.length > 0) {
+		let layer: readonly WorkerItem[] = pending.filter((item) => resumeDependencyReady(item, replacementIds, insertedOldIds));
+		if (layer.length === 0) {
+			// Impossible for rows enqueued under the dependency rules (a parent
+			// must exist before its child). Should legacy data contain a cycle,
+			// fall back to the stored ids so the claim pass cancels the children
+			// instead of leaving the resume spinning.
+			for (const item of pending) replacementIds.delete(item.id);
+			layer = pending;
+		}
+
+		resumed += await enqueueResumeLayer(layer, operationId, replacementIds, insertedOldIds);
+		const layerIds = new Set(layer.map((item) => item.id));
+		pending = pending.filter((item) => !layerIds.has(item.id));
+	}
+
+	return resumed;
+}
 
 export const workerOperationsService = {
 	serviceName: "WorkerOperationsService",
@@ -126,50 +262,23 @@ export const workerOperationsService = {
 
 		let resumed = 0;
 		let cursor: string | undefined;
+		// Cancelled id -> the id that replaces it on this resume. A re-enqueued
+		// child must point at its replacement: the stored parent id belongs to a
+		// cancelled row and `claimBlocker` cancels a child whose parent is
+		// cancelled, so copying the old id would strand the child on the next poll.
+		const replacementIds = new Map<string, string>();
+		const insertedOldIds = new Set<string>();
 		try {
 			for (;;) {
 				const items = await workerJobRepository.findCancelledByOperation(id, RESUME_PAGE_SIZE, cursor);
 				if (items.length === 0) break;
 
 				cursor = items.at(-1)?.id;
-				const byWorker = new Map<string, WorkerItem[]>();
-				for (const item of items) {
-					const group = byWorker.get(item.workerId) ?? [];
-					group.push(item);
-					byWorker.set(item.workerId, group);
-				}
+				// Every row gets its replacement id before any insert, so a child
+				// later in the page can reference the new parent id.
+				for (const item of items) replacementIds.set(item.id, Bun.randomUUIDv7());
 
-				for (const [workerId, group] of byWorker) {
-					const definition = getWorkerRuntime().registry.get(workerId);
-					if (!definition) {
-						workerOperationsService.logger.warn("Skipping resume group — worker is no longer registered", {
-							workerId,
-							operationId: id,
-							items: group.length,
-						});
-						continue;
-					}
-
-					await getWorkerRuntime().queue.enqueueMany(
-						workerId,
-						group.map((item) => ({
-							data: safeParseJson(item.data) ?? item.data,
-							options: {
-								operationId: id,
-								// Preserve scheduling metadata; attempts reset to a fresh budget.
-								priority: item.priority,
-								attempts: item.maxAttempts,
-								backoff: { type: item.backoffType, delayMs: item.backoffDelayMs },
-								...(item.dedupeKey ? { dedupeKey: item.dedupeKey } : {}),
-								...(item.referenceType && item.referenceId ? { reference: { type: item.referenceType, id: item.referenceId } } : {}),
-							},
-						})),
-						// The operation total was pre-set above — per-insert increments
-						// would double it and skew completion.
-						{ countOperationTotals: false },
-					);
-					resumed += group.length;
-				}
+				resumed += await enqueueResumePage(items, id, replacementIds, insertedOldIds);
 
 				if (items.length < RESUME_PAGE_SIZE) break;
 			}

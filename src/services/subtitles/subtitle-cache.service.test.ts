@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
 	computeSubtitlePathKey,
 	resolveSubtitleDirectory,
@@ -29,10 +29,9 @@ afterEach(async () => {
 	await rm(cacheDirectory, { recursive: true, force: true });
 });
 
-async function writeCacheForCurrentSource(): Promise<void> {
+async function writeCacheManifest(fileName: string): Promise<void> {
 	const stats = await getFileStats(mediaFilePath);
 	if (!stats) throw new Error("Expected the fixture video to exist");
-	await writeFile(join(cacheDirectory, "old-sub.vtt"), "WEBVTT\n\nhello");
 	await writeFile(
 		join(cacheDirectory, SUBTITLE_MANIFEST_FILE),
 		serializeSubtitleManifest({
@@ -41,9 +40,14 @@ async function writeCacheForCurrentSource(): Promise<void> {
 			filePath: mediaFilePath,
 			size: stats.size,
 			mtimeMs: stats.mtimeMs,
-			renditions: [{ subtitleId: "old-sub", streamIndex: 2, fileName: "old-sub.vtt" }],
+			renditions: [{ subtitleId: "old-sub", streamIndex: 2, fileName }],
 		}),
 	);
+}
+
+async function writeCacheForCurrentSource(): Promise<void> {
+	await writeFile(join(cacheDirectory, "old-sub.vtt"), "WEBVTT\n\nhello");
+	await writeCacheManifest("old-sub.vtt");
 }
 
 describe("adoptCachedSubtitleVtt", () => {
@@ -61,5 +65,28 @@ describe("adoptCachedSubtitleVtt", () => {
 		await writeFile(mediaFilePath, "source-bytes-with-more-content");
 
 		expect(await adoptCachedSubtitleVtt({ mediaFilePath, streamIndex: 2, subtitleId: "new-sub" })).toBeUndefined();
+	});
+
+	test("does not copy a rendition whose file name escapes the cache directory", async () => {
+		const outsidePath = join(cacheDirectory, "../../../../etc/passwd");
+		await mkdir(dirname(outsidePath), { recursive: true });
+		await writeFile(outsidePath, "root:outside");
+		await writeCacheManifest("../../../../etc/passwd");
+		try {
+			expect(await adoptCachedSubtitleVtt({ mediaFilePath, streamIndex: 2, subtitleId: "new-sub" })).toBeUndefined();
+			expect(await Bun.file(subtitleVttPathFor("global", mediaFilePath, "new-sub")).exists()).toBe(false);
+		} finally {
+			await rm(dirname(outsidePath), { recursive: true, force: true });
+		}
+	});
+
+	test("does not copy a rendition that links outside the cache directory", async () => {
+		const secretPath = join(libraryRoot, "secret.vtt");
+		await writeFile(secretPath, "WEBVTT\n\noutside");
+		await symlink(secretPath, join(cacheDirectory, "link.vtt"));
+		await writeCacheManifest("link.vtt");
+
+		expect(await adoptCachedSubtitleVtt({ mediaFilePath, streamIndex: 2, subtitleId: "new-sub" })).toBeUndefined();
+		expect(await Bun.file(subtitleVttPathFor("global", mediaFilePath, "new-sub")).exists()).toBe(false);
 	});
 });

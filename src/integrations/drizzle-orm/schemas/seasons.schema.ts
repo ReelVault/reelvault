@@ -29,6 +29,13 @@ export const seasons = sqliteTable(
 		// The list page sorts by season_number and appends the id as a tiebreaker;
 		// the composite covers both.
 		index("seasons_number_id_idx").on(t.seasonNumber, t.id),
+		// Every other exposed season sort needs its tiebreaker in the same
+		// composite, or SQLite sorts the whole table for the last ORDER BY term.
+		index("seasons_name_id_idx").on(t.name, t.id),
+		index("seasons_air_date_id_idx").on(t.airDate, t.id),
+		index("seasons_status_id_idx").on(t.status, t.id),
+		index("seasons_created_id_idx").on(t.createdAt, t.id),
+		index("seasons_updated_id_idx").on(t.updatedAt, t.id),
 		check("seasons_number_check", sql`${t.seasonNumber} >= 0`),
 	],
 );

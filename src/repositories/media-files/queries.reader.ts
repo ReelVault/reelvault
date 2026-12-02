@@ -1,5 +1,6 @@
+import { resolve } from "node:path";
 import type { FieldsConfig, MediaFileWithRelation, SelectFields } from "@reelvault/sdk/common";
-import { and, asc, eq, gt, inArray, isNull, type SQL } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, isNull, lt, type SQL } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -14,6 +15,7 @@ import { findCleanupDataForMediaFileIds } from "@/integrations/drizzle-orm/utils
 import { buildRelationProjection } from "@/integrations/drizzle-orm/utils/media-file-projection.builder";
 import { defineFindByIdForRead } from "@/repositories/find-by-id-for-read.utils";
 import { unique } from "@/utils/array.utils";
+import { normalizePath } from "@/utils/path.utils";
 
 import {
 	AUDIT_ROW_PAGE_SIZE,
@@ -196,6 +198,25 @@ export async function findPathsByIds(ids: readonly string[]): Promise<Map<string
 /** Which of the ids exist as media files — one read for bulk prechecks (chunked like every id list). */
 export async function findExistingIds(ids: readonly string[]): Promise<Set<string>> {
 	return await mediaFiles.findExistingIds(ids);
+}
+
+/**
+ * Whether any media file row still lives in the directory. A sidecar cache
+ * belongs to the folder, not to one video, so it may only go once the folder is
+ * empty of media rows. The range is the `directory/` prefix: every such path
+ * sorts after `directory/` and before `directory0`, and the range is served by
+ * `media_files_file_path_idx`.
+ */
+export async function hasMediaFileInDirectory(directory: string): Promise<boolean> {
+	const base = normalizePath(resolve(directory));
+	const [row] = await databaseFactory
+		.getClient()
+		.select({ id: schema.mediaFiles.id })
+		.from(schema.mediaFiles)
+		.where(and(gte(schema.mediaFiles.filePath, `${base}/`), lt(schema.mediaFiles.filePath, `${base}0`)))
+		.limit(1);
+
+	return row !== undefined;
 }
 
 /** Source sizes of the given files, for size-aware planning before a download is queued. */

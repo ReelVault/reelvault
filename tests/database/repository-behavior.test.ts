@@ -98,7 +98,10 @@ describe("repository write behavior", () => {
 		expect(row?.triggers).toEqual([{ id: "t2", type: "daily", timeOfDay: "03:00" }]);
 
 		const allTriggers = await workerSchedulesRepository.getAllTriggers();
-		expect(allTriggers.get("metadata-refresh")).toEqual([{ id: "t2", type: "daily", timeOfDay: "03:00" }]);
+		expect(allTriggers.get("metadata-refresh")).toEqual({
+			triggers: [{ id: "t2", type: "daily", timeOfDay: "03:00" }],
+			hasTriggerOverride: true,
+		});
 	});
 });
 

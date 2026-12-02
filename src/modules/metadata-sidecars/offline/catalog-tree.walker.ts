@@ -1,5 +1,6 @@
-import { basename, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { systemResourcesService } from "@/config/system-resources.service";
+import { isIgnoredFixedPath } from "@/modules/scanner/disk/file.scanner";
 import { type DirectoryEntry, readDirectoryEntries } from "@/utils/directory.utils";
 import { errorMessage } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
@@ -93,9 +94,25 @@ export function findMatchingFiles(
 	return matched;
 }
 
-/** Finds sidecar documents by file name (case-insensitive) anywhere below the root. */
+/**
+ * Finds one sidecar document per directory (case-insensitive), picked by the
+ * declared name priority. The online locator prefers the standard Kodi name
+ * over the ReelVault snapshot; importing both would create duplicate titles.
+ * Files the scanner's fixed rules ignore never become documents.
+ */
 export function findDocumentsByNames(tree: ReadonlyMap<string, CatalogDirectoryNode>, root: string, names: readonly string[]): string[] {
-	const normalizedNames = new Set(names.map((name) => name.toLowerCase()));
+	const priorities = new Map(names.map((name, index) => [name.toLowerCase(), index]));
+	const selected = new Map<string, { path: string; priority: number }>();
+	for (const path of findMatchingFiles(tree, root, (candidate) => priorities.has(basename(candidate).toLowerCase()))) {
+		if (isIgnoredFixedPath(relative(root, path))) continue;
 
-	return findMatchingFiles(tree, root, (path) => normalizedNames.has(basename(path).toLowerCase()));
+		const directory = dirname(path);
+		const priority = priorities.get(basename(path).toLowerCase());
+		if (priority === undefined) continue;
+
+		const current = selected.get(directory);
+		if (current === undefined || priority < current.priority) selected.set(directory, { path, priority });
+	}
+
+	return [...selected.values()].map((entry) => entry.path);
 }

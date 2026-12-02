@@ -18,7 +18,7 @@ import { BinaryResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema"
 import { FileNameParams } from "@/api/schemas/route-params.schema";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { env } from "@/config/env.config";
-import { DATABASE_BACKUP_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
+import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { hashBackupFile } from "@/services/admin/backup-file-hash.utils";
@@ -133,7 +133,7 @@ export const adminDatabaseRoutes = adminShell()
 		},
 		{
 			rateLimit: routeLimit("admin-db-backup-upload", 5),
-			body: t.Object({ file: t.File({ maxSize: DATABASE_BACKUP_UPLOAD_MAX_SIZE }) }),
+			body: t.Object({ file: t.File({ maxSize: MAX_REQUEST_BODY_BYTES }) }),
 			response: { ...ROUTE_ERRORS.ADMIN, 201: AdminDatabaseBackupWithManifestSchema },
 			detail: {
 				description: "Store an uploaded SQLite backup after a SQLite check. Refused unless system.database.backupUploadEnabled is on.",

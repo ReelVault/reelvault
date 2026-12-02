@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
@@ -244,6 +246,28 @@ describe("mediaArtifactsService byte totals", () => {
 
 		// Two 10-byte artifacts were removed, so only the new one counts. A stale cached total would report 30.
 		expect(seenTotals).toEqual([10, 20, 10]);
+	});
+});
+
+describe("mediaArtifactsService.adoptStored allowed roots", () => {
+	test("refuses a blob that resolves outside the caller's roots and stores no row", async () => {
+		const mediaFileId = await seedMediaFile();
+		const outsideDirectory = await mkdtemp(join(tmpdir(), "rv-artifact-outside-"));
+		try {
+			await writeFile(join(outsideDirectory, "sprite.webp"), "outside");
+			const storageKey = `trickplay/sidecar/${Buffer.from(outsideDirectory).toString("base64url")}/sprite.webp`;
+
+			await expect(
+				mediaArtifactsService.adoptStored(
+					"core",
+					[{ id: "sprite-1", mediaFileId, kind: "trickplay", contentType: "image/webp", storageKey }],
+					{ allowedRoots: [serverConfig.paths.artifacts] },
+				),
+			).rejects.toMatchObject({ category: "internal", code: "artifact.invalid_storage_key" });
+			expect(await storedArtifacts()).toEqual([]);
+		} finally {
+			await rm(outsideDirectory, { recursive: true, force: true });
+		}
 	});
 });
 

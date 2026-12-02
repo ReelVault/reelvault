@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { seededRandom } from "../../tests/helpers/random.helper";
 import { getFileNameWithoutExt, isSubpath, isVideoFile, normalizePath, resolveConfinedRealPath, resolveWithin } from "./path.utils";
 
 // The settings store is process-global — never leak overrides into other tests.
@@ -80,17 +81,6 @@ describe("normalizePath", () => {
 		expect(normalizePath("path/to//something")).toBe("path/to/something");
 	});
 });
-
-function seededRandom(seed: number): () => number {
-	let state = seed >>> 0;
-	return () => {
-		state = (state + 0x6d2b79f5) >>> 0;
-		let value = Math.imul(state ^ (state >>> 15), 1 | state);
-		value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
-
-		return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
-	};
-}
 
 describe("path confinement", () => {
 	const ROOT = "/srv/root";
@@ -170,6 +160,23 @@ describe("path confinement", () => {
 				status: "escaped",
 				path: realpathSync(join(outside, "secret.txt")),
 			});
+		});
+
+		test("reports a path that does not exist as missing", async () => {
+			tempDir = mkdtempSync(join(tmpdir(), "rv-path-missing-"));
+			const root = join(tempDir, "root");
+			mkdirSync(root);
+
+			expect(await resolveConfinedRealPath(join(root, "ghost.mkv"), [root])).toEqual({ status: "missing" });
+		});
+
+		test("reports a dangling symlink as missing", async () => {
+			tempDir = mkdtempSync(join(tmpdir(), "rv-path-dangling-"));
+			const root = join(tempDir, "root");
+			mkdirSync(root);
+			symlinkSync(join(root, "gone.mkv"), join(root, "dangling"));
+
+			expect(await resolveConfinedRealPath(join(root, "dangling"), [root])).toEqual({ status: "missing" });
 		});
 	});
 });

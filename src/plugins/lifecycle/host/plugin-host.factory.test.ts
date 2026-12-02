@@ -20,7 +20,7 @@ import type {
 } from "@reelvault/sdk/plugin";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
-import { runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context";
+import { runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { dispatchNotificationToChannels, registerNotificationChannel } from "@/plugins/runtime/notification-channel.registry";
 import { closePluginRooms } from "@/plugins/runtime/plugin.rooms";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
@@ -693,5 +693,25 @@ describe("plugin service host capability", () => {
 		pluginServicesBus.offPlugin("org.reelvault.hosted");
 		expect(() => host.services.require("org.example.store")).toThrow(expect.objectContaining({ code: "plugin.service_missing" }));
 		expect(host.services.get("org.example.store")).toBeUndefined();
+	});
+});
+
+describe("plugin host capability lifetime", () => {
+	test("a host retained after cleanup refuses storage with a disposed-scope error", async () => {
+		const realScope = new PluginScope();
+		realScope.bindPluginId("org.reelvault.hosted");
+		realScope.setDeclaredCapabilities(["storage"]);
+		const hosted = createPluginHost("org.reelvault.hosted", pluginLogger, {}, realScope);
+		const retainedStorage = hosted.storage;
+
+		await retainedStorage.set("settings", { theme: "dark" });
+		await expect(retainedStorage.get("settings")).resolves.toEqual({ theme: "dark" });
+
+		await realScope.cleanup();
+
+		await expect(retainedStorage.set("settings", { theme: "light" })).rejects.toMatchObject({
+			category: "forbidden",
+			code: "plugin.scope_disposed",
+		});
 	});
 });

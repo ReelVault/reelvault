@@ -55,6 +55,48 @@ function upNextRequest(metadataId: string, query = ""): Request {
 	});
 }
 
+test("POST /metadata answers 201 with the created title", async () => {
+	stubSignedInSession("user-1", "admin");
+
+	const response = await app.handle(
+		new Request("http://localhost/metadata", {
+			method: "POST",
+			headers: { authorization: "Bearer test", "content-type": "application/json" },
+			body: JSON.stringify({ title: "Created", type: "movie", releaseDate: "2026-01-01" }),
+		}),
+	);
+
+	expect(response.status).toBe(201);
+	expect(await response.json()).toMatchObject({ title: "Created", type: "movie" });
+});
+
+test("the metadata list refuses the profile-scoped lastWatchedAt sort", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(
+		new Request("http://localhost/metadata?sortBy=lastWatchedAt", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "validation.invalid_request" });
+});
+
+test("the metadata list accepts the indexed runtime and castOrder sorts", async () => {
+	stubSignedInSession("user-1");
+
+	for (const sortBy of ["runtime", "castOrder"]) {
+		const response = await app.handle(
+			new Request(`http://localhost/metadata?sortBy=${sortBy}`, {
+				headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+			}),
+		);
+
+		expect(response.status).toBe(200);
+	}
+});
+
 test("up-next answers with a data envelope of effective-order episodes", async () => {
 	stubSignedInSession("user-1");
 

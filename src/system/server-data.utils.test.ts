@@ -1,9 +1,14 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { serverConfig } from "@/config/server/server.config";
+import { systemSettingsStore } from "@/config/system-settings.store";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { systemSettingsService } from "@/services/admin/system-settings.service";
 import { removeTreeSync } from "@/utils/directory.utils";
-import { cleanupStartupDirectories, measureDirectory } from "./server-data.utils";
+import { useTestDatabase } from "../../tests/helpers/test-database.helper";
+import { cleanupStartupDirectories, measureDirectory, prepareRuntimeDirectories } from "./server-data.utils";
 
 const temporaryDirectories: string[] = [];
 
@@ -16,6 +21,7 @@ function makeTemporaryDirectory(): string {
 
 afterEach(() => {
 	for (const directory of temporaryDirectories.splice(0)) removeTreeSync(directory);
+	systemSettingsStore.clearRuntimeValues();
 });
 
 test("cleanupStartupDirectories removes contents of target directories", async () => {
@@ -66,6 +72,41 @@ test("boot cleanup removes scratch files left by a crashed worker", async () => 
 	await cleanupStartupDirectories({ targets: [testTranscodes], includeTempDirectories: true });
 
 	expect(existsSync(join(trickplayScratch, "sprite_0.webp"))).toBe(false);
+});
+
+describe("prepareRuntimeDirectories", () => {
+	const db = useTestDatabase();
+
+	test("prepares and cleans the stored transcode and backup folders after the settings load", async () => {
+		const base = makeTemporaryDirectory();
+		const configuredTranscodes = join(base, "configured-transcodes");
+		const configuredBackups = join(base, "configured-backups");
+		const defaultTranscodes = serverConfig.paths.transcodes;
+		mkdirSync(join(configuredTranscodes, "session-1"), { recursive: true });
+		writeFileSync(join(configuredTranscodes, "session-1", "segment001.ts"), "stale segment");
+		mkdirSync(defaultTranscodes, { recursive: true });
+		writeFileSync(join(defaultTranscodes, "keep.txt"), "the default folder is not the effective one");
+
+		const now = new Date();
+		await db
+			.client()
+			.insert(schema.systemSettings)
+			.values([
+				{ key: "paths.transcodes", value: configuredTranscodes, createdAt: now, updatedAt: now },
+				{ key: "paths.backups", value: configuredBackups, createdAt: now, updatedAt: now },
+			]);
+		// This is the boot step under test: settings load first, then the directories follow.
+		await systemSettingsService.init();
+		expect(serverConfig.paths.transcodes).toBe(configuredTranscodes);
+
+		await prepareRuntimeDirectories();
+
+		expect(existsSync(join(configuredTranscodes, "session-1"))).toBe(false);
+		expect(readdirSync(configuredTranscodes)).toEqual([]);
+		expect(existsSync(configuredBackups)).toBe(true);
+		expect(existsSync(join(defaultTranscodes, "keep.txt"))).toBe(true);
+		removeTreeSync(defaultTranscodes);
+	});
 });
 
 test("measureDirectory sums file sizes recursively", async () => {

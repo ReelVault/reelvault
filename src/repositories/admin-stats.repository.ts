@@ -2,7 +2,7 @@ import { and, eq, isNotNull, lt } from "drizzle-orm";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { getCatalogMediaStats } from "@/repositories/media-stats.repository";
 import { getCatalogMetadataStats } from "@/repositories/metadata-stats.repository";
-import { REVIEW_MATCH_SCORE } from "@/utils/media-match/score.constants";
+import { REVIEW_MATCH_SCORE } from "@/utils/media-match/score.matcher";
 
 const mediaFiles = defineTableAccess("mediaFiles", { primaryKeyColumn: "id" });
 const metadata = defineTableAccess("metadata", { primaryKeyColumn: "id" });

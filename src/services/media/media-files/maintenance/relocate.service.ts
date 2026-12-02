@@ -50,17 +50,21 @@ async function confine(path: string, roots: readonly string[], code: string): Pr
 	return result.path;
 }
 
-/** Resolves a move directory to a real path inside an active library root. */
+/**
+ * Resolves a move directory to a real path inside an active root of the file's
+ * own library. A plugin move must not re-home a file into another library while
+ * the row keeps its original `libraryId`.
+ */
 async function resolveTargetDirectory(targetDirectory: string, mediaFileLibraryId: string, roots: readonly ActiveRoot[]): Promise<string> {
 	rejectTraversal(targetDirectory, "plugin.media.traversal");
-	const rootPaths = roots.map((root) => root.path);
+	const libraryRoots = roots.filter((root) => root.libraryId === mediaFileLibraryId);
+	const rootPaths = libraryRoots.map((root) => root.path);
 	let candidate: string | undefined;
 	if (isAbsolute(targetDirectory)) {
 		candidate = resolve(targetDirectory);
 		if (!rootPaths.some((root) => isSubpath(candidate ?? "", root))) throw invalidLocation("plugin.media.target_invalid");
 	} else {
-		for (const root of roots) {
-			if (root.libraryId !== mediaFileLibraryId) continue;
+		for (const root of libraryRoots) {
 			candidate = resolveWithin(root.path, targetDirectory);
 			if (candidate) break;
 		}

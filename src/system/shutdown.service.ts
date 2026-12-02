@@ -1,9 +1,34 @@
-import { serverConfig } from "@/config/server/server.config";
 import { flushLogs, logger } from "@/utils/logger.utils";
 import { detach, PromiseTimeoutError, withTimeout } from "@/utils/promise.utils";
 
 /** Default budget for one stop step; a later step must still get its turn. */
 const DEFAULT_STEP_TIMEOUT_MS = 5_000;
+/** Time reserved after the last step for the final log flush. */
+const DEFAULT_LOG_FLUSH_BUDGET_MS = 5_000;
+/** Headroom so the global fallback cannot race the last step's own deadline. */
+const DEFAULT_GLOBAL_MARGIN_MS = 5_000;
+
+export interface ShutdownOptions {
+	/** Time reserved after the last step for flushing logs. */
+	logFlushBudgetMs?: number | undefined;
+	/** Extra headroom after every step budget, its fallback and the log flush. */
+	marginMs?: number | undefined;
+}
+
+/**
+ * The global deadline is the last resort, so it must outlast every step's own
+ * budget (and its forceful fallback), the final log flush and a small margin.
+ * A fixed value shorter than the sum can kill the process before the FFmpeg,
+ * plugin and database steps have had their turn.
+ */
+export function shutdownDeadlineMs(steps: readonly ShutdownStep[], options: ShutdownOptions = {}): number {
+	const stepBudgets = steps.reduce(
+		(total, step) => total + (step.timeoutMs ?? DEFAULT_STEP_TIMEOUT_MS) + (step.onTimeout ? DEFAULT_STEP_TIMEOUT_MS : 0),
+		0,
+	);
+
+	return stepBudgets + (options.logFlushBudgetMs ?? DEFAULT_LOG_FLUSH_BUDGET_MS) + (options.marginMs ?? DEFAULT_GLOBAL_MARGIN_MS);
+}
 
 /** Registered by index.ts once the real server is wired up. */
 let activeShutdownHandler: Shutdown | undefined;
@@ -54,6 +79,7 @@ export interface ShutdownStep {
  */
 export class Shutdown {
 	private readonly steps: readonly ShutdownStep[];
+	private readonly deadlineMs: number;
 
 	private isShuttingDown = false;
 	private shutdownTimeout?: Timer | undefined;
@@ -62,8 +88,9 @@ export class Shutdown {
 		return this.isShuttingDown;
 	}
 
-	constructor(steps: readonly ShutdownStep[]) {
+	constructor(steps: readonly ShutdownStep[], options: ShutdownOptions = {}) {
 		this.steps = steps;
+		this.deadlineMs = shutdownDeadlineMs(steps, options);
 	}
 
 	init() {
@@ -141,9 +168,9 @@ export class Shutdown {
 		logger.info("Received shutdown signal", { signal });
 
 		this.shutdownTimeout = setTimeout(() => {
-			logger.error("Graceful shutdown timed out, forcing exit", undefined, { timeoutMs: serverConfig.shutdown.timeoutMs });
+			logger.error("Graceful shutdown timed out, forcing exit", undefined, { timeoutMs: this.deadlineMs });
 			process.exit(1);
-		}, serverConfig.shutdown.timeoutMs);
+		}, this.deadlineMs);
 
 		// A failing step is logged and skipped, so one broken service cannot keep the
 		// database open or the logs unflushed. Each step has its own budget: a slow

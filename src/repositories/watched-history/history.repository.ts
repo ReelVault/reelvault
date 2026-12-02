@@ -3,6 +3,7 @@ import { and, eq, gte, inArray, lt } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { pruneBefore } from "@/integrations/drizzle-orm/query/table-access/prune.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { utcDayBounds } from "@/utils/time.utils";
 import { watchedHistory } from "./shared.schema";
@@ -152,9 +153,13 @@ export async function clearForProfile(profileId: string, tx?: DatabaseTransactio
 	await watchedHistory.delete({ where: eq(schema.watchedHistory.profileId, profileId), tx });
 }
 
-/** Deletes plays that ended before `cutoff`. Returns how many were deleted. */
-export async function pruneOlderThan(cutoff: Date): Promise<number> {
-	const result = await databaseFactory.getClient().delete(schema.watchedHistory).where(lt(schema.watchedHistory.watchedAt, cutoff));
-
-	return result.changes;
+/** Deletes plays that ended before `cutoff` in bounded batches. Returns how many were deleted. */
+export async function pruneOlderThan(cutoff: Date, batchSize?: number): Promise<number> {
+	return await pruneBefore({
+		table: schema.watchedHistory,
+		column: schema.watchedHistory.watchedAt,
+		idColumn: schema.watchedHistory.id,
+		cutoff,
+		batchSize,
+	});
 }

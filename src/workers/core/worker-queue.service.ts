@@ -39,7 +39,7 @@ export class WorkerQueueService {
 
 	async enqueueMany(
 		workerId: string,
-		entries: Array<{ data: unknown; options?: AddWorkerItemOptions }>,
+		entries: Array<{ id?: string; data: unknown; options?: AddWorkerItemOptions }>,
 		enqueueOptions: { countOperationTotals?: boolean } = {},
 	): Promise<WorkerItem[]> {
 		if (entries.length === 0) return [];
@@ -48,8 +48,8 @@ export class WorkerQueueService {
 		if (!definition) throw new DomainError("not_found", `Worker "${workerId}" is not registered`, { code: "worker.not_found" });
 
 		const buildInputs = (operationId?: string) =>
-			entries.map(({ data, options = {} }) =>
-				this.buildWorkerItemInput(workerId, data, { ...options, operationId: options.operationId ?? operationId }, definition),
+			entries.map(({ id, data, options = {} }) =>
+				this.buildWorkerItemInput(workerId, data, { ...options, operationId: options.operationId ?? operationId }, definition, id),
 			);
 
 		let items: WorkerItem[];
@@ -127,12 +127,13 @@ export class WorkerQueueService {
 		data: unknown,
 		options: AddWorkerItemOptions,
 		definition: WorkerDefinition,
+		id?: string,
 	): EnqueueWorkerItemInput {
 		const retry = resolveRetryDefaults(definition);
 		const backoff = options.backoff ?? retry.backoff;
 
 		return {
-			id: Bun.randomUUIDv7(),
+			id: id ?? Bun.randomUUIDv7(),
 			workerId,
 			operationId: options.operationId,
 			dependsOnJobId: options.dependsOnJobId ?? options.dependsOnTaskIds?.[0],

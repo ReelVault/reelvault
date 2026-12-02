@@ -57,6 +57,8 @@ export interface SidecarSubtitleCandidate {
 }
 
 const HEARING_IMPAIRED_TOKENS = new Set(["cc", "sdh", "hi"]);
+/** `hi` is both the ISO 639-1 Hindi code and a scene shorthand for hearing-impaired; the record uses the 639-2 code. */
+const HINDI_LANGUAGE_CODE = "hin";
 
 export interface ParsedSubtitleTokens {
 	extension: string;
@@ -88,11 +90,16 @@ function parseSidecarSubtitleNameFromBase(base: string, fileName: string): Parse
 
 	const tokens = rest.toLowerCase().split(".").filter(Boolean);
 	const parsed: ParsedSubtitleTokens = { extension, isDefault: false, isForced: false, isHearingImpaired: false };
+	// `hi` alone is Hindi; beside another language it is the hearing-impaired flag (`en.hi`).
+	const hasOtherLanguage = tokens.some(
+		(token) => token !== "hi" && !HEARING_IMPAIRED_TOKENS.has(token) && LANGUAGE_TAG_PATTERN.test(token.replaceAll("_", "-")),
+	);
 
 	for (const token of tokens) {
 		const normalizedToken = token.replaceAll("_", "-");
 		if (token === "default") parsed.isDefault = true;
 		else if (token === "forced") parsed.isForced = true;
+		else if (token === "hi" && !hasOtherLanguage) parsed.language = HINDI_LANGUAGE_CODE;
 		else if (HEARING_IMPAIRED_TOKENS.has(token)) parsed.isHearingImpaired = true;
 		else if (!parsed.language && LANGUAGE_TAG_PATTERN.test(normalizedToken)) parsed.language = normalizedToken;
 		else return null;

@@ -7,7 +7,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { metadataSidecarsService } from "@/modules/metadata-sidecars/metadata-sidecars.service";
 import type { SidecarStorageLibrary, SidecarStorageMediaFile } from "@/modules/metadata-sidecars/sidecar.types";
 import { SidecarMetadataStorageService } from "@/modules/metadata-sidecars/sidecar-metadata-storage.service";
-import { DatabaseSidecarSnapshotResolver } from "@/modules/metadata-sidecars/sidecar-snapshot.resolver";
+import { databaseSidecarSnapshotResolver } from "@/modules/metadata-sidecars/sidecar-snapshot.resolver";
 import { writeSidecarFileIfChanged } from "@/modules/metadata-sidecars/sidecar-storage.utils";
 import { removeTree } from "@/utils/directory.utils";
 import { fileVersionSignature } from "@/utils/file.utils";
@@ -112,10 +112,7 @@ async function seedFixture(root: string): Promise<Fixture> {
 			return await fileVersionSignature(path);
 		},
 	});
-	const storage = new SidecarMetadataStorageService(
-		metadataSidecarsService.createSidecarWriter(new DatabaseSidecarSnapshotResolver()),
-		exporter,
-	);
+	const storage = new SidecarMetadataStorageService(metadataSidecarsService.createSidecarWriter(databaseSidecarSnapshotResolver), exporter);
 
 	return {
 		root,

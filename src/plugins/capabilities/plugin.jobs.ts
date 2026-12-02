@@ -25,11 +25,42 @@ export interface PluginJobBatchOptions {
 	reference?: { type: string; id: string };
 }
 
-/** Floors an optional job option and clamps it into `[min, max]`; an absent option stays absent. */
+/** Floors an optional job option and clamps it into `[min, max]`; an absent or non-finite option stays absent. */
 function clampJobOption(value: number | undefined, min: number, max: number): number | undefined {
-	if (value === undefined) return undefined;
+	if (value === undefined || !Number.isFinite(value)) return undefined;
 
 	return clamp(Math.floor(value), min, max);
+}
+
+const PLUGIN_BACKOFF_TYPES: ReadonlySet<string> = new Set(["fixed", "exponential"]);
+
+function invalidJobOption(pluginId: string, option: string, value: unknown): DomainError {
+	return new DomainError("validation", `Plugin '${pluginId}' job enqueue option '${option}' is invalid.`, {
+		code: "plugin.job_options_invalid",
+		params: { plugin: pluginId, option, value: String(value) },
+	});
+}
+
+/**
+ * Enqueue-time twin of the registration clamp: a plugin cannot raise its retry
+ * budget past the cap, and a non-finite value is refused instead of reaching
+ * the queue as an invalid attempt or backoff count.
+ */
+function normalizeEnqueueOptions(pluginId: string, options: PluginEnqueueOptions | undefined): PluginEnqueueOptions | undefined {
+	if (!options) return undefined;
+
+	const { attempts, backoff } = options;
+	if (attempts !== undefined && !Number.isFinite(attempts)) throw invalidJobOption(pluginId, "attempts", attempts);
+	if (backoff) {
+		if (!PLUGIN_BACKOFF_TYPES.has(backoff.type)) throw invalidJobOption(pluginId, "backoff.type", backoff.type);
+		if (!Number.isFinite(backoff.delayMs)) throw invalidJobOption(pluginId, "backoff.delayMs", backoff.delayMs);
+	}
+
+	const normalized: PluginEnqueueOptions = { ...options };
+	if (attempts !== undefined) normalized.attempts = clamp(Math.floor(attempts), 1, MAX_PLUGIN_JOB_ATTEMPTS);
+	if (backoff) normalized.backoff = { type: backoff.type, delayMs: Math.max(0, Math.floor(backoff.delayMs)) };
+
+	return normalized;
 }
 
 export const pluginJobsService = {
@@ -117,12 +148,13 @@ export const pluginJobsService = {
 			});
 		}
 
+		const normalizedOptions = normalizeEnqueueOptions(pluginId, options);
 		const namespacedName = pluginJobsService.namespace(pluginId, name);
 		const { operationId, result: queuedItem } = await enqueueWithOperation(
-			{ type: namespacedName, reference: options?.reference ?? { type: "plugin", id: pluginId } },
-			(opId) => workerService.addItem(namespacedName, data, { ...options, operationId: opId }),
+			{ type: namespacedName, reference: normalizedOptions?.reference ?? { type: "plugin", id: pluginId } },
+			(opId) => workerService.addItem(namespacedName, data, { ...normalizedOptions, operationId: opId }),
 			{
-				operationId: options?.operationId,
+				operationId: normalizedOptions?.operationId,
 				// A dedupe hit keeps the existing row (and its operation) — drop the
 				// fresh operation instead of leaving an empty `pending` one behind.
 				isAttached: attachedToOperation,
@@ -146,13 +178,20 @@ export const pluginJobsService = {
 
 		if (items.length === 0) return [];
 
+		// Validate the whole batch before the first insert: one invalid item must
+		// not leave the rest half-enqueued under a rolled-back operation.
+		const normalizedItems = items.map((item) => ({
+			data: item.data,
+			options: normalizeEnqueueOptions(pluginId, item.options),
+		}));
+
 		const namespacedName = pluginJobsService.namespace(pluginId, name);
 		const { operationId, result: queuedItems } = await enqueueWithOperation(
 			{ type: namespacedName, reference: commonOptions?.reference ?? { type: "plugin", id: pluginId } },
 			(opId) =>
 				workerService.addItems(
 					namespacedName,
-					items.map((item) => ({
+					normalizedItems.map((item) => ({
 						data: item.data,
 						options: {
 							...item.options,

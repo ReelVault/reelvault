@@ -69,6 +69,38 @@ describe("CatalogMoviesImporter", () => {
 			await removeTree(root);
 		}
 	});
+
+	test("imports one title when both NFO names share a folder and ignores sample and hidden videos", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-movies-dialects-"));
+		const movieDirectory = join(root, "Movie");
+		await mkdir(join(movieDirectory, ".recycle"), { recursive: true });
+		await Promise.all([
+			writeFile(join(movieDirectory, "movie.nfo"), "<movie><title>Standard Movie</title></movie>"),
+			writeFile(
+				join(movieDirectory, "movie.reelvault.nfo"),
+				'<reelvault><reelvaultSchemaVersion>1</reelvaultSchemaVersion><snapshot>{"reelvaultSchemaVersion":1,"title":"Snapshot Movie","identifiers":{}}</snapshot></reelvault>',
+			),
+			writeFile(join(movieDirectory, "film.mkv"), "video"),
+			writeFile(join(movieDirectory, "sample.mkv"), "video"),
+			writeFile(join(movieDirectory, ".backup.mkv"), "video"),
+			writeFile(join(movieDirectory, ".recycle", "old.mkv"), "video"),
+		]);
+		const database = await createTestDatabase();
+		try {
+			const tree = await new CatalogTreeWalker({ listEntries: listRealEntries, getIoConcurrency: () => 4 }).collect(root);
+			const skipped: Array<{ path: string; reason: string }> = [];
+
+			const result = await new CatalogMoviesImporter().import(database, "library-1", root, tree, skipped);
+
+			expect(result).toEqual({ entries: 1, mediaFiles: 1 });
+			expect(skipped).toEqual([]);
+			expect(database.query("SELECT title FROM metadata").all()).toEqual([{ title: "Standard Movie" }]);
+			expect(database.query("SELECT file_name FROM media_files").all()).toEqual([{ file_name: "film.mkv" }]);
+			database.close();
+		} finally {
+			await removeTree(root);
+		}
+	});
 });
 
 async function listRealEntries(directory: string) {

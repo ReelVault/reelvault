@@ -43,9 +43,17 @@ async function seedMovies(): Promise<{ libraryId: string }> {
 		{ id: "m-b", stableKey: "m-b", metadataId: "source-b" },
 	]);
 	await insertMediaFiles(db.client(), [
-		{ id: "f-target", libraryId: library.id, metadataId: "target", movieId: "m-target", filePath: "/m/target.mkv", fileName: "target.mkv" },
-		{ id: "f-a", libraryId: library.id, metadataId: "source-a", movieId: "m-a", filePath: "/m/a.mkv", fileName: "a.mkv" },
-		{ id: "f-b", libraryId: library.id, metadataId: "source-b", movieId: "m-b", filePath: "/m/b.mkv", fileName: "b.mkv" },
+		{
+			id: "f-target",
+			libraryId: library.id,
+			metadataId: "target",
+			movieId: "m-target",
+			filePath: "/m/target.mkv",
+			fileName: "target.mkv",
+			duration: 1_200,
+		},
+		{ id: "f-a", libraryId: library.id, metadataId: "source-a", movieId: "m-a", filePath: "/m/a.mkv", fileName: "a.mkv", duration: 3_600 },
+		{ id: "f-b", libraryId: library.id, metadataId: "source-b", movieId: "m-b", filePath: "/m/b.mkv", fileName: "b.mkv", duration: 2_400 },
 	]);
 
 	return { libraryId: library.id };
@@ -159,7 +167,7 @@ test("merge repoints files, transfers provider ids and deletes the empty sources
 		["f-b", "target"],
 		["f-target", "target"],
 	]);
-	expect((await selectMetadata(db.client())).map((row) => row.id)).toEqual(["target"]);
+	expect(await selectMetadata(db.client())).toMatchObject([{ id: "target", runtimeSeconds: 3_600 }]);
 	expect(await db.client().select().from(schema.metadataExternalIds)).toMatchObject([
 		{ metadataId: "target", identifier: "1", identifierType: "tmdb" },
 	]);

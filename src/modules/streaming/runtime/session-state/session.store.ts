@@ -57,6 +57,8 @@ export class SessionStore {
 	/** Played media time and furthest position per session, summed from its heartbeat positions (feeds interrupted-session records). */
 	private readonly playedTime = new Map<string, { playedSeconds: number; furthestPosition: number; position: number; at: number }>();
 	private readonly contexts = new Map<string, SessionContext>();
+	/** First segment number the running ffmpeg writes; a restart overwrites it. */
+	private readonly firstSegmentIndexes = new WeakMap<StreamingSession, number>();
 	/** Sessions whose video is CPU-encoded, plus slots reserved before registration. */
 	private readonly softwareVideoSessions = new WeakSet<StreamingSession>();
 	private readonly pendingSoftwareTranscodes = new Set<string>();
@@ -116,9 +118,10 @@ export class SessionStore {
 	}
 
 	/** Entries with an attached process handle (dead handles after EOF still count, matching capacity semantics). */
-	attachedCount(): number {
+	attachedCount(excludeSessionId?: string): number {
 		let count = 0;
 		for (const session of this.sessions.values()) {
+			if (session.id === excludeSessionId) continue;
 			if (session.process) count++;
 		}
 
@@ -222,7 +225,7 @@ export class SessionStore {
 	 * whose release was already claimed, so an in-flight seek/start can never
 	 * resurrect a session that is being torn down.
 	 */
-	attachProcess(sessionId: string, process: Bun.Subprocess, startTime: number): void {
+	attachProcess(sessionId: string, process: Bun.Subprocess, startTime: number, firstSegmentIndex?: number): void {
 		const session = this.sessions.get(sessionId);
 		if (!session) throw new DomainError("not_found", `Session was not registered: ${sessionId}`, { code: "stream.session_not_found" });
 
@@ -235,10 +238,18 @@ export class SessionStore {
 		session.generation += 1;
 		session.state = "active";
 		session.startTime = startTime;
+		if (firstSegmentIndex !== undefined) this.firstSegmentIndexes.set(session, firstSegmentIndex);
 		// A new process means a new encode (seek/restart) — the previous stats are stale.
 		session.transcodePositionMs = null;
 		session.transcodePercent = null;
 		session.transcodeSpeed = null;
+	}
+
+	/** First segment number the current process writes, or undefined before one is attached. */
+	getFirstSegmentIndex(sessionId: string): number | undefined {
+		const session = this.sessions.get(sessionId);
+
+		return session ? this.firstSegmentIndexes.get(session) : undefined;
 	}
 
 	/** Detaches the exact process handle after a stop; the entity survives restarts. */

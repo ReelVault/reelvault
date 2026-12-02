@@ -1,11 +1,12 @@
 import type { AdminAuditQuery as AdminAuditQueryContract } from "@reelvault/sdk/common";
-import { asc, count, desc, eq, gte, isNotNull, lt, lte, max, type SQL, sql } from "drizzle-orm";
+import { asc, count, desc, eq, gte, isNotNull, lte, max, type SQL, sql } from "drizzle-orm";
 import { type DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { anyOf, filterEquals, filterInArray, filterLike, parseIdList } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
+import { pruneBefore } from "@/integrations/drizzle-orm/query/table-access/prune.utils";
 import { findOffsetPage } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import { parseDateBound } from "@/utils/time.utils";
 
@@ -192,11 +193,15 @@ export class AdminAuditRepository {
 		};
 	}
 
-	/** Deletes audit rows older than `cutoff` (daily retention sweep). */
-	async pruneOlderThan(cutoff: Date): Promise<number> {
-		const result = await this.database.getClient().delete(this.table).where(lt(this.table.createdAt, cutoff));
-
-		return result.changes;
+	/** Deletes audit rows older than `cutoff` in bounded batches (daily retention sweep). */
+	async pruneOlderThan(cutoff: Date, batchSize?: number): Promise<number> {
+		return await pruneBefore({
+			table: this.table,
+			column: this.table.createdAt,
+			idColumn: this.table.id,
+			cutoff,
+			batchSize,
+		});
 	}
 }
 

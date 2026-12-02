@@ -43,6 +43,21 @@ describe("trickplay storage keys", () => {
 			join(serverConfig.paths.artifacts, "legacy-media-file", "legacy-artifact"),
 		);
 	});
+
+	test.each([
+		["a bucket that is not two hex digits", `trickplay/global/zz/${PATH_KEY}/artifact-1`],
+		["a path key that is not a SHA-256 hex digest", "trickplay/global/bf/not-a-hash/artifact-1"],
+	])("refuses a global key with %s", (_label, storageKey) => {
+		expect(() => resolveArtifactPath(storageKey)).toThrow(
+			expect.objectContaining({ category: "internal", code: "artifact.invalid_storage_key" }),
+		);
+	});
+
+	test("refuses a legacy key that resolves outside the artifacts root", () => {
+		expect(() => resolveArtifactPath("../outside/secret.webp")).toThrow(
+			expect.objectContaining({ category: "internal", code: "artifact.invalid_storage_key" }),
+		);
+	});
 });
 
 describe("trickplay manifest", () => {

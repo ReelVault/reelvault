@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { type RecommendationFeatureStats, recommendationFeatureKey } from "@/utils/recommendation-feature.utils";
 import type { RecommendationSeedSet } from "./recommendation-seed.builder";
-import { buildRecommendationTasteProfile, maximumSeedSimilarity, type RecommendationSeedVector } from "./recommendation-taste.builder";
+import { buildRecommendationTasteProfile, closestSeed, type RecommendationSeedVector } from "./recommendation-taste.builder";
 import { buildRecommendationItemVector, type RecommendationItemVector } from "./recommendation-vector.builder";
 
 function vector(weights: ReadonlyArray<readonly [string, number]>): RecommendationItemVector {
@@ -15,19 +15,19 @@ function seedVector(weights: ReadonlyArray<readonly [string, number]>): Recommen
 	};
 }
 
-describe("maximum seed similarity", () => {
+describe("closest seed", () => {
 	test("returns full similarity for a vector identical to a seed", () => {
 		const shared = recommendationFeatureKey("keyword", "medical-drama");
 		const candidate = vector([[shared, 1]]);
 
-		expect(maximumSeedSimilarity(candidate, [seedVector([[shared, 1]])])).toBe(1);
+		expect(closestSeed(candidate, [seedVector([[shared, 1]])])?.similarity).toBe(1);
 	});
 
 	test("returns zero similarity for a vector disjoint from every seed", () => {
 		const candidate = vector([[recommendationFeatureKey("keyword", "medical-drama"), 1]]);
 		const seed = seedVector([[recommendationFeatureKey("keyword", "street-racing"), 1]]);
 
-		expect(maximumSeedSimilarity(candidate, [seed])).toBe(0);
+		expect(closestSeed(candidate, [seed])?.similarity).toBe(0);
 	});
 });
 

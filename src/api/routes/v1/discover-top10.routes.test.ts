@@ -5,7 +5,7 @@ import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
 import { responseCacheMiddleware } from "@/api/middleware/response-cache.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/profiles.repository";
-import { discoverTop10Service } from "@/services/users/discover-top10.service";
+import { discoverTop10Service } from "@/services/users/discover/discover-top10.service";
 import { invalidateResponseBodies } from "@/utils/response-body.cache";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";

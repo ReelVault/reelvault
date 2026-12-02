@@ -120,3 +120,45 @@ describe("session reservation tracker", () => {
 		expect(reservations.reserve("s2")).toBe(true);
 	});
 });
+
+describe("session reservation tracker: switch capacity", () => {
+	test("a switch reserves at the per-user cap while the replaced session is still attached", () => {
+		const store = new SessionStore();
+		const reservations = new SessionReservationTracker(store, 10, () => 1);
+		registration(store, "old");
+		attach(store, "old");
+		reservations.forceReserve("old", "user-1");
+		reservations.markStarted("old");
+
+		expect(reservations.reserve("replacement", "user-1", "old")).toBe(true);
+	});
+
+	test("a switch reserves at the server cap while the replaced session is still attached", () => {
+		const store = new SessionStore();
+		const reservations = new SessionReservationTracker(store, 1);
+		registration(store, "old");
+		attach(store, "old");
+
+		expect(reservations.reserve("replacement", undefined, "old")).toBe(true);
+	});
+
+	test("a reservation still counts a different session's slot", () => {
+		const store = new SessionStore();
+		const reservations = new SessionReservationTracker(store, 1);
+		registration(store, "running");
+		attach(store, "running");
+
+		expect(reservations.reserve("replacement", undefined, "unrelated")).toBe(false);
+	});
+
+	test("a reservation for one user still counts another user's running session", () => {
+		const store = new SessionStore();
+		const reservations = new SessionReservationTracker(store, 1);
+		registration(store, "other");
+		attach(store, "other");
+		reservations.forceReserve("other", "user-2");
+		reservations.markStarted("other");
+
+		expect(reservations.reserve("replacement", "user-1", "unrelated")).toBe(false);
+	});
+});

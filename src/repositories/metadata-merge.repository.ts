@@ -4,9 +4,18 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { episodesRepository } from "@/repositories/episodes.repository";
-import { refreshLatestMediaCreatedAt } from "@/repositories/metadata/media-presence.writer";
+import { refreshCastOrder } from "@/repositories/metadata/cast-order.writer";
+import { refreshMediaSummaries } from "@/repositories/metadata/media-summaries.writer";
 import { refreshRatingValue } from "@/repositories/metadata/rating-value.writer";
 import { metadataRepository } from "@/repositories/metadata.repository";
+import {
+	findExternalIdsByMetadata,
+	findProviderLinksByMetadata,
+	findProviderRatingsByMetadata,
+	insertExternalIdRows,
+	insertProviderLinkRows,
+	insertProviderRatingRows,
+} from "@/repositories/metadata-merge-split.repository";
 import { applyMetadataStats, readMetadataStatsRow } from "@/repositories/metadata-stats.repository";
 import { moviesRepository } from "@/repositories/movies.repository";
 import { seasonsRepository } from "@/repositories/seasons.repository";
@@ -97,19 +106,50 @@ class MetadataMergeRepository {
 				else await this.mergeTvShowData(targetId, sourceId, tx);
 
 				// The moved files now belong to the target; the source is deleted below.
-				await refreshLatestMediaCreatedAt([targetId], tx);
+				await refreshMediaSummaries([targetId], tx);
+				await refreshCastOrder([targetId], tx);
 				await this.mergeJunctionTable(schema.watchlist, targetId, sourceId, tx);
 				await this.mergeJunctionTable(schema.userRatings, targetId, sourceId, tx);
 				await this.mergeCollectionMemberships(targetId, sourceId, tx);
+				// Provider links, external ids, provider ratings and per-profile stream
+				// choices describe the same title, so they follow it instead of cascading
+				// away with the source.
+				await this.mergeTitleIdentityRows(targetId, sourceId, tx);
 				const sourceStats = await readMetadataStatsRow(sourceId, tx);
 				await metadataRepository.delete({ primaryId: sourceId, tx });
 				if (sourceStats) await applyMetadataStats([sourceStats], -1, tx);
-				// The source's rating rows are deleted with it; recompute the target's
-				// summary in the same transaction so the merge cannot leave drift.
+				// The source's remaining rating rows are deleted with it; the copied ones
+				// are part of the target now, so recompute the summary in the same
+				// transaction and the merge cannot leave drift.
 				await refreshRatingValue([targetId], tx);
 			},
 			{ immediate: true },
 		);
+	}
+
+	/**
+	 * Copies the source's title-level child rows onto the surviving title before
+	 * the source row is deleted. Each insert keeps the target's row when both
+	 * titles carry the same key (`ON CONFLICT DO NOTHING`), which is the admin
+	 * merge's `target_wins` rule.
+	 */
+	private async mergeTitleIdentityRows(targetId: string, sourceId: string, tx: DatabaseTransaction): Promise<void> {
+		const externalIds = await findExternalIdsByMetadata([sourceId], tx);
+		await insertExternalIdRows(
+			externalIds.map((row) => ({ ...row, metadataId: targetId })),
+			tx,
+		);
+		const providerLinks = await findProviderLinksByMetadata([sourceId], tx);
+		await insertProviderLinkRows(
+			providerLinks.map((row) => ({ metadataId: targetId, providerId: row.providerId })),
+			tx,
+		);
+		const providerRatings = await findProviderRatingsByMetadata([sourceId], tx);
+		await insertProviderRatingRows(
+			providerRatings.map((row) => ({ ...row, metadataId: targetId })),
+			tx,
+		);
+		await copyStreamPrefsToTarget(targetId, sourceId, tx);
 	}
 
 	private async selectEpisodesOfSeasons(seasonIds: string[], tx: DatabaseTransaction): Promise<Array<typeof schema.episodes.$inferSelect>> {
@@ -245,6 +285,30 @@ class MetadataMergeRepository {
 			}
 		}
 	}
+}
+
+/**
+ * A profile's chosen audio/subtitle languages for a title follow the title: they
+ * describe the same film or series, so the choice must survive a merge. When both
+ * titles carry a choice for one profile the target's stays.
+ */
+export async function copyStreamPrefsToTarget(targetId: string, sourceId: string, tx: DatabaseTransaction): Promise<void> {
+	const rows = await databaseFactory
+		.getClient({ tx })
+		.select({
+			profileId: schema.profileStreamPrefs.profileId,
+			audioLanguage: schema.profileStreamPrefs.audioLanguage,
+			subtitleLanguage: schema.profileStreamPrefs.subtitleLanguage,
+		})
+		.from(schema.profileStreamPrefs)
+		.where(eq(schema.profileStreamPrefs.metadataId, sourceId));
+	if (rows.length === 0) return;
+
+	await databaseFactory
+		.getClient({ tx })
+		.insert(schema.profileStreamPrefs)
+		.values(rows.map((row) => ({ ...row, metadataId: targetId })))
+		.onConflictDoNothing();
 }
 
 export const metadataMergeRepository = new MetadataMergeRepository();

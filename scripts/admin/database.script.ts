@@ -4,7 +4,7 @@
  *   bun run db:migrate                 back up the current schema, then apply pending migrations
  *   bun run db:check                   PRAGMA quick_check — is the file structurally sound?
  *                                      plus denormalization drift (hasPoster, ratingValue,
- *                                      catalog_metadata_stats),
+ *                                      runtimeSeconds, castOrder, catalog_metadata_stats),
  *                                      verification of existing backup manifests and a check that
  *                                      the schema is not newer than this build
  *   bun run db:vacuum                  rewrite the file to reclaim space, then PRAGMA optimize
@@ -22,8 +22,10 @@ import { getTableName } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { findCastOrderDrift } from "@/repositories/metadata/cast-order.writer";
 import { findHasPosterDrift } from "@/repositories/metadata/poster-presence.writer";
 import { findRatingValueDrift } from "@/repositories/metadata/rating-value.writer";
+import { findRuntimeSecondsDrift } from "@/repositories/metadata/runtime-seconds.writer";
 import { findMetadataStatsDrift } from "@/repositories/metadata-stats.repository";
 import { inspectBackupManifest, writeBackupManifest } from "@/services/admin/backup-manifest.utils";
 import { migrateWithBackup } from "@/services/admin/migration-safety.service";
@@ -58,6 +60,20 @@ async function assertNoRatingValueDrift(): Promise<void> {
 	const drift = await findRatingValueDrift();
 	if (drift.count > 0) {
 		throw new Error(`ratingValue drift: ${drift.count} title(s) disagree with metadata_ratings (e.g. ${drift.ids.join(", ")})`);
+	}
+}
+
+async function assertNoRuntimeSecondsDrift(): Promise<void> {
+	const drift = await findRuntimeSecondsDrift();
+	if (drift.count > 0) {
+		throw new Error(`runtimeSeconds drift: ${drift.count} title(s) disagree with media_files (e.g. ${drift.ids.join(", ")})`);
+	}
+}
+
+async function assertNoCastOrderDrift(): Promise<void> {
+	const drift = await findCastOrderDrift();
+	if (drift.count > 0) {
+		throw new Error(`castOrder drift: ${drift.count} title(s) disagree with metadata_cast (e.g. ${drift.ids.join(", ")})`);
 	}
 }
 
@@ -97,6 +113,8 @@ try {
 			if (hasTable(getTableName(schema.metadata))) {
 				await assertNoPosterDrift();
 				await assertNoRatingValueDrift();
+				await assertNoRuntimeSecondsDrift();
+				await assertNoCastOrderDrift();
 				if (hasTable(getTableName(schema.catalogMetadataStats))) {
 					// awaits: sequential — the summary check reads the table only after the live checks finish
 					await assertNoMetadataStatsDrift();

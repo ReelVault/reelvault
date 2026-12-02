@@ -10,8 +10,7 @@ import { Value } from "@sinclair/typebox/value";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { findCardContentRatings, type RatedCardKey } from "@/repositories/metadata/content-rating.reader";
 import { searchUniversal as readUniversalSearch } from "@/repositories/universal-search.reader";
-import { isRatingAllowed } from "@/services/users/content-rating.service";
-import { allowsAllContent, resolveProfilePolicy } from "@/services/users/profile-policy.service";
+import { contentRatingPolicyForProfile, isRatingAllowed } from "@/services/users/content-rating.service";
 import { pluginOperationBus } from "@/system/extensions/plugin.operations";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
@@ -108,26 +107,39 @@ function ratedKey(hit: { type: SearchResultType; id: string }): RatedCardKey | u
 	return undefined;
 }
 
+/** Identifies a hit the core reader returned, so an injected hit can be told apart. */
+function hitKey(hit: { type: SearchResultType; id: string }): string {
+	return `${hit.type}:${hit.id}`;
+}
+
 export async function searchUniversal(query: UniversalSearchQuery, profileId?: string): Promise<UniversalSearchResponse> {
 	return await runSafely(searchLog, "searchUniversal", async () => {
 		const input = normalizeSearchInput(query);
 		let projection = parseFields({ fields: input.fields });
-		const policy = await resolveProfilePolicy(profileId);
-		const restricted = !allowsAllContent(policy);
+		const contentRatingPolicy = await contentRatingPolicyForProfile(profileId);
+		const restricted = contentRatingPolicy !== undefined;
+		// The per-hit decision reads a set; the SQL predicate reads the list.
+		const ratingPolicy = contentRatingPolicy
+			? { allowedRatings: new Set(contentRatingPolicy.allowedRatings), includeUnrated: contentRatingPolicy.includeUnrated }
+			: undefined;
+		const coreHitKeys = new Set<string>();
 
 		const hits = await pluginOperationBus.run("search.query", input, async (operationInput) => {
 			const validated = validateSearchInput(operationInput);
 			projection = parseFields({ fields: validated.fields });
 
-			const read = (page: number, limit: number) => readUniversalSearch({ q: validated.q, types: validated.types, page, limit });
-			if (!restricted) return await read(validated.page, validated.limit);
+			// The ceiling pages and counts the title branches in SQL; the reader
+			// returns the requested page instead of materializing every match.
+			const page = await readUniversalSearch({
+				q: validated.q,
+				types: validated.types,
+				page: validated.page,
+				limit: validated.limit,
+				...(contentRatingPolicy ? { contentRatingPolicy } : {}),
+			});
+			for (const hit of page.data) coreHitKeys.add(hitKey(hit));
 
-			// The reader counts and pages in SQL. For a restricted profile read the
-			// whole matched set first, so excluded titles cannot occupy a page slot
-			// or inflate the total; the probe's own count bounds this scan.
-			const probe = await read(1, 1);
-			if (probe.total <= 1) return probe;
-			return await read(1, probe.total);
+			return page;
 		});
 
 		// Projection is a transport concern: validate the full response the
@@ -140,27 +152,34 @@ export async function searchUniversal(query: UniversalSearchQuery, profileId?: s
 
 		if (!restricted) return { ...hits, data: hits.data.map((hit) => applyFields(hit, projection)) };
 
-		// Filtering runs before the field projection: asking for `contentRating`
-		// in `fields` cannot resurrect a title the ceiling excludes.
-		const keys = hits.data.flatMap((hit) => {
+		// Core hits already passed the SQL ceiling; only a hit a plugin added can be
+		// above it. Filtering just those keeps an excluded title from occupying a
+		// page slot without re-reading the core page's ratings.
+		const injectedKeys = hits.data.flatMap((hit) => {
 			const key = ratedKey(hit);
-			return key ? [key] : [];
+			return key && !coreHitKeys.has(hitKey(hit)) ? [key] : [];
 		});
-		const ratings = await findCardContentRatings(keys);
-		const allowed = hits.data.filter((hit) => {
+		const ratings = await findCardContentRatings(injectedKeys);
+		const excluded = hits.data.filter((hit) => {
 			const key = ratedKey(hit);
-			if (!key) return true;
-			return isRatingAllowed(ratings.get(key.id), policy);
+			if (!key || coreHitKeys.has(hitKey(hit)) || !ratingPolicy) return false;
+
+			return !isRatingAllowed(ratings.get(key.id), ratingPolicy);
 		});
-		const offset = (hits.page - 1) * hits.limit;
-		const totalPages = allowed.length > 0 ? Math.ceil(allowed.length / hits.limit) : 0;
+
+		if (excluded.length === 0) return { ...hits, data: hits.data.map((hit) => applyFields(hit, projection)) };
+
+		const excludedKeys = new Set(excluded.map((hit) => hitKey(hit)));
+		const data = hits.data.filter((hit) => !excludedKeys.has(hitKey(hit)));
+		const total = hits.total - excluded.length;
+		const totalPages = total > 0 ? Math.ceil(total / hits.limit) : 0;
 
 		return {
 			...hits,
-			total: allowed.length,
+			total,
 			totalPages,
 			hasMore: hits.page < totalPages,
-			data: allowed.slice(offset, offset + hits.limit).map((hit) => applyFields(hit, projection)),
+			data: data.map((hit) => applyFields(hit, projection)),
 		};
 	});
 }

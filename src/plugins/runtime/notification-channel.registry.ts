@@ -5,7 +5,7 @@ import {
 	CHANNEL_DIGEST_CODE,
 	CHANNEL_RATE_LIMITED_CODE,
 	notificationChannelLimiter,
-} from "@/services/notifications/notification-channel-limit";
+} from "@/services/notifications/notification-channel.limiter";
 import { DomainError, errorMessage } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { withTimeout } from "@/utils/promise.utils";

@@ -3,11 +3,11 @@ import { metadataRepository } from "@/repositories/metadata.repository";
 import { toMap } from "@/utils/array.utils";
 import { insertMetadata } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { buildTrending } from "./recommendation-trending.service";
+import { scoreTrending } from "./recommendation-trending.service";
 
 const db = useTestDatabase();
 
-describe("buildTrending", () => {
+describe("scoreTrending", () => {
 	test("breaks an equal play count by popularity", async () => {
 		await insertMetadata(db.client(), [
 			{ id: "aaa-niche", stableKey: "aaa-niche", title: "aaa-niche", type: "movie", releaseDate: "2020-01-01", popularity: 40 },
@@ -17,7 +17,7 @@ describe("buildTrending", () => {
 		const known = toMap(await metadataRepository.findManyByIdsWithRelations(["aaa-niche", "zzz-fan"]), (item) => item.id);
 
 		// The niche title comes first in the activity rows, so only the popularity term can move the fan title ahead.
-		const trending = buildTrending(
+		const trending = scoreTrending(
 			[
 				{ metadataId: "aaa-niche", playCount: 1 },
 				{ metadataId: "zzz-fan", playCount: 1 },
@@ -27,7 +27,7 @@ describe("buildTrending", () => {
 			known,
 		);
 
-		expect(trending.map((item) => item.id)).toEqual(["zzz-fan", "aaa-niche"]);
+		expect(trending.map((entry) => entry.item.id)).toEqual(["zzz-fan", "aaa-niche"]);
 	});
 
 	test("ranks a hydrated title by the same popularity scale as the titles it was given", async () => {
@@ -46,7 +46,7 @@ describe("buildTrending", () => {
 		const known = toMap(await metadataRepository.findManyByIdsWithRelations(["watched-a-lot", "barely-watched"]), (item) => item.id);
 
 		// 100 plays and popularity 10 score 0.64; 1 play and popularity 100 score 0.406.
-		const trending = buildTrending(
+		const trending = scoreTrending(
 			[
 				{ metadataId: "watched-a-lot", playCount: 100 },
 				{ metadataId: "barely-watched", playCount: 1 },
@@ -56,6 +56,6 @@ describe("buildTrending", () => {
 			known,
 		);
 
-		expect(trending.map((item) => item.id)).toEqual(["watched-a-lot", "barely-watched"]);
+		expect(trending.map((entry) => entry.item.id)).toEqual(["watched-a-lot", "barely-watched"]);
 	});
 });

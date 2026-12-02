@@ -382,6 +382,31 @@ test("refuses a nested run of the same operation while a handler is executing", 
 	expect(coreCalls).toBe(1);
 });
 
+test("runs two concurrent calls of the same operation and both handlers execute", async () => {
+	const bus = new PluginOperationBus();
+	const started: string[] = [];
+	bus.register({
+		pluginId: "concurrent",
+		id: "search.query",
+		phase: "before",
+		handler: async (value) => {
+			started.push(value.q);
+			await Promise.resolve();
+			started.push(`${value.q}:resumed`);
+
+			return { ...value, q: `${value.q}:handled` };
+		},
+	});
+
+	const [first, second] = await Promise.all([
+		bus.run("search.query", { ...input, q: "first" }, core),
+		bus.run("search.query", { ...input, q: "second" }, core),
+	]);
+
+	expect(started.toSorted((left, right) => left.localeCompare(right))).toEqual(["first", "first:resumed", "second", "second:resumed"]);
+	expect([first.data[0]?.title, second.data[0]?.title]).toEqual(["first:handled", "second:handled"]);
+});
+
 test("five failures open the circuit and later calls skip the handler while core succeeds", async () => {
 	const time = clock();
 	const bus = new PluginOperationBus(1000, undefined, { now: time.now });

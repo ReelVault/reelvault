@@ -148,3 +148,68 @@ test("skips responses when client sends no accept-encoding header", async () => 
 	expect(res.status).toBe(200);
 	expect(res.headers.get("content-encoding")).toBeNull();
 });
+
+test("answers a compressed status(202, body) result with its own status and unwrapped body", async () => {
+	const items = Array.from({ length: 200 }, (_, i) => ({ id: i, payload: `Item ${i} `.repeat(100) }));
+	const app = new Elysia().use(compressionMiddleware).post("/bulk-refresh", ({ status }) => status(202, { items }));
+
+	const res = await app.handle(
+		new Request("http://localhost/bulk-refresh", {
+			method: "POST",
+			headers: { "accept-encoding": "gzip" },
+		}),
+	);
+
+	expect(res.status).toBe(202);
+	expect(res.headers.get("content-encoding")).toBe("gzip");
+	expect(JSON.parse(gunzipSync(Buffer.from(await res.arrayBuffer())).toString("utf-8"))).toEqual({ items });
+});
+
+test("answers a compressed status(201, body) result with its own status and unwrapped body", async () => {
+	const items = Array.from({ length: 200 }, (_, i) => ({ id: i, payload: `Item ${i} `.repeat(100) }));
+	const app = new Elysia().use(compressionMiddleware).post("/created", ({ status }) => status(201, { items }));
+
+	const res = await app.handle(
+		new Request("http://localhost/created", {
+			method: "POST",
+			headers: { "accept-encoding": "gzip" },
+		}),
+	);
+
+	expect(res.status).toBe(201);
+	expect(res.headers.get("content-encoding")).toBe("gzip");
+	expect(JSON.parse(gunzipSync(Buffer.from(await res.arrayBuffer())).toString("utf-8"))).toEqual({ items });
+});
+
+test("keeps the Vary fields the middleware chain already set", async () => {
+	const items = Array.from({ length: 200 }, (_, i) => ({ id: i, payload: `Item ${i} `.repeat(100) }));
+	const app = new Elysia()
+		.onBeforeHandle(({ set }) => {
+			set.headers.vary = "Origin";
+		})
+		.use(compressionMiddleware)
+		.get("/cors-json", () => ({ items }));
+
+	const res = await app.handle(
+		new Request("http://localhost/cors-json", {
+			headers: { "accept-encoding": "gzip" },
+		}),
+	);
+
+	expect(res.headers.get("content-encoding")).toBe("gzip");
+	expect(res.headers.get("vary")).toBe("Origin, Accept-Encoding");
+});
+
+test("compresses an HLS playlist whose content type differs from the configured one only by case", async () => {
+	const playlist = "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:4,\nsegment.ts\n".repeat(64);
+	const app = new Elysia().use(compressionMiddleware).get("/playlist", ({ set }) => {
+		set.headers["content-type"] = "application/x-mpegURL";
+
+		return playlist;
+	});
+
+	const res = await app.handle(new Request("http://localhost/playlist", { headers: { "accept-encoding": "gzip" } }));
+
+	expect(res.headers.get("content-encoding")).toBe("gzip");
+	expect(gunzipSync(Buffer.from(await res.arrayBuffer())).toString("utf-8")).toBe(playlist);
+});

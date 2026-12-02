@@ -144,9 +144,10 @@ function nextTriggerCandidate(trigger: TaskTrigger, from: Date): Date | null {
 			return new Date(nextMultiple * MINUTE);
 		}
 		case "daily": {
-			if (!trigger.timeOfDay) return null;
+			const parsed = parseTimeOfDay(trigger.timeOfDay);
+			if (!parsed) return null;
 
-			const { hours, minutes } = parseTimeOfDay(trigger.timeOfDay);
+			const { hours, minutes } = parsed;
 			const candidate = new Date(from);
 			candidate.setHours(hours, minutes, 0, 0);
 			if (candidate.getTime() <= from.getTime()) candidate.setDate(candidate.getDate() + 1);
@@ -154,9 +155,12 @@ function nextTriggerCandidate(trigger: TaskTrigger, from: Date): Date | null {
 			return candidate;
 		}
 		case "weekly": {
-			if (!trigger.timeOfDay || trigger.dayOfWeek === undefined) return null;
+			if (trigger.dayOfWeek === undefined) return null;
 
-			const { hours, minutes } = parseTimeOfDay(trigger.timeOfDay);
+			const parsed = parseTimeOfDay(trigger.timeOfDay);
+			if (!parsed) return null;
+
+			const { hours, minutes } = parsed;
 			for (let dayOffset = 0; dayOffset <= 7; dayOffset++) {
 				const candidate = new Date(from);
 				candidate.setDate(candidate.getDate() + dayOffset);
@@ -222,8 +226,20 @@ function extractValidValues(field: CompiledCronField, min: number, max: number):
 	return result;
 }
 
-function parseTimeOfDay(value: string): { hours: number; minutes: number } {
-	const [h = 0, m = 0] = value.split(":").map(Number);
+const TIME_OF_DAY_PATTERN = /^(\d{2}):(\d{2})$/;
 
-	return { hours: h, minutes: m };
+/**
+ * Parses a wall-clock `HH:MM` string into its fields, or null when it is not a
+ * real time of day. The trigger validator and the scheduler share it, so a
+ * value that cannot fire is refused before it is stored or armed.
+ */
+export function parseTimeOfDay(value: string | undefined): { hours: number; minutes: number } | null {
+	const match = value === undefined ? null : TIME_OF_DAY_PATTERN.exec(value);
+	if (!match) return null;
+
+	const hours = Number(match[1]);
+	const minutes = Number(match[2]);
+	if (hours > 23 || minutes > 59) return null;
+
+	return { hours, minutes };
 }

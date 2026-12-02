@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { insertEpisodes, insertMetadata, insertSeasons } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { DatabaseSidecarSnapshotResolver } from "./sidecar-snapshot.resolver";
+import { databaseSidecarSnapshotResolver } from "./sidecar-snapshot.resolver";
 
 const db = useTestDatabase();
 
@@ -12,7 +12,7 @@ function firstRow<T>(rows: T[]): T {
 	return row;
 }
 
-describe("DatabaseSidecarSnapshotResolver", () => {
+describe("databaseSidecarSnapshotResolver", () => {
 	test("resolves a stored season and episode into snapshots", async () => {
 		const client = db.client();
 		const metadata = firstRow(
@@ -39,9 +39,7 @@ describe("DatabaseSidecarSnapshotResolver", () => {
 			}),
 		);
 
-		const resolver = new DatabaseSidecarSnapshotResolver();
-
-		expect(await resolver.season(season.id)).toMatchObject({
+		expect(await databaseSidecarSnapshotResolver.season(season.id)).toMatchObject({
 			title: "Season One",
 			seasonNumber: 1,
 			releaseDate: "2019-03-15",
@@ -49,14 +47,26 @@ describe("DatabaseSidecarSnapshotResolver", () => {
 			overview: "The beginning",
 			status: "released",
 		});
-		expect(await resolver.episode(episode.id)).toMatchObject({ title: "Pilot", episodeNumber: 1, releaseDate: "2019-03-15", year: 2019 });
+		expect(await databaseSidecarSnapshotResolver.episode(episode.id)).toMatchObject({
+			title: "Pilot",
+			episodeNumber: 1,
+			releaseDate: "2019-03-15",
+			year: 2019,
+		});
 	});
 
 	test("throws not_found for metadata, season and episode ids with no row", async () => {
-		const resolver = new DatabaseSidecarSnapshotResolver();
-
-		await expect(resolver.metadata("m-404")).rejects.toMatchObject({ category: "not_found", code: "metadata.not_found" });
-		await expect(resolver.season("s-404")).rejects.toMatchObject({ category: "not_found", code: "season.not_found" });
-		await expect(resolver.episode("e-404")).rejects.toMatchObject({ category: "not_found", code: "episode.not_found" });
+		await expect(databaseSidecarSnapshotResolver.metadata("m-404")).rejects.toMatchObject({
+			category: "not_found",
+			code: "metadata.not_found",
+		});
+		await expect(databaseSidecarSnapshotResolver.season("s-404")).rejects.toMatchObject({
+			category: "not_found",
+			code: "season.not_found",
+		});
+		await expect(databaseSidecarSnapshotResolver.episode("e-404")).rejects.toMatchObject({
+			category: "not_found",
+			code: "episode.not_found",
+		});
 	});
 });

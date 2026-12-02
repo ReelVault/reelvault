@@ -9,7 +9,7 @@ import type {
 	SubtitleType,
 	UpdateSubtitleRequest,
 } from "@reelvault/sdk/common";
-import { and, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -90,7 +90,7 @@ const overrides = {
 	 * plan is a scan of `subtitles` with a LIMIT stop (measured 0.1–1 ms on the
 	 * 28,765-row catalog), so a new index would add write cost without gain.
 	 */
-	async findEmbeddedCandidates(limit: number) {
+	async findEmbeddedCandidates(limit: number, offset = 0) {
 		return await databaseFactory
 			.getClient()
 			.select({
@@ -101,7 +101,9 @@ const overrides = {
 			})
 			.from(subtitles.table)
 			.where(eq(subtitles.table.type, "embedded"))
-			.limit(limit);
+			.orderBy(asc(subtitles.table.mediaFileId), asc(subtitles.table.streamIndex), asc(subtitles.table.id))
+			.limit(limit)
+			.offset(offset);
 	},
 
 	/** Ids of every subtitle row — the orphan FileUtils/worker sweep compares extracted VTT files against it. */

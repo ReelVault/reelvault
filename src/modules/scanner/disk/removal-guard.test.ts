@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { RemovalGuard } from "./removal.guard";
 
-function createGuard(existence: (path: string) => Promise<"exists" | "missing" | "unavailable">) {
-	return new RemovalGuard({ existence, getIoConcurrency: () => 4 });
+function createGuard(existence: (path: string) => Promise<"exists" | "missing" | "unavailable">, concurrency = 4) {
+	return new RemovalGuard({ existence, getIoConcurrency: () => concurrency });
 }
 
 describe("RemovalGuard", () => {
@@ -58,6 +58,27 @@ describe("RemovalGuard", () => {
 		expect(assessment.storageUnavailable).toBeTrue();
 		expect(assessment.skipRemovals).toBeTrue();
 		expect(assessment.removedFiles).toEqual(["/media/gone.mkv"]);
+	});
+
+	test("stops statting remaining candidates once storage is unavailable", async () => {
+		const stattedPaths: string[] = [];
+		const stoppingGuard = createGuard((path) => {
+			stattedPaths.push(path);
+
+			return Promise.resolve(path === "/media/dead.mkv" ? "unavailable" : "missing");
+		}, 1);
+
+		const assessment = await stoppingGuard.assess({
+			libraryId: "lib-1",
+			candidates: ["/media/dead.mkv", "/media/gone-1.mkv", "/media/gone-2.mkv"],
+			existingCount: 10,
+			filesOnDiskCount: 8,
+		});
+
+		expect(stattedPaths).toEqual(["/media/dead.mkv"]);
+		expect(assessment.removedFiles).toEqual([]);
+		expect(assessment.storageUnavailable).toBeTrue();
+		expect(assessment.skipRemovals).toBeTrue();
 	});
 
 	test("detects a mass removal when most of the library vanishes", async () => {

@@ -1,11 +1,22 @@
-import { describe, expect, test } from "bun:test";
+import { beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
 
 const db = useTestDatabase();
+
+beforeEach(() => {
+	// Counts are cached per table + filter signature and the suite shares one process.
+	clearCountCache();
+});
+
+/** Distinct, increasing timestamps so insertion order never matches the default sort. */
+function at(minutes: number): Date {
+	return new Date(Date.UTC(2024, 0, 1, 0, minutes));
+}
 
 /** Two movies (`movie-1`, `movie-2`) and one episode (`episode-1`), all in `lib-1`. */
 async function seedTargets(): Promise<void> {
@@ -64,6 +75,39 @@ async function defaultFlags(): Promise<Record<string, boolean>> {
 	return Object.fromEntries(rows.map((row) => [row.id, row.isDefault]));
 }
 
+function storedRuntime(metadataId: string): number | null {
+	const row = db.sqlite().query("SELECT runtime_seconds AS value FROM metadata WHERE id = ?").get(metadataId) as
+		| { value: number | null }
+		| undefined;
+
+	return row?.value ?? null;
+}
+
+/** Ingests a movie file through the real writer so the maintained summaries run. */
+async function createMovieFile(filePath: string, duration: number | null): Promise<string> {
+	const created = await mediaRepository.createWithStreams({
+		libraryId: "lib-1",
+		metadataId: "meta-movie-1",
+		movieId: "movie-1",
+		episodeId: null,
+		filePath,
+		fileName: filePath.slice(filePath.lastIndexOf("/") + 1),
+		formatName: "matroska",
+		duration,
+		size: 1_000,
+		bitRate: null,
+		source: null,
+		edition: null,
+		qualityTag: null,
+		sourceMtimeMs: null,
+		isEnabled: true,
+		videoStreams: [],
+		audioStreams: [],
+	});
+
+	return created.mediaFile.id;
+}
+
 describe("mediaRepository.setDefault", () => {
 	test("moves the default flag to another file of the same movie", async () => {
 		await seedTargets();
@@ -113,6 +157,160 @@ describe("mediaRepository.setDefault", () => {
 		await mediaRepository.setDefault("mf-missing", true, db.client());
 
 		expect(await defaultFlags()).toEqual({ "mf-a": true });
+	});
+});
+
+describe("media file boolean-filter pages", () => {
+	test("isDefault true returns only default files in newest-first page order", async () => {
+		await seedTargets();
+		await db
+			.client()
+			.insert(schema.mediaFiles)
+			.values([
+				{
+					id: "mf-default-early",
+					libraryId: "lib-1",
+					metadataId: "meta-movie-1",
+					movieId: "movie-1",
+					fileName: "mf-default-early.mkv",
+					filePath: "/media/mf-default-early.mkv",
+					isDefault: true,
+					createdAt: at(1),
+				},
+				{
+					id: "mf-default-late",
+					libraryId: "lib-1",
+					metadataId: "meta-movie-2",
+					movieId: "movie-2",
+					fileName: "mf-default-late.mkv",
+					filePath: "/media/mf-default-late.mkv",
+					isDefault: true,
+					createdAt: at(2),
+				},
+				{
+					id: "mf-not-default",
+					libraryId: "lib-1",
+					metadataId: "meta-movie-1",
+					movieId: "movie-1",
+					fileName: "mf-not-default.mkv",
+					filePath: "/media/mf-not-default.mkv",
+					isDefault: false,
+					createdAt: at(3),
+				},
+			]);
+
+		const page = await mediaRepository.findPage({ isDefault: true, limit: 10, fields: "id" });
+
+		expect(page.data.map((row) => row.id)).toEqual(["mf-default-late", "mf-default-early"]);
+		expect(page.total).toBe(2);
+	});
+
+	test("isEnabled false returns only disabled files in newest-first page order", async () => {
+		await seedTargets();
+		await db
+			.client()
+			.insert(schema.mediaFiles)
+			.values([
+				{
+					id: "mf-disabled-early",
+					libraryId: "lib-1",
+					metadataId: "meta-movie-1",
+					movieId: "movie-1",
+					fileName: "mf-disabled-early.mkv",
+					filePath: "/media/mf-disabled-early.mkv",
+					isEnabled: false,
+					createdAt: at(1),
+				},
+				{
+					id: "mf-disabled-late",
+					libraryId: "lib-1",
+					metadataId: "meta-movie-2",
+					movieId: "movie-2",
+					fileName: "mf-disabled-late.mkv",
+					filePath: "/media/mf-disabled-late.mkv",
+					isEnabled: false,
+					createdAt: at(2),
+				},
+				{
+					id: "mf-enabled",
+					libraryId: "lib-1",
+					metadataId: "meta-movie-1",
+					movieId: "movie-1",
+					fileName: "mf-enabled.mkv",
+					filePath: "/media/mf-enabled.mkv",
+					isEnabled: true,
+					createdAt: at(3),
+				},
+			]);
+
+		const page = await mediaRepository.findPage({ isEnabled: false, limit: 10, fields: "id" });
+
+		expect(page.data.map((row) => row.id)).toEqual(["mf-disabled-late", "mf-disabled-early"]);
+		expect(page.total).toBe(2);
+	});
+});
+
+describe("media file runtime summary", () => {
+	test("a second longer file raises the stored runtime and deleting the longest falls back", async () => {
+		await seedTargets();
+		const shortId = await createMovieFile("/media/short.mkv", 3_600);
+		const longId = await createMovieFile("/media/long.mkv", 7_200);
+
+		expect(storedRuntime("meta-movie-1")).toBe(7_200);
+
+		await mediaRepository.deleteByIds([longId]);
+		expect(storedRuntime("meta-movie-1")).toBe(3_600);
+
+		await mediaRepository.deleteByIds([shortId]);
+		expect(storedRuntime("meta-movie-1")).toBeNull();
+	});
+
+	test("deleting files by library path clears the runtime they held", async () => {
+		await seedTargets();
+		await createMovieFile("/media/only.mkv", 3_600);
+
+		await mediaRepository.deleteByLibraryAndPaths({ libraryId: "lib-1", filePaths: ["/media/only.mkv"] });
+
+		expect(storedRuntime("meta-movie-1")).toBeNull();
+	});
+
+	test("re-pointing a file moves the runtime to the new title", async () => {
+		await seedTargets();
+		const fileId = await createMovieFile("/media/moved.mkv", 4_200);
+
+		await mediaRepository.reassign({
+			mediaFileId: fileId,
+			metadataId: "meta-movie-2",
+			movieId: "movie-2",
+			episodeId: null,
+		});
+
+		expect(storedRuntime("meta-movie-1")).toBeNull();
+		expect(storedRuntime("meta-movie-2")).toBe(4_200);
+	});
+
+	test("a technical refresh stores the newly probed duration", async () => {
+		await seedTargets();
+		await insertMovieFile("file-1", "movie-1");
+
+		await mediaRepository.replaceTechnicalData({
+			mediaFileId: "file-1",
+			size: 1_000,
+			sourceMtimeMs: 1,
+			data: {
+				formatName: "matroska",
+				duration: 5_400,
+				bitRate: null,
+				source: null,
+				edition: null,
+				qualityTag: null,
+				videoStreams: [],
+				audioStreams: [],
+				subtitles: [],
+			},
+		});
+
+		expect(storedRuntime("meta-movie-1")).toBe(5_400);
 	});
 });
 
@@ -293,5 +491,30 @@ describe("mediaRepository.replaceTechnicalData", () => {
 			.from(schema.mediaFileAudioStreams);
 		expect(videoRows).toEqual([{ index: 0, codecName: "h264" }]);
 		expect(audioRows).toEqual([{ index: 0, codecName: "aac" }]);
+	});
+});
+
+describe("hasMediaFileInDirectory", () => {
+	test("matches only paths under the directory, not siblings that share the prefix", async () => {
+		await seedTargets();
+		const client = db.client();
+		const base = { libraryId: "lib-1", metadataId: "meta-movie-1", movieId: "movie-1", size: 1 };
+		await client.insert(schema.mediaFiles).values([
+			{ ...base, id: "in-dir", fileName: "a.mkv", filePath: "/media/a/a.mkv" },
+			{ ...base, id: "nested", fileName: "b.mkv", filePath: "/media/a/sub/b.mkv" },
+			{ ...base, id: "sibling", fileName: "c.mkv", filePath: "/media/ab/c.mkv" },
+			{ ...base, id: "prefix-char", fileName: "d.mkv", filePath: "/media/a0.mkv" },
+		]);
+
+		expect(await mediaRepository.hasMediaFileInDirectory("/media/a")).toBe(true);
+		expect(await mediaRepository.hasMediaFileInDirectory("/media/ab")).toBe(true);
+
+		await client.delete(schema.mediaFiles).where(eq(schema.mediaFiles.id, "in-dir"));
+		expect(await mediaRepository.hasMediaFileInDirectory("/media/a")).toBe(true);
+		await client.delete(schema.mediaFiles).where(eq(schema.mediaFiles.id, "nested"));
+
+		expect(await mediaRepository.hasMediaFileInDirectory("/media/a")).toBe(false);
+		expect(await mediaRepository.hasMediaFileInDirectory("/media/a0")).toBe(false);
+		expect(await mediaRepository.hasMediaFileInDirectory("/media")).toBe(true);
 	});
 });

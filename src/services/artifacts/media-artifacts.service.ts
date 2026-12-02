@@ -18,6 +18,7 @@ import { assertExists, DomainError } from "@/utils/domain.errors";
 import { deleteFile, getFileStats } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { MemoryCache } from "@/utils/memory.cache";
+import { resolveConfinedRealPath } from "@/utils/path.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
 import { suppressWatcherPath } from "@/utils/watcher-write-suppression.utils";
 
@@ -55,6 +56,11 @@ export interface StoredArtifactSpec {
 	readonly kind: PlaybackArtifactKind;
 	readonly contentType: string;
 	readonly storageKey: string;
+}
+
+/** Adoption of stored blobs may restrict every resolved file to the roots its caller trusts. */
+export interface AdoptStoredOptions extends ArtifactWriteOptions {
+	readonly allowedRoots?: readonly string[] | undefined;
 }
 
 /** The stored artifact kinds; a plugin may ask for a kind the store does not know. */
@@ -200,7 +206,7 @@ class MediaArtifactsService {
 	 * database re-imports a library: the previews survive under their path key,
 	 * only their rows need to be recreated. No hook runs and no blob is touched.
 	 */
-	async adoptStored(ownerId: string, specs: readonly StoredArtifactSpec[], options?: ArtifactWriteOptions): Promise<PlaybackArtifact[]> {
+	async adoptStored(ownerId: string, specs: readonly StoredArtifactSpec[], options?: AdoptStoredOptions): Promise<PlaybackArtifact[]> {
 		if (specs.length === 0) return [];
 
 		return await this.writeLocks.runExclusive(ownerId, async () => {
@@ -212,7 +218,10 @@ class MediaArtifactsService {
 					});
 				}
 				this.assertAllowedContentType(spec.contentType, ownerId);
-				const stats = await getFileStats(this.storagePath(spec.storageKey));
+				const storagePath = this.storagePath(spec.storageKey);
+				// awaits: sequential — confinement runs before the file is read
+				await this.assertStoredPathConfined(storagePath, options?.allowedRoots);
+				const stats = await getFileStats(storagePath);
 				if (!stats?.isFile()) {
 					throw new DomainError("not_found", `Artifact owner '${ownerId}' adoption failed: stored file is missing.`, {
 						code: "artifact.file_missing",
@@ -404,6 +413,17 @@ class MediaArtifactsService {
 
 	private storagePath(storageKey: string): string {
 		return resolveArtifactPath(storageKey);
+	}
+
+	/** A caller that names allowed roots never adopts a blob that resolves outside them. */
+	private async assertStoredPathConfined(storagePath: string, allowedRoots: readonly string[] | undefined): Promise<void> {
+		if (!allowedRoots || allowedRoots.length === 0) return;
+		const real = await resolveConfinedRealPath(storagePath, allowedRoots);
+		if (real.status !== "escaped") return;
+
+		throw new DomainError("internal", "Artifact adoption failed: stored file escapes its allowed root", {
+			code: "artifact.invalid_storage_key",
+		});
 	}
 
 	private assertAllowedContentType(contentType: string, ownerId: string): void {

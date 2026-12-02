@@ -1,7 +1,8 @@
 import { eq } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { DomainError } from "@/utils/domain.errors";
-import { type CreateWorkerOperationInput, operations, updateOperation, type WorkerOperationRecord } from "./shared.types";
+import type { CreateWorkerOperationInput, WorkerOperationRecord } from "./shared.types";
+import { operations, updateOperation } from "./shared.utils";
 
 /** Creates an operation; one created with an `error` is born failed. */
 export async function createOperation(input: CreateWorkerOperationInput): Promise<WorkerOperationRecord> {

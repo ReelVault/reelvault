@@ -37,6 +37,6 @@ export const adminDownloadsRoutes = adminShell({ prefix: "/downloads" })
 	.delete("/jobs/:jobId", async ({ params }) => await downloadsService.delete(params.jobId), {
 		rateLimit: routeLimit("admin-downloads-delete", 30),
 		params: JobIdParams,
-		response: { 200: SuccessResponseSchema, 404: "error.response" },
+		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
 		detail: { description: "Delete any user's download job and file (admin)." },
 	});

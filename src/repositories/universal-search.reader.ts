@@ -5,6 +5,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { createPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
+import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/metadata-filters.utils";
 import { ftsMatchQuery } from "@/utils/media-match/fts-query.utils";
 import { normalizeSearchText, titlePrefixPatterns } from "@/utils/media-match/search-relevance.utils";
 
@@ -53,6 +54,8 @@ export interface UniversalSearchInput {
 	types?: readonly SearchResultType[] | undefined;
 	page: number;
 	limit: number;
+	/** Server-derived rating ceiling applied to the title branches; not a client parameter. */
+	contentRatingPolicy?: ContentRatingPolicyFilter | undefined;
 }
 
 interface NamedSource {
@@ -195,14 +198,17 @@ function namedSource(source: NamedSource, needle: string, patterns: readonly str
 		where ${filterLike(table.name, needle)}`;
 }
 
+interface TitleSourceOptions {
+	needle: string;
+	patterns: readonly string[];
+	wordPatterns: readonly string[];
+	match: string;
+	types: ReadonlySet<SearchResultType> | undefined;
+	contentRatingPolicy: ContentRatingPolicyFilter | undefined;
+}
+
 /** Titles: FTS covers words anywhere (including the original title); an indexed GLOB seek covers exact/prefix hits. */
-function titleSources(
-	needle: string,
-	patterns: readonly string[],
-	wordPatterns: readonly string[],
-	match: string,
-	types: ReadonlySet<SearchResultType> | undefined,
-): SQL[] {
+function titleSources({ needle, patterns, wordPatterns, match, types, contentRatingPolicy }: TitleSourceOptions): SQL[] {
 	const movieTypes = (["movie", "tv_show"] as const).filter((type) => wanted(types, type));
 	if (movieTypes.length === 0) return [];
 
@@ -225,6 +231,9 @@ function titleSources(
 		${rankSource} as rankSource,
 		${rankSecondary} as rankSecondary,
 		case when ${schema.metadata.type} = 'movie' then 0 else 1 end as rankType`;
+	// A restricted profile's ceiling is part of the title branches, so the
+	// window count and the page both see only allowed titles.
+	const allowed = contentRatingPolicy ? sql`and ${buildContentRatingPolicyFilter(contentRatingPolicy)}` : sql``;
 
 	return [
 		sql`select ${fields(tier, sql`bm25(${metadataFts}, 1.0, 0.5)`, 1)}
@@ -232,10 +241,12 @@ function titleSources(
 			join ${schema.metadata} on ${schema.metadata.id} = ${metadataFts.metadataId}
 			where ${metadataFts} match ${match}
 				and ${inArray(schema.metadata.type, movieTypes)}
-				and not (${titlePrefix})`,
+				and not (${titlePrefix})
+				${allowed}`,
 		sql`select ${fields(tier, sql`length(${schema.metadata.title})`, 0)}
 			from ${schema.metadata}
-			where (${titlePrefix}) and ${inArray(schema.metadata.type, movieTypes)}`,
+			where (${titlePrefix}) and ${inArray(schema.metadata.type, movieTypes)}
+				${allowed}`,
 	];
 }
 
@@ -287,7 +298,7 @@ function emptyPage(page: number, limit: number): UniversalSearchResponse {
  * dedicated FTS index, and their short generic titles would crowd out titles,
  * people and collections. Callers reach them through a matching tv_show.
  */
-export function searchUniversal({ q, types, page, limit }: UniversalSearchInput): Promise<UniversalSearchResponse> {
+export function searchUniversal({ q, types, page, limit, contentRatingPolicy }: UniversalSearchInput): Promise<UniversalSearchResponse> {
 	const needle = normalizeSearchText(q);
 	const patterns = titlePrefixPatterns(q);
 	const wordPatterns = patterns.map((pattern) => `${pattern.slice(0, -1)} *`);
@@ -306,7 +317,7 @@ export function searchUniversal({ q, types, page, limit }: UniversalSearchInput)
 		{ type: "company", table: schema.companies, imageId: schema.companies.imageId, subtitle: schema.companies.originalName },
 	];
 	const branches = [
-		...titleSources(needle, patterns, wordPatterns, match, selected),
+		...titleSources({ needle, patterns, wordPatterns, match, types: selected, contentRatingPolicy }),
 		...peopleSources(needle, patterns, wordPatterns, match, selected),
 		...namedSources.filter((source) => wanted(selected, source.type)).map((source) => namedSource(source, needle, patterns, wordPatterns)),
 	];

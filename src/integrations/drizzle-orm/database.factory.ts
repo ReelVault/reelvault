@@ -314,8 +314,8 @@ export class DatabaseFactory {
 
 	/**
 	 * Without `sqlite_stat1` the planner guesses, and on the paginated browse
-	 * path it guessed wrong: it picked `metadata_type_title_idx` and sorted the
-	 * whole result with a TEMP B-TREE instead of walking `metadata_title_id_idx`
+	 * path it guessed wrong: it picked the type/title index and sorted the
+	 * whole result with a TEMP B-TREE instead of walking `metadata_title_id_latest_media_idx`
 	 * (measured 0.14 ms vs 0.04 ms at 5k rows, and the gap grows with the
 	 * catalog). Existing databases predate the composite indexes, so give them
 	 * statistics once; fresh databases are analyzed after seeding by the callers

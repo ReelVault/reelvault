@@ -60,7 +60,6 @@ export const UNCATEGORIZED_WORKER_IDS: ReadonlySet<string> = new Set([
 	"media-file-ingest",
 	"media-files-refresh-all",
 	"media-files-audit",
-	"media-match-audit",
 	"media-match-audit-all",
 	"metadata-orphans-purge",
 	"stream-init",

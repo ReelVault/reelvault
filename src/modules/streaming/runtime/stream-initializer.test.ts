@@ -43,11 +43,11 @@ describe("StreamInitializer", () => {
 	});
 
 	test("resumes a switched session at its position with a keyframe-aligned timeline", async () => {
-		const calls: Array<{ startTime: number; timelineStart: number }> = [];
+		const calls: Array<{ startTime: number; timelineStart: number; excludeSessionId: string | undefined }> = [];
 		const initializer = new StreamInitializer(
 			dependencies({
-				startSession: ({ startTime, timelineStart }) => {
-					calls.push({ startTime, timelineStart });
+				startSession: ({ startTime, timelineStart, excludeSessionId }) => {
+					calls.push({ startTime, timelineStart, excludeSessionId });
 
 					return Promise.resolve();
 				},
@@ -56,11 +56,18 @@ describe("StreamInitializer", () => {
 		);
 
 		await initializer.initialize(
-			{ sessionId: "session-2", mediaFileId: "media-1", filePath: "/media/movie.mkv", decision, startTime: 120 },
+			{
+				sessionId: "session-2",
+				mediaFileId: "media-1",
+				filePath: "/media/movie.mkv",
+				decision,
+				startTime: 120,
+				excludeSessionId: "session-old",
+			},
 			{},
 		);
 
-		expect(calls).toEqual([{ startTime: 120, timelineStart: 118 }]);
+		expect(calls).toEqual([{ startTime: 120, timelineStart: 118, excludeSessionId: "session-old" }]);
 	});
 
 	test("releases the reservation before discarding the session after a start failure", async () => {

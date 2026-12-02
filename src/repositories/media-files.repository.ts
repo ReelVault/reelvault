@@ -1,7 +1,6 @@
 import { defineRepository } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { findIngestProgress, markIngestDiscoveredEmitted, markIngestSidecarWritten } from "./media-files/ingest.writer";
 import {
-	findAuditRow,
 	findForPlaybackSession,
 	findForStreamingDiagnostics,
 	findForStreamingDuration,
@@ -32,6 +31,7 @@ import {
 	findRootsByMetadataId,
 	findSizesByIds,
 	findStatsByLibraryIdPage,
+	hasMediaFileInDirectory,
 	ping,
 	scanAllIdentities,
 	scanAllStoragePaths,
@@ -87,6 +87,7 @@ const overrides = {
 	ping,
 	findExistingIds,
 	findSizesByIds,
+	hasMediaFileInDirectory,
 	findForTechnicalRefresh,
 	findForPlaybackSession,
 	findPlaybackSessionData,
@@ -95,7 +96,6 @@ const overrides = {
 	findForSubtitleExtraction,
 	replaceTechnicalData,
 	deleteByLibraryAndPathsAndGetCleanup,
-	findAuditRow,
 	scanAuditRows,
 	getCatalogAuditRevision,
 	createWithStreams,

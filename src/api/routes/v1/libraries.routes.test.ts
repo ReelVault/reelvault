@@ -43,7 +43,7 @@ test("POST /libraries accepts a local videos library and reports its type", asyn
 		}),
 	);
 
-	expect(response.status).toBe(200);
+	expect(response.status).toBe(201);
 	const body = (await response.json()) as { type: string; name: string };
 	expect(body).toMatchObject({ name: "Home videos", type: "local_videos" });
 });
@@ -64,7 +64,7 @@ test("POST /libraries stores a scan timeout and GET /libraries/:id returns it", 
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 
 	const created = await postLibrary(root, { name: "Timed movies", scanTimeoutMinutes: 30 });
-	expect(created.status).toBe(200);
+	expect(created.status).toBe(201);
 	const { id } = (await created.json()) as { id: string };
 
 	const detail = await app.handle(new Request(`http://localhost/libraries/${id}`, { headers: { authorization: "Bearer test" } }));
@@ -78,7 +78,7 @@ test("a library created without a scan timeout reads back as null and PATCH acce
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 
 	const created = await postLibrary(root, { name: "Default movies" });
-	expect(created.status).toBe(200);
+	expect(created.status).toBe(201);
 	const { id, scanTimeoutMinutes: initial } = (await created.json()) as { id: string; scanTimeoutMinutes: number | null };
 	expect(initial).toBeNull();
 

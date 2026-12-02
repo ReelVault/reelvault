@@ -2,6 +2,7 @@ import { hash as bunHash } from "bun";
 import { Elysia, ElysiaCustomStatusResponse } from "elysia";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
+import { normalizeAcceptEncoding } from "@/utils/compression.utils";
 import { requestIdentityKey } from "@/utils/http.utils";
 import { responseStatus } from "./request-logger.middleware";
 import { serializedBodyCache } from "./serialized-body.cache";
@@ -9,6 +10,25 @@ import { serializedBodyCache } from "./serialized-body.cache";
 // Benchmark honesty escape hatch: with dedup disabled every request does its
 // own work instead of joining an identical in-flight response.
 const dedupDisabledByEnv = env.REELVAULT_BENCH_DISABLE_DEDUP === "true";
+
+/** NUL never appears in a URL or an HTTP header, so it is safe as a key separator. */
+const KEY_SEPARATOR = "\u0000";
+
+/**
+ * Headers that select a different representation, or a body-less 304, for the
+ * same URL and identity. A follower must never join a leader that negotiated
+ * another encoding or carried a validator/range the follower did not send.
+ */
+function representationKey(request: Request): string {
+	const { headers } = request;
+
+	return [
+		normalizeAcceptEncoding(headers.get("accept-encoding")),
+		headers.get("if-none-match") ?? "",
+		headers.get("range") ?? "",
+		headers.get("if-range") ?? "",
+	].join(KEY_SEPARATOR);
+}
 
 interface DedupWaiter {
 	resolve: (response: Response) => void;
@@ -146,7 +166,8 @@ function settleEntry(entry: InflightEntry): void {
  *   .get("/catalog", handler, { deduplicate: {} })
  *
  * Key = method + pathname + search + credential (authorization header, session
- * cookie, profile header, API key).
+ * cookie, profile header, API key) + representation headers (accept-encoding,
+ * if-none-match, range, if-range).
  * Only applies to GET/HEAD requests.
  * Followers clone a shared Response that is materialized lazily — a leader with
  * zero followers never stringifies the body a second time.
@@ -165,7 +186,7 @@ export const requestDedupMiddleware = new Elysia({ name: "RequestDedup" })
 				}
 
 				// GET and HEAD share a route but not a response contract — keep them apart.
-				const composed = requestIdentityKey(context.request, { includeMethod: true });
+				const composed = `${requestIdentityKey(context.request, { includeMethod: true })}${KEY_SEPARATOR}${representationKey(context.request)}`;
 				// Raw keys win the A/B benchmark at realistic lengths and make
 				// collisions impossible; oversized keys hash instead so a bounded
 				// in-flight map can't be amplified into a memory sink.

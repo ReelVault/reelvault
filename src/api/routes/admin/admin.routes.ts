@@ -10,6 +10,7 @@ import { adminLogsRoutes } from "./admin-logs.routes";
 import { adminMergeSplitRoutes } from "./admin-merge-split.routes";
 import { adminPluginRoutes } from "./admin-plugin.routes";
 import { adminProfilePoliciesRoutes } from "./admin-profile-policies.routes";
+import { adminRegistrationInvitesRoutes } from "./admin-registration-invites.routes";
 import { adminSettingsRoutes } from "./admin-settings.routes";
 import { adminSidecarsRoutes } from "./admin-sidecars.routes";
 import { adminStatusRoutes } from "./admin-status.routes";
@@ -40,5 +41,6 @@ export const adminRoutes = new Elysia({
 	.use(adminCurationRoutes)
 	.use(adminApiKeysRoutes)
 	.use(adminProfilePoliciesRoutes)
+	.use(adminRegistrationInvitesRoutes)
 	.use(adminLiveSessionsRoutes)
 	.use(adminUpdateRoutes);

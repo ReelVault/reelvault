@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { spawn } from "bun";
+import { systemResourcesService } from "@/config/system-resources.service";
 import { SessionSeeker } from "@/modules/streaming/seeking/session.seeker";
+import { workerJobRepository } from "@/repositories/worker.repository";
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { createMockPlaybackDecision } from "../../../../../tests/helpers/streaming.helper";
 import { SessionReaper } from "./session.reaper";
@@ -212,6 +214,38 @@ describe("session reaper idle ticks", () => {
 			expect(sweeps.calls).toHaveLength(1);
 		} finally {
 			sweeps.restore();
+		}
+	});
+});
+
+describe("session reaper: reservation deadline", () => {
+	test("a session that attaches a process while the reaper waits is kept", async () => {
+		const { reaper, store } = createReaper();
+		registration(store, "s1");
+		const createdAt = store.get("s1")?.createdAt ?? 0;
+
+		const scaledDeadline = stubMethod(systemResourcesService, "scaledTimeoutMs", () => 60_000);
+		const operations = Promise.withResolvers<Set<string>>();
+		const activeOperations = stubMethod(workerJobRepository, "findActiveOperations", () => operations.promise);
+		const released: string[] = [];
+
+		try {
+			reaper.runReaperTick(createdAt + 60_001, { inactivityTimeout: () => 60_000 }, (sessionId, reason, shouldRelease) => {
+				if (store.claimRelease(sessionId, shouldRelease)) released.push(`${sessionId}:${reason}`);
+
+				return Promise.resolve("released");
+			});
+
+			// The reaper is suspended on its worker-operations read; the process attaches meanwhile.
+			store.attachProcess("s1", spawn(["true"]), 0);
+			operations.resolve(new Set());
+			for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+
+			expect(store.get("s1")?.state).toBe("active");
+			expect(released).toEqual([]);
+		} finally {
+			activeOperations.restore();
+			scaledDeadline.restore();
 		}
 	});
 });

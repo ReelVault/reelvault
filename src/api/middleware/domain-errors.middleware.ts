@@ -13,6 +13,7 @@ const statusByCategory: Record<DomainErrorCategory, number> = {
 	forbidden: 403,
 	not_found: 404,
 	conflict: 409,
+	payload_too_large: 413,
 	timeout: 408,
 	too_many_requests: 429,
 	internal: 500,
@@ -139,6 +140,14 @@ export const domainErrorsMiddleware = new Elysia({ name: "DomainErrors" }).onErr
 	// The body stays JSON-serialisable for existing clients; only the media type
 	// declares the RFC 9457 semantics of the added members.
 	set.headers["content-type"] = "application/problem+json";
+
+	// A disconnected client gets an answer, not a server-failure log: the route
+	// was cancelled, so whatever error surfaced is not evidence of a bug.
+	if (request.signal.aborted) {
+		set.status = 499;
+
+		return errorResponse({ status: 499, code: "client.closed_request", requestId, instance, request, set });
+	}
 
 	if (error instanceof DomainError) {
 		const status = statusByCategory[error.category];

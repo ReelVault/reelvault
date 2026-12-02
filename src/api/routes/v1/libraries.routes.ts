@@ -22,7 +22,7 @@ import { commonModel, FieldsSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/
 import { LibraryScanProgressWithCountersResponseSchema } from "@/api/schemas/library-scan.schema";
 import { LibraryIdParams, LibraryPathParams } from "@/api/schemas/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
-import { IMAGE_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
+import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
 import { sidecarAssetsService } from "@/modules/metadata-sidecars/sidecar-assets.service";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { librariesService } from "@/services/libraries/libraries.service";
@@ -70,15 +70,20 @@ export const librariesRoutes = new Elysia({
 			description: "Retrieve a paginated list of all media libraries defined in the system.",
 		},
 	})
-	.post("/", async ({ body, query, user, request }) => await librariesService.create(body, query, actorContext({ user, request })), {
-		adminOnly: true,
-		body: "libraries.create.body",
-		query: "fields.schema",
-		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 201: "library.schema" },
-		detail: {
-			description: "Add a new media library with specified paths and content type.",
+	.post(
+		"/",
+		async ({ body, query, user, request, status }) =>
+			status(201, await librariesService.create(body, query, actorContext({ user, request }))),
+		{
+			adminOnly: true,
+			body: "libraries.create.body",
+			query: "fields.schema",
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 201: "library.schema" },
+			detail: {
+				description: "Add a new media library with specified paths and content type.",
+			},
 		},
-	})
+	)
 	.get(
 		"/:libraryId",
 		async ({ params, query, user, profile }) =>
@@ -168,7 +173,7 @@ export const librariesRoutes = new Elysia({
 			body: t.Object({
 				// The live `images.maxUploadBytes` setting is enforced in the service;
 				// this only caps the HTTP body.
-				file: t.File({ type: "image/*", maxSize: IMAGE_UPLOAD_MAX_SIZE }),
+				file: t.File({ type: "image/*", maxSize: MAX_REQUEST_BODY_BYTES }),
 			}),
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: LibraryImageResponseSchema },
 			detail: {

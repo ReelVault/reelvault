@@ -1,26 +1,12 @@
 import { serverConfig } from "@/config/server/server.config";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { workerSchedulesRepository } from "@/repositories/worker-schedules.repository";
-import {
-	catalogChangedSinceAudit,
-	isAuditSuspect,
-	type MediaAuditRunResult,
-	runMediaFileAudit,
-} from "@/services/media/media-files/media-file-audit.utils";
-import { DomainError, withDomainError } from "@/utils/domain.errors";
+import { catalogChangedSinceAudit, type MediaAuditRunResult, runMediaFileAudit } from "@/services/media/media-files/media-file-audit.utils";
+import { withDomainError } from "@/utils/domain.errors";
 import type { ApplicationContext } from "@/utils/task-context.types";
 import { toApplicationContext } from "@/workers/utils/task-context.mapper";
 import { defineWorkerEnqueue } from "@/workers/utils/worker-enqueue.utils";
 import { createWorkerDefinition, type WorkerEnqueueOptions } from "@/workers/worker.types";
-
-export interface MediaFileAuditData {
-	mediaFileId: string;
-}
-
-export interface MediaFileAuditResult {
-	mediaFileId: string;
-	suspect: boolean;
-}
 
 export interface MediaMatchAuditScanData {
 	/** A manual/category run audits once more even when the catalog is unchanged. */
@@ -38,12 +24,6 @@ export interface MediaMatchAuditScanResult {
 }
 
 // ─── Worker Definitions ───────────────────────────────────────────────────────
-
-export const mediaFileAuditWorker = createWorkerDefinition<MediaFileAuditData>(
-	"media-match-audit",
-	() => serverConfig.workers.definitions.mediaMatchAudit,
-	async (context) => await auditMediaFileTask({ mediaFileId: context.data.mediaFileId }, toApplicationContext(context)),
-);
 
 /**
  * Full-catalog audit entry point. A scheduled run (weekly or a missed deadline
@@ -91,32 +71,6 @@ export function enqueueMediaFileAuditReport(
 }
 
 // ─── Task Functions ───────────────────────────────────────────────────────────
-
-export function auditMediaFileTask(data: MediaFileAuditData, context: ApplicationContext = {}): Promise<MediaFileAuditResult> {
-	return withDomainError(
-		`Media file audit failed: ${data.mediaFileId}`,
-		async () => {
-			context.signal?.throwIfAborted();
-			if (!data.mediaFileId)
-				throw new DomainError("internal", "Media file audit task requires a mediaFileId", { code: "workers.media_file_audit_id_missing" });
-
-			const suspect = await isAuditSuspect(data.mediaFileId);
-
-			return { mediaFileId: data.mediaFileId, suspect };
-		},
-		"media.audit_failed",
-	);
-}
-
-// ─── Enqueue Functions ────────────────────────────────────────────────────────
-
-const mediaFileAuditEnqueue = defineWorkerEnqueue<MediaFileAuditData>(mediaFileAuditWorker.id, (data) => ({
-	dedupeKey: `media-match-audit:${data.mediaFileId}`,
-	reference: { type: "media-file", id: data.mediaFileId },
-}));
-
-/** Targeted, single-file audit path — kept for per-file jobs and manual rechecks. */
-export const enqueueMediaFileAudit = mediaFileAuditEnqueue.enqueue;
 
 export function scanMediaMatchAuditTask(
 	data: MediaMatchAuditScanData = {},

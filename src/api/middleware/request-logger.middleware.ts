@@ -1,5 +1,6 @@
-import { Elysia, ElysiaCustomStatusResponse } from "elysia";
-import { getNormalizedPathname, getResponseStatus } from "@/utils/http.utils";
+import { Elysia } from "elysia";
+import { unwrapRouteResponse } from "@/api/utils/http-response.utils";
+import { getNormalizedPathname } from "@/utils/http.utils";
 import { createLogger, isInfoLevelEnabled, logAccessRecord } from "@/utils/logger.utils";
 
 const logger = createLogger("RequestLogger");
@@ -22,13 +23,7 @@ interface LogContext {
  * context only after the hook runs, so its code is read from the result itself. Anything else takes the context status.
  */
 export function responseStatus(responseValue: unknown, set: { status?: number | string }): number {
-	if (responseValue instanceof Response) return responseValue.status;
-	if (responseValue instanceof ElysiaCustomStatusResponse) {
-		const code: unknown = responseValue.code;
-		if (typeof code === "number") return code;
-	}
-
-	return getResponseStatus(set);
+	return unwrapRouteResponse(responseValue, set).status;
 }
 
 function extractLogMeta(context: LogContext & Partial<AuthContext>, extra?: Record<string, unknown>): Record<string, unknown> {

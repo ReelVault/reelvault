@@ -16,11 +16,25 @@ function assertSafeSegment(segment: string): void {
 	}
 }
 
+/** A segment is obsolete when it predates the first one the running process writes. */
+function isObsoleteSegment(
+	segmentInfo: { startTime: number; index: number },
+	sessionStartTime: number | undefined,
+	firstSegmentIndex: number | undefined,
+): boolean {
+	if (firstSegmentIndex !== undefined) return segmentInfo.index < firstSegmentIndex;
+
+	// Before the process attached the start number is unknown: fall back to the
+	// segment's nominal start against the session start.
+	return sessionStartTime !== undefined && segmentInfo.startTime < sessionStartTime;
+}
+
 export interface SegmentServiceRuntime {
 	keepAlive(sessionId: string): void;
 	beginSegment(sessionId: string): void;
 	endSegment(sessionId: string): void;
 	getSessionStartTime(sessionId: string): number | undefined;
+	getFirstSegmentIndex(sessionId: string): number | undefined;
 	getSegmentInfo(segment: string): { startTime: number; index: number } | null;
 	getFilePath(sessionId: string, segment: string): string;
 	isSessionSeeking(sessionId: string): boolean;
@@ -76,7 +90,7 @@ export class SegmentService {
 			const sessionStartTime = runtime.getSessionStartTime(sessionId);
 			const segmentInfo = segment === INIT_SEGMENT_FILE_NAME ? null : runtime.getSegmentInfo(segment);
 
-			if (segmentInfo && sessionStartTime !== undefined && segmentInfo.startTime < sessionStartTime) {
+			if (segmentInfo && isObsoleteSegment(segmentInfo, sessionStartTime, runtime.getFirstSegmentIndex(sessionId))) {
 				throw new DomainError("not_found", `Obsolete segment requested: ${segment}`, { code: "stream.segment_obsolete" });
 			}
 

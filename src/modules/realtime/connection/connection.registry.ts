@@ -91,6 +91,14 @@ export class ConnectionRegistry {
 		return this.sessionSubscriptions.get(connectionId)?.has(playbackSessionId) ?? false;
 	}
 
+	/** Playback sessions this connection subscribed to — replay must honor them like live fan-out. */
+	getPlaybackSessionIds(connectionId: string): readonly string[] {
+		const subscriptions = this.sessionSubscriptions.get(connectionId);
+		if (!subscriptions) return [];
+
+		return [...subscriptions];
+	}
+
 	findConnectionsByUser(userId: string): ClientConnection[] {
 		return this.collect(this.clientsByUser.get(userId));
 	}

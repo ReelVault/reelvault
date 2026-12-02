@@ -2,6 +2,7 @@ import { dirname, join, resolve } from "node:path";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import type { PersistedImageInput } from "@/repositories/images.repository";
+import { KeyedMutex } from "@/utils/concurrency.utils";
 import { createHash } from "@/utils/crypto.utils";
 import { createDirectory, listDirectoryEntries } from "@/utils/directory.utils";
 import { getFileStats, writeFileIfChanged } from "@/utils/file.utils";
@@ -115,21 +116,30 @@ export async function readImageManifest(root: string, ownerStableKey: string): P
 	return await readImageManifestAt(resolveImageManifestPath(root, ownerStableKey));
 }
 
+/**
+ * Artwork for one owner (poster, backdrop, logo) is stored in parallel, and the
+ * manifest update below is a read-merge-write. Serialise it per manifest path so
+ * no writer merges against a snapshot that misses another writer's entry.
+ */
+const manifestWrites = new KeyedMutex();
+
 /** Replaces the previous entry for the same image type and keeps the newest 200 entries. */
 export async function writeImageManifest(root: string, manifest: ImageManifest): Promise<void> {
 	const manifestPath = resolveImageManifestPath(root, manifest.ownerStableKey);
-	const previous = await readImageManifestAt(manifestPath);
-	const entries = previous?.ownerStableKey === manifest.ownerStableKey ? [...previous.entries] : [];
+	await manifestWrites.runExclusive(manifestPath, async () => {
+		const previous = await readImageManifestAt(manifestPath);
+		const entries = previous?.ownerStableKey === manifest.ownerStableKey ? [...previous.entries] : [];
 
-	for (const entry of manifest.entries) {
-		const index = entries.findIndex((candidate) => candidate.imageType === entry.imageType);
-		if (index !== -1) entries.splice(index, 1);
-		entries.push(entry);
-	}
+		for (const entry of manifest.entries) {
+			const index = entries.findIndex((candidate) => candidate.imageType === entry.imageType);
+			if (index !== -1) entries.splice(index, 1);
+			entries.push(entry);
+		}
 
-	// awaits: sequential — the directory must exist before the manifest is written
-	await createDirectory(dirname(manifestPath));
-	await writeFileIfChanged(manifestPath, serializeImageManifest({ ...manifest, entries: entries.slice(-MAX_IMAGE_MANIFEST_ENTRIES) }));
+		// awaits: sequential — the directory must exist before the manifest is written
+		await createDirectory(dirname(manifestPath));
+		await writeFileIfChanged(manifestPath, serializeImageManifest({ ...manifest, entries: entries.slice(-MAX_IMAGE_MANIFEST_ENTRIES) }));
+	});
 }
 
 /** Called after an artwork reaches its stable path; records everything adoption needs to recreate the row. */

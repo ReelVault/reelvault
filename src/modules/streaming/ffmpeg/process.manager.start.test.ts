@@ -135,6 +135,23 @@ describe("ProcessManager.startSession", () => {
 		expect(store.attachedCount()).toBe(1);
 	});
 
+	test("records the segment number the muxer starts from, not the timeline start", async () => {
+		const { manager, store } = createManager();
+		const session = registerSession(store, "s1");
+
+		await manager.startSession({
+			sessionId: "s1",
+			session,
+			inputPath: "/media/s1.mkv",
+			decision: decision(),
+			startTime: 340.2,
+			timelineStart: 336,
+		});
+
+		expect(store.getFirstSegmentIndex("s1")).toBe(85);
+		expect(session.startTime).toBe(336);
+	});
+
 	test("a restart bypasses the full-session limit", async () => {
 		const { manager, store } = createManager();
 		const occupied = registerSession(store, "occupied");
@@ -154,6 +171,31 @@ describe("ProcessManager.startSession", () => {
 		expect(occupied.process).toBe(fakeProcess);
 	});
 
+	test("stops the previous process before starting a replacement", async () => {
+		const { manager, store } = createManager();
+		const previous = spawn(["sleep", "30"]);
+		const session = registerSession(store, "s1");
+		store.attachProcess("s1", previous, 0);
+
+		try {
+			await manager.startSession({
+				sessionId: "s1",
+				session,
+				inputPath: "/media/s1.mkv",
+				decision: decision(),
+				startTime: 0,
+				timelineStart: 0,
+			});
+		} finally {
+			previous.kill();
+		}
+
+		expect(processCalls.killed).toContain(previous);
+		expect(session.process).toBe(fakeProcess);
+	});
+});
+
+describe("ProcessManager.startSession capacity", () => {
 	test("reports the active count and retry delay when the server limit is reached", async () => {
 		const { manager, store } = createManager();
 		registerSession(store, "occupied");
@@ -178,27 +220,24 @@ describe("ProcessManager.startSession", () => {
 		});
 	});
 
-	test("stops the previous process before starting a replacement", async () => {
+	test("a switch replacement starts at the server cap while the replaced session is attached", async () => {
 		const { manager, store } = createManager();
-		const previous = spawn(["sleep", "30"]);
-		const session = registerSession(store, "s1");
-		store.attachProcess("s1", previous, 0);
+		registerSession(store, "old");
+		store.attachProcess("old", fakeProcess, 0);
+		const replacement = registerSession(store, "replacement");
 
-		try {
-			await manager.startSession({
-				sessionId: "s1",
-				session,
-				inputPath: "/media/s1.mkv",
-				decision: decision(),
-				startTime: 0,
-				timelineStart: 0,
-			});
-		} finally {
-			previous.kill();
-		}
+		await manager.startSession({
+			sessionId: "replacement",
+			session: replacement,
+			inputPath: "/media/replacement.mkv",
+			decision: decision(),
+			startTime: 0,
+			timelineStart: 0,
+			excludeSessionId: "old",
+		});
 
-		expect(processCalls.killed).toContain(previous);
-		expect(session.process).toBe(fakeProcess);
+		expect(replacement.process).toBe(fakeProcess);
+		expect(store.get("old")?.process).toBe(fakeProcess);
 	});
 });
 

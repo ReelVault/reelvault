@@ -10,7 +10,7 @@ import type { SidecarSnapshotDocument } from "@/modules/metadata-sidecars/sideca
 import { removeTree } from "@/utils/directory.utils";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { DatabaseSidecarSnapshotResolver } from "../sidecar-snapshot.resolver";
+import { databaseSidecarSnapshotResolver } from "../sidecar-snapshot.resolver";
 import { RegistrySidecarMetadataWriter } from "./metadata-saver.writer";
 
 const db = useTestDatabase();
@@ -33,7 +33,7 @@ function createWriter(flavors: Array<"reelvault" | "kodi"> = ["reelvault"]): Reg
 
 	if (flavors.includes("kodi")) registry.register(new KodiFormatAdapter());
 
-	return new RegistrySidecarMetadataWriter(registry, new DatabaseSidecarSnapshotResolver());
+	return new RegistrySidecarMetadataWriter(registry, databaseSidecarSnapshotResolver);
 }
 
 describe("RegistrySidecarMetadataWriter", () => {
@@ -151,7 +151,7 @@ describe("RegistrySidecarMetadataWriter", () => {
 		const directory = await mkdtemp(join(tmpdir(), "reelvault-saver-"));
 		try {
 			await insertMovieMediaFile(db.client(), join(directory, "Movie.mkv"), "metadata-1");
-			const writer = new RegistrySidecarMetadataWriter(new InMemorySidecarFormatRegistry(), new DatabaseSidecarSnapshotResolver());
+			const writer = new RegistrySidecarMetadataWriter(new InMemorySidecarFormatRegistry(), databaseSidecarSnapshotResolver);
 
 			await expect(writer.saveMovie({ metadataId: "metadata-1", movieDirectory: directory })).rejects.toMatchObject({
 				category: "internal",

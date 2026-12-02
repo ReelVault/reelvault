@@ -81,6 +81,23 @@ function memoKey(acceptEncoding: string, sizeClass: SizeClass): string {
 	return `${sizeClass}:${acceptEncoding}`;
 }
 
+/**
+ * The canonical spelling of an Accept-Encoding header: HTTP tokens are
+ * case-insensitive and optional whitespace does not change the offer. Request
+ * keys include it, so two spellings of the same offer must not disagree.
+ */
+export function normalizeAcceptEncoding(acceptEncoding: string | null): string {
+	if (!acceptEncoding) return "";
+
+	const tokens: string[] = [];
+	for (const part of acceptEncoding.split(",")) {
+		const token = part.trim().toLowerCase();
+		if (token) tokens.push(token);
+	}
+
+	return tokens.join(",");
+}
+
 export function negotiateEncoding(acceptEncoding: string, contentLength?: number): CompressionEncoding | null {
 	if (!acceptEncoding) return null;
 
@@ -103,13 +120,7 @@ function parseAcceptEncoding(acceptEncoding: string, preferGzip: boolean): Compr
 	// Fast path for the common single-token header (no list, no q-values) —
 	// avoids the Set + split allocation. Anything with `,`/`;` uses the parser.
 	if (!(acceptEncoding.includes(",") || acceptEncoding.includes(";"))) {
-		const token = acceptEncoding.trim().toLowerCase();
-		if (token === "br") return "br";
-		if (token === "gzip") return "gzip";
-		if (token === "deflate") return "deflate";
-		if (token === "zstd") return "zstd";
-
-		return null;
+		return parseSingleToken(acceptEncoding.trim().toLowerCase(), preferGzip);
 	}
 
 	const accepted = parseAcceptedTokens(acceptEncoding);
@@ -125,9 +136,30 @@ function parseAcceptEncoding(acceptEncoding: string, preferGzip: boolean): Compr
 	return null;
 }
 
-/** Tokens with `q=0` are explicitly refused — substring matching used to pick an encoding the client disabled. */
+function parseSingleToken(token: string, preferGzip: boolean): CompressionEncoding | null {
+	if (token === "br") return "br";
+	if (token === "gzip") return "gzip";
+	if (token === "deflate") return "deflate";
+	if (token === "zstd") return "zstd";
+	// A wildcard-only client accepts every coding: give it the same best
+	// choice the list parser would pick for this body size.
+	if (token === "*") return preferGzip ? "gzip" : "zstd";
+
+	return null;
+}
+
+/** Encodings the server can produce; a wildcard covers every one not explicitly refused. */
+const SUPPORTED_ENCODINGS: readonly CompressionEncoding[] = ["br", "gzip", "deflate", "zstd"];
+
+/**
+ * Tokens with `q=0` are explicitly refused — substring matching used to pick an
+ * encoding the client disabled. A wildcard applies only to codings the header
+ * does not name, so `gzip;q=0, *` accepts br/zstd/deflate but never gzip.
+ */
 function parseAcceptedTokens(acceptEncoding: string): Set<string> {
-	const accepted = new Set<string>();
+	const explicit = new Map<string, boolean>();
+	let wildcardAccepted = false;
+
 	for (const part of acceptEncoding.split(",")) {
 		const [tokenPart, ...params] = part.trim().toLowerCase().split(";");
 		const token = tokenPart?.trim() ?? "";
@@ -135,7 +167,16 @@ function parseAcceptedTokens(acceptEncoding: string): Set<string> {
 
 		const qParam = params.find((param) => param.trim().startsWith("q="));
 		const quality = qParam ? Number.parseFloat(qParam.slice(qParam.indexOf("=") + 1)) : 1;
-		if (Number.isFinite(quality) && quality > 0) accepted.add(token);
+		const accepted = Number.isFinite(quality) && quality > 0;
+
+		if (token === "*") wildcardAccepted = accepted;
+		else explicit.set(token, accepted);
+	}
+
+	const accepted = new Set<string>();
+	for (const encoding of SUPPORTED_ENCODINGS) {
+		const explicitState = explicit.get(encoding);
+		if (explicitState === true || (explicitState === undefined && wildcardAccepted)) accepted.add(encoding);
 	}
 
 	return accepted;

@@ -278,6 +278,52 @@ describe("external subtitle files", () => {
 	});
 });
 
+describe("external subtitle encodings", () => {
+	let workDir = "";
+	let subtitlesRoot = "";
+	let movieFolder = "";
+
+	beforeEach(async () => {
+		({ workDir, subtitlesRoot, movieFolder } = await createExternalFixture());
+	});
+
+	afterEach(async () => {
+		await removeTree(workDir);
+	});
+
+	const srtText = "1\n00:00:01,000 --> 00:00:02,000\nCześć\n";
+
+	test.each([
+		["UTF-8", Buffer.from(srtText, "utf8"), srtText],
+		["UTF-16LE with a BOM", Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(srtText, "utf16le")]), srtText],
+		["UTF-16LE without a BOM", Buffer.from(srtText, "utf16le"), srtText],
+		[
+			"Windows-1252",
+			Buffer.concat([Buffer.from("1\n00:00:01,000 --> 00:00:02,000\nCaf", "ascii"), Buffer.from([0xe9, 0x20, 0x80, 0x0a])]),
+			"1\n00:00:01,000 --> 00:00:02,000\nCafé €\n",
+		],
+	])("serves a %s SRT as UTF-8", async (_encoding, bytes, expected) => {
+		const filePath = join(subtitlesRoot, "encoded.srt");
+		await writeFile(filePath, bytes);
+		const resolver = new SubtitleContentResolver({
+			readExternalContent: (info) => readExternalSubtitle(info, subtitlesRoot),
+			extractEmbeddedContent: () => Promise.resolve(null),
+		});
+
+		const content = await resolver.resolve("sub-encoded", {
+			type: "external",
+			mediaFileId: "file-1",
+			streamIndex: null,
+			format: "srt",
+			filePath,
+			mediaFilePath: join(movieFolder, "movie.mkv"),
+		});
+
+		expect(content.contentType).toBe("text/plain; charset=utf-8");
+		expect(await content.file.text()).toBe(expected);
+	});
+});
+
 describe("external subtitle content validation", () => {
 	let workDir = "";
 	let subtitlesRoot = "";

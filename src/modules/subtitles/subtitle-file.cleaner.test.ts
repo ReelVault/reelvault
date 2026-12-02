@@ -63,4 +63,24 @@ describe("SubtitleFileCleaner", () => {
 
 		expect(deletedPaths).toEqual(["/data/subtitles/sub-6.vtt"]);
 	});
+
+	test("deleteExtractedVtt removes the legacy, path-keyed and sidecar renditions of the video", async () => {
+		const { cleaner, deletedPaths } = createCleaner();
+
+		await cleaner.deleteExtractedVtt("sub-7", "/media/Movies/movie.mkv");
+
+		expect(deletedPaths).toEqual([
+			"/data/subtitles/sub-7.vtt",
+			"/data/subtitles/by-path/bf/bf6f1a2faebc629f714a91b7177ce4d848ef66bc03affd5ed7d06402c55b1d28/sub-7.vtt",
+			"/media/Movies/.reelvault-subtitles/sub-7.vtt",
+		]);
+	});
+
+	test("refuses a subtitle id that would leave the subtitles root", async () => {
+		const { cleaner, deletedPaths } = createCleaner();
+
+		await cleaner.deleteExtractedVtt("../../etc/passwd");
+
+		expect(deletedPaths).toEqual([]);
+	});
 });

@@ -196,18 +196,22 @@ export class ProfilePreferencesRepository {
 		metadataId: string;
 		pinned: boolean;
 	}): Promise<void> {
-		const current = await this.getContinueWatchingPins({ profileId });
-		const updated = pinned ? unique([...current, metadataId]) : current.filter((id) => id !== metadataId);
+		await this.writeOverrides(profileId, async (tx) => {
+			const raw = await this.listByProfileId({ profileId, tx });
+			const current = continueWatchingPinsCodec.parse(raw[CONTINUE_WATCHING_PINS_KEY] ?? "") ?? [];
+			const updated = pinned ? unique([...current, metadataId]) : current.filter((id) => id !== metadataId);
 
-		if (updated.length === 0) {
-			await this.deleteMany({ profileId, keys: [CONTINUE_WATCHING_PINS_KEY] });
+			if (updated.length === 0) {
+				await this.deleteMany({ profileId, keys: [CONTINUE_WATCHING_PINS_KEY], tx });
 
-			return;
-		}
+				return;
+			}
 
-		await this.setMany({
-			profileId,
-			entries: [{ key: CONTINUE_WATCHING_PINS_KEY, value: continueWatchingPinsCodec.serialize(updated) }],
+			await this.setMany({
+				profileId,
+				entries: [{ key: CONTINUE_WATCHING_PINS_KEY, value: continueWatchingPinsCodec.serialize(updated) }],
+				tx,
+			});
 		});
 	}
 
@@ -228,16 +232,18 @@ export class ProfilePreferencesRepository {
 		metadataId: string;
 		policy: SpecialsPolicy;
 	}): Promise<Record<string, SpecialsPolicy>> {
-		const stored = await this.getSeriesSpecialsPolicies({ profileId });
-		const policies: Record<string, SpecialsPolicy> = {};
-		for (const [id, value] of Object.entries(stored)) {
-			if (id !== metadataId) policies[id] = value;
-		}
-		if (policy !== DEFAULT_SPECIALS_POLICY) policies[metadataId] = policy;
+		return await this.writeOverrides(profileId, async (tx) => {
+			const raw = await this.listByProfileId({ profileId, tx });
+			const policies: Record<string, SpecialsPolicy> = {};
+			for (const [id, value] of Object.entries(parseSeriesSpecialsPolicies(raw[SERIES_SPECIALS_POLICIES_KEY]))) {
+				if (id !== metadataId) policies[id] = value;
+			}
+			if (policy !== DEFAULT_SPECIALS_POLICY) policies[metadataId] = policy;
 
-		await this.writeJsonObject(profileId, SERIES_SPECIALS_POLICIES_KEY, policies);
+			await this.writeJsonObject({ profileId, key: SERIES_SPECIALS_POLICIES_KEY, value: policies, tx });
 
-		return policies;
+			return policies;
+		});
 	}
 
 	/** Effective episode ordering of every series this profile has configured explicitly. */
@@ -257,18 +263,20 @@ export class ProfilePreferencesRepository {
 		metadataId: string;
 		ordering: EpisodeOrdering;
 	}): Promise<Record<string, EpisodeOrdering>> {
-		const stored = await this.getSeriesEpisodeOrders({ profileId });
-		const orders: Record<string, EpisodeOrdering> = {};
-		for (const [id, value] of Object.entries(stored)) {
-			if (id !== metadataId) orders[id] = value;
-		}
+		return await this.writeOverrides(profileId, async (tx) => {
+			const raw = await this.listByProfileId({ profileId, tx });
+			const orders: Record<string, EpisodeOrdering> = {};
+			for (const [id, value] of Object.entries(parseSeriesEpisodeOrders(raw[SERIES_EPISODE_ORDERS_KEY]))) {
+				if (id !== metadataId) orders[id] = value;
+			}
 
-		const effective = normalizeEpisodeOrdering(ordering);
-		if (effective.mode !== DEFAULT_EPISODE_ORDER_MODE || effective.episodeIds.length > 0) orders[metadataId] = effective;
+			const effective = normalizeEpisodeOrdering(ordering);
+			if (effective.mode !== DEFAULT_EPISODE_ORDER_MODE || effective.episodeIds.length > 0) orders[metadataId] = effective;
 
-		await this.writeJsonObject(profileId, SERIES_EPISODE_ORDERS_KEY, orders);
+			await this.writeJsonObject({ profileId, key: SERIES_EPISODE_ORDERS_KEY, value: orders, tx });
 
-		return orders;
+			return orders;
+		});
 	}
 
 	/** Effective Next Up rules of this profile; the stored JSON is validated field by field. */
@@ -292,15 +300,17 @@ export class ProfilePreferencesRepository {
 	/** Replaces the whole rule set; an all-default set prunes the stored override. */
 	async setNextUpRules({ profileId, rules }: { profileId: string; rules: NextUpRules }): Promise<NextUpRules> {
 		const effective = normalizeNextUpRules(rules);
-		if (
-			effective.rejectedSeriesIds.length === 0 &&
-			effective.rewatchSeriesIds.length === 0 &&
-			effective.maxAgeDays === DEFAULT_NEXT_UP_RULES.maxAgeDays
-		) {
-			await this.deleteMany({ profileId, keys: [NEXT_UP_RULES_KEY] });
-		} else {
-			await this.setMany({ profileId, entries: [{ key: NEXT_UP_RULES_KEY, value: JSON.stringify(effective) }] });
-		}
+		await this.writeOverrides(profileId, async (tx) => {
+			if (
+				effective.rejectedSeriesIds.length === 0 &&
+				effective.rewatchSeriesIds.length === 0 &&
+				effective.maxAgeDays === DEFAULT_NEXT_UP_RULES.maxAgeDays
+			) {
+				await this.deleteMany({ profileId, keys: [NEXT_UP_RULES_KEY], tx });
+			} else {
+				await this.setMany({ profileId, entries: [{ key: NEXT_UP_RULES_KEY, value: JSON.stringify(effective) }], tx });
+			}
+		});
 
 		return effective;
 	}
@@ -327,30 +337,59 @@ export class ProfilePreferencesRepository {
 		id: string;
 		delayMs: number | null;
 	}): Promise<SubtitleDelayOverrides> {
-		const delays = await this.getSubtitleDelays({ profileId });
-		const current = scope === "file" ? delays.files : delays.series;
-		const updated: Record<string, number> = {};
-		for (const [savedId, savedDelay] of Object.entries(current)) {
-			if (savedId !== id) updated[savedId] = savedDelay;
-		}
-		if (delayMs !== null) updated[id] = delayMs;
+		return await this.writeOverrides(profileId, async (tx) => {
+			const raw = await this.listByProfileId({ profileId, tx });
+			const delays: SubtitleDelayOverrides = {
+				files: parseSubtitleDelays(raw[MEDIA_SUBTITLE_DELAYS_KEY]),
+				series: parseSubtitleDelays(raw[SERIES_SUBTITLE_DELAYS_KEY]),
+			};
+			const current = scope === "file" ? delays.files : delays.series;
+			const updated: Record<string, number> = {};
+			for (const [savedId, savedDelay] of Object.entries(current)) {
+				if (savedId !== id) updated[savedId] = savedDelay;
+			}
+			if (delayMs !== null) updated[id] = delayMs;
 
-		const key = scope === "file" ? MEDIA_SUBTITLE_DELAYS_KEY : SERIES_SUBTITLE_DELAYS_KEY;
-		await this.writeJsonObject(profileId, key, updated);
-		if (scope === "file") delays.files = updated;
-		else delays.series = updated;
+			const key = scope === "file" ? MEDIA_SUBTITLE_DELAYS_KEY : SERIES_SUBTITLE_DELAYS_KEY;
+			await this.writeJsonObject({ profileId, key, value: updated, tx });
+			if (scope === "file") delays.files = updated;
+			else delays.series = updated;
 
-		return delays;
+			return delays;
+		});
 	}
 
-	private async writeJsonObject(profileId: string, key: string, value: Record<string, unknown>): Promise<void> {
+	/**
+	 * Runs one read-modify-write of the override JSON in an immediate
+	 * transaction. Reading through `tx` is what keeps two concurrent writers from
+	 * building their maps from the same stored value; the cache is dropped only
+	 * after the transaction commits.
+	 */
+	private async writeOverrides<T>(profileId: string, work: (tx: DatabaseTransaction) => Promise<T>): Promise<T> {
+		const result = await databaseFactory.transaction(work, { immediate: true });
+		this.cache.delete(profileId);
+
+		return result;
+	}
+
+	private async writeJsonObject({
+		profileId,
+		key,
+		value,
+		tx,
+	}: {
+		profileId: string;
+		key: string;
+		value: Record<string, unknown>;
+		tx: DatabaseTransaction;
+	}): Promise<void> {
 		if (Object.keys(value).length === 0) {
-			await this.deleteMany({ profileId, keys: [key] });
+			await this.deleteMany({ profileId, keys: [key], tx });
 
 			return;
 		}
 
-		await this.setMany({ profileId, entries: [{ key, value: JSON.stringify(value) }] });
+		await this.setMany({ profileId, entries: [{ key, value: JSON.stringify(value) }], tx });
 	}
 
 	/**

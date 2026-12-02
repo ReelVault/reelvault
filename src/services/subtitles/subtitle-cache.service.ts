@@ -13,7 +13,7 @@ import {
 import { resolveSubtitleStorageMode } from "@/services/subtitles/subtitle-storage.service";
 import { createDirectory } from "@/utils/directory.utils";
 import { fileExists, getFileStats, writeFileIfChanged } from "@/utils/file.utils";
-import { normalizePath } from "@/utils/path.utils";
+import { isSubpath, normalizePath, resolveConfinedRealPath } from "@/utils/path.utils";
 import { suppressWatcherPath } from "@/utils/watcher-write-suppression.utils";
 
 interface AdoptionParams {
@@ -56,7 +56,9 @@ export async function adoptCachedSubtitleVtt(params: AdoptionParams): Promise<st
 		const rendition = manifest.renditions.find((item) => item.streamIndex === params.streamIndex);
 		if (!rendition) continue;
 		const cachedPath = join(directory, rendition.fileName);
-		if (!(await fileExists(cachedPath))) continue;
+		if (!isSubpath(cachedPath, directory)) continue;
+		const realCachedPath = await resolveConfinedRealPath(cachedPath, [directory]);
+		if (realCachedPath.status !== "confined") continue;
 
 		const destination = subtitleVttPathFor(mode, params.mediaFilePath, params.subtitleId);
 		if (await fileExists(destination)) return destination;
@@ -65,7 +67,7 @@ export async function adoptCachedSubtitleVtt(params: AdoptionParams): Promise<st
 			suppressWatcherPath(cachedPath);
 			suppressWatcherPath(destination);
 		}
-		await copyFile(cachedPath, destination);
+		await copyFile(realCachedPath.path, destination);
 		return destination;
 	}
 

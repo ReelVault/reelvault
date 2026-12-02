@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, stat, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import sharp from "sharp";
 import { IMAGE_MANIFEST_GRACE_MS } from "@/config/definitions/images.definitions";
 import { serverConfig } from "@/config/server/server.config";
@@ -9,6 +9,7 @@ import { MINUTE } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { sourceVersionCache } from "@/modules/images/cache/source-version.cache";
 import { imageMaintenanceService } from "@/modules/images/image-maintenance.service";
+import { clearImageVariantCache, getCachedImageVariant, rememberImageVariant } from "@/modules/images/image-variant.cache";
 import { writeImageManifest } from "@/services/images/image-manifest.utils";
 import { createDirectory, removeTree } from "@/utils/directory.utils";
 import { fileExists, writeFile } from "@/utils/file.utils";
@@ -44,6 +45,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+	clearImageVariantCache();
 	serverConfig.paths.images = originalImagesPath;
 	await removeTree(testImagesDir);
 });
@@ -140,6 +142,18 @@ describe("ImageMaintenanceService purge", () => {
 		expect(result.manifestCandidates).toEqual([]);
 		expect(result.orphanCandidates).toEqual([protectedPath]);
 		expect(await fileExists(protectedPath)).toBe(false);
+	});
+
+	test("purgeOrphanedImages drops the descriptor of an orphaned cache file", async () => {
+		const cachePath = join(testImagesDir, ".cache", "img-orphan_384_0_60_v1.webp");
+		await writeFile(cachePath, new Uint8Array([1, 2, 3]));
+		rememberImageVariant(basename(cachePath), cachePath, "image/webp");
+
+		const result = await imageMaintenanceService.purgeOrphanedImages({ minAgeMs: 0 });
+
+		expect(result.deletedCount).toBe(1);
+		expect(await fileExists(cachePath)).toBe(false);
+		expect(getCachedImageVariant(basename(cachePath))).toBeUndefined();
 	});
 });
 

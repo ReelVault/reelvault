@@ -7,7 +7,7 @@ import { removeTree } from "@/utils/directory.utils";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { metadataSidecarsService } from "./metadata-sidecars.service";
-import { DatabaseSidecarSnapshotResolver } from "./sidecar-snapshot.resolver";
+import { databaseSidecarSnapshotResolver } from "./sidecar-snapshot.resolver";
 
 const db = useTestDatabase();
 
@@ -31,7 +31,7 @@ describe("metadataSidecarsService", () => {
 		const directory = await mkdtemp(join(tmpdir(), "reelvault-service-writer-"));
 		try {
 			await insertMovieMediaFile(db.client(), join(directory, "Movie.mkv"), "metadata-1");
-			const writer = metadataSidecarsService.createSidecarWriter(new DatabaseSidecarSnapshotResolver());
+			const writer = metadataSidecarsService.createSidecarWriter(databaseSidecarSnapshotResolver);
 
 			const result = await writer.saveMovie({ metadataId: "metadata-1", movieDirectory: directory });
 
@@ -50,7 +50,7 @@ describe("metadataSidecarsService", () => {
 		const directory = await mkdtemp(join(tmpdir(), "reelvault-service-writer-"));
 		try {
 			await insertMovieMediaFile(db.client(), join(directory, "Movie.mkv"), "metadata-1");
-			const writer = metadataSidecarsService.createSidecarWriter(new DatabaseSidecarSnapshotResolver());
+			const writer = metadataSidecarsService.createSidecarWriter(databaseSidecarSnapshotResolver);
 
 			const result = await writer.saveMovie({ metadataId: "metadata-1", movieDirectory: directory, flavor: "kodi" });
 

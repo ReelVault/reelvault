@@ -15,10 +15,10 @@ import { cached } from "@/api/middleware/response-cache.middleware";
 import { ClampedNumeric, commonModel, FieldsSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { DiscoverResponseWithNewContentSchema } from "@/api/schemas/discover.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
-import { discoverService } from "@/services/users/discover.service";
-import { pickRandom } from "@/services/users/discover-random.service";
-import { discoverTop10Service, TOP10_CACHE_MAX_AGE_SECONDS } from "@/services/users/discover-top10.service";
-import { getUpcomingPage } from "@/services/users/discover-upcoming.service";
+import { discoverService } from "@/services/users/discover/discover.service";
+import { pickRandom } from "@/services/users/discover/discover-random.service";
+import { discoverTop10Service, TOP10_CACHE_MAX_AGE_SECONDS } from "@/services/users/discover/discover-top10.service";
+import { getUpcomingPage } from "@/services/users/discover/discover-upcoming.service";
 
 export const discoverRoutes = new Elysia({
 	prefix: "/discover",

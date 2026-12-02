@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { WorkerDefinition } from "@reelvault/sdk";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { workerJobRepository } from "@/repositories/worker.repository";
 import { workerOperationRepository } from "@/repositories/worker-operation.repository";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
@@ -17,11 +18,14 @@ import { WorkerQueueService } from "./worker-queue.service";
 const db = useTestDatabase();
 const INSERT_CHUNK = 500;
 const definition: WorkerDefinition = { id: "w-1", handler: async () => undefined };
+const childDefinition: WorkerDefinition = { id: "w-2", handler: async () => undefined };
 const activeStubs: Array<{ restore(): void }> = [];
 
 beforeEach(() => {
 	setWorkerRuntime({
-		...createMockWorkerRuntime({ registry: { get: (id: string) => (id === "w-1" ? definition : undefined) } }),
+		...createMockWorkerRuntime({
+			registry: { get: (id: string) => [definition, childDefinition].find((entry) => entry.id === id) },
+		}),
 		queue: new WorkerQueueService(),
 	});
 });
@@ -59,6 +63,12 @@ async function operationById(id: string) {
 	const [operation] = await db.client().select().from(schema.workerOperations).where(eq(schema.workerOperations.id, id));
 
 	return operation;
+}
+
+async function claimNext(workerId: string, runnerId: string) {
+	const [item] = await workerJobRepository.claimNextBatch({ workerId, runnerId, concurrency: 1, timeoutMs: 60_000, now: new Date() }, 1);
+
+	return item;
 }
 
 describe("worker operations cancelAll", () => {
@@ -133,5 +143,74 @@ describe("worker operations resume", () => {
 		// of leaving the operation pending forever.
 		expect(result).toEqual({ resumed: 0 });
 		expect(await operationById("op-gone")).toMatchObject({ status: "cancelled", totalItems: 0, pendingItems: 0 });
+	});
+});
+
+describe("worker operations resume dependencies", () => {
+	test("relinks a resumed task to its re-enqueued parent and keeps it blocked until the parent completes", async () => {
+		await insertOperations(["op-chain"], "cancelled");
+		await db
+			.client()
+			.insert(schema.workerJobs)
+			.values({ id: "c-parent", workerId: "w-1", operationId: "op-chain", data: "{}", status: "cancelled", runAt: new Date() });
+		await db.client().insert(schema.workerJobs).values({
+			id: "c-child",
+			workerId: "w-2",
+			operationId: "op-chain",
+			data: "{}",
+			status: "cancelled",
+			dependsOnJobId: "c-parent",
+			runAt: new Date(),
+		});
+
+		expect(await workerOperationsService.resume("op-chain")).toEqual({ resumed: 2 });
+
+		const pending = await db.client().select().from(schema.workerJobs).where(eq(schema.workerJobs.status, "pending"));
+		const parent = pending.find((job) => job.workerId === "w-1");
+		const child = pending.find((job) => job.workerId === "w-2");
+		expect(parent?.dependsOnJobId).toBeNull();
+		expect(child?.dependsOnJobId).toBe(parent?.id);
+		expect(child?.dependsOnJobId).not.toBe("c-parent");
+
+		// The child's worker cannot claim it while the re-enqueued parent is still pending.
+		expect(await claimNext("w-2", "runner-child")).toBeUndefined();
+
+		const claimedParent = await claimNext("w-1", "runner-parent");
+		expect(claimedParent?.id).toBe(parent?.id);
+		// A running parent blocks the child just like a pending one.
+		expect(await claimNext("w-2", "runner-child")).toBeUndefined();
+
+		await workerJobRepository.complete(claimedParent?.id ?? "", "runner-parent", JSON.stringify({ ok: true }));
+
+		const claimedChild = await claimNext("w-2", "runner-child");
+		expect(claimedChild?.id).toBe(child?.id);
+	});
+
+	test("resumes a same-worker dependency chain in parent-first batches", async () => {
+		await insertOperations(["op-same-worker"], "cancelled");
+		await db
+			.client()
+			.insert(schema.workerJobs)
+			.values({ id: "c-parent", workerId: "w-1", operationId: "op-same-worker", data: "{}", status: "cancelled", runAt: new Date() });
+		await db.client().insert(schema.workerJobs).values({
+			id: "c-child",
+			workerId: "w-1",
+			operationId: "op-same-worker",
+			data: "{}",
+			status: "cancelled",
+			dependsOnJobId: "c-parent",
+			runAt: new Date(),
+		});
+
+		// The child's dependency must be inserted before the child: one batch
+		// carrying both would fail the dependency lookup against stored rows.
+		expect(await workerOperationsService.resume("op-same-worker")).toEqual({ resumed: 2 });
+
+		const pending = await db.client().select().from(schema.workerJobs).where(eq(schema.workerJobs.status, "pending"));
+		const parent = pending.find((job) => job.dependsOnJobId === null);
+		const child = pending.find((job) => job.dependsOnJobId !== null);
+		expect(pending).toHaveLength(2);
+		expect(parent?.id).not.toBe("c-parent");
+		expect(child?.dependsOnJobId).toBe(parent?.id);
 	});
 });

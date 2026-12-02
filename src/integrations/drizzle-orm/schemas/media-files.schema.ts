@@ -39,6 +39,10 @@ export const mediaFiles = sqliteTable(
 		// episode rows are unique per (path, episode) pair.
 		uniqueIndex("media_files_path_unlinked_unique").on(t.filePath).where(sql`${t.episodeId} IS NULL`),
 		uniqueIndex("media_files_path_episode_unique").on(t.filePath, t.episodeId).where(sql`${t.episodeId} IS NOT NULL`),
+		// The scanner's per-file existence probe filters only by path, which
+		// implies neither partial predicate above; without this index every
+		// lookup walks the whole table.
+		index("media_files_file_path_idx").on(t.filePath),
 		uniqueIndex("media_files_movie_default_unique").on(t.movieId).where(sql`${t.movieId} IS NOT NULL AND ${t.isDefault} = 1`),
 		uniqueIndex("media_files_episode_default_unique").on(t.episodeId).where(sql`${t.episodeId} IS NOT NULL AND ${t.isDefault} = 1`),
 		// library_id-only lookups are served by the two composites below.
@@ -63,6 +67,11 @@ export const mediaFiles = sqliteTable(
 		// so the sort column alone leaves the last term to a temp B-tree.
 		index("media_files_created_at_id_idx").on(t.createdAt, t.id),
 		index("media_files_file_name_id_idx").on(t.fileName, t.id),
+		// isDefault=1 and isEnabled=0 are rare-value filters. The broad
+		// (created_at, id) index serves the common inverse filters, but these
+		// partial indexes keep a rare page from walking it end to end.
+		index("media_files_default_created_idx").on(t.createdAt, t.id).where(sql`${t.isDefault} = 1`),
+		index("media_files_disabled_created_idx").on(t.createdAt, t.id).where(sql`${t.isEnabled} = 0`),
 		// 1.4.0 metadata-list EXISTS probes and the files page sort: the probe
 		// anchors on metadata_id and further restricts on duration/library, while
 		// the page orders by duration or id within one metadata_id.

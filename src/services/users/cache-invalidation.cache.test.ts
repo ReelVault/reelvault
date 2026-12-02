@@ -6,8 +6,8 @@ import type { DiscoverResponse } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { invalidateReadCaches } from "@/services/catalog/metadata/records/read-caches.utils";
 import { invalidateProfileCaches, ProfileScopedCache } from "./cache-invalidation.cache";
-import { discoverService } from "./discover.service";
-import { discoverSnapshotStore } from "./discover-snapshot.store";
+import { discoverService } from "./discover/discover.service";
+import { discoverSnapshotStore } from "./discover/discover-snapshot.store";
 
 const emptyView: DiscoverResponse = {
 	recentlyAddedMovies: [],

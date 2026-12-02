@@ -19,7 +19,7 @@ import { type SystemSettingRow, systemSettingsRepository } from "@/repositories/
 import { usersRepository } from "@/repositories/users.repository";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
-import { isKnownNotificationCategory } from "@/services/notifications/notification-categories";
+import { isKnownNotificationCategory } from "@/services/notifications/notification-categories.policy";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { serverRescueService } from "@/system/server-rescue.service";
 import { toMap } from "@/utils/array.utils";
@@ -429,7 +429,9 @@ export async function assertSettingAllowed(key: SystemSettingKey, parsedValue: u
 	}
 
 	// Enforcement signs out accounts without an authenticator, so it stays off until an administrator has one.
-	if (key === "auth.enforceTwoFactor" && parsedValue === true && (await usersRepository.countAdministratorsWithTwoFactor()) === 0) {
+	const requiresTwoFactorAdministrator =
+		(key === "auth.enforceTwoFactor" && parsedValue === true) || (key === "auth.twoFactorMode" && parsedValue !== "off");
+	if (requiresTwoFactorAdministrator && (await usersRepository.countAdministratorsWithTwoFactor()) === 0) {
 		throw new DomainError("validation", "Two-factor enforcement needs at least one administrator with two-factor authentication enabled", {
 			code: "auth.two_factor_requires_admin",
 		});

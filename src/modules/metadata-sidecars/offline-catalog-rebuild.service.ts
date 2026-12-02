@@ -3,6 +3,7 @@ import { rename } from "node:fs/promises";
 import { resolve } from "node:path";
 import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
 import { RECOMPUTE_PRESENCE_STAMP_SQL } from "@/repositories/metadata/media-presence.writer";
+import { RECOMPUTE_RUNTIME_SECONDS_SQL } from "@/repositories/metadata/runtime-seconds.writer";
 import { DomainError } from "@/utils/domain.errors";
 import { withTempPath } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
@@ -83,8 +84,9 @@ export class SqliteOfflineCatalogRebuildService implements OfflineCatalogRebuild
 				}
 
 				// The importers write media rows directly, so seed the maintained
-				// presence stamp before the rebuilt catalog can be served.
+				// summaries before the rebuilt catalog can be served.
 				database.run(RECOMPUTE_PRESENCE_STAMP_SQL);
+				database.run(RECOMPUTE_RUNTIME_SECONDS_SQL);
 				database.run("COMMIT");
 
 				const foreignKeyErrors = database.query("PRAGMA foreign_key_check").all();

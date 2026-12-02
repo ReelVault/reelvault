@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
 	PLUGIN_OPERATION_PHASES,
 	type PluginAfterHandler,
@@ -78,7 +79,12 @@ export class PluginOperationBus {
 	readonly logger = createLogger("PluginOperationBus");
 
 	private readonly tables: Partial<OperationTables> = {};
-	private readonly running = new Set<PluginOperationId>();
+	/**
+	 * Operation ids active in the current async call chain. A nested `run` of an
+	 * operation already on the chain is a re-entry bug; the same operation
+	 * started by another request runs in its own chain and is not.
+	 */
+	private readonly runningChain = new AsyncLocalStorage<ReadonlySet<PluginOperationId>>();
 	private readonly reliability: PluginOperationReliability;
 	private readonly timeoutMs: number;
 	private readonly phases: Readonly<Record<PluginOperationId, readonly PluginOperationPhase[]>>;
@@ -159,23 +165,22 @@ export class PluginOperationBus {
 		execute: (input: PluginOperationInput<TId>) => Promise<PluginOperationOutput<TId>>,
 	): Promise<PluginOperationOutput<TId>> {
 		if (!this.has(id)) return await execute(input);
-		if (this.running.has(id)) {
+
+		const running = this.runningChain.getStore() ?? new Set<PluginOperationId>();
+		if (running.has(id)) {
 			throw new DomainError("conflict", `Operation ${id} is already running`, {
 				code: "plugin.operation_reentrant",
 				params: { operation: id },
 			});
 		}
 
-		const handlers = this.table(id);
-		this.running.add(id);
-		try {
+		return await this.runningChain.run(new Set<PluginOperationId>([...running, id]), async () => {
+			const handlers = this.table(id);
 			const before = await this.runBefore(id, handlers, input);
 			const result = await this.runAround(id, handlers, before, execute);
 
 			return await this.runAfter(id, handlers, before, result);
-		} finally {
-			this.running.delete(id);
-		}
+		});
 	}
 
 	private table<TId extends PluginOperationId>(id: TId): OperationHandlers<TId> {

@@ -150,9 +150,10 @@ export interface GuardedFetchOptions extends RequestInit {
 	maxRedirects?: number | undefined;
 	/**
 	 * Extra per-host check (e.g. an allowlist) applied to the normalized
-	 * hostname before DNS resolution. Throw to reject the host.
+	 * hostname before DNS resolution. Receives the parsed URL too, so a caller
+	 * can constrain its scheme and port. Throw to reject the host.
 	 */
-	assertHostAllowed?: ((hostname: string) => void) | undefined;
+	assertHostAllowed?: ((hostname: string, url: URL) => void) | undefined;
 	/**
 	 * Optional shared resolved-address cache. Callers own its bounds/TTL; it
 	 * keeps repeat fetches from re-resolving while staying short enough to
@@ -207,7 +208,7 @@ async function resolvePublicTarget(rawUrl: string, options: GuardedFetchOptions)
 	}
 
 	const host = normalizeHostname(parsed.hostname);
-	options.assertHostAllowed?.(host);
+	options.assertHostAllowed?.(host, parsed);
 
 	let addresses: string[];
 	try {

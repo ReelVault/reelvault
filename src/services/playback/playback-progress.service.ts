@@ -27,13 +27,13 @@ import { assertFound, assertProfileId, DomainError, errorMessage } from "@/utils
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute.utils";
 import { buildContinueWatching, type LooseOptional } from "./continue-watching.builder";
-import { resolveEpisodeOrdering } from "./episode-order";
+import { resolveEpisodeOrdering } from "./episode-order.resolver";
 import { isNextUpRejected } from "./next-up-rules.policy";
 import { computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
 import { PlaybackProgressPublisher } from "./playback-progress.publisher";
 import { normalizeStreamPrefLanguage, resolveProgressState, resolveTracks, toWatchStatus } from "./progress.utils";
 import { selectNextEpisodeFileInSeries, smartPlayDisplayByFileId, withSmartPlayDisplay } from "./smart-play.resolver";
-import { nextUpEpisodes, resolveSpecialsPolicy } from "./specials-policy";
+import { nextUpEpisodes, resolveSpecialsPolicy } from "./specials.policy";
 
 /** Hard cap for the batch smart-play endpoint (guards giant query strings). */
 const MAX_BATCH_IDS = 50;

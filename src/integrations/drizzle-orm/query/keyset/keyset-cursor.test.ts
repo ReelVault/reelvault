@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { seededRandom } from "../../../../../tests/helpers/random.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import {
 	decodeCursor,
@@ -101,17 +102,6 @@ describe("decodeCursorForMode", () => {
 });
 
 const { client } = useTestDatabase();
-
-function seededRandom(seed: number): () => number {
-	let state = seed >>> 0;
-	return () => {
-		state = (state + 0x6d2b79f5) >>> 0;
-		let value = Math.imul(state ^ (state >>> 15), 1 | state);
-		value ^= value + Math.imul(value ^ (value >>> 7), 61 | value);
-
-		return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
-	};
-}
 
 /** Independent (sortKey, id) ordering; titles and ids are ASCII, as in SQLite's BINARY collation. */
 function sortedIds(rows: Array<{ id: string; title: string }>): string[] {

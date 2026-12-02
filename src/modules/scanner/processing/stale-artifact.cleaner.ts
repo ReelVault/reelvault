@@ -1,7 +1,7 @@
 import type { PluginEventInput } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { subtitleVttPath } from "@/modules/subtitles/subtitle-path.utils";
+import { deleteSubtitleVttArtifacts } from "@/modules/subtitles/subtitle-file.cleaner";
 import { librariesRepository } from "@/repositories/libraries.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
@@ -63,8 +63,18 @@ export class StaleArtifactCleaner {
 			}
 		}
 
+		const mediaPathBySubtitleId = new Map(
+			(cleanup.subtitleMediaFilePaths ?? []).map((reference) => [reference.subtitleId, reference.mediaFilePath]),
+		);
 		for (const id of cleanup.subtitleIds) {
-			removals.push(() => deleteFile(subtitleVttPath(subtitlesRoot, id)));
+			removals.push(() =>
+				deleteSubtitleVttArtifacts({
+					subtitlesRoot,
+					subtitleId: id,
+					mediaFilePath: mediaPathBySubtitleId.get(id),
+					deleteFile,
+				}),
+			);
 		}
 
 		await mapConcurrent(removals, getIoConcurrency(), (removal) => removal(), signal);

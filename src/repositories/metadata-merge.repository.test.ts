@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { insertProfiles, insertProviders, insertUsers } from "../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
 import { metadataMergeRepository } from "./metadata-merge.repository";
 
@@ -25,6 +26,18 @@ async function storedRatingValue(metadataId: string): Promise<number | null> {
 		.where(eq(schema.metadata.id, metadataId));
 
 	return row?.value ?? null;
+}
+
+async function insertMovieProvider(client: ReturnType<typeof db.client>): Promise<string> {
+	const [provider] = await insertProviders(client, {
+		stableKey: `merge-provider-${crypto.randomUUID()}`,
+		name: "tmdb",
+		entityType: "movie",
+		externalId: crypto.randomUUID(),
+	});
+	if (!provider) throw new Error("provider insert returned no row");
+
+	return provider.id;
 }
 
 async function insertCollection(name: string): Promise<string> {
@@ -77,4 +90,88 @@ test("a merge recomputes the target's rating summary after deleting the source",
 	await metadataMergeRepository.merge(target, source, "movie");
 
 	expect(await storedRatingValue(target)).toBe(8);
+});
+
+test("a merge moves the source's external id, provider link and provider rating onto the target", async () => {
+	const client = db.client();
+	const target = await insertMovie("Target");
+	const source = await insertMovie("Source");
+	const providerId = await insertMovieProvider(client);
+	await client.insert(schema.metadataExternalIds).values({ metadataId: source, identifierType: "tmdb", identifier: "42" });
+	await client.insert(schema.metadataProviders).values({ metadataId: source, providerId });
+	await client.insert(schema.metadataRatings).values({ metadataId: source, source: "rt", value: 91, maxValue: 100, votes: 5 });
+
+	await metadataMergeRepository.merge(target, source, "movie");
+
+	expect(await client.select().from(schema.metadataExternalIds)).toEqual([
+		expect.objectContaining({ metadataId: target, identifierType: "tmdb", identifier: "42" }),
+	]);
+	expect(await client.select().from(schema.metadataProviders)).toEqual([expect.objectContaining({ metadataId: target, providerId })]);
+	expect(await client.select().from(schema.metadataRatings)).toEqual([
+		expect.objectContaining({ metadataId: target, source: "rt", value: 91 }),
+	]);
+});
+
+test("a merge keeps the target's external id, provider link and provider rating when the source repeats them", async () => {
+	const client = db.client();
+	const target = await insertMovie("Target");
+	const source = await insertMovie("Source");
+	const providerId = await insertMovieProvider(client);
+	await client.insert(schema.metadataExternalIds).values([
+		{ metadataId: target, identifierType: "tmdb", identifier: "target-id" },
+		{ metadataId: source, identifierType: "tmdb", identifier: "source-id" },
+	]);
+	await client.insert(schema.metadataProviders).values([
+		{ metadataId: target, providerId },
+		{ metadataId: source, providerId },
+	]);
+	await client.insert(schema.metadataRatings).values([
+		{ metadataId: target, source: "imdb", value: 8, maxValue: 10, votes: 100 },
+		{ metadataId: source, source: "imdb", value: 2, maxValue: 10, votes: 10 },
+	]);
+
+	await metadataMergeRepository.merge(target, source, "movie");
+
+	expect(await client.select().from(schema.metadataExternalIds)).toEqual([
+		expect.objectContaining({ metadataId: target, identifierType: "tmdb", identifier: "target-id" }),
+	]);
+	expect(await client.select().from(schema.metadataProviders)).toEqual([expect.objectContaining({ metadataId: target, providerId })]);
+	const ratings = await client.select().from(schema.metadataRatings);
+	expect(ratings).toHaveLength(1);
+	expect(ratings[0]).toMatchObject({ metadataId: target, source: "imdb", value: 8 });
+	expect(await storedRatingValue(target)).toBe(8);
+});
+
+test("a merge moves per-profile stream choices to the target and keeps the target's choice for the same profile", async () => {
+	const client = db.client();
+	const target = await insertMovie("Target");
+	const source = await insertMovie("Source");
+	await insertUsers(client, [
+		{ id: "user-1", name: "Owner", email: "owner@example.test", emailVerified: true },
+		{ id: "user-2", name: "Guest", email: "guest@example.test", emailVerified: true },
+	]);
+	await insertProfiles(client, [
+		{ id: "profile-both", userId: "user-1", name: "Both" },
+		{ id: "profile-source", userId: "user-2", name: "Source only" },
+	]);
+	await client.insert(schema.profileStreamPrefs).values([
+		{ profileId: "profile-both", metadataId: target, audioLanguage: "en", subtitleLanguage: "en" },
+		{ profileId: "profile-both", metadataId: source, audioLanguage: "pl", subtitleLanguage: "pl" },
+		{ profileId: "profile-source", metadataId: source, audioLanguage: "de", subtitleLanguage: null },
+	]);
+
+	await metadataMergeRepository.merge(target, source, "movie");
+
+	const prefs = await client
+		.select({
+			profileId: schema.profileStreamPrefs.profileId,
+			metadataId: schema.profileStreamPrefs.metadataId,
+			audioLanguage: schema.profileStreamPrefs.audioLanguage,
+			subtitleLanguage: schema.profileStreamPrefs.subtitleLanguage,
+		})
+		.from(schema.profileStreamPrefs);
+	expect(prefs.toSorted((left, right) => left.profileId.localeCompare(right.profileId))).toEqual([
+		{ profileId: "profile-both", metadataId: target, audioLanguage: "en", subtitleLanguage: "en" },
+		{ profileId: "profile-source", metadataId: target, audioLanguage: "de", subtitleLanguage: null },
+	]);
 });

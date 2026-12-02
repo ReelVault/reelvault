@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { PluginEventInput } from "@reelvault/sdk/plugin";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { removeTree } from "@/utils/directory.utils";
+import { subtitleVttPathFor } from "@/modules/subtitles/subtitle-storage.utils";
+import { createDirectory, removeTree } from "@/utils/directory.utils";
 import { writeFile } from "@/utils/file.utils";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -72,8 +73,11 @@ describe("StaleArtifactCleaner subtitle files", () => {
 		const libraryId = await libraryIdOf(client, removedId);
 		const externalFile = join(subtitlesRoot, "external.vtt");
 		const embeddedFile = join(subtitlesRoot, "sub-embedded.vtt");
+		const pathKeyedFile = subtitleVttPathFor("global", "/media/gone.mkv", "sub-embedded", subtitlesRoot);
 		await writeFile(externalFile, "WEBVTT\n");
 		await writeFile(embeddedFile, "WEBVTT\n");
+		await createDirectory(dirname(pathKeyedFile));
+		await writeFile(pathKeyedFile, "WEBVTT\n");
 		await client.insert(schema.subtitles).values([
 			{ id: "sub-external", mediaFileId: removedId, language: "en", format: "vtt", type: "external", filePath: externalFile },
 			// An extracted embedded track has no source path; its cached file is named after its id.
@@ -85,6 +89,7 @@ describe("StaleArtifactCleaner subtitle files", () => {
 		expect(await remainingMediaIds(client, libraryId)).toEqual([keptId]);
 		expect(await Bun.file(externalFile).exists()).toBeFalse();
 		expect(await Bun.file(embeddedFile).exists()).toBeFalse();
+		expect(await Bun.file(pathKeyedFile).exists()).toBeFalse();
 	});
 
 	test("never deletes subtitle files stored outside the subtitles root", async () => {

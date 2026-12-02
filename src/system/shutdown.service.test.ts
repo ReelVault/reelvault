@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { type MethodStub, stubMethod } from "../../tests/helpers/method-stub.helper";
-import { Shutdown, type ShutdownStep } from "./shutdown.service";
+import { Shutdown, type ShutdownStep, shutdownDeadlineMs } from "./shutdown.service";
 
 const activeStubs: MethodStub[] = [];
 
@@ -15,6 +15,27 @@ function stubExit() {
 
 	return stub;
 }
+
+describe("Shutdown global deadline", () => {
+	test("outlasts the sum of every step budget, the log flush and the margin", () => {
+		const steps: ShutdownStep[] = [
+			{ name: "first", message: "first step", timeoutMs: 10_000, run: () => undefined },
+			{ name: "second", message: "second step", timeoutMs: 20_000, run: () => undefined },
+		];
+
+		// 30 s of step budgets + 5 s log flush + 5 s margin.
+		expect(shutdownDeadlineMs(steps)).toBe(40_000);
+	});
+
+	test("reserves the forceful fallback budget of a step that has one", () => {
+		const steps: ShutdownStep[] = [
+			{ name: "http", message: "http step", timeoutMs: 10_000, run: () => undefined, onTimeout: () => undefined },
+		];
+
+		// 10 s step + 5 s fallback + 5 s log flush + 5 s margin.
+		expect(shutdownDeadlineMs(steps)).toBe(25_000);
+	});
+});
 
 describe("Shutdown per-step budget", () => {
 	test("reports a shutdown as in progress while its steps run", async () => {

@@ -1,7 +1,7 @@
 import { librariesRepository } from "@/repositories/libraries.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
-import { deleteWithArtifacts } from "@/services/artifacts/delete-with-artifacts";
+import { deleteWithArtifacts } from "@/services/artifacts/delete-with-artifacts.operation";
 import { invalidateCatalogLists, runBulkItems } from "@/services/catalog/catalog.utils";
 import { mediaFilesLog } from "@/services/media/media-files/media-files.logger";
 import { getById } from "@/services/media/media-files/queries.reader";

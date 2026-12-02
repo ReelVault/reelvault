@@ -1,8 +1,9 @@
-import { and, asc, count as countRows, desc, eq, inArray, lt, type SQL } from "drizzle-orm";
+import { and, count as countRows, desc, eq, inArray, type SQL } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { decodeCursor, encodeCursor, keysetWhere } from "@/integrations/drizzle-orm/query/keyset/keyset-cursor.utils";
+import { pruneBefore } from "@/integrations/drizzle-orm/query/table-access/prune.utils";
 
 /** The playback transitions recorded for analytics, history export and watch-stats plugins. */
 export type PlaybackEventKind = "start" | "pause" | "resume" | "stop" | "complete";
@@ -22,7 +23,6 @@ export interface PlaybackEventPage {
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 100;
-const PRUNE_BATCH_SIZE = 500;
 
 export async function insert(values: NewPlaybackEvent, tx?: DatabaseTransaction): Promise<void> {
 	await databaseFactory.getClient({ tx }).insert(schema.playbackEvents).values(values);
@@ -81,32 +81,14 @@ export async function hasTerminalEvent(sessionId: string, tx?: DatabaseTransacti
 }
 
 /** Deletes rows older than `cutoff` in bounded batches, so a long retention sweep never holds a giant write. */
-export async function pruneOlderThan(cutoff: Date, batchSize = PRUNE_BATCH_SIZE): Promise<number> {
-	let deleted = 0;
-	for (;;) {
-		const batch = await databaseFactory
-			.getClient()
-			.select({ id: schema.playbackEvents.id })
-			.from(schema.playbackEvents)
-			.where(lt(schema.playbackEvents.createdAt, cutoff))
-			.orderBy(asc(schema.playbackEvents.createdAt), asc(schema.playbackEvents.id))
-			.limit(batchSize);
-		if (batch.length === 0) break;
-
-		const result = await databaseFactory
-			.getClient()
-			.delete(schema.playbackEvents)
-			.where(
-				inArray(
-					schema.playbackEvents.id,
-					batch.map((row) => row.id),
-				),
-			);
-		deleted += result.changes;
-		if (result.changes === 0) break;
-	}
-
-	return deleted;
+export async function pruneOlderThan(cutoff: Date, batchSize?: number): Promise<number> {
+	return await pruneBefore({
+		table: schema.playbackEvents,
+		column: schema.playbackEvents.createdAt,
+		idColumn: schema.playbackEvents.id,
+		cutoff,
+		batchSize,
+	});
 }
 
 export const playbackEventsRepository = {

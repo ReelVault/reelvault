@@ -8,6 +8,12 @@ import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
 import { toMap } from "@/utils/array.utils";
 
+/** A worker's persisted triggers and whether they replace the definition defaults. */
+export interface WorkerTriggerOverride {
+	triggers: TaskTrigger[];
+	hasTriggerOverride: boolean;
+}
+
 /** The outcome of one scheduled run, stored on its schedule row. */
 export interface WorkerExecutionRecord {
 	status: "completed" | "failed" | "cancelled";
@@ -21,11 +27,17 @@ const schedules = schema.workerSchedules;
 const schedulesAccess = defineTableAccess("workerSchedules", { primaryKeyColumn: "id" });
 
 class WorkerSchedulesRepository {
-	async getAllTriggers(): Promise<Map<string, TaskTrigger[]>> {
+	async getAllTriggers(): Promise<Map<string, WorkerTriggerOverride>> {
 		const rows = await this.readAllRows();
-		const map = new Map<string, TaskTrigger[]>();
+		const map = new Map<string, WorkerTriggerOverride>();
 		for (const row of rows) {
-			map.set(row.workerId, Array.isArray(row.triggers) ? row.triggers : []);
+			const triggers = Array.isArray(row.triggers) ? row.triggers : [];
+			map.set(row.workerId, {
+				triggers,
+				// A row written before the flag existed carries its old semantics:
+				// only a non-empty list was an override.
+				hasTriggerOverride: row.hasTriggerOverride || triggers.length > 0,
+			});
 		}
 
 		return map;
@@ -66,7 +78,7 @@ class WorkerSchedulesRepository {
 		}
 
 		await schedulesAccess.upsert({
-			values: { id: Bun.randomUUIDv7(), workerId, triggers: [], isEnabled: true, nextRunAt },
+			values: { id: Bun.randomUUIDv7(), workerId, triggers: [], hasTriggerOverride: false, isEnabled: true, nextRunAt },
 			target: schedulesAccess.table.workerId,
 			set: { nextRunAt, updatedAt: now },
 		});
@@ -76,7 +88,7 @@ class WorkerSchedulesRepository {
 	async setEnabled(workerId: string, enabled: boolean): Promise<void> {
 		const now = new Date();
 		await schedulesAccess.upsert({
-			values: { id: Bun.randomUUIDv7(), workerId, triggers: [], isEnabled: enabled },
+			values: { id: Bun.randomUUIDv7(), workerId, triggers: [], hasTriggerOverride: false, isEnabled: enabled },
 			target: schedulesAccess.table.workerId,
 			set: { isEnabled: enabled, updatedAt: now },
 		});
@@ -99,6 +111,7 @@ class WorkerSchedulesRepository {
 						id: Bun.randomUUIDv7(),
 						workerId: entry.workerId,
 						triggers: [],
+						hasTriggerOverride: false,
 						isEnabled: true,
 						nextRunAt: entry.nextRunAt,
 					})),
@@ -128,11 +141,13 @@ class WorkerSchedulesRepository {
 					id: Bun.randomUUIDv7(),
 					workerId,
 					triggers,
+					hasTriggerOverride: true,
 					isEnabled: true,
 				},
 				target: schedulesAccess.table.workerId,
 				set: {
 					triggers,
+					hasTriggerOverride: true,
 					updatedAt: now,
 				},
 				tx: targetTx,
@@ -149,6 +164,7 @@ class WorkerSchedulesRepository {
 					id: Bun.randomUUIDv7(),
 					workerId,
 					triggers: [],
+					hasTriggerOverride: false,
 					isEnabled: true,
 					lastRunAt,
 					lastCompletedAt: execution.completedAt,

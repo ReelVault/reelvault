@@ -24,8 +24,9 @@ import {
 	loadPendingDownload,
 	runClaimedDownload,
 } from "./download.runner";
-import { deleteDownloadFile, resolveDownloadFile } from "./download-files.utils";
+import { deleteDownloadFile, insertSharedCompletedDownload, resolveDownloadFile } from "./download-files.utils";
 import { DEFAULT_DOWNLOAD_QUALITY, isDownloadQuality } from "./download-quality.utils";
+import { preferDefaultFile, type SeasonFileCandidate } from "./download-season.utils";
 import { type DownloadJobView, type DownloadListView, displayOf, toDownloadView } from "./download-view.mapper";
 import { runBulkDownloadAction } from "./downloads-bulk.service";
 import { type OrphanArtifactsReport, reportOrphanArtifacts } from "./orphan-artifacts.service";
@@ -53,23 +54,9 @@ export interface DownloadsListQuery {
 	q?: string | undefined;
 }
 
-interface SeasonFileCandidate {
-	mediaFileId: string;
-	isDefault: boolean;
-	sizeBytes: number;
-}
-
 interface StorageQuota {
 	maxBytes: number;
 	usedBytes: number;
-}
-
-/** The default file of an episode wins; otherwise the first file seen is kept. */
-function preferDefaultFile(current: SeasonFileCandidate | null, candidate: SeasonFileCandidate | null): SeasonFileCandidate | null {
-	if (!current) return candidate;
-	if (candidate?.isDefault && !current.isDefault) return candidate;
-
-	return current;
 }
 
 /** Refuses the call before any work: downloads must be enabled and the caller must have a profile. */
@@ -103,7 +90,7 @@ function downloadNotFound(): DomainError {
 }
 
 function completedDownloadCancel(): DomainError {
-	return new DomainError("validation", "Completed download cannot be cancelled", { code: "completed_download_cancel" });
+	return new DomainError("conflict", "Completed download cannot be cancelled", { code: "completed_download_cancel" });
 }
 
 async function getStorageQuota(profileId: string): Promise<StorageQuota> {
@@ -201,8 +188,16 @@ class DownloadsService {
 				throw new DomainError("validation", "Transcoded download requires a known file duration", { code: "downloads.duration_unknown" });
 			}
 
+			const resolvedQuality = isDownloadQuality(quality) ? quality : DEFAULT_DOWNLOAD_QUALITY;
+
 			if (await downloadsRepository.hasActiveByProfileAndMedia(profileId, mediaFileId)) {
 				throw new DomainError("conflict", "This title is already downloading for this profile", { code: "downloads.in_progress" });
+			}
+
+			if (await downloadsRepository.hasActiveByMediaAndQuality(mediaFileId, resolvedQuality)) {
+				throw new DomainError("conflict", "This title is already downloading for another profile", {
+					code: "downloads.in_progress",
+				});
 			}
 
 			if ((await downloadsRepository.countPendingByProfile(profileId)) >= MAX_QUEUED_DOWNLOADS_PER_PROFILE) {
@@ -217,12 +212,16 @@ class DownloadsService {
 				});
 			}
 
-			// awaits: sequential — the queued row must exist before the queue is promoted
-			const row = await downloadsRepository.insert({
+			const sharedRow = await insertSharedCompletedDownload({
 				profileId,
 				mediaFileId,
-				quality: isDownloadQuality(quality) ? quality : DEFAULT_DOWNLOAD_QUALITY,
+				sourceFilePath: mediaFile.filePath,
+				quality: resolvedQuality,
 			});
+			if (sharedRow) return await toView(sharedRow, permissions);
+
+			// awaits: sequential — the queued row must exist before the queue is promoted
+			const row = await downloadsRepository.insert({ profileId, mediaFileId, quality: resolvedQuality });
 			await this.promoteQueued(profileId);
 
 			return await toView(row, permissions);

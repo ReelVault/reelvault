@@ -6,6 +6,7 @@ import {
 	parseSubtitleManifest,
 	resolveSubtitleDirectory,
 	serializeSubtitleManifest,
+	subtitleVttLocations,
 	subtitleVttPathFor,
 } from "./subtitle-storage.utils";
 
@@ -26,6 +27,16 @@ describe("subtitle storage paths", () => {
 	test("places a sidecar cache next to the video", () => {
 		expect(subtitleVttPathFor("sidecar", FILE_PATH, "sub-1")).toBe(join("/media/Movies", ".reelvault-subtitles", "sub-1.vtt"));
 	});
+
+	test("lists the legacy, path-keyed and sidecar locations of one rendition", () => {
+		const locations = subtitleVttLocations("/data/subtitles", FILE_PATH, "sub-1");
+
+		expect(locations.map((location) => location.path)).toEqual([
+			"/data/subtitles/sub-1.vtt",
+			join("/data/subtitles", "by-path", PATH_KEY.slice(0, 2), PATH_KEY, "sub-1.vtt"),
+			join("/media/Movies", ".reelvault-subtitles", "sub-1.vtt"),
+		]);
+	});
 });
 
 describe("subtitle cache manifest", () => {
@@ -44,5 +55,26 @@ describe("subtitle cache manifest", () => {
 
 	test("rejects a malformed manifest", () => {
 		expect(parseSubtitleManifest(JSON.stringify({ version: 1, renditions: "nope" }))).toBeUndefined();
+	});
+
+	test.each([
+		["a parent directory", "../../../../etc/passwd"],
+		["a nested path", "nested/rendition.vtt"],
+		["a Windows path", String.raw`nested\rendition.vtt`],
+		["a parent segment", "rendition..vtt"],
+		["the current directory", "."],
+		["the parent directory", ".."],
+		["a NUL byte", "rendition\0.vtt"],
+	])("rejects a rendition file name with %s", (_label, fileName) => {
+		const manifest = {
+			version: 1 as const,
+			pathKey: PATH_KEY,
+			filePath: FILE_PATH,
+			size: 4_096,
+			mtimeMs: 1_700_000_000_000,
+			renditions: [{ subtitleId: "sub-1", streamIndex: 2, fileName }],
+		};
+
+		expect(parseSubtitleManifest(serializeSubtitleManifest(manifest))).toBeUndefined();
 	});
 });

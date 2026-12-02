@@ -7,6 +7,8 @@ export interface PendingLibraryDeleteCleanup {
 	artifactStorageKeys: string[];
 	subtitleFilePaths: Array<string | null>;
 	subtitleIds: string[];
+	/** Absent on a marker written before the path-keyed rendition cleanup shipped. */
+	subtitleMediaFilePaths?: Array<{ subtitleId: string; mediaFilePath: string }>;
 }
 
 /**

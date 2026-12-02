@@ -14,7 +14,7 @@ import { createLogger } from "@/utils/logger.utils";
 import { detach } from "@/utils/promise.utils";
 import { buildAbandonedWorkerFailureDetails, buildWorkerFailureDetails } from "@/workers/utils/worker-failure.utils";
 import { getRetryDelay } from "@/workers/utils/worker-policy.utils";
-import { WorkerTerminalBatcher } from "./worker-terminal-batcher";
+import { WorkerTerminalBatcher } from "./worker-terminal.writer";
 
 interface ActiveExecution {
 	workerId: string;
@@ -57,6 +57,12 @@ export class WorkerExecutionPoolService {
 	readonly logger = createLogger("WorkerExecutionPoolService");
 
 	private readonly running = new Map<string, ActiveExecution>();
+	/**
+	 * Force-released jobs whose row is not terminal yet. Their handler may still
+	 * be alive, so a poll or watchdog pass must not recover and re-claim the row
+	 * between the slot release and the finalize write.
+	 */
+	private readonly finalizing = new Set<string>();
 	private readonly runningCountByWorker = new Map<string, number>();
 	private runnerId = "default-runner";
 	private onSlotFreedCallback?: (() => void) | undefined;
@@ -366,6 +372,10 @@ export class WorkerExecutionPoolService {
 				taskId: jobId,
 				graceMs: this.forceReleaseGraceMs,
 			});
+			// The row is still `running` while the finalize below is in flight; keep it
+			// in the active set so the poll this release wakes, or a watchdog pass, cannot
+			// recover and re-claim it for a second concurrent execution.
+			this.finalizing.add(jobId);
 			this.releaseSlot(jobId, exec);
 			// The handler ignored its abort. Finalize the DB row now so recovery cannot
 			// re-claim a still-`running` row and run the task a second time. Race the
@@ -421,6 +431,9 @@ export class WorkerExecutionPoolService {
 				taskId: id,
 				error: errorMessage(error),
 			});
+		} finally {
+			// The terminal write has landed (or failed): recovery may own the row again.
+			this.finalizing.delete(id);
 		}
 	}
 
@@ -523,8 +536,9 @@ export class WorkerExecutionPoolService {
 		}
 	}
 
+	/** In-memory executions plus force-released rows whose finalize write is still in flight. */
 	getActiveJobIds(): string[] {
-		return [...this.running.keys()];
+		return [...this.running.keys(), ...this.finalizing];
 	}
 
 	cancel(jobId: string): boolean {

@@ -6,6 +6,8 @@ import { isBitmapSubtitleFormat } from "./subtitle-formats.utils";
 
 /** A scan can add tens of thousands of tracks; one pass extracts a small slice. */
 const CANDIDATE_LIMIT = 200;
+/** How far one pass may look for uncached tracks before yielding to the next scheduled pass. */
+const CANDIDATE_SCAN_LIMIT = 2_000;
 const EXTRACTION_LIMIT = 8;
 const VTT_BUDGET_BYTES = 128 * MIB;
 
@@ -17,9 +19,9 @@ export interface PreExtractCandidate {
 }
 
 export interface SubtitlePreExtractionDependencies {
-	findCandidates: (limit: number) => Promise<PreExtractCandidate[]>;
+	findCandidates: (limit: number, offset?: number) => Promise<PreExtractCandidate[]>;
 	findMediaFilePath: (mediaFileId: string) => Promise<string | null | undefined>;
-	hasCachedVtt: (subtitleId: string) => Promise<boolean>;
+	hasCachedVtt: (subtitleId: string, mediaFilePath: string) => Promise<boolean>;
 	extract: (subtitleId: string, mediaFilePath: string, streamIndex: number, signal?: AbortSignal) => Promise<unknown>;
 	/** Extracts all text tracks of one file in a single FFmpeg spawn when the caller supports it. */
 	extractBatch?: (
@@ -37,6 +39,52 @@ export interface PreExtractionResult {
 	skipped: number;
 }
 
+interface PreparedTarget {
+	candidate: PreExtractCandidate;
+	mediaFilePath: string;
+}
+
+function isExtractable(candidate: PreExtractCandidate): boolean {
+	return candidate.streamIndex !== null && candidate.streamIndex >= 0 && !isBitmapSubtitleFormat(candidate.format);
+}
+
+/**
+ * Walks the deterministic candidate order until eight uncached tracks are found.
+ * Checking the cache before slicing is what moves the next pass past the tracks
+ * an earlier pass already warmed.
+ */
+async function collectTargets(
+	dependencies: SubtitlePreExtractionDependencies,
+	signal?: AbortSignal,
+): Promise<{ targets: PreparedTarget[]; fetched: number }> {
+	const targets: PreparedTarget[] = [];
+	let fetched = 0;
+	let offset = 0;
+
+	while (targets.length < EXTRACTION_LIMIT && fetched < CANDIDATE_SCAN_LIMIT) {
+		throwIfAborted(signal);
+		const page = await dependencies.findCandidates(CANDIDATE_LIMIT, offset);
+		if (page.length === 0) break;
+		fetched += page.length;
+
+		for (const candidate of page) {
+			if (targets.length >= EXTRACTION_LIMIT) break;
+			throwIfAborted(signal);
+			if (!isExtractable(candidate)) continue;
+
+			const mediaFilePath = await dependencies.findMediaFilePath(candidate.mediaFileId);
+			if (!mediaFilePath || (await dependencies.hasCachedVtt(candidate.id, mediaFilePath))) continue;
+
+			targets.push({ candidate, mediaFilePath });
+		}
+
+		if (page.length < CANDIDATE_LIMIT) break;
+		offset += page.length;
+	}
+
+	return { targets, fetched };
+}
+
 /**
  * Warms the WebVTT disk cache for text embedded tracks after a library scan.
  * Bitmap tracks cannot be served as text and are never queued; in-flight
@@ -49,35 +97,19 @@ export async function preExtractTextSubtitles(
 	throwIfAborted(signal);
 	if ((await dependencies.cachedVttBytes()) >= VTT_BUDGET_BYTES) return { extracted: 0, skipped: CANDIDATE_LIMIT };
 
-	const candidates = await dependencies.findCandidates(CANDIDATE_LIMIT);
-	const targets = candidates
-		.filter((candidate) => candidate.streamIndex !== null && candidate.streamIndex >= 0 && !isBitmapSubtitleFormat(candidate.format))
-		.slice(0, EXTRACTION_LIMIT);
+	const { targets, fetched } = await collectTargets(dependencies, signal);
 	let extracted = 0;
 
 	const extractBatch = dependencies.extractBatch;
 	if (extractBatch) {
-		const resolved = await Promise.all(
-			targets.map(async (candidate) => {
-				const streamIndex = candidate.streamIndex;
-				if (streamIndex === null || streamIndex < 0) return null;
-
-				const [mediaFilePath, cached] = await Promise.all([
-					dependencies.findMediaFilePath(candidate.mediaFileId),
-					dependencies.hasCachedVtt(candidate.id),
-				]);
-				if (!mediaFilePath || cached) return null;
-
-				return { mediaFilePath, subtitleId: candidate.id, streamIndex };
-			}),
-		);
 		const groups = new Map<string, SubtitleExtractionTrack[]>();
-		for (const item of resolved) {
-			if (!item) continue;
+		for (const { candidate, mediaFilePath } of targets) {
+			const streamIndex = candidate.streamIndex;
+			if (streamIndex === null || streamIndex < 0) continue;
 
-			const tracks = groups.get(item.mediaFilePath);
-			if (tracks) tracks.push({ subtitleId: item.subtitleId, streamIndex: item.streamIndex });
-			else groups.set(item.mediaFilePath, [{ subtitleId: item.subtitleId, streamIndex: item.streamIndex }]);
+			const tracks = groups.get(mediaFilePath);
+			if (tracks) tracks.push({ subtitleId: candidate.id, streamIndex });
+			else groups.set(mediaFilePath, [{ subtitleId: candidate.id, streamIndex }]);
 		}
 
 		await mapConcurrent(
@@ -93,19 +125,16 @@ export async function preExtractTextSubtitles(
 			signal,
 		);
 
-		return { extracted, skipped: candidates.length - extracted };
+		return { extracted, skipped: fetched - extracted };
 	}
 
 	await mapConcurrent(
 		targets,
 		dependencies.getConcurrency(),
-		async (candidate) => {
+		async ({ candidate, mediaFilePath }) => {
 			throwIfAborted(signal);
 			const streamIndex = candidate.streamIndex;
 			if (streamIndex === null || streamIndex < 0) return;
-
-			const mediaFilePath = await dependencies.findMediaFilePath(candidate.mediaFileId);
-			if (!mediaFilePath || (await dependencies.hasCachedVtt(candidate.id))) return;
 
 			await dependencies.extract(candidate.id, mediaFilePath, streamIndex, signal);
 			extracted++;
@@ -113,5 +142,5 @@ export async function preExtractTextSubtitles(
 		signal,
 	);
 
-	return { extracted, skipped: candidates.length - extracted };
+	return { extracted, skipped: fetched - extracted };
 }

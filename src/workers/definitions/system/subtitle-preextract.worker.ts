@@ -1,25 +1,28 @@
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
+import { hasCachedSubtitleVtt, scanSubtitleVttArtifacts } from "@/modules/subtitles/subtitle-artifact.scanner";
 import { subtitleExtractorService } from "@/modules/subtitles/subtitle-extractor.service";
-import { subtitleVttPath } from "@/modules/subtitles/subtitle-path.utils";
 import { preExtractTextSubtitles, type SubtitlePreExtractionDependencies } from "@/modules/subtitles/subtitle-preextraction.service";
+import { librariesRepository } from "@/repositories/libraries.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { subtitlesRepository } from "@/repositories/subtitles.repository";
-import { scanFilesWithStats } from "@/utils/directory.utils";
-import { fileExists } from "@/utils/file.utils";
 import { defineMaintenanceWorker } from "@/workers/utils/maintenance-worker.utils";
 import { workerService } from "@/workers/worker.service";
 
 const defaultDependencies: SubtitlePreExtractionDependencies = {
-	findCandidates: async (limit) => await subtitlesRepository.findEmbeddedCandidates(limit),
+	findCandidates: async (limit, offset) => await subtitlesRepository.findEmbeddedCandidates(limit, offset),
 	findMediaFilePath: async (mediaFileId) => (await mediaRepository.findForSubtitleExtraction(mediaFileId))?.filePath ?? null,
-	hasCachedVtt: async (subtitleId) => await fileExists(subtitleVttPath(serverConfig.paths.subtitles, subtitleId)),
+	hasCachedVtt: async (subtitleId, mediaFilePath) => await hasCachedSubtitleVtt(serverConfig.paths.subtitles, subtitleId, mediaFilePath),
 	extract: async (subtitleId, mediaFilePath, streamIndex, signal) =>
 		await subtitleExtractorService.extractToVtt(subtitleId, mediaFilePath, streamIndex, signal),
 	extractBatch: async (mediaFilePath, tracks, signal) => await subtitleExtractorService.extractBatchToVtt(mediaFilePath, tracks, signal),
 	cachedVttBytes: async () => {
-		const files = await scanFilesWithStats(serverConfig.paths.subtitles, [".vtt"], 1);
+		const libraryPaths = await librariesRepository.findActiveLibraryPaths();
+		const files = await scanSubtitleVttArtifacts(
+			serverConfig.paths.subtitles,
+			libraryPaths.map((libraryPath) => libraryPath.path),
+		);
 
 		return files.reduce((total, file) => total + file.size, 0);
 	},

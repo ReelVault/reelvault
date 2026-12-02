@@ -17,5 +17,7 @@ export const movies = sqliteTable(
 		// findPage defaults to createdAt DESC with the id tiebreaker; SQLite walks
 		// this composite backwards so LIMIT/OFFSET needs no temp B-tree.
 		index("movies_created_id_idx").on(t.createdAt, t.id),
+		// updatedAt is the other exposed sort; it carries the same tiebreaker.
+		index("movies_updated_id_idx").on(t.updatedAt, t.id),
 	],
 );

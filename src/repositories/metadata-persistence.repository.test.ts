@@ -72,6 +72,40 @@ async function storedRatingValue(metadataId: string): Promise<number | null> {
 	return row?.value ?? null;
 }
 
+async function storedCastOrder(metadataId: string): Promise<number> {
+	const [row] = await db
+		.client()
+		.select({ value: schema.metadata.castOrder })
+		.from(schema.metadata)
+		.where(eq(schema.metadata.id, metadataId));
+	if (!row) throw new Error(`metadata ${metadataId} is missing`);
+
+	return row.value;
+}
+
+test("a credit sync keeps the stored cast order in step with the cast rows", async () => {
+	const metadataId = await insertMovie();
+	const base = { externalId: "603", title: "Kept title", releaseDate: "2001-01-01" };
+
+	await metadataPersistenceRepository.syncCredits(metadataId, "tmdb", {
+		...base,
+		cast: [
+			{ id: "10", name: "Third", role: "Actor", character: "Third", order: 3 },
+			{ id: "11", name: "First", role: "Actor", character: "First", order: 1 },
+		],
+	});
+	expect(await storedCastOrder(metadataId)).toBe(1);
+
+	await metadataPersistenceRepository.syncCredits(metadataId, "tmdb", {
+		...base,
+		cast: [{ id: "10", name: "Third", role: "Actor", character: "Third", order: 5 }],
+	});
+	expect(await storedCastOrder(metadataId)).toBe(5);
+
+	await metadataPersistenceRepository.syncCredits(metadataId, "tmdb", { ...base, cast: [] });
+	expect(await storedCastOrder(metadataId)).toBe(9_999);
+});
+
 test("a provider relink stores the most-voted rating as the title's summary", async () => {
 	const metadataId = await insertMovie();
 

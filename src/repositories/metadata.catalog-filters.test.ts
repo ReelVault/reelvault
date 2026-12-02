@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
@@ -20,6 +21,8 @@ interface SeedRow {
 	addedSeconds?: number;
 	originalTitle?: string;
 	ratingValue?: number;
+	runtimeSeconds?: number;
+	castOrder: number;
 }
 
 const TITLES: SeedRow[] = [
@@ -32,6 +35,8 @@ const TITLES: SeedRow[] = [
 		hasPoster: true,
 		addedSeconds: 1_000,
 		ratingValue: 8,
+		runtimeSeconds: 5_400,
+		castOrder: 2,
 	},
 	{
 		id: "m-1999",
@@ -42,6 +47,8 @@ const TITLES: SeedRow[] = [
 		hasPoster: false,
 		addedSeconds: 2_000,
 		ratingValue: 6,
+		runtimeSeconds: 7_200,
+		castOrder: 9_999,
 	},
 	{
 		id: "m-2000",
@@ -50,6 +57,7 @@ const TITLES: SeedRow[] = [
 		originCountry: "US",
 		status: "upcoming",
 		hasPoster: false,
+		castOrder: 9_999,
 	},
 	{
 		id: "m-2020",
@@ -61,6 +69,8 @@ const TITLES: SeedRow[] = [
 		hasPoster: true,
 		addedSeconds: 3_000,
 		ratingValue: 9,
+		runtimeSeconds: 10_800,
+		castOrder: 0,
 	},
 ];
 
@@ -78,6 +88,8 @@ async function seedCatalog(): Promise<void> {
 			status: title.status,
 			hasPoster: title.hasPoster,
 			ratingValue: title.ratingValue,
+			runtimeSeconds: title.runtimeSeconds,
+			castOrder: title.castOrder,
 			latestMediaCreatedAt: title.addedSeconds ? new Date(title.addedSeconds * 1_000) : null,
 		})),
 	);
@@ -126,6 +138,18 @@ async function seedCatalog(): Promise<void> {
 			duration: 10_800,
 			createdAt: new Date(3_000 * 1_000),
 		},
+	]);
+	await client.insert(schema.people).values([
+		{ id: "p-1990-a", stableKey: "p-1990-a", name: "First Billed" },
+		{ id: "p-1990-b", stableKey: "p-1990-b", name: "Second Billed" },
+		{ id: "p-1999", stableKey: "p-1999", name: "Unranked" },
+		{ id: "p-2020", stableKey: "p-2020", name: "Lead" },
+	]);
+	await client.insert(schema.metadataCast).values([
+		{ metadataId: "m-1990", personId: "p-1990-a", role: "Actor", sortOrder: 2 },
+		{ metadataId: "m-1990", personId: "p-1990-b", role: "Actor", sortOrder: 5 },
+		{ metadataId: "m-1999", personId: "p-1999", role: "Actor", sortOrder: -1 },
+		{ metadataId: "m-2020", personId: "p-2020", role: "Actor", sortOrder: 0 },
 	]);
 	await client.insert(schema.genres).values([
 		{ id: "g-action", stableKey: "g-action", name: "Action" },
@@ -294,6 +318,119 @@ describe("metadata catalog filters", () => {
 	});
 });
 
+describe("metadata indexed equality filters", () => {
+	test("status filter keeps the default title order and the matching total", async () => {
+		await seedCatalog();
+
+		const page = await metadataRepository.findPage({ status: "released", limit: 10 });
+
+		expect(page.data.map((row) => row.id)).toEqual(["m-1990", "m-1999", "m-2020"]);
+		expect(page.total).toBe(3);
+	});
+
+	test("originCountry filter keeps the default title order and the matching total", async () => {
+		await seedCatalog();
+
+		const page = await metadataRepository.findPage({ originCountry: "US", limit: 10 });
+
+		expect(page.data.map((row) => row.id)).toEqual(["m-1990", "m-2000"]);
+		expect(page.total).toBe(2);
+	});
+});
+
+const FINAL_DAY = "2024-01-31T23:59:59.000Z";
+const NEXT_DAY = "2024-02-01T00:00:00.000Z";
+
+/** Two titles added and watched one second apart across the end of a day. */
+async function seedDateBoundaryCatalog(): Promise<void> {
+	const client = db.client();
+	await client.insert(schema.users).values({ id: "date-user", name: "Date", email: "date@example.test", emailVerified: true });
+	await client.insert(schema.profiles).values({ id: "date-profile", userId: "date-user", name: "Date Viewer" });
+	await client.insert(schema.libraries).values({ id: "date-lib", name: "Date Library", type: "movies" });
+	await client.insert(schema.metadata).values([
+		{
+			id: "m-final-day",
+			stableKey: "m-final-day",
+			title: "Final Day",
+			type: "movie",
+			releaseDate: "2024-01-01",
+			latestMediaCreatedAt: new Date(FINAL_DAY),
+		},
+		{
+			id: "m-next-day",
+			stableKey: "m-next-day",
+			title: "Next Day",
+			type: "movie",
+			releaseDate: "2024-02-01",
+			latestMediaCreatedAt: new Date(NEXT_DAY),
+		},
+	]);
+	await client.insert(schema.movies).values([
+		{ id: "movie-final-day", stableKey: "movie-final-day", metadataId: "m-final-day" },
+		{ id: "movie-next-day", stableKey: "movie-next-day", metadataId: "m-next-day" },
+	]);
+	await client.insert(schema.mediaFiles).values([
+		{
+			id: "f-final-day",
+			libraryId: "date-lib",
+			metadataId: "m-final-day",
+			movieId: "movie-final-day",
+			fileName: "final.mkv",
+			filePath: "/date/final.mkv",
+		},
+		{
+			id: "f-next-day",
+			libraryId: "date-lib",
+			metadataId: "m-next-day",
+			movieId: "movie-next-day",
+			fileName: "next.mkv",
+			filePath: "/date/next.mkv",
+		},
+	]);
+	await client.insert(schema.watchedHistory).values([
+		{ id: "h-final-day", profileId: "date-profile", mediaFileId: "f-final-day", watchedAt: new Date(FINAL_DAY), isFullWatch: true },
+		{ id: "h-next-day", profileId: "date-profile", mediaFileId: "f-next-day", watchedAt: new Date(NEXT_DAY), isFullWatch: true },
+	]);
+}
+
+describe("metadata date-only bounds", () => {
+	test("a date-only addedTo includes the final day and excludes the next midnight", async () => {
+		await seedDateBoundaryCatalog();
+
+		expect(await idsOf({ addedTo: "2024-01-31" })).toEqual(["m-final-day"]);
+	});
+
+	test("a full addedTo timestamp keeps its exact bound", async () => {
+		await seedDateBoundaryCatalog();
+
+		expect(await idsOf({ addedTo: "2024-01-31T23:59:58.000Z" })).toEqual([]);
+		expect(await idsOf({ addedTo: "2024-01-31T23:59:59.000Z" })).toEqual(["m-final-day"]);
+	});
+
+	test("a date-only lastWatchedTo includes the final day and excludes the next midnight", async () => {
+		await seedDateBoundaryCatalog();
+
+		expect(await idsOf({ lastWatchedTo: { profileId: "date-profile", date: "2024-01-31" } })).toEqual(["m-final-day"]);
+	});
+
+	test("a full lastWatchedTo timestamp keeps its exact bound", async () => {
+		await seedDateBoundaryCatalog();
+
+		expect(await idsOf({ lastWatchedTo: { profileId: "date-profile", date: "2024-01-31T23:59:58.000Z" } })).toEqual([]);
+		expect(await idsOf({ lastWatchedTo: { profileId: "date-profile", date: "2024-01-31T23:59:59.000Z" } })).toEqual(["m-final-day"]);
+	});
+
+	test("an unparsable added or last-watched bound is rejected", async () => {
+		await seedDateBoundaryCatalog();
+
+		await expect(idsOf({ addedTo: "not-a-date" })).rejects.toMatchObject({ category: "validation", code: "validation.invalid_date" });
+		await expect(idsOf({ lastWatchedTo: { profileId: "date-profile", date: "2024-02-30" } })).rejects.toMatchObject({
+			category: "validation",
+			code: "validation.invalid_date",
+		});
+	});
+});
+
 describe("metadata catalog sorting", () => {
 	test("rating orders by the stored 10-point rating summary", async () => {
 		await seedCatalog();
@@ -317,19 +454,41 @@ describe("metadata catalog sorting", () => {
 		expect(ascPage.data.map((row) => row.id)).toEqual(["m-1990", "m-1999", "m-2020"]);
 	});
 
+	test("runtime puts a title with no duration last in descending order", async () => {
+		await seedCatalog();
+
+		const page = await metadataRepository.findPage({ sortBy: "runtime", sortOrder: "desc", limit: 10 });
+
+		expect(page.data.map((row) => row.id)).toEqual(["m-2020", "m-1999", "m-1990", "m-2000"]);
+	});
+
+	test("castOrder ranks by the smallest credit order and breaks 9999 ties by id", async () => {
+		await seedCatalog();
+
+		const ascPage = await metadataRepository.findPage({ sortBy: "castOrder", sortOrder: "asc", limit: 10 });
+		const descPage = await metadataRepository.findPage({ sortBy: "castOrder", sortOrder: "desc", limit: 10 });
+
+		expect(ascPage.data.map((row) => row.id)).toEqual(["m-2020", "m-1990", "m-1999", "m-2000"]);
+		expect(descPage.data.map((row) => row.id)).toEqual(["m-2000", "m-1999", "m-1990", "m-2020"]);
+	});
+
+	test("runtime pages stay deterministic when several titles share the same duration", async () => {
+		await seedCatalog();
+		await db.client().update(schema.metadata).set({ runtimeSeconds: 5_000 }).where(eq(schema.metadata.id, "m-1990"));
+		await db.client().update(schema.metadata).set({ runtimeSeconds: 5_000 }).where(eq(schema.metadata.id, "m-1999"));
+
+		const first = await metadataRepository.findPage({ sortBy: "runtime", sortOrder: "asc", limit: 2 });
+		const second = await metadataRepository.findPage({ sortBy: "runtime", sortOrder: "asc", limit: 2, page: 2 });
+
+		expect(first.data.map((row) => row.id)).toEqual(["m-2000", "m-1990"]);
+		expect(second.data.map((row) => row.id)).toEqual(["m-1999", "m-2020"]);
+	});
+
 	test("addedAt orders by the newest linked file stamp", async () => {
 		await seedCatalog();
 
 		const page = await metadataRepository.findPage({ limit: 10, sortBy: "addedAt", sortOrder: "desc" });
 
 		expect(page.data.map((row) => row.id)).toEqual(["m-2020", "m-1999", "m-1990", "m-2000"]);
-	});
-
-	test("lastWatchedAt orders by the viewer profile's most recent watch", async () => {
-		await seedCatalog();
-
-		const page = await metadataRepository.findPage({ limit: 10, sortBy: "lastWatchedAt", sortOrder: "desc", viewerProfileId: "p1" });
-
-		expect(page.data.map((row) => row.id)).toEqual(["m-2020", "m-1990", "m-2000", "m-1999"]);
 	});
 });

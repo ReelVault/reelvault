@@ -23,9 +23,9 @@ import { watchedHistoryRepository } from "@/repositories/watched-history.reposit
 import { watchlistRepository } from "@/repositories/watchlist.repository";
 import { metadataActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
-import { orderEpisodes, resolveEpisodeOrdering } from "@/services/playback/episode-order";
+import { orderEpisodes, resolveEpisodeOrdering } from "@/services/playback/episode-order.resolver";
 import { computePlaybackProgress, computeSmartPlay } from "@/services/playback/playback-progress.aggregator";
-import { countSpecials, listedEpisodes, resolveSpecialsPolicy } from "@/services/playback/specials-policy";
+import { countSpecials, listedEpisodes, resolveSpecialsPolicy } from "@/services/playback/specials.policy";
 import { isRatingAllowed } from "@/services/users/content-rating.service";
 import { allowsAllContent, type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profile-policy.service";
 import { groupBy } from "@/utils/array.utils";

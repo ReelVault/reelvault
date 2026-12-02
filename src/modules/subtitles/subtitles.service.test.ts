@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { join } from "node:path";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { eq } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { subtitleProviderService } from "@/plugins/capabilities/subtitle-provider.service";
 import { createDirectory } from "@/utils/directory.utils";
+import { deleteFile } from "@/utils/file.utils";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
@@ -13,6 +16,7 @@ import { subtitleContentCache } from "./subtitle-content.cache";
 import { subtitleExtractorService } from "./subtitle-extractor.service";
 import { subtitleInfoCache } from "./subtitle-info.cache";
 import { subtitleVttPath } from "./subtitle-path.utils";
+import { subtitleVttPathFor } from "./subtitle-storage.utils";
 import { subtitlesService } from "./subtitles.service";
 
 const db = useTestDatabase();
@@ -26,6 +30,7 @@ afterEach(async () => {
 	for (const stub of stubs.splice(0)) stub.restore();
 	await subtitleInfoCache.invalidateAndWait("sub-1");
 	subtitleContentCache.invalidate("sub-1");
+	await deleteFile(subtitleVttPathFor("global", "/media/movie.mkv", "sub-1"));
 });
 
 async function seedMovie(): Promise<string> {
@@ -218,6 +223,77 @@ test("delete removes the row and its extracted VTT cache", async () => {
 
 	expect(await db.client().select({ id: schema.subtitles.id }).from(schema.subtitles)).toEqual([]);
 	expect(await Bun.file(vttPath).exists()).toBeFalse();
+});
+
+test("updating a stream index drops the path-keyed VTT so the next extraction rewrites it", async () => {
+	const mediaFileId = await seedMovie();
+	const mediaFilePath = "/media/movie.mkv";
+	await db
+		.client()
+		.insert(schema.subtitles)
+		.values({ id: "sub-1", mediaFileId, language: "eng", format: "subrip", type: "embedded", streamIndex: 2 });
+	const cachePath = subtitleVttPathFor("global", mediaFilePath, "sub-1");
+	await createDirectory(dirname(cachePath));
+	await Bun.write(cachePath, "WEBVTT\nstale\n");
+
+	await subtitlesService.update("sub-1", { streamIndex: 3 });
+
+	expect(await Bun.file(cachePath).exists()).toBeFalse();
+	let extractedStreamIndex: number | null | undefined;
+	stubs.push(
+		stubMethod(
+			subtitleExtractorService,
+			"extractToVtt",
+			async (_id: string, _mediaFilePath: string, streamIndex: number | null | undefined) => {
+				extractedStreamIndex = streamIndex;
+				await createDirectory(dirname(cachePath));
+				await Bun.write(cachePath, `WEBVTT\nfresh:${streamIndex}\n`);
+
+				return { contentType: "text/vtt", file: Bun.file(cachePath) };
+			},
+		),
+	);
+
+	const content = await subtitlesService.getContent("sub-1");
+
+	expect(await content.file.text()).toBe("WEBVTT\nfresh:3\n");
+	expect(extractedStreamIndex).toBe(3);
+});
+
+test("deleting an embedded subtitle removes its path-keyed VTT", async () => {
+	const mediaFileId = await seedMovie();
+	await db
+		.client()
+		.insert(schema.subtitles)
+		.values({ id: "sub-1", mediaFileId, language: "eng", format: "subrip", type: "embedded", streamIndex: 2 });
+	const cachePath = subtitleVttPathFor("global", "/media/movie.mkv", "sub-1");
+	await createDirectory(dirname(cachePath));
+	await Bun.write(cachePath, "WEBVTT\n");
+
+	await subtitlesService.delete("sub-1");
+
+	expect(await Bun.file(cachePath).exists()).toBeFalse();
+});
+
+test("deleting an embedded subtitle removes its sidecar VTT next to the video", async () => {
+	const libraryRoot = await mkdtemp(join(tmpdir(), "rv-subtitle-sidecar-"));
+	try {
+		const mediaFilePath = join(libraryRoot, "Movie (2020)", "movie.mkv");
+		const mediaFileId = await insertMovieMediaFile(db.client(), mediaFilePath, "sidecar-delete-movie");
+		await db
+			.client()
+			.insert(schema.subtitles)
+			.values({ id: "sub-sidecar", mediaFileId, language: "eng", format: "subrip", type: "embedded", streamIndex: 2 });
+		const sidecarPath = subtitleVttPathFor("sidecar", mediaFilePath, "sub-sidecar");
+		await createDirectory(dirname(sidecarPath));
+		await Bun.write(sidecarPath, "WEBVTT\n");
+
+		await subtitlesService.delete("sub-sidecar");
+
+		expect(await Bun.file(sidecarPath).exists()).toBeFalse();
+	} finally {
+		await rm(libraryRoot, { recursive: true, force: true });
+	}
 });
 
 test("delete throws not found when the row is gone", async () => {

@@ -26,12 +26,13 @@ export const playbackEvents = sqliteTable(
 		...timestampColumns,
 	},
 	(t) => [
-		// The future history/export pages read by profile and by title, newest first.
-		index("playback_events_profile_created_idx").on(t.profileId, t.createdAt),
-		index("playback_events_metadata_created_idx").on(t.metadataId, t.createdAt),
+		// History/export pages read by profile and by title, newest first; the id
+		// keeps the (created_at, id) keyset seek and retention prune on the index.
+		index("playback_events_profile_created_idx").on(t.profileId, t.createdAt, t.id),
+		index("playback_events_metadata_created_idx").on(t.metadataId, t.createdAt, t.id),
 		index("playback_events_media_file_idx").on(t.mediaFileId),
 		// The retention sweep seeks old rows by created_at in bounded batches.
-		index("playback_events_created_idx").on(t.createdAt),
+		index("playback_events_created_idx").on(t.createdAt, t.id),
 		// A session ends once: it carries at most one terminal (stop/complete) event.
 		uniqueIndex("playback_events_session_terminal_uidx").on(t.sessionId).where(sql`${t.eventKind} in ('stop', 'complete')`),
 		check("playback_events_values_check", sql`${t.position} >= 0 AND ${t.duration} >= 0`),
