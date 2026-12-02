@@ -28,16 +28,12 @@
 - New `created_at` indexes for media files and worker jobs; watched-history analytics and insights use aggregate-then-join plans (~2× faster at 100k rows); resource metrics retention enforced (92k → 3.4k rows).
 - Static file serving **~3.4× faster** (Bun.file with Range support), HLS segments served immutable, nginx sendfile/http2 tuning, adaptive resource limits.
 
-### Internal
-
-- Major service-layer refactor (cycle breaking, database layer decoupled from server config, websocket protocol extracted), dead-code rules re-enabled, pre-release migrations squashed into a single `release_1_1_schema`, ships with `@reelvault/sdk` 1.1.1.
-
 # v1.1.0
 
 > [!WARNING]
 > **Updating from v1.0.0 or v1.1.0 requires a manual step.** Those releases shipped with a bug that prevented the built-in updater from installing anything (archive installs were misdetected as `"dev"`). The in-panel updater works **from this version onward** — to reach v1.1.1, run the v1.1.1 installer over your existing installation (it preserves `data/`, `settings.env` and `web/`).
 
-### 🐛 Fixes
+### Fixes
 
 - **Panel-driven updates were refused on archive installs** — the install root was computed from the wrong module directory level, so environment detection reported `"dev"` instead of `"archive"` and every install failed with `update.install_unsupported_install_type` (v1.0.0 and v1.1.0).
 - **Update extraction failed on server releases** — archives ship `node_modules/.bin` as relative symlinks, which the tar extractor rejected as unsupported. Symlinks are now validated (relative targets must stay inside the extraction root) and created after all regular entries have landed; absolute, target-less and out-of-tree links remain rejected.
@@ -46,7 +42,7 @@
 
 # v1.2.0
 
-## Features
+### Features
 
 - **Watchlist hydration** — `GET /me/watchlist?hydrate=true` now returns full metadata cards in one request instead of a list → metadata request waterfall.
 - **Batch playback suggestions** — `GET /me/playback-suggestions?metadataIds=` handles up to 50 metadata IDs in one request.
@@ -56,9 +52,9 @@
 - **Worker progress over WebSocket** — live progress is now delivered through throttled `worker:progress` events instead of polling.
 - **Configurable log level** — `LOG_LEVEL` now supports `trace`–`fatal` (default `info`); the debug log file is created only for `debug`/`trace`.
 
-## Fixes
+### Fixes
 
-### Database & data integrity
+#### Database & data integrity
 
 - **Multi-episode files** — replaced the incorrect unconditional unique index with the partial `media_files_path_unlinked_unique` index, restoring range-based media files.
 - **Over-long episode ranges** — scanner and processor now share the same episode-range limits, preventing files such as `S01E01-E99` from being re-added on every scan.
@@ -78,7 +74,7 @@
 - **Notification writes** — chunked notification and retention changes are now atomic transactions.
 - **Stable pagination** — operations, jobs and relevant cleanup sweeps now use deterministic ID tie-breakers.
 
-### Authentication, profiles & access control
+#### Authentication, profiles & access control
 
 - **Private response cache** — cache and request-dedup keys now include `x-api-key`; GET and HEAD are also kept separate.
 - **Protected playback artifacts** — access-controlled artifacts are now `Cache-Control: private`.
@@ -89,7 +85,7 @@
 - **Stale download recovery** — interrupted downloads are reconciled at startup; missing sources fail immediately and exhausted retries become failed jobs.
 - **Avatar cleanup** — replacing an avatar now removes the previous image when it is no longer referenced.
 
-### Media, playback & subtitles
+#### Media, playback & subtitles
 
 - **Video-only files** — audio mappings are now optional (`0:a:0?`), allowing silent files to play and download.
 - **Remembered audio tracks** — playback decisions now describe the track that is actually mapped, avoiding codec mismatches after resume.
@@ -105,7 +101,7 @@
 - **Conditional requests** — `If-None-Match: *` and multi-value validators now work correctly, and `304` responses retain validation headers.
 - **Compression negotiation** — `q=0` refusals and exact encoding tokens are now handled correctly.
 
-### Scanner & libraries
+#### Scanner & libraries
 
 - **Partially unmounted libraries** — unreachable library roots now block the entire removal phase instead of deleting records from a partially unavailable share.
 - **Library language changes** — metadata-language overrides are invalidated immediately after editing.
@@ -133,7 +129,7 @@
 - **Temporary trickplay files** — ownership and rollback are now handled centrally.
 - **Scanner matching** — ignore-pattern and video-file detection avoid repeated path/extension work.
 
-### Plugins, workers & operations
+#### Plugins, workers & operations
 
 - **Failed plugin enqueues** — rollback now removes pending jobs by operation ID before deleting the operation.
 - **Plugin artifact quotas** — external media cleanup invalidates cached plugin totals, and concurrent writes are serialized around quota checks.
@@ -153,7 +149,7 @@
 - **Worker progress delivery** — client polling is replaced with throttled WebSocket broadcasts; database write frequency is unchanged.
 - **Event-loop monitoring** — idle sampling is reduced from every 100 ms to every 1 s.
 
-### Other fixes
+#### Other fixes
 
 - **Read-then-write SQLite transactions** — affected operations now use `BEGIN IMMEDIATE` to avoid `SQLITE_BUSY_SNAPSHOT`.
 - **Notification registration** — plugin IDs are bound before `setup()`.
@@ -169,11 +165,11 @@
 - **Library scans** — scanner and processor now use consistent range targets and retry missing post-create side effects.
 - **Download recovery** — stale rows are re-enqueued or failed according to source availability and retry budget.
 
-## Performance
+### Performance
 
 The performance work focuses on reducing unnecessary database work, request waterfalls, filesystem operations and repeated per-item processing.
 
-### Database & queries
+#### Database & queries
 
 - **Selective projections** — `?fields=` now selects only requested root columns.
 - **Cheaper existence checks** — indexed reads and `EXISTS ... LIMIT 1` replace unnecessary full-row/count work.
@@ -189,7 +185,7 @@ The performance work focuses on reducing unnecessary database work, request wate
 - **Cached aggregate counts** — frequently requested admin/collection counts use short-lived caches.
 - **FTS maintenance** — repeated title updates create less FTS5 segment growth.
 
-### HTTP & middleware
+#### HTTP & middleware
 
 - **Request-path reuse** — route classifiers reuse the already-parsed pathname.
 - **Cached origin/security data** — dynamic origin rules, PIN fingerprints and HKDF secrets are memoized; IPv4 range masks are precomputed.
@@ -198,7 +194,7 @@ The performance work focuses on reducing unnecessary database work, request wate
 - **Compression fast paths** — cheap response/content-encoding checks run before full negotiation.
 - **Faster header parsing** — single-token `Accept-Encoding` and single-validator `If-None-Match` cases use fast paths.
 
-### Scanner & media processing
+#### Scanner & media processing
 
 - **Memoized parsing** — repeated season/episode extraction and ignore-root normalization are cached.
 - **Batch sidecar processing** — roots and ignore patterns are resolved once per batch/root.
@@ -206,7 +202,7 @@ The performance work focuses on reducing unnecessary database work, request wate
 - **Streaming trickplay writes** — sprites are streamed from `BunFile` instead of buffered in memory.
 - **Image-cache eviction** — write-order tracking avoids repeated `readdir`/`stat` sweeps; steady-state eviction performs 0 filesystem `stat` calls.
 
-### Plugins & artifacts
+#### Plugins & artifacts
 
 - **Concurrent plugin loading** — repository catalogs load in parallel.
 - **Cheaper plugin runtime setup** — warm SDK shims avoid repeated initialization.
@@ -215,14 +211,14 @@ The performance work focuses on reducing unnecessary database work, request wate
 - **Cheaper events** — events without subscribers return faster.
 - **Faster trickplay enqueueing** — enqueue overhead is substantially lower.
 
-### Logging & caching
+#### Logging & caching
 
 - **Logger sanitizer fast path** — benign strings skip deep cloning (~2.2× faster); credential-bearing records retain the safe path.
 - **Cache invalidation** — artwork and log-tail caches invalidate immediately when their sources change.
 - **Cached audit parsing** — repeated audit status polls reuse parsed results.
 - **Lower default log volume** — default `info` logging reduced a 3,000-request browse workload from 1.93 MB to 0.90 MB (~53% less), with no measurable HTTP throughput change.
 
-### Workers & streaming
+#### Workers & streaming
 
 - **WebSocket progress delivery** — worker progress uses throttled broadcasts instead of client polling.
 - **Admin-only fan-out** — worker events are sent only to admin sockets; with 100 connections/1 admin, sends dropped from 2,000,000 to 20,000.
@@ -230,7 +226,7 @@ The performance work focuses on reducing unnecessary database work, request wate
 - **Lower polling frequency** — playlist start-cushion polling dropped from every 20 ms to 100 ms, reducing reads ~100 → ~20 per start.
 - **Lean ffmpeg logs** — streaming/transcode runs use `warning -stats`; a 120 s 1080p operation log dropped 6,374 → 3,972 bytes (~38%).
 
-## Performance benchmarks
+### Performance benchmarks
 
 Representative end-to-end and database measurements. Timed values are p50 unless stated otherwise; HTTP results are medians from three alternating runs.
 
@@ -260,7 +256,7 @@ Representative end-to-end and database measurements. Timed values are p50 unless
 | Plugins  | Trickplay generate-all enqueue                 |      183 µs/file |   17 µs/file |   **-91%** |
 | Admin    | Log-tail poll after 3 s idle                   |          7.94 ms |      0.31 ms |   **-96%** |
 
-## Additional measurements
+### Additional measurements
 
 Smaller benchmarks are kept separately so the main table stays focused:
 
@@ -355,9 +351,9 @@ Smaller benchmarks are kept separately so the main table stays focused:
 
 # v1.3.0
 
-## Features
+### Features
 
-### Libraries & metadata
+#### Libraries & metadata
 
 - **Library scan progress** — `GET /libraries/scan-progress` reports libraries with queued or running scans. Progress reflects the share of enqueued work handed to ingest and refresh queues; it remains `null` while files are still being discovered.
 - **Ignore scan findings** — admins can ignore files that could not be ingested and restore them later. `GET /libraries/:libraryId/scan-findings` supports a `status` filter and returns counts for both statuses; `PATCH /libraries/:libraryId/scan-findings` ignores or restores a finding.
@@ -375,7 +371,7 @@ Smaller benchmarks are kept separately so the main table stays focused:
 - **Subtitle provider controls** — admins can enable or disable providers using `PATCH /subtitles/providers/:providerId`. Disabled providers are not searched, and their downloads are refused with `plugin.subtitle.provider_disabled`. Provider state is returned by `GET /subtitles/providers` without browser caching.
 - **Image-based subtitle handling** — embedded PGS and VobSub tracks return `subtitle.bitmap_unsupported` (`400`) and expose `extractable: false`, allowing clients to hide tracks that cannot be extracted as text.
 
-### Playback, streaming & profiles
+#### Playback, streaming & profiles
 
 - **Per-profile bitrate cap** — `maxStreamingBitrateKbps` limits requested stream bitrate (`0` = unlimited, default). The lowest of the profile, client and server per-stream limits applies.
 - **Per-profile HDR mode** — `hdrMode` supports `auto` (default, preserving HDR passthrough where supported) and `toneMapToSdr` (always convert HDR sources to SDR). Stored with existing profile preferences; no migration is required.
@@ -391,7 +387,7 @@ Smaller benchmarks are kept separately so the main table stays focused:
 - **Recently ended playback sessions** — `GET /admin/live-activity/history` lists up to 200 recently ended sessions with title, profile, reason, start/end times and duration. History is in memory and resets on restart.
 - **Playback session logs** — `GET /v1/admin/live-activity/:sessionId/log` downloads an active session's FFmpeg logs as a ZIP, including `timeline.json`. The archive is capped at 64 MB and records truncation in the timeline.
 
-### Downloads, watchlist & notifications
+#### Downloads, watchlist & notifications
 
 - **Queued downloads** — requests exceeding `downloads.maxConcurrentPerProfile` wait for a running slot instead of being rejected. Each profile can have up to 200 waiting downloads; excess requests return `downloads.queue_full`.
 - **Season downloads** — `POST /downloads/seasons` queues each episode using its default file and reports per-episode outcomes. A season estimated to exceed available quota is refused with `downloads.season_exceeds_quota` unless `force` is set.
@@ -404,7 +400,7 @@ Smaller benchmarks are kept separately so the main table stays focused:
 - **Mark notifications read by type** — `PATCH /v1/notifications` with `{ "all": true, "type": "…" }` marks only one notification type as read or unread. Without `type`, behavior remains global.
 - **Mute notification types per profile** — `mutedNotificationTypes` excludes selected types from notification lists, pagination and unread counts, and suppresses their live alerts. No migration is required.
 
-### Administration, audit & observability
+#### Administration, audit & observability
 
 - **Rate-limit headers and route overrides** — rate-limited routes return `X-RateLimit-Limit`, `X-RateLimit-Remaining` and `X-RateLimit-Reset` on successful responses as well as refusals. `network.rateLimit.routeOverrides` allows bounded overrides for designated read-only admin and library routes, capped at 10 times each route's built-in budget. Sensitive authentication, session, API-key, setup, restore, install and plugin-install budgets remain fixed.
 - **Filtered and paginated admin lists** — marker lists support `type`, `source` and `q`; worker jobs support `status`, `workerId`, `page` and `limit`; admin download jobs support `status` and pagination with per-status counts. The admin user list supports `role` and `status` filters.
@@ -435,7 +431,7 @@ Smaller benchmarks are kept separately so the main table stays focused:
 - **API-key rotation and editing** — `POST /admin/api-keys/:id/rotate` replaces a key's secret atomically and returns it once, preserving its other properties. `PATCH /admin/api-keys/:id` edits the name or expiry, and list responses include `createdByName`.
 - **Bulk stream termination** — `POST /admin/live-activity/terminate` stops up to 100 playback sessions, reports each outcome independently and audits the supplied reason.
 
-### Authentication, API & configuration
+#### Authentication, API & configuration
 
 - **Change password** — `POST /v1/auth/change-password` lets signed-in users change their password. Invalid current passwords return `auth.invalid_current_password`; weak passwords return `auth.weak_password`. Other sessions are revoked while the current session remains signed in.
 - **Profile PIN attempt limits** — incorrect PIN responses include `attemptsRemaining`. Ten wrong PINs within 15 minutes trigger `profile.pin_locked` (`429`) with `retryAfterSeconds`; missing PINs do not count. The limit matches the existing switch-route budget.
@@ -463,7 +459,7 @@ Smaller benchmarks are kept separately so the main table stays focused:
 - **Plugin configuration export, import and reset** — admins can reset individual fields or all fields, export configuration without secrets and import configuration without overwriting secret fields. Uninstalling a plugin backs up its configuration; reinstalling the same plugin restores it.
 - **Public plugin catalog diagnostics** — `GET /admin/plugins/catalog` reports repositories that could not be read, including error codes, separately from plugin results.
 
-### Plugin administration & interface control
+#### Plugin administration & interface control
 
 - **Plugin UI switches** — admins can hide a plugin's entire UI or individual pages, dialogs, tabs, slot entries, search providers or playback pre-roll without disabling the plugin. `GET/PUT/DELETE /v1/admin/plugins/:pluginId/ui` manages switches stored in `plugin_ui_overrides`; unknown keys are rejected, changes are audited and switches are removed on uninstall.
 - **Stable plugin slot IDs** — `ui.json` slot entries can declare an ID unique within the slot. UI switches remain attached when other entries are reordered or removed. Duplicate IDs are rejected; entries without IDs keep action-derived keys.
@@ -478,9 +474,9 @@ Smaller benchmarks are kept separately so the main table stays focused:
 - **Pin plugin versions** — `PUT /admin/plugins/:id/pin` with `{ "pinned": true }` prevents catalog updates from being offered for the installed version. Explicitly installing a newer version remains possible.
 - **Plugin configuration validation** — required fields cannot be saved blank; unreadable configurations and failed reloads are logged. Broken plugin packages are listed as failed under their directory name instead of disappearing from the admin list.
 
-## Fixes
+### Fixes
 
-### Library scanning & metadata
+#### Library scanning & metadata
 
 - **Filename year parsing** — years inside titles no longer override the actual release year; for example, `Blade Runner 2049 (2017).mkv` resolves to _Blade Runner 2049_ (2017). Year-first formats such as `(1993) Jurassic Park` and `1993 - Jurassic Park` are also recognized correctly.
 - **Provider ID tags and edition matching** — `[tmdbid-…]`, `{imdb-…}` and `[tvdbid-…]` tags are removed from parsed titles, and `Uncut` is ignored when matching edition names.
@@ -494,7 +490,7 @@ Smaller benchmarks are kept separately so the main table stays focused:
 - **Repeated watched actions are idempotent** — marking an already watched file again no longer creates duplicate history entries or inflates analytics. Manually marking an episode fully watched also completes its progress, allowing Continue Watching to advance to the next episode.
 - **"Not interested" titles are excluded** — titles rated `0` no longer appear in Discover recommendations or Trending.
 
-### Cache invalidation & data consistency
+#### Cache invalidation & data consistency
 
 - **Catalog caches update after metadata changes** — artwork changes, title creation/deletion/merge, orphan purges, refreshes and scans now invalidate affected catalog caches, including people, companies, genres, keywords and collections.
 - **Catalog entity edits invalidate lists** — creating, editing, deleting, reordering or refreshing genres, companies, keywords, people, episodes and collections now clears affected cached list responses.
@@ -504,7 +500,7 @@ Smaller benchmarks are kept separately so the main table stays focused:
 - **Profile default changes invalidate effective preferences** — saving or resetting `profiles.defaultPreferences.*` flushes cached responses that include effective preferences.
 - **Settings audit records actual values** — the audit trail now stores saved settings correctly instead of recording an empty `{}` as the "after" state.
 
-### Authentication, API & error handling
+#### Authentication, API & error handling
 
 - **Admin leaderboard dates** — last-played timestamps are now interpreted as epoch seconds rather than milliseconds, eliminating dates in 1970.
 - **Dashboard works without a log file** — missing log files are treated as empty logs instead of causing `500` responses on the dashboard or log list.
@@ -521,7 +517,7 @@ Smaller benchmarks are kept separately so the main table stays focused:
 - **API reference corrections** — OpenAPI documentation now includes missing admin-only `403` responses, response schemas and descriptions for admin downloads, two-factor authentication and playback heartbeat, corrected worker trigger documentation, and complete admin-module and event-stream tags.
 - **List-query validation** — invalid cursors, unsupported cursor sorting and field/filter limits return specific `validation.*` codes with applicable maximum values.
 
-### Plugin lifecycle & configuration
+#### Plugin lifecycle & configuration
 
 - **Disabled plugins no longer serve UI assets** — the plugin UI asset endpoint returns `404 plugin.not_found` unless the plugin is enabled.
 - **Upgrades preserve disabled state** — upgrading or reinstalling a disabled plugin no longer re-enables it.
@@ -532,7 +528,7 @@ Smaller benchmarks are kept separately so the main table stays focused:
 - **Plugin settings report validation errors** — invalid setting values include allowed `min`/`max` bounds through `admin.settings.invalid_value`; unknown keys return `admin.settings.unknown_key` instead of being silently dropped.
 - **Plugin and repository errors are more specific** — archive checks and plugin repository operations report stable codes and parameters for the exact failing check rather than generic error categories.
 
-### Streaming & FFmpeg
+#### Streaming & FFmpeg
 
 - **HLS segment duration is stable during playback** — running sessions no longer read a changed segment-duration setting while their FFmpeg process uses the old grid. Changes apply after a server restart.
 - **Playback diagnostics use the active encoder** — each session captures its encoder environment at creation, so later changes to hardware acceleration or tone-mapping settings do not misreport the running stream.
@@ -552,7 +548,7 @@ Smaller benchmarks are kept separately so the main table stays focused:
 - **Orphaned download files are removed** — the daily download sweep removes artifact directories whose download rows no longer exist, while leaving directories not named after a download ID untouched.
 - **API-key throttle no longer delays shutdown** — the last-used throttle timer is unreferenced so it cannot keep the process alive.
 
-### Database, updates & operations
+#### Database, updates & operations
 
 - **Failed database backups report a specific code** — unsuccessful backups return `database.backup_failed` with the backup process exit status; detailed diagnostics remain in server logs.
 - **Update failures and rollback are recorded** — failed installs and rollbacks, exhausted worker retries, and disk/memory pressure now create persisted administrator notifications, deduplicated per failure over six hours.
@@ -562,14 +558,14 @@ Smaller benchmarks are kept separately so the main table stays focused:
 - **Worker and scan timing is configurable** — library-scan, download-processing and per-path scan timeouts can be adjusted through their respective settings, with changes applying to newly started work.
 - **Database maintenance is safer** — backup creation checks database integrity before writing a snapshot, and restore creates a recoverable copy before replacing the database.
 
-### Analytics & reporting
+#### Analytics & reporting
 
 - **Interrupted playback counts in admin analytics** — sessions ending before a title finishes count toward plays, watch time, leaderboards, top titles and recent plays after `system.analytics.minPlaySeconds` (default 60 seconds, range 0–3600). `completedPlaysCount` distinguishes finished plays from `totalPlaysCount`. Watch history and insights remain unchanged; interrupted sessions follow watched-history retention settings.
 - **Failed operations are visible to administrators** — important worker, update and resource-pressure failures persist as notifications instead of being broadcast only to connected dashboards.
 - **Log truncation is reported** — admin log responses identify when only the last 2 MiB are served, enabling the viewer to communicate that search and pagination cover a limited window.
 - **Watch-state and recommendations remain consistent** — repeated watched actions no longer inflate history, completed episodes advance Continue Watching, and titles marked "not interested" are excluded from recommendations and Trending.
 
-### Compatibility notes
+#### Compatibility notes
 
 - **List response fields changed** — clients must migrate from `items`, `jobs` and `sessions` to `data` for the affected endpoints. Admin search parameters on users, logs and worker jobs now use `q`.
 - **Existing profile databases** — new profile preferences such as `hdrMode`, `hideRatingOverlay`, `resumeRewindSeconds`, `watchlistAutoRemoveWatched`, `mutedNotificationTypes` and `hiddenPages` use the existing preference storage unless a specific migration is noted above.
@@ -638,15 +634,15 @@ The browse and collections rows are the combined result of every change above; t
 
 # v1.3.2
 
-## Features
+### Features
 
-### Playback
+#### Playback
 
 - **Software-transcode capacity cap** — software video transcodes are capped from measured CPU capacity (2–4) to keep cores free for the interface. Hardware transcodes and remuxes are unaffected; `stream.maxSoftwareTranscodes` overrides the cap (`0` = automatic).
 
-## Fixes
+### Fixes
 
-### Playback & streaming
+#### Playback & streaming
 
 - **Fixed distorted software transcodes** — downscaling now produces the correct resolution, including software fallbacks.
 - **Fixed direct-stream seeking** — seeks now use the correct keyframe position.
@@ -663,7 +659,7 @@ The browse and collections rows are the combined result of every change above; t
 - **Fixed stuck offline downloads** — a failed download releases its running slot, so retries and other downloads continue without a restart.
 - **Fixed download cancellation** — cancelling can no longer overwrite the final status or delete a completed file.
 
-### Libraries, scanning & metadata
+#### Libraries, scanning & metadata
 
 - **Fixed episode numbering** — four-digit episode numbers and formats such as `S01E100`, `1x100` and `E1000` are recognised without mistaking release years for episodes.
 - **Unified episode filename recognition** — regular scans, sidecar scans and offline rebuilds now read the same naming formats.
@@ -687,7 +683,7 @@ The browse and collections rows are the combined result of every change above; t
 - **Fixed moved files** — moving a file to another title now updates cached pages, library stats and sidecar NFOs immediately.
 - **Fixed global search wildcards** — `%` and `_` are treated literally in genre and collection names.
 
-### Plugins & integrations
+#### Plugins & integrations
 
 - **Fixed plugin installation and removal** — stale lockfile entries and manually created directories no longer block reinstall or uninstall.
 - **Fixed plugin upgrades and rollback** — failed upgrades leave no duplicate entries, and a disabled plugin stays disabled.
@@ -706,7 +702,7 @@ The browse and collections rows are the combined result of every change above; t
 - **Fixed plugin artifact content types** — plugin artifacts now pass the same content-type allow-list on creation, so a hook cannot store `text/html`.
 - **Fixed rejected plugin hooks** — a rejected hook now returns `403 plugin.hook_rejected` with the hook and plugin name.
 
-### Workers & background operations
+#### Workers & background operations
 
 - **Fixed operation progress** — resumed operations count only jobs actually re-enqueued, and fully queued operations no longer stay pending.
 - **Fixed cancellation of dependent jobs** — shared dependencies are counted once, so progress cannot exceed 100%.
@@ -720,7 +716,7 @@ The browse and collections rows are the combined result of every change above; t
 - **Improved scheduled jobs** — due jobs are enqueued concurrently instead of one by one.
 - **Fixed library watcher recovery** — rescue mode reacts immediately when enabled or disabled.
 
-### Administration, security & reliability
+#### Administration, security & reliability
 
 - **Secured state-changing requests** — media audit, quick-connect, two-factor and setup requests now enforce the right cross-site and origin checks.
 - **Fixed log deletion and downloads** — blank log IDs are rejected, so a request cannot target the active log by accident.
@@ -761,13 +757,13 @@ The browse and collections rows are the combined result of every change above; t
 - **Fixed conflicting plugin package entries** — a package whose entries clash, such as a file where an earlier entry made a folder, is rejected with a validation error instead of a server error.
 - **Fixed fractional page and limit values** — a `page` or `limit` such as `1.5` returns a validation error instead of a server error.
 
-### Runtime
+#### Runtime
 
 - **Bun 1.4.4** — the bundled runtime now includes security fixes for TLS, WebSocket, `Bun.password`, `Bun.serve`, `bun:sqlite` and the package manager.
 
-## Performance
+### Performance
 
-### Database & query efficiency
+#### Database & query efficiency
 
 - **Faster catalog lists** — catalog pages no longer probe every title for media files. Cold 50,000-title catalog: page **10.61 → 1.36 ms**, recently added **30.6 → 0.73 ms**; HTTP c=10 browse **103 → 610 req/s**, Discover **25 → 52 req/s**.
 - **Faster similar titles** — the ranked page scores each candidate once. 50,000 titles: cold rank **29.75 → 13.39 ms**; HTTP c=10 **34 → 98 req/s**.
@@ -786,11 +782,11 @@ The browse and collections rows are the combined result of every change above; t
 - **Faster statement caching** — a 48-query-shape benchmark **0.11 → 0.03 ms**.
 - **Faster database maintenance** — 20,000 rows **30.6 → 9.6 ms**; longest event-loop stall **25.6 → 0.1 ms**.
 
-### Library scanning
+#### Library scanning
 
 - **Lower scan memory** — a 100,000-file scan peaks at **148–150 MB** instead of **165–166 MB**, with scan time unchanged.
 
-### HTTP, caching & resource usage
+#### HTTP, caching & resource usage
 
 - **Faster bulk watch-state checks** — 500 files are checked with bounded concurrency instead of one by one.
 - **Less per-request work** — paths and credentials are parsed once; static assets skip session/profile lookups; 4,000 authenticated asset requests **773 → 740 ms**.
@@ -801,12 +797,12 @@ The browse and collections rows are the combined result of every change above; t
 - **Less worker and cleanup overhead** — due jobs run concurrently; bulk deletes collect active sessions once; maintenance yields between batches.
 - **Faster first-run checks** — setup checks whether an account exists instead of counting users.
 
-### Trickplay generation
+#### Trickplay generation
 
 - **Faster trickplay rendering** — independent sprite grids render concurrently within a CPU budget. A 10-minute 1080p source with 300 frames **17,390 → 6,524 ms** (2.67×).
 - **Fixed trickplay slowing the whole machine** — at most two sprite grids render at once, and each seek decodes on one thread, so generating trickplay no longer saturates every core and several gigabytes of memory.
 
-### Performance measurements
+#### Performance measurements
 
 HTTP results use 10 concurrent clients unless noted. Figures come from this release's recorded benchmarks; results depend on the machine and workload.
 
@@ -838,36 +834,36 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 # v1.3.3
 
-## Fixes
+### Fixes
 
-### Plugins & integrations
+#### Plugins & integrations
 
 - **Fixed plugin pages and dialogs showing 404** — plugin data requests sent with GET, such as the trailer dialog, return the plugin's content again.
 
 # v1.3.4
 
-## Fixes
+### Fixes
 
-### Catalog & lists
+#### Catalog & lists
 
 - **Fixed pagination of titles sorted by creation date** — the second page of a list sorted by `createdAt` descending returned the first page again, so library grids repeated the same titles and admin catalog paging never advanced.
 - **Image refreshes stop when the admin disconnects** — a closed bulk-refresh request no longer keeps downloading and encoding artwork in the background.
 - **Large orphan purges and catalog-wide refresh enqueues yield between pages** — the HTTP listener keeps answering while these admin sweeps run.
 
-### Playback & storage
+#### Playback & storage
 
 - **Hung storage no longer wedges playback** — file stats, playlist reads, segment waits and temp cleanup have deadlines, so a dead NFS/CIFS mount fails the operation instead of holding a session, its seek lock and its capacity slot forever.
 - **Subtitle extraction is bounded** — a stalled FFmpeg decode releases its extraction slot, and deleting or editing a subtitle no longer waits on it forever.
 - **On-demand media checks are bounded** — the decode duration is capped, FFmpeg has a deadline, and closing the request stops the work.
 
-### Scanning & libraries
+#### Scanning & libraries
 
 - **A path-scoped scan compares removals against that path's own rows** — a partially mounted multi-path library can no longer purge a smaller path while staying below the library-wide mass-removal threshold.
 - **Unreachable library roots short-circuit removal checks** — a scan no longer spends one 15-second timeout per file after it already knows the storage is unavailable.
 - **Directory reads and watcher startup are bounded** — sidecar reads, log walks and watcher reconciliation survive a hung mount, and watcher startup no longer delays `app.listen` by 15 seconds per path.
 - **Continuous filesystem activity eventually triggers a scan** — the debounce now has a maximum deferral instead of waiting for a quiet window that a growing download never provides.
 
-### Workers & plugins
+#### Workers & plugins
 
 - **Plugin setup and route handlers are time-boxed** — a plugin that never answers returns a timeout instead of blocking the global lifecycle lock or the admin panel.
 - **Metadata and subtitle provider calls have a deadline** — one hung provider no longer poisons the in-flight cache for every later lookup.
@@ -876,12 +872,12 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 - **Interrupted downloads stay resumable** — server rescue or shutdown leaves the row pending instead of marking it failed and making the requeued job a no-op.
 - **Plugin package staging uses the data disk** — installing a large package no longer fills a RAM-backed `/tmp` on NAS and container hosts. Package and update archives are extracted on a worker thread, so the server keeps answering during unpacking.
 
-### Realtime
+#### Realtime
 
 - **Idle WebSocket clients get a server heartbeat** — a client that only listens is no longer disconnected every minute for not sending its own ping.
 - **Realtime connections are capped per user and server-wide** — a buggy client or account cannot open sockets until the process runs out of memory.
 
-### Updates & maintenance
+#### Updates & maintenance
 
 - **SQLite integrity checks no longer freeze the server** — `quick_check` runs in a child process with a deadline.
 - **Support log bundles are capped** — the bundle stops at a fixed size and honours client disconnects instead of reading every log into memory.
@@ -891,7 +887,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 # v1.3.5
 
-## Fixes
+### Fixes
 
 - **Bulk catalog scans no longer starve HTTP requests.** Enqueueing a large audit now yields to pending work between pages, so heartbeats and other requests stay responsive while the scan runs.
 - **Release checks no longer fail with HTTP 403.** The GitHub API needs a User-Agent header, which the update check now sends.
@@ -921,7 +917,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 # v1.3.6
 
-## Fixes
+### Fixes
 
 - **Season sidecar snapshots are read back as seasons.** A `seasonNN-reelvault.nfo` file was classified as an episode on import, so the season's metadata was applied to the wrong title.
 - **Bare-string WebSocket pings now obey the same size and rate limits as JSON pings.** The short `ping` frame bypassed both checks.
@@ -987,7 +983,7 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 # v1.3.7
 
-## Fixes
+### Fixes
 
 - **The resources page no longer freezes the server.** Its history query re-ran a window function for every row and returned the whole day of samples instead of the requested point budget, blocking the event loop for tens of seconds.
 - **Server updates no longer hang after a successful install.** When a systemd unit was installed but systemd did not start the running process, the restart request never reached it and the update stayed on the database backup step until the server was reset.
@@ -1029,338 +1025,295 @@ HTTP results use 10 concurrent clients unless noted. Figures come from this rele
 
 ### Features
 
-- **Library images** — administrators can upload, replace and remove an image for each library. The image keeps its source aspect ratio (bounded to 1024×1024), so clients decide how to frame it. Library navigation and lists show it, falling back to the library name's initials when there is none. Replacing or deleting a library cleans up its unreferenced image row.
-- **User data can be adopted after a database reset** — an admin CLI restores ratings, watchlist, viewing history, progress and preferences from a verified backup using explicit owner mappings, with dry-run plans and per-item conflict reports. Nothing is inferred from email, profile name or imported ids.
-- **Destructive actions are preview-first** — settings import/reset, database restore and update install/rollback show a server-derived plan, require an explicit confirmation bound to that plan, and report live progress. A restore audit entry now survives the database swap.
-- **Per-library policies with inheritance** — administrators can override downloads, metadata refresh, artwork, recognition strategy, scanner depth/ignore rules and NFO lookup per library or path, with `null` meaning inherit.
-- **Flexible sign-in and rating-limited profiles** — two-factor enforcement can target administrators or all accounts with an enrollment grace period, registration supports open/invite/domain-allowlist modes, and profiles under a rating-limiting policy see only allowed titles in Discover, Top 10 and Upcoming.
-- **More operational settings** — worker retries, backoff and grace periods, streaming timeouts, playback thresholds, notification timing and channel delivery are administrator settings with safe bounds instead of fixed constants.
-- **Offline copies and artwork survive a fresh database** — downloads, uploaded subtitles and images are keyed by the source path or owner identity with a manifest, and can be adopted back into a new database instead of being re-downloaded or deleted. Administrators get dry-run commands and orphan reports for each.
-- **Preview-first administration** — image-cache purges, worker cancel-all, bulk session revocation, live-session termination and plugin uninstall now support dry runs and per-item results; destructive uninstall requires the plugin id as confirmation.
-- **Trickplay survives a fresh database** — when the same libraries are imported again, previews already on disk are reused instead of every file regenerating them. New previews can be stored centrally or beside their videos, selected globally and overridden per library or library path; automatic generation can be disabled per library. An `admin:trickplay-storage` command moves existing generations between the two locations and reports orphaned files.
-- **Extracted subtitle cache survives a fresh database** — WebVTT renditions of embedded tracks are keyed by the video path with a manifest, so re-importing the same libraries reuses them instead of extracting again. Administrators can store them centrally or beside the videos, globally or per library.
-- **Generated-file maintenance panel** — administrators can see where preview generations live, preview and apply a move between central and sidecar storage, and review or remove orphaned preview directories with confirmation.
-- **Trickplay tuning in settings** — memory threshold, per-file cooldown, ffmpeg timeouts and sprite/frame concurrency multipliers are now administrator settings with safe bounds instead of fixed constants.
-- **Schema-only plugin slots** — `ui.json` slot contributions accept an inline `schema` or a `schemaRef` like pages and dialogs, use the same schema validation and are inlined into the aggregated manifest. Dashboard sections can now be filled without a custom-element bundle.
-- **Plugin permission consent** — plugins using manifest v2 stay disabled until an administrator approves the permissions they request and the reasons for them. Changing a declared capability or reason revokes the approval until it is renewed, and approvals and revocations appear in the audit log. Older plugins keep loading without a consent step. An approval now also fingerprints the plugin's declared outbound hosts, quotas, route access, providers, operations and CSP sources; changing any of them requires a fresh approval, including once after upgrading.
-- **Plugin contribution view** — `GET /admin/plugins/:id/contributions` compares the manifest's declared routes, events, jobs, operations, providers and services with what the plugin registered at runtime, and reports the runtime-only hooks and access policies plus live storage and HTTP quota use. The plugin page shows the same view, so an operator can audit a plugin's surface without reading server internals.
-- **Plugin search interception** — plugins can rewrite a universal-search query before the core search runs, or reorder and replace the returned page. Queries and responses that break the search contract are refused with stable validation codes.
-- **Projected media-file track counts** — media-file reads accept `fields=audioStreamCount,subtitleCount` and answer each requested count with one grouped statement instead of loading and serializing the stream rows. The admin list's 50-row page drops from **93,641 → 5,641 B** and a 500-row page from **936,891 → 56,891 B** (−94%) with the same statement count. Files with no tracks report zero, and responses that do not request a count are unchanged.
-- **Stable codes for background and plugin failures** — scans, media refresh, downloads, trickplay, image work, plugin route validation and timed-out jobs now report specific codes with safe parameters instead of a generic internal error, so clients can translate them.
-- **Administrator-defined profile policies** — "Kids" is no longer a fixed flag. Administrators create named policies (`/admin/profile-policies`) from rules defined in code: limit content to an allow-list of ratings (any rating system, including FSK or a house scale), show or hide unrated titles, block playback, block downloads, block profile creation and lock profile switching. A profile points at one policy or none. Rules live in a registry and policies store them as one JSON column, so a new rule needs no migration. Kids, Teens, Browse only and No downloads are templates, and `profiles.policies.seedDefaults` (on by default) creates Kids and Teens on first start; it replaces `profiles.kids.maxContentRating` and `profiles.kids.includeUnrated`. The rating limit applies to search, title details, discovery, random picks, Continue Watching, watchlist and history before paging or projection. `/me` and bootstrap carry the effective policy, and `GET /profiles/policies` lists what a profile can be given.
-- **Restricted profiles cannot lift their own limits** — while a profile under a policy is active, it may edit only its own name and avatar: it cannot change PINs, change any profile's policy or delete profiles. Changing a policy or deleting a restricted profile needs an active unrestricted profile. Profile creation is blocked by the active profile's policy instead of by any restricted profile on the account. Leaving a switch-locked profile needs the target's PIN unless the target uses the same policy (`profile.switch_locked`, which replaces `profile.kids_switch_locked`). The lock is held by the sign-in session on the server, so dropping the profile cookie, or pointing it at a profile without a PIN, no longer leaves a switch-locked profile; a permitted switch, signing out, or the policy losing its lock releases it. A switch-locked profile on an administrator account also loses admin access: the admin routes answer `auth.admin_profile_restricted` and bootstrap offers it only the self-service permissions, so it cannot open the admin panel and lift its own policy.
-- **Plugins can add profile policy rules** — the `profilePolicy` capability lets a plugin define rules under `plugin.<id>.`, with an optional label and description. They appear in the admin policy editor next to core rules, disappear while the plugin is disabled without losing stored values, and `getForProfile()` returns a profile's effective rules.
-
-- **Universal search** — `GET /v1/search` searches titles, people, collections, genres, keywords and companies in one ranked, paginated page. Exact and prefix title hits come first, followed by full-text matches and other entity kinds; results support type filters, paging and field projection. The older global search endpoint keeps working but is marked deprecated. Episodes are not returned as standalone hits; open the matching series to reach them.
-- **Database backup manifests** — new backups carry a sidecar with a SHA-256 checksum, byte size, creation time, server version and applied migration tags. Admins see each backup as valid, legacy or invalid, and restores refuse a backup whose manifest no longer matches while older backups without a manifest still restore after a SQLite check.
-
-- **Titles record whether they have a poster.** Adding or replacing artwork keeps the flag current, so poster-only lists read it from the title itself instead of probing every title's images.
-- **Logo artwork** — providers can offer logos, and logos can be selected or uploaded and stored and exposed alongside posters and backdrops. Clear-logo and banner files remain unsupported, and poster and backdrop handling is unchanged.
-- **Public bootstrap endpoint** — `GET /v1/bootstrap` gives clients the server version and contract version, first-run setup state, the signed-in session with its permissions and navigation ids, and effective profile preferences in one unauthenticated request. Anonymous callers get a full payload with a null session.
-- **Server-owned role permissions** — the server publishes the permissions each role holds, so clients no longer decide what an account may see. Administrators receive every permission; regular accounts receive playback and their own watchlist.
-- **Titles store one comparable rating.** The best-voted provider rating is normalized to a 10-point scale and kept current when ratings change, so rating filters and sorts read a single value from the title.
-- **Catalog lists accept the 1.4.0 filters and sorts.** Titles can be narrowed by text, decade, release or addition date, poster and file availability, watchlist membership, country, status, genre (any or all), excluded genres, rating, runtime and last-watched window, and sorted by rating, runtime and addition date. Profile-only filters always use the signed-in viewer's profile. The last-watched window remains a filter; a last-watched sort is refused with the shared validation error because it is per profile and has no global index (the SDK schema still lists it until its next release).
-- **Faceted counts for the catalog** — `GET /v1/metadata/facets` returns genre, decade, library, watched, rating and poster counts (plus optional year, type and status) for the supplied list filters. Every facet ignores its own filter, so selecting a value keeps the other buckets available, and watch and rating counts use only the active profile.
-- **Resolution and language facets** — catalog facets also bucket titles by resolution (480p, 720p, 1080p, 2160p or other), audio language and subtitle language, and an `unwatchedFirst` sort puts unwatched titles ahead of watched ones. The same names work as list filters, using the same resolution buckets and case-insensitive language codes as the facets.
-- **Merge and split titles** — administrators can preview and merge duplicate titles, keeping the chosen target and moving files, ratings, history and external ids, or split one title into separate library or folder groups. Both actions preview their counts and conflicts before anything is written.
-- **Library grouping and folders-first ordering** — catalog lists can group by decade or genre with whole-result counts per group, or order by library folder before the requested title sort.
-- **Redacted diagnostic bundle** — administrators can download `GET /admin/diagnostics` as a zip containing build and redacted environment details, hardware and resource state, FFmpeg capabilities, active stream and job counts, a bounded log tail and recent errors, plus a README and manifest with entry counts. Secrets, tokens, cookies and home paths are replaced with placeholders, and the database and media files are never included.
-- **Discover stays responsive after library changes** — recommendation data is now rebuilt in the background, so Discover serves the previous results immediately and catches up shortly after. Updates that only change images no longer trigger a rebuild.
-- **Content rating and comparable user ratings** — titles keep a content/advisory rating and user ratings a 0–10 `ratingValue`. The value is exposed on titles, rating lists and playback progress, can be written through the plugin metadata-write capability, and can be set with `POST /me/ratings` or updated with `PUT /me/ratings/:metadataId`, deriving the liked/disliked bucket from fixed boundaries or rejecting a conflicting bucket.
-- **Upcoming and random discovery** — Discover offers a calendar of upcoming releases and a random movie, show or episode pick, with type and library filters.
-- **Batch watch status** — `GET /me/watch-statuses?ids=…` tells, for up to 500 titles at once, whether the active profile has watched, started or not started each one, with how far along a started title is. A series counts as watched only when every episode is watched.
-- **Media-file list filters** — file lists now support free-text search, availability and default flags, inclusive size, duration, bitrate and add-date ranges, container format, resolution, HDR type, video/audio codecs and audio/subtitle language, plus sorting by duration, bitrate and resolution.
-- **Validated plugin manifest v2 fields** — plugins may declare `apiVersion`, `isolation`, permission requests with reasons, outbound hosts, quotas, a checksum and a signature; malformed or unsupported declarations are refused when a package is checked, installed or loaded.
-- **Watchlist sorting by title, year or release date** — `GET /me/watchlist` accepts `sortBy=title`, `year` and `releaseDate` alongside the existing timestamp sorts, in ascending or descending order.
-- **Smart-play suggestions carry display metadata.** Next-episode suggestions include the season, episode number, episode title, series title and release year; movie suggestions include the title and year. Players can label what plays next without a second catalog lookup.
-- **Plugins can authorize and end playback.** Plugins declaring `playbackAuthorize` can refuse a session before it starts or terminate a running one; plugins can also observe pause, resume and completion events. Download and subtitle access checks now receive their own resource kind.
-- **Backup health alerts** — every new backup is verified with SQLite's quick check and its manifest, and administrators are notified once per failure window when verification fails. A backup that has gone without a verified success for twice its schedule is reported with `backup.stale` and the age of the last success; a later verified backup clears the alert. `/metrics` now exposes the backup worker's last run and last verified success.
-- **Upload size ceiling** — images and database backups now honor a 50 MiB ceiling; a larger upload returns a stable validation error instead of dropping the connection.
-- **Orphan metadata purge as an operation** — purging orphan metadata runs as a background operation with progress reporting and cancellation.
-- **Crash-resumable library deletion** — library deletion records a marker and cursor so it resumes after a restart, and its finalize step is idempotent.
-- **Notification and update-history retention** — administrators can set retention in days for both (`0` keeps everything, default `180`); the daily prune runs in bounded chunks.
-- **Storage-health circuit breaker** — degraded mounts fail fast with `storage.unavailable` and are probed for recovery; administrators see the state in a redacted diagnostics section and can include it in the support bundle.
-- **Async-safe administration** — backup verification runs in a child process, log bundles are zipped in a worker thread, and a restore can be aborted before the database swap.
-- **True all-time insights** — `range=all` covers the whole history, reports a null previous period when none applies, and caps the chart at 30 days.
-- **Keyset cursors for deep catalog pages** — deeper catalog pages use cursors, and offsets above 10,000 are rejected with `validation.pagination_offset_exceeded` before any SQL runs.
-- **Unknown-worker janitor** — pending jobs for an unregistered worker are terminalized after a 30-second grace period with `worker.unregistered`.
+- **Library images** — each library can have an image. Administrators upload, replace or remove it, and clients fall back to the library's initials when there is none.
+- **Restore user data after a database reset** — an admin command adopts ratings, watchlist, viewing history, progress and preferences from a verified backup, using explicit owner mappings. A dry run shows the plan and any conflicts first.
+- **Preview-first maintenance** — settings import and reset, database restore, and update install or rollback show a plan and require a confirmation tied to that plan. Progress is shown live, and a restore's audit entry survives the database swap.
+- **Per-library policies** — downloads, metadata refresh, artwork, recognition, scanner rules and NFO lookup can be set per library or per path. "Inherit" is the default.
+- **Two-factor enforcement and registration modes** — two-factor enforcement can target administrators or all accounts, with an enrollment grace period. Registration can be open, invite-only or limited to email domains.
+- **Operational settings** — worker retries, backoff and grace periods, streaming timeouts, playback thresholds, and notification timing and delivery are administrator settings with safe bounds.
+- **Offline copies and artwork survive a fresh database** — downloads, uploaded subtitles and images are matched by source path or owner, so they can be adopted back instead of downloaded again. Each has a dry-run command and an orphan report.
+- **Preview-first administration** — image-cache purges, cancelling all workers, bulk session revocation, live-stream termination and plugin uninstall support dry runs with per-item results. Uninstalling a plugin requires typing its id.
+- **Trickplay survives a fresh database** — previews already on disk are reused when the same libraries are imported again. Previews can be stored centrally or beside the videos, set globally or per library, and generation can be turned off per library. An admin command moves existing previews between the two locations and reports orphans.
+- **Extracted subtitle cache survives a fresh database** — WebVTT renditions of embedded subtitle tracks are reused after a re-import instead of being extracted again. They can be stored centrally or beside the videos.
+- **Generated-file maintenance panel** — administrators see where previews are stored, preview and apply a move between storage locations, and review or remove orphaned preview folders.
+- **Trickplay tuning** — the memory threshold, per-file cooldown, FFmpeg timeouts and concurrency multipliers are administrator settings with safe bounds.
+- **Schema-only plugin slots** — slot contributions in `ui.json` accept an inline schema or a schema reference, like pages and dialogs. Dashboard sections can be filled without a custom element bundle.
+- **Plugin permission consent** — plugins using manifest v2 stay disabled until an administrator approves the permissions they request. Changing a declared permission, host, quota, route, provider or CSP source requires a new approval. Approvals and revocations are written to the audit log. Plugins without a v2 manifest load as before.
+- **Plugin contribution view** — the plugin page compares the routes, events, jobs, operations, providers and services a plugin declares with what it registers at runtime, and shows live storage and HTTP quota use.
+- **Plugin search interception** — plugins can rewrite a search query before the core search runs, or reorder and replace its results. Invalid queries and results are refused with stable codes.
+- **Stable codes for background and plugin failures** — scans, metadata refresh, downloads, trickplay, image work, plugin routes and timed-out jobs report specific codes with safe parameters, so clients can translate them.
+- **Profile policies** — administrators create named policies from rules defined in code: allowed content ratings (any rating system), visibility of unrated titles, and blocks for playback, downloads, profile creation and profile switching. Each profile uses one policy or none. Kids, Teens, Browse only and No downloads are templates, and Kids and Teens are created on first start. This replaces the fixed "Kids" flag.
+- **Restricted profiles cannot lift their own limits** — a profile under a policy can change only its own name and avatar. It cannot change PINs or policies, or delete profiles. Switching out of a switch-locked profile requires the PIN of the target profile unless the target uses the same policy. The lock is held by the server session, and an administrator account under a policy loses admin access while that profile is active.
+- **Plugins can add profile policy rules** — plugins with the `profilePolicy` capability define rules under their own namespace. The rules appear in the policy editor and are hidden while the plugin is disabled.
+- **Universal search** — one ranked, paginated search covers titles, people, collections, genres, keywords and companies, with type filters and field projection. Exact and prefix title matches come first. The older global search still works but is deprecated. Episodes are reached through their series.
+- **Database backup manifests** — new backups carry a checksum, size, creation time, server version and migration tags. Administrators see each backup as valid, legacy or invalid, and a restore refuses a backup whose manifest no longer matches.
+- **Titles record whether they have a poster** — adding or replacing artwork keeps the flag current, so poster-only lists need no extra artwork lookups.
+- **Logo artwork** — providers can offer logos. Logos can be selected, uploaded and exposed next to posters and backdrops. Clear-logo and banner files are not supported.
+- **Bootstrap endpoint** — one unauthenticated request returns the server and contract version, setup state, the signed-in session with its permissions and navigation, and the effective profile preferences.
+- **Server-owned role permissions** — the server states which permissions each role holds, so clients no longer decide what an account may see.
+- **Comparable title rating** — the best-voted provider rating is normalized to a 10-point scale and kept current, so rating filters and sorts read one value.
+- **Catalog filters and sorts** — titles can be narrowed by text, decade, release or added date, poster and file availability, watchlist membership, country, status, genre (any or all, or excluded genres), rating, runtime and last-watched window. They can be sorted by rating, runtime and added date. Profile filters always use the signed-in profile.
+- **Catalog facets** — facet counts for genre, decade, library, watched state, rating, poster, resolution, audio language and subtitle language. Each facet ignores its own filter, so the other choices stay visible. The `unwatchedFirst` sort puts unwatched titles first.
+- **Merge and split titles** — administrators can preview and merge duplicate titles, keeping files, ratings, history and external ids, or split a title by library or folder. Both preview their counts and conflicts before anything is written.
+- **Library grouping and folder order** — catalog lists can be grouped by decade or genre, with counts per group, or ordered by library folder before the chosen sort.
+- **Diagnostic bundle** — administrators can download a zip with build and environment details, hardware and resource state, FFmpeg capabilities, active stream and job counts, a log tail and recent errors. Secrets and home paths are replaced. The database and media files are never included.
+- **Discover updates in the background** — recommendations are rebuilt in the background after library changes, so Discover keeps showing the previous results until the update is ready. Image-only changes do not trigger a rebuild.
+- **Content rating and user rating value** — titles keep a content rating, and user ratings have a 0–10 value. The value appears on titles, rating lists and playback progress, and can be set through the ratings endpoints, which derive the liked or disliked bucket from fixed boundaries.
+- **Upcoming and random discovery** — Discover shows a calendar of upcoming releases and a random movie, show or episode, with type and library filters.
+- **Batch watch status** — for up to 500 titles at once, shows whether the active profile has watched, started or not started each one, and how far a started title has progressed. A series counts as watched only when every episode is watched.
+- **Media file filters** — file lists support free-text search, default and availability flags, size, duration, bitrate and date ranges, container, resolution, HDR type, video and audio codecs, and audio and subtitle languages. They can be sorted by duration, bitrate and resolution.
+- **Projected media-file track counts** — media-file lists can request `fields=audioStreamCount,subtitleCount` to get the audio and subtitle totals without loading the stream rows. The admin list's 50-row page drops from **93,641 → 5,641 B** and a 500-row page from **936,891 → 56,891 B** (−94%), with the same number of statements.
+- **Plugin manifest v2** — manifests can declare an API version, isolation, permission requests with reasons, outbound hosts, quotas, a checksum and a signature. Invalid declarations are refused when a package is checked, installed or loaded.
+- **Watchlist sorting** — the watchlist can be sorted by title, year or release date, as well as by the date it was added.
+- **Smart-play suggestions with details** — next-episode suggestions include the season, episode number, episode title, series title and year. Movie suggestions include the title and year.
+- **Plugins can authorize and end playback** — plugins that declare `playbackAuthorize` can refuse a session before it starts or end a running one. They can also observe pause, resume and completion. Download and subtitle access checks have their own resource kinds.
+- **Backup health alerts** — each backup is checked with SQLite's quick check and its manifest. Administrators are notified once per failure window. A backup with no verified success for twice its schedule raises a stale alert, and the metrics endpoint reports the last run and the last verified success.
+- **Upload size limit** — images and database backups accept up to 50 MiB. Larger uploads get a stable validation error.
+- **Orphan metadata purge in the background** — the purge runs as an operation with progress and cancellation.
+- **Resumable library deletion** — deleting a library continues after a restart.
+- **Retention for notifications and update history** — configurable in days. `0` keeps everything; the default is 180.
+- **Storage health protection** — degraded storage fails fast with `storage.unavailable` and is probed for recovery. Its state appears in diagnostics.
+- **Non-blocking administration** — backup verification runs in a child process, log bundles are zipped off the main thread, and a restore can be aborted before the database is swapped.
+- **All-time insights** — `range=all` covers the whole history. It reports no previous period when none applies, and the chart is capped at 30 days.
+- **Cursor pagination for deep catalog pages** — deeper pages use cursors. Offsets above 10,000 are refused.
+- **Unknown-worker cleanup** — pending jobs of a worker that is no longer registered are closed after a 30-second grace period.
 
 #### Query, pagination & filters
 
-- **Unified list queries** — growing lists share one page envelope with `hasMore` on every page and consistent pagination, field projection, sorting, search and facet parameters across routes. Admin lists accept typed query contracts for their filters and paging.
-- **Server-driven filter options** — catalog lists expose their available filter values and counts, and those options are refreshed when libraries change. Expensive catalog reads have their own request budget.
-- **RFC 9457 problem details** — error responses add `type`, `title`, `status`, `detail` and `instance` alongside the existing status code, error code and parameters, with validation pointers on invalid input.
+- **Unified list queries** — list endpoints share one page format with `hasMore`, and the same pagination, field projection, sorting, search and facet parameters. Admin lists accept typed query options.
+- **Server-driven filter options** — catalog lists expose their available filter values and counts. The options refresh when libraries change.
+- **Standard error format** — error responses follow RFC 9457 and include `type`, `title`, `status`, `detail` and `instance`, with validation pointers for invalid input.
 
 #### Catalog, facets & playback
 
-- **Chapters on media files** — chapters detected while a file is ingested are stored and exposed on file and playback views.
-- **Playback event retention** — a session that ends without a completion writes one idempotent stop or completion event, and older events are pruned on a configurable schedule.
-- **Per-segment playback rules** — intro, recap and credits segments can be set to auto-skip, ask or never in playback decisions.
-- **Quality profiles and downgrade reasons** — playback decisions select a LAN or WAN quality profile and report a dedicated reason when a bitrate cap forces a lower quality.
-- **Specials and Next Up rules** — a profile can keep specials apart, in season zero or hidden, and exclude series from Next Up, cap how far back it looks, or mark a series as being rewatched.
-- **Per-series episode ordering** — a series can be ordered by air date, DVD numbering, absolute numbering or a manual episode list, and that order is used by episode lists, Continue Watching and up-next suggestions.
-- **Tri-state audio language preference** — a profile can keep its language, always use the file's original/default track, or pin a language per title. `pinned` remains the default and keeps the previous per-title → profile → server order; `profile` ignores a per-title choice, and `original` ignores both. An explicit stream choice for one session still wins.
-- **Audio-description and subtitle flags** — subtitle and stream projections expose probed audio-description and subtitle flags, so clients can label described and subtitle tracks without inferring them from codec metadata.
-- **Video color range** — media files store and expose each video stream's color range, including in playback diagnostics.
-- **Subtitle delay per file and series** — a saved subtitle delay can be set for one media file or for a whole series and is carried into the playback view and newly created sessions.
-- **Up-next queue, session position, neighbors and series progress** — playback exposes the server's up-next queue, the current session's position in that queue, the previous and next episode of a played episode, and a series progress summary.
+- **Chapters on media files** — chapters found during ingest are stored and shown on files and in playback.
+- **Playback event retention** — a session that ends writes one stop or completion event. Older events are pruned on a schedule.
+- **Per-segment playback rules** — intro, recap and credits segments can be set to auto-skip, ask or never.
+- **Quality profiles and downgrade reasons** — playback chooses a LAN or WAN quality profile and reports when a bitrate cap forces a lower quality.
+- **Specials and Next Up rules** — a profile can keep specials apart (in season zero or hidden), exclude series from Next Up, limit how far back Next Up looks, or mark a series as being rewatched.
+- **Per-series episode order** — a series can be ordered by air date, DVD numbering, absolute numbering or a manual list. The order applies to episode lists, Continue Watching and up-next suggestions.
+- **Audio language modes** — a profile can keep its own language, always use the file's original track, or pin a language per title. Pinning is the default. An explicit choice for one session still wins.
+- **Audio-description and subtitle flags** — tracks report whether they are audio description or subtitles, so clients can label them without guessing from the codec.
+- **Video color range** — each video stream reports its color range, including in playback diagnostics.
+- **Subtitle delay** — a delay can be saved for one media file or for a whole series, and it is applied to new sessions.
+- **Up-next queue and neighbours** — playback exposes the up-next queue, the session's position in it, the previous and next episode, and a series progress summary.
+- **Live quality and track switching** — playback quality and audio or subtitle tracks can change during a session without restarting it.
 
 #### Watchlist & history
 
-- **Server-side watchlist and history** — watchlist and watched-history lists are filtered and sorted on the server instead of downloading a full list for local filtering.
-- **Title viewing history** — a title's history lists its recorded viewing days and play count, and an administrator can add or remove a viewing with its date.
-- **Watch-history export** — the active profile's history can be downloaded as CSV or JSON with optional date bounds.
-- **Continue Watching sorting and pins** — Continue Watching can be sorted by last played, title or addition date, titles can be pinned to the top, and paused rows can be included explicitly with their dismissal time.
+- **Server-side watchlist and history** — the watchlist and watched history are filtered and sorted on the server instead of in the client.
+- **Title viewing history** — a title's history lists its viewing days and play count. Administrators can add or remove a viewing with its date.
+- **Watch history export** — the active profile's history can be downloaded as CSV or JSON, with optional date bounds.
+- **Continue Watching sorting and pins** — Continue Watching can be sorted by last played, title or added date. Titles can be pinned to the top, and paused rows can be shown with their dismissal time.
 
 #### Plugins, admin & operations
 
-- **Prometheus metrics** — a metrics endpoint exposes process, stream, queue, catalog and backup series to administrators or a configured bearer token.
-- **Pre-major readiness checklist** — a read-only admin report summarizes backups, active streams and recorded viewing days before a major version change.
-- **Worker failure details** — admin worker operations expose the failing job's stable code and a short failure detail instead of a generic error.
-- **Announcement banner settings** — administrators can configure a dismissible announcement with a link, including relative links.
-- **Restore preview and path remap** — administrators can preview a backup before restoring it and remap library paths from that backup during the restore.
-- **Orphan sidecar management** — orphan NFO, subtitle and artwork sidecars can be listed, exported, moved into a library folder or deleted, with moves confined to active library roots.
-- **Sidecar rebuild and save** — managed NFO documents can be rebuilt for a library or selected titles, or saved for one title on demand, with a dry run, `.bak` backups and a no-overwrite mode.
-- **Incremental scans and scan summaries** — scans can run in an incremental mode that reports analyzed, changed, skipped and failed files, and scan operations persist their phase and counters.
-- **Per-library scan deadlines** — a library can cap how long one scan may spend discovering and enqueueing files. When the deadline passes, the scan stops cleanly with a `timed_out` phase and the counters reached so far; already queued ingest jobs continue and the retained checkpoint lets the next scan resume without duplicates.
-- **New-title and new-episode badges** — catalog rows expose the newest media timestamp and whether a title is new or a series gained an episode. Administrators choose how many days the badge stays visible (`catalog.newContentWindowDays`, default 14, `0` disables it); movies are always reported as new titles, never as new episodes.
-- **Metadata and media write host capabilities** — plugins declaring `metadataWrite` or `mediaWrite` can update titles, ratings, tags and watch state and relocate media files, with host-enforced capability consent and audit context.
-- **Plugin authentication providers** — plugins declaring `authProvider` can register sign-in providers. A public endpoint lists only their ids and display names, and login maps a successful provider response to an existing user by email or stored external id with a per-provider rate limit. Accounts with two-factor authentication enabled are refused with `auth.two_factor_required` and must use the password plus TOTP flow.
-- **Offsite backup targets** — administrators can configure backup targets that replicate backups offsite; stored secrets are never returned by the target listing.
-- **Replayable realtime events** — every server event carries a schema version, a monotonic sequence and a timestamp. A reconnecting client asks for the events it missed, receives them once and in order, then a completion marker; an unrecoverable gap tells it to refresh instead. Authorization is rechecked for every replayed event.
-- **Server-owned actions on DTOs** — catalog and admin responses carry per-object allowed/reason action decisions, so clients can render only the actions a viewer may take.
-- **One review queue** — files a scan could not ingest, suspect metadata matches from the match audit, and FFmpeg decode errors now share one queue at `/admin/curation/findings`, with a `source` filter (`scan`, `audit`, `decode`). The audit (`POST /admin/curation/audit`, also weekly) and the decode check (`POST /admin/curation/decode-check`, by library id) write their results into it instead of returning one-off reports: a file that looks right again leaves the queue, and an ignored finding stays ignored through later runs. Any finding can be ignored or restored (`POST /admin/curation/findings/ignore`), and the provider candidate search moved to `GET /admin/curation/findings/candidates`. Removed: `/libraries/:libraryId/scan-findings` (list, update, candidates), `/libraries/check-errors` and its status route, and `/media-files/audit` and its status route.
-- **Remote-access diagnostics** — `GET /admin/network/remote-access` returns remote-access checks with stable codes and generated Caddy, nginx and environment proxy snippets, behind a rate limit.
-
-- **Plugin manifests gate outbound HTTP** — a v2 plugin's declared `hosts` list is enforced on every `host.fetch` call in addition to the server-wide allowlist. A call to an undeclared host fails with `plugin.http.host_not_declared`; a plugin that declares no hosts keeps the previous behavior.
-- **Plugins can import every SDK subpath** — the runtime shim now mirrors the installed SDK's own exports map, so `@reelvault/sdk/common/images` and any future subpath resolve without a server change.
-- **Plugin providers participate in filename and NFO matching** — provider tags in file names (`[anilistid-16498]`) are read from the live provider registry, and typed NFO `<uniqueid>` values are passed through for any provider, not only tmdb/tvdb/imdb. Existing tmdb/imdb identifiers keep their priority, and a plugin provider id can resolve an existing metadata row or name an offline import.
-- **Plugin quotas are enforced at the capability boundary** — a v2 manifest's `storageBytes` caps key-value entries and blobs together, and `httpRequestsPerMinute` limits plugin HTTP traffic (the fetch capability and provider initialization) in a one-minute window. A write or fetch above the declared limit fails with `plugin.storage_quota_exceeded` or `plugin.http.rate_limited` instead of being accepted silently. `cpuMsPerCall`/`memoryBytes` stay validated metadata: in-process plugins cannot be measured or isolated reliably without the ADR-0009 process boundary.
-- **Plugin contributions are verified against the runtime** — a v2 manifest that declares `contributes` must register exactly those routes, events, jobs, operations, services and observable providers, and `contributes.ui` selects the UI manifest path. A missing or undeclared entry fails the load with `plugin.contributions_mismatch`, so an administrator never consents to a surface the plugin does not actually provide, and a plugin cannot register one that was not declared. Provider kinds the host cannot register yet (search, discovery, notification) stay consent metadata.
+- **Prometheus metrics** — process, stream, queue, catalog and backup metrics are available to administrators or through a configured bearer token.
+- **Pre-major readiness checklist** — a read-only report of backups, active streams and recorded viewing days, shown before a major version change.
+- **Worker failure details** — worker operations show the failing job's stable code and a short description of the failure.
+- **Announcement banner** — administrators can configure a dismissible announcement with a link, including relative links.
+- **Restore preview and path remapping** — a backup can be previewed before it is restored, and library paths can be remapped during the restore.
+- **Orphan sidecar management** — orphaned NFO, subtitle and artwork files can be listed, exported, moved into a library folder or deleted. Moves stay inside the active library roots.
+- **Sidecar rebuild and save** — NFO documents can be rebuilt for a library or selected titles, or saved for one title. Options include a dry run, `.bak` backups and a no-overwrite mode.
+- **Incremental scans and scan summaries** — incremental scans report analyzed, changed, skipped and failed files. Scan phases and counters are saved.
+- **Per-library scan deadline** — a library can limit how long a scan may spend discovering and queuing files. When the limit is reached, the scan stops cleanly as `timed_out`, and the next scan resumes without duplicates.
+- **New-title and new-episode badges** — catalog rows show whether a title is new or a series has gained an episode. The window is set by `catalog.newContentWindowDays` (default 14, `0` disables it). Movies are always reported as new titles.
+- **Metadata and media write capabilities** — plugins with `metadataWrite` or `mediaWrite` can update titles, ratings, tags and watch state, and move, rename or delete media files. Host consent and audit context apply.
+- **Plugin authentication providers** — plugins can register sign-in providers. A successful provider response is mapped to an existing user by email or stored external id, with a rate limit per provider. Accounts with two-factor authentication must use their password and a code.
+- **Offsite backup targets** — backups can be replicated to configured targets. Stored secrets are never returned.
+- **Replayable realtime events** — every event carries a version, a sequence number and a timestamp. A reconnecting client requests the events it missed and receives them once and in order. If the gap cannot be recovered, the client is told to refresh. Access is checked again for each replayed event.
+- **Server-owned action decisions** — catalog and admin responses state, for each object, whether the viewer may perform an action and why not.
+- **One review queue** — files that could not be imported, suspect metadata matches and FFmpeg decode errors share one queue, filterable by source. The audit and decode checks update it: a fixed file leaves the queue, and an ignored finding stays ignored. The scan-findings, check-errors and media-audit endpoints are removed.
+- **Remote-access diagnostics** — remote-access checks return stable codes, along with generated Caddy, nginx and environment proxy snippets.
+- **Plugin outbound hosts are enforced** — every HTTP call a plugin makes must match a host it declared, in addition to the server-wide allowlist.
+- **Plugins can import every SDK subpath** — the plugin runtime resolves the same subpaths as the installed SDK.
+- **Plugin providers in filename and NFO matching** — provider tags in filenames and typed NFO unique ids work for any provider. A plugin provider id can match existing metadata or name an offline import.
+- **Plugin quotas** — storage and HTTP request quotas are enforced at the capability boundary, and a call above a quota fails with a stable code. CPU and memory limits are validated in the manifest but not enforced.
+- **Plugin contributions checked at load** — every declared route, event, job, operation, service and observable provider must be registered, and nothing undeclared may be registered. Otherwise the plugin fails to load.
 
 #### Downloads
 
-- **Automatic download cleanup** — watched downloads can be deleted after a configured delay, with a preview of the affected items; pinned downloads are kept.
-- **Smart series downloads** — a server-owned planner queues the first unwatched episodes of a series in order with progress reporting.
-- **Paged and bulk download jobs** — download job lists are paged and filterable, and jobs can be cancelled, deleted or retried in bulk.
+- **Automatic download cleanup** — watched downloads can be deleted after a delay, with a preview of what will be removed. Pinned downloads are kept.
+- **Smart series downloads** — the server queues the first unwatched episodes of a series, in order, with progress reporting.
+- **Paged and bulk download jobs** — download lists are paged and filterable. Jobs can be cancelled, deleted or retried in bulk.
 
 #### Notifications
 
-- **Notification categories and digests** — profiles can choose notification categories, quiet hours and delivery limits, and bulk events are coalesced into digest notifications instead of being sent one by one.
+- **Categories, quiet hours and digests** — profiles can choose notification categories, quiet hours and delivery limits. Bulk events are combined into digest notifications instead of being sent one by one.
 
 ### Fixes
 
-- **Two-factor mode cannot be enabled without an enrolled administrator.** Saving `auth.twoFactorMode` as `admins` or `all` while no administrator has two-factor authentication is refused with `auth.two_factor_requires_admin`, matching the legacy enforcement switch, and no setting is stored.
-- **Clearing every worker trigger stays cleared.** Removing all triggers from a worker now persists an explicit empty schedule, so the worker list and the scheduler report no next run instead of restoring the definition's default triggers, including after a restart. A worker that only has telemetry still uses its definition defaults.
-- **A watchdog restart of the worker poller stays within the pool cap.** Jobs claimed by a poll that the watchdog superseded are handed back to the queue instead of being started alongside the replacement poll, so running jobs never exceed the configured global limit.
-- **Plugin media moves stay inside the file's library.** A move to an absolute directory under another library's root is refused with the existing target-invalid code instead of moving the file while its database row keeps the old library.
-- **Registration invites are stored and redeemed once.** Invites now live in the database, expire, can be redeemed only once across restarts and replicas, and record which administrator issued them and which account used them.
-- **Resumed operations keep their task order.** Resuming a cancelled operation now links each dependent task to the re-enqueued task it follows, so a later stage cannot start before its prerequisite finishes.
-- **Plugin jobs cannot exceed the retry cap.** A plugin enqueue now caps attempts at the same limit applied when the job is registered, and refuses a retry count or backoff delay that is not a finite number instead of storing it.
-- **A failed startup trigger is retried.** When a worker's startup run cannot be queued during boot, the scheduler retries it on its next pass instead of waiting for a restart, and a startup that succeeded runs only once.
-- **Stale job progress no longer reaches the operation.** A run that has lost its claim can no longer move its job's or the operation's progress, so a force-released attempt cannot push the operation's percentage backwards.
-- **Watchlist and watched-history search use the title index.** The `q` filter now matches titles and original titles through the full-text prefix index, plus an exact title id, instead of scanning every title with a substring pattern.
-- **One rejected sidecar no longer fails an offline catalog rebuild.** A document over the 2 MB cap is reported as skipped while the remaining titles still import into the rebuilt catalog.
-- **Offline rebuilds import every episode of a range file.** A file named `S01E01-E03` now creates episodes 1–3, matching a normal scan, while a range longer than the supported span stays a single episode.
-- **Offline rebuilds no longer import duplicate titles or scanner-ignored files.** A folder holding both the Kodi and ReelVault NFOs produces one title, and samples, hidden backups and temporary files are left out.
-- **Extracted subtitle renditions are removed from every cache location.** Changing a subtitle track now drops its cached rendition from the central path-keyed tree and the sidecar folder as well as the legacy flat path, so the next read re-extracts the updated track instead of serving the old cues. Deleting a subtitle or removing its media file cleans up those files too.
-- **UTF-16 and Windows-1252 subtitles are served instead of failing.** Subtitle files are decoded from their byte-order mark or legacy code page and served as UTF-8, so UTF-16 tracks no longer answer 404 and Western legacy text no longer appears as mojibake.
-- **A subtitle named with `hi` alone is Hindi instead of hearing-impaired.** `Show.hi.srt` imports as Hindi (`hin`), while `Show.en.hi.srt` still marks the English track as hearing-impaired and `Show.hin.srt` keeps working.
-- **Subtitle pre-extraction moves past tracks it already warmed.** A pass now selects the next uncached text tracks instead of retrying the same first eight, and its 128 MiB budget is measured from the actual central and sidecar renditions.
-- **Oversized request bodies are refused before parsing.** A declared `Content-Length` above 2 MiB on an ordinary API route, or above an upload route's own cap, now answers `413 validation.payload_too_large` with the standard error envelope before authentication or JSON parsing. Plugin archive uploads advertise the same 50 MiB ceiling the transport enforces instead of an unreachable 200 MiB.
-- **Concurrent requests no longer collide on a plugin-intercepted operation.** Two searches or recommendation requests running at once both complete, and both plugins run, instead of the second answering `plugin.operation_reentrant`; only a handler that re-enters the operation it is already handling is still refused.
-- **Disabling or unloading a plugin ends its capabilities immediately.** A host object retained after teardown now refuses storage, artifact, marker, notification and realtime calls with `plugin.scope_disposed` instead of continuing to act.
-- **A reconnecting client receives the playback-session events it missed.** Events addressed to a playback session the client subscribes to are replayed after reconnect, while another session's events stay filtered out.
-- **A playback session that starts mid-segment now serves its first segment.** A session started off the segment grid no longer answers `stream.segment_obsolete` for the segment ffmpeg writes first.
-- **A quality or track switch works at the session limit.** The replacement reuses the slot of the session it replaces, so the switch no longer answers `stream.limit_reached` when the profile or server is already at its cap.
-- **A client that disconnects no longer logs a server failure.** Cancelled requests answer `499 client.closed_request` instead of a 500 and an error log.
-- **A stream that starts during the reservation sweep is kept.** The reaper re-checks that a session still has no process before ending it, so a just-started stream is not torn down as a stale reservation.
-- **Episode ranges no longer pick up technical tags as episodes.** A file such as `Show.S01E01.10bit.mkv`, `S01E01.5.1` or `S01E01.2ch` now imports as the single episode it names instead of creating episodes 1–10; only a hyphen or `E`-prefixed tail (`-E02`, `-02`, `.E02`, ` E02`) marks a range.
-- **A double-episode file named `S01E01E02` imports both episodes.** The second `E`-joined number now marks a range like `S01E01-E02`, while technical tails such as `10bit` and `5.1` stay single episodes.
-- **Season folders spelled with a dot, underscore or hyphen are recognized.** `Season.3`, `Season_3` and `Season-3` now place their files in the show's season instead of creating a separate show named "Season 3"; a directory named like an episode marker (`S01E01`) is still not a season folder.
-- **Profiles share one finished download instead of overwriting it.** Two profiles asking for the same title and quality reuse one MP4, a second running download is refused with `downloads.in_progress`, and removing or expiring one profile's download leaves the file for any other profile that still lists it.
-- **A blocked profile can no longer download a finished file** — the download-file endpoint applies the same profile policy and plugin access check as starting a download.
-- **A missing or not-owned download reports `null` instead of an empty body.** Polling another profile's job or a deleted one now answers `200` with JSON `null`, matching the documented nullable status and the client's `DownloadJob | null` type.
-- **Cancelling a finished download answers `409` instead of `400`.** The refusal is a state conflict, so it matches the cancel route's documented response and carries the `completed_download_cancel` code.
-- **Batch plugin jobs report each item's own operation** — a handle from `jobs.enqueueMany` names the operation stored for that item, including when the item carried its own operation and another item was deduplicated.
-- **Profile administration follows the same field rules** — admin-created or renamed profiles now refuse an over-long name and an avatar URL that is not a web or local image path, matching the user-facing endpoints.
-- **Profile audit entries no longer contain the PIN hash** — admin profile create, update and delete snapshots record `hasPin` instead.
-- **Rating policies apply to writes and aggregates** — watchlist changes, manual viewings, ratings and mark-watched now refuse a title the profile's ceiling hides, and insights, wrapped and history export filter those titles. The all-time insights window starts at the first play the profile may still see, so a hidden title cannot lower its daily average. Padded stored ratings compare consistently in SQL and in memory. The policy editor lists trimmed rating values, so a padded catalog entry cannot seed an unmatched suggestion. Removing a title a policy now hides, or marking it unwatched, remains possible.
-- **Plugin playback and profile-policy reads follow the request** — an authorizer a plugin replaces after setup is honored through the capability gate, and `profilePolicies.getForProfile` may only read the request profile; background jobs keep reading the profile they name.
+#### Playback & streaming
 
-- **The worker-history retention setting is now honored.** Daily and weekly cleanup use the configured operation-retention days instead of a fixed seven days.
-- **A cache load can no longer overwrite a newer write.** When loading finishes after a write, the written value stays in place instead of being replaced by the older value the load started with.
-- **Four-digit seasons are recognized again.** A name such as `S1000E01` is parsed as season 1000, episode 1 instead of being treated as a movie.
-- **Plugin history reads follow the calling request's profile.** History is now available only while handling a plugin HTTP route and is scoped to that request's profile; a different or missing profile is refused, so a plugin cannot read another profile's viewing habits or read from a background job.
-- **A scheduled media audit skips an unchanged catalog.** The full audit now checks the catalog's newest media-file update against the last completed run and queues no report job when nothing changed; when files did change, one bounded report job rescans only the affected rows in paged, set-based queries instead of queueing one job per file. An explicit audit request from the admin panel still scans the whole catalog.
-- **A deleted image cannot reappear from the read cache.** A read that races the delete transaction no longer re-caches the row after it is removed.
-- **Parallel poster, backdrop and logo writes keep every image manifest entry.** A metadata refresh that stores several artwork types at once now leaves all of them protected for adoption instead of only the last one written.
-- **The auto artifact budget uses the volume of a new media directory.** The first artifact in a directory that does not exist yet is now checked against the volume's real auto budget instead of the 100 GiB ceiling.
-- **A replaced playback session is released promptly and never after shutdown.** The grace timer belongs to the streaming manager, so shutdown cancels it instead of letting it write after the database closes.
-- **A playback retry no longer replays an expired idempotency entry.** Once the completed-request TTL has passed, the retry starts a fresh session even when other requests were made recently; the periodic sweep still bounds memory.
-- **Cancelling a playback or trickplay request stops the underlying ffmpeg work.** Subtitle extraction now passes the caller's abort signal through to the process boundary.
-- **Full and changed-path library scans agree on which files still exist.** Both paths now use one diff accumulator.
-- **Log and backup files can no longer be read or deleted through symlinks that leave their folders.** The resolved real path is checked again before access, so a link planted in the logs or backups folder cannot reach a file elsewhere on disk.
-- **A crafted trickplay manifest cannot reference files outside its preview directory.** Manifest keys are now treated as untrusted and must resolve inside the directory the manifest was read from, so adoption can no longer register or serve a file from elsewhere on disk.
-- **A crafted subtitle cache manifest cannot copy files outside its cache directory.** Rendition file names must be plain file names, and the resolved source is checked again before copying, so adoption can no longer copy a file from elsewhere on disk.
-- **Subtitle downloads reject files that are not subtitles.** The served content type comes from the file bytes rather than the stored header, so HTML and mislabelled files are refused while SRT, WebVTT and ASS keep working.
-- **File probes on logs, backups and subtitles use bounded stat calls.** A stalled filesystem can no longer hold a request open indefinitely.
-- **`db:check` works before the first migration.** An empty database now passes the integrity check instead of failing on a query against tables that do not exist yet. A partially migrated database still reports missing columns.
-- **Health reports the real API contract version.** `/health` now sends the same version constant the bootstrap payload uses, so clients can detect a contract mismatch instead of treating the field as absent.
-- **Seeking no longer serves stale video segments.** Segment URLs change with each playlist revision, so the player cannot replay bytes from before the seek.
-- **Playback diagnostics no longer claim tone-mapping that did not happen.** HDR sessions report tone-mapping only when ffmpeg actually emits a usable HDR-to-SDR filter.
-- **Transcoding uses the selected video track.** Files with multiple video streams now play the track the playback decision chose instead of always the first one.
-- **Hardware-encoding failures cannot exceed the software-transcode limit.** Concurrent fallbacks reserve capacity like any other software stream and stop cleanly when the limit is reached.
-- **Update checks survive GitHub's anonymous API limit.** A configured `GITHUB_TOKEN` raises the request budget, a rate-limited check waits for GitHub's reset instead of retrying every 15 minutes, and the last known release survives a restart, so the update page does not go blank.
-- **A server update no longer starts when the release has no archive for the platform.** The missing archive is reported before a job or history row is created, and a stream-blocked install no longer spends a release API request.
-- **The update page no longer reports "up to date" when the check failed**, and a forced check that GitHub refused is reported as a failure instead of a success.
-- **Refused update installs no longer lock an admin out.** The per-window install budget is raised so a stream-blocked or missing-archive attempt leaves room to retry after fixing the cause.
-- **Missing playback artifacts no longer log at error level.** A client holding a sprite URL from a replaced trickplay generation gets a normal 404.
-- **Intentional stream stops no longer log as warnings.**
-- **A trickplay job that runs out of restarts during a shutdown or rescue shows up as a failed run.** The worker's last run now reads "failed" instead of keeping the previous result, and administrators are no longer notified twice when the job had already been closed.
-- **Search lists the closest title first.** Searching for `dom` now puts `Dom` and titles that start with it above longer words that share the prefix, such as `Domino`.
-- **An unknown search result type is a validation error, not a server error.** `GET /v1/search?types=…` now answers with `validation.invalid_search_type` and the offending value instead of a generic 500.
-- **Similar titles for an unknown id return 404.** The endpoint now matches the rest of the title surface instead of answering with an empty page.
-- **Banned accounts lose access immediately.** A still-valid session cookie no longer keeps a banned user signed in until the session expires.
-- **Cross-site WebSocket handshakes are refused.** Realtime sockets now check the browser origin and cross-site fetch header, while native apps and their own origins still connect.
-- **Revoked sessions stop working on the next request.** Revoking one session now clears the cached verification instead of letting it answer for a few more seconds.
-- **Banning, unbanning or changing a user's role ends their existing sessions**, so old cookies and open sockets no longer carry the previous permissions.
-- **A session revoked while a request is in flight cannot return from cache afterwards.** Invalidating the cache now discards in-flight lookups too, so an old verification cannot be stored after a ban or revoke.
-- **Realtime sockets only accept origins for this host or its website/API sibling**, rather than any local-network domain. Native apps and explicitly configured origins still connect.
-- **API keys with a foreign Origin are refused.** Server-to-server callers that omit Origin keep working.
-- **Clients are told when their session is revoked.** Every revocation path notifies the affected sockets before closing them, so open pages clear their cached session instead of waiting for a reload.
-- **Plugins that need a newer server no longer load at boot.** The `minServerVersion` floor is checked on every load, not only during catalog install and dry run, and a refused plugin reports `plugin.server_too_old`.
-- **A database from a newer server is no longer migrated over.** Startup and `db:migrate` refuse schemas carrying unknown migration tags with `database.schema_newer`; `db:check` reports the same condition instead of only looking at integrity.
-- **Pending migrations start from a backup.** Before schema changes are applied, a snapshot with its backup manifest is written to the backups folder; a failed snapshot stops the migration instead of leaving an unprotected upgrade.
-- **Resuming never starts in the end credits.** A saved position at or past the completion threshold now counts as finished, so playback restarts from zero and shows the next episode instead of replaying the credits.
-- **Switching profiles cannot serve the previous profile's cached progress.** Profile-scoped responses are keyed by the resolved profile as well as the session, so the new profile gets its own saved positions.
-- **A series' saved audio and subtitle languages win over the profile default.** A language chosen for a title now carries to its next episodes even when the profile sets a different language; clearing the saved choice restores the profile language.
-- **A library can be renamed while one of its disks is unmounted.** Unchanged roots are no longer existence-checked on update, so an offline mount does not block editing the name or type; newly added or changed roots are still checked.
-- **Long playback refreshes the session hourly.** Better Auth now extends an active session every hour instead of once a day, so a long viewing session cannot expire mid-play.
-- **Large compressed responses keep their status and body.** A `201 Created` or `202 Accepted` payload above the compression threshold is sent with the status the handler chose and its real body, instead of a `200` response wrapping the code and the payload. A cached route that returns an explicit status no longer stores the status wrapper.
-- **Concurrent requests only share a response when they can read the same one.** Two requests with different `Accept-Encoding`, `If-None-Match`, `Range` or `If-Range` headers now run separately, so a client that asked for an uncompressed body cannot receive a compressed one and a request without a validator cannot receive a body-less `304`.
-- **Creating a library, title, profile, rating or subtitle answers `201 Created`.** These five endpoints now return the status the published contract declares instead of `200`.
-- **Rebuilt responses keep every `Vary` field.** Compressed and cached responses list `Origin` alongside `Accept-Encoding` (and `Cookie` for private cached responses), so a shared cache cannot replay a response with the wrong CORS origin.
-- **Public cached responses are served to anonymous callers.** A public cached route now answers an anonymous repeat request from the cache instead of running the handler every time; a revoked or expired credential on a private cached route still reads through to the auth check.
-- **Merged duplicate titles keep every provider link, external id and provider rating.** When ingestion finds that a title already exists under another provider and merges the two, the surviving title now keeps the other row's provider links, external ids, provider ratings and each profile's audio/subtitle choices. Where both rows carry the same key, the surviving title keeps its value.
-- **Preference changes made at the same time no longer overwrite each other.** Two requests that change different series policies, subtitle delays or other per-profile JSON preferences now both persist instead of one replacing the other with a map read before the first write.
-- **Watched-history and audit retention delete old rows in bounded batches.** A large first prune now removes its rows in small statements and yields between them instead of holding the database writer for the whole deletion.
-- **A title with progress on several files notifies each viewer once.** The viewer lookup behind title notifications now returns one row per profile instead of one per file.
-- **Download pins and profile session locks are part of the relation graph.** A download exposes its pin and a pin its download, and a sign-in session lock exposes its session and profile and can be listed from either side.
-- **Date-only catalog and history bounds include the final day.** `addedTo`, `lastWatchedTo` and watched-history `watchedAtTo` given as `YYYY-MM-DD` now cover the whole final UTC day instead of stopping at midnight, while a full timestamp keeps its exact value; an unparsable bound is rejected with `validation.invalid_date` instead of being ignored.
-- **Case-insensitive NFO lookup opens the file that exists.** With the setting enabled, a `MOVIE.NFO` or `SHOW.NFO` document is resolved to its real on-disk name, so the sidecar is read instead of silently ignored on case-sensitive filesystems.
-- **Removal checks stop after storage goes unavailable.** Once one candidate cannot be stat'ed, the scan no longer probes the remaining files, so a dead submount costs one timeout instead of one per candidate while removals stay skipped as before.
-- **Optimized images keep working after a cache purge or eviction.** Removing optimized copies now also drops the cached response descriptors, so the next request rebuilds the variant instead of serving a deleted file as a broken poster.
-- **Trickplay previews left by an older database can be recovered.** `admin:trickplay-storage recover --from-backup=<path>` maps the previews written before previews were keyed by the video path to the current files, copies them into the current layout, rewrites the cue links to the current media file and writes the adoption manifest without running ffmpeg. A directory whose old media file is missing, renamed or already has a destination is reported instead of guessed or overwritten, and without a backup every directory is listed as unmapped.
-- **A deleted library leaves no sidecar subtitle cache behind.** The extracted WebVTT folder next to the videos, including its adoption manifest, is removed once no media file remains in that folder. `admin:subtitle-cache orphans` lists orphaned renditions from both storage modes and removes them only with `--confirm`.
+- **Seeking no longer serves stale video segments** — segment URLs change with each playlist revision, so the player cannot replay bytes from before the seek.
+- **Sessions that start mid-segment serve their first segment** — a session started off the segment grid no longer gets `stream.segment_obsolete` for the first segment FFmpeg writes.
+- **Transcodes play the selected video track** — files with several video streams play the track the playback decision chose, not always the first one.
+- **Hardware-encoding fallbacks respect the software limit** — concurrent fallbacks reserve capacity like any other software stream.
+- **Tone-mapping diagnostics are accurate** — tone-mapping is reported only when FFmpeg actually applies an HDR-to-SDR filter.
+- **Streams starting during the reservation sweep are kept** — a stream that starts while stale reservations are swept is no longer ended as stale.
+- **Retried playback requests do not replay expired results** — once the retry window has passed, a retry starts a new session.
+- **Cancelling playback stops FFmpeg** — cancelled playback and trickplay requests stop the underlying FFmpeg work, and subtitle extraction honours the caller's cancellation.
+- **Released sessions are cleaned up promptly** — a replaced session is released right away and never after shutdown.
+- **Resume never starts in the end credits** — a saved position at or past the completion threshold counts as finished, so playback restarts and the next episode is shown.
+- **Profile switches show their own progress** — profile-scoped responses are keyed by the resolved profile, so switching profiles never shows the previous profile's positions.
+- **A series' saved languages win over the profile default** — a language chosen for a title carries to its next episodes, and clearing the choice restores the profile language.
+- **Long playback keeps its session** — an active session is extended every hour, so a long viewing cannot expire mid-play.
+- **Intentional stream stops are not logged as warnings.**
 
-#### Query, pagination & catalog
+#### Libraries, scanning & metadata
 
-- **Conflicting pagination modes are refused** — a cursor combined with a page beyond the first is rejected instead of being silently ignored, while a cursor with the first page remains valid.
-- **Rating-limited profiles page large lists again** — a restricted profile with more than 10,500 watchlist or history rows no longer answers `400 validation.pagination_offset_exceeded`. The rating ceiling is applied in SQL for the watchlist, history, universal search and upcoming calendar, so totals and pages count only allowed titles and each request reads one page instead of the whole collection.
-- **Profile-scoped filters need a profile** — catalog filters such as watched status, personal rating, watchlist and last-watched dates are refused with a validation error when no profile is selected, instead of returning an unfiltered catalog.
-- **Expensive catalog reads are rate-limited** — filter-option and facet requests have a dedicated per-route budget and report when to retry instead of running without limit.
-- **Resolution buckets agree with filter options** — resolution filters use the same buckets as the catalog options, and changing a library refreshes the cached options.
+- **Four-digit seasons are recognized** — a name such as `S1000E01` is read as season 1000, episode 1.
+- **Episode ranges ignore technical tags** — a file such as `Show.S01E01.10bit.mkv` or `S01E01.5.1` imports as one episode. Only a hyphen or `E`-prefixed tail (`-E02`, `-02`, `.E02`) marks a range.
+- **Double-episode files import both episodes** — `S01E01E02` creates episodes 1 and 2.
+- **Season folders with separators are recognized** — `Season.3`, `Season_3` and `Season-3` place their files in the show's season.
+- **Offline rebuilds import every episode of a range file** — `S01E01-E03` creates episodes 1 to 3, as a normal scan does.
+- **Offline rebuilds skip duplicates and ignored files** — a folder with both Kodi and ReelVault NFOs produces one title, and samples, hidden backups and temporary files are skipped.
+- **One rejected sidecar no longer fails an offline rebuild** — a document over the 2 MB limit is skipped, and the other titles still import.
+- **UTF-16 and Windows-1252 subtitles are served** — they are decoded from their byte-order mark or code page and served as UTF-8.
+- **A subtitle named `hi` alone is Hindi** — `Show.hi.srt` imports as Hindi, while `Show.en.hi.srt` still marks the English track as hearing-impaired.
+- **Full and changed-path scans agree on existing files** — both use the same diff.
+- **Removal checks stop once storage is unavailable** — after one file cannot be checked, the scan stops probing the rest, so a dead mount costs one timeout instead of one per file.
+- **Library rename works while a disk is unmounted** — unchanged roots are not checked on update, so an offline mount does not block renaming the library. New or changed roots are still checked.
+- **Merged duplicate titles keep every provider link** — when two rows merge during ingest, the surviving title keeps the other row's provider links, external ids and provider ratings.
+- **Mixed-case NFO sidecars are found on Windows and macOS** — the directory cache folds names on those systems and keeps exact matching on Linux.
+- **Case-insensitive NFO lookup opens the file that exists** — with the setting on, `MOVIE.NFO` or `SHOW.NFO` is read on case-sensitive filesystems.
+- **A deleted image does not reappear** — a read that races the delete no longer re-caches the removed row.
+- **Optimized images are rebuilt after a cache purge** — a purged copy is no longer served as a broken poster.
+- **The auto artifact budget uses the new directory's volume** — the first artifact in a directory that does not exist yet is checked against that volume's budget.
+- **Subtitle downloads reject files that are not subtitles** — the content type comes from the file bytes, so HTML and mislabelled files are refused.
+- **Similar titles for an unknown id return 404** — the endpoint matches the other title endpoints.
 
-#### History & playback
+#### Downloads
 
-- **Date-only history bounds include the whole day** — a history range given as dates no longer cuts off at the start of the end day.
-- **Manual viewing entries are idempotent** — adding the same viewing again on the same UTC day leaves one history row and one audit entry, while a rewatch on a later day is recorded separately.
+- **Profiles share one finished download** — two profiles requesting the same title and quality reuse one file. A second running download is refused with `downloads.in_progress`, and removing one profile's download keeps the file for profiles that still list it.
+- **Missing or foreign download jobs return `null`** — polling another profile's job or a deleted one answers `200` with JSON `null`.
+- **Cancelling a finished download returns `409`** — the refusal is a state conflict, so it matches the documented response and carries the `completed_download_cancel` code.
 
-#### Security & data safety
+#### Plugins & integrations
 
-- **Sidecar moves cannot escape the library** — moving an orphan sidecar resolves symlinks against the active library roots and refuses a target outside them.
-- **Error responses carry the same security headers as successful ones.** A 400, 404 or 500 now includes the content-security, frame, referrer, permissions and HSTS policy instead of omitting them because the error path bypasses the success hook.
-- **Mixed-case NFO sidecars are found again on Windows and macOS.** The directory cache folds names there while keeping exact matching on Linux, and a transient `readdir` failure is no longer cached as an empty directory.
-- **The OpenAPI document can no longer be cached empty.** A spec request that arrived while routes were still registering is no longer memoized as `{}` for the rest of the process.
-- **A deleted web asset no longer answers with a broken body.** After a web build is replaced in place, a request for a removed asset gets the app shell or a clean 404 instead of a 200 whose body aborts mid-stream, and repeated misses are briefly cached instead of costing a disk stat each time.
-- **A plugin UI directory is no longer served as a file.** Requesting a directory under a plugin's UI root falls back to its SPA entry or answers 404 instead of returning a 200 with an aborted body, and repeated missing asset requests are briefly cached.
-- **A rate-limit bucket can no longer be pushed out by invalid parameter values.** Parameter values that are not bounded safe identifiers share one bucket, and a full limiter keeps live login and two-factor counters by sending new keys through a shared overflow bucket instead of evicting a live counter.
-- **Encoding negotiation honors explicit refusals and case-insensitive content types.** `gzip;q=0` is no longer overridden by `*`, wildcard-only clients receive a compressed response, and HLS playlists stay compressible despite the configured MIME type's mixed case.
-- **Conditional requests compare weak validators in both directions.** `If-None-Match` with a strong validator matches a weak ETag and vice versa, and `If-None-Match` takes precedence over `If-Modified-Since` as RFC 9110 requires.
-- **A bare source run stores its data in `./data` again.** An unset `ROOT_DIR` defaulted to `../data`, so `bun dev` created the database, images and logs in the parent of the repository instead of the documented `./data`; release installs were unaffected because the launcher sets `ROOT_DIR` explicitly.
-- **A timed-out worker job cannot start a second time during its final write.** A forced slot release wakes the poller before the job row is marked failed; the job now stays excluded from recovery until that write lands, so a hanging handler is never re-claimed in parallel.
-- **A scheduled run that loses a dedupe race leaves no empty operation.** The scheduler now removes the operation it created when the job attached to an already queued run, matching manual and queue enqueues.
-- **Shutdown lets every stop step run before the last-resort exit.** The global deadline is derived from the step budgets plus the final log flush and a margin, instead of a fixed 30 seconds that expired before FFmpeg, plugins and the database could close.
-- **Boot uses the backup, transcode and cache folders configured in the settings.** Only the database directory is created before the settings load; the migration snapshot and the startup cleanup now use the stored paths instead of their defaults.
-- **A plugin's declared outbound hosts enforce their scheme and port.** A manifest entry such as `https://api.example.com` or `api.example.com:8443` now matches that host, and its written scheme or port must match the request; an entry that names neither still allows any HTTP(S) scheme and port.
-- **A plugin result that references itself no longer overflows the stack.** Hook, operation and metadata-write candidates are frozen once per object, so a cyclic replacement is processed instead of failing the core call.
-- **Daily and weekly worker triggers reject times that do not exist.** `24:00`, `12:60` and similar values are refused with `worker.schedule_time_invalid` instead of being stored and firing at a normalized time.
-- **Administrators can issue registration invites.** A single-use invite created with `POST /v1/admin/registration-invites` lets one account register while the server's registration mode is `invite`.
+- **Plugin jobs cannot exceed the retry cap** — a plugin job's attempts are capped at the limit used when the job was registered, and a retry count or backoff that is not a finite number is refused.
+- **Batch plugin jobs report their own operation** — each handle from `jobs.enqueueMany` names the operation stored for that item.
+- **Plugin history reads follow the request's profile** — history is available only while handling a plugin HTTP route, and only for that request's profile.
+- **Plugins that need a newer server do not load** — the `minServerVersion` floor is checked on every load, and a refused plugin reports `plugin.server_too_old`.
+- **A plugin UI directory is not served as a file** — requesting a directory under a plugin's UI root falls back to its entry page or returns 404.
+- **A plugin result that references itself no longer overflows the stack** — hook, operation and metadata candidates are frozen once per object, so a cyclic replacement is processed instead of failing the core call.
+
+#### Workers & background operations
+
+- **Clearing every worker trigger stays cleared** — removing all triggers persists an explicit empty schedule, which holds after a restart. A worker that only has telemetry keeps its default triggers.
+- **Watchdog restarts stay within the pool cap** — jobs claimed by a superseded poll are returned to the queue, so running jobs never exceed the global limit.
+- **Resumed operations keep their task order** — a dependent task runs after its prerequisite, even when the operation was cancelled and resumed.
+- **A failed startup trigger is retried** — when a worker's startup run cannot be queued at boot, the scheduler retries it on its next pass.
+- **Stale progress does not reach the operation** — a run that lost its claim can no longer move its job's or the operation's progress backwards.
+- **Timed-out jobs cannot start twice** — a job whose handler times out stays out of recovery until its failure is recorded, so it is never claimed again in parallel.
+- **Scheduled runs that lose a dedupe race leave no empty operation** — the operation created for the run is removed when the job attaches to an already queued run.
+- **Worker history retention is honoured** — daily and weekly cleanup use the configured retention instead of a fixed seven days.
+- **Daily and weekly triggers reject invalid times** — values such as `24:00` or `12:60` are refused with `worker.schedule_time_invalid` instead of firing at a normalized time.
+- **Scheduled media audit skips an unchanged catalog** — the audit checks whether any media file changed since the last run and queues nothing when none did. When files changed, one bounded job rechecks only those rows.
+
+#### Accounts, sessions & security
+
+- **Banned accounts lose access immediately** — a still-valid session cookie no longer keeps a banned user signed in.
+- **Banning, unbanning or changing a role ends existing sessions** — old cookies and open sockets no longer keep the previous permissions.
+- **Revoked sessions stop working on the next request** — revoking a session clears its cached verification, and a lookup that was in flight cannot store the old result afterwards.
+- **Clients are told when their session is revoked** — every revocation notifies the affected sockets before closing them, so open pages clear their cached session.
+- **Realtime connections check their origin** — cross-site WebSocket handshakes are refused. Native apps and configured origins still connect.
+- **API keys with a foreign `Origin` are refused** — server-to-server callers that send no `Origin` keep working.
+- **Error responses carry the security headers** — 400, 404 and 500 responses include the content-security, frame, referrer, permissions and HSTS headers.
+- **Rate-limit buckets cannot be pushed out by invalid parameters** — unbounded identifiers share one bucket, and live login and two-factor counters are kept when the limiter is full.
+- **Log and backup files cannot be reached through symlinks** — the resolved real path is checked before any read or delete.
+- **Profile administration follows the same field rules** — profiles created or renamed by an administrator refuse over-long names and avatar URLs that are neither web addresses nor local images.
+- **Profile audit entries no longer contain the PIN hash** — the audit records `hasPin` instead.
+- **Preference changes made at the same time no longer overwrite each other** — concurrent changes to different per-profile preferences all persist.
+- **Titles with progress on several files notify each viewer once** — the viewer lookup returns one row per profile.
+
+#### API & HTTP
+
+- **Large compressed responses keep their status and body** — a `201` or `202` response above the compression threshold keeps the status the handler chose.
+- **Concurrent requests share a response only when they can read the same one** — requests with different encoding, validator or range headers run separately.
+- **Creating a library, title, profile, rating or subtitle returns `201 Created`** — these endpoints now return the status their contract declares.
+- **Rebuilt responses keep every `Vary` field** — a shared cache cannot replay a response with the wrong CORS origin.
+- **Public cached responses are served to anonymous callers** — a repeat request is answered from the cache, while a revoked or expired credential still reaches the auth check.
+- **The OpenAPI document cannot be cached empty** — a request made while routes are still registering is no longer memoized as `{}`.
+- **A deleted web asset no longer answers with a broken body** — after a web build is replaced, a removed asset gets the app shell or a clean 404.
+- **Encoding negotiation honours explicit refusals** — `gzip;q=0` is not overridden by `*`, and HLS playlists stay compressible.
+- **Conditional requests compare weak validators in both directions** — `If-None-Match` takes precedence over `If-Modified-Since`, as RFC 9110 requires.
+- **`/health` reports the real API contract version** — clients can detect a contract mismatch.
+
+#### Database & operations
+
+- **`db:check` works before the first migration** — an empty database passes the integrity check instead of failing on missing tables.
+- **A database from a newer server is not migrated over** — startup and `db:migrate` refuse schemas with unknown migration tags, with `database.schema_newer`.
+- **Pending migrations start from a backup** — a snapshot with its manifest is written before schema changes are applied. A failed snapshot stops the migration.
+- **Boot uses the backup, transcode and cache folders from the settings** — the migration snapshot and startup cleanup use the stored paths.
+- **Shutdown lets every stop step run** — the global deadline is derived from the step budgets and the final log flush, so FFmpeg, plugins and the database can close before the last-resort exit.
+- **A bare source run stores its data in `./data`** — an unset `ROOT_DIR` no longer resolves to the parent of the repository.
+- **Watched-history and audit retention delete old rows in batches** — a large first prune yields between small statements.
+- **File probes on logs, backups and subtitles are bounded** — a stalled filesystem can no longer hold a request open indefinitely.
+
+#### Updates & administration
+
+- **Update checks survive GitHub's anonymous limit** — a configured `GITHUB_TOKEN` raises the budget, and a rate-limited check waits for the reset instead of retrying every 15 minutes.
+- **A server update does not start without an archive for the platform** — the missing archive is reported before a job or history entry is created.
+- **The update page does not report "up to date" after a failed check** — a forced check that GitHub refused is reported as a failure.
+- **Refused update installs do not lock an admin out** — the per-window install budget leaves room to retry after the cause is fixed.
+- **A trickplay job that runs out of restarts shows as failed** — its last run reads "failed", and administrators are notified once.
+- **Missing playback artifacts are not logged as errors** — a client holding the sprite URL of a replaced generation gets a normal 404.
 
 ### Performance
 
-- **Movies list pages walk an index instead of scanning and sorting.** The repository query for the movies list now uses the `(created_at, id)` index; at 50,000 rows its p50 went **7.14 ms → 0.10 ms** (~71×). These are query-level measurements of the repository query, not end-to-end response times.
-
-- **Runtime and cast-order catalog sorts read a maintained column.** Titles store `runtime_seconds` (longest file) and `cast_order` (smallest cast position, with the `9999` sentinel), kept current by the media-file and credit writers and backfilled at boot. The two public sorts move from a full `metadata` scan plus a correlated probe and a temp B-tree to an index walk on `(runtime_seconds, id)` and `(cast_order, id)`; the typed browse uses the matching `(type, …)` composites. The query-plan audit at 2,000 rows reports **temp-b-tree + full scan → index**, with the unaccepted flags unchanged.
-
-- **Realtime events stop carrying their payload twice** — sockets that opt in with `?compact=1` receive `{version,type,seq,timestamp,data}` while replay builds the legacy aliases only for sockets that did not opt in. A small notification goes **357 → 202 B** on the wire (‑43%), a 2 KB notification **4,371 → 2,209 B** (‑50%); 100k serializations drop **57 → 31 ms** and **133 → 54 ms**, and a 300-event replay window drops **105.6 → 59.7 KB** and **1.28 → 0.65 MB**. Clients that do not opt in keep the existing shape.
-
-- **Cold recommendation census avoids two crew temp B-trees** — role weights read the existing covering crew index in job order and count titles in memory, and credit document frequency counts distinct titles in one grouped pass. Kept weights and per-person counts are unchanged; on the 819 MB catalog the cold census p50 went **~525 → 340 ms**, role weights **248 → 165 ms** and credit document frequency **146 → 40 ms**, with both `GROUP BY` temp B-trees removed.
-- **Keyword×genre concentration counts pairs in memory** — streaming both junctions replaces the SQL join's 59k-row `GROUP BY` temp B-tree with two single scans and in-memory counts, keeping the same per-keyword genre counts. The keyword×genre pass goes **70 → 33 ms** and cold census p50 **348 → 293 ms** on the 819 MB catalog.
-- **Stream facets skip the redundant presence filter** — every stream row already joins a media file, so the denormalized presence predicate cannot exclude one; the facet now counts distinct file titles. Audio language **17.8 → 15.9 ms**, subtitle **13.6 → 11.6 ms**, resolution **10.0 → 9.2 ms**, with exact bucket/count parity.
-- **Media metadata endpoints stop double-reading** — markers, chapters and artifacts use the rows they already fetched as the existence proof, adding the 404 lookup only for an empty result: **2 → 1 statements** on the populated path. Admin diagnostics reuses the log tail it already read (**2 → 1**), and upcoming date filters now bound the release-date index instead of applying `substr` to every row.
-- **Small hosts keep more headroom** — provider result caches scale to **14 MiB at 2 GB / 56 MiB at 8 GB** (was 25/100 MB by count only), and the image-variant cache drops from a fixed 96 MiB to **24 MiB at 2 GB**. Catalog writes now invalidate the admin stats snapshot through a cycle-free hook.
-- **FTS optimize runs only when it can merge** — the three `optimize` statements are gated on at least three index segments (the real 819 MB catalog has one per index, so startup/cleanup issues **0** instead of three no-op statements); the admin optimize route keeps an explicit force path.
-- **Admin worker history pages seek by `(created_at, id)`** — the composite index replaces the bare `created_at` index, removing the last-term temp B-tree from the newest-first job list: raw page SQL **1.19 → 0.014 ms** on the 27k-job catalog.
-- **Built web assets ship precompressed** — clients that accept brotli get the Vite sidecar: the main stylesheet goes **292,185 → 30,279 B** and the main script **179,223 → 46,186 B** on the wire, with gzip as the fallback. Range requests keep using the original bytes, and conditional requests validate the negotiated encoding.
-
-- **Faster Discover cold start** — a 50,000-title catalog with cold caches now serves **6.1 → 8.1 req/s** at c=1, with p50 **165.7 → 124.44 ms** and p95 **172.42 → 130.63 ms**.
-- **Random discovery seeks instead of scanning** — `GET /v1/discover/random` picks a random indexed rowid and checks the same playable/watched/genre/library filters on that one row, falling back to the full scan only when the bounded probes miss; on the 819 MB live catalog the p50 went **20.2 → 1.1 ms** by default, **39.7 → 1.0 ms** with `unwatched=true`, **213.1 → 0.8 ms** for episodes, **15.3 → 0.5 ms** for a genre and **13.2 → 0.8 ms** for a library.
-- **Universal search stops scanning people and decorating every hit** — prefix GLOBs use the indexed columns, poster/role subqueries run only for the returned page, and an empty first page skips the second count. On the real catalog: `star` **121.7 → 4.2 ms**, `star&types=movie` **3.8 → 0.44 ms`, typo `str` **241.6 → 46.6 ms**, and a no-match query **618.7 → 2.2 ms**, with the same ids and totals.
-- **Similar titles read one trait statement instead of three** — the title/existence/shared-trait read is one statement, and crew rows are filtered in SQL to the weighted jobs: **3 → 1 statement**, **1,099 → 108 trait rows**, and the live `/similar` p50 **41.6 → 2.3 ms** with the ranked ids unchanged (the website's card projection is 19.7 KB).
-- **Admin integrity and aggregate reads stop rescanning** — `database/integrity` caches one `quick_check` for a minute with stale-while-revalidate (**~5.2 s cold → 0.7 ms cached**), artifact stats use a 10 s cache, filtered worker totals reuse the count cache, and dashboard/dashboard-view share the existing aggregate snapshot.
-- **Request logging encodes one line and keys once** — the access logger builds a single shared `Buffer` for both sinks instead of letting each stream re-encode it, skips record building entirely below info level, and memoizes the identity key per request; a focused c=10 run showed **+27% health**, **+13% catalog browse**, **+7% movie detail** and **+8% mixed** throughput (indicative, host was shared).
-- **Indexed 1.4.0 queries** — new indexes back the catalog, media-file and history filters and sorts, so the exposed filters resolve through index lookups instead of scanning the table.
-- **Catalog filters and local title lookups stop sorting and scanning.** The untyped poster and added-date filters and the typed added-date filter keep the default title order on one index, and the scanner's title/original-title identity arms and file-path lookup are two indexed seeks instead of a type scan and a full table scan. The unaccepted query-plan flags go **3 → 0** (the upcoming calendar's cross-source sort remains an accepted structural case).
-- **History, notifications, downloads and the calendar seek their order keys.** Watched-history pages order `(watched_at, id)` in one direction, the recently-added catalog sort walks `(latest_media_created_at, id)`, unread notifications keep `(user, read_at, created_at)`, profile downloads keep `(profile, created_at, id)`, playback-event pages and retention carry `id`, and the upcoming calendar seeks `episodes.air_date`. At 5,000 rows the watched-history page p50 goes **0.41 → 0.35–0.39 ms** across repository-benchmark runs.
-- **Secondary entity sorts and rare catalog filters walk indexes instead of scanning.** People, episode, season, movie, genre, keyword and company `createdAt`/`updatedAt` sorts (plus episode title/air date and season name/air date/status) now carry the `id` tiebreaker in the same composite, `status` and `originCountry` filter pages seek `(status, title, id)` / `(origin_country, title, id)`, and the rare media-file `isDefault=1` / `isEnabled=0` filters use partial `(created_at, id)` indexes. At 2,000 rows the query-plan audit reports **5/76 flags before (all accepted) → 7/99 after (all accepted)**; the two new accepted cases are the collection page's computed-total sort, which a window function forces to materialise, so no index was added for it.
-- **Cheaper backup listings** — manifest verification results are reused when backups are listed, so a listing no longer rechecks every backup file.
-- **Metrics no longer hash every backup** — a scrape reads only the newest backup's manifest and size, so a cold `/metrics` no longer spends seconds checksumming retained files; state-changing paths still verify in full.
-- **SQLite uses the host it runs on** — the database now uses four sort/index worker threads (two on low-RAM hosts) and maps the file up to an eighth of RAM (64 MiB floor, 2 GiB cap). On the 819 MB production copy, the one-pass role-weight query went **255 → 158 ms** at four threads and cold deep title pages **2.1–3.1 → 0.7–0.8 ms**.
-- **Recommendation feature census needs one crew scan** — role weights are computed from a single grouped pass instead of two metadata joins, with identical kept weights: **429 → 255 ms** at the same thread setting.
-- **Recommendation census survives restarts** — a versioned, dirty-aware snapshot in the cache directory is loaded on the first Discover build: **33 ms instead of a 660 ms cold rebuild**, with a 32 MiB read cap and the dirty marker written once per write burst.
-- **Watched-status catalog filters are 100× faster** — a correlated `EXISTS` was replaced by a non-correlated semi-join: page **8.0 → 0.09 ms** (88×), COUNT **8.2 → 0.074 ms** (111×).
-- **Six duplicate indexes removed** — six prefix-redundant B-trees no longer consume writes and about 16 MB of hot index data; all query plans stayed the same.
-- **NFO discovery stops stat-storming a directory** — one cached `readdir` replaces up to 13 sequential stats per video: **209 → 2.4 ms per 1,000 lookups** (89×).
-- **No-op image resizes skip the encoder** — a WebP already at or above the requested width is served as-is instead of re-encoded (~227 ms saved per request) and no longer creates a second variant. Very slow cores use WebP effort 2, and the disk variant cap now scales with RAM between 1,000 and 20,000 entries.
-- **Small responses compress on the fast path** — `Bun.gzipSync` and wrapped `Bun.deflateSync` replace zlib thread-pool calls for bodies up to 128 KB, and small JSON prefers gzip over brotli: 82 KB gzip **0.080 → 0.058 ms**.
-- **Fewer background jobs and probes** — the weekly media audit is one report job instead of **18,415 per-file jobs**, keyframe seeking probes every 8 s instead of 2 s (**~4× fewer ffprobe spawns**, ~28 ms each), and copy-only streams no longer pass `-threads`. Idle worker, watcher and session-reaper sweeps skip their scans when nothing is active.
-- **Public probes skip session work** — health, setup-status and capability GETs no longer verify a session, and readiness probes reuse a 1 s result instead of pinging the database: about **13 µs** less per probe.
-- **Zstandard responses** — clients that advertise `zstd` now get it: 61 KB JSON compresses in **0.139 → 0.020 ms** versus brotli (7×), 617 KB in **0.869 → 0.174 ms** (5×), and the body is ~57% smaller than gzip. Browsers without zstd keep brotli or gzip.
-- **Universal search runs its union once** — the count is folded into the page statement (**2 → 1 statement** on a broad query with 50,622 union rows); case-variant prefix candidates use one OR-GLOB statement instead of **3–4**, and the search term is normalized once instead of once per candidate (**40 → 1** on `sta`, up to **399** removed on a 400-candidate fuzzy pass).
-- **Provider matching scores each candidate once** — a six-variant search does **420 → 120** `scoreCandidate` calls (3.5× fewer, 21.5 → 13.8 ms), and `bigramDice` no longer clears its whole hash table per comparison (**28.2 → 8.4 ms** over 40,000 comparisons).
-- **One changed file no longer rescans its library** — a watcher event refreshes just the reported paths: **13,396 stats + 13,396 ffprobe spawns + a full DB diff → ~3 stats, one path query and one job** (>99.9% fewer operations). Directory/rename/overflow events still fall back to a full scan.
-- **Sidecar reads scale with directories, not episodes** — one cached `readdir` per directory replaces **500 → 1** listings in a season test, series/season NFOs are parsed **12 → 1** time, and subtitle discovery no longer re-stats **500 → 0** candidates.
-- **Trickplay extracts five preview frames per ffmpeg process** — the existing catalog drops from **1,914,878 frame spawns to ~383k** (5×), and a failed frame copies one pre-rendered placeholder per generation instead of spawning one placeholder per failure.
-- **Unchanged media files skip the technical refresh entirely** — a full refresh-all on an unchanged library now performs **18,415 stats and 0 ffprobe spawns, 0 technical writes and 0 follow-up events**, instead of 18,415 of each.
-- **Embedded subtitle tracks extract in one pass** — a three-track file goes **3 → 1** ffmpeg spawn (28,765 → 14,244 passes for the sampled catalog); re-encoded downloads now respect the derived `-threads` budget while copy downloads stay untouched.
-- **Direct streams stop paying transcode machinery** — `-stats` and per-line progress work are omitted for copy-only remuxes, the FFmpeg log directory is created once per day instead of per session, playlist cushion polls drop **20 → 8**, a fresh session does one `mkdir` instead of stat+delete+mkdir, and 10 rapid progress callbacks allocate **10 → 2** detached promises.
-- **Image replacement writes 5 statements instead of 7–8** — the image upsert, owner slot and stale-row cleanup are each one statement, and the poster flag is rewritten only when it can change; a full 204k-image refresh avoids roughly 30–40% of its statements.
-- **Keyword and series-progress batches** — a 30-tag replace goes **61 → 3–4** statements, and moving 200 episodes of progress/history goes **400 → 2** chunked `CASE` updates.
-- **Cache budgets follow installed RAM** — keyframes, recommendation vectors, ffprobe results, subtitles, Discover snapshots, similar ids and response bodies now have byte caps; the seven largest caches drop from **~939 MB to ~80 MiB on a 2 GB host**, and the aggregate worst case from **~1.22 GB to ~158 MiB**. Hit-rate-critical caches keep their size.
-- **Cold preference reads are coalesced** — three concurrent preference getters issue **3 → 1** SELECT, the smart-play batch goes **4 → 2** statements, and a cold details view drops from 9 to 7 (a non-terminal heartbeat also stops evicting unrelated browse/search bodies).
-- **Boot and maintenance stop rewriting no-op data** — the three denormalized backfills issue **3 → 0 UPDATEs** on a clean boot, the first-boot `ANALYZE` is bounded by `analysis_limit`, and media-stats deltas no longer re-check the summary row per write.
-- **Collections, settings and OpenAPI** — collection pages get their total from the page statement (**4 → 3 cold statements**), cold `system_settings.getAll` does **2 → 1** SELECT, and the 936 KB OpenAPI document is served from one serialization: **8–10.8 ms → 0.49 ms warm**, **0.05 ms / 0 bytes** on a matching ETag.
-- **Title and sortTitle deep pages seek instead of scanning** — both sorts now have opaque keyset cursors and use a row-value index seek; `findPage` page 205 goes **0.78 → 0.41 ms** (2×) in-process, and the cold audit measured **52 → 8.6 ms** (6×) at the same depth.
-- **Playback progress writes drop to two per minute** — 10 s heartbeats coalesce into one persist per 30 s per session while every progress frame still reaches the UI, and pause, seek, completion, session end and shutdown flush immediately: **6 → 2 writes/min per stream**, or **600 → 200/min at 100 streams**.
-- **Offline catalog rebuild is one transaction** — the rebuild's roughly **46,000 single-row autocommit writes become one `BEGIN`/`COMMIT`**, and the per-episode existence lookup is replaced by an in-memory set (**~12,800 → 0 SELECTs** on the production catalog). A failed import rolls the temporary database back and leaves the target untouched.
-- **Realtime replay is bounded** — a slow socket holds at most **2,000 frames / 8 MiB** during a resync and is told to refetch instead of growing without limit, and admin system events use the role resolved at the handshake instead of **one user lookup per event**.
-- **Administrator notifications fan out in one pass** — five admins receive one notification with **5 → 1 INSERT and 5 → 1 response-cache flush**; a 240-event storm issues **240 INSERTs and 240 flushes instead of 1,200 of each** while storing the same 1,200 rows.
-- **Worker completions and claims batch by operation** — a 100-job drain opens **100 → 4 terminal transactions**, a 32-job batch folds the schedule row from **32 → 1 savepoint per worker**, and a 100-job poll claims every row with **101 → 2 UPDATE statements**. Job statuses, results, counters and cancellation order stay identical.
-- **Discover and details views ship only what the client reads** — Discover accepts `fields` and `sections`, and the details view accepts `fields` and `include`. On the real catalog the website's projections take a 12-item Discover feed from **186,739 → 70,949 B** (−62%), a movie details view from **64,246 → 22,118 B** (−66%) and a series details view from **34,776 → 28,051 B** (−19%); a details request for only `seasons` runs **8 → 4 statements**.
-- **First scans write shared sidecar artwork once** — a 100-episode season issues **400 → 103 artwork attempts** and **800 → 206 file stats**, while every episode thumb is still written; unchanged files write nothing.
-- **Realtime replay and count caches are byte-bounded** — the replay buffer is capped at **8 MiB** instead of up to ~1 GiB of duplicated large frames, count caches use **2 MiB / 250 entries on a 2 GB host** (RAM-scaled), and inactive Discover snapshots are swept after six hours.
-- **Unchanged FFmpeg binaries keep their FFprobe cache** — an admin capability refresh only clears cached probes when the version, encoders, hwaccels, filters or effective accelerator changed.
-- **Mixed HTTP throughput rises 18%** — wave 1 to 1.4.0 at concurrency 10: **10,615 → 12,555 req/s** on mixed traffic, **15,479 → 18,046 req/s** on Discover, **12,823 → 14,282 req/s** on Sharp images and **17,119 → 18,169 req/s** on Continue Watching; all 102 measured scenario/concurrency rows completed with 100% success.
-- **Materialised metadata counters** — the admin metadata read drops from **4.1 ms → 0.011 ms** at 50,000 titles. A metadata write adds about **0.05 ms**, and a full rebuild takes **8–9 ms**.
-- **Discover stops rebuilding on the request path** — at 50,000 titles with `--no-cache --no-dedup`, p50 at c=1 is **4.62 ms** and c=10 throughput is **194 req/s**. The warm path is **0.10 ms / 16,863 req/s**; a full build runs 17 statements in **74.8 ms** in the background, leaving **0 request-scoped statements** on a warm request.
-- **Deep offset pages fail fast above the ceiling** — at 50,000 titles and the accepted offset ceiling, throughput is **499 req/s at c=1** and **523 req/s at c=10** (p95 **34.6 ms**). A rejected offset returns 400 in **1.35 ms**.
-- **Cleanup and storage probes stay bounded** — notification and update-history retention is pruned in daily chunks, degraded storage roots fail fast instead of accumulating threadpool work, and artifact cleanup deletes in bounded pages instead of building one large plan.
+- **Movies list pages walk an index** — the movies list uses the `(created_at, id)` index; at 50,000 rows its p50 went **7.14 ms → 0.10 ms** (about 71×).
+- **Cold recommendation census avoids two temporary B-trees** — on the 819 MB catalog the cold census p50 went **~525 → 340 ms**, role weights **248 → 165 ms** and credit document frequency **146 → 40 ms**.
+- **Keyword and genre pairs are counted in memory** — the keyword×genre pass went **70 → 33 ms**, and the cold census p50 **348 → 293 ms** on the 819 MB catalog.
+- **Markers and artifacts read once** — on the populated path they use **2 → 1 statements**.
+- **Small hosts keep more headroom** — provider result caches scale to **14 MiB at 2 GB / 56 MiB at 8 GB** (previously 25/100 MB by count only), and the image-variant cache is **24 MiB at 2 GB** instead of a fixed 96 MiB.
+- **FTS optimize runs only when it can merge** — the `optimize` statements run only with at least three index segments, so startup and cleanup issue **0** instead of three no-op statements.
+- **Admin worker history pages seek** — the `(created_at, id)` index removes the last temporary B-tree from the newest-first job list: raw page SQL **1.19 → 0.014 ms** on a 27k-job catalog.
+- **Built web assets ship precompressed** — clients that accept brotli get the Vite sidecar: the main stylesheet goes **292,185 → 30,279 B** and the main script **179,223 → 46,186 B** on the wire, with gzip as the fallback.
+- **Faster Discover cold start** — on a 50,000-title catalog with cold caches, Discover serves **6.1 → 8.1 req/s** at c=1, with p50 **165.7 → 124.44 ms** and p95 **172.42 → 130.63 ms**.
+- **Similar titles read one trait statement** — the title, existence and shared-trait read is one statement instead of three, and crew rows are filtered in SQL: **1,099 → 108 trait rows**, and the live `/similar` p50 **41.6 → 2.3 ms**.
+- **Admin integrity and aggregates stop rescanning** — `database/integrity` caches its quick check for a minute (**~5.2 s cold → 0.7 ms cached**), and artifact stats use a 10 s cache.
+- **Request logging encodes one line** — the access logger builds one shared buffer and skips record building below info level. A focused c=10 run showed **+27% health**, **+13% catalog browse**, **+7% movie detail** and **+8% mixed** throughput (indicative; the host was shared).
+- **History, notifications and downloads seek their order keys** — watched history pages order `(watched_at, id)`, unread notifications use `(user, read_at, created_at)` and profile downloads use `(profile, created_at, id)`. At 5,000 rows the watched-history page p50 went **0.41 → 0.35–0.39 ms**.
+- **Secondary entity sorts walk indexes** — people, episode, season, movie, genre, keyword and company `createdAt`/`updatedAt` sorts carry the `id` tiebreaker in the same composite index, so they no longer need a temporary sort.
+- **Scanner lookups use indexes** — the scanner's title and file-path lookups are indexed seeks instead of a type scan and a full table scan. The unaccepted query-plan flags went **3 → 0**.
+- **Cheaper backup listings** — manifest verification results are reused, so a listing no longer rechecks every backup file.
+- **SQLite uses the host it runs on** — the database uses four sort and index worker threads (two on low-RAM hosts) and maps the file up to an eighth of RAM. On the 819 MB production copy, the one-pass role-weight query went **255 → 158 ms** and cold deep title pages **2.1–3.1 → 0.7–0.8 ms**.
+- **Recommendation census survives restarts** — a versioned, dirty-aware snapshot in the cache folder is loaded on the first Discover build: **33 ms instead of a 660 ms cold rebuild**.
+- **Six duplicate indexes removed** — six prefix-redundant indexes no longer consume writes or about 16 MB of hot index data. All query plans stayed the same.
+- **NFO discovery stops stat-storming a directory** — one cached `readdir` replaces up to 13 stats per video: **209 → 2.4 ms per 1,000 lookups** (89×).
+- **No-op image resizes skip the encoder** — a WebP already at or above the requested width is served as-is, saving about 227 ms per request. Very slow cores use WebP effort 2.
+- **Small responses compress on the fast path** — `Bun.gzipSync` and `Bun.deflateSync` replace the zlib thread-pool calls for bodies up to 128 KB: an 82 KB gzip went **0.080 → 0.058 ms**.
+- **Zstandard responses** — clients that advertise `zstd` receive it: a 61 KB JSON body compresses in **0.139 → 0.020 ms** versus brotli (7×), and is about 57% smaller than gzip.
+- **Provider matching scores each candidate once** — a six-variant search makes **420 → 120** scoring calls (21.5 → 13.8 ms), and the Dice comparison no longer clears its hash table per comparison (**28.2 → 8.4 ms** over 40,000 comparisons).
+- **Fewer background jobs and probes** — the weekly media audit is one report job instead of **18,415 per-file jobs**, keyframe seeking probes every 8 s instead of 2 s (**~4× fewer ffprobe spawns**), and copy-only streams no longer pass `-threads`.
+- **Public probes skip session work** — health, setup-status and capability requests no longer verify a session, and readiness probes reuse a 1 s result instead of pinging the database.
+- **One changed file no longer rescans its library** — a watcher event refreshes only the reported paths: **13,396 stats and 13,396 ffprobe spawns → about 3 stats, one path query and one job** (more than 99.9% fewer operations).
+- **Sidecar reads scale with directories, not episodes** — one cached `readdir` per directory replaces **500 → 1** listings in a season test, and series and season NFOs are parsed **12 → 1** time.
+- **Trickplay extracts five frames per FFmpeg process** — the existing catalog drops from **1,914,878 frame spawns to about 383k** (5×).
+- **Unchanged media files skip the technical refresh** — a full refresh of an unchanged library performs **18,415 stats and 0 ffprobe spawns**, instead of 18,415 of each.
+- **Embedded subtitle tracks extract in one pass** — a three-track file goes from **3 → 1** FFmpeg spawn.
+- **Direct streams stop paying transcode costs** — `-stats` and per-line progress work are omitted for copy-only remuxes, and playlist cushion polls drop **20 → 8**.
+- **Image replacement writes 5 statements instead of 7–8** — a full refresh of 204k images avoids roughly 30–40% of its statements.
+- **Keyword and series-progress batches** — a 30-tag replace goes from **61 → 3–4** statements, and moving 200 episodes of progress goes from **400 → 2** chunked updates.
+- **Cache budgets follow installed RAM** — the seven largest caches drop from **~939 MB to ~80 MiB on a 2 GB host**, and the aggregate worst case from **~1.22 GB to ~158 MiB**. Caches that drive the hit rate keep their size.
+- **Cold preference reads are coalesced** — three concurrent preference reads issue **3 → 1** SELECT, and the smart-play batch goes from **4 → 2** statements.
+- **Boot and maintenance stop rewriting unchanged data** — the three denormalized backfills issue **3 → 0** UPDATEs on a clean boot.
+- **Collections, settings and OpenAPI** — collection pages get their total from the page statement (**4 → 3 cold statements**), and the 936 KB OpenAPI document is served from one serialization: **8–10.8 ms → 0.49 ms** warm.
+- **Title and sort-title deep pages seek** — both sorts use keyset cursors with a row-value index seek; `findPage` page 205 went **0.78 → 0.41 ms** in-process, and the cold audit measured **52 → 8.6 ms** at the same depth.
+- **Playback progress writes drop to two per minute** — 10 s heartbeats coalesce into one write per 30 s per session, while pause, seek, completion, session end and shutdown still flush immediately: **600 → 200 writes/min at 100 streams**.
+- **Offline catalog rebuild is one transaction** — about **46,000 single-row writes** became one transaction, and the per-episode existence lookup is an in-memory set (**~12,800 → 0 SELECTs** on the production catalog).
+- **Administrator notifications fan out in one pass** — five administrators receive one notification with **5 → 1 INSERT** and **5 → 1 response-cache flush**.
+- **Worker completions and claims batch by operation** — a 100-job drain opens **100 → 4 terminal transactions**, and a 100-job poll claims every row with **101 → 2 UPDATE statements**.
+- **First scans write shared sidecar artwork once** — a 100-episode season issues **400 → 103 artwork attempts** and **800 → 206 file stats**.
+- **Unchanged FFmpeg binaries keep their probe cache** — a capability refresh clears cached probes only when the version, encoders, hardware accelerators, filters or effective accelerator changed.
+- **Mixed HTTP throughput rises 18%** — from the first benchmark wave to 1.4.0 at concurrency 10: **10,615 → 12,555 req/s** on mixed traffic and **15,479 → 18,046 req/s** on Discover.
+- **Materialized metadata counters** — the admin metadata read drops from **4.1 ms → 0.011 ms** at 50,000 titles. A metadata write adds about 0.05 ms.
+- **Discover stops rebuilding on the request path** — at 50,000 titles without cache, p50 at c=1 is **4.62 ms** and c=10 throughput is **194 req/s**. A warm request takes **0.10 ms** (16,863 req/s) and runs no statements.
+- **Deep offset pages fail fast above the ceiling** — a rejected offset returns 400 in **1.35 ms**.
+- **Cleanup and storage probes stay bounded** — artifact cleanup deletes in bounded pages instead of building one large plan, and degraded storage roots fail fast instead of piling up threadpool work.
 
 ### Additional measurements
 
-- **Retention prune** — deleting 100,000 old notifications takes **805.6 ms** across **200** DELETE batches of 500, at a peak RSS of **150.8 MiB**; the 10 most recent rows remain.
 - **Chunked artifact cleanup** — deleting 10,000 artifact keys across 20 pages of 500 takes **84.2 ms**, with peak RSS **86.3 MiB** that stays flat across pages.
-- **Storage-health overhead** — `statWithTimeout` measures **−0.6 µs median / +0.4 µs p95** against raw `Bun.file().stat()`, within noise. `fileExists` adds **+9.2 µs median** over raw `exists()` because it makes one bounded stat to distinguish a missing file from degraded storage.
-- **Memory under load** — peak RSS is **628.8–871.0 MB** across the read and write phases, with end RSS below peak and no monotonic growth in the completed task. The leak-trend task did not run because of a pre-existing playlist-sampling harness bug, so no leak-trend result was recorded either way.
+- **Memory under load** — peak RSS is **628.8–871.0 MB** across the read and write phases, with end RSS below peak and no growth over the completed task. The leak-trend task did not run, so no leak result was recorded.

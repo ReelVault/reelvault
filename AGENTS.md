@@ -164,6 +164,19 @@ The gate matches the static forms above. Reality, outcome and sensitivity need a
 - Refactors and test cleanups are not logged. Entries are in English, with no commit hashes.
 - A performance claim needs before/after numbers from `bun run benchmark`, regressions included. A bug fix does not.
 
+### Release boundary (check before every entry)
+
+The unreleased version is the newest heading without a git tag. Its entries describe the difference from the last release, so check each one against git before writing or moving it. Do not rely on memory or on the code you just changed.
+
+- Find the last release: `git tag --list 'v*' --sort=-v:refname | head -1`.
+- Find the commits in this version: `git log --oneline <last-tag>..HEAD`. A `feat` commit needs a `### Features` entry. Nothing from that range may appear under `### Fixes` or `### Performance` unless it changes behavior that already shipped.
+- Check a feature's identifiers, routes or settings: `git grep -l '<identifier>' <last-tag> -- src`. No hits means the feature is new in this version.
+- A `### Fixes` entry describes a bug in behavior that shipped in the last release. If the thing it fixes first appeared in the unreleased version, it is not a fix: drop it, or fold it into the feature's `### Features` entry.
+- The same applies to `### Performance`: a before/after figure for a feature that did not exist in the last release is not a performance change.
+- A version heading must match a git tag or the `version` in `package.json`. Do not create a heading for a version that was never released; put its entries under the next release.
+- Released sections are not reworded. Change one only to correct a factual error, and name the git evidence in the commit message.
+- The same rules apply to `sdk/CHANGELOG.md`.
+
 ## Rules enforced by tools
 
 Don't work around these. If one seems wrong, stop and ask the user.
