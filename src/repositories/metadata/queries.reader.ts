@@ -103,6 +103,9 @@ export async function findIdsPage(afterId: string | undefined, limit: number, tx
 		.limit(limit);
 }
 
+/** The new-content badge reads these columns from the raw row, so every page loads them whatever the caller projects. */
+const NEW_CONTENT_SOURCE_COLUMNS: Array<keyof typeof metadataColumns> = ["type", "createdAt", "latestMediaCreatedAt"];
+
 function selectMetadata<F extends string>(args: MetadataSelectArgs<F>): Promise<Array<typeof schema.metadata.$inferSelect>>;
 
 async function selectMetadata({
@@ -118,7 +121,7 @@ async function selectMetadata({
 	// the keyset cursor can be built from the projected row.
 	return await selectManyWithFields(metadataTable, {
 		fields,
-		required: ["id", ...(requiredFields ?? [])],
+		required: ["id", ...NEW_CONTENT_SOURCE_COLUMNS, ...(requiredFields ?? [])],
 		where,
 		orderBy,
 		limit,

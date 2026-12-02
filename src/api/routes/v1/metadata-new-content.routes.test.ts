@@ -207,3 +207,29 @@ test("the aggregated details view carries the badge on its metadata", async () =
 	const body = (await response.json()) as { metadata: BadgeDto };
 	expect(body.metadata.newContent).toBe("episodes");
 });
+
+test("the similar list badges a series episode when the request does not project createdAt", async () => {
+	await insertMetadata(client(), {
+		id: "series-other",
+		stableKey: "series-other",
+		title: "Another show",
+		type: "tv_show",
+		releaseDate: "2021-01-01",
+		createdAt: new Date(now - 200 * DAY),
+		latestMediaCreatedAt: new Date(now - 2 * DAY),
+	});
+
+	const response = await app.handle(
+		new Request("http://localhost/v1/metadata/series-update/similar?fields=id,type,title,latestMediaCreatedAt,newContent", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { data: BadgeDto[] };
+	const badges = new Map(body.data.map((item) => [item.id, item]));
+	expect(badges.get("series-other")).toMatchObject({
+		newContent: "episodes",
+		latestMediaCreatedAt: new Date(now - 2 * DAY).toISOString(),
+	});
+});
