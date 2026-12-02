@@ -441,6 +441,51 @@ describe("continue watching builder: next episode after completion", () => {
 	});
 });
 
+describe("continue watching builder: batch watch state", () => {
+	test("offers the first unwatched episode after a batch marked a whole season watched", () => {
+		const bulkUpdatedAt = new Date("2026-01-02T00:00:00Z");
+		const items = buildContinueWatching(
+			createData({
+				progressRows: ["ep-1", "ep-2"].map((episodeId, index) => ({
+					mediaFileId: `file-${index + 1}`,
+					metadataId: "meta-1",
+					movieId: null,
+					episodeId,
+					position: 1200,
+					duration: 1200,
+					completed: true,
+					audioStreamIndex: null,
+					subtitleId: null,
+					updatedAt: bulkUpdatedAt,
+				})),
+				metadataList: [{ id: "meta-1", title: "Show", type: "tv_show", numberingMode: null, addedAt: new Date("2026-01-01T00:00:00Z") }],
+				mediaFiles: ["ep-1", "ep-2", "ep-3"].map((episodeId, index) => ({
+					id: `file-${index + 1}`,
+					metadataId: "meta-1",
+					movieId: null,
+					episodeId,
+					duration: 1200,
+					isDefault: true,
+					updatedAt: new Date("2026-01-01T00:00:00Z"),
+				})),
+				seasons: [
+					{ id: "season-1", metadataId: "meta-1", seasonNumber: 1 },
+					{ id: "season-2", metadataId: "meta-1", seasonNumber: 2 },
+				],
+				episodes: [
+					{ id: "ep-1", seasonId: "season-1", episodeNumber: 1, absoluteNumber: null, title: "Pilot", episodeType: "regular" },
+					{ id: "ep-2", seasonId: "season-1", episodeNumber: 2, absoluteNumber: null, title: "Second", episodeType: "regular" },
+					{ id: "ep-3", seasonId: "season-2", episodeNumber: 1, absoluteNumber: null, title: "New season", episodeType: "regular" },
+				],
+			}),
+			12,
+		);
+
+		expect(items).toHaveLength(1);
+		expect(items[0]).toMatchObject({ mediaFileId: "file-3", episode: { seasonNumber: 2, episodeNumber: 1 } });
+	});
+});
+
 describe("continue watching builder: completion threshold", () => {
 	test("recommends the next episode when the active one reached the completion threshold", () => {
 		const items = buildContinueWatching(

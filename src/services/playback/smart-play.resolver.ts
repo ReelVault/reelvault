@@ -126,7 +126,7 @@ export function selectPreferredMediaFile<T extends { id: string; isDefault: bool
 	return newestDefault ?? newest;
 }
 
-/** First playable episode whose progress row has the most recent `updatedAt` (ties keep the earlier episode). */
+/** Episode with the most recent `updatedAt`; ties keep the last one in order, so a batch marking a whole season watched points at its final episode. */
 export function findMostRecentProgress<E extends { id: string }, P extends { updatedAt?: Date | undefined }>(
 	playableEpisodes: readonly E[],
 	progressByEpisodeId: ReadonlyMap<string, P>,
@@ -136,7 +136,7 @@ export function findMostRecentProgress<E extends { id: string }, P extends { upd
 		const progress = progressByEpisodeId.get(episode.id);
 		if (!progress) continue;
 
-		if (!best || (progress.updatedAt?.getTime() ?? 0) > (best.progress.updatedAt?.getTime() ?? 0)) {
+		if (!best || (progress.updatedAt?.getTime() ?? 0) >= (best.progress.updatedAt?.getTime() ?? 0)) {
 			best = { episode, progress };
 		}
 	}

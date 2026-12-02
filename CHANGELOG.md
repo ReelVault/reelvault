@@ -136,6 +136,7 @@
 - **A series' saved languages win over the profile default** — a language chosen for a title carries to its next episodes, and clearing the choice restores the profile language.
 - **Long playback keeps its session** — an active session is extended every hour, so a long viewing cannot expire mid-play.
 - **Intentional stream stops are not logged as warnings.**
+- **Marking a whole season watched no longer suggests an episode from it** — when a batch writes several progress rows at once, they share a timestamp; the last episode in order now breaks the tie, so the next suggestion skips to the first unwatched episode instead of repeating one that was just marked watched.
 
 #### Libraries, scanning & metadata
 
