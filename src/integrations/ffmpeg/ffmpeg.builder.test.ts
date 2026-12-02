@@ -90,8 +90,13 @@ async function logFile(root: string): Promise<string> {
 
 async function loggedContent(root: string, marker: string): Promise<string> {
 	for (let attempt = 0; attempt < 100; attempt += 1) {
-		const content = await readFile(await logFile(root), "utf8");
-		if (content.includes(marker)) return content;
+		try {
+			const content = await readFile(await logFile(root), "utf8");
+			if (content.includes(marker)) return content;
+		} catch {
+			// The dated directory is created synchronously, but the log file is
+			// opened asynchronously: a first read can land before it exists.
+		}
 
 		await sleep(10);
 	}
