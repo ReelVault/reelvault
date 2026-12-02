@@ -1,7 +1,4 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { PlaybackDecision, TranscodeConfig } from "@reelvault/sdk/common";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
@@ -72,54 +69,6 @@ afterEach(() => {
 	systemSettingsStore.clearRuntimeValues();
 	for (const spy of spies.splice(0)) spy.mockRestore();
 });
-
-/** Runs a command and returns its stdout. A non-zero exit fails the test with the tool's stderr. */
-async function runCommand(command: string[]): Promise<string> {
-	const child = Bun.spawn(command, { stdout: "pipe", stderr: "pipe" });
-	const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-	if (code !== 0) throw new Error(`${command[0]} exited with ${code}: ${stderr}`);
-
-	return stdout;
-}
-
-/** Encodes one frame of a generated source through the video filter in `args`, and reads back the frame size. */
-async function encodedFrameSize(sourceSize: string, args: string[]): Promise<string> {
-	const directory = await mkdtemp(join(tmpdir(), "reelvault-scale-"));
-	try {
-		const output = join(directory, "frame.png");
-		await runCommand([
-			"ffmpeg",
-			"-v",
-			"error",
-			"-f",
-			"lavfi",
-			"-i",
-			`testsrc=size=${sourceSize}:rate=1:duration=1`,
-			"-frames:v",
-			"1",
-			"-vf",
-			flagValue(args, "-vf") ?? "",
-			output,
-		]);
-
-		return (
-			await runCommand([
-				"ffprobe",
-				"-v",
-				"error",
-				"-select_streams",
-				"v:0",
-				"-show_entries",
-				"stream=width,height",
-				"-of",
-				"csv=s=x:p=0",
-				output,
-			])
-		).trim();
-	} finally {
-		await rm(directory, { recursive: true, force: true });
-	}
-}
 
 describe("buildToneMapFilterChain", () => {
 	test("returns null for non-HDR decisions", () => {
@@ -224,15 +173,21 @@ describe("buildTranscodeVideoArgs", () => {
 		expect(flagValue(args, "-vf")?.split(",scale=")[0]).toBe("setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709");
 	});
 
+	// The scale expression uses ffmpeg's iw/ih/a variables, so the source size is
+	// not an input to this builder. Assert the emitted expression instead of a
+	// real encoded frame: the result of running ffmpeg depends on the build, and
+	// the pinned CI binary has no PNG encoder.
 	test.each([
-		["3840x2160", 1, "1920x1080"],
-		["3840x2160", 0.5, "1280x720"],
-		["1080x1920", 1, "606x1080"],
-	] as const)("a %s source at speed factor %s is scaled to %s", async (source, factor, expected) => {
+		[1, "1920", "1080"],
+		[0.5, "1280", "720"],
+		[0.2, "854", "480"],
+	] as const)("a software transcode at speed factor %s caps the scale filter at %sx%s", (factor, width, height) => {
 		speed.factor = factor;
 		const args = buildTranscodeVideoArgs(sdrDecision, config, hw("none"), toneMap("none"));
 
-		expect(await encodedFrameSize(source, args)).toBe(expected);
+		expect(flagValue(args, "-vf")).toBe(
+			`setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709,scale=trunc(min(max(iw\\,ih*a)\\,min(${width}\\,${height}*a))/2)*2:trunc(min(max(iw/a\\,ih)\\,min(${width}/a\\,${height}))/2)*2,format=yuv420p`,
+		);
 	});
 });
 
