@@ -512,6 +512,134 @@ Add a `ServerDiscoveryReplySchema` in `common/` with the reply fields, so the ap
 - Automated: a test binds the listener on a test port and sends the probe over UDP; the reply has the literal fields above. A test with a different probe string gets no reply. A test with `discovery.enabled` off sees no socket.
 - Manual: a phone on the same Wi-Fi lists the server without typing an address, and the server disappears from the list when the toggle is off.
 
+## 1.5.0 — Push notifications for the phone app (TV stays in-app)
+
+The app already shows server notifications in its notification centre, and while it is alive it turns
+realtime `notification:created` events into local OS notifications. That stops when the app is killed.
+The phone must receive important events while closed; Android TV has no notification shade and must
+never register a device token. This is the missing server-side half of the 0.3.0 app notification
+work.
+
+### Decisions already taken
+
+- **Phone only.** `app/AGENTS.md`: the TV build is the same codebase, but its UI has no notification
+  surface. The app registers a push token only when `isTvBuild` is false.
+- **Server-driven delivery.** The app cannot keep a WebSocket alive when the OS kills it. Push is the
+  only reliable way to deliver `new_episode`, security and critical server notices to a closed app.
+- **The existing notification policy is the source of truth.** Push is one more delivery channel next
+  to realtime and the webhook. It must respect mute lists, disabled categories, quiet hours and digest
+  windows already applied by `src/services/notifications/notification-delivery.policy.ts`. Critical
+  notices still bypass user mute settings exactly as they do today.
+- **Opt-in.** A device is registered only after the user grants notification permission in the app and
+  the app explicitly registers. A server administrator can still disable push globally.
+
+### Transport choice
+
+Recommended: **Expo Push Service** as the first implementation. The app already uses
+`expo-notifications`; the server only needs to POST to `https://exp.host/--/api/v2/push/send` with the
+device's Expo push token. No FCM/APNs private key lives on the self-hosted server, and Expo handles
+fan-out to FCM and APNs. Document clearly that notification text and tokens leave the home server for
+Expo, Google and Apple.
+
+Alternative for privacy-sensitive installs: direct FCM (Android) and APNs (iOS). This needs a Firebase
+service account and an APNs key on every server, plus a separate token format per platform. Keep it as
+a later option, not the default.
+
+### Server (`reelvault`)
+
+1. **Schema.** Add `push_devices` in the single `1.5.0_release` migration folder. Suggested columns:
+   `id`, `userId`, `profileId` (nullable), `platform` (`android` | `ios`), `token`, `appVersion`,
+   `deviceName`, `createdAt`, `lastSeenAt`, `lastFailureAt`, `failureCount`. A device token belongs to
+   one account per server: unique `token`, and registration upserts the owner. Index `(profileId)` for
+   profile-scoped delivery. Do not store secrets.
+2. **Registration API.** Authenticated routes in `src/api/routes/v1/notifications.routes.ts`:
+   `POST /notifications/devices` (upsert) and `DELETE /notifications/devices/:id` or
+   `DELETE /notifications/devices?token=…`. Validate the Expo token format
+   (`ExpoPushToken[...]` / `ExponentPushToken[...]`), cap devices per user (for example 10), and
+   reject a profile that does not belong to the caller. The active profile in the request decides
+   `profileId`; when the user switches profiles the app re-registers the same token with the new
+   profile.
+3. **Setting.** Add `notifications.pushEnabled` with default `true`. When off, registration returns a
+   stable `notifications.push_disabled` error and delivery is skipped, so the app can show why nothing
+   arrives instead of silently storing dead tokens.
+4. **Delivery service.** Add `push-delivery.service.ts` next to the existing notification services.
+   Call it after the notification is stored and after the existing delivery decision is applied, in
+   the same place the realtime event and webhook fire. Skip dropped events; send the final digest or
+   quiet-hours notification when that is what the policy delivers. Batch up to 100 messages per Expo
+   request, cap the request timeout, and treat push as best-effort: one failed push never fails the
+   notification.
+5. **Targeting.** Notifications with `profileId` go only to devices registered for that profile;
+   account-level notifications go to every device of the user. Never send a profile-scoped payload to
+   a device registered to another profile. Include `notificationId`, `type` and `link` in `data` so the
+   app can deep-link and de-duplicate against the realtime local notification.
+6. **Token cleanup.** On Expo ticket errors `DeviceNotRegistered` or `InvalidCredentials`, delete or
+   disable the row after a bounded number of failures. Record `lastFailureAt` and `failureCount` for
+   diagnostics. Do not retry a permanently invalid token forever.
+7. **Body text.** The stored title/message are stable i18n keys, while a push payload is displayed by
+   the OS without the app translating it. Resolve the title/message into the profile's language
+   before sending, or send a safe fallback. Do not send raw `notification.new_episode` to a lock
+   screen.
+8. **Tests.** Register a device; a second registration of the same token upserts; a token from another
+   user cannot be claimed; profile-scoped notifications skip other profiles; muted categories and
+   quiet hours produce no push; critical notices still push; a `DeviceNotRegistered` ticket removes the
+   device; push disabled produces no HTTP call. Mock the transport, never the policy service.
+
+### SDK (`sdk`, published by the maintainer)
+
+1. `common/notification.types.ts`: `PushDeviceSchema`, `RegisterPushDeviceRequest` and
+   `PushDeviceRegistration` (or equivalent names agreed in review).
+2. `client/resources/notifications.ts`: `registerDevice(input)`,
+   `unregisterDevice(id | token)` and, if needed, `listDevices()`.
+3. Contract tests in `common/contracts.test.ts` and `client/feature-contracts.test.ts`.
+4. Version **1.5.0**; the server, website and app bump `@reelvault/sdk` after it is published.
+
+### App (`app`, already prepared in 0.3.0)
+
+1. **Expo project config.** Add the Expo/EAS project id and Android `google-services.json` needed by
+   `getExpoPushTokenAsync`; configure the APNs key for iOS. This is build-time configuration, not a
+   runtime secret.
+2. **Registration lifecycle.** After permission is granted, call `getExpoPushTokenAsync`, register the
+   token with the active profile, re-register on profile switch, and unregister on logout. Subscribe
+   to `addPushTokenListener` for token rollover.
+3. **Dedupe.** When a push arrives, do not also show the local realtime notification for the same
+   `notificationId`; the app already records delivered keys in `device-notification.delivered.*`.
+4. **TV guard.** Keep registration behind `!isTvBuild`; the TV build must not request
+   `POST_NOTIFICATIONS` or call any push API.
+5. **Manual test.** A physical phone with the app killed receives a new-episode notification while the
+   server is on the same LAN, tapping it opens the notification/detail screen, and the TV build has no
+   token row.
+
+### Docs and privacy
+
+- Document that Expo Push Service is a cloud hop, what fields it sees, and how to turn push off.
+- Add the push setup (project id, `google-services.json`, APNs key) to the app build docs.
+- State that no push is sent to TV devices and that self-hosted servers never receive FCM/APNs private
+  keys in the Expo Push Service implementation.
+
+### Order
+
+Server schema, registration API and push delivery (with mocked transport) → SDK release → app
+registration/de-registration → manual phone test → docs. The web client does not need changes.
+
+### Acceptance
+
+- A closed phone app receives a `new_episode` push for the active profile; tapping it opens the right
+  screen.
+- A muted category, quiet hours or a digest window suppresses the push exactly as it suppresses
+  realtime delivery.
+- A critical server notice still reaches the device.
+- The TV build never registers a token and never asks for notification permission.
+- Invalid/expired tokens are removed after a bounded failure count.
+- `format`, `lint`, `test` pass in the server, SDK and app repositories; the manual phone test is
+  recorded as passed or not verified.
+
+### Open decisions
+
+- Expo Push Service vs direct FCM/APNs (recommended: Expo first).
+- Whether a device can hold tokens for multiple profiles or must re-register on every switch
+  (recommended: re-register).
+- Whether push payloads carry translated text or generic fallback text.
+
 ## 1.5.0 — Quick start, deployment tiers, passkeys and playlists
 
 Principle: the default path works with no DNS, no certificates, no port forwarding and no account beyond a password. Each advanced option is opt-in and visible only when it applies. Items are ordered by how many people they affect.
