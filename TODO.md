@@ -202,3 +202,226 @@ under that name today.
 - **4.11 Route-specific HTTP timeouts** — the proxy timeout policy is documented in `docs/http-timeouts.md`; the app keeps its current timeout until Bun exposes a per-route one.
 
 - **A9 Compression double-serialization (closed)** — the compression middleware stringifies an under-1-KiB JSON body to measure it, then Elysia serializes the same body again. Measured 2026-12-02 with the real middleware on a 535-byte JSON body (`accept-encoding: gzip, deflate, br`, 150 warmups / 300 samples, p50, three runs): 3,180–3,570 ns/request in the lean stack and 4,240–4,940 ns with security headers. Returning the measured bytes as a `Response` costs ~11% on p50 medians in this harness (4,860–5,230 vs 4,240–4,940 ns; the earlier harness measured +31–33%) because Elysia re-wraps every returned `Response`; a marker `Response` bypassed by a custom public `ElysiaAdapter`/`BunAdapter.handler.mapEarlyResponse` measured 3,560–3,630 ns against the lean 3,180–3,570 ns, no win. Returning the serialized string was inside noise here (3,340–3,470 ns; an earlier harness measured −4–9%) and does not typecheck: `MapResponse` is `Response | void`. A global `onAfterHandle` returning the string typechecks because the plugin schema is empty, but a route with `response: { 200: t.Object(...) }` answers 422 — the string is validated against the object schema — so it cannot be global. No Elysia-supported, type-safe path removes the duplicate serialization; revisit when `MapResponse` accepts a pre-serialized body or Elysia stops re-wrapping a returned `Response` (see `docs/architecture.md`).
+
+---
+
+## 1.5.0 — coordinated server and web updates (no update lockout)
+
+This section comes from the 1.3.9 → 1.4.0 upgrade on 2026-12-02. The server was updated first and the
+web UI was left at 1.3.9. `ApiContractProvider` then blocked the whole page with
+`components_realtime_contract_mismatch` ("App version mismatch. Refresh the page in a moment."), so
+the admin could no longer reach the Updates page to install the web component. The only way out was
+the HTTP API (`POST /admin/update/install/preview` with `{"target":"web"}`, then
+`POST /admin/update/install` with the returned `confirmToken`).
+
+Nobody should need an API client to finish an update. Every item below is written so that an agent
+who has not seen the incident can pick it up.
+
+### What is true today
+
+- The server publishes `API_CONTRACT_VERSION = "1.4.0"` from `src/config/version.constants.ts` in
+  `/health` and `/bootstrap` (`src/services/server/health.service.ts`,
+  `src/services/auth/bootstrap.service.ts`).
+- The website compares it with the value baked into its JS
+  (`website/src/components/providers/api-contract.utils.ts`,
+  `website/src/components/providers/api-contract-provider.tsx`). An exact string mismatch reloads
+  once and then renders a blocking screen. The screen has no update action.
+- `server` and `web` are two independent update targets in `src/api/routes/admin/admin-update.routes.ts`.
+  Each install needs its own preview token; the token is a 2-minute, single-use, actor-bound,
+  fingerprint-bound value from `src/services/admin/maintenance-confirmation.service.ts`.
+- The web release manifest carries `minServerVersion`; `src/services/updates/install/preconditions.guard.ts`
+  refuses to install a web UI whose minimum server version is newer than the running server
+  (`update.server_too_old`).
+- `resolveWebVersion()` in `src/config/server/web-dist.utils.ts` reads `web/version.json`; the
+  Updates page (`website/src/pages/admin/updates/updates-page.tsx`) already warns with
+  `isWebIncompatible(...)` when the web release needs a newer server. It still requires two separate
+  installs.
+
+**Neither order is safe today.** Server-first leaves a newer contract than the UI can speak, so the
+UI blocks. Web-first is refused by `minServerVersion`. A coordinated operation must therefore swap
+both components under one confirmation, and the client must tolerate the short window while the
+restart finishes.
+
+### Design rules for this section
+
+- No dead end: a mismatch screen always offers a way to repair it with the current session.
+- One user intent = one preview and one confirmation. Never ask the admin to confirm the same plan twice.
+- Download and verify every archive before the first file is swapped; an incomplete job must leave a
+  consistent pair, or a single, documented recovery action.
+- Contract changes are defined first in the SDK and consumed by the server and website
+  (`rv-contract-sync`): add fields additively, never rename or remove `target`, `/v1`, or error codes.
+- Prefer a new endpoint over widening `AdminUpdateTargetSchema` to `"all"`: existing callers switch on
+  the two existing literals, and widening that union would make every one of those switches handle a
+  value they were not written for.
+
+### Item 1 — Escape action on the contract-mismatch screen (website)
+
+**Where:** `website/src/components/providers/api-contract-provider.tsx`,
+`website/src/components/providers/api-contract.utils.ts`,
+`website/tests/ui/api-contract-provider.test.tsx`, new messages in
+`website/messages/{en,pl}.json`.
+
+**Problem:** the blocking screen is a terminal state for anyone who cannot use curl. The session
+cookie is still valid, so the UI itself can finish the update.
+
+**Proposed change:**
+
+1. On mismatch, read both versions (`/health` already returns the server's; the UI build knows its
+   own) and pass `{ serverVersion, webVersion }` into the blocked view.
+2. Render a primary button "Update web UI" that calls
+   `reelvault.admin.previewUpdateInstall("web")` followed by
+   `reelvault.admin.installUpdate("web", { confirmToken })` using the existing SDK client, with the
+   same error toasts and 2-minute token rules as the Updates page. Do not reimplement the preview
+   logic in the component — reuse `useAdminUpdate` or the same client calls it uses.
+3. Keep "Try again" as a secondary action. Show the versions and one sentence explaining that the
+   server is newer than the page, so the state is understandable.
+4. If the session is no longer valid, the button surfaces the normal auth error and points to login;
+   it must not silently fail.
+
+**Acceptance:** a UI test renders the blocked screen with server `1.4.0` / web `1.3.9`, asserts that
+the update action exists, and asserts the two calls happen in order with the exact token returned by
+the preview. A second test asserts that a successful install clears the blocked screen after a
+health re-check. Break the button and both tests fail.
+
+### Item 2 — Directional, bounded contract comparison (SDK + website)
+
+**Where:** `website/src/components/providers/api-contract-provider.tsx`,
+`website/src/components/providers/api-contract.utils.ts`,
+`sdk/common/admin.ts` (`AdminUpdateStatusSchema`), `src/services/updates/update-status.service.ts`.
+
+**Problem:** string equality cannot distinguish "server newer than page" (real mismatch) from "page
+newer than server" (the harmless window inside a combined update), and it blocks during a restart.
+
+**Proposed change:**
+
+1. In the SDK, add an additive field to `AdminUpdateStatus`, for example
+   `contractCompatibility: "matching" | "server_newer" | "web_newer" | "updating"`, computed by the
+   server from `API_CONTRACT_VERSION` and the contract declared by the installed web release
+   (`web/version.json` or a new optional `apiContractVersion` field there). Keep
+   `apiContractVersion` as-is on `/health` and `/bootstrap`.
+2. Website policy: `matching` → normal; `server_newer` → block plus the Item 1 action;
+   `web_newer` → yellow banner, UI stays usable; `updating` → "Update in progress", no block for a
+   bounded window (e.g. 30 s, then re-check and fall back to the other states).
+3. Compare versions as semver, not as strings (`1.10.0` is newer than `1.9.0`). Reuse
+   `src/utils/semver.utils.ts` on the server; the website needs its own small comparator or an SDK
+   helper — do not import a server file into the website.
+4. Keep the existing exact-match fallback for builds that predate `contractCompatibility`.
+
+**Acceptance:** four table-driven tests cover the four states, including that `web_newer` never
+renders the blocking screen and that `updating` expires after the pinned window. A UI test pins the
+exit path from `server_newer` through the Item 1 action back to `matching`.
+
+### Item 3 — One `install-all` operation (SDK + server + website)
+
+**Where:** SDK `sdk/common/admin-maintenance.ts`, `sdk/common/admin.ts`,
+`sdk/client/resources/admin.ts`; server `src/api/routes/admin/admin-update.routes.ts`,
+`src/services/updates/install/{update-preview.service.ts,preconditions.guard.ts,install.runner.ts,apply.service.ts,restart.scheduler.ts}`,
+`src/services/updates/{update-install.service.ts,update-history.service.ts,update-status.service.ts}`;
+website `src/pages/admin/updates/updates-page.tsx`, `src/client/hooks/use-admin-update.ts`.
+
+**Problem:** the admin must confirm two plans and hope the intermediate state is usable. The web
+release's `minServerVersion` makes web-first impossible, while server-first blocks the UI.
+
+**Proposed change:**
+
+1. Add **additive** endpoints, keeping the existing ones unchanged:
+   `POST /v1/admin/update/install-all/preview` and `POST /v1/admin/update/install-all`, with a
+   confirmation token from the same `issueConfirmation` service. The token fingerprint covers both
+   component plans, both versions, `force`, and the actor; a client cannot confirm only half.
+   Mirror this for `rollback-all` only after install is proven.
+2. Preview validates both components in one pass: releases exist, both archives download and pass
+   SHA256, disk space is sufficient, `minServerVersion` is satisfied by the **target** server version
+   (not the running one), active streams are reported, and the two target contract versions match.
+   A mismatch is refused with a stable `update.contract_mismatch` error instead of starting a job.
+3. Install order: download and verify both archives → swap `web/` (live immediately) → swap server
+   files → schedule the single restart → write one history entry with both component versions.
+   While the job is running, `/admin/update/status` reports `contractCompatibility: "updating"` so
+   the page does not block on a reload during the swap window (Item 2).
+4. Failure policy: a failure before the first swap changes nothing. A failure after the web swap but
+   before the server swap leaves web-newer (recoverable via the server install still available), and
+   the status/UI says exactly which component is at which version. Never silently roll one back.
+5. `cancel` accepts a combined operation while it is still downloading; once swapping starts, the
+   job runs to completion, as for a single component.
+6. SDK: define the request/response schemas and the client methods first, then bump `@reelvault/sdk`
+   in this repo and in `website/` (exact pin, published build). OpenAPI and the SDK parity test must
+   agree; no hand-copied types in the website.
+
+**Acceptance:**
+
+- SDK schema tests pin the new literals and fields; server route tests cover 200, 409 for a stale or
+  wrong-actor token, and `update.contract_mismatch`.
+- An install test on the real filesystem asserts: both archives verified before any swap, exactly
+  one history row, one restart scheduled, both `version.json` and server version at the target, and
+  a failure before the swap leaves both components untouched.
+- A UI test starts one preview and one install for both components and reaches a usable page after
+  the restart without a second confirmation.
+- A mutation that drops either component from the plan fails at least one test.
+
+### Item 4 — Release-time version alignment gate (server + website CI)
+
+**Where:** `.github/workflows/release.yml` in this repo and in `website/`, the release build scripts,
+`src/config/version.constants.ts`, `website/src/components/providers/api-contract.utils.ts`,
+`sdk/package.json`.
+
+**Problem:** it is possible to publish a server release and a web release whose contract versions do
+not agree; the update machinery then faithfully reproduces the lockout.
+
+**Proposed change:**
+
+1. Add a CI gate to both release workflows: for a tag `vX.Y.Z`, assert that the server's
+   `API_CONTRACT_VERSION`, the website's `VITE_API_CONTRACT_VERSION` build value, the SDK version
+   pinned by both repositories, and the generated `web/version.json` all resolve to `X.Y.Z`, or to
+   an explicitly declared compatible pair. Fail the release on drift; do not auto-correct versions.
+2. Publish `minServerVersion` in the web release manifest from the same source of truth as the
+   contract check, so `preconditions.guard.ts` and `ApiContractProvider` cannot disagree.
+3. Add a boot-time warning in `src/index.ts` when `resolveWebVersion()` differs from
+   `SERVER_VERSION`; it must be a log line, not a startup refusal (API-only installs are valid).
+4. Extend `/admin/update/status` with the compatibility field from Item 2 so a stale or mismatched
+   pair is visible before anyone updates.
+
+**Acceptance:** a CI test with deliberately mismatched constants fails the gate; a release with
+matching constants passes. A server boot test with a stale `web/version.json` logs the warning and
+still starts.
+
+### Item 5 — Runbook and diagnostics for manual/older installs
+
+**Where:** `START-HERE.md`, `docs/` (new page, no new top-level folder),
+`CHANGELOG.md` under the newest untagged heading in all affected repos.
+
+**Problem:** older installs were updated by hand, including one-off migrations. Two concrete symptoms
+appeared in this incident:
+
+- The database journal contained `20261008002004_scan_findings_probe_failed_reason`, a one-off tag
+  from a build that generated its own migration; the official `20261008141731_1.2.2_release` later
+  shipped the same change. Because 1.3.9 had no compatibility guard and 1.4.0 added one, upgrade
+  started failing with `database.schema_newer`.
+- The served web files were still 1.3.9 while the server was 1.4.0, producing the blocking screen.
+
+**Proposed change:** document, as a recovery runbook (not an automatic code path):
+
+1. Stop the unit, copy the database, then remove only the known superseded journal row:
+   `DELETE FROM __drizzle_migrations WHERE name = '20261008002004_scan_findings_probe_failed_reason';`
+   Run `db:migrate` and start. Do **not** weaken `assertSchemaCompatible()` for arbitrary unknown
+   tags: that guard is what prevents a newer schema from being migrated over.
+2. If the page is blocked, use the Item 1 action; if that is impossible (e.g. an expired session),
+   the two API calls with the exact `confirmToken` from the preview are the documented fallback.
+   Emphasise that the token is 2-minute, single-use, actor- and fingerprint-bound, and that preview
+   and install must use the same session and the same `force` value.
+3. For manual installs, state that `server/` and `web/` must be swapped together and that
+   `web/version.json` is what the server reports as the installed web version.
+
+**Acceptance:** the runbook is reviewed against the two incidents above and contains the exact SQL,
+endpoints, and request bodies that resolved them. No code change is made to the migration guard as
+part of this item.
+
+### Order and Definition of Done
+
+Implement Items 1 and 4 first: they remove the dead end and stop future drift with a small change
+surface. Then Item 2, then Item 3 (the only one that touches the install pipeline and a restart
+mid-operation). Item 5 is written alongside Items 1 and 2 and updated when Item 3 ships.
+
+For every item: SDK `build`, `lint`, `check-types`, `test`; server `format`, `lint`, `test`;
+website `format`, `lint`, `check-types`, `test`. Each behavior change gets a CHANGELOG entry in the
+repository that owns it, under the newest untagged heading. The confirmation-service rules (2 min,
+single use, actor + fingerprint) must still hold for the combined token; do not add a second,
+weaker confirmation path.
