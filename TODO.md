@@ -425,3 +425,153 @@ website `format`, `lint`, `check-types`, `test`. Each behavior change gets a CHA
 repository that owns it, under the newest untagged heading. The confirmation-service rules (2 min,
 single use, actor + fingerprint) must still hold for the combined token; do not add a second,
 weaker confirmation path.
+
+## 1.5.0 — Chromecast (built-in feature, server toggle)
+
+This section is one of the 1.5.0 items. The coordinated-update section above is the other one. Both ship in 1.5.0 as a minor release, because adding a backward-compatible feature is a minor bump under semver.
+
+### Decisions already taken
+
+- **Built-in, not a plugin.** A plugin cannot do this job, for three verified reasons:
+  - Plugin HTTP refuses private addresses (`src/plugins/capabilities/plugin.http.ts`, `isPublicAddress` in `src/utils/url-guard.utils.ts`), and a Chromecast lives on the LAN.
+  - No capability covers LAN discovery or device sockets (`sdk/plugin/vocabulary.ts`).
+  - Plugin UI is declarative and the web CSP keeps `script-src 'self'` (`webUiContentSecurityPolicy` in `src/config/server/server.constants.ts`), so a plugin cannot load the Cast Sender SDK.
+- **The sender lives in the clients.** The phone or the browser talks CASTv2 to the device. The server never speaks CASTv2 or runs mDNS. It only issues stream URLs.
+- **Server toggle.** `cast` is a system setting, like `trickplay` and `downloads`, exposed as a field of `GET /capabilities`. Clients hide the Cast button when it is off. The server also refuses to issue cast URLs while it is off; hiding the button alone is not enforcement.
+
+### Server (`reelvault`)
+
+1. **Setting.** Add a `cast` definition next to the trickplay and downloads definitions in `src/config/definitions/`, and expose it in `serverCapabilitiesService.get()` (`src/services/server/server-capabilities.service.ts`). Decide the default. Recommended: off until the feature has been checked on a real device.
+2. **Receiver-readable stream URLs.** A Chromecast sends no cookies, but HLS is cookie-authenticated today (`app/AGENTS.md` says the app replays the `Cookie` header on every segment). Add a short-lived token bound to one playback session and one media file, and have the streaming routes accept it. Recommended endpoint: `POST /playback-sessions/:sessionId/cast-url`, returning `{ url, expiresAt }`. Recommended lifetime: the length of the session, capped at a few hours. Decide whether the token is revoked when the session ends.
+3. **Address the device can reach.** The server does not know its LAN address behind a reverse proxy. Check the existing remote-access settings (`sdk/common/remote-access.ts`) before adding a new setting.
+4. **Device codecs.** No server change expected. The client passes the device's codecs in `CreatePlaybackSession.videoCodecs` and `audioCodecs`, and the existing decision code (`src/modules/streaming/decisions`) picks direct play or transcode.
+5. **Tests** (gates from `AGENTS.md`):
+   - A token for session A is refused for a stream of session B.
+   - A token past its expiry is refused.
+   - Requests with a token are refused while `cast` is off.
+   - Each test breaks one condition in the implementation and fails.
+
+### SDK (`sdk`, published by the maintainer)
+
+1. `common/capabilities.ts`: add `cast: t.Optional(t.Boolean())`. Optional, so older servers that do not send it stay valid, as the 1.4.0 changelog requires for additive fields. Consumers treat `undefined` as `false`.
+2. `common/playback-sessions.ts` and `client/resources/playback-sessions.ts`: the cast URL response schema and a `createCastUrl(sessionId)` method.
+3. Contract tests in `common/contracts.test.ts` and `common/feature-contracts.test.ts` for both additions.
+4. Version: **1.5.0**. Do not bump it from code. The maintainer publishes, then the server and the clients bump `@reelvault/sdk`.
+
+### Clients (`website`, `app`)
+
+1. **Web client.** Load the Cast Sender SDK, show the button only when `capabilities.cast` is true, add a device picker, and control the remote playback from the player.
+2. **Mobile app.** Use a native Google Cast module in an Expo dev build (`expo-dev-client` is already installed). Keep it behind the `PlayerEngine` abstraction, as `app/AGENTS.md` requires.
+3. Both clients ship only after the server with the token endpoint is released, because the web UI is blocked by the contract check when the server is older (see the coordinated-update section above).
+
+### Order
+
+Server setting, capability and token endpoint, then the SDK change and its release, then the web client and the app.
+
+### Acceptance
+
+- Automated: the server tests in item 5 above, and the SDK contract tests, pass under the repository's Definition of Done.
+- Manual, on a real Chromecast: a title plays from the web client and the app, pause, seek and stop work from the phone, and the button disappears when the toggle is off. This cannot be checked from the repository; report it as not verified until someone does it.
+
+### Open decisions
+
+- Default value of the `cast` toggle.
+- Token lifetime and whether it is revoked when the session ends.
+- Endpoint shape: a new `cast-url` endpoint (recommended) or a field on the existing session.
+
+## 1.5.0 — LAN server discovery (built-in, toggle)
+
+Clients on the same network find the server without typing an address. The server is core with a switch, not a plugin: it is small, most users want it from the start, and the app cannot do UDP through a plugin anyway. Because it answers unauthenticated probes on the LAN, it must be switchable off and must reveal as little as possible.
+
+### Server (`reelvault`)
+
+1. **Setting.** Add `discovery.enabled` (boolean) and `discovery.port` (integer) as system settings, in the same style as the `cast` and `trickplay` definitions. When the setting is off, the socket is not bound at all.
+2. **Listener.** A small UDP listener started at boot, owned by `src/system/` (or a `src/modules/discovery/` folder if it grows). Checked: Bun 1.4.5 ships `Bun.udpSocket` (`node_modules/bun-types/bun.d.ts`), so no extra dependency is needed. It replies only to a fixed probe string. Use our own probe and reply, not Jellyfin's `Who is JellyfinServer?`, so both servers can run on one host without confusing each other.
+3. **Reply.** JSON with `name`, `id`, the address the server is reachable on, `version` and `apiContractVersion`. No user data, no library data, no tokens. Anything other than the probe gets no reply.
+4. **Rate limit** replies per source address, so the listener cannot be used to amplify traffic.
+5. **Lifecycle.** Close the socket in the shutdown steps in `src/index.ts`, before the HTTP server closes.
+6. **Docs.** Say that Docker bridge networking blocks broadcasts, and that the port must be published (`PORT/udp`) or host networking used.
+
+### App (`app`)
+
+1. Send the probe to the broadcast address on the configured port, collect replies for a short window, and list the servers found. Pick a native module that works with the Expo dev build (`expo-dev-client` is installed). Keep the manual address entry as the fallback.
+2. Android TV follows the same code path when the TV build exists (`app/AGENTS.md`).
+
+### SDK (`sdk`, published by the maintainer)
+
+Add a `ServerDiscoveryReplySchema` in `common/` with the reply fields, so the app and tests type the reply from one place. It is additive, so this is part of the 1.5.0 minor release.
+
+### Open decisions
+
+- Default of `discovery.enabled`: on (recommended, it is the main point of the feature) or off for security-sensitive installs.
+- Transport: UDP broadcast (simple, what the probe above describes) or mDNS (`_reelvault._tcp`, a standard, but more native work on both sides).
+- Whether the reply includes `version`. Recommended: yes, so the app can warn about an incompatible server.
+
+### Acceptance
+
+- Automated: a test binds the listener on a test port and sends the probe over UDP; the reply has the literal fields above. A test with a different probe string gets no reply. A test with `discovery.enabled` off sees no socket.
+- Manual: a phone on the same Wi-Fi lists the server without typing an address, and the server disappears from the list when the toggle is off.
+
+## 1.5.0 — Quick start, deployment tiers, passkeys and playlists
+
+Principle: the default path works with no DNS, no certificates, no port forwarding and no account beyond a password. Each advanced option is opt-in and visible only when it applies. Items are ordered by how many people they affect.
+
+### 1. Quick start on the LAN (highest priority)
+
+Someone who runs the server on a PC to stream to a TV for one evening must not hit a dead end.
+
+1. **Cookies over plain HTTP.** `src/config/server/server.constants.ts` (`secureCookies`) and `src/integrations/better-auth/better-auth.config.ts` (`useSecureCookies`, `secure`) make cookies `Secure` in production unless `APP_SECURE=false`. Browsers do not store `Secure` cookies from `http://<LAN-IP>`, so login can loop without an error. Derive the flag from the request scheme or the configured public URL, not from the environment alone. Keep `Secure` whenever the request arrives over HTTPS.
+   - **Acceptance:** a test logs in over HTTP and the next request carries the session; a test over HTTPS sets `Secure`.
+   - **Checked in code (not on a device):** the native app is not affected. `app/src/client/session-controller.ts` stores the session under both the plain and the `__Secure-` cookie name and replays its own cookie jar as a `Cookie` header, and `app/src/client/cookie-jar.ts` does not filter on the `Secure` attribute. The problem is only in browsers, so the fix is server-side for the web UI. Still confirm on a device once the change lands.
+2. **First-run screen.** When no public URL is set, show the LAN address and the discovery result. Do not show DNS or certificate steps.
+3. **Run on a PC.** One documented path for starting the server on a desktop and opening it from a TV browser or the app. Put it in `docs/`, not in a new top-level folder.
+
+### 2. Deployment tiers in the admin panel
+
+Show the tier that matches the current configuration, and nothing else. Reuse the existing remote-access diagnostics (`sdk/common/remote-access.ts`, which already produces Caddy, Nginx and env snippets and check results). Do not add settings for this.
+
+| Tier       | Who                                                     | Setup                                                            | Passkeys (deferred)                                |
+| ---------- | ------------------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------- |
+| Quick      | one PC, a few evenings                                  | HTTP on the LAN, password                                        | hidden                                             |
+| Home HTTPS | local DNS (Pi-hole) and a reverse proxy with a local CA | the CA must be installed on every device, so for technical users | web only                                           |
+| Remote     | WireGuard and a domain                                  | the same hostname inside and outside (split DNS)                 | web and app, once the app has a domain association |
+
+**Acceptance:** a diagnostics test for each tier returns the expected checks; a manual check on one real install per tier.
+
+### 3. Passkeys — deferred, not in 1.5.0
+
+**Why deferred:** accounts are already protected by a password and two-factor authentication. Passkeys add domain and HTTPS constraints that most installs cannot meet yet, so today they create more support problems than value. The design below stays for when remote access is common among users.
+
+- **Dependency.** The better-auth config (`better-auth.config.ts`) loads only `admin`, `openAPI` and `twoFactor`. Check whether the passkey plugin is a separate package for better-auth 1.7.29 before adding it.
+- **Password and 2FA stay.** A passkey is an extra sign-in method, never the only one. A user cannot remove the last sign-in method: refuse the removal while no password and no passkey remain.
+- **Shown only when it can work.** The page must be a secure context and the public URL must have a stable hostname. On `http://<LAN-IP>` the option is hidden, not reported as an error.
+- **rpID is part of the credential.** Store the rpID with each passkey. When the public URL changes, the admin panel warns that existing passkeys stop working for that address.
+- **Recovery.** Backup codes already exist (`src/integrations/better-auth/backup-codes.reader.ts`). An administrator can reset a user who has lost both the passkey and the codes.
+- **Migration.** Any new table goes into the single `1.5.0_release` migration folder (see `AGENTS.md`, "Schema and migrations").
+- **Tests:** register then sign in; a passkey registered under another rpID is refused; password sign-in still works with passkeys present; the last sign-in method cannot be removed.
+
+**Open decision:** passkey-only accounts. Recommended: not in 1.5.0.
+
+### 4. Playlists (per profile)
+
+- **Ownership.** A playlist belongs to a profile, not an account, because profiles already carry preferences and policies. Sharing between profiles is out of scope for 1.5.0.
+- **Items reference titles, not files.** Store the metadata id (movie or episode) and its position. Pick the playable file when the item is played. An item with no playable file is returned with status `unavailable`; it is not dropped silently.
+- **Profile policies apply on read.** Hidden items are removed from the list and the response carries a count of what was hidden. Nothing is copied from the catalogue.
+- **Deleted titles.** Decide between a cascade and an `unavailable` item, and write the choice in the schema comment. Recommended: `unavailable`, so a rescanned library does not silently shorten a playlist.
+- **Bounds.** Set a maximum number of playlists per profile and items per playlist. Recommended starting values: 100 and 500. Keep the list endpoint paged.
+- **Watch state.** Reuse the existing progress and watched tables. Do not add a second progress store.
+- **SDK.** `PlaylistSchema`, list, create, rename, delete, add, remove and reorder methods. Minor release.
+- **Tests:** a hidden item is absent for a restricted profile and the count is correct; a missing file shows `unavailable`; reorder persists after reload; limits are enforced; a playlist delete leaves the titles in the library.
+
+**Open decision:** smart playlists are later, on the same tables.
+
+### Order
+
+Quick start (item 1) first, because it fixes a real dead end. Then the tier view (item 2) and playlists (item 4). Passkeys (item 3) are deferred. Playlists go into the single `1.5.0_release` migration folder.
+
+## SDK: `EnumFilterSchema` returns a deep type
+
+- **Where:** SDK `common/contract/filters.ts`, `EnumFilterSchema`. The built declaration (`dist/common/contract/filters.d.mts`) returns `TUnion<TSchema[]> & TSchema & { static: Values[number] }`, because the implementation casts `t.Union(...)` to `TSchema[]`.
+- **Effect:** `SearchResult.type` (`SearchResultTypeSchema`) becomes a deep type. Under TypeScript 6 this raises TS2589 ("Type instantiation is excessively deep") in the app's `src/app/(main)/search.tsx`.
+- **Current workaround in the app (`ReelVault/app`):** `bun run typecheck` runs TypeScript 7.0.2 (the website's version) through the `typescript7` alias, which typechecks the app without TS2589. The main `typescript` package stays on 6.0.3, because Expo's config loader (`@expo/require-utils`) needs the TypeScript 6 transpile API. With TypeScript 7 as the main package, `expo config` fails and the Android Gradle build fails at `expo-constants:createDebugExpoConfig`.
+- **Follow-up:** in the SDK repository, type the union from the literal tuple without the `TSchema[]` cast, publish, then bump `@reelvault/sdk` in the app and the website. After that the app's `typescript7` alias can be removed and `typecheck` can go back to `tsc`.
