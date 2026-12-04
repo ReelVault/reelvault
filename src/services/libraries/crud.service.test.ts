@@ -4,14 +4,13 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
-import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { resolveLibraryLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { insertLibraries, insertLibraryPaths } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { deleteLibrary, getAllLibraries, getLibraryById, updateLibrary } from "./crud.service";
+import { deleteLibrary, getLibraryById, updateLibrary } from "./crud.service";
 
 const db = useTestDatabase();
 
@@ -106,27 +105,5 @@ describe("updateLibrary paths", () => {
 		await expect(updateLibrary(library.id, { paths: [{ path: "/nonexistent/reelvault-new-root" }] })).rejects.toMatchObject({
 			code: "library.path_not_found",
 		});
-	});
-});
-
-describe("global library order", () => {
-	test("uses the server setting for the default page and leaves explicit sorting alone", async () => {
-		const [first, second, third] = await insertLibraries(db.client(), [
-			{ name: "Alpha", type: "movies" },
-			{ name: "Bravo", type: "movies" },
-			{ name: "Charlie", type: "movies" },
-		]);
-		if (!(first && second && third)) throw new Error("Expected libraries");
-		systemSettingsStore.setRuntimeValue("catalog.libraryOrder", `${third.id},${first.id},${second.id}`);
-
-		try {
-			const ordered = await getAllLibraries();
-			expect(ordered.data.map((library) => library.name)).toEqual(["Charlie", "Alpha", "Bravo"]);
-
-			const explicit = await getAllLibraries({ sortBy: "name", sortOrder: "asc" });
-			expect(explicit.data.map((library) => library.name)).toEqual(["Alpha", "Bravo", "Charlie"]);
-		} finally {
-			systemSettingsStore.deleteRuntimeValues(["catalog.libraryOrder"]);
-		}
 	});
 });

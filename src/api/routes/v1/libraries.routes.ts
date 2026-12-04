@@ -40,6 +40,7 @@ export const librariesRoutes = new Elysia({
 		"libraries.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(LibraryWithRelationsSchema)),
 		"libraries.create.body": CreateLibrarySchema,
 		"libraries.update.body": UpdateLibrarySchema,
+		"libraries.order.body": t.Object({ libraryIds: t.Array(t.String({ minLength: 1 })) }),
 	})
 	.guard({ auth: true })
 	.get("/scan-progress", async () => await librariesService.getScanProgress(), {
@@ -84,6 +85,15 @@ export const librariesRoutes = new Elysia({
 			},
 		},
 	)
+	.put("/order", async ({ body }) => await librariesService.reorder(body.libraryIds), {
+		adminOnly: true,
+		body: "libraries.order.body",
+		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: "success.response" },
+		detail: {
+			description:
+				"Set the order every client lists the libraries in. Name each library exactly once, in the new order: each library's position becomes its sort order. A list that repeats, omits or invents a library is refused.",
+		},
+	})
 	.get(
 		"/:libraryId",
 		async ({ params, query, user, profile }) =>

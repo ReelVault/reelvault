@@ -1,4 +1,6 @@
 import type { FieldsConfig, FieldsQuery, SelectFields } from "@reelvault/sdk/common";
+import { sql } from "drizzle-orm";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { parseStandardQuery } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
@@ -80,10 +82,15 @@ export async function create<F extends string>(
 ): Promise<SelectFields<LocalLibraryWithRelations, F> | undefined> {
 	// Atomic: the library row and its paths must be created together.
 	const result = await runInTransaction(tx, async (activeTx): Promise<SelectFields<LocalLibraryWithRelations, F> | undefined> => {
+		// A new library goes after every ordered one, so it does not jump ahead of the administrator's order.
+		const [next] = await activeTx
+			.select({ position: sql<number>`coalesce(max(${schema.libraries.sortOrder}) + 1, 0)` })
+			.from(schema.libraries);
 		const [inserted] = await libraries.insertReturning({
 			values: {
 				name,
 				type,
+				sortOrder: next?.position ?? 0,
 				metadataStorageMode,
 				sidecarFlavor,
 				trickplayStorageMode,

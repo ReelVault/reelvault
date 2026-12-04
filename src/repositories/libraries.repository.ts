@@ -11,6 +11,7 @@ import type {
 	LocalLibraryWithRelations,
 	LocalUpdateLibrary,
 } from "@/utils/library.types";
+import { writeOrder } from "./libraries/order.writer";
 import {
 	createFindByIdForRead,
 	findActiveLibraryPaths,
@@ -86,6 +87,10 @@ const overrides = {
 
 	async update(params: LibraryUpdateParams): Promise<void> {
 		return await update(caches, params);
+	},
+
+	async writeOrder(libraryIds: readonly string[]): Promise<void> {
+		await writeOrder(libraryIds);
 	},
 
 	async deleteWithDependents(libraryId: string, options?: DeleteLibraryPagesOptions): Promise<LibraryDeleteResult> {

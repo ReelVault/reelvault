@@ -1,10 +1,8 @@
 import type { FieldsQuery, LibrarySorting, PaginatedResponse, PaginationQuery, SelectFields } from "@reelvault/sdk/common";
-import { and, eq, ne } from "drizzle-orm";
-import { systemSettingsStore } from "@/config/system-settings.store";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { createPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { filterEquals, filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import type { PrimaryIdReadParams } from "@/integrations/drizzle-orm/query/primary-id.reader";
@@ -29,6 +27,14 @@ const libraryQueryMap: QueryMap<LocalLibraryFilters, LibrarySorting> = {
 		updatedAt: schema.libraries.updatedAt,
 	},
 	defaults: { sortBy: "name", sortOrder: "asc" },
+};
+
+const libraryPositionQueryMap: QueryMap<LocalLibraryFilters, LibrarySorting> = {
+	...libraryQueryMap,
+	orderBy: {
+		...libraryQueryMap.orderBy,
+		name: sql`${schema.libraries.sortOrder}, ${schema.libraries.name}`,
+	},
 };
 
 export interface LibraryPathPolicies {
@@ -113,37 +119,12 @@ export async function findPage<F extends string>(
 	caches: LibraryStatsCaches,
 	query?: PaginationQuery & FieldsQuery<F> & LibrarySorting & LocalLibraryFilters,
 ): Promise<PaginatedResponse<SelectFields<LocalLibraryWithRelations, F>>> {
-	const readPage = async (pageQuery: PaginationQuery & FieldsQuery<F> & LibrarySorting & LocalLibraryFilters) =>
-		await findPageWithQueryMap({
-			access: libraries,
-			queryMap: libraryQueryMap,
-			query: pageQuery,
-			findMany: (params) => findMany(caches, params),
-		});
-
-	// The administrator can define one global order for every client. An explicit
-	// client sort or cursor always wins; otherwise read the small library set and
-	// apply the saved order before slicing the requested page.
-	const orderedIds = systemSettingsStore
-		.get("catalog.libraryOrder")
-		.split(",")
-		.map((id) => id.trim())
-		.filter((id) => id.length > 0);
-	if (orderedIds.length === 0 || query?.sortBy !== undefined) return await readPage(query ?? {});
-
-	const page = Math.max(1, query?.page ?? 1);
-	const limit = Math.min(Math.max(1, query?.limit ?? 20), 500);
-	const all = await readPage({ ...query, page: 1, limit: 500 });
-	const positions = new Map(orderedIds.map((id, index) => [id, index]));
-	const sorted = all.data.toSorted((left, right) => {
-		const leftPosition = positions.get(left.id) ?? Number.MAX_SAFE_INTEGER;
-		const rightPosition = positions.get(right.id) ?? Number.MAX_SAFE_INTEGER;
-
-		return leftPosition - rightPosition;
+	return await findPageWithQueryMap({
+		access: libraries,
+		queryMap: query?.sortBy === undefined && query?.sortOrder === undefined ? libraryPositionQueryMap : libraryQueryMap,
+		query,
+		findMany: (params) => findMany(caches, params),
 	});
-	const start = (page - 1) * limit;
-
-	return createPageResponse({ total: all.total, pagination: { page, limit, offset: start }, data: sorted.slice(start, start + limit) });
 }
 
 /**

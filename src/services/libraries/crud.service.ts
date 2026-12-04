@@ -169,6 +169,15 @@ export async function createLibrary<F extends string>(
 	});
 }
 
+export async function reorderLibraries(libraryIds: string[]): Promise<{ success: boolean }> {
+	return await runSafely(librariesLog, "reorder", async () => {
+		await librariesRepository.writeOrder(libraryIds);
+		invalidateLibraryCaches();
+
+		return { success: true };
+	});
+}
+
 export async function updateLibrary<F extends string>(
 	libraryId: string,
 	body: LocalUpdateLibrary,
