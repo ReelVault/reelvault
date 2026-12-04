@@ -35,6 +35,7 @@ CREATE TABLE `push_devices` (
 	CONSTRAINT `fk_push_devices_profile_id_profiles_id_fk` FOREIGN KEY (`profile_id`) REFERENCES `profiles`(`id`) ON DELETE SET NULL
 );
 --> statement-breakpoint
+ALTER TABLE `libraries` ADD `sort_order` integer DEFAULT 0 NOT NULL;--> statement-breakpoint
 ALTER TABLE `update_history` ADD `components` text;--> statement-breakpoint
 CREATE UNIQUE INDEX `playlist_items_playlist_position_unique` ON `playlist_items` (`playlist_id`,`position`);--> statement-breakpoint
 CREATE INDEX `playlists_profile_created_idx` ON `playlists` (`profile_id`,`created_at`,`id`);--> statement-breakpoint

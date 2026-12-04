@@ -18,6 +18,8 @@ export const libraries = sqliteTable(
 
 		name: text("name").notNull(),
 		type: text("type", { enum: ["movies", "tv_shows", "local_videos"] }).notNull(),
+		// Position in the administrator's library order; ties fall back to name.
+		sortOrder: integer("sort_order").notNull().default(0),
 		// Optional image shown in navigation and library lists; any aspect ratio.
 		imageId: nullableTableRef("image_id", () => images.id, { onDelete: "set null" }),
 		metadataStorageMode: text("metadata_storage_mode", { enum: metadataStorageModes }).notNull().default("database"),

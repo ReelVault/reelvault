@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "89e7f549-02b3-4214-9ddf-8c1746ad015e",
+	"id": "7fa4c415-a297-4d17-bebc-2b698f997ce0",
 	"prevIds": ["c5d48cb1-d89b-40d6-a790-0d746ab36b61"],
 	"ddl": [
 		{
@@ -1979,6 +1979,16 @@
 			"default": null,
 			"generated": null,
 			"name": "type",
+			"entityType": "columns",
+			"table": "libraries"
+		},
+		{
+			"type": "integer",
+			"notNull": true,
+			"autoincrement": false,
+			"default": "0",
+			"generated": null,
+			"name": "sort_order",
 			"entityType": "columns",
 			"table": "libraries"
 		},
