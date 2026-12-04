@@ -11,7 +11,7 @@ export interface UpdateActionOptions {
 }
 
 export type UpdateJobState = "downloading" | "verifying" | "extracting" | "swapping" | "restarting";
-export type UpdateProgressAction = Extract<MaintenanceAction, "update-install" | "update-rollback">;
+export type UpdateProgressAction = Extract<MaintenanceAction, "update-install" | "update-install-all" | "update-rollback">;
 export type UpdateProgressTerminal = "completed" | "failed";
 
 export interface UpdateJob {
@@ -44,6 +44,8 @@ export interface UpdateInstallState {
 	readonly installType: UpdateInstallType;
 	readonly flavor: UpdateFlavor;
 	job: UpdateJob | null;
+	/** Claimed by a start that is still checking its preconditions; the job is not on the state yet. */
+	installStarting?: boolean;
 	cancelController: AbortController | null;
 	lastServerError: string | null;
 	lastWebError: string | null;

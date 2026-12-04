@@ -194,6 +194,13 @@ export const streamingConfig = {
 		},
 	},
 
+	/** Casting to a receiver without cookies: the cast-link routes refuse while it is off. */
+	cast: {
+		get enabled() {
+			return systemSettingsStore.get("cast.enabled");
+		},
+	},
+
 	/** Built-in downloads (offline copies) */
 	downloads: {
 		get enabled() {

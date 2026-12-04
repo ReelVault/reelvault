@@ -32,6 +32,12 @@ export const PROFILE_AVATAR_UPLOAD_MAX_SIZE = 2 * MIB;
  */
 export const FS_STAT_TIMEOUT_MS = 15_000;
 
+/**
+ * A push device not registered for this many days is removed by the daily cleanup. The app registers its token on
+ * every start, so a phone that is opened within the window keeps its device.
+ */
+export const PUSH_DEVICE_STALE_DAYS = 90;
+
 export function daysAgo(days: number) {
 	return new Date(Date.now() - days * DAY);
 }
@@ -362,12 +368,10 @@ export const serverConstants = {
 	},
 	auth: {
 		appName: "ReelVault",
-		// Secure by default: explicit APP_SECURE wins, otherwise derive from the
-		// public URL scheme (https → secure) and fall back to secure in production.
-		// Only a dev over plain HTTP (or an explicit APP_SECURE=false) opts out.
-		secureCookies:
-			env.APP_SECURE === "true" ||
-			(env.APP_SECURE === undefined && (env.APP_PUBLIC_URL?.startsWith("https://") ?? env.NODE_ENV === "production")),
+		// The form Better Auth reads and writes its cookies in: `__Secure-` names marked Secure, unless
+		// APP_SECURE=false. What a client receives follows each request's scheme (utils/cookie-scheme.utils.ts),
+		// so a plain HTTP client on the LAN still gets a cookie its browser keeps.
+		secureCookies: env.APP_SECURE !== "false",
 		emailAndPasswordEnabled: true,
 		/**
 		 * Auth middleware resolves the active profile on every authenticated

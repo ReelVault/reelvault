@@ -37,6 +37,9 @@ export const NOTIFICATIONS_SETTINGS_DEFINITIONS = defineSettings(
 	creator.number("notifications.coalesceQuietWindowMs", 30_000, 3_600_000, 300_000, { unit: "ms" }),
 	creator.number("notifications.adminFailureDedupMs", 60_000, 86_400_000, 21_600_000, { unit: "ms" }),
 	creator.number("notifications.channelDeliveryTimeoutMs", 1_000, 60_000, 15_000, { unit: "ms" }),
+	// Push hands the notification id, type and link, with each phone's token, to Expo Push Service, a third party
+	// outside the server. It stays off until an administrator enables it; phones cannot register while it is off.
+	creator.boolean("notifications.pushEnabled", false),
 	// Core webhook. The URL and the type list are ordinary settings; the signing
 	// secret is stored encrypted and is never returned by a settings read.
 	creator.string("notifications.webhookUrl", ""),

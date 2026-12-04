@@ -113,3 +113,21 @@ describe("notification delivery digest window", () => {
 		expect(digests).toEqual([]);
 	});
 });
+
+describe("notification delivery shutdown flush", () => {
+	test("flushAll delivers windows that have not reached their deadline and leaves nothing for the timer", () => {
+		const { buffer, digests, queued } = capture();
+		buffer.enqueue(item("a", "A"), DIGEST, NOW);
+		buffer.enqueue({ ...item("b", "B"), profileId: "profile-2" }, QUEUE, NOW);
+
+		buffer.flushAll();
+
+		expect(digests).toEqual([
+			expect.objectContaining({ userId: "user-1", profileId: "profile-1", data: expect.objectContaining({ count: 1 }) }),
+		]);
+		expect(queued.map((entry) => entry.id)).toEqual(["b"]);
+		expect(buffer.size).toBe(0);
+		buffer.flushDue(new Date(NOW.getTime() + 3_600_000));
+		expect(digests).toHaveLength(1);
+	});
+});

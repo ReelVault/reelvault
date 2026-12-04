@@ -57,10 +57,12 @@ export class PlaybackSessionIdempotencyRegistry<T = unknown> {
 			(async () => {
 				try {
 					resolve(await create());
+					entry.expiresAt = Date.now() + systemSettingsStore.get("stream.completedRequestTtlMs");
 				} catch (error) {
 					reject(error);
+					// A failed creation is not replayed: a retry under the same key must reach the server and try again.
+					if (this.entries.get(key) === entry) this.entries.delete(key);
 				} finally {
-					entry.expiresAt = Date.now() + systemSettingsStore.get("stream.completedRequestTtlMs");
 					this.removeExpiredEntriesIfDue();
 				}
 			})(),

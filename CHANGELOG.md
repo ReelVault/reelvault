@@ -1,3 +1,29 @@
+# v1.5.0
+
+### Features
+
+- **Cast a playback session to a receiver** — a signed-in client can ask the server for a playlist link for its playback session. A cast receiver opens the link without signing in. Each link expires after four hours and stops working as soon as its session ends. Casting is off until an administrator turns on the casting setting.
+- **Find the server on the local network** — the server answers discovery probes from devices on the same network, provided it is reachable there (it is not bound to loopback only). Its reply gives the server name, an instance id, the server and API versions, and the address to connect to, so apps can find it without a typed address. Discovery is on by default. An administrator can switch it off or change the port; either change applies after a restart.
+- **Playlists for each profile** — a profile keeps its own playlists, up to 100 playlists of up to 500 titles each. Titles that the profile's rating limit hides are left out of the list. Deleting a playlist keeps its titles in the library.
+- **Push notifications to phones** — the app can register its phone to receive push notifications, which show a generic line; the app shows the notification itself once it is opened. Push is off until an administrator turns it on in the notification settings. A phone's registration is removed when a password change, a session revocation or an administrator's action ends any of the account's sessions, and by the daily cleanup when the account has no signed-in session left or the phone has not registered for 90 days. A phone that is still in use registers again when the app starts.
+- **Update the server and the web UI together** — an administrator can preview and install both in one step. Both archives are checked before any file is replaced, the web UI goes live first, and the server restarts once. If the install fails, the parts already replaced are put back, and one update history entry covers both.
+- **Update status shows whether the web UI matches the server** — the update status reports how the API contract of the installed web UI compares with the server's, and shows `updating` while a combined install replaces both.
+- **Startup warning for mismatched web and server contracts** — the server logs a warning at startup when the installed web UI speaks a different API contract than the server. It keeps starting either way.
+- **Quick connect keeps its two code kinds apart** — a TV pairing code is accepted only by the authorize step and a voucher only by the redeem step. A refusal names the step that accepts the code.
+- **Quick connect returns a link for the pairing code** — starting a TV pairing also returns a link that carries the code and the server's public address, for a QR code on the TV screen.
+
+### Fixes
+
+- **Sign-in from a LAN address over plain HTTP keeps the session.** Browsers now store the session cookie for an `http://` LAN address; HTTPS connections still receive a secure cookie.
+- **Invite codes work from another origin.** Browsers on a different origin can send the registration invite header during sign-up.
+- **Resume position survives a failed save.** A playback position that failed to save no longer overwrites a newer position reported afterwards.
+- **Failed update swap restores the files it moved.** If an update fails while the installed files are being moved aside, the files already moved are put back.
+- **One update install at a time.** A second update install started while the first is being prepared is refused.
+- **Held notifications are delivered at shutdown.** Notifications held for a digest or for quiet hours are delivered when the server stops instead of being dropped.
+- **A failed playback start is retried, not replayed.** A retry that reused the idempotency key of a failed playback start used to get the same failure back for a minute. The retry now starts playback again.
+- **A full stream limit answers with a conflict.** A playback start refused because the concurrent stream limit or the software transcode limit is reached now answers 409 instead of 429, so clients retry it once a stream ends. The error code is unchanged.
+- **Changing a password ends the other sessions' open connections and cached sign-in at once.** Their connections stayed open after the change, and their cached sign-in could still be accepted for a few seconds. Both now end with the password change.
+
 # v1.4.0
 
 ### Features

@@ -171,6 +171,14 @@ function getPublicUrlOrigin(): string | null {
 }
 
 /**
+ * The origin a link handed to a client is built on: the configured public URL when the server has one, otherwise the
+ * origin the request arrived on. A configured URL is used as given, so the Host header of a request cannot pick it.
+ */
+export function resolvePublicOrigin(request: Request, configuredOrigin: string | null = getPublicUrlOrigin()): string {
+	return configuredOrigin ?? new URL(request.url).origin;
+}
+
+/**
  * Origins of the native client shells, allowed before the general protocol
  * allowlist (they never share the server's scheme/host):
  * - Tauri desktop: `tauri://localhost` (macOS/Linux) or `http://tauri.localhost` (Windows).

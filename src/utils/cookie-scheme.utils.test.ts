@@ -1,0 +1,135 @@
+import { describe, expect, test } from "bun:test";
+import { adaptRequestCookies, adaptSetCookie, resolveSecureRequest } from "./cookie-scheme.utils";
+
+const LAN_HTTP = "http://192.168.1.20:3030/v1/me";
+const PUBLIC_HTTPS = "https://rv.lan/v1/me";
+
+describe("resolveSecureRequest", () => {
+	test.each([
+		[
+			"APP_SECURE=true marks a plain HTTP request Secure",
+			{ appSecure: "true" as const, url: LAN_HTTP, forwardedProto: null, trustedProxyCount: 0 },
+			true,
+		],
+		[
+			"APP_SECURE=false never marks an HTTPS request Secure",
+			{ appSecure: "false" as const, url: PUBLIC_HTTPS, forwardedProto: null, trustedProxyCount: 0 },
+			false,
+		],
+		[
+			"an HTTPS request is Secure when APP_SECURE is unset",
+			{ appSecure: undefined, url: PUBLIC_HTTPS, forwardedProto: null, trustedProxyCount: 0 },
+			true,
+		],
+		[
+			"a plain HTTP request from a LAN address is not Secure",
+			{ appSecure: undefined, url: LAN_HTTP, forwardedProto: null, trustedProxyCount: 0 },
+			false,
+		],
+		[
+			"X-Forwarded-Proto https counts behind a trusted proxy",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "https", trustedProxyCount: 1 },
+			true,
+		],
+		[
+			"X-Forwarded-Proto is ignored when no proxy is trusted",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "https", trustedProxyCount: 0 },
+			false,
+		],
+		[
+			"the hop nearest the server decides the forwarded scheme",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "https, http", trustedProxyCount: 1 },
+			false,
+		],
+	])("%s", (_name, input, expected) => {
+		expect(resolveSecureRequest(input)).toBe(expected);
+	});
+});
+
+describe("adaptRequestCookies", () => {
+	test("gives a plain HTTP request the session cookie under the plain name Better Auth's client stored", () => {
+		const header = "theme=dark; better-auth.session_token=tok-1; lang=en";
+
+		expect(adaptRequestCookies(header, { internalSecure: true, requestSecure: false })).toBe(
+			"theme=dark; __Secure-better-auth.session_token=tok-1; lang=en",
+		);
+	});
+
+	test("prefers the plain name over HTTP when a client replays both names", () => {
+		const header = "__Secure-better-auth.session_token=old; better-auth.session_token=new";
+
+		expect(adaptRequestCookies(header, { internalSecure: true, requestSecure: false })).toBe("__Secure-better-auth.session_token=new");
+	});
+
+	test("ignores a plain session cookie over HTTPS and reads the prefixed one", () => {
+		const header = "better-auth.session_token=injected; __Secure-better-auth.session_token=real";
+
+		expect(adaptRequestCookies(header, { internalSecure: false, requestSecure: true })).toBe("better-auth.session_token=real");
+	});
+
+	test("drops a plain-only session cookie over HTTPS", () => {
+		expect(adaptRequestCookies("better-auth.session_token=injected", { internalSecure: false, requestSecure: true })).toBe("");
+	});
+
+	test("renames every chunk of a split cookie", () => {
+		const header = "better-auth.session_data.0=a; better-auth.session_data.1=b";
+
+		expect(adaptRequestCookies(header, { internalSecure: true, requestSecure: false })).toBe(
+			"__Secure-better-auth.session_data.0=a; __Secure-better-auth.session_data.1=b",
+		);
+	});
+
+	test("leaves the header untouched when the scheme matches Better Auth's naming", () => {
+		const header = "__Secure-better-auth.session_token=tok-1; theme=dark";
+
+		expect(adaptRequestCookies(header, { internalSecure: true, requestSecure: true })).toBe(header);
+	});
+});
+
+describe("adaptSetCookie", () => {
+	test("sends a plain HTTP client the unprefixed session cookie without Secure", () => {
+		const setCookie = "__Secure-better-auth.session_token=tok-1; Max-Age=604800; Path=/; HttpOnly; SameSite=lax; Secure";
+
+		expect(adaptSetCookie(setCookie, { internalSecure: true, requestSecure: false })).toBe(
+			"better-auth.session_token=tok-1; Max-Age=604800; Path=/; HttpOnly; SameSite=lax",
+		);
+	});
+
+	test("sends an HTTPS client the prefixed session cookie with Secure", () => {
+		const setCookie = "better-auth.session_token=tok-1; Path=/; HttpOnly; SameSite=lax; Max-Age=604800";
+
+		expect(adaptSetCookie(setCookie, { internalSecure: false, requestSecure: true })).toBe(
+			"__Secure-better-auth.session_token=tok-1; Path=/; HttpOnly; SameSite=lax; Max-Age=604800; Secure",
+		);
+	});
+
+	test("removes Secure from an application cookie for a plain HTTP client and keeps its name", () => {
+		const setCookie = "current_profile_id=p-1; Path=/; SameSite=Lax; Max-Age=604800; Secure";
+
+		expect(adaptSetCookie(setCookie, { internalSecure: true, requestSecure: false })).toBe(
+			"current_profile_id=p-1; Path=/; SameSite=Lax; Max-Age=604800",
+		);
+	});
+
+	test("keeps the Domain attribute while changing the prefix and Secure", () => {
+		const setCookie = "__Secure-better-auth.session_token=tok-1; Domain=.rv.lan; Path=/; Secure";
+
+		expect(adaptSetCookie(setCookie, { internalSecure: true, requestSecure: false })).toBe(
+			"better-auth.session_token=tok-1; Domain=.rv.lan; Path=/",
+		);
+	});
+
+	test("expires the plain cookie for a plain HTTP client on sign-out", () => {
+		const setCookie = "__Secure-better-auth.session_token=; Max-Age=0; Path=/; HttpOnly; SameSite=lax; Secure";
+
+		expect(adaptSetCookie(setCookie, { internalSecure: true, requestSecure: false })).toBe(
+			"better-auth.session_token=; Max-Age=0; Path=/; HttpOnly; SameSite=lax",
+		);
+	});
+
+	test("leaves the cookie untouched when the scheme matches Better Auth's naming", () => {
+		const setCookie = "__Secure-better-auth.session_token=tok-1; Path=/; HttpOnly; Secure";
+
+		expect(adaptSetCookie(setCookie, { internalSecure: true, requestSecure: true })).toBe(setCookie);
+	});
+});

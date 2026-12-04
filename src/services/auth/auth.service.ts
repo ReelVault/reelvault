@@ -15,11 +15,13 @@ import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { toAuthFailure } from "@/integrations/better-auth/better-auth.failures";
 import { wireAuthUserCreated } from "@/integrations/better-auth/better-auth.ports";
 import { type ProfileRow, profilesRepository } from "@/repositories/profiles.repository";
+import { sessionsRepository } from "@/repositories/sessions.repository";
 import { usersRepository } from "@/repositories/users.repository";
+import { endSessionsAfterPasswordChange } from "@/services/auth/session-revocation.service";
 import { firstRunSetupService } from "@/services/auth/setup/first-run-setup.service";
 import { type ResolvedProfilePolicy, resolvePolicyById, toEffectiveProfilePolicy } from "@/services/users/profile-policy.service";
 import { rewriteCookieDomain } from "@/utils/cookie-domain.utils";
-import { assertFound, DomainError } from "@/utils/domain.errors";
+import { assertFound, assertPresent, assertUserId, DomainError } from "@/utils/domain.errors";
 import { InMemoryRateLimiter } from "@/utils/in-memory.limiter";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
@@ -88,14 +90,20 @@ export const authService = {
 		});
 	},
 
-	async changePassword(body: ChangePasswordRequest, request: Request): Promise<Response> {
+	async changePassword(body: ChangePasswordRequest, request: Request, userId?: string, currentSessionId?: string): Promise<Response> {
 		return await runSafely(authService, "changePassword", async () => {
+			assertUserId(userId);
+			assertPresent(currentSessionId, "Current session id is required to end the other sessions");
+			// awaits: sequential — the session ids are read before the password change ends those sessions.
+			const endedSessionIds = await sessionsRepository.findIdsByUserId(userId);
 			const response = await betterAuthApi.changePassword({
 				currentPassword: body.currentPassword,
 				newPassword: body.newPassword,
 				headers: request.headers,
 			});
 			if (!response.ok) throw await toAuthFailure(response, "auth.invalid_current_password");
+			// Better Auth has ended every session of the account and opened the caller's new one; the cleanup covers the rest.
+			await endSessionsAfterPasswordChange({ userId, currentSessionId, endedSessionIds });
 
 			return rewriteCookieDomain(response, request.headers.get("origin"));
 		});

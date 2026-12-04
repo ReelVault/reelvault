@@ -351,8 +351,25 @@ function relationsGroupThree(r: RelationsHelpers) {
 	};
 }
 
+function relationsGroupFour(r: RelationsHelpers) {
+	return {
+		playlists: {
+			profile: r.one.profiles({ from: r.playlists.profileId, to: r.profiles.id }),
+			items: r.many.playlistItems(),
+		},
+		playlistItems: {
+			playlist: r.one.playlists({ from: r.playlistItems.playlistId, to: r.playlists.id }),
+		},
+		pushDevices: {
+			user: r.one.users({ from: r.pushDevices.userId, to: r.users.id }),
+			profile: r.one.profiles({ from: r.pushDevices.profileId, to: r.profiles.id }),
+		},
+	};
+}
+
 export const relations = defineRelations(schema, (r) => ({
 	...relationsGroupOne(r),
 	...relationsGroupTwo(r),
 	...relationsGroupThree(r),
+	...relationsGroupFour(r),
 }));

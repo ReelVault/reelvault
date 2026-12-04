@@ -1,9 +1,10 @@
 import { serverConfig } from "@/config/server/server.config";
-import { daysAgo, MINUTE } from "@/config/server/server.constants";
+import { daysAgo, MINUTE, PUSH_DEVICE_STALE_DAYS } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { adminAuditRepository } from "@/repositories/admin-audit.repository";
 import { interruptedPlaybackSessionRepository } from "@/repositories/interrupted-playback-session.repository";
 import { notificationsRepository } from "@/repositories/notifications.repository";
+import { pushDevicesRepository } from "@/repositories/push-devices.repository";
 import { sessionsRepository } from "@/repositories/sessions.repository";
 import { updateHistoryRepository } from "@/repositories/update-history.repository";
 import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
@@ -19,11 +20,13 @@ export const cleanupDatabaseWorker = defineMaintenanceWorker({
 	run: async () => {
 		// Better Auth only deletes an expired session when its token is presented
 		// again; sessions abandoned by users would otherwise accumulate forever.
-		const [deletedCount, expiredSessionsCount, prunedPlaybackEventsCount] = await Promise.all([
+		const [deletedCount, expiredSessionsCount, prunedPlaybackEventsCount, prunedPushDevicesCount] = await Promise.all([
 			workerOperationsService.cleanupExpired(serverConfig.database.operationRetentionDays),
 			sessionsRepository.deleteExpired(),
 			// Playback events are opt-in analytics: 0 keeps every event.
 			playbackEventsService.applyRetention(serverConfig.database.playbackEventsRetentionDays),
+			// A device stays a push target only while its account has a live session and the phone registered recently.
+			pushDevicesRepository.deleteStale({ seenBefore: daysAgo(PUSH_DEVICE_STALE_DAYS) }),
 		]);
 
 		// 0 keeps the full play history — pruning is opt-in via the retention setting.
@@ -73,6 +76,7 @@ export const cleanupDatabaseWorker = defineMaintenanceWorker({
 			prunedHistoryCount,
 			prunedAuditCount,
 			prunedPlaybackEventsCount,
+			prunedPushDevicesCount,
 			prunedNotificationsCount,
 			prunedUpdateHistoryCount,
 		};

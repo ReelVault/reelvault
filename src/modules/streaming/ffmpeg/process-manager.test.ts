@@ -59,7 +59,7 @@ describe("process manager", () => {
 				startTime: 0,
 				timelineStart: 0,
 			}),
-		).rejects.toMatchObject({ category: "too_many_requests", code: "stream.limit_reached" });
+		).rejects.toMatchObject({ category: "conflict", code: "stream.limit_reached" });
 	});
 
 	test("ensureTempDirectory replaces leftover session files with an empty directory", async () => {

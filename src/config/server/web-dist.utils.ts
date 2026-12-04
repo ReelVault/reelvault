@@ -3,12 +3,21 @@ import { join, resolve } from "node:path";
 import { env } from "@/config/env.config";
 import { fileCacheKey } from "@/utils/file.utils";
 import { logger } from "@/utils/logger.utils";
+import { isValidSemver } from "@/utils/semver.utils";
 import { isRecord } from "@/utils/type.utils";
 
 const DEFAULT_WEB_DIST_DIR_NAME = "web";
 const VERSION_FILE = "version.json";
 
-let webVersionCache: { key: string; version: string | null } | undefined;
+/** The fields of `version.json` this server reads. Either may be null. */
+interface WebVersionFile {
+	/** Release version of the build. */
+	version: string | null;
+	/** API contract the build speaks, when the build declares one (builds from 1.5.0 on). */
+	apiContractVersion: string | null;
+}
+
+let webVersionCache: { key: string; file: WebVersionFile | null } | undefined;
 let webDistRootCache: { key: string; root: string | null } | undefined;
 
 /**
@@ -18,6 +27,21 @@ let webDistRootCache: { key: string; root: string | null } | undefined;
  * swapped-in `web/` directory reports the new version after a restart.
  */
 export function resolveWebVersion(): string | null {
+	return readWebVersionFile()?.version ?? null;
+}
+
+/**
+ * API contract the served web UI speaks: the `apiContractVersion` its build declares, or its release version for
+ * builds that predate the field. Release builds keep the two equal, so the fallback names the same contract.
+ */
+export function resolveWebApiContractVersion(): string | null {
+	const file = readWebVersionFile();
+	if (!file) return null;
+
+	return file.apiContractVersion ?? file.version;
+}
+
+function readWebVersionFile(): WebVersionFile | null {
 	const root = resolveWebDistRoot();
 	if (!root) return null;
 
@@ -27,12 +51,12 @@ export function resolveWebVersion(): string | null {
 		if (!fileStat.isFile()) return null;
 
 		const key = fileCacheKey(filePath, fileStat);
-		if (webVersionCache?.key === key) return webVersionCache.version;
+		if (webVersionCache?.key === key) return webVersionCache.file;
 
-		const version = parseVersionField(JSON.parse(readFileSync(filePath, "utf8")));
-		webVersionCache = { key, version };
+		const file = parseVersionFile(JSON.parse(readFileSync(filePath, "utf8")));
+		webVersionCache = { key, file };
 
-		return version;
+		return file;
 	} catch (error) {
 		logger.debug("Web UI version file is unreadable", { error });
 		webVersionCache = undefined;
@@ -41,12 +65,16 @@ export function resolveWebVersion(): string | null {
 	}
 }
 
-function parseVersionField(payload: unknown): string | null {
-	if (!isRecord(payload)) return null;
+function parseVersionFile(payload: unknown): WebVersionFile {
+	if (!isRecord(payload)) return { version: null, apiContractVersion: null };
 
-	const version = payload.version;
+	const { version, apiContractVersion } = payload;
 
-	return typeof version === "string" && version.length > 0 ? version : null;
+	return {
+		version: typeof version === "string" && version.length > 0 ? version : null,
+		// A declared contract that is not a plain semantic version is ignored, as if the build did not declare one.
+		apiContractVersion: typeof apiContractVersion === "string" && isValidSemver(apiContractVersion) ? apiContractVersion : null,
+	};
 }
 
 /**

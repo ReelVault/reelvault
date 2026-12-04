@@ -10,16 +10,18 @@ afterEach(() => {
 	systemSettingsStore.clearRuntimeValues();
 });
 
-test("capabilities are public and report the live trickplay and downloads settings", async () => {
+test("capabilities are public and report the live trickplay, downloads and cast settings", async () => {
 	const defaults = await app.handle(new Request("http://localhost/capabilities"));
 
 	expect(defaults.status).toBe(200);
-	expect(await defaults.json()).toEqual({ trickplay: true, downloads: true });
+	// Discovery is off here: this suite never starts the discovery listener.
+	expect(await defaults.json()).toEqual({ trickplay: true, downloads: true, cast: false, discovery: false });
 
 	systemSettingsStore.setParsedRuntimeValue("trickplay.enabled", false);
 	systemSettingsStore.setParsedRuntimeValue("downloads.enabled", false);
+	systemSettingsStore.setParsedRuntimeValue("cast.enabled", true);
 
 	const updated = await app.handle(new Request("http://localhost/capabilities"));
 
-	expect(await updated.json()).toEqual({ trickplay: false, downloads: false });
+	expect(await updated.json()).toEqual({ trickplay: false, downloads: false, cast: true, discovery: false });
 });

@@ -300,7 +300,8 @@ export class SessionLifecycleService {
 			return;
 
 		const { scope, limit, active } = runtime.explainCapacityLimit(userId);
-		throw new DomainError("too_many_requests", "Concurrent streaming session limit reached. Try again when another stream ends.", {
+		// A full slot is a conflict with the current stream state (409), so clients retry it. 429 stays reserved for request-rate limits.
+		throw new DomainError("conflict", "Concurrent streaming session limit reached. Try again when another stream ends.", {
 			code: "stream.limit_reached",
 			params: { scope, limit, active, retryAfterSeconds: systemSettingsStore.get("stream.sessionLimitRetryAfterSeconds") },
 		});
@@ -358,7 +359,7 @@ export class SessionLifecycleService {
 
 		const limit = resolveSoftwareTranscodeLimit();
 		if (!this.dependencies.runtime.tryReserveSoftwareTranscode(sessionId, limit)) {
-			throw new DomainError("too_many_requests", "Concurrent software transcode limit reached. Try again when another stream ends.", {
+			throw new DomainError("conflict", "Concurrent software transcode limit reached. Try again when another stream ends.", {
 				code: "stream.transcode_limit_reached",
 				params: { limit, retryAfterSeconds: systemSettingsStore.get("stream.sessionLimitRetryAfterSeconds") },
 			});

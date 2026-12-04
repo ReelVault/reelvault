@@ -4,8 +4,10 @@ import { readPreviousVersion } from "@/services/updates/update-swap.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { detach, detachCatching } from "@/utils/promise.utils";
 import { runInstall } from "./install.runner";
+import { runInstallAll } from "./install-all.runner";
 import {
 	assertDiskSpace,
+	assertInstallAllReleases,
 	assertInstallSupported,
 	assertNewerReleaseAvailable,
 	assertNoActiveStreams,
@@ -13,7 +15,14 @@ import {
 } from "./preconditions.guard";
 import { recordRollback, runRollback } from "./rollback.service";
 import type { UpdateActionOptions, UpdateInstallState, UpdateJobState } from "./shared.types";
-import { beginJob, installedVersion, publishJobProgress, removeScratchDirectories, setLastError } from "./shared.utils";
+import {
+	beginJob,
+	installAllComponentVersions,
+	installedVersion,
+	publishJobProgress,
+	removeScratchDirectories,
+	setLastError,
+} from "./shared.utils";
 
 /** An install can be cancelled until its first file is replaced; the swap itself always completes. */
 const CANCELLABLE_STATES: ReadonlySet<UpdateJobState> = new Set(["downloading", "verifying", "extracting"]);
@@ -28,32 +37,90 @@ export async function startInstall(
 	// unsupported install must not spend the release API budget.
 	assertInstallSupported(state);
 	assertNoActiveStreams(state, target, options.force === true);
-	const release = await assertNewerReleaseAvailable(state, target);
-	await assertDiskSpace(state, target, release);
+	// The job reaches the state only after the checks below, which await. Claim the start first,
+	// so a second start cannot pass the job guard while this one waits.
+	assertNoInstallStarting(state);
+	state.installStarting = true;
+	try {
+		const release = await assertNewerReleaseAvailable(state, target);
+		await assertDiskSpace(state, target, release);
 
-	state.cancelController = new AbortController();
-	beginJob(state, {
-		target,
-		state: "downloading",
-		progressPercent: 5,
-		message: null,
-		targetVersion: release.version,
-		operationId: options.operationId ?? crypto.randomUUID(),
-		action: "update-install",
-	});
-	setLastError(state, target, null);
-	// The run is on record before any restart it may trigger, so the row survives the restart.
-	const historyId = await updateHistoryService.begin({
-		action: "install",
-		target,
-		fromVersion: installedVersion(state, target),
-		toVersion: release.version,
-		actorUserId,
-	});
+		state.cancelController = new AbortController();
+		beginJob(state, {
+			target,
+			state: "downloading",
+			progressPercent: 5,
+			message: null,
+			targetVersion: release.version,
+			operationId: options.operationId ?? crypto.randomUUID(),
+			action: "update-install",
+		});
+		setLastError(state, target, null);
+		// The run is on record before any restart it may trigger, so the row survives the restart.
+		const historyId = await updateHistoryService.begin({
+			action: "install",
+			target,
+			fromVersion: installedVersion(state, target),
+			toVersion: release.version,
+			actorUserId,
+		});
 
-	detach(runInstall(state, target, release, historyId));
+		detach(runInstall(state, target, release, historyId));
 
-	return { started: true, target, version: release.version };
+		return { started: true, target, version: release.version };
+	} finally {
+		state.installStarting = false;
+	}
+}
+
+/**
+ * Starts one combined install of the server and the web UI. Both archives are verified and staged before the first
+ * file is replaced, and one history run records both component versions.
+ */
+export async function startInstallAll(
+	state: UpdateInstallState,
+	actorUserId: string | null,
+	options: UpdateActionOptions,
+): Promise<{ started: boolean; versions: { server: string; web: string } }> {
+	assertNoInstallStarting(state);
+	state.installStarting = true;
+	try {
+		// The local checks inside run before the release lookup, so a stream-blocked install spends no release API budget.
+		const releases = await assertInstallAllReleases(state, options.force === true);
+
+		state.cancelController = new AbortController();
+		beginJob(state, {
+			target: "server",
+			state: "downloading",
+			progressPercent: 5,
+			message: null,
+			targetVersion: releases.server.release.version,
+			operationId: options.operationId ?? crypto.randomUUID(),
+			action: "update-install-all",
+		});
+		setLastError(state, "server", null);
+		setLastError(state, "web", null);
+		// The run is on record before any restart it may trigger, so the row survives the restart.
+		const historyId = await updateHistoryService.begin({
+			action: "install",
+			target: "server",
+			fromVersion: installedVersion(state, "server"),
+			toVersion: releases.server.release.version,
+			actorUserId,
+			components: installAllComponentVersions(state, releases),
+		});
+
+		detach(runInstallAll(state, releases, historyId));
+
+		return { started: true, versions: { server: releases.server.release.version, web: releases.web.release.version } };
+	} finally {
+		state.installStarting = false;
+	}
+}
+
+function assertNoInstallStarting(state: UpdateInstallState): void {
+	if (state.installStarting)
+		throw new DomainError("conflict", "An update is already in progress", { code: "update.install_already_running" });
 }
 
 export function startRollback(
@@ -63,6 +130,7 @@ export function startRollback(
 	options: UpdateActionOptions,
 ): { started: boolean; target: UpdateComponent; version: string } {
 	assertRollbackPreconditions(state, target);
+	assertNoInstallStarting(state);
 	assertNoActiveStreams(state, target, options.force === true);
 	const restoredVersion = readPreviousVersion(state.root, target);
 	const fromVersion = installedVersion(state, target);
@@ -99,7 +167,8 @@ export function startRollback(
  */
 export function cancelInstall(state: UpdateInstallState, target: UpdateComponent): { target: UpdateComponent } {
 	const job = state.job;
-	if (!job || job.target !== target) {
+	// A combined install is one job for both components, so either component's cancel stops it.
+	if (!job || (job.action !== "update-install-all" && job.target !== target)) {
 		throw new DomainError("not_found", `No ${target} update is running`, { code: "update.not_running" });
 	}
 	if (!CANCELLABLE_STATES.has(job.state)) {

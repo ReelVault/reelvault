@@ -2,6 +2,7 @@ import Elysia from "elysia";
 import { authRoutes } from "./auth.routes";
 import { bootstrapRoutes } from "./bootstrap.routes";
 import { capabilitiesRoutes } from "./capabilities.routes";
+import { castStreamRoutes } from "./cast-stream.routes";
 import { catalogRoutes } from "./catalog.routes";
 import { collectionRoutes } from "./collections.routes";
 import { companiesRoutes } from "./companies.routes";
@@ -21,6 +22,7 @@ import { metadataRoutes } from "./metadata.routes";
 import { notificationsRoutes } from "./notifications.routes";
 import { peopleRoutes } from "./people.routes";
 import { playbackSessionsRoutes } from "./playback-sessions.routes";
+import { playlistsRoutes } from "./playlists.routes";
 import { pluginsRoutes } from "./plugins.routes";
 import { pluginsUiRoutes } from "./plugins-ui.routes";
 import { profilesRoutes } from "./profiles.routes";
@@ -38,6 +40,7 @@ export const v1Routes = new Elysia()
 	.use(twoFactorRoutes)
 	.use(profilesRoutes)
 	.use(notificationsRoutes)
+	.use(playlistsRoutes)
 	.use(discoverRoutes)
 	.use(downloadsRoutes)
 	.use(meRoutes)
@@ -48,6 +51,7 @@ export const v1Routes = new Elysia()
 	.use(librariesRoutes)
 	.use(mediaFilesRoutes)
 	.use(playbackSessionsRoutes)
+	.use(castStreamRoutes)
 	.use(subtitlesRoutes)
 
 	// Metadata

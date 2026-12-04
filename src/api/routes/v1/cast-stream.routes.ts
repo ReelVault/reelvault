@@ -1,0 +1,46 @@
+import { Elysia } from "elysia";
+import { rateLimitMiddleware } from "@/api/middleware/rate-limit.middleware";
+import { BinaryResponseSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { idParams } from "@/api/schemas/route-params.schema";
+import { serveSessionPlaylist, serveSessionSegment } from "@/api/utils/session-stream.utils";
+import { resolveCastStream } from "@/modules/streaming/cast/cast-url.service";
+import { assertActiveStreamAccess } from "@/modules/streaming/sessions/stream-access.guard";
+
+const CastStreamParams = idParams("sessionId", "link");
+const CastSegmentParams = idParams("sessionId", "link", "segment");
+
+/**
+ * The HLS routes a cast receiver plays. They take no cookie: the cast link in the path is the credential, and each request
+ * re-checks that its session is still live. They live apart from the playback-session routes, which require a signed-in user.
+ */
+export const castStreamRoutes = new Elysia({ prefix: "/playback-sessions", tags: ["Playback Sessions"] })
+	.use(commonModel)
+	.use(rateLimitMiddleware)
+	.get(
+		"/:sessionId/cast/:link/playlist",
+		async ({ params, request, set }) => {
+			const { claims, session } = resolveCastStream(params.sessionId, params.link);
+			// Profile blocks and plugin policy still apply to a cast, so a revoked profile stops at its next playlist fetch.
+			await assertActiveStreamAccess({ userId: claims.userId, profileId: session.profileId, mediaFileId: session.mediaFileId });
+
+			return await serveSessionPlaylist(params.sessionId, request, set);
+		},
+		{
+			params: CastStreamParams,
+			response: { ...ROUTE_ERRORS.FORBIDDEN_NOT_FOUND, ...BinaryResponseSchema },
+			detail: { description: "Get the HLS manifest for a cast receiver. Authorised by a cast link instead of a session cookie." },
+		},
+	)
+	.get(
+		"/:sessionId/cast/:link/segments/:segment",
+		async ({ params, request, set }) => {
+			resolveCastStream(params.sessionId, params.link);
+
+			return await serveSessionSegment(params.sessionId, params.segment, request, set);
+		},
+		{
+			params: CastSegmentParams,
+			response: { ...ROUTE_ERRORS.FORBIDDEN_NOT_FOUND, ...BinaryResponseSchema },
+			detail: { description: "Get an HLS fMP4 segment for a cast receiver. Authorised by a cast link instead of a session cookie." },
+		},
+	);

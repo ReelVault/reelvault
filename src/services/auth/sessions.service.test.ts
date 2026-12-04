@@ -4,7 +4,8 @@ import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.s
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { sessionResolver } from "@/services/auth/session-resolver.service";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { insertSessions, insertUsers, selectSessions } from "../../../tests/helpers/rows.fixture";
+import { pushDeviceSeed } from "../../../tests/helpers/push-devices.fixture";
+import { insertPushDevices, insertSessions, insertUsers, selectPushDevices, selectSessions } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { sessionsService } from "./sessions.service";
 
@@ -184,6 +185,30 @@ describe("SessionsService.revoke", () => {
 			getSessionStub.restore();
 			invalidateSessionCache();
 		}
+	});
+});
+
+describe("SessionsService push devices", () => {
+	test("revoking another session removes the account's push devices and keeps other accounts' devices", async () => {
+		await insertPushDevices(db.client(), [
+			pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"),
+			pushDeviceSeed("device-2a", "user-2", "ExponentPushToken[device-2a]"),
+		]);
+
+		await sessionsService.revoke("session-2", headers, "session-1", "user-1");
+
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-2a"]);
+	});
+
+	test("revoking the other sessions removes the account's push devices and keeps other accounts' devices", async () => {
+		await insertPushDevices(db.client(), [
+			pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"),
+			pushDeviceSeed("device-2a", "user-2", "ExponentPushToken[device-2a]"),
+		]);
+
+		await sessionsService.revokeOthers(headers, "session-1", "user-1");
+
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-2a"]);
 	});
 });
 

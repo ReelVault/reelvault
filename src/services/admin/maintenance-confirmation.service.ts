@@ -16,6 +16,7 @@ const TTL_MS: Record<MaintenanceAction, number> = {
 	"settings-reset": 5 * 60_000,
 	"database-restore": 2 * 60_000,
 	"update-install": 2 * 60_000,
+	"update-install-all": 2 * 60_000,
 	"update-rollback": 2 * 60_000,
 };
 

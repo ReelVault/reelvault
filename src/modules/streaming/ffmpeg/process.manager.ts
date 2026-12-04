@@ -61,7 +61,7 @@ export class ProcessManager {
 		const isRestart = session.generation > 0;
 		const attachedSessions = this.store.attachedCount(excludeSessionId);
 		if (!isRestart && attachedSessions >= this.config.maxSessions) {
-			throw new DomainError("too_many_requests", `Concurrent stream limit reached (${this.config.maxSessions})`, {
+			throw new DomainError("conflict", `Concurrent stream limit reached (${this.config.maxSessions})`, {
 				code: "stream.limit_reached",
 				params: {
 					scope: "server",

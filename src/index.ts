@@ -2,8 +2,9 @@ import { createHttpApp } from "./api/http-app.factory";
 import { env } from "./config/env.config";
 import { serverConfig } from "./config/server/server.config";
 import { MAX_REQUEST_BODY_BYTES, RECOMMENDED_FFMPEG_MAJOR } from "./config/server/server.constants";
+import { resolveWebApiContractVersion } from "./config/server/web-dist.utils";
 import { systemResourcesService } from "./config/system-resources.service";
-import { SERVER_VERSION } from "./config/version.constants";
+import { API_CONTRACT_VERSION, SERVER_VERSION } from "./config/version.constants";
 import { databaseFactory } from "./integrations/drizzle-orm/database.factory";
 import { initializeFfmpegCapabilities, missingAudioFilters } from "./integrations/ffmpeg/ffmpeg.capabilities";
 import { assertFFMpegAvailable } from "./integrations/ffmpeg/ffmpeg.environment";
@@ -44,11 +45,13 @@ import { registerAuthListeners } from "./services/auth/auth.service";
 import { firstRunSetupService } from "./services/auth/setup/first-run-setup.service";
 import { librariesService } from "./services/libraries/libraries.service";
 import { libraryWatcherService } from "./services/libraries/watching/library-watcher.service";
-import { reportChannelFailureToAdministrators } from "./services/notifications/notifications.service";
+import { notificationsService, reportChannelFailureToAdministrators } from "./services/notifications/notifications.service";
 import { heartbeatService } from "./services/playback/heartbeat.service";
 import { scheduleStartupUpdateCheck } from "./services/updates/update-check.service";
+import { contractMismatchWarning } from "./services/updates/update-contract.utils";
 import { updateHistoryService } from "./services/updates/update-history.service";
 import { updateInstallService } from "./services/updates/update-install.service";
+import { discoveryService } from "./system/discovery.service";
 import { registerCatalogWriteInvalidation } from "./system/extensions/catalog-write.events";
 import { resourceAllocator } from "./system/resource-allocator.service";
 import { ensureDatabaseDirectory, prepareRuntimeDirectories } from "./system/server-data.utils";
@@ -217,6 +220,14 @@ async function checkDependencies(): Promise<void> {
 			`First-run setup is still pending and the server is bound to ${serverConfig.network.host} without a setup token — anyone who can reach it can create the first administrator. Set SETUP_TOKEN_ENABLED=true before exposing it.`,
 		);
 	}
+
+	warnOnContractMismatch();
+}
+
+/** Logs a web UI whose API contract differs from this server's. Boot continues; the line says which side to update. */
+function warnOnContractMismatch(): void {
+	const warning = contractMismatchWarning(API_CONTRACT_VERSION, resolveWebApiContractVersion());
+	if (warning) logger.warn(warning.message, warning.params);
 }
 
 /**
@@ -332,6 +343,14 @@ const shutdownSteps: ShutdownStep[] = [
 		run: () => heartbeatService.shutdown(),
 		timeoutMs: SHUTDOWN_FAST_STEP_MS,
 	},
+	// Digest and quiet-hours deliveries wait in memory for their window. They are delivered
+	// here, while realtime, plugins and the database are still open, instead of being lost.
+	{
+		name: "notification-deliveries",
+		message: "Delivering pending notifications...",
+		run: () => notificationsService.flushPendingDeliveries(),
+		timeoutMs: SHUTDOWN_FAST_STEP_MS,
+	},
 	// Realtime next: app.stop() waits for open sockets to drain, and a connected
 	// events WebSocket never closes on its own — stopping the server before telling
 	// clients to go away deadlocked shutdown until the timeout.
@@ -339,6 +358,13 @@ const shutdownSteps: ShutdownStep[] = [
 		name: "realtime",
 		message: "Closing realtime connections...",
 		run: () => realtimeService.shutdown(),
+		timeoutMs: SHUTDOWN_FAST_STEP_MS,
+	},
+	// Discovery stops before HTTP: a phone that still gets an answer would then be sent to a server that no longer accepts connections.
+	{
+		name: "discovery",
+		message: "Stopping LAN discovery...",
+		run: () => discoveryService.stop(),
 		timeoutMs: SHUTDOWN_FAST_STEP_MS,
 	},
 	{
@@ -446,6 +472,8 @@ try {
 			// READY and the periodic heartbeat must come from this event loop. A
 			// blocked loop stops both, and systemd restarts the unit.
 			systemdWatchdogService.start();
+			// Only after the HTTP listener is up: a probe answered before then would send the phone to a dead address.
+			detach(discoveryService.start());
 		},
 	);
 } catch (error) {

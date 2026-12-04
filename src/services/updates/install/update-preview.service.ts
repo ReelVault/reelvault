@@ -1,17 +1,19 @@
-import type { AdminUpdateRelease } from "@reelvault/sdk/common";
+import type { AdminUpdateInstallAllPlan, AdminUpdateRelease } from "@reelvault/sdk/common";
 import type { UpdateComponent, UpdateInstallType } from "@/services/updates/update-environment.utils";
 import { checksumForFile, findReleaseAsset } from "@/services/updates/update-release.utils";
 import { readPreviousVersion } from "@/services/updates/update-swap.utils";
 import { guardedFetch } from "@/utils/url-guard.utils";
 import {
 	assertDiskSpace,
+	assertInstallAllReleases,
 	assertInstallSupported,
 	assertNewerReleaseAvailable,
 	assertNoActiveStreams,
 	assertRollbackPreconditions,
+	type InstallAllComponent,
 } from "./preconditions.guard";
 import type { UpdateInstallState, UpdateProgressAction } from "./shared.types";
-import { installedVersion } from "./shared.utils";
+import { installAllComponentVersions, installedVersion } from "./shared.utils";
 
 /** What the admin is asked to confirm; every field also binds the single-use token to this state. */
 export interface UpdateActionPlan {
@@ -103,4 +105,39 @@ export async function buildUpdateActionPlan(
 		force,
 		activeStreams: state.countActiveStreams(),
 	});
+}
+
+/** What the admin confirms for a combined install, and the fingerprint that binds its token to both archives. */
+export interface InstallAllPreview {
+	plan: AdminUpdateInstallAllPlan;
+	fingerprint: string;
+}
+
+/**
+ * Runs exactly the guards of the combined install, then describes it: no job, no history row, no restart. The
+ * fingerprint covers both component plans and both archives, so a token cannot confirm only half of the install.
+ */
+export async function buildInstallAllPreview(state: UpdateInstallState, force: boolean): Promise<InstallAllPreview> {
+	const releases = await assertInstallAllReleases(state, force);
+	const plan: AdminUpdateInstallAllPlan = {
+		components: installAllComponentVersions(state, releases),
+		apiContractVersion: releases.server.release.version,
+		activeStreams: state.countActiveStreams(),
+		force,
+	};
+	const archives = {
+		server: await archiveIdentity(state, releases.server),
+		web: await archiveIdentity(state, releases.web),
+	};
+
+	// Fixed property order: the same state must produce the same fingerprint on preview and on confirm.
+	return { plan, fingerprint: JSON.stringify({ plan, archives }) };
+}
+
+async function archiveIdentity(state: UpdateInstallState, component: InstallAllComponent) {
+	return {
+		name: component.asset.name,
+		size: component.asset.size,
+		checksum: await expectedChecksum(state, component.release, component.asset.name),
+	};
 }

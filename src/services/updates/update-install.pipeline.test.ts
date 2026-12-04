@@ -7,6 +7,7 @@ import type { AdminUpdateRelease } from "@reelvault/sdk/common";
 import { strToU8, zipSync } from "fflate";
 import { SERVER_VERSION } from "@/config/version.constants";
 import type { ArchiveFetcher } from "@/plugins/catalog/plugin-package/download.fetcher";
+import { updateHistoryRepository } from "@/repositories/update-history.repository";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
 import { databaseMaintenanceService } from "@/services/admin/database-maintenance.service";
 import type { PublishProgressInput } from "@/services/admin/maintenance-progress.publisher";
@@ -28,6 +29,7 @@ interface ProgressEvent {
 	operationId: string;
 	action: string;
 	stage: string;
+	target: string | undefined;
 	completed: boolean;
 	failed: boolean;
 }
@@ -39,6 +41,7 @@ mockModuleWithRealExports("@/services/admin/maintenance-progress.publisher", {
 			operationId: input.operationId,
 			action: input.action,
 			stage: input.stage,
+			target: input.target,
 			completed: input.completed === true,
 			failed: input.failed === true,
 		});
@@ -67,7 +70,8 @@ const OLD_SERVER = "1.0.0";
 const [newMajor, newMinor, newPatch] = SERVER_VERSION.split(".").map(Number);
 const NEW_SERVER = `${newMajor}.${newMinor}.${(newPatch ?? 0) + 1}`;
 const OLD_WEB = "0.1.0";
-const NEW_WEB = "0.2.0";
+// A combined install pairs two releases of one version: their API contracts are the versions, so they must match.
+const NEW_WEB = NEW_SERVER;
 
 const tempDirs: string[] = [];
 
@@ -114,14 +118,15 @@ makeServerLayout(serverStaged, NEW_SERVER);
 const { bytes: serverTarBytes, checksum: serverTarChecksum } = packArchive(join(serverStaged, "ReelVault"));
 
 const serverName = `ReelVault-Server-${NEW_SERVER}-linux-x64.tar.gz`;
-let serveWrongSums = false;
+/** Which archive's checksum listing to corrupt, so one download fails verification while the other verifies. */
+let corruptSums = { server: false, web: false };
 
 const archiveServer = Bun.serve({
 	port: 0,
 	fetch: (request) => {
 		const url = new URL(request.url);
 		if (url.pathname === "/server/SHA256SUMS.txt") {
-			const digest = serveWrongSums ? "0".repeat(64) : serverTarChecksum;
+			const digest = corruptSums.server ? "0".repeat(64) : serverTarChecksum;
 
 			return new Response(`${digest}  ${serverName}\n`, { headers: { "content-type": "text/plain" } });
 		}
@@ -129,7 +134,7 @@ const archiveServer = Bun.serve({
 			return new Response(new Blob([serverTarBytes as BlobPart]), { headers: { "content-type": "application/gzip" } });
 		}
 		if (url.pathname === "/web/SHA256SUMS.txt") {
-			const digest = serveWrongSums ? "0".repeat(64) : webZipChecksum;
+			const digest = corruptSums.web ? "0".repeat(64) : webZipChecksum;
 
 			return new Response(`${digest}  ${webName}\n`, { headers: { "content-type": "text/plain" } });
 		}
@@ -206,7 +211,7 @@ async function historyRows() {
 
 const stubs: MethodStub[] = [];
 afterEach(() => {
-	serveWrongSums = false;
+	corruptSums = { server: false, web: false };
 	progressEvents.length = 0;
 	for (const stub of stubs.splice(0)) stub.restore();
 });
@@ -259,7 +264,7 @@ describe("server update pipeline (local HTTP archive)", () => {
 		const service = new UpdateInstallService({ root, installType: "archive", restartScheduler: scheduler, archiveFetcher: localFetcher });
 		stubs.push(...stubCheckState(serverRelease(), null));
 
-		serveWrongSums = true;
+		corruptSums = { server: true, web: false };
 		await service.startInstall("server");
 		await waitFor(() => service.getJob() === null, PIPELINE_WAIT_ATTEMPTS);
 
@@ -626,6 +631,238 @@ describe("web UI rollback that cannot swap back", () => {
 			async () => (await historyRows()).some((row) => row.action === "rollback" && row.status === "failed"),
 			PIPELINE_WAIT_ATTEMPTS,
 		);
+
+		removeTreeSync(root);
+	});
+});
+
+describe("combined update install verifies and swaps both components (local HTTP archives)", () => {
+	test("replaces the web UI first and the server last, then schedules one restart and leaves the data alone", async () => {
+		const root = makeRoot(OLD_SERVER, OLD_WEB);
+		const scheduler = fakeScheduler();
+		const service = new UpdateInstallService({ root, installType: "archive", restartScheduler: scheduler, archiveFetcher: localFetcher });
+		stubs.push(...stubCheckState(serverRelease(), webRelease()));
+		stubPreUpdateCheck();
+
+		const started = await service.startInstallAll();
+		expect(started).toEqual({ started: true, versions: { server: NEW_SERVER, web: NEW_WEB } });
+
+		await waitFor(() => scheduler.calls.length > 0, PIPELINE_WAIT_ATTEMPTS);
+		expect(scheduler.calls).toEqual(["restart"]);
+		// The web UI goes live first; the server is swapped last, because its restart ends the process.
+		expect(progressEvents.filter((event) => event.stage === "swapping").map((event) => event.target)).toEqual(["web", "server"]);
+		expect(readFileSync(join(root, "web", "index.html"), "utf8")).toContain(`web v${NEW_WEB}`);
+		expect(JSON.parse(readFileSync(join(root, "web", "version.json"), "utf8")).version).toBe(NEW_WEB);
+		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe(NEW_SERVER);
+		expect(readPreviousVersionOf(root, "web")).toBe(OLD_WEB);
+		expect(readPreviousVersionOf(root, "server")).toBe(OLD_SERVER);
+		expect(readFileSync(join(root, "settings.env"), "utf8")).toContain("APP_PORT");
+		expect(readFileSync(join(root, "data", "reelvault.db"), "utf8")).toBe("db");
+		expect(existsSync(join(root, ".update-staging"))).toBe(false);
+		expect(service.getJob()).toMatchObject({ action: "update-install-all", target: "server", state: "restarting" });
+		expect(service.getLastError("server")).toBeNull();
+		expect(service.getLastError("web")).toBeNull();
+
+		removeTreeSync(root);
+	});
+
+	test("a web archive that fails verification leaves the server untouched, though the server archive verified", async () => {
+		const root = makeRoot(OLD_SERVER, OLD_WEB);
+		const scheduler = fakeScheduler();
+		const service = new UpdateInstallService({ root, installType: "archive", restartScheduler: scheduler, archiveFetcher: localFetcher });
+		stubs.push(...stubCheckState(serverRelease(), webRelease()));
+
+		corruptSums = { server: false, web: true };
+		await service.startInstallAll();
+		await waitFor(() => service.getJob() === null, PIPELINE_WAIT_ATTEMPTS);
+
+		expect(service.getLastError("web")).toBe("update.checksum_mismatch");
+		expect(service.getLastError("server")).toBeNull();
+		expect(progressEvents).toContainEqual(expect.objectContaining({ stage: "failed", failed: true, target: "web" }));
+		expect(scheduler.calls).toEqual([]);
+		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe(OLD_SERVER);
+		expect(JSON.parse(readFileSync(join(root, "web", "version.json"), "utf8")).version).toBe(OLD_WEB);
+		expect(existsSync(join(root, ".previous"))).toBe(false);
+		expect(existsSync(join(root, ".update-staging"))).toBe(false);
+
+		removeTreeSync(root);
+	});
+
+	test("a server archive that fails verification leaves the web UI untouched", async () => {
+		const root = makeRoot(OLD_SERVER, OLD_WEB);
+		const scheduler = fakeScheduler();
+		const service = new UpdateInstallService({ root, installType: "archive", restartScheduler: scheduler, archiveFetcher: localFetcher });
+		stubs.push(...stubCheckState(serverRelease(), webRelease()));
+
+		corruptSums = { server: true, web: false };
+		await service.startInstallAll();
+		await waitFor(() => service.getJob() === null, PIPELINE_WAIT_ATTEMPTS);
+
+		expect(service.getLastError("server")).toBe("update.checksum_mismatch");
+		expect(service.getLastError("web")).toBeNull();
+		expect(scheduler.calls).toEqual([]);
+		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe(OLD_SERVER);
+		expect(readFileSync(join(root, "web", "index.html"), "utf8")).toContain(`web v${OLD_WEB}`);
+		expect(existsSync(join(root, ".previous"))).toBe(false);
+
+		removeTreeSync(root);
+	});
+});
+
+describe("combined update install failure, cancel and guards (local HTTP archives)", () => {
+	test("a restart that cannot be scheduled rolls back both components to their previous versions", async () => {
+		const root = makeRoot(OLD_SERVER, OLD_WEB);
+		const service = new UpdateInstallService({
+			root,
+			installType: "archive",
+			restartScheduler: {
+				scheduleRestart: () => {
+					throw new Error("restart unavailable");
+				},
+			},
+			archiveFetcher: localFetcher,
+		});
+		stubs.push(...stubCheckState(serverRelease(), webRelease()));
+		stubPreUpdateCheck();
+
+		await service.startInstallAll();
+		await waitFor(() => service.getJob() === null, PIPELINE_WAIT_ATTEMPTS);
+
+		expect(service.getLastError("server")).toBe("update.install_failed");
+		expect(service.getLastError("web")).toBeNull();
+		expect(progressEvents).toContainEqual(expect.objectContaining({ stage: "failed", failed: true, target: "server" }));
+		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe(OLD_SERVER);
+		expect(JSON.parse(readFileSync(join(root, "web", "version.json"), "utf8")).version).toBe(OLD_WEB);
+		expect(readFileSync(join(root, "web", "index.html"), "utf8")).toContain(`web v${OLD_WEB}`);
+		expect(existsSync(join(root, ".previous"))).toBe(false);
+
+		removeTreeSync(root);
+	});
+
+	test("a failed database integrity check stops the combined install before any file is replaced", async () => {
+		const root = makeRoot(OLD_SERVER, OLD_WEB);
+		const scheduler = fakeScheduler();
+		const service = new UpdateInstallService({ root, installType: "archive", restartScheduler: scheduler, archiveFetcher: localFetcher });
+		stubs.push(...stubCheckState(serverRelease(), webRelease()));
+		stubPreUpdateCheck(false);
+
+		await service.startInstallAll();
+		await waitFor(() => service.getJob() === null, PIPELINE_WAIT_ATTEMPTS);
+
+		expect(service.getLastError("server")).toBe("update.database_integrity_failed");
+		expect(service.getLastError("web")).toBeNull();
+		expect(scheduler.calls).toEqual([]);
+		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe(OLD_SERVER);
+		expect(JSON.parse(readFileSync(join(root, "web", "version.json"), "utf8")).version).toBe(OLD_WEB);
+		expect(existsSync(join(root, ".previous"))).toBe(false);
+
+		removeTreeSync(root);
+	});
+
+	test("a restore that fails after a combined install failure reports update.install_rollback_failed", async () => {
+		const root = makeRoot(OLD_SERVER, OLD_WEB);
+		const service = new UpdateInstallService({
+			root,
+			installType: "archive",
+			restartScheduler: {
+				scheduleRestart: () => {
+					throw new Error("restart unavailable");
+				},
+			},
+			archiveFetcher: localFetcher,
+		});
+		stubs.push(...stubCheckState(serverRelease(), webRelease()));
+		stubPreUpdateCheck();
+		// A leftover, non-empty discard folder for the web UI makes its swap-back rename fail.
+		mkdirSync(join(root, DISCARD_DIR, "web", "leftover"), { recursive: true });
+
+		await service.startInstallAll();
+		await waitFor(() => service.getJob() === null, PIPELINE_WAIT_ATTEMPTS);
+
+		expect(service.getLastError("server")).toBe("update.install_rollback_failed");
+		expect(service.getLastError("web")).toBeNull();
+
+		removeTreeSync(root);
+	});
+});
+
+describe("combined update install cancel and guards (local HTTP archives)", () => {
+	test("cancelling a combined install while it downloads stops it from either component, records no failure and replaces nothing", async () => {
+		const root = makeRoot(OLD_SERVER, OLD_WEB);
+		const scheduler = fakeScheduler();
+		const hangingFetcher: ArchiveFetcher = (_url, init) =>
+			new Promise<Response>((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+			});
+		const service = new UpdateInstallService({ root, installType: "archive", restartScheduler: scheduler, archiveFetcher: hangingFetcher });
+		stubs.push(...stubCheckState(serverRelease(), webRelease()));
+
+		await service.startInstallAll();
+		expect(service.cancelInstall("web")).toEqual({ target: "web" });
+		await waitFor(() => service.getJob() === null, PIPELINE_WAIT_ATTEMPTS);
+
+		expect(progressEvents).toContainEqual(expect.objectContaining({ stage: "cancelled" }));
+		expect(service.getLastError("server")).toBeNull();
+		expect(service.getLastError("web")).toBeNull();
+		expect(scheduler.calls).toEqual([]);
+		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe(OLD_SERVER);
+		expect(readFileSync(join(root, "web", "index.html"), "utf8")).toContain(`web v${OLD_WEB}`);
+		expect(existsSync(join(root, ".update-staging"))).toBe(false);
+
+		removeTreeSync(root);
+	});
+
+	test("a combined install is refused while streams play, before anything is downloaded", async () => {
+		const root = makeRoot(OLD_SERVER, OLD_WEB);
+		const scheduler = fakeScheduler();
+		const service = new UpdateInstallService({
+			root,
+			installType: "archive",
+			restartScheduler: scheduler,
+			archiveFetcher: localFetcher,
+			countActiveStreams: () => 2,
+		});
+		stubs.push(...stubCheckState(serverRelease(), webRelease()));
+
+		await expect(service.startInstallAll()).rejects.toMatchObject({
+			code: "update.blocked_active_streams",
+			params: { activeStreams: 2 },
+		});
+		expect(service.getJob()).toBeNull();
+		expect(scheduler.calls).toEqual([]);
+		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe(OLD_SERVER);
+		expect(readFileSync(join(root, "web", "index.html"), "utf8")).toContain(`web v${OLD_WEB}`);
+
+		removeTreeSync(root);
+	});
+});
+
+describe("combined update install history", () => {
+	test("writes one install run for both components, carrying both versions", async () => {
+		const root = makeRoot(OLD_SERVER, OLD_WEB);
+		const scheduler = fakeScheduler();
+		const service = new UpdateInstallService({ root, installType: "archive", restartScheduler: scheduler, archiveFetcher: localFetcher });
+		stubs.push(...stubCheckState(serverRelease(), webRelease()));
+		stubPreUpdateCheck();
+
+		await service.startInstallAll();
+		await waitFor(() => scheduler.calls.length > 0, PIPELINE_WAIT_ATTEMPTS);
+
+		// Read back from the repository: the history list does not carry the components.
+		const { data } = await updateHistoryRepository.findPage({ limit: 50, offset: 0 });
+		expect(data).toEqual([
+			expect.objectContaining({
+				action: "install",
+				target: "server",
+				status: "running",
+				fromVersion: SERVER_VERSION,
+				toVersion: NEW_SERVER,
+				components: {
+					server: { fromVersion: SERVER_VERSION, toVersion: NEW_SERVER },
+					web: { fromVersion: OLD_WEB, toVersion: NEW_WEB },
+				},
+			}),
+		]);
 
 		removeTreeSync(root);
 	});

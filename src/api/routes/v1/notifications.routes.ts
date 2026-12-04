@@ -1,10 +1,17 @@
-import { NotificationSchema, PaginatedResponseSchema } from "@reelvault/sdk/common";
+import {
+	NotificationSchema,
+	PaginatedResponseSchema,
+	PushDeviceListResponseSchema,
+	PushDeviceRegistrationSchema,
+	RegisterPushDeviceRequestSchema,
+} from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
 import { ClampedNumeric, commonModel, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { IdParams } from "@/api/schemas/route-params.schema";
 import { notificationsService } from "@/services/notifications/notifications.service";
+import { pushDevicesService } from "@/services/notifications/push-devices.service";
 
 const deletedCountResponse = t.Object({ deleted: t.Integer({ minimum: 0 }) });
 
@@ -69,4 +76,26 @@ export const notificationsRoutes = new Elysia({ prefix: "/notifications", tags: 
 		body: t.Object({ ids: t.Array(t.String({ minLength: 1, maxLength: 128 }), { minItems: 1, maxItems: 200 }) }),
 		response: { ...ROUTE_ERRORS.AUTH, 200: deletedCountResponse },
 		detail: { description: "Remove up to 200 notifications from the caller's list in one request." },
+	})
+	.post("/devices", async ({ body, user }) => await pushDevicesService.register(user?.id, body), {
+		body: RegisterPushDeviceRequestSchema,
+		response: {
+			...ROUTE_ERRORS.VALIDATED,
+			403: "error.response",
+			409: "error.response",
+			200: PushDeviceRegistrationSchema,
+		},
+		detail: {
+			description:
+				"Register this phone's Expo push token for the caller. A token already registered updates that device; a token registered by another account moves to the caller. The device receives profile-scoped notifications for the given profile, or account-level ones when no profile is given.",
+		},
+	})
+	.get("/devices", async ({ user }) => await pushDevicesService.list(user?.id), {
+		response: { ...ROUTE_ERRORS.AUTH, 200: PushDeviceListResponseSchema },
+		detail: { description: "The caller's registered push devices. Push tokens are never returned." },
+	})
+	.delete("/devices/:id", async ({ params, user }) => await pushDevicesService.unregister(user?.id, params.id), {
+		params: IdParams,
+		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
+		detail: { description: "Remove one of the caller's push devices so it stops receiving pushes." },
 	});

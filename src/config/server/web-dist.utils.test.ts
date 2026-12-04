@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { env } from "@/config/env.config";
 import { removeTree } from "@/utils/directory.utils";
-import { resolveWebVersion } from "./web-dist.utils";
+import { resolveWebApiContractVersion, resolveWebVersion } from "./web-dist.utils";
 
 const originalWebDist = env.APP_WEB_DIST;
 const temporaryDirectories: string[] = [];
@@ -30,4 +30,35 @@ test("reports the new web version after version.json is replaced with a differen
 	await utimes(versionFile, secondDate, secondDate);
 
 	expect(resolveWebVersion()).toBe("2.0.0");
+});
+
+async function serveVersionFile(payload: Record<string, unknown>): Promise<void> {
+	const directory = await mkdtemp(join(tmpdir(), "reelvault-web-contract-"));
+	temporaryDirectories.push(directory);
+	env.APP_WEB_DIST = directory;
+	await writeFile(join(directory, "version.json"), JSON.stringify(payload));
+}
+
+test("reports the API contract the build declares, which can differ from its release version", async () => {
+	await serveVersionFile({ version: "1.5.1", apiContractVersion: "1.5.0" });
+
+	expect(resolveWebApiContractVersion()).toBe("1.5.0");
+});
+
+test("reports the release version for a build that predates the declared contract", async () => {
+	await serveVersionFile({ version: "1.4.0" });
+
+	expect(resolveWebApiContractVersion()).toBe("1.4.0");
+});
+
+test("ignores a declared contract that is not a plain semantic version", async () => {
+	await serveVersionFile({ version: "1.4.0", apiContractVersion: "contract-two" });
+
+	expect(resolveWebApiContractVersion()).toBe("1.4.0");
+});
+
+test("reports no contract when no web UI is served", () => {
+	env.APP_WEB_DIST = join(tmpdir(), `reelvault-missing-web-dist-${crypto.randomUUID()}`);
+
+	expect(resolveWebApiContractVersion()).toBeNull();
 });

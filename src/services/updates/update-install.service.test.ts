@@ -29,6 +29,43 @@ afterAll(() => {
 	restoreModuleMocks();
 });
 
+describe("updateInstallService concurrent starts", () => {
+	test("refuses a second install that starts while the first is still checking for a release", async () => {
+		let openGate: () => void = () => undefined;
+		const gate = new Promise<void>((resolve) => {
+			openGate = resolve;
+		});
+		stubs.push(stubMethod(updateCheckService, "checkLatest", () => gate));
+		stubs.push(stubMethod(updateCheckService, "getState", () => ({ serverLatest: null, webLatest: release("0.2.0") })));
+		const service = new UpdateInstallService({
+			installType: "archive",
+			root: emptyInstallRoot(),
+			restartScheduler: { scheduleRestart: () => undefined },
+		});
+
+		const first = service.startInstall("web");
+		const second = service.startInstall("web");
+		openGate();
+		const [firstOutcome, secondOutcome] = await Promise.allSettled([first, second]);
+
+		expect(firstOutcome).toMatchObject({ status: "rejected", reason: { category: "validation", code: "update.up_to_date" } });
+		expect(secondOutcome).toMatchObject({ status: "rejected", reason: { category: "conflict", code: "update.install_already_running" } });
+	});
+
+	test("a start whose release check fails leaves the install free for the next start", async () => {
+		stubs.push(stubMethod(updateCheckService, "checkLatest", () => Promise.resolve()));
+		stubs.push(stubMethod(updateCheckService, "getState", () => ({ serverLatest: null, webLatest: release("0.2.0") })));
+		const service = new UpdateInstallService({
+			installType: "archive",
+			root: emptyInstallRoot(),
+			restartScheduler: { scheduleRestart: () => undefined },
+		});
+
+		await expect(service.startInstall("web")).rejects.toMatchObject({ category: "validation", code: "update.up_to_date" });
+		await expect(service.startInstall("web")).rejects.toMatchObject({ category: "validation", code: "update.up_to_date" });
+	});
+});
+
 describe("updateInstallService preflight", () => {
 	test("refuses to install on a non-archive install type", async () => {
 		for (const installType of ["docker", "dev"] as const) {

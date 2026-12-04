@@ -397,6 +397,60 @@ describe("notificationsService delivery policy", () => {
 	});
 });
 
+describe("notificationsService pending deliveries at shutdown", () => {
+	/** Queues one new episode for the digest window, so the next flush delivers it as a digest. */
+	async function queueDigestEpisode(id: string, showTitle: string): Promise<void> {
+		systemSettingsStore.setRuntimeValue("notifications.digestWindowMinutes", 60);
+		await insertMetadata(db.client(), { id, stableKey: id, title: showTitle, type: "tv_show", releaseDate: "2020-01-01" });
+		await insertWatchlist(db.client(), { profileId: "profile-1", metadataId: id });
+		await notificationsService.notifyNewEpisode({ metadataId: id, showTitle, seasonNumber: 1, episodeNumber: 1 });
+	}
+
+	test("delivers the digest still waiting for its window when shutdown flushes the pending deliveries", async () => {
+		await queueDigestEpisode("meta-shutdown", "Shutdown Show");
+		expect((await storedNotifications()).map((row) => row.type)).toEqual(["new_episode"]);
+
+		await notificationsService.flushPendingDeliveries();
+
+		const digests = (await storedNotifications()).filter((row) => row.type === "notification_digest");
+		expect(digests).toMatchObject([{ userId: "user-1", profileId: "profile-1", data: { code: "notification.digest", count: 1 } }]);
+	});
+
+	test("shutdown waits for a digest whose write is still in flight", async () => {
+		await queueDigestEpisode("meta-in-flight", "In Flight Show");
+		const create = notificationsRepository.create.bind(notificationsRepository);
+		// The write settles on a later macrotask: only a flush that waits for it finds the digest row.
+		stubs.push(
+			stubMethod(notificationsRepository, "create", async (input: Parameters<typeof create>[0]) => {
+				await Bun.sleep(10);
+
+				return await create(input);
+			}),
+		);
+
+		await notificationsService.flushPendingDeliveries();
+
+		const digests = (await storedNotifications()).filter((row) => row.type === "notification_digest");
+		expect(digests).toHaveLength(1);
+	});
+
+	test("logs a digest whose write fails and still completes the shutdown flush", async () => {
+		await queueDigestEpisode("meta-failed", "Failed Show");
+		const failure = new Error("notification table unavailable");
+		stubs.push(stubMethod(notificationsRepository, "create", () => Promise.reject(failure)));
+		const warnings: unknown[][] = [];
+		stubs.push(
+			stubMethod(notificationsService.logger, "warn", (...args: unknown[]) => {
+				warnings.push(args);
+			}),
+		);
+
+		await notificationsService.flushPendingDeliveries();
+
+		expect(warnings).toEqual([["Could not deliver a notification digest", { error: failure }]]);
+	});
+});
+
 describe("reportChannelFailureToAdministrators", () => {
 	test("logs a failed administrator report instead of rejecting, so the channel registry can run it detached", async () => {
 		stubs.push(stubMethod(notificationsService, "createForAdministrators", () => Promise.reject(new Error("users unavailable"))));

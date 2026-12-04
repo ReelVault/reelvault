@@ -388,31 +388,22 @@ still starts.
 **Where:** `START-HERE.md`, `docs/` (new page, no new top-level folder),
 `CHANGELOG.md` under the newest untagged heading in all affected repos.
 
-**Problem:** older installs were updated by hand, including one-off migrations. Two concrete symptoms
-appeared in this incident:
+**Problem:** older installs were updated by hand. One concrete symptom appeared in this incident:
 
-- The database journal contained `20261008002004_scan_findings_probe_failed_reason`, a one-off tag
-  from a build that generated its own migration; the official `20261008141731_1.2.2_release` later
-  shipped the same change. Because 1.3.9 had no compatibility guard and 1.4.0 added one, upgrade
-  started failing with `database.schema_newer`.
 - The served web files were still 1.3.9 while the server was 1.4.0, producing the blocking screen.
 
 **Proposed change:** document, as a recovery runbook (not an automatic code path):
 
-1. Stop the unit, copy the database, then remove only the known superseded journal row:
-   `DELETE FROM __drizzle_migrations WHERE name = '20261008002004_scan_findings_probe_failed_reason';`
-   Run `db:migrate` and start. Do **not** weaken `assertSchemaCompatible()` for arbitrary unknown
-   tags: that guard is what prevents a newer schema from being migrated over.
-2. If the page is blocked, use the Item 1 action; if that is impossible (e.g. an expired session),
+1. If the page is blocked, use the Item 1 action; if that is impossible (e.g. an expired session),
    the two API calls with the exact `confirmToken` from the preview are the documented fallback.
    Emphasise that the token is 2-minute, single-use, actor- and fingerprint-bound, and that preview
    and install must use the same session and the same `force` value.
-3. For manual installs, state that `server/` and `web/` must be swapped together and that
+2. For manual installs, state that `server/` and `web/` must be swapped together and that
    `web/version.json` is what the server reports as the installed web version.
 
-**Acceptance:** the runbook is reviewed against the two incidents above and contains the exact SQL,
-endpoints, and request bodies that resolved them. No code change is made to the migration guard as
-part of this item.
+**Acceptance:** the runbook is reviewed against the incident above and contains the exact endpoints
+and request bodies that resolved it. No code change is made to the migration guard as part of this
+item.
 
 ### Order and Definition of Done
 

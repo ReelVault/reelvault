@@ -27,20 +27,35 @@ function componentNames(component: UpdateComponent): readonly string[] {
  * safe while the server is running. `data/` and `settings.env` are never
  * touched.
  */
-export function swapIntoPlace(root: string, stagedDir: string, component: UpdateComponent, replacedVersion: string): void {
+export function swapIntoPlace(
+	root: string,
+	stagedDir: string,
+	component: UpdateComponent,
+	replacedVersion: string,
+	rename: (oldPath: string, newPath: string) => void = renameSync,
+): void {
 	const previous = join(root, PREVIOUS_DIR);
 	mkdirSync(previous, { recursive: true });
 
-	for (const name of componentNames(component)) {
-		const source = join(root, name);
-		if (!existsSync(source)) continue;
-		if (name === "bin" && !existsSync(join(stagedDir, name))) continue;
+	const movedAside: string[] = [];
+	try {
+		for (const name of componentNames(component)) {
+			const source = join(root, name);
+			if (!existsSync(source)) continue;
+			if (name === "bin" && !existsSync(join(stagedDir, name))) continue;
 
-		// A new update supersedes the previous rollback point: clear the destination
-		// first, otherwise POSIX rename fails with ENOTEMPTY once `.previous/<name>`
-		// exists from an earlier update (the Windows swap script clears it wholesale).
-		removeTreeSync(join(previous, name));
-		renameSync(source, join(previous, name));
+			// A new update supersedes the previous rollback point: clear the destination
+			// first, otherwise POSIX rename fails with ENOTEMPTY once `.previous/<name>`
+			// exists from an earlier update (the Windows swap script clears it wholesale).
+			removeTreeSync(join(previous, name));
+			rename(source, join(previous, name));
+			movedAside.push(name);
+		}
+	} catch (error) {
+		// A live file that could not be moved aside leaves the others already moved: put them back.
+		for (const name of movedAside) renameSync(join(previous, name), join(root, name));
+
+		throw error;
 	}
 	writeFileSync(join(previous, componentMarkerName(component)), replacedVersion);
 
@@ -49,7 +64,7 @@ export function swapIntoPlace(root: string, stagedDir: string, component: Update
 		for (const name of componentNames(component)) {
 			const source = join(stagedDir, name);
 			if (!existsSync(source)) continue;
-			renameSync(source, join(root, name));
+			rename(source, join(root, name));
 			moved.push(name);
 		}
 	} catch (error) {

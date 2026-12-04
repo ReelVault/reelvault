@@ -1,44 +1,22 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { getOrSetSession, invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
-import { realtimeService } from "@/modules/realtime/realtime.service";
-import { insertSessions, insertUsers, selectSessions } from "../../../tests/helpers/rows.fixture";
+import { pushDeviceSeed } from "../../../tests/helpers/push-devices.fixture";
+import { connectSocketDouble, unregisterSocketDoubles } from "../../../tests/helpers/realtime-socket.helper";
+import { insertPushDevices, insertSessions, insertUsers, selectPushDevices, selectSessions } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { revokeUserSession, revokeUserSessions } from "./session-revocation.service";
+import {
+	endSessionsAfterPasswordChange,
+	revokeOtherUserSessions,
+	revokeUserSession,
+	revokeUserSessions,
+} from "./session-revocation.service";
 
 const db = useTestDatabase();
-const connectionIds: string[] = [];
 
 afterEach(() => {
-	for (const connectionId of connectionIds.splice(0)) realtimeService.unregister(connectionId);
+	unregisterSocketDoubles();
 	invalidateSessionCache();
 });
-
-/** Registers a real socket double and returns the frames a client would receive. */
-function connect(connectionId: string, userId: string, sessionId: string): string[] {
-	const messages: string[] = [];
-	realtimeService.register({
-		connectionId,
-		userId,
-		sessionId,
-		socket: {
-			send(message) {
-				messages.push(message);
-
-				return 1;
-			},
-			close() {
-				return undefined;
-			},
-		},
-	});
-	connectionIds.push(connectionId);
-
-	return messages;
-}
-
-function eventTypes(messages: string[]): string[] {
-	return messages.map((message) => JSON.parse(message).type);
-}
 
 async function seedUsers(): Promise<void> {
 	await insertUsers(db.client(), [
@@ -86,15 +64,90 @@ describe("session revocation", () => {
 	});
 });
 
+describe("push devices of ended sessions", () => {
+	test("ending every session of a user removes that user's push devices and keeps other accounts' devices", async () => {
+		await seedUsers();
+		await insertSessions(db.client(), { id: "s-1", userId: "user-1", token: "token-1", expiresAt: new Date(Date.now() + 60_000) });
+		await insertPushDevices(db.client(), [
+			pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"),
+			pushDeviceSeed("device-2a", "user-2", "ExponentPushToken[device-2a]"),
+		]);
+
+		await revokeUserSessions(["user-1"]);
+
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-2a"]);
+	});
+
+	test("ending one session of a user removes that user's push devices", async () => {
+		await seedUsers();
+		await insertSessions(db.client(), { id: "s-1", userId: "user-1", token: "token-1", expiresAt: new Date(Date.now() + 60_000) });
+		await insertPushDevices(db.client(), [
+			pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"),
+			pushDeviceSeed("device-2a", "user-2", "ExponentPushToken[device-2a]"),
+		]);
+
+		expect(await revokeUserSession("user-1", "s-1")).toBe(true);
+
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-2a"]);
+	});
+
+	test("ending a session that belongs to another user keeps the user's push devices", async () => {
+		await seedUsers();
+		await insertSessions(db.client(), { id: "s-2", userId: "user-2", token: "token-2", expiresAt: new Date(Date.now() + 60_000) });
+		await insertPushDevices(db.client(), pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"));
+
+		expect(await revokeUserSession("user-1", "s-2")).toBe(false);
+
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-1a"]);
+	});
+});
+
+describe("ending the other sessions of a user", () => {
+	test("keeps the caller's session, ends the others and removes every push device of the user", async () => {
+		await seedUsers();
+		await insertSessions(db.client(), [
+			{ id: "s-1", userId: "user-1", token: "token-1", expiresAt: new Date(Date.now() + 60_000) },
+			{ id: "s-2", userId: "user-1", token: "token-2", expiresAt: new Date(Date.now() + 60_000) },
+			{ id: "s-3", userId: "user-2", token: "token-3", expiresAt: new Date(Date.now() + 60_000) },
+		]);
+		await insertPushDevices(db.client(), [
+			pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"),
+			pushDeviceSeed("device-2a", "user-2", "ExponentPushToken[device-2a]"),
+		]);
+
+		await revokeOtherUserSessions({ userId: "user-1", currentSessionId: "s-1" });
+
+		expect((await selectSessions(db.client())).map((row) => row.id).toSorted()).toEqual(["s-1", "s-3"]);
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-2a"]);
+	});
+
+	test("tells the other sessions' sockets they were revoked and leaves the caller's socket open", async () => {
+		await seedUsers();
+		await insertSessions(db.client(), [
+			{ id: "s-1", userId: "user-1", token: "token-1", expiresAt: new Date(Date.now() + 60_000) },
+			{ id: "s-2", userId: "user-1", token: "token-2", expiresAt: new Date(Date.now() + 60_000) },
+		]);
+		const caller = connectSocketDouble("conn-caller", "user-1", "s-1");
+		const otherPhone = connectSocketDouble("conn-phone", "user-1", "s-2");
+
+		await revokeOtherUserSessions({ userId: "user-1", currentSessionId: "s-1" });
+
+		expect(otherPhone.eventTypes).toEqual(["auth:session:revoked"]);
+		expect(otherPhone.closed).toBe(true);
+		expect(caller.eventTypes).toEqual([]);
+		expect(caller.closed).toBe(false);
+	});
+});
+
 describe("revocation notifications", () => {
 	test("ending one session sends the revoked event to that session's socket", async () => {
 		await seedUsers();
 		await insertSessions(db.client(), { id: "s-1", userId: "user-1", token: "token-1", expiresAt: new Date(Date.now() + 60_000) });
-		const messages = connect("conn-1", "user-1", "s-1");
+		const socket = connectSocketDouble("conn-1", "user-1", "s-1");
 
 		await revokeUserSession("user-1", "s-1");
 
-		expect(eventTypes(messages)).toEqual(["auth:session:revoked"]);
+		expect(socket.eventTypes).toEqual(["auth:session:revoked"]);
 	});
 
 	test("ending every session of a user notifies that user's sockets and no others", async () => {
@@ -103,14 +156,46 @@ describe("revocation notifications", () => {
 			{ id: "s-1", userId: "user-1", token: "token-1", expiresAt: new Date(Date.now() + 60_000) },
 			{ id: "s-2", userId: "user-1", token: "token-2", expiresAt: new Date(Date.now() + 60_000) },
 		]);
-		const first = connect("conn-1", "user-1", "s-1");
-		const second = connect("conn-2", "user-1", "s-2");
-		const stranger = connect("conn-3", "user-2", "s-3");
+		const first = connectSocketDouble("conn-1", "user-1", "s-1");
+		const second = connectSocketDouble("conn-2", "user-1", "s-2");
+		const stranger = connectSocketDouble("conn-3", "user-2", "s-3");
 
 		await revokeUserSessions(["user-1"]);
 
-		expect(eventTypes(first)).toEqual(["auth:session:revoked"]);
-		expect(eventTypes(second)).toEqual(["auth:session:revoked"]);
-		expect(stranger).toEqual([]);
+		expect(first.eventTypes).toEqual(["auth:session:revoked"]);
+		expect(second.eventTypes).toEqual(["auth:session:revoked"]);
+		expect(stranger.eventTypes).toEqual([]);
+	});
+});
+
+describe("ending the sessions of a password change", () => {
+	test("revokes the other sessions' sockets and leaves the caller's and other accounts' sockets open", async () => {
+		const caller = connectSocketDouble("conn-caller", "user-1", "s-1");
+		const otherPhone = connectSocketDouble("conn-phone", "user-1", "s-2");
+		const stranger = connectSocketDouble("conn-stranger", "user-2", "s-3");
+
+		await endSessionsAfterPasswordChange({ userId: "user-1", currentSessionId: "s-1", endedSessionIds: ["s-1", "s-2"] });
+
+		expect(otherPhone.eventTypes).toEqual(["auth:session:revoked"]);
+		expect(otherPhone.closed).toBe(true);
+		expect(caller.eventTypes).toEqual([]);
+		expect(caller.closed).toBe(false);
+		expect(stranger.eventTypes).toEqual([]);
+		expect(stranger.closed).toBe(false);
+	});
+
+	test("drops the cached sign-in of the ended sessions", async () => {
+		let reads = 0;
+		const readSession = () => {
+			reads += 1;
+
+			return Promise.resolve(null);
+		};
+		await getOrSetSession("token-2", readSession);
+
+		await endSessionsAfterPasswordChange({ userId: "user-1", currentSessionId: "s-1", endedSessionIds: ["s-2"] });
+		await getOrSetSession("token-2", readSession);
+
+		expect(reads).toBe(2);
 	});
 });

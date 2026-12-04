@@ -1,0 +1,44 @@
+import { playlistService } from "@/modules/streaming/playlist/playlist.service";
+import { segmentService } from "@/modules/streaming/segments/segment.service";
+import { byteRangeResponse } from "@/utils/http-range.utils";
+
+/**
+ * Serves the HLS manifest of a live session. The owner route and the cast route share this, so both answer with the same headers.
+ */
+export async function serveSessionPlaylist(sessionId: string, request: Request, set: { headers: Record<string, unknown> }): Promise<Blob> {
+	set.headers["Content-Type"] = "application/x-mpegURL";
+	set.headers["Cache-Control"] = "no-store";
+
+	return await playlistService.get(sessionId, request.signal);
+}
+
+/**
+ * Serves one HLS segment of a live session: the requested byte range when the client asks for one, otherwise the whole segment.
+ * The owner route and the cast route share this, so both answer with the same headers.
+ */
+export async function serveSessionSegment(
+	sessionId: string,
+	segment: string,
+	request: Request,
+	set: { headers: Record<string, unknown> },
+): Promise<Blob | Response> {
+	// The playlist (no-store) cache-busts every segment URI with the current
+	// generation, so bytes are immutable per URL even though a seek rewrites
+	// the same filenames. A stale URL from an older generation is never reissued.
+	const contentType = segment === "init.mp4" ? "video/mp4" : "video/iso.segment";
+	const baseHeaders: Record<string, string> = {
+		"Content-Type": contentType,
+		"Cache-Control": "private, max-age=3600, immutable",
+		"Accept-Ranges": "bytes",
+	};
+
+	// Aborted clients must release the server-side segment wait (and never
+	// trigger a fast seek) instead of holding it for the full timeout.
+	const blob = await segmentService.get(sessionId, segment, request.signal);
+	const ranged = byteRangeResponse(blob, request.headers.get("range"), baseHeaders);
+	if (ranged) return ranged;
+
+	for (const [key, value] of Object.entries(baseHeaders)) set.headers[key] = value;
+
+	return blob;
+}

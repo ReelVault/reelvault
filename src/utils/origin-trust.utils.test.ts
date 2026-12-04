@@ -5,6 +5,7 @@ import {
 	isLocalNetworkHost,
 	isOriginAllowed,
 	isUsableOriginEntry,
+	resolvePublicOrigin,
 	wildcardPatternToRegex,
 } from "./origin-trust.utils";
 
@@ -232,5 +233,19 @@ describe("origin trust decisions", () => {
 		expect(patterns).toContain("tauri://localhost");
 		expect(patterns).toContain("capacitor://localhost");
 		expect(patterns).toContain("https://app.example.com");
+	});
+});
+
+describe("resolvePublicOrigin", () => {
+	it("uses the configured public origin even when the request arrived on another host", () => {
+		const request = new Request("http://192.168.1.20:3000/v1/quick-connect/initiate");
+
+		expect(resolvePublicOrigin(request, "https://reelvault.example")).toBe("https://reelvault.example");
+	});
+
+	it("falls back to the origin the request arrived on when no public URL is configured", () => {
+		const request = new Request("http://192.168.1.20:3000/v1/quick-connect/initiate");
+
+		expect(resolvePublicOrigin(request, null)).toBe("http://192.168.1.20:3000");
 	});
 });

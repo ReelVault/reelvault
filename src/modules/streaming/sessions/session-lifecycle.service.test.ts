@@ -246,14 +246,14 @@ describe("session lifecycle service", () => {
 		expect(calls.discarded).toEqual(calls.releasedReservations);
 	});
 
-	test("rejects with a stable 429 code when the concurrent session limit is reached", async () => {
+	test("rejects with a stable 409 conflict when the concurrent session limit is reached", async () => {
 		await seedViewer();
 		const mediaFileId = await seedMovieFile();
 		const { service, calls } = createService({ reserveFails: true });
 
 		await expect(service.createPlaybackSession({ mediaFileId }, "profile-1", "idem-3")).rejects.toMatchObject({
 			code: "stream.limit_reached",
-			category: "too_many_requests",
+			category: "conflict",
 			params: { scope: "server", limit: 2 },
 		});
 
@@ -267,7 +267,7 @@ describe("session lifecycle service", () => {
 
 		await expect(service.createPlaybackSession({ mediaFileId, videoCodecs: ["vp9"] }, "profile-1", "idem-transcode")).rejects.toMatchObject(
 			{
-				category: "too_many_requests",
+				category: "conflict",
 				code: "stream.transcode_limit_reached",
 			},
 		);

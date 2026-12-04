@@ -11,7 +11,7 @@ import { type UpdateCheckState, updateCheckService } from "../update-check.servi
 import { PREVIOUS_DIR } from "../update-environment.utils";
 import { updateHistoryService } from "../update-history.service";
 import { UpdateInstallService } from "../update-install.service";
-import { releaseAssetName } from "../update-release.utils";
+import { releaseAssetName, webAssetName } from "../update-release.utils";
 import type { RestartScheduler } from "./shared.types";
 import type { UpdateActionPlan } from "./update-preview.service";
 
@@ -150,5 +150,166 @@ describe("update rollback preview", () => {
 		expect(service.getJob()).toBeNull();
 		expect(await historyRows()).toEqual([]);
 		expect(restart.calls).toEqual([]);
+	});
+});
+
+function webRelease(version = NEW_VERSION, minServerVersion: string | null = null, size = 1024): AdminUpdateRelease {
+	return {
+		version,
+		name: `ReelVault Web ${version}`,
+		url: "",
+		publishedAt: null,
+		notes: null,
+		minServerVersion,
+		assets: [{ name: webAssetName(version), url: "http://127.0.0.1:1/web-archive", size }],
+	};
+}
+
+function stubReleases(serverLatest: AdminUpdateRelease | null, webLatest: AdminUpdateRelease | null): void {
+	const state: UpdateCheckState = {
+		serverLatest,
+		webLatest,
+		serverUpdateAvailable: true,
+		webRequiresServerUpdate: false,
+		webUpdateAvailable: true,
+		lastCheckedAt: null,
+		serverLastError: null,
+		webLastError: null,
+	};
+	stubs.push(
+		stubMethod(updateCheckService, "checkLatest", () => Promise.resolve()),
+		stubMethod(updateCheckService, "getState", () => state),
+	);
+}
+
+/** An install root whose web UI is installed at `version`, so the web release is measured against it. */
+function rootWithInstalledWeb(version: string): string {
+	const root = emptyRoot();
+	mkdirSync(join(root, "web"), { recursive: true });
+	writeFileSync(join(root, "web", "version.json"), JSON.stringify({ version }));
+
+	return root;
+}
+
+function serviceFor(root: string, restart = scheduler(), activeStreams = 0): UpdateInstallService {
+	return new UpdateInstallService({ root, installType: "archive", restartScheduler: restart, countActiveStreams: () => activeStreams });
+}
+
+describe("combined update install preview", () => {
+	test("describes both components and their shared contract, and leaves no job or restart behind", async () => {
+		stubReleases(release(), webRelease());
+		const restart = scheduler();
+		const service = serviceFor(rootWithInstalledWeb("0.9.0"), restart);
+
+		const { plan, fingerprint } = await service.previewInstallAll();
+
+		const expectedPlan = {
+			components: {
+				server: { fromVersion: SERVER_VERSION, toVersion: NEW_VERSION },
+				web: { fromVersion: "0.9.0", toVersion: NEW_VERSION },
+			},
+			apiContractVersion: NEW_VERSION,
+			activeStreams: 0,
+			force: false,
+		};
+		expect(plan).toEqual(expectedPlan);
+		expect(fingerprint).toBe(
+			JSON.stringify({
+				plan: expectedPlan,
+				archives: {
+					server: { name: assetName, size: 2048, checksum: null },
+					web: { name: webAssetName(NEW_VERSION), size: 1024, checksum: null },
+				},
+			}),
+		);
+		expect(service.getJob()).toBeNull();
+		expect(restart.calls).toEqual([]);
+	});
+
+	test("refuses a pair of releases that speak different API contracts", async () => {
+		stubReleases(release(), webRelease("99.0.1"));
+		const service = serviceFor(rootWithInstalledWeb("0.9.0"));
+
+		await expect(service.previewInstallAll()).rejects.toMatchObject({
+			category: "validation",
+			code: "update.contract_mismatch",
+			params: { serverContract: NEW_VERSION, webContract: "99.0.1" },
+		});
+	});
+});
+
+describe("combined update install preview refusals", () => {
+	test("accepts a web release whose minimum server is the release being installed, though the running server is older", async () => {
+		stubReleases(release(), webRelease(NEW_VERSION, NEW_VERSION));
+		const service = serviceFor(rootWithInstalledWeb("0.9.0"));
+
+		const { plan } = await service.previewInstallAll();
+
+		expect(plan.components.web).toEqual({ fromVersion: "0.9.0", toVersion: NEW_VERSION });
+	});
+
+	test("refuses a web release that needs a server newer than the release being installed", async () => {
+		stubReleases(release(), webRelease(NEW_VERSION, "99.1.0"));
+		const service = serviceFor(rootWithInstalledWeb("0.9.0"));
+
+		await expect(service.previewInstallAll()).rejects.toMatchObject({
+			category: "validation",
+			code: "update.server_too_old",
+		});
+	});
+
+	test("refuses a combined install when the web UI is already at the release", async () => {
+		stubReleases(release(), webRelease());
+		const service = serviceFor(rootWithInstalledWeb(NEW_VERSION));
+
+		await expect(service.previewInstallAll()).rejects.toMatchObject({ category: "validation", code: "update.up_to_date" });
+	});
+
+	test("refuses a combined install whose web archive is missing", async () => {
+		stubReleases(release(), { ...webRelease(), assets: [] });
+		const service = serviceFor(rootWithInstalledWeb("0.9.0"));
+
+		await expect(service.previewInstallAll()).rejects.toMatchObject({
+			category: "validation",
+			code: "update.asset_missing",
+			params: { version: NEW_VERSION, assetName: webAssetName(NEW_VERSION) },
+		});
+	});
+
+	test("refuses a combined install when the web release is not in the check", async () => {
+		stubReleases(release(), null);
+		const service = serviceFor(rootWithInstalledWeb("0.9.0"));
+
+		await expect(service.previewInstallAll()).rejects.toMatchObject({ category: "validation", code: "update.no_release_info" });
+	});
+
+	test("refuses a combined install that a stream restart would interrupt, and describes it once forced", async () => {
+		stubReleases(release(), webRelease());
+		const blocked = serviceFor(rootWithInstalledWeb("0.9.0"), scheduler(), 2);
+
+		await expect(blocked.previewInstallAll()).rejects.toMatchObject({
+			code: "update.blocked_active_streams",
+			params: { activeStreams: 2 },
+		});
+
+		const { plan } = await serviceFor(rootWithInstalledWeb("0.9.0"), scheduler(), 2).previewInstallAll(true);
+
+		expect(plan).toMatchObject({ activeStreams: 2, force: true });
+	});
+
+	test("refuses a combined install when the disk cannot hold the sum of both archives", async () => {
+		const hugeArchive = 1_000_000_000_000_000;
+		stubReleases(
+			{ ...release(), assets: [{ name: assetName, url: "http://127.0.0.1:1/archive", size: hugeArchive }] },
+			webRelease(NEW_VERSION, null, hugeArchive),
+		);
+		const service = serviceFor(rootWithInstalledWeb("0.9.0"));
+
+		// Five times the summed archive sizes: the headroom factor applied to both archives together.
+		await expect(service.previewInstallAll()).rejects.toMatchObject({
+			category: "validation",
+			code: "update.insufficient_disk_space",
+			params: { requiredBytes: 10_000_000_000_000_000 },
+		});
 	});
 });

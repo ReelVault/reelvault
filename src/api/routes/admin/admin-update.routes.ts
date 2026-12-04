@@ -1,6 +1,10 @@
 import {
 	AdminUpdateCancelResponseSchema,
 	AdminUpdateHistoryPageSchema,
+	AdminUpdateInstallAllPreviewRequestSchema,
+	AdminUpdateInstallAllPreviewResponseSchema,
+	AdminUpdateInstallAllRequestSchema,
+	AdminUpdateInstallAllResponseSchema,
 	AdminUpdateInstallResponseSchema,
 	AdminUpdateStatusSchema,
 	MaintenancePreviewResponseSchema,
@@ -76,10 +80,50 @@ async function confirmedAction(input: ConfirmedActionInput) {
 	return updateInstallService.startRollback(target, actorUserId || null, { force, operationId });
 }
 
+/** The combined token's fingerprint covers both components' plans, so it confirms the whole install or none of it. */
+async function previewInstallAllAction(force: boolean, actorUserId: string) {
+	const preview = await updateInstallService.previewInstallAll(force);
+
+	return issueConfirmation({ action: "update-install-all", actorUserId, fingerprint: preview.fingerprint, plan: preview.plan });
+}
+
+interface ConfirmedInstallAllInput {
+	force: boolean | undefined;
+	token: string | undefined;
+	actorUserId: string;
+	context: AdminAuditContext;
+}
+
+/** Verifies the combined token, consumes it and audits both components before the install starts. */
+async function confirmedInstallAll(input: ConfirmedInstallAllInput) {
+	const { force, token, actorUserId, context } = input;
+	const preview = await updateInstallService.previewInstallAll(force === true);
+	const verification = { token, action: "update-install-all" as const, actorUserId, fingerprint: preview.fingerprint };
+	verifyConfirmation(verification);
+	const operationId = consumeConfirmation(verification);
+	const { components } = preview.plan;
+
+	recordAuditSafe(
+		{
+			action: "update",
+			resourceType: "update_install_all",
+			resourceId: "server+web",
+			before: { server: components.server.fromVersion, web: components.web.fromVersion },
+			after: { server: components.server.toVersion, web: components.web.toVersion, force: force === true, operationId },
+			context,
+		},
+		updateRoutesLogger,
+	);
+
+	return await updateInstallService.startInstallAll(actorUserId || null, { force, operationId });
+}
+
 export const adminUpdateRoutes = adminShell({ prefix: "/update" })
 	.model({
 		"admin.updateStatus": AdminUpdateStatusSchema,
 		"admin.updateInstall": AdminUpdateInstallResponseSchema,
+		"admin.updateInstallAllPreview": AdminUpdateInstallAllPreviewResponseSchema,
+		"admin.updateInstallAll": AdminUpdateInstallAllResponseSchema,
 		"admin.updateCancel": AdminUpdateCancelResponseSchema,
 		"admin.updateHistory": AdminUpdateHistoryPageSchema,
 		"admin.maintenancePreview": MaintenancePreviewResponseSchema,
@@ -133,6 +177,29 @@ export const adminUpdateRoutes = adminShell({ prefix: "/update" })
 			detail: {
 				description:
 					"Download, verify (SHA256) and install the latest release of the chosen component, then restart (server only — the web UI is live immediately). Only for archive installs — container installs (Docker or Podman) are updated by pulling a new image. Requires the token from `/admin/update/install/preview`; a missing, expired or state-changed token is refused with `maintenance.*`. A server install is refused with `update.blocked_active_streams` while streams play, unless `force` is set.",
+			},
+		},
+	)
+	.post("/install-all/preview", async ({ body, user }) => await previewInstallAllAction(body.force === true, user?.id ?? ""), {
+		rateLimit: routeLimit("admin-update-install-all-preview", 10, ADMIN_MAINTENANCE_WINDOW_MS),
+		body: AdminUpdateInstallAllPreviewRequestSchema,
+		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: "admin.updateInstallAllPreview" },
+		detail: {
+			description:
+				"Validate a combined install of the server and the web UI and describe it without starting a job or writing history: both components' versions, the API contract the pair will speak, active streams and whether force is set. Both archives must download and verify, and both releases must speak one API contract. The returned token confirms this exact state; it expires after two minutes.",
+		},
+	})
+	.post(
+		"/install-all",
+		async ({ body, user, actor }) =>
+			await confirmedInstallAll({ force: body.force, token: body.confirmToken, actorUserId: user?.id ?? "", context: actor }),
+		{
+			rateLimit: routeLimit("admin-update-install-all", 10, ADMIN_MAINTENANCE_WINDOW_MS),
+			body: AdminUpdateInstallAllRequestSchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 409: "error.response", 200: "admin.updateInstallAll" },
+			detail: {
+				description:
+					"Install the server and the web UI together. Both archives are verified before the first file is replaced, the web UI goes live, the server restarts once, and one history run records both versions. Requires the token from `/admin/update/install-all/preview`; a missing, expired or state-changed token is refused with `maintenance.*`, and releases whose API contracts differ are refused with `update.contract_mismatch`. A server restart is refused with `update.blocked_active_streams` while streams play, unless `force` is set.",
 			},
 		},
 	)

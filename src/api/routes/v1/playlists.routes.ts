@@ -1,0 +1,95 @@
+import {
+	AddPlaylistItemRequestSchema,
+	CreatePlaylistRequestSchema,
+	MAX_PLAYLIST_ITEMS,
+	MAX_PLAYLISTS_PER_PROFILE,
+	PlaylistItemSchema,
+	PlaylistItemsResponseSchema,
+	PlaylistPageSchema,
+	PlaylistSchema,
+	RenamePlaylistRequestSchema,
+	ReorderPlaylistItemsRequestSchema,
+} from "@reelvault/sdk/common";
+import { Elysia } from "elysia";
+import { authMiddleware } from "@/api/middleware/auth.middleware";
+import { commonModel, PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { idParams } from "@/api/schemas/route-params.schema";
+import { requireProfileId } from "@/api/utils/access-context.utils";
+import { DEFAULT_ITEM_PAGE_LIMIT, playlistItemsService } from "@/services/playlists/playlist-items.service";
+import { playlistsService } from "@/services/playlists/playlists.service";
+
+export const playlistsRoutes = new Elysia({ prefix: "/playlists", tags: ["Playlists"] })
+	.use(commonModel)
+	.use(authMiddleware)
+	.guard({ auth: true, profileRequired: true })
+	.get("/", async ({ query, profile }) => await playlistsService.list(requireProfileId(profile), query), {
+		query: PaginationQuerySchema({ maxLimit: MAX_PLAYLISTS_PER_PROFILE, defaultLimit: MAX_PLAYLISTS_PER_PROFILE }),
+		response: { ...ROUTE_ERRORS.AUTH, 200: PlaylistPageSchema },
+		detail: {
+			description: "One page of the active profile's playlists, oldest first. Each playlist counts its items, hidden ones included.",
+		},
+	})
+	.post("/", async ({ body, profile }) => await playlistsService.create(requireProfileId(profile), body), {
+		body: CreatePlaylistRequestSchema,
+		response: { ...ROUTE_ERRORS.VALIDATED, 409: "error.response", 200: PlaylistSchema },
+		detail: { description: `Create a playlist for the active profile. A profile may own at most ${MAX_PLAYLISTS_PER_PROFILE} playlists.` },
+	})
+	.patch(
+		"/:playlistId",
+		async ({ params, body, profile }) => await playlistsService.rename(requireProfileId(profile), params.playlistId, body),
+		{
+			params: idParams("playlistId"),
+			body: RenamePlaylistRequestSchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: PlaylistSchema },
+			detail: { description: "Rename one of the active profile's playlists." },
+		},
+	)
+	.delete("/:playlistId", async ({ params, profile }) => await playlistsService.remove(requireProfileId(profile), params.playlistId), {
+		params: idParams("playlistId"),
+		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
+		detail: { description: "Delete one of the active profile's playlists. The titles it referred to stay in the library." },
+	})
+	.get(
+		"/:playlistId/items",
+		async ({ params, query, profile }) => await playlistItemsService.list(requireProfileId(profile), params.playlistId, query),
+		{
+			params: idParams("playlistId"),
+			query: PaginationQuerySchema({ maxLimit: MAX_PLAYLIST_ITEMS, defaultLimit: DEFAULT_ITEM_PAGE_LIMIT }),
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: PlaylistItemsResponseSchema },
+			detail: {
+				description:
+					"One page of a playlist's items in playlist order. hiddenCount is how many items the profile's rating ceiling keeps out of the list.",
+			},
+		},
+	)
+	.post(
+		"/:playlistId/items",
+		async ({ params, body, profile }) => await playlistItemsService.add(requireProfileId(profile), params.playlistId, body),
+		{
+			params: idParams("playlistId"),
+			body: AddPlaylistItemRequestSchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 409: "error.response", 200: PlaylistItemSchema },
+			detail: { description: `Add a movie or episode to a playlist. A playlist holds at most ${MAX_PLAYLIST_ITEMS} items.` },
+		},
+	)
+	.delete(
+		"/:playlistId/items/:itemId",
+		async ({ params, profile }) => await playlistItemsService.remove(requireProfileId(profile), params.playlistId, params.itemId),
+		{
+			params: idParams("playlistId", "itemId"),
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
+			detail: { description: "Remove one item from a playlist. The title it referred to stays in the library." },
+		},
+	)
+	.put(
+		"/:playlistId/items/order",
+		async ({ params, body, profile }) => await playlistItemsService.reorder(requireProfileId(profile), params.playlistId, body),
+		{
+			params: idParams("playlistId"),
+			body: ReorderPlaylistItemsRequestSchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "success.response" },
+			detail: {
+				description: "Save the new order of a playlist's items. Name every visible item once; hidden items keep their positions.",
+			},
+		},
+	);

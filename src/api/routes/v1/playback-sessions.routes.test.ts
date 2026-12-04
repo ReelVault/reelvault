@@ -1,41 +1,82 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { verifyCastLink } from "@/modules/streaming/cast/cast-token.utils";
 import { segmentService } from "@/modules/streaming/segments/segment.service";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { mediaChaptersRepository } from "@/repositories/media-chapters.repository";
-import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
-import { profilesRepository } from "@/repositories/profiles.repository";
 import { subtitleDelayService } from "@/services/playback/subtitle-delay.service";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertMediaMarkers } from "../../../../tests/helpers/rows.fixture";
+import { useStreamRouteFixtures } from "../../../../tests/helpers/stream-route.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 
 const { playbackSessionsRoutes } = await import("./playback-sessions.routes");
 const app = new Elysia().use(domainErrorsMiddleware).use(playbackSessionsRoutes);
+const CAST_LINK_IN_PLAYLIST_URL = /\/cast\/([^/]+)\/playlist$/;
 const { client } = useTestDatabase();
+const { stubs, unregisterPolicies } = useStreamRouteFixtures(client);
 
-const stubs: MethodStub[] = [];
-const unregisterPolicies: Array<() => void> = [];
+/** A cast-url request from `profile-1`, the profile the owner plays through. */
+function requestCastUrl(): Promise<Response> {
+	return app.handle(
+		new Request("http://localhost/playback-sessions/session-1/cast-url", {
+			method: "POST",
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+}
 
-beforeEach(async () => {
-	profilesRepository.invalidateCached("profile-1");
-	await client().insert(schema.users).values({ id: "user-1", name: "User", email: "user@example.com", emailVerified: true });
-	await client().insert(schema.profiles).values({ id: "profile-1", userId: "user-1", name: "Ada" });
-	// The preference cache is process-wide; a fresh test database must not replay another test's delays.
-	await profilePreferencesRepository.reset({ profileId: "profile-1" });
+/** Session-1 as the lifecycle service reports it: live, on `media-file-1`, owned by `profileId`. */
+function sessionOwnedBy(profileId: string): MethodStub {
+	return stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId }));
+}
+
+test("mints a cast URL that a cast receiver can open for the owned session", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	systemSettingsStore.setRuntimeValue("cast.enabled", true);
+	stubs.push(sessionOwnedBy("profile-1"));
+
+	const response = await requestCastUrl();
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("Cache-Control")).toBe("no-store");
+	const body = (await response.json()) as { url: string; expiresAt: string };
+	const link = CAST_LINK_IN_PLAYLIST_URL.exec(body.url)?.[1] ?? "";
+	// The origin is the configured public URL when one is set, so the test pins the path only.
+	expect(new URL(body.url).pathname).toBe(`/v1/playback-sessions/session-1/cast/${link}/playlist`);
+	const expiresAt = Date.parse(body.expiresAt);
+	// Four hours, measured in whole minutes so the time the request took does not move the figure.
+	expect(Math.round((expiresAt - Date.now()) / 60_000)).toBe(240);
+	expect(verifyCastLink(link, Date.now())).toEqual({
+		status: "valid",
+		claims: { sessionId: "session-1", mediaFileId: "media-file-1", userId: "user-1", expiresAt },
+	});
 });
 
-afterEach(() => {
-	for (const stub of stubs.splice(0)) stub.restore();
-	for (const unregister of unregisterPolicies.splice(0)) unregister();
-	profilesRepository.invalidateCached("profile-1");
-	systemSettingsStore.clearRuntimeValues();
+test("refuses a cast URL while casting is switched off", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubs.push(sessionOwnedBy("profile-1"));
+
+	const response = await requestCastUrl();
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "cast.disabled" });
+});
+
+test("refuses a cast URL for a session another profile owns", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	systemSettingsStore.setRuntimeValue("cast.enabled", true);
+	stubs.push(sessionOwnedBy("profile-2"));
+
+	const response = await requestCastUrl();
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "stream.session_not_owned" });
 });
 
 test("playlist is refused when the stream-access policy denies the session's media", async () => {

@@ -3,6 +3,7 @@ import Elysia from "elysia";
 import { isOriginAllowed } from "@/utils/origin-trust.utils";
 import { clientIpMiddleware } from "./middleware/client-ip.middleware";
 import { compressionMiddleware } from "./middleware/compression.middleware";
+import { cookieSchemeMiddleware } from "./middleware/cookie-scheme.middleware";
 import { domainErrorsMiddleware } from "./middleware/domain-errors.middleware";
 import { openapiMiddleware } from "./middleware/openapi.middleware";
 import { rateLimitMiddleware } from "./middleware/rate-limit.middleware";
@@ -23,10 +24,11 @@ interface HttpListenOptions {
 	idleTimeout: number;
 }
 
-/** What the composition root does with the server: start it and stop it. */
+/** What the composition root does with the server: start it and stop it, and tests send it requests. */
 export interface HttpApp {
 	listen(options: HttpListenOptions, callback: () => void): void;
 	stop(force?: boolean): Promise<void>;
+	handle(request: Request): Promise<Response>;
 }
 
 /** The HTTP server: the middleware stack in its required order, the API router and the bundled web UI. */
@@ -42,6 +44,8 @@ export function createHttpApp(): HttpApp {
 	// served as a number, where it used to fail with a 422. The response-cache hit
 	// path has always served pre-serialized bodies without the transform.
 	const app = new Elysia({ name: "ReelVault", aot: true, encodeSchema: false })
+		// First, so every later hook and handler reads the cookies in the form Better Auth expects.
+		.use(cookieSchemeMiddleware)
 		.use(domainErrorsMiddleware)
 		.use(securityHeadersMiddleware)
 		.use(requestLoggerMiddleware)
@@ -60,6 +64,7 @@ export function createHttpApp(): HttpApp {
 					"x-requested-with",
 					"x-profile-id",
 					"x-setup-token",
+					"x-registration-invite",
 					"x-api-key",
 					"x-client-shell",
 				],
@@ -100,5 +105,6 @@ export function createHttpApp(): HttpApp {
 		stop: async (force = false) => {
 			await app.stop(force);
 		},
+		handle: async (request) => await app.handle(request),
 	};
 }

@@ -1,10 +1,15 @@
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import type { ArchiveFetcher } from "@/plugins/catalog/plugin-package/download.fetcher";
 import { createLogger } from "@/utils/logger.utils";
-import { cancelInstall, cleanupStaleArtifacts, startInstall, startRollback } from "./install/actions.service";
+import { cancelInstall, cleanupStaleArtifacts, startInstall, startInstallAll, startRollback } from "./install/actions.service";
 import { defaultRestartScheduler } from "./install/restart.scheduler";
 import type { RestartScheduler, UpdateActionOptions, UpdateInstallState, UpdateJob } from "./install/shared.types";
-import { buildUpdateActionPlan, type UpdateActionPreview } from "./install/update-preview.service";
+import {
+	buildInstallAllPreview,
+	buildUpdateActionPlan,
+	type InstallAllPreview,
+	type UpdateActionPreview,
+} from "./install/update-preview.service";
 import {
 	detectFlavor,
 	detectInstallType,
@@ -87,6 +92,18 @@ export class UpdateInstallService {
 	/** Read-only description of a rollback, using the same guards as the real action. */
 	async previewRollback(target: UpdateComponent, force = false): Promise<UpdateActionPreview> {
 		return await buildUpdateActionPlan(this.state, "update-rollback", target, force);
+	}
+
+	/** Read-only description of a combined install of the server and the web UI, using the same guards as the real action. */
+	async previewInstallAll(force = false): Promise<InstallAllPreview> {
+		return await buildInstallAllPreview(this.state, force);
+	}
+
+	async startInstallAll(
+		actorUserId: string | null = null,
+		options: UpdateActionOptions = {},
+	): Promise<{ started: boolean; versions: { server: string; web: string } }> {
+		return await startInstallAll(this.state, actorUserId, options);
 	}
 
 	async startInstall(

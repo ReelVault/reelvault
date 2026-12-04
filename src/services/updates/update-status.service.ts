@@ -1,8 +1,9 @@
 import type { AdminUpdateStatus, Permission } from "@reelvault/sdk/common";
-import { resolveWebVersion } from "@/config/server/web-dist.utils";
-import { SERVER_VERSION } from "@/config/version.constants";
+import { resolveWebApiContractVersion, resolveWebVersion } from "@/config/server/web-dist.utils";
+import { API_CONTRACT_VERSION, SERVER_VERSION } from "@/config/version.constants";
 import { updateActions } from "@/services/auth/admin-actions.service";
 import { updateCheckService } from "./update-check.service";
+import { contractCompatibilityOf } from "./update-contract.utils";
 import { describeUpdateEnvironment } from "./update-environment.utils";
 import { updateInstallService } from "./update-install.service";
 
@@ -14,6 +15,7 @@ export async function buildUpdateStatus(forceCheck: boolean, permissions?: reado
 	await updateCheckService.checkLatest(forceCheck);
 	const state = updateCheckService.getState();
 	const installType = updateInstallService.getInstallType();
+	const job = updateInstallService.getJob();
 
 	const status: AdminUpdateStatus = {
 		serverVersion: SERVER_VERSION,
@@ -26,12 +28,18 @@ export async function buildUpdateStatus(forceCheck: boolean, permissions?: reado
 		webRollbackAvailable: updateInstallService.isRollbackAvailable("web"),
 		serverLastErrorCode: updateInstallService.getLastError("server") ?? state.serverLastError,
 		webLastErrorCode: updateInstallService.getLastError("web") ?? state.webLastError,
-		job: updateInstallService.getJob(),
+		job,
 	};
-	if (!permissions) return status;
+	const compatibility = contractCompatibilityOf({
+		serverContract: API_CONTRACT_VERSION,
+		webContract: resolveWebApiContractVersion(),
+		combinedInstallRunning: job?.action === "update-install-all",
+	});
+	const withCompatibility: AdminUpdateStatus = compatibility === undefined ? status : { ...status, contractCompatibility: compatibility };
+	if (!permissions) return withCompatibility;
 
 	return {
-		...status,
+		...withCompatibility,
 		actions: updateActions({ permissions, status, activeStreams: updateInstallService.countActiveStreams() }),
 	};
 }

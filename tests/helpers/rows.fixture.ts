@@ -301,3 +301,29 @@ export async function selectWatchedHistory(client: TestClient) {
 export async function insertUserRatings(client: TestClient, values: Insertable<typeof schema.userRatings>): Promise<void> {
 	await client.insert(schema.userRatings).values(rowsOf(values));
 }
+
+// Playlists and push devices
+
+export async function insertPlaylists(client: TestClient, values: Insertable<typeof schema.playlists>): Promise<void> {
+	await client.insert(schema.playlists).values(rowsOf(values));
+}
+
+export async function selectPlaylists(client: TestClient) {
+	return await client.select().from(schema.playlists);
+}
+
+export async function insertPlaylistItems(client: TestClient, values: Insertable<typeof schema.playlistItems>): Promise<void> {
+	await client.insert(schema.playlistItems).values(rowsOf(values));
+}
+
+export async function selectPlaylistItems(client: TestClient) {
+	return await client.select().from(schema.playlistItems);
+}
+
+export async function insertPushDevices(client: TestClient, values: Insertable<typeof schema.pushDevices>): Promise<void> {
+	await client.insert(schema.pushDevices).values(rowsOf(values));
+}
+
+export async function selectPushDevices(client: TestClient) {
+	return await client.select().from(schema.pushDevices);
+}

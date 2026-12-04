@@ -144,6 +144,11 @@ export class ProfilePreferencesRepository {
 		this.database = database;
 	}
 
+	/** Drops every cached override set. A test that starts a fresh database calls it, because the cache outlives the database. */
+	invalidateAll(): void {
+		this.cache.clear();
+	}
+
 	async listByProfileId({
 		profileId,
 		tx,

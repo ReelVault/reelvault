@@ -13,7 +13,7 @@ import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertUserId, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { MemoryCache } from "@/utils/memory.cache";
-import { detach, detachCatching } from "@/utils/promise.utils";
+import { detach } from "@/utils/promise.utils";
 import { invalidateProfileResponseBodies, invalidateResponseBodies } from "@/utils/response-body.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { assertPluginNotificationType, categoryForNotification } from "./notification-categories.policy";
@@ -29,6 +29,7 @@ import {
 } from "./notification-fanout.service";
 import { parseMutedNotificationTypes } from "./notification-mute.utils";
 import { dispatchWebhookCatching } from "./notification-webhook.service";
+import { dispatchPushCatching } from "./push-delivery.service";
 
 // Clients poll unread-count on an interval; a short TTL absorbs the poll storm
 // and every mutation below invalidates eagerly, so badge updates stay immediate.
@@ -86,16 +87,32 @@ class NotificationsService {
 	readonly logger = createLogger("NotificationsService");
 
 	private readonly deliveryBuffer: NotificationDeliveryBuffer;
+	/** Buffered deliveries still running, so shutdown can wait for the ones it triggers. */
+	private readonly pendingDeliveries = new Set<Promise<void>>();
 
 	constructor() {
 		this.deliveryBuffer = new NotificationDeliveryBuffer(
-			(digest) => {
-				detachCatching(this.publishDigest(digest), (error) => this.logger.warn("Could not deliver a notification digest", { error }));
-			},
-			(item) => {
-				detachCatching(this.deliverQueuedItem(item), (error) => this.logger.warn("Could not deliver a queued notification", { error }));
-			},
+			(digest) => detach(this.deliver(this.publishDigest(digest), "Could not deliver a notification digest")),
+			(item) => detach(this.deliver(this.deliverQueuedItem(item), "Could not deliver a queued notification")),
 		);
+	}
+
+	/** Delivers the digests and quiet-hours items still waiting in memory, and resolves once those deliveries settle. */
+	async flushPendingDeliveries(): Promise<void> {
+		this.deliveryBuffer.flushAll();
+		await Promise.allSettled(this.pendingDeliveries);
+	}
+
+	/** Keeps a buffered delivery in `pendingDeliveries` until it settles, logging a failure instead of rejecting. */
+	private async deliver(work: Promise<void>, failure: string): Promise<void> {
+		this.pendingDeliveries.add(work);
+		try {
+			await work;
+		} catch (error) {
+			this.logger.warn(failure, { error });
+		} finally {
+			this.pendingDeliveries.delete(work);
+		}
 	}
 
 	async create(
@@ -181,10 +198,14 @@ class NotificationsService {
 		this.deliveryBuffer.enqueue(item, decision, new Date());
 	}
 
-	/** Immediate delivery: plugins, external channels and the realtime socket all see the same event. */
+	/**
+	 * Immediate delivery: plugins, external channels and the realtime socket all see the same event. Push follows the
+	 * realtime rule: a type the profile muted reaches neither.
+	 */
 	private deliverNow(event: NotificationEvent, mutedTypes: readonly string[]): void {
 		this.emitNotificationCreated(event);
 		this.sendRealtimeCreated(event, toRealtimePayload(event), mutedTypes);
+		if (!mutedTypes.includes(event.type)) dispatchPushCatching(event);
 	}
 
 	/** Creates the coalesced digest row and publishes it without re-entering the policy. */

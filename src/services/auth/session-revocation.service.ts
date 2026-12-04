@@ -1,14 +1,16 @@
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { realtimeService } from "@/modules/realtime/realtime.service";
+import { pushDevicesRepository } from "@/repositories/push-devices.repository";
 import { sessionsRepository } from "@/repositories/sessions.repository";
 
 /**
- * Ends every session of the users. The rows go first, then the cached session
- * verifications (a cached hit would keep a revoked token alive for the cache TTL)
- * and finally the open sockets.
+ * Ends every session of the users. The rows and the users' push devices go first,
+ * then the cached session verifications (a cached hit would keep a revoked token
+ * alive for the cache TTL) and finally the open sockets. A phone whose session has
+ * ended cannot unregister itself, so its device goes with the session.
  */
 export async function revokeUserSessions(userIds: string[]): Promise<number> {
-	const revoked = await sessionsRepository.deleteForUsers(userIds);
+	const [revoked] = await Promise.all([sessionsRepository.deleteForUsers(userIds), pushDevicesRepository.deleteForUsers(userIds)]);
 	invalidateSessionCache();
 	for (const userId of userIds) {
 		// A user-wide revocation has no single session id; every socket of that
@@ -20,9 +22,64 @@ export async function revokeUserSessions(userIds: string[]): Promise<number> {
 	return revoked;
 }
 
-/** Ends one session of a user, with the same cache and socket cleanup as {@link revokeUserSessions}. */
+/**
+ * Ends every session of the user except the caller's, with the same cache and socket cleanup as {@link revokeUserSessions}.
+ * The user's push devices go too, the caller's included: the phones behind the ended sessions cannot be told apart from it.
+ */
+export async function revokeOtherUserSessions({ userId, currentSessionId }: { userId: string; currentSessionId: string }): Promise<void> {
+	const revokedSessionIds = (await sessionsRepository.findIdsByUserId(userId)).filter((id) => id !== currentSessionId);
+	await Promise.all([sessionsRepository.deleteOtherSessions({ userId, currentSessionId }), pushDevicesRepository.deleteForUsers([userId])]);
+	cleanUpEndedSessions({ userId, currentSessionId, endedSessionIds: revokedSessionIds });
+}
+
+/**
+ * Ends the sessions a password change left behind. Better Auth has already deleted every session of the account and opened
+ * a new one for the caller (`revokeOtherSessions` is forced on for the change), so the rows are gone. The push devices, the
+ * cache and the sockets are left to end here.
+ */
+export async function endSessionsAfterPasswordChange({
+	userId,
+	currentSessionId,
+	endedSessionIds,
+}: {
+	userId: string;
+	currentSessionId: string;
+	endedSessionIds: readonly string[];
+}): Promise<void> {
+	await pushDevicesRepository.deleteForUsers([userId]);
+	cleanUpEndedSessions({ userId, currentSessionId, endedSessionIds });
+}
+
+/**
+ * The steps that follow the session rows: the cached verifications, the revoked event of each ended session and the sockets.
+ * The caller's own socket is spared: closing it with an auth close code would make the app sign the caller out. A socket that
+ * stays open after a password change keeps the id of the session it was opened with, so a later revocation of the caller's
+ * new session by id does not reach it.
+ */
+function cleanUpEndedSessions({
+	userId,
+	currentSessionId,
+	endedSessionIds,
+}: {
+	userId: string;
+	currentSessionId: string;
+	endedSessionIds: readonly string[];
+}): void {
+	invalidateSessionCache();
+	// Each revoked socket hears about it before it closes; the current session is spared by both the event and the disconnect.
+	for (const sessionId of endedSessionIds) {
+		if (sessionId !== currentSessionId) realtimeService.sendToSession(sessionId, "auth:session:revoked", { sessionId, userId });
+	}
+	realtimeService.disconnectUser(userId, currentSessionId);
+}
+
+/**
+ * Ends one session of a user, with the same cache and socket cleanup as {@link revokeUserSessions}. The user's push devices
+ * go only when a session was actually ended, for the same reason as in {@link revokeOtherUserSessions}.
+ */
 export async function revokeUserSession(userId: string, sessionId: string): Promise<boolean> {
 	const revoked = await sessionsRepository.deleteForUser({ userId, sessionId });
+	if (revoked) await pushDevicesRepository.deleteForUsers([userId]);
 	invalidateSessionCache();
 	realtimeService.sendToSession(sessionId, "auth:session:revoked", { sessionId, userId });
 	realtimeService.disconnectAuthSession(sessionId);

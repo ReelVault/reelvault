@@ -1,14 +1,18 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import type { Logger } from "@reelvault/sdk/common";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
 import {
 	insertNotifications,
 	insertProfiles,
+	insertPushDevices,
+	insertSessions,
 	insertUsers,
 	selectNotifications,
+	selectPushDevices,
 	selectUpdateHistory,
 } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -56,6 +60,7 @@ beforeEach(async () => {
 afterEach(() => {
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
 	systemSettingsStore.clearRuntimeValues();
+	setSystemTime();
 });
 
 async function seedRows(): Promise<void> {
@@ -101,6 +106,49 @@ async function seedRows(): Promise<void> {
 			},
 		]);
 }
+
+/** A registration three days before the pinned clock, well inside the 90-day window. */
+const RECENT_REGISTRATION = new Date("2026-12-03T00:00:00.000Z");
+
+describe("push device cleanup", () => {
+	test("removes a phone not registered for 90 days and keeps one registered 89 days ago", async () => {
+		setSystemTime(new Date("2026-12-04T03:00:00.000Z"));
+		await insertSessions(db.client(), {
+			id: "session-1",
+			userId: "user-1",
+			token: "token-1",
+			expiresAt: new Date("2026-12-10T00:00:00.000Z"),
+		});
+		await insertPushDevices(db.client(), [
+			{ ...pushDeviceSeed("device-stale", "user-1", "ExponentPushToken[device-stale]"), lastSeenAt: new Date("2026-09-04T03:00:00.000Z") },
+			{
+				...pushDeviceSeed("device-recent", "user-1", "ExponentPushToken[device-recent]"),
+				lastSeenAt: new Date("2026-09-06T03:00:00.000Z"),
+			},
+		]);
+
+		expect(await runCleanup()).toMatchObject({ prunedPushDevicesCount: 1 });
+
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-recent"]);
+	});
+
+	test("removes the phones of an account whose sessions have all ended and keeps those of an account with a live session", async () => {
+		setSystemTime(new Date("2026-12-04T03:00:00.000Z"));
+		await insertUsers(db.client(), { id: "user-2", name: "Ben", email: "ben@example.com", emailVerified: true });
+		await insertSessions(db.client(), [
+			{ id: "session-1", userId: "user-1", token: "token-1", expiresAt: new Date("2026-12-10T00:00:00.000Z") },
+			{ id: "session-2", userId: "user-2", token: "token-2", expiresAt: new Date("2026-12-03T00:00:00.000Z") },
+		]);
+		await insertPushDevices(db.client(), [
+			{ ...pushDeviceSeed("device-1", "user-1", "ExponentPushToken[device-1]"), lastSeenAt: RECENT_REGISTRATION },
+			{ ...pushDeviceSeed("device-2", "user-2", "ExponentPushToken[device-2]"), lastSeenAt: RECENT_REGISTRATION },
+		]);
+
+		expect(await runCleanup()).toMatchObject({ prunedPushDevicesCount: 1 });
+
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-1"]);
+	});
+});
 
 describe("database cleanup retention counts", () => {
 	test("reports pruned counts when notification and update-history retention are positive", async () => {

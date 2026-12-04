@@ -118,6 +118,8 @@ Most settings live in the admin panel. The environment variables you're most lik
 
 The full list is in the [configuration guide](https://reelvault.org/guide/configuration).
 
+Devices on your network find the server through a UDP probe on port `7878` (the `discovery.port` setting). In a container, publish that port (`7878/udp`) or use host networking; with Docker's default bridge network the probe does not reach the server.
+
 ### Commands
 
 Run these from the repository root:

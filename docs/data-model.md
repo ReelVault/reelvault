@@ -1,4 +1,4 @@
-# Data model and migrations (1.4.0)
+# Data model and migrations (1.5.0)
 
 The schema lives in `src/integrations/drizzle-orm/schemas/`, the relation graph in
 `relations.schema.ts`, and migrations in `migrations/`. This guide maps the core entities, the
@@ -52,6 +52,16 @@ including repeat playback, while a duplicate manual entry does not add a row.
 `metadata_ratings` is different: it stores provider ratings (value, max, votes, source) for a
 title and feeds the denormalized summary below. Client DTOs expose the derived facts as `userState`
 (`inWatchlist`, `rating`, `isWatched`, `progress`) — see `server-capabilities.md`.
+
+### Playlists (`playlists`, `playlist_items`)
+
+Playlists belong to one profile: `playlists.profile_id` cascades on profile delete, and `playlist_items.playlist_id` cascades on playlist delete. Deleting a playlist removes only its items; the titles they referred to stay in the library. `playlist_items.metadata_id` is deliberately not a foreign key, so a title that leaves the library stays in its playlist as `unavailable` instead of disappearing. Positions are unique per playlist (`playlist_items_playlist_position_unique`) and may have gaps after a removal. A reorder writes in two steps, so the unique index holds at every step. Titles that a profile's rating ceiling hides are left out of the list and only counted. The limits (100 playlists per profile, 500 items per playlist) are enforced by the service, not by the schema.
+
+### Push devices (`push_devices`)
+
+One row per phone registered for push notifications. `token` (the Expo push token) is unique on the server: registering it again updates the row, and registering it from another account moves the device to that account. `user_id` cascades on account delete. `profile_id` is optional and is set to NULL when the profile is deleted; it selects the profile-scoped notifications the phone receives, and NULL means account-level notifications only. `failure_count` and `last_failure_at` count the `InvalidCredentials` errors Expo reports for the device; the device is removed at the fifth. The token is never returned by the API. Registration and delivery stay off until `notifications.pushEnabled` is turned on. `last_seen_at` is set on every registration. The server removes a device when a password change, a session revocation or an administrator action ends any of its account's sessions (`services/auth/session-revocation.service.ts`). The daily `clean-up-database` worker removes devices whose account has no live session or whose `last_seen_at` is older than `PUSH_DEVICE_STALE_DAYS` (90). Signing out of one session leaves the row in place: the app asks the server to remove it before it signs out, and the daily cleanup removes it once the account has no live session.
+
+Writes live in `playlists.repository.ts`, `playlist-items.repository.ts` and `push-devices.repository.ts`, following the ownership rule below.
 
 ## Denormalizations
 
@@ -118,12 +128,16 @@ So an incremental scan of three discovered files with two changed ones reports
 
 ## Migrations
 
-- Generate with `bun run db:generate --name "1.4.0_release"` from the repository root. Never
+- Generate with `bun run db:generate --name "1.5.0_release"` from the repository root. Never
   `db:push`; never hand-write, edit or assemble migration files.
 - There is exactly **one unreleased migration folder**. Until the release is tagged, delete and
   regenerate that same folder for every further schema change. A tagged migration is frozen; the
   next schema change starts a new `<next-version>_release` folder.
-- The current 1.4.0 folder (`20261202033639_1.4.0_release`) creates `catalog_metadata_stats`,
+- The current 1.5.0 folder (`<timestamp>_1.5.0_release`) creates `playlists`, `playlist_items` and
+  `push_devices`, with their indexes, constraints and foreign keys, and adds the nullable
+  `update_history.components` column (JSON text: both component versions of a combined install).
+  It is the one unreleased folder until 1.5.0 is tagged.
+- The frozen 1.4.0 folder (`20261202042643_1.4.0_release`) creates `catalog_metadata_stats`,
   `download_pins`, `library_delete_operations`, `media_chapters`,
   `playback_events` (with its indexes and a partial unique index on terminal events), `plugin_grants`,
   `profile_policies`, `profile_session_locks`, `registration_invites` and `scan_blocked_paths`, and rebuilds `libraries`, `library_paths`

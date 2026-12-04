@@ -11,6 +11,7 @@ import { authMiddleware, requireUser } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { quickConnectService } from "@/services/auth/quick-connect.service";
+import { resolvePublicOrigin } from "@/utils/origin-trust.utils";
 
 export const quickConnectRoutes = new Elysia({
 	prefix: "/quick-connect",
@@ -26,7 +27,7 @@ export const quickConnectRoutes = new Elysia({
 		"quickConnect.redeem.body": QuickConnectRedeemRequestSchema,
 		"quickConnect.redeem.response": LoginResponseSchema,
 	})
-	.post("/initiate", async () => await quickConnectService.initiate(), {
+	.post("/initiate", async ({ request }) => await quickConnectService.initiate(resolvePublicOrigin(request)), {
 		response: {
 			200: "quickConnect.initiate.response",
 			500: "error.response",

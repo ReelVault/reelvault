@@ -28,6 +28,8 @@ import * as notifications from "./schemas/notifications.schema";
 import * as people from "./schemas/people.schema";
 import * as playbackEvents from "./schemas/playback-events.schema";
 import * as playbackProgress from "./schemas/playback-progress.schema";
+import * as playlistItems from "./schemas/playlist-items.schema";
+import * as playlists from "./schemas/playlists.schema";
 import * as pluginGrants from "./schemas/plugin-grants.schema";
 import * as pluginRepositories from "./schemas/plugin-repositories.schema";
 import * as pluginStorage from "./schemas/plugin-storage.schema";
@@ -38,6 +40,7 @@ import * as profileSessionLocks from "./schemas/profile-session-locks.schema";
 import * as profileStreamPrefs from "./schemas/profile-stream-prefs.schema";
 import * as profiles from "./schemas/profiles.schema";
 import * as providers from "./schemas/providers.schema";
+import * as pushDevices from "./schemas/push-devices.schema";
 import * as registrationInvites from "./schemas/registration-invites.schema";
 import * as resourceMetrics from "./schemas/resource-metrics.schema";
 import * as scanBlockedPaths from "./schemas/scan-blocked-paths.schema";
@@ -90,6 +93,8 @@ export const schema = {
 	...pluginGrants,
 	...playbackEvents,
 	...playbackProgress,
+	...playlistItems,
+	...playlists,
 	...resourceMetrics,
 	...profiles,
 	...profilePolicies,
@@ -97,6 +102,7 @@ export const schema = {
 	...profileSessionLocks,
 	...profileStreamPrefs,
 	...providers,
+	...pushDevices,
 	...registrationInvites,
 	...systemSettings,
 	...updateHistory,

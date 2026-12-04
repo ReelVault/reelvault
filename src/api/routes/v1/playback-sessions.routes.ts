@@ -1,4 +1,5 @@
 import {
+	CastUrlResponseSchema,
 	HeartbeatBodySchema,
 	IdempotencyKeyHeadersSchema,
 	MediaChaptersResponseSchema,
@@ -11,6 +12,7 @@ import {
 	TranscodeProgressResponseSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
+import { API_ROUTER_PREFIX } from "@/api/api.constants";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { BinaryResponseSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
@@ -26,13 +28,14 @@ import {
 import { MediaFileIdParams, SessionIdParams, SessionSegmentParams } from "@/api/schemas/route-params.schema";
 import { assertRouteMediaAccess, assertRouteSessionAccess, requireProfileId } from "@/api/utils/access-context.utils";
 import { withEtagResponse } from "@/api/utils/etag.utils";
+import { serveSessionPlaylist, serveSessionSegment } from "@/api/utils/session-stream.utils";
+import { env } from "@/config/env.config";
+import { assertCastEnabled, issueCastLink } from "@/modules/streaming/cast/cast-url.service";
 import { classifyNetwork } from "@/modules/streaming/decisions/quality-profile.resolver";
 import { diagnosticsService } from "@/modules/streaming/diagnostics/diagnostics.service";
-import { playlistService } from "@/modules/streaming/playlist/playlist.service";
 import { listMinePlaybackSessions } from "@/modules/streaming/runtime/streaming.runtime";
 import { seekService } from "@/modules/streaming/seeking/seek.service";
-import { segmentService } from "@/modules/streaming/segments/segment.service";
-import { assertSessionOwnershipById } from "@/modules/streaming/sessions/session-access.guard";
+import { assertSessionAccess, assertSessionOwnershipById } from "@/modules/streaming/sessions/session-access.guard";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { mediaService } from "@/services/media/media-files/media-files.service";
@@ -41,7 +44,18 @@ import { heartbeatService } from "@/services/playback/heartbeat.service";
 import { subtitleDelayService } from "@/services/playback/subtitle-delay.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { getStampedClientIp } from "@/utils/client-ip.utils";
-import { byteRangeResponse } from "@/utils/http-range.utils";
+import { assertUserId } from "@/utils/domain.errors";
+import { normalizeHttpUrl } from "@/utils/http.utils";
+
+/**
+ * The playlist URL a cast receiver opens. It is built on `APP_PUBLIC_URL` when the operator set one, otherwise on the origin the
+ * caller reached the server by, which is the address the receiver can reach on the same network.
+ */
+function castPlaylistUrl(requestUrl: string, sessionId: string, link: string): string {
+	const origin = env.APP_PUBLIC_URL ? normalizeHttpUrl(env.APP_PUBLIC_URL).origin : new URL(requestUrl).origin;
+
+	return `${origin}${API_ROUTER_PREFIX}/playback-sessions/${sessionId}/cast/${link}/playlist`;
+}
 
 export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions", tags: ["Playback Sessions"] })
 	.use(commonModel)
@@ -142,10 +156,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		"/:sessionId/playlist",
 		async ({ params, set, user, profile, request }) => {
 			await assertRouteSessionAccess({ user, profile }, params.sessionId);
-			set.headers["Content-Type"] = "application/x-mpegURL";
-			set.headers["Cache-Control"] = "no-store";
-
-			return await playlistService.get(params.sessionId, request.signal);
+			return await serveSessionPlaylist(params.sessionId, request, set);
 		},
 		{
 			params: SessionIdParams,
@@ -158,31 +169,41 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		"/:sessionId/segments/:segment",
 		async ({ params, request, set, profile }) => {
 			assertSessionOwnershipById(params.sessionId, profile?.id);
-			// The playlist (no-store) cache-busts every segment URI with the current
-			// generation, so bytes are immutable per URL even though a seek rewrites
-			// the same filenames. A stale URL from an older generation is never reissued.
-			const contentType = params.segment === "init.mp4" ? "video/mp4" : "video/iso.segment";
-			const baseHeaders: Record<string, string> = {
-				"Content-Type": contentType,
-				"Cache-Control": "private, max-age=3600, immutable",
-				"Accept-Ranges": "bytes",
-			};
 
-			// Aborted clients must release the server-side segment wait (and never
-			// trigger a fast seek) instead of holding it for the full timeout.
-			const segment = await segmentService.get(params.sessionId, params.segment, request.signal);
-			const ranged = byteRangeResponse(segment, request.headers.get("range"), baseHeaders);
-			if (ranged) return ranged;
-
-			for (const [key, value] of Object.entries(baseHeaders)) set.headers[key] = value;
-
-			return segment;
+			return await serveSessionSegment(params.sessionId, params.segment, request, set);
 		},
 		{
 			params: SessionSegmentParams,
 			// Binary HLS segment — handler returns a Response (fMP4 body), not JSON.
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, ...BinaryResponseSchema },
 			detail: { description: "Get an HLS fMP4 initialization or media segment." },
+		},
+	)
+	.post(
+		"/:sessionId/cast-url",
+		async ({ params, request, set, user, profile }) => {
+			assertCastEnabled();
+			const userId = user?.id;
+			assertUserId(userId);
+
+			const session = await assertSessionAccess(params.sessionId, userId, profile?.id);
+			const issued = issueCastLink({ sessionId: params.sessionId, mediaFileId: session.mediaFileId, userId });
+			// The link is a bearer credential, so no cache may keep the response.
+			set.headers["Cache-Control"] = "no-store";
+
+			return {
+				url: castPlaylistUrl(request.url, params.sessionId, issued.link),
+				expiresAt: new Date(issued.expiresAt).toISOString(),
+			};
+		},
+		{
+			rateLimit: routeLimit("playback-cast-url", 30),
+			params: SessionIdParams,
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 429: "error.response", 200: CastUrlResponseSchema },
+			detail: {
+				description:
+					"Mint a time-limited playlist URL that a cast receiver opens without a session cookie. Refused with cast.disabled while the cast setting is off.",
+			},
 		},
 	)
 	.post(

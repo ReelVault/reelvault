@@ -214,7 +214,7 @@ describe("ProcessManager.startSession capacity", () => {
 			.catch((error: unknown) => error);
 
 		expect(failure).toMatchObject({
-			category: "too_many_requests",
+			category: "conflict",
 			code: "stream.limit_reached",
 			params: { scope: "server", limit: 1, active: 1 },
 		});

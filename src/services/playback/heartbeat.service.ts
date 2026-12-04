@@ -272,8 +272,9 @@ export class HeartbeatService {
 		try {
 			await this.dependencies.updatePlaybackProgress(pending.fileId, pending.body, pending.profileId, progressContext(pending));
 		} catch (error) {
-			// Keep the value so a later heartbeat or shutdown can retry the flush.
-			this.pending.set(pending.sessionId, pending);
+			// Keep the value so a later heartbeat or shutdown can retry the flush. A heartbeat that
+			// arrived while this write was in flight holds a newer position, which must win.
+			if (!this.pending.has(pending.sessionId)) this.pending.set(pending.sessionId, pending);
 			this.logger.error("Flushing pending heartbeat progress failed", error, { sessionId: pending.sessionId });
 		}
 	}

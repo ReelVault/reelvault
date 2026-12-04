@@ -2,7 +2,9 @@ import type { ActiveSessionsResponse, PaginationQuery } from "@reelvault/sdk/com
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { realtimeService } from "@/modules/realtime/realtime.service";
+import { pushDevicesRepository } from "@/repositories/push-devices.repository";
 import { sessionsRepository } from "@/repositories/sessions.repository";
+import { revokeOtherUserSessions } from "@/services/auth/session-revocation.service";
 import { assertPresent, assertUserId, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
@@ -58,6 +60,8 @@ export const sessionsService = {
 			await betterAuthApi.revokeSession({ token, headers });
 			// A cached verification of this token would keep answering until the TTL ran out.
 			invalidateSessionCache();
+			// The phone behind the ended session cannot unregister itself, so the account's push devices go with it.
+			await pushDevicesRepository.deleteForUsers([userId]);
 			realtimeService.sendToSession(sessionId, "auth:session:revoked", { sessionId });
 			// Actually terminate the socket — the event alone left it fully usable.
 			realtimeService.disconnectAuthSession(sessionId);
@@ -72,17 +76,7 @@ export const sessionsService = {
 			assertPresent(headers, "Request headers are required to revoke other sessions");
 			assertPresent(currentSessionId, "Current session id is required to revoke other sessions");
 
-			const revokedSessionIds = (await sessionsRepository.findIdsByUserId(userId)).filter((id) => id !== currentSessionId);
-			await sessionsRepository.deleteOtherSessions({ userId, currentSessionId });
-			// Bypasses betterAuthApi, so invalidate the session cache explicitly.
-			invalidateSessionCache();
-
-			// Tell each revoked socket before closing it; the current session is
-			// spared by both the event and the disconnect.
-			for (const sessionId of revokedSessionIds) {
-				realtimeService.sendToSession(sessionId, "auth:session:revoked", { sessionId, userId });
-			}
-			realtimeService.disconnectUser(userId, currentSessionId);
+			await revokeOtherUserSessions({ userId, currentSessionId });
 
 			return { success: true };
 		});

@@ -1,8 +1,9 @@
 import { statfs } from "node:fs/promises";
-import type { AdminUpdateRelease } from "@reelvault/sdk/common";
+import type { AdminUpdateAsset, AdminUpdateRelease } from "@reelvault/sdk/common";
 import { resolveWebVersion } from "@/config/server/web-dist.utils";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { updateCheckService } from "@/services/updates/update-check.service";
+import { compareContracts } from "@/services/updates/update-contract.utils";
 import { isPreviousVersionPresent, readInstalledWebVersion, type UpdateComponent } from "@/services/updates/update-environment.utils";
 import { findReleaseAsset, releaseAssetName } from "@/services/updates/update-release.utils";
 import { DomainError } from "@/utils/domain.errors";
@@ -15,16 +16,12 @@ import type { UpdateInstallState } from "./shared.types";
  */
 const DISK_HEADROOM_FACTOR = 5;
 
-/** Refuses an install the disk cannot hold, before anything is downloaded. */
-export async function assertDiskSpace(state: UpdateInstallState, target: UpdateComponent, release: AdminUpdateRelease): Promise<void> {
-	// A missing archive is rejected by assertReleaseArchive before this check.
-	const asset = findReleaseAsset(release, target);
-	if (!asset) return;
-
+/** Refuses an install whose archives, unpacked, the disk cannot hold. The bytes are the archives' sizes, before headroom. */
+export async function assertFreeSpaceFor(state: UpdateInstallState, archiveBytes: number): Promise<void> {
 	const stats = await statfs(state.root).catch(() => null);
 	if (!stats) return; // free space cannot be read here; a disk that fills up still fails the install loudly
 
-	const requiredBytes = asset.size * DISK_HEADROOM_FACTOR;
+	const requiredBytes = archiveBytes * DISK_HEADROOM_FACTOR;
 	const freeBytes = stats.bavail * stats.bsize;
 	if (freeBytes < requiredBytes) {
 		throw new DomainError("validation", "The disk does not have enough free space for this update", {
@@ -32,6 +29,15 @@ export async function assertDiskSpace(state: UpdateInstallState, target: UpdateC
 			params: { requiredBytes, freeBytes },
 		});
 	}
+}
+
+/** Refuses an install the disk cannot hold, before anything is downloaded. */
+export async function assertDiskSpace(state: UpdateInstallState, target: UpdateComponent, release: AdminUpdateRelease): Promise<void> {
+	// A missing archive is rejected by assertReleaseArchive before this check.
+	const asset = findReleaseAsset(release, target);
+	if (!asset) return;
+
+	await assertFreeSpaceFor(state, asset.size);
 }
 
 /** One install or rollback at a time: refuses while a job is still on the state. */
@@ -52,11 +58,12 @@ export function assertInstallSupported(state: UpdateInstallState): void {
 	assertNoJobRunning(state);
 }
 
-/** A release whose archives have not been uploaded yet must not start a download job. */
-export function assertReleaseArchive(release: AdminUpdateRelease, target: UpdateComponent): void {
-	const assetName = releaseAssetName(target, release.version);
-	if (release.assets.some((asset) => asset.name === assetName)) return;
+/** A release whose archives have not been uploaded yet must not start a download job. Returns the component's archive. */
+export function assertReleaseArchive(release: AdminUpdateRelease, target: UpdateComponent): AdminUpdateAsset {
+	const asset = findReleaseAsset(release, target);
+	if (asset) return asset;
 
+	const assetName = releaseAssetName(target, release.version);
 	throw new DomainError("validation", `Release ${release.version} has no archive for this component (${assetName})`, {
 		code: "update.asset_missing",
 		params: { version: release.version, assetName },
@@ -93,28 +100,40 @@ export function assertNoActiveStreams(state: UpdateInstallState, target: UpdateC
 	}
 }
 
-export async function assertNewerReleaseAvailable(state: UpdateInstallState, target: UpdateComponent): Promise<AdminUpdateRelease> {
-	await updateCheckService.checkLatest(true);
-	const checkState = updateCheckService.getState();
-	const release = target === "server" ? checkState.serverLatest : checkState.webLatest;
-	if (!release) {
-		throw new DomainError("validation", `No ${target} release information is available — check for updates first`, {
-			code: "update.no_release_info",
-		});
-	}
+/** The newest release of a component, or a refusal when the update check did not find one. */
+function releaseOrRefuse(release: AdminUpdateRelease | null, target: UpdateComponent): AdminUpdateRelease {
+	if (release) return release;
 
+	throw new DomainError("validation", `No ${target} release information is available — check for updates first`, {
+		code: "update.no_release_info",
+	});
+}
+
+/** Refuses a component whose installed version already matches or passes the release. */
+function assertNewerThanInstalled(state: UpdateInstallState, target: UpdateComponent, release: AdminUpdateRelease): void {
 	if (target === "server") {
 		if (!isNewerVersion(release.version, SERVER_VERSION)) {
 			throw new DomainError("validation", `ReelVault server ${SERVER_VERSION} is already up to date`, { code: "update.up_to_date" });
 		}
-	} else {
-		const webVersion = readInstalledWebVersion(state.root) ?? resolveWebVersion();
-		if (!(webVersion && isNewerVersion(release.version, webVersion))) {
-			throw new DomainError("validation", `The web UI ${webVersion ?? "(version unknown)"} is already up to date`, {
-				code: "update.up_to_date",
-			});
-		}
 
+		return;
+	}
+
+	const webVersion = readInstalledWebVersion(state.root) ?? resolveWebVersion();
+	if (!(webVersion && isNewerVersion(release.version, webVersion))) {
+		throw new DomainError("validation", `The web UI ${webVersion ?? "(version unknown)"} is already up to date`, {
+			code: "update.up_to_date",
+		});
+	}
+}
+
+export async function assertNewerReleaseAvailable(state: UpdateInstallState, target: UpdateComponent): Promise<AdminUpdateRelease> {
+	await updateCheckService.checkLatest(true);
+	const checkState = updateCheckService.getState();
+	const release = releaseOrRefuse(target === "server" ? checkState.serverLatest : checkState.webLatest, target);
+	assertNewerThanInstalled(state, target, release);
+
+	if (target === "web") {
 		// The web release declares the oldest server it works with. The UI only warns;
 		// this is the actual gate, so the API and dashboard cannot bypass it.
 		const versionError = minServerVersionError(release.minServerVersion, `Web UI ${release.version}`, "update.server_too_old");
@@ -124,4 +143,62 @@ export async function assertNewerReleaseAvailable(state: UpdateInstallState, tar
 	assertReleaseArchive(release, target);
 
 	return release;
+}
+
+/** A combined install runs the web release on the server it installs alongside, so the gate checks that target server. */
+function assertServerMeetsWebRequirement(webRelease: AdminUpdateRelease, serverVersion: string): void {
+	const { minServerVersion } = webRelease;
+	if (!(minServerVersion && isNewerVersion(minServerVersion, serverVersion))) return;
+
+	throw new DomainError(
+		"validation",
+		`Web UI ${webRelease.version} requires server ${minServerVersion} or newer; the server release is ${serverVersion}`,
+		{ code: "update.server_too_old" },
+	);
+}
+
+/** A combined install pairs the two releases, so they must speak one API contract or the UI is left behind. */
+function assertSameApiContract(serverVersion: string, webVersion: string): void {
+	if (compareContracts(serverVersion, webVersion) === "matching") return;
+
+	throw new DomainError(
+		"validation",
+		`The server release ${serverVersion} and the web release ${webVersion} speak different API contracts; install them separately`,
+		{ code: "update.contract_mismatch", params: { serverContract: serverVersion, webContract: webVersion } },
+	);
+}
+
+/** One component a combined install replaces: its release and the archive it downloads. */
+export interface InstallAllComponent {
+	release: AdminUpdateRelease;
+	asset: AdminUpdateAsset;
+}
+
+export interface InstallAllReleases {
+	server: InstallAllComponent;
+	web: InstallAllComponent;
+}
+
+/**
+ * Refuses a combined install that would not run as one: both components must be newer than what is installed,
+ * both archives must be present, the web release must work with the server it installs alongside, both releases
+ * must speak one API contract, and the disk must hold both archives. A server restart ends every stream, so
+ * streams are checked unless the caller forces the install.
+ */
+export async function assertInstallAllReleases(state: UpdateInstallState, force: boolean): Promise<InstallAllReleases> {
+	assertInstallSupported(state);
+	assertNoActiveStreams(state, "server", force);
+	await updateCheckService.checkLatest(true);
+	const checkState = updateCheckService.getState();
+	const serverRelease = releaseOrRefuse(checkState.serverLatest, "server");
+	const webRelease = releaseOrRefuse(checkState.webLatest, "web");
+	assertNewerThanInstalled(state, "server", serverRelease);
+	assertNewerThanInstalled(state, "web", webRelease);
+	const server: InstallAllComponent = { release: serverRelease, asset: assertReleaseArchive(serverRelease, "server") };
+	const web: InstallAllComponent = { release: webRelease, asset: assertReleaseArchive(webRelease, "web") };
+	assertServerMeetsWebRequirement(webRelease, serverRelease.version);
+	assertSameApiContract(serverRelease.version, webRelease.version);
+	await assertFreeSpaceFor(state, server.asset.size + web.asset.size);
+
+	return { server, web };
 }

@@ -5,6 +5,7 @@ import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { QuickConnectService } from "./quick-connect.service";
 
 const CODE_REGEX = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
+const PUBLIC_ORIGIN = "https://reelvault.example";
 
 const { client } = useTestDatabase();
 
@@ -57,7 +58,7 @@ describe("quickConnectService TV pairing", () => {
 		const service = new QuickConnectService(mockIssueSession);
 
 		// 1. Initiate pairing
-		const init = await service.initiate();
+		const init = await service.initiate(PUBLIC_ORIGIN);
 		expect(init.code).toMatch(CODE_REGEX);
 		expect(init.expiresIn).toBe(900);
 
@@ -90,7 +91,7 @@ describe("quickConnectService TV pairing", () => {
 	test("returns the JSON token to native polls and omits it for browser polls", async () => {
 		const service = new QuickConnectService(mockIssueSession);
 
-		const nativePair = await service.initiate();
+		const nativePair = await service.initiate(PUBLIC_ORIGIN);
 		await service.authorize(nativePair.code, mockUser, mockProfile);
 		const nativeRes = await service.check(
 			nativePair.secret,
@@ -98,13 +99,21 @@ describe("quickConnectService TV pairing", () => {
 		);
 		expect(((await nativeRes.json()) as { token?: string }).token).toBe("mock-token.sig");
 
-		const browserPair = await service.initiate();
+		const browserPair = await service.initiate(PUBLIC_ORIGIN);
 		await service.authorize(browserPair.code, mockUser, mockProfile);
 		const browserRes = await service.check(browserPair.secret, new Request("http://localhost/check"));
 		const browserData = (await browserRes.json()) as { authenticated: boolean; token?: string };
 		expect(browserData.authenticated).toBe(true);
 		expect(browserData.token).toBeUndefined();
 		expect(browserRes.headers.get("set-cookie")).toContain("better-auth.session_token=");
+	});
+
+	test("initiate returns a QR link that carries the pairing code on the public origin", async () => {
+		const service = new QuickConnectService(mockIssueSession);
+
+		const init = await service.initiate(PUBLIC_ORIGIN);
+
+		expect(init.url).toBe(`https://reelvault.example/quick-connect#code=${init.code}`);
 	});
 });
 
@@ -138,6 +147,29 @@ describe("quickConnectService vouchers and codes", () => {
 			code: "quick_connect.code_invalid",
 		});
 	});
+
+	test("redeem refuses a TV pairing code with the authorize hint and leaves it authorizable", async () => {
+		const service = new QuickConnectService(mockIssueSession);
+		const pair = await service.initiate(PUBLIC_ORIGIN);
+
+		await expect(service.redeem(pair.code, new Request("http://localhost/redeem"))).rejects.toMatchObject({
+			category: "validation",
+			code: "quick_connect.code_requires_authorize",
+		});
+		expect(await service.authorize(pair.code, mockUser, mockProfile)).toEqual({ success: true });
+	});
+
+	test("authorize refuses a login code with the redeem hint and leaves it redeemable", async () => {
+		const service = new QuickConnectService(mockIssueSession);
+		const voucher = await service.generate(mockUser, mockProfile);
+
+		await expect(service.authorize(voucher.code, mockUser, mockProfile)).rejects.toMatchObject({
+			category: "validation",
+			code: "quick_connect.code_requires_redeem",
+		});
+		const redeemed = await service.redeem(voucher.code, new Request("http://localhost/redeem"));
+		expect(((await redeemed.json()) as { user: { id: string } }).user.id).toBe(mockUser.id);
+	});
 });
 
 describe("quickConnectService pending entries and PIN", () => {
@@ -146,7 +178,7 @@ describe("quickConnectService pending entries and PIN", () => {
 		let firstSecret = "";
 		let lastSecret = "";
 		for (let index = 0; index < 1001; index++) {
-			const init = await service.initiate();
+			const init = await service.initiate(PUBLIC_ORIGIN);
 			if (index === 0) firstSecret = init.secret;
 			lastSecret = init.secret;
 		}
@@ -167,7 +199,7 @@ describe("quickConnectService pending entries and PIN", () => {
 		const pinProfile: Profile = { ...mockProfile, pin: "hashed-pin" };
 		const service = new QuickConnectService(issuer);
 
-		const pair = await service.initiate();
+		const pair = await service.initiate(PUBLIC_ORIGIN);
 		await service.authorize(pair.code, mockUser, pinProfile);
 		const voucher = await service.generate(mockUser, pinProfile);
 		await service.redeem(voucher.code, new Request("http://localhost/redeem"));

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { profilePoliciesRepository } from "@/repositories/profile-policies.repository";
+import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
 import { profileSessionLocksRepository } from "@/repositories/profile-session-locks.repository";
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { workerJobRepository } from "@/repositories/worker.repository";
@@ -35,8 +36,9 @@ export function useTestDatabase(): {
 		tempDir = mkdtempSync(join(tmpdir(), "rv-test-db-"));
 		factory = new DatabaseFactory(join(tempDir, "test.sqlite"));
 		factory.migrate();
-		// Policy and profile caches are process-wide; a fresh database must not see the previous test's rows.
+		// Policy, profile and preference caches are process-wide; a fresh database must not see the previous test's rows.
 		profilePoliciesRepository.invalidate();
+		profilePreferencesRepository.invalidateAll();
 		profilesRepository.invalidateAllCached();
 		profileSessionLocksRepository.invalidateAll();
 		// Worker dashboard stats are process-wide and keyed "all"; a previous file's empty DB must not answer this one.

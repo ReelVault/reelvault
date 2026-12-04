@@ -1,5 +1,6 @@
 import { Elysia } from "elysia";
 import { unwrapRouteResponse } from "@/api/utils/http-response.utils";
+import { redactCastLinkPath } from "@/modules/streaming/cast/cast-token.utils";
 import { getNormalizedPathname } from "@/utils/http.utils";
 import { createLogger, isInfoLevelEnabled, logAccessRecord } from "@/utils/logger.utils";
 
@@ -72,7 +73,8 @@ export const requestLoggerMiddleware = new Elysia({ name: "RequestLogger" })
 
 		return {
 			requestId,
-			requestPath: getNormalizedPathname(request),
+			// A cast link is a bearer credential that lives in the path, so logs only ever see it redacted.
+			requestPath: redactCastLinkPath(getNormalizedPathname(request)),
 			requestStartedAt: performance.now(),
 		};
 	})

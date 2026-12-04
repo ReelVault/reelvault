@@ -1,11 +1,13 @@
 import { join } from "node:path";
 import { resolveWebVersion } from "@/config/server/web-dist.utils";
 import { SERVER_VERSION } from "@/config/version.constants";
+import type { UpdateHistoryComponents } from "@/integrations/drizzle-orm/schemas/update-history.schema";
 import { adminFailureNotificationService } from "@/services/admin/admin-failure-notification.service";
 import { publishMaintenanceProgress } from "@/services/admin/maintenance-progress.publisher";
 import { readInstalledWebVersion, type UpdateComponent } from "@/services/updates/update-environment.utils";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { DomainError } from "@/utils/domain.errors";
+import type { InstallAllReleases } from "./preconditions.guard";
 import type { UpdateInstallState, UpdateJob, UpdateJobState, UpdateProgressTerminal } from "./shared.types";
 
 /** Rollback reports its own stage names for the swap; the status DTO keeps the existing job states. */
@@ -29,10 +31,20 @@ export function publishJobProgress(job: UpdateJob, stage: string, message: strin
 	});
 }
 
-export function setJob(state: UpdateInstallState, jobState: UpdateJobState, progressPercent: number, message: string | null): void {
+/**
+ * Moves the running job to a new stage. A combined install passes `target` to name the component it is now working
+ * on; otherwise the job keeps its target.
+ */
+export function setJob(
+	state: UpdateInstallState,
+	jobState: UpdateJobState,
+	progressPercent: number,
+	message: string | null,
+	target?: UpdateComponent,
+): void {
 	if (!state.job) return;
 
-	state.job = { ...state.job, state: jobState, progressPercent, message };
+	state.job = { ...state.job, target: target ?? state.job.target, state: jobState, progressPercent, message };
 	publishJobProgress(state.job, stageOf(state.job), message);
 }
 
@@ -47,6 +59,14 @@ export function installedVersion(state: UpdateInstallState, target: UpdateCompon
 	if (target === "server") return SERVER_VERSION;
 
 	return readInstalledWebVersion(state.root) ?? resolveWebVersion();
+}
+
+/** The version each component runs before a combined install and the version it runs after. */
+export function installAllComponentVersions(state: UpdateInstallState, releases: InstallAllReleases): UpdateHistoryComponents {
+	return {
+		server: { fromVersion: installedVersion(state, "server"), toVersion: releases.server.release.version },
+		web: { fromVersion: installedVersion(state, "web"), toVersion: releases.web.release.version },
+	};
 }
 
 export function setLastError(state: UpdateInstallState, target: UpdateComponent, message: string | null): void {

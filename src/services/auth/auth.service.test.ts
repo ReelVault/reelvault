@@ -3,10 +3,17 @@ import { serverConfig } from "@/config/server/server.config";
 import { DAY } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
+import { sessionsRepository } from "@/repositories/sessions.repository";
 import { usersRepository } from "@/repositories/users.repository";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
+import { pushDeviceSeed } from "../../../tests/helpers/push-devices.fixture";
+import { connectSocketDouble, unregisterSocketDoubles } from "../../../tests/helpers/realtime-socket.helper";
+import { insertPushDevices, insertSessions, insertUsers, selectPushDevices, selectSessions } from "../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { authService } from "./auth.service";
 import { firstRunSetupService } from "./setup/first-run-setup.service";
+
+const db = useTestDatabase();
 
 const originalEnforceDescriptor = Object.getOwnPropertyDescriptor(serverConfig.auth, "enforceTwoFactor");
 
@@ -17,6 +24,7 @@ function setEnforceTwoFactor(value: boolean): void {
 const stubs: Array<{ restore(): void }> = [];
 afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
+	unregisterSocketDoubles();
 	// The throttle test writes a runtime login limit; a failing assertion must not leave it behind for other files.
 	systemSettingsStore.clearRuntimeValues();
 
@@ -125,7 +133,7 @@ describe("authService.changePassword", () => {
 	async function failureCode(response: Response): Promise<string | undefined> {
 		stubs.push(stubMethod(betterAuthApi, "changePassword", () => response));
 		try {
-			await authService.changePassword(body, request);
+			await authService.changePassword(body, request, "user-1", "session-1");
 		} catch (error) {
 			return (error as { code?: string }).code;
 		}
@@ -137,6 +145,79 @@ describe("authService.changePassword", () => {
 		const code = await failureCode(Response.json({ code: "INVALID_PASSWORD" }, { status: 400 }));
 
 		expect(code).toBe("auth.invalid_current_password");
+	});
+});
+
+/** Ann (user-1) has two sessions and two phones; Ben (user-2) has one session and one phone. */
+async function seedAccountsWithSessionsAndDevices(): Promise<void> {
+	await insertUsers(db.client(), [
+		{ id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true },
+		{ id: "user-2", name: "Ben", email: "ben@example.com", emailVerified: true },
+	]);
+	const expiresAt = new Date(Date.now() + DAY);
+	await insertSessions(db.client(), [
+		{ id: "session-1", userId: "user-1", token: "token-1", expiresAt },
+		{ id: "session-2", userId: "user-1", token: "token-2", expiresAt },
+		{ id: "session-x", userId: "user-2", token: "token-x", expiresAt },
+	]);
+	await insertPushDevices(db.client(), [
+		pushDeviceSeed("device-1a", "user-1", "ExponentPushToken[device-1a]"),
+		pushDeviceSeed("device-2a", "user-2", "ExponentPushToken[device-2a]"),
+	]);
+}
+
+describe("authService sessions and push devices", () => {
+	const body = { currentPassword: "old-password", newPassword: "new-password-1" };
+	const request = new Request("http://localhost:3030/v1/auth/change-password", { method: "POST" });
+
+	test("a password change keeps the caller's new session, ends the others and removes the account's push devices", async () => {
+		await seedAccountsWithSessionsAndDevices();
+		const caller = connectSocketDouble("conn-caller", "user-1", "session-1");
+		const otherPhone = connectSocketDouble("conn-phone", "user-1", "session-2");
+		stubs.push(
+			stubMethod(betterAuthApi, "changePassword", async () => {
+				// Better Auth deletes every session of the account and opens one for the caller (its revokeOtherSessions flag is forced on).
+				await sessionsRepository.deleteForUsers(["user-1"]);
+				const expiresAt = new Date(Date.now() + DAY);
+				await insertSessions(db.client(), { id: "session-new", userId: "user-1", token: "token-new", expiresAt });
+
+				return Response.json({ token: "token-new" }, { status: 200 });
+			}),
+		);
+
+		await authService.changePassword(body, request, "user-1", "session-1");
+
+		expect((await selectSessions(db.client())).map((row) => row.id).toSorted()).toEqual(["session-new", "session-x"]);
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-2a"]);
+		expect(otherPhone.eventTypes).toEqual(["auth:session:revoked"]);
+		expect(otherPhone.closed).toBe(true);
+		expect(caller.eventTypes).toEqual([]);
+		expect(caller.closed).toBe(false);
+	});
+
+	test("a refused password change keeps every session and push device", async () => {
+		await seedAccountsWithSessionsAndDevices();
+		stubs.push(stubMethod(betterAuthApi, "changePassword", () => Response.json({ code: "INVALID_PASSWORD" }, { status: 400 })));
+
+		await expect(authService.changePassword(body, request, "user-1", "session-1")).rejects.toMatchObject({
+			code: "auth.invalid_current_password",
+		});
+
+		expect((await selectSessions(db.client())).map((row) => row.id).toSorted()).toEqual(["session-1", "session-2", "session-x"]);
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-1a", "device-2a"]);
+	});
+
+	test("signing out of one session keeps the account's push devices", async () => {
+		await seedAccountsWithSessionsAndDevices();
+		stubs.push(stubMethod(betterAuthApi, "signOut", () => Response.json({ success: true }, { status: 200 })));
+		const logoutRequest = new Request("http://localhost:3030/v1/auth/logout", {
+			method: "POST",
+			headers: { cookie: "better-auth.session_token=token-1" },
+		});
+
+		await authService.logout(logoutRequest);
+
+		expect((await selectPushDevices(db.client())).map((row) => row.id)).toEqual(["device-1a", "device-2a"]);
 	});
 });
 

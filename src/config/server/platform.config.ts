@@ -138,6 +138,16 @@ export const platformConfig = {
 		},
 	},
 
+	/** LAN discovery listener. Read at boot: the socket is bound once, when the server starts. */
+	discovery: {
+		get enabled(): boolean {
+			return systemSettingsStore.get("discovery.enabled");
+		},
+		get port(): number {
+			return systemSettingsStore.get("discovery.port");
+		},
+	},
+
 	security: serverConstants.security,
 	compression: serverConstants.compression,
 

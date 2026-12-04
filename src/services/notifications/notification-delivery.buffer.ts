@@ -108,6 +108,12 @@ export class NotificationDeliveryBuffer {
 		}
 	}
 
+	/** Delivers every window now, whatever its deadline. Shutdown uses it: a timer cannot fire once the process is exiting. */
+	flushAll(): void {
+		const entries = [...this.pending];
+		for (const [key, pending] of entries) this.flush(key, pending);
+	}
+
 	clear(): void {
 		for (const key of this.pending.keys()) this.discard(key);
 	}

@@ -1,5 +1,7 @@
+import { CAST_SETTINGS_DEFINITIONS } from "./definitions/cast.definitions";
 import { CATALOG_SETTINGS_DEFINITIONS } from "./definitions/catalog.definitions";
 import { DISCOVER_SETTINGS_DEFINITIONS } from "./definitions/discover.definitions";
+import { DISCOVERY_SETTINGS_DEFINITIONS } from "./definitions/discovery.definitions";
 import { DOWNLOADS_SETTINGS_DEFINITIONS } from "./definitions/downloads.definitions";
 import { IMAGES_SETTINGS_DEFINITIONS } from "./definitions/images.definitions";
 import { MARKERS_SETTINGS_DEFINITIONS } from "./definitions/markers.definitions";
@@ -16,8 +18,10 @@ import { TRICKPLAY_SETTINGS_DEFINITIONS } from "./definitions/trickplay.definiti
 import { WORKERS_SETTINGS_DEFINITIONS } from "./definitions/workers.definitions";
 
 export const SYSTEM_SETTINGS = {
+	...CAST_SETTINGS_DEFINITIONS,
 	...CATALOG_SETTINGS_DEFINITIONS,
 	...DISCOVER_SETTINGS_DEFINITIONS,
+	...DISCOVERY_SETTINGS_DEFINITIONS,
 	...DOWNLOADS_SETTINGS_DEFINITIONS,
 	...IMAGES_SETTINGS_DEFINITIONS,
 	...MARKERS_SETTINGS_DEFINITIONS,

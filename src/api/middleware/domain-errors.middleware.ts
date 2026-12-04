@@ -3,6 +3,7 @@ import { Elysia } from "elysia";
 import { logRequestFailure } from "@/api/middleware/request-logger.middleware";
 import { applySecurityHeaders, type SecurityHeaderSet } from "@/api/middleware/security-headers.utils";
 import { problemDetails } from "@/api/utils/problem-details.utils";
+import { redactCastLinkPath } from "@/modules/streaming/cast/cast-token.utils";
 import { DomainError, type DomainErrorCategory, definedParams } from "@/utils/domain.errors";
 import { getNormalizedPathname } from "@/utils/http.utils";
 import { isRecord } from "@/utils/type.utils";
@@ -134,7 +135,8 @@ function errorResponse(options: ErrorResponseOptions): ApiErrorResponse {
 
 export const domainErrorsMiddleware = new Elysia({ name: "DomainErrors" }).onError({ as: "global" }, ({ error, set, request, ...ctx }) => {
 	const requestId = "requestId" in ctx && typeof ctx.requestId === "string" ? ctx.requestId : undefined;
-	const instance = getNormalizedPathname(request);
+	// The problem `instance` is echoed back to the client and kept in logs, so a cast link in the path is redacted here too.
+	const instance = redactCastLinkPath(getNormalizedPathname(request));
 	const logContext = { ...ctx, request, set };
 
 	// The body stays JSON-serialisable for existing clients; only the media type

@@ -1,10 +1,11 @@
-import type {
-	LoginResponse,
-	Profile,
-	QuickConnectCheckResponse,
-	QuickConnectGenerateResponse,
-	QuickConnectInitiateResponse,
-	User,
+import {
+	buildQuickConnectUrl,
+	type LoginResponse,
+	type Profile,
+	type QuickConnectCheckResponse,
+	type QuickConnectGenerateResponse,
+	type QuickConnectInitiateResponse,
+	type User,
 } from "@reelvault/sdk/common";
 import { MINUTE } from "@/config/server/server.constants";
 import { issueSession } from "@/integrations/better-auth/better-auth.session";
@@ -132,9 +133,10 @@ export class QuickConnectService {
 	}
 
 	/**
-	 * TV / Device pairing flow: Initiates a pending session and displays a code to the user.
+	 * TV / Device pairing flow: Initiates a pending session and displays a code to the user. The link encodes the code
+	 * for a QR scan; it is built on the origin the caller reached the server by.
 	 */
-	initiate(): Promise<QuickConnectInitiateResponse> {
+	initiate(origin: string): Promise<QuickConnectInitiateResponse> {
 		return runSafely(this, "initiate", () => {
 			const { entry, code } = this.createPendingEntry("device_pair");
 
@@ -142,6 +144,7 @@ export class QuickConnectService {
 				code,
 				secret: entry.secret,
 				expiresIn: EXPIRATION_SECONDS,
+				url: buildQuickConnectUrl(origin, { kind: "pair", code }),
 			};
 		});
 	}
@@ -194,6 +197,12 @@ export class QuickConnectService {
 			const normalized = this.normalizeCode(code);
 			const entry = this.findByNormalizedCode(normalized);
 
+			// A voucher is redeemed by the device that shows it, so it is refused here with the way to use it.
+			if (entry?.type === "voucher") {
+				throw new DomainError("validation", "This is a login code: redeem it on the device instead", {
+					code: "quick_connect.code_requires_redeem",
+				});
+			}
 			if (entry?.type !== "device_pair") {
 				throw new DomainError("not_found", "Invalid or expired quick connect code", { code: "quick_connect.code_invalid" });
 			}
@@ -285,6 +294,12 @@ export class QuickConnectService {
 			const normalized = this.normalizeCode(code);
 			const entry = this.findByNormalizedCode(normalized);
 
+			// A TV's pairing code is authorized from a signed-in device, so it is refused here with the way to use it.
+			if (entry?.type === "device_pair") {
+				throw new DomainError("validation", "This is a TV pairing code: authorize it from a signed-in device instead", {
+					code: "quick_connect.code_requires_authorize",
+				});
+			}
 			if (entry?.type !== "voucher" || !entry.userId) {
 				throw new DomainError("not_found", "Invalid or expired login code", { code: "quick_connect.voucher_invalid" });
 			}

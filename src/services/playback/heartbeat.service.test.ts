@@ -517,3 +517,42 @@ describe("heartbeat timing settings", () => {
 		expect(calls.progressUpdates.map((call) => call.progress)).toEqual([{ position: 100 }]);
 	});
 });
+
+describe("heartbeat flush racing a newer heartbeat", () => {
+	test("keeps the newer resume position when an earlier flush write fails", async () => {
+		const persisted: Array<number | null | undefined> = [];
+		let failInFlightWrite: (() => void) | undefined;
+		let nowMs = 0;
+		const service = new HeartbeatService({
+			requireSession: () => ({ mediaFileId: "file-1", profileId: "profile-1" }),
+			keepAlive: () => undefined,
+			getSessionState: () => ({ state: "active", generation: 1 }),
+			updatePlaybackProgress: (_fileId, body) => {
+				if (body.position === 110 && !failInFlightWrite) {
+					return new Promise<{ success: true }>((_resolve, reject) => {
+						failInFlightWrite = () => reject(new Error("progress write failed"));
+					});
+				}
+				persisted.push(body.position);
+
+				return Promise.resolve({ success: true });
+			},
+			now: () => nowMs,
+			activeSessionCount: () => 1,
+			isSessionActive: () => true,
+		});
+
+		nowMs = 0;
+		await service.execute("s-race", { position: 100 });
+		nowMs = 1_000;
+		await service.execute("s-race", { position: 110 });
+		const flush = service.flushSession("s-race");
+		nowMs = 2_000;
+		await service.execute("s-race", { position: 120 });
+		failInFlightWrite?.();
+		await flush;
+		await service.flushSession("s-race");
+
+		expect(persisted.at(-1)).toBe(120);
+	});
+});

@@ -167,12 +167,16 @@ export const authRoutes = new Elysia({
 			detail: { description: "List the authenticated user's active sessions without exposing session tokens." },
 		},
 	)
-	.post("/change-password", async ({ body, request }) => await authService.changePassword(body, request), {
-		body: "auth.change_password.body",
-		response: { ...ROUTE_ERRORS.AUTH, 200: "auth.change_password.response", 400: "error.response" },
-		rateLimit: routeLimit("auth-change-password", 5, ACCOUNT_SECURITY_WINDOW_MS),
-		detail: { description: "Change the signed-in user's password. Every other session is revoked; the current one stays signed in." },
-	})
+	.post(
+		"/change-password",
+		async ({ body, request, session, user }) => await authService.changePassword(body, request, user?.id, session?.id),
+		{
+			body: "auth.change_password.body",
+			response: { ...ROUTE_ERRORS.AUTH, 200: "auth.change_password.response", 400: "error.response" },
+			rateLimit: routeLimit("auth-change-password", 5, ACCOUNT_SECURITY_WINDOW_MS),
+			detail: { description: "Change the signed-in user's password. Every other session is revoked; the current one stays signed in." },
+		},
+	)
 	.delete("/sessions", async ({ request, session, user }) => await sessionsService.revokeOthers(request.headers, session?.id, user?.id), {
 		response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
 		rateLimit: routeLimit("auth-sessions-revoke-others", 30),

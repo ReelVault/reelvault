@@ -19,15 +19,15 @@ import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { commonModel, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { IdParams } from "@/api/schemas/route-params.schema";
-import { serverConfig } from "@/config/server/server.config";
 import { PROFILE_AVATAR_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
 import { listProfilePolicies } from "@/services/users/profile-policy.service";
 import { profilesService } from "@/services/users/profiles.service";
 import { getCookieDomainFromOrigin } from "@/utils/cookie-domain.utils";
+import { isSecureRequest } from "@/utils/cookie-scheme.utils";
 
 /** Attributes shared by the profile selection cookie and the PIN unlock cookie. */
-function profileCookieOptions(domain: string | undefined, maxAge: number) {
-	return { httpOnly: true, secure: serverConfig.auth.secureCookies, sameSite: "lax" as const, path: "/", maxAge, domain };
+function profileCookieOptions(secure: boolean, domain: string | undefined, maxAge: number) {
+	return { httpOnly: true, secure, sameSite: "lax" as const, path: "/", maxAge, domain };
 }
 
 export const profilesRoutes = new Elysia({
@@ -127,9 +127,10 @@ export const profilesRoutes = new Elysia({
 				unlockToken: typeof profile_unlock?.value === "string" ? profile_unlock.value : undefined,
 			});
 			const cookieDomain = getCookieDomainFromOrigin(request.headers.get("origin"));
-			current_profile_id?.set({ value: body.profileId, ...profileCookieOptions(cookieDomain, 7 * 86400) });
+			const secure = isSecureRequest(request);
+			current_profile_id?.set({ value: body.profileId, ...profileCookieOptions(secure, cookieDomain, 7 * 86400) });
 			if (results.unlockToken) {
-				profile_unlock?.set({ value: results.unlockToken, ...profileCookieOptions(cookieDomain, 12 * 60 * 60) });
+				profile_unlock?.set({ value: results.unlockToken, ...profileCookieOptions(secure, cookieDomain, 12 * 60 * 60) });
 			} else {
 				profile_unlock?.remove();
 			}

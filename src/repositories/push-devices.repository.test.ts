@@ -1,0 +1,61 @@
+import { describe, expect, test } from "bun:test";
+import { pushDeviceSeed } from "../../tests/helpers/push-devices.fixture";
+import { insertPushDevices, insertSessions, insertUsers, selectPushDevices } from "../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../tests/helpers/test-database.helper";
+import { pushDevicesRepository } from "./push-devices.repository";
+
+const { client } = useTestDatabase();
+
+/** The sweep runs at NOW. Devices last seen before SEEN_SINCE (90 days earlier) are stale. */
+const NOW = new Date("2026-12-04T10:00:00.000Z");
+const SEEN_SINCE = new Date("2026-09-05T10:00:00.000Z");
+const RECENT = new Date("2026-12-01T10:00:00.000Z");
+const OLD = new Date("2026-08-01T10:00:00.000Z");
+
+/** `user-live` has a session that outlasts NOW, `user-expired` one that ended before it, and `user-none` has no session. */
+async function seedAccounts(): Promise<void> {
+	await insertUsers(client(), [
+		{ id: "user-live", name: "Live", email: "live@example.com", emailVerified: true },
+		{ id: "user-expired", name: "Expired", email: "expired@example.com", emailVerified: true },
+		{ id: "user-none", name: "None", email: "none@example.com", emailVerified: true },
+	]);
+	await insertSessions(client(), [
+		{ id: "session-live", userId: "user-live", token: "token-live", expiresAt: new Date("2026-12-20T10:00:00.000Z") },
+		{ id: "session-expired", userId: "user-expired", token: "token-expired", expiresAt: new Date("2026-12-01T10:00:00.000Z") },
+	]);
+}
+
+describe("pushDevicesRepository.deleteStale", () => {
+	test("removes a phone not registered since the cutoff even when its account has a live session", async () => {
+		await seedAccounts();
+		await insertPushDevices(client(), { ...pushDeviceSeed("device-old", "user-live", "ExponentPushToken[device-old]"), lastSeenAt: OLD });
+
+		expect(await pushDevicesRepository.deleteStale({ seenBefore: SEEN_SINCE, now: NOW })).toBe(1);
+
+		expect(await selectPushDevices(client())).toEqual([]);
+	});
+
+	test("removes a phone whose account has no live session, even when it registered recently", async () => {
+		await seedAccounts();
+		await insertPushDevices(client(), [
+			{ ...pushDeviceSeed("device-expired", "user-expired", "ExponentPushToken[device-expired]"), lastSeenAt: RECENT },
+			{ ...pushDeviceSeed("device-none", "user-none", "ExponentPushToken[device-none]"), lastSeenAt: RECENT },
+		]);
+
+		expect(await pushDevicesRepository.deleteStale({ seenBefore: SEEN_SINCE, now: NOW })).toBe(2);
+
+		expect(await selectPushDevices(client())).toEqual([]);
+	});
+
+	test("keeps a phone whose account has a live session and that registered after the cutoff", async () => {
+		await seedAccounts();
+		await insertPushDevices(client(), {
+			...pushDeviceSeed("device-live", "user-live", "ExponentPushToken[device-live]"),
+			lastSeenAt: RECENT,
+		});
+
+		expect(await pushDevicesRepository.deleteStale({ seenBefore: SEEN_SINCE, now: NOW })).toBe(0);
+
+		expect((await selectPushDevices(client())).map((row) => row.id)).toEqual(["device-live"]);
+	});
+});

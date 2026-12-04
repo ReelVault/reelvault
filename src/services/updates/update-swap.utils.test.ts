@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeSync } from "@/utils/directory.utils";
@@ -92,6 +92,29 @@ describe("server component swap", () => {
 		expect(existsSync(join(root, ".previous"))).toBe(false);
 		// The displaced 1.1.0 set went to the discard area
 		expect(JSON.parse(readFileSync(join(root, ".update-discard", "server", "package.json"), "utf8")).version).toBe("1.1.0");
+	});
+
+	test("a rename that fails while the live set is moved aside restores the files already moved", () => {
+		const root = makeInstalledRoot("1.0.0", "0.1.0");
+		const staged = tempDir("rv-update-staged-");
+		makeAppLayout(staged, "1.1.0");
+		const failure = new Error("EBUSY: resource busy or locked");
+		const rename = (oldPath: string, newPath: string) => {
+			if (oldPath === join(root, "bun")) throw failure;
+			renameSync(oldPath, newPath);
+		};
+
+		let thrown: unknown;
+		try {
+			swapIntoPlace(root, join(staged, "ReelVault"), "server", "1.0.0", rename);
+		} catch (error) {
+			thrown = error;
+		}
+
+		expect(thrown).toBe(failure);
+		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe("1.0.0");
+		expect(readFileSync(join(root, "bun", "bun"), "utf8")).toBe("bun-1.0.0");
+		expect(existsSync(join(root, ".previous", "server"))).toBe(false);
 	});
 
 	test("a server archive without bin/ keeps the installed bin/", () => {

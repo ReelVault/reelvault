@@ -4,12 +4,13 @@ import { databaseBackupService } from "@/services/admin/database-backup.service"
 import { databaseMaintenanceService } from "@/services/admin/database-maintenance.service";
 import { PENDING_DIR, STAGING_DIR, type UpdateComponent } from "@/services/updates/update-environment.utils";
 import { updateHistoryService } from "@/services/updates/update-history.service";
-import { checksumForFile, findReleaseAsset, releaseAssetName } from "@/services/updates/update-release.utils";
+import { checksumForFile } from "@/services/updates/update-release.utils";
 import { MIB } from "@/utils/bytes.utils";
 import { assertChecksumMatches } from "@/utils/crypto.utils";
 import { DomainError, errorCodeOf } from "@/utils/domain.errors";
 import { guardedFetch } from "@/utils/url-guard.utils";
 import { applyServerUpdate, applyWebUpdate } from "./apply.service";
+import { assertReleaseArchive } from "./preconditions.guard";
 import type { UpdateInstallState } from "./shared.types";
 import { assertNotCancelled, publishJobProgress, recordComponentFailure, removeScratchDirectories, setJob } from "./shared.utils";
 
@@ -17,6 +18,9 @@ import { assertNotCancelled, publishJobProgress, recordComponentFailure, removeS
 const MAX_ARCHIVE_BYTES = 1024 * MIB;
 /** A slow line downloading the archive needs far more than the plugin default. */
 const DOWNLOAD_TIMEOUT_MS = 30 * 60_000;
+
+/** An archive that passed its checksum. Its owner removes it with `cleanupDownload` once it is consumed. */
+export type VerifiedDownload = Awaited<ReturnType<typeof downloadArchive>>;
 
 /**
  * Runs one install from download to swap. A cancelled run leaves the running version alone; any other failure
@@ -29,45 +33,8 @@ export async function runInstall(
 	historyId: string | null,
 ): Promise<void> {
 	try {
-		const asset = findReleaseAsset(release, target);
-		if (!asset) {
-			const assetName = releaseAssetName(target, release.version);
-			throw new DomainError("validation", `Release ${release.version} has no archive for this component (${assetName})`, {
-				code: "update.asset_missing",
-				params: { version: release.version, assetName },
-			});
-		}
-		const assetName = asset.name;
-		const sumsAsset = release.assets.find((item) => item.name === "SHA256SUMS.txt");
-		if (!sumsAsset) {
-			throw new DomainError("validation", "Release assets are missing SHA256SUMS.txt", { code: "update.checksums_missing" });
-		}
-
-		setJob(state, "downloading", 10, assetName);
-		const download = await downloadArchive(asset.url, {
-			maxBytes: MAX_ARCHIVE_BYTES,
-			timeoutMs: DOWNLOAD_TIMEOUT_MS,
-			signal: state.cancelController?.signal,
-			fetcher: state.archiveFetcher,
-			onProgress: (received, total) => {
-				const percent = total > 0 ? 5 + Math.min(55, Math.round((received / total) * 55)) : 10;
-				setJob(state, "downloading", percent, assetName);
-			},
-		});
-
+		const download = await downloadVerifiedArchive(state, target, release);
 		try {
-			setJob(state, "verifying", 65, "SHA256SUMS.txt");
-			const expected = checksumForFile(await fetchText(state, sumsAsset.url), assetName);
-			if (!expected) {
-				throw new DomainError("validation", `SHA256SUMS.txt has no entry for ${assetName}`, { code: "update.checksum_mismatch" });
-			}
-			assertChecksumMatches(download.checksum, expected, {
-				checksum: true,
-				code: "update.checksum_mismatch",
-				message: "Downloaded release archive failed the SHA256 verification",
-			});
-			assertNotCancelled(state);
-
 			if (target === "web") {
 				// awaits: sequential — the history records success only after the update is applied
 				await applyWebUpdate(state, download.filePath, release.version);
@@ -82,18 +49,12 @@ export async function runInstall(
 				if (state.job) publishJobProgress(state.job, "completed", "restart scheduled", "completed");
 			}
 		} finally {
-			// A cleanup failure (EBUSY/EPERM on a Windows temp dir) must not turn a
-			// successful install into a recorded failure.
-			try {
-				await download.cleanup();
-			} catch (cleanupError) {
-				state.logger.warn("Update download cleanup failed", { target, error: cleanupError });
-			}
+			await cleanupDownload(state, target, download);
 		}
 	} catch (error) {
 		if (state.cancelController?.signal.aborted) {
 			try {
-				await finishCancelledInstall(state, target, historyId);
+				await finishCancelledInstall(state, `Update install for ${target}`, historyId);
 			} catch (historyError) {
 				state.logger.warn("Could not record the cancelled update", { target, error: historyError });
 			}
@@ -120,9 +81,65 @@ export async function runInstall(
 	}
 }
 
+/**
+ * Downloads one component's archive and checks it against the release's SHA256SUMS.txt. An archive that fails the
+ * check is removed here; a verified one is returned to the caller, which removes it once it is consumed.
+ */
+export async function downloadVerifiedArchive(
+	state: UpdateInstallState,
+	target: UpdateComponent,
+	release: AdminUpdateRelease,
+): Promise<VerifiedDownload> {
+	const asset = assertReleaseArchive(release, target);
+	const sumsAsset = release.assets.find((item) => item.name === "SHA256SUMS.txt");
+	if (!sumsAsset) {
+		throw new DomainError("validation", "Release assets are missing SHA256SUMS.txt", { code: "update.checksums_missing" });
+	}
+
+	setJob(state, "downloading", 10, asset.name, target);
+	const download = await downloadArchive(asset.url, {
+		maxBytes: MAX_ARCHIVE_BYTES,
+		timeoutMs: DOWNLOAD_TIMEOUT_MS,
+		signal: state.cancelController?.signal,
+		fetcher: state.archiveFetcher,
+		onProgress: (received, total) => {
+			const percent = total > 0 ? 5 + Math.min(55, Math.round((received / total) * 55)) : 10;
+			setJob(state, "downloading", percent, asset.name, target);
+		},
+	});
+
+	try {
+		setJob(state, "verifying", 65, "SHA256SUMS.txt", target);
+		const expected = checksumForFile(await fetchText(state, sumsAsset.url), asset.name);
+		if (!expected) {
+			throw new DomainError("validation", `SHA256SUMS.txt has no entry for ${asset.name}`, { code: "update.checksum_mismatch" });
+		}
+		assertChecksumMatches(download.checksum, expected, {
+			checksum: true,
+			code: "update.checksum_mismatch",
+			message: "Downloaded release archive failed the SHA256 verification",
+		});
+		assertNotCancelled(state);
+	} catch (error) {
+		await cleanupDownload(state, target, download);
+		throw error;
+	}
+
+	return download;
+}
+
+/** Removes a download's directory. A cleanup failure (EBUSY/EPERM on a Windows temp dir) must not turn an install into a failure. */
+export async function cleanupDownload(state: UpdateInstallState, target: UpdateComponent, download: VerifiedDownload): Promise<void> {
+	try {
+		await download.cleanup();
+	} catch (cleanupError) {
+		state.logger.warn("Update download cleanup failed", { target, error: cleanupError });
+	}
+}
+
 /** A cancelled install leaves the running version alone, removes its scratch files and records no failure. */
-async function finishCancelledInstall(state: UpdateInstallState, target: UpdateComponent, historyId: string | null): Promise<void> {
-	state.logger.info(`Update install for ${target} cancelled`);
+export async function finishCancelledInstall(state: UpdateInstallState, description: string, historyId: string | null): Promise<void> {
+	state.logger.info(`${description} cancelled`);
 	const job = state.job;
 	state.job = null;
 	if (job) publishJobProgress(job, "cancelled");
@@ -135,7 +152,7 @@ async function finishCancelledInstall(state: UpdateInstallState, target: UpdateC
  * A failed check stops the update here, so a damaged database is never upgraded. The returned
  * note names the copy and stays on the job until the restarted server takes over.
  */
-async function preUpdateCheck(state: UpdateInstallState): Promise<string> {
+export async function preUpdateCheck(state: UpdateInstallState): Promise<string> {
 	setJob(state, "verifying", 70, "database backup");
 	// awaits: sequential — the backup is taken before the integrity check
 	const backup = await databaseBackupService.createBackup();
