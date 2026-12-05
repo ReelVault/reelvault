@@ -177,15 +177,13 @@ The combined `install-all` update, the directional contract comparison (`contrac
 - **One source for `minServerVersion`.** Publish it in the web release manifest from the same source of truth as the contract check, so `src/services/updates/install/preconditions.guard.ts` and `ApiContractProvider` cannot disagree.
 - **`rollback-all`.** Mirror `install-all` for rollback (`POST /v1/admin/update/rollback-all/preview` and `/rollback-all`, same confirmation rules) only if a real need appears; the single-component rollbacks still exist.
 
-## 1.5.1 — Chromecast clients
+## 1.5.1 — Chromecast: what is left
 
-The server side shipped in 1.5.0: the `cast` setting (`src/config/definitions/cast.definitions.ts`, off by default), the signed cast link for a playback session and the receiver stream routes. The SDK has `createCastUrl`. No client uses it yet.
+The server side (the `cast` setting, the cast link, the receiver stream routes, the Cast sender script in the web UI's CSP while casting is on, CORS for the receiver) and the web player's Cast button shipped in 1.5.1. Not verified on a real Chromecast. The sender only runs on HTTPS or localhost, so it stays hidden on `http://<LAN-IP>`.
 
-Why built in, not a plugin: plugin HTTP refuses private addresses, no capability covers LAN discovery or device sockets, and the web CSP keeps `script-src 'self'`, so a plugin cannot load the Cast Sender SDK. The sender lives in the clients; the server never speaks CASTv2.
-
-1. **Web client (`website`).** Load the Cast Sender SDK, show the button only when `capabilities.cast` is true, add a device picker and control remote playback from the player. Pass the device's codecs in `CreatePlaybackSession.videoCodecs` and `audioCodecs`.
-2. **Mobile app (`app`).** A native Google Cast module in the Expo dev build, behind the `PlayerEngine` abstraction (`app/AGENTS.md`).
-3. **Acceptance.** Manual, on a real Chromecast: a title plays from the web client and the app, pause, seek and stop work from the phone, and the button disappears when the toggle is off. Report it as not verified until someone does it.
+- **Check on a real device (web).** A title plays from the web player; pause, seek and stop work from the page; the position is saved while casting; the button disappears when the toggle is off. If the Cast framework needs more CSP sources (`connect-src`, `frame-src`), add them in `src/api/middleware/security-headers.utils.ts` while casting is on.
+- **Web gaps.** The cast link lasts about four hours and `expiresAt` is ignored, so a longer cast fails on the TV; the poster is not sent (there is no cookie-less image URL); the cast overlay stays if the server ends the playback session while casting; lock-screen media-session controls still act on the local element; leaving the player ends the cast.
+- **Mobile app (`app`).** A native Google Cast module in the Expo dev build, behind the `PlayerEngine` abstraction (`app/AGENTS.md`). Pass the device's codecs in `CreatePlaybackSession.videoCodecs` and `audioCodecs`. Manual check on a real Chromecast.
 
 ## 1.5.1 — Discovery and push: what is left
 
