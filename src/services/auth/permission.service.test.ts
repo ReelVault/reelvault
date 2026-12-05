@@ -21,7 +21,7 @@ const ALL_PERMISSIONS: Permission[] = [
 
 const SELF_SERVICE_PERMISSIONS: Permission[] = ["playback.play", "watchlist.manage.own"];
 
-const USER_PAGES = ["home", "library", "search", "history", "collections", "player", "settings", "my", "watchlist"];
+const USER_PAGES = ["home", "library", "search", "history", "collections", "playlists", "player", "settings", "my", "watchlist"];
 const ADMIN_PAGES = [
 	"admin.dashboard",
 	"admin.libraries",

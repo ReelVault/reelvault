@@ -1,3 +1,9 @@
+# v1.5.1
+
+### Features
+
+- **Playlists in the navigation** — the web UI's navigation lists the Playlists page for every profile that may play.
+
 # v1.5.0
 
 ### Features

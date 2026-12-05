@@ -50,6 +50,7 @@ const PLAYBACK_ROUTE_IDS: readonly string[] = Object.freeze([
 	"search",
 	"history",
 	"collections",
+	"playlists",
 	"player",
 	"settings",
 	"my",
