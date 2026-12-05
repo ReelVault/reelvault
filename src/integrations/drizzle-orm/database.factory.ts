@@ -8,6 +8,7 @@ import { migrate as runMigrations } from "drizzle-orm/bun-sqlite/migrator";
 import { env } from "@/config/env.config";
 import { GIB, KIB, MIB } from "@/utils/bytes.utils";
 import { DomainError } from "@/utils/domain.errors";
+import { restrictToOwnerSync } from "@/utils/file.utils";
 import { clamp } from "@/utils/math.utils";
 import { getTotalMemoryKiB } from "@/utils/mem.utils";
 import { withTimeout } from "@/utils/promise.utils";
@@ -156,6 +157,8 @@ export class DatabaseFactory {
 		mkdirSync(dirname(path), { recursive: true });
 		this.sqlite = new Database(path);
 		this.configureConnection(this.sqlite);
+		// The database holds password hashes, session tokens and backup credentials; the journal files follow its mode.
+		for (const databasePath of [path, `${path}-wal`, `${path}-shm`]) restrictToOwnerSync(databasePath);
 		this.db = drizzle({ client: instrumentSqliteClient(this.sqlite, this.queryLogger), relations, logger: this.queryLogger });
 	}
 

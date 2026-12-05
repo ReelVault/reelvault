@@ -84,11 +84,18 @@ export interface AttachmentResponseOptions {
 	headers?: HeadersInit | undefined;
 }
 
+const CONTROL_CHARACTERS = /\p{Cc}/gu;
+
+/** A filename for the quoted `Content-Disposition` form: a quote or backslash is escaped and control characters are dropped. */
+function quotedFilename(filename: string): string {
+	return filename.replaceAll(CONTROL_CHARACTERS, "").replaceAll("\\", String.raw`\\`).replaceAll('"', String.raw`\"`);
+}
+
 /** Response carrying a downloadable payload with a `Content-Disposition: attachment` header. */
 export function attachmentResponse(body: BodyInit | null, options: AttachmentResponseOptions): Response {
 	const disposition = options.rfc5987
 		? `attachment; filename*=UTF-8''${encodeURIComponent(options.filename)}`
-		: `attachment; filename="${options.filename}"`;
+		: `attachment; filename="${quotedFilename(options.filename)}"`;
 	const headers = new Headers(options.headers);
 	headers.set("Content-Type", options.contentType);
 	headers.set("Content-Disposition", disposition);

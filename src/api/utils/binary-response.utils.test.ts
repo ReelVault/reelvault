@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { binaryFileResponse } from "./binary-response.utils";
+import { attachmentResponse, binaryFileResponse } from "./binary-response.utils";
 
 function file(size: number, lastModified = 1_700_000_000_000): File {
 	const body = new Uint8Array(size);
@@ -97,4 +97,10 @@ describe("binaryFileResponse", () => {
 
 		expect(response.headers.get("Vary")).toBe("Origin, Accept-Encoding");
 	});
+});
+
+test("a quote, a backslash and a line break in a filename cannot break out of the Content-Disposition value", () => {
+	const response = attachmentResponse("body", { filename: 'a"b\\c\r\nSet-Cookie: x=1.zip', contentType: "application/zip" });
+
+	expect(response.headers.get("content-disposition")).toBe(String.raw`attachment; filename="a\"b\\cSet-Cookie: x=1.zip"`);
 });

@@ -88,17 +88,30 @@ function parseS3(value: Record<string, unknown>, id: string): BackupTarget {
 	};
 }
 
+const CONTROL_CHARACTERS = /\p{Cc}/u;
+const WHITESPACE = /\s/u;
+
+/** A value that reaches the `sftp` command line or its batch script: no control characters, so no line can be injected. */
+function isSftpText(value: unknown): value is string {
+	return isNonEmptyString(value) && !CONTROL_CHARACTERS.test(value);
+}
+
+/** The `user@host` destination: a leading dash would be read as an ssh option, so it is refused along with whitespace. */
+function isSftpDestinationPart(value: unknown): value is string {
+	return isSftpText(value) && !value.startsWith("-") && !WHITESPACE.test(value);
+}
+
 function parseSftp(value: Record<string, unknown>, id: string): BackupTarget {
 	const port = value.port === undefined ? 22 : value.port;
 	const knownHostsPath = value.knownHostsPath === undefined ? join(homedir(), ".ssh", "known_hosts") : value.knownHostsPath;
 	if (
-		!(isNonEmptyString(value.host) && isFiniteNumber(port) && Number.isInteger(port)) ||
+		!(isSftpDestinationPart(value.host) && isFiniteNumber(port) && Number.isInteger(port)) ||
 		port < 1 ||
 		port > 65_535 ||
-		!isNonEmptyString(value.username) ||
-		!isNonEmptyString(value.privateKeyPath) ||
-		!isNonEmptyString(value.remoteDir) ||
-		!isNonEmptyString(knownHostsPath)
+		!isSftpDestinationPart(value.username) ||
+		!isSftpText(value.privateKeyPath) ||
+		!isSftpText(value.remoteDir) ||
+		!isSftpText(knownHostsPath)
 	) {
 		throw invalidTarget(id);
 	}

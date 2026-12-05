@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtemp } from "node:fs/promises";
+import { chmod, mkdtemp, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { write } from "bun";
@@ -13,6 +13,7 @@ import {
 	fileExists,
 	getFileStats,
 	isRegularFile,
+	restrictToOwnerSync,
 	statWithTimeout,
 	withTempPath,
 	writeFileAtomic,
@@ -260,5 +261,23 @@ describe("bounded stats on a degraded root", () => {
 			category: "internal",
 			code: "storage.unavailable",
 		});
+	});
+});
+
+describe("restrictToOwnerSync", () => {
+	test("limits a file to its owner and a folder to its owner, and skips a missing path", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-restrict-"));
+		temporaryDirectories.push(directory);
+		const filePath = join(directory, "secret.sqlite");
+		await write(filePath, "secret");
+		await chmod(filePath, 0o644);
+		await chmod(directory, 0o755);
+
+		restrictToOwnerSync(filePath);
+		restrictToOwnerSync(directory, "directory");
+		restrictToOwnerSync(join(directory, "missing.sqlite"));
+
+		expect((await stat(filePath)).mode & 0o777).toBe(0o600);
+		expect((await stat(directory)).mode & 0o777).toBe(0o700);
 	});
 });

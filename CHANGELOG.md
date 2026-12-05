@@ -19,6 +19,9 @@
 - **Plugin server code is no longer served to anonymous visitors** — a plugin's own server entry file and its installed dependencies are refused by the public plugin UI route; only the plugin's UI files are served.
 - **A password reset ends the account's API keys** — resetting a password from the command line or the admin panel now also revokes the integration keys the account created, and closes the sockets they had open.
 - **Chunked request bodies are refused on ordinary routes** — a request without a declared length can no longer hold a connection open for minutes on routes that take small JSON bodies. Uploads are unchanged.
+- **SFTP backup targets refuse unsafe values** — a username or host that starts with a dash or contains spaces, and any value with a line break or control character, is rejected when the target is saved, so it cannot add options or commands to the `sftp` call.
+- **Downloaded file names cannot break the download header** — a quote, backslash or line break in a file name is escaped or removed in the `Content-Disposition` header.
+- **The database and its backups are readable only by their owner** — the database files, backup files and the backups folder are limited to the account that runs the server, on filesystems that support permissions.
 - **Banning or revoking an account ends its playback** — streams the account started, including ones a cast receiver is still playing, now stop when its sessions are revoked, instead of continuing until the stream ends or the cast link expires.
 - **Revoking an API key closes its live connections** — a key that is revoked or rotated no longer keeps receiving realtime events through a socket it opened earlier.
 - **Read-only API keys cannot control playback over the realtime connection** — a read-only key can still watch events, but a playback command sent through the socket is now refused, as it already was over HTTP.

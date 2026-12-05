@@ -102,3 +102,28 @@ test("redacts the webhook signing secret in a generic settings view", () => {
 	expect(redactSettingValue("notifications.webhookSecretEncrypted", "whsec_s3cr3t")).toBe("[REDACTED]");
 	expect(redactSettingValue("notifications.webhookSecretEncrypted", "")).toBe("");
 });
+
+const SFTP_TARGET = {
+	id: "nas-sftp",
+	type: "sftp",
+	host: "backup.example.com",
+	username: "reelvault",
+	privateKeyPath: "/home/reelvault/.ssh/id_ed25519",
+	remoteDir: "/backups",
+};
+
+test("accepts a well-formed SFTP target", () => {
+	expect(failureCode(() => parseBackupTargets(JSON.stringify([SFTP_TARGET]), "/var/lib/reelvault/backups"))).toBe("no_error");
+});
+
+test.each([
+	{ field: "username", value: "-oProxyCommand=touch /tmp/pwned" },
+	{ field: "host", value: "-oProxyCommand=touch /tmp/pwned" },
+	{ field: "host", value: "backup.example.com extra" },
+	{ field: "remoteDir", value: "/backups\nrm /important" },
+	{ field: "privateKeyPath", value: "/key\u0000" },
+])("rejects an SFTP target whose $field would reach the sftp command as an option or a second line", ({ field, value }) => {
+	const target = { ...SFTP_TARGET, [field]: value };
+
+	expect(failureCode(() => parseBackupTargets(JSON.stringify([target]), "/var/lib/reelvault/backups"))).toBe("backup.target_invalid");
+});

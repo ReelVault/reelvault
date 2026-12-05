@@ -6,7 +6,7 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
 import { createDirectory } from "@/utils/directory.utils";
 import { DomainError } from "@/utils/domain.errors";
-import { deleteFile, isRegularFile, statWithTimeout } from "@/utils/file.utils";
+import { deleteFile, isRegularFile, restrictToOwnerSync, statWithTimeout } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { resolveConfinedRealPath } from "@/utils/path.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
@@ -58,6 +58,7 @@ class DatabaseBackupService {
 	async createBackup(): Promise<AdminBackupWithManifest> {
 		return await runSafely(this, "createBackup", async () => {
 			await createDirectory(serverConfig.paths.backups);
+			restrictToOwnerSync(serverConfig.paths.backups, "directory");
 
 			const now = new Date();
 			this.heartbeat = { ...this.heartbeat, lastRunAt: now.toISOString() };
@@ -66,6 +67,8 @@ class DatabaseBackupService {
 
 			this.logger.info("Starting SQLite database backup", { targetPath: filePath });
 			await databaseMaintenanceRepository.backup(filePath);
+			// A backup is a full copy of the database, secrets included.
+			restrictToOwnerSync(filePath);
 
 			let manifest: BackupManifest;
 			try {

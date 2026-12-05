@@ -56,6 +56,7 @@ async function runBatch(target: SftpBackupTarget, commands: readonly string[], s
 		target.privateKeyPath,
 		"-P",
 		String(target.port),
+		"--",
 		`${target.username}@${target.host}`,
 	];
 	const child = spawn("sftp", args, { signal: timeoutSignal(SFTP_TIMEOUT_MS, signal) });

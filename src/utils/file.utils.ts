@@ -1,4 +1,4 @@
-import type { Stats } from "node:fs";
+import { chmodSync, type Stats } from "node:fs";
 import { chmod, copyFile, rename } from "node:fs/promises";
 import { file as bunFile, write as bunWrite } from "bun";
 import { MIB } from "@/utils/bytes.utils";
@@ -168,6 +168,19 @@ export async function getFileStats(path: string) {
 		if (error instanceof DomainError && error.code === "storage.unavailable") throw error;
 
 		return null;
+	}
+}
+
+/**
+ * Limits a file that holds secrets to its owner (0600) and a folder that holds such files to its owner (0700).
+ * Best effort: a filesystem without POSIX modes (exFAT, some network shares) keeps whatever it has, and a
+ * path that is gone is skipped, because a failed hardening step must never stop the file from being used.
+ */
+export function restrictToOwnerSync(path: string, kind: "file" | "directory" = "file"): void {
+	try {
+		chmodSync(path, kind === "file" ? 0o600 : 0o700);
+	} catch {
+		// Not supported here, or the path does not exist yet; the file stays usable either way.
 	}
 }
 
