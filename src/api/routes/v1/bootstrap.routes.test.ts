@@ -3,6 +3,7 @@ import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { API_CONTRACT_VERSION } from "@/config/version.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { announcementService } from "@/services/admin/announcement.service";
@@ -104,8 +105,8 @@ test("an anonymous caller gets a public payload with a null session and a login 
 	const { status, body } = await getBootstrap();
 
 	expect(status).toBe(200);
-	expect(body.server.apiContractVersion).toBe("1.4.0");
-	expect(body.server.minWebVersion).toBe("1.4.0");
+	expect(body.server.apiContractVersion).toBe(API_CONTRACT_VERSION);
+	expect(body.server.minWebVersion).toBe(API_CONTRACT_VERSION);
 	expect(body.setup).toMatchObject({ required: false, next: "login" });
 	expect(body.session).toBeNull();
 	expect(body.navigation).toEqual({

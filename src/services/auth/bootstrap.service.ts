@@ -10,9 +10,6 @@ import { toPublicProfile, toPublicUser } from "./auth.service";
 import { getNavigation, getProfilePermissions } from "./permission.service";
 import { firstRunSetupService } from "./setup/first-run-setup.service";
 
-/** Oldest website build that understands this bootstrap payload and its permission strings. */
-const MIN_WEB_VERSION = "1.4.0";
-
 /** Where the client should send the user after reading this payload. */
 type BootstrapNext = "setup" | "login" | "profiles" | "app";
 
@@ -69,7 +66,7 @@ export async function buildBootstrap(user: User | null, profile: ProfileRow | nu
 		server: {
 			version: SERVER_VERSION,
 			apiContractVersion: API_CONTRACT_VERSION,
-			minWebVersion: MIN_WEB_VERSION,
+			minWebVersion: API_CONTRACT_VERSION,
 			status: health.status,
 			capabilities,
 		},
