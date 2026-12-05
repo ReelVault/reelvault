@@ -31,6 +31,7 @@ import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { mediaService } from "@/services/media/media-files/media-files.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
+import { assertMediaFileVisibleToProfile } from "@/services/users/content-rating.service";
 
 export const mediaFilesRoutes = new Elysia({
 	prefix: "/media-files",
@@ -47,7 +48,7 @@ export const mediaFilesRoutes = new Elysia({
 		"media-files.reassign.body": ReassignMediaFileSchema,
 	})
 	.guard({ auth: true })
-	.get("/", async ({ query }) => await mediaService.getAll(query), {
+	.get("/", async ({ query, profile }) => await mediaService.getAll(query, profile?.id), {
 		query: listQuerySchema({ filters: MediaFileFiltersSchema, sorting: MediaFileSortingSchema }),
 		response: { ...ROUTE_ERRORS.AUTH, 200: "media-files.paginated.schema" },
 		// Bursty browse traffic repeats the same page seconds apart; the key already
@@ -242,8 +243,11 @@ export const mediaFilesRoutes = new Elysia({
 	)
 	.get(
 		"/:mediaFileId",
-		async ({ params, query, user, profile }) =>
-			await mediaService.getById(params.mediaFileId, query, toResourceActionContext(user, profile, serverCapabilitiesService.get())),
+		async ({ params, query, user, profile }) => {
+			await assertMediaFileVisibleToProfile(profile?.id, params.mediaFileId);
+
+			return await mediaService.getById(params.mediaFileId, query, toResourceActionContext(user, profile, serverCapabilitiesService.get()));
+		},
 		{
 			params: MediaFileIdParams,
 			query: "fields.schema",

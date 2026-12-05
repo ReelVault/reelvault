@@ -18,6 +18,7 @@ import {
 	parseJsonRelationArray,
 	parseJsonRelationObject,
 } from "@/integrations/drizzle-orm/utils/relation-json.utils";
+import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/metadata-filters.utils";
 import { groupBy, toMap } from "@/utils/array.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { MemoryCache } from "@/utils/memory.cache";
@@ -383,8 +384,13 @@ export interface MediaFileAuditRow {
 
 export const AUDIT_ROW_PAGE_SIZE = 1000;
 
-export const mediaFileQueryMap: QueryMap<MediaFileFilters, MediaFileSorting> = {
+/** The public media file filters plus the server-derived rating ceiling, which a client query can never set. */
+export type MediaFileQueryFilters = MediaFileFilters & { contentRatingPolicy?: ContentRatingPolicyFilter | undefined };
+
+export const mediaFileQueryMap: QueryMap<MediaFileQueryFilters, MediaFileSorting> = {
 	filters: {
+		contentRatingPolicy: (value: ContentRatingPolicyFilter) =>
+			sql`${schema.mediaFiles.metadataId} IN (SELECT ${schema.metadata.id} FROM ${schema.metadata} WHERE ${buildContentRatingPolicyFilter(value)})`,
 		libraryId: (value: string) => filterEquals(schema.mediaFiles.libraryId, value),
 		metadataId: (value: string) => filterEquals(schema.mediaFiles.metadataId, value),
 		movieId: (value: string) => filterEquals(schema.mediaFiles.movieId, value),

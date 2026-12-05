@@ -43,6 +43,7 @@ import { playbackViewService } from "@/services/media/playback-view.service";
 import { heartbeatService } from "@/services/playback/heartbeat.service";
 import { subtitleDelayService } from "@/services/playback/subtitle-delay.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
+import { assertMediaFileVisibleToProfile } from "@/services/users/content-rating.service";
 import { getStampedClientIp } from "@/utils/client-ip.utils";
 import { assertUserId } from "@/utils/domain.errors";
 import { normalizeHttpUrl } from "@/utils/http.utils";
@@ -68,12 +69,15 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			withEtagResponse(
 				request,
 				set,
-				() =>
-					playbackViewService.getPlaybackView(
+				async () => {
+					await assertMediaFileVisibleToProfile(profile?.id, params.mediaFileId);
+
+					return await playbackViewService.getPlaybackView(
 						params.mediaFileId,
 						profile?.id,
 						toResourceActionContext(user, profile, serverCapabilitiesService.get()),
-					),
+					);
+				},
 				{
 					// Progress/user-state changes are invalidated per profile by
 					// invalidateProfileResponseBodies() on progress writes.

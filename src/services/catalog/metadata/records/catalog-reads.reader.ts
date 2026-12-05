@@ -22,7 +22,7 @@ import type {
 } from "@/repositories/metadata-filters.utils";
 import { searchGlobal as searchGlobalIndex } from "@/repositories/metadata-search.reader";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
-import { contentRatingPolicyForProfile } from "@/services/users/content-rating.service";
+import { contentRatingPolicyForProfile, filterTitlesForProfile } from "@/services/users/content-rating.service";
 import { allowedMetadataIdsForProfile } from "@/services/users/profile-rating.service";
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { clamp } from "@/utils/math.utils";
@@ -105,13 +105,16 @@ export async function getStatuses(): Promise<{ statuses: string[] }> {
 	return { statuses: await metadataRepository.findDistinctStatuses() };
 }
 
-export async function searchGlobal(query: string, limit = 6) {
+export async function searchGlobal(query: string, limit = 6, viewerProfileId?: string) {
 	return await runSafely(metadataLog, "searchGlobal", async () => {
 		const term = query.trim();
 		const safeLimit = clamp(limit, 1, 20);
 		if (term.length < 2) return { titles: [], people: [], collections: [], genres: [] };
 
-		return await searchGlobalIndex({ term, limit: safeLimit });
+		const results = await searchGlobalIndex({ term, limit: safeLimit });
+
+		// The ceiling that hides a title from the lists hides it from search as well.
+		return { ...results, titles: await filterTitlesForProfile(viewerProfileId, results.titles) };
 	});
 }
 

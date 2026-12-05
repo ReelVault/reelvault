@@ -18,6 +18,7 @@ import { mediaRepository, type PlaybackContext } from "@/repositories/media-file
 import { type MediaMarkerListQuery, mediaMarkersRepository } from "@/repositories/media-markers.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { mediaFileActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
+import { contentRatingPolicyForProfile } from "@/services/users/content-rating.service";
 import { assertExists, assertFound } from "@/utils/domain.errors";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { mediaFilesLog } from "./media-files.logger";
@@ -44,8 +45,14 @@ async function assertFileForEmptyResult(
 
 export async function getAll<F extends string>(
 	query?: PaginationQuery & FieldsQuery<F> & MediaFileFilters & MediaFileSorting,
+	viewerProfileId?: string,
 ): Promise<PaginatedResponse<SelectFields<MediaFileWithRelation, F>>> {
-	return await runSafely(mediaFilesLog, "getAll", async () => await mediaRepository.findPage(query));
+	return await runSafely(mediaFilesLog, "getAll", async () => {
+		// Set after the client's query is spread in, so a `contentRatingPolicy` key sent by a client is replaced, never read.
+		const contentRatingPolicy = await contentRatingPolicyForProfile(viewerProfileId);
+
+		return await mediaRepository.findPage({ ...query, contentRatingPolicy });
+	});
 }
 
 export async function getById<F extends string>(

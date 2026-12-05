@@ -138,7 +138,7 @@ export const metadataRoutes = new Elysia({
 			description: "Distinct status values of the catalog (for example Ended or Returning Series), for the status filter.",
 		},
 	})
-	.get("/search/global", async ({ query }) => await metadataService.searchGlobal(query.q, query.limit), {
+	.get("/search/global", async ({ query, profile }) => await metadataService.searchGlobal(query.q, query.limit, profile?.id), {
 		rateLimit: routeLimit("metadata-global-search", 60),
 		...cached({ maxAge: 30, private: true }),
 		query: GlobalSearchQuerySchema,

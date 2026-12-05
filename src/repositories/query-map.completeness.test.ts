@@ -85,7 +85,12 @@ const maps = [
 	{
 		name: "media file",
 		check: () =>
-			checkQueryMapCompleteness({ filters: MediaFileFiltersSchema, sorting: MediaFileSortingSchema, queryMap: mediaFileQueryMap }),
+			checkQueryMapCompleteness({
+				filters: MediaFileFiltersSchema,
+				sorting: MediaFileSortingSchema,
+				queryMap: mediaFileQueryMap,
+				internalFilters: ["contentRatingPolicy"],
+			}),
 	},
 	{
 		name: "metadata",

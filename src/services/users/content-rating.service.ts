@@ -99,3 +99,23 @@ export async function assertMediaFileAllowedForProfile(
 	assertFound(mediaFile, "MediaFile", mediaFileId);
 	await assertTitleAllowedForProfile(profileId, mediaFile.metadataId);
 }
+
+/**
+ * The route-level form of {@link assertMediaFileAllowedForProfile} for reads that carry only a profile id:
+ * a request without a profile has no ceiling to apply.
+ */
+export async function assertMediaFileVisibleToProfile(profileId: string | undefined, mediaFileId: string): Promise<void> {
+	if (profileId === undefined) return;
+
+	await assertMediaFileAllowedForProfile(profileId, mediaFileId, await resolveProfilePolicy(profileId));
+}
+
+/** Drops the titles the profile's ceiling hides from a result a search already ranked. */
+export async function filterTitlesForProfile<T extends { id: string }>(profileId: string | undefined, titles: readonly T[]): Promise<T[]> {
+	const policy = await resolveProfilePolicy(profileId);
+	if (allowsAllContent(policy) || titles.length === 0) return [...titles];
+
+	const ratings = await findCardContentRatings(titles.map((title): RatedCardKey => ({ id: title.id, type: "movie" })));
+
+	return titles.filter((title) => isRatingAllowed(ratings.get(title.id), policy));
+}
