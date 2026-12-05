@@ -8,7 +8,6 @@ import { mediaRepository } from "@/repositories/media-files.repository";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import type { ScannedFileEntry } from "@/utils/directory.utils";
 import { toDomainError } from "@/utils/domain.errors";
-import { getFileStats } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { mapConcurrent } from "@/utils/promise.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
@@ -16,7 +15,7 @@ import { fileScannerService } from "./disk/file.scanner";
 import { type RemovalGuard, removalGuard } from "./disk/removal.guard";
 import { type StaleArtifactCleaner, staleArtifactCleaner } from "./processing/stale-artifact.cleaner";
 import type { LibraryScanResult, LibraryType } from "./scanner.types";
-import { filterPathsWithinRoots, isPathWithinRoots, rootPathPrefixes, SCAN_YIELD_INTERVAL } from "./utils/scanner.utils";
+import { filterPathsWithinRoots, isPathWithinRoots, rootPathPrefixes, SCAN_YIELD_INTERVAL, statChangedPath } from "./utils/scanner.utils";
 
 /** Rows read per keyset page while diffing a library against disk. */
 const SCAN_DB_PAGE_SIZE = 5000;
@@ -116,11 +115,7 @@ interface ServiceDependencies {
 const defaultDependencies: ServiceDependencies = {
 	findStatsPage: (libraryId, cursor, limit) => mediaRepository.findStatsByLibraryIdPage(libraryId, cursor, limit),
 	findStatsByPaths: async (libraryId, filePaths) => await mediaRepository.findByLibraryAndPaths({ libraryId, filePaths }),
-	statChangedPath: async (filePath) => {
-		const fileStat = await getFileStats(filePath);
-
-		return fileStat === null ? null : { size: fileStat.size, mtimeMs: fileStat.mtimeMs, isFile: fileStat.isFile() };
-	},
+	statChangedPath,
 	discover: async (paths, signal) => await fileScannerService.scanWithStatsMap({ paths, signal }),
 	guard: removalGuard,
 	cleaner: staleArtifactCleaner,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTree } from "@/utils/directory.utils";
@@ -15,6 +15,28 @@ describe("loadXmlDocumentFile", () => {
 			const document = await loadXmlDocumentFile(documentPath);
 			expect(document?.values).toEqual({ movie: { title: "From disk" } });
 			expect(await loadXmlDocumentFile(join(directory, "missing.nfo"))).toBeNull();
+		} finally {
+			await removeTree(directory);
+		}
+	});
+
+	test("reads a regular file only: a FIFO, a link to a device and a link to a file are no document", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-xml-reader-"));
+		try {
+			const fifoPath = join(directory, "fifo.nfo");
+			await Bun.spawn(["mkfifo", fifoPath]).exited;
+			const deviceLink = join(directory, "device.nfo");
+			await symlink("/dev/zero", deviceLink);
+
+			const outside = join(directory, "outside.xml");
+			await writeFile(outside, "<movie><title>Private</title></movie>");
+			const fileLink = join(directory, "file-link.nfo");
+			await symlink(outside, fileLink);
+
+			expect(await loadXmlDocumentFile(fifoPath)).toBeNull();
+			expect(await loadXmlDocumentFile(fileLink)).toBeNull();
+			expect((await loadXmlDocumentFile(outside))?.values).toEqual({ movie: { title: "Private" } });
+			expect(await loadXmlDocumentFile(deviceLink)).toBeNull();
 		} finally {
 			await removeTree(directory);
 		}

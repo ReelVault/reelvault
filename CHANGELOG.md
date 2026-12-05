@@ -17,6 +17,8 @@
 - **Banning or revoking an account ends its playback** — streams the account started, including ones a cast receiver is still playing, now stop when its sessions are revoked, instead of continuing until the stream ends or the cast link expires.
 - **Revoking an API key closes its live connections** — a key that is revoked or rotated no longer keeps receiving realtime events through a socket it opened earlier.
 - **Read-only API keys cannot control playback over the realtime connection** — a read-only key can still watch events, but a playback command sent through the socket is now refused, as it already was over HTTP.
+- **Sidecar files are read only when they are regular files** — a `.nfo` that is a link to a device or a pipe no longer hangs or exhausts memory during a scan, and a `.nfo` that is a link to a file elsewhere is ignored instead of having its title stored.
+- **Linked files are not added by a watched change** — a link placed in a library folder that points at a file outside the library is no longer picked up when the folder watcher reports it, matching what a full scan already did.
 
 # v1.5.0
 

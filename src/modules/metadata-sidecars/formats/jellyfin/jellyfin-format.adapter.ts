@@ -2,8 +2,7 @@ import { basename } from "node:path";
 import type { SidecarFormatAdapter } from "@/modules/metadata-sidecars/formats/sidecar-format.adapter";
 import { REELVAULT_SNAPSHOT_SUFFIX } from "@/modules/metadata-sidecars/saver/sidecar-path.policy";
 import type { SidecarFormatInput } from "@/modules/metadata-sidecars/sidecar.types";
-import { loadXmlDocumentFile, MAX_XML_DOCUMENT_BYTES } from "@/modules/metadata-sidecars/xml/xml-document.reader";
-import { getFileStats, readFile } from "@/utils/file.utils";
+import { loadXmlDocumentFile, readSidecarText } from "@/modules/metadata-sidecars/xml/xml-document.reader";
 import { readTitleDocument } from "./jellyfin-common.utils";
 
 export class JellyfinFormatAdapter implements SidecarFormatAdapter {
@@ -19,7 +18,7 @@ export class JellyfinFormatAdapter implements SidecarFormatAdapter {
 	}
 
 	async read(input: SidecarFormatInput) {
-		const content = input.content ?? (await readBoundedSidecarDocument(input.documentPath));
+		const content = input.content ?? (await readSidecarText(input.documentPath));
 		if (content === null) return null;
 
 		// Validate and parse once, then pick the root. Each candidate reader used
@@ -50,12 +49,4 @@ export class JellyfinFormatAdapter implements SidecarFormatAdapter {
 			))
 		);
 	}
-}
-
-/** Stat before reading: the 2 MB cap must be enforced before a huge `.nfo` enters JS memory. */
-async function readBoundedSidecarDocument(documentPath: string): Promise<string | null> {
-	const stats = await getFileStats(documentPath);
-	if (!stats || stats.size > MAX_XML_DOCUMENT_BYTES) return null;
-
-	return await readFile(documentPath, "utf8").catch(() => null);
 }

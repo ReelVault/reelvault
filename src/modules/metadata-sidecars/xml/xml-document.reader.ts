@@ -1,8 +1,9 @@
+import { lstat } from "node:fs/promises";
 import type { XMLParser } from "fast-xml-parser";
 import type { SyntaxValidator } from "fast-xml-validator";
 import { KIB } from "@/utils/bytes.utils";
 import { DomainError } from "@/utils/domain.errors";
-import { getFileStats, readFile } from "@/utils/file.utils";
+import { getFileStats } from "@/utils/file.utils";
 import { isRecord } from "@/utils/type.utils";
 
 export interface XmlDocument {
@@ -60,6 +61,23 @@ export function assertXmlDocumentSize(documentPath: string, sizeBytes: number | 
 }
 
 /**
+ * Reads a sidecar as text. Only a regular file is read, never a link: a library owner can leave a link to a device
+ * (`/dev/zero` reports size 0 and would fill memory) or a FIFO (a read never returns), and neither is a
+ * document. The read stops at the size cap whatever the reported size says. Null for anything else.
+ */
+export async function readSidecarText(documentPath: string): Promise<string | null> {
+	const stats = await getFileStats(documentPath);
+	if (!stats?.isFile() || stats.size > MAX_XML_DOCUMENT_BYTES) return null;
+	// A link names a file the library does not hold: any XML the server can read would surface as a title.
+	if ((await lstat(documentPath).catch(() => null))?.isSymbolicLink() !== false) return null;
+
+	return await Bun.file(documentPath)
+		.slice(0, MAX_XML_DOCUMENT_BYTES + 1)
+		.text()
+		.catch(() => null);
+}
+
+/**
  * Loads a sidecar document from disk, enforcing the size cap first. A caller
  * that already holds the body passes `content` and skips the second read; the
  * cap is still checked.
@@ -70,7 +88,7 @@ export async function loadXmlDocumentFile(documentPath: string, content?: string
 		assertXmlDocumentSize(documentPath, stats?.size);
 	}
 
-	const input = content ?? (await readFile(documentPath, "utf8").catch(() => null));
+	const input = content ?? (await readSidecarText(documentPath));
 	if (input === null) return null;
 
 	return await readXmlDocument(input);

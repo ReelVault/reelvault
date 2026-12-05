@@ -1,4 +1,6 @@
+import { lstat } from "node:fs/promises";
 import { resolve } from "node:path";
+import { getFileStats } from "@/utils/file.utils";
 import { normalizePath } from "@/utils/path.utils";
 
 /** Items a scan loop handles between `sleep(0)` yields, so a large library walk cannot hold the event loop. */
@@ -59,4 +61,18 @@ export function isMassRemoval(existingRecords: number, removalCandidates: number
 	if (filesOnDisk <= 0) return true;
 
 	return removalCandidates >= Math.max(5, Math.ceil(existingRecords * 0.5));
+}
+
+/**
+ * Bounded stat of one changed path; `null` means the path is gone. A symbolic link is reported as a
+ * non-file: the full scan never lists a link, so a link a watcher event names must not enter the library
+ * either. A link to a file outside the library would otherwise be probed and its tags stored.
+ */
+export async function statChangedPath(filePath: string): Promise<{ size: number; mtimeMs: number; isFile: boolean } | null> {
+	const fileStat = await getFileStats(filePath);
+	if (fileStat === null) return null;
+
+	const isLink = (await lstat(filePath).catch(() => null))?.isSymbolicLink() === true;
+
+	return { size: fileStat.size, mtimeMs: fileStat.mtimeMs, isFile: fileStat.isFile() && !isLink };
 }

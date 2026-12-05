@@ -1,5 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { boundScanMaxDepth, filterPathsWithinRoots, isMassRemoval } from "./scanner.utils";
+import { symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { useTempDir } from "../../../../tests/helpers/temp-dir.helper";
+import { boundScanMaxDepth, filterPathsWithinRoots, isMassRemoval, statChangedPath } from "./scanner.utils";
+
+const tempDir = useTempDir("reelvault-scanner-utils-");
 
 describe("boundScanMaxDepth", () => {
 	it("clamps a configured depth into the bounded walk range", () => {
@@ -37,5 +42,20 @@ describe("isMassRemoval", () => {
 		expect(isMassRemoval(500, 12, 495)).toBeFalse();
 		expect(isMassRemoval(0, 0, 0)).toBeFalse();
 		expect(isMassRemoval(500, 0, 500)).toBeFalse();
+	});
+});
+
+describe("statChangedPath", () => {
+	it("reports a regular file as a file and a link to a file outside the library as no file", async () => {
+		const outside = join(tempDir(), "outside.mp4");
+		const regular = join(tempDir(), "movie.mp4");
+		const link = join(tempDir(), "linked.mp4");
+		await writeFile(outside, "outside");
+		await writeFile(regular, "movie");
+		await symlink(outside, link);
+
+		expect(await statChangedPath(regular)).toMatchObject({ size: 5, isFile: true });
+		expect(await statChangedPath(link)).toMatchObject({ isFile: false });
+		expect(await statChangedPath(join(tempDir(), "missing.mp4"))).toBeNull();
 	});
 });
