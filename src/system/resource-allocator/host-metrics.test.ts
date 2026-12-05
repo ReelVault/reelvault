@@ -39,7 +39,7 @@ describe("cgroup CPU source", () => {
 
 	test("retries container accounting after a transient read failure", async () => {
 		let unreadable = true;
-		const readText = (path: string): Promise<string> =>
+		const readText = (path: string) =>
 			path === CGROUP_V2_CPU_STAT_PATH && unreadable
 				? Promise.reject(new Error("transient I/O error"))
 				: Promise.resolve("usage_usec 1000000\n");
@@ -53,7 +53,7 @@ describe("cgroup CPU source", () => {
 
 	test("keeps a working v2 source across a single unreadable sample", async () => {
 		let unreadable = false;
-		const readText = (path: string): Promise<string> =>
+		const readText = (path: string) =>
 			path === CGROUP_V2_CPU_STAT_PATH && unreadable
 				? Promise.reject(new Error("transient I/O error"))
 				: Promise.resolve("usage_usec 2000000\n");
