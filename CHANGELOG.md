@@ -3,7 +3,6 @@
 ### Features
 
 - **Library order** — administrators can set the order libraries are listed in, so movie and TV-show libraries no longer have to sit in creation order.
-
 - **Cast a playback session to a receiver** — a signed-in client can ask the server for a playlist link for its playback session. A cast receiver opens the link without signing in. Each link expires after four hours and stops working as soon as its session ends. Casting is off until an administrator turns on the casting setting.
 - **Find the server on the local network** — the server answers discovery probes from devices on the same network, provided it is reachable there (it is not bound to loopback only). Its reply gives the server name, an instance id, the server and API versions, and the address to connect to, so apps can find it without a typed address. Discovery is on by default. An administrator can switch it off or change the port; either change applies after a restart.
 - **Playlists for each profile** — a profile keeps its own playlists, up to 100 playlists of up to 500 titles each. Titles that the profile's rating limit hides are left out of the list. Deleting a playlist keeps its titles in the library.
