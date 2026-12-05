@@ -1,7 +1,8 @@
+import { mediaRepository } from "@/repositories/media-files.repository";
 import { findCardContentRatings, type RatedCardKey } from "@/repositories/metadata/content-rating.reader";
 import type { ContentRatingPolicyFilter } from "@/repositories/metadata-filters.utils";
 import { unique } from "@/utils/array.utils";
-import { assertExists } from "@/utils/domain.errors";
+import { assertExists, assertFound } from "@/utils/domain.errors";
 import { allowsAllContent, type ResolvedProfilePolicy, resolveProfilePolicy } from "./profile-policy.service";
 
 export type RatingPredicate<T> = (item: T) => boolean;
@@ -80,4 +81,21 @@ export async function assertTitlesAllowedForProfile(profileId: string, metadataI
  */
 export async function assertTitleAllowedForProfile(profileId: string, metadataId: string): Promise<void> {
 	await assertTitlesAllowedForProfile(profileId, [metadataId]);
+}
+
+/**
+ * Playback, downloads and subtitles of a file whose title the profile's ceiling hides are refused
+ * as a file that does not exist, so a restricted profile cannot reach by file id what its lists omit.
+ * An unrestricted profile returns before any file lookup.
+ */
+export async function assertMediaFileAllowedForProfile(
+	profileId: string,
+	mediaFileId: string,
+	policy: Pick<ResolvedProfilePolicy, "allowedRatings" | "includeUnrated">,
+): Promise<void> {
+	if (policy.allowedRatings === null) return;
+
+	const mediaFile = await mediaRepository.findByIdForRead(mediaFileId, { fields: "id,metadataId" });
+	assertFound(mediaFile, "MediaFile", mediaFileId);
+	await assertTitleAllowedForProfile(profileId, mediaFile.metadataId);
 }

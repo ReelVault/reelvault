@@ -1,5 +1,6 @@
 import type { PluginAccessContext } from "@reelvault/sdk/plugin";
 import type { SessionAccessInfo } from "@/modules/streaming/runtime/session-state/session.store";
+import { assertMediaFileAllowedForProfile } from "@/services/users/content-rating.service";
 import { type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profile-policy.service";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { DomainError } from "@/utils/domain.errors";
@@ -7,7 +8,9 @@ import { DomainError } from "@/utils/domain.errors";
 type MediaAccessResource = PluginAccessContext["resource"];
 
 /** The core reads the policy from the database; a caller may only narrow the seam, never supply a hint. */
-type PolicyResolver = (profileId: string) => Promise<Pick<ResolvedProfilePolicy, "blockPlayback" | "blockDownloads">>;
+type PolicyResolver = (
+	profileId: string,
+) => Promise<Pick<ResolvedProfilePolicy, "blockPlayback" | "blockDownloads" | "allowedRatings" | "includeUnrated">>;
 
 type StreamAccessChecker = (input: {
 	userId: string;
@@ -57,6 +60,10 @@ export async function assertActiveStreamAccess({
 		throw new DomainError("forbidden", "Playback is not available for this profile", { code: "profile.playback_blocked" });
 	if (resource === "download" && policy.blockDownloads)
 		throw new DomainError("forbidden", "Downloads are not available for this profile", { code: "profile.downloads_blocked" });
+
+	// The rating ceiling hides titles from lists; the same ceiling must stop a file id taken from elsewhere.
+	// awaits: sequential — the core decision comes before the optional plugin is asked
+	await assertMediaFileAllowedForProfile(profileId, mediaFileId, policy);
 
 	const decision = await check({ userId, profileId, mediaFileId, resource });
 	if (decision) {

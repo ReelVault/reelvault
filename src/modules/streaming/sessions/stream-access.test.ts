@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { assertActiveStreamAccess, resolveSessionAccess } from "./stream-access.guard";
 
 describe("stream access guard", () => {
-	const allowed = () => Promise.resolve({ blockPlayback: false, blockDownloads: false });
+	const allowed = () => Promise.resolve({ blockPlayback: false, blockDownloads: false, allowedRatings: null, includeUnrated: true });
 
 	test("requires a valid session and active profile before checking the media", async () => {
 		const check = async () => null;
@@ -62,8 +62,8 @@ describe("stream access guard", () => {
 });
 
 describe("stream access profile policy", () => {
-	const blocked = () => Promise.resolve({ blockPlayback: true, blockDownloads: false });
-	const allowed = () => Promise.resolve({ blockPlayback: false, blockDownloads: false });
+	const blocked = () => Promise.resolve({ blockPlayback: true, blockDownloads: false, allowedRatings: null, includeUnrated: true });
+	const allowed = () => Promise.resolve({ blockPlayback: false, blockDownloads: false, allowedRatings: null, includeUnrated: true });
 
 	test("refuses stream, download and subtitle access when playback is blocked", async () => {
 		for (const resource of ["stream", "download", "subtitle"] as const) {
@@ -82,7 +82,7 @@ describe("stream access profile policy", () => {
 	});
 
 	test("a download block refuses downloads but still lets the profile stream", async () => {
-		const noDownloads = () => Promise.resolve({ blockPlayback: false, blockDownloads: true });
+		const noDownloads = () => Promise.resolve({ blockPlayback: false, blockDownloads: true, allowedRatings: null, includeUnrated: true });
 		const base = {
 			userId: "user",
 			profileId: "no-downloads",

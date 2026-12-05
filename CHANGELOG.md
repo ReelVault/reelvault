@@ -13,6 +13,7 @@
 - **Two-factor enforcement and first-run setup ignore e-mail capitalization** — signing in as `Admin@Example.com` no longer skips the required second factor for the account `admin@example.com`, and setting up the first administrator with capitals in the e-mail now makes that account an administrator.
 - **Reserved names in the `fields` query are refused** — a `fields` value naming `__proto__`, `constructor` or `prototype` now answers a validation error instead of altering objects shared by the whole server until it restarts.
 - **Rate limits count an IPv6 network as one client** — every address of one IPv6 /64 now shares one request budget, so a client can no longer get a fresh budget by changing its address.
+- **Rating limits apply to playback, downloads and subtitles** — a profile whose content-rating limit hides a title can no longer play, download or read subtitles of its files by using a file id taken from elsewhere. Such a file is now answered as not found, the same as the lists answer it.
 
 # v1.5.0
 
