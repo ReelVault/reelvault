@@ -23,3 +23,22 @@ describe("cross-origin preflight", () => {
 		expect(response.headers.get("access-control-allow-headers")?.split(", ")).toContain("x-registration-invite");
 	});
 });
+
+describe("cast receiver access", () => {
+	function preflightFrom(path: string): Promise<Response> {
+		return createHttpApp().handle(
+			new Request(`http://localhost:3030${path}`, {
+				method: "OPTIONS",
+				headers: { origin: "https://receiver.example", "access-control-request-method": "GET" },
+			}),
+		);
+	}
+
+	test("lets a cast receiver on any origin read a cast stream but no other route", async () => {
+		const cast = await preflightFrom("/v1/playback-sessions/session-1/cast/link-1/playlist");
+		const other = await preflightFrom("/v1/playback-sessions/session-1/playlist");
+
+		expect(cast.headers.get("access-control-allow-origin")).toBe("https://receiver.example");
+		expect(other.headers.get("access-control-allow-origin")).toBeNull();
+	});
+});

@@ -18,7 +18,28 @@ export interface SecurityHeaderSet {
  * cached against it — merging means splitting the policy into directives and
  * re-serializing it, which is pure overhead on every static response.
  */
-let mergedWebUiPolicy: { directives: Record<string, string[]>; policy: string } | undefined;
+let mergedWebUiPolicy: { directives: Record<string, string[]>; castEnabled: boolean; policy: string } | undefined;
+
+/**
+ * The Cast sender script. The web UI loads it from Google only while casting is switched on, so a server that does not use
+ * casting keeps `script-src 'self'`.
+ */
+const CAST_SENDER_SCRIPT_SOURCE = "https://www.gstatic.com";
+
+/** The web-UI policy with the sources loaded plugins declare and, while casting is on, the Cast sender script. */
+function resolveWebUiPolicy(): string {
+	// Loaded plugins may contribute content sources (artwork CDNs, players).
+	const directives = pluginRegistry.getCspDirectives();
+	const castEnabled = serverConfig.cast.enabled;
+	if (mergedWebUiPolicy?.directives === directives && mergedWebUiPolicy.castEnabled === castEnabled) return mergedWebUiPolicy.policy;
+
+	const sources = castEnabled
+		? { ...directives, "script-src": [...(directives["script-src"] ?? []), CAST_SENDER_SCRIPT_SOURCE] }
+		: directives;
+	mergedWebUiPolicy = { directives, castEnabled, policy: appendCspSources(serverConfig.security.webUiContentSecurityPolicy, sources) };
+
+	return mergedWebUiPolicy.policy;
+}
 
 /** Applies one security policy to any response, including error responses built by `onError`. */
 export function applySecurityHeaders(request: Request, set: SecurityHeaderSet): void {
@@ -43,15 +64,7 @@ export function applySecurityHeaders(request: Request, set: SecurityHeaderSet): 
 	if (isPluginUi) contentSecurityPolicy = serverConfig.security.pluginUiContentSecurityPolicy;
 	else if (isOpenApiUi) contentSecurityPolicy = serverConfig.security.openApiContentSecurityPolicy;
 	else if (isWebUi) {
-		// Loaded plugins may contribute content sources (artwork CDNs, players).
-		const directives = pluginRegistry.getCspDirectives();
-		if (mergedWebUiPolicy?.directives !== directives) {
-			mergedWebUiPolicy = {
-				directives,
-				policy: appendCspSources(serverConfig.security.webUiContentSecurityPolicy, directives),
-			};
-		}
-		contentSecurityPolicy = mergedWebUiPolicy.policy;
+		contentSecurityPolicy = resolveWebUiPolicy();
 	}
 
 	set.headers["Content-Security-Policy"] = contentSecurityPolicy;

@@ -1,5 +1,6 @@
 import cors from "@elysiajs/cors";
 import Elysia from "elysia";
+import { isCastStreamPath } from "@/api/utils/route-classification.utils";
 import { isOriginAllowed } from "@/utils/origin-trust.utils";
 import { clientIpMiddleware } from "./middleware/client-ip.middleware";
 import { compressionMiddleware } from "./middleware/compression.middleware";
@@ -54,7 +55,7 @@ export function createHttpApp(): HttpApp {
 		.use(compressionMiddleware)
 		.use(
 			cors({
-				origin: (request) => isOriginAllowed(request.headers.get("origin")),
+				origin: (request) => isCastStreamPath(new URL(request.url).pathname) || isOriginAllowed(request.headers.get("origin")),
 				methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
 				credentials: true,
 				allowedHeaders: [

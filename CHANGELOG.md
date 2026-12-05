@@ -2,6 +2,7 @@
 
 ### Features
 
+- **Cast from the web UI** — while casting is on, the web UI may load Google's Cast sender script, and a Cast receiver on any origin can read a cast link's stream. With casting off, the web UI's script policy stays `'self'`.
 - **Playlists in the navigation** — the web UI's navigation lists the Playlists page for every profile that may play.
 
 # v1.5.0

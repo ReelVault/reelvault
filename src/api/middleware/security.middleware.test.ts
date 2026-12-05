@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import Elysia from "elysia";
 import { env } from "@/config/env.config";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { DomainError } from "@/utils/domain.errors";
 import { domainErrorsMiddleware } from "./domain-errors.middleware";
@@ -121,6 +122,25 @@ test("securityHeadersMiddleware adds plugin-declared CSP sources to the web UI p
 		expect(csp).toContain("img-src 'self' data: blob: https://api.dicebear.com https://images.example.com");
 	} finally {
 		pluginRegistry.unregister("org.example.csp");
+		env.APP_WEB_DIST = previousDist;
+	}
+});
+
+test("securityHeadersMiddleware lets the web UI load the Cast sender script only while casting is on", async () => {
+	const app = new Elysia().use(securityHeadersMiddleware).get("/test", () => "hello");
+	const previousDist = env.APP_WEB_DIST;
+	env.APP_WEB_DIST = tmpdir();
+
+	try {
+		systemSettingsStore.setRuntimeValue("cast.enabled", false);
+		const off = await app.handle(new Request("http://localhost/test"));
+		systemSettingsStore.setRuntimeValue("cast.enabled", true);
+		const on = await app.handle(new Request("http://localhost/test"));
+
+		expect(off.headers.get("Content-Security-Policy")).toContain("script-src 'self';");
+		expect(on.headers.get("Content-Security-Policy")).toContain("script-src 'self' https://www.gstatic.com;");
+	} finally {
+		systemSettingsStore.setRuntimeValue("cast.enabled", false);
 		env.APP_WEB_DIST = previousDist;
 	}
 });

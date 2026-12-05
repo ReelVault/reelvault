@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isHealthSummaryPath, isPublicHealthSummaryPath, isPublicV1GetPath } from "./route-classification.utils";
+import { isCastStreamPath, isHealthSummaryPath, isPublicHealthSummaryPath, isPublicV1GetPath } from "./route-classification.utils";
 
 describe("isPublicV1GetPath", () => {
 	test("exempts the user-independent GET endpoints", () => {
@@ -32,4 +32,14 @@ describe("isPublicHealthSummaryPath", () => {
 		expect(isPublicHealthSummaryPath("/v1/health/live", false)).toBe(false);
 		expect(isHealthSummaryPath("/metrics")).toBe(false);
 	});
+});
+
+test.each([
+	["/v1/playback-sessions/s1/cast/link/playlist", true],
+	["/v1/playback-sessions/s1/cast/link/segments/seg-0001.m4s", true],
+	["/v1/playback-sessions/s1/playlist", false],
+	["/v1/playback-sessions/s1/cast/link/segments/a/b", false],
+	["/v1/playback-sessions/s1/cast-url", false],
+])("classifies %s as a cast stream path: %p", (pathname, expected) => {
+	expect(isCastStreamPath(pathname)).toBe(expected);
 });

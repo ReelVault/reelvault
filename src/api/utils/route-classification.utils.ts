@@ -28,6 +28,17 @@ export function isPluginUiManifestPath(pathname: string): boolean {
 	return pathname === `${serverConstants.security.pluginUiRoutePrefix}manifest`;
 }
 
+/** `/playback-sessions/:sessionId/cast/:link/playlist` and `/segments/:segment`. */
+const CAST_STREAM_PATH = /^\/v1\/playback-sessions\/[^/]+\/cast\/[^/]+\/(?:playlist|segments\/[^/]+)$/;
+
+/**
+ * The HLS routes a cast receiver plays (`/playback-sessions/:sessionId/cast/:link/...`). The link in the path is their only
+ * credential, so they are the one place a browser origin that is not the web UI's own (the receiver's) may read the response.
+ */
+export function isCastStreamPath(pathname: string): boolean {
+	return CAST_STREAM_PATH.test(pathname);
+}
+
 /** The health probes, which are exempt from the global rate limit. */
 export function isHealthPath(pathname: string): boolean {
 	return pathname === "/v1/health" || pathname.startsWith("/v1/health/");
