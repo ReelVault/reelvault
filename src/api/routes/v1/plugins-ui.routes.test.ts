@@ -44,7 +44,7 @@ beforeEach(() => {
 	serverConfig.paths.plugins = root;
 	stubs.push(
 		stubMethod(pluginManager, "getPluginDirectoryName", () => Promise.resolve(DIRECTORY)),
-		stubMethod(pluginRegistry, "get", () => (pluginState ? { state: pluginState } : undefined)),
+		stubMethod(pluginRegistry, "get", () => (pluginState ? { state: pluginState, manifest: { entry: "./dist/index.js" } } : undefined)),
 	);
 });
 
@@ -93,6 +93,20 @@ test("refuses to serve config.json from a plugin directory", async () => {
 	expect(response.status).toBe(403);
 	expect(payload).toMatchObject({ statusCode: 403, code: "plugin_ui.forbidden" });
 	expect(JSON.stringify(payload)).not.toContain("top-secret");
+});
+
+test("refuses to serve the plugin's server entry module and installed dependencies", async () => {
+	writeAsset("dist/index.js", 'export const secret = "server-side-key";');
+	writeAsset("node_modules/dep/index.js", "export default 1;");
+	writeAsset("dist/ui/widget.js", "export default 2;");
+
+	for (const path of ["dist/index.js", "node_modules/dep/index.js"]) {
+		const response = await get(path);
+
+		expect(response.status).toBe(403);
+		expect(await response.json()).toMatchObject({ code: "plugin_ui.forbidden" });
+	}
+	expect((await get("dist/ui/widget.js")).status).toBe(200);
 });
 
 test("requires a session for the role-filtered UI manifest", async () => {

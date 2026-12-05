@@ -16,6 +16,7 @@ import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsi
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { type SessionActivity, sessionsRepository } from "@/repositories/sessions.repository";
 import { usersRepository } from "@/repositories/users.repository";
+import { apiKeysService } from "@/services/admin/api-keys.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { type ActionViewer, adminUserActions } from "@/services/auth/admin-actions.service";
 import {
@@ -34,6 +35,7 @@ import {
 	requireOwnedProfile,
 } from "@/services/users/profile-writes.service";
 import { hasEntry } from "@/utils/array.utils";
+import { KeyedMutex } from "@/utils/concurrency.utils";
 import { assertExists, assertFound, assertPresent, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
@@ -117,6 +119,14 @@ function toAdminUserWithActions(user: AdminUserRow, activity: SessionActivity | 
 		}),
 	};
 }
+
+/**
+ * Demoting, banning and deleting accounts check "is this the last administrator" and then write. Two such
+ * changes running side by side both pass the check, so two administrators can remove each other and leave
+ * none. One shared key runs them one after another.
+ */
+const accountChanges = new KeyedMutex();
+const ACCOUNT_CHANGES_KEY = "admin-account-changes";
 
 class AdminUsersService {
 	readonly serviceName = "AdminUsersService";
@@ -242,8 +252,9 @@ class AdminUsersService {
 
 			// awaits: sequential — sessions are revoked only after the password has changed
 			await betterAuthApi.setUserPassword({ userId, newPassword: body.newPassword, headers: context.headers });
-			// A stolen session token must not survive a password reset.
+			// A stolen session token or integration key must not survive a password reset.
 			await revokeUserSessions([userId]);
+			await apiKeysService.revokeAllForUser(userId);
 			recordAuditSafe(
 				{
 					action: "update",
@@ -259,6 +270,10 @@ class AdminUsersService {
 	}
 
 	async update(userId: string, body: AdminUserUpdate, context?: AdminAuditContext): Promise<AdminUser> {
+		return await accountChanges.runExclusive(ACCOUNT_CHANGES_KEY, () => this.applyUpdate(userId, body, context));
+	}
+
+	private async applyUpdate(userId: string, body: AdminUserUpdate, context?: AdminAuditContext): Promise<AdminUser> {
 		return await runSafely(this, "update", async () => {
 			const user = await usersRepository.findById(userId);
 			assertFound(user, "User", userId);
@@ -326,6 +341,10 @@ class AdminUsersService {
 	}
 
 	async delete(userId: string, context?: AdminAuditContext): Promise<SuccessResponse> {
+		return await accountChanges.runExclusive(ACCOUNT_CHANGES_KEY, () => this.applyDelete(userId, context));
+	}
+
+	private async applyDelete(userId: string, context?: AdminAuditContext): Promise<SuccessResponse> {
 		return await runSafely(this, "delete", async () => {
 			const user = await usersRepository.findById(userId);
 			assertFound(user, "User", userId);

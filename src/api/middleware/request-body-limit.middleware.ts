@@ -41,16 +41,25 @@ export function requestBodyLimitFor(method: string, pathname: string): number {
 const CONTENT_LENGTH_PATTERN = /^\d+$/;
 
 /**
- * Refuses an oversized declared body before Elysia parses it. Only the
- * `Content-Length` header is read: a request without one (chunked transfer)
- * falls through to Bun's `maxRequestBodySize` backstop, and the gate never
- * buffers or inspects the body.
+ * Refuses an oversized declared body before Elysia parses it. Only headers are
+ * read: the gate never buffers or inspects the body. A chunked body declares no
+ * length, so on an ordinary route it is refused outright (the proxy or client
+ * sends a length for a JSON body); an upload route keeps Bun's
+ * `maxRequestBodySize` backstop.
  */
 export const requestBodyLimitMiddleware = new Elysia({ name: "RequestBodyLimit" }).onRequest(({ request }) => {
 	const declaredLength = request.headers.get("content-length");
+	const limitBytes = requestBodyLimitFor(request.method, getNormalizedPathname(request));
+	if (declaredLength === null && isChunked(request) && limitBytes === DEFAULT_REQUEST_BODY_LIMIT_BYTES) {
+		// Without a declared length the cap cannot be checked before the body is read, so a client could hold the
+		// connection and the parser open for minutes with a body that never has to be small.
+		throw new DomainError("payload_too_large", "A chunked request body is not accepted on this route", {
+			code: "validation.payload_length_required",
+			params: { limitBytes },
+		});
+	}
 	if (declaredLength === null || !CONTENT_LENGTH_PATTERN.test(declaredLength)) return;
 
-	const limitBytes = requestBodyLimitFor(request.method, getNormalizedPathname(request));
 	const receivedBytes = Number(declaredLength);
 	if (Number.isSafeInteger(receivedBytes) && receivedBytes <= limitBytes) return;
 
@@ -59,3 +68,7 @@ export const requestBodyLimitMiddleware = new Elysia({ name: "RequestBodyLimit" 
 		params: Number.isSafeInteger(receivedBytes) ? { limitBytes, receivedBytes } : { limitBytes },
 	});
 });
+
+function isChunked(request: Request): boolean {
+	return request.headers.get("transfer-encoding")?.toLowerCase().includes("chunked") === true;
+}

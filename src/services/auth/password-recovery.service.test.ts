@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { verifyPassword } from "better-auth/crypto";
+import { apiKeysService } from "@/services/admin/api-keys.service";
 import {
 	insertAccounts,
 	insertSessions,
@@ -67,6 +68,16 @@ describe("passwordRecoveryService.resetPassword", () => {
 		expect(await verifyPassword({ hash: stored ?? "", password: "a-new-password" })).toBe(true);
 		expect(await sessionCount()).toBe(0);
 		expect(await selectTwoFactors(db.client())).toHaveLength(1);
+	});
+
+	test("ends the integration keys of the account together with its sessions", async () => {
+		await seedAlice({ passwordLogin: true, twoFactor: false });
+		const created = await apiKeysService.create({ name: "ci", scope: "full", creatorUserId: "u1" });
+		expect((await apiKeysService.authenticate(created.key))?.id).toBe(created.id);
+
+		await passwordRecoveryService.resetPassword({ email: "alice@example.com", newPassword: "a-new-password" });
+
+		expect(await apiKeysService.authenticate(created.key)).toBeUndefined();
 	});
 
 	test("turns two-factor off when asked, for an operator who lost the authenticator", async () => {

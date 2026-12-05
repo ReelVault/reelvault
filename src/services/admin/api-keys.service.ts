@@ -216,6 +216,19 @@ class ApiKeysService {
 		recordAuditSafe({ action: "delete", resourceType: "api_key", resourceId: id, context }, this.logger);
 	}
 
+	/**
+	 * Revokes every key a user created, for a password reset: a key acts as its owner, so a credential reset
+	 * that left the owner's keys alive would leave the leaked access in place. Returns how many keys ended.
+	 */
+	async revokeAllForUser(userId: string): Promise<number> {
+		const removedIds = await apiKeysRepository.removeForCreator(userId);
+		authenticateCache.clear();
+		for (const id of removedIds) realtimeService.disconnectApiKey(id);
+		if (removedIds.length > 0) this.logger.info("API keys revoked after a password reset", { userId, count: removedIds.length });
+
+		return removedIds.length;
+	}
+
 	/** Resolves the owner of a presented key, or undefined when unknown or expired. */
 	async authenticate(rawKey: string): Promise<AuthenticatedApiKey | undefined> {
 		// One hash serves both the cache key and the stored-hash lookup.

@@ -110,3 +110,22 @@ test("the path policy uses exact routes, not substrings", () => {
 	expect(requestBodyLimitFor("POST", "/v1/auth/login")).toBe(DEFAULT_BODY_LIMIT_BYTES);
 	expect(requestBodyLimitFor("POST", "/v1/admin/plugins/validate/extra")).toBe(DEFAULT_BODY_LIMIT_BYTES);
 });
+
+test("a chunked body is refused on an ordinary route before the handler runs and left to the backstop on an upload route", async () => {
+	const harness = createHarness();
+	const chunked = (path: string) =>
+		new Request(`http://localhost${path}`, {
+			method: "POST",
+			headers: { "content-type": "application/json", "transfer-encoding": "chunked" },
+			body: "{}",
+		});
+
+	const ordinary = await harness.app.handle(chunked("/v1/auth/login"));
+	const upload = await harness.app.handle(chunked("/v1/admin/plugins/validate"));
+
+	expect(ordinary.status).toBe(413);
+	expect(await ordinary.json()).toMatchObject({ code: "validation.payload_length_required" });
+	expect(harness.loginCalls()).toBe(0);
+	expect(upload.status).toBe(200);
+	expect(harness.uploadCalls()).toBe(1);
+});

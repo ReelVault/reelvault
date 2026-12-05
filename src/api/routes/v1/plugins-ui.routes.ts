@@ -1,4 +1,4 @@
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative as relativePath, resolve, sep } from "node:path";
 import { file } from "bun";
 import Elysia, { t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
@@ -49,6 +49,13 @@ async function isServablePluginFile(path: string): Promise<boolean> {
 	missingAssetCache.set(path, true);
 
 	return false;
+}
+
+/** Whether a path inside a plugin directory is the plugin's own server entry or sits in `node_modules`. */
+function isServerSideAsset(pluginDir: string, resolvedPath: string, entry: string): boolean {
+	if (relativePath(pluginDir, resolvedPath).split(sep).includes("node_modules")) return true;
+
+	return resolvedPath === resolve(pluginDir, entry);
 }
 
 function safePath(base: string, relative: string): string | null {
@@ -118,7 +125,8 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 			// id is NOT the directory name ("org.reelvault.x" lives in "x/"). A missing
 			// directory or a disabled/failed plugin serves no UI bundle.
 			const directoryName = await pluginManager.getPluginDirectoryName(pluginId);
-			if (!directoryName || pluginRegistry.get(pluginId)?.state !== "enabled") {
+			const runtime = pluginRegistry.get(pluginId);
+			if (!directoryName || runtime?.state !== "enabled") {
 				throw new DomainError("not_found", `Plugin not found: ${pluginId}`, { code: "plugin.not_found", params: { pluginId } });
 			}
 
@@ -127,6 +135,12 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 			const resolved = safePath(pluginDir, filePath);
 			if (!resolved) {
 				throw new DomainError("forbidden", "Plugin UI asset path is not allowed", { code: "plugin_ui.forbidden", params: { pluginId } });
+			}
+
+			// The route is public and the UI bundle is a browser module, so the plugin's server-side code
+			// (its entry module and installed dependencies) must never be served from the same directory.
+			if (isServerSideAsset(pluginDir, resolved, runtime.manifest.entry)) {
+				throw new DomainError("forbidden", "Plugin UI asset is server-side code", { code: "plugin_ui.forbidden", params: { pluginId } });
 			}
 
 			const extension = getExtension(resolved);

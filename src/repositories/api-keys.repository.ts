@@ -64,6 +64,13 @@ export const apiKeysRepository = {
 		return result.changes;
 	},
 
+	/** Deletes every key the user created and returns the ids that were removed. */
+	async removeForCreator(userId: string): Promise<string[]> {
+		const rows = await databaseFactory.getClient().delete(apiKeys).where(eq(apiKeys.createdBy, userId)).returning({ id: apiKeys.id });
+
+		return rows.map((row) => row.id);
+	},
+
 	async findActiveOwnerByHash(keyHash: string, now: Date): Promise<ApiKeyOwnerRow | undefined> {
 		const [row] = await databaseFactory
 			.getClient()

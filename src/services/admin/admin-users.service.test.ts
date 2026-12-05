@@ -782,3 +782,25 @@ describe("admin session policy updates", () => {
 		).rejects.toMatchObject({ code: "admin.session_idle_invalid" });
 	});
 });
+
+describe("two administrators changing each other at the same moment", () => {
+	test("leaves one administrator when each demotes the other", async () => {
+		await insertUsers(client(), { id: "admin-2", name: "Second", email: "second@example.com", emailVerified: true, role: "admin" });
+		stubs.push(
+			stubMethod(betterAuthApi, "setRole", async ({ userId, role }: { userId: string; role: "admin" | "user" }) => {
+				// The auth adapter is the slow step between the last-administrator check and the write.
+				await Bun.sleep(20);
+				await client().update(schema.users).set({ role }).where(eq(schema.users.id, userId));
+			}),
+		);
+
+		const outcomes = await Promise.allSettled([
+			adminUsersService.update("admin-2", { role: "user" }, { actorUserId: "admin-1", headers: new Headers() }),
+			adminUsersService.update("admin-1", { role: "user" }, { actorUserId: "admin-2", headers: new Headers() }),
+		]);
+
+		const administrators = (await selectUsers(client())).filter((user) => user.role === "admin");
+		expect(administrators).toHaveLength(1);
+		expect(outcomes.filter((outcome) => outcome.status === "rejected")).toHaveLength(1);
+	});
+});
