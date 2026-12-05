@@ -144,3 +144,17 @@ test("securityHeadersMiddleware lets the web UI load the Cast sender script only
 		env.APP_WEB_DIST = previousDist;
 	}
 });
+
+test("sends Strict-Transport-Security over HTTPS only, and ignores a forwarded scheme nobody vouches for", async () => {
+	const app = new Elysia().use(securityHeadersMiddleware).get("/test", () => "hello");
+
+	const [secure, plain, spoofed] = await Promise.all([
+		app.handle(new Request("https://media.example.com/test")),
+		app.handle(new Request("http://localhost/test")),
+		app.handle(new Request("http://localhost/test", { headers: { "x-forwarded-proto": "https" } })),
+	]);
+
+	expect(secure.headers.get("Strict-Transport-Security")).toBe("max-age=31536000");
+	expect(plain.headers.get("Strict-Transport-Security")).toBeNull();
+	expect(spoofed.headers.get("Strict-Transport-Security")).toBeNull();
+});

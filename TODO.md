@@ -217,3 +217,38 @@ Playlists (server routes, SDK client and the web UI: a Playlists page, an add-to
 - **Effect:** `SearchResult.type` (`SearchResultTypeSchema`) becomes a deep type. Under TypeScript 6 this raises TS2589 ("Type instantiation is excessively deep") in the app's `src/app/(main)/search.tsx`.
 - **Current workaround in the app (`ReelVault/app`):** `bun run typecheck` runs TypeScript 7.0.2 (the website's version) through the `typescript7` alias, which typechecks the app without TS2589. The main `typescript` package stays on 6.0.3, because Expo's config loader (`@expo/require-utils`) needs the TypeScript 6 transpile API. With TypeScript 7 as the main package, `expo config` fails and the Android Gradle build fails at `expo-constants:createDebugExpoConfig`.
 - **Follow-up:** in the SDK repository, type the union from the literal tuple without the `TSchema[]` cast, publish, then bump `@reelvault/sdk` in the app and the website. After that the app's `typescript7` alias can be removed and `typecheck` can go back to `tsc`.
+
+## 1.6.0 — Security hardening that changes behavior
+
+Found in the 1.5.1 security audit. Each item is a new option or a contract change, so it waits for 1.6.0. Nothing here is a regression of shipped behavior.
+
+### Host header allow-list (opt-in)
+
+**Problem:** the server never validates the `Host` header, so a DNS-rebinding page can reach a LAN instance under an attacker-controlled name. CORS cannot stop this because the request is same-origin to the browser.
+**Do:** add `network.allowedHosts` (list, default empty = off). When set, a request whose `Host` is not an IP literal, `localhost`, the `APP_PUBLIC_URL` host or a listed host gets 421. Installs behind a local DNS name (Pi-hole + nginx proxy manager) and tunnels must be able to list their names, so default stays off and the setup wizard / `doctor` should suggest the detected host. Test with `Host` spoofing through `app.handle`.
+
+### CORS: stop trusting local-network origins with credentials by default
+
+**Where:** `isOriginAllowed` in `src/utils/origin-trust.utils.ts` (`network.trustLocalNetworks`, default `true`).
+**Do:** switch the default to `false` once `network.allowedHosts` exists and same-origin requests are always accepted; document the migration in the CHANGELOG.
+
+### Refuse first-run setup from a non-local address
+
+**Where:** first-run setup (`src/services/auth/setup/first-run-setup.service.ts`); `SETUP_TOKEN_ENABLED` defaults to `false`.
+**Do:** without a setup token, accept the first administrator only from a loopback or private address, or print a one-time token on first boot. Do not log the token in clear text.
+
+### Confine plugin ffmpeg inputs
+
+**Where:** `src/plugins/capabilities/ffmpeg/analyse-args.hardener.ts`. Outputs are confined; `-i` inputs may point at any local file. Restrict them to library paths and the managed directories, and make unknown flags an error instead of guessing which options take a value.
+
+### Plugin identity provider contract: verified e-mail
+
+**Where:** `PluginAuthResult` in `@reelvault/sdk/plugin` and `resolveUser` in `src/services/auth/plugin-auth.service.ts`. A provider's e-mail links to the local account with that address, and a role claim can promote to administrator. Add `emailVerified` to the SDK result, link by e-mail only when it is true, and require an explicit administrator opt-in for role promotion.
+
+### Signed update and plugin archives
+
+Update and plugin archives are verified by a checksum taken from the same manifest that names them. Publish a detached signature and verify it against a key shipped with the server. Part of the 1.4.0 plugin rebuild (see the isolation notes there).
+
+### Login lockout that cannot be used against the account owner
+
+**Where:** per-account limiter in `src/services/auth/auth.service.ts`. Five wrong passwords from anywhere lock the real owner out. Count failures per account and client address together, and keep a global per-account ceiling much higher.

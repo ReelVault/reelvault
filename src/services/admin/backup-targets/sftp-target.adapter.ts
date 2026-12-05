@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { serverConfig } from "@/config/server/server.config";
 import { hashBackupFile } from "@/services/admin/backup-file-hash.utils";
 import { backupManifestPath, inspectBackupManifest } from "@/services/admin/backup-manifest.utils";
 import { timeoutSignal } from "@/utils/cancellation.utils";
@@ -100,7 +100,7 @@ export async function uploadSftp(target: SftpBackupTarget, replication: BackupRe
 		signal,
 	);
 
-	await withTempPath(join(tmpdir(), `rv-sftp-${replication.fileName}`), ".tmp", async (tempPath) => {
+	await withTempPath(join(serverConfig.paths.backups, `.rv-sftp-${replication.fileName}`), ".tmp", async (tempPath) => {
 		// awaits: sequential — the copy is downloaded, the manifest read, then the bytes hashed
 		await runBatch(target, [`get ${quote(remote)} ${quote(tempPath)}`], signal);
 		const inspection = await inspectBackupManifest(replication.filePath);

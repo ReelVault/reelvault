@@ -2,6 +2,7 @@ import { isImageAssetPath, isPluginUiPath, isWebApiPath } from "@/api/utils/rout
 import { serverConfig } from "@/config/server/server.config";
 import { resolveWebDistRoot } from "@/config/server/web-dist.utils";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
+import { isSecureRequest } from "@/utils/cookie-scheme.utils";
 import { getNormalizedPathname } from "@/utils/http.utils";
 import { isFiniteNumber } from "@/utils/type.utils";
 import { appendCspSources } from "./csp.utils";
@@ -70,7 +71,7 @@ export function applySecurityHeaders(request: Request, set: SecurityHeaderSet): 
 	set.headers["Content-Security-Policy"] = contentSecurityPolicy;
 	set.headers["Permissions-Policy"] = serverConfig.security.permissionsPolicy;
 
-	if (request.url.startsWith("https:")) set.headers["Strict-Transport-Security"] = `max-age=${serverConfig.security.hstsMaxAgeSeconds}`;
+	if (isSecureRequest(request)) set.headers["Strict-Transport-Security"] = `max-age=${serverConfig.security.hstsMaxAgeSeconds}`;
 
 	const existingCacheControl = set.headers["Cache-Control"] ?? set.headers["cache-control"];
 	const isImageResponse = request.method === "GET" && isImageAssetPath(path);

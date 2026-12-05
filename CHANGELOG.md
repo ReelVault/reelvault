@@ -23,6 +23,8 @@
 - **S3 backup target keys are stored encrypted**: the secret access key is no longer kept in clear text in the settings or copied into database backups. Existing keys are encrypted the next time the targets are saved.
 - **Open realtime connections are re-checked every minute**: a socket whose session expired, whose account was banned after it connected, or whose API key lapsed is now closed instead of staying connected until it drops.
 - **Plugin media analysis can no longer write outside its temporary directories through an unrecognised ffmpeg option**: the final output path is always checked.
+- **HTTPS-only header behind a TLS proxy**: `Strict-Transport-Security` is now sent when the server runs behind a trusted reverse proxy that terminates HTTPS, not only when the server itself sees HTTPS.
+- **SFTP backup verification no longer uses the shared system temp directory**: the downloaded check copy is written inside the private backups folder.
 - **Downloaded file names cannot break the download header** — a quote, backslash or line break in a file name is escaped or removed in the `Content-Disposition` header.
 - **The database and its backups are readable only by their owner** — the database files, backup files and the backups folder are limited to the account that runs the server, on filesystems that support permissions.
 - **Banning or revoking an account ends its playback** — streams the account started, including ones a cast receiver is still playing, now stop when its sessions are revoked, instead of continuing until the stream ends or the cast link expires.
