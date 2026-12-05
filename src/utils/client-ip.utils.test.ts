@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CLIENT_IP_HEADER, getStampedClientIp, normalizeIp, resolveClientIp } from "./client-ip.utils";
+import { CLIENT_IP_HEADER, getStampedClientIp, normalizeIp, resolveClientIp, toRateLimitKey } from "./client-ip.utils";
 
 describe("stamped client ip", () => {
 	test("reads the ip the middleware stamped on the request", () => {
@@ -54,5 +54,23 @@ describe("resolveClientIp", () => {
 
 	test("falls back to the peer when the attested hop is not an IP", () => {
 		expect(resolveClientIp({ remoteAddress: "10.0.0.1", forwardedFor: "1.2.3.4, not-an-ip", trustedProxyCount: 1 })).toBe("10.0.0.1");
+	});
+});
+
+describe("toRateLimitKey", () => {
+	test("counts every address of one IPv6 /64 under the same key", () => {
+		expect(toRateLimitKey("2001:db8:1:2:aaaa:bbbb:cccc:dddd")).toBe("2001:db8:1:2::/64");
+		expect(toRateLimitKey("2001:db8:1:2::1")).toBe("2001:db8:1:2::/64");
+		expect(toRateLimitKey("2001:0db8:0001:0002:ffff:ffff:ffff:ffff")).toBe("2001:db8:1:2::/64");
+	});
+
+	test("keeps two /64 prefixes apart and expands a compressed prefix", () => {
+		expect(toRateLimitKey("2001:db8:1:3::1")).toBe("2001:db8:1:3::/64");
+		expect(toRateLimitKey("2001:db8::1")).toBe("2001:db8:0:0::/64");
+		expect(toRateLimitKey("::1")).toBe("0:0:0:0::/64");
+	});
+
+	test("leaves an IPv4 address untouched", () => {
+		expect(toRateLimitKey("192.0.2.10")).toBe("192.0.2.10");
 	});
 });

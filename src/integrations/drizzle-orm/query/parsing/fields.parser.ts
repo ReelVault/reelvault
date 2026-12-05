@@ -4,6 +4,8 @@ import { trimAndFilter, unique } from "@/utils/array.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { isRecord } from "@/utils/type.utils";
 
+const FORBIDDEN_FIELD_SEGMENTS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
+
 interface FieldNode {
 	[key: string]: FieldNode | true;
 }
@@ -43,6 +45,12 @@ export function parseFields<F extends string>({ fields: fieldsString }: { fields
 			code: "validation.fields_too_deep",
 			params: { max: serverConstants.database.fields.maxDepth },
 		});
+	}
+
+	// A path segment that names an Object.prototype slot would write into the shared prototype
+	// while the mask is built, so such a field is refused before anything is built.
+	if (fields.some((field) => field.split(".").some((part) => FORBIDDEN_FIELD_SEGMENTS.has(part)))) {
+		throw new DomainError("validation", "Fields query contains a reserved name", { code: "validation.fields_invalid" });
 	}
 
 	const relations: Record<string, string[]> = {};

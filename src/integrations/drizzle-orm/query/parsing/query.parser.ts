@@ -21,7 +21,7 @@ export interface QueryMap<T extends object, C extends SortQuery> {
 }
 
 function isKeyOf<T extends object>(key: string | undefined, obj: T): key is keyof T & string {
-	return key !== undefined && key in obj;
+	return key !== undefined && Object.hasOwn(obj, key);
 }
 
 export function buildWhereConditions<T extends object>(filters: T | undefined, map: QueryFilterMap<T>): SQL | undefined {

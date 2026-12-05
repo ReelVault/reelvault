@@ -10,6 +10,9 @@
 - **Sharper images by default** — the default image quality is now 85 instead of 60, so requests without an explicit quality are no longer re-encoded visibly softer. A quality you set in the admin settings still applies.
 - **Smart download plan refusals** — a request for a series' smart download plan while downloads are turned off is still refused, but no longer logs an error for each request.
 - **Backup listings checksum each backup once** — concurrent requests that list backups share one checksum per backup file, and a new backup is no longer checksummed again by the listing that follows its creation.
+- **Two-factor enforcement and first-run setup ignore e-mail capitalization** — signing in as `Admin@Example.com` no longer skips the required second factor for the account `admin@example.com`, and setting up the first administrator with capitals in the e-mail now makes that account an administrator.
+- **Reserved names in the `fields` query are refused** — a `fields` value naming `__proto__`, `constructor` or `prototype` now answers a validation error instead of altering objects shared by the whole server until it restarts.
+- **Rate limits count an IPv6 network as one client** — every address of one IPv6 /64 now shares one request budget, so a client can no longer get a fresh budget by changing its address.
 
 # v1.5.0
 

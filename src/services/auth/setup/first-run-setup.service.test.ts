@@ -105,6 +105,21 @@ describe("firstRunSetupService", () => {
 		});
 	});
 
+	test("createAdmin makes the administrator of an account whose e-mail was typed with capitals", async () => {
+		await withFlag("false", async () => {
+			// Better Auth stores the address lowercased, whatever the form sent.
+			betterAuthApi.signUpEmail = async (input) => {
+				await insertUsers(db.client(), { id: "setup-user", name: input.name, email: input.email.toLowerCase(), emailVerified: true });
+
+				return new Response(JSON.stringify({ token: null }), { status: 200 });
+			};
+
+			await firstRunSetupService.createAdmin({ ...ADMIN_INPUT, email: "Admin@Example.com", token: null });
+
+			expect((await usersRepository.findByEmail("admin@example.com"))?.role).toBe("admin");
+		});
+	});
+
 	test("createAdmin ignores a stale token header when disabled", async () => {
 		await withFlag("false", async () => {
 			stubSignUp();

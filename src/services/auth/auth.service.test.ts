@@ -92,6 +92,22 @@ describe("authService.login two-factor policy", () => {
 		expect(await loginAs("all-enrolled@example.com")).toBe(200);
 	});
 
+	test("an administrator without TOTP is still refused when the sign-in form capitalizes the e-mail", async () => {
+		setEnforceTwoFactor(false);
+		systemSettingsStore.setRuntimeValue("auth.twoFactorMode", "admins");
+		await insertUsers(db.client(), {
+			id: "admin-1",
+			name: "Admin",
+			email: "admin@example.com",
+			emailVerified: true,
+			role: "admin",
+			createdAt: OLD_ACCOUNT,
+		});
+		stubs.push(stubMethod(betterAuthApi, "signInEmail", () => new Response("{}", { status: 200 })));
+
+		expect(await loginAs("Admin@Example.com")).toBe("auth.two_factor_required");
+	});
+
 	test("new accounts sign in during the enrollment grace but not after it", async () => {
 		setEnforceTwoFactor(false);
 		systemSettingsStore.setRuntimeValue("auth.twoFactorMode", "all");

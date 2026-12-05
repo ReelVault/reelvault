@@ -42,6 +42,27 @@ export function normalizeIp(value: string | null | undefined): string | null {
 }
 
 /**
+ * The key a rate limiter counts an address under. An IPv6 subscriber owns a
+ * whole /64, so counting each address separately lets one client rotate
+ * through 2^64 budgets: every IPv6 address maps to its /64 prefix instead.
+ * An IPv4 address, or anything that is not a valid IP, is returned as it is.
+ */
+export function toRateLimitKey(ip: string): string {
+	if (isIP(ip) !== 6) return ip;
+
+	const [head = "", tail] = ip.split("::");
+	const headGroups = head === "" ? [] : head.split(":");
+	const tailGroups = tail === undefined || tail === "" ? [] : tail.split(":");
+	const missing = tail === undefined ? 0 : 8 - headGroups.length - tailGroups.length;
+	const groups = [...headGroups, ...Array.from({ length: missing }, () => "0"), ...tailGroups];
+
+	return `${groups
+		.slice(0, 4)
+		.map((group) => Number.parseInt(group, 16).toString(16))
+		.join(":")}::/64`;
+}
+
+/**
  * Reads the client IP the middleware stamped on the request.
  *
  * Only the stamped value is trusted — `X-Forwarded-For` and `X-Real-IP` are

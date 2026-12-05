@@ -37,6 +37,17 @@ describe("parseFields limits", () => {
 	});
 });
 
+describe("parseFields reserved names", () => {
+	test.each(["id,a.__proto__.polluted", "__proto__.polluted", "a.constructor.prototype.polluted", "constructor"])(
+		"refuses %s and leaves Object.prototype untouched",
+		(fields) => {
+			expect(() => parseFields({ fields })).toThrow(expect.objectContaining({ category: "validation", code: "validation.fields_invalid" }));
+			expect(Object.hasOwn(Object.prototype, "polluted")).toBe(false);
+			expect(Object.hasOwn({}, "polluted")).toBe(false);
+		},
+	);
+});
+
 describe("includesField", () => {
 	test("loads all relations when no projection was requested", () => {
 		expect(includesField(undefined, "genres")).toBeTrue();

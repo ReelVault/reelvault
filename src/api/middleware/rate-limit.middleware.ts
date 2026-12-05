@@ -3,7 +3,7 @@ import { isHealthPath, isImageAssetPath, isPlaybackSegmentPath, isPluginUiPath, 
 import { tunedRouteMax } from "@/config/rate-limit-overrides.utils";
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
-import { getRequestClientIp } from "@/utils/client-ip.utils";
+import { getRequestClientIp, toRateLimitKey } from "@/utils/client-ip.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { getNormalizedPathname } from "@/utils/http.utils";
 import { InMemoryRateLimiter } from "@/utils/in-memory.limiter";
@@ -75,7 +75,9 @@ export function clearRateLimitBuckets(): void {
 }
 
 function getClientIp(request: Request, server: RateLimitContext["server"]): string {
-	return getRequestClientIp(request, server) ?? "unknown";
+	const ip = getRequestClientIp(request, server);
+
+	return ip === null ? "unknown" : toRateLimitKey(ip);
 }
 
 export function isExemptFromGlobalLimit(request: Request): boolean {

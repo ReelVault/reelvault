@@ -1,6 +1,7 @@
 import { beforeEach, expect, setSystemTime, test } from "bun:test";
 import Elysia from "elysia";
 import { serverConfig } from "@/config/server/server.config";
+import { CLIENT_IP_HEADER } from "@/utils/client-ip.utils";
 import { domainErrorsMiddleware } from "./domain-errors.middleware";
 import { clearRateLimitBuckets, isExemptFromGlobalLimit, rateLimitMiddleware } from "./rate-limit.middleware";
 
@@ -74,6 +75,18 @@ test("a forged X-Forwarded-For cannot buy a fresh anonymous bucket", async () =>
 
 	expect(first.status).toBe(200);
 	expect(second.status).toBe(429);
+});
+
+test("addresses of one IPv6 /64 share a bucket while another /64 gets its own", async () => {
+	const app = new Elysia()
+		.use(domainErrorsMiddleware)
+		.use(rateLimitMiddleware)
+		.get("/limited", () => "ok", { rateLimit: { name: "ipv6-prefix-test", max: 1, windowMs: 60_000 } });
+	const from = (ip: string) => app.handle(new Request("http://localhost/limited", { headers: { [CLIENT_IP_HEADER]: ip } }));
+
+	expect((await from("2001:db8:1:2::1")).status).toBe(200);
+	expect((await from("2001:db8:1:2:aaaa:bbbb:cccc:dddd")).status).toBe(429);
+	expect((await from("2001:db8:1:3::1")).status).toBe(200);
 });
 
 test("X-RateLimit headers are set on successful responses", async () => {

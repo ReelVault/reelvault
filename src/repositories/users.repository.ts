@@ -9,6 +9,7 @@ import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunki
 import { selectFirstWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { parseDateBound } from "@/utils/time.utils";
+import { normalizeLower } from "@/utils/type.utils";
 
 const users = defineTableAccess("users", {
 	primaryKeyColumn: "id",
@@ -63,8 +64,9 @@ export const adminUsersQueryMap: QueryMap<AdminUsersFilters, AdminUsersSorting> 
 };
 
 const overrides = {
+	// Better Auth stores e-mails lowercased, so the lookup folds case the same way.
 	async findByEmail(email: string): Promise<User | undefined> {
-		return await getUsersRepository().findFirst({ where: eq(users.table.email, email) });
+		return await getUsersRepository().findFirst({ where: eq(users.table.email, normalizeLower(email)) });
 	},
 
 	async findById(userId: string): Promise<User | undefined> {
