@@ -8,6 +8,7 @@ import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
 import { env } from "@/config/env.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { API_CONTRACT_VERSION } from "@/config/version.constants";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
@@ -27,7 +28,9 @@ const stubs: Array<{ restore(): void }> = [];
 const NOW = Date.parse("2026-01-01T12:00:00.000Z");
 const TOKEN = "test-metrics-token-value";
 const originalToken = env.METRICS_TOKEN;
-const BUILD_INFO_LINE = /reelvault_build_info\{version="[^"]+",api_contract_version="1\.4\.0",environment="test"\} 1/;
+const BUILD_INFO_LINE = new RegExp(
+	`reelvault_build_info\\{version="[^"]+",api_contract_version="${API_CONTRACT_VERSION}",environment="test"\\} 1`,
+);
 const METRIC_NAMES = [
 	"reelvault_process_uptime_seconds",
 	"reelvault_process_resident_memory_bytes",
