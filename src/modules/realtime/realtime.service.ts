@@ -10,6 +10,7 @@ import {
 	RESYNC_BUFFER_MAX_AGE_MS,
 	RESYNC_BUFFER_MAX_BYTES,
 	RESYNC_BUFFER_MAX_EVENTS,
+	REVALIDATE_EVERY_SWEEPS,
 	STALE_SWEEP_INTERVAL_MS,
 	WS_CLOSE_POLICY_VIOLATION,
 	WS_CLOSE_TRY_AGAIN_LATER,
@@ -34,6 +35,13 @@ function legacyEnvelope(wire: RealtimeWireEvent): string {
 	return `${wire.compact.slice(0, wire.dataEnd)},"payload":${data},"occurredAt":${JSON.stringify(wire.timestamp)}}`;
 }
 
+/** Decides whether an open socket may stay open; supplied by the composition root so this module needs no account data. */
+export type ConnectionAuthorizer = (connection: {
+	userId: string;
+	sessionId: string | null;
+	apiKeyId: string | null;
+}) => Promise<"ok" | "reauthenticate" | "revoked">;
+
 export class RealtimeService {
 	readonly serviceName = "RealtimeService";
 	readonly logger = createLogger("RealtimeService");
@@ -46,6 +54,8 @@ export class RealtimeService {
 	private seq = 0;
 	private totalMessagesSent = 0;
 	private sweepTimer: RecurringTimer | null = null;
+	private authorizer: ConnectionAuthorizer | null = null;
+	private sweepTicks = 0;
 
 	/** `now` is a seam for the bounded replay window; production uses the wall clock. */
 	constructor(now: () => number = Date.now) {
@@ -452,6 +462,38 @@ export class RealtimeService {
 		return false;
 	}
 
+	registerConnectionAuthorizer(authorizer: ConnectionAuthorizer): void {
+		this.authorizer = authorizer;
+	}
+
+	/**
+	 * Re-checks every open socket against its account. A socket whose credential is gone is closed with a retryable
+	 * code, so a client that still holds a valid sign-in reconnects at once and one that does not is refused at the handshake.
+	 * A blocked account is closed with the auth code.
+	 */
+	async revalidateConnections(): Promise<number> {
+		const authorizer = this.authorizer;
+		if (!authorizer) return 0;
+
+		let closed = 0;
+		const verdicts = new Map<string, "ok" | "reauthenticate" | "revoked">();
+		for (const conn of this.registry.getAll()) {
+			const key = `${conn.userId}|${conn.sessionId ?? ""}|${conn.apiKeyId ?? ""}`;
+			let verdict = verdicts.get(key);
+			if (!verdict) {
+				verdict = await authorizer({ userId: conn.userId, sessionId: conn.sessionId, apiKeyId: conn.apiKeyId });
+				verdicts.set(key, verdict);
+			}
+			if (verdict === "ok") continue;
+
+			conn.close(verdict === "revoked" ? 4001 : WS_CLOSE_TRY_AGAIN_LATER, "Session no longer valid");
+			this.unregister(conn.connectionId);
+			closed++;
+		}
+
+		return closed;
+	}
+
 	/** One heartbeat pass, public so a test can drive it with a pinned clock. */
 	runStaleSweep(): void {
 		const connections = [...this.registry.getAll()];
@@ -477,7 +519,11 @@ export class RealtimeService {
 
 	private startStaleSweep(): void {
 		this.sweepTimer = new RecurringTimer(
-			() => this.runStaleSweep(),
+			async () => {
+				this.runStaleSweep();
+				this.sweepTicks++;
+				if (this.sweepTicks % REVALIDATE_EVERY_SWEEPS === 0) await this.revalidateConnections();
+			},
 			STALE_SWEEP_INTERVAL_MS,
 			(error) => {
 				this.logger.error("Stale realtime sweep failed", error);

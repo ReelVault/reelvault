@@ -873,3 +873,28 @@ describe("RealtimeService api key sockets", () => {
 		expect(cookie.closes).toEqual([]);
 	});
 });
+
+describe("RealtimeService revalidation", () => {
+	function connect(connectionId: string, userId: string) {
+		const client = recordingSocket();
+		service.register({ connectionId, userId, profileId: null, sessionId: `session-${userId}`, socket: client.socket });
+
+		return client;
+	}
+
+	test("closes a blocked account with the auth code and a lapsed credential with a retryable one, sparing the rest", async () => {
+		const banned = connect("conn-banned", "user-banned");
+		const lapsed = connect("conn-lapsed", "user-lapsed");
+		const healthy = connect("conn-healthy", "user-healthy");
+		service.registerConnectionAuthorizer(({ userId }) => {
+			if (userId === "user-banned") return Promise.resolve("revoked");
+
+			return Promise.resolve(userId === "user-lapsed" ? "reauthenticate" : "ok");
+		});
+
+		expect(await service.revalidateConnections()).toBe(2);
+		expect(banned.closes.map((close) => close.code)).toEqual([4001]);
+		expect(lapsed.closes.map((close) => close.code)).toEqual([1013]);
+		expect(healthy.closes).toEqual([]);
+	});
+});

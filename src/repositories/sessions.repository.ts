@@ -59,6 +59,24 @@ export const sessionsRepository = {
 		return rows.map((row) => row.id);
 	},
 
+	/** Whether the user still holds this session and it has not expired. */
+	async isActive({ userId, sessionId }: { userId: string; sessionId: string }): Promise<boolean> {
+		const [row] = await databaseFactory
+			.getClient()
+			.select({ id: sessionsRepository.table.id })
+			.from(sessionsRepository.table)
+			.where(
+				and(
+					eq(sessionsRepository.table.id, sessionId),
+					eq(sessionsRepository.table.userId, userId),
+					gt(sessionsRepository.table.expiresAt, new Date()),
+				),
+			)
+			.limit(1);
+
+		return row !== undefined;
+	},
+
 	async countActiveByUserId(userId: string): Promise<number> {
 		return await databaseFactory
 			.getClient()

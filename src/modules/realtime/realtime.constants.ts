@@ -18,6 +18,9 @@ export const CLIENT_STALE_TIMEOUT_MS = 60_000;
  */
 export const STALE_SWEEP_INTERVAL_MS = 30_000;
 
+/** Open sockets are re-checked against their account every this many sweeps (two sweeps, one minute). */
+export const REVALIDATE_EVERY_SWEEPS = 2;
+
 /** WebSocket close code "Try Again Later". */
 export const WS_CLOSE_TRY_AGAIN_LATER = 1013;
 

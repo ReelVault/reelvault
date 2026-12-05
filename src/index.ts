@@ -42,6 +42,7 @@ import { migrateWithBackup } from "./services/admin/migration-safety.service";
 import { profilePoliciesService } from "./services/admin/profile-policies.service";
 import { systemSettingsService } from "./services/admin/system-settings.service";
 import { registerAuthListeners } from "./services/auth/auth.service";
+import { authorizeRealtimeConnection } from "./services/auth/realtime-connection.authorizer";
 import { firstRunSetupService } from "./services/auth/setup/first-run-setup.service";
 import { librariesService } from "./services/libraries/libraries.service";
 import { libraryWatcherService } from "./services/libraries/watching/library-watcher.service";
@@ -240,6 +241,9 @@ function registerRuntimeProviders(): void {
 
 	// Streaming lifecycle callbacks must be configured before any session can start.
 	registerStreamingLifecycle();
+
+	// Sockets stay open for hours; the realtime service re-asks this about each account while they do.
+	realtimeService.registerConnectionAuthorizer(authorizeRealtimeConnection);
 
 	// Admin stats aggregate catalog tables. The catalog write path only knows the
 	// extension seam, so it cannot import the admin service that owns the cache.

@@ -22,9 +22,13 @@ const BOOLEAN_OPTIONS = new Set([
 	"-an",
 	"-autorotate",
 	"-benchmark",
+	"-bitexact",
 	"-copyts",
+	"-debug_ts",
 	"-dn",
+	"-fix_sub_duration",
 	"-hide_banner",
+	"-ignore_unknown",
 	"-n",
 	"-noaccurate_seek",
 	"-noautorotate",
@@ -35,6 +39,7 @@ const BOOLEAN_OPTIONS = new Set([
 	"-shortest",
 	"-sn",
 	"-stats",
+	"-stdin",
 	"-vn",
 	"-xerror",
 	"-y",
@@ -57,6 +62,10 @@ export function processFailureDetail(stderr: string | null, exitCode: number | n
  */
 function outputArguments(args: string[]): string[] {
 	const outputs: string[] = [];
+	// ffmpeg writes to the last token. An option missing from the table above would swallow the output as its value,
+	// so the final token is always counted, whatever precedes it.
+	const last = args.at(-1);
+	if (last !== undefined && last !== "-" && !last.startsWith("-")) outputs.push(last);
 	for (let index = 0; index < args.length; index++) {
 		const arg = args[index];
 		if (arg === undefined || arg === "-") continue;

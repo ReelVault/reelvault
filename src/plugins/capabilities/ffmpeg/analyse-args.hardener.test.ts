@@ -84,4 +84,10 @@ describe("hardenAnalyseArgs output files", () => {
 			expect.objectContaining({ category: "validation", code: "plugin.ffmpeg.security_violation" }),
 		);
 	});
+
+	test("refuses an output outside the managed directories behind an option the argv parser does not know", () => {
+		expect(() => hardenAnalyseArgs(["-i", "input.mkv", "-some_future_flag", OUTSIDE_PATH], false)).toThrow(
+			expect.objectContaining(SECURITY_VIOLATION),
+		);
+	});
 });
