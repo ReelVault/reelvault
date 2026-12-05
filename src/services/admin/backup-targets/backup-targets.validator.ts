@@ -1,9 +1,11 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { isSystemSettingKey, SYSTEM_SETTINGS } from "@/config/system-settings.definitions";
 import type { SettingDefinition } from "@/config/system-settings.types";
 import { DomainError } from "@/utils/domain.errors";
+import { decryptSecret, encryptSecret } from "@/utils/secret-crypto.utils";
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/type.utils";
 import type { BackupTarget, RedactedBackupTarget } from "./backup-targets.types";
 
@@ -50,6 +52,32 @@ function parseLocal(value: Record<string, unknown>, id: string, backupsDir: stri
 	return { ...commonFields(value, id), type: "local", dir };
 }
 
+const SEALED_SECRET_PREFIX = "v1.";
+
+/** A stored secret is sealed; a plaintext one from an earlier version, or one just typed in, is used as it is. */
+function openSecret(stored: string): string {
+	if (!stored.startsWith(SEALED_SECRET_PREFIX)) return stored;
+	try {
+		return decryptSecret(stored, env.BETTER_AUTH_SECRET);
+	} catch {
+		return stored;
+	}
+}
+
+function sealTargetSecret(item: unknown): unknown {
+	if (!(isRecord(item) && item.type === "s3" && typeof item.secretAccessKey === "string")) return item;
+
+	return { ...item, secretAccessKey: encryptSecret(openSecret(item.secretAccessKey), env.BETTER_AUTH_SECRET) };
+}
+
+/** The document as it is written to the settings table: every S3 secret sealed, so it never lands in a backup in clear. */
+export function sealBackupTargetSecrets(serialized: string): string {
+	const parsed: unknown = JSON.parse(serialized);
+	if (!Array.isArray(parsed)) return serialized;
+
+	return JSON.stringify(parsed.map((item) => sealTargetSecret(item)));
+}
+
 function parseS3(value: Record<string, unknown>, id: string): BackupTarget {
 	if (
 		!(
@@ -82,7 +110,7 @@ function parseS3(value: Record<string, unknown>, id: string): BackupTarget {
 		bucket: value.bucket,
 		region: value.region,
 		accessKeyId: value.accessKeyId,
-		secretAccessKey: value.secretAccessKey,
+		secretAccessKey: openSecret(value.secretAccessKey),
 		prefix,
 		pathStyle,
 	};

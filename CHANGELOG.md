@@ -20,6 +20,7 @@
 - **A password reset ends the account's API keys** — resetting a password from the command line or the admin panel now also revokes the integration keys the account created, and closes the sockets they had open.
 - **Chunked request bodies are refused on ordinary routes** — a request without a declared length can no longer hold a connection open for minutes on routes that take small JSON bodies. Uploads are unchanged.
 - **SFTP backup targets refuse unsafe values** — a username or host that starts with a dash or contains spaces, and any value with a line break or control character, is rejected when the target is saved, so it cannot add options or commands to the `sftp` call.
+- **S3 backup target keys are stored encrypted**: the secret access key is no longer kept in clear text in the settings or copied into database backups. Existing keys are encrypted the next time the targets are saved.
 - **Downloaded file names cannot break the download header** — a quote, backslash or line break in a file name is escaped or removed in the `Content-Disposition` header.
 - **The database and its backups are readable only by their owner** — the database files, backup files and the backups folder are limited to the account that runs the server, on filesystems that support permissions.
 - **Banning or revoking an account ends its playback** — streams the account started, including ones a cast receiver is still playing, now stop when its sessions are revoked, instead of continuing until the stream ends or the cast link expires.

@@ -6,6 +6,7 @@ import {
 	parseBackupTargets,
 	redactSettingValue,
 	redactSettingValueForDefinition,
+	sealBackupTargetSecrets,
 } from "./backup-targets.validator";
 
 const S3_JSON = JSON.stringify([
@@ -126,4 +127,16 @@ test.each([
 	const target = { ...SFTP_TARGET, [field]: value };
 
 	expect(failureCode(() => parseBackupTargets(JSON.stringify([target]), "/var/lib/reelvault/backups"))).toBe("backup.target_invalid");
+});
+
+test("a sealed S3 secret is not stored in clear and still opens to the original key", () => {
+	const sealed = sealBackupTargetSecrets(S3_JSON);
+
+	expect(sealed).not.toContain("super-secret-key");
+	expect(parseBackupTargets(sealed)[0]).toMatchObject({ secretAccessKey: "super-secret-key" });
+	expect(parseBackupTargets(sealBackupTargetSecrets(sealed))[0]).toMatchObject({ secretAccessKey: "super-secret-key" });
+});
+
+test("a plaintext S3 secret saved by an earlier version still opens unchanged", () => {
+	expect(parseBackupTargets(S3_JSON)[0]).toMatchObject({ secretAccessKey: "super-secret-key" });
 });

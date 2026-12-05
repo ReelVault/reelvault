@@ -287,7 +287,9 @@ test("a settings import never exposes secrets in the plan or the audit trail", a
 	});
 
 	expect(response.status).toBe(200);
-	expect(await storedSettings()).toMatchObject([{ key: "system.database.backupTargets", value: targets }]);
+	const stored = await storedSettings();
+	expect(stored).toMatchObject([{ key: "system.database.backupTargets" }]);
+	expect(JSON.stringify(stored)).not.toContain(secret);
 	expect(JSON.stringify(await audits())).not.toContain(secret);
 	expect(JSON.stringify(await audits())).toContain("***");
 });

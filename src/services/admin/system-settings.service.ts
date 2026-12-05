@@ -28,7 +28,12 @@ import { createLogger, setLogLevel } from "@/utils/logger.utils";
 import { invalidateResponseBodies } from "@/utils/response-body.cache";
 import { recordAuditSafe } from "./admin-audit.service";
 import { refreshFfmpegCapabilities } from "./admin-ffmpeg-capabilities.service";
-import { BACKUP_TARGETS_SETTING_KEY, parseBackupTargets, redactSettingValue } from "./backup-targets/backup-targets.validator";
+import {
+	BACKUP_TARGETS_SETTING_KEY,
+	parseBackupTargets,
+	redactSettingValue,
+	sealBackupTargetSecrets,
+} from "./backup-targets/backup-targets.validator";
 
 /** The rows read at init, pinned to the store revision they were loaded with. */
 interface CachedSettingRows {
@@ -187,7 +192,9 @@ class SystemSettingsService {
 	): { parsedValue: SystemSettingValue<K>; finalSerialized: string } {
 		const parsedValue = parseSettingValue(key, rawValue);
 
-		return { parsedValue, finalSerialized: SYSTEM_SETTINGS[key].serialize(parsedValue) };
+		const serialized = SYSTEM_SETTINGS[key].serialize(parsedValue);
+
+		return { parsedValue, finalSerialized: key === BACKUP_TARGETS_SETTING_KEY ? sealBackupTargetSecrets(serialized) : serialized };
 	}
 
 	async updateSettings(
