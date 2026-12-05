@@ -7,6 +7,8 @@ export class ConnectionRegistry {
 	private readonly clientsByProfile = new Map<string, Set<string>>();
 	/** authSessionId -> connectionId */
 	private readonly clientsByAuthSession = new Map<string, Set<string>>();
+	/** apiKeyId -> connectionId */
+	private readonly clientsByApiKey = new Map<string, Set<string>>();
 	/** playbackSessionId -> connectionId */
 	private readonly clientsByPlaybackSession = new Map<string, Set<string>>();
 	/** connectionId -> Set<playbackSessionId> */
@@ -18,6 +20,7 @@ export class ConnectionRegistry {
 		if (client.profileId) this.index(this.clientsByProfile, client.profileId, client.connectionId);
 
 		if (client.sessionId) this.index(this.clientsByAuthSession, client.sessionId, client.connectionId);
+		if (client.apiKeyId) this.index(this.clientsByApiKey, client.apiKeyId, client.connectionId);
 	}
 
 	remove(connectionId: string): ClientConnection | undefined {
@@ -29,6 +32,7 @@ export class ConnectionRegistry {
 		if (client.profileId) this.removeIndex(this.clientsByProfile, client.profileId, connectionId);
 
 		if (client.sessionId) this.removeIndex(this.clientsByAuthSession, client.sessionId, connectionId);
+		if (client.apiKeyId) this.removeIndex(this.clientsByApiKey, client.apiKeyId, connectionId);
 
 		const subs = this.sessionSubscriptions.get(connectionId);
 		if (subs) {
@@ -113,6 +117,10 @@ export class ConnectionRegistry {
 
 	findConnectionsByAuthSession(sessionId: string): ClientConnection[] {
 		return this.collect(this.clientsByAuthSession.get(sessionId));
+	}
+
+	findConnectionsByApiKey(apiKeyId: string): ClientConnection[] {
+		return this.collect(this.clientsByApiKey.get(apiKeyId));
 	}
 
 	findConnectionsByPlaybackSession(sessionId: string): ClientConnection[] {

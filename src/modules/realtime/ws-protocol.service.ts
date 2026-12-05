@@ -22,6 +22,8 @@ export interface ProtocolSocket {
 interface WebSocketClientState {
 	connectionId: string;
 	profileId: string | null;
+	/** A read-only integration key may watch events but never command a playback session. */
+	readOnly: boolean;
 }
 
 /**
@@ -102,6 +104,8 @@ export const wsProtocol = {
 			userId: string;
 			profileId: string | null;
 			sessionId: string | null;
+			apiKeyId?: string | null | undefined;
+			readOnly?: boolean | undefined;
 			isAdmin?: boolean | undefined;
 			compact?: boolean | undefined;
 			since?: number | undefined;
@@ -110,7 +114,7 @@ export const wsProtocol = {
 	): void {
 		const connectionId = crypto.randomUUID();
 
-		clientStates.set(ws.raw, { connectionId, profileId: input.profileId });
+		clientStates.set(ws.raw, { connectionId, profileId: input.profileId, readOnly: input.readOnly === true });
 
 		realtimeService.register({
 			connectionId,
@@ -119,6 +123,7 @@ export const wsProtocol = {
 			// The auth session ID is stored here for reference but playback commands
 			// are delivered via the HLS session ID registered through subscribe_session.
 			sessionId: input.sessionId,
+			apiKeyId: input.apiKeyId ?? null,
 			isAdmin: input.isAdmin,
 			compact: input.compact,
 			socket: ws.raw,
@@ -165,8 +170,7 @@ export const wsProtocol = {
 		}
 
 		if (msg.type === "playback_command" && typeof msg.sessionId === "string" && Value.Check(PlaybackCommandSchema, msg.command)) {
-			const requestId = typeof msg.requestId === "string" ? msg.requestId : undefined;
-			await handlePlaybackCommand(ws, msg.sessionId, msg.command, { requestId, connectedProfileId: wsState.profileId, userId });
+			await dispatchPlaybackCommand(ws, { sessionId: msg.sessionId, command: msg.command, requestId: msg.requestId }, wsState, userId);
 		}
 	},
 
@@ -229,6 +233,23 @@ async function handleSubscribe(
 	}
 
 	sendJson(ws, { type: "session:subscribe:confirmed", sessionId });
+}
+
+async function dispatchPlaybackCommand(
+	ws: ProtocolSocket,
+	frame: { sessionId: string; command: PlaybackCommand; requestId: unknown },
+	state: WebSocketClientState,
+	userId: string | undefined,
+): Promise<void> {
+	const requestId = typeof frame.requestId === "string" ? frame.requestId : undefined;
+	if (state.readOnly) {
+		// The HTTP command route refuses a read-only key; the socket must refuse it the same way.
+		sendJson(ws, { type: "playback_command_error", sessionId: frame.sessionId, error: "forbidden", ...(requestId ? { requestId } : {}) });
+
+		return;
+	}
+
+	await handlePlaybackCommand(ws, frame.sessionId, frame.command, { requestId, connectedProfileId: state.profileId, userId });
 }
 
 async function handlePlaybackCommand(

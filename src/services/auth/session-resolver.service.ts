@@ -1,4 +1,4 @@
-import type { Session, User } from "@reelvault/sdk/common";
+import type { ApiKeyScope, Session, User } from "@reelvault/sdk/common";
 import { env } from "@/config/env.config";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { getOrSetSession } from "@/integrations/better-auth/better-auth.session-cache";
@@ -21,6 +21,8 @@ export interface ResolvedSession {
 	user: User | null;
 	session: Session | null;
 	profile: ProfileRow | null;
+	/** The integration key the request presented, when it came in through one; null for a cookie session. */
+	apiKey?: { id: string; scope: ApiKeyScope } | null | undefined;
 }
 
 /** A ban without an expiry holds until it is lifted; a timed ban ends once its expiry has passed. */
@@ -171,7 +173,7 @@ export const sessionResolver = {
 		]);
 		if (!user || isBlockedAccount(user, new Date())) return sessionResolver.anonymous();
 
-		return { user, session: null, profile };
+		return { user, session: null, profile, apiKey: { id: principal.id, scope: principal.scope } };
 	},
 
 	/** The principal behind a better-auth session cookie. */

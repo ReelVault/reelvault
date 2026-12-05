@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { getOrSetSession, invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
+import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { pushDeviceSeed } from "../../../tests/helpers/push-devices.fixture";
 import { connectSocketDouble, unregisterSocketDoubles } from "../../../tests/helpers/realtime-socket.helper";
 import { insertPushDevices, insertSessions, insertUsers, selectPushDevices, selectSessions } from "../../../tests/helpers/rows.fixture";
+import { createMockPlaybackDecision } from "../../../tests/helpers/streaming.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import {
 	endSessionsAfterPasswordChange,
@@ -61,6 +63,31 @@ describe("session revocation", () => {
 		expect(await revokeUserSession("user-1", "s-2")).toBe(false);
 
 		expect((await selectSessions(db.client())).map((row) => row.id)).toEqual(["s-2"]);
+	});
+});
+
+describe("playback of revoked users", () => {
+	test("ending every session of a user also ends the playback sessions that user started", async () => {
+		await seedUsers();
+		const decision = createMockPlaybackDecision({ mode: "direct-stream", videoTranscode: false, audioTranscode: false, reason: "test" });
+		for (const [sessionId, userId] of [
+			["revoke-playback-1", "user-1"],
+			["revoke-playback-2", "user-2"],
+		] as const) {
+			streamingManager.registerSession(sessionId, {
+				mediaFileId: "media-1",
+				profileId: `profile-${userId}`,
+				decision,
+				inputPath: "/media/a.mkv",
+			});
+			streamingManager.setSessionContext(sessionId, { userId, input: {}, signature: "sig" });
+		}
+
+		await revokeUserSessions(["user-1"]);
+
+		expect(streamingManager.getSessionAccess("revoke-playback-1")).toBeUndefined();
+		expect(streamingManager.getSessionAccess("revoke-playback-2")).toEqual({ mediaFileId: "media-1", profileId: "profile-user-2" });
+		await streamingManager.discardSession("revoke-playback-2");
 	});
 });
 

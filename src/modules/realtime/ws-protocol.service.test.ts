@@ -10,7 +10,7 @@ interface SocketDouble {
 
 const openSockets: ProtocolSocket[] = [];
 
-function connect(resync?: { since: number; scope?: string }, compact = false): SocketDouble {
+function connect(resync?: { since: number; scope?: string }, compact = false, readOnly = false): SocketDouble {
 	const sent: string[] = [];
 	const closes: Array<{ code: number | undefined; reason: string | undefined }> = [];
 	const socket: ProtocolSocket = {
@@ -34,7 +34,7 @@ function connect(resync?: { since: number; scope?: string }, compact = false): S
 		},
 	};
 	openSockets.push(socket);
-	wsProtocol.onOpen(socket, { userId: "user-1", profileId: "profile-1", sessionId: null, compact, ...resync });
+	wsProtocol.onOpen(socket, { userId: "user-1", profileId: "profile-1", sessionId: null, compact, readOnly, ...resync });
 
 	return { socket, sent, closes };
 }
@@ -101,6 +101,20 @@ describe("wsProtocol handshake resync", () => {
 });
 
 describe("wsProtocol playback commands", () => {
+	test("refuses a playback command from a read-only integration key", async () => {
+		const { socket, sent } = connect(undefined, false, true);
+
+		await wsProtocol.onMessage(
+			socket,
+			JSON.stringify({ type: "playback_command", sessionId: "missing-session", command: { type: "stop" }, requestId: "req-2" }),
+			"user-1",
+		);
+
+		expect(sent.map((message) => JSON.parse(message))).toEqual([
+			expect.objectContaining({ type: "playback_command_error", sessionId: "missing-session", error: "forbidden", requestId: "req-2" }),
+		]);
+	});
+
 	test("replies with a not_found error for a command on an unknown session", async () => {
 		const { socket, sent } = connect();
 

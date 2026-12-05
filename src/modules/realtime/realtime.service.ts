@@ -183,6 +183,11 @@ export class RealtimeService {
 		return this.disconnectWhere(this.registry.findConnectionsByAuthSession(sessionId), reason);
 	}
 
+	/** Closes every socket that authenticated with the key, once the key is revoked, rotated or edited. */
+	disconnectApiKey(apiKeyId: string): number {
+		return this.disconnectWhere(this.registry.findConnectionsByApiKey(apiKeyId), "API key revoked");
+	}
+
 	/** Closes every socket of a user (ban, password change), optionally sparing one auth session. */
 	disconnectUser(userId: string, exceptSessionId?: string): number {
 		const connections = this.registry

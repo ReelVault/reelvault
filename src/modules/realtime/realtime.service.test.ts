@@ -856,3 +856,20 @@ describe("RealtimeService admin fan-out", () => {
 		expect(lookup.calls).toEqual([]);
 	});
 });
+
+describe("RealtimeService api key sockets", () => {
+	test("closing a revoked key's sockets leaves the sockets of other keys and sessions open", () => {
+		const revoked = recordingSocket();
+		const other = recordingSocket();
+		const cookie = recordingSocket();
+		service.register({ connectionId: "c-key-1", userId: "user-1", apiKeyId: "key-1", socket: revoked.socket });
+		service.register({ connectionId: "c-key-2", userId: "user-1", apiKeyId: "key-2", socket: other.socket });
+		service.register({ connectionId: "c-cookie", userId: "user-1", sessionId: "s-1", socket: cookie.socket });
+
+		expect(service.disconnectApiKey("key-1")).toBe(1);
+
+		expect(revoked.closes).toHaveLength(1);
+		expect(other.closes).toEqual([]);
+		expect(cookie.closes).toEqual([]);
+	});
+});

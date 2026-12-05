@@ -10,6 +10,8 @@ export interface ClientConnectionInput {
 	readonly userId: string;
 	readonly profileId?: string | null | undefined;
 	readonly sessionId?: string | null | undefined;
+	/** The integration key the socket authenticated with, so revoking the key can close it. */
+	readonly apiKeyId?: string | null | undefined;
 	/** Resolved at the handshake so admin-only broadcasts need no per-event DB lookup. */
 	readonly isAdmin?: boolean | undefined;
 	/** Negotiated at the handshake with `?compact=1`; legacy sockets keep both aliases. */

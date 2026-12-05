@@ -151,3 +151,31 @@ describe("streaming manager shutdown", () => {
 		expect(released).toBe(false);
 	});
 });
+
+describe("streaming sessions of one user", () => {
+	test("ending a user's sessions leaves the sessions of other users playing", async () => {
+		const banned = ["session-user-a1", "session-user-a2"];
+		const other = "session-user-b1";
+		sessionIds.push(...banned, other);
+		const context = (userId: string) => ({ userId, input: {}, signature: "sig" });
+		for (const [sessionId, userId] of [
+			[banned[0] as string, "user-a"],
+			[banned[1] as string, "user-a"],
+			[other, "user-b"],
+		] as const) {
+			streamingManager.registerSession(sessionId, {
+				mediaFileId: "media-user",
+				profileId: `profile-${userId}`,
+				decision,
+				inputPath: "/media/u.mkv",
+			});
+			streamingManager.setSessionContext(sessionId, context(userId));
+		}
+
+		expect(await streamingManager.releaseSessionsForUser("user-a", "admin.account-revoked")).toBe(2);
+
+		expect(streamingManager.getSessionAccess("session-user-a1")).toBeUndefined();
+		expect(streamingManager.getSessionAccess("session-user-a2")).toBeUndefined();
+		expect(streamingManager.getSessionAccess(other)).toEqual({ mediaFileId: "media-user", profileId: "profile-user-b" });
+	});
+});

@@ -14,6 +14,9 @@
 - **Reserved names in the `fields` query are refused** — a `fields` value naming `__proto__`, `constructor` or `prototype` now answers a validation error instead of altering objects shared by the whole server until it restarts.
 - **Rate limits count an IPv6 network as one client** — every address of one IPv6 /64 now shares one request budget, so a client can no longer get a fresh budget by changing its address.
 - **Rating limits apply to playback, downloads and subtitles** — a profile whose content-rating limit hides a title can no longer play, download or read subtitles of its files by using a file id taken from elsewhere. Such a file is now answered as not found, the same as the lists answer it.
+- **Banning or revoking an account ends its playback** — streams the account started, including ones a cast receiver is still playing, now stop when its sessions are revoked, instead of continuing until the stream ends or the cast link expires.
+- **Revoking an API key closes its live connections** — a key that is revoked or rotated no longer keeps receiving realtime events through a socket it opened earlier.
+- **Read-only API keys cannot control playback over the realtime connection** — a read-only key can still watch events, but a playback command sent through the socket is now refused, as it already was over HTTP.
 
 # v1.5.0
 

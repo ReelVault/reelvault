@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { apiKeys } from "@/integrations/drizzle-orm/schemas/api-keys.schema";
 import { users } from "@/integrations/drizzle-orm/schemas/auth.schema";
+import { realtimeService } from "@/modules/realtime/realtime.service";
 import { apiKeysService } from "@/services/admin/api-keys.service";
 import { prepareSecuritySuite, send } from "./security.helper";
 
@@ -158,5 +159,37 @@ describe("API key lifecycle", () => {
 		for (const bogus of ["rv_", "rv_0000000000000000000000000000000000000000", "not-a-key", "rv_ spaced value"]) {
 			expect(await refusalOf(await callAdminAudit(bogus))).toEqual(REFUSED);
 		}
+	});
+});
+
+describe("API key sockets", () => {
+	test("revoking or rotating a key closes the sockets it opened", async () => {
+		const adminId = await seedUser("admin");
+		const revoked = await createKey(adminId, "full");
+		const rotated = await createKey(adminId, "full");
+		const closed: string[] = [];
+		for (const [connectionId, apiKeyId] of [
+			["socket-revoked", revoked.id],
+			["socket-rotated", rotated.id],
+		] as const) {
+			realtimeService.register({
+				connectionId,
+				userId: adminId,
+				apiKeyId,
+				socket: {
+					send: () => 1,
+					close: () => {
+						closed.push(connectionId);
+					},
+				},
+			});
+		}
+
+		await apiKeysService.revoke(revoked.id);
+		await apiKeysService.rotate(rotated.id);
+
+		expect(closed.toSorted()).toEqual(["socket-revoked", "socket-rotated"]);
+		realtimeService.unregister("socket-revoked");
+		realtimeService.unregister("socket-rotated");
 	});
 });

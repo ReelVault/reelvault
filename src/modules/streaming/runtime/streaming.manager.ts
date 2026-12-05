@@ -403,6 +403,20 @@ class StreamingManager {
 			.map((session) => toProfileSessionView(session));
 	}
 
+	/**
+	 * Ends every live session the user started. The reason keeps the `admin` prefix, so the sessions
+	 * count as deliberately killed and a client cannot recreate them from a stale link.
+	 */
+	async releaseSessionsForUser(userId: string, reason: string): Promise<number> {
+		const sessionIds = this.store
+			.values()
+			.filter((session) => this.store.getContext(session.id)?.userId === userId)
+			.map((session) => session.id);
+		await Promise.all(sessionIds.map((sessionId) => this.releaseSession(sessionId, reason)));
+
+		return sessionIds.length;
+	}
+
 	async getBuffer(sessionId: string): Promise<HlsBufferAnalysis> {
 		return await this.readBufferAnalysis(sessionId);
 	}

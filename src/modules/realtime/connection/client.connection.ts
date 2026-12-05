@@ -17,6 +17,7 @@ export class ClientConnection {
 	readonly userId: string;
 	profileId: string | null;
 	readonly sessionId: string | null;
+	readonly apiKeyId: string | null;
 	/** True when the handshake user had the admin role; set once, re-resolved on reconnect. */
 	readonly isAdmin: boolean;
 	/** True when the socket negotiated the compact envelope at the handshake. */
@@ -36,6 +37,7 @@ export class ClientConnection {
 		this.userId = input.userId;
 		this.profileId = input.profileId ?? null;
 		this.sessionId = input.sessionId ?? null;
+		this.apiKeyId = input.apiKeyId ?? null;
 		this.isAdmin = input.isAdmin === true;
 		this.compact = input.compact === true;
 		this.socket = input.socket;

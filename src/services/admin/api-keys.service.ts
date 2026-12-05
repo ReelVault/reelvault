@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { ApiKey, ApiKeyCreated, ApiKeyScope, CreateApiKeyRequest, UpdateApiKeyRequest } from "@reelvault/sdk/common";
+import { realtimeService } from "@/modules/realtime/realtime.service";
 import { type ApiKeyChanges, type ApiKeyRow, apiKeysRepository } from "@/repositories/api-keys.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
@@ -136,6 +137,7 @@ class ApiKeysService {
 
 		await apiKeysRepository.replaceSecret(id, hashKey(rawKey), keyPrefix, new Date());
 		authenticateCache.clear();
+		realtimeService.disconnectApiKey(id);
 
 		this.logger.info("API key rotated", { keyId: id });
 		recordAuditSafe(
@@ -209,6 +211,7 @@ class ApiKeysService {
 		if (removed === 0) throw new DomainError("not_found", "API key not found", { code: "api_key.not_found" });
 
 		authenticateCache.clear();
+		realtimeService.disconnectApiKey(id);
 		this.logger.info("API key revoked", { keyId: id });
 		recordAuditSafe({ action: "delete", resourceType: "api_key", resourceId: id, context }, this.logger);
 	}

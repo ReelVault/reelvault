@@ -59,7 +59,7 @@ export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] }
 			await wsProtocol.assertHandshakeProfile(user.id, query.profileId, unlockToken);
 		},
 		open(ws) {
-			const { user, profile, session, query } = ws.data;
+			const { user, profile, session, apiKey, query } = ws.data;
 			if (!user) {
 				ws.close(4001, "Unauthorized");
 
@@ -70,6 +70,8 @@ export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] }
 				userId: user.id,
 				profileId: profile?.id ?? query.profileId ?? null,
 				sessionId: session?.id ?? null,
+				apiKeyId: apiKey?.id ?? null,
+				readOnly: apiKey?.scope === "read_only",
 				isAdmin: user.role === "admin",
 				compact: query.compact === "1",
 				since: query.since,

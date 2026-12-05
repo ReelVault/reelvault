@@ -1,5 +1,6 @@
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { realtimeService } from "@/modules/realtime/realtime.service";
+import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { pushDevicesRepository } from "@/repositories/push-devices.repository";
 import { sessionsRepository } from "@/repositories/sessions.repository";
 
@@ -12,6 +13,9 @@ import { sessionsRepository } from "@/repositories/sessions.repository";
 export async function revokeUserSessions(userIds: string[]): Promise<number> {
 	const [revoked] = await Promise.all([sessionsRepository.deleteForUsers(userIds), pushDevicesRepository.deleteForUsers(userIds)]);
 	invalidateSessionCache();
+	// A stream outlives the cookie that started it: a cast receiver holding a link keeps pulling segments
+	// until the session ends, so a revoked account loses its live playback together with its sign-in.
+	await Promise.all(userIds.map((userId) => streamingManager.releaseSessionsForUser(userId, "admin.account-revoked")));
 	for (const userId of userIds) {
 		// A user-wide revocation has no single session id; every socket of that
 		// user is about to close and the client only needs the event to clear auth.
