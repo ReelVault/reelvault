@@ -158,15 +158,26 @@ export async function inspectBackupManifest(backupPath: string): Promise<BackupM
 	return { status: "valid", manifest: parsed };
 }
 
-/** Status for admin listings: one verification per unchanged file instead of a full read on every call. */
+function manifestStatusKey(backupPath: string, stats: { size: number; mtimeMs: number }): string {
+	return `${backupPath}|${stats.size}|${stats.mtimeMs}`;
+}
+
+/**
+ * Status for admin listings: one verification per unchanged file instead of a full read on every call. Concurrent
+ * listings share the verification in flight, so a file is hashed once however many callers ask at the same time.
+ */
 export async function cachedBackupManifestStatus(backupPath: string): Promise<BackupManifestStatus> {
 	const stats = await statWithTimeout(backupPath);
-	const key = `${backupPath}|${stats.size}|${stats.mtimeMs}`;
-	const cached = manifestStatusCache.get(key);
-	if (cached) return cached.status;
-
-	const inspection = await inspectBackupManifest(backupPath);
-	manifestStatusCache.set(key, inspection);
+	const inspection = await manifestStatusCache.getOrSet(
+		manifestStatusKey(backupPath, stats),
+		async () => await inspectBackupManifest(backupPath),
+	);
 
 	return inspection.status;
+}
+
+/** Records a verification that has just passed for this file, so the next listing does not hash the same bytes again. */
+export async function rememberBackupManifestInspection(backupPath: string, inspection: BackupManifestInspection): Promise<void> {
+	const stats = await statWithTimeout(backupPath);
+	manifestStatusCache.set(manifestStatusKey(backupPath, stats), inspection);
 }

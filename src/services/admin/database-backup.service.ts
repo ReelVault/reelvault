@@ -21,6 +21,7 @@ import {
 	cachedBackupManifestStatus,
 	inspectBackupManifest,
 	readBackupManifestSummary,
+	rememberBackupManifestInspection,
 	writeBackupManifest,
 } from "./backup-manifest.utils";
 import { backupTargetsService } from "./backup-targets/backup-targets.service";
@@ -106,7 +107,11 @@ class DatabaseBackupService {
 			databaseMaintenanceRepository.verifyBackupFile(filePath),
 			inspectBackupManifest(filePath),
 		]);
-		if (quickCheckOk && inspection.status === "valid") return;
+		if (quickCheckOk && inspection.status === "valid") {
+			await rememberBackupManifestInspection(filePath, inspection);
+
+			return;
+		}
 
 		const failure: BackupVerificationFailure = quickCheckOk ? "manifest" : "quick_check";
 		const reason = quickCheckOk ? (inspection.reason ?? "invalid_manifest") : "quick_check";

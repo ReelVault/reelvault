@@ -32,8 +32,8 @@ describe("image optimization immutable variants", () => {
 		const sourcePath = await seedSource(testRoot, { r: 10, g: 20, b: 30 });
 
 		try {
-			const first = await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000 }, "img-reuse");
-			const second = await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000 }, "img-reuse");
+			const first = await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000, quality: 60 }, "img-reuse");
+			const second = await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000, quality: 60 }, "img-reuse");
 
 			expect(first.etag).toBe('"5b86d2cb03623235d7358435553ef1ef"');
 			expect(second.etag).toBe('"5b86d2cb03623235d7358435553ef1ef"');
@@ -56,9 +56,9 @@ describe("image optimization immutable variants", () => {
 		const sourcePath = await seedSource(testRoot, { r: 40, g: 50, b: 60 });
 
 		try {
-			const before = await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000 }, "img-version");
+			const before = await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000, quality: 60 }, "img-version");
 			currentVersion = "v2";
-			const after = await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000 }, "img-version");
+			const after = await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000, quality: 60 }, "img-version");
 
 			expect(before.etag).toBe('"77bcbc291d945745194e87873c201f8a"');
 			expect(after.etag).toBe('"fae5408afd029679b22bf199a58d48a5"');
@@ -79,14 +79,14 @@ describe("image optimization immutable variants", () => {
 		const cachePath = join(testRoot, ".cache", "img-purge_1000_0_60_v1.webp");
 
 		try {
-			await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000 }, "img-purge");
+			await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000, quality: 60 }, "img-purge");
 			expect(await Bun.file(cachePath).exists()).toBeTrue();
 
 			const purge = await imageMaintenanceService.purgeOptimizedCache();
 			expect(purge.removedFiles).toBe(1);
 			expect(await Bun.file(cachePath).exists()).toBeFalse();
 
-			const rebuilt = await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000 }, "img-purge");
+			const rebuilt = await imageOptimizationService.getOptimizedImage(sourcePath, { width: 1000, quality: 60 }, "img-purge");
 
 			expect(await Bun.file(cachePath).exists()).toBeTrue();
 			expect(Buffer.from(await rebuilt.file.arrayBuffer())).toEqual(await readFile(cachePath));

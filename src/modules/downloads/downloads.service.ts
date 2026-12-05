@@ -282,9 +282,10 @@ class DownloadsService {
 
 	/** Previews the smart-download queue without enqueueing anything. */
 	async smartDownloadPlan(profileId: string | undefined, body: SmartDownloadBody): Promise<SmartDownloadPlan> {
-		return await runSafely(this, "smartDownloadPlan", async () => {
-			assertDownloadsAvailable(profileId);
+		// Checked before runSafely: a plan asked for while downloads are off is a normal refusal, not a service error to log.
+		assertDownloadsAvailable(profileId);
 
+		return await runSafely(this, "smartDownloadPlan", async () => {
 			const plan = await planSmartDownloadsForProfile(profileId, body);
 			if (plan.queue.length > 0) {
 				const paths = await mediaRepository.findPathsByIds(plan.queue.map((item) => item.mediaFileId));

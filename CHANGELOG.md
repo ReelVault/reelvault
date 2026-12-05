@@ -5,6 +5,12 @@
 - **Cast from the web UI** — while casting is on, the web UI may load Google's Cast sender script, and a Cast receiver on any origin can read a cast link's stream. With casting off, the web UI's script policy stays `'self'`.
 - **Playlists in the navigation** — the web UI's navigation lists the Playlists page for every profile that may play.
 
+### Fixes
+
+- **Sharper images by default** — the default image quality is now 85 instead of 60, so requests without an explicit quality are no longer re-encoded visibly softer. A quality you set in the admin settings still applies.
+- **Smart download plan refusals** — a request for a series' smart download plan while downloads are turned off is still refused, but no longer logs an error for each request.
+- **Backup listings checksum each backup once** — concurrent requests that list backups share one checksum per backup file, and a new backup is no longer checksummed again by the listing that follows its creation.
+
 # v1.5.0
 
 ### Features

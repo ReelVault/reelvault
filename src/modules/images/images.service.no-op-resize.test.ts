@@ -58,7 +58,7 @@ function serviceRecordingOptimizer(): { service: ImagesService; requests: ImageQ
 			return Promise.resolve({
 				file: new Blob([new Uint8Array([9, 9, 9])], { type: "image/webp" }),
 				contentType: "image/webp",
-				options: { width: 640, height: null, quality: 60 },
+				options: { width: 640, height: null, quality: 85 },
 			});
 		},
 	});
@@ -101,7 +101,7 @@ describe("ImagesService no-op resize", () => {
 			height: 960,
 			format: "webp",
 		});
-		expect(result.options).toMatchObject({ width: 640, height: null, quality: 60 });
+		expect(result.options).toMatchObject({ width: 640, height: null, quality: 85 });
 	});
 
 	test("honors a requested height even when the width meets the source", async () => {
@@ -115,7 +115,7 @@ describe("ImagesService no-op resize", () => {
 			height: 1080,
 			format: "webp",
 		});
-		expect(result.options).toMatchObject({ width: 1920, height: 1080, quality: 60 });
+		expect(result.options).toMatchObject({ width: 1920, height: 1080, quality: 85 });
 	});
 
 	test("re-encodes at the requested quality even when the width meets the source", async () => {

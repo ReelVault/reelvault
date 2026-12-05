@@ -12,7 +12,7 @@ const creator = SystemSettingsCreator("images");
 export const IMAGE_MANIFEST_GRACE_MS = DAY;
 
 export const IMAGES_SETTINGS_DEFINITIONS = defineSettings(
-	creator.number("images.defaultQuality", 10, 100, 60),
+	creator.number("images.defaultQuality", 10, 100, 85),
 	creator.number("images.defaultWidth", 100, 3840, 828),
 	creator.number("images.maxWidth", 500, 7680, 1920),
 	creator.number("images.maxHeight", 500, 7680, 1920),

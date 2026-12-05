@@ -128,3 +128,46 @@ describe("DatabaseBackupService", () => {
 		}
 	});
 });
+
+describe("DatabaseBackupService manifest checks", () => {
+	it("hashes a changed backup once for concurrent listings", async () => {
+		const backup = await databaseBackupService.createBackup();
+		const backupPath = join(serverConfig.paths.backups, backup.fileName);
+
+		try {
+			const bytes = Buffer.from(await readFile(backupPath));
+			bytes[24] = (bytes[24] ?? 0) ^ 0x01;
+			const changedAt = new Date(Date.now() + 20_000);
+			await writeFile(backupPath, bytes);
+			await utimes(backupPath, changedAt, changedAt);
+			const hashesBefore = hashCalls;
+
+			const listings = await Promise.all([
+				databaseBackupService.listBackups(),
+				databaseBackupService.listBackups(),
+				databaseBackupService.listBackups(),
+			]);
+
+			expect(hashCalls - hashesBefore).toBe(1);
+			for (const listing of listings) {
+				expect(listing.find((item) => item.fileName === backup.fileName)?.manifestStatus).toBe("invalid");
+			}
+		} finally {
+			await databaseBackupService.deleteBackup(backup.fileName);
+		}
+	});
+
+	it("hashes a new backup twice while it is created, and not again on the listing that follows", async () => {
+		const hashesBefore = hashCalls;
+		const backup = await databaseBackupService.createBackup();
+
+		try {
+			// The manifest write and the verification each read the file once; the verified result is kept for the listing.
+			expect(hashCalls - hashesBefore).toBe(2);
+			expect((await databaseBackupService.listBackups()).find((item) => item.fileName === backup.fileName)?.manifestStatus).toBe("valid");
+			expect(hashCalls - hashesBefore).toBe(2);
+		} finally {
+			await databaseBackupService.deleteBackup(backup.fileName);
+		}
+	});
+});
