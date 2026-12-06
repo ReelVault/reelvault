@@ -7,6 +7,7 @@ import type {
 	UserRatingSorting,
 } from "@reelvault/sdk/common";
 import { userRatingsRepository } from "@/repositories/user-ratings.repository";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertFound, assertProfileId, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
@@ -74,6 +75,7 @@ export const userRatingsService = {
 			});
 			assertFound(result, "UserRating", body.metadataId);
 			invalidateProfileCaches(profileId);
+			pluginEventBus.publish("rating.changed", { profileId, metadataId: body.metadataId, rating: result.rating });
 
 			return result;
 		});
@@ -84,6 +86,7 @@ export const userRatingsService = {
 			assertProfileId(profileId);
 			await userRatingsRepository.deleteForProfileMetadata({ profileId, metadataId });
 			invalidateProfileCaches(profileId);
+			pluginEventBus.publish("rating.changed", { profileId, metadataId, rating: null });
 
 			return { success: true };
 		});

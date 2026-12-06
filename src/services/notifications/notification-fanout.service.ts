@@ -1,7 +1,9 @@
 import type { CreateNotification } from "@reelvault/sdk/common";
+import type { NotificationCreationCandidate } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { notificationsRepository } from "@/repositories/notifications.repository";
 import { DomainError } from "@/utils/domain.errors";
+import type { NotificationDraft } from "./notification-create.hooks";
 import { type DeliveryDecision, decideDeliveryAction, readNotificationDeliverySettings } from "./notification-delivery.policy";
 import { parseMutedNotificationTypes } from "./notification-mute.utils";
 
@@ -10,11 +12,15 @@ export interface FanoutRecipient {
 	userId: string;
 	profileId?: string | undefined;
 	mutedTypes: string[];
+	/** The text stored for this recipient, after `beforeNotificationCreate` may have changed it. */
+	content: { title: string; message: string | null; data: Record<string, unknown> };
 }
 
 /** The service operations a fan-out reuses, injected to keep the notification service small. */
 export interface FanoutHooks {
 	assertProfileBelongsToUser(userId: string, profileId?: string): Promise<void>;
+	/** Runs `beforeNotificationCreate` for one recipient's notification; null when a plugin muted it. */
+	beforeCreate(draft: NotificationDraft): Promise<NotificationCreationCandidate | null>;
 	pluginNotificationSlots(pluginId: string): Promise<number>;
 	deliverNow(event: FanoutEvent, mutedTypes: readonly string[]): void;
 	enqueueDelayed(event: FanoutEvent, sourcePluginId: string | null | undefined, decision: DeliveryDecision): void;
@@ -62,7 +68,30 @@ function reservePluginSlot(pluginId: string | undefined, quota: { remaining: num
 	quota.remaining--;
 }
 
-/** Validates each recipient and builds the rows for one batched INSERT. */
+/**
+ * Checks one recipient (ownership, then the create hook for its own notification). Returns the text to store, or null
+ * when a plugin muted it for this recipient; a muted notification is not stored or counted against the quota.
+ */
+async function admitRecipient(
+	hooks: FanoutHooks,
+	userId: string,
+	profileId: string | undefined,
+	notification: Omit<CreateNotification, "userId">,
+	options: FanoutOptions | undefined,
+): Promise<NotificationCreationCandidate | null> {
+	if (!options?.skipOwnershipCheck) await hooks.assertProfileBelongsToUser(userId, profileId);
+
+	return await hooks.beforeCreate({
+		userId,
+		profileId,
+		type: notification.type,
+		title: notification.title,
+		message: notification.message,
+		data: notification.data,
+	});
+}
+
+/** Validates each recipient, runs the create hook for its notification and builds the rows for one batched INSERT. */
 async function prepareFanout(
 	hooks: FanoutHooks,
 	userIds: readonly string[],
@@ -85,7 +114,9 @@ async function prepareFanout(
 
 	for (const userId of userIds) {
 		try {
-			if (!options?.skipOwnershipCheck) await hooks.assertProfileBelongsToUser(userId, profileId);
+			const candidate = await admitRecipient(hooks, userId, profileId, notification, options);
+			if (candidate === null) continue;
+			const content = { title: candidate.title, message: candidate.message ?? null, data: candidate.data ?? {} };
 			// The quota is consumed per stored row, exactly as the per-recipient
 			// `create()` path did, so one fan-out cannot overshoot the daily cap.
 			reservePluginSlot(options?.sourcePluginId, quota);
@@ -93,9 +124,7 @@ async function prepareFanout(
 				userId,
 				profileId: profileId ?? null,
 				type: notification.type,
-				title: notification.title,
-				message: notification.message ?? null,
-				data: notification.data ?? {},
+				...content,
 				link: notification.link ?? null,
 				sourcePluginId: options?.sourcePluginId ?? null,
 				createdAt: now,
@@ -105,6 +134,7 @@ async function prepareFanout(
 				userId,
 				...(profileId === undefined ? {} : { profileId }),
 				mutedTypes: profileId === undefined ? [] : parseMutedNotificationTypes(preferences.get(userId)),
+				content,
 			});
 		} catch (error) {
 			firstFailure ??= asError(error);
@@ -167,9 +197,7 @@ function dispatchFanout(
 				userId: recipient.userId,
 				profileId: recipient.profileId,
 				type: notification.type,
-				title: notification.title,
-				message: notification.message ?? null,
-				data: notification.data ?? {},
+				...recipient.content,
 				link: notification.link ?? null,
 				sourcePluginId: options?.sourcePluginId ?? null,
 			};
@@ -293,4 +321,18 @@ export async function createUserNotificationFanout(
 	if (firstFailure) throw firstFailure;
 
 	return inserted.created.length;
+}
+
+/** The distinct profiles behind a set of viewer and watchlist rows. */
+export function collectRecipients(
+	items: Array<{ userId: string; profileId: string | null }>,
+): Map<string, { userId: string; profileId: string }> {
+	const recipients = new Map<string, { userId: string; profileId: string }>();
+	for (const item of items) {
+		if (item.profileId && item.userId && !recipients.has(item.profileId)) {
+			recipients.set(item.profileId, { userId: item.userId, profileId: item.profileId });
+		}
+	}
+
+	return recipients;
 }

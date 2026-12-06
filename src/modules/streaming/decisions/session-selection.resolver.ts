@@ -53,6 +53,8 @@ export interface SessionSelectionInput {
 	hasActiveProgress?: boolean;
 	/** Any file of this title/series has active progress — unlocks per-title remembered languages. */
 	hasActiveTitleProgress?: boolean;
+	/** A plugin chose the transcode mode for this session: the video is re-encoded even when it could be copied. */
+	forceTranscode?: boolean | undefined;
 }
 
 export interface PlaybackSelection {
@@ -170,6 +172,7 @@ export function resolveSessionSelection(input: SessionSelectionInput): PlaybackS
 		forceSdr: capabilitiesQuery.forceSdr === true || preferences?.hdrMode === "toneMapToSdr",
 		videoStreamIndex: videoStream?.index,
 		qualityProfile,
+		forceTranscode: input.forceTranscode,
 	});
 
 	return { videoCodec, audioStream: effectiveAudioStream, subtitle, decision, playbackPreferences: effectivePreferences };

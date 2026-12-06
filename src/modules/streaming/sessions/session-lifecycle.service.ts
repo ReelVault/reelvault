@@ -36,6 +36,7 @@ import { findSameTitleSession } from "./session-reclaim.resolver";
 import { assertSafeId, parseCapabilities, toPlaybackSessionInput } from "./session-request.mapper";
 import { applySwitchOverrides, type PlaybackSwitchRequest, switchSignature } from "./session-switch.resolver";
 import { isAdminTerminationReason, resolveSessionAccess } from "./stream-access.guard";
+import { applyBeforeStreamInit } from "./stream-init.hooks";
 
 export type SessionWithSegmentModes = PlaybackSession & { segmentModes: SegmentModes; queue: SessionQueue; hdrStatus: HdrStatus };
 
@@ -194,7 +195,11 @@ export class SessionLifecycleService {
 			});
 
 		const switchedInput = applySwitchOverrides(context.input, request);
-		const selected = await this.selectPlayback(access.mediaFileId, profileId, switchedInput);
+		const initial = await this.selectPlayback(access.mediaFileId, profileId, switchedInput);
+		// Runs before the replacement is authorized or any slot is reserved, so a plugin refusal leaves the live session untouched.
+		const { selected, input } = await applyBeforeStreamInit(initial, { profileId, input: switchedInput }, (query, options) =>
+			this.selectPlayback(access.mediaFileId, profileId, query, options),
+		);
 		const position = runtime.getSessionPosition(sessionId);
 		const targetPosition =
 			selected.file.duration && Number.isFinite(selected.file.duration)
@@ -221,7 +226,7 @@ export class SessionLifecycleService {
 				sessionId: replacementId,
 				profileId,
 				userId: replacementUserId,
-				input: switchedInput,
+				input,
 				selected,
 				startTime: targetPosition,
 				preserveSessionId: sessionId,
@@ -379,7 +384,11 @@ export class SessionLifecycleService {
 			this.dependencies.assertEnvironment();
 			assertSafeId(fileId);
 
-			const selected = await this.selectPlayback(fileId, profileId, capabilitiesQuery);
+			const initial = await this.selectPlayback(fileId, profileId, capabilitiesQuery);
+			// Runs before any slot is reserved, so a plugin refusal never holds a stream or software-transcode slot.
+			const { selected, input } = await applyBeforeStreamInit(initial, { profileId, input: capabilitiesQuery }, (query, options) =>
+				this.selectPlayback(fileId, profileId, query, options),
+			);
 			const { decision } = selected;
 
 			this.logger.info(`Playback decision: ${decision.mode}`, {
@@ -395,7 +404,7 @@ export class SessionLifecycleService {
 			const softwareTranscode = await this.authorizeAndReserveSoftware(sessionId, selected.file.id, decision, profileId, userId);
 
 			try {
-				return await this.createSessionEntity({ sessionId, profileId, userId, input: capabilitiesQuery, selected });
+				return await this.createSessionEntity({ sessionId, profileId, userId, input, selected });
 			} finally {
 				// Registration turns the reservation into an active session; on any
 				// earlier failure this drops the pending slot.
@@ -509,7 +518,12 @@ export class SessionLifecycleService {
 	}
 
 	/** Loads the file and the viewer's saved state, then picks the decision, codecs and tracks to play with. */
-	private async selectPlayback(fileId: string, profileId: string, capabilitiesQuery: PlaybackSessionInput) {
+	private async selectPlayback(
+		fileId: string,
+		profileId: string,
+		capabilitiesQuery: PlaybackSessionInput,
+		options: { forceTranscode?: boolean | undefined } = {},
+	) {
 		const preferences = await profilePreferencesRepository.getEffective({ profileId });
 		const segmentModes = resolveSegmentModes(preferences);
 		const thresholdSeconds = preferences.continueWatchingMinutes * 60;
@@ -543,6 +557,7 @@ export class SessionLifecycleService {
 				savedSubtitleId: existingProgress?.subtitleId,
 				hasActiveProgress,
 				hasActiveTitleProgress,
+				forceTranscode: options.forceTranscode,
 			}),
 		};
 	}

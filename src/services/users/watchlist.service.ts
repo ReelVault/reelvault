@@ -14,6 +14,7 @@ import type {
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { watchlistRepository } from "@/repositories/watchlist.repository";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { toMap, unique } from "@/utils/array.utils";
 import { assertProfileId, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
@@ -95,6 +96,7 @@ class WatchlistService {
 
 			await watchlistRepository.insert({ values: { profileId, metadataId } });
 			invalidateProfileCaches(profileId);
+			pluginEventBus.publish("watchlist.changed", { profileId, metadataIds: [metadataId], action: "added" });
 
 			return { success: true as const, added: true as const };
 		});
@@ -106,6 +108,7 @@ class WatchlistService {
 
 			await watchlistRepository.remove(profileId, metadataId);
 			invalidateProfileCaches(profileId);
+			pluginEventBus.publish("watchlist.changed", { profileId, metadataIds: [metadataId], action: "removed" });
 
 			return { success: true as const, removed: true as const };
 		});
@@ -135,6 +138,8 @@ class WatchlistService {
 			const added = await watchlistRepository.insertMany(profileId, add);
 			const removed = await watchlistRepository.removeMany(profileId, remove);
 			invalidateProfileCaches(profileId);
+			if (add.length > 0) pluginEventBus.publish("watchlist.changed", { profileId, metadataIds: add, action: "added" });
+			if (remove.length > 0) pluginEventBus.publish("watchlist.changed", { profileId, metadataIds: remove, action: "removed" });
 
 			return { success: true as const, added, removed };
 		});
@@ -146,6 +151,8 @@ class WatchlistService {
 
 			const removed = await watchlistRepository.clear(profileId);
 			invalidateProfileCaches(profileId);
+			// The payload carries no ids for a clear: the whole list went, so `metadataIds` is empty.
+			if (removed > 0) pluginEventBus.publish("watchlist.changed", { profileId, metadataIds: [], action: "cleared" });
 
 			return { success: true as const, removed };
 		});

@@ -3,9 +3,11 @@ import { defaultFindForStreamingDuration, defaultRequireSession } from "@/module
 import { streamingManager as streamingRuntimeService } from "@/modules/streaming/runtime/streaming.manager";
 import type { RequireSession } from "@/modules/streaming/streaming.types";
 import { clampSeekOffsetToDuration } from "@/modules/streaming/utils/playback-budgets.utils";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { isFiniteNumber } from "@/utils/type.utils";
+import { runBeforeSeek } from "./seek.hooks";
 
 interface ServiceDependencies {
 	requireSession: RequireSession;
@@ -37,8 +39,9 @@ export class SeekService {
 		const file = await findForStreamingDuration(access.mediaFileId);
 		assertFound(file, "Streaming", access.mediaFileId);
 
-		const rawPosition = isFiniteNumber(requestedPosition) ? requestedPosition : 0;
 		const duration = file.duration ?? null;
+		const requested = isFiniteNumber(requestedPosition) ? requestedPosition : 0;
+		const rawPosition = await runBeforeSeek(sessionId, requested, duration);
 		// SessionSeeker owns the seek-offset clamp; this only reports the clamped
 		// position back to the client (route contract: [0, duration - EOF guard]).
 		const position = clampSeekOffsetToDuration(rawPosition, duration);
@@ -49,6 +52,7 @@ export class SeekService {
 			});
 
 		const { startTime, reusedBuffer } = await seekTo(sessionId, rawPosition, decision);
+		pluginEventBus.publish("playback.seeked", { sessionId, position });
 
 		return { position, startTime, reusedBuffer };
 	}

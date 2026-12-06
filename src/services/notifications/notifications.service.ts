@@ -19,9 +19,11 @@ import { runSafely } from "@/utils/safe-execute.utils";
 import { assertPluginNotificationType, categoryForNotification } from "./notification-categories.policy";
 import { notificationCoalescer } from "./notification-coalescer.service";
 import type { CoalesceItem } from "./notification-coalescer.types";
+import { runBeforeNotificationCreate } from "./notification-create.hooks";
 import { type BufferedNotification, type DigestNotification, NotificationDeliveryBuffer } from "./notification-delivery.buffer";
 import { type DeliveryDecision, decideDeliveryAction, readNotificationDeliverySettings } from "./notification-delivery.policy";
 import {
+	collectRecipients,
 	createForRecipientsFanout,
 	createUserNotificationFanout,
 	type FanoutRecipient,
@@ -70,18 +72,6 @@ function toRealtimePayload(event: NotificationEvent): RealtimePayload<"notificat
 	return { id, userId, profileId, type, title, message, link };
 }
 
-/** The distinct profiles behind a set of viewer and watchlist rows. */
-function collectRecipients(items: Array<{ userId: string; profileId: string | null }>): Map<string, { userId: string; profileId: string }> {
-	const recipients = new Map<string, { userId: string; profileId: string }>();
-	for (const item of items) {
-		if (item.profileId && item.userId && !recipients.has(item.profileId)) {
-			recipients.set(item.profileId, { userId: item.userId, profileId: item.profileId });
-		}
-	}
-
-	return recipients;
-}
-
 class NotificationsService {
 	readonly serviceName = "NotificationsService";
 	readonly logger = createLogger("NotificationsService");
@@ -115,10 +105,11 @@ class NotificationsService {
 		}
 	}
 
+	/** Stores one notification; returns its id, or `null` when a plugin muted it before it was stored. */
 	async create(
 		notification: CreateNotification,
 		options?: { skipOwnershipCheck?: boolean | undefined; sourcePluginId?: string | undefined },
-	): Promise<string> {
+	): Promise<string | null> {
 		return await runSafely(this, "create", async () => {
 			if (!options?.skipOwnershipCheck) {
 				await this.assertProfileBelongsToUser(notification.userId, notification.profileId);
@@ -126,6 +117,8 @@ class NotificationsService {
 
 			const sourcePluginId = options?.sourcePluginId ?? null;
 			assertPluginNotificationType(notification.type, sourcePluginId);
+			const candidate = await runBeforeNotificationCreate(notification);
+			if (candidate === null) return null;
 			if (sourcePluginId && (await this.pluginNotificationSlots(sourcePluginId)) <= 0) {
 				throw pluginNotificationQuotaError(sourcePluginId);
 			}
@@ -134,9 +127,9 @@ class NotificationsService {
 				userId: notification.userId,
 				profileId: notification.profileId ?? null,
 				type: notification.type,
-				title: notification.title,
-				message: notification.message ?? null,
-				data: notification.data ?? {},
+				title: candidate.title,
+				message: candidate.message ?? null,
+				data: candidate.data ?? {},
 				link: notification.link ?? null,
 				sourcePluginId,
 			});
@@ -147,9 +140,9 @@ class NotificationsService {
 				userId: notification.userId,
 				profileId: notification.profileId,
 				type: notification.type,
-				title: notification.title,
-				message: notification.message ?? null,
-				data: notification.data ?? {},
+				title: candidate.title,
+				message: candidate.message ?? null,
+				data: candidate.data ?? {},
 				link: notification.link ?? null,
 				sourcePluginId,
 			};
@@ -584,6 +577,7 @@ class NotificationsService {
 		return await createUserNotificationFanout(
 			{
 				assertProfileBelongsToUser: (userId, profileId) => this.assertProfileBelongsToUser(userId, profileId),
+				beforeCreate: (candidate) => runBeforeNotificationCreate(candidate),
 				pluginNotificationSlots: (pluginId) => this.pluginNotificationSlots(pluginId),
 				deliverNow: (event, mutedTypes) => this.deliverNow(event, mutedTypes),
 				enqueueDelayed: (event, sourcePluginId, decision) => this.enqueueDelayed(event, sourcePluginId, decision),

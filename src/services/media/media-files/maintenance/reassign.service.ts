@@ -187,6 +187,11 @@ export async function reassign<F extends string>(
 			movieId: targetMovieId,
 			episodeId: targetEpisodeId,
 		});
+		pluginEventBus.publish("media.file.reassigned", {
+			mediaFileId,
+			fromMetadataId: mediaFile.metadataId,
+			toMetadataId: targetMetadataId,
+		});
 		// Both titles' cached pages embed the file, and the library stats count it.
 		librariesRepository.clearStatsCache();
 		invalidateCatalogLists();

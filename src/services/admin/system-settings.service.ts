@@ -1,4 +1,5 @@
 import type { ImportSystemSettings, SystemSettingItemView, SystemSettingsExport } from "@reelvault/sdk/common";
+import type { SettingsUpdateCandidate } from "@reelvault/sdk/plugin";
 import { rateLimitOverrideIssues } from "@/config/rate-limit-overrides.utils";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
@@ -20,12 +21,15 @@ import { usersRepository } from "@/repositories/users.repository";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
 import { isKnownNotificationCategory } from "@/services/notifications/notification-categories.policy";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
+import { assertHookChangesAllowed, hookCandidateInvalid, PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { serverRescueService } from "@/system/server-rescue.service";
 import { toMap } from "@/utils/array.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger, setLogLevel } from "@/utils/logger.utils";
 import { invalidateResponseBodies } from "@/utils/response-body.cache";
+import { isRecord } from "@/utils/type.utils";
 import { recordAuditSafe } from "./admin-audit.service";
 import { refreshFfmpegCapabilities } from "./admin-ffmpeg-capabilities.service";
 import {
@@ -197,11 +201,44 @@ class SystemSettingsService {
 		return { parsedValue, finalSerialized: key === BACKUP_TARGETS_SETTING_KEY ? sealBackupTargetSecrets(serialized) : serialized };
 	}
 
+	/**
+	 * Runs `beforeSettingsUpdate` and returns the changes to apply. A plugin may drop a key or change a value it was
+	 * given, but a key it was not given is refused, and every changed value must pass the same validation as client input.
+	 */
+	private async runBeforeSettingsUpdate(updates: Record<string, unknown>): Promise<Record<string, unknown>> {
+		const hook = PLUGIN_HOOK_NAMES.settingsUpdate;
+		const original: SettingsUpdateCandidate = { changes: { ...updates } };
+		const candidate = await pluginHookBus.run(hook, original);
+		assertHookChangesAllowed(hook, original, candidate, ["changes"]);
+
+		const changes: unknown = candidate.changes;
+		if (!isRecord(changes)) throw hookCandidateInvalid(hook, "changes");
+
+		for (const [key, value] of Object.entries(changes)) {
+			if (!Object.hasOwn(updates, key)) throw hookCandidateInvalid(hook, key);
+			if (Bun.deepEquals(updates[key], value)) continue;
+
+			try {
+				const settingKey = toSettingKey(key);
+				const { parsedValue } = this.parseAndSerialize(settingKey, value);
+				await assertSettingAllowed(settingKey, parsedValue);
+			} catch (error) {
+				if (error instanceof DomainError && error.category === "validation") throw hookCandidateInvalid(hook, key);
+
+				throw error;
+			}
+		}
+
+		return changes;
+	}
+
 	async updateSettings(
-		updates: Record<string, unknown>,
+		requested: Record<string, unknown>,
 		context?: AdminAuditContext,
 	): Promise<Record<SettingGroup, SystemSettingItemView[]>> {
+		// awaits: sequential — the stored settings are loaded before a plugin's changes are validated against them
 		await this.init();
+		const updates = await this.runBeforeSettingsUpdate(requested);
 
 		const dbEntries: Array<{ key: string; value: string }> = [];
 		const prunedKeys: SystemSettingKey[] = [];
@@ -258,6 +295,7 @@ class SystemSettingsService {
 				"Updated system settings",
 				context,
 			);
+			pluginEventBus.publish("settings.updated", { keys: [...afterValues.keys()] });
 		}
 
 		return await this.getAll();

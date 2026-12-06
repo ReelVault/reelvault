@@ -252,6 +252,8 @@ export interface PlaybackDecisionOptions {
 	videoStreamIndex?: number | undefined;
 	/** Network quality profile chosen for this request, including an unconfigured (0 kbps) one. */
 	qualityProfile?: QualityProfile | undefined;
+	/** Re-encode the video even when the source could be copied (a plugin asked for the transcode mode). */
+	forceTranscode?: boolean | undefined;
 }
 
 /** Decision produced here, with the selected video track and network profile recorded for the ffmpeg stream map. */
@@ -278,6 +280,7 @@ interface TranscodeInput extends PlanInput {
 	bitrateLimitKbps: number | null;
 	toneMapAvailable: boolean;
 	forceSdr: boolean;
+	forceTranscode: boolean;
 }
 
 /** Puts the negotiated HDR outcome on the video reason so diagnostics can report it verbatim. */
@@ -338,10 +341,11 @@ function transcodeDecision(input: TranscodeInput): StreamingDecision {
 		bitrateLimitKbps,
 		toneMapAvailable,
 		forceSdr,
+		forceTranscode,
 	} = input;
 	const displayVideoCodec = videoCodec ?? "?";
 	const displayAudioCodec = audioCodec ?? "?";
-	const videoTranscode = !video.videoOk || Boolean(videoBitrateKbps);
+	const videoTranscode = forceTranscode || !video.videoOk || Boolean(videoBitrateKbps);
 	// Diagnostics must describe the filter ffmpeg will emit: an HDR source with
 	// no usable filter, or one copied untouched, must not claim to be tone-mapped.
 	const tonemap = video.isHdr && videoTranscode && toneMapAvailable;
@@ -405,7 +409,7 @@ export function decidePlaybackMode(
 	file: MediaFileInfo,
 	capabilities: ClientCapabilities,
 	audioStreamIndex?: number,
-	{ toneMapAvailable = true, forceSdr = false, videoStreamIndex, qualityProfile }: PlaybackDecisionOptions = {},
+	{ toneMapAvailable = true, forceSdr = false, videoStreamIndex, qualityProfile, forceTranscode = false }: PlaybackDecisionOptions = {},
 ): StreamingDecision {
 	const videoCodec = normalizeCodec(file.videoCodec, VIDEO_CODEC_MAP);
 	const audioCodec = normalizeCodec(file.audioCodec, AUDIO_CODEC_MAP);
@@ -427,7 +431,7 @@ export function decidePlaybackMode(
 	const plan: PlanInput = { file, audioStreamIndex, videoCodec, audioCodec, video };
 
 	let decision: StreamingDecision;
-	if (video.videoOk && !audioTranscode && !videoBitrateKbps) {
+	if (!forceTranscode && video.videoOk && !audioTranscode && !videoBitrateKbps) {
 		decision = directStreamDecision(plan);
 	} else {
 		decision = transcodeDecision({
@@ -439,6 +443,7 @@ export function decidePlaybackMode(
 			bitrateLimitKbps,
 			toneMapAvailable,
 			forceSdr,
+			forceTranscode,
 		});
 	}
 

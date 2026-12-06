@@ -6,6 +6,7 @@ import { invalidateCatalogLists, runBulkItems } from "@/services/catalog/catalog
 import { mediaFilesLog } from "@/services/media/media-files/media-files.logger";
 import { getById } from "@/services/media/media-files/queries.reader";
 import { assertNoActiveStreamsForMediaFileIds } from "@/services/playback/active-streams.guard";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { runSafely } from "@/utils/safe-execute.utils";
 
 /**
@@ -55,6 +56,7 @@ export async function deleteOne(
 			context,
 			logger: mediaFilesLog.logger,
 		});
+		pluginEventBus.publish("media.file.deleted", { mediaFileId });
 
 		return { success: true };
 	});

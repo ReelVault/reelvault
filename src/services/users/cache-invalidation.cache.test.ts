@@ -27,6 +27,8 @@ async function noopEnqueue(): Promise<void> {
 
 beforeEach(() => {
 	directory = mkdtempSync(join(tmpdir(), "rv-invalidation-"));
+	// A catalog write in an earlier file marks every profile stale; this file asserts per-profile flags only.
+	discoverSnapshotStore.clearMemory();
 	discoverSnapshotStore.setDirectory(() => directory);
 	discoverService.setRefreshEnqueuer(noopEnqueue);
 });

@@ -19,6 +19,13 @@ type StreamAccessChecker = (input: {
 	resource: MediaAccessResource;
 }) => Promise<{ code: string; message: string } | null | undefined>;
 
+/** The action each resource is checked for; the SDK pairs `stream` with `play`, `download` with `download` and `subtitle` with `read`. */
+const ACCESS_ACTION_BY_RESOURCE: Record<MediaAccessResource, PluginAccessContext["action"]> = {
+	stream: "play",
+	download: "download",
+	subtitle: "read",
+};
+
 function defaultStreamAccessCheck(input: {
 	userId: string;
 	profileId: string;
@@ -29,7 +36,7 @@ function defaultStreamAccessCheck(input: {
 		userId: input.userId,
 		profileId: input.profileId,
 		resource: input.resource,
-		action: "play",
+		action: ACCESS_ACTION_BY_RESOURCE[input.resource],
 		mediaFileId: input.mediaFileId,
 	});
 }

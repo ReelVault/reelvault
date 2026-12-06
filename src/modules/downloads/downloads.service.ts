@@ -4,7 +4,6 @@ import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downlo
 import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { type DownloadRow, downloadsRepository } from "@/repositories/downloads.repository";
-import { episodesRepository } from "@/repositories/episodes.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { seasonsRepository } from "@/repositories/seasons.repository";
 import { resolveDownloadsPolicy } from "@/services/policies/library-policy.service";
@@ -25,8 +24,9 @@ import {
 	runClaimedDownload,
 } from "./download.runner";
 import { deleteDownloadFile, insertSharedCompletedDownload, resolveDownloadFile } from "./download-files.utils";
-import { DEFAULT_DOWNLOAD_QUALITY, isDownloadQuality } from "./download-quality.utils";
-import { preferDefaultFile, type SeasonFileCandidate } from "./download-season.utils";
+import { DEFAULT_DOWNLOAD_QUALITY } from "./download-quality.utils";
+import { runBeforeDownloadQueue } from "./download-queue.hooks";
+import { collectSeasonFiles } from "./download-season.utils";
 import { type DownloadJobView, type DownloadListView, displayOf, toDownloadView } from "./download-view.mapper";
 import { runBulkDownloadAction } from "./downloads-bulk.service";
 import { type OrphanArtifactsReport, reportOrphanArtifacts } from "./orphan-artifacts.service";
@@ -132,20 +132,6 @@ async function toView(row: DownloadRow, permissions?: readonly Permission[]): Pr
 	return toDownloadView(row, metadataIds.get(row.mediaFileId) ?? null, permissions, pinned);
 }
 
-/** The preferred media file per episode of the season. */
-async function collectSeasonFiles(season: { id: string; metadataId: string }): Promise<Map<string, SeasonFileCandidate | null>> {
-	const episodeFiles = new Map<string, SeasonFileCandidate | null>();
-	for (const row of await episodesRepository.findEpisodesWithFilesByMetadataId(season.metadataId)) {
-		if (row.seasonId !== season.id) continue;
-		const candidate = row.mediaFileId
-			? { mediaFileId: row.mediaFileId, isDefault: row.mediaFileIsDefault === true, sizeBytes: row.mediaFileSize ?? 0 }
-			: null;
-		episodeFiles.set(row.id, preferDefaultFile(episodeFiles.get(row.id) ?? null, candidate));
-	}
-
-	return episodeFiles;
-}
-
 /**
  * Offline downloads: a profile queues a media file at a quality, the worker transcodes
  * it into an MP4 under `paths.downloads`, and the profile fetches the file. Each profile
@@ -183,12 +169,12 @@ class DownloadsService {
 
 			const mediaFile = await findDownloadSource(mediaFileId);
 			assertFound(mediaFile, "MediaFile", mediaFileId);
+			// awaits: sequential — the plugin decides the quality the duration check and the duplicate checks read
 			await assertDownloadsEnabledForPaths([mediaFile.filePath]);
-			if (quality !== "original" && !(mediaFile.duration && mediaFile.duration > 0)) {
+			const resolvedQuality = await runBeforeDownloadQueue({ profileId, mediaFileId, quality });
+			if (resolvedQuality !== "original" && !(mediaFile.duration && mediaFile.duration > 0)) {
 				throw new DomainError("validation", "Transcoded download requires a known file duration", { code: "downloads.duration_unknown" });
 			}
-
-			const resolvedQuality = isDownloadQuality(quality) ? quality : DEFAULT_DOWNLOAD_QUALITY;
 
 			if (await downloadsRepository.hasActiveByProfileAndMedia(profileId, mediaFileId)) {
 				throw new DomainError("conflict", "This title is already downloading for this profile", { code: "downloads.in_progress" });

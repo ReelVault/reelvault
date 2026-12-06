@@ -8,6 +8,7 @@ import { killFfmpegProcessGracefully } from "@/integrations/ffmpeg/ffmpeg.proces
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { type DownloadRow, downloadsRepository } from "@/repositories/downloads.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { createDirectory } from "@/utils/directory.utils";
 import { DomainError, errorMessage } from "@/utils/domain.errors";
 import { getFileStats } from "@/utils/file.utils";
@@ -266,6 +267,7 @@ async function finalizeDownload(params: {
 	if (exitCode !== 0) {
 		await failFinalizing({
 			downloadId,
+			profileId,
 			mediaFileId,
 			quality,
 			outputPath,
@@ -278,7 +280,7 @@ async function finalizeDownload(params: {
 	const outputStats = await getFileStats(outputPath);
 	const sizeBytes = outputStats?.size ?? 0;
 	if (sizeBytes === 0) {
-		await failFinalizing({ downloadId, mediaFileId, quality, outputPath, errorText: "download.empty_output" });
+		await failFinalizing({ downloadId, profileId, mediaFileId, quality, outputPath, errorText: "download.empty_output" });
 
 		return;
 	}
@@ -286,7 +288,7 @@ async function finalizeDownload(params: {
 	const maxBytes = serverConfig.downloads.maxStorageBytesPerProfile;
 	const usedBytes = await downloadsRepository.storageUsedByProfile(profileId);
 	if (maxBytes > 0 && usedBytes + sizeBytes > maxBytes) {
-		await failFinalizing({ downloadId, mediaFileId, quality, outputPath, errorText: "download.storage_limit" });
+		await failFinalizing({ downloadId, profileId, mediaFileId, quality, outputPath, errorText: "download.storage_limit" });
 
 		return;
 	}
@@ -296,6 +298,7 @@ async function finalizeDownload(params: {
 
 		return;
 	}
+	pluginEventBus.publish("download.completed", { downloadId, profileId, mediaFileId });
 
 	try {
 		const source = await getFileStats(sourceFilePath);
@@ -317,13 +320,15 @@ async function finalizeDownload(params: {
 /** Drops the partial output and records why the download failed. */
 async function failFinalizing(params: {
 	downloadId: string;
+	profileId: string;
 	mediaFileId: string;
 	quality: DownloadQuality;
 	outputPath: string;
 	errorText: string;
 }): Promise<void> {
-	const { downloadId, mediaFileId, quality, outputPath, errorText } = params;
+	const { downloadId, profileId, mediaFileId, quality, outputPath, errorText } = params;
 	if (await downloadsRepository.failIfActive(downloadId, errorText)) {
+		pluginEventBus.publish("download.failed", { downloadId, profileId, mediaFileId, reason: errorText });
 		await deleteDownloadOutputIfUnreferenced({ downloadId, mediaFileId, quality, outputPath });
 
 		return;
