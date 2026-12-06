@@ -3,13 +3,21 @@ import type { NetworkInterfaceInfo } from "node:os";
 import { join } from "node:path";
 import { SERVER_DISCOVERY_PROBE } from "@reelvault/sdk/common";
 import { useTempDir } from "../../tests/helpers/temp-dir.helper";
-import { advertisedAddressFor, DiscoveryService, isDiscoveryProbe, isLanSender, loadOrCreateInstanceId } from "./discovery.service";
+import {
+	advertisedAddressFor,
+	type DiscoveryReplySocket,
+	DiscoveryService,
+	isDiscoveryProbe,
+	isLanSender,
+	loadOrCreateInstanceId,
+} from "./discovery.service";
 
 const IDENTITY = { name: "ReelVault", id: "2f6c1a7e-9d3b-4c1e-8a57-0f3e6b9d2c11", version: "1.5.0", apiContractVersion: "1.4.0" };
 const ADDRESS = "http://192.168.1.20:3030";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const REPLY_TIMEOUT_MS = 2_000;
 const QUIET_MS = 200;
+const CLOCK_MS = 1_700_000_000_000;
 
 const cleanups: Array<() => void | Promise<void>> = [];
 const tempDir = useTempDir();
@@ -86,6 +94,61 @@ test("answers at most five probes from one sender in a window", async () => {
 	);
 
 	expect(replies).toHaveLength(5);
+});
+
+/** Starts a listener on an ephemeral port whose budgets read the given clock; the socket is only there to satisfy `start`. */
+async function startWithClock(now: () => number): Promise<DiscoveryService> {
+	const service = new DiscoveryService({
+		enabled: () => true,
+		port: () => 0,
+		announceable: () => true,
+		identity: async () => IDENTITY,
+		advertisedAddress: () => ADDRESS,
+		now,
+	});
+	await service.start();
+	cleanups.push(() => service.stop());
+
+	return service;
+}
+
+/** A stand-in for the bound socket that keeps every reply it is asked to send. */
+function replyRecorder(): { socket: DiscoveryReplySocket; replies: string[] } {
+	const replies: string[] = [];
+
+	return {
+		socket: {
+			send: (data) => {
+				replies.push(Buffer.from(data).toString("utf8"));
+
+				return data.byteLength;
+			},
+		},
+		replies,
+	};
+}
+
+test("many distinct LAN senders in one second share a budget of twenty replies", async () => {
+	const service = await startWithClock(() => CLOCK_MS);
+	const recorder = replyRecorder();
+	const probe = new TextEncoder().encode(SERVER_DISCOVERY_PROBE);
+
+	for (let index = 0; index < 50; index++) service.answer(recorder.socket, probe, 40000, `10.0.${index}.7`);
+
+	expect(recorder.replies).toHaveLength(20);
+});
+
+test("the global reply budget refills as time passes", async () => {
+	let now = CLOCK_MS;
+	const service = await startWithClock(() => now);
+	const recorder = replyRecorder();
+	const probe = new TextEncoder().encode(SERVER_DISCOVERY_PROBE);
+	for (let index = 0; index < 50; index++) service.answer(recorder.socket, probe, 40000, `10.0.${index}.7`);
+
+	now += 1_000;
+	for (let index = 50; index < 100; index++) service.answer(recorder.socket, probe, 40000, `10.0.${index}.7`);
+
+	expect(recorder.replies).toHaveLength(40);
 });
 
 test("does not bind the discovery port while discovery is switched off", async () => {

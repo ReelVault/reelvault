@@ -18,6 +18,11 @@ const DISCOVERY_NAME = "ReelVault";
  */
 const REPLIES_PER_SOURCE = 5;
 const REPLY_WINDOW_MS = 10_000;
+/**
+ * Replies the listener sends in total, whatever the sender. The per-source limit alone lets every spoofed LAN address get its
+ * own allowance, so the traffic is also bounded as a whole.
+ */
+const REPLIES_PER_SECOND = 20;
 const INSTANCE_ID_FILE = "server-instance.id";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const IPV4_OCTET_PATTERN = /^\d{1,3}$/;
@@ -35,6 +40,40 @@ const PROBE_BYTES = new TextEncoder().encode(SERVER_DISCOVERY_PROBE);
 const logger = createLogger("DiscoveryService");
 
 type InterfaceTable = ReturnType<typeof networkInterfaces>;
+
+/** What a reply is written to: the bound socket, or a stand-in in tests. */
+export interface DiscoveryReplySocket {
+	send(data: Buffer, port: number, address: string): unknown;
+}
+
+/**
+ * A token bucket: it holds `capacity` replies and gets `perSecond` back each second. An idle listener regains its full budget,
+ * and a burst can use at most `capacity` at once.
+ */
+class TokenBucket {
+	private readonly capacity: number;
+	private readonly perSecond: number;
+	private tokens: number;
+	private refilledAt: number;
+
+	constructor(capacity: number, perSecond: number, now: number) {
+		this.capacity = capacity;
+		this.perSecond = perSecond;
+		this.tokens = capacity;
+		this.refilledAt = now;
+	}
+
+	take(now: number): boolean {
+		const elapsedSeconds = Math.max(0, now - this.refilledAt) / 1000;
+		this.tokens = Math.min(this.capacity, this.tokens + elapsedSeconds * this.perSecond);
+		this.refilledAt = now;
+		if (this.tokens < 1) return false;
+
+		this.tokens -= 1;
+
+		return true;
+	}
+}
 
 /** The fields a server announces about itself. The address is added per reply, because it depends on the sender. */
 export interface DiscoveryIdentity {
@@ -160,6 +199,8 @@ export interface DiscoveryOptions {
 	readonly identity?: () => Promise<DiscoveryIdentity>;
 	/** The base URL to announce to one sender, or undefined to stay silent for it. */
 	readonly advertisedAddress?: (sender: string) => string | undefined;
+	/** The clock the reply budgets read, in milliseconds. */
+	readonly now?: () => number;
 }
 
 /**
@@ -170,7 +211,10 @@ export class DiscoveryService {
 	readonly serviceName = "DiscoveryService";
 
 	private readonly options: Required<DiscoveryOptions>;
+	/** Replies per sender address. */
 	private readonly replies = new InMemoryRateLimiter();
+	/** Replies across all senders. */
+	private readonly globalReplies: TokenBucket;
 	private socket: udp.Socket<"buffer"> | undefined;
 	private identity: DiscoveryIdentity | undefined;
 
@@ -181,7 +225,9 @@ export class DiscoveryService {
 			announceable: options.announceable ?? announceableOnThisServer,
 			identity: options.identity ?? defaultIdentity,
 			advertisedAddress: options.advertisedAddress ?? advertisedAddressForSender,
+			now: options.now ?? (() => Date.now()),
 		};
+		this.globalReplies = new TokenBucket(REPLIES_PER_SECOND, REPLIES_PER_SECOND, this.options.now());
 	}
 
 	/**
@@ -241,13 +287,16 @@ export class DiscoveryService {
 		return this.socket?.port;
 	}
 
-	private answer(listener: udp.Socket<"buffer">, data: Uint8Array, senderPort: number, sender: string): void {
+	/** Answers one datagram. Public so a test can send from any source address; the socket handler is the only other caller. */
+	answer(listener: DiscoveryReplySocket, data: Uint8Array, senderPort: number, sender: string): void {
 		try {
 			if (!(this.identity && isDiscoveryProbe(data) && isLanSender(sender))) return;
 
 			const address = this.options.advertisedAddress(sender);
 			if (!address) return;
-			if (!this.replies.consume(sender, REPLIES_PER_SOURCE, REPLY_WINDOW_MS).allowed) return;
+			const now = this.options.now();
+			if (!this.replies.consume(sender, REPLIES_PER_SOURCE, REPLY_WINDOW_MS, now).allowed) return;
+			if (!this.globalReplies.take(now)) return;
 
 			const reply: ServerDiscoveryReply = { ...this.identity, address };
 			listener.send(Buffer.from(JSON.stringify(reply), "utf8"), senderPort, sender);
