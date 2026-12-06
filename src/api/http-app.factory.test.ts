@@ -1,5 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { createHttpApp } from "./http-app.factory";
+
+afterEach(() => systemSettingsStore.clearRuntimeValues());
 
 function preflight(requestedHeaders: string): Promise<Response> {
 	return createHttpApp().handle(
@@ -40,5 +43,18 @@ describe("cast receiver access", () => {
 
 		expect(cast.headers.get("access-control-allow-origin")).toBe("https://receiver.example");
 		expect(other.headers.get("access-control-allow-origin")).toBeNull();
+	});
+});
+
+describe("host allow-list in the full stack", () => {
+	test("refuses a foreign Host header with 421 before the router answers", async () => {
+		systemSettingsStore.setRuntimeValue("network.allowedHosts", ["nas.lan"]);
+
+		const response = await createHttpApp().handle(
+			new Request("http://localhost:3030/v1/setup/status", { headers: { host: "rebind.example.org:3030" } }),
+		);
+
+		expect(response.status).toBe(421);
+		expect(await response.json()).toMatchObject({ code: "network.host_not_allowed" });
 	});
 });

@@ -1,11 +1,18 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { env } from "@/config/env.config";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { getCookieDomainFromOrigin, rewriteCookieDomain } from "./cookie-domain.utils";
 
 const originalCookieDomain = env.APP_COOKIE_DOMAIN;
 
+// The LAN and .lan origins below are trusted only while the local network setting is on.
+beforeEach(() => {
+	systemSettingsStore.setRuntimeValue("network.trustLocalNetworks", true);
+});
+
 afterEach(() => {
 	env.APP_COOKIE_DOMAIN = originalCookieDomain;
+	systemSettingsStore.clearRuntimeValues();
 });
 
 function responseWithCookies(cookies: string[], status = 200): Response {
@@ -21,6 +28,12 @@ function cookiesOf(response: Response): string[] {
 }
 
 describe("getCookieDomainFromOrigin", () => {
+	test("does not scope a .lan origin while the local network setting is off", () => {
+		systemSettingsStore.setRuntimeValue("network.trustLocalNetworks", false);
+
+		expect(getCookieDomainFromOrigin("https://rv.lan")).toBeUndefined();
+	});
+
 	test("scopes a trusted .lan origin to its hostname", () => {
 		expect(getCookieDomainFromOrigin("https://rv.lan")).toBe(".rv.lan");
 	});

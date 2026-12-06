@@ -7,7 +7,10 @@ const creator = SystemSettingsCreator("network");
 export const NETWORK_SETTINGS_DEFINITIONS = defineSettings(
 	creator.stringArray("network.allowedOrigins", splitCommaList(env.APP_ALLOWED_ORIGINS)),
 
-	creator.boolean("network.trustLocalNetworks", true),
+	// Host names the server answers to, beyond localhost, IP literals and APP_PUBLIC_URL. Empty keeps the Host check off.
+	creator.stringArray("network.allowedHosts", []),
+	// Browsers on private and local-domain addresses get CORS only when this is on; same-origin requests are always accepted.
+	creator.boolean("network.trustLocalNetworks", false),
 
 	// Global per-IP request budget. A REELVAULT_RATE_LIMIT_* env hatch overrides it (platform.config.ts).
 	creator.number("network.rateLimit.globalMax", 100, 1_000_000, 1000),

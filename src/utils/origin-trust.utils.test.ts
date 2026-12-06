@@ -149,12 +149,30 @@ describe("wildcardPatternToRegex", () => {
 });
 
 describe("isOriginAllowed", () => {
-	it("allows loopback, LAN and local-domain origins by default", () => {
+	it("allows loopback origins and refuses LAN and local-domain origins by default", () => {
 		expect(isOriginAllowed("http://localhost:3000")).toBe(true);
 		expect(isOriginAllowed("http://127.0.0.1:3000")).toBe(true);
+		expect(isOriginAllowed("http://192.168.1.20:3000")).toBe(false);
+		expect(isOriginAllowed("http://reelvault.lan:3000")).toBe(false);
+		expect(isOriginAllowed("http://server.local:3000")).toBe(false);
+	});
+
+	it("trusts LAN and local-domain origins once the local network setting is on", () => {
+		systemSettingsStore.setRuntimeValue("network.trustLocalNetworks", true);
+
 		expect(isOriginAllowed("http://192.168.1.20:3000")).toBe(true);
 		expect(isOriginAllowed("http://reelvault.lan:3000")).toBe(true);
 		expect(isOriginAllowed("http://server.local:3000")).toBe(true);
+	});
+
+	it("accepts the server's own origin even when it is a LAN address and the local network setting is off", () => {
+		expect(isOriginAllowed("http://192.168.1.20:3000", undefined, "http://192.168.1.20:3000/v1/auth/session")).toBe(true);
+		expect(isOriginAllowed("https://reelvault.lan", undefined, "https://reelvault.lan/v1/events")).toBe(true);
+	});
+
+	it("refuses another origin on the same LAN address, or the same host on another port", () => {
+		expect(isOriginAllowed("http://192.168.1.30:3000", undefined, "http://192.168.1.20:3000/v1/auth/session")).toBe(false);
+		expect(isOriginAllowed("http://192.168.1.20:3001", undefined, "http://192.168.1.20:3000/v1/auth/session")).toBe(false);
 	});
 
 	it("allows Tauri desktop custom-protocol origins", () => {
@@ -196,12 +214,10 @@ describe("origin trust decisions", () => {
 		expect(isOriginAllowed("file://localhost")).toBe(false);
 	});
 
-	it("stops trusting the local network when the setting is off", () => {
+	it("keeps the HTTPS loopback shell origin trusted while LAN trust is off", () => {
 		systemSettingsStore.setRuntimeValue("network.trustLocalNetworks", false);
 
 		expect(isOriginAllowed("http://192.168.1.20:3000")).toBe(false);
-		expect(isOriginAllowed("http://reelvault.lan:3000")).toBe(false);
-		// The HTTPS loopback shell origin is explicit, not part of LAN trust.
 		expect(isOriginAllowed("https://localhost")).toBe(true);
 	});
 

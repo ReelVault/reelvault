@@ -6,6 +6,7 @@ import { clientIpMiddleware } from "./middleware/client-ip.middleware";
 import { compressionMiddleware } from "./middleware/compression.middleware";
 import { cookieSchemeMiddleware } from "./middleware/cookie-scheme.middleware";
 import { domainErrorsMiddleware } from "./middleware/domain-errors.middleware";
+import { hostAllowListMiddleware } from "./middleware/host-allow-list.middleware";
 import { openapiMiddleware } from "./middleware/openapi.middleware";
 import { rateLimitMiddleware } from "./middleware/rate-limit.middleware";
 import { requestBodyLimitMiddleware } from "./middleware/request-body-limit.middleware";
@@ -48,6 +49,7 @@ export function createHttpApp(): HttpApp {
 		// First, so every later hook and handler reads the cookies in the form Better Auth expects.
 		.use(cookieSchemeMiddleware)
 		.use(domainErrorsMiddleware)
+		.use(hostAllowListMiddleware)
 		.use(securityHeadersMiddleware)
 		.use(requestLoggerMiddleware)
 		.use(requestDedupMiddleware)
@@ -55,7 +57,8 @@ export function createHttpApp(): HttpApp {
 		.use(compressionMiddleware)
 		.use(
 			cors({
-				origin: (request) => isCastStreamPath(new URL(request.url).pathname) || isOriginAllowed(request.headers.get("origin")),
+				origin: (request) =>
+					isCastStreamPath(new URL(request.url).pathname) || isOriginAllowed(request.headers.get("origin"), undefined, request.url),
 				methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
 				credentials: true,
 				allowedHeaders: [

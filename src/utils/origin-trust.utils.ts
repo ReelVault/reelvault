@@ -205,8 +205,13 @@ const dynamicOrigins = revisionMemo((): readonly string[] => serverConfig.networ
 
 /**
  * Checks if the requested origin is allowed based on dynamic settings, LAN trust, and env config.
+ * `requestUrl` is the URL the request was sent to: an origin equal to it is the page's own origin and is always accepted.
  */
-export function isOriginAllowed(reqOrigin: string | null | undefined, explicitAllowedOrigins?: ReadonlyArray<string | RegExp>): boolean {
+export function isOriginAllowed(
+	reqOrigin: string | null | undefined,
+	explicitAllowedOrigins?: ReadonlyArray<string | RegExp>,
+	requestUrl?: string,
+): boolean {
 	if (!reqOrigin) return false;
 
 	const parsed = parseOriginUrl(reqOrigin);
@@ -221,7 +226,15 @@ export function isOriginAllowed(reqOrigin: string | null | undefined, explicitAl
 		return false;
 	}
 
-	// 1. Dynamic local network trust (localhost, 192.168.x.x, *.lan, *.local, etc.)
+	if (requestUrl !== undefined && parseOriginUrl(requestUrl)?.origin === parsed.origin) {
+		return true;
+	}
+
+	// 1. Loopback is this machine, always trusted. Private and local-domain hosts (192.168.x.x, *.lan, *.local, etc.) need the setting.
+	if (isLoopbackHost(parsed.hostname)) {
+		return true;
+	}
+
 	if (serverConfig.network.trustLocalNetworks && isLocalNetworkHost(parsed.hostname)) {
 		return true;
 	}

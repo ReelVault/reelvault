@@ -133,6 +133,9 @@ export const platformConfig = {
 		get allowedOrigins(): string[] {
 			return systemSettingsStore.get("network.allowedOrigins");
 		},
+		get allowedHosts(): string[] {
+			return systemSettingsStore.get("network.allowedHosts");
+		},
 		get trustLocalNetworks(): boolean {
 			return systemSettingsStore.get("network.trustLocalNetworks");
 		},

@@ -56,7 +56,7 @@ export const auth = betterAuth({
 		if (!request) return patterns;
 
 		const origin = request.headers.get("origin");
-		if (origin && isOriginAllowed(origin)) {
+		if (origin && isOriginAllowed(origin, undefined, request.url)) {
 			return [origin, ...patterns];
 		}
 

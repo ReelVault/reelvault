@@ -322,7 +322,7 @@ Before you add or move a file, check this section. If no folder fits, ask the us
 
 ## Runtime invariants
 
-- `createHttpApp()` fixes the middleware order from `src/index.ts`: `cookieSchemeMiddleware` (first, so every later hook reads cookies in the form Better Auth expects), `domainErrorsMiddleware`, security headers, request logger, request dedup, response cache, compression, CORS, request body limit, OpenAPI, client IP, rate limit, API router, metrics, then the web UI wildcard.
+- `createHttpApp()` fixes the middleware order from `src/index.ts`: `cookieSchemeMiddleware` (first, so every later hook reads cookies in the form Better Auth expects), `domainErrorsMiddleware`, the host allow-list, security headers, request logger, request dedup, response cache, compression, CORS, request body limit, OpenAPI, client IP, rate limit, API router, metrics, then the web UI wildcard.
 - Keep the polling fallback in `waitForFile`. `fs.watch` alone misses events on some filesystems.
 - Serve media as lazy `BunFile`. Thread `request.signal` through call chains. Call `throwIfAborted` before acquiring a semaphore.
 - Caches are bounded (TTL or LRU, with named constants), and writes invalidate them. Timers are `.unref()` and cleared on shutdown.

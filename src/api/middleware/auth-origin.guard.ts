@@ -23,7 +23,7 @@ export function assertAuthRequestOrigin(request: Request): void {
  */
 export function assertPresentOriginAllowed(request: Request): void {
 	const origin = request.headers.get("origin");
-	if (origin && !isOriginAllowed(origin)) {
+	if (origin && !isOriginAllowed(origin, undefined, request.url)) {
 		throw new DomainError("forbidden", "Request origin is not allowed", { code: "auth.origin_denied" });
 	}
 }
