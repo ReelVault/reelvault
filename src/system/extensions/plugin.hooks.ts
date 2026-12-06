@@ -1,5 +1,19 @@
 import type { MetadataCandidate } from "@reelvault/sdk/common";
-import { type ArtifactCreationCandidate, type MediaRecognitionCandidate, PluginHookRejection } from "@reelvault/sdk/plugin";
+import {
+	type ArtifactCreationCandidate,
+	type DownloadQueueCandidate,
+	type LibraryCreationCandidate,
+	type MediaRecognitionCandidate,
+	type NotificationCreationCandidate,
+	PluginHookRejection,
+	type ProfileCreationCandidate,
+	type SeekCandidate,
+	type SettingsUpdateCandidate,
+	type StreamInitCandidate,
+	type UserCreationCandidate,
+	type UserLoginCandidate,
+	type UserRegistrationCandidate,
+} from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { deepFreeze } from "@/system/extensions/plugin.object.utils";
 import { DomainError } from "@/utils/domain.errors";
@@ -21,6 +35,16 @@ export interface PluginHookCandidates {
 	beforeArtifactCreate: ArtifactCreationCandidate;
 	beforeMediaRecognition: MediaRecognitionCandidate;
 	beforeMetadataSave: MetadataCandidate;
+	beforeUserRegister: UserRegistrationCandidate;
+	beforeUserLogin: UserLoginCandidate;
+	beforeUserCreate: UserCreationCandidate;
+	beforeProfileCreate: ProfileCreationCandidate;
+	beforeStreamInit: StreamInitCandidate;
+	beforeSeek: SeekCandidate;
+	beforeDownloadQueue: DownloadQueueCandidate;
+	beforeNotificationCreate: NotificationCreationCandidate;
+	beforeLibraryCreate: LibraryCreationCandidate;
+	beforeSettingsUpdate: SettingsUpdateCandidate;
 }
 
 export type PluginHookName = keyof PluginHookCandidates;
@@ -30,7 +54,42 @@ export const PLUGIN_HOOK_NAMES = {
 	artifactCreate: "beforeArtifactCreate",
 	mediaRecognition: "beforeMediaRecognition",
 	metadataSave: "beforeMetadataSave",
+	userRegister: "beforeUserRegister",
+	userLogin: "beforeUserLogin",
+	userCreate: "beforeUserCreate",
+	profileCreate: "beforeProfileCreate",
+	streamInit: "beforeStreamInit",
+	seek: "beforeSeek",
+	downloadQueue: "beforeDownloadQueue",
+	notificationCreate: "beforeNotificationCreate",
+	libraryCreate: "beforeLibraryCreate",
+	settingsUpdate: "beforeSettingsUpdate",
 } as const satisfies Record<string, PluginHookName>;
+
+/** Code of the error a call site raises when a hook changed a field it may not change, or left an allowed one invalid. */
+export const PLUGIN_HOOK_CANDIDATE_INVALID = "plugin.hook_candidate_invalid";
+
+/** The refusal for a hook result the call site will not apply. */
+export function hookCandidateInvalid(hook: PluginHookName, field: string): DomainError {
+	return new DomainError("validation", `Plugin ${hook} hook returned an invalid ${field}`, {
+		code: PLUGIN_HOOK_CANDIDATE_INVALID,
+		params: { hook, field },
+	});
+}
+
+/**
+ * Refuses a hook result that changed any field outside `mutableFields`. The call site then checks
+ * each mutable field itself, because only it knows the rules for that field.
+ */
+export function assertHookChangesAllowed(hook: PluginHookName, original: object, changed: object, mutableFields: readonly string[]): void {
+	const fields = new Set([...Object.keys(original), ...Object.keys(changed)]);
+	for (const field of fields) {
+		if (mutableFields.includes(field)) continue;
+		if (Bun.deepEquals(Reflect.get(original, field), Reflect.get(changed, field))) continue;
+
+		throw hookCandidateInvalid(hook, field);
+	}
+}
 
 export type PluginCandidateHook<N extends PluginHookName> = (input: {
 	readonly candidate: Readonly<PluginHookCandidates[N]>;
@@ -46,6 +105,16 @@ export class PluginHookBus {
 		[PLUGIN_HOOK_NAMES.artifactCreate]: new PluginHandlerTable(),
 		[PLUGIN_HOOK_NAMES.mediaRecognition]: new PluginHandlerTable(),
 		[PLUGIN_HOOK_NAMES.metadataSave]: new PluginHandlerTable(),
+		[PLUGIN_HOOK_NAMES.userRegister]: new PluginHandlerTable(),
+		[PLUGIN_HOOK_NAMES.userLogin]: new PluginHandlerTable(),
+		[PLUGIN_HOOK_NAMES.userCreate]: new PluginHandlerTable(),
+		[PLUGIN_HOOK_NAMES.profileCreate]: new PluginHandlerTable(),
+		[PLUGIN_HOOK_NAMES.streamInit]: new PluginHandlerTable(),
+		[PLUGIN_HOOK_NAMES.seek]: new PluginHandlerTable(),
+		[PLUGIN_HOOK_NAMES.downloadQueue]: new PluginHandlerTable(),
+		[PLUGIN_HOOK_NAMES.notificationCreate]: new PluginHandlerTable(),
+		[PLUGIN_HOOK_NAMES.libraryCreate]: new PluginHandlerTable(),
+		[PLUGIN_HOOK_NAMES.settingsUpdate]: new PluginHandlerTable(),
 	};
 	private readonly timeoutMs: number;
 

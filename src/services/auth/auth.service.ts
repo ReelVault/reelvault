@@ -13,13 +13,15 @@ import { serverConfig } from "@/config/server/server.config";
 import { DAY } from "@/config/server/server.constants";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { toAuthFailure } from "@/integrations/better-auth/better-auth.failures";
-import { wireAuthUserCreated } from "@/integrations/better-auth/better-auth.ports";
+import { wireAuthSession, wireAuthUserCreated } from "@/integrations/better-auth/better-auth.ports";
 import { type ProfileRow, profilesRepository } from "@/repositories/profiles.repository";
 import { sessionsRepository } from "@/repositories/sessions.repository";
 import { usersRepository } from "@/repositories/users.repository";
+import { afterSessionLogin, beforeSessionLogin, runBeforeUserRegister } from "@/services/auth/auth.hooks";
 import { endSessionsAfterPasswordChange } from "@/services/auth/session-revocation.service";
 import { firstRunSetupService } from "@/services/auth/setup/first-run-setup.service";
 import { type ResolvedProfilePolicy, resolvePolicyById, toEffectiveProfilePolicy } from "@/services/users/profile-policy.service";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { getStampedClientIp, toRateLimitKey } from "@/utils/client-ip.utils";
 import { rewriteCookieDomain } from "@/utils/cookie-domain.utils";
 import { assertFound, assertPresent, assertUserId, DomainError } from "@/utils/domain.errors";
@@ -73,6 +75,10 @@ export function registerAuthListeners(): void {
 			await profilesRepository.insert({ values: { userId: user.id, name: user.name } });
 		},
 	});
+	wireAuthSession({
+		onSessionCreating: beforeSessionLogin,
+		onSessionCreated: afterSessionLogin,
+	});
 }
 
 export const authService = {
@@ -81,14 +87,19 @@ export const authService = {
 
 	async register(body: RegisterRequest, request: Request): Promise<Response> {
 		return await runSafely(authService, "register", async () => {
+			// Runs before the setup lock that registerUser takes, so a hook never holds it.
+			const account = await runBeforeUserRegister({ email: body.email, name: body.username, request });
 			const response = await firstRunSetupService.registerUser({
-				email: body.email,
+				email: account.email,
 				password: body.password,
-				name: body.username,
+				name: account.name,
 				inviteToken: request.headers.get("x-registration-invite") ?? undefined,
 			});
 
 			if (!response.ok) throw await toAuthFailure(response);
+
+			const registered = await usersRepository.findByEmail(account.email);
+			if (registered) pluginEventBus.publish("user.registered", { userId: registered.id });
 
 			return rewriteCookieDomain(response, request.headers.get("origin"));
 		});
@@ -108,6 +119,7 @@ export const authService = {
 			if (!response.ok) throw await toAuthFailure(response, "auth.invalid_current_password");
 			// Better Auth has ended every session of the account and opened the caller's new one; the cleanup covers the rest.
 			await endSessionsAfterPasswordChange({ userId, currentSessionId, endedSessionIds });
+			pluginEventBus.publish("user.password-changed", { userId });
 
 			return rewriteCookieDomain(response, request.headers.get("origin"));
 		});
@@ -136,9 +148,11 @@ export const authService = {
 				if (user) assertTwoFactorLoginAllowed(user);
 			}
 
+			// The session hook (beforeUserLogin) reads the client address from these headers.
 			const response = await betterAuthApi.signInEmail({
 				email: body.email,
 				password: body.password,
+				headers: request.headers,
 			});
 
 			// better-auth answers with English prose; translate every failure (wrong credentials,
@@ -156,7 +170,9 @@ export const authService = {
 		return await runSafely(authService, "logout", async () => {
 			assertFound(request.headers, "Auth", "logout");
 
+			const userId = (await betterAuthApi.getSession({ headers: request.headers, query: { disableCookieCache: true } }))?.user.id;
 			const response = await betterAuthApi.signOut(request.headers);
+			if (userId !== undefined && response.ok) pluginEventBus.publish("user.logged-out", { userId });
 
 			return rewriteCookieDomain(response, request.headers.get("origin"));
 		});

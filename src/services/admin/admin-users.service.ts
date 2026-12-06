@@ -19,6 +19,7 @@ import { usersRepository } from "@/repositories/users.repository";
 import { apiKeysService } from "@/services/admin/api-keys.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { type ActionViewer, adminUserActions } from "@/services/auth/admin-actions.service";
+import { runBeforeUserCreate } from "@/services/auth/auth.hooks";
 import {
 	MIN_SESSION_IDLE_SECONDS,
 	MIN_SESSION_LIFETIME_SECONDS,
@@ -26,6 +27,7 @@ import {
 } from "@/services/auth/session-policy.service";
 import { revokeUserSession, revokeUserSessions } from "@/services/auth/session-revocation.service";
 import { toSessionView } from "@/services/auth/sessions.service";
+import { runBeforeProfileCreate } from "@/services/users/profile.hooks";
 import { assertPolicyExists } from "@/services/users/profile-policy.service";
 import { clearProfilePreferences, readProfilePreferences, saveProfilePreferences } from "@/services/users/profile-preferences.service";
 import {
@@ -34,6 +36,7 @@ import {
 	normalizeProfilePin,
 	requireOwnedProfile,
 } from "@/services/users/profile-writes.service";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { hasEntry } from "@/utils/array.utils";
 import { KeyedMutex } from "@/utils/concurrency.utils";
 import { assertExists, assertFound, assertPresent, DomainError } from "@/utils/domain.errors";
@@ -216,16 +219,19 @@ class AdminUsersService {
 			const existing = await usersRepository.findByEmail(body.email);
 			if (existing) throw new DomainError("conflict", "User with this email already exists", { code: "admin.user_email_conflict" });
 
+			// The hook runs before Better Auth stores the account, and outside any lock.
+			const account = await runBeforeUserCreate({ email: body.email, name: body.name, role: body.role ?? "user" });
 			const result = await betterAuthApi.createUser({
-				name: body.name,
+				name: account.name,
 				email: body.email,
 				password: body.password,
-				role: body.role ?? "user",
+				role: account.role,
 				headers: context.headers,
 			});
 
 			const user = await usersRepository.findById(result.user.id);
 			assertFound(user, "User", result.user.id);
+			pluginEventBus.publish("user.created", { userId: user.id });
 			recordAuditSafe(
 				{
 					action: "create",
@@ -320,6 +326,7 @@ class AdminUsersService {
 				},
 				this.logger,
 			);
+			publishAccountUpdate(userId, body, user);
 
 			const viewer = viewerFromContext(context);
 			const isLastAdmin = await isLastAdminFor(viewer);
@@ -355,6 +362,7 @@ class AdminUsersService {
 
 			assertPresent(context?.headers, "Request headers are required to delete an admin user");
 			await betterAuthApi.removeUser({ userId, headers: context.headers });
+			pluginEventBus.publish("user.deleted", { userId });
 			recordAuditSafe(
 				{
 					action: "delete",
@@ -389,17 +397,20 @@ class AdminUsersService {
 			// administrator does not act from a profile, so it never applies here.
 			// awaits: sequential — the policy and name are refused before any PIN work
 			await assertPolicyExists(body.policyId);
-			await assertProfileNameAvailable({ userId, name: body.name });
+			// The hook may rename the profile, so the name check below runs on its result and before any write.
+			const name = await runBeforeProfileCreate({ userId, name: body.name });
+			await assertProfileNameAvailable({ userId, name });
 			const pin = await normalizeProfilePin(body.pin, "clear");
 
 			const profile = await profilesRepository.createAndRead(userId, {
-				name: body.name,
+				name,
 				policyId: body.policyId ?? null,
 				...(pin === undefined || pin === null ? {} : { pin }),
 				...(body.avatarUrl ? { avatarUrl: body.avatarUrl } : {}),
 			});
 			assertFound(profile, "Profile", body.name);
 			const created = toAdminUserProfile(profile);
+			pluginEventBus.publish("profile.created", { profileId: profile.id, userId });
 			recordAuditSafe(
 				{
 					action: "create",
@@ -507,6 +518,7 @@ class AdminUsersService {
 		return await runSafely(this, "deleteProfile", async () => {
 			const profile = await this.getOwnedProfile(userId, profileId);
 			await profilesRepository.deleteOwned({ profileId: profile.id, userId });
+			pluginEventBus.publish("profile.deleted", { profileId: profile.id, userId });
 			recordAuditSafe(
 				{
 					action: "delete",
@@ -536,6 +548,12 @@ class AdminUsersService {
 }
 
 type AdminUserRow = NonNullable<Awaited<ReturnType<typeof usersRepository.selectFirst>>>;
+
+/** Announces an admin update once it is stored: the account changed, and its ban state too when it flipped. */
+function publishAccountUpdate(userId: string, body: AdminUserUpdate, before: AdminUserRow): void {
+	pluginEventBus.publish("user.updated", { userId });
+	if (body.banned !== undefined && body.banned !== before.banned) pluginEventBus.publish("user.banned", { userId, banned: body.banned });
+}
 
 function toAdminUser(user: AdminUserRow, activity?: SessionActivity): AdminUser {
 	return {

@@ -263,6 +263,33 @@ function buildHooksCapability(pluginId: string, scope: PluginScopeApi): PluginHo
 			withCapability(scope, "eventHandler", () => scope.subscribeHook(pluginId, PLUGIN_HOOK_NAMES.mediaRecognition, handler)),
 		beforeMetadataSave: (handler) =>
 			withCapability(scope, "eventHandler", () => scope.subscribeHook(pluginId, PLUGIN_HOOK_NAMES.metadataSave, handler)),
+		beforeUserRegister: (handler) =>
+			withCapability(scope, "eventHandler", () => scope.subscribeHook(pluginId, PLUGIN_HOOK_NAMES.userRegister, handler)),
+		// Read-only: the plugin's return value is discarded, so only a rejection changes the outcome.
+		beforeUserLogin: (handler) =>
+			withCapability(scope, "eventHandler", () =>
+				scope.subscribeHook(pluginId, PLUGIN_HOOK_NAMES.userLogin, async ({ candidate }) => {
+					await handler({ candidate });
+
+					// The plugin's return value is discarded; the candidate passes through unchanged.
+					return candidate;
+				}),
+			),
+		beforeUserCreate: (handler) =>
+			withCapability(scope, "eventHandler", () => scope.subscribeHook(pluginId, PLUGIN_HOOK_NAMES.userCreate, handler)),
+		beforeProfileCreate: (handler) =>
+			withCapability(scope, "eventHandler", () => scope.subscribeHook(pluginId, PLUGIN_HOOK_NAMES.profileCreate, handler)),
+		beforeStreamInit: (handler) =>
+			withCapability(scope, "eventHandler", () => scope.subscribeHook(pluginId, PLUGIN_HOOK_NAMES.streamInit, handler)),
+		beforeSeek: (handler) => withCapability(scope, "eventHandler", () => scope.subscribeHook(pluginId, PLUGIN_HOOK_NAMES.seek, handler)),
+		beforeDownloadQueue: (handler) =>
+			withCapability(scope, "eventHandler", () => scope.subscribeHook(pluginId, PLUGIN_HOOK_NAMES.downloadQueue, handler)),
+		beforeNotificationCreate: (handler) =>
+			withCapability(scope, "eventHandler", () => scope.subscribeHook(pluginId, PLUGIN_HOOK_NAMES.notificationCreate, handler)),
+		beforeLibraryCreate: (handler) =>
+			withCapability(scope, "eventHandler", () => scope.subscribeHook(pluginId, PLUGIN_HOOK_NAMES.libraryCreate, handler)),
+		beforeSettingsUpdate: (handler) =>
+			withCapability(scope, "eventHandler", () => scope.subscribeHook(pluginId, PLUGIN_HOOK_NAMES.settingsUpdate, handler)),
 	};
 }
 

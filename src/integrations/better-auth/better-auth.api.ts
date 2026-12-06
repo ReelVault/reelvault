@@ -44,8 +44,10 @@ export const betterAuthApi = {
 		return await auth.api.signUpEmail({ body: input, asResponse: true });
 	},
 
-	async signInEmail(input: { email: string; password: string }): Promise<Response> {
-		return await auth.api.signInEmail({ body: input, asResponse: true });
+	async signInEmail(input: { email: string; password: string; headers?: Headers | undefined }): Promise<Response> {
+		const { headers, ...body } = input;
+
+		return await auth.api.signInEmail({ body, headers, asResponse: true });
 	},
 
 	async signOut(headers: Headers): Promise<Response> {

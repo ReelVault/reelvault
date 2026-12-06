@@ -11,7 +11,9 @@ import {
 import { MINUTE } from "@/config/server/server.constants";
 import { issueSession } from "@/integrations/better-auth/better-auth.session";
 import { usersRepository } from "@/repositories/users.repository";
+import { runBeforeUserLogin } from "@/services/auth/auth.hooks";
 import { toPublicUser } from "@/services/auth/auth.service";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { getStampedClientIp, isSameNetwork } from "@/utils/client-ip.utils";
 import { rewriteCookieDomain } from "@/utils/cookie-domain.utils";
 import { secureRandomInt } from "@/utils/crypto.utils";
@@ -127,6 +129,14 @@ export class QuickConnectService {
 		for (const [key, entry] of this.entries) {
 			if (entry.expiresAt <= now) this.removeEntry(key);
 		}
+	}
+
+	/** Runs beforeUserLogin before a quick-connect session is issued, so a refusal leaves no session behind. */
+	private async runLoginHook(userId: string, request: Request): Promise<void> {
+		const user = await usersRepository.findById(userId);
+		if (!user) return;
+
+		await runBeforeUserLogin({ userId, email: user.email, ip: getStampedClientIp(request.headers), method: "quick-connect" });
 	}
 
 	private async createSessionAndCookies(
@@ -363,7 +373,10 @@ export class QuickConnectService {
 			// Invalidate voucher immediately so it's one-time use
 			this.removeEntry(entry.secret);
 
+			// awaits: sequential — the login hook must refuse before the session is issued.
+			await this.runLoginHook(entry.userId, request);
 			const { signedToken, cookies, user } = await this.createSessionAndCookies(entry.userId, entry.profileId, undefined, entry.profilePin);
+			pluginEventBus.publish("user.logged-in", { userId: user.id, method: "quick-connect" });
 
 			const responseData: LoginResponse = {
 				token: signedToken,

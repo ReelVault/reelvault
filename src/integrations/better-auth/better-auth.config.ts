@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import { AUTH_SESSION_LIFETIME_SECONDS, sessionLifetimeSeconds } from "@/config/definitions/system.definitions";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
-import { authUserCreated } from "@/integrations/better-auth/better-auth.ports";
+import { authSession, authUserCreated } from "@/integrations/better-auth/better-auth.ports";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { CLIENT_IP_HEADER } from "@/utils/client-ip.utils";
@@ -127,6 +127,25 @@ export const auth = betterAuth({
 			create: {
 				after: async (user) => {
 					await authUserCreated().onUserCreated(user);
+				},
+			},
+		},
+		session: {
+			create: {
+				// Before the row is written: a refusal from the login hook leaves no session behind.
+				before: async (session, context) => {
+					await authSession().onSessionCreating({
+						userId: session.userId,
+						path: context?.path,
+						headers: context?.headers ?? context?.request?.headers,
+					});
+				},
+				after: async (session, context) => {
+					await authSession().onSessionCreated({
+						userId: session.userId,
+						path: context?.path,
+						headers: context?.headers ?? context?.request?.headers,
+					});
 				},
 			},
 		},

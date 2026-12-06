@@ -19,11 +19,13 @@ import { parseStandardQuery } from "@/integrations/drizzle-orm/query/parsing/que
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { imageUploadService } from "@/modules/images/image-upload.service";
 import { type ProfileRow, profilesRepository } from "@/repositories/profiles.repository";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { verifyProfilePin } from "@/utils/crypto.utils";
 import { assertFound, assertUserId, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { isProfileUnlocked, profilePinFingerprint, signProfileUnlock } from "@/utils/profile-unlock.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
+import { runBeforeProfileCreate } from "./profile.hooks";
 import { clearWrongPins, pinAttemptStatus, recordWrongPin } from "./profile-pin-attempts.limiter";
 import { assertPolicyExists, type ResolvedProfilePolicy, resolvePolicyById, resolveProfilePolicy } from "./profile-policy.service";
 import {
@@ -186,6 +188,9 @@ class ProfilesService {
 		return await runSafely(this, "create", async () => {
 			assertUserId(userId);
 			assertProfileFields(body);
+			// Before any check or write: the hook may rename the profile, and the checks below then see the new name.
+			// awaits: sequential — the hook may rename the profile, and the policy and name checks must see the renamed one.
+			const name = await runBeforeProfileCreate({ userId, name: body.name });
 			// The block belongs to the active profile's policy: a parent keeps
 			// creating profiles while a kid's profile, when active, cannot.
 			const activePolicy = await resolveProfilePolicy(actor.activeProfileId);
@@ -204,10 +209,10 @@ class ProfilesService {
 				}
 			}
 
-			await assertProfileNameAvailable({ userId, name: body.name });
+			await assertProfileNameAvailable({ userId, name });
 
 			// The source profile is checked before anything is created; the copy itself runs after the profile exists.
-			const { copyPreferencesFromProfileId, ...profileBody } = body;
+			const { copyPreferencesFromProfileId, ...profileBody } = { ...body, name };
 			if (copyPreferencesFromProfileId) await this.findOwnedProfile(copyPreferencesFromProfileId, userId);
 
 			const payload = { ...profileBody, pin: await normalizeProfilePin(profileBody.pin, "leave") };
@@ -216,6 +221,7 @@ class ProfilesService {
 			if (copyPreferencesFromProfileId) {
 				await copyProfilePreferences(copyPreferencesFromProfileId, profile.id);
 			}
+			pluginEventBus.publish("profile.created", { profileId: profile.id, userId });
 
 			return this.#stripPin(await this.localizeAndPersistAvatar(profile.id, profile));
 		});
@@ -281,6 +287,7 @@ class ProfilesService {
 			await assertCanManage(actor, profile, { deletion: true });
 
 			await profilesRepository.deleteOwned({ profileId, userId });
+			pluginEventBus.publish("profile.deleted", { profileId, userId: profile.userId });
 
 			return { success: true };
 		});
@@ -334,6 +341,7 @@ class ProfilesService {
 			}
 
 			await profileSessionLockService.recordSwitch(context.sessionId, profile);
+			pluginEventBus.publish("profile.switched", { profileId: profile.id, userId: profile.userId });
 
 			return { success: true, profileId: profile.id, unlockToken };
 		});

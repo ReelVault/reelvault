@@ -1,6 +1,7 @@
 import { countEncryptedBackupCodes } from "@/integrations/better-auth/backup-codes.reader";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { twoFactorRepository } from "@/repositories/two-factor.repository";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { DomainError } from "@/utils/domain.errors";
 import { MemoryCache } from "@/utils/memory.cache";
 
@@ -31,12 +32,20 @@ export const twoFactorService = {
 		return { remaining: await countEncryptedBackupCodes(encrypted) };
 	},
 
-	enable(headers: Headers, password: string): Promise<Response> {
-		return withErrorMapping(betterAuthApi.enableTwoFactor({ password, headers }), "auth.two_factor.invalid_password");
+	async enable(headers: Headers, password: string): Promise<Response> {
+		// awaits: sequential — the change must be stored before the event reads the caller's session.
+		const response = await withErrorMapping(betterAuthApi.enableTwoFactor({ password, headers }), "auth.two_factor.invalid_password");
+		await publishTwoFactorChanged(headers, true);
+
+		return response;
 	},
 
-	disable(headers: Headers, password: string): Promise<Response> {
-		return withErrorMapping(betterAuthApi.disableTwoFactor({ password, headers }), "auth.two_factor.invalid_password");
+	async disable(headers: Headers, password: string): Promise<Response> {
+		// awaits: sequential — the change must be stored before the event reads the caller's session.
+		const response = await withErrorMapping(betterAuthApi.disableTwoFactor({ password, headers }), "auth.two_factor.invalid_password");
+		await publishTwoFactorChanged(headers, false);
+
+		return response;
 	},
 
 	async verifyTotp(headers: Headers, code: string): Promise<Response> {
@@ -64,6 +73,12 @@ export const twoFactorService = {
 		return withErrorMapping(betterAuthApi.generateBackupCodes({ password, headers }), "auth.two_factor.invalid_password");
 	},
 };
+
+/** Announces a two-factor change once Better Auth stored it; the account is the one the caller's session belongs to. */
+async function publishTwoFactorChanged(headers: Headers, enabled: boolean): Promise<void> {
+	const session = await betterAuthApi.getSession({ headers, query: { disableCookieCache: true } });
+	if (session) pluginEventBus.publish("user.two-factor-changed", { userId: session.user.id, enabled });
+}
 
 async function withErrorMapping(pending: Promise<Response>, rejectionCode: string): Promise<Response> {
 	const response = await pending;

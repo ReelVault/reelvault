@@ -13,8 +13,11 @@ import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginAuthRepository } from "@/repositories/plugin-auth.repository";
 import { usersRepository } from "@/repositories/users.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
+import { runBeforeUserLogin } from "@/services/auth/auth.hooks";
 import { assertTwoFactorLoginAllowed, toPublicUser } from "@/services/auth/auth.service";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
+import { getStampedClientIp } from "@/utils/client-ip.utils";
 import { rewriteCookieDomain } from "@/utils/cookie-domain.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
@@ -330,6 +333,9 @@ export class AuthPluginService {
 			});
 		}
 
+		// Before any claim is written, so a refused login changes nothing on the account.
+		// awaits: sequential — the login hook must refuse before any claim is written or session issued.
+		await runBeforeUserLogin({ userId: user.id, email: user.email, ip: getStampedClientIp(request.headers), method: "plugin" });
 		await pluginAuthRepository.applyClaims(user.id, {
 			displayName: claims?.displayName,
 			promoteToAdmin: claims?.role === "admin",
@@ -343,6 +349,7 @@ export class AuthPluginService {
 		});
 
 		this.auditSuccess({ providerId, methodId, user: currentUser, pluginId, request, claims });
+		pluginEventBus.publish("user.logged-in", { userId: currentUser.id, method: "plugin" });
 
 		return this.sessionResponse(signedToken, currentUser, cookies, request);
 	}

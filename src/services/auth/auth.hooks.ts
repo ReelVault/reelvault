@@ -1,0 +1,103 @@
+import { AdminCreateUserSchema, RegisterRequestSchema } from "@reelvault/sdk/common";
+import type { PluginLoginMethod, UserCreationCandidate, UserRegistrationCandidate } from "@reelvault/sdk/plugin";
+import { Value } from "@sinclair/typebox/value";
+import type { AuthSessionCreation } from "@/integrations/better-auth/better-auth.ports";
+import { usersRepository } from "@/repositories/users.repository";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
+import { assertHookChangesAllowed, hookCandidateInvalid, PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
+import { getStampedClientIp } from "@/utils/client-ip.utils";
+
+/** Request headers a registration hook never sees: they carry the caller's credentials. */
+const WITHHELD_REGISTRATION_HEADERS = new Set(["cookie", "authorization"]);
+
+/** Endpoints that finish a password login: the credentials were verified before the session exists. */
+const PASSWORD_LOGIN_PATHS = new Set(["/sign-in/email", "/two-factor/verify-totp", "/two-factor/verify-backup-code"]);
+
+const ACCOUNT_ROLES = ["admin", "user"] as const;
+
+function registrationHeaders(headers: Headers): Record<string, string> {
+	const visible: Record<string, string> = {};
+	for (const [name, value] of headers) {
+		if (!WITHHELD_REGISTRATION_HEADERS.has(name)) visible[name] = value;
+	}
+
+	return visible;
+}
+
+/**
+ * Runs `beforeUserRegister` for a self-registration. Only the email and the
+ * name may change; both pass the registration schema before they are used.
+ */
+export async function runBeforeUserRegister(input: {
+	email: string;
+	name: string;
+	request: Request;
+}): Promise<{ email: string; name: string }> {
+	const original: UserRegistrationCandidate = {
+		email: input.email,
+		name: input.name,
+		ip: getStampedClientIp(input.request.headers),
+		headers: registrationHeaders(input.request.headers),
+	};
+	const hook = PLUGIN_HOOK_NAMES.userRegister;
+	const candidate = await pluginHookBus.run(hook, original);
+	assertHookChangesAllowed(hook, original, candidate, ["email", "name"]);
+	if (!Value.Check(RegisterRequestSchema.properties.email, candidate.email)) throw hookCandidateInvalid(hook, "email");
+	if (!Value.Check(RegisterRequestSchema.properties.username, candidate.name)) throw hookCandidateInvalid(hook, "name");
+
+	return { email: candidate.email, name: candidate.name };
+}
+
+/**
+ * Runs `beforeUserCreate` for an administrator creating an account. The email
+ * stays as sent; the name and role must match what the admin form accepts.
+ */
+export async function runBeforeUserCreate(input: UserCreationCandidate): Promise<{ name: string; role: "admin" | "user" }> {
+	const original: UserCreationCandidate = { email: input.email, name: input.name, role: input.role };
+	const hook = PLUGIN_HOOK_NAMES.userCreate;
+	const candidate = await pluginHookBus.run(hook, original);
+	assertHookChangesAllowed(hook, original, candidate, ["name", "role"]);
+	if (!Value.Check(AdminCreateUserSchema.properties.name, candidate.name)) throw hookCandidateInvalid(hook, "name");
+	if (!ACCOUNT_ROLES.includes(candidate.role)) throw hookCandidateInvalid(hook, "role");
+
+	return { name: candidate.name, role: candidate.role };
+}
+
+/**
+ * Runs `beforeUserLogin` for a login whose credentials are verified. The hook
+ * is read-only: its return value is ignored, and only a rejection changes the outcome.
+ */
+export async function runBeforeUserLogin(input: {
+	userId: string;
+	email: string;
+	ip: string | null;
+	method: PluginLoginMethod;
+}): Promise<void> {
+	await pluginHookBus.run(PLUGIN_HOOK_NAMES.userLogin, input);
+}
+
+/** The login method a Better Auth session endpoint completes, or undefined when the session is not a login. */
+export function sessionLoginMethod(path: string | undefined): "password" | undefined {
+	if (path === undefined || !PASSWORD_LOGIN_PATHS.has(path)) return undefined;
+
+	return "password";
+}
+
+/** Better Auth's session-creating hook: refuses the login before the session row is written. */
+export async function beforeSessionLogin(session: AuthSessionCreation): Promise<void> {
+	const method = sessionLoginMethod(session.path);
+	if (method === undefined) return;
+
+	const user = await usersRepository.findById(session.userId);
+	if (!user) return;
+
+	await runBeforeUserLogin({ userId: user.id, email: user.email, ip: getStampedClientIp(session.headers), method });
+}
+
+/** Better Auth's session-created hook: announces a login once its session row is stored. */
+export function afterSessionLogin(session: AuthSessionCreation): Promise<void> {
+	const method = sessionLoginMethod(session.path);
+	if (method !== undefined) pluginEventBus.publish("user.logged-in", { userId: session.userId, method });
+
+	return Promise.resolve();
+}
