@@ -20,6 +20,7 @@ import { usersRepository } from "@/repositories/users.repository";
 import { endSessionsAfterPasswordChange } from "@/services/auth/session-revocation.service";
 import { firstRunSetupService } from "@/services/auth/setup/first-run-setup.service";
 import { type ResolvedProfilePolicy, resolvePolicyById, toEffectiveProfilePolicy } from "@/services/users/profile-policy.service";
+import { getStampedClientIp, toRateLimitKey } from "@/utils/client-ip.utils";
 import { rewriteCookieDomain } from "@/utils/cookie-domain.utils";
 import { assertFound, assertPresent, assertUserId, DomainError } from "@/utils/domain.errors";
 import { InMemoryRateLimiter } from "@/utils/in-memory.limiter";
@@ -29,10 +30,13 @@ import { serializeDate } from "@/utils/time.utils";
 import { normalizeLower } from "@/utils/type.utils";
 
 const LOGIN_ACCOUNT_WINDOW_MS = 5 * 60_000;
-/** Per-account throttle: the route-level limiter is per-IP, which distributed
- * attempts against one account can sidestep. Ceiling configurable for soak
- * tests via REELVAULT_LOGIN_ACCOUNT_MAX_ATTEMPTS (see env.ts). */
-const loginAccountLimiter = new InMemoryRateLimiter();
+/** Attempts from every address against one account in the window. Far above the per-address threshold, so one address
+ * cannot lock the owner out of an account, yet distributed guessing still runs into a bound. */
+const LOGIN_ACCOUNT_CEILING_ATTEMPTS = 50;
+const UNKNOWN_CLIENT_ADDRESS = "unknown";
+/** Per (account, client address) throttle: the route-level limiter is per-IP, which distributed attempts against one account can
+ * sidestep. The threshold is REELVAULT_LOGIN_ACCOUNT_MAX_ATTEMPTS (see env.ts); the ceiling is counted per account. */
+const loginAttemptLimiter = new InMemoryRateLimiter();
 
 /** Whether any account could need TOTP; lets the common path skip a user lookup. */
 export function twoFactorEnforcementEnabled(): boolean {
@@ -111,12 +115,16 @@ export const authService = {
 
 	async login(body: LoginRequest, request: Request): Promise<Response> {
 		return await runSafely(authService, "login", async () => {
-			const accountKey = `login:${normalizeLower(body.email.trim())}`;
-			const result = loginAccountLimiter.consume(accountKey, serverConfig.auth.loginAccountMaxAttempts, LOGIN_ACCOUNT_WINDOW_MS);
-			if (!result.allowed) {
-				throw new DomainError("too_many_requests", "Too many login attempts for authService account.", {
+			const account = normalizeLower(body.email.trim());
+			const addressKey = `login:${account}:${toRateLimitKey(getStampedClientIp(request.headers) ?? UNKNOWN_CLIENT_ADDRESS)}`;
+			const accountCeilingKey = `login-account:${account}`;
+			const addressResult = loginAttemptLimiter.consume(addressKey, serverConfig.auth.loginAccountMaxAttempts, LOGIN_ACCOUNT_WINDOW_MS);
+			const ceilingResult = loginAttemptLimiter.consume(accountCeilingKey, LOGIN_ACCOUNT_CEILING_ATTEMPTS, LOGIN_ACCOUNT_WINDOW_MS);
+			if (!(addressResult.allowed && ceilingResult.allowed)) {
+				const resetMs = addressResult.allowed ? ceilingResult.resetMs : addressResult.resetMs;
+				throw new DomainError("too_many_requests", "Too many login attempts for this account.", {
 					code: "rate_limit.exceeded",
-					params: { retryAfterSeconds: Math.ceil(result.resetMs / 1000) },
+					params: { retryAfterSeconds: Math.ceil(resetMs / 1000) },
 				});
 			}
 
@@ -138,7 +146,7 @@ export const authService = {
 			if (!response.ok) throw await toAuthFailure(response);
 
 			// Typos before a correct password must not eat into the next sign-in's attempts.
-			loginAccountLimiter.reset(accountKey);
+			loginAttemptLimiter.reset(addressKey);
 
 			return rewriteCookieDomain(response, request.headers.get("origin"));
 		});

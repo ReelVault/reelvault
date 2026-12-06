@@ -9,6 +9,7 @@ import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { toAuthFailure } from "@/integrations/better-auth/better-auth.failures";
 import { type RegistrationInviteReservation, registrationInvitesRepository } from "@/repositories/registration-invites.repository";
 import { usersRepository } from "@/repositories/users.repository";
+import { getStampedClientIp, isLocalClientAddress } from "@/utils/client-ip.utils";
 import { constantTimeEquals, createHash } from "@/utils/crypto.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
@@ -16,6 +17,8 @@ import { runSafely } from "@/utils/safe-execute.utils";
 
 interface CreateAdminInput {
 	token: string | null;
+	/** The client address the middleware resolved; without a setup token only a local or private one may create the administrator. */
+	clientAddress: string | null;
 	name: string;
 	email: string;
 	password: string;
@@ -161,6 +164,11 @@ class FirstRunSetupService {
 		if (this.tokenRequired && !constantTimeEquals(input.token ?? "", env.SETUP_TOKEN ?? "")) {
 			throw new DomainError("forbidden", "Invalid first-run setup token", { code: "auth.setup_token_invalid" });
 		}
+		if (!(this.tokenRequired || isLocalClientAddress(input.clientAddress))) {
+			throw new DomainError("forbidden", "First-run setup without a setup token is only accepted from a local or private network", {
+				code: "setup.remote_not_allowed",
+			});
+		}
 
 		return await this.withExclusiveOperation(async () => {
 			if (!(await this.isRequired()))
@@ -188,6 +196,7 @@ class FirstRunSetupService {
 		return await runSafely(this, "createAdmin", () =>
 			this.createAdmin({
 				token: headers.get("x-setup-token"),
+				clientAddress: getStampedClientIp(headers),
 				name: body.name,
 				email: body.email,
 				password: body.password,

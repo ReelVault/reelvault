@@ -38,6 +38,6 @@ export const setupRoutes = new Elysia({
 		},
 		detail: {
 			description:
-				"Create the first administrator. Requires the x-setup-token header only when SETUP_TOKEN_ENABLED=true; otherwise the request completes setup directly.",
+				"Create the first administrator. Requires the x-setup-token header only when SETUP_TOKEN_ENABLED=true; otherwise the request must come from a loopback or private-network address.",
 		},
 	});

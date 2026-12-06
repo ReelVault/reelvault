@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { CLIENT_IP_HEADER, getStampedClientIp, normalizeIp, resolveClientIp, toRateLimitKey } from "./client-ip.utils";
+import {
+	CLIENT_IP_HEADER,
+	getStampedClientIp,
+	isLocalClientAddress,
+	normalizeIp,
+	resolveClientIp,
+	toRateLimitKey,
+} from "./client-ip.utils";
 
 describe("stamped client ip", () => {
 	test("reads the ip the middleware stamped on the request", () => {
@@ -72,5 +79,33 @@ describe("toRateLimitKey", () => {
 
 	test("leaves an IPv4 address untouched", () => {
 		expect(toRateLimitKey("192.0.2.10")).toBe("192.0.2.10");
+	});
+});
+
+describe("local client address", () => {
+	test.each([
+		["127.0.0.1", true],
+		["127.255.0.9", true],
+		["10.0.0.5", true],
+		["172.16.0.1", true],
+		["172.31.255.254", true],
+		["192.168.1.20", true],
+		["::1", true],
+		["::ffff:192.168.1.20", true],
+		["fd00::1", true],
+		["fc00::1", true],
+		["fe80::1", true],
+		["febf::1", true],
+		["172.15.0.1", false],
+		["172.32.0.1", false],
+		["192.169.0.1", false],
+		["8.8.8.8", false],
+		["100.64.0.1", false],
+		["2001:4860:4860::8888", false],
+		["fec0::1", false],
+		["not-an-ip", false],
+		[null, false],
+	])("classifies %s as local: %p", (address, expected) => {
+		expect(isLocalClientAddress(address)).toBe(expected);
 	});
 });

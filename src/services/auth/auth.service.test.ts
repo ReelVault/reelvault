@@ -269,3 +269,51 @@ describe("authService.login attempt throttle", () => {
 		expect(serverConfig.auth.loginAccountMaxAttempts).toBe(limit);
 	});
 });
+
+describe("authService.login lockout by client address", () => {
+	async function loginFrom(email: string, clientAddress: string): Promise<number | string | undefined> {
+		const request = new Request("http://localhost:3030/v1/auth/login", {
+			method: "POST",
+			headers: { "x-reelvault-client-ip": clientAddress },
+		});
+
+		try {
+			return (await authService.login({ email, password: "pw" }, request)).status;
+		} catch (error) {
+			return (error as { code?: string }).code;
+		}
+	}
+
+	test("failures from one address do not lock the owner out from another address", async () => {
+		systemSettingsStore.setRuntimeValue("auth.rateLimit.loginAccountMaxAttempts", 3);
+		setEnforceTwoFactor(false);
+		let correctPassword = false;
+		stubs.push(
+			stubMethod(betterAuthApi, "signInEmail", () =>
+				correctPassword ? new Response("{}", { status: 200 }) : Response.json({ code: "INVALID_EMAIL_OR_PASSWORD" }, { status: 401 }),
+			),
+		);
+		const email = "owner-lockout@example.com";
+
+		for (let attempt = 0; attempt < 3; attempt += 1) {
+			expect(await loginFrom(email, "203.0.113.7")).toBe("auth.invalid_credentials");
+		}
+		expect(await loginFrom(email, "203.0.113.7")).toBe("rate_limit.exceeded");
+
+		correctPassword = true;
+		expect(await loginFrom(email, "198.51.100.20")).toBe(200);
+	});
+
+	test("the per-account ceiling locks the account for every address once fifty attempts are used", async () => {
+		systemSettingsStore.setRuntimeValue("auth.rateLimit.loginAccountMaxAttempts", 3);
+		setEnforceTwoFactor(false);
+		stubs.push(stubMethod(betterAuthApi, "signInEmail", () => Response.json({ code: "INVALID_EMAIL_OR_PASSWORD" }, { status: 401 })));
+		const email = "ceiling-target@example.com";
+
+		for (let index = 1; index <= 50; index += 1) {
+			expect(await loginFrom(email, `203.0.113.${index}`)).toBe("auth.invalid_credentials");
+		}
+
+		expect(await loginFrom(email, "198.51.100.99")).toBe("rate_limit.exceeded");
+	});
+});

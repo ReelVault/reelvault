@@ -74,6 +74,38 @@ export function getStampedClientIp(headers: Headers | undefined): string | null 
 	return headers?.get(CLIENT_IP_HEADER) ?? null;
 }
 
+const IPV6_LOOPBACK = "::1";
+const IPV6_UNIQUE_LOCAL_MASK = 0xfe00;
+const IPV6_UNIQUE_LOCAL_PREFIX = 0xfc00;
+const IPV6_LINK_LOCAL_MASK = 0xffc0;
+const IPV6_LINK_LOCAL_PREFIX = 0xfe80;
+
+function isLocalIpv4(ip: string): boolean {
+	const [first = 0, second = 0] = ip.split(".").map((part) => Number.parseInt(part, 10));
+
+	return first === 127 || first === 10 || (first === 172 && second >= 16 && second <= 31) || (first === 192 && second === 168);
+}
+
+/**
+ * Whether a client address is loopback or private: 127/8, RFC 1918, `::1`,
+ * unique-local `fc00::/7` or link-local `fe80::/10`. An address that does not
+ * parse is not local.
+ */
+export function isLocalClientAddress(value: string | null | undefined): boolean {
+	const ip = normalizeIp(value);
+	if (ip === null) return false;
+
+	if (isIP(ip) === 4) return isLocalIpv4(ip);
+	if (ip === IPV6_LOOPBACK) return true;
+
+	const leadingHextet = Number.parseInt(ip.split(":")[0] ?? "", 16);
+
+	return (
+		(leadingHextet & IPV6_UNIQUE_LOCAL_MASK) === IPV6_UNIQUE_LOCAL_PREFIX ||
+		(leadingHextet & IPV6_LINK_LOCAL_MASK) === IPV6_LINK_LOCAL_PREFIX
+	);
+}
+
 /**
  * Resolves the real client IP from the socket peer and the trusted tail of
  * `X-Forwarded-For`.
