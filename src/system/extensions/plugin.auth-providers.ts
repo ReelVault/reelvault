@@ -338,6 +338,8 @@ class PluginAuthProviderBus {
 		return {
 			externalId,
 			...(email ? { email } : {}),
+			// Only an explicit true survives: a missing or non-boolean flag is an unverified address.
+			...(email && value.emailVerified === true ? { emailVerified: true } : {}),
 			...(username ? { username } : {}),
 			...(displayName ? { displayName } : {}),
 		};

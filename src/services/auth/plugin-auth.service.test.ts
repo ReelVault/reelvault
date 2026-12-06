@@ -59,7 +59,7 @@ function redirectProvider(mapClaims?: NonNullable<PluginAuthProvider["mapClaims"
 			url: `https://idp.example.com/authorize?state=${state}&redirect=${encodeURIComponent(redirectUri)}`,
 			state,
 		}),
-		complete: async () => ({ externalId: "ext-1", email: "alice@example.com" }),
+		complete: async () => ({ externalId: "ext-1", email: "alice@example.com", emailVerified: true }),
 		...(mapClaims ? { mapClaims } : {}),
 	};
 }
@@ -70,7 +70,7 @@ function deviceProvider(expiresIn = 60, mapClaims?: NonNullable<PluginAuthProvid
 		displayName: "Device",
 		getMethods: () => [{ id: "device", displayName: "Device code", type: "device" }],
 		begin: async () => ({ type: "device", deviceCode: "device-code", verificationUrl: "https://idp.example.com/activate", expiresIn }),
-		complete: async () => ({ externalId: "ext-1", email: "alice@example.com" }),
+		complete: async () => ({ externalId: "ext-1", email: "alice@example.com", emailVerified: true }),
 		...(mapClaims ? { mapClaims } : {}),
 	};
 }
@@ -117,7 +117,7 @@ describe("plugin provider discovery", () => {
 describe("plugin password login", () => {
 	test("issues the session, stores the identity mapping and audits a successful login", async () => {
 		await seedUser("user-1", "alice@example.com");
-		register(async () => ({ externalId: "ext-1", email: "alice@example.com" }));
+		register(async () => ({ externalId: "ext-1", email: "alice@example.com", emailVerified: true }));
 
 		const response = await login();
 		const body = (await response.json()) as { token: string; user: { id: string } };
@@ -138,7 +138,7 @@ describe("plugin password login", () => {
 	test("resolves a later login by external id when the provider omits the email", async () => {
 		await seedUser("user-1", "alice@example.com");
 		let withEmail = true;
-		register(async () => (withEmail ? { externalId: "ext-1", email: "alice@example.com" } : { externalId: "ext-1" }));
+		register(async () => (withEmail ? { externalId: "ext-1", email: "alice@example.com", emailVerified: true } : { externalId: "ext-1" }));
 		await login();
 		withEmail = false;
 
@@ -169,7 +169,7 @@ describe("plugin password login", () => {
 
 	test("refuses a blocked account", async () => {
 		await seedUser("user-1", "alice@example.com", { banned: true });
-		register(async () => ({ externalId: "ext-1", email: "alice@example.com" }));
+		register(async () => ({ externalId: "ext-1", email: "alice@example.com", emailVerified: true }));
 
 		await expect(login()).rejects.toMatchObject({ category: "forbidden", code: "auth.user_banned" });
 		expect(issued).toEqual([]);
@@ -177,7 +177,7 @@ describe("plugin password login", () => {
 
 	test("refuses an account with two-factor authentication enabled", async () => {
 		await seedUser("user-1", "alice@example.com", { twoFactorEnabled: true });
-		register(async () => ({ externalId: "ext-1", email: "alice@example.com" }));
+		register(async () => ({ externalId: "ext-1", email: "alice@example.com", emailVerified: true }));
 
 		await expect(login()).rejects.toMatchObject({ category: "forbidden", code: "auth.two_factor_required" });
 		expect(issued).toEqual([]);
@@ -185,7 +185,7 @@ describe("plugin password login", () => {
 
 	test("refuses a provider whose plugin was disabled", async () => {
 		await seedUser("user-1", "alice@example.com");
-		register(async () => ({ externalId: "ext-1", email: "alice@example.com" }));
+		register(async () => ({ externalId: "ext-1", email: "alice@example.com", emailVerified: true }));
 		stubs.push(stubMethod(pluginRegistry, "get", () => ({ state: "disabled" })));
 
 		await expect(login()).rejects.toMatchObject({ category: "not_found", code: "auth.plugin_provider_unknown" });
@@ -219,7 +219,7 @@ describe("plugin login two-factor policy", () => {
 	test("mode admins refuses administrators and allows ordinary users", async () => {
 		useMode("admins");
 		await seedUser("user-1", "alice@example.com", { createdAt: OLD_ACCOUNT });
-		register(async () => ({ externalId: "ext-1", email: "alice@example.com" }));
+		register(async () => ({ externalId: "ext-1", email: "alice@example.com", emailVerified: true }));
 
 		expect((await login()).status).toBe(200);
 		await client().update(schema.users).set({ role: "admin" }).where(eq(schema.users.id, "user-1"));
@@ -232,7 +232,7 @@ describe("plugin login two-factor policy", () => {
 		useMode("all");
 		systemSettingsStore.setRuntimeValue("auth.twoFactorEnrollmentGraceDays", 2);
 		await seedUser("user-1", "alice@example.com", { createdAt: OLD_ACCOUNT });
-		register(async () => ({ externalId: "ext-1", email: "alice@example.com" }));
+		register(async () => ({ externalId: "ext-1", email: "alice@example.com", emailVerified: true }));
 
 		await expect(login()).rejects.toMatchObject({ category: "forbidden", code: "auth.two_factor_required" });
 		expect(issued).toEqual([]);
@@ -242,7 +242,7 @@ describe("plugin login two-factor policy", () => {
 		useMode("all");
 		systemSettingsStore.setRuntimeValue("auth.twoFactorEnrollmentGraceDays", 2);
 		await seedUser("user-1", "alice@example.com", { createdAt: new Date(Date.now() - DAY) });
-		register(async () => ({ externalId: "ext-1", email: "alice@example.com" }));
+		register(async () => ({ externalId: "ext-1", email: "alice@example.com", emailVerified: true }));
 
 		expect((await login()).status).toBe(200);
 		expect(issued).toEqual([{ userId: "user-1" }]);
@@ -250,6 +250,7 @@ describe("plugin login two-factor policy", () => {
 
 	test("claims cannot promote an account to an exempt admin in a redirect flow", async () => {
 		useMode("admins");
+		systemSettingsStore.setRuntimeValue("auth.pluginRoleClaims", true);
 		await seedUser("user-1", "alice@example.com", { createdAt: OLD_ACCOUNT });
 		registerInteractive(
 			redirectProvider(() => ({
@@ -271,6 +272,7 @@ describe("plugin login two-factor policy", () => {
 
 describe("plugin redirect flow", () => {
 	test("begin returns the host-bound challenge and complete maps identity into a session", async () => {
+		systemSettingsStore.setRuntimeValue("auth.pluginRoleClaims", true);
 		await seedUser("user-1", "alice@example.com");
 		const claims: NonNullable<PluginAuthProvider["mapClaims"]> = () => ({
 			role: "admin",
@@ -496,5 +498,55 @@ describe("plugin flow availability and plugin failure", () => {
 		expect(body).not.toContain("RAW-SECRET");
 		expect(JSON.stringify([debug.calls, warn.calls])).not.toContain("RAW-SECRET");
 		expect(JSON.stringify(await selectAdminAuditLogs(client()))).not.toContain("RAW-SECRET");
+	});
+});
+
+describe("plugin identity e-mail and role claims", () => {
+	test("an unverified e-mail does not link the identity to the account with that address", async () => {
+		await seedUser("user-1", "alice@example.com");
+		register(async () => ({ externalId: "ext-9", email: "alice@example.com" }));
+
+		await expect(login()).rejects.toMatchObject({ category: "unauthorized", code: "auth.plugin_user_unknown" });
+		expect(issued).toEqual([]);
+		expect(await selectAccounts(client())).toEqual([]);
+	});
+
+	test("a verified e-mail links the identity to the account with that address", async () => {
+		await seedUser("user-1", "alice@example.com");
+		register(async () => ({ externalId: "ext-9", email: "alice@example.com", emailVerified: true }));
+
+		const response = await login();
+		const body = (await response.json()) as { user: { id: string } };
+
+		expect(response.status).toBe(200);
+		expect(body.user.id).toBe("user-1");
+		expect(await selectAccounts(client())).toMatchObject([{ userId: "user-1", providerId: "plugin:ldap", accountId: "ext-9" }]);
+	});
+
+	test("ignores a role claim that promotes to administrator while the opt-in is off", async () => {
+		await seedUser("user-1", "alice@example.com");
+		registerInteractive(redirectProvider(() => ({ role: "admin" })));
+
+		const challenge = await begin("oidc", "login");
+		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+		const response = await complete("oidc", { methodId: "login", state: challenge.state });
+		const body = (await response.json()) as { user: { role: string } };
+
+		expect(body.user.role).toBe("user");
+		expect(await selectUsers(client())).toMatchObject([{ id: "user-1", role: "user" }]);
+	});
+
+	test("promotes to administrator on a role claim once the administrator opts in", async () => {
+		systemSettingsStore.setRuntimeValue("auth.pluginRoleClaims", true);
+		await seedUser("user-1", "alice@example.com");
+		registerInteractive(redirectProvider(() => ({ role: "admin" })));
+
+		const challenge = await begin("oidc", "login");
+		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+		const response = await complete("oidc", { methodId: "login", state: challenge.state });
+		const body = (await response.json()) as { user: { role: string } };
+
+		expect(body.user.role).toBe("admin");
+		expect(await selectUsers(client())).toMatchObject([{ id: "user-1", role: "admin" }]);
 	});
 });

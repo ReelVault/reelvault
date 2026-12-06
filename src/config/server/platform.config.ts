@@ -177,5 +177,8 @@ export const platformConfig = {
 		get loginAccountMaxAttempts() {
 			return env.REELVAULT_LOGIN_ACCOUNT_MAX_ATTEMPTS ?? systemSettingsStore.get("auth.rateLimit.loginAccountMaxAttempts");
 		},
+		get pluginRoleClaims() {
+			return systemSettingsStore.get("auth.pluginRoleClaims");
+		},
 	},
 };

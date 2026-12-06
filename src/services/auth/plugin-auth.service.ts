@@ -7,6 +7,7 @@ import type {
 	PluginAuthMethod,
 	PluginAuthResult,
 } from "@reelvault/sdk/plugin";
+import { serverConfig } from "@/config/server/server.config";
 import { issueSession } from "@/integrations/better-auth/better-auth.session";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginAuthRepository } from "@/repositories/plugin-auth.repository";
@@ -299,9 +300,14 @@ export class AuthPluginService {
 
 	/** Shared tail of both flows: resolve, guard, apply host-approved claims, issue the session, audit. */
 	private async completeLogin(input: CompleteLoginInput): Promise<Response> {
-		const { providerId, methodId, identity, claims, pluginId, request } = input;
-		const effective: PluginAuthResult = { ...identity, ...(claims?.email ? { email: claims.email } : {}) };
-		const user = await this.resolveUser(providerId, effective);
+		const { providerId, methodId, identity, pluginId, request } = input;
+		// A role claim is honoured only when the administrator opted in (auth.pluginRoleClaims); the rest of the
+		// login, including the policy check and the audit, sees the claims with the role removed otherwise.
+		const claims: PluginAuthClaims | undefined = input.claims && {
+			...input.claims,
+			role: serverConfig.auth.pluginRoleClaims ? input.claims.role : undefined,
+		};
+		const user = await this.resolveUser(providerId, identity);
 		if (!user) {
 			throw new DomainError("unauthorized", "No ReelVault account for this identity", { code: "auth.plugin_user_unknown" });
 		}
@@ -407,9 +413,12 @@ export class AuthPluginService {
 		);
 	}
 
-	/** Email wins; the stable external-id mapping covers accounts whose address changed upstream. */
+	/**
+	 * A verified e-mail links to the local account with that address; an unverified one never does. The stable
+	 * external-id mapping covers accounts whose address changed upstream, and it is the only match otherwise.
+	 */
 	private async resolveUser(providerId: string, result: PluginAuthResult): Promise<User | undefined> {
-		if (result.email) {
+		if (result.email && result.emailVerified === true) {
 			const byEmail = await usersRepository.findByEmail(normalizeLower(result.email));
 			if (byEmail) return byEmail;
 		}

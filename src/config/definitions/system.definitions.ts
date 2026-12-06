@@ -53,6 +53,8 @@ export const SYSTEM_SETTINGS_DEFINITIONS = defineSettings(
 		restartRequired: true,
 	}),
 	creator.number("auth.rateLimit.loginAccountMaxAttempts", 3, 100, 10),
+	// Off ignores a plugin identity provider's role claim; on lets it promote an existing account to administrator.
+	creator.boolean("auth.pluginRoleClaims", false),
 
 	// 0 keeps the full play history; a positive value prunes older rows in the
 	// daily database cleanup (history feeds analytics, insights and wrapped).
