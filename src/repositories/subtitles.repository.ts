@@ -20,6 +20,7 @@ import { type FindFirstReadParams, type PrimaryIdReadParams, selectByPrimaryId }
 import { selectFirstWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
 import { findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
+import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/metadata-filters.utils";
 
 const subtitles = defineTableAccess("subtitles", {
 	primaryKeyColumn: "id",
@@ -39,8 +40,14 @@ const preparedSubtitlesByMediaFile = createPreparedQuery((client: SubtitlesReadC
 		.prepare(),
 );
 
-const subtitleQueryMap: QueryMap<SubtitleFilters, SubtitleSorting> = {
+/** The public subtitle filters plus the server-derived rating ceiling, which a client query can never set. */
+type SubtitleListFilters = SubtitleFilters & { contentRatingPolicy?: ContentRatingPolicyFilter | undefined };
+
+const subtitleQueryMap: QueryMap<SubtitleListFilters, SubtitleSorting> = {
 	filters: {
+		// A subtitle is listed only when its media file's title passes the viewer's rating ceiling.
+		contentRatingPolicy: (value: ContentRatingPolicyFilter) =>
+			sql`${schema.subtitles.mediaFileId} IN (SELECT ${schema.mediaFiles.id} FROM ${schema.mediaFiles} WHERE ${schema.mediaFiles.metadataId} IN (SELECT ${schema.metadata.id} FROM ${schema.metadata} WHERE ${buildContentRatingPolicyFilter(value)}))`,
 		// Text search: one term matched against the label, the language and the media file id.
 		q: (value: string) =>
 			anyOf(
@@ -72,7 +79,7 @@ const subtitleQueryMap: QueryMap<SubtitleFilters, SubtitleSorting> = {
 };
 
 const overrides = {
-	async findPage(query?: PaginationQuery & SubtitleFilters & SubtitleSorting): Promise<PaginatedResponse<SubtitleEntity>> {
+	async findPage(query?: PaginationQuery & SubtitleListFilters & SubtitleSorting): Promise<PaginatedResponse<SubtitleEntity>> {
 		return await findPageWithQueryMap({
 			access: subtitles,
 			queryMap: subtitleQueryMap,

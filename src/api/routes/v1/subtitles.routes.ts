@@ -74,7 +74,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 			},
 		},
 	)
-	.get("/", async ({ query }) => await subtitlesService.getAll(query), {
+	.get("/", async ({ query, profile }) => await subtitlesService.getAll(query, profile?.id), {
 		query: t.Composite([PaginationSchema, SubtitleFiltersSchema, SubtitleSortingSchema]),
 		response: { ...ROUTE_ERRORS.AUTH, 200: "subtitles.paginated.schema" },
 		...cached({ maxAge: 60, private: true }),

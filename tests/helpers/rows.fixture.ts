@@ -266,6 +266,10 @@ export async function updateMediaFileDuration(client: TestClient, id: string, du
 	await client.update(schema.mediaFiles).set({ duration }).where(eq(schema.mediaFiles.id, id));
 }
 
+export async function insertSubtitles(client: TestClient, values: Insertable<typeof schema.subtitles>): Promise<void> {
+	await client.insert(schema.subtitles).values(rowsOf(values));
+}
+
 export async function insertMediaMarkers(client: TestClient, values: Insertable<typeof schema.mediaMarkers>): Promise<void> {
 	await client.insert(schema.mediaMarkers).values(rowsOf(values));
 }

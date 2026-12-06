@@ -25,6 +25,7 @@ import {
 	resolveSubtitleUploadDirectory,
 	writeSubtitleUploadManifest,
 } from "@/services/subtitles/subtitle-upload-adoption.service";
+import { contentRatingPolicyForProfile } from "@/services/users/content-rating.service";
 import { createDirectory } from "@/utils/directory.utils";
 import { assertFound, DomainError, errorCodeOf } from "@/utils/domain.errors";
 import { deleteFile } from "@/utils/file.utils";
@@ -44,9 +45,14 @@ export class SubtitlesService {
 	readonly serviceName = "SubtitlesService";
 	readonly logger = createLogger("SubtitlesService");
 
-	async getAll(query?: PaginationQuery & SubtitleFilters & SubtitleSorting): Promise<PaginatedResponse<Subtitle>> {
+	async getAll(
+		query?: PaginationQuery & SubtitleFilters & SubtitleSorting,
+		viewerProfileId?: string,
+	): Promise<PaginatedResponse<Subtitle>> {
 		return await runSafely(this, "getAll", async () => {
-			const result = await subtitlesRepository.findPage(query);
+			// Set after the client's query is spread in, so a `contentRatingPolicy` key sent by a client is replaced, never read.
+			const contentRatingPolicy = await contentRatingPolicyForProfile(viewerProfileId);
+			const result = await subtitlesRepository.findPage({ ...query, contentRatingPolicy });
 
 			return { ...result, data: result.data.map(toPublicSubtitle) };
 		});

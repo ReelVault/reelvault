@@ -1,3 +1,22 @@
+# v1.6.0
+
+### Features
+
+- **Optional host name allow-list** — the new `network.allowedHosts` setting lists the host names the server answers to. Once it has entries, a request under any other host name, such as a page that rebinds a DNS name to the server, is refused with status 421. The list is empty by default, which keeps the check off; IP addresses, `localhost` and the host of the public URL always pass.
+- **Local-network origins need an opt-in** — browsers on private addresses and on `.lan` or `.local` names no longer get credentialed cross-origin access by default. An install that never changed `network.trustLocalNetworks` now refuses those origins; turn the setting on to keep the previous behaviour. The server's own origin is always accepted.
+
+### Fixes
+
+- **Paused titles drop finished series** — a series whose episodes are all watched no longer appears in the paused list, even when it was finished out of order or paused before it was marked watched.
+- **Finished episodes are not offered as the next episode** — Continue Watching skips episodes already watched and offers the first unwatched one after the current episode.
+- **Wrong passwords from one address no longer lock the account for everyone** — sign-in attempts are counted per address, so the real owner can still sign in from another address. The account stops accepting sign-ins once 50 attempts from all addresses land within five minutes.
+- **Remote first-run setup is refused without a setup token** — with `SETUP_TOKEN_ENABLED` off, the first administrator can only be created from a loopback or private-network address; other clients are refused with `setup.remote_not_allowed`. Enable the setup token before a server is reachable from outside its network.
+- **Plugin analysis reads only library and server folders** — an ffmpeg analysis input must be an absolute path to a file inside an active library or a server-managed folder, checked after following symbolic links. An ffmpeg option the server does not know is refused instead of guessed, so a plugin that passes such an option must drop it or ask for it to be added.
+- **Plugin provider HTTP needs the same grant as plugin HTTP** — a metadata or subtitle provider's outbound requests now require the `httpFetch` capability, the manifest's request quota and a declared host, as `host.http` already did.
+- **Discovery replies have a global budget** — the discovery listener answers at most 20 probes a second in total, on top of the 5 replies per sender address, so spoofed senders cannot multiply the traffic.
+- **Locked admin profiles lose admin-only events and plugin admin routes** — an administrator acting through a profile whose policy locks switching no longer receives admin-only realtime events and is refused plugin admin routes with `auth.admin_profile_restricted`.
+- **Subtitle lists follow the rating limit** — `GET /v1/subtitles` leaves out subtitles of titles above a restricted profile's rating ceiling before paging, so page sizes and totals count only what the profile may see.
+
 # v1.5.1
 
 ### Features
