@@ -1,6 +1,7 @@
 import type { RemoteAccessCheck, RemoteAccessDiagnostics } from "@reelvault/sdk/common";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
+import { applyDeploymentTier } from "./remote-access-tier";
 
 const TRAILING_SLASH_RE = /\/$/;
 const HTTP_URL_RE = /^https?:\/\//;
@@ -109,7 +110,7 @@ async function getDiagnostics(): Promise<RemoteAccessDiagnostics> {
 	return {
 		publicUrl,
 		bindHost,
-		checks,
+		checks: applyDeploymentTier({ publicUrl, checks }),
 		generated: {
 			caddy: buildCaddyfile(publicUrl),
 			nginx: buildNginxConfig(publicUrl),

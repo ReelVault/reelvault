@@ -15,6 +15,8 @@
 - **Plugins can adjust downloads, notifications and settings** — `beforeDownloadQueue` lets a plugin change a download's quality before it is queued or refuse it. `beforeNotificationCreate` lets a plugin rewrite a notification's title, message or data, or mute it. `beforeSettingsUpdate` lets a plugin change or drop the values of a settings update before they are stored. A refused change answers with `plugin.hook_rejected` or `plugin.hook_candidate_invalid`.
 - **Plugins receive download, settings, library and rating events** — `download.completed` and `download.failed` report a finished download after it is stored, `settings.updated` lists the keys an update stored, `watchlist.changed` and `rating.changed` report changes to a profile's watchlist and ratings, and `media.file.reassigned` and `media.file.deleted` report a media file that was moved to another title or removed.
 
+- **Remote-access checks show one deployment tier** — the remote-access diagnostics name the tier the public URL places the server in: Quick (no public URL, or plain HTTP on a private address), Home HTTPS (HTTPS on a local name) or Remote (HTTPS on a public domain). The response leads with a `deployment-tier` check and then carries only the checks of that tier.
+
 ### Fixes
 
 - **Paused titles drop finished series** — a series whose episodes are all watched no longer appears in the paused list, even when it was finished out of order or paused before it was marked watched.
