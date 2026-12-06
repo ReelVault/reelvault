@@ -4,7 +4,7 @@ import { Type } from "@sinclair/typebox";
 import { currentPluginRequestContext, type PluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginRoutesRegistry } from "@/plugins/runtime/plugin.routes";
-import { insertUsers } from "../../../tests/helpers/rows.fixture";
+import { insertProfilePolicies, insertProfiles, insertUsers } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { type PluginRouteDispatchInput, pluginRouteDispatchService } from "./plugin-route-dispatch.service";
 
@@ -146,6 +146,17 @@ describe("pluginRouteDispatchService access rules", () => {
 		await expect(pluginRouteDispatchService.dispatch(createInput({ user: { id: "user-1", role: "user" } }))).resolves.toMatchObject({
 			type: "success",
 		});
+	});
+
+	test("admin routes refuse an administrator on a profile whose policy locks switching, and the handler never runs", async () => {
+		await insertProfilePolicies(db.client(), { id: "policy-locked", name: "Locked", rules: { "profiles.lockSwitching": true } });
+		await insertProfiles(db.client(), [{ id: "profile-locked", userId: "user-1", name: "Locked", policyId: "policy-locked" }]);
+		registerPlugin([echoRoute({ access: "admin" })]);
+
+		await expect(
+			pluginRouteDispatchService.dispatch(createInput({ user: { id: "user-1", role: "admin", profileId: "profile-locked" } })),
+		).resolves.toMatchObject({ type: "forbidden", code: "auth.admin_profile_restricted" });
+		expect(handled).toEqual([]);
 	});
 
 	test("admin routes refuse a caller whose stored role is not admin", async () => {

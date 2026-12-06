@@ -1,9 +1,10 @@
-import { resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { hardwareDecodeArgs } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/ffmpeg.capabilities";
+import { activeLibraryRootPaths } from "@/services/libraries/shared.utils";
 import { DomainError } from "@/utils/domain.errors";
-import { isSubpath } from "@/utils/path.utils";
+import { isSubpath, resolveConfinedRealPath } from "@/utils/path.utils";
 
 /** Flags that read a caller-supplied local file outside the media input. */
 const BANNED_ANALYSE_FLAGS = new Set([
@@ -16,7 +17,11 @@ const BANNED_ANALYSE_FLAGS = new Set([
 	"-sdp_file",
 	"-vstats_file",
 ]);
-/** ffmpeg options that take no value: the token after one of them is a file, not an argument. */
+/**
+ * ffmpeg options that take no value. Together with VALUE_OPTIONS this is the whole allow-list: an option in neither set is refused,
+ * because the token after it could be its value or the output, and the hardener must not guess which. A stream specifier
+ * (`-c:a`, `-filter:v`) is matched by its base name.
+ */
 const BOOLEAN_OPTIONS = new Set([
 	"-accurate_seek",
 	"-an",
@@ -35,7 +40,6 @@ const BOOLEAN_OPTIONS = new Set([
 	"-nostats",
 	"-nostdin",
 	"-re",
-	"-report",
 	"-shortest",
 	"-sn",
 	"-stats",
@@ -44,8 +48,80 @@ const BOOLEAN_OPTIONS = new Set([
 	"-xerror",
 	"-y",
 ]);
-/** Filter constructs that open arbitrary files (`movie=`/`amovie=`/`subtitles=`/`textfile=`). */
-const BANNED_FILTER_TOKENS_RE = /movie=|amovie=|subtitles=|ass=|textfile=/i;
+/**
+ * ffmpeg options that take one value: the token after one of them is consumed as that value. `-i` is here too; its value is an
+ * input, not an output. Options that name a file to write (`-progress`, `-report`, `-vstats`) are deliberately absent.
+ */
+const VALUE_OPTIONS = new Set([
+	"-acodec",
+	"-ab",
+	"-ac",
+	"-af",
+	"-analyzeduration",
+	"-aframes",
+	"-ar",
+	"-async",
+	"-atag",
+	"-b",
+	"-bf",
+	"-bufsize",
+	"-c",
+	"-channel_layout",
+	"-codec",
+	"-crf",
+	"-discard",
+	"-disposition",
+	"-err_detect",
+	"-f",
+	"-fflags",
+	"-filter",
+	"-filter_complex",
+	"-filter_complex_threads",
+	"-filter_threads",
+	"-fps_mode",
+	"-frames",
+	"-g",
+	"-hwaccel",
+	"-hwaccel_device",
+	"-hwaccel_output_format",
+	"-i",
+	"-itsoffset",
+	"-lavfi",
+	"-loglevel",
+	"-map",
+	"-map_chapters",
+	"-map_metadata",
+	"-max_muxing_queue_size",
+	"-maxrate",
+	"-metadata",
+	"-pix_fmt",
+	"-preset",
+	"-probesize",
+	"-profile",
+	"-r",
+	"-s",
+	"-sample_fmt",
+	"-scodec",
+	"-skip_frame",
+	"-ss",
+	"-stream_loop",
+	"-sws_flags",
+	"-t",
+	"-threads",
+	"-to",
+	"-tune",
+	"-v",
+	"-vcodec",
+	"-vframes",
+	"-vf",
+	"-vsync",
+	"-vtag",
+]);
+/**
+ * Filter constructs that open arbitrary files: source filters (`movie=`, `amovie=`), subtitle renderers (`subtitles=`, `ass=`)
+ * and any option that names a file (`textfile=`, `fontfile=`, `lut3d=file=`, `filename=`).
+ */
+const BANNED_FILTER_TOKENS_RE = /movie=|subtitles=|ass=|file(?:name)?=/i;
 /** Demuxers that read a list of files (arbitrary local file read via a crafted list). */
 const BANNED_INPUT_FORMATS = new Set(["data", "concat"]);
 
@@ -56,30 +132,73 @@ export function processFailureDetail(stderr: string | null, exitCode: number | n
 	return `${label} exited with code ${exitCode ?? "unknown"}`;
 }
 
-/**
- * The output files of an ffmpeg argv: every positional token that is not the value of an option. `-` is the
- * pipe and is not a file. An option that takes a value consumes the token after it, except the boolean ones.
- */
-function outputArguments(args: string[]): string[] {
+function refusal(message: string): DomainError {
+	return new DomainError("validation", message, { code: "plugin.ffmpeg.security_violation" });
+}
+
+/** The number of tokens an option takes after it, or undefined when the allow-list does not know the option. */
+function optionArity(arg: string): 0 | 1 | undefined {
+	const name = arg.split(":")[0] ?? arg;
+	if (BOOLEAN_OPTIONS.has(name)) return 0;
+	if (VALUE_OPTIONS.has(name)) return 1;
+
+	return undefined;
+}
+
+interface AnalyseArgs {
+	/** The value of every `-i`. */
+	readonly inputs: string[];
+	/** Every positional token that is not an option value. `-` is the pipe and is not a file. */
+	readonly outputs: string[];
+}
+
+/** Splits an argv into its inputs and outputs, refusing any option the allow-list does not know. */
+function parseAnalyseArgs(args: string[]): AnalyseArgs {
+	const inputs: string[] = [];
 	const outputs: string[] = [];
-	// ffmpeg writes to the last token. An option missing from the table above would swallow the output as its value,
-	// so the final token is always counted, whatever precedes it.
-	const last = args.at(-1);
-	if (last !== undefined && last !== "-" && !last.startsWith("-")) outputs.push(last);
 	for (let index = 0; index < args.length; index++) {
 		const arg = args[index];
 		if (arg === undefined || arg === "-") continue;
 
-		if (arg.startsWith("-")) {
-			if (!BOOLEAN_OPTIONS.has(arg)) index += 1;
-
+		if (!arg.startsWith("-")) {
+			outputs.push(arg);
 			continue;
 		}
 
-		outputs.push(arg);
+		const arity = optionArity(arg);
+		if (arity === undefined) throw refusal(`runAnalyse does not allow the ${arg} option`);
+		if (arity === 0) continue;
+
+		const value = args[index + 1];
+		if (value === undefined) throw refusal(`runAnalyse option ${arg} needs a value`);
+		if (arg === "-i") inputs.push(value);
+		index += 1;
 	}
 
-	return outputs;
+	return { inputs, outputs };
+}
+
+/** The directories a plugin analysis may write to; inputs may also be read from them. */
+function managedRoots(): string[] {
+	return [serverConfig.paths.transcodes, serverConfig.paths.subtitles].map((root) => resolve(root));
+}
+
+const OUTSIDE_INPUT_MESSAGE = "runAnalyse input must be a file inside a library or a server-managed directory";
+
+/**
+ * Every input must be an absolute path to a file inside an active library or a managed directory. The real path is checked, so a
+ * symbolic link planted in a library cannot name a file outside it.
+ */
+async function assertInputsConfined(inputs: readonly string[]): Promise<void> {
+	if (inputs.length === 0) return;
+
+	const roots = [...(await activeLibraryRootPaths()).map((root) => resolve(root)), ...managedRoots()];
+	for (const input of inputs) {
+		if (!isAbsolute(input)) throw refusal(OUTSIDE_INPUT_MESSAGE);
+
+		const confined = await resolveConfinedRealPath(input, roots);
+		if (confined.status !== "confined") throw refusal(OUTSIDE_INPUT_MESSAGE);
+	}
 }
 
 /** Rejects the banned flags, input formats and filter tokens. */
@@ -111,13 +230,16 @@ function assertAnalyseArgsAllowed(args: string[]): void {
 }
 
 /**
- * Hardens plugin-supplied analysis argv: rejects banned flags/filters/formats,
- * restricts every input to a local-file protocol whitelist (blocks http/rtsp/…
- * SSRF), optionally adds hardware decode args, and requires the final output to
- * stay inside server-managed directories.
+ * Hardens plugin-supplied analysis argv: rejects banned flags/filters/formats and
+ * options the allow-list does not know, confines every input to an active library
+ * or a managed directory, restricts inputs to a local-file protocol whitelist
+ * (blocks http/rtsp/… SSRF), optionally adds hardware decode args, and requires
+ * every output to stay inside server-managed directories.
  */
-export function hardenAnalyseArgs(args: string[], hardwareDecode: boolean): string[] {
+export async function hardenAnalyseArgs(args: string[], hardwareDecode: boolean): Promise<string[]> {
 	assertAnalyseArgsAllowed(args);
+	const parsed = parseAnalyseArgs(args);
+	await assertInputsConfined(parsed.inputs);
 
 	const hwArgs = hardwareDecode ? hardwareDecodeArgs(getEffectiveHwaccel()) : [];
 	const hardened: string[] = [];
@@ -132,13 +254,11 @@ export function hardenAnalyseArgs(args: string[], hardwareDecode: boolean): stri
 		hardened.push(arg);
 	}
 
-	const allowedRoots = [serverConfig.paths.transcodes, serverConfig.paths.subtitles].map((root) => resolve(root));
-	for (const outputArg of outputArguments(args)) {
-		const outputPath = resolve(outputArg);
+	const allowedRoots = managedRoots();
+	for (const output of parsed.outputs) {
+		const outputPath = resolve(output);
 		if (!allowedRoots.some((root) => isSubpath(outputPath, root))) {
-			throw new DomainError("validation", "runAnalyse output must stay inside server-managed temporary directories", {
-				code: "plugin.ffmpeg.security_violation",
-			});
+			throw refusal("runAnalyse output must stay inside server-managed temporary directories");
 		}
 	}
 

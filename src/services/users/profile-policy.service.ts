@@ -89,6 +89,14 @@ export async function resolveProfilePolicy(profileId: string | undefined): Promi
 	return await resolvePolicyById(profile?.policyId);
 }
 
+/**
+ * Whether the profile's policy locks switching. Such a profile keeps no admin powers on an admin account, the same rule
+ * `requireUnlockedAdminProfile` enforces on the admin routes.
+ */
+export async function isAdminProfileRestricted(profileId: string | undefined): Promise<boolean> {
+	return (await resolveProfilePolicy(profileId)).lockSwitching;
+}
+
 /** Refuses an id that names no policy, so a typo never leaves a profile silently unrestricted. */
 export async function assertPolicyExists(policyId: string | null | undefined): Promise<void> {
 	if (!policyId) return;

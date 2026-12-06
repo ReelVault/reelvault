@@ -46,9 +46,10 @@ class PluginFfmpegService {
 	 * — they get the exit code and the stderr tail they need to parse results from.
 	 *
 	 * Hardening: network protocols are stripped (no SSRF via `-i http://…`), the
-	 * raw-copy `data` muxer is rejected (no arbitrary file reads), and the final
-	 * output path must stay inside server-managed directories. Inputs elsewhere on
-	 * disk are allowed — plugins with `media:read` already receive `filePath`.
+	 * raw-copy `data` muxer is rejected (no arbitrary file reads), options outside
+	 * the allow-list are refused, every input must be a file inside a library or a
+	 * server-managed directory, and every output must stay inside server-managed
+	 * directories.
 	 */
 	async runAnalyse(
 		args: string[],
@@ -60,7 +61,7 @@ class PluginFfmpegService {
 		},
 	): Promise<{ exitCode: number; stderr: string; stdout?: Uint8Array }> {
 		const timeoutMs = clamp(options?.timeoutMs ?? FFMPEG_TIMEOUT_MS, 1_000, FFMPEG_TIMEOUT_MS);
-		const safeArgs = hardenAnalyseArgs(args, options?.useHardwareDecode === true);
+		const safeArgs = await hardenAnalyseArgs(args, options?.useHardwareDecode === true);
 
 		return await this.analyseSemaphore.run(async () => {
 			const result = await ffMpegService.runToCompletion(safeArgs, {

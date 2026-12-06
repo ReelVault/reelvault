@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { PluginNotificationChannel } from "@reelvault/sdk/plugin";
+import type { MetadataProvider, PluginNotificationChannel } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { dispatchNotificationToChannels } from "@/plugins/runtime/notification-channel.registry";
 import { createPluginRooms } from "@/plugins/runtime/plugin.rooms";
@@ -378,5 +378,48 @@ describe("PluginScope service cleanup", () => {
 
 		expect(pluginServicesBus.list()).toEqual([]);
 		expect(() => pluginServicesBus.require("org.example.store")).toThrow(expect.objectContaining({ code: "plugin.service_missing" }));
+	});
+});
+
+describe("PluginScope provider HTTP", () => {
+	let scope: PluginScope;
+
+	beforeEach(() => {
+		scope = new PluginScope();
+	});
+
+	afterEach(async () => {
+		await scope.cleanup();
+	});
+
+	/** A provider whose initialize fetches one URL through the http client it is handed. */
+	function providerFetching(url: string): MetadataProvider {
+		return {
+			...createProvider("fetcher"),
+			initialize: async ({ http }) => {
+				await http(url);
+			},
+		};
+	}
+
+	test("a provider cannot fetch when its plugin did not declare the httpFetch capability", async () => {
+		scope.setDeclaredCapabilities(["mediaRead"]);
+		scope.addProvider(providerFetching("https://api.example/catalog"));
+
+		await expect(scope.initializeProviders({})).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.capability_undeclared",
+		});
+	});
+
+	test("a provider cannot fetch a host the manifest did not declare", async () => {
+		scope.setDeclaredCapabilities(["httpFetch"]);
+		scope.setHttpHosts(["api.example"]);
+		scope.addProvider(providerFetching("http://undeclared.example/file"));
+
+		await expect(scope.initializeProviders({})).rejects.toMatchObject({
+			category: "forbidden",
+			code: "plugin.http.host_not_declared",
+		});
 	});
 });

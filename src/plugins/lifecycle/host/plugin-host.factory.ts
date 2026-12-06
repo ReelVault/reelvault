@@ -10,7 +10,7 @@ import { pluginArtifactsService } from "@/plugins/capabilities/plugin.artifacts"
 import { pluginBlobsService } from "@/plugins/capabilities/plugin.blobs";
 import { pluginFfmpegService } from "@/plugins/capabilities/plugin.ffmpeg";
 import { pluginHistoryService } from "@/plugins/capabilities/plugin.history";
-import { assertPluginHttpQuota, guardedPluginFetch } from "@/plugins/capabilities/plugin.http";
+import { fetchForPlugin } from "@/plugins/capabilities/plugin.http";
 import { pluginMarkersService } from "@/plugins/capabilities/plugin.markers";
 import { pluginMediaService } from "@/plugins/capabilities/plugin.media";
 import { pluginMediaWriteService } from "@/plugins/capabilities/plugin.media-write";
@@ -223,12 +223,7 @@ function buildStorageCapability(pluginId: string, scope: PluginScopeApi): Plugin
 
 function buildHttpCapability(pluginId: string, scope: PluginScopeApi): PluginHost["http"] {
 	return {
-		fetch: async (input, init) =>
-			withCapability(scope, "httpFetch", () => {
-				assertPluginHttpQuota(pluginId, scope.getQuotas()?.httpRequestsPerMinute);
-
-				return guardedPluginFetch(input, init, scope.getHttpHosts());
-			}),
+		fetch: async (input, init) => await fetchForPlugin(pluginId, scope, input, init),
 	};
 }
 

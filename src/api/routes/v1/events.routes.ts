@@ -8,8 +8,14 @@ import { SessionIdParams } from "@/api/schemas/route-params.schema";
 import { assertRouteSessionAccess } from "@/api/utils/access-context.utils";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { wsProtocol } from "@/modules/realtime/ws-protocol.service";
+import { isAdminProfileRestricted } from "@/services/users/profile-policy.service";
 import { DomainError } from "@/utils/domain.errors";
 import { isNullish } from "@/utils/type.utils";
+
+/** Admin-only realtime events reach an administrator's socket only from a profile whose policy does not lock switching. */
+export async function isAdminRealtimeSocket(role: string | undefined, profileId: string | undefined): Promise<boolean> {
+	return role === "admin" && !(await isAdminProfileRestricted(profileId));
+}
 
 export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] })
 	.use(commonModel)
@@ -58,7 +64,7 @@ export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] }
 			const unlockToken = typeof cookie.profile_unlock?.value === "string" ? cookie.profile_unlock.value : undefined;
 			await wsProtocol.assertHandshakeProfile(user.id, query.profileId, unlockToken);
 		},
-		open(ws) {
+		async open(ws) {
 			const { user, profile, session, apiKey, query } = ws.data;
 			if (!user) {
 				ws.close(4001, "Unauthorized");
@@ -66,13 +72,18 @@ export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] }
 				return;
 			}
 
+			const profileId = profile?.id ?? query.profileId;
+			const isAdmin = await isAdminRealtimeSocket(user.role, profileId);
+			// The peer may have closed while the policy was read; registering it now would leak the connection.
+			if (ws.raw.readyState > 1) return;
+
 			wsProtocol.onOpen(ws, {
 				userId: user.id,
-				profileId: profile?.id ?? query.profileId ?? null,
+				profileId: profileId ?? null,
 				sessionId: session?.id ?? null,
 				apiKeyId: apiKey?.id ?? null,
 				readOnly: apiKey?.scope === "read_only",
-				isAdmin: user.role === "admin",
+				isAdmin,
 				compact: query.compact === "1",
 				since: query.since,
 				scope: query.scope,

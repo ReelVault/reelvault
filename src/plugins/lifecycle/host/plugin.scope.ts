@@ -18,7 +18,7 @@ import type {
 	SubtitleProvider,
 } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
-import { assertPluginHttpQuota, guardedPluginFetch } from "@/plugins/capabilities/plugin.http";
+import { fetchForPlugin } from "@/plugins/capabilities/plugin.http";
 import { type PluginJobBatchItem, type PluginJobBatchOptions, pluginJobsService } from "@/plugins/capabilities/plugin.jobs";
 import { removePluginRuntime } from "@/plugins/lifecycle/plugin-runtime.service";
 import { PluginEntityTable } from "@/plugins/lifecycle/registry/plugin-entity.registry";
@@ -262,12 +262,9 @@ export class PluginScope {
 	}
 
 	async initializeProviders(config: PluginHost["config"]): Promise<void> {
-		const providerHttp = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-			// Provider traffic is plugin traffic: the manifest's request quota covers it too.
-			assertPluginHttpQuota(this.pluginId ?? "unbound", this.quotas?.httpRequestsPerMinute);
-
-			return guardedPluginFetch(input, init);
-		};
+		// Provider traffic is plugin traffic: the same capability, quota and declared-host gate as `host.http`.
+		const providerHttp = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+			await fetchForPlugin(this.pluginId ?? "unbound", this, input, init);
 		const initialize = async (provider: MetadataProvider | SubtitleProvider): Promise<void> => {
 			await provider.initialize({
 				logger: createLogger(`Provider:${provider.id}`),

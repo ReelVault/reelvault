@@ -1,11 +1,14 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { deleteFile as actualDeleteFile, fileExists as actualFileExists } from "@/utils/file.utils";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
+import { insertLibraries, insertLibraryPaths } from "../../../tests/helpers/rows.fixture";
+import { useTempDir } from "../../../tests/helpers/temp-dir.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { pluginFfmpegService } from "./plugin.ffmpeg";
 
@@ -21,6 +24,7 @@ mockModuleWithRealExports("@/utils/file.utils", {
 });
 
 const db = useTestDatabase();
+const tempDir = useTempDir();
 const activeStubs: Array<{ restore(): void }> = [];
 const OUTPUT_FILE_RE = /\.(webp|jpe?g)$/;
 const FAKE_FRAME_BYTES = [0x01, 0x02, 0x03];
@@ -44,6 +48,19 @@ function stubRunToCompletion(exitCode: number) {
 	);
 }
 
+/** A real file inside a library registered in the test database: the only kind of input runAnalyse accepts. */
+async function libraryInput(): Promise<string> {
+	const library = join(tempDir(), "library");
+	mkdirSync(library);
+	const input = join(library, "movie.mkv");
+	writeFileSync(input, "");
+	const [row] = await insertLibraries(db.client(), { name: "Analysis library", type: "movies" });
+	if (!row) throw new Error("Expected the library insert to return a row");
+	await insertLibraryPaths(db.client(), { libraryId: row.id, stableKey: "analysis-library", path: library });
+
+	return input;
+}
+
 beforeEach(async () => {
 	activeStubs.length = 0;
 	mediaFileId = await insertMovieMediaFile(db.client(), "/media/movie.mkv", "meta-1");
@@ -65,7 +82,7 @@ describe("pluginFfmpegService.runAnalyse", () => {
 		const stub = stubMethod(ffMpegService, "runToCompletion", () => Promise.resolve({ exitCode: 0, stdout: new Uint8Array(), stderr: "" }));
 		activeStubs.push(stub);
 
-		await pluginFfmpegService.runAnalyse(["-i", "in.mkv", "-f", "null", "-"], { timeoutMs: 500 });
+		await pluginFfmpegService.runAnalyse(["-i", await libraryInput(), "-f", "null", "-"], { timeoutMs: 500 });
 
 		expect(stub.calls[0]?.[1]).toMatchObject({ timeoutMs: 1_000 });
 	});

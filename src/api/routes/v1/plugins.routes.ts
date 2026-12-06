@@ -136,7 +136,7 @@ async function handlePluginRouteDispatch({ params, request, set, user, profile }
 
 function assertSuccess(result: PluginRouteDispatchResult): asserts result is SuccessfulPluginRouteResult {
 	if (result.type === "not_found") throw new DomainError("not_found", "Plugin route not found", { code: "plugin.route_not_found" });
-	if (result.type === "forbidden") throw new DomainError("forbidden", result.message, { code: "plugin.route_forbidden" });
+	if (result.type === "forbidden") throw new DomainError("forbidden", result.message, { code: result.code ?? "plugin.route_forbidden" });
 	if (result.type === "invalid_request") {
 		throw new DomainError("validation", result.message, {
 			code: "plugin.route_request_invalid",

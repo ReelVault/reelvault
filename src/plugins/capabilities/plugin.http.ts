@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import type { PluginCapabilityName, PluginManifest } from "@reelvault/sdk/plugin";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { timeoutSignal } from "@/utils/cancellation.utils";
 import { DomainError } from "@/utils/domain.errors";
@@ -214,4 +215,22 @@ export function guardedPluginFetch(input: RequestInfo | URL, init?: RequestInit,
 		assertHostAllowed: (hostname, url) => assertPluginHostAllowed(hostname, url, declaredHosts),
 		dnsCache,
 	});
+}
+
+/** What the outbound gate reads from a plugin scope: the capability declaration, the request quota and the declared hosts. */
+export interface PluginHttpGate {
+	useCapability(capability: PluginCapabilityName): void;
+	getQuotas(): PluginManifest["quotas"];
+	getHttpHosts(): readonly string[];
+}
+
+/**
+ * The one outbound fetch a plugin makes. The `httpFetch` capability, the manifest's request quota and its declared hosts apply
+ * to `host.http` and to a provider's `http` alike. Throws synchronously; callers wrap it in an async function.
+ */
+export function fetchForPlugin(pluginId: string, gate: PluginHttpGate, input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+	gate.useCapability("httpFetch");
+	assertPluginHttpQuota(pluginId, gate.getQuotas()?.httpRequestsPerMinute);
+
+	return guardedPluginFetch(input, init, gate.getHttpHosts());
 }

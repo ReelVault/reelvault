@@ -1,6 +1,12 @@
+import { librariesRepository } from "@/repositories/libraries.repository";
 import { DomainError } from "@/utils/domain.errors";
 import { statWithTimeout } from "@/utils/file.utils";
 import { LANGUAGE_TAG_PATTERN } from "@/utils/language.utils";
+
+/** The path of every active library folder: the roots a plugin analysis may read its inputs from. */
+export async function activeLibraryRootPaths(): Promise<string[]> {
+	return (await librariesRepository.findActiveLibraryPaths()).map((libraryPath) => libraryPath.path);
+}
 
 /** Cached routes a library mutation can stale: the list itself and the catalog filter options it feeds. */
 export const LIBRARY_WRITE_PATH_PREFIXES = ["/v1/libraries", "/v1/catalog"] as const;

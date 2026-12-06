@@ -4,6 +4,7 @@ import { type PluginRequestContext, runWithPluginRequestContext } from "@/plugin
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { PluginRouteValidationError, pluginRoutesRegistry } from "@/plugins/runtime/plugin.routes";
 import { pluginUserData } from "@/services/plugins/plugin-data.service";
+import { isAdminProfileRestricted } from "@/services/users/profile-policy.service";
 import type { DomainErrorParams } from "@/utils/domain.errors";
 import { withTimeout } from "@/utils/promise.utils";
 
@@ -28,28 +29,32 @@ export type PluginRouteDispatchResult =
 			headers?: Record<string, string> | undefined;
 	  }
 	| { type: "not_found" }
-	| { type: "forbidden"; message: string }
+	| { type: "forbidden"; message: string; code?: string | undefined }
 	| { type: "invalid_request"; message: string; params?: DomainErrorParams | undefined };
 
 type RouteAuthorizationDenial = Extract<PluginRouteDispatchResult, { type: "forbidden" }>;
 
-function denial(message: string): RouteAuthorizationDenial {
-	return { type: "forbidden", message };
+function denial(message: string, code?: string): RouteAuthorizationDenial {
+	return { type: "forbidden", message, code };
 }
 
 /**
  * Checks the access level of a plugin route. Public routes need no session;
- * user routes need any authenticated account; admin routes need the admin role.
+ * user routes need any authenticated account; admin routes need the admin role
+ * on an account whose active profile does not lock switching.
  */
-async function authorize(userContext: { id: string; role?: string }, routeAccess: PluginRouteAccess) {
+async function authorize(userContext: { id: string; role?: string; profileId?: string }, routeAccess: PluginRouteAccess) {
 	if (routeAccess === "public") return null;
 	if (!userContext.id) return denial("Authentication required");
 
 	if (routeAccess === "admin") {
-		if (userContext.role === "admin") return null;
-
-		const user = await pluginUserData.findById(userContext.id);
-		if (user?.role !== "admin") return denial("Admin role required for this plugin route");
+		if (userContext.role !== "admin") {
+			const user = await pluginUserData.findById(userContext.id);
+			if (user?.role !== "admin") return denial("Admin role required for this plugin route");
+		}
+		if (await isAdminProfileRestricted(userContext.profileId)) {
+			return denial("This profile's policy does not allow admin access", "auth.admin_profile_restricted");
+		}
 	}
 
 	return null;
