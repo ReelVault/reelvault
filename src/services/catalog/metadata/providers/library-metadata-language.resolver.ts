@@ -1,5 +1,6 @@
 import { librariesRepository } from "@/repositories/libraries.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
+import { peopleRepository } from "@/repositories/people.repository";
 import { MemoryCache } from "@/utils/memory.cache";
 
 /**
@@ -45,4 +46,14 @@ export async function resolveMetadataLanguage(metadataId: string): Promise<strin
 	);
 
 	return await resolveLibraryLanguage(root?.libraryId);
+}
+
+/**
+ * The metadata language of a person's biography: the override of the library that holds the most titles the
+ * person is credited on, the same rule the title refresh applies to its own library. A person with no titles
+ * or a library without an override gives undefined, so the provider's default language is used; the server
+ * has no metadata language of its own.
+ */
+export async function resolvePersonLanguage(personId: string): Promise<string | undefined> {
+	return await resolveLibraryLanguage(await peopleRepository.findMostCreditedLibraryId(personId));
 }

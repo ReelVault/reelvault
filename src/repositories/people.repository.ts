@@ -11,7 +11,7 @@ import type {
 	UpdatePerson,
 } from "@reelvault/sdk/common";
 import type { ProviderResultCast, ProviderResultCrew } from "@reelvault/sdk/plugin";
-import { eq, getTableColumns, inArray, sql } from "drizzle-orm";
+import { asc, desc, eq, getTableColumns, inArray, or, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -144,6 +144,34 @@ const overrides = {
 	/** First provider link for a person (id + provider name), if any. */
 	async findFirstProviderLink(personId: string): Promise<{ externalId: string; name: string } | undefined> {
 		return await findFirstProviderLinkFor(schema.personProviders, schema.personProviders.personId, personId);
+	},
+
+	/**
+	 * The library holding the most titles the person is credited on (cast or crew); a tie goes to the lowest
+	 * library id. Undefined when none of the person's titles has a file.
+	 */
+	async findMostCreditedLibraryId(personId: string): Promise<string | undefined> {
+		const castTitles = databaseFactory
+			.getClient()
+			.select({ metadataId: schema.metadataCast.metadataId })
+			.from(schema.metadataCast)
+			.where(eq(schema.metadataCast.personId, personId));
+		const crewTitles = databaseFactory
+			.getClient()
+			.select({ metadataId: schema.metadataCrew.metadataId })
+			.from(schema.metadataCrew)
+			.where(eq(schema.metadataCrew.personId, personId));
+		const titleCount = sql<number>`count(distinct ${schema.mediaFiles.metadataId})`;
+		const [row] = await databaseFactory
+			.getClient()
+			.select({ libraryId: schema.mediaFiles.libraryId })
+			.from(schema.mediaFiles)
+			.where(or(inArray(schema.mediaFiles.metadataId, castTitles), inArray(schema.mediaFiles.metadataId, crewTitles)))
+			.groupBy(schema.mediaFiles.libraryId)
+			.orderBy(desc(titleCount), asc(schema.mediaFiles.libraryId))
+			.limit(1);
+
+		return row?.libraryId;
 	},
 
 	async processMetadataCredits({

@@ -120,14 +120,16 @@ export async function fetchImagesByProvider(
 	}
 }
 
-export async function fetchPerson(externalId: string): Promise<ProviderPersonDetails[]> {
+/** A person's biography from every provider, in the requested language (the provider's default when none is given). */
+export async function fetchPerson(externalId: string, language?: string): Promise<ProviderPersonDetails[]> {
 	const providerKey = await getProviderKey();
-	const key = `${providerKey}:${externalId}`;
+	// The language is part of the key: two libraries in different languages must not share one biography.
+	const key = `${providerKey}:${language ?? ""}:${externalId}`;
 
 	return await providerCaches().person.getOrSet(key, () =>
 		fetchFromEveryProvider(async (provider) => {
 			if (typeof provider.getPersonDetails === "function") {
-				return await provider.getPersonDetails(externalId);
+				return await provider.getPersonDetails(externalId, language ? { language } : undefined);
 			}
 
 			return null;

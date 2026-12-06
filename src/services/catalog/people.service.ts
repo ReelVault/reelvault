@@ -2,6 +2,7 @@ import type { CreatePerson, PersonFilters, PersonSorting, PersonWithRelations, U
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { peopleRepository } from "@/repositories/people.repository";
+import { resolvePersonLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { assertFound } from "@/utils/domain.errors";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { findFirstProviderResult, invalidateCatalogLists, runBulkItems } from "./catalog.utils";
@@ -27,7 +28,9 @@ class PeopleService extends DictionaryCrudService<
 			const providerLink = await peopleRepository.findFirstProviderLink(personId);
 			const externalId = providerLink?.externalId;
 			if (externalId) {
-				const providerPerson = await providerService.fetchPerson(externalId);
+				// The biography follows the language of the library the person is mostly credited in, as titles do.
+				const language = await resolvePersonLanguage(personId);
+				const providerPerson = await providerService.fetchPerson(externalId, language);
 				const match = findFirstProviderResult(providerPerson);
 
 				if (match) {
