@@ -170,6 +170,23 @@ export class DatabaseFactory {
 	 *
 	 * Returns the total number of migrations recorded as applied.
 	 */
+	/**
+	 * Removes the rows a pending unique index would reject, so its generated migration (which must not be edited)
+	 * applies to a database that already holds them. Runs only while the index is missing, so it acts once.
+	 * - `playlist_items_playlist_metadata_unique` (1.6.0): a title repeated in one playlist keeps its first position.
+	 */
+	private removeRowsBlockingPendingUniqueIndexes(): void {
+		const hasTable = this.sqlite.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'playlist_items'").get();
+		const hasIndex = this.sqlite
+			.query("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'playlist_items_playlist_metadata_unique'")
+			.get();
+		if (!hasTable || hasIndex) return;
+
+		this.sqlite.run(
+			"DELETE FROM playlist_items WHERE EXISTS (SELECT 1 FROM playlist_items AS earlier WHERE earlier.playlist_id = playlist_items.playlist_id AND earlier.metadata_id = playlist_items.metadata_id AND earlier.position < playlist_items.position)",
+		);
+	}
+
 	migrate(migrationsFolder = MIGRATIONS_DIR): { applied: number } {
 		if (!existsSync(migrationsFolder)) {
 			throw new DomainError("internal", `Migrations directory not found: ${migrationsFolder}`, {
@@ -183,6 +200,7 @@ export class DatabaseFactory {
 		// cascade-delete the rows of its children when the old table is dropped.
 		this.sqlite.run("PRAGMA foreign_keys = OFF");
 		try {
+			this.removeRowsBlockingPendingUniqueIndexes();
 			runMigrations(this.db, { migrationsFolder });
 		} finally {
 			this.sqlite.run("PRAGMA foreign_keys = ON");

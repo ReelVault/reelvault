@@ -4,6 +4,8 @@
 
 - **Optional host name allow-list** — the new `network.allowedHosts` setting lists the host names the server answers to. Once it has entries, a request under any other host name, such as a page that rebinds a DNS name to the server, is refused with status 421. The list is empty by default, which keeps the check off; IP addresses, `localhost` and the host of the public URL always pass.
 - **Local-network origins need an opt-in** — browsers on private addresses and on `.lan` or `.local` names no longer get credentialed cross-origin access by default. An install that never changed `network.trustLocalNetworks` now refuses those origins; turn the setting on to keep the previous behaviour. The server's own origin is always accepted.
+- **Plugin role claims need an opt-in** — the new `auth.pluginRoleClaims` setting, off by default, decides whether a plugin identity provider's role claim may promote an existing account to administrator. With it off, claims never change an account's role. An install that relied on a claim promoting administrators turns the setting on.
+- **Quick connect shows who is asking** — a TV or device that starts a quick connect code records its browser, its network address and the time. A signed-in user can read these through the new `POST /v1/auth/quick-connect/request` route before approving the code.
 
 ### Fixes
 
@@ -16,6 +18,11 @@
 - **Discovery replies have a global budget** — the discovery listener answers at most 20 probes a second in total, on top of the 5 replies per sender address, so spoofed senders cannot multiply the traffic.
 - **Locked admin profiles lose admin-only events and plugin admin routes** — an administrator acting through a profile whose policy locks switching no longer receives admin-only realtime events and is refused plugin admin routes with `auth.admin_profile_restricted`.
 - **Subtitle lists follow the rating limit** — `GET /v1/subtitles` leaves out subtitles of titles above a restricted profile's rating ceiling before paging, so page sizes and totals count only what the profile may see.
+- **Plugin logins link by e-mail only when the provider verifies it** — a provider identity is matched to the local account with the same address only when the provider reports `emailVerified: true`; an unverified address never signs in to that account. Identities already linked keep their stored mapping. The address a claims mapping returns no longer selects the account.
+- **Person biographies follow the library's metadata language** — a biography is fetched in the language of the library that holds most of the person's titles, and the provider's default language when that library sets no override. Each language has its own cached biography, and a refresh keeps the language, as titles do. Providers that ignore the new language hint keep their default language.
+- **The web UI's API contract is read from its release line** — a web build without a declared `apiContractVersion` reports the contract of its release line (release `1.5.1` speaks `1.5.0`), so the admin UI no longer reports an older web UI as newer than the server.
+- **Quick connect codes stay on the network that started them** — a poll for a quick connect session from a different network than the one that started it is refused with `quick_connect.network_mismatch`, and the device's own poll still works. Networks are compared by IPv4 /24 and IPv6 /64.
+- **A title cannot be added to a playlist twice** — adding a title the playlist already holds answers `409` with `playlists.item_duplicate` instead of storing a second copy.
 
 # v1.5.1
 

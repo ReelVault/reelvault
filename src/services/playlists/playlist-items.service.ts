@@ -9,7 +9,8 @@ import {
 } from "@reelvault/sdk/common";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
-import { type PlaylistItemRow, playlistItemsRepository } from "@/repositories/playlist-items.repository";
+import { isUniqueConflict } from "@/integrations/drizzle-orm/query/upsert-by-identity.writer";
+import { type PlaylistItemInsert, type PlaylistItemRow, playlistItemsRepository } from "@/repositories/playlist-items.repository";
 import { type PlaylistTitle, playlistTitlesReader } from "@/repositories/playlist-titles.reader";
 import { playlistsRepository } from "@/repositories/playlists.repository";
 import { unitOfWorkRepository } from "@/repositories/unit-of-work.repository";
@@ -101,6 +102,21 @@ export async function listPlaylistItems(
 	};
 }
 
+/** Stores the item. A title the playlist already holds conflicts on the unique (playlist, title) index and is refused. */
+async function insertPlaylistItem(values: PlaylistItemInsert, tx: DatabaseTransaction): Promise<PlaylistItemRow> {
+	try {
+		return await playlistItemsRepository.insert(values, tx);
+	} catch (error) {
+		if (!isUniqueConflict(error)) throw error;
+
+		throw new DomainError("conflict", "The title is already in this playlist", {
+			code: "playlists.item_duplicate",
+			params: { metadataId: values.metadataId },
+			cause: error,
+		});
+	}
+}
+
 /**
  * Adds a title to the end of the playlist. The item bound is checked inside the transaction, so two concurrent adds
  * cannot both pass it.
@@ -125,7 +141,7 @@ export async function addPlaylistItem(
 		}
 
 		const now = new Date();
-		const row = await playlistItemsRepository.insert(
+		const row = await insertPlaylistItem(
 			{ playlistId: playlist.id, metadataId: body.metadataId, position: nextFreePosition(items), addedAt: now },
 			tx,
 		);

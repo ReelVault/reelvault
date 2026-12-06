@@ -1,0 +1,50 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { cpSync, mkdtempSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { removeTreeSync } from "@/utils/directory.utils";
+import { MIGRATIONS_DIR } from "./constants/migrations.constants";
+import { DatabaseFactory } from "./database.factory";
+
+const root = mkdtempSync(join(tmpdir(), "reelvault-playlist-dedupe-"));
+const UNIQUE_INDEX_RELEASE = "1.6.0_release";
+
+afterAll(() => removeTreeSync(root));
+
+/** The real migrations up to, but not including, the release that adds the unique index. */
+function migrationsBefore(release: string): string {
+	const folder = join(root, "before");
+	for (const name of readdirSync(MIGRATIONS_DIR)) {
+		if (name.endsWith(release)) break;
+		cpSync(join(MIGRATIONS_DIR, name), join(folder, name), { recursive: true });
+	}
+
+	return folder;
+}
+
+describe("1.6.0 playlist title uniqueness", () => {
+	test("a database that already repeats a title in one playlist migrates and keeps the first position", () => {
+		const folder = migrationsBefore(UNIQUE_INDEX_RELEASE);
+		const factory = new DatabaseFactory(join(root, "repeated.sqlite"));
+		factory.migrate(folder);
+
+		factory.sqlite.run("PRAGMA foreign_keys = OFF");
+		factory.sqlite.run(
+			"INSERT INTO playlists (id, profile_id, name, created_at, updated_at) VALUES ('playlist-1', 'profile-1', 'Mix', 0, 0)",
+		);
+		factory.sqlite.run(
+			"INSERT INTO playlist_items (id, playlist_id, metadata_id, position, added_at) VALUES ('item-a', 'playlist-1', 'title-1', 0, 0), ('item-b', 'playlist-1', 'title-2', 1, 0), ('item-c', 'playlist-1', 'title-1', 2, 0)",
+		);
+		factory.sqlite.run("PRAGMA foreign_keys = ON");
+
+		const release = readdirSync(MIGRATIONS_DIR).find((name) => name.endsWith(UNIQUE_INDEX_RELEASE));
+		if (release === undefined) throw new Error("the 1.6.0 migration folder is missing");
+		cpSync(join(MIGRATIONS_DIR, release), join(folder, release), { recursive: true });
+		factory.migrate(folder);
+
+		const rows = factory.sqlite.query("SELECT id FROM playlist_items ORDER BY position").all();
+		factory.shutdown();
+
+		expect(rows).toEqual([{ id: "item-a" }, { id: "item-b" }]);
+	});
+});

@@ -70,6 +70,24 @@ test("adds an episode by its episode id as playable", async () => {
 	expect(item).toMatchObject({ metadataId: episodeId, status: "playable" });
 });
 
+test("refuses a second add of a title the playlist already holds, keeping one item", async () => {
+	await playlistItemsService.add("profile-adult", "playlist-adult", { metadataId: "movie-g" });
+
+	await expect(playlistItemsService.add("profile-adult", "playlist-adult", { metadataId: "movie-g" })).rejects.toMatchObject({
+		category: "conflict",
+		code: "playlists.item_duplicate",
+	});
+	expect((await selectPlaylistItems(db.client())).map((row) => row.metadataId)).toEqual(["movie-g"]);
+});
+
+test("allows the same title in two different playlists", async () => {
+	await playlistItemsService.add("profile-adult", "playlist-adult", { metadataId: "movie-g" });
+
+	await expect(playlistItemsService.add("profile-kids", "playlist-kids", { metadataId: "movie-g" })).resolves.toMatchObject({
+		metadataId: "movie-g",
+	});
+});
+
 test("refuses a title the catalog does not have", async () => {
 	await expect(playlistItemsService.add("profile-adult", "playlist-adult", { metadataId: "movie-missing" })).rejects.toMatchObject({
 		category: "not_found",
@@ -107,7 +125,7 @@ test("refuses an item beyond five hundred in one playlist", async () => {
 		Array.from({ length: 500 }, (_, index) => ({
 			id: `item-${index}`,
 			playlistId: "playlist-adult",
-			metadataId: "movie-g",
+			metadataId: `movie-filler-${index}`,
 			position: index,
 			addedAt: ADDED_AT,
 		})),

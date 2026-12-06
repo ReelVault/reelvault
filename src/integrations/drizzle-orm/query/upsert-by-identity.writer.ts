@@ -7,7 +7,7 @@ import type { TableAccess, TableInsertValue, TableSelect, TableUpdateSet } from 
 const UNIQUE_CONSTRAINT_CODES = new Set(["SQLITE_CONSTRAINT_UNIQUE", "SQLITE_CONSTRAINT_PRIMARYKEY"]);
 
 /** Only the expected natural-identity conflict may trigger recovery; every other failure must surface. */
-function isUniqueConflict(error: unknown): boolean {
+export function isUniqueConflict(error: unknown): boolean {
 	if (!isRecord(error)) return false;
 	if (typeof error.code === "string" && UNIQUE_CONSTRAINT_CODES.has(error.code)) return true;
 
