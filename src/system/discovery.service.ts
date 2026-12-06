@@ -1,4 +1,4 @@
-import { networkInterfaces } from "node:os";
+import { type NetworkInterfaceInfo, networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { SERVER_DISCOVERY_PROBE, type ServerDiscoveryReply } from "@reelvault/sdk/common";
 import type { udp } from "bun";
@@ -125,15 +125,25 @@ export function isDiscoveryProbe(data: Uint8Array): boolean {
 	return data.byteLength === PROBE_BYTES.byteLength && Buffer.from(data).equals(PROBE_BYTES);
 }
 
+/** The external (non-loopback) IPv4 interfaces of this host, in the order the operating system lists them. */
+function externalIpv4Infos(interfaces: InterfaceTable): NetworkInterfaceInfo[] {
+	return Object.values(interfaces)
+		.flatMap((infos) => infos ?? [])
+		.filter((info) => info.family === "IPv4" && !info.internal);
+}
+
+/** The base URL for a host and port; an IPv6 literal is bracketed. */
+function baseUrl(host: string, port: number): string {
+	return host.includes(":") ? `http://[${host}]:${port}` : `http://${host}:${port}`;
+}
+
 /**
  * The IPv4 address this host uses on the network the sender is on, so a multi-homed host advertises the interface the
  * phone can reach. Falls back to the first external IPv4 address when no interface shares the sender's network.
  */
 export function lanAddressFor(sender: string, interfaces: InterfaceTable): string | undefined {
 	const senderNumber = ipv4ToNumber(sender);
-	const external = Object.values(interfaces)
-		.flatMap((infos) => infos ?? [])
-		.filter((info) => info.family === "IPv4" && !info.internal);
+	const external = externalIpv4Infos(interfaces);
 
 	const sameSubnet = external.find((info) => {
 		const address = ipv4ToNumber(info.address);
@@ -166,7 +176,26 @@ export function advertisedAddressFor(input: AdvertisedAddressInput): string | un
 	const host = WILDCARD_BIND_HOSTS.has(input.bindHost) ? lanAddressFor(input.sender, input.interfaces) : input.bindHost;
 	if (!host) return undefined;
 
-	return host.includes(":") ? `http://[${host}]:${input.port}` : `http://${host}:${input.port}`;
+	return baseUrl(host, input.port);
+}
+
+export interface LanBaseUrlsInput {
+	/** The host the HTTP server binds to. */
+	readonly bindHost: string;
+	readonly port: number;
+	readonly interfaces: InterfaceTable;
+}
+
+/**
+ * Every base URL another device on the LAN can use to reach this server: the bound address when the server is bound to one,
+ * or each external IPv4 address when it is bound to every interface. Empty for a server bound to loopback, which no other device
+ * can reach.
+ */
+export function lanBaseUrls(input: LanBaseUrlsInput): string[] {
+	if (LOOPBACK_BIND_HOSTS.has(input.bindHost)) return [];
+	if (!WILDCARD_BIND_HOSTS.has(input.bindHost)) return [baseUrl(input.bindHost, input.port)];
+
+	return externalIpv4Infos(input.interfaces).map((info) => baseUrl(info.address, input.port));
 }
 
 /**
@@ -306,6 +335,8 @@ export class DiscoveryService {
 	}
 }
 
+export const discoveryService = new DiscoveryService();
+
 async function defaultIdentity(): Promise<DiscoveryIdentity> {
 	return {
 		name: DISCOVERY_NAME,
@@ -335,4 +366,16 @@ function advertisedAddressForSender(sender: string): string | undefined {
 	});
 }
 
-export const discoveryService = new DiscoveryService();
+/** What the first-run screen shows about reaching this server from other devices. */
+export interface LanAccessStatus {
+	readonly lanAddresses: string[];
+	readonly discoveryEnabled: boolean;
+}
+
+/** The LAN access this host has now: its base URLs on the bound addresses, and whether the discovery listener is answering. */
+export function currentLanAccess(): LanAccessStatus {
+	return {
+		lanAddresses: lanBaseUrls({ bindHost: serverConfig.network.host, port: env.APP_PORT, interfaces: networkInterfaces() }),
+		discoveryEnabled: discoveryService.isListening(),
+	};
+}

@@ -9,6 +9,7 @@ import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { toAuthFailure } from "@/integrations/better-auth/better-auth.failures";
 import { type RegistrationInviteReservation, registrationInvitesRepository } from "@/repositories/registration-invites.repository";
 import { usersRepository } from "@/repositories/users.repository";
+import { currentLanAccess, type LanAccessStatus } from "@/system/discovery.service";
 import { getStampedClientIp, isLocalClientAddress } from "@/utils/client-ip.utils";
 import { constantTimeEquals, createHash } from "@/utils/crypto.utils";
 import { DomainError } from "@/utils/domain.errors";
@@ -102,11 +103,18 @@ class FirstRunSetupService {
 		return env.SETUP_TOKEN_ENABLED === "true";
 	}
 
-	async getStatus(): Promise<SetupStatus> {
+	/**
+	 * While setup is required and no public URL is set, the status also lists the LAN addresses the first-run screen shows. A public
+	 * URL is the address to use instead, so the LAN list is left out.
+	 */
+	async getStatus(lanAccess: () => LanAccessStatus = currentLanAccess): Promise<SetupStatus> {
 		const required = await this.isRequired();
 		if (required) this.logFirstRunHint();
 
-		return { required, tokenRequired: this.tokenRequired };
+		const status: SetupStatus = { required, tokenRequired: this.tokenRequired };
+		if (!required || env.APP_PUBLIC_URL) return status;
+
+		return { ...status, ...lanAccess() };
 	}
 
 	async isRequired(): Promise<boolean> {

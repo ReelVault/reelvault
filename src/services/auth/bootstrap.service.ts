@@ -70,9 +70,9 @@ export async function buildBootstrap(user: User | null, profile: ProfileRow | nu
 			status: health.status,
 			capabilities,
 		},
+		// The status carries the LAN fields only while setup is required and no public URL is set; spreading it keeps them out otherwise.
 		setup: {
-			required: setup.required,
-			tokenRequired: setup.tokenRequired,
+			...setup,
 			next: nextStep(setup.required, user, profile),
 		},
 		session: toSession(user, profile, permissions, capabilities, profilePolicy),

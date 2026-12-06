@@ -16,6 +16,7 @@
 - **Plugins receive download, settings, library and rating events** — `download.completed` and `download.failed` report a finished download after it is stored, `settings.updated` lists the keys an update stored, `watchlist.changed` and `rating.changed` report changes to a profile's watchlist and ratings, and `media.file.reassigned` and `media.file.deleted` report a media file that was moved to another title or removed.
 
 - **Remote-access checks show one deployment tier** — the remote-access diagnostics name the tier the public URL places the server in: Quick (no public URL, or plain HTTP on a private address), Home HTTPS (HTTPS on a local name) or Remote (HTTPS on a public domain). The response leads with a `deployment-tier` check and then carries only the checks of that tier.
+- **First-run screen shows the server's addresses** — while setup is required and no public URL is set, the setup status and the bootstrap `setup` block list the server's LAN addresses with its port in `lanAddresses`, and say whether LAN discovery is on in `discoveryEnabled`. A device on the network can open the server from that address.
 
 ### Fixes
 

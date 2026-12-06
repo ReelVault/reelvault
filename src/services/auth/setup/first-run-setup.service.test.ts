@@ -82,7 +82,7 @@ describe("firstRunSetupService", () => {
 		await withFlag("false", async () => {
 			const status = await firstRunSetupService.getStatus();
 
-			expect(status).toEqual({ required: true, tokenRequired: false });
+			expect(status).toMatchObject({ required: true, tokenRequired: false });
 		});
 	});
 
@@ -90,7 +90,7 @@ describe("firstRunSetupService", () => {
 		await withFlag("true", async () => {
 			const status = await firstRunSetupService.getStatus();
 
-			expect(status).toEqual({ required: true, tokenRequired: true });
+			expect(status).toMatchObject({ required: true, tokenRequired: true });
 		});
 	});
 
@@ -401,6 +401,53 @@ describe("registration invite storage", () => {
 		await expect(issueRegistrationInvite(now)).rejects.toMatchObject({
 			category: "too_many_requests",
 			code: "auth.registration_invite_limit",
+		});
+	});
+});
+
+async function withPublicUrl(url: string | undefined, run: () => Promise<void>): Promise<void> {
+	const previous = env.APP_PUBLIC_URL;
+	env.APP_PUBLIC_URL = url;
+
+	try {
+		await run();
+	} finally {
+		env.APP_PUBLIC_URL = previous;
+	}
+}
+
+describe("firstRunSetupService LAN access", () => {
+	test("lists the LAN addresses and discovery state while setup is required and no public URL is set", async () => {
+		await withPublicUrl(undefined, async () => {
+			const status = await firstRunSetupService.getStatus(() => ({
+				lanAddresses: ["http://192.168.1.10:3030", "http://10.0.0.5:3030"],
+				discoveryEnabled: true,
+			}));
+
+			expect(status).toEqual({
+				required: true,
+				tokenRequired: false,
+				lanAddresses: ["http://192.168.1.10:3030", "http://10.0.0.5:3030"],
+				discoveryEnabled: true,
+			});
+		});
+	});
+
+	test("leaves the LAN addresses out while a public URL is set", async () => {
+		await withPublicUrl("https://reelvault.example", async () => {
+			const status = await firstRunSetupService.getStatus(() => ({ lanAddresses: ["http://192.168.1.10:3030"], discoveryEnabled: true }));
+
+			expect(status).toEqual({ required: true, tokenRequired: false });
+		});
+	});
+
+	test("leaves the LAN addresses out once setup is complete", async () => {
+		await insertUsers(db.client(), { id: "existing-admin", name: "Existing", email: "existing@example.com", emailVerified: true });
+
+		await withPublicUrl(undefined, async () => {
+			const status = await firstRunSetupService.getStatus(() => ({ lanAddresses: ["http://192.168.1.10:3030"], discoveryEnabled: true }));
+
+			expect(status).toEqual({ required: false, tokenRequired: false });
 		});
 	});
 });

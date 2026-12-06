@@ -9,6 +9,7 @@ import {
 	DiscoveryService,
 	isDiscoveryProbe,
 	isLanSender,
+	lanBaseUrls,
 	loadOrCreateInstanceId,
 } from "./discovery.service";
 
@@ -281,4 +282,30 @@ test("on a wildcard bind falls back to the first external interface when none sh
 	expect(advertisedAddressFor({ publicOrigin: undefined, bindHost: "0.0.0.0", port: 3030, sender: "192.168.1.9", interfaces })).toBe(
 		"http://10.0.0.5:3030",
 	);
+});
+
+test("lists the bound address for a server bound to one address", () => {
+	expect(lanBaseUrls({ bindHost: "192.168.1.20", port: 3030, interfaces: {} })).toEqual([ADDRESS]);
+});
+
+test("lists no address for a server bound to loopback, which no other device can reach", () => {
+	const interfaces = { eth0: [lanInterface("192.168.1.20", "255.255.255.0")] };
+
+	expect(lanBaseUrls({ bindHost: "127.0.0.1", port: 3030, interfaces })).toEqual([]);
+});
+
+test("lists each external IPv4 address on a wildcard bind, in the order the host lists them, without loopback", () => {
+	const interfaces = {
+		lo: [{ ...lanInterface("127.0.0.1", "255.0.0.0"), internal: true }],
+		eth0: [lanInterface("10.0.0.5", "255.255.255.0")],
+		wlan0: [lanInterface("192.168.1.20", "255.255.255.0")],
+	};
+
+	expect(lanBaseUrls({ bindHost: "0.0.0.0", port: 3030, interfaces })).toEqual(["http://10.0.0.5:3030", ADDRESS]);
+});
+
+test("lists no address on a wildcard bind when the host has no external IPv4 interface", () => {
+	const interfaces = { lo: [{ ...lanInterface("127.0.0.1", "255.0.0.0"), internal: true }] };
+
+	expect(lanBaseUrls({ bindHost: "0.0.0.0", port: 3030, interfaces })).toEqual([]);
 });

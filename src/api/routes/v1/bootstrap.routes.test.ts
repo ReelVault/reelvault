@@ -7,8 +7,9 @@ import { API_CONTRACT_VERSION } from "@/config/version.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { announcementService } from "@/services/admin/announcement.service";
+import { firstRunSetupService } from "@/services/auth/setup/first-run-setup.service";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
-import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
+import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { bootstrapRoutes } from "./bootstrap.routes";
 
@@ -225,4 +226,19 @@ test("bootstrap publishes an announcement once an administrator activates it", a
 	const { status, body } = await getBootstrap();
 	expect(status).toBe(200);
 	expect(body.announcement).toMatchObject({ title: "Draft", level: "warning", active: true });
+});
+
+test("the bootstrap setup block carries the LAN addresses of a server that still needs setup", async () => {
+	stubs.push(
+		stubMethod(firstRunSetupService, "getStatus", async () => ({
+			required: true,
+			tokenRequired: false,
+			lanAddresses: ["http://192.168.1.10:3030"],
+			discoveryEnabled: true,
+		})),
+	);
+
+	const { body } = await getBootstrap();
+
+	expect(body.setup).toMatchObject({ required: true, next: "setup", lanAddresses: ["http://192.168.1.10:3030"], discoveryEnabled: true });
 });
