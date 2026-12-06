@@ -23,6 +23,7 @@ import { binaryFileResponse } from "@/api/utils/binary-response.utils";
 import { headersFromRecord } from "@/api/utils/http-response.utils";
 import { SUBTITLE_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
 import { subtitlesService } from "@/modules/subtitles/subtitles.service";
+import { assertMediaFileVisibleToProfile } from "@/services/users/content-rating.service";
 
 const SUBTITLE_CONTENT_CACHE_OPTIONS: CacheOptions = { maxAge: 300, private: true };
 const SUBTITLE_CACHE_CONTROL = cacheControlFor(SUBTITLE_CONTENT_CACHE_OPTIONS);
@@ -36,7 +37,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 		"subtitle.create.body": CreateSubtitleRequestSchema,
 		"subtitle.update.body": UpdateSubtitleRequestSchema,
 	})
-	.guard({ auth: true })
+	.guard({ auth: true, profileUnlessOpenAccount: true })
 	.get("/providers", async () => await subtitlesService.getProviders(), {
 		response: { ...ROUTE_ERRORS.AUTH, 200: t.Array(SubtitleProviderInfoSchema) },
 		detail: {
@@ -146,14 +147,23 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 			},
 		},
 	)
-	.get("/:id", async ({ params }) => await subtitlesService.getById(params.id), {
-		params: IdParams,
-		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "subtitle.schema" },
-		...cached({ maxAge: 60, private: true }),
-		detail: {
-			description: "Retrieve detailed information about a specific subtitle by its ID.",
+	.get(
+		"/:id",
+		async ({ params, profile }) => {
+			const subtitle = await subtitlesService.getById(params.id);
+			await assertMediaFileVisibleToProfile(profile?.id, subtitle.mediaFileId);
+
+			return subtitle;
 		},
-	})
+		{
+			params: IdParams,
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "subtitle.schema" },
+			...cached({ maxAge: 60, private: true }),
+			detail: {
+				description: "Retrieve detailed information about a specific subtitle by its ID.",
+			},
+		},
+	)
 	.patch("/:id", async ({ params, body }) => await subtitlesService.update(params.id, body), {
 		adminOnly: true,
 		params: IdParams,

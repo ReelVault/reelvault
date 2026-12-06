@@ -12,6 +12,9 @@ import { playbackEventsService } from "@/services/playback/playback-events.servi
 import { workerOperationsService } from "@/workers/core/worker-operations.service";
 import { defineMaintenanceWorker } from "@/workers/utils/maintenance-worker.utils";
 
+/** Audit rows younger than this are never pruned, whatever the retention setting says. */
+const MIN_AUDIT_RETENTION_DAYS = 30;
+
 export const cleanupDatabaseWorker = defineMaintenanceWorker({
 	id: "clean-up-database",
 	category: "database_optimization",
@@ -44,7 +47,8 @@ export const cleanupDatabaseWorker = defineMaintenanceWorker({
 		let prunedAuditCount = 0;
 		const auditRetentionDays = serverConfig.database.auditRetentionDays;
 		if (auditRetentionDays > 0) {
-			prunedAuditCount = await adminAuditRepository.pruneOlderThan(daysAgo(auditRetentionDays));
+			// The log that records what administrators do cannot be emptied by an administrator shortening its retention.
+			prunedAuditCount = await adminAuditRepository.pruneOlderThan(daysAgo(Math.max(auditRetentionDays, MIN_AUDIT_RETENTION_DAYS)));
 		}
 
 		// Both sweeps prune in bounded batches and yield between them; 0 keeps all rows.

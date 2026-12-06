@@ -71,3 +71,20 @@ test("the global title search leaves out titles above the ceiling of a restricte
 	expect(kids.titles.map((title) => title.id)).toEqual(["movie-g"]);
 	expect(adult.titles.map((title) => title.id).toSorted()).toEqual(["movie-g", "movie-r"]);
 });
+
+test("a request that names no profile is refused on an account that has a restricted profile", async () => {
+	const withoutProfile = (path: string) =>
+		app.handle(new Request(`http://localhost${path}`, { headers: { authorization: "Bearer test" } }));
+
+	expect((await withoutProfile(`/media-files/${fileR}`)).status).toBe(401);
+	expect((await withoutProfile("/metadata/movie-r")).status).toBe(401);
+});
+
+test("a request that names no profile still reads on an account whose profiles are all open", async () => {
+	await client().delete(schema.profiles).where(eq(schema.profiles.id, "profile-kids"));
+	profilesRepository.invalidateCached("profile-kids");
+
+	const response = await app.handle(new Request(`http://localhost/media-files/${fileR}`, { headers: { authorization: "Bearer test" } }));
+
+	expect(response.status).toBe(200);
+});

@@ -13,12 +13,21 @@ import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { rebuildMediaStats } from "@/repositories/media-stats.repository";
+import { profilesRepository } from "@/repositories/profiles.repository";
 import { workerJobRepository } from "@/repositories/worker.repository";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { stubSignedInSession } from "../../../tests/helpers/better-auth-session.helper";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { insertLibraries, insertMediaFiles, insertMetadata, insertWorkerJobs } from "../../../tests/helpers/rows.fixture";
+import {
+	insertLibraries,
+	insertMediaFiles,
+	insertMetadata,
+	insertProfilePolicies,
+	insertProfiles,
+	insertUsers,
+	insertWorkerJobs,
+} from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { metricsRoutes } from "./metrics.routes";
 
@@ -220,6 +229,20 @@ test("accepts an admin session without a metrics token", async () => {
 
 	expect(response.status).toBe(200);
 	expect(await response.text()).toContain("# TYPE reelvault_build_info gauge\n");
+});
+
+test("refuses an administrator acting through a profile whose policy locks switching", async () => {
+	env.METRICS_TOKEN = undefined;
+	profilesRepository.invalidateCached("profile-locked");
+	await insertUsers(db.client(), { id: "admin-1", name: "Admin", email: "admin@example.com", emailVerified: true, role: "admin" });
+	await insertProfilePolicies(db.client(), { id: "policy-lock", name: "Locked", rules: { "profiles.lockSwitching": true } });
+	await insertProfiles(db.client(), { id: "profile-locked", userId: "admin-1", name: "Kiosk", policyId: "policy-lock" });
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+
+	const response = await scrape({ ...tokenHeaders("Bearer admin-session"), "x-profile-id": "profile-locked" });
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "auth.admin_profile_restricted" });
 });
 
 test("accepts the configured bearer token and refuses a different one", async () => {

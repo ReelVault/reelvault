@@ -47,7 +47,7 @@ export const mediaFilesRoutes = new Elysia({
 		"media-files.update.body": UpdateMediaFileSchema,
 		"media-files.reassign.body": ReassignMediaFileSchema,
 	})
-	.guard({ auth: true })
+	.guard({ auth: true, profileUnlessOpenAccount: true })
 	.get("/", async ({ query, profile }) => await mediaService.getAll(query, profile?.id), {
 		query: listQuerySchema({ filters: MediaFileFiltersSchema, sorting: MediaFileSortingSchema }),
 		response: { ...ROUTE_ERRORS.AUTH, 200: "media-files.paginated.schema" },

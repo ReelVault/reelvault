@@ -11,6 +11,7 @@ import {
 	isWebAssetPath,
 } from "@/api/utils/route-classification.utils";
 import { type ResolvedSession, sessionResolver } from "@/services/auth/session-resolver.service";
+import { assertViewerProfileKnown } from "@/services/users/content-rating.service";
 import { resolvePolicyById } from "@/services/users/profile-policy.service";
 import { assertProfileId, DomainError } from "@/utils/domain.errors";
 import { getNormalizedPathname } from "@/utils/http.utils";
@@ -98,6 +99,15 @@ export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
 				await requireUnlockedAdminProfile(profile);
 			},
 		}),
+		/** A profile is required unless every profile of the account is open, so a restricted profile cannot be skipped by omitting it. */
+		profileUnlessOpenAccount: (enabled: boolean) => ({
+			async beforeHandle({ user, profile }) {
+				if (!enabled) return;
+
+				requireUser(user);
+				await assertViewerProfileKnown(user.id, profile?.id);
+			},
+		}),
 		profileRequired: (required: boolean) => ({
 			beforeHandle({ user, profile }) {
 				if (!required) return;
@@ -119,7 +129,7 @@ export function requireUser(user: User | null): asserts user is User {
  * A profile held by a switch-locking policy keeps no admin powers on an admin
  * account: otherwise it could open the admin panel and lift its own policy.
  */
-async function requireUnlockedAdminProfile(profile: { policyId: string | null } | null): Promise<void> {
+export async function requireUnlockedAdminProfile(profile: { policyId: string | null } | null): Promise<void> {
 	if (!profile?.policyId) return;
 	if (!(await resolvePolicyById(profile.policyId)).lockSwitching) return;
 

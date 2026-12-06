@@ -2,6 +2,16 @@ import { countEncryptedBackupCodes } from "@/integrations/better-auth/backup-cod
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { twoFactorRepository } from "@/repositories/two-factor.repository";
 import { DomainError } from "@/utils/domain.errors";
+import { MemoryCache } from "@/utils/memory.cache";
+
+/** One TOTP step is 30 seconds and the verifier accepts one step either side; the record outlives that. */
+const USED_TOTP_CODE_TTL_MS = 120_000;
+const USED_TOTP_CODES_MAX_ENTRIES = 1000;
+const usedTotpCodes = new MemoryCache<true>({
+	ttlMs: USED_TOTP_CODE_TTL_MS,
+	maxSize: USED_TOTP_CODES_MAX_ENTRIES,
+	name: "used-totp-codes",
+});
 
 /**
  * Thin pass-through to the better-auth two-factor plugin. Success responses are
@@ -29,8 +39,21 @@ export const twoFactorService = {
 		return withErrorMapping(betterAuthApi.disableTwoFactor({ password, headers }), "auth.two_factor.invalid_password");
 	},
 
-	verifyTotp(headers: Headers, code: string): Promise<Response> {
-		return withErrorMapping(betterAuthApi.verifyTotp({ code, headers }), "auth.two_factor.invalid_code");
+	async verifyTotp(headers: Headers, code: string): Promise<Response> {
+		// A TOTP code is valid for about 90 seconds and Better Auth keeps no record of used ones, so a code seen once
+		// (shoulder-surfed, or typed into a phishing page) would sign in again. Each code is accepted a single time.
+		if (usedTotpCodes.get(code)) {
+			throw new DomainError("unauthorized", "Two-factor code was already used", { code: "auth.two_factor.invalid_code" });
+		}
+		usedTotpCodes.set(code, true);
+		try {
+			return await withErrorMapping(betterAuthApi.verifyTotp({ code, headers }), "auth.two_factor.invalid_code");
+		} catch (error) {
+			// A rejected code never signed anyone in, so it is not burned.
+			usedTotpCodes.delete(code);
+
+			throw error;
+		}
 	},
 
 	verifyBackupCode(headers: Headers, code: string): Promise<Response> {

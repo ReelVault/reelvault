@@ -1,8 +1,9 @@
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { findCardContentRatings, type RatedCardKey } from "@/repositories/metadata/content-rating.reader";
 import type { ContentRatingPolicyFilter } from "@/repositories/metadata-filters.utils";
+import { profilesRepository } from "@/repositories/profiles.repository";
 import { unique } from "@/utils/array.utils";
-import { assertExists, assertFound } from "@/utils/domain.errors";
+import { assertExists, assertFound, DomainError } from "@/utils/domain.errors";
 import { allowsAllContent, type ResolvedProfilePolicy, resolveProfilePolicy } from "./profile-policy.service";
 
 export type RatingPredicate<T> = (item: T) => boolean;
@@ -108,6 +109,19 @@ export async function assertMediaFileVisibleToProfile(profileId: string | undefi
 	if (profileId === undefined) return;
 
 	await assertMediaFileAllowedForProfile(profileId, mediaFileId, await resolveProfilePolicy(profileId));
+}
+
+/**
+ * A request that names no profile reads the catalog without any ceiling. That is fine for an account whose profiles are
+ * all open, but on an account with a restricted or PIN-locked profile it would let a child skip the restriction by
+ * leaving the profile out. Such an account must say which profile is reading.
+ */
+export async function assertViewerProfileKnown(userId: string, profileId: string | undefined): Promise<void> {
+	if (profileId !== undefined) return;
+
+	const profiles = await profilesRepository.findByUserId(userId);
+	if (profiles.some((profile) => profile.policyId !== null || profile.pin !== null))
+		throw new DomainError("unauthorized", "Active profile required", { code: "auth.profile_required" });
 }
 
 /** Drops the titles the profile's ceiling hides from a result a search already ranked. */

@@ -23,6 +23,10 @@
 - **S3 backup target keys are stored encrypted**: the secret access key is no longer kept in clear text in the settings or copied into database backups. Existing keys are encrypted the next time the targets are saved.
 - **Open realtime connections are re-checked every minute**: a socket whose session expired, whose account was banned after it connected, or whose API key lapsed is now closed instead of staying connected until it drops.
 - **Plugin media analysis can no longer write outside its temporary directories through an unrecognised ffmpeg option**: the final output path is always checked.
+- **A restricted profile can no longer be skipped by leaving the profile out of a request**: on an account that has a restricted or PIN-locked profile, catalog, media-file and subtitle reads now require the viewing profile to be named. Subtitle details also follow the profile's rating limit.
+- **Metrics honour locked admin profiles**: an administrator acting through a profile whose policy locks switching can no longer read `/metrics`.
+- **Each two-factor code works once**: a code that has signed someone in is refused when it is submitted again within its validity window.
+- **Audit history keeps at least 30 days**: shortening the retention setting below that no longer deletes recent audit entries.
 - **Plugin and update archives can no longer plant links outside their extraction folder**: a tar that stacks one symbolic link below another is refused, and an archive with an excessive number of entries (empty files and folders included) is rejected.
 - **A plugin repository's access token is sent only to that repository's own host**: a catalog entry pointing its download at a third-party host no longer receives it.
 - **The profile PIN lockout keeps counting when the rate limiter is full**: a key that shares the overflow counter no longer reads as unused.

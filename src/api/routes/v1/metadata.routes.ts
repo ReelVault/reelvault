@@ -111,7 +111,7 @@ export const metadataRoutes = new Elysia({
 		"metadata.history.response": titleHistoryResponseSchema,
 		"metadata.history.create.body": manualViewingBodySchema,
 	})
-	.guard({ auth: true })
+	.guard({ auth: true, profileUnlessOpenAccount: true })
 	.get("/", async ({ query, profile }) => await metadataService.getAll(query, profile?.id), {
 		query: MetadataListQuerySchema,
 		response: { ...ROUTE_ERRORS.AUTH, 200: "metadata.paginated.schema" },

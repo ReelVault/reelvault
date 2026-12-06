@@ -1,5 +1,5 @@
 import { Elysia } from "elysia";
-import { authMiddleware } from "@/api/middleware/auth.middleware";
+import { authMiddleware, requireUnlockedAdminProfile } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { env } from "@/config/env.config";
 import { metricsService } from "@/services/server/metrics.service";
@@ -30,11 +30,15 @@ export const metricsRoutes = new Elysia({ tags: ["Operations"] })
 	.use(rateLimitMiddleware)
 	.get(
 		"/metrics",
-		async ({ request, user }) => {
-			if (!hasMetricsToken(request) && user?.role !== "admin") {
-				throw new DomainError("unauthorized", "Metrics require an admin session or a configured token", {
-					code: "metrics.unauthorized",
-				});
+		async ({ request, user, profile }) => {
+			if (!hasMetricsToken(request)) {
+				if (user?.role !== "admin") {
+					throw new DomainError("unauthorized", "Metrics require an admin session or a configured token", {
+						code: "metrics.unauthorized",
+					});
+				}
+				// The same rule as every admin route: a profile locked by its policy does not act as an administrator.
+				await requireUnlockedAdminProfile(profile);
 			}
 
 			const body = await metricsService.render();

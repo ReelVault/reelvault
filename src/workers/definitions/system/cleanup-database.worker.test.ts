@@ -6,11 +6,13 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
 import {
+	insertAdminAuditLogs,
 	insertNotifications,
 	insertProfiles,
 	insertPushDevices,
 	insertSessions,
 	insertUsers,
+	selectAdminAuditLogs,
 	selectNotifications,
 	selectPushDevices,
 	selectUpdateHistory,
@@ -183,5 +185,24 @@ describe("database cleanup retention counts", () => {
 		expect(result).toMatchObject({ prunedNotificationsCount: 0, prunedUpdateHistoryCount: 0 });
 		expect((await selectNotifications(db.client())).map((row) => row.id).toSorted()).toEqual(["old-notification", "recent-notification"]);
 		expect((await selectUpdateHistory(db.client())).map((row) => row.toVersion).toSorted()).toEqual(["1.1.0", "2.0.0"]);
+	});
+});
+
+describe("database cleanup audit retention", () => {
+	test("keeps audit rows younger than thirty days even when retention is set to one day", async () => {
+		const now = new Date("2026-06-01T00:00:00.000Z");
+		setSystemTime(now);
+		systemSettingsStore.setRuntimeValues({ "system.database.auditRetentionDays": 1 });
+		const row = (id: string, daysOld: number) => ({
+			id,
+			action: "update" as const,
+			resourceType: "settings",
+			createdAt: new Date(now.getTime() - daysOld * 86_400_000),
+		});
+		await insertAdminAuditLogs(db.client(), [row("audit-10-days", 10), row("audit-60-days", 60)]);
+
+		await runCleanup();
+
+		expect((await selectAdminAuditLogs(db.client())).map((entry) => entry.id)).toEqual(["audit-10-days"]);
 	});
 });

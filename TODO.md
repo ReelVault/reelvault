@@ -265,3 +265,15 @@ Update and plugin archives are verified by a checksum taken from the same manife
 ### Discovery replies: a global budget
 
 **Where:** `src/system/discovery.service.ts`. Replies are limited per source address only; many spoofed LAN sources each get one. Add a global reply bucket and shrink the unsolicited reply. The test needs a way to vary the sender address (an injectable source in `answer`).
+
+### Rate limits for the routes that only have the global budget
+
+About 195 routes (uploads, session creation, listings) rely on the per-address global budget alone. Give each write route and each upload route its own `routeLimit`, the way profile switch and playback commands have one.
+
+### Admin checks that read the role only
+
+`src/services/plugins/plugin-route-dispatch.service.ts` and the realtime `isAdmin` flag in `src/api/routes/v1/events.routes.ts` look at the account role and ignore a profile whose policy locks switching, so such a profile still receives admin-only events and plugin routes. Apply the `auth.admin_profile_restricted` rule there too.
+
+### Subtitle list and rating limits
+
+`GET /v1/subtitles` lists subtitles of every title, so a restricted profile can enumerate media-file ids it cannot open. Filter the page through the profile's rating limit with a join, not after pagination.
