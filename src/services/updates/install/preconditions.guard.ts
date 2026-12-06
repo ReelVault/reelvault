@@ -1,7 +1,7 @@
 import { statfs } from "node:fs/promises";
 import type { AdminUpdateAsset, AdminUpdateRelease } from "@reelvault/sdk/common";
 import { resolveWebVersion } from "@/config/server/web-dist.utils";
-import { SERVER_VERSION } from "@/config/version.constants";
+import { contractVersionOf, SERVER_VERSION } from "@/config/version.constants";
 import { updateCheckService } from "@/services/updates/update-check.service";
 import { compareContracts } from "@/services/updates/update-contract.utils";
 import { isPreviousVersionPresent, readInstalledWebVersion, type UpdateComponent } from "@/services/updates/update-environment.utils";
@@ -157,14 +157,19 @@ function assertServerMeetsWebRequirement(webRelease: AdminUpdateRelease, serverV
 	);
 }
 
-/** A combined install pairs the two releases, so they must speak one API contract or the UI is left behind. */
-function assertSameApiContract(serverVersion: string, webVersion: string): void {
-	if (compareContracts(serverVersion, webVersion) === "matching") return;
+/**
+ * A combined install pairs the two releases, so they must speak one API contract or the UI is left behind. A contract is
+ * the release's major.minor, so a patch release (server 1.5.2 with web 1.5.0) still matches.
+ */
+export function assertSameApiContract(serverVersion: string, webVersion: string): void {
+	const serverContract = contractVersionOf(serverVersion);
+	const webContract = contractVersionOf(webVersion);
+	if (compareContracts(serverContract, webContract) === "matching") return;
 
 	throw new DomainError(
 		"validation",
 		`The server release ${serverVersion} and the web release ${webVersion} speak different API contracts; install them separately`,
-		{ code: "update.contract_mismatch", params: { serverContract: serverVersion, webContract: webVersion } },
+		{ code: "update.contract_mismatch", params: { serverContract, webContract } },
 	);
 }
 

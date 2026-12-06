@@ -227,13 +227,13 @@ describe("combined update install preview", () => {
 	});
 
 	test("refuses a pair of releases that speak different API contracts", async () => {
-		stubReleases(release(), webRelease("99.0.1"));
+		stubReleases(release(), webRelease("99.1.0"));
 		const service = serviceFor(rootWithInstalledWeb("0.9.0"));
 
 		await expect(service.previewInstallAll()).rejects.toMatchObject({
 			category: "validation",
 			code: "update.contract_mismatch",
-			params: { serverContract: NEW_VERSION, webContract: "99.0.1" },
+			params: { serverContract: NEW_VERSION, webContract: "99.1.0" },
 		});
 	});
 });
