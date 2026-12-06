@@ -78,6 +78,18 @@ This guide describes the controls **present in the current server tree** and the
 - **Present:** restore verifies the manifest **before** staging, refuses a newer-schema backup instead of downgrading, refuses while streams are active unless forced, copies the backup out of rotation, makes a pre-restore backup of the live database, removes WAL/SHM sidecars and restarts through the platform restart path (`src/services/admin/database-restore.service.ts`). See `release-1.4.0.md` for the checklist.
 - **Gap:** offsite copies, signed artifacts and automatic rollback beyond the current path are release targets, not verified controls.
 
+## 1.6.0 changes
+
+Each item names its default and the code that enforces it.
+
+- **Host allow-list (`network.allowedHosts`).** Empty by default, so the check is off. Once it has entries, a request under any other host name is refused with `421` and `network.host_not_allowed`. IP literals, `localhost` and the `APP_PUBLIC_URL` host always pass (`src/api/middleware/host-allow-list.middleware.ts`).
+- **Local-network origins (`network.trustLocalNetworks`).** Default `false`. Browsers on private addresses and on `.lan` or `.local` names get no credentialed cross-origin access unless the setting is on. The server's own origin is always accepted (`src/utils/origin-trust.utils.ts`).
+- **First-run setup.** With `SETUP_TOKEN_ENABLED` at its default `false`, only loopback and private-network clients can create the first administrator; other clients get `setup.remote_not_allowed`.
+- **Login lockout.** Sign-in attempts are counted per account and client address. The per-address limit is `auth.rateLimit.loginAccountMaxAttempts` (default `10`, allowed 3 to 100; the `REELVAULT_LOGIN_ACCOUNT_MAX_ATTEMPTS` environment variable overrides it). Every address together is capped at 50 attempts per account. Both windows are 5 minutes, and a refused attempt returns `rate_limit.exceeded` with `retryAfterSeconds`. The counters live in process memory (`src/services/auth/auth.service.ts`).
+- **Quick connect network rule.** `POST /v1/auth/quick-connect/initiate` records the starting device's user agent, address and time. A poll on `POST /v1/auth/quick-connect/check` from another network is refused with `quick_connect.network_mismatch`, and the device's own poll still works. Two addresses are on one network when they share an IPv4 /24 or an IPv6 /64, or when both are loopback (`src/services/auth/quick-connect.service.ts`, `src/utils/client-ip.utils.ts`). A signed-in user reads the recorded details through `POST /v1/auth/quick-connect/request` before approving.
+- **Plugin role claims (`auth.pluginRoleClaims`).** Default `false`. With it off, a plugin identity provider's role claim never changes an account's role. With it on, the claim can promote an existing account to administrator (`src/services/auth/plugin-auth.service.ts`).
+- **Plugin identity linking.** A provider identity links to the local account with the same e-mail only when the provider reports `emailVerified: true`. An unverified address never signs in to that account, and identities already linked keep their stored mapping. The sign-in routes are `POST /v1/auth/plugin/:providerId/login`, `.../begin` and `.../complete`.
+
 ## Where to add a negative test
 
 `tests/security/` contains the suites for API-key lifecycle, route authorization, data isolation, websocket origin/protocol, plugin archive hostility, plugin storage isolation, stream session guards, backup file paths and documented limits. A change to any control above must add a case that fails when the control is removed, asserting the stable `code`, never message text. See `../AGENTS.md` (Tests) for the six test gates.
@@ -88,3 +100,5 @@ This guide describes the controls **present in the current server tree** and the
 - `plugin-platform.md`, `adr/0009-plugin-runtime.md` — trust tiers and planned hardening.
 - `release-1.4.0.md` — backup/restore and artifact verification.
 - `agent-workflow.md` — merge gates and verifier review.
+- `lan-access.md` — running on a PC, LAN discovery, ports and Docker.
+- `push-notifications.md` — what push sends to Expo and how to turn it off.

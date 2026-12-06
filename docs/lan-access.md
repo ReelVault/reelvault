@@ -1,0 +1,61 @@
+# LAN access: run on a PC, reach it from a TV or phone
+
+This page covers the one path that keeps a server on a desktop and opens it from another device on the same network: a TV browser or the app. It also covers LAN discovery, the ports involved, and Docker. Every default below is read from the code; the paths are relative to the `reelvault/` repo root.
+
+## Ports
+
+| Port      | Protocol | Setting          | Default | Used for                          |
+| --------- | -------- | ---------------- | ------- | --------------------------------- |
+| HTTP      | TCP      | `APP_PORT`       | `3030`  | the web UI, the API and the app   |
+| Discovery | UDP      | `discovery.port` | `7878`  | answering the LAN discovery probe |
+
+`discovery.port` accepts 1024 to 65535 and needs a restart when it changes. `discovery.enabled` defaults to `true` and also needs a restart (`src/config/definitions/discovery.definitions.ts`).
+
+## Run on a PC
+
+1. Start the server with the LAN address opened. The launchers bind to loopback by default (`install/start.sh` and `install/start.bat` set `APP_HOST=127.0.0.1`), so a device on the network cannot reach it until you change that:
+
+   ```bash
+   APP_HOST=0.0.0.0 ./start.sh          # Linux and macOS, from the release archive
+   ```
+
+   On Windows, set `APP_HOST=0.0.0.0` before running `start.bat`. The installer may write `APP_HOST` and `APP_PORT` into `settings.env` next to the launcher, which the launcher reads first (`install/start.sh`).
+
+   The server's own default differs from the launcher: outside `NODE_ENV=production` it binds `0.0.0.0` (`src/config/server/server.constants.ts`).
+
+2. The launcher serves the web UI from `./web` on the same port (`APP_WEB_DIST`). Find the PC's LAN address (`ipconfig` on Windows, `ip addr` on Linux, `ifconfig` on macOS).
+
+3. On the TV, open `http://<LAN-IP>:3030` in its browser. In the app, enter the same base URL as the server address. Change `3030` if you set `APP_PORT`.
+
+4. Allow inbound traffic on the PC's firewall for TCP `APP_PORT` (3030) and UDP `discovery.port` (7878). Without the UDP rule, devices that rely on discovery will not find the server; typing the URL still works.
+
+5. First-run setup: with `SETUP_TOKEN_ENABLED` at its default `false`, the first administrator can be created only from a loopback or private-network address. Create it from the PC or another device on the LAN before the server is reachable from outside (`docs/security.md`).
+
+### Host names and origins
+
+- IP literals, `localhost` and the host of `APP_PUBLIC_URL` always pass the Host check.
+- `network.allowedHosts` is empty by default, which keeps the check off. Once it lists names, a request under any other host name is refused with status 421 and `network.host_not_allowed`, so add the name you use on the LAN (for example a local DNS name) before relying on it.
+- The web UI served from the same port is same-origin, and same-origin requests are always accepted.
+- `network.trustLocalNetworks` defaults to `false`. It only governs credentialed cross-origin access from browsers on private addresses and `.lan` or `.local` names. Leave it off unless a separately hosted UI on the LAN needs it.
+
+## LAN discovery
+
+The server answers a discovery probe on UDP `discovery.port`:
+
+- The probe is the exact datagram `REELVAULT_DISCOVER_V1`. Any other packet gets no reply.
+- Only senders on loopback, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16` or `127.0.0.0/8` get a reply.
+- The reply is a JSON object with the name `ReelVault`, an instance id that survives restarts, the server version, the API contract version and the address a client should use.
+- The address is `APP_PUBLIC_URL` when it is set. Otherwise it is the bind host, or, when the server binds to a wildcard address, the interface that shares the sender's subnet.
+- A server bound only to loopback, with no `APP_PUBLIC_URL`, does not start the listener. It logs that discovery is off.
+- Budgets: at most 5 replies per sender address in 10 seconds, and at most 20 replies per second across all senders.
+
+### Docker
+
+The probe is a LAN broadcast, and it does not cross Docker's default bridge network. A container on the bridge does not see the probe, so discovery fails unless you do one of these:
+
+- Publish the discovery port as UDP and the HTTP port as TCP, for example `-p 7878:7878/udp -p 3030:3030`. The container's `discovery.port` must match the published port.
+- Or use host networking (`--network host`), which puts the container on the PC's own interfaces.
+
+Set `APP_PUBLIC_URL` to the PC's LAN URL (for example `http://192.168.1.20:3030`) in either case. Without it, a wildcard bind advertises the container's own interface address, which the TV cannot reach. With it, the reply advertises the URL you set.
+
+Discovery is a convenience. Every client also accepts the server URL typed by hand.
