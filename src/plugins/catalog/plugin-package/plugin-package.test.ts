@@ -138,6 +138,33 @@ describe("plugin package utils", () => {
 	});
 });
 
+describe("plugin package utils: archive abuse", () => {
+	test("rejects a tar symlink placed below another symlink of the archive, which would be written outside the extraction root", async () => {
+		const tar = buildTar([
+			{ path: "plugin-dir/plugin.json", data: strToU8("{}") },
+			{ path: "plugin-dir/a/b/c/x", linkTo: "../.." },
+			{ path: "plugin-dir/a/b/c/x/y/z/esc", linkTo: "../../../../../" },
+		]);
+		const archivePath = await writeArchive(Uint8Array.from(Bun.gzipSync(tar)));
+
+		await expect(extractPluginPackage(archivePath)).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.package_symlink_invalid",
+		});
+	});
+
+	test("rejects a tar with more entries than the entry budget, empty files included", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "rv-tar-budget-"));
+		temporaryDirectories.push(directory);
+		const tar = buildTar([{ path: "d/one" }, { path: "d/two" }, { path: "d/three" }]);
+		const extractor = createTarStreamExtractor(directory, 1024 * 1024, 2);
+
+		expect(() => extractor.push(tar)).toThrow(
+			expect.objectContaining({ category: "validation", code: "plugin.package_unpacked_too_large" }),
+		);
+	});
+});
+
 describe("plugin package utils: checksum comparison", () => {
 	test("accepts an identical checksum and rejects a different one", () => {
 		const checksumA = `sha256-${"a".repeat(64)}`;

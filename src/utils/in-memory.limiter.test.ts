@@ -85,8 +85,19 @@ test("expired buckets are dropped before the overflow bucket is used", () => {
 		// The normal slots are full again, so a second unseen key shares the overflow bucket.
 		expect(limiter.consume("fresh-2", 5, 60_000, 2000).allowed).toBe(true);
 		expect(limiter.consume("fresh-3", 5, 60_000, 2000).allowed).toBe(true);
-		expect(limiter.peek("fresh-3", 5, 2000)).toBeUndefined();
+		expect(limiter.peek("fresh-3", 5, 2000)?.count).toBe(1);
 		expect(limiter.peek("fresh-2", 5, 2000)?.count).toBe(1);
 		expect(limiter.peek("live", 5, 2000)?.count).toBe(1);
+	});
+});
+
+test("a key pooled into the overflow bucket at capacity still reads as used, so a lockout built on peek can fire", () => {
+	withMaxBuckets(3, () => {
+		const limiter = new InMemoryRateLimiter();
+		limiter.consume("a", 10, 60_000, 0);
+		limiter.consume("b", 10, 60_000, 0);
+		for (let attempt = 0; attempt < 4; attempt++) limiter.consume("late-comer", 10, 60_000, 0);
+
+		expect(limiter.peek("late-comer", 10, 0)).toMatchObject({ count: 4, remaining: 6 });
 	});
 });

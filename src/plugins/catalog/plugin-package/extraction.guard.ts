@@ -15,6 +15,19 @@ export function unpackedTooLarge(): DomainError {
 	});
 }
 
+/** More entries than any real plugin holds; every directory, link and empty file counts, so a tiny archive cannot exhaust inodes. */
+export const MAX_ARCHIVE_ENTRIES = 50_000;
+
+/** Returns a counter that throws once an archive holds more than `limit` entries. */
+export function createEntryCounter(limit: number = MAX_ARCHIVE_ENTRIES): () => void {
+	let entries = 0;
+
+	return () => {
+		entries += 1;
+		if (entries > limit) throw unpackedTooLarge();
+	};
+}
+
 /** An entry whose path an earlier entry already holds as a directory, or the reverse. */
 export function conflictingEntry(entryPath: string): DomainError {
 	return new DomainError("validation", `Plugin package contains conflicting entries: ${entryPath}`, {

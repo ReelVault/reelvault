@@ -23,6 +23,11 @@
 - **S3 backup target keys are stored encrypted**: the secret access key is no longer kept in clear text in the settings or copied into database backups. Existing keys are encrypted the next time the targets are saved.
 - **Open realtime connections are re-checked every minute**: a socket whose session expired, whose account was banned after it connected, or whose API key lapsed is now closed instead of staying connected until it drops.
 - **Plugin media analysis can no longer write outside its temporary directories through an unrecognised ffmpeg option**: the final output path is always checked.
+- **Plugin and update archives can no longer plant links outside their extraction folder**: a tar that stacks one symbolic link below another is refused, and an archive with an excessive number of entries (empty files and folders included) is rejected.
+- **A plugin repository's access token is sent only to that repository's own host**: a catalog entry pointing its download at a third-party host no longer receives it.
+- **The profile PIN lockout keeps counting when the rate limiter is full**: a key that shares the overflow counter no longer reads as unused.
+- **Update checksum listings are size-limited** before they are read.
+- **The first-run setup token is no longer written to the server log**: the log names the file that holds it.
 - **A playback block or stricter rating limit now stops a stream that is already running**: video segments are checked against the profile's restrictions (at most every few seconds), for the signed-in player and for cast receivers alike. Before, only the playlist was checked, so a started stream kept playing.
 - **HTTPS-only header behind a TLS proxy**: `Strict-Transport-Security` is now sent when the server runs behind a trusted reverse proxy that terminates HTTPS, not only when the server itself sees HTTPS.
 - **SFTP backup verification no longer uses the shared system temp directory**: the downloaded check copy is written inside the private backups folder.

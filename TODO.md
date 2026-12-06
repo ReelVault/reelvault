@@ -252,3 +252,16 @@ Update and plugin archives are verified by a checksum taken from the same manife
 ### Login lockout that cannot be used against the account owner
 
 **Where:** per-account limiter in `src/services/auth/auth.service.ts`. Five wrong passwords from anywhere lock the real owner out. Count failures per account and client address together, and keep a global per-account ceiling much higher.
+
+### Quick connect: show who is asking
+
+**Where:** `src/services/auth/quick-connect.service.ts`. The anonymous initiator gets a code and a poll secret; whoever authorizes the code hands that secret a full session, with no sign of which device asked. A user talked into typing a stranger's code signs the stranger in.
+**Do:** store the initiating device's user agent, network and time at initiate, show them on the authorize screen with an explicit confirmation, and refuse `check` from a different network than `initiate` unless the authorizer approved it. Needs a web UI change and an SDK field.
+
+### Plugin provider HTTP: same gate as `host.http`
+
+**Where:** `providerHttp` in `src/plugins/lifecycle/host/plugin.scope.ts` fetches any public host without the `httpFetch` capability or the manifest's declared hosts. Route it through the checks `buildHttpCapability` applies. Part of the plugin trust rework (1.4.0 notes).
+
+### Discovery replies: a global budget
+
+**Where:** `src/system/discovery.service.ts`. Replies are limited per source address only; many spoofed LAN sources each get one. Add a global reply bucket and shrink the unsolicited reply. The test needs a way to vary the sender address (an injectable source in `answer`).

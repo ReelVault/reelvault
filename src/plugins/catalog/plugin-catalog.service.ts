@@ -31,6 +31,7 @@ import {
 import { downloadArchive } from "./plugin-package/download.fetcher";
 import { withExtractedArchive, withExtractedPackageFile } from "./plugin-package/extract.extractor";
 import { archiveValidationFailure, validatePluginPackage } from "./plugin-package.validator";
+import { tokenMayAccompany } from "./repository-token.utils";
 
 const CACHE_TTL_MS = 15 * 60_000;
 const MANIFEST_TIMEOUT_MS = 20_000;
@@ -239,7 +240,8 @@ class PluginCatalogService {
 		);
 		if (versionError) throw versionError;
 
-		const token = this.tokenFor(row);
+		// The manifest names the download host, so the repository token goes only to a host the repository itself vouches for.
+		const token = tokenMayAccompany(row.url, candidate.downloadUrl) ? this.tokenFor(row) : undefined;
 		const download = await downloadArchive(candidate.downloadUrl, token ? { token } : {});
 		try {
 			assertChecksumMatches(download.checksum, candidate.checksum, {

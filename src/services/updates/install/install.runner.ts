@@ -8,11 +8,20 @@ import { checksumForFile } from "@/services/updates/update-release.utils";
 import { MIB } from "@/utils/bytes.utils";
 import { assertChecksumMatches } from "@/utils/crypto.utils";
 import { DomainError, errorCodeOf } from "@/utils/domain.errors";
+import { readResponseTextBounded } from "@/utils/file.utils";
 import { guardedFetch } from "@/utils/url-guard.utils";
 import { applyServerUpdate, applyWebUpdate } from "./apply.service";
 import { assertReleaseArchive } from "./preconditions.guard";
 import type { UpdateInstallState } from "./shared.types";
-import { assertNotCancelled, publishJobProgress, recordComponentFailure, removeScratchDirectories, setJob } from "./shared.utils";
+import {
+	assertNotCancelled,
+	CHECKSUM_LISTING_MAX_BYTES,
+	checksumListingTooLarge,
+	publishJobProgress,
+	recordComponentFailure,
+	removeScratchDirectories,
+	setJob,
+} from "./shared.utils";
 
 /** Release archives reach ~250 MB compressed (~1 GB uncompressed with ffmpeg). */
 const MAX_ARCHIVE_BYTES = 1024 * MIB;
@@ -175,5 +184,5 @@ async function fetchText(state: UpdateInstallState, url: string): Promise<string
 			code: "update.checksums_missing",
 		});
 
-	return await response.text();
+	return await readResponseTextBounded(response, CHECKSUM_LISTING_MAX_BYTES, checksumListingTooLarge);
 }

@@ -415,6 +415,23 @@ export async function consumeStreamBounded(
 	}
 }
 
+/** Reads a response body as UTF-8 text, refusing one longer than `maxBytes` instead of buffering it. */
+export async function readResponseTextBounded(response: Response, maxBytes: number, overflow: () => Error): Promise<string> {
+	if (!response.body) return "";
+
+	const decoder = new TextDecoder();
+	let text = "";
+	await consumeStreamBounded(response.body, {
+		maxBytes,
+		onChunk: (chunk) => {
+			text += decoder.decode(chunk, { stream: true });
+		},
+		overflow,
+	});
+
+	return text + decoder.decode();
+}
+
 /** Streams a response body to disk via Bun's FileSink, enforcing a hard byte cap without buffering the whole file in memory. */
 async function streamToFile(body: ReadableStream<Uint8Array>, path: string, maxBytes: number, signal?: AbortSignal): Promise<void> {
 	const sink = bunFile(path).writer();

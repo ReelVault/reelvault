@@ -2,6 +2,7 @@ import type { AdminUpdateInstallAllPlan, AdminUpdateRelease } from "@reelvault/s
 import type { UpdateComponent, UpdateInstallType } from "@/services/updates/update-environment.utils";
 import { checksumForFile, findReleaseAsset } from "@/services/updates/update-release.utils";
 import { readPreviousVersion } from "@/services/updates/update-swap.utils";
+import { readResponseTextBounded } from "@/utils/file.utils";
 import { guardedFetch } from "@/utils/url-guard.utils";
 import {
 	assertDiskSpace,
@@ -13,7 +14,7 @@ import {
 	type InstallAllComponent,
 } from "./preconditions.guard";
 import type { UpdateInstallState, UpdateProgressAction } from "./shared.types";
-import { installAllComponentVersions, installedVersion } from "./shared.utils";
+import { CHECKSUM_LISTING_MAX_BYTES, checksumListingTooLarge, installAllComponentVersions, installedVersion } from "./shared.utils";
 
 /** What the admin is asked to confirm; every field also binds the single-use token to this state. */
 export interface UpdateActionPlan {
@@ -49,7 +50,7 @@ async function expectedChecksum(state: UpdateInstallState, release: AdminUpdateR
 		const response = await fetcher(listing.url, { signal: AbortSignal.timeout(60_000) });
 		if (!response.ok) return null;
 
-		return checksumForFile(await response.text(), assetName) ?? null;
+		return checksumForFile(await readResponseTextBounded(response, CHECKSUM_LISTING_MAX_BYTES, checksumListingTooLarge), assetName) ?? null;
 	} catch {
 		return null;
 	}

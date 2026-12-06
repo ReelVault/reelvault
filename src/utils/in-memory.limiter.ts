@@ -97,7 +97,9 @@ export class InMemoryRateLimiter {
 	 * was never used or its window has passed.
 	 */
 	peek(key: string, max: number, now = Date.now()): { count: number; remaining: number; resetMs: number } | undefined {
-		const current = this.buckets.get(key);
+		// A key that has no bucket of its own was pooled into the shared overflow bucket once the limiter filled up, so its
+		// real state is that bucket's: reading "never used" there would let a lockout built on peek never fire.
+		const current = this.buckets.get(key) ?? this.buckets.get(OVERFLOW_BUCKET_KEY);
 		if (!current) return undefined;
 		if (now - current.startedAt >= current.windowMs) return undefined;
 

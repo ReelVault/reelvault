@@ -10,6 +10,13 @@ import { DomainError } from "@/utils/domain.errors";
 import type { InstallAllReleases } from "./preconditions.guard";
 import type { UpdateInstallState, UpdateJob, UpdateJobState, UpdateProgressTerminal } from "./shared.types";
 
+/** A SHA256SUMS listing is a few lines per asset; a megabyte is far beyond any release. */
+export const CHECKSUM_LISTING_MAX_BYTES = 1024 * 1024;
+
+export function checksumListingTooLarge(): DomainError {
+	return new DomainError("validation", "The release checksum listing is larger than expected", { code: "update.checksums_missing" });
+}
+
 /** Rollback reports its own stage names for the swap; the status DTO keeps the existing job states. */
 function stageOf(job: UpdateJob): UpdateJobState | "rollback.swapping" {
 	if (job.action === "update-rollback" && job.state === "swapping") return "rollback.swapping";

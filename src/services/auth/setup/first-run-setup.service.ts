@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { join } from "node:path";
 import type { SetupStatus } from "@reelvault/sdk/common";
 import { env, generatedSecrets } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
@@ -245,9 +246,9 @@ class FirstRunSetupService {
 			return;
 		}
 
-		const token = env.SETUP_TOKEN;
-		if (generatedSecrets.SETUP_TOKEN && token) {
-			this.logger.warn(`First-run setup required. One-time setup token: ${token} — this message is shown once.`);
+		if (generatedSecrets.SETUP_TOKEN && env.SETUP_TOKEN) {
+			// The log is persisted and readable by administrators, so the secret itself stays out of it.
+			this.logger.warn(`First-run setup required. Read the one-time setup token (SETUP_TOKEN) from ${join(env.ROOT_DIR, "secrets.env")}.`);
 
 			return;
 		}

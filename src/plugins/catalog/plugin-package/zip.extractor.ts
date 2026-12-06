@@ -1,13 +1,20 @@
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { UnzipFileHandler } from "fflate";
-import { assertSafeDestination, unpackedTooLarge, writeEntry } from "./extraction.guard";
+import { assertSafeDestination, createEntryCounter, unpackedTooLarge, writeEntry } from "./extraction.guard";
 
 /** fflate streams entry data in chunks; the shared counter bounds the whole archive. */
-export function createZipEntryHandler(workRoot: string, maxUncompressedBytes: number, onFailure: (error: Error) => void): UnzipFileHandler {
+export function createZipEntryHandler(
+	workRoot: string,
+	maxUncompressedBytes: number,
+	onFailure: (error: Error) => void,
+	maxEntries?: number,
+): UnzipFileHandler {
 	let total = 0;
+	const countEntry = createEntryCounter(maxEntries);
 
 	return (file) => {
+		countEntry();
 		if (file.name.endsWith("/")) return;
 
 		const target = assertSafeDestination(workRoot, file.name);

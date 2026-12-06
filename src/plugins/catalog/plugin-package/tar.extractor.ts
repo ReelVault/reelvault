@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DomainError } from "@/utils/domain.errors";
 import { isSubpath } from "@/utils/path.utils";
-import { assertSafeDestination, invalidSymlink, unpackedTooLarge, writeEntry } from "./extraction.guard";
+import { assertSafeDestination, createEntryCounter, invalidSymlink, unpackedTooLarge, writeEntry } from "./extraction.guard";
 
 const TAR_BLOCK_SIZE = 512;
 /** A ustar long name is a path; 16 KiB is far beyond any real plugin path. */
@@ -36,6 +36,7 @@ interface TarReader {
 	longNameParts: Uint8Array[];
 	pendingLongName: string | undefined;
 	readonly symlinks: Array<{ linkPath: string; target: string }>;
+	readonly countEntry: () => void;
 	total: number;
 	ended: boolean;
 }
@@ -52,8 +53,8 @@ interface TarEntry {
  * created in `finish()` because their targets may appear later in the stream.
  * Exported for the chunk-boundary tests.
  */
-export function createTarStreamExtractor(workRoot: string, maxUncompressedBytes: number): TarStreamExtractor {
-	const reader = createTarReader(workRoot, maxUncompressedBytes);
+export function createTarStreamExtractor(workRoot: string, maxUncompressedBytes: number, maxEntries?: number): TarStreamExtractor {
+	const reader = createTarReader(workRoot, maxUncompressedBytes, maxEntries);
 
 	return {
 		push(chunk) {
@@ -65,7 +66,7 @@ export function createTarStreamExtractor(workRoot: string, maxUncompressedBytes:
 	};
 }
 
-function createTarReader(workRoot: string, maxUncompressedBytes: number): TarReader {
+function createTarReader(workRoot: string, maxUncompressedBytes: number, maxEntries?: number): TarReader {
 	return {
 		workRoot,
 		maxUncompressedBytes,
@@ -75,6 +76,7 @@ function createTarReader(workRoot: string, maxUncompressedBytes: number): TarRea
 		longNameParts: [],
 		pendingLongName: undefined,
 		symlinks: [],
+		countEntry: createEntryCounter(maxEntries),
 		total: 0,
 		ended: false,
 	};
@@ -113,9 +115,23 @@ function finishTarReader(reader: TarReader): void {
 		throw new DomainError("validation", "Plugin package contains a truncated tar archive", { code: "plugin.archive_truncated" });
 	}
 
+	assertNoLinkBehindLink(reader.symlinks);
 	for (const { linkPath, target } of reader.symlinks) {
 		mkdirSync(dirname(linkPath), { recursive: true });
 		symlinkSync(target, linkPath);
+	}
+}
+
+/**
+ * A link may not sit below another link of the same archive. Links are created last, so a later one would be written
+ * through the earlier one's target, outside the work root, however harmless each target looks on its own.
+ */
+function assertNoLinkBehindLink(links: ReadonlyArray<{ linkPath: string; target: string }>): void {
+	const linkPaths = new Set(links.map((link) => link.linkPath));
+	for (const { linkPath } of links) {
+		for (let parent = dirname(linkPath); parent !== dirname(parent); parent = dirname(parent)) {
+			if (linkPaths.has(parent)) throw invalidSymlink(linkPath, "a symlink below another symlink");
+		}
 	}
 }
 
@@ -177,6 +193,7 @@ function consumeHeader(reader: TarReader): boolean {
 		return false;
 	}
 
+	reader.countEntry();
 	const name = reader.pendingLongName ?? readTarName(header);
 	reader.pendingLongName = undefined;
 	const entry: TarEntry = { name, size, padding };
