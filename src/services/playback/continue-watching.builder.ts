@@ -11,7 +11,7 @@ import { groupBy, toMap } from "@/utils/array.utils";
 import { clamp } from "@/utils/math.utils";
 import { orderEpisodes, resolveEpisodeOrdering } from "./episode-order.resolver";
 import { isProgressCompleted, latestProgressByEpisode } from "./progress.utils";
-import { findMostRecentProgress, nextEpisodeAfter, selectPreferredMediaFile } from "./smart-play.resolver";
+import { findMostRecentProgress, selectPreferredMediaFile } from "./smart-play.resolver";
 import { nextUpEpisodes, resolveSpecialsPolicy } from "./specials.policy";
 
 /** SDK optional fields do not include `undefined`; callers pass parsed query values that may be absent. */
@@ -169,6 +169,13 @@ function nextEpisodeCandidate(
 	};
 }
 
+/** An episode without progress is unfinished; otherwise its latest progress row decides. */
+function isEpisodeFinished(episodeProgressMap: ReadonlyMap<string, ProgressRow>, episodeId: string): boolean {
+	const progress = episodeProgressMap.get(episodeId);
+
+	return progress !== undefined && isProgressCompleted(progress);
+}
+
 interface TvCandidateIndexes {
 	mediaFilesByMetadataId: Map<string, MediaFileRow[]>;
 	seasonsByMetadataId: Map<string, SeasonRow[]>;
@@ -225,7 +232,9 @@ function buildTvCandidate(
 	}
 
 	if (isProgressCompleted(activeProgress)) {
-		const nextEp = nextEpisodeAfter(playableEpisodes, activeEpisode.id);
+		// Finished episodes are never offered: a series watched out of order, or entirely, yields no candidate.
+		const activeIndex = playableEpisodes.indexOf(activeEpisode);
+		const nextEp = playableEpisodes.slice(activeIndex + 1).find((episode) => !isEpisodeFinished(episodeProgressMap, episode.id));
 		if (!nextEp) return null;
 
 		const nextSeason = seasonById.get(nextEp.seasonId);

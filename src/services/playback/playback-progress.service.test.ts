@@ -475,6 +475,67 @@ describe("playback progress service: continue watching wiring", () => {
 	});
 });
 
+describe("playback progress service: paused titles", () => {
+	/** Titles the paused list (`includeDismissed=true`) returns, as metadata ids. */
+	async function pausedTitleIds(): Promise<string[]> {
+		const { data } = await createService().getContinueWatching("profile-1", 12, { includeDismissed: true });
+
+		return data.map((item) => item.metadata.id);
+	}
+
+	test("a series finished out of order and then dismissed is not paused", async () => {
+		const [episodeOne, episodeTwo] = await seedSeries();
+		// Episode two was finished first, then episode one: the most recent row is the completed episode one.
+		await seedProgress(episodeTwo, { position: 1000, completed: true, updatedAt: new Date("2026-01-01T00:00:00Z") });
+		await seedProgress(episodeOne, { position: 1000, completed: true, updatedAt: new Date("2026-01-02T00:00:00Z") });
+		await createService().dismissContinueWatching("show-1", "profile-1");
+
+		expect(await pausedTitleIds()).toEqual([]);
+	});
+
+	test("a dismissed series marked watched in bulk is not paused", async () => {
+		const [episodeOne, episodeTwo] = await seedSeries();
+		await seedProgress(episodeOne, { position: 300, updatedAt: new Date("2026-01-01T00:00:00Z") });
+		await createService().dismissContinueWatching("show-1", "profile-1");
+
+		await createService().setWatchStateBulk({ mediaFileIds: [episodeOne, episodeTwo], watched: true }, "profile-1");
+
+		expect(await pausedTitleIds()).toEqual([]);
+	});
+
+	test("a dismissed movie marked watched in bulk is not paused", async () => {
+		const fileId = await seedMovie();
+		await seedProgress(fileId, { position: 600, updatedAt: new Date("2026-01-01T00:00:00Z") });
+		await createService().dismissContinueWatching("meta-1", "profile-1");
+
+		await createService().setWatchStateBulk({ mediaFileIds: [fileId], watched: true }, "profile-1");
+
+		expect(await pausedTitleIds()).toEqual([]);
+	});
+
+	test("resetting a paused series removes it from the paused list", async () => {
+		const [episodeOne] = await seedSeries();
+		await seedProgress(episodeOne, { position: 300, updatedAt: new Date("2026-01-01T00:00:00Z") });
+		await createService().dismissContinueWatching("show-1", "profile-1");
+		expect(await pausedTitleIds()).toEqual(["show-1"]);
+
+		await createService().resetPlaybackProgress(episodeOne, "profile-1");
+
+		expect(await pausedTitleIds()).toEqual([]);
+	});
+
+	test("marking a paused series unwatched removes it from the paused list", async () => {
+		const [episodeOne, episodeTwo] = await seedSeries();
+		await seedProgress(episodeOne, { position: 300, updatedAt: new Date("2026-01-01T00:00:00Z") });
+		await createService().dismissContinueWatching("show-1", "profile-1");
+		expect(await pausedTitleIds()).toEqual(["show-1"]);
+
+		await createService().setWatchStateBulk({ mediaFileIds: [episodeOne, episodeTwo], watched: false }, "profile-1");
+
+		expect(await pausedTitleIds()).toEqual([]);
+	});
+});
+
 describe("playback progress service: smart play batch", () => {
 	/** One client acquisition per statement in this read-only path: the batch plus the preference read. */
 	async function withCountedClientCalls<T>(work: () => Promise<T>): Promise<{ result: T; calls: number }> {
