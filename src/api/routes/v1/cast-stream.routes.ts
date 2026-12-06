@@ -4,6 +4,7 @@ import { BinaryResponseSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/c
 import { idParams } from "@/api/schemas/route-params.schema";
 import { serveSessionPlaylist, serveSessionSegment } from "@/api/utils/session-stream.utils";
 import { resolveCastStream } from "@/modules/streaming/cast/cast-url.service";
+import { assertSegmentAccess } from "@/modules/streaming/sessions/session-access.guard";
 import { assertActiveStreamAccess } from "@/modules/streaming/sessions/stream-access.guard";
 
 const CastStreamParams = idParams("sessionId", "link");
@@ -34,7 +35,8 @@ export const castStreamRoutes = new Elysia({ prefix: "/playback-sessions", tags:
 	.get(
 		"/:sessionId/cast/:link/segments/:segment",
 		async ({ params, request, set }) => {
-			resolveCastStream(params.sessionId, params.link);
+			const { claims, session } = resolveCastStream(params.sessionId, params.link);
+			await assertSegmentAccess(session, params.sessionId, claims.userId);
 
 			return await serveSessionSegment(params.sessionId, params.segment, request, set);
 		},

@@ -35,7 +35,7 @@ import { classifyNetwork } from "@/modules/streaming/decisions/quality-profile.r
 import { diagnosticsService } from "@/modules/streaming/diagnostics/diagnostics.service";
 import { listMinePlaybackSessions } from "@/modules/streaming/runtime/streaming.runtime";
 import { seekService } from "@/modules/streaming/seeking/seek.service";
-import { assertSessionAccess, assertSessionOwnershipById } from "@/modules/streaming/sessions/session-access.guard";
+import { assertSegmentAccess, assertSessionAccess, assertSessionOwnershipById } from "@/modules/streaming/sessions/session-access.guard";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { mediaService } from "@/services/media/media-files/media-files.service";
@@ -171,8 +171,9 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 	)
 	.get(
 		"/:sessionId/segments/:segment",
-		async ({ params, request, set, profile }) => {
-			assertSessionOwnershipById(params.sessionId, profile?.id);
+		async ({ params, request, set, profile, user }) => {
+			const session = assertSessionOwnershipById(params.sessionId, profile?.id);
+			await assertSegmentAccess(session, params.sessionId, user?.id);
 
 			return await serveSessionSegment(params.sessionId, params.segment, request, set);
 		},
