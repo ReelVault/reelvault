@@ -2,6 +2,7 @@ import { librariesRepository } from "@/repositories/libraries.repository";
 import { DomainError } from "@/utils/domain.errors";
 import { statWithTimeout } from "@/utils/file.utils";
 import { LANGUAGE_TAG_PATTERN } from "@/utils/language.utils";
+import { LIBRARY_ICON_MAX_LENGTH, LUCIDE_ICON_PATTERN } from "./library-icon.utils";
 
 /** The path of every active library folder: the roots a plugin analysis may read its inputs from. */
 export async function activeLibraryRootPaths(): Promise<string[]> {
@@ -39,4 +40,19 @@ export function normalizeMetadataLanguage(value: string | null | undefined): str
 	}
 
 	return trimmed;
+}
+
+/**
+ * Server-owned check for a client's `icon`: `null` resets to the type's default
+ * icon, a `lucide:` name must match the built-in pattern, and `undefined` keeps
+ * the stored value. An `upload:` value is set only by the icon upload route.
+ */
+export function normalizeLibraryIcon(value: string | null | undefined): string | null | undefined {
+	if (value === undefined || value === null) return value;
+
+	if (value.length > LIBRARY_ICON_MAX_LENGTH || !LUCIDE_ICON_PATTERN.test(value)) {
+		throw new DomainError("validation", "icon must be a built-in lucide icon such as 'lucide:film'", { code: "library.invalid_icon" });
+	}
+
+	return value;
 }

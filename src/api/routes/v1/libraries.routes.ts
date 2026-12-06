@@ -17,16 +17,24 @@ import {
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
-import { cached } from "@/api/middleware/response-cache.middleware";
-import { commonModel, FieldsSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { cacheControlFor, cached } from "@/api/middleware/response-cache.middleware";
+import { BinaryNotModifiedSchema, commonModel, FieldsSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { LibraryScanProgressWithCountersResponseSchema } from "@/api/schemas/library-scan.schema";
 import { LibraryIdParams, LibraryPathParams } from "@/api/schemas/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
+import { binaryFileResponse } from "@/api/utils/binary-response.utils";
+import { headersFromRecord } from "@/api/utils/http-response.utils";
 import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
 import { sidecarAssetsService } from "@/modules/metadata-sidecars/sidecar-assets.service";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { librariesService } from "@/services/libraries/libraries.service";
+import { LIBRARY_ICON_MAX_BYTES } from "@/services/libraries/library-icon.utils";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
+
+// The icon is a user-supplied file: no script, and no content from outside the response.
+const LIBRARY_ICON_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+// The icon has no version of its own in the URL, so a client reloads it on every view and a 304 answers when the ETag still matches.
+const LIBRARY_ICON_CACHE_CONTROL = cacheControlFor({ maxAge: 0, private: true });
 
 export const librariesRoutes = new Elysia({
 	prefix: "/libraries",
@@ -200,6 +208,62 @@ export const librariesRoutes = new Elysia({
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
 			detail: {
 				description: "Remove the library image; clients fall back to the library name's initials.",
+			},
+		},
+	)
+	.put(
+		"/:libraryId/icon",
+		async ({ params, body, user, request }) =>
+			await librariesService.uploadIcon(params.libraryId, body.file, actorContext({ user, request })),
+		{
+			adminOnly: true,
+			rateLimit: routeLimit("library-icon-upload", 30),
+			params: LibraryIdParams,
+			body: t.Object({
+				// The byte cap is also enforced in the service, which checks the real type of the bytes.
+				file: t.File({ maxSize: LIBRARY_ICON_MAX_BYTES }),
+			}),
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: t.Object({ icon: t.String() }) },
+			detail: {
+				description:
+					"Upload a PNG, WebP, JPEG or SVG icon for the library, up to 256 KB, replacing its previous uploaded icon. The reply carries the stored `icon` value.",
+			},
+		},
+	)
+	.get(
+		"/:libraryId/icon",
+		async ({ params, headers, set }) => {
+			const icon = await librariesService.getIcon(params.libraryId);
+
+			const responseHeaders = headersFromRecord(set.headers);
+			responseHeaders.set("Content-Security-Policy", LIBRARY_ICON_CSP);
+			responseHeaders.set("X-Content-Type-Options", "nosniff");
+
+			return binaryFileResponse(icon.file, icon.contentType, LIBRARY_ICON_CACHE_CONTROL, headers["if-none-match"], {
+				headers: responseHeaders,
+				ifModifiedSince: headers["if-modified-since"],
+				lastModifiedMs: icon.file.lastModified,
+			});
+		},
+		{
+			params: LibraryIdParams,
+			query: t.Object({ v: t.Optional(t.String({ maxLength: 64 })) }),
+			response: { ...BinaryNotModifiedSchema, ...ROUTE_ERRORS.NOT_FOUND },
+			detail: {
+				description:
+					"The uploaded icon of the library, with its content type. Any signed-in user who can see the library may read it. `v` is the icon value, so a replaced icon is not served from cache. 404 when the library has no uploaded icon.",
+			},
+		},
+	)
+	.delete(
+		"/:libraryId/icon",
+		async ({ params, user, request }) => await librariesService.removeIcon(params.libraryId, actorContext({ user, request })),
+		{
+			adminOnly: true,
+			params: LibraryIdParams,
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
+			detail: {
+				description: "Remove the uploaded icon; the library falls back to the default icon of its type.",
 			},
 		},
 	)

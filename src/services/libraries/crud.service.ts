@@ -7,6 +7,7 @@ import type {
 	PaginationQuery,
 	SelectFields,
 } from "@reelvault/sdk/common";
+import type { LibraryCreationCandidate } from "@reelvault/sdk/plugin";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { metadataProviderSettingsService } from "@/plugins/capabilities/metadata-provider-settings.service";
 import { librariesRepository } from "@/repositories/libraries.repository";
@@ -20,13 +21,17 @@ import { clearDefaultFacetCache } from "@/services/catalog/metadata/records/face
 import { invalidateIngestLibrary } from "@/services/libraries/ingest-library.cache";
 import { librariesLog } from "@/services/libraries/libraries.logger";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
+import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { checkFileExistence } from "@/utils/file.utils";
 import type { LocalCreateLibrary, LocalLibraryFilters, LocalLibraryWithRelations, LocalUpdateLibrary } from "@/utils/library.types";
 import { mapConcurrent } from "@/utils/promise.utils";
 import { invalidateResponseBodiesForPathPrefixes } from "@/utils/response-body.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
-import { LIBRARY_WRITE_PATH_PREFIXES, normalizeMetadataLanguage } from "./shared.utils";
+import { deleteLibraryIconFiles } from "./icon.service";
+import { isUploadedIcon } from "./library-icon.utils";
+import { LIBRARY_WRITE_PATH_PREFIXES, normalizeLibraryIcon, normalizeMetadataLanguage } from "./shared.utils";
 
 /** A library write changes the library facet counts and the cached catalog lists. */
 function invalidateLibraryCaches(): void {
@@ -128,25 +133,59 @@ async function forgetLibraryCaches(libraryId: string): Promise<void> {
 	invalidateLibraryLanguageCache(libraryId);
 }
 
+/**
+ * Applies what a `beforeLibraryCreate` plugin hook returned. The hook may rename the library and
+ * change its paths, but not its type. Each path must be a non-empty string, as client input must be;
+ * a path the hook keeps keeps the options the client sent for it, and a path the hook adds has none.
+ */
+function applyLibraryCreationCandidate(body: LocalCreateLibrary, candidate: LibraryCreationCandidate): LocalCreateLibrary {
+	if (candidate.type !== body.type || candidate.name.length === 0 || candidate.paths.some((path) => path.length === 0)) {
+		throw new DomainError("validation", "beforeLibraryCreate returned an invalid library candidate", {
+			code: "plugin.library_candidate_invalid",
+		});
+	}
+
+	const optionsByPath = new Map(body.paths.map((item) => [item.path, item] as const));
+	const paths: CreateLibraryPath[] = candidate.paths.map((path) => optionsByPath.get(path) ?? { path });
+
+	return { ...body, name: candidate.name, paths };
+}
+
 export async function createLibrary<F extends string>(
 	body: LocalCreateLibrary,
 	query?: FieldsQuery<F>,
 	context?: AdminAuditContext,
 ): Promise<SelectFields<LocalLibraryWithRelations, F>> {
 	return await runSafely(librariesLog, "create", async () => {
-		await assertPathsExist(body.paths);
+		const metadataLanguage = normalizeMetadataLanguage(body.metadataLanguage);
+		const icon = normalizeLibraryIcon(body.icon);
+
+		// Runs before the library is created and outside any transaction, so a slow hook holds no lock.
+		const candidate = await pluginHookBus.run(PLUGIN_HOOK_NAMES.libraryCreate, {
+			name: body.name,
+			type: body.type,
+			paths: body.paths.map((item) => item.path),
+		});
+		const hooked = applyLibraryCreationCandidate(body, candidate);
+
+		await assertPathsExist(hooked.paths);
 		// Direct probe (not findPage) — the count cache would hide a library
 		// created seconds ago and the duplicate would slip through as 200.
-		if (await librariesRepository.hasNameConflict(body.name, body.type)) {
-			throw new DomainError("conflict", `A ${body.type} library named "${body.name}" already exists`, { code: "library.name_conflict" });
+		if (await librariesRepository.hasNameConflict(hooked.name, hooked.type)) {
+			throw new DomainError("conflict", `A ${hooked.type} library named "${hooked.name}" already exists`, {
+				code: "library.name_conflict",
+			});
 		}
 
-		const metadataLanguage = normalizeMetadataLanguage(body.metadataLanguage);
-		const library = await librariesRepository.createAndRead(metadataLanguage === undefined ? body : { ...body, metadataLanguage }, query);
+		const withLanguage = metadataLanguage === undefined ? hooked : { ...hooked, metadataLanguage };
+		const input = icon === undefined ? withLanguage : { ...withLanguage, icon };
+		const library = await librariesRepository.createAndRead(input, query);
 		if (!library) {
 			// Lost a race against a concurrent create with the same (name, type)
 			// — the pre-check above only catches non-concurrent duplicates.
-			throw new DomainError("conflict", `A ${body.type} library named "${body.name}" already exists`, { code: "library.name_conflict" });
+			throw new DomainError("conflict", `A ${hooked.type} library named "${hooked.name}" already exists`, {
+				code: "library.name_conflict",
+			});
 		}
 
 		if (body.providerPriorities) library.providerPriorities = await writeProviderPriorities(library.id, body.providerPriorities);
@@ -164,6 +203,8 @@ export async function createLibrary<F extends string>(
 
 		invalidateLibraryCaches();
 		await libraryWatcherService.syncWatchers();
+		// The library row is committed by now, so a plugin reading it sees the new library.
+		pluginEventBus.publish("library.created", { libraryId: library.id });
 
 		return library;
 	});
@@ -197,13 +238,13 @@ export async function updateLibrary<F extends string>(
 		}
 
 		const metadataLanguage = normalizeMetadataLanguage(body.metadataLanguage);
-		const result = await librariesRepository.updateAndRead(
-			libraryId,
-			metadataLanguage === undefined ? body : { ...body, metadataLanguage },
-			query,
-		);
+		const icon = normalizeLibraryIcon(body.icon);
+		const withLanguage = metadataLanguage === undefined ? body : { ...body, metadataLanguage };
+		const result = await librariesRepository.updateAndRead(libraryId, icon === undefined ? withLanguage : { ...withLanguage, icon }, query);
 		assertFound(result, "Library", libraryId);
 		await forgetLibraryCaches(libraryId);
+		// An uploaded icon the library no longer uses (replaced by a built-in one, or reset) is removed from disk.
+		if (isUploadedIcon(before.icon) && result.icon !== before.icon) await deleteLibraryIconFiles(libraryId);
 
 		if (body.providerPriorities) result.providerPriorities = await writeProviderPriorities(libraryId, body.providerPriorities);
 
@@ -248,6 +289,8 @@ export async function deleteLibrary(libraryId: string, context?: AdminAuditConte
 			context,
 			logger: librariesLog.logger,
 		});
+		await deleteLibraryIconFiles(libraryId);
+		pluginEventBus.publish("library.deleted", { libraryId });
 
 		return { success: true };
 	});

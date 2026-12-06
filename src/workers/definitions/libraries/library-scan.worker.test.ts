@@ -54,6 +54,7 @@ function createHarness(options?: {
 		name: "Movies",
 		type: "movies",
 		imageId: null,
+		icon: null,
 		metadataStorageMode: "database",
 		sidecarFlavor: "reelvault",
 		metadataLanguage: null,

@@ -20,6 +20,7 @@ function createMockLibrary(overrides: Partial<LocalLibraryWithRelations> = {}): 
 		name: "Movies",
 		type: "movies",
 		imageId: null,
+		icon: null,
 		metadataStorageMode: "database",
 		sidecarFlavor: "reelvault",
 		metadataLanguage: null,

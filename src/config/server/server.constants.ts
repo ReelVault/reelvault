@@ -57,6 +57,7 @@ export const serverConstants = {
 		cache: join(env.ROOT_DIR, "cache"),
 		images: join(env.ROOT_DIR, "images"),
 		libraries: join(env.ROOT_DIR, "libraries"),
+		libraryIcons: join(env.ROOT_DIR, "library-icons"),
 		pluginBlobs: join(env.ROOT_DIR, "plugin-blobs"),
 		plugins: join(env.ROOT_DIR, "plugins"),
 		subtitles: join(env.ROOT_DIR, "subtitles"),

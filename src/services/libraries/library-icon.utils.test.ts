@@ -1,0 +1,57 @@
+import { describe, expect, test } from "bun:test";
+import { PNG_ICON, SAFE_SVG_ICON, SCRIPT_SVG_ICON } from "../../../tests/helpers/library-icon.fixture";
+import { describeLibraryIcon, LIBRARY_ICON_MAX_BYTES } from "./library-icon.utils";
+
+describe("describeLibraryIcon", () => {
+	test("identifies a PNG by its signature and stores it as image/png", () => {
+		expect(describeLibraryIcon(PNG_ICON)).toEqual({ extension: "png", contentType: "image/png" });
+	});
+
+	test("accepts a file of exactly 256 KB and refuses one byte more", () => {
+		const padded = (size: number) => Buffer.concat([PNG_ICON, Buffer.alloc(size - PNG_ICON.byteLength)]);
+
+		expect(describeLibraryIcon(padded(LIBRARY_ICON_MAX_BYTES)).extension).toBe("png");
+		expect(() => describeLibraryIcon(padded(LIBRARY_ICON_MAX_BYTES + 1))).toThrow(
+			expect.objectContaining({ category: "validation", code: "library.icon_too_large" }),
+		);
+	});
+
+	test("refuses a GIF, a raster format the icon allowlist does not name", () => {
+		const gif = Buffer.from("GIF89a\u0001\u0000\u0001\u0000", "latin1");
+
+		expect(() => describeLibraryIcon(gif)).toThrow(expect.objectContaining({ category: "validation", code: "library.icon_unsupported" }));
+	});
+
+	test("accepts a plain SVG document and stores it as image/svg+xml", () => {
+		expect(describeLibraryIcon(SAFE_SVG_ICON)).toEqual({ extension: "svg", contentType: "image/svg+xml" });
+	});
+
+	test("refuses an SVG that carries script or active content", () => {
+		const unsafe = [
+			SCRIPT_SVG_ICON.toString("utf8"),
+			'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>',
+			'<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:alert(1)"><rect/></a></svg>',
+			'<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div/></foreignObject></svg>',
+		].map((markup) => Buffer.from(markup, "utf8"));
+
+		for (const source of unsafe) {
+			expect(() => describeLibraryIcon(source)).toThrow(
+				expect.objectContaining({ category: "validation", code: "library.icon_svg_unsafe" }),
+			);
+		}
+	});
+
+	test("refuses an SVG that declares a DOCTYPE, because entity expansion is not allowed", () => {
+		const source = Buffer.from('<!DOCTYPE svg [<!ENTITY x "y">]><svg xmlns="http://www.w3.org/2000/svg"/>', "utf8");
+
+		expect(() => describeLibraryIcon(source)).toThrow(expect.objectContaining({ category: "validation", code: "library.icon_svg_unsafe" }));
+	});
+
+	test("refuses text whose root is not an svg element", () => {
+		const source = Buffer.from("<html><body>not an icon</body></html>", "utf8");
+
+		expect(() => describeLibraryIcon(source)).toThrow(
+			expect.objectContaining({ category: "validation", code: "library.icon_unsupported" }),
+		);
+	});
+});

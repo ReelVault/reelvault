@@ -1,18 +1,51 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { rejectPluginHook } from "@reelvault/sdk/plugin";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { resolveLibraryLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
+import { pluginHookBus } from "@/system/extensions/plugin.hooks";
+import { PNG_ICON } from "../../../tests/helpers/library-icon.fixture";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
-import { insertLibraries, insertLibraryPaths } from "../../../tests/helpers/rows.fixture";
+import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
+import { insertLibraries, insertLibraryPaths, selectLibraries } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { deleteLibrary, getLibraryById, updateLibrary } from "./crud.service";
+import { waitFor } from "../../../tests/helpers/wait.helper";
+import { createLibrary, deleteLibrary, getLibraryById, updateLibrary } from "./crud.service";
+import { uploadLibraryIcon } from "./icon.service";
+import { libraryIconPath } from "./library-icon.utils";
+import { libraryWatcherService } from "./watching/library-watcher.service";
 
 const db = useTestDatabase();
+
+// Hooks and event subscriptions are process-wide: each test removes what it registered.
+const unregisters: Array<() => void> = [];
+const tempRoots: string[] = [];
+const stubs: MethodStub[] = [];
+
+// Creating or deleting a library starts or stops its filesystem watchers; these tests use temporary roots
+// that are removed after each test, so the watchers are stubbed out.
+beforeEach(() => {
+	stubs.push(stubMethod(libraryWatcherService, "syncWatchers", () => Promise.resolve()));
+});
+
+afterEach(async () => {
+	for (const stub of stubs.splice(0).toReversed()) stub.restore();
+	for (const unregister of unregisters.splice(0)) unregister();
+	for (const root of tempRoots.splice(0)) await rm(root, { recursive: true, force: true });
+});
+
+async function makeRoot(): Promise<string> {
+	const root = await mkdtemp(join(tmpdir(), "rv-library-root-"));
+	tempRoots.push(root);
+
+	return root;
+}
 
 describe("deleteLibrary", () => {
 	test("drops the deleted library's metadata-language override from the cache", async () => {
@@ -105,5 +138,151 @@ describe("updateLibrary paths", () => {
 		await expect(updateLibrary(library.id, { paths: [{ path: "/nonexistent/reelvault-new-root" }] })).rejects.toMatchObject({
 			code: "library.path_not_found",
 		});
+	});
+});
+
+describe("library icon", () => {
+	test("creates a library with a built-in icon and returns it", async () => {
+		const root = await makeRoot();
+
+		const created = await createLibrary({ name: "Films", type: "movies", paths: [{ path: root }], icon: "lucide:film" });
+
+		expect(created.icon).toBe("lucide:film");
+	});
+
+	test("refuses a client-set upload icon and a built-in icon past 64 characters, and accepts one of exactly 64", async () => {
+		const root = await makeRoot();
+		const base = { type: "movies" as const, paths: [{ path: root }] };
+
+		await expect(createLibrary({ ...base, name: "Upload", icon: "upload:2026-01-01T00:00:00.000Z" })).rejects.toMatchObject({
+			category: "validation",
+			code: "library.invalid_icon",
+		});
+		await expect(createLibrary({ ...base, name: "Long", icon: `lucide:${"a".repeat(58)}` })).rejects.toMatchObject({
+			category: "validation",
+			code: "library.invalid_icon",
+		});
+		const exact = await createLibrary({ ...base, name: "Exact", icon: `lucide:${"a".repeat(57)}` });
+		expect(exact.icon).toBe(`lucide:${"a".repeat(57)}`);
+	});
+
+	test("updates a library's icon and resets it to the type's default with null", async () => {
+		const [library] = await insertLibraries(db.client(), { name: "Shows", type: "tv_shows" });
+		if (!library) throw new Error("Expected the library insert to return a row");
+
+		const updated = await updateLibrary(library.id, { icon: "lucide:tv" });
+		expect(updated.icon).toBe("lucide:tv");
+
+		const reset = await updateLibrary(library.id, { icon: null });
+		expect(reset.icon).toBeNull();
+	});
+
+	test("replacing an uploaded icon with a built-in one removes the uploaded file", async () => {
+		const [library] = await insertLibraries(db.client(), { name: "Uploaded", type: "movies" });
+		if (!library) throw new Error("Expected the library insert to return a row");
+		await uploadLibraryIcon(library.id, new File([PNG_ICON], "icon.png", { type: "image/png" }));
+		expect(existsSync(libraryIconPath(library.id, "png"))).toBe(true);
+
+		await updateLibrary(library.id, { icon: "lucide:film" });
+
+		expect(existsSync(libraryIconPath(library.id, "png"))).toBe(false);
+	});
+});
+
+describe("beforeLibraryCreate hook", () => {
+	test("applies a renamed library and drops the path the hook removes, keeping the client's options on the path it keeps", async () => {
+		const kept = await makeRoot();
+		const removed = await makeRoot();
+		unregisters.push(
+			pluginHookBus.register("rename-plugin", "beforeLibraryCreate", ({ candidate }) => ({
+				...candidate,
+				name: "Renamed by plugin",
+				paths: candidate.paths.slice(0, 1),
+			})),
+		);
+
+		const created = await createLibrary({
+			name: "Movies",
+			type: "movies",
+			paths: [
+				{ path: kept, metadataStorageMode: "sidecar" },
+				{ path: removed, metadataStorageMode: "database_and_sidecar" },
+			],
+		});
+
+		expect(created.name).toBe("Renamed by plugin");
+		expect(created.paths).toHaveLength(1);
+		expect(created.paths).toMatchObject([{ path: kept, metadataStorageMode: "sidecar" }]);
+	});
+
+	test("refuses a hook that changes the library type and creates nothing", async () => {
+		const root = await makeRoot();
+		unregisters.push(pluginHookBus.register("type-plugin", "beforeLibraryCreate", ({ candidate }) => ({ ...candidate, type: "tv_shows" })));
+
+		await expect(createLibrary({ name: "Typed", type: "movies", paths: [{ path: root }] })).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.library_candidate_invalid",
+		});
+
+		expect((await selectLibraries(db.client())).map((row) => row.name)).not.toContain("Typed");
+	});
+
+	test("a plugin rejection stops the creation with plugin.hook_rejected naming the hook and the plugin", async () => {
+		const root = await makeRoot();
+		unregisters.push(pluginHookBus.register("closed-plugin", "beforeLibraryCreate", () => rejectPluginHook("Libraries are closed")));
+
+		await expect(createLibrary({ name: "Closed", type: "movies", paths: [{ path: root }] })).rejects.toMatchObject({
+			category: "forbidden",
+			code: "plugin.hook_rejected",
+			params: { hook: "beforeLibraryCreate", plugin: "closed-plugin" },
+		});
+
+		expect((await selectLibraries(db.client())).map((row) => row.name)).not.toContain("Closed");
+	});
+});
+
+describe("library events", () => {
+	test("publishes library.created with the new library's id once the library is stored", async () => {
+		const root = await makeRoot();
+		const received: Array<{ libraryId: string }> = [];
+		unregisters.push(
+			pluginEventBus.on("events-recorder", "library.created", (payload) => {
+				received.push({ libraryId: payload.libraryId });
+			}),
+		);
+
+		const created = await createLibrary({ name: "Announced", type: "movies", paths: [{ path: root }] });
+
+		await waitFor(() => received.length === 1);
+		expect(received).toEqual([{ libraryId: created.id }]);
+	});
+
+	test("publishes library.deleted with the removed library's id", async () => {
+		const [library] = await insertLibraries(db.client(), { name: "Removed", type: "movies" });
+		if (!library) throw new Error("Expected the library insert to return a row");
+		const received: Array<{ libraryId: string }> = [];
+		unregisters.push(
+			pluginEventBus.on("events-recorder", "library.deleted", (payload) => {
+				received.push({ libraryId: payload.libraryId });
+			}),
+		);
+
+		await deleteLibrary(library.id);
+
+		await waitFor(() => received.length === 1);
+		expect(received).toEqual([{ libraryId: library.id }]);
+	});
+});
+
+describe("deleteLibrary icon", () => {
+	test("deleting a library removes its uploaded icon file", async () => {
+		const [library] = await insertLibraries(db.client(), { name: "Gone", type: "movies" });
+		if (!library) throw new Error("Expected the library insert to return a row");
+		await uploadLibraryIcon(library.id, new File([PNG_ICON], "icon.png", { type: "image/png" }));
+		expect(existsSync(libraryIconPath(library.id, "png"))).toBe(true);
+
+		await deleteLibrary(library.id);
+
+		expect(existsSync(libraryIconPath(library.id, "png"))).toBe(false);
 	});
 });

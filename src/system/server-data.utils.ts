@@ -51,6 +51,7 @@ export async function ensureDataDirectories(): Promise<void> {
 		join(serverConfig.paths.images, "others"),
 		join(serverConfig.paths.images, ".cache"),
 		serverConfig.paths.imageTmp,
+		serverConfig.paths.libraryIcons,
 		serverConfig.paths.plugins,
 		serverConfig.paths.downloads,
 		serverConfig.paths.transcodes,

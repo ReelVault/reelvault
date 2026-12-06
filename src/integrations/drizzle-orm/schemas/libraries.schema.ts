@@ -22,6 +22,8 @@ export const libraries = sqliteTable(
 		sortOrder: integer("sort_order").notNull().default(0),
 		// Optional image shown in navigation and library lists; any aspect ratio.
 		imageId: nullableTableRef("image_id", () => images.id, { onDelete: "set null" }),
+		// `lucide:<name>` for a built-in icon, `upload:<iso-timestamp>` for an uploaded file, NULL = the type's default icon.
+		icon: text("icon"),
 		metadataStorageMode: text("metadata_storage_mode", { enum: metadataStorageModes }).notNull().default("database"),
 		sidecarFlavor: text("sidecar_flavor", { enum: ["reelvault", "kodi"] })
 			.notNull()

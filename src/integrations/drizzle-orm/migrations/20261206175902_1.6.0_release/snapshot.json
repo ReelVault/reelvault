@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "a25d5584-9bf1-4f3b-a6fa-a6cc3ae87cbe",
+	"id": "ef99ff29-dcc9-4da0-afd5-70603cbcf66a",
 	"prevIds": ["7fa4c415-a297-4d17-bebc-2b698f997ce0"],
 	"ddl": [
 		{
@@ -1999,6 +1999,16 @@
 			"default": null,
 			"generated": null,
 			"name": "image_id",
+			"entityType": "columns",
+			"table": "libraries"
+		},
+		{
+			"type": "text",
+			"notNull": false,
+			"autoincrement": false,
+			"default": null,
+			"generated": null,
+			"name": "icon",
 			"entityType": "columns",
 			"table": "libraries"
 		},

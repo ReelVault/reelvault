@@ -1,5 +1,6 @@
 import { createLibrary, deleteLibrary, getAllLibraries, getLibraryById, reorderLibraries, updateLibrary } from "./crud.service";
 import { getLibraryHealth } from "./health.service";
+import { getLibraryIcon, removeLibraryIcon, uploadLibraryIcon } from "./icon.service";
 import { removeLibraryImage, uploadLibraryImage } from "./image.service";
 import { cancelLibraryScans, getScanProgress, scanAllLibraries, scanLibrary, scanLibraryPath } from "./scans/scans.service";
 
@@ -13,6 +14,9 @@ export const librariesService = {
 	delete: deleteLibrary,
 	uploadImage: uploadLibraryImage,
 	removeImage: removeLibraryImage,
+	uploadIcon: uploadLibraryIcon,
+	removeIcon: removeLibraryIcon,
+	getIcon: getLibraryIcon,
 	scan: scanLibrary,
 	scanAll: scanAllLibraries,
 	cancelScans: cancelLibraryScans,
