@@ -130,6 +130,13 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # Refuses the release when package.json, the API contract or the SDK pin disagree with
+      # the version. Runs before the build; it never rewrites a version.
+      - name: Check version alignment
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: bun scripts/check-release-alignment.ts "$VERSION"
+
       - name: Build release archives
         env:
           VERSION: ${{ steps.version.outputs.version }}
