@@ -3,6 +3,7 @@ import { getEventListeners } from "node:events";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { file, write } from "bun";
+import { checkPropertyAsync, custom } from "../../tests/helpers/property.helper";
 import { createSemaphore, mapConcurrent, raceWithAbort, waitForFile } from "./promise.utils";
 
 describe("mapConcurrent", () => {
@@ -28,6 +29,36 @@ describe("mapConcurrent", () => {
 			category: "internal",
 			code: "concurrency.invalid",
 		});
+	});
+
+	it("maps every item once, in order, at exactly the allowed concurrency", async () => {
+		await checkPropertyAsync(
+			custom((random) => ({
+				items: Array.from({ length: Math.floor(random() * 40) }, (_, index) => index),
+				concurrency: 1 + Math.floor(random() * 8),
+			})),
+			async ({ items, concurrency }) => {
+				let active = 0;
+				let maxActive = 0;
+				const callsPerIndex = new Map<number, number>();
+
+				const result = await mapConcurrent(items, concurrency, async (item, index) => {
+					expect(items[index]).toBe(item);
+					callsPerIndex.set(index, (callsPerIndex.get(index) ?? 0) + 1);
+					active++;
+					maxActive = Math.max(maxActive, active);
+					await Promise.resolve();
+					active--;
+
+					return item * 2;
+				});
+
+				expect(maxActive).toBe(Math.min(concurrency, items.length));
+				expect(result).toEqual(items.map((item) => item * 2));
+				expect(callsPerIndex.size).toBe(items.length);
+				for (const calls of callsPerIndex.values()) expect(calls).toBe(1);
+			},
+		);
 	});
 });
 

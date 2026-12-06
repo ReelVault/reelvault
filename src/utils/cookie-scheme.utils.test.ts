@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { checkProperty, custom } from "../../tests/helpers/property.helper";
 import { adaptRequestCookies, adaptSetCookie, resolveSecureRequest } from "./cookie-scheme.utils";
 
 const LAN_HTTP = "http://192.168.1.20:3030/v1/me";
@@ -131,5 +132,56 @@ describe("adaptSetCookie", () => {
 		const setCookie = "__Secure-better-auth.session_token=tok-1; Path=/; HttpOnly; Secure";
 
 		expect(adaptSetCookie(setCookie, { internalSecure: true, requestSecure: true })).toBe(setCookie);
+	});
+});
+
+describe("resolveSecureRequest properties", () => {
+	const HOP = ["https", "http", "HTTPS", " http ", "hTTpS", "", "wss"];
+
+	test("a forwarded scheme counts only from its last hop", () => {
+		checkProperty(
+			custom((random) => ({
+				hops: Array.from({ length: 1 + Math.floor(random() * 4) }, () => HOP[Math.floor(random() * HOP.length)] ?? "http"),
+			})),
+			({ hops }) => {
+				const last = hops.at(-1)?.trim().toLowerCase();
+
+				expect(
+					resolveSecureRequest({
+						appSecure: undefined,
+						url: "http://rv.lan/v1/me",
+						forwardedProto: hops.join(","),
+						trustedProxyCount: 1,
+					}),
+				).toBe(last === "https");
+			},
+		);
+	});
+
+	test("no forwarded scheme is trusted without a trusted proxy", () => {
+		checkProperty(
+			custom((random) =>
+				Array.from({ length: Math.floor(random() * 4) }, () => HOP[Math.floor(random() * HOP.length)] ?? "http").join(","),
+			),
+			(forwardedProto) => {
+				expect(resolveSecureRequest({ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto, trustedProxyCount: 0 })).toBe(
+					false,
+				);
+			},
+		);
+	});
+
+	test("an explicit APP_SECURE wins over the URL and every forwarded hop", () => {
+		checkProperty(
+			custom((random) => ({
+				appSecure: random() < 0.5 ? ("true" as const) : ("false" as const),
+				url: random() < 0.5 ? "http://rv.lan/x" : "https://rv.lan/x",
+				forwardedProto: random() < 0.5 ? "https" : "http",
+				trustedProxyCount: Math.floor(random() * 3),
+			})),
+			(input) => {
+				expect(resolveSecureRequest(input)).toBe(input.appSecure === "true");
+			},
+		);
 	});
 });

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { checkProperty, custom, stringOf } from "../../../tests/helpers/property.helper";
 import { seededRandom } from "../../../tests/helpers/random.helper";
 import { bigramDice, writeBigramCodes } from "./bigram.utils";
 import { boundedLevenshtein, fuzzyTitleDistance, fuzzyTitleDistancePrepared, prepareFuzzyQuery } from "./fuzzy.matcher";
@@ -427,4 +428,101 @@ test("keeps the first candidate when two pre-scored candidates tie exactly", () 
 	const best = pickBestMatchFromScored([tie("First"), tie("Second")], 0.45);
 
 	expect(best?.item.title).toBe("First");
+});
+
+/** Plain full-matrix Levenshtein, the value the banded implementation must reproduce. */
+function referenceLevenshtein(source: string, target: string): number {
+	let previous = Array.from({ length: target.length + 1 }, (_, index) => index);
+	for (let sourceIndex = 1; sourceIndex <= source.length; sourceIndex++) {
+		const current = [sourceIndex];
+		for (let targetIndex = 1; targetIndex <= target.length; targetIndex++) {
+			current[targetIndex] = Math.min(
+				(previous[targetIndex] ?? 0) + 1,
+				(current[targetIndex - 1] ?? 0) + 1,
+				(previous[targetIndex - 1] ?? 0) + (source.charCodeAt(sourceIndex - 1) === target.charCodeAt(targetIndex - 1) ? 0 : 1),
+			);
+		}
+		previous = current;
+	}
+
+	return previous[target.length] ?? 0;
+}
+
+test("boundedLevenshtein is the exact distance when within the cap and null beyond it", () => {
+	const text = stringOf("abcde ", { maxLength: 9 });
+	checkProperty(
+		custom((random) => ({
+			source: text.generate(random),
+			target: text.generate(random),
+			maxDistance: Math.floor(random() * 6),
+		})),
+		({ source, target, maxDistance }) => {
+			const exact = referenceLevenshtein(source, target);
+			const expected = exact <= maxDistance ? exact : null;
+
+			expect(boundedLevenshtein(source, target, maxDistance)).toBe(expected);
+			expect(boundedLevenshtein(target, source, maxDistance)).toBe(expected);
+		},
+		{ runs: 500, seed: 0x4c45564e },
+	);
+});
+
+const SEARCH_RELEVANCE_WORDS = ["dom", "domino", "matrix", "żółć", "spider man", "2", "the"];
+const SEARCH_RELEVANCE_TEXT = stringOf("abdom xyzżółć2-", { maxLength: 12 });
+const PREFIX_GLOB_PATTERN = /^[\p{L}\p{N} ]*\*$/u;
+
+describe("search relevance properties", () => {
+	test("an exact normalized title is the best tier and nothing else shares it", () => {
+		checkProperty(
+			custom((random) => {
+				const needle = SEARCH_RELEVANCE_WORDS[Math.floor(random() * SEARCH_RELEVANCE_WORDS.length)] ?? "dom";
+				const other = SEARCH_RELEVANCE_TEXT.generate(random);
+
+				return { needle, other };
+			}),
+			({ needle, other }) => {
+				expect(titleSearchRelevancePrepared(prepareSearchNeedle(needle), needle)).toBe(0);
+				if (normalizeSearchText(other) !== needle)
+					expect(titleSearchRelevancePrepared(prepareSearchNeedle(needle), other)).toBeGreaterThan(0);
+			},
+			{ runs: 300, seed: 0x52454c45 },
+		);
+	});
+
+	test("a title starting with the term never ranks worse than one containing it later", () => {
+		checkProperty(
+			custom((random) => {
+				const needle = SEARCH_RELEVANCE_WORDS[Math.floor(random() * SEARCH_RELEVANCE_WORDS.length)] ?? "dom";
+				const suffix = SEARCH_RELEVANCE_TEXT.generate(random);
+				const prefix = SEARCH_RELEVANCE_TEXT.generate(random);
+
+				return { needle, starts: `${needle} ${suffix}`, contains: `${prefix} ${needle} ${suffix}` };
+			}),
+			({ needle, starts, contains }) => {
+				const prepared = prepareSearchNeedle(needle);
+				const startsRank = titleSearchRelevancePrepared(prepared, starts);
+				const containsRank = titleSearchRelevancePrepared(prepared, contains);
+
+				expect(startsRank).toBeLessThanOrEqual(containsRank);
+			},
+			{ runs: 300, seed: 0x50524546 },
+		);
+	});
+
+	test("every generated GLOB pattern is one trailing-star prefix with no other metacharacter", () => {
+		checkProperty(
+			custom(
+				(random) =>
+					`${SEARCH_RELEVANCE_WORDS[Math.floor(random() * SEARCH_RELEVANCE_WORDS.length)] ?? "dom"}${SEARCH_RELEVANCE_TEXT.generate(random)}`,
+			),
+			(term) => {
+				const patterns = titlePrefixPatterns(term);
+				const normalized = normalizeSearchText(term);
+
+				expect(patterns).toContain(`${normalized}*`);
+				for (const pattern of patterns) expect(pattern).toMatch(PREFIX_GLOB_PATTERN);
+			},
+			{ runs: 300, seed: 0x474c4f42 },
+		);
+	});
 });

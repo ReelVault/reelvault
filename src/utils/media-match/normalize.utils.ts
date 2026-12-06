@@ -54,7 +54,11 @@ export function normalizeForFuzzy(value: string): string {
 	const cached = normalizeFuzzyCache.get(value);
 	if (cached !== null) return cached;
 
-	const normalized = stripDiacritics(foldNonDecomposingLetters(value).toLowerCase());
+	// Strip first, fold second: a precomposed letter can decompose into a stroke
+	// letter plus a mark (`ǿ` → `ø` + acute), and the stroke letter is only
+	// foldable once the mark is gone. Folding first left `ø`, so the result was
+	// not a canonical form and a second pass changed it.
+	const normalized = foldNonDecomposingLetters(stripDiacritics(value.toLowerCase()));
 	normalizeFuzzyCache.set(value, normalized);
 
 	return normalized;

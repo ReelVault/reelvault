@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { checkProperty, custom } from "../../../tests/helpers/property.helper";
 import { seededRandom } from "../../../tests/helpers/random.helper";
 import { detectSubtitleText, detectUploadedSubtitleFormat } from "./subtitle-upload.utils";
 
@@ -101,5 +102,46 @@ describe("subtitle byte detection property", () => {
 		expect(detectSubtitleText("<html><body>00:00:01,000 --> 00:00:02,000</body></html>")).toBeNull();
 		expect(detectSubtitleText('<svg xmlns="http://www.w3.org/2000/svg"><text>WEBVTT</text></svg>')).toBeNull();
 		expect(detectSubtitleText("\u0089PNG\r\n\u001a\n\u0000\u0000\u0000\rIHDRWEBVTT")).toBeNull();
+	});
+});
+
+describe("subtitle detection invariants", () => {
+	const VALID = [
+		{ format: "srt", text: "1\n00:00:01,000 --> 00:00:02,000\nHello\n" },
+		{ format: "vtt", text: "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n" },
+		{ format: "ass", text: "[Script Info]\n[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,Hi\n" },
+	] as const;
+
+	it("a markup document or a NUL byte hides an otherwise valid subtitle", () => {
+		checkProperty(
+			custom((random) => {
+				const valid = VALID[Math.floor(random() * VALID.length)] ?? VALID[0];
+				const markup = ["<html><body>", "<svg>", ' <?xml version="1.0"?>', "\n\t<"][Math.floor(random() * 4)] ?? "<html>";
+
+				return { ...valid, markup };
+			}),
+			({ format, text, markup }) => {
+				expect(detectSubtitleText(text)).toBe(format);
+				expect(detectSubtitleText(`${markup}${text}</html>`)).toBeNull();
+
+				const half = Math.floor(text.length / 2);
+				expect(detectSubtitleText(`${text.slice(0, half)}\0${text.slice(half)}`)).toBeNull();
+			},
+		);
+	});
+
+	it("an upload is accepted only when its extension names the detected format", () => {
+		checkProperty(
+			custom((random) => {
+				const valid = VALID[Math.floor(random() * VALID.length)] ?? VALID[0];
+				const extension = ["srt", "SRT", "vtt", "ass", "txt", ""][Math.floor(random() * 6)] ?? "";
+
+				return { ...valid, fileName: extension ? `movie.${extension}` : "movie" };
+			}),
+			({ format, text, fileName }) => {
+				const extension = fileName.split(".").pop()?.toLowerCase() ?? "";
+				expect(detectUploadedSubtitleFormat(fileName, text)).toBe(extension === format ? format : null);
+			},
+		);
 	});
 });

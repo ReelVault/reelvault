@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Writable } from "node:stream";
 import { removeTree } from "@/utils/directory.utils";
 import { readFile } from "@/utils/file.utils";
+import { checkPropertyAsync, custom } from "../../tests/helpers/property.helper";
 import { formatAccessLine, logAccessRecord } from "./logger.utils";
 import { CoalescingStream } from "./logging/coalescing.stream";
 import { DailyRotatingStream } from "./logging/daily-rotating.stream";
@@ -54,6 +55,39 @@ describe("DailyRotatingStream", () => {
 
 		expect(await readFile(join(directory, "2026-08-01", "reelvault.log"), "utf8")).toBe("stale\n");
 		expect(await readFile(activePath, "utf8")).toBe("fresh\n");
+	});
+
+	it("keeps every chunk of a burst exactly, in order, whatever its content", async () => {
+		const CHUNK_CHARACTERS = ["a", "b", " ", "\n", "\t", "é", "ż", "ó", "ł", "ć", "😀", '"', "\\", "{", "}", "[", "]"];
+
+		await checkPropertyAsync(
+			custom((random) => {
+				// The leading block is larger than the file stream's buffer, so the
+				// writes behind it queue and go through _writev, not one _write each.
+				const chunks = [`${"x".repeat(256 * 1024 + Math.floor(random() * 512 * 1024))}\n`];
+				for (let line = 0; line < 1 + Math.floor(random() * 3000); line++) {
+					const length = 1 + Math.floor(random() * 12);
+					let chunk = "";
+					for (let index = 0; index < length; index++) chunk += CHUNK_CHARACTERS[Math.floor(random() * CHUNK_CHARACTERS.length)] ?? "";
+					chunks.push(`${chunk}\n`);
+				}
+
+				return chunks;
+			}),
+			async (chunks) => {
+				const directory = await mkdtemp(join(tmpdir(), "reelvault-log-"));
+				temporaryDirectories.push(directory);
+				const activePath = join(directory, "reelvault.log");
+				const stream = new DailyRotatingStream(activePath, () => "2030-01-01");
+
+				for (const chunk of chunks) stream.write(chunk);
+				stream.end();
+				await once(stream, "finish");
+
+				expect(await readFile(activePath, "utf8")).toBe(chunks.join(""));
+			},
+			{ runs: 5, seed: 0x4c4f4742 },
+		);
 	});
 
 	it("keeps the order of a burst written faster than the file drains", async () => {

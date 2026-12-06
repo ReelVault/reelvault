@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { checkProperty, custom } from "../../tests/helpers/property.helper";
 import {
 	CLIENT_IP_HEADER,
 	getStampedClientIp,
@@ -128,4 +129,36 @@ describe("same network", () => {
 	])("compares %s and %s as same network: %p", (first, second, expected) => {
 		expect(isSameNetwork(first, second)).toBe(expected);
 	});
+});
+
+test("the IPv6 rate-limit key is exactly the /64 prefix of the address", () => {
+	const HEXTETS = ["0", "1", "10", "abcd", "db8", "ffff", "2001", "fe80"];
+	const hextet = (random: () => number) => HEXTETS[Math.floor(random() * HEXTETS.length)] ?? "0";
+	const suffix = (random: () => number) => Array.from({ length: 4 }, () => hextet(random)).join(":");
+
+	checkProperty(
+		custom((random) => {
+			const prefix = Array.from({ length: 4 }, () => hextet(random));
+			const other = [...prefix];
+			const changed = Math.floor(random() * 4);
+			other[changed] = hextet(random);
+			if (other[changed] === prefix[changed]) other[changed] = prefix[changed] === "0" ? "1" : "0";
+
+			return {
+				samePrefixA: `${prefix.join(":")}:${suffix(random)}`,
+				samePrefixB: `${prefix.join(":")}:${suffix(random)}`,
+				otherPrefix: `${other.join(":")}:${suffix(random)}`,
+				expectedKey: `${prefix.join(":")}::/64`,
+			};
+		}),
+		({ samePrefixA, samePrefixB, otherPrefix, expectedKey }) => {
+			expect(toRateLimitKey(samePrefixA)).toBe(expectedKey);
+			expect(toRateLimitKey(samePrefixB)).toBe(expectedKey);
+			expect(toRateLimitKey(otherPrefix)).not.toBe(expectedKey);
+			expect(isSameNetwork(samePrefixA, samePrefixB)).toBe(true);
+			expect(isSameNetwork(samePrefixA, otherPrefix)).toBe(false);
+			expect(isSameNetwork(otherPrefix, samePrefixA)).toBe(false);
+		},
+		{ runs: 300, seed: 0x49503634 },
+	);
 });

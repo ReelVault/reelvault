@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 import { invalidateProfileResponseBodies, invalidateResponseBodies } from "@/utils/response-body.cache";
+import { checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
 import { withEtagResponse } from "./etag.utils";
 
 const etagPattern = /^"[0-9a-f]+"$/;
@@ -222,4 +223,54 @@ describe("withEtagResponse body cache", () => {
 		// Not cached: the second call had to run the loader again.
 		expect(run).toBe(2);
 	});
+});
+
+test("a cached aggregation body is never served to a request with another credential", async () => {
+	const CREDENTIALS = ["cookie", "authorization", "apiKey"] as const;
+
+	await checkPropertyAsync(
+		custom((random) => {
+			const value = () => ["", "alpha", "beta", "gamma"][Math.floor(random() * 4)] ?? "";
+			const base = { cookie: value(), authorization: value(), apiKey: value(), profile: `profile-${Math.floor(random() * 3)}` };
+			const changed = CREDENTIALS[Math.floor(random() * CREDENTIALS.length)] ?? "cookie";
+			let replacement = value();
+			if (replacement === base[changed]) replacement = `${replacement}-other`;
+
+			return { first: base, second: { ...base, [changed]: replacement } };
+		}),
+		async ({ first, second }) => {
+			const call = async (credentials: typeof first, payload: string) => {
+				let loads = 0;
+				const request = new Request("http://localhost/v1/cached", {
+					headers: {
+						cookie: credentials.cookie,
+						authorization: credentials.authorization,
+						"x-api-key": credentials.apiKey,
+						"x-profile-id": credentials.profile,
+					},
+				});
+				const response = await withEtagResponse(
+					request,
+					setHeaders(),
+					() => {
+						loads++;
+						return Promise.resolve({ payload });
+					},
+					{ profileId: credentials.profile },
+				);
+
+				return { body: await response.text(), loads };
+			};
+
+			invalidateResponseBodies();
+			const firstRun = await call(first, "first-payload");
+			const secondRun = await call(second, "second-payload");
+			const repeatFirst = await call(first, "ignored-payload");
+
+			expect(firstRun).toEqual({ body: '{"payload":"first-payload"}', loads: 1 });
+			expect(secondRun).toEqual({ body: '{"payload":"second-payload"}', loads: 1 });
+			expect(repeatFirst).toEqual({ body: '{"payload":"first-payload"}', loads: 0 });
+		},
+		{ runs: 100, seed: 0x45544147 },
+	);
 });

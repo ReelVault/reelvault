@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { checkProperty, custom } from "../../tests/helpers/property.helper";
 import { seededRandom } from "../../tests/helpers/random.helper";
 import { chunk, groupBy, toMap, unique } from "./array.utils";
 
@@ -158,4 +159,31 @@ describe("chunk property over generated arrays", () => {
 			expect(parts.every((part) => part.length > 0 && part.length <= size)).toBe(true);
 		}
 	});
+});
+
+it("chunking never loses or reorders an item and only the last chunk may be short", () => {
+	checkProperty(
+		custom((random) => ({
+			items: Array.from({ length: Math.floor(random() * 50) }, (_, index) => index),
+			size: 1 + Math.floor(random() * 10),
+		})),
+		({ items, size }) => {
+			const chunks = chunk(items, size);
+
+			expect(chunks.flat()).toEqual(items);
+			for (const [index, part] of chunks.entries()) {
+				if (index < chunks.length - 1) expect(part.length).toBe(size);
+				else expect(part.length).toBeGreaterThan(0);
+				expect(part.length).toBeLessThanOrEqual(size);
+			}
+			expect(chunks.length).toBe(Math.ceil(items.length / size));
+		},
+		{ runs: 200, seed: 0x4348554e },
+	);
+});
+
+it("a non-positive or fractional chunk size is refused instead of hanging", () => {
+	expect(() => chunk([1, 2], 0)).toThrow(RangeError);
+	expect(() => chunk([1, 2], -1)).toThrow(RangeError);
+	expect(() => chunk([1, 2], 1.5)).toThrow(RangeError);
 });

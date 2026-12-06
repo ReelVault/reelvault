@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
 import { realtimeService } from "./realtime.service";
 import { type ProtocolSocket, wsProtocol } from "./ws-protocol.service";
 
@@ -128,4 +129,44 @@ describe("wsProtocol playback commands", () => {
 			expect.objectContaining({ type: "playback_command_error", sessionId: "missing-session", error: "not_found", requestId: "req-1" }),
 		]);
 	});
+});
+
+test("a read-only key is refused every valid playback command, while a normal connection still looks the session up", async () => {
+	await checkPropertyAsync(
+		custom((random) => {
+			const types = ["play", "pause", "seek", "stop", "setVolume"] as const;
+			const type = types[Math.floor(random() * types.length)] ?? "stop";
+			const command: Record<string, unknown> = { type };
+			if (type === "seek") {
+				command.position = Math.floor(random() * 1000);
+				if (random() < 0.5) command.relative = Math.floor(random() * 20) - 10;
+			}
+			if (type === "setVolume") command.volume = random();
+			const requestId = random() < 0.5 ? `req-${Math.floor(random() * 100)}` : undefined;
+
+			return { command, requestId };
+		}),
+		async ({ command, requestId }) => {
+			const frame = JSON.stringify({
+				type: "playback_command",
+				sessionId: "missing-session",
+				command,
+				...(requestId === undefined ? {} : { requestId }),
+			});
+
+			const readOnly = connect(undefined, false, true);
+			await wsProtocol.onMessage(readOnly.socket, frame, "user-1");
+			const readOnlyFrames = readOnly.sent.map((message) => JSON.parse(message) as Record<string, unknown>);
+			expect(readOnlyFrames).toHaveLength(1);
+			expect(readOnlyFrames[0]).toMatchObject({ type: "playback_command_error", sessionId: "missing-session", error: "forbidden" });
+			expect(readOnlyFrames[0]?.requestId).toBe(requestId);
+
+			const normal = connect();
+			await wsProtocol.onMessage(normal.socket, frame, "user-1");
+			const normalFrames = normal.sent.map((message) => JSON.parse(message) as Record<string, unknown>);
+			expect(normalFrames).toHaveLength(1);
+			expect(normalFrames[0]).toMatchObject({ type: "playback_command_error", sessionId: "missing-session", error: "not_found" });
+		},
+		{ runs: 100, seed: 0x57535052 },
+	);
 });

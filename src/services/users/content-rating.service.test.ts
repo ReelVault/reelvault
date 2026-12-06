@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { buildContentRatingPolicyFilter } from "@/repositories/metadata-filters.utils";
 import { clearPolicyState } from "../../../tests/helpers/kids-policy.fixture";
+import { checkProperty, checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
 import { insertMetadata, insertProfilePolicies, insertProfiles, insertUsers } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import {
@@ -46,6 +47,48 @@ describe("rating allow-list", () => {
 		expect(isRatingAllowed(null, withUnrated)).toBe(true);
 		expect(isRatingAllowed("", withUnrated)).toBe(true);
 		expect(isRatingAllowed("R", withUnrated)).toBe(false);
+	});
+
+	test("the decision is exactly: unrestricted, blank with unrated included, or a trimmed member", () => {
+		const RATINGS: Array<string | null | undefined> = [
+			null,
+			undefined,
+			"",
+			" ",
+			"\t",
+			"G",
+			" g ",
+			" PG ",
+			" R ",
+			"PG",
+			"pg",
+			"PG-13",
+			"R",
+			"TV-MA",
+			"18",
+			"FSK 12",
+			"fsk 12",
+			"ż",
+		];
+		const LISTED = ["G", "PG", "pg", "PG-13", "R", "TV-MA", "18", "FSK 12", "fsk 12"];
+
+		checkProperty(
+			custom((random) => ({
+				rating: RATINGS[Math.floor(random() * RATINGS.length)],
+				allowedRatings:
+					random() < 0.2
+						? null
+						: new Set(Array.from({ length: Math.floor(random() * 5) }, () => LISTED[Math.floor(random() * LISTED.length)] ?? "G")),
+				includeUnrated: random() < 0.5,
+			})),
+			({ rating, allowedRatings, includeUnrated }) => {
+				const value = typeof rating === "string" ? rating.trim() : "";
+				let expected = true;
+				if (allowedRatings !== null) expected = value.length === 0 ? includeUnrated : allowedRatings.has(value);
+
+				expect(isRatingAllowed(rating, { allowedRatings, includeUnrated })).toBe(expected);
+			},
+		);
 	});
 
 	test("a policy without a list admits rated, unknown and unrated titles", () => {
@@ -186,4 +229,64 @@ describe("write ceiling", () => {
 
 		await expect(assertTitleAllowedForProfile("profile-adult", "title-r")).resolves.toBeUndefined();
 	});
+});
+
+test("the SQL predicate and the in-memory decision agree over random stored ratings and policies", async () => {
+	const RATINGS: Array<string | null> = [
+		null,
+		"",
+		" ",
+		"\t",
+		"\n",
+		"\u00a0",
+		"\u3000",
+		"\u200b",
+		"G",
+		" g ",
+		" PG ",
+		"PG",
+		"pg",
+		"PG-13",
+		"R",
+		"TV-MA",
+		"18",
+		"ż",
+	];
+	const LISTED = ["G", "PG", "pg", "PG-13", "R", "TV-MA", "18"];
+	let runIndex = 0;
+
+	await checkPropertyAsync(
+		custom((random) => ({
+			rows: Array.from({ length: 8 }, () => RATINGS[Math.floor(random() * RATINGS.length)]),
+			allowed: Array.from({ length: 1 + Math.floor(random() * 4) }, () => LISTED[Math.floor(random() * LISTED.length)] ?? "G"),
+			includeUnrated: random() < 0.5,
+		})),
+		async ({ rows, allowed, includeUnrated }) => {
+			runIndex += 1;
+			const ids = rows.map((_, index) => `run-${runIndex}-${index}`);
+			await client().delete(schema.metadata);
+			await insertMetadata(
+				client(),
+				ids.map((id, index) => ({
+					id,
+					stableKey: id,
+					title: id,
+					type: "movie" as const,
+					releaseDate: "2020-01-01",
+					contentRating: rows[index],
+				})),
+			);
+			const policy = { allowedRatings: new Set(allowed), includeUnrated };
+
+			const sqlRows = await client()
+				.select({ id: schema.metadata.id })
+				.from(schema.metadata)
+				.where(buildContentRatingPolicyFilter({ allowedRatings: allowed, includeUnrated }))
+				.orderBy(schema.metadata.id);
+			const expected = ids.filter((_, index) => isRatingAllowed(rows[index], policy)).toSorted();
+
+			expect(sqlRows.map((row) => row.id)).toEqual(expected);
+		},
+		{ runs: 100, seed: 0x50415249 },
+	);
 });

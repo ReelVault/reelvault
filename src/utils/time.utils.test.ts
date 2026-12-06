@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { parseColonSeparatedSeconds, parseDateRangeBound } from "./time.utils";
+import { checkProperty, custom } from "../../tests/helpers/property.helper";
+import { parseColonSeparatedSeconds, parseDateRangeBound, utcDayBounds } from "./time.utils";
 
 describe("parseDateRangeBound", () => {
 	test("expands date-only bounds to the whole UTC day", () => {
@@ -29,4 +30,46 @@ describe("parseColonSeparatedSeconds", () => {
 		expect(parseColonSeparatedSeconds("")).toBeNaN();
 		expect(parseColonSeparatedSeconds("01:invalid:00")).toBeNaN();
 	});
+});
+
+test("a date-only bound covers exactly its whole UTC day", () => {
+	const DAY_MS = 86_400_000;
+
+	checkProperty(
+		custom((random) => Math.floor(random() * 4_000_000_000_000)),
+		(epochMs) => {
+			const day = new Date(epochMs).toISOString().slice(0, 10);
+			const dayStart = Date.parse(`${day}T00:00:00.000Z`);
+			const from = parseDateRangeBound(day, "from").getTime();
+			const to = parseDateRangeBound(day, "to").getTime();
+
+			expect(from).toBe(dayStart);
+			expect(to).toBe(dayStart + DAY_MS - 1);
+
+			const instant = dayStart + (epochMs % DAY_MS);
+			expect(instant).toBeGreaterThanOrEqual(from);
+			expect(instant).toBeLessThanOrEqual(to);
+		},
+	);
+});
+
+test("UTC day bounds contain the timestamp and agree with the date-only range bounds", () => {
+	const DAY_MS = 86_400_000;
+
+	checkProperty(
+		custom((random) => Math.floor(random() * 2_000_000_000_000)),
+		(epochMs) => {
+			const date = new Date(epochMs);
+			const { start, end } = utcDayBounds(date);
+			const day = date.toISOString().slice(0, 10);
+			const dayStart = Date.parse(`${day}T00:00:00.000Z`);
+
+			expect(start.getTime()).toBeLessThanOrEqual(epochMs);
+			expect(epochMs).toBeLessThan(end.getTime());
+			expect(end.getTime() - start.getTime()).toBe(DAY_MS);
+			expect(start.toISOString().slice(0, 10)).toBe(day);
+			expect(start.getTime()).toBe(dayStart);
+			expect(end.getTime() - 1).toBe(dayStart + DAY_MS - 1);
+		},
+	);
 });

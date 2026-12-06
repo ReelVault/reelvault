@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import { expect, setSystemTime, test } from "bun:test";
+import { checkProperty, checkPropertyAsync, custom } from "../../tests/helpers/property.helper";
 import { MemoryCache } from "./memory.cache";
 import { PromiseTimeoutError } from "./promise.utils";
 
@@ -343,4 +344,398 @@ test("a load that exceeds its deadline is evicted so the next caller can retry",
 
 	expect(value).toBe(7);
 	expect(calls).toBe(2);
+});
+
+// ─── Model-based properties ──────────────────────────────────────────────────
+// The unit tests above pin individual rules; these check that every rule still
+// holds together after an arbitrary sequence of operations, against a plain
+// reference implementation of the documented LRU + weight + TTL semantics.
+
+type CacheOperation =
+	| { kind: "set"; key: string; value: number }
+	| { kind: "get"; key: string }
+	| { kind: "has"; key: string }
+	| { kind: "delete"; key: string }
+	| { kind: "mget"; keys: string[] }
+	| { kind: "clear" };
+
+class ReferenceCache {
+	readonly order: string[] = [];
+	readonly values = new Map<string, number>();
+	totalWeight = 0;
+	evictions = 0;
+	hits = 0;
+	misses = 0;
+
+	private readonly maxSize: number;
+	private readonly maxWeight: number;
+
+	constructor(maxSize: number, maxWeight: number) {
+		this.maxSize = maxSize;
+		this.maxWeight = maxWeight;
+	}
+
+	size(): number {
+		return this.order.length;
+	}
+
+	entries(): Array<[string, number]> {
+		return this.order.flatMap((key) => {
+			const value = this.values.get(key);
+
+			return value === undefined ? [] : [[key, value] as [string, number]];
+		});
+	}
+
+	set(key: string, value: number): void {
+		this.remove(key);
+		if (this.maxSize !== -1 && this.order.length >= this.maxSize) this.evictOldest();
+		this.values.set(key, value);
+		this.order.push(key);
+		this.totalWeight += value;
+
+		while (this.maxWeight !== -1 && this.totalWeight > this.maxWeight) {
+			const oldest = this.order[0];
+			if (oldest === undefined || oldest === key) return;
+			this.evictOldest();
+		}
+	}
+
+	get(key: string): number | null {
+		const value = this.values.get(key);
+		if (value === undefined) {
+			this.misses++;
+
+			return null;
+		}
+
+		this.hits++;
+		this.touch(key);
+
+		return value;
+	}
+
+	has(key: string): boolean {
+		return this.values.has(key);
+	}
+
+	delete(key: string): boolean {
+		return this.remove(key);
+	}
+
+	mget(keys: readonly string[]): Map<string, number> {
+		const result = new Map<string, number>();
+		for (const key of keys) {
+			const value = this.get(key);
+			if (value !== null) result.set(key, value);
+		}
+
+		return result;
+	}
+
+	clear(): void {
+		this.order.length = 0;
+		this.values.clear();
+		this.totalWeight = 0;
+	}
+
+	private touch(key: string): void {
+		const index = this.order.indexOf(key);
+		if (index === -1) return;
+		this.order.splice(index, 1);
+		this.order.push(key);
+	}
+
+	private remove(key: string): boolean {
+		const value = this.values.get(key);
+		if (value === undefined) return false;
+
+		const index = this.order.indexOf(key);
+		if (index !== -1) this.order.splice(index, 1);
+		this.values.delete(key);
+		this.totalWeight -= value;
+
+		return true;
+	}
+
+	private evictOldest(): void {
+		const key = this.order.shift();
+		if (key === undefined) return;
+
+		const value = this.values.get(key);
+		if (value !== undefined) this.totalWeight -= value;
+		this.values.delete(key);
+		this.evictions++;
+	}
+}
+
+function randomKey(random: () => number): string {
+	return `k${Math.floor(random() * 5)}`;
+}
+
+test("matches the reference LRU + weight model over random operation sequences", () => {
+	checkProperty(
+		custom((random) => ({
+			maxSize: random() < 0.2 ? -1 : 1 + Math.floor(random() * 4),
+			maxWeight: random() < 0.2 ? -1 : Math.floor(random() * 20),
+			operations: Array.from({ length: 1 + Math.floor(random() * 40) }, (): CacheOperation => {
+				const pick = Math.floor(random() * 6);
+				if (pick === 0) return { kind: "set", key: randomKey(random), value: Math.floor(random() * 11) };
+				if (pick === 1) return { kind: "get", key: randomKey(random) };
+				if (pick === 2) return { kind: "has", key: randomKey(random) };
+				if (pick === 3) return { kind: "delete", key: randomKey(random) };
+				if (pick === 4) return { kind: "mget", keys: Array.from({ length: Math.floor(random() * 4) }, () => randomKey(random)) };
+
+				return { kind: "clear" };
+			}),
+		})),
+		({ maxSize, maxWeight, operations }) => {
+			const cache = new MemoryCache<number, string>({ ttlMs: -1, maxSize, maxWeight, weigh: (value) => value });
+			const model = new ReferenceCache(maxSize, maxWeight);
+
+			for (const operation of operations) {
+				switch (operation.kind) {
+					case "set":
+						cache.set(operation.key, operation.value);
+						model.set(operation.key, operation.value);
+						break;
+					case "get":
+						expect(cache.get(operation.key)).toBe(model.get(operation.key));
+						break;
+					case "has":
+						expect(cache.has(operation.key)).toBe(model.has(operation.key));
+						break;
+					case "delete":
+						expect(cache.delete(operation.key)).toBe(model.delete(operation.key));
+						break;
+					case "mget":
+						expect([...cache.mget(operation.keys)]).toEqual([...model.mget(operation.keys)]);
+						break;
+					case "clear":
+						cache.clear();
+						model.clear();
+						break;
+					default:
+						throw new Error(`Unhandled operation: ${JSON.stringify(operation)}`);
+				}
+
+				expect(cache.keys()).toEqual(model.order);
+				expect(cache.entries()).toEqual(model.entries());
+				expect(cache.stats()).toMatchObject({
+					entries: model.size(),
+					hits: model.hits,
+					misses: model.misses,
+					evictions: model.evictions,
+				});
+			}
+		},
+		{ runs: 200, seed: 0x43414348 },
+	);
+});
+
+type TimedOperation =
+	| { kind: "set"; key: string; expiresIn: number }
+	| { kind: "get"; key: string }
+	| { kind: "has"; key: string }
+	| { kind: "delete"; key: string }
+	| { kind: "advance"; ms: number };
+
+class ReferenceTimedCache {
+	readonly order: string[] = [];
+	readonly expiresAt = new Map<string, number>();
+	evictions = 0;
+
+	private readonly maxSize: number;
+
+	constructor(maxSize: number) {
+		this.maxSize = maxSize;
+	}
+
+	set(key: string, expiresAt: number, now: number): void {
+		this.remove(key);
+		if (this.maxSize !== -1 && this.order.length >= this.maxSize) this.evictOldest(now);
+		this.expiresAt.set(key, expiresAt);
+		this.order.push(key);
+	}
+
+	get(key: string, now: number): number | null {
+		const expiresAt = this.expiresAt.get(key);
+		if (expiresAt === undefined) return null;
+		if (now > expiresAt) {
+			this.remove(key);
+			this.evictions++;
+
+			return null;
+		}
+
+		const index = this.order.indexOf(key);
+		this.order.splice(index, 1);
+		this.order.push(key);
+
+		return expiresAt;
+	}
+
+	has(key: string, now: number): boolean {
+		const expiresAt = this.expiresAt.get(key);
+		if (expiresAt === undefined) return false;
+		if (now > expiresAt) {
+			this.remove(key);
+			this.evictions++;
+
+			return false;
+		}
+
+		return true;
+	}
+
+	delete(key: string): boolean {
+		return this.remove(key);
+	}
+
+	entries(): Array<[string, number]> {
+		return this.order.flatMap((key) => {
+			const expiresAt = this.expiresAt.get(key);
+
+			return expiresAt === undefined ? [] : [[key, expiresAt] as [string, number]];
+		});
+	}
+
+	private remove(key: string): boolean {
+		if (!this.expiresAt.delete(key)) return false;
+
+		const index = this.order.indexOf(key);
+		if (index !== -1) this.order.splice(index, 1);
+
+		return true;
+	}
+
+	private evictOldest(now: number): void {
+		const key = this.order[0];
+		if (key === undefined) return;
+
+		const expiresAt = this.expiresAt.get(key);
+		if (expiresAt !== undefined && now > expiresAt) {
+			this.remove(key);
+			this.evictions++;
+
+			return;
+		}
+
+		this.remove(key);
+		this.evictions++;
+	}
+}
+
+test("matches the reference TTL model with an absolute per-value expiry", () => {
+	let now = 1_000_000;
+
+	try {
+		checkProperty(
+			custom((random) => ({
+				maxSize: random() < 0.2 ? -1 : 1 + Math.floor(random() * 3),
+				operations: Array.from({ length: 1 + Math.floor(random() * 40) }, (): TimedOperation => {
+					const pick = Math.floor(random() * 5);
+					if (pick === 0) return { kind: "set", key: randomKey(random), expiresIn: Math.floor(random() * 60) - 10 };
+					if (pick === 1) return { kind: "get", key: randomKey(random) };
+					if (pick === 2) return { kind: "has", key: randomKey(random) };
+					if (pick === 3) return { kind: "delete", key: randomKey(random) };
+
+					return { kind: "advance", ms: Math.floor(random() * 25) };
+				}),
+			})),
+			({ maxSize, operations }) => {
+				now = 1_000_000;
+				setSystemTime(new Date(now));
+
+				const cache = new MemoryCache<number, string>({
+					ttlMs: -1,
+					maxSize,
+					sweepIntervalMs: 0,
+					expiresAt: (value) => value,
+				});
+				const model = new ReferenceTimedCache(maxSize);
+
+				for (const operation of operations) {
+					switch (operation.kind) {
+						case "set": {
+							const expiresAt = now + operation.expiresIn;
+							cache.set(operation.key, expiresAt);
+							model.set(operation.key, expiresAt, now);
+							break;
+						}
+						case "get":
+							expect(cache.get(operation.key)).toBe(model.get(operation.key, now));
+							break;
+						case "has":
+							expect(cache.has(operation.key)).toBe(model.has(operation.key, now));
+							break;
+						case "delete":
+							expect(cache.delete(operation.key)).toBe(model.delete(operation.key));
+							break;
+						case "advance":
+							now += operation.ms;
+							setSystemTime(new Date(now));
+							break;
+						default:
+							throw new Error(`Unhandled operation: ${JSON.stringify(operation)}`);
+					}
+
+					expect(cache.keys()).toEqual(model.order);
+					expect(cache.entries()).toEqual(model.entries());
+					expect(cache.stats().evictions).toBe(model.evictions);
+				}
+			},
+			{ runs: 200, seed: 0x54544c50 },
+		);
+	} finally {
+		setSystemTime();
+	}
+});
+
+test("a cached null is a hit for get, mget, getOrSet and batch loads", async () => {
+	const KEYS = ["k0", "k1", "k2", "k3", "k4"];
+	const VALUES: Array<number | null> = [null, 0, 1, -1];
+
+	await checkPropertyAsync(
+		custom((random) => ({
+			entries: KEYS.filter(() => random() < 0.6).map((key) => [key, VALUES[Math.floor(random() * VALUES.length)] ?? null] as const),
+			query: KEYS.filter(() => random() < 0.6),
+		})),
+		async ({ entries, query }) => {
+			const stored = new Map(entries);
+			const seed = (): MemoryCache<number | null> => {
+				const cache = new MemoryCache<number | null>({ ttlMs: -1, maxSize: -1 });
+				for (const [key, value] of stored) cache.set(key, value);
+
+				return cache;
+			};
+
+			const cache = seed();
+			const result = cache.mget(query);
+			expect([...result.keys()]).toEqual(query.filter((key) => stored.has(key)));
+			for (const [key, value] of result) expect(value).toBe(stored.get(key) ?? null);
+
+			const loaded: string[] = [];
+			for (const key of query) {
+				const value = await cache.getOrSet(key, () => {
+					loaded.push(key);
+
+					return Promise.resolve(99);
+				});
+				expect(value).toBe(stored.has(key) ? (stored.get(key) ?? null) : 99);
+			}
+			expect(loaded).toEqual(query.filter((key) => !stored.has(key)));
+
+			const batchCache = seed();
+			let batchMissing: readonly string[] = [];
+			const batch = await batchCache.getOrSetMany(query, (missing) => {
+				batchMissing = missing;
+
+				return Promise.resolve(new Map(missing.map((key) => [key, 10] as const)));
+			});
+			expect(batchMissing).toEqual(query.filter((key) => !stored.has(key)));
+			for (const key of query) expect(batch.get(key)).toBe(stored.has(key) ? (stored.get(key) ?? null) : 10);
+		},
+		{ runs: 100, seed: 0x4e554c4c },
+	);
 });

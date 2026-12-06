@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { escapeRegex, matchesIfNoneMatch, parseAllowedOrigins, requestIdentityKey } from "./http.utils";
+import { checkProperty, custom } from "../../tests/helpers/property.helper";
+import { escapeRegex, getPathname, matchesIfNoneMatch, parseAllowedOrigins, requestIdentityKey } from "./http.utils";
 
 describe("requestIdentityKey", () => {
 	const url = "http://localhost/v1/items?page=2";
@@ -86,5 +87,44 @@ describe("http.utils", () => {
 			expect(matchesIfNoneMatch('W/"other"', 'W/"abc"')).toBe(false);
 			expect(matchesIfNoneMatch("*", 'W/"abc"')).toBe(true);
 		});
+	});
+});
+
+describe("getPathname", () => {
+	it("agrees with the URL parser on every canonical http URL", () => {
+		const segments = [
+			"a",
+			"b",
+			".",
+			"..",
+			"%2e",
+			"%2E%2E",
+			"",
+			" ",
+			"%20",
+			"%2f",
+			"%2F",
+			"\\",
+			".%2e",
+			"..;",
+			"x?y",
+			"\t",
+			"é",
+			"%zz",
+			"~",
+			"a.b",
+			"%25",
+		];
+		checkProperty(
+			custom((random) => {
+				const parts = Array.from({ length: Math.floor(random() * 5) }, () => segments[Math.floor(random() * segments.length)]);
+
+				return new URL(`http://example.com/${parts.join("/")}${random() < 0.3 ? "?q=1" : ""}`).href;
+			}),
+			(url) => {
+				expect(getPathname(url)).toBe(new URL(url).pathname);
+			},
+			{ runs: 500, seed: 0x50415448 },
+		);
 	});
 });

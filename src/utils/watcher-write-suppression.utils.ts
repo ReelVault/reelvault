@@ -28,11 +28,14 @@ function evictOldestIfFull(): void {
 export function suppressWatcherPath(path: string, ttlMs = SUPPRESS_TTL_MS): void {
 	const now = Date.now();
 	writesSincePrune++;
-	if (writesSincePrune >= 256 || suppressedUntil.size >= MAX_SUPPRESSED_PATHS) {
+	if (writesSincePrune >= 256) {
 		writesSincePrune = 0;
 		pruneExpired(now);
-		evictOldestIfFull();
 	}
+
+	// The bound is enforced on every write: a full prune per write would rescan
+	// the whole map once it is full, which is quadratic in a burst.
+	evictOldestIfFull();
 
 	suppressedUntil.set(resolve(path), now + ttlMs);
 }

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DAY } from "@/config/server/server.constants";
+import { checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
 import { insertSessions, insertUsers } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { authorizeRealtimeConnection } from "./realtime-connection.authorizer";
@@ -44,4 +45,49 @@ describe("authorizeRealtimeConnection", () => {
 
 		expect(await authorizeRealtimeConnection(socket)).toBe("ok");
 	});
+});
+
+test("the socket verdict is exactly: active ban revokes, else the session decides", async () => {
+	let runIndex = 0;
+
+	await checkPropertyAsync(
+		custom((random) => {
+			const factor = 1 + Math.floor(random() * 3);
+			let banOffset: number | undefined;
+			if (random() < 0.4) banOffset = undefined;
+			else banOffset = (random() < 0.5 ? -1 : 1) * factor * DAY;
+
+			return {
+				banned: random() < 0.5,
+				banOffset,
+				sessionOffset: (random() < 0.5 ? -1 : 1) * factor * DAY,
+			};
+		}),
+		async ({ banned, banOffset, sessionOffset }) => {
+			runIndex += 1;
+			const userId = `user-${runIndex}`;
+			const sessionId = `session-${runIndex}`;
+			await insertUsers(db.client(), {
+				id: userId,
+				name: "Ann",
+				email: `ann${runIndex}@example.com`,
+				emailVerified: true,
+				banned,
+				...(banOffset === undefined ? {} : { banExpires: new Date(Date.now() + banOffset) }),
+			});
+			await insertSessions(db.client(), {
+				id: sessionId,
+				userId,
+				token: `token-${runIndex}`,
+				expiresAt: new Date(Date.now() + sessionOffset),
+			});
+
+			const activeBan = banned && (banOffset === undefined || banOffset > 0);
+			let expected: "revoked" | "ok" | "reauthenticate" = sessionOffset > 0 ? "ok" : "reauthenticate";
+			if (activeBan) expected = "revoked";
+
+			expect(await authorizeRealtimeConnection({ userId, sessionId, apiKeyId: null })).toBe(expected);
+		},
+		{ runs: 30, seed: 0x534f434b },
+	);
 });

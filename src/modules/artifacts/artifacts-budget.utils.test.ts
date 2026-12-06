@@ -3,6 +3,7 @@ import { mkdtemp, rm, statfs } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { checkProperty, custom } from "../../../tests/helpers/property.helper";
 import {
 	artifactVolumeRoot,
 	assertCoreArtifactsBudget,
@@ -26,6 +27,34 @@ describe("computeAutoBudgetBytes", () => {
 		expect(computeAutoBudgetBytes(40 * GIBIBYTE)).toBe(5 * GIBIBYTE);
 		expect(computeAutoBudgetBytes(200 * GIBIBYTE)).toBe(10 * GIBIBYTE);
 		expect(computeAutoBudgetBytes(4096 * GIBIBYTE)).toBe(100 * GIBIBYTE);
+	});
+
+	test("follows the documented 5% clamp and never shrinks as the volume grows", () => {
+		const MIN_BUDGET = 5 * GIBIBYTE;
+		const MAX_BUDGET = 100 * GIBIBYTE;
+		const documented = (totalBytes: number) => Math.min(Math.max(Math.round(totalBytes * 0.05), MIN_BUDGET), MAX_BUDGET);
+		const volume = custom((random) => Math.floor(random() * 20_000) * GIBIBYTE);
+
+		checkProperty(
+			volume,
+			(totalBytes) => {
+				expect(computeAutoBudgetBytes(totalBytes)).toBe(documented(totalBytes));
+			},
+			{ runs: 300, seed: 0x42554447 },
+		);
+
+		checkProperty(
+			custom((random) => {
+				const lower = Math.floor(random() * 20_000) * GIBIBYTE;
+				return { lower, higher: lower + Math.floor(random() * 20_000) * GIBIBYTE };
+			}),
+			({ lower, higher }) => {
+				const lowerBudget = computeAutoBudgetBytes(lower);
+				const higherBudget = computeAutoBudgetBytes(higher);
+				expect(lowerBudget).toBeLessThanOrEqual(higherBudget);
+			},
+			{ runs: 300, seed: 0x4d4f4e4f },
+		);
 	});
 });
 

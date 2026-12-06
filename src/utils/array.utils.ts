@@ -7,9 +7,12 @@ export function hasEntry(entries: object | Record<string, unknown> | undefined |
 }
 
 /**
- * Splits an array into chunks of a given size.
+ * Splits an array into chunks of a given size. The size must be a positive
+ * integer: zero or a negative size would never advance the loop.
  */
 export function chunk<T>(array: readonly T[], size: number): T[][] {
+	if (!(Number.isInteger(size) && size > 0)) throw new RangeError(`Chunk size must be a positive integer, got ${size}`);
+
 	const chunks: T[][] = [];
 	for (let i = 0; i < array.length; i += size) {
 		chunks.push(array.slice(i, i + size));

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { checkProperty, custom } from "../../../tests/helpers/property.helper";
 import { recognitionService } from "./recognition.service";
 
 describe("recognition service", () => {
@@ -154,4 +155,28 @@ describe("recognition service: bare episode number", () => {
 		expect(result?.type).toBe("tv_show");
 		expect(result?.identity.title).toBe("Example Show");
 	});
+});
+
+test("a generic library-root folder never becomes an episode's show title", () => {
+	const GENERIC_FOLDERS = ["movies", "TV Shows", "tv", "shows", "series", "seriale", "downloads", "media", "Filmy"];
+	const WORDS = ["Example", "Show", "Dark", "City", "Love", "Night"];
+
+	checkProperty(
+		custom((random) => {
+			const title = Array.from({ length: 1 + Math.floor(random() * 3) }, () => WORDS[Math.floor(random() * WORDS.length)] ?? "Show").join(
+				" ",
+			);
+			const year = 1950 + Math.floor(random() * 70);
+			const episode = 1 + Math.floor(random() * 8);
+			const file = `${title.replaceAll(" ", ".")}.${year}.S01E0${episode}.mkv`;
+
+			return { folder: GENERIC_FOLDERS[Math.floor(random() * GENERIC_FOLDERS.length)] ?? "movies", title, year, episode, file };
+		}),
+		({ folder, title, year, episode, file }) => {
+			const recognized = recognitionService.recognize(`/mnt/storage/${folder}/${file}`);
+
+			expect(recognized?.identity).toMatchObject({ title, year, season: 1, episode });
+		},
+		{ runs: 300, seed: 0x47454e45 },
+	);
 });

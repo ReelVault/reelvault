@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { serverConfig } from "@/config/server/server.config";
+import { checkProperty, custom } from "../../tests/helpers/property.helper";
 import { InMemoryRateLimiter } from "./in-memory.limiter";
 
 /** Runs `body` with a small bucket cap so the capacity path is reachable; restores the shared config afterwards. */
@@ -100,4 +101,110 @@ test("a key pooled into the overflow bucket at capacity still reads as used, so 
 
 		expect(limiter.peek("late-comer", 10, 0)).toMatchObject({ count: 4, remaining: 6 });
 	});
+});
+
+interface ModelBucket {
+	startedAt: number;
+	count: number;
+	windowMs: number;
+}
+
+function modelConsume(
+	model: Map<string, ModelBucket>,
+	key: string,
+	max: number,
+	windowMs: number,
+	now: number,
+): { allowed: boolean; remaining: number; resetMs: number } {
+	const current = model.get(key);
+	if (!current || now - current.startedAt >= current.windowMs) {
+		model.set(key, { startedAt: now, count: 1, windowMs });
+
+		return { allowed: true, remaining: max - 1, resetMs: windowMs };
+	}
+
+	const resetMs = current.windowMs - (now - current.startedAt);
+	if (current.count >= max) return { allowed: false, remaining: 0, resetMs };
+
+	current.count += 1;
+
+	return { allowed: true, remaining: max - current.count, resetMs };
+}
+
+test("matches the reference token-bucket model over random consume, peek and reset sequences", () => {
+	type Operation =
+		| { kind: "consume"; key: string; max: number; windowMs: number }
+		| { kind: "peek"; key: string }
+		| { kind: "reset"; key: string }
+		| { kind: "advance"; ms: number };
+
+	checkProperty(
+		custom((random) => {
+			const key = () => `k${Math.floor(random() * 4)}`;
+
+			return {
+				operations: Array.from({ length: 1 + Math.floor(random() * 40) }, (): Operation => {
+					const pick = Math.floor(random() * 5);
+					if (pick === 0) return { kind: "advance", ms: Math.floor(random() * 50) };
+					if (pick === 1) return { kind: "peek", key: key() };
+					if (pick === 2) return { kind: "reset", key: key() };
+					if (pick === 3)
+						return { kind: "consume", key: key(), max: 1 + Math.floor(random() * 5), windowMs: 1 + Math.floor(random() * 100) };
+
+					return { kind: "consume", key: key(), max: 1 + Math.floor(random() * 5), windowMs: 1 + Math.floor(random() * 100) };
+				}),
+			};
+		}),
+		({ operations }) => {
+			const limiter = new InMemoryRateLimiter();
+			const model = new Map<string, ModelBucket>();
+			let now = 0;
+
+			for (const operation of operations) {
+				switch (operation.kind) {
+					case "advance":
+						now += operation.ms;
+						break;
+					case "reset":
+						limiter.reset(operation.key);
+						model.delete(operation.key);
+						break;
+					case "peek": {
+						const bucket = model.get(operation.key);
+						const live = bucket && now - bucket.startedAt < bucket.windowMs ? bucket : undefined;
+						const expected = live
+							? { count: live.count, remaining: Math.max(0, 10 - live.count), resetMs: live.windowMs - (now - live.startedAt) }
+							: undefined;
+						expect(limiter.peek(operation.key, 10, now)).toEqual(expected);
+						break;
+					}
+					case "consume": {
+						const actual = limiter.consume(operation.key, operation.max, operation.windowMs, now);
+						const expected = modelConsume(model, operation.key, operation.max, operation.windowMs, now);
+						expect(actual).toEqual(expected);
+						break;
+					}
+					default:
+						throw new Error(`Unhandled operation: ${JSON.stringify(operation)}`);
+				}
+			}
+		},
+		{ runs: 300, seed: 0x4c494d49 },
+	);
+});
+
+test("a reset gives the key a fresh full budget", () => {
+	checkProperty(
+		custom((random) => ({ max: 1 + Math.floor(random() * 5), hits: Math.floor(random() * 10) })),
+		({ max, hits }) => {
+			const limiter = new InMemoryRateLimiter();
+			for (let hit = 0; hit < hits; hit++) limiter.consume("profile-unlock", max, 60_000, 0);
+
+			limiter.reset("profile-unlock");
+
+			expect(limiter.peek("profile-unlock", max, 0)).toBeUndefined();
+			expect(limiter.consume("profile-unlock", max, 60_000, 0)).toEqual({ allowed: true, remaining: max - 1, resetMs: 60_000 });
+		},
+		{ runs: 300, seed: 0x52455345 },
+	);
 });

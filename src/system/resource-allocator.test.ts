@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import type { SystemPressure } from "@/system/server-rescue.service";
 import { stubMethod } from "../../tests/helpers/method-stub.helper";
+import { checkProperty, custom } from "../../tests/helpers/property.helper";
+import { calculatePressure } from "./resource-allocator/thresholds.utils";
 import { ResourceAllocator } from "./resource-allocator.service";
 
 const SETTINGS_KEYS = [
@@ -263,3 +266,67 @@ describe("ResourceAllocator alerts", () => {
 
 // The settings store is process-global — never leak overrides into other test files.
 afterEach(() => systemSettingsStore.clearRuntimeValues());
+
+describe("calculatePressure", () => {
+	useAllocatorFixture();
+
+	const PRESSURE_RANK: Record<SystemPressure, number> = { low: 0, medium: 1, high: 2, critical: 3 };
+
+	test("pressure never falls when load rises", () => {
+		checkProperty(
+			custom((random) => {
+				const base = { cpu: random() * 100, mem: random() * 100, disk: random() * 100 };
+
+				return {
+					base,
+					higher: {
+						cpu: Math.min(100, base.cpu + random() * 30),
+						mem: Math.min(100, base.mem + random() * 30),
+						disk: Math.min(100, base.disk + random() * 30),
+					},
+				};
+			}),
+			({ base, higher }) => {
+				const before = PRESSURE_RANK[calculatePressure(base.cpu, base.mem, base.disk)];
+				const after = PRESSURE_RANK[calculatePressure(higher.cpu, higher.mem, higher.disk)];
+
+				expect(after).toBeGreaterThanOrEqual(before);
+			},
+			{ runs: 500, seed: 0x50524553 },
+		);
+	});
+
+	test("the configured memory and disk thresholds decide the pressure band", () => {
+		systemSettingsStore.setRuntimeValues({
+			"system.resources.memoryThresholdPercent": 60,
+			"system.resources.memoryCriticalPercent": 80,
+			"system.resources.diskThresholdPercent": 65,
+		});
+
+		checkProperty(
+			custom((random) => ({ cpu: Math.floor(random() * 60), mem: 60 + Math.floor(random() * 20), disk: Math.floor(random() * 60) })),
+			({ cpu, mem, disk }) => {
+				expect(PRESSURE_RANK[calculatePressure(cpu, mem, disk)]).toBeGreaterThanOrEqual(PRESSURE_RANK.high);
+			},
+			{ runs: 200, seed: 0x4d454d48 },
+		);
+
+		checkProperty(
+			custom((random) => ({ mem: 80 + Math.floor(random() * 21) })),
+			({ mem }) => {
+				expect(calculatePressure(0, mem, 0)).toBe("critical");
+			},
+			{ runs: 200, seed: 0x43524954 },
+		);
+
+		checkProperty(
+			custom((random) => ({ disk: 65 + Math.floor(random() * 15) })),
+			({ disk }) => {
+				expect(PRESSURE_RANK[calculatePressure(0, 0, disk)]).toBeGreaterThanOrEqual(PRESSURE_RANK.high);
+			},
+			{ runs: 200, seed: 0x4449534b },
+		);
+
+		expect(calculatePressure(100, 0, 0)).toBe("high");
+	});
+});

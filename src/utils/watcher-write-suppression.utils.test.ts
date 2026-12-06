@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { checkProperty, custom } from "../../tests/helpers/property.helper";
 import { isWatcherPathSuppressed, suppressWatcherPath } from "./watcher-write-suppression.utils";
 
 afterEach(() => {
@@ -26,4 +27,35 @@ describe("watcher write suppression", () => {
 		expect(isWatcherPathSuppressed(oldest)).toBeFalse();
 		expect(isWatcherPathSuppressed(newest)).toBeTrue();
 	});
+});
+
+test("a burst inside one TTL never keeps more than the bound of paths suppressed", () => {
+	setSystemTime(new Date("2026-03-01T00:00:00.000Z"));
+
+	checkProperty(
+		custom((random) => ({ base: `/media/burst-${Math.floor(random() * 1_000_000)}`, extra: 1 + Math.floor(random() * 200) })),
+		({ base, extra }) => {
+			const total = 10_000 + extra;
+			for (let index = 0; index < total; index++) suppressWatcherPath(`${base}/path-${index}`, 60_000);
+
+			let live = 0;
+			for (let index = 0; index < total; index++) {
+				if (isWatcherPathSuppressed(`${base}/path-${index}`)) live++;
+			}
+
+			expect(live).toBe(10_000);
+			expect(isWatcherPathSuppressed(`${base}/path-${total - 1}`)).toBeTrue();
+		},
+		{ runs: 3, seed: 0x53555050 },
+	);
+});
+
+test("a suppression never outlives its deadline, however many writes follow", () => {
+	setSystemTime(new Date("2026-04-01T00:00:00.000Z"));
+	const path = "/media/movies/ttl.nfo";
+	suppressWatcherPath(path, 1_000);
+	for (let index = 0; index < 500; index++) suppressWatcherPath(`/media/movies/other-${index}.nfo`, 60_000);
+
+	setSystemTime(new Date("2026-04-01T00:00:01.001Z"));
+	expect(isWatcherPathSuppressed(path)).toBeFalse();
 });

@@ -11,6 +11,7 @@ import { removeTreeSync } from "@/utils/directory.utils";
 import { isRegularFile } from "@/utils/file.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
+import { checkPropertyAsync, custom } from "../../../../tests/helpers/property.helper";
 import { pluginsUiRoutes } from "./plugins-ui.routes";
 
 let regularFileCalls = 0;
@@ -202,4 +203,34 @@ test("does not stat a missing plugin UI asset twice within the cache window", as
 	expect(first.status).toBe(404);
 	expect(second.status).toBe(404);
 	expect(regularFileCalls).toBe(1);
+});
+
+test("no requested path ever serves the server entry or an installed dependency", async () => {
+	const SERVER_SENTINEL = "server-entry-sentinel";
+	const DEPENDENCY_SENTINEL = "dependency-sentinel";
+	writeAsset("dist/index.js", `export const secret = "${SERVER_SENTINEL}";`);
+	writeAsset("node_modules/dep/index.js", `export default "${DEPENDENCY_SENTINEL}";`);
+	writeAsset("dist/ui/widget.js", "export default 'ui';");
+	const segments = ["dist", "ui", "widget.js", "index.js", "node_modules", "dep", "..", ".", "", "index.html"];
+
+	await checkPropertyAsync(
+		custom((random) => {
+			const prefix = Array.from({ length: Math.floor(random() * 3) }, () => segments[Math.floor(random() * segments.length)] ?? "dist");
+			const lead = prefix.length > 0 ? `${prefix.join("/")}/` : "";
+			const roll = random();
+			if (roll < 0.4) return `${lead}dist/index.js`;
+			if (roll < 0.8) return `${lead}node_modules/dep/index.js`;
+
+			return Array.from({ length: 1 + Math.floor(random() * 4) }, () => segments[Math.floor(random() * segments.length)] ?? "dist").join(
+				"/",
+			);
+		}),
+		async (assetPath) => {
+			const body = await (await get(assetPath)).text();
+
+			expect(body).not.toContain(SERVER_SENTINEL);
+			expect(body).not.toContain(DEPENDENCY_SENTINEL);
+		},
+		{ runs: 50, seed: 0x55494153 },
+	);
 });

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { SystemSettingsCreator } from "@/config/system-settings.utils";
 import { DomainError } from "@/utils/domain.errors";
+import { checkProperty, custom } from "../../../../tests/helpers/property.helper";
 import {
 	BACKUP_TARGETS_SETTING_KEY,
 	parseBackupTargets,
@@ -139,4 +140,47 @@ test("a sealed S3 secret is not stored in clear and still opens to the original 
 
 test("a plaintext S3 secret saved by an earlier version still opens unchanged", () => {
 	expect(parseBackupTargets(S3_JSON)[0]).toMatchObject({ secretAccessKey: "super-secret-key" });
+});
+
+test("any S3 secret is sealed at rest and opens back to itself", () => {
+	const SECRET_CHARACTERS = "abcXYZ019!#$%&()*+-./:<=>?@[]^_{|}~ éŁπ";
+
+	checkProperty(
+		custom((random) =>
+			Array.from({ length: 1 + Math.floor(random() * 4) }, (_, index) => ({
+				id: `s3-${index}`,
+				type: "s3",
+				enabled: random() < 0.5,
+				retentionCount: 1 + Math.floor(random() * 10),
+				endpoint: "https://s3.example.com",
+				bucket: "bucket",
+				region: "eu-central-1",
+				accessKeyId: "public-key",
+				secretAccessKey: `${random() < 0.2 ? "v1." : ""}${Array.from(
+					{ length: 8 + Math.floor(random() * 20) },
+					() => SECRET_CHARACTERS[Math.floor(random() * SECRET_CHARACTERS.length)],
+				).join("")}`,
+				prefix: "",
+				pathStyle: true,
+			})),
+		),
+		(targets) => {
+			const sealed = sealBackupTargetSecrets(JSON.stringify(targets));
+
+			for (const item of JSON.parse(sealed) as Array<{ secretAccessKey: string }>) {
+				expect(item.secretAccessKey.startsWith("v1.")).toBe(true);
+			}
+
+			const expected = targets.map((target) => target.secretAccessKey);
+			expect(parseBackupTargets(sealed, "/backups").map((target) => (target.type === "s3" ? target.secretAccessKey : undefined))).toEqual(
+				expected,
+			);
+			expect(
+				parseBackupTargets(sealBackupTargetSecrets(sealed), "/backups").map((target) =>
+					target.type === "s3" ? target.secretAccessKey : undefined,
+				),
+			).toEqual(expected);
+		},
+		{ runs: 100, seed: 0x53454352 },
+	);
 });

@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { checkProperty, custom } from "../../../tests/helpers/property.helper";
 import { attachmentResponse, binaryFileResponse } from "./binary-response.utils";
 
 function file(size: number, lastModified = 1_700_000_000_000): File {
@@ -103,4 +104,42 @@ test("a quote, a backslash and a line break in a filename cannot break out of th
 	const response = attachmentResponse("body", { filename: 'a"b\\c\r\nSet-Cookie: x=1.zip', contentType: "application/zip" });
 
 	expect(response.headers.get("content-disposition")).toBe(String.raw`attachment; filename="a\"b\\cSet-Cookie: x=1.zip"`);
+});
+
+test("carries a non-Latin-1 name in filename* with an ASCII fallback", () => {
+	const response = attachmentResponse("body", { filename: "千与千寻.mkv", contentType: "video/mp4" });
+
+	expect(response.headers.get("content-disposition")).toBe(
+		`attachment; filename="____.mkv"; filename*=UTF-8''%E5%8D%83%E4%B8%8E%E5%8D%83%E5%AF%BB.mkv`,
+	);
+});
+
+const HEADER_CONTROL_CHARACTERS = /\p{Cc}/u;
+const HEADER_NON_LATIN1 = /[\u0100-\u{10ffff}]/u;
+
+test("any filename produces a header the platform can carry", () => {
+	checkProperty(
+		custom((random) => {
+			const length = Math.floor(random() * 30);
+			let value = "";
+			for (let index = 0; index < length; index++) {
+				const bucket = Math.floor(random() * 3);
+				let codePoint = 0x300 + Math.floor(random() * 0x2700);
+				if (bucket === 0) codePoint = 0x20 + Math.floor(random() * 0x5f);
+				else if (bucket === 1) codePoint = Math.floor(random() * 0x300);
+				value += String.fromCodePoint(codePoint >= 0xd800 && codePoint <= 0xdfff ? 0xfffd : codePoint);
+			}
+
+			return value;
+		}),
+		(filename) => {
+			const response = attachmentResponse("body", { filename, contentType: "text/plain" });
+			const header = response.headers.get("content-disposition") ?? "";
+
+			expect(header.startsWith('attachment; filename="')).toBe(true);
+			expect(HEADER_CONTROL_CHARACTERS.test(header)).toBe(false);
+			expect(HEADER_NON_LATIN1.test(header)).toBe(false);
+		},
+		{ runs: 300, seed: 0x46494c45 },
+	);
 });

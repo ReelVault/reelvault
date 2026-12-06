@@ -36,6 +36,16 @@
 - **A title cannot be added to a playlist twice** — adding a title the playlist already holds answers `409` with `playlists.item_duplicate` instead of storing a second copy.
 - **Combined updates accept patch-level differences** — installing the server and the web UI together was refused when only their patch versions differed, such as server 1.5.2 with web 1.5.0, although both speak one API contract. The check now compares the contracts, so patch releases of one line install together.
 - **Plugin access policies see downloads and subtitles as such** — a plugin access policy was asked with the play action for every media request. Download requests now ask with the download action and subtitle requests with the read action, so a policy that restricts downloads applies to them.
+- **Accented stroke letters match their plain form** — a precomposed letter that decomposes into a stroke letter plus an accent (`ǿ`, `ǣ`) kept the stroke letter after normalization, so it matched neither its accented nor its plain spelling. It now folds in one pass, and normalizing twice changes nothing.
+- **A rate-limit bucket expires on its own window** — a key reused with a shorter window lost its counter when the shorter window elapsed, although the bucket was still inside the window it was created with. The bucket now expires on its own window, as the sweep and peek already did.
+- **Chunking refuses a size that would never advance** — a chunk size of zero or less looped forever; it now throws a `RangeError`.
+- **Non-Latin-1 download names no longer fail the header** — a filename with characters above U+00FF (CJK, emoji) made `Content-Disposition` invalid. It is now sent as an RFC 5987 `filename*` with an ASCII fallback.
+- **A whitespace-padded content rating is filtered the same way everywhere** — lists trimmed only spaces, while playback and detail checks trimmed every Unicode whitespace, so a rating padded with a tab or a non-breaking space could be hidden from a list yet allowed by id. Both now trim the same characters.
+
+### Performance
+
+- **Cache hits are cheaper** — a hit moves its entry in a linked list instead of re-inserting it into a map. Warm cache reads (p50, `bun run benchmark cache-reads`): admin stats 1.11 µs → 0.88 µs, default facets 5.80 µs → 5.69 µs, repeated media-files list body 0.17 µs → 0.16 µs.
+- **A watcher-suppression burst stays linear** — once the suppression map was full, every write rescanned all 10,000 entries. The bound is now enforced by dropping the oldest entry per write, while expired entries are pruned every 256 writes. A 20,000-write burst inside one TTL went from **1495 ms → 171 ms** (p50, `bun run benchmark micro`).
 
 # v1.5.1
 

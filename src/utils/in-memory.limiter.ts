@@ -34,7 +34,7 @@ export class InMemoryRateLimiter {
 		}
 
 		const current = this.buckets.get(key);
-		if (!current || now - current.startedAt >= windowMs) {
+		if (!current || now - current.startedAt >= current.windowMs) {
 			if (current) this.buckets.delete(key);
 
 			const targetKey = this.bucketKeyForNewEntry(key, now);

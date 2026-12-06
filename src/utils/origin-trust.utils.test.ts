@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { checkProperty, custom } from "../../tests/helpers/property.helper";
 import {
 	getTrustedOriginPatterns,
 	isLocalNetworkHost,
 	isOriginAllowed,
 	isUsableOriginEntry,
+	isWebSocketOriginAllowed,
 	resolvePublicOrigin,
 	wildcardPatternToRegex,
 } from "./origin-trust.utils";
@@ -263,5 +265,137 @@ describe("resolvePublicOrigin", () => {
 		const request = new Request("http://192.168.1.20:3000/v1/quick-connect/initiate");
 
 		expect(resolvePublicOrigin(request, null)).toBe("http://192.168.1.20:3000");
+	});
+});
+
+function randomLabel(random: () => number): string {
+	return Array.from({ length: 1 + Math.floor(random() * 8) }, () => String.fromCharCode(97 + Math.floor(random() * 26))).join("");
+}
+
+function matchesPattern(pattern: string, origin: string): boolean {
+	return wildcardPatternToRegex(pattern).exec(origin) !== null;
+}
+
+describe("origin matching properties", () => {
+	it("a bare host rule matches both schemes and never a suffixed host", () => {
+		checkProperty(
+			custom((random) => `${randomLabel(random)}.${randomLabel(random)}`),
+			(host) => {
+				expect(matchesPattern(host, `http://${host}`)).toBe(true);
+				expect(matchesPattern(host, `https://${host}`)).toBe(true);
+				expect(matchesPattern(host, `http://${host}.evil.example`)).toBe(false);
+				expect(matchesPattern(host, `http://evil-${host}`)).toBe(false);
+			},
+			{ runs: 200, seed: 0x4f524947 },
+		);
+	});
+
+	it("a scheme-less wildcard matches both schemes only under its fixed suffix", () => {
+		checkProperty(
+			custom((random) => ({ suffix: `${randomLabel(random)}.lan`, subdomain: randomLabel(random) })),
+			({ suffix, subdomain }) => {
+				const pattern = `*.${suffix}:*`;
+
+				expect(matchesPattern(pattern, `http://${subdomain}.${suffix}:3000`)).toBe(true);
+				expect(matchesPattern(pattern, `https://${subdomain}.${suffix}:443`)).toBe(true);
+				expect(matchesPattern(pattern, `http://${subdomain}.${suffix}.evil.example:3000`)).toBe(false);
+				expect(matchesPattern(pattern, "http://evil.example:3000")).toBe(false);
+			},
+			{ runs: 200, seed: 0x57494c44 },
+		);
+	});
+
+	it("an IP-shaped wildcard never matches a host with letters in the wildcard part", () => {
+		checkProperty(
+			custom((random) => {
+				const octet = () => Math.floor(random() * 256);
+
+				return { address: `192.168.${octet()}.${octet()}`, port: 1 + Math.floor(random() * 65535) };
+			}),
+			({ address, port }) => {
+				expect(matchesPattern("192.168.*:*", `http://${address}:${port}`)).toBe(true);
+				expect(matchesPattern("192.168.*:*", `http://192.168.evil.example:${port}`)).toBe(false);
+				expect(matchesPattern("192.168.*:*", `http://${address}.evil.example:${port}`)).toBe(false);
+			},
+			{ runs: 200, seed: 0x49504950 },
+		);
+	});
+
+	it("an explicit bare-host rule accepts https and http origins of that host", () => {
+		checkProperty(
+			custom((random) => `${randomLabel(random)}.${randomLabel(random)}.example`),
+			(host) => {
+				expect(isOriginAllowed(`http://${host}`, [host])).toBe(true);
+				expect(isOriginAllowed(`https://${host}`, [host])).toBe(true);
+				expect(isOriginAllowed(`https://${host}.evil.example`, [host])).toBe(false);
+			},
+			{ runs: 100, seed: 0x42415245 },
+		);
+	});
+});
+
+describe("websocket origin properties", () => {
+	const host = custom((random) => `${randomLabel(random)}.${randomLabel(random)}.property.test`);
+
+	it("the page's own host is accepted with any scheme and port", () => {
+		checkProperty(
+			host,
+			(value) => {
+				expect(isWebSocketOriginAllowed(`http://${value}:3000`, `https://${value}:8080`)).toBe(true);
+				expect(isWebSocketOriginAllowed(`https://${value}:443`, `http://${value}`)).toBe(true);
+			},
+			{ runs: 200, seed: 0x57534f48 },
+		);
+	});
+
+	it("an api host accepts its website sibling, and only that direction", () => {
+		checkProperty(
+			host,
+			(value) => {
+				expect(isWebSocketOriginAllowed(`http://api.${value}:3000`, `http://${value}:4000`)).toBe(true);
+				expect(isWebSocketOriginAllowed(`http://${value}:3000`, `http://api.${value}:4000`)).toBe(false);
+			},
+			{ runs: 200, seed: 0x41504953 },
+		);
+	});
+
+	it("another host is refused without an explicit rule", () => {
+		checkProperty(
+			custom((random) => ({
+				request: `${randomLabel(random)}.${randomLabel(random)}.property.test`,
+				other: `${randomLabel(random)}.${randomLabel(random)}.elsewhere.test`,
+			})),
+			({ request, other }) => {
+				expect(isWebSocketOriginAllowed(`http://${request}:3000`, `http://${other}:3000`)).toBe(false);
+			},
+			{ runs: 200, seed: 0x4f544845 },
+		);
+	});
+
+	it("a prefixed or suffixed host is not the same host", () => {
+		checkProperty(
+			host,
+			(value) => {
+				expect(isWebSocketOriginAllowed(`http://${value}:3000`, `http://evil.${value}:3000`)).toBe(false);
+				expect(isWebSocketOriginAllowed(`http://${value}:3000`, `http://${value}.evil.test:3000`)).toBe(false);
+				expect(isWebSocketOriginAllowed(`http://${value}:3000`, `http://${value}x:3000`)).toBe(false);
+			},
+			{ runs: 200, seed: 0x53554646 },
+		);
+	});
+
+	it("native shells are accepted and non-http schemes are not", () => {
+		checkProperty(
+			custom((random) => ({
+				request: host.generate(random),
+				native: ["tauri://localhost", "capacitor://localhost", "http://tauri.localhost"][Math.floor(random() * 3)] ?? "tauri://localhost",
+			})),
+			({ request, native }) => {
+				expect(isWebSocketOriginAllowed(`http://${request}:3000`, native)).toBe(true);
+				expect(isWebSocketOriginAllowed(`http://${request}:3000`, `ftp://${request}`)).toBe(false);
+				expect(isWebSocketOriginAllowed(`http://${request}:3000`, null)).toBe(false);
+			},
+			{ runs: 100, seed: 0x4e415449 },
+		);
 	});
 });

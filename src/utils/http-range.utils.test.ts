@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { checkProperty, custom, stringOf } from "../../tests/helpers/property.helper";
 import { byteRangeResponse, contentRangeFor, parseByteRange } from "./http-range.utils";
 
 describe("parseByteRange", () => {
@@ -42,6 +43,82 @@ describe("parseByteRange", () => {
 
 	test("returns undefined for an empty resource", () => {
 		expect(parseByteRange("bytes=0-", 0)).toBeUndefined();
+	});
+});
+
+describe("parseByteRange properties", () => {
+	const satisfiable = custom((random) => {
+		const size = 1 + Math.floor(random() * 1_000_000);
+		const start = Math.floor(random() * size);
+		const end = start + Math.floor(random() * (size - start));
+
+		return { size, start, end };
+	});
+
+	test("any satisfiable start-end and open-ended range stays inside the resource", () => {
+		checkProperty(satisfiable, ({ size, start, end }) => {
+			expect(parseByteRange(`bytes=${start}-${end}`, size)).toEqual({ start, end });
+			expect(parseByteRange(`bytes=${start}-`, size)).toEqual({ start, end: size - 1 });
+		});
+	});
+
+	test("a suffix range keeps the last N bytes and never exceeds the resource", () => {
+		checkProperty(
+			custom((random) => ({ size: 1 + Math.floor(random() * 1_000_000), suffix: 1 + Math.floor(random() * 2_000_000) })),
+			({ size, suffix }) => {
+				expect(parseByteRange(`bytes=-${suffix}`, size)).toEqual({ start: Math.max(0, size - suffix), end: size - 1 });
+			},
+		);
+	});
+
+	test("a range starting at or past the size is unsatisfiable", () => {
+		checkProperty(
+			custom((random) => ({ size: 1 + Math.floor(random() * 1_000_000), offset: Math.floor(random() * 1_000_000) })),
+			({ size, offset }) => {
+				expect(parseByteRange(`bytes=${size + offset}-`, size)).toBe("invalid");
+			},
+		);
+	});
+
+	test("every parsed range is ordered and inside [0, size)", () => {
+		const digit = stringOf("0123456789", { maxLength: 15 });
+		checkProperty(
+			custom((random) => {
+				const size = 1 + Math.floor(random() * 1_000_000);
+				const first = digit.generate(random);
+				const second = digit.generate(random);
+				const form = Math.floor(random() * 3);
+				let header = `bytes=-${second}`;
+				if (form === 0) header = `bytes=${first}-${second}`;
+				else if (form === 1) header = `bytes=${first}-`;
+
+				return { size, header };
+			}),
+			({ size, header }) => {
+				const range = parseByteRange(header, size);
+				if (range === undefined || range === "invalid") return;
+
+				expect(range.start).toBeGreaterThanOrEqual(0);
+				expect(range.start).toBeLessThanOrEqual(range.end);
+				expect(range.end).toBeLessThan(size);
+				expect(contentRangeFor(range, size)).toBe(`bytes ${range.start}-${range.end}/${size}`);
+			},
+		);
+	});
+
+	test("surrounding whitespace does not change the parse", () => {
+		checkProperty(
+			custom((random) => {
+				const size = 1 + Math.floor(random() * 10_000);
+				const start = Math.floor(random() * size);
+				const end = start + Math.floor(random() * (size - start));
+
+				return { size, start, end };
+			}),
+			({ size, start, end }) => {
+				expect(parseByteRange(`  bytes=${start}-${end}\t`, size)).toEqual({ start, end });
+			},
+		);
 	});
 });
 

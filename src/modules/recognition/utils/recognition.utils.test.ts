@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { MediaIdentity } from "@reelvault/sdk/common";
+import { checkProperty, custom } from "../../../../tests/helpers/property.helper";
 import { seededRandom } from "../../../../tests/helpers/random.helper";
 import {
 	episodeRangeSpan,
@@ -464,4 +465,34 @@ describe("generated season and episode naming", () => {
 			expect(episodeRangeTargets(parseFileName(fileName))).toBeUndefined();
 		}
 	});
+});
+
+const MKV_EXTENSION = /\.mkv$/;
+
+test("a provider id tag never changes the parsed identity", () => {
+	const BASES = [
+		"Jurassic Park.mkv",
+		"Jurassic Park (1993).mkv",
+		"Blade Runner 2049 (2017).mkv",
+		"1917.2019.1080p.mkv",
+		"Breaking Bad (2008) - S01E02.mkv",
+		"2001 A Space Odyssey (1968).mkv",
+		"Movie 2012 2017 1080p.mkv",
+		"Some Show S02E10.mkv",
+	] as const;
+	const TAGS = ["[tmdbid-329]", "{imdb-tt0107290}", "(tvdbid=81189)", "[anidb-123]", "[tmdb:123]", "{imdbid-tt1}"] as const;
+
+	checkProperty(
+		custom((random) => ({
+			base: BASES[Math.floor(random() * BASES.length)] ?? BASES[0],
+			tag: TAGS[Math.floor(random() * TAGS.length)] ?? TAGS[0],
+		})),
+		({ base, tag }) => {
+			const expected = parseFileName(base);
+			const tagged = base.replace(MKV_EXTENSION, ` ${tag}.mkv`);
+
+			expect(parseFileName(tagged)).toEqual(expected);
+		},
+		{ runs: 300, seed: 0x54414753 },
+	);
 });

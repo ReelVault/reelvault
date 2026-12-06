@@ -85,17 +85,31 @@ export interface AttachmentResponseOptions {
 }
 
 const CONTROL_CHARACTERS = /\p{Cc}/gu;
+const NON_LATIN1_CHARACTERS = /[\u0100-\u{10ffff}]/gu;
 
 /** A filename for the quoted `Content-Disposition` form: a quote or backslash is escaped and control characters are dropped. */
 function quotedFilename(filename: string): string {
 	return filename.replaceAll(CONTROL_CHARACTERS, "").replaceAll("\\", String.raw`\\`).replaceAll('"', String.raw`\"`);
 }
 
+/**
+ * The disposition for the quoted form. Header values are ByteStrings, so a name
+ * with characters above U+00FF cannot be carried there: it gets an ASCII
+ * fallback plus the RFC 5987 form, which every modern client prefers.
+ */
+function attachmentDisposition(filename: string): string {
+	const quoted = quotedFilename(filename);
+	const ascii = quoted.replaceAll(NON_LATIN1_CHARACTERS, "_");
+	if (ascii === quoted) return `attachment; filename="${quoted}"`;
+
+	return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename.replaceAll(CONTROL_CHARACTERS, ""))}`;
+}
+
 /** Response carrying a downloadable payload with a `Content-Disposition: attachment` header. */
 export function attachmentResponse(body: BodyInit | null, options: AttachmentResponseOptions): Response {
 	const disposition = options.rfc5987
 		? `attachment; filename*=UTF-8''${encodeURIComponent(options.filename)}`
-		: `attachment; filename="${quotedFilename(options.filename)}"`;
+		: attachmentDisposition(options.filename);
 	const headers = new Headers(options.headers);
 	headers.set("Content-Type", options.contentType);
 	headers.set("Content-Disposition", disposition);

@@ -2,12 +2,14 @@ import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { SystemResourcesService } from "@/config/system-resources.service";
 import { MIB } from "@/utils/bytes.utils";
 import { cacheRegistrySnapshot } from "@/utils/memory-cache/cache-registry.registry";
+import { checkProperty, custom } from "../../tests/helpers/property.helper";
 import {
 	CATALOG_LIST_PATH_PREFIXES,
 	type CachedResponseBody,
 	createResponseBodyCache,
 	getCachedResponseBody,
 	invalidateProfileResponseBodies,
+	invalidateProgressResponseBodies,
 	invalidateResponseBodies,
 	invalidateResponseBodiesForPathPrefixes,
 	responseBodyCacheBudget,
@@ -247,4 +249,142 @@ describe("invalidateResponseBodiesForPathPrefixes", () => {
 		expect(responseBodyEpoch()).toBe(before);
 		expect(getCachedResponseBody(key)).toEqual(stored);
 	});
+});
+
+describe("invalidation properties", () => {
+	const PATHS = [
+		"/v1/metadata/movie-1",
+		"/v1/metadata",
+		"/v1/metadatax",
+		"/v1/libraries/2",
+		"/v1/catalog/movies",
+		"/v1/collections",
+		"/v1/me/continue-watching",
+		"/v1/me/playback-progress",
+		"/v1/admin/stats",
+		"/health",
+	];
+	const PROFILES = ["profile-a", "profile-b"];
+
+	function cachedEntries(random: () => number): Array<{ key: string; path: string; profileId: string }> {
+		return Array.from({ length: 1 + Math.floor(random() * 20) }, (_, index) => {
+			const path = PATHS[Math.floor(random() * PATHS.length)] ?? PATHS[0] ?? "";
+			const profileId = PROFILES[Math.floor(random() * PROFILES.length)] ?? "profile-a";
+			const key = responseCacheKey({ pathWithQuery: path, cookie: "c", profileId, auth: "", apiKey: `key-${index}` });
+			setCachedResponseBody(key, entry());
+
+			return { key, path, profileId };
+		});
+	}
+
+	test("a path-prefix flush drops exactly the matching bodies", () => {
+		checkProperty(
+			custom((random) => ({
+				entries: cachedEntries(random),
+				prefixes: Array.from(
+					{ length: 1 + Math.floor(random() * 3) },
+					() => CATALOG_LIST_PATH_PREFIXES[Math.floor(random() * CATALOG_LIST_PATH_PREFIXES.length)] ?? "/v1/metadata",
+				),
+			})),
+			({ entries, prefixes }) => {
+				invalidateResponseBodiesForPathPrefixes(prefixes);
+
+				for (const { key, path } of entries) {
+					const expectedMissing = prefixes.some((prefix) => path.startsWith(prefix));
+					expect(getCachedResponseBody(key) === undefined).toBe(expectedMissing);
+				}
+			},
+			{ runs: 200, seed: 0x50524546 },
+		);
+	});
+
+	test("a profile flush drops exactly that profile's bodies", () => {
+		checkProperty(
+			custom((random) => ({ entries: cachedEntries(random), profileId: PROFILES[Math.floor(random() * PROFILES.length)] ?? "profile-a" })),
+			({ entries, profileId }) => {
+				invalidateProfileResponseBodies(profileId);
+
+				for (const entry of entries) {
+					const expectedMissing = entry.profileId === profileId;
+					expect(getCachedResponseBody(entry.key) === undefined).toBe(expectedMissing);
+				}
+			},
+			{ runs: 200, seed: 0x50524f46 },
+		);
+	});
+
+	test("a progress flush drops only the profile's progress-bearing bodies", () => {
+		const PROGRESS_PREFIXES = [
+			"/v1/me/continue-watching",
+			"/v1/me/playback-progress",
+			"/v1/me/playback-suggestions",
+			"/v1/me/watch-statuses",
+			"/v1/playback-sessions/view/",
+			"/v1/metadata/",
+		];
+
+		checkProperty(
+			custom((random) => ({ entries: cachedEntries(random), profileId: PROFILES[Math.floor(random() * PROFILES.length)] ?? "profile-a" })),
+			({ entries, profileId }) => {
+				invalidateProgressResponseBodies(profileId);
+
+				for (const entry of entries) {
+					const expectedMissing = entry.profileId === profileId && PROGRESS_PREFIXES.some((prefix) => entry.path.startsWith(prefix));
+					expect(getCachedResponseBody(entry.key) === undefined).toBe(expectedMissing);
+				}
+			},
+			{ runs: 200, seed: 0x50524f47 },
+		);
+	});
+
+	test("distinct identities never share a cache key", () => {
+		const parts = ["", "a", "b", "/v1/x", "cookie", "profile"];
+		checkProperty(
+			custom((random) => {
+				const tuple = () => Array.from({ length: 5 }, () => parts[Math.floor(random() * parts.length)] ?? "");
+				const first = tuple();
+				const second = [...first];
+				const changed = Math.floor(random() * 5);
+				second[changed] = `${second[changed]}-other`;
+
+				return { first, second };
+			}),
+			({ first, second }) => {
+				const build = (values: string[]) =>
+					responseCacheKey({
+						pathWithQuery: values[0] ?? "",
+						cookie: values[1] ?? "",
+						profileId: values[2] ?? "",
+						auth: values[3] ?? "",
+						apiKey: values[4] ?? "",
+					});
+
+				expect(build(first)).not.toBe(build(second));
+			},
+			{ runs: 500, seed: 0x4b455953 },
+		);
+	});
+});
+
+test("invalidating one profile never drops another whose id starts with it", () => {
+	const PROFILES = ["p", "p1", "p11", "p2"];
+
+	checkProperty(
+		custom((random) => ({
+			entries: PROFILES.map((profileId, index) => ({
+				profileId,
+				key: responseCacheKey({ pathWithQuery: "/v1/cached", cookie: "", profileId, auth: "", apiKey: `key-${index}` }),
+			})),
+			target: PROFILES[Math.floor(random() * PROFILES.length)] ?? "p",
+		})),
+		({ entries, target }) => {
+			invalidateResponseBodies();
+			for (const item of entries) setCachedResponseBody(item.key, entry());
+
+			invalidateProfileResponseBodies(target);
+
+			for (const item of entries) expect(getCachedResponseBody(item.key) === undefined).toBe(item.profileId === target);
+		},
+		{ runs: 200, seed: 0x45544147 },
+	);
 });

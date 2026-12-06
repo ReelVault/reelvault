@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import { serverConfig } from "@/config/server/server.config";
 import { SLOW_CORE_FACTOR } from "@/config/system-resources/budgets.utils";
+import { checkProperty, custom } from "../../tests/helpers/property.helper";
 import { compressBuffer, FAST_GZIP_MAX_BYTES, negotiateEncoding, resolveBrotliParams, SYNC_ZSTD_MAX_BYTES } from "./compression.utils";
 
 describe("negotiateEncoding", () => {
@@ -178,4 +179,43 @@ describe("compressBuffer", () => {
 		expect(gunzipSync(gzipResult).equals(aboveCeiling)).toBe(true);
 		expect(inflateSync(deflateResult).equals(aboveCeiling)).toBe(true);
 	});
+});
+
+test("token order never changes the negotiated encoding, and a q=0 token is never chosen", () => {
+	const ENCODINGS = ["gzip", "br", "deflate", "zstd", "identity", "x-gzip"];
+	const QUALITIES = ["", ";q=0", ";q=0.5", ";q=1", " ; q=0"];
+
+	function shuffle<T>(values: readonly T[], random: () => number): T[] {
+		const copy = [...values];
+		for (let index = copy.length - 1; index > 0; index--) {
+			const swap = Math.floor(random() * (index + 1));
+			const value = copy[index];
+			copy[index] = copy[swap] as T;
+			copy[swap] = value as T;
+		}
+
+		return copy;
+	}
+
+	checkProperty(
+		custom((random) => {
+			const tokens = ENCODINGS.filter(() => random() < 0.6).map(
+				(encoding) => `${encoding}${QUALITIES[Math.floor(random() * QUALITIES.length)] ?? ""}`,
+			);
+			if (random() < 0.4) tokens.push(`*${random() < 0.5 ? ";q=0" : ""}`);
+
+			return { tokens, shuffled: shuffle(tokens, random), contentLength: random() < 0.5 ? 1_000 : 200_000 };
+		}),
+		({ tokens, shuffled, contentLength }) => {
+			const chosen = negotiateEncoding(tokens.join(", "), contentLength);
+
+			expect(negotiateEncoding(shuffled.join(", "), contentLength)).toBe(chosen);
+			for (const token of tokens) {
+				const [name, ...params] = token.split(";").map((part) => part.trim());
+				const refused = params.some((param) => param.replaceAll(" ", "") === "q=0");
+				if (refused) expect(chosen).not.toBe(name);
+			}
+		},
+		{ runs: 300, seed: 0x41434345 },
+	);
 });
