@@ -106,6 +106,30 @@ export function isLocalClientAddress(value: string | null | undefined): boolean 
 	);
 }
 
+function isLoopbackAddress(ip: string): boolean {
+	return ip === IPV6_LOOPBACK || (isIP(ip) === 4 && ip.startsWith("127."));
+}
+
+/** The network an address belongs to: its IPv4 /24, or its IPv6 /64 as `toRateLimitKey` names it. */
+function networkOf(ip: string): string {
+	if (isIP(ip) !== 4) return toRateLimitKey(ip);
+
+	return ip.split(".").slice(0, 3).join(".");
+}
+
+/**
+ * Whether two client addresses sit on one network: the same IPv4 /24 or the same IPv6 /64, and any two loopback
+ * addresses. An address that is unknown or does not parse is on no network, so it never matches.
+ */
+export function isSameNetwork(first: string | null | undefined, second: string | null | undefined): boolean {
+	const a = normalizeIp(first);
+	const b = normalizeIp(second);
+	if (a === null || b === null) return false;
+	if (isLoopbackAddress(a) && isLoopbackAddress(b)) return true;
+
+	return isIP(a) === isIP(b) && networkOf(a) === networkOf(b);
+}
+
 /**
  * Resolves the real client IP from the socket peer and the trusted tail of
  * `X-Forwarded-For`.

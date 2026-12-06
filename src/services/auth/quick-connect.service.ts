@@ -5,12 +5,14 @@ import {
 	type QuickConnectCheckResponse,
 	type QuickConnectGenerateResponse,
 	type QuickConnectInitiateResponse,
+	type QuickConnectRequestResponse,
 	type User,
 } from "@reelvault/sdk/common";
 import { MINUTE } from "@/config/server/server.constants";
 import { issueSession } from "@/integrations/better-auth/better-auth.session";
 import { usersRepository } from "@/repositories/users.repository";
 import { toPublicUser } from "@/services/auth/auth.service";
+import { getStampedClientIp, isSameNetwork } from "@/utils/client-ip.utils";
 import { rewriteCookieDomain } from "@/utils/cookie-domain.utils";
 import { secureRandomInt } from "@/utils/crypto.utils";
 import { DomainError } from "@/utils/domain.errors";
@@ -18,12 +20,21 @@ import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { isExpired } from "@/utils/time.utils";
 
+/** The device that started a pairing request, kept so the authorizer can see it and `check` can compare networks. */
+export interface QuickConnectInitiator {
+	userAgent: string | null;
+	address: string | null;
+	initiatedAt: Date;
+}
+
 export interface QuickConnectEntry {
 	code: string;
 	normalizedCode: string;
 	secret: string;
 	type: "device_pair" | "voucher";
 	status: "pending" | "authenticated";
+	/** Set on pairing entries only; a voucher is redeemed by the device that shows it. */
+	initiator?: QuickConnectInitiator | undefined;
 	/** Set while session creation is in-flight — blocks a second parallel authorize of the same code. */
 	authorizing?: boolean | undefined;
 	userId?: string | undefined;
@@ -46,10 +57,16 @@ const MAX_PENDING_ENTRIES = 1000;
 /** Crockford-ish alphabet without ambiguous characters (I/O/0/1). */
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const CODE_LENGTH = 8;
+/** Longest user agent kept from an initiating device; the rest is client-controlled text held in memory. */
+const MAX_USER_AGENT_LENGTH = 512;
 
 /** Native shells opt into receiving a JSON bearer token via this header. */
 function isNativeClient(request: Request): boolean {
 	return request.headers.get("x-client-shell") === "native";
+}
+
+function toInitiatorView(initiator: QuickConnectInitiator): NonNullable<QuickConnectRequestResponse["initiator"]> {
+	return { userAgent: initiator.userAgent, address: initiator.address, initiatedAt: initiator.initiatedAt.toISOString() };
 }
 
 export class QuickConnectService {
@@ -134,11 +151,17 @@ export class QuickConnectService {
 
 	/**
 	 * TV / Device pairing flow: Initiates a pending session and displays a code to the user. The link encodes the code
-	 * for a QR scan; it is built on the origin the caller reached the server by.
+	 * for a QR scan; it is built on the origin the caller reached the server by. The initiating device's user agent,
+	 * stamped client address and time are kept with the code.
 	 */
-	initiate(origin: string): Promise<QuickConnectInitiateResponse> {
+	initiate(origin: string, request: Request): Promise<QuickConnectInitiateResponse> {
 		return runSafely(this, "initiate", () => {
 			const { entry, code } = this.createPendingEntry("device_pair");
+			entry.initiator = {
+				userAgent: request.headers.get("user-agent")?.slice(0, MAX_USER_AGENT_LENGTH) ?? null,
+				address: getStampedClientIp(request.headers),
+				initiatedAt: entry.createdAt,
+			};
 
 			return {
 				code,
@@ -165,6 +188,13 @@ export class QuickConnectService {
 				return Response.json(responseData);
 			}
 
+			// Checked before the entry is consumed, so a refused poll from elsewhere leaves the device's own poll working.
+			if (!isSameNetwork(entry.initiator?.address, getStampedClientIp(request.headers))) {
+				throw new DomainError("forbidden", "Quick connect must be completed from the network that started it", {
+					code: "quick_connect.network_mismatch",
+				});
+			}
+
 			this.removeEntry(secret);
 
 			if (!entry.userId) {
@@ -189,23 +219,45 @@ export class QuickConnectService {
 		});
 	}
 
+	/** The pairing entry a code names. A voucher is redeemed by the device that shows it, so it is refused with the way to use it. */
+	private findPairingEntry(code: string): QuickConnectEntry {
+		const entry = this.findByNormalizedCode(this.normalizeCode(code));
+
+		if (entry?.type === "voucher") {
+			throw new DomainError("validation", "This is a login code: redeem it on the device instead", {
+				code: "quick_connect.code_requires_redeem",
+			});
+		}
+		if (entry?.type !== "device_pair") {
+			throw new DomainError("not_found", "Invalid or expired quick connect code", { code: "quick_connect.code_invalid" });
+		}
+
+		return entry;
+	}
+
+	/**
+	 * Lets the signed-in user read who started a pending pairing code before authorizing it.
+	 */
+	getRequest(code: string): Promise<QuickConnectRequestResponse> {
+		return runSafely(this, "getRequest", () => {
+			const entry = this.findPairingEntry(code);
+			if (entry.status !== "pending" || entry.authorizing) {
+				throw new DomainError("validation", "Quick connect code has already been used", { code: "quick_connect.code_already_used" });
+			}
+
+			return {
+				code: entry.code,
+				...(entry.initiator ? { initiator: toInitiatorView(entry.initiator) } : {}),
+			};
+		});
+	}
+
 	/**
 	 * Logged-in user authorizes a TV / Device pairing code.
 	 */
 	authorize(code: string, user: User, profile?: Profile | null): Promise<{ success: boolean }> {
 		return runSafely(this, "authorize", async () => {
-			const normalized = this.normalizeCode(code);
-			const entry = this.findByNormalizedCode(normalized);
-
-			// A voucher is redeemed by the device that shows it, so it is refused here with the way to use it.
-			if (entry?.type === "voucher") {
-				throw new DomainError("validation", "This is a login code: redeem it on the device instead", {
-					code: "quick_connect.code_requires_redeem",
-				});
-			}
-			if (entry?.type !== "device_pair") {
-				throw new DomainError("not_found", "Invalid or expired quick connect code", { code: "quick_connect.code_invalid" });
-			}
+			const entry = this.findPairingEntry(code);
 
 			// Synchronous claim: two concurrent authorizes of the same code must not
 			// create two sessions (the pending check alone races across awaits).

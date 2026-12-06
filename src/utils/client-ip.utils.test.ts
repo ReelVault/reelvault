@@ -3,6 +3,7 @@ import {
 	CLIENT_IP_HEADER,
 	getStampedClientIp,
 	isLocalClientAddress,
+	isSameNetwork,
 	normalizeIp,
 	resolveClientIp,
 	toRateLimitKey,
@@ -107,5 +108,24 @@ describe("local client address", () => {
 		[null, false],
 	])("classifies %s as local: %p", (address, expected) => {
 		expect(isLocalClientAddress(address)).toBe(expected);
+	});
+});
+
+describe("same network", () => {
+	test.each([
+		["192.0.2.10", "192.0.2.200", true],
+		["192.0.2.10", "192.0.3.10", false],
+		["192.0.2.10", "198.51.100.7", false],
+		["2001:db8:1:2:aaaa:bbbb:cccc:dddd", "2001:db8:1:2::1", true],
+		["2001:db8:1:2::1", "2001:db8:1:3::1", false],
+		["127.0.0.1", "::1", true],
+		["127.0.0.1", "127.255.0.9", true],
+		["::ffff:192.0.2.10", "192.0.2.20", true],
+		["192.0.2.10", "2001:db8:1:2::1", false],
+		["192.0.2.10", null, false],
+		[null, null, false],
+		["not-an-ip", "not-an-ip", false],
+	])("compares %s and %s as same network: %p", (first, second, expected) => {
+		expect(isSameNetwork(first, second)).toBe(expected);
 	});
 });

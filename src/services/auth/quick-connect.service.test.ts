@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { Profile, User } from "@reelvault/sdk/common";
+import { CLIENT_IP_HEADER } from "@/utils/client-ip.utils";
 import { insertUsers } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { QuickConnectService } from "./quick-connect.service";
 
 const CODE_REGEX = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
 const PUBLIC_ORIGIN = "https://reelvault.example";
+const TV_ADDRESS = "192.0.2.10";
 
 const { client } = useTestDatabase();
 
@@ -48,6 +50,13 @@ const mockIssueSession = (_userId: string, profileId?: string | null) => {
 	});
 };
 
+/** A request as the client-ip middleware leaves it: the stamped address when the address is known. */
+function requestFrom(address: string | null, headers: Record<string, string> = {}): Request {
+	return new Request("http://localhost/quick-connect", {
+		headers: address === null ? headers : { ...headers, [CLIENT_IP_HEADER]: address },
+	});
+}
+
 // The service loads the caller's user by id when it answers a poll or redeems a voucher.
 beforeEach(async () => {
 	await insertUsers(client(), { id: mockUser.id, name: mockUser.name, email: mockUser.email, emailVerified: true });
@@ -56,15 +65,15 @@ beforeEach(async () => {
 describe("quickConnectService TV pairing", () => {
 	test("TV device pairing flow: initiate, poll pending, authorize, poll authenticated", async () => {
 		const service = new QuickConnectService(mockIssueSession);
+		const tv = requestFrom(TV_ADDRESS, { "x-client-shell": "native" });
 
 		// 1. Initiate pairing
-		const init = await service.initiate(PUBLIC_ORIGIN);
+		const init = await service.initiate(PUBLIC_ORIGIN, tv);
 		expect(init.code).toMatch(CODE_REGEX);
 		expect(init.expiresIn).toBe(900);
 
 		// 2. Poll before authorization
-		const pollReq = new Request("http://localhost/check", { headers: { "x-client-shell": "native" } });
-		const pendingRes = await service.check(init.secret, pollReq);
+		const pendingRes = await service.check(init.secret, tv);
 		const pendingData = (await pendingRes.json()) as { authenticated: boolean };
 		expect(pendingData).toEqual({ authenticated: false });
 
@@ -73,7 +82,7 @@ describe("quickConnectService TV pairing", () => {
 		expect(authResult).toEqual({ success: true });
 
 		// 4. Poll after authorization
-		const authRes = await service.check(init.secret, pollReq);
+		const authRes = await service.check(init.secret, tv);
 		expect(authRes.status).toBe(200);
 		const authData = (await authRes.json()) as { authenticated: boolean; token: string; user: { id: string } };
 		expect(authData.authenticated).toBe(true);
@@ -82,7 +91,7 @@ describe("quickConnectService TV pairing", () => {
 		expect(authRes.headers.get("set-cookie")).toContain("current_profile_id=qc-profile-456");
 
 		// 5. Poll again should fail because entry was consumed
-		await expect(service.check(init.secret, pollReq)).rejects.toMatchObject({
+		await expect(service.check(init.secret, tv)).rejects.toMatchObject({
 			category: "not_found",
 			code: "quick_connect.session_expired",
 		});
@@ -91,17 +100,16 @@ describe("quickConnectService TV pairing", () => {
 	test("returns the JSON token to native polls and omits it for browser polls", async () => {
 		const service = new QuickConnectService(mockIssueSession);
 
-		const nativePair = await service.initiate(PUBLIC_ORIGIN);
+		const nativeTv = requestFrom(TV_ADDRESS, { "x-client-shell": "native" });
+		const nativePair = await service.initiate(PUBLIC_ORIGIN, nativeTv);
 		await service.authorize(nativePair.code, mockUser, mockProfile);
-		const nativeRes = await service.check(
-			nativePair.secret,
-			new Request("http://localhost/check", { headers: { "x-client-shell": "native" } }),
-		);
+		const nativeRes = await service.check(nativePair.secret, nativeTv);
 		expect(((await nativeRes.json()) as { token?: string }).token).toBe("mock-token.sig");
 
-		const browserPair = await service.initiate(PUBLIC_ORIGIN);
+		const browserTv = requestFrom(TV_ADDRESS);
+		const browserPair = await service.initiate(PUBLIC_ORIGIN, browserTv);
 		await service.authorize(browserPair.code, mockUser, mockProfile);
-		const browserRes = await service.check(browserPair.secret, new Request("http://localhost/check"));
+		const browserRes = await service.check(browserPair.secret, browserTv);
 		const browserData = (await browserRes.json()) as { authenticated: boolean; token?: string };
 		expect(browserData.authenticated).toBe(true);
 		expect(browserData.token).toBeUndefined();
@@ -111,7 +119,7 @@ describe("quickConnectService TV pairing", () => {
 	test("initiate returns a QR link that carries the pairing code on the public origin", async () => {
 		const service = new QuickConnectService(mockIssueSession);
 
-		const init = await service.initiate(PUBLIC_ORIGIN);
+		const init = await service.initiate(PUBLIC_ORIGIN, requestFrom(TV_ADDRESS));
 
 		expect(init.url).toBe(`https://reelvault.example/quick-connect#code=${init.code}`);
 	});
@@ -150,7 +158,7 @@ describe("quickConnectService vouchers and codes", () => {
 
 	test("redeem refuses a TV pairing code with the authorize hint and leaves it authorizable", async () => {
 		const service = new QuickConnectService(mockIssueSession);
-		const pair = await service.initiate(PUBLIC_ORIGIN);
+		const pair = await service.initiate(PUBLIC_ORIGIN, requestFrom(TV_ADDRESS));
 
 		await expect(service.redeem(pair.code, new Request("http://localhost/redeem"))).rejects.toMatchObject({
 			category: "validation",
@@ -172,20 +180,139 @@ describe("quickConnectService vouchers and codes", () => {
 	});
 });
 
+describe("quickConnectService initiator", () => {
+	test("shows the authorizer the initiating device's user agent, address and time", async () => {
+		const service = new QuickConnectService(mockIssueSession);
+		const before = Date.now();
+
+		const init = await service.initiate(PUBLIC_ORIGIN, requestFrom(TV_ADDRESS, { "user-agent": "ReelVault TV/2.1" }));
+		const view = await service.getRequest(init.code);
+
+		expect(view.code).toBe(init.code);
+		expect(view.initiator).toMatchObject({ userAgent: "ReelVault TV/2.1", address: TV_ADDRESS });
+		const initiatedAt = Date.parse(view.initiator?.initiatedAt ?? "");
+		expect(initiatedAt).toBeGreaterThanOrEqual(before);
+		expect(initiatedAt).toBeLessThanOrEqual(Date.now());
+	});
+
+	test("reports a null user agent and address when the initiating request carries neither", async () => {
+		const service = new QuickConnectService(mockIssueSession);
+
+		const init = await service.initiate(PUBLIC_ORIGIN, requestFrom(null));
+
+		expect((await service.getRequest(init.code)).initiator).toMatchObject({ userAgent: null, address: null });
+	});
+
+	test("keeps at most 512 characters of the initiating user agent", async () => {
+		const service = new QuickConnectService(mockIssueSession);
+
+		const init = await service.initiate(PUBLIC_ORIGIN, requestFrom(TV_ADDRESS, { "user-agent": "a".repeat(600) }));
+
+		expect((await service.getRequest(init.code)).initiator?.userAgent).toBe("a".repeat(512));
+	});
+
+	test("getRequest refuses an unknown code as not found", async () => {
+		const service = new QuickConnectService(mockIssueSession);
+
+		await expect(service.getRequest("000-000")).rejects.toMatchObject({ category: "not_found", code: "quick_connect.code_invalid" });
+	});
+
+	test("getRequest refuses a code that has already been authorized", async () => {
+		const service = new QuickConnectService(mockIssueSession);
+		const init = await service.initiate(PUBLIC_ORIGIN, requestFrom(TV_ADDRESS));
+		await service.authorize(init.code, mockUser, mockProfile);
+
+		await expect(service.getRequest(init.code)).rejects.toMatchObject({ category: "validation", code: "quick_connect.code_already_used" });
+	});
+
+	test("getRequest refuses a login code with the redeem hint", async () => {
+		const service = new QuickConnectService(mockIssueSession);
+		const voucher = await service.generate(mockUser, mockProfile);
+
+		await expect(service.getRequest(voucher.code)).rejects.toMatchObject({
+			category: "validation",
+			code: "quick_connect.code_requires_redeem",
+		});
+	});
+});
+
+describe("quickConnectService network check", () => {
+	test("refuses a poll from another network and keeps the code for the device's own poll", async () => {
+		const service = new QuickConnectService(mockIssueSession);
+		const init = await service.initiate(PUBLIC_ORIGIN, requestFrom(TV_ADDRESS));
+		await service.authorize(init.code, mockUser, mockProfile);
+
+		await expect(service.check(init.secret, requestFrom("198.51.100.7"))).rejects.toMatchObject({
+			category: "forbidden",
+			code: "quick_connect.network_mismatch",
+		});
+		const ownPoll = await service.check(init.secret, requestFrom(TV_ADDRESS));
+		expect(((await ownPoll.json()) as { authenticated: boolean }).authenticated).toBe(true);
+	});
+
+	test("accepts a poll from another address in the initiator's IPv4 /24", async () => {
+		const service = new QuickConnectService(mockIssueSession);
+		const init = await service.initiate(PUBLIC_ORIGIN, requestFrom(TV_ADDRESS));
+		await service.authorize(init.code, mockUser, mockProfile);
+
+		const res = await service.check(init.secret, requestFrom("192.0.2.200"));
+		expect(((await res.json()) as { authenticated: boolean }).authenticated).toBe(true);
+	});
+
+	test("refuses a poll from an IPv6 address outside the initiator's /64", async () => {
+		const service = new QuickConnectService(mockIssueSession);
+		const init = await service.initiate(PUBLIC_ORIGIN, requestFrom("2001:db8:1:2::10"));
+		await service.authorize(init.code, mockUser, mockProfile);
+
+		await expect(service.check(init.secret, requestFrom("2001:db8:1:3::10"))).rejects.toMatchObject({
+			code: "quick_connect.network_mismatch",
+		});
+	});
+
+	test("accepts a poll from another IPv6 address in the initiator's /64", async () => {
+		const service = new QuickConnectService(mockIssueSession);
+		const init = await service.initiate(PUBLIC_ORIGIN, requestFrom("2001:db8:1:2::10"));
+		await service.authorize(init.code, mockUser, mockProfile);
+
+		const res = await service.check(init.secret, requestFrom("2001:db8:1:2:ffff::20"));
+		expect(((await res.json()) as { authenticated: boolean }).authenticated).toBe(true);
+	});
+
+	test("refuses a poll whose own address is unknown", async () => {
+		const service = new QuickConnectService(mockIssueSession);
+		const init = await service.initiate(PUBLIC_ORIGIN, requestFrom(TV_ADDRESS));
+		await service.authorize(init.code, mockUser, mockProfile);
+
+		await expect(service.check(init.secret, requestFrom(null))).rejects.toMatchObject({
+			category: "forbidden",
+			code: "quick_connect.network_mismatch",
+		});
+	});
+
+	test("accepts a loopback poll for a loopback pairing", async () => {
+		const service = new QuickConnectService(mockIssueSession);
+		const init = await service.initiate(PUBLIC_ORIGIN, requestFrom("127.0.0.1"));
+		await service.authorize(init.code, mockUser, mockProfile);
+
+		const res = await service.check(init.secret, requestFrom("::1"));
+		expect(((await res.json()) as { authenticated: boolean }).authenticated).toBe(true);
+	});
+});
+
 describe("quickConnectService pending entries and PIN", () => {
 	test("bounds pending entries and evicts the oldest when the cap is hit", async () => {
 		const service = new QuickConnectService(mockIssueSession);
+		const tv = requestFrom(TV_ADDRESS);
 		let firstSecret = "";
 		let lastSecret = "";
 		for (let index = 0; index < 1001; index++) {
-			const init = await service.initiate(PUBLIC_ORIGIN);
+			const init = await service.initiate(PUBLIC_ORIGIN, tv);
 			if (index === 0) firstSecret = init.secret;
 			lastSecret = init.secret;
 		}
 
-		const pollReq = new Request("http://localhost/check");
-		await expect(service.check(firstSecret, pollReq)).rejects.toMatchObject({ code: "quick_connect.session_expired" });
-		const lastResponse = await service.check(lastSecret, pollReq);
+		await expect(service.check(firstSecret, tv)).rejects.toMatchObject({ code: "quick_connect.session_expired" });
+		const lastResponse = await service.check(lastSecret, tv);
 		expect(await lastResponse.json()).toEqual({ authenticated: false });
 	});
 
@@ -199,7 +326,7 @@ describe("quickConnectService pending entries and PIN", () => {
 		const pinProfile: Profile = { ...mockProfile, pin: "hashed-pin" };
 		const service = new QuickConnectService(issuer);
 
-		const pair = await service.initiate(PUBLIC_ORIGIN);
+		const pair = await service.initiate(PUBLIC_ORIGIN, requestFrom(TV_ADDRESS));
 		await service.authorize(pair.code, mockUser, pinProfile);
 		const voucher = await service.generate(mockUser, pinProfile);
 		await service.redeem(voucher.code, new Request("http://localhost/redeem"));

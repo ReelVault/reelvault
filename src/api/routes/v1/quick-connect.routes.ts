@@ -5,6 +5,7 @@ import {
 	QuickConnectGenerateResponseSchema,
 	QuickConnectInitiateResponseSchema,
 	QuickConnectRedeemRequestSchema,
+	QuickConnectRequestResponseSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware, requireUser } from "@/api/middleware/auth.middleware";
@@ -23,11 +24,12 @@ export const quickConnectRoutes = new Elysia({
 		"quickConnect.initiate.response": QuickConnectInitiateResponseSchema,
 		"quickConnect.check.response": QuickConnectCheckResponseSchema,
 		"quickConnect.authorize.body": QuickConnectAuthorizeRequestSchema,
+		"quickConnect.request.response": QuickConnectRequestResponseSchema,
 		"quickConnect.generate.response": QuickConnectGenerateResponseSchema,
 		"quickConnect.redeem.body": QuickConnectRedeemRequestSchema,
 		"quickConnect.redeem.response": LoginResponseSchema,
 	})
-	.post("/initiate", async ({ request }) => await quickConnectService.initiate(resolvePublicOrigin(request)), {
+	.post("/initiate", async ({ request }) => await quickConnectService.initiate(resolvePublicOrigin(request), request), {
 		response: {
 			200: "quickConnect.initiate.response",
 			500: "error.response",
@@ -43,6 +45,7 @@ export const quickConnectRoutes = new Elysia({
 		body: t.Object({ secret: t.String({ minLength: 1 }) }),
 		response: {
 			200: "quickConnect.check.response",
+			403: "error.response",
 			404: "error.response",
 			500: "error.response",
 		},
@@ -79,6 +82,23 @@ export const quickConnectRoutes = new Elysia({
 			rateLimit: routeLimit("qc-authorize", 10),
 			detail: {
 				description: "Authorize a pending device quick connect code using current authenticated user/profile.",
+			},
+		},
+	)
+	.post(
+		"/request",
+		async ({ body, user }) => {
+			requireUser(user);
+
+			return await quickConnectService.getRequest(body.code);
+		},
+		{
+			auth: true,
+			body: "quickConnect.authorize.body",
+			response: { 200: "quickConnect.request.response", ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 500: "error.response" },
+			rateLimit: routeLimit("qc-request", 10),
+			detail: {
+				description: "Read which device started a pending device quick connect code, before authorizing it.",
 			},
 		},
 	)
