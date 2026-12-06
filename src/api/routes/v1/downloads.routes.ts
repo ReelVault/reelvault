@@ -178,6 +178,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 		},
 	)
 	.post("/:jobId/cancel", async ({ params, profile }) => await downloadsService.cancelForProfile(params.jobId, requireProfileId(profile)), {
+		rateLimit: routeLimit("downloads-cancel", 30),
 		params: JobIdParams,
 		response: { ...ROUTE_ERRORS.AUTH, 404: "error.response", 409: "error.response", 200: SuccessResponseSchema },
 		detail: { description: "Cancel a pending or running download; its partial file is removed." },
@@ -198,6 +199,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 		},
 	)
 	.delete("/:jobId", async ({ params, profile }) => await downloadsService.deleteForProfile(params.jobId, requireProfileId(profile)), {
+		rateLimit: routeLimit("downloads-delete", 30),
 		params: JobIdParams,
 		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: SuccessResponseSchema },
 		detail: { description: "Delete a download (and its file) owned by the calling profile." },

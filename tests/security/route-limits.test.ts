@@ -1,0 +1,115 @@
+import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { apiRouter } from "@/api/routes/api.routes";
+import { isRecord } from "@/utils/type.utils";
+
+/**
+ * Every write route (POST, PUT, PATCH, DELETE) carries its own route budget, so one client cannot spend the
+ * whole global budget on a single write endpoint. The `rateLimit` macro attaches the budget as a `beforeHandle`
+ * hook; the hook is the only one that consumes the limiter, which is how the route table shows it.
+ */
+
+const WRITE_METHODS: ReadonlySet<string> = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+const LIMITER_CONSUME = "rateLimiter.consume";
+const ROUTES_DIR = join(import.meta.dir, "../../src/api/routes");
+
+/**
+ * Write routes that deliberately stay on the global budget only, keyed `METHOD /path`, with the reason. Empty today:
+ * every write route has its own budget. An entry is removed once its route gets a budget.
+ */
+const EXEMPT_WRITE_ROUTES: ReadonlyMap<string, string> = new Map<string, string>();
+
+/**
+ * Route-budget names that more than one route shares on purpose, with the reason. Any other name that appears
+ * in two places fails the key test.
+ */
+const SHARED_BUDGETS: ReadonlyMap<string, string> = new Map<string, string>([
+	["admin-profile-policies-write", "create, update and delete of profile policies draw on one budget"],
+	["library-scan", "a whole-library scan and a single-path scan start the same kind of work and share one budget"],
+]);
+
+interface RouteEntry {
+	method: string;
+	path: string;
+	hooks: unknown;
+}
+
+function isRouteEntry(value: unknown): value is RouteEntry {
+	return isRecord(value) && typeof value.method === "string" && typeof value.path === "string" && "hooks" in value;
+}
+
+const routeTable: unknown[] = apiRouter.routes;
+const routes: RouteEntry[] = routeTable.filter(isRouteEntry);
+
+function routeKey(route: RouteEntry): string {
+	return `${route.method} ${route.path}`;
+}
+
+function writeRoutes(): RouteEntry[] {
+	return routes.filter((route) => WRITE_METHODS.has(route.method));
+}
+
+function findRoute(method: string, path: string): RouteEntry {
+	const route = routes.find((candidate) => candidate.method === method && candidate.path === path);
+	if (!route) throw new Error(`no route ${method} ${path}`);
+
+	return route;
+}
+
+/** True when a `beforeHandle` hook of the route is the rate limiter's own budget check. */
+function hasOwnBudget(route: RouteEntry): boolean {
+	if (!isRecord(route.hooks)) return false;
+	const { beforeHandle } = route.hooks;
+	const hooks: unknown[] = Array.isArray(beforeHandle) ? beforeHandle : [beforeHandle];
+
+	return hooks.some((hook) => isRecord(hook) && typeof hook.fn === "function" && String(hook.fn).includes(LIMITER_CONSUME));
+}
+
+function routeLimitKeysIn(directory: string): string[] {
+	const keys: string[] = [];
+	for (const name of readdirSync(directory)) {
+		const path = join(directory, name);
+		if (statSync(path).isDirectory()) {
+			keys.push(...routeLimitKeysIn(path));
+		} else if (name.endsWith(".routes.ts")) {
+			for (const match of readFileSync(path, "utf8").matchAll(/routeLimit\(\s*"([^"]+)"/g)) {
+				if (match[1] !== undefined) keys.push(match[1]);
+			}
+		}
+	}
+
+	return keys;
+}
+
+describe("route budgets", () => {
+	test("gives every write route its own budget unless it is a reviewed exemption", () => {
+		const unbudgeted = writeRoutes()
+			.filter((route) => !(hasOwnBudget(route) || EXEMPT_WRITE_ROUTES.has(routeKey(route))))
+			.map(routeKey);
+
+		expect(unbudgeted).toEqual([]);
+	});
+
+	test("lists only exemptions that are real write routes without a budget", () => {
+		const stale = [...EXEMPT_WRITE_ROUTES.keys()].filter((key) => {
+			const [method = "", path = ""] = key.split(" ");
+
+			return !WRITE_METHODS.has(method) || hasOwnBudget(findRoute(method, path));
+		});
+
+		expect(stale).toEqual([]);
+	});
+
+	test("reads the budget of a route that carries one", () => {
+		expect(hasOwnBudget(findRoute("POST", "/v1/profiles/switch"))).toBe(true);
+	});
+
+	test("names each budget once, except the reviewed shared families", () => {
+		const counts = new Map<string, number>();
+		for (const key of routeLimitKeysIn(ROUTES_DIR)) counts.set(key, (counts.get(key) ?? 0) + 1);
+		const shared = [...counts.entries()].filter(([, count]) => count > 1).map(([key]) => key);
+
+		expect(shared.toSorted()).toEqual([...SHARED_BUDGETS.keys()].toSorted());
+	});
+});

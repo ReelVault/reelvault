@@ -66,6 +66,7 @@ export const profilesRoutes = new Elysia({
 		async ({ body, query, user, profile, status }) =>
 			status(201, await profilesService.create(body, query, user?.id, { activeProfileId: profile?.id })),
 		{
+			rateLimit: routeLimit("profile-create", 10),
 			body: "profile.create.body",
 			query: "fields.schema",
 			response: { ...ROUTE_ERRORS.VALIDATED, 201: "profile.schema" },
@@ -87,6 +88,7 @@ export const profilesRoutes = new Elysia({
 		async ({ params, body, query, user, profile }) =>
 			await profilesService.update(params.id, body, query, user?.id, { activeProfileId: profile?.id }),
 		{
+			rateLimit: routeLimit("profile-update", 30),
 			params: IdParams,
 			body: "profile.update.body",
 			query: "fields.schema",
@@ -110,6 +112,7 @@ export const profilesRoutes = new Elysia({
 			return result;
 		},
 		{
+			rateLimit: routeLimit("profile-delete", 10, ACCOUNT_SECURITY_WINDOW_MS),
 			params: IdParams,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
 			detail: {
@@ -160,6 +163,7 @@ export const profilesRoutes = new Elysia({
 		},
 	)
 	.post("/:id/avatar", async ({ params, body, user }) => await profilesService.uploadAvatar(params.id, body.file, user?.id), {
+		rateLimit: routeLimit("profile-avatar-upload", 10),
 		params: IdParams,
 		body: t.Object({ file: t.File({ type: "image/*", maxSize: PROFILE_AVATAR_UPLOAD_MAX_SIZE }) }),
 		response: {
@@ -185,6 +189,7 @@ export const profilesRoutes = new Elysia({
 		detail: { description: "Retrieve preferences for an authenticated user's profile." },
 	})
 	.patch("/:id/preferences", async ({ params, body, user }) => await profilesService.updatePreferences(params.id, body, user?.id), {
+		rateLimit: routeLimit("profile-preferences-update", 30),
 		params: IdParams,
 		body: "profile.preferences.update.body",
 		response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "profile.preferences" },
@@ -194,6 +199,7 @@ export const profilesRoutes = new Elysia({
 		"/:id/preferences/copy",
 		async ({ params, body, user }) => await profilesService.copyPreferences(params.id, body.sourceProfileId, user?.id),
 		{
+			rateLimit: routeLimit("profile-preferences-copy", 10),
 			body: CopyProfilePreferencesSchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "profile.preferences" },
 			detail: {
@@ -202,6 +208,7 @@ export const profilesRoutes = new Elysia({
 		},
 	)
 	.delete("/:id/preferences", async ({ params, user }) => await profilesService.resetPreferences(params.id, user?.id), {
+		rateLimit: routeLimit("profile-preferences-reset", 10),
 		params: IdParams,
 		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "profile.preferences" },
 		detail: { description: "Reset preferences to server defaults by removing all stored overrides." },

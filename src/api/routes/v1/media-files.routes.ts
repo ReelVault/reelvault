@@ -117,6 +117,7 @@ export const mediaFilesRoutes = new Elysia({
 			return await mediaService.importMarkers(body, actorContext({ user, request }));
 		},
 		{
+			rateLimit: routeLimit("media-file-markers-import", 10),
 			adminOnly: true,
 			// Sent as text/plain; a larger file than this is refused by the schema.
 			body: t.String({ maxLength: 10_000_000 }),
@@ -218,6 +219,7 @@ export const mediaFilesRoutes = new Elysia({
 			return await mediaService.setMarkers(params.mediaFileId, body.markers, actorContext({ user, request }));
 		},
 		{
+			rateLimit: routeLimit("media-file-markers-set", 60),
 			adminOnly: true,
 			params: MediaFileIdParams,
 			body: SetMediaMarkersSchema,
@@ -233,6 +235,7 @@ export const mediaFilesRoutes = new Elysia({
 			return await mediaService.deleteMarkers(params.mediaFileId, actorContext({ user, request }));
 		},
 		{
+			rateLimit: routeLimit("media-file-markers-clear", 30),
 			adminOnly: true,
 			params: MediaFileIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "success.response" },
@@ -262,6 +265,7 @@ export const mediaFilesRoutes = new Elysia({
 		async ({ params, status, user, request }) =>
 			status(202, await mediaService.refresh(params.mediaFileId, actorContext({ user, request }))),
 		{
+			rateLimit: routeLimit("media-file-refresh", 10),
 			adminOnly: true,
 			params: MediaFileIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 202: OperationQueuedResponseSchema },
@@ -306,6 +310,7 @@ export const mediaFilesRoutes = new Elysia({
 		"/:mediaFileId",
 		async ({ params, user, request }) => await mediaService.delete(params.mediaFileId, actorContext({ user, request })),
 		{
+			rateLimit: routeLimit("media-file-delete", 10),
 			adminOnly: true,
 			params: MediaFileIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "success.response" },
@@ -319,6 +324,7 @@ export const mediaFilesRoutes = new Elysia({
 		async ({ params, body, query, user, request }) =>
 			await mediaService.update(params.mediaFileId, body, query, actorContext({ user, request })),
 		{
+			rateLimit: routeLimit("media-file-update", 30),
 			adminOnly: true,
 			params: MediaFileIdParams,
 			body: "media-files.update.body",
@@ -334,6 +340,7 @@ export const mediaFilesRoutes = new Elysia({
 		async ({ params, body, query, user, request }) =>
 			await mediaService.reassign(params.mediaFileId, body, query, actorContext({ user, request })),
 		{
+			rateLimit: routeLimit("media-file-reassign", 10),
 			adminOnly: true,
 			params: MediaFileIdParams,
 			body: "media-files.reassign.body",

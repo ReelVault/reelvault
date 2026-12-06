@@ -129,12 +129,24 @@ beforeEach(async () => {
 	await client.delete(notifications);
 });
 
+/** No plugin mutes these notifications, so `create()` always stores one and returns its id. */
+async function storedNotificationId(created: Promise<string | null>): Promise<string> {
+	const id = await created;
+	if (id === null) throw new Error("Notification was muted before it was stored");
+
+	return id;
+}
+
 async function notifyProfile(userId: string, profileId: string): Promise<string> {
-	return await notificationsService.create({ userId, profileId, type: "isolation.test", title: "Isolation notification" });
+	return await storedNotificationId(
+		notificationsService.create({ userId, profileId, type: "isolation.test", title: "Isolation notification" }),
+	);
 }
 
 async function notifyAccount(userId: string): Promise<string> {
-	return await notificationsService.create({ userId, type: "isolation.test", title: "Isolation account notification" });
+	return await storedNotificationId(
+		notificationsService.create({ userId, type: "isolation.test", title: "Isolation account notification" }),
+	);
 }
 
 async function listNotificationIds(profileId: string): Promise<string[]> {

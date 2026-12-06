@@ -45,6 +45,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 		},
 	})
 	.patch("/providers/:providerId", async ({ params, body }) => await subtitlesService.setProviderEnabled(params.providerId, body.enabled), {
+		rateLimit: routeLimit("subtitle-provider-update", 30),
 		adminOnly: true,
 		params: ProviderIdParams,
 		body: t.Object({ enabled: t.Boolean() }),
@@ -65,6 +66,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 		"/providers/:providerId/download",
 		async ({ params, body }) => await subtitlesService.downloadFromProvider(params.providerId, body),
 		{
+			rateLimit: routeLimit("subtitle-provider-download", 30),
 			adminOnly: true,
 			params: ProviderIdParams,
 			body: SubtitleProviderDownloadRequestSchema,
@@ -112,6 +114,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 		},
 	)
 	.post("/", async ({ body, status }) => status(201, await subtitlesService.create(body)), {
+		rateLimit: routeLimit("subtitle-create", 30),
 		adminOnly: true,
 		body: "subtitle.create.body",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 201: "subtitle.schema" },
@@ -165,6 +168,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 		},
 	)
 	.patch("/:id", async ({ params, body }) => await subtitlesService.update(params.id, body), {
+		rateLimit: routeLimit("subtitle-update", 30),
 		adminOnly: true,
 		params: IdParams,
 		body: "subtitle.update.body",
@@ -184,6 +188,7 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 		},
 	})
 	.delete("/:id", async ({ params }) => await subtitlesService.delete(params.id), {
+		rateLimit: routeLimit("subtitle-delete", 30),
 		adminOnly: true,
 		params: IdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "success.response" },

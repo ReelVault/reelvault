@@ -288,6 +288,7 @@ export const adminDatabaseRoutes = adminShell()
 			return { success };
 		},
 		{
+			rateLimit: routeLimit("admin-db-backup-delete", 10),
 			params: FileNameParams,
 			response: {
 				...ROUTE_ERRORS.ADMIN,

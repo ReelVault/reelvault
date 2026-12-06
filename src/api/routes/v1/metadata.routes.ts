@@ -153,6 +153,7 @@ export const metadataRoutes = new Elysia({
 		async ({ body, query, user, request, status }) =>
 			status(201, await metadataService.create(body, query, actorContext({ user, request }))),
 		{
+			rateLimit: routeLimit("metadata-create", 10),
 			adminOnly: true,
 			body: "metadata.create.body",
 			query: "fields.schema",
@@ -172,6 +173,7 @@ export const metadataRoutes = new Elysia({
 		"/:metadataId/images/select",
 		async ({ params, body, user, request }) => await metadataService.selectImage(params.metadataId, body, actorContext({ user, request })),
 		{
+			rateLimit: routeLimit("metadata-image-select", 30),
 			adminOnly: true,
 			params: MetadataIdParams,
 			body: SelectCatalogImageSchema,
@@ -184,6 +186,7 @@ export const metadataRoutes = new Elysia({
 		async ({ params, body, user, request }) =>
 			await metadataService.uploadImage(params.metadataId, body.type, body.file, actorContext({ user, request })),
 		{
+			rateLimit: routeLimit("metadata-image-upload", 20),
 			adminOnly: true,
 			params: MetadataIdParams,
 			body: t.Object({
@@ -287,6 +290,7 @@ export const metadataRoutes = new Elysia({
 		async ({ params, body, profile, user, request }) =>
 			await titleHistoryService.addViewing(params.metadataId, body, requireProfileId(profile), actorContext({ user, request })),
 		{
+			rateLimit: routeLimit("metadata-history-add", 30),
 			params: MetadataIdParams,
 			body: "metadata.history.create.body",
 			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "success.response" },
@@ -306,6 +310,7 @@ export const metadataRoutes = new Elysia({
 				actorContext({ user, request }),
 			),
 		{
+			rateLimit: routeLimit("metadata-history-delete", 30),
 			params: t.Composite([MetadataIdParams, t.Object({ historyId: t.String({ minLength: 1, maxLength: 128 }) })]),
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
 			detail: { description: "Remove one of the active profile's own viewing rows of this title." },
@@ -325,6 +330,7 @@ export const metadataRoutes = new Elysia({
 		async ({ params, body, query, user, request }) =>
 			await metadataService.update(params.metadataId, body, query, actorContext({ user, request })),
 		{
+			rateLimit: routeLimit("metadata-update", 30),
 			adminOnly: true,
 			params: MetadataIdParams,
 			body: "metadata.update.body",
@@ -340,6 +346,7 @@ export const metadataRoutes = new Elysia({
 		async ({ params, body, query, user, request }) =>
 			await metadataService.linkProvider(params.metadataId, body, query, actorContext({ user, request })),
 		{
+			rateLimit: routeLimit("metadata-provider-link", 10),
 			adminOnly: true,
 			params: MetadataIdParams,
 			body: LinkMetadataProviderSchema,
@@ -355,6 +362,7 @@ export const metadataRoutes = new Elysia({
 		async ({ params, body, query, user, request }) =>
 			await metadataService.rematch(params.metadataId, body, query, actorContext({ user, request })),
 		{
+			rateLimit: routeLimit("metadata-rematch", 10),
 			adminOnly: true,
 			params: MetadataIdParams,
 			body: RematchMetadataSchema,
@@ -369,6 +377,7 @@ export const metadataRoutes = new Elysia({
 		"/:metadataId",
 		async ({ params, user, request }) => await metadataService.delete(params.metadataId, actorContext({ user, request })),
 		{
+			rateLimit: routeLimit("metadata-delete", 10),
 			adminOnly: true,
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "success.response" },
@@ -382,6 +391,7 @@ export const metadataRoutes = new Elysia({
 		async ({ params, body, user, request }) =>
 			await metadataService.mergeMetadata(params.metadataId, body.sourceMetadataId, actorContext({ user, request })),
 		{
+			rateLimit: routeLimit("metadata-merge", 10),
 			adminOnly: true,
 			params: MetadataIdParams,
 			body: t.Object({
@@ -436,6 +446,7 @@ export const metadataRoutes = new Elysia({
 		async ({ params, body, request }) =>
 			await metadataService.refreshImages(params.metadataId, { force: body?.force ?? true }, request.signal),
 		{
+			rateLimit: routeLimit("metadata-refresh-images", 10),
 			adminOnly: true,
 			params: MetadataIdParams,
 			body: t.Optional(

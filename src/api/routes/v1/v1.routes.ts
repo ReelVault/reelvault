@@ -17,6 +17,7 @@ import { keywordsRoutes } from "./keywords.routes";
 import { librariesRoutes } from "./libraries.routes";
 import { meRoutes } from "./me.routes";
 import { nextUpRoutes, subtitleDelayRoutes } from "./me-preferences.routes";
+import { meRatingsRoutes } from "./me-ratings.routes";
 import { mediaFilesRoutes } from "./media-files.routes";
 import { metadataRoutes } from "./metadata.routes";
 import { notificationsRoutes } from "./notifications.routes";
@@ -44,6 +45,7 @@ export const v1Routes = new Elysia()
 	.use(discoverRoutes)
 	.use(downloadsRoutes)
 	.use(meRoutes)
+	.use(meRatingsRoutes)
 	.use(nextUpRoutes)
 	.use(subtitleDelayRoutes)
 

@@ -1,7 +1,7 @@
 import { MediaSubtitleDelayResponseSchema, SeriesSubtitleDelayResponseSchema, SubtitleDelayBodySchema } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
-import { rateLimitMiddleware } from "@/api/middleware/rate-limit.middleware";
+import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import {
 	NextUpMaxAgeBodySchema,
@@ -42,6 +42,7 @@ export const nextUpRoutes = mePreferencesShell("/me/next-up")
 		detail: { description: "Effective Next Up rules of the active profile." },
 	})
 	.put("/rules", async ({ body, profile }) => await nextUpRulesService.setMaxAgeDays(body.maxAgeDays, requireProfileId(profile)), {
+		rateLimit: routeLimit("next-up-rules-update", 30),
 		body: "me.next-up.age.body",
 		response: { ...ROUTE_ERRORS.VALIDATED, 200: "me.next-up.age.response" },
 		detail: { description: "Set the days-back limit for saved progress in Next Up; null removes the limit." },
@@ -50,6 +51,7 @@ export const nextUpRoutes = mePreferencesShell("/me/next-up")
 		"/rejections/:metadataId",
 		async ({ params, profile }) => await nextUpRulesService.rejectSeries(params.metadataId, requireProfileId(profile)),
 		{
+			rateLimit: routeLimit("next-up-reject", 60),
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.AUTH, 200: "me.next-up.rejection.response" },
 			detail: { description: "Reject a whole series from Next Up without changing saved progress or manual playback." },
@@ -59,6 +61,7 @@ export const nextUpRoutes = mePreferencesShell("/me/next-up")
 		"/rejections/:metadataId",
 		async ({ params, profile }) => await nextUpRulesService.restoreSeries(params.metadataId, requireProfileId(profile)),
 		{
+			rateLimit: routeLimit("next-up-unreject", 60),
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.AUTH, 200: "me.next-up.rejection.response" },
 			detail: { description: "Restore a rejected series to Next Up." },
@@ -68,6 +71,7 @@ export const nextUpRoutes = mePreferencesShell("/me/next-up")
 		"/rewatch/:metadataId",
 		async ({ params, profile }) => await nextUpRulesService.markRewatch(params.metadataId, requireProfileId(profile)),
 		{
+			rateLimit: routeLimit("next-up-rewatch", 60),
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.AUTH, 200: "me.next-up.rewatch.response" },
 			detail: { description: "Mark a completed series for rewatch so Next Up offers the episode after the last one played." },
@@ -77,6 +81,7 @@ export const nextUpRoutes = mePreferencesShell("/me/next-up")
 		"/rewatch/:metadataId",
 		async ({ params, profile }) => await nextUpRulesService.clearRewatch(params.metadataId, requireProfileId(profile)),
 		{
+			rateLimit: routeLimit("next-up-rewatch-clear", 60),
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.AUTH, 200: "me.next-up.rewatch.response" },
 			detail: { description: "Remove a series' rewatch marker." },
@@ -102,6 +107,7 @@ export const subtitleDelayRoutes = mePreferencesShell("/me")
 		"/series-preferences/:metadataId/subtitle-delay",
 		async ({ params, body, profile }) => await subtitleDelayService.setSeries(params.metadataId, body.delayMs, requireProfileId(profile)),
 		{
+			rateLimit: routeLimit("series-subtitle-delay-update", 120),
 			params: MetadataIdParams,
 			body: "me.subtitle-delay.body",
 			response: { ...ROUTE_ERRORS.VALIDATED, 200: "me.series-subtitle-delay.response" },
@@ -115,6 +121,7 @@ export const subtitleDelayRoutes = mePreferencesShell("/me")
 		"/series-preferences/:metadataId/subtitle-delay",
 		async ({ params, profile }) => await subtitleDelayService.resetSeries(params.metadataId, requireProfileId(profile)),
 		{
+			rateLimit: routeLimit("series-subtitle-delay-clear", 60),
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.AUTH, 200: "me.series-subtitle-delay.response" },
 			detail: { description: "Remove the series subtitle delay so its files fall back to no shift." },
@@ -141,6 +148,7 @@ export const subtitleDelayRoutes = mePreferencesShell("/me")
 			return await subtitleDelayService.setForFile(params.mediaFileId, body.delayMs, requireProfileId(profile));
 		},
 		{
+			rateLimit: routeLimit("media-file-subtitle-delay-update", 120),
 			params: MediaFileIdParams,
 			body: "me.subtitle-delay.body",
 			response: { ...ROUTE_ERRORS.VALIDATED, 200: "me.media-subtitle-delay.response" },
@@ -155,6 +163,7 @@ export const subtitleDelayRoutes = mePreferencesShell("/me")
 			return await subtitleDelayService.resetForFile(params.mediaFileId, requireProfileId(profile));
 		},
 		{
+			rateLimit: routeLimit("media-file-subtitle-delay-clear", 60),
 			params: MediaFileIdParams,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "me.media-subtitle-delay.response" },
 			detail: { description: "Remove a file's subtitle delay so it falls back to its series or to no shift." },

@@ -12,6 +12,7 @@ import {
 } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
+import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { commonModel, PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { idParams } from "@/api/schemas/route-params.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
@@ -30,6 +31,7 @@ export const playlistsRoutes = new Elysia({ prefix: "/playlists", tags: ["Playli
 		},
 	})
 	.post("/", async ({ body, profile }) => await playlistsService.create(requireProfileId(profile), body), {
+		rateLimit: routeLimit("playlist-create", 30),
 		body: CreatePlaylistRequestSchema,
 		response: { ...ROUTE_ERRORS.VALIDATED, 409: "error.response", 200: PlaylistSchema },
 		detail: { description: `Create a playlist for the active profile. A profile may own at most ${MAX_PLAYLISTS_PER_PROFILE} playlists.` },
@@ -38,6 +40,7 @@ export const playlistsRoutes = new Elysia({ prefix: "/playlists", tags: ["Playli
 		"/:playlistId",
 		async ({ params, body, profile }) => await playlistsService.rename(requireProfileId(profile), params.playlistId, body),
 		{
+			rateLimit: routeLimit("playlist-update", 60),
 			params: idParams("playlistId"),
 			body: RenamePlaylistRequestSchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: PlaylistSchema },
@@ -45,6 +48,7 @@ export const playlistsRoutes = new Elysia({ prefix: "/playlists", tags: ["Playli
 		},
 	)
 	.delete("/:playlistId", async ({ params, profile }) => await playlistsService.remove(requireProfileId(profile), params.playlistId), {
+		rateLimit: routeLimit("playlist-delete", 30),
 		params: idParams("playlistId"),
 		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
 		detail: { description: "Delete one of the active profile's playlists. The titles it referred to stay in the library." },
@@ -66,6 +70,7 @@ export const playlistsRoutes = new Elysia({ prefix: "/playlists", tags: ["Playli
 		"/:playlistId/items",
 		async ({ params, body, profile }) => await playlistItemsService.add(requireProfileId(profile), params.playlistId, body),
 		{
+			rateLimit: routeLimit("playlist-item-add", 120),
 			params: idParams("playlistId"),
 			body: AddPlaylistItemRequestSchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 409: "error.response", 200: PlaylistItemSchema },
@@ -76,6 +81,7 @@ export const playlistsRoutes = new Elysia({ prefix: "/playlists", tags: ["Playli
 		"/:playlistId/items/:itemId",
 		async ({ params, profile }) => await playlistItemsService.remove(requireProfileId(profile), params.playlistId, params.itemId),
 		{
+			rateLimit: routeLimit("playlist-item-remove", 120),
 			params: idParams("playlistId", "itemId"),
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
 			detail: { description: "Remove one item from a playlist. The title it referred to stays in the library." },
@@ -85,6 +91,7 @@ export const playlistsRoutes = new Elysia({ prefix: "/playlists", tags: ["Playli
 		"/:playlistId/items/order",
 		async ({ params, body, profile }) => await playlistItemsService.reorder(requireProfileId(profile), params.playlistId, body),
 		{
+			rateLimit: routeLimit("playlist-items-reorder", 60),
 			params: idParams("playlistId"),
 			body: ReorderPlaylistItemsRequestSchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "success.response" },

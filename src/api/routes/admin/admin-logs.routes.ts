@@ -66,6 +66,7 @@ export const adminLogsRoutes = adminShell()
 		},
 	)
 	.delete("/logs", async ({ query, actor }) => await adminLogsService.deleteLogFile(query.fileId, actor), {
+		rateLimit: routeLimit("admin-logs-delete", 10),
 		query: t.Object({
 			fileId: t.String({ minLength: 1, description: "Path or identifier of the log file to delete." }),
 		}),
@@ -86,6 +87,7 @@ export const adminLogsRoutes = adminShell()
 			return { ...result, dryRun };
 		},
 		{
+			rateLimit: routeLimit("admin-logs-cleanup", 10),
 			query: t.Object({
 				retentionDays: t.Optional(
 					t.Numeric({ minimum: 1, maximum: 365, description: "Number of retention days (defaults to configured setting)." }),

@@ -7,6 +7,7 @@ import {
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
+import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { cached } from "@/api/middleware/response-cache.middleware";
 import { ClampedNumeric, commonModel, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { IdParams } from "@/api/schemas/route-params.schema";
@@ -53,6 +54,7 @@ export const notificationsRoutes = new Elysia({ prefix: "/notifications", tags: 
 		detail: { description: "Count of unread notifications." },
 	})
 	.patch("/", async ({ body, user, profile }) => await notificationsService.updateStatus(body, user?.id, profile?.id), {
+		rateLimit: routeLimit("notifications-status-update", 60),
 		body: "notifications.update-status.body",
 		response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
 		detail: { description: "Batch update notification read status." },
@@ -61,6 +63,7 @@ export const notificationsRoutes = new Elysia({ prefix: "/notifications", tags: 
 		"/:id",
 		async ({ params, body, user, profile }) => await notificationsService.markRead(params.id, user?.id, profile?.id, body?.read ?? true),
 		{
+			rateLimit: routeLimit("notification-update", 120),
 			params: IdParams,
 			body: t.Optional(t.Object({ read: t.Optional(t.Boolean()) })),
 			response: { ...ROUTE_ERRORS.AUTH, 403: "error.response", 200: "success.response" },
@@ -68,16 +71,19 @@ export const notificationsRoutes = new Elysia({ prefix: "/notifications", tags: 
 		},
 	)
 	.delete("/:id", async ({ params, user, profile }) => await notificationsService.deleteNotifications([params.id], user?.id, profile?.id), {
+		rateLimit: routeLimit("notification-delete", 120),
 		params: IdParams,
 		response: { ...ROUTE_ERRORS.AUTH, 200: deletedCountResponse },
 		detail: { description: "Remove one notification from the caller's list." },
 	})
 	.post("/delete", async ({ body, user, profile }) => await notificationsService.deleteNotifications(body.ids, user?.id, profile?.id), {
+		rateLimit: routeLimit("notifications-bulk-delete", 30),
 		body: t.Object({ ids: t.Array(t.String({ minLength: 1, maxLength: 128 }), { minItems: 1, maxItems: 200 }) }),
 		response: { ...ROUTE_ERRORS.AUTH, 200: deletedCountResponse },
 		detail: { description: "Remove up to 200 notifications from the caller's list in one request." },
 	})
 	.post("/devices", async ({ body, user }) => await pushDevicesService.register(user?.id, body), {
+		rateLimit: routeLimit("notification-device-register", 10),
 		body: RegisterPushDeviceRequestSchema,
 		response: {
 			...ROUTE_ERRORS.VALIDATED,
@@ -95,6 +101,7 @@ export const notificationsRoutes = new Elysia({ prefix: "/notifications", tags: 
 		detail: { description: "The caller's registered push devices. Push tokens are never returned." },
 	})
 	.delete("/devices/:id", async ({ params, user }) => await pushDevicesService.unregister(user?.id, params.id), {
+		rateLimit: routeLimit("notification-device-remove", 10),
 		params: IdParams,
 		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
 		detail: { description: "Remove one of the caller's push devices so it stops receiving pushes." },

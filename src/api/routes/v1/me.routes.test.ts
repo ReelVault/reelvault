@@ -12,7 +12,8 @@ import { insertPlaybackProgress } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 
 const { meRoutes } = await import("./me.routes");
-const app = new Elysia().use(domainErrorsMiddleware).use(meRoutes);
+const { meRatingsRoutes } = await import("./me-ratings.routes");
+const app = new Elysia().use(domainErrorsMiddleware).use(meRoutes).use(meRatingsRoutes);
 const { client } = useTestDatabase();
 
 const authHeaders = (profileId: string) => ({ authorization: "Bearer test", "x-profile-id": profileId });

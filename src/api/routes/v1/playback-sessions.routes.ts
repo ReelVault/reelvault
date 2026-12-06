@@ -265,6 +265,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			return await heartbeatService.execute(params.sessionId, body, user?.id);
 		},
 		{
+			rateLimit: routeLimit("playback-heartbeat", 120),
 			params: SessionIdParams,
 			body: HeartbeatBodySchema,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: StreamHeartbeatResponseSchema },
@@ -281,6 +282,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			return { closed: await sessionLifecycleService.releaseAllPlaybackSessions(profile.id) };
 		},
 		{
+			rateLimit: routeLimit("playback-sessions-stop-mine", 30),
 			response: { ...ROUTE_ERRORS.AUTH, 200: t.Object({ closed: t.Integer({ minimum: 0 }) }) },
 			detail: { description: "End every playback session of the calling profile (the close-all action on the remote-control page)." },
 		},
@@ -295,6 +297,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			return null;
 		},
 		{
+			rateLimit: routeLimit("playback-session-stop", 60),
 			params: SessionIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: { description: "Release a playback session without waiting for asynchronous cleanup." },

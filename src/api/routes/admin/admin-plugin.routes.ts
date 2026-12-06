@@ -98,6 +98,7 @@ export const adminPluginRoutes = adminShell()
 		},
 	})
 	.post("/plugins/reload", async ({ actor }) => await reloadAllPlugins(actor), {
+		rateLimit: routeLimit("admin-plugins-reload", 10),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.plugins" },
 		detail: {
 			description: "Reloads all discovered plugins from the plugins directory.",
@@ -112,6 +113,7 @@ export const adminPluginRoutes = adminShell()
 		},
 	})
 	.post("/plugins/operations/:pluginId/reset", ({ params, body, actor }) => resetPluginOperationCircuits(params.pluginId, body, actor), {
+		rateLimit: routeLimit("admin-plugin-operation-reset", 10),
 		params: PluginIdParams,
 		body: ResetPluginOperationBodySchema,
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: "admin.pluginOperationStats" },
@@ -136,6 +138,7 @@ export const adminPluginRoutes = adminShell()
 		},
 	})
 	.post("/plugins/:pluginId/reload", async ({ params, actor }) => await changePluginStatus("reload", params.pluginId, actor), {
+		rateLimit: routeLimit("admin-plugin-reload", 10),
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.plugin" },
 		detail: {
@@ -148,6 +151,7 @@ export const adminPluginRoutes = adminShell()
 		detail: { description: "List the UI contributions of a plugin with their on/off state, plus the plugin-wide master switch." },
 	})
 	.put("/plugins/:pluginId/ui", async ({ params, body, actor }) => await updatePluginUiSettings(params.pluginId, body, actor), {
+		rateLimit: routeLimit("admin-plugin-ui-update", 30),
 		params: PluginIdParams,
 		body: "admin.updatePluginUiSettings",
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginUiSettings" },
@@ -157,11 +161,13 @@ export const adminPluginRoutes = adminShell()
 		},
 	})
 	.delete("/plugins/:pluginId/ui", async ({ params, actor }) => await resetPluginUiSettings(params.pluginId, actor), {
+		rateLimit: routeLimit("admin-plugin-ui-reset", 30),
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginUiSettings" },
 		detail: { description: "Show every part of a plugin's UI again." },
 	})
 	.post("/plugins/:pluginId/enable", async ({ params, actor }) => await changePluginStatus("enable", params.pluginId, actor), {
+		rateLimit: routeLimit("admin-plugin-enable", 10),
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.plugin" },
 		detail: {
@@ -169,6 +175,7 @@ export const adminPluginRoutes = adminShell()
 		},
 	})
 	.post("/plugins/:pluginId/disable", async ({ params, actor }) => await changePluginStatus("disable", params.pluginId, actor), {
+		rateLimit: routeLimit("admin-plugin-disable", 10),
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.plugin" },
 		detail: {
@@ -186,6 +193,7 @@ export const adminPluginRoutes = adminShell()
 		"/plugins/:pluginId/grant/approve",
 		async ({ params, body, user, actor }) => await approvePluginGrant(params.pluginId, user?.id ?? "admin", body.capabilities, actor),
 		{
+			rateLimit: routeLimit("admin-plugin-grant-approve", 5),
 			params: PluginIdParams,
 			body: "admin.approvePluginGrant",
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.pluginGrant" },
@@ -195,6 +203,7 @@ export const adminPluginRoutes = adminShell()
 		},
 	)
 	.post("/plugins/:pluginId/grant/revoke", async ({ params, actor }) => await revokePluginGrant(params.pluginId, actor), {
+		rateLimit: routeLimit("admin-plugin-grant-revoke", 10),
 		params: PluginIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.pluginGrant" },
 		detail: {
@@ -209,6 +218,7 @@ export const adminPluginRoutes = adminShell()
 		"/providers/:providerId",
 		async ({ params, body, actor }) => await updateMetadataProviderConfiguration(params.providerId, body, actor),
 		{
+			rateLimit: routeLimit("admin-provider-update", 30),
 			params: ProviderIdParams,
 			body: t.Object({
 				priority: t.Optional(t.Integer({ minimum: 0, maximum: 10000 })),
@@ -219,6 +229,7 @@ export const adminPluginRoutes = adminShell()
 		},
 	)
 	.put("/providers/order", async ({ body, actor }) => await reorderMetadataProviderConfigurations(body.providerIds, actor), {
+		rateLimit: routeLimit("admin-provider-order", 30),
 		body: ReorderMetadataProvidersSchema,
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: "admin.metadataProviderConfigurations" },
 		detail: { description: "Reorder metadata providers by priority (first = highest priority)." },
@@ -231,6 +242,7 @@ export const adminPluginRoutes = adminShell()
 		},
 	})
 	.put("/plugins/:pluginId/config", async ({ params, body, actor }) => await updatePluginConfig(params.pluginId, body, actor), {
+		rateLimit: routeLimit("admin-plugin-config-update", 30),
 		params: PluginIdParams,
 		body: "admin.updatePluginConfig",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.pluginConfig" },
@@ -239,6 +251,7 @@ export const adminPluginRoutes = adminShell()
 		},
 	})
 	.post("/plugins/:pluginId/config/reset", async ({ params, body, actor }) => await resetPluginConfig(params.pluginId, body.keys, actor), {
+		rateLimit: routeLimit("admin-plugin-config-reset", 10),
 		params: PluginIdParams,
 		body: "admin.resetPluginConfig",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.pluginConfig" },
@@ -248,6 +261,7 @@ export const adminPluginRoutes = adminShell()
 		},
 	})
 	.post("/plugins/bulk", async ({ body, actor }) => await setPluginsEnabled(body, actor), {
+		rateLimit: routeLimit("admin-plugins-bulk-state", 10),
 		body: "admin.pluginBulkState",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: "admin.pluginBulkStateResult" },
 		detail: {
@@ -255,6 +269,7 @@ export const adminPluginRoutes = adminShell()
 		},
 	})
 	.put("/plugins/:pluginId/pin", async ({ params, body, actor }) => await setPluginPinned(params.pluginId, body.pinned, actor), {
+		rateLimit: routeLimit("admin-plugin-pin", 30),
 		params: PluginIdParams,
 		body: "admin.pluginPin",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.plugin" },
@@ -264,6 +279,7 @@ export const adminPluginRoutes = adminShell()
 		},
 	})
 	.put("/plugins/:pluginId/csp", async ({ params, body, actor }) => await setPluginCspEnabled(params.pluginId, body.enabled, actor), {
+		rateLimit: routeLimit("admin-plugin-csp-update", 10),
 		params: PluginIdParams,
 		body: "admin.pluginCsp",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.plugin" },
@@ -277,6 +293,7 @@ export const adminPluginRoutes = adminShell()
 		detail: { description: "Export the plugin configuration without its secret fields." },
 	})
 	.post("/plugins/:pluginId/config/import", async ({ params, body, actor }) => await importPluginConfig(params.pluginId, body, actor), {
+		rateLimit: routeLimit("admin-plugin-config-import", 10),
 		params: PluginIdParams,
 		body: "admin.pluginConfigExport",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.pluginConfig" },
@@ -306,6 +323,7 @@ export const adminPluginRoutes = adminShell()
 		"/plugins/repositories/:repositoryId",
 		async ({ params, body, actor }) => await adminPluginCatalogService.updateRepository(params.repositoryId, body, actor),
 		{
+			rateLimit: routeLimit("admin-plugin-repository-update", 10),
 			params: RepositoryIdParams,
 			body: UpdatePluginRepositoryBodySchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.pluginRepository" },
@@ -318,6 +336,7 @@ export const adminPluginRoutes = adminShell()
 		"/plugins/repositories/:repositoryId",
 		async ({ params, actor }) => await adminPluginCatalogService.deleteRepository(params.repositoryId, actor),
 		{
+			rateLimit: routeLimit("admin-plugin-repository-delete", 10),
 			params: RepositoryIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "success.response" },
 			detail: {

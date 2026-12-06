@@ -257,6 +257,7 @@ export const adminSystemRoutes = adminShell()
 			return status(202, { success: true, operationId: queued.operationId, status: "pending" });
 		},
 		{
+			rateLimit: routeLimit("admin-metadata-orphans-delete", 10),
 			response: {
 				...ROUTE_ERRORS.ADMIN,
 				202: OperationQueuedResponseSchema,
@@ -280,6 +281,7 @@ export const adminSystemRoutes = adminShell()
 			});
 		},
 		{
+			rateLimit: routeLimit("admin-metadata-refresh", 5),
 			body: "admin.refreshMetadata",
 			response: { ...ROUTE_ERRORS.ADMIN, 202: OperationQueuedResponseSchema },
 			detail: {
@@ -295,6 +297,7 @@ export const adminSystemRoutes = adminShell()
 		detail: { description: "Read the core notification webhook routing; the signing secret is never returned." },
 	})
 	.patch("/notification-webhook", async ({ body, actor }) => await setWebhookConfig(body, actor), {
+		rateLimit: routeLimit("admin-notification-webhook-update", 10),
 		body: t.Object({
 			url: t.String({ maxLength: 2048 }),
 			types: t.Array(t.String({ maxLength: 100 }), { maxItems: 64 }),

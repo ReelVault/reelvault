@@ -65,6 +65,7 @@ export const adminTrickplayRoutes = adminShell()
 			return result;
 		},
 		{
+			rateLimit: routeLimit("admin-trickplay-media-delete", 10),
 			params: MediaFileIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN, 200: TrickplayDeleteResultSchema },
 			detail: { description: "Remove the core trickplay previews of one media file. Files without previews are left alone." },
@@ -109,6 +110,7 @@ export const adminTrickplayRoutes = adminShell()
 			return status(202, { success: true, operationId, status: "pending" as const });
 		},
 		{
+			rateLimit: routeLimit("admin-trickplay-generate", 10),
 			params: MediaFileIdParams,
 			response: {
 				...ROUTE_ERRORS.ADMIN,

@@ -84,6 +84,7 @@ export const librariesRoutes = new Elysia({
 		async ({ body, query, user, request, status }) =>
 			status(201, await librariesService.create(body, query, actorContext({ user, request }))),
 		{
+			rateLimit: routeLimit("library-create", 10),
 			adminOnly: true,
 			body: "libraries.create.body",
 			query: "fields.schema",
@@ -94,6 +95,7 @@ export const librariesRoutes = new Elysia({
 		},
 	)
 	.put("/order", async ({ body }) => await librariesService.reorder(body.libraryIds), {
+		rateLimit: routeLimit("library-order-update", 30),
 		adminOnly: true,
 		body: "libraries.order.body",
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: "success.response" },
@@ -159,6 +161,7 @@ export const librariesRoutes = new Elysia({
 		async ({ params, body, query, user, request }) =>
 			await librariesService.update(params.libraryId, body, query, actorContext({ user, request })),
 		{
+			rateLimit: routeLimit("library-update", 30),
 			adminOnly: true,
 			params: LibraryIdParams,
 			body: "libraries.update.body",
@@ -173,6 +176,7 @@ export const librariesRoutes = new Elysia({
 		"/:libraryId",
 		async ({ params, user, request }) => await librariesService.delete(params.libraryId, actorContext({ user, request })),
 		{
+			rateLimit: routeLimit("library-delete", 10),
 			adminOnly: true,
 			params: LibraryIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "success.response" },
@@ -186,6 +190,7 @@ export const librariesRoutes = new Elysia({
 		async ({ params, body, user, request }) =>
 			await librariesService.uploadImage(params.libraryId, body.file, actorContext({ user, request })),
 		{
+			rateLimit: routeLimit("library-image-upload", 10),
 			adminOnly: true,
 			params: LibraryIdParams,
 			body: t.Object({
@@ -203,6 +208,7 @@ export const librariesRoutes = new Elysia({
 		"/:libraryId/image",
 		async ({ params, user, request }) => await librariesService.removeImage(params.libraryId, actorContext({ user, request })),
 		{
+			rateLimit: routeLimit("library-image-remove", 10),
 			adminOnly: true,
 			params: LibraryIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
@@ -259,6 +265,7 @@ export const librariesRoutes = new Elysia({
 		"/:libraryId/icon",
 		async ({ params, user, request }) => await librariesService.removeIcon(params.libraryId, actorContext({ user, request })),
 		{
+			rateLimit: routeLimit("library-icon-remove", 10),
 			adminOnly: true,
 			params: LibraryIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: SuccessResponseSchema },

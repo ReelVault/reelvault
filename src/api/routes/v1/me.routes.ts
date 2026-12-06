@@ -1,7 +1,6 @@
 import {
 	BatchSmartPlayResponseSchema,
 	ContinueWatchingResponseSchema,
-	CreateUserRatingSchema,
 	CreateWatchedHistorySchema,
 	CreateWatchlistSchema,
 	InsightsRangeSchema,
@@ -12,10 +11,6 @@ import {
 	SessionResponseSchema,
 	StreamPrefsSchema,
 	UpdatePlaybackProgressSchema,
-	UpdateUserRatingSchema,
-	UserRatingFiltersSchema,
-	UserRatingSchema,
-	UserRatingSortingSchema,
 	WatchedHistoryFiltersSchema,
 	WatchedHistorySortingSchema,
 	WatchedHistoryWithRelationsSchema,
@@ -41,7 +36,6 @@ import {
 	commonModel,
 	cursorListQuerySchema,
 	FieldsSchema,
-	listQuerySchema,
 	PaginationSchema,
 	ROUTE_ERRORS,
 } from "@/api/schemas/common.schema";
@@ -62,7 +56,6 @@ import { playbackProgressService } from "@/services/playback/playback-progress.s
 import { seriesPreferencesService } from "@/services/playback/series-preferences.service";
 import { continueWatchingForProfile } from "@/services/users/discover/discover-random.service";
 import { historyExportService } from "@/services/users/history-export.service";
-import { userRatingsService } from "@/services/users/user-ratings.service";
 import { watchedHistoryService } from "@/services/users/watched-history.service";
 import { MAX_STATUSES_IDS, watchlistService } from "@/services/users/watchlist.service";
 import { splitCommaList } from "@/utils/array.utils";
@@ -107,11 +100,6 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		"me.watchedHistory.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(WatchedHistoryWithRelationsSchema)),
 		"me.watchedHistory.sync.body": CreateWatchedHistorySchema,
 		"me.watchedHistory.isWatched.response": t.Object({ watched: t.Boolean() }),
-
-		"me.userRating.schema": ProjectedResponseSchema(UserRatingSchema),
-		"me.userRatings.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(UserRatingSchema)),
-		"me.userRating.create.body": CreateUserRatingSchema,
-		"me.userRating.update.body": UpdateUserRatingSchema,
 	})
 	// The profile picker calls `GET /me` before a profile is selected, so this
 	// route requires a session but not a profile. Every route below the second
@@ -141,6 +129,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		"/continue-watching/pins/:metadataId",
 		async ({ params, profile }) => await playbackProgressService.setContinueWatchingPin(params.metadataId, true, requireProfileId(profile)),
 		{
+			rateLimit: routeLimit("continue-watching-pin", 60),
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
 			detail: { description: "Pin a title to the top of Continue Watching for the active profile." },
@@ -151,6 +140,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		async ({ params, profile }) =>
 			await playbackProgressService.setContinueWatchingPin(params.metadataId, false, requireProfileId(profile)),
 		{
+			rateLimit: routeLimit("continue-watching-unpin", 60),
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
 			detail: { description: "Remove a title from the active profile's Continue Watching pins." },
@@ -160,6 +150,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		"/continue-watching/:metadataId",
 		async ({ params, profile }) => await playbackProgressService.dismissContinueWatching(params.metadataId, requireProfileId(profile)),
 		{
+			rateLimit: routeLimit("continue-watching-hide", 60),
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
 			detail: {
@@ -188,6 +179,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			return await playbackProgressService.updatePlaybackProgress(params.mediaFileId, body, requireProfileId(profile));
 		},
 		{
+			rateLimit: routeLimit("playback-progress-save", 120),
 			params: MediaFileIdParams,
 			body: UpdatePlaybackProgressSchema,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
@@ -220,6 +212,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			return await playbackProgressService.resetPlaybackProgress(params.mediaFileId, requireProfileId(profile), query.scope);
 		},
 		{
+			rateLimit: routeLimit("playback-progress-clear", 60),
 			params: MediaFileIdParams,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
 			query: t.Object({ scope: t.Optional(WatchStateScopeSchema) }),
@@ -266,6 +259,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		async ({ params, body, profile }) =>
 			await seriesPreferencesService.setSpecialsPolicy(params.metadataId, body.policy, requireProfileId(profile)),
 		{
+			rateLimit: routeLimit("series-preference-update", 60),
 			params: MetadataIdParams,
 			body: t.Object({ policy: SpecialsPolicySchema }),
 			response: { ...ROUTE_ERRORS.AUTH, 200: "me.series-specials.response" },
@@ -293,6 +287,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 				requireProfileId(profile),
 			),
 		{
+			rateLimit: routeLimit("series-order-update", 30),
 			params: MetadataIdParams,
 			body: "me.series-order.body",
 			response: { ...ROUTE_ERRORS.AUTH, 200: "me.series-order.response" },
@@ -323,11 +318,13 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		},
 	})
 	.post("/watchlist", async ({ body, profile }) => await watchlistService.add(body.metadataId, requireProfileId(profile)), {
+		rateLimit: routeLimit("watchlist-add", 120),
 		body: t.Object({ metadataId: t.String() }),
 		response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
 		detail: { description: "Add a title to the watchlist." },
 	})
 	.delete("/watchlist", async ({ profile }) => await watchlistService.clear(requireProfileId(profile)), {
+		rateLimit: routeLimit("watchlist-clear", 10),
 		response: { ...ROUTE_ERRORS.AUTH, 200: "me.watchlist.clear.response" },
 		detail: { description: "Remove every title from the watchlist of the active profile." },
 	})
@@ -335,6 +332,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		"/watchlist/:metadataId",
 		async ({ params, profile }) => await watchlistService.remove(params.metadataId, requireProfileId(profile)),
 		{
+			rateLimit: routeLimit("watchlist-remove", 120),
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
 			detail: { description: "Remove a title from the watchlist." },
@@ -376,11 +374,13 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		},
 	)
 	.post("/watchlist/bulk", async ({ body, profile }) => await watchlistService.bulkUpdate(body, requireProfileId(profile)), {
+		rateLimit: routeLimit("watchlist-bulk", 30),
 		body: "me.watchlist.bulk.body",
 		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "me.watchlist.bulk.response" },
 		detail: { description: "Add and remove several titles of the active profile in one request (up to 500 of each)." },
 	})
 	.post("/watchlist/toggle", async ({ body, profile }) => await watchlistService.toggle(body, requireProfileId(profile)), {
+		rateLimit: routeLimit("watchlist-toggle", 120),
 		body: "me.watchlist.toggle.body",
 		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "me.watchlist.toggle.response" },
 		detail: { description: "Toggle an item in the watchlist for the active profile." },
@@ -394,6 +394,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			return await playbackProgressService.setWatchStateBulk(body, requireProfileId(profile));
 		},
 		{
+			rateLimit: routeLimit("watch-state-bulk", 30),
 			body: WatchStateBulkSchema,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: WatchStateBulkResultSchema },
 			detail: {
@@ -445,6 +446,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		},
 	})
 	.post("/watched-history", async ({ body, profile }) => await watchedHistoryService.sync(body, requireProfileId(profile)), {
+		rateLimit: routeLimit("watched-history-sync", 30),
 		body: "me.watchedHistory.sync.body",
 		response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
 		detail: { description: "Log a watched history entry for the active profile." },
@@ -483,41 +485,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		},
 	)
 	.delete("/watched-history", async ({ profile }) => await watchedHistoryService.clear(requireProfileId(profile)), {
+		rateLimit: routeLimit("watched-history-clear", 10),
 		response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
 		detail: { description: "Clear all watched history for the active profile." },
-	})
-
-	// --- USER RATINGS ---
-	.get("/ratings", async ({ query, profile }) => await userRatingsService.getRatings(query, requireProfileId(profile)), {
-		query: listQuerySchema({ filters: UserRatingFiltersSchema, sorting: UserRatingSortingSchema }),
-		response: { ...ROUTE_ERRORS.AUTH, 200: "me.userRatings.paginated.schema" },
-		...cached({ maxAge: 10, private: true }),
-		detail: { description: "List ratings; `ratingValue` is returned, filters and sort use the 0–2 `rating` bucket." },
-	})
-	.post("/ratings", async ({ body, profile, status }) => status(201, await userRatingsService.rate(body, requireProfileId(profile))), {
-		body: "me.userRating.create.body",
-		response: { ...ROUTE_ERRORS.VALIDATED, 201: "me.userRating.schema" },
-		detail: {
-			description: "Rate with `ratingValue` (0–10) and/or `rating` (0–2); mismatch fails with `user_rating.value_bucket_mismatch`.",
-		},
-	})
-	.put(
-		"/ratings/:metadataId",
-		async ({ params, body, profile }) =>
-			await userRatingsService.rate({ ...body, metadataId: params.metadataId }, requireProfileId(profile)),
-		{
-			params: MetadataIdParams,
-			body: "me.userRating.update.body",
-			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "me.userRating.schema" },
-			detail: { description: "Update one rating with POST's rules; a null value clears the number and answers 200." },
-		},
-	)
-	.delete(
-		"/ratings/:metadataId",
-		async ({ params, profile }) => await userRatingsService.delete(params.metadataId, requireProfileId(profile)),
-		{
-			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
-			detail: { description: "Remove a rating for the active profile." },
-		},
-	);
+	});
