@@ -277,3 +277,7 @@ About 195 routes (uploads, session creation, listings) rely on the per-address g
 ### Subtitle list and rating limits
 
 `GET /v1/subtitles` lists subtitles of every title, so a restricted profile can enumerate media-file ids it cannot open. Filter the page through the profile's rating limit with a join, not after pagination.
+
+### SDK: the library type in a media file response omits `local_videos`
+
+**Where:** `@reelvault/sdk/common`, the media-file schema's embedded `library.type` is `movies | tv_shows`, while the library schema and the database also allow `local_videos`. `GET /v1/media-files` answers 500 when a media file belongs to a `local_videos` library, because response validation rejects the value. Fix it in the SDK repository (add the literal), publish, then bump `@reelvault/sdk` here.
