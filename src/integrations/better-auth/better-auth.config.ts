@@ -10,7 +10,7 @@ import { authSession, authUserCreated } from "@/integrations/better-auth/better-
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { CLIENT_IP_HEADER } from "@/utils/client-ip.utils";
-import { normalizeHttpUrl } from "@/utils/http.utils";
+import { normalizeHttpUrl, parseAllowedOrigins } from "@/utils/http.utils";
 import { getTrustedOriginPatterns, isOriginAllowed } from "@/utils/origin-trust.utils";
 import { isRecord } from "@/utils/type.utils";
 
@@ -38,6 +38,51 @@ function readSessionLifetimeSeconds(): number {
 	}
 }
 
+/**
+ * Host part of a trusted-origin pattern (`http://10.*:*` → `10.*`, `*.lan` → `*.lan`), without scheme or port.
+ */
+const PATTERN_HOST = /^(?:[a-z]+:\/\/)?([^:/]+)/i;
+
+/**
+ * The wildcard hosts of the LAN patterns origin-trust publishes: the private IPv4 ranges and the local domain suffixes.
+ * `isOriginAllowed` accepts these hosts only while `network.trustLocalNetworks` is on, so Better Auth must not list them otherwise.
+ */
+const LAN_PATTERN_HOST = /^(10\.\*|172\.(1[6-9]|2\d|3[01])\.\*|192\.168\.\*|\*\.(lan|local|home|home\.arpa|internal))$/;
+
+function isLanOriginPattern(pattern: string): boolean {
+	const host = PATTERN_HOST.exec(pattern)?.[1] ?? "";
+
+	return LAN_PATTERN_HOST.test(host);
+}
+
+/**
+ * The patterns Better Auth may trust for any request. A LAN pattern is dropped while LAN trust is off, unless the operator
+ * named that exact pattern in the public or allowed-origin settings: an explicit entry is trusted as `isOriginAllowed` trusts it.
+ */
+function trustedOriginPatterns(): string[] {
+	const explicit = new Set([...parseAllowedOrigins(env.APP_ALLOWED_ORIGINS), ...serverConfig.network.allowedOrigins]);
+
+	return getTrustedOriginPatterns().filter(
+		(pattern) => serverConfig.network.trustLocalNetworks || !isLanOriginPattern(pattern) || explicit.has(pattern),
+	);
+}
+
+/**
+ * Better Auth's trusted origins for a request. The request's own origin is listed when `isOriginAllowed` accepts it, so the
+ * trust decision matches the CORS and WebSocket checks; the static patterns cover callback URLs, which carry no Origin of their own.
+ */
+export function trustedOriginsFor(request: Request | undefined): string[] {
+	const patterns = trustedOriginPatterns();
+	if (!request) return patterns;
+
+	const origin = request.headers.get("origin");
+	if (origin && isOriginAllowed(origin, undefined, request.url)) {
+		return [origin, ...patterns];
+	}
+
+	return patterns;
+}
+
 export const auth = betterAuth({
 	appName: serverConfig.auth.appName,
 	baseURL: baseUrl,
@@ -51,17 +96,7 @@ export const auth = betterAuth({
 			maxAge: 5 * 60,
 		},
 	},
-	trustedOrigins: (request) => {
-		const patterns = getTrustedOriginPatterns();
-		if (!request) return patterns;
-
-		const origin = request.headers.get("origin");
-		if (origin && isOriginAllowed(origin, undefined, request.url)) {
-			return [origin, ...patterns];
-		}
-
-		return patterns;
-	},
+	trustedOrigins: trustedOriginsFor,
 	advanced: {
 		database: {
 			joins: true,
