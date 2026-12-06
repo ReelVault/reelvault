@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { env } from "@/config/env.config";
+import { contractVersionOf } from "@/config/version.constants";
 import { fileCacheKey } from "@/utils/file.utils";
 import { logger } from "@/utils/logger.utils";
 import { isValidSemver } from "@/utils/semver.utils";
@@ -31,14 +32,16 @@ export function resolveWebVersion(): string | null {
 }
 
 /**
- * API contract the served web UI speaks: the `apiContractVersion` its build declares, or its release version for
- * builds that predate the field. Release builds keep the two equal, so the fallback names the same contract.
+ * API contract the served web UI speaks: the `apiContractVersion` its build declares, or for builds that predate
+ * the field the contract of its release line (the same rule the server applies to its own release). Null when
+ * neither is known, including a release version that is not a plain semantic version.
  */
 export function resolveWebApiContractVersion(): string | null {
 	const file = readWebVersionFile();
 	if (!file) return null;
+	if (file.apiContractVersion) return file.apiContractVersion;
 
-	return file.apiContractVersion ?? file.version;
+	return file.version && isValidSemver(file.version) ? contractVersionOf(file.version) : null;
 }
 
 function readWebVersionFile(): WebVersionFile | null {

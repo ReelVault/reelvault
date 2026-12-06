@@ -45,10 +45,16 @@ test("reports the API contract the build declares, which can differ from its rel
 	expect(resolveWebApiContractVersion()).toBe("1.5.0");
 });
 
-test("reports the release version for a build that predates the declared contract", async () => {
-	await serveVersionFile({ version: "1.4.0" });
+test("reports the contract of the release line for a build that predates the declared contract", async () => {
+	await serveVersionFile({ version: "1.5.1" });
 
-	expect(resolveWebApiContractVersion()).toBe("1.4.0");
+	expect(resolveWebApiContractVersion()).toBe("1.5.0");
+});
+
+test("reports no contract for a build whose release version is not a plain semantic version", async () => {
+	await serveVersionFile({ version: "dev-build" });
+
+	expect(resolveWebApiContractVersion()).toBeNull();
 });
 
 test("ignores a declared contract that is not a plain semantic version", async () => {
