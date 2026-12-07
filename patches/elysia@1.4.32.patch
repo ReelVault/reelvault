@@ -1,0 +1,25 @@
+--- a/dist/schema.mjs
++++ b/dist/schema.mjs
+@@ -105,10 +105,12 @@
+   const schema = _schema.schema ?? _schema;
+   if (schema[Kind] === "Import" && _schema.References)
+     return _schema.References().some((schema2) => hasProperty(expectedProperty, schema2));
+-  if (schema.anyOf)
++  if (schema.anyOf) {
++    if (expectedProperty === "default") return expectedProperty in schema;
+     return schema.anyOf.some(
+       (s) => hasProperty(expectedProperty, s)
+     );
++  }
+   if (schema.allOf)
+     return schema.allOf.some(
+       (s) => hasProperty(expectedProperty, s)
+@@ -125,7 +127,7 @@
+       if (expectedProperty in property) return !0;
+       if (property.type === "object") {
+         if (hasProperty(expectedProperty, property)) return !0;
+-      } else if (property.anyOf) {
++      } else if (property.anyOf && expectedProperty !== "default") {
+         for (let i = 0; i < property.anyOf.length; i++)
+           if (hasProperty(expectedProperty, property.anyOf[i]))
+             return !0;
