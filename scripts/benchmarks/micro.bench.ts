@@ -9,6 +9,7 @@
 import { statSync } from "node:fs";
 import { join, resolve as resolvePath } from "node:path";
 import { brotliCompress, constants } from "node:zlib";
+import type { MetadataType } from "@reelvault/sdk/common";
 import { bench, benchmarkAsync, compare, group, measureAsync, printMicroResults, printTable, suiteArgs, task } from "benchkit";
 import { hash as bunHash, CryptoHasher } from "bun";
 import { buildJsonResponse } from "@/api/utils/etag.utils";
@@ -17,6 +18,8 @@ import { RATE_LIMIT_OVERRIDE_CAP_MULTIPLIER, TUNABLE_RATE_LIMIT_BUCKETS, tunedRo
 import { resolveWebDistRoot } from "@/config/server/web-dist.utils";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { parseSegmentName } from "@/modules/streaming/utils/segment-name.utils";
+import type { RecommendationScore } from "@/services/users/recommendations/recommendation-score.utils";
+import { buildRecommendationSlate } from "@/services/users/recommendations/recommendation-slate.builder";
 import { compressBuffer, negotiateEncoding } from "@/utils/compression.utils";
 import { EventLoopMonitor } from "@/utils/event-loop-monitor.utils";
 import { getPathname, matchesIfNoneMatch } from "@/utils/http.utils";
@@ -27,6 +30,7 @@ import { getTrustedOriginPatterns } from "@/utils/origin-trust.utils";
 import { profilePinFingerprint } from "@/utils/profile-unlock.utils";
 import { deriveSecretKey } from "@/utils/secret-crypto.utils";
 import { parseColonSeparatedSeconds } from "@/utils/time.utils";
+import { suppressWatcherPath } from "@/utils/watcher-write-suppression.utils";
 
 export const meta = {
 	description: "A/B implementation pairs (cache keys, LRU touch, parsers, hashing, compression) — informs, never auto-adopts",
@@ -863,6 +867,16 @@ compare("matchesIfNoneMatch: split list vs single-validator fast path", {
 	equal: (a, b) => a === b,
 });
 
+// Once the suppression map is full, a prune per write rescans every entry.
+// Measures the steady-state cost of a burst that stays inside one TTL.
+bench(
+	"watcher suppression: 20k writes inside one TTL",
+	() => {
+		for (let index = 0; index < 20_000; index++) suppressWatcherPath(`/media/bench/path-${index}`, 60_000);
+	},
+	{ warmup: 1, iterations: 15 },
+);
+
 // ─── Compression A/B (async) — kept as a task: the small-payload measures
 // run in parallel (Promise.all), which bench units cannot express. ───────
 task("micro: compression (per compress call)", async () => {
@@ -962,4 +976,136 @@ task("micro: event-loop monitor idle CPU (100ms vs 1000ms interval)", async () =
 	);
 
 	return { ok: true };
+});
+
+// ─── Vary header merge ───────────────────────────────────────────────────
+// Every response merges its Vary fields; the legacy form splits and rebuilds
+// even when there is nothing to merge.
+function legacyMergeVary(existing: unknown, required: string): string {
+	const fields: string[] = [];
+	const seen = new Set<string>();
+
+	for (const source of [existing, required]) {
+		if (typeof source !== "string") continue;
+		for (const part of source.split(",")) {
+			const field = part.trim();
+			if (!field) continue;
+
+			const key = field.toLowerCase();
+			if (seen.has(key)) continue;
+			seen.add(key);
+			fields.push(field);
+		}
+	}
+
+	return fields.join(", ");
+}
+
+// Both variants are local, so the comparison isolates the algorithm and not
+// the cross-module call overhead every imported function pays.
+const MERGED_VARY_CACHE_LIMIT = 32;
+const mergedVaryCache = new Map<string, string>();
+function fastMergeVary(existing: unknown, required: string): string {
+	if (existing === undefined || existing === null || existing === "") return required;
+	if (existing === required) return existing;
+	if (typeof existing !== "string") return required;
+
+	const cacheKey = `${existing}\u0000${required}`;
+	const cached = mergedVaryCache.get(cacheKey);
+	if (cached !== undefined) return cached;
+
+	const fields: string[] = [];
+	const seen = new Set<string>();
+
+	for (const source of [existing, required]) {
+		for (const part of source.split(",")) {
+			const field = part.trim();
+			if (!field) continue;
+
+			const key = field.toLowerCase();
+			if (seen.has(key)) continue;
+			seen.add(key);
+			fields.push(field);
+		}
+	}
+
+	const merged = fields.join(", ");
+	if (mergedVaryCache.size >= MERGED_VARY_CACHE_LIMIT) mergedVaryCache.clear();
+	mergedVaryCache.set(cacheKey, merged);
+
+	return merged;
+}
+
+for (const [name, existing, required] of [
+	["mergeVary: empty header + Accept-Encoding", undefined, "Accept-Encoding"],
+	["mergeVary: Origin + Accept-Encoding, Cookie", "Origin", "Accept-Encoding, Cookie"],
+	["mergeVary: already merged (idempotent)", "Accept-Encoding, Cookie, Origin", "Accept-Encoding, Cookie"],
+	["mergeVary: exactly equal (repeated merge)", "Accept-Encoding, Cookie", "Accept-Encoding, Cookie"],
+] as const) {
+	compare(name, {
+		variants: {
+			legacy: () => legacyMergeVary(existing, required),
+			fast: () => fastMergeVary(existing, required),
+		},
+		equal: (a, b) => a === b,
+	});
+}
+
+// ─── Recommendation slate (MMR) ─────────────────────────────────────────
+// The greedy rerank runs once per Discover snapshot build: a large candidate
+// pool and a short slate is the shape that made the per-round pair lookups
+// dominate the profile.
+function slateCandidate(index: number): RecommendationScore {
+	const weights = new Map<string, number>();
+	let sum = 0;
+	for (let feature = 0; feature < 8 + (index % 40); feature++) {
+		const weight = (((index * 31 + feature * 17) % 100) / 100 + 0.01) * 1.5;
+		weights.set(`genre\u0000g${(index * 7 + feature * 13) % 40}`, weight);
+		sum += weight * weight;
+	}
+	const norm = Math.sqrt(sum);
+
+	return {
+		candidate: {
+			id: `meta-${String(index).padStart(6, "0")}`,
+			type: index % 3 === 0 ? "tv_show" : "movie",
+			popularity: (index * 37) % 1000,
+			releaseDate: `20${10 + (index % 20)}-01-01`,
+			createdAt: null,
+			latestMediaCreatedAt: null,
+			ratingValue: null,
+			ratingVotes: null,
+		},
+		vector: { metadataId: `m${index}`, weights, norm, features: new Map() },
+		score: ((index * 977) % 10000) / 10000,
+		qualifies: true,
+		profileSimilarity: 0,
+		seedSimilarity: 0,
+		maxSeedSimilarity: 0,
+		topSeedId: index % 5 === 0 ? `seed-${index % 25}` : null,
+		negativeSimilarity: 0,
+		quality: 0,
+		freshness: 0,
+		era: 0,
+		typeAffinity: 0,
+		specificScore: 0,
+		themeCount: 0,
+		strongThemeCount: 0,
+		bestThemeSpecificity: 0,
+		castEvidence: 0,
+		sharedGenres: 0,
+		primaryGenreId: `g${index % 12}`,
+		primaryGenreLabel: null,
+		collectionIds: index % 9 === 0 ? [`collection-${index % 4}`] : [],
+		creatorIds: index % 4 === 0 ? [`person-${index % 60}`] : [],
+	};
+}
+
+const slateQualified = Array.from({ length: 300 }, (_, index) => slateCandidate(index));
+const slateTypeShare: Record<MetadataType, number> = { movie: 0.6, tv_show: 0.4 };
+
+group("Recommendation slate (per build)", () => {
+	bench("buildRecommendationSlate (300 candidates, limit 12)", () =>
+		buildRecommendationSlate(slateQualified, [], 12, slateTypeShare, { minimumItems: 8 }),
+	);
 });
