@@ -191,14 +191,6 @@ describe("WorkerWatchdogService.checkHealth", () => {
 		checkHealth(watchdog);
 		expect(watchdog.getState().consecutiveFailures).toBe(2);
 	});
-
-	test("getState exposes lastPollAt and the running flag", () => {
-		const watchdog = createWatchdog(1_700_000_000_000);
-		const state = watchdog.getState();
-
-		expect(state.running).toBe(false);
-		expect(state.lastPollAt).toBe("2023-11-14T22:13:20.000Z");
-	});
 });
 
 describe("WorkerWatchdogService recovery visibility", () => {

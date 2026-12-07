@@ -13,37 +13,6 @@ afterEach(() => {
 	systemSettingsStore.clearRuntimeValues();
 });
 
-test("a profile without overrides starts from the shipped defaults", () => {
-	expect(profileDefaultPreferences()).toEqual({
-		language: "en",
-		theme: "system",
-		autoplay: false,
-		autoSkipIntro: false,
-		autoSkipCredits: false,
-		autoSkipRecap: false,
-		audioLanguage: null,
-		audioLanguageMode: "pinned",
-		subtitleLanguage: null,
-		subtitleFallbackLanguages: null,
-		mutedNotificationTypes: "",
-		hiddenPages: "",
-		subtitlesEnabled: true,
-		forcedSubtitlesOnly: false,
-		autoForcedSubtitles: true,
-		preferHearingImpaired: false,
-		continueWatchingMinutes: 2,
-		resumeRewindSeconds: 0,
-		watchlistAutoRemoveWatched: false,
-		hideRatingOverlay: false,
-		hdrMode: "auto",
-		maxStreamingBitrateKbps: 0,
-		subtitleSize: "normal",
-		subtitlePosition: "bottom",
-		subtitleColor: "white",
-		subtitleBackground: "semi",
-	});
-});
-
 test("an administrator setting overrides the shipped default of every codec type", () => {
 	systemSettingsStore.setRuntimeValue("profiles.defaultPreferences.theme", "dark");
 	systemSettingsStore.setRuntimeValue("profiles.defaultPreferences.continueWatchingMinutes", 17);

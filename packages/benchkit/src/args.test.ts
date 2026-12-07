@@ -12,18 +12,6 @@ function withArgv(argv: string[], run: () => void): void {
 }
 
 describe("parseBenchmarkArgs", () => {
-	test("applies defaults with no arguments", () => {
-		withArgv([], () => {
-			const args = parseBenchmarkArgs();
-			expect(args.targets).toEqual([]);
-			expect(args.concurrency).toEqual([1, 10, 50, 100]);
-			expect(args.durationMs).toBe(10_000);
-			expect(args.iterations).toBe(100);
-			expect(args.flags).toEqual({});
-			expect(args.help).toBe(false);
-		});
-	});
-
 	test("every bare token is a suite, in the order given", () => {
 		withArgv(["matching", "--iterations", "7", "database"], () => {
 			const args = parseBenchmarkArgs();

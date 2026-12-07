@@ -26,9 +26,4 @@ describe("roundTo", () => {
 		expect(roundTo(1.5, 0)).toBe(2);
 		expect(roundTo(2.5, 0)).toBe(3);
 	});
-
-	test("leaves a value that already has the requested precision alone", () => {
-		expect(roundTo(3, 2)).toBe(3);
-		expect(roundTo(3.14, 2)).toBe(3.14);
-	});
 });

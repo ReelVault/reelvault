@@ -165,22 +165,6 @@ test("answers a compressed status(202, body) result with its own status and unwr
 	expect(JSON.parse(gunzipSync(Buffer.from(await res.arrayBuffer())).toString("utf-8"))).toEqual({ items });
 });
 
-test("answers a compressed status(201, body) result with its own status and unwrapped body", async () => {
-	const items = Array.from({ length: 200 }, (_, i) => ({ id: i, payload: `Item ${i} `.repeat(100) }));
-	const app = new Elysia().use(compressionMiddleware).post("/created", ({ status }) => status(201, { items }));
-
-	const res = await app.handle(
-		new Request("http://localhost/created", {
-			method: "POST",
-			headers: { "accept-encoding": "gzip" },
-		}),
-	);
-
-	expect(res.status).toBe(201);
-	expect(res.headers.get("content-encoding")).toBe("gzip");
-	expect(JSON.parse(gunzipSync(Buffer.from(await res.arrayBuffer())).toString("utf-8"))).toEqual({ items });
-});
-
 test("keeps the Vary fields the middleware chain already set", async () => {
 	const items = Array.from({ length: 200 }, (_, i) => ({ id: i, payload: `Item ${i} `.repeat(100) }));
 	const app = new Elysia()

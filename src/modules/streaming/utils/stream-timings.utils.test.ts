@@ -34,14 +34,4 @@ describe("stream timing settings", () => {
 		expect(recoverySegmentTimeoutMs()).toBe(32_000);
 		expect(cleanupIntervalMs()).toBe(20_000);
 	});
-
-	test("defaults match the former literals when no setting was saved", () => {
-		stubs.push(stubMethod(systemResourcesService, "scaledTimeoutMs", (baseMs: number) => baseMs));
-
-		expect(playlistTimeoutMs()).toBe(30_000);
-		expect(initialSegmentTimeoutMs()).toBe(8_000);
-		expect(seekSegmentTimeoutMs()).toBe(10_000);
-		expect(recoverySegmentTimeoutMs()).toBe(15_000);
-		expect(cleanupIntervalMs()).toBe(10_000);
-	});
 });

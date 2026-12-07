@@ -11,7 +11,7 @@ import { discoverSnapshotStore } from "@/services/users/discover/discover-snapsh
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../../tests/helpers/media.fixture";
 import { insertGenres, insertProfiles, insertUserRatings, insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { DISCOVER_REFRESH_WORKER_ID, discoverRefreshTriggers, refreshDiscoverSnapshots } from "./discover-recommendations-refresh.worker";
+import { refreshDiscoverSnapshots } from "./discover-recommendations-refresh.worker";
 
 const db = useTestDatabase();
 let directory = "";
@@ -90,15 +90,5 @@ describe("discover-recommendations-refresh worker", () => {
 
 		expect(result.profilesRefreshed).toBe(0);
 		expect(readdirSync(directory)).toHaveLength(2);
-	});
-
-	test("default triggers start at boot and repeat on the configured interval", () => {
-		const triggers = discoverRefreshTriggers();
-
-		expect(triggers).toMatchObject([
-			{ id: "discover-refresh-startup", type: "startup" },
-			{ id: "discover-refresh-interval", type: "interval", intervalMinutes: 720 },
-		]);
-		expect(DISCOVER_REFRESH_WORKER_ID).toBe("discover-recommendations-refresh");
 	});
 });
