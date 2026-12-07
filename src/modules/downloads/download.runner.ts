@@ -8,6 +8,8 @@ import { killFfmpegProcessGracefully } from "@/integrations/ffmpeg/ffmpeg.proces
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { type DownloadRow, downloadsRepository } from "@/repositories/downloads.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
+import { profilesRepository } from "@/repositories/profiles.repository";
+import { notificationsService } from "@/services/notifications/notifications.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { createDirectory } from "@/utils/directory.utils";
 import { DomainError, errorMessage } from "@/utils/domain.errors";
@@ -47,8 +49,17 @@ export async function findDownloadSource(mediaFileId: string) {
 }
 
 /** Fails a download whose source media file disappeared — retrying cannot bring it back. */
-export async function failMissingSource(downloadId: string): Promise<boolean> {
-	return await downloadsRepository.failIfActive(downloadId, "download.media_missing");
+export async function failMissingSource(download: Pick<DownloadRow, "id" | "profileId" | "mediaFileId">): Promise<boolean> {
+	if (!(await downloadsRepository.failIfActive(download.id, "download.media_missing"))) return false;
+
+	pluginEventBus.publish("download.failed", {
+		downloadId: download.id,
+		profileId: download.profileId,
+		mediaFileId: download.mediaFileId,
+		reason: "download.media_missing",
+	});
+
+	return true;
 }
 
 /** The download and its source, when it still waits to run; a missing source fails it instead of leaving it `pending`. */
@@ -62,7 +73,7 @@ export async function loadPendingDownload(downloadId: string): Promise<PendingDo
 	if (!mediaFile?.filePath) {
 		// Retrying cannot bring the file back, and leaving the row `pending`
 		// pinned the profile's single active-download slot forever.
-		await failMissingSource(downloadId);
+		await failMissingSource(row);
 
 		return null;
 	}
@@ -299,6 +310,7 @@ async function finalizeDownload(params: {
 		return;
 	}
 	pluginEventBus.publish("download.completed", { downloadId, profileId, mediaFileId });
+	await notifyDownloadCompleted({ downloadId, profileId, mediaFileId, fileName, logger });
 
 	try {
 		const source = await getFileStats(sourceFilePath);
@@ -314,6 +326,31 @@ async function finalizeDownload(params: {
 		});
 	} catch (error) {
 		logger.warn("Could not write the download manifest", { downloadId, error: errorMessage(error) });
+	}
+}
+
+/** Stores a notification for the profile that owns the finished download; delivery failures never fail the download. */
+async function notifyDownloadCompleted(params: {
+	downloadId: string;
+	profileId: string;
+	mediaFileId: string;
+	fileName: string;
+	logger: Logger;
+}): Promise<void> {
+	try {
+		const profile = await profilesRepository.findById({ primaryId: params.profileId });
+		if (!profile) return;
+
+		await notificationsService.create({
+			userId: profile.userId,
+			profileId: params.profileId,
+			type: "download_completed",
+			title: "notification.download_completed",
+			link: "/downloads",
+			data: { downloadId: params.downloadId, mediaFileId: params.mediaFileId, fileName: params.fileName },
+		});
+	} catch (error) {
+		params.logger.warn("Could not store the download notification", { downloadId: params.downloadId, error: errorMessage(error) });
 	}
 }
 

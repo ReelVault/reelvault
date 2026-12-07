@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { HydratedWatchlistItemSchema, PaginatedResponseSchema } from "@reelvault/sdk/common";
 import { Value } from "@sinclair/typebox/value";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { clearPolicyState, insertPolicyProfiles } from "../../../tests/helpers/kids-policy.fixture";
 import { insertMetadata, insertProfiles, insertUsers, insertWatchlist, selectWatchlist } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../tests/helpers/wait.helper";
 import { watchlistService } from "./watchlist.service";
 
 const db = useTestDatabase();
@@ -113,6 +115,25 @@ describe("WatchlistService bulk update and clear", () => {
 		await expect(watchlistService.bulkUpdate({ add: ["metadata-1"], remove: ["metadata-1"] }, "profile-1")).rejects.toMatchObject({
 			code: "watchlist.bulk_conflict",
 		});
+		expect(await watchlistMetadataIds()).toEqual([]);
+	});
+
+	test("clearing announces every removed title", async () => {
+		await seedProfileWithTitles(["metadata-1", "metadata-2"]);
+		await watchlistService.bulkUpdate({ add: ["metadata-1", "metadata-2"] }, "profile-1");
+		const cleared: string[][] = [];
+		const unsubscribe = pluginEventBus.on("watchlist-observer", "watchlist.changed", (payload) => {
+			if (payload.action === "cleared") cleared.push(payload.metadataIds);
+		});
+
+		try {
+			expect(await watchlistService.clear("profile-1")).toEqual({ success: true, removed: 2 });
+			await waitFor(() => cleared.length === 1);
+		} finally {
+			unsubscribe();
+		}
+
+		expect(cleared).toEqual([["metadata-1", "metadata-2"]]);
 		expect(await watchlistMetadataIds()).toEqual([]);
 	});
 });

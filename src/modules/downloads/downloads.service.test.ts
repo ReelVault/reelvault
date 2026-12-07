@@ -9,12 +9,14 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { FFmpegBuilder } from "@/integrations/ffmpeg/ffmpeg.builder";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { downloadsRepository } from "@/repositories/downloads.repository";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { fileExists } from "@/utils/file.utils";
 import { detach } from "@/utils/promise.utils";
 import { downloadsProcessWorker } from "@/workers/definitions/downloads/downloads-process.worker";
 import { workerService } from "@/workers/worker.service";
+import { selectNotifications } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
 import { type DownloadRunContext, runClaimedDownload } from "./download.runner";
@@ -693,6 +695,26 @@ describe("DownloadsService.process", () => {
 	});
 });
 
+describe("DownloadsService completed-download notification", () => {
+	test("stores a notification for the profile owner", async () => {
+		await insertDownload({ id: "dl-1" });
+		fakeFfmpeg(0, (outputPath) => writeFileSync(outputPath, "video-bytes"));
+
+		await downloadsService.process("dl-1");
+
+		expect(await selectNotifications(db.client())).toEqual([
+			expect.objectContaining({
+				userId: "user-1",
+				profileId: "profile-1",
+				type: "download_completed",
+				title: "notification.download_completed",
+				link: "/downloads",
+				data: { downloadId: "dl-1", mediaFileId: "file-1", fileName: "My.Movie.720p-mobile.mp4" },
+			}),
+		]);
+	});
+});
+
 describe("DownloadsService cancellation during output preparation", () => {
 	test("stops before ffmpeg starts when a cancellation arrives while the output is prepared", async () => {
 		await insertDownload({ id: "dl-1", status: "processing" });
@@ -810,14 +832,31 @@ describe("DownloadsService.queueSeason", () => {
 
 describe("DownloadsService.reconcileOnStartup", () => {
 	test("re-queues interrupted jobs whose media file exists and fails the rest", async () => {
-		await insertDownload({ id: "dl-a", status: "processing" });
-		await insertDownload({ id: "dl-b", status: "pending", mediaFileId: "file-no-path" });
+		const failed: Array<{ downloadId: string; profileId: string; mediaFileId: string; reason: string }> = [];
+		const unsubscribe = pluginEventBus.on("download-observer", "download.failed", (payload) => {
+			failed.push(payload);
+		});
+		try {
+			await insertDownload({ id: "dl-a", status: "processing" });
+			await insertDownload({ id: "dl-b", status: "pending", mediaFileId: "file-no-path" });
 
-		expect(await downloadsService.reconcileOnStartup()).toBe(1);
+			expect(await downloadsService.reconcileOnStartup()).toBe(1);
+			await waitFor(() => failed.length === 1);
+		} finally {
+			unsubscribe();
+		}
 
 		expect(await downloadsRepository.findById("dl-a")).toMatchObject({ status: "pending" });
 		expect(await downloadsRepository.findById("dl-b")).toMatchObject({ status: "failed", errorText: "download.media_missing" });
 		expect(await workerService.findActiveItem(downloadsProcessWorker.id, "dl-a")).toMatchObject({ id: expect.any(String) });
+		expect(failed).toEqual([
+			expect.objectContaining({
+				downloadId: "dl-b",
+				profileId: "profile-1",
+				mediaFileId: "file-no-path",
+				reason: "download.media_missing",
+			}),
+		]);
 	});
 });
 

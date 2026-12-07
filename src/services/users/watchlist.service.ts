@@ -149,12 +149,13 @@ class WatchlistService {
 		return await runSafely(this, "clear", async () => {
 			assertProfileId(profileId);
 
-			const removed = await watchlistRepository.clear(profileId);
+			const removedMetadataIds = await watchlistRepository.clear(profileId);
 			invalidateProfileCaches(profileId);
-			// The payload carries no ids for a clear: the whole list went, so `metadataIds` is empty.
-			if (removed > 0) pluginEventBus.publish("watchlist.changed", { profileId, metadataIds: [], action: "cleared" });
+			if (removedMetadataIds.length > 0) {
+				pluginEventBus.publish("watchlist.changed", { profileId, metadataIds: removedMetadataIds, action: "cleared" });
+			}
 
-			return { success: true as const, removed };
+			return { success: true as const, removed: removedMetadataIds.length };
 		});
 	}
 

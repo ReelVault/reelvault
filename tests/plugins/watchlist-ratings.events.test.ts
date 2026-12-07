@@ -75,14 +75,14 @@ describe("watchlist.changed event", () => {
 		]);
 	});
 
-	it("announces a cleared watchlist with no ids, since the whole list went", async () => {
+	it("announces a cleared watchlist with every removed title", async () => {
 		await watchlistService.add("meta-1", "profile-1");
 		const received = observeWatchlist();
 
 		await watchlistService.clear("profile-1");
 		await waitFor(() => received.length === 1);
 
-		expect(received).toEqual([{ profileId: "profile-1", metadataIds: [], action: "cleared" }]);
+		expect(received).toEqual([{ profileId: "profile-1", metadataIds: ["meta-1"], action: "cleared" }]);
 	});
 });
 

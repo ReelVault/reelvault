@@ -6,6 +6,7 @@ import { waitFor } from "../helpers/wait.helper";
 
 const { pluginHookBus } = await import("@/system/extensions/plugin.hooks");
 const { pluginEventBus } = await import("@/system/extensions/plugin.events");
+const { authUserCreated } = await import("@/integrations/better-auth/better-auth.ports");
 const { profilesService } = await import("@/services/users/profiles.service");
 const { adminUsersService } = await import("@/services/admin/admin-users.service");
 const { profilesRepository } = await import("@/repositories/profiles.repository");
@@ -88,6 +89,34 @@ describe("beforeProfileCreate hook on administrator profile creation", () => {
 		await adminUsersService.createProfile("user-1", { name: "Kids" });
 
 		expect(await storedNames("user-1")).toEqual(["Admin renamed"]);
+	});
+});
+
+describe("beforeProfileCreate hook on the profile created with a new account", () => {
+	it("stores the first profile name a hook returns", async () => {
+		await seedViewer();
+		unsubscribers.push(
+			pluginHookBus.register("profile-plugin", "beforeProfileCreate", ({ candidate }) => ({ ...candidate, name: "Renamed first" })),
+		);
+
+		await authUserCreated().onUserCreated({ id: "user-1", name: "Viewer" });
+
+		expect(await storedNames("user-1")).toEqual(["Renamed first"]);
+	});
+
+	it("surfaces a hook rejection and stores no profile", async () => {
+		await seedViewer();
+		unsubscribers.push(
+			pluginHookBus.register("profile-plugin", "beforeProfileCreate", () => {
+				rejectPluginHook("first profile refused");
+			}),
+		);
+
+		await expect(authUserCreated().onUserCreated({ id: "user-1", name: "Viewer" })).rejects.toMatchObject({
+			category: "forbidden",
+			code: "plugin.hook_rejected",
+		});
+		expect(await storedNames("user-1")).toEqual([]);
 	});
 });
 

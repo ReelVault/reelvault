@@ -4,6 +4,7 @@ import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { getOrSetSession, invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { realtimeService } from "@/modules/realtime/realtime.service";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import {
 	insertProfilePolicies,
@@ -16,6 +17,7 @@ import {
 	selectUsers,
 } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../tests/helpers/wait.helper";
 import { revokeSessionsForAdministration } from "./admin-user-sessions.service";
 import { adminUsersService } from "./admin-users.service";
 
@@ -238,6 +240,22 @@ describe("admin user mutations", () => {
 
 		expect(result).toEqual({ success: true });
 		expect(await selectSessions(client())).toEqual([]);
+	});
+
+	test("announces a password an administrator set for another user", async () => {
+		stubs.push(stubMethod(betterAuthApi, "setUserPassword", () => Promise.resolve()));
+		const announced: Array<{ userId: string }> = [];
+		const unsubscribe = pluginEventBus.on("password-observer", "user.password-changed", (payload) => {
+			announced.push({ userId: payload.userId });
+		});
+		try {
+			await adminUsersService.setPassword("user-1", { newPassword: "new-password-123" }, { headers: new Headers() });
+			await waitFor(() => announced.length === 1);
+		} finally {
+			unsubscribe();
+		}
+
+		expect(announced).toEqual([{ userId: "user-1" }]);
 	});
 
 	test("creates a user through the auth adapter and reads the stored row", async () => {

@@ -261,6 +261,7 @@ class AdminUsersService {
 			// A stolen session token or integration key must not survive a password reset.
 			await revokeUserSessions([userId]);
 			await apiKeysService.revokeAllForUser(userId);
+			pluginEventBus.publish("user.password-changed", { userId });
 			recordAuditSafe(
 				{
 					action: "update",

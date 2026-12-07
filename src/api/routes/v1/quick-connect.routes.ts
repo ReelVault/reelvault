@@ -70,10 +70,10 @@ export const quickConnectRoutes = new Elysia({
 	.use(authMiddleware)
 	.post(
 		"/authorize",
-		async ({ body, user, profile }) => {
+		async ({ body, user, profile, request }) => {
 			requireUser(user);
 
-			return await quickConnectService.authorize(body.code, user, profile);
+			return await quickConnectService.authorize(body.code, user, request, profile);
 		},
 		{
 			auth: true,

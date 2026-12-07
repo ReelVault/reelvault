@@ -4,17 +4,14 @@ import { SERVER_DISCOVERY_PROBE, type ServerDiscoveryReply } from "@reelvault/sd
 import type { udp } from "bun";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
-import { API_CONTRACT_VERSION, SERVER_VERSION } from "@/config/version.constants";
 import { fileExists } from "@/utils/file.utils";
 import { normalizeHttpUrl } from "@/utils/http.utils";
 import { InMemoryRateLimiter } from "@/utils/in-memory.limiter";
 import { createLogger } from "@/utils/logger.utils";
 
-/** The name every server announces. A host name would tell the whole LAN which machine and user run the server. */
-const DISCOVERY_NAME = "ReelVault";
 /**
- * Replies one source address may get per window. A probe is about 20 bytes and a reply several hundred, so this bounds the
- * traffic the listener can send at a victim address.
+ * Replies one source address may get per window. A probe is about 20 bytes, so the small reply bounds the traffic the
+ * listener can send at a victim address.
  */
 const REPLIES_PER_SOURCE = 5;
 const REPLY_WINDOW_MS = 10_000;
@@ -77,10 +74,7 @@ class TokenBucket {
 
 /** The fields a server announces about itself. The address is added per reply, because it depends on the sender. */
 export interface DiscoveryIdentity {
-	readonly name: string;
 	readonly id: string;
-	readonly version: string;
-	readonly apiContractVersion: string;
 }
 
 /** An IPv4 dotted quad as an unsigned 32-bit number, or undefined when the text is not one. */
@@ -327,7 +321,7 @@ export class DiscoveryService {
 			if (!this.replies.consume(sender, REPLIES_PER_SOURCE, REPLY_WINDOW_MS, now).allowed) return;
 			if (!this.globalReplies.take(now)) return;
 
-			const reply: ServerDiscoveryReply = { ...this.identity, address };
+			const reply: ServerDiscoveryReply = { id: this.identity.id, address };
 			listener.send(Buffer.from(JSON.stringify(reply), "utf8"), senderPort, sender);
 		} catch (error) {
 			logger.debug("Discovery reply was not sent", { sender, error });
@@ -338,12 +332,7 @@ export class DiscoveryService {
 export const discoveryService = new DiscoveryService();
 
 async function defaultIdentity(): Promise<DiscoveryIdentity> {
-	return {
-		name: DISCOVERY_NAME,
-		id: await loadOrCreateInstanceId(env.ROOT_DIR),
-		version: SERVER_VERSION,
-		apiContractVersion: API_CONTRACT_VERSION,
-	};
+	return { id: await loadOrCreateInstanceId(env.ROOT_DIR) };
 }
 
 /** The origin of `APP_PUBLIC_URL`, when the operator set one. */

@@ -471,7 +471,7 @@ class DownloadsService {
 		for (const row of stale) {
 			const mediaFile = await findDownloadSource(row.mediaFileId);
 			if (!mediaFile?.filePath) {
-				await failMissingSource(row.id);
+				await failMissingSource(row);
 				continue;
 			}
 

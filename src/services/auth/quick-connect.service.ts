@@ -265,7 +265,7 @@ export class QuickConnectService {
 	/**
 	 * Logged-in user authorizes a TV / Device pairing code.
 	 */
-	authorize(code: string, user: User, profile?: Profile | null): Promise<{ success: boolean }> {
+	authorize(code: string, user: User, request: Request, profile?: Profile | null): Promise<{ success: boolean }> {
 		return runSafely(this, "authorize", async () => {
 			const entry = this.findPairingEntry(code);
 
@@ -278,6 +278,13 @@ export class QuickConnectService {
 			entry.authorizing = true;
 
 			try {
+				// awaits: sequential — the login hook must refuse before the session is issued.
+				await runBeforeUserLogin({
+					userId: user.id,
+					email: user.email,
+					ip: getStampedClientIp(request.headers),
+					method: "quick-connect",
+				});
 				// The caller already holds the user row — skip the second read.
 				const { signedToken, cookies } = await this.createSessionAndCookies(user.id, profile?.id, user, profile?.pin);
 

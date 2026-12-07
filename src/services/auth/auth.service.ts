@@ -20,6 +20,7 @@ import { usersRepository } from "@/repositories/users.repository";
 import { afterSessionLogin, beforeSessionLogin, runBeforeUserRegister } from "@/services/auth/auth.hooks";
 import { endSessionsAfterPasswordChange } from "@/services/auth/session-revocation.service";
 import { firstRunSetupService } from "@/services/auth/setup/first-run-setup.service";
+import { runBeforeProfileCreate } from "@/services/users/profile.hooks";
 import { type ResolvedProfilePolicy, resolvePolicyById, toEffectiveProfilePolicy } from "@/services/users/profile-policy.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { getStampedClientIp, toRateLimitKey } from "@/utils/client-ip.utils";
@@ -72,7 +73,8 @@ export function assertTwoFactorLoginAllowed(user: Pick<User, "role" | "createdAt
 export function registerAuthListeners(): void {
 	wireAuthUserCreated({
 		onUserCreated: async (user) => {
-			await profilesRepository.insert({ values: { userId: user.id, name: user.name } });
+			const name = await runBeforeProfileCreate({ userId: user.id, name: user.name });
+			await profilesRepository.insert({ values: { userId: user.id, name } });
 		},
 	});
 	wireAuthSession({

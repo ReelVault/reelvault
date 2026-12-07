@@ -12,6 +12,7 @@ export type NotificationCategory = (typeof NOTIFICATION_CATEGORIES)[number];
 const TYPE_CATEGORIES: Record<string, NotificationCategory> = {
 	new_episode: "library",
 	new_episode_digest: "library",
+	download_completed: "library",
 	library_added: "library",
 	library_added_digest: "library",
 	update_available: "system",

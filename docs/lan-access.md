@@ -44,7 +44,7 @@ The server answers a discovery probe on UDP `discovery.port`:
 
 - The probe is the exact datagram `REELVAULT_DISCOVER_V1`. Any other packet gets no reply.
 - Only senders on loopback, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16` or `127.0.0.0/8` get a reply.
-- The reply is a JSON object with the name `ReelVault`, an instance id that survives restarts, the server version, the API contract version and the address a client should use.
+- The reply is a small JSON object with an instance id that survives restarts and the address a client should use. Clients also accept replies from older servers that carry the server name, version and API contract version.
 - The address is `APP_PUBLIC_URL` when it is set. Otherwise it is the bind host, or, when the server binds to a wildcard address, the interface that shares the sender's subnet.
 - A server bound only to loopback, with no `APP_PUBLIC_URL`, does not start the listener. It logs that discovery is off.
 - Budgets: at most 5 replies per sender address in 10 seconds, and at most 20 replies per second across all senders.

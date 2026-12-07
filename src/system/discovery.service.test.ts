@@ -13,7 +13,7 @@ import {
 	loadOrCreateInstanceId,
 } from "./discovery.service";
 
-const IDENTITY = { name: "ReelVault", id: "2f6c1a7e-9d3b-4c1e-8a57-0f3e6b9d2c11", version: "1.5.0", apiContractVersion: "1.4.0" };
+const IDENTITY = { id: "2f6c1a7e-9d3b-4c1e-8a57-0f3e6b9d2c11" };
 const ADDRESS = "http://192.168.1.20:3030";
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const REPLY_TIMEOUT_MS = 2_000;
@@ -81,7 +81,7 @@ test("answers the exact probe from a LAN sender with its identity and the addres
 
 	const [reply] = await exchange(service.boundPort() ?? 0, [SERVER_DISCOVERY_PROBE], 1);
 
-	expect(JSON.parse(reply ?? "")).toEqual({ ...IDENTITY, address: ADDRESS });
+	expect(JSON.parse(reply ?? "")).toEqual({ id: IDENTITY.id, address: ADDRESS });
 });
 
 test("answers at most five probes from one sender in a window", async () => {

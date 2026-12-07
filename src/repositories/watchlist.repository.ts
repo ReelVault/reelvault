@@ -154,15 +154,15 @@ const overrides = {
 		return removed.length;
 	},
 
-	/** Empties the watchlist of one profile; returns how many titles were removed. */
-	async clear(profileId: string): Promise<number> {
+	/** Empties the watchlist of one profile; returns the removed title ids. */
+	async clear(profileId: string): Promise<string[]> {
 		const removed = await databaseFactory
 			.getClient()
 			.delete(watchlist.table)
 			.where(eq(watchlist.table.profileId, profileId))
-			.returning({ id: watchlist.table.id });
+			.returning({ metadataId: watchlist.table.metadataId });
 
-		return removed.length;
+		return removed.map((row) => row.metadataId).toSorted();
 	},
 
 	async isWatchlisted(profileId: string, metadataId: string): Promise<boolean> {
