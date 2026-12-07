@@ -91,7 +91,9 @@ group("Results (lower is better)", () => {
 	bench(
 		`ScannerService.scanPaths (${args.rows} files, ${DB_PAGE_SIZE}-row pages)`,
 		async () => await scanner.scanPaths("lib-1", "movie", ["/media/library"]),
-		{ warmup: 1, iterations: Math.max(2, Math.min(args.iterations, 10)) },
+		// 10 samples made every verdict "noisy"; 30 keeps the run short but lets the
+		// Mann-Whitney verdict separate a real scanner change from drift.
+		{ warmup: 1, iterations: Math.max(2, Math.min(args.iterations, 30)) },
 	);
 
 	const auditRows = buildAuditRows(Math.min(args.rows, 5_000));

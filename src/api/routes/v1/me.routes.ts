@@ -233,6 +233,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		{
 			query: t.Object({ metadataIds: t.String({ maxLength: 2000 }) }),
 			response: { ...ROUTE_ERRORS.AUTH, 200: "me.playback-suggestions.batch.response" },
+			...cached({ maxAge: 10, private: true }),
 			detail: { description: "Batch smart-play suggestions + watchlist flags for card grids (max 50 ids)." },
 		},
 	)
@@ -242,6 +243,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		{
 			params: MetadataIdParams,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "me.playback-suggestions.response" },
+			...cached({ maxAge: 10, private: true }),
 			detail: { description: "Get smart play / next episode playback suggestion and the title's specials count." },
 		},
 	)

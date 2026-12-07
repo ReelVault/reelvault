@@ -31,24 +31,38 @@ function typeBudget(limit: number, share: number): number {
 	return Math.max(1, Math.round(limit * share));
 }
 
-/** A (candidate, selected) pair's cosine is a pure function of two immutable vectors; the MMR rounds revisit the same pairs. */
-function maxSimilarityToSelected(
-	candidate: RecommendationScore,
-	selected: readonly RecommendationScore[],
-	similarityCache: Map<string, number>,
-): number {
-	let maximum = 0;
-	for (const item of selected) {
-		const key = `${candidate.candidate.id}\u0000${item.candidate.id}`;
-		let similarity = similarityCache.get(key);
-		if (similarity === undefined) {
-			similarity = cosineSimilarity(candidate.vector, item.vector);
-			similarityCache.set(key, similarity);
-		}
-		if (similarity > maximum) maximum = similarity;
-	}
+/** A (candidate, selected) pair's cosine is a pure function of two immutable vectors, so the running maximum is updated once per pair. */
+interface SlateState {
+	readonly selected: RecommendationScore[];
+	readonly selectedSet: Set<RecommendationScore>;
+	readonly counts: SlateCounts;
+	readonly remaining: readonly RecommendationScore[];
+	/**
+	 * Running maximum cosine of each remaining candidate to anything selected,
+	 * indexed like `remaining`. The MMR rounds only read that maximum, so a pair
+	 * is computed once when a title joins the selection instead of being looked
+	 * up again (through a string key) in every later round.
+	 */
+	readonly maxSimilarity: Float64Array;
+}
 
-	return maximum;
+function selectItem(state: SlateState, candidate: RecommendationScore): void {
+	state.selected.push(candidate);
+	state.selectedSet.add(candidate);
+	remember(candidate, state.counts);
+}
+
+function incorporateSelection(state: SlateState, candidate: RecommendationScore): void {
+	selectItem(state, candidate);
+
+	let index = 0;
+	for (const other of state.remaining) {
+		if (!state.selectedSet.has(other)) {
+			const similarity = cosineSimilarity(other.vector, candidate.vector);
+			if (similarity > (state.maxSimilarity[index] ?? 0)) state.maxSimilarity[index] = similarity;
+		}
+		index += 1;
+	}
 }
 
 function canSelect(
@@ -89,20 +103,20 @@ function remember(candidate: RecommendationScore, counts: SlateCounts): void {
 }
 
 function bestMmrCandidate(
-	remaining: readonly RecommendationScore[],
-	selected: readonly RecommendationScore[],
-	counts: SlateCounts,
-	similarityCache: Map<string, number>,
+	state: SlateState,
 	options: { limit: number; typeShare: Record<MetadataType, number>; enforceCaps: boolean },
 ): RecommendationScore | null {
 	let best: RecommendationScore | null = null;
 	let bestScore = Number.NEGATIVE_INFINITY;
+	const selectionOptions = { ...options, enforceTypeBudget: true };
 
-	for (const candidate of remaining) {
-		if (selected.includes(candidate)) continue;
-		if (!canSelect(candidate, counts, { ...options, enforceTypeBudget: true })) continue;
+	let index = 0;
+	for (const candidate of state.remaining) {
+		const diversity = state.maxSimilarity[index] ?? 0;
+		index += 1;
+		if (state.selectedSet.has(candidate)) continue;
+		if (!canSelect(candidate, state.counts, selectionOptions)) continue;
 
-		const diversity = maxSimilarityToSelected(candidate, selected, similarityCache);
 		const mmr = RECOMMENDATION_MMR_LAMBDA * candidate.score - (1 - RECOMMENDATION_MMR_LAMBDA) * diversity;
 
 		if (mmr > bestScore || (mmr === bestScore && best !== null && candidate.candidate.id < best.candidate.id)) {
@@ -128,43 +142,35 @@ interface FillMinimumOptions {
 
 /** One leader per strongest seed bucket, so one taste cannot crowd out the rest. */
 function fillSeedBuckets(
-	selected: RecommendationScore[],
-	counts: SlateCounts,
-	remaining: readonly RecommendationScore[],
+	state: SlateState,
 	options: { topSeedIds: readonly string[]; limit: number; typeShare: Record<MetadataType, number>; enforceCaps: boolean },
 ): void {
+	const selectionOptions = { ...options, enforceTypeBudget: true };
+
 	for (const seedId of options.topSeedIds) {
-		if (selected.length >= options.limit) return;
+		if (state.selected.length >= options.limit) return;
 
 		let best: RecommendationScore | null = null;
-		for (const candidate of remaining) {
-			if (candidate.topSeedId !== seedId || selected.includes(candidate)) continue;
-			if (!canSelect(candidate, counts, { ...options, enforceTypeBudget: true })) continue;
+		for (const candidate of state.remaining) {
+			if (candidate.topSeedId !== seedId || state.selectedSet.has(candidate)) continue;
+			if (!canSelect(candidate, state.counts, selectionOptions)) continue;
 			if (best === null || candidate.score > best.score) best = candidate;
 		}
 
-		if (best) {
-			selected.push(best);
-			remember(best, counts);
-		}
+		if (best) incorporateSelection(state, best);
 	}
 }
 
-function fillToMinimum(
-	selected: RecommendationScore[],
-	counts: SlateCounts,
-	fallback: readonly RecommendationScore[],
-	options: FillMinimumOptions,
-): void {
+function fillToMinimum(state: SlateState, fallback: readonly RecommendationScore[], options: FillMinimumOptions): void {
 	const sorted = fallback.toSorted((left, right) => right.score - left.score);
+	const selectionOptions = { ...options, enforceTypeBudget: false };
 
 	for (const candidate of sorted) {
-		if (selected.length >= options.minimumItems) return;
-		if (selected.includes(candidate)) continue;
-		if (!canSelect(candidate, counts, { ...options, enforceTypeBudget: false })) continue;
+		if (state.selected.length >= options.minimumItems) return;
+		if (state.selectedSet.has(candidate)) continue;
+		if (!canSelect(candidate, state.counts, selectionOptions)) continue;
 
-		selected.push(candidate);
-		remember(candidate, counts);
+		selectItem(state, candidate);
 	}
 }
 
@@ -181,24 +187,27 @@ export function buildRecommendationSlate(
 	typeShare: Record<MetadataType, number>,
 	options: SlateOptions,
 ): RecommendationScore[] {
-	const selected: RecommendationScore[] = [];
-	const counts = emptyCounts();
 	const remaining = qualified.toSorted((left, right) => right.score - left.score);
+	const state: SlateState = {
+		selected: [],
+		selectedSet: new Set(),
+		counts: emptyCounts(),
+		remaining,
+		maxSimilarity: new Float64Array(remaining.length),
+	};
 	const enforceCaps = qualified.length > limit;
-	const similarityCache = new Map<string, number>();
 
-	fillSeedBuckets(selected, counts, remaining, { topSeedIds: options.topSeedIds ?? [], limit, typeShare, enforceCaps });
-	while (selected.length < limit) {
-		const best = bestMmrCandidate(remaining, selected, counts, similarityCache, { limit, typeShare, enforceCaps });
+	fillSeedBuckets(state, { topSeedIds: options.topSeedIds ?? [], limit, typeShare, enforceCaps });
+	while (state.selected.length < limit) {
+		const best = bestMmrCandidate(state, { limit, typeShare, enforceCaps });
 		if (!best) break;
 
-		selected.push(best);
-		remember(best, counts);
+		incorporateSelection(state, best);
 	}
 
-	if (selected.length < options.minimumItems) {
-		fillToMinimum(selected, counts, fallback, { limit, typeShare, minimumItems: options.minimumItems, enforceCaps });
+	if (state.selected.length < options.minimumItems) {
+		fillToMinimum(state, fallback, { limit, typeShare, minimumItems: options.minimumItems, enforceCaps });
 	}
 
-	return selected.toSorted((left, right) => right.score - left.score);
+	return state.selected.toSorted((left, right) => right.score - left.score);
 }

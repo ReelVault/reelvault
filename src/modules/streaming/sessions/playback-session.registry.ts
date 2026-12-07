@@ -85,7 +85,11 @@ export class PlaybackSessionIdempotencyRegistry<T = unknown> {
 
 	private removeExpiredEntriesIfDue(): void {
 		const now = Date.now();
-		if (this.entries.size <= 100 && now - this.lastSweepAt < SWEEP_INTERVAL_MS) return;
+		// At most one sweep per interval, whatever the size. The old size check
+		// made every create rescan all entries once the registry held more than
+		// a hundred, which is quadratic under session churn; maxEntries already
+		// bounds the settled entries.
+		if (now - this.lastSweepAt < SWEEP_INTERVAL_MS) return;
 
 		this.lastSweepAt = now;
 		for (const [key, entry] of this.entries) {

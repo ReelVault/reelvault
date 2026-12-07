@@ -94,10 +94,14 @@ export async function runLoadWindow(options: LoadWindowOptions): Promise<LoadWin
 }
 
 /** Extracts segment file names from an HLS media playlist (.m4s / .ts lines). */
+// A segment URI may carry the session generation as a query (`seg_0.m4s?g=1`);
+// the path is what identifies a segment, so the extension check ignores it.
+const SEGMENT_LINE = /\.(?:m4s|ts)(?:\?[^#\s]*)?$/;
+
 export function parseSegments(playlist: string): string[] {
 	return playlist
 		.split("\n")
-		.filter((line) => line.trimEnd().endsWith(".m4s") || line.trimEnd().endsWith(".ts"))
+		.filter((line) => SEGMENT_LINE.test(line.trimEnd()))
 		.map((line) => line.trim().split("/").pop() ?? "");
 }
 

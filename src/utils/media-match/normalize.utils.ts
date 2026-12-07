@@ -93,7 +93,9 @@ const ROMAN_NUMERALS: Record<string, string> = {
 };
 
 // Bounded cache keyed by the raw title: provider results repeat heavily across searches.
-const normalizeTitleCache = new MemoryCache<string>({ ttlMs: -1, maxSize: 2048, name: "normalize-title" });
+// Bounded cache keyed by the raw title: provider results repeat heavily across searches,
+// and a library scan normalizes every title it sees (a 2k bound thrashed on a 5k-title set).
+const normalizeTitleCache = new MemoryCache<string>({ ttlMs: -1, maxSize: 10_000, name: "normalize-title" });
 
 /** Strips diacritics, punctuation, edition tags, a leading "the", and normalizes roman numerals so titles compare fairly across languages/formats. */
 export function normalizeTitle(value: string): string {

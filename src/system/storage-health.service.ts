@@ -70,6 +70,8 @@ const ROOT_DEGRADED_MS = 15 * MINUTE;
 const MOUNT_CACHE_MS = MINUTE;
 const MAX_TRACKED_FILES = 2_000;
 const MAX_TRACKED_ROOTS = 64;
+/** Resolved root per path; a media read resolves the same file several times, and mounts rarely change. */
+const MAX_CACHED_ROOTS = 512;
 /** Distinct failing files kept per root; only the count threshold matters. */
 const MAX_ROOT_FAILURE_FILES = 100;
 /** A full expiry sweep walks every tracked file; a burst of failures must not make it O(n²). */
@@ -174,6 +176,9 @@ export class StorageHealthService {
 
 	private readonly files = new Map<string, FileHealth>();
 	private readonly roots = new Map<string, RootHealth>();
+	/** Resolved root per path, dropped when the mount list changes (see getRootForPath). */
+	private readonly rootByPath = new Map<string, string>();
+	private lastMounts: readonly string[] | undefined;
 	private readonly now: () => number;
 	private readonly mounts: () => string[];
 	private lastExpirySweepAt = 0;
@@ -184,7 +189,22 @@ export class StorageHealthService {
 	}
 
 	getRootForPath(path: string): string {
-		return resolveStorageRoot(path, this.mounts());
+		const mounts = this.mounts();
+		// The mount list is one cached array between refreshes; a new array means
+		// the table was re-read, so every resolved root may have changed.
+		if (mounts !== this.lastMounts) {
+			this.lastMounts = mounts;
+			this.rootByPath.clear();
+		}
+
+		const cached = this.rootByPath.get(path);
+		if (cached !== undefined) return cached;
+
+		const root = resolveStorageRoot(path, mounts);
+		if (this.rootByPath.size >= MAX_CACHED_ROOTS) this.rootByPath.clear();
+		this.rootByPath.set(path, root);
+
+		return root;
 	}
 
 	/** Whether this file must not be read by background work right now. */
@@ -269,6 +289,8 @@ export class StorageHealthService {
 	reset(): void {
 		this.files.clear();
 		this.roots.clear();
+		this.rootByPath.clear();
+		this.lastMounts = undefined;
 		this.lastExpirySweepAt = 0;
 	}
 

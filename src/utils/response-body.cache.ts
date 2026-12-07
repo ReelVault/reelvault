@@ -193,6 +193,8 @@ export const CATALOG_LIST_PATH_PREFIXES = [
 	"/v1/genres",
 	"/v1/keywords",
 	"/v1/collections",
+	// Cached per-profile reads that embed titles, episodes or media files.
+	"/v1/me/playback-suggestions",
 ] as const;
 
 /**

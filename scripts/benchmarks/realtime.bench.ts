@@ -1,7 +1,7 @@
 import { fmtMs, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
 import { sleep } from "bun";
+import { MAX_REALTIME_CONNECTIONS_PER_USER } from "@/modules/realtime/realtime.constants";
 import { isRecord } from "@/utils/type.utils";
-
 import { createPlaybackSession, deletePlaybackSession } from "./lib/playback.utils";
 import { suiteServerFixture } from "./lib/server.fixture";
 import type { ManagedServer } from "./lib/server.launcher";
@@ -127,9 +127,13 @@ async function withConnections<T>(
 }
 
 async function pingPongPhase(server: ManagedServer, profileId: string, connectionCount: number, durationMs: number): Promise<void> {
+	// One user may hold MAX_REALTIME_CONNECTIONS_PER_USER sockets; beyond that the
+	// server closes them with 1013 by design, so a high-concurrency RTT run
+	// connects each socket as its own identity instead of stacking one user.
+	const identities = Math.max(server.workerCookies.length, 1);
 	await withConnections(
 		connectionCount,
-		() => connect(server, profileId),
+		(index) => connect(server, index === 0 ? profileId : server.profileIdFor(index % identities), index % identities),
 		async (connections) => {
 			const rtts: number[] = [];
 			const deadline = performance.now() + Math.min(durationMs, 8000);
@@ -299,7 +303,9 @@ task("realtime: phases", async () => {
 		(value, index, all) => all.indexOf(value) === index,
 	)) {
 		await pingPongPhase(server, profileId, count, args.durationMs);
-		await fanOutPhase(server, profileId, count);
+		// Fan-out needs every socket on the session's profile, and one user may
+		// hold only MAX_REALTIME_CONNECTIONS_PER_USER sockets.
+		await fanOutPhase(server, profileId, Math.min(count, MAX_REALTIME_CONNECTIONS_PER_USER));
 	}
 
 	await multiProfileFanOutPhase(server, Math.min(30, Math.max(10, server.workerCookies.length * 3)));

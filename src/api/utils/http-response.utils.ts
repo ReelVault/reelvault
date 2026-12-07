@@ -23,12 +23,28 @@ export function headersFromRecord(record: Record<string, unknown>): Headers {
  * `Accept-Encoding` would drop `Origin` and let a shared cache replay the
  * response with the wrong `Access-Control-Allow-Origin`.
  */
+/**
+ * Merged Vary values. The same few field sets repeat on every response (CORS
+ * seeds `Origin`, then the cache and ETag layers each merge their own fields),
+ * and the merge is a pure function of its two inputs, so a bounded memo turns
+ * the repeated split/Set/join into one lookup.
+ */
+const MERGED_VARY_CACHE_LIMIT = 32;
+const mergedVaryCache = new Map<string, string>();
+
 export function mergeVary(existing: unknown, required: string): string {
+	if (existing === undefined || existing === null || existing === "") return required;
+	if (existing === required) return existing;
+	if (typeof existing !== "string") return required;
+
+	const cacheKey = `${existing}\u0000${required}`;
+	const cached = mergedVaryCache.get(cacheKey);
+	if (cached !== undefined) return cached;
+
 	const fields: string[] = [];
 	const seen = new Set<string>();
 
 	for (const source of [existing, required]) {
-		if (typeof source !== "string") continue;
 		for (const part of source.split(",")) {
 			const field = part.trim();
 			if (!field) continue;
@@ -40,7 +56,11 @@ export function mergeVary(existing: unknown, required: string): string {
 		}
 	}
 
-	return fields.join(", ");
+	const merged = fields.join(", ");
+	if (mergedVaryCache.size >= MERGED_VARY_CACHE_LIMIT) mergedVaryCache.clear();
+	mergedVaryCache.set(cacheKey, merged);
+
+	return merged;
 }
 
 /** A route's result with Elysia's status wrapper removed: the code it will be sent with and the body it carries. */

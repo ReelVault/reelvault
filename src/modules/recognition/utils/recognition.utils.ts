@@ -54,9 +54,30 @@ export function stripKnownProviderIdTags(text: string): string {
 	return stripProviderIdTags(text, currentProviderIds());
 }
 
+/**
+ * The sorted provider vocabulary as one cache-key segment. The vocabulary is
+ * fixed between plugin loads, so comparing it element-wise keeps the sort and
+ * join out of every parsed file name.
+ */
+let cachedVocabularyIds: readonly string[] | undefined;
+let cachedVocabularyKey = "";
+function providerVocabularyKey(providerIds: readonly string[]): string {
+	if (
+		cachedVocabularyIds &&
+		cachedVocabularyIds.length === providerIds.length &&
+		cachedVocabularyIds.every((id, index) => id === providerIds[index])
+	) {
+		return cachedVocabularyKey;
+	}
+	cachedVocabularyIds = [...providerIds];
+	cachedVocabularyKey = providerIds.toSorted().join(",");
+
+	return cachedVocabularyKey;
+}
+
 export function parseFileName(fileName: string, providerIds: readonly string[] = currentProviderIds()): MediaIdentity | null {
 	// Plugin providers come and go, so the cache key includes the vocabulary it was parsed with.
-	const cacheKey = `${providerIds.toSorted().join(",")}\u0000${fileName}`;
+	const cacheKey = `${providerVocabularyKey(providerIds)}\u0000${fileName}`;
 	const cached = parseCache.get(cacheKey);
 	if (cached !== null) {
 		return cached === NO_MATCH ? null : { ...cached };
