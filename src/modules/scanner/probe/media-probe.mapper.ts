@@ -1,4 +1,4 @@
-import type { FFProbeResult, FFProbeStream, FfprobeAudioStream, VideoStream } from "@/integrations/ffprobe/ffprobe.types";
+import type { FFProbeResult, FFProbeStream, FfprobeAudioStream, SubtitleStream, VideoStream } from "@/integrations/ffprobe/ffprobe.types";
 import { selectDefaultOrFirstStream } from "@/modules/streaming/utils/stream-selection.utils";
 import type { MediaFileSubtitleWrite, MediaFileVideoStreamWrite, TechnicalMediaFileData } from "@/repositories/media-files/shared.utils";
 import { escapeRegex } from "@/utils/http.utils";
@@ -32,7 +32,7 @@ function resolveQualityTag(width: number | undefined): string | null {
 	return RESOLUTION_BUCKETS.find((bucket) => width >= bucket.minWidth)?.label ?? null;
 }
 
-function isSubtitleStream(stream: FFProbeStream): boolean {
+function isSubtitleStream(stream: FFProbeStream): stream is SubtitleStream {
 	return stream.codec_type === "subtitle";
 }
 
@@ -58,34 +58,9 @@ export function mapMediaProbe(tech: FFProbeResult): MediaFileTechnicalData {
 	const subtitles: MediaFileTechnicalData["subtitles"] = [];
 
 	for (const stream of tech.streams) {
-		if (isUsableVideoStream(stream)) {
-			videoStreams.push(mapVideoStream(stream));
-		} else if (isUsableAudioStream(stream)) {
-			audioStreams.push({
-				index: stream.index,
-				codecName: stream.codec_name,
-				codecLongName: stream.codec_long_name ?? null,
-				channels: stream.channels,
-				channelLayout: stream.channel_layout ?? null,
-				sampleRate: parseOptionalInteger(stream.sample_rate),
-				...mapSharedStreamFields(stream),
-				isCommentary: stream.disposition?.comment === 1,
-				isVisualImpaired: hasProbeFlag(stream.disposition?.visual_impaired, stream.tags?.visual_impaired),
-			});
-		} else if (isSubtitleStream(stream)) {
-			subtitles.push({
-				language: stream.tags?.language ?? "und",
-				label: stream.tags?.title ?? null,
-				format: stream.codec_name,
-				streamIndex: stream.index,
-				isDefault: stream.disposition?.default === 1,
-				isForced: stream.disposition?.forced === 1,
-				isHearingImpaired: stream.disposition?.hearing_impaired === 1,
-				machineTranslated: hasProbeFlag(stream.disposition?.machine_translated, stream.tags?.machine_translated),
-				foreignPartsOnly: hasProbeFlag(stream.disposition?.foreign_parts_only, stream.tags?.foreign_parts_only),
-				fps: parseFrameRate(stream.avg_frame_rate ?? stream.r_frame_rate),
-			});
-		}
+		if (isUsableVideoStream(stream)) videoStreams.push(mapVideoStream(stream));
+		else if (isUsableAudioStream(stream)) audioStreams.push(mapAudioStream(stream));
+		else if (isSubtitleStream(stream)) subtitles.push(mapSubtitleStream(stream));
 	}
 
 	return {
@@ -99,6 +74,35 @@ export function mapMediaProbe(tech: FFProbeResult): MediaFileTechnicalData {
 	};
 }
 
+/** One audio stream row, including the fields shared with video. */
+function mapAudioStream(stream: FfprobeAudioStream): MediaFileTechnicalData["audioStreams"][number] {
+	return {
+		index: stream.index,
+		codecName: stream.codec_name,
+		channels: stream.channels,
+		channelLayout: stream.channel_layout ?? null,
+		sampleRate: parseOptionalInteger(stream.sample_rate),
+		...mapSharedStreamFields(stream),
+		isCommentary: stream.disposition?.comment === 1,
+		isVisualImpaired: hasProbeFlag(stream.disposition?.visual_impaired, stream.tags?.visual_impaired),
+	};
+}
+
+function mapSubtitleStream(stream: SubtitleStream): MediaFileSubtitleWrite {
+	return {
+		language: stream.tags?.language ?? "und",
+		label: stream.tags?.title ?? null,
+		format: stream.codec_name,
+		streamIndex: stream.index,
+		isDefault: stream.disposition?.default === 1,
+		isForced: stream.disposition?.forced === 1,
+		isHearingImpaired: stream.disposition?.hearing_impaired === 1,
+		machineTranslated: hasProbeFlag(stream.disposition?.machine_translated, stream.tags?.machine_translated),
+		foreignPartsOnly: hasProbeFlag(stream.disposition?.foreign_parts_only, stream.tags?.foreign_parts_only),
+		fps: parseFrameRate(stream.avg_frame_rate ?? stream.r_frame_rate),
+	};
+}
+
 /** The technical fields of one playable video stream, including the probed luma range. */
 function mapVideoStream(stream: VideoStream): MediaFileVideoStreamWrite {
 	const doviRecord = stream.side_data_list?.find((sideData) => sideData.side_data_type === "DOVI configuration record");
@@ -106,7 +110,6 @@ function mapVideoStream(stream: VideoStream): MediaFileVideoStreamWrite {
 	return {
 		index: stream.index,
 		codecName: stream.codec_name,
-		codecLongName: stream.codec_long_name ?? null,
 		profile: stream.profile ?? null,
 		height: stream.height,
 		width: stream.width,
@@ -125,6 +128,7 @@ function mapVideoStream(stream: VideoStream): MediaFileVideoStreamWrite {
 function mapSharedStreamFields(stream: VideoStream | FfprobeAudioStream) {
 	return {
 		bitRate: parseOptionalInteger(stream.bit_rate),
+		codecLongName: stream.codec_long_name ?? null,
 		language: stream.tags?.language ?? null,
 		title: stream.tags?.title ?? null,
 		isDefault: stream.disposition?.default === 1,

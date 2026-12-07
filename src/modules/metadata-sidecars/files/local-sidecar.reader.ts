@@ -1,7 +1,7 @@
 import type { ExternalIdentifiers } from "@reelvault/sdk/plugin";
 import { metadataSidecarsService } from "@/modules/metadata-sidecars/metadata-sidecars.service";
 import type { CanonicalSidecarDocument } from "@/modules/metadata-sidecars/sidecar.types";
-import { locateLocalNfoChain } from "./local-nfo.locator";
+import { type LocalNfoChain, locateLocalNfoChain } from "./local-nfo.locator";
 import { invalidateSidecarDocumentCache, readCachedSidecarDocument } from "./local-sidecar-document.cache";
 
 export { invalidateSidecarDocumentCache };
@@ -35,48 +35,72 @@ export interface SidecarMetadataHint {
 export async function readSidecarMetadataHint(videoPath: string, kind: "movie" | "tv_show"): Promise<SidecarMetadataHint | undefined> {
 	const chain = await locateLocalNfoChain(videoPath, kind);
 
-	if (kind === "movie") {
-		let document: Awaited<ReturnType<typeof readDocument>> | undefined;
-		if (chain.movieDocument) {
-			document = await readDocument(chain.movieDocument);
-		}
-		if (!document) return undefined;
+	if (kind === "movie") return await readMovieHint(chain);
 
-		return {
-			identifiers: document.identifiers,
-			title: document.title,
-			originalTitle: document.originalTitle,
-			year: document.year,
-			releaseDate: document.releaseDate,
-			overview: document.overview,
-			posterPath: document.artwork.poster?.path,
-			backdropPath: document.artwork.backdrop?.path,
-			genres: document.genres,
-		};
-	}
+	return await readSeriesHint(chain);
+}
 
-	const [seriesDocument, seasonDocument, episodeDocument] = await Promise.all([
-		chain.seriesDocument ? readDocument(chain.seriesDocument) : undefined,
-		chain.seasonDocument ? readDocument(chain.seasonDocument) : undefined,
-		chain.episodeDocument ? readDocument(chain.episodeDocument) : undefined,
+/** Reads one chain document when the chain declares it. */
+async function readIfPresent(documentPath: string | undefined): Promise<CanonicalSidecarDocument | undefined> {
+	if (!documentPath) return undefined;
+
+	return await readDocument(documentPath);
+}
+
+/** Fields a movie and a series document share, mapped once. */
+type SharedHint = Pick<
+	SidecarMetadataHint,
+	"identifiers" | "title" | "originalTitle" | "year" | "releaseDate" | "overview" | "posterPath" | "backdropPath" | "genres"
+>;
+
+function documentHint(document: CanonicalSidecarDocument | undefined, identifiers: ExternalIdentifiers = {}): SharedHint {
+	return {
+		identifiers: document?.identifiers ?? identifiers,
+		title: document?.title,
+		originalTitle: document?.originalTitle,
+		year: document?.year,
+		releaseDate: document?.releaseDate,
+		overview: document?.overview,
+		posterPath: document?.artwork.poster?.path,
+		backdropPath: document?.artwork.backdrop?.path,
+		genres: document?.genres,
+	};
+}
+
+async function readMovieHint(chain: LocalNfoChain): Promise<SidecarMetadataHint | undefined> {
+	const document = await readIfPresent(chain.movieDocument);
+	if (!document) return undefined;
+
+	return documentHint(document);
+}
+
+interface SeriesDocuments {
+	primary: CanonicalSidecarDocument | undefined;
+	season: CanonicalSidecarDocument | undefined;
+	episode: CanonicalSidecarDocument | undefined;
+}
+
+/** Series, season and episode documents of one chain, read together; series wins over season. */
+async function readSeriesDocuments(chain: LocalNfoChain): Promise<SeriesDocuments> {
+	const [series, season, episode] = await Promise.all([
+		readIfPresent(chain.seriesDocument),
+		readIfPresent(chain.seasonDocument),
+		readIfPresent(chain.episodeDocument),
 	]);
-	const primary = seriesDocument ?? seasonDocument;
-	if (!(primary || episodeDocument)) return undefined;
+
+	return { primary: series ?? season, season, episode };
+}
+
+async function readSeriesHint(chain: LocalNfoChain): Promise<SidecarMetadataHint | undefined> {
+	const { primary, season, episode } = await readSeriesDocuments(chain);
+	if (!(primary || episode)) return undefined;
 
 	return {
-		identifiers: primary?.identifiers ?? episodeDocument?.identifiers ?? {},
-		title: primary?.title,
-		originalTitle: primary?.originalTitle,
-		year: primary?.year,
-		releaseDate: primary?.releaseDate,
-		overview: primary?.overview,
-		posterPath: primary?.artwork.poster?.path,
-		backdropPath: primary?.artwork.backdrop?.path,
-		genres: primary?.genres,
-		seasonName: seasonDocument?.title,
-		seasonPosterPath: seasonDocument?.artwork.poster?.path,
-		episodeName: episodeDocument?.title,
-		episodeThumbnailPath: episodeDocument?.artwork.thumbnail?.path,
+		...documentHint(primary, episode?.identifiers),
+		seasonName: season?.title,
+		seasonPosterPath: season?.artwork.poster?.path,
+		episodeName: episode?.title,
+		episodeThumbnailPath: episode?.artwork.thumbnail?.path,
 	};
 }
 

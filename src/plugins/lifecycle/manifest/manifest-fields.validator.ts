@@ -1,7 +1,12 @@
 import { isAbsolute, resolve } from "node:path";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError, type DomainErrorParams } from "@/utils/domain.errors";
 import { isSubpath } from "@/utils/path.utils";
 import { isNonEmptyString, isRecord } from "@/utils/type.utils";
+
+/** The one constructor for manifest/UI validation errors: a stable code plus optional interpolation params. */
+export function validationError(code: string, message: string, params?: DomainErrorParams): DomainError {
+	return new DomainError("validation", message, { code, ...(params === undefined ? {} : { params }) });
+}
 
 /** Contribution identifiers are referenced across surfaces (tabs → pages, slots → actions). */
 const PLUGIN_UI_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;

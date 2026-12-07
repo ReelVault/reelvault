@@ -234,6 +234,29 @@ export interface RecommendationScoreContext {
 	hasGenreFeature?: boolean | undefined;
 }
 
+interface QualificationFacts {
+	genreCompatible: boolean;
+	hasMinorityEvidence: boolean;
+	match: FeatureMatch;
+	maxSimilarity: number;
+	strongThemeSeed: number;
+	themeSeed: number;
+	strongSeed: number;
+	profile: RecommendationTasteProfile;
+}
+
+/** Why a candidate qualifies, strongest evidence first; genres alone need an untagged profile. */
+function qualifiesCandidate(facts: QualificationFacts): boolean {
+	if (!(facts.genreCompatible && facts.hasMinorityEvidence)) return false;
+	if (facts.match.strongThemeCount > 0 && facts.maxSimilarity >= facts.strongThemeSeed) return true;
+	if (facts.match.themeEvidence >= RECOMMENDATION_MIN_THEME_EVIDENCE) return true;
+	if (facts.match.themeCount >= 1 && facts.maxSimilarity >= facts.themeSeed) return true;
+	if (facts.maxSimilarity >= facts.strongSeed) return true;
+	if (facts.match.castEvidence >= RECOMMENDATION_CAST_EVIDENCE_SCORE && facts.match.themeCount >= 1) return true;
+
+	return facts.profile.specificFeatureCount < 2 && facts.match.sharedGenres >= 2;
+}
+
 export function scoreRecommendationCandidate(
 	candidate: RecommendationCandidate,
 	vector: RecommendationItemVector,
@@ -254,15 +277,16 @@ export function scoreRecommendationCandidate(
 	// Genres exist in every provider's taxonomy, so a title must share at least
 	// one with the profile; a catalog without genres skips the check.
 	const genreCompatible = match.sharedGenres > 0 || !(context.hasGenreFeature ?? hasGenreFeature(profile));
-	const qualifies =
-		genreCompatible &&
-		hasMinorityEvidence &&
-		((match.strongThemeCount > 0 && maxSimilarity >= strongThemeSeed) ||
-			match.themeEvidence >= RECOMMENDATION_MIN_THEME_EVIDENCE ||
-			(match.themeCount >= 1 && maxSimilarity >= themeSeed) ||
-			maxSimilarity >= strongSeed ||
-			(match.castEvidence >= RECOMMENDATION_CAST_EVIDENCE_SCORE && match.themeCount >= 1) ||
-			(profile.specificFeatureCount < 2 && match.sharedGenres >= 2));
+	const qualifies = qualifiesCandidate({
+		genreCompatible,
+		hasMinorityEvidence,
+		match,
+		maxSimilarity,
+		strongThemeSeed,
+		themeSeed,
+		strongSeed,
+		profile,
+	});
 	const profileSimilarity = cosineSimilarity(profile.positiveVector, vector);
 	const itemToItemSimilarity = seedSimilarity(vector, profile.seedVectors, RECOMMENDATION_SEED_SIMILARITY_COUNT);
 	const negativeSimilarity = profile.negativeVector ? cosineSimilarity(profile.negativeVector, vector) : 0;

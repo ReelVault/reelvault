@@ -10,6 +10,18 @@ function sortCastByOrder(data: MetadataRelationData): void {
 	data.cast.sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
+/** Runs `attach` for every row whose metadata has relation data; rows for unknown ids are dropped. */
+function forEachRelation<T extends { metadataId: string | number | null }>(
+	relationsByMetadataId: Map<string, MetadataRelationData>,
+	rows: readonly T[],
+	attach: (data: MetadataRelationData, row: T) => void,
+): void {
+	for (const row of rows) {
+		const data = relationsByMetadataId.get(String(row.metadataId));
+		if (data) attach(data, row);
+	}
+}
+
 /** Default detail projection: one prepared statement returns every relation as JSON. */
 export function loadMergedDetailRelations(
 	relationsByMetadataId: Map<string, MetadataRelationData>,
@@ -70,7 +82,7 @@ export function loadBatchedListRelations(
 		relationsByMetadataId.set(metadataId, emptyRelationData());
 	}
 
-	for (const row of genres) relationsByMetadataId.get(row.metadataId)?.genres.push(row.data);
+	forEachRelation(relationsByMetadataId, genres, (data, row) => data.genres.push(row.data));
 
 	attachImages(relationsByMetadataId, images);
 	attachRatings(relationsByMetadataId, ratings);
@@ -81,12 +93,7 @@ function attachImages(
 	relationsByMetadataId: Map<string, MetadataRelationData>,
 	images: Array<{ metadataId: string; imageType: string; data: RelationItem<"images">["data"] }>,
 ): void {
-	for (const row of images) {
-		relationsByMetadataId.get(row.metadataId)?.images.push({
-			imageType: row.imageType,
-			data: row.data,
-		});
-	}
+	forEachRelation(relationsByMetadataId, images, (data, row) => data.images.push({ imageType: row.imageType, data: row.data }));
 }
 
 /** The rating rows of a metadata, attached to its relation data. */
@@ -94,9 +101,7 @@ function attachRatings(
 	relationsByMetadataId: Map<string, MetadataRelationData>,
 	ratings: Array<{ metadataId: string | number | null; data: RelationItem<"rating">["scores"][number] }>,
 ): void {
-	for (const row of ratings) {
-		relationsByMetadataId.get(String(row.metadataId))?.rating.scores.push(row.data);
-	}
+	forEachRelation(relationsByMetadataId, ratings, (data, row) => data.rating.scores.push(row.data));
 }
 
 /** Explicit-field projection: per-relation queries with exactly the requested columns. */
@@ -118,37 +123,37 @@ export async function loadExplicitRelations<F extends string>(
 		relationsByMetadataId.set(metadataId, emptyRelationData());
 	}
 
-	for (const row of collections) relationsByMetadataId.get(row.metadataId)?.collections.push(row.data);
+	forEachRelation(relationsByMetadataId, collections, (data, row) => data.collections.push(row.data));
 
-	for (const row of companies) relationsByMetadataId.get(row.metadataId)?.companies.push(row.data);
+	forEachRelation(relationsByMetadataId, companies, (data, row) => data.companies.push(row.data));
 
-	for (const row of genres) relationsByMetadataId.get(row.metadataId)?.genres.push(row.data);
+	forEachRelation(relationsByMetadataId, genres, (data, row) => data.genres.push(row.data));
 
-	for (const row of keywords) relationsByMetadataId.get(row.metadataId)?.keywords.push(row.data);
+	forEachRelation(relationsByMetadataId, keywords, (data, row) => data.keywords.push(row.data));
 
-	for (const row of cast) {
-		relationsByMetadataId.get(row.metadataId)?.cast.push({
+	forEachRelation(relationsByMetadataId, cast, (data, row) =>
+		data.cast.push({
 			role: row.role ?? "",
 			character: row.character ?? null,
 			sortOrder: row.sortOrder ?? -1,
 			data: row.data,
-		});
-	}
+		}),
+	);
 
-	for (const row of crew) {
-		relationsByMetadataId.get(row.metadataId)?.crew.push({
+	forEachRelation(relationsByMetadataId, crew, (data, row) =>
+		data.crew.push({
 			job: row.job ?? "",
 			department: row.department ?? "",
 			data: row.data,
-		});
-	}
+		}),
+	);
 
 	attachImages(relationsByMetadataId, images);
 	attachRatings(relationsByMetadataId, ratings);
 
-	for (const row of providers) relationsByMetadataId.get(row.metadataId)?.providers.push(row.data);
+	forEachRelation(relationsByMetadataId, providers, (data, row) => data.providers.push(row.data));
 
-	for (const row of lockedFields) relationsByMetadataId.get(row.metadataId)?.lockedFields.push(row.field);
+	forEachRelation(relationsByMetadataId, lockedFields, (data, row) => data.lockedFields.push(row.field));
 
 	for (const data of relationsByMetadataId.values()) sortCastByOrder(data);
 }

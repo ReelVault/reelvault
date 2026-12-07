@@ -54,6 +54,13 @@ function compileCronField(field: string, min: number, max: number): CompiledCron
 
 type CompiledCron = [CompiledCronField, CompiledCronField, CompiledCronField, CompiledCronField, CompiledCronField];
 
+/** The compiled matcher for one cron field; a missing field or range falls back to the full range. */
+function compiledCronField(fields: readonly string[], index: number): CompiledCronField {
+	const range = CRON_RANGES[index];
+
+	return compileCronField(fields[index] ?? "", range?.[0] ?? 0, range?.[1] ?? 59);
+}
+
 function compileCron(expression: string): CompiledCron {
 	const cached = cronCache.get(expression);
 	if (cached !== null) return cached;
@@ -61,11 +68,11 @@ function compileCron(expression: string): CompiledCron {
 	assertCronExpression(expression);
 	const fields = expression.trim().split(cronFieldSeparator);
 	const compiled: CompiledCron = [
-		compileCronField(fields[0] ?? "", CRON_RANGES[0]?.[0] ?? 0, CRON_RANGES[0]?.[1] ?? 59),
-		compileCronField(fields[1] ?? "", CRON_RANGES[1]?.[0] ?? 0, CRON_RANGES[1]?.[1] ?? 59),
-		compileCronField(fields[2] ?? "", CRON_RANGES[2]?.[0] ?? 0, CRON_RANGES[2]?.[1] ?? 59),
-		compileCronField(fields[3] ?? "", CRON_RANGES[3]?.[0] ?? 0, CRON_RANGES[3]?.[1] ?? 59),
-		compileCronField(fields[4] ?? "", CRON_RANGES[4]?.[0] ?? 0, CRON_RANGES[4]?.[1] ?? 59),
+		compiledCronField(fields, 0),
+		compiledCronField(fields, 1),
+		compiledCronField(fields, 2),
+		compiledCronField(fields, 3),
+		compiledCronField(fields, 4),
 	];
 	cronCache.set(expression, compiled);
 

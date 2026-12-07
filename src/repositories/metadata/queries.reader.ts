@@ -5,25 +5,16 @@ import type {
 	MetadataSorting,
 	MetadataWithRelation,
 	PaginatedResponse,
-	PaginationConfig,
 	PaginationQuery,
 	ProviderEntityType,
 	SelectFields,
 } from "@reelvault/sdk/common";
-import { and, asc, desc, eq, gt, inArray, isNotNull, type SQL, type SQLWrapper, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, type SQL, sql } from "drizzle-orm";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import {
-	decodeCursorForMode,
-	encodeCursorForMode,
-	type KeysetCursor,
-	type KeysetMode,
-	keysetExpressionRowValueWhere,
-	keysetRowValueWhere,
-	keysetWhere,
-} from "@/integrations/drizzle-orm/query/keyset/keyset-cursor.utils";
+import type { KeysetCursor } from "@/integrations/drizzle-orm/query/keyset/keyset-cursor.utils";
 import { createPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { combineFilters } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
@@ -41,7 +32,7 @@ import { selectManyWithFields } from "@/integrations/drizzle-orm/query/table-acc
 import { cachedCount, filterSignature } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { findFirstProviderLinkFor } from "@/integrations/drizzle-orm/utils/provider-link.reader";
 import { defineFindByIdForRead } from "@/repositories/find-by-id-for-read.utils";
-import { type CatalogGroup, groupOrderBy, type MetadataGroupBy, readOptionalGroups } from "@/repositories/metadata/grouping.reader";
+import { groupOrderBy, type MetadataGroupBy, readOptionalGroups } from "@/repositories/metadata/grouping.reader";
 import { withNewContentFields } from "@/repositories/metadata/new-content.mapper";
 import {
 	buildCollectionOrderBy,
@@ -55,7 +46,7 @@ import { loadMergedDetailRow } from "@/repositories/metadata-relations/relations
 import { loadRelations, withRelations } from "@/repositories/metadata-relations.repository";
 import { toMap } from "@/utils/array.utils";
 import { assertPaginationMode } from "@/utils/pagination.utils";
-
+import { cursorFromRowFor, cursorRequiredFields, keysetPageResponse, type MetadataPage, resolvePageMode } from "./keyset-page.utils";
 import {
 	logger,
 	type MetadataRootRow,
@@ -179,16 +170,6 @@ async function hydrateRows<F extends string>(
 	});
 }
 
-/** True when the effective ordering is the descending createdAt keyset the cursor serves. */
-function usesCreatedAtCursorOrdering(
-	query: (CursorPaginationQuery & MetadataSorting) | undefined,
-	sorting: MetadataSorting | undefined,
-): boolean {
-	const createdAtOrder = sorting?.sortBy === "createdAt" || (!sorting?.sortBy && query?.cursor !== undefined);
-
-	return createdAtOrder && (sorting?.sortOrder === "desc" || !sorting?.sortOrder);
-}
-
 /**
  * `genreMode` only modifies `genreIds`, but the generic where builder treats
  * every key independently. Encode the mode into the value before building the
@@ -209,8 +190,6 @@ export type MetadataListQuery<F extends string = string> = CursorPaginationQuery
 		groupBy?: MetadataGroupBy | undefined;
 		foldersFirst?: boolean | undefined;
 	};
-
-export type MetadataPage<T> = PaginatedResponse<T> & { groups?: CatalogGroup[] };
 
 interface OrderByOptions {
 	usesCreatedAtCursorOrder: boolean;
@@ -250,88 +229,21 @@ function resolveOrderBy({
 	return prefixes.length > 0 ? sql`${sql.join(prefixes, sql`, `)}, ${ordered}` : ordered;
 }
 
-/** The same expressions the ORDER BY uses, so the seek key matches the sort key exactly. */
-function keysetSortColumn(sort: "title" | "sortTitle"): SQLWrapper {
-	return sort === "sortTitle" ? metadataQueryMap.orderBy.sortTitle : metadataQueryMap.orderBy.title;
+/** List-only options that shape ordering: grouping, folder order and unwatched-first. */
+interface ListOptions {
+	groupBy: MetadataGroupBy;
+	groupOrder: SQL | undefined;
+	unwatchedProfileId: string | undefined;
+	hasCustomOrder: boolean;
 }
 
-/**
- * Which orderings can seek. Title and sortTitle work in both directions; the
- * legacy createdAt cursor stays descending-only. Grouping, folder order and
- * unwatched-first all prepend a sort term the cursor cannot encode.
- */
-function resolveKeysetMode(
-	query: (CursorPaginationQuery & MetadataSorting) | undefined,
-	sorting: MetadataSorting | undefined,
-	hasCustomOrder: boolean,
-): KeysetMode | undefined {
-	if (hasCustomOrder) return undefined;
+function resolveListOptions(query: MetadataListQuery | undefined, filters: MetadataRepositoryFilters | undefined): ListOptions {
+	const groupBy = query?.groupBy ?? "none";
+	const groupOrder = groupOrderBy(groupBy, query?.foldersFirst === true);
+	const unwatchedProfileId = query?.unwatchedFirst === true ? filters?.viewerProfileId : undefined;
 
-	const sortBy = sorting?.sortBy;
-	if (sortBy === "title" || sortBy === "sortTitle") {
-		return { sort: sortBy, order: resolveSortOrder(sorting, metadataQueryMap.defaults) };
-	}
-	if (usesCreatedAtCursorOrdering(query, sorting)) return { sort: "createdAt", order: "desc" };
-
-	return undefined;
+	return { groupBy, groupOrder, unwatchedProfileId, hasCustomOrder: unwatchedProfileId !== undefined || groupOrder !== undefined };
 }
-
-function keysetWhereFor(mode: KeysetMode, cursor: KeysetCursor): SQL | undefined {
-	if ("createdAt" in cursor) return keysetWhere(schema.metadata.createdAt, schema.metadata.id, cursor);
-
-	const sortColumn = mode.sort === "createdAt" ? schema.metadata.title : keysetSortColumn(mode.sort);
-	if (mode.sort === "sortTitle") {
-		// The sortTitle index is on a COALESCE expression; SQLite needs the
-		// boundary term to seek it, the row value keeps the id tiebreaker exact.
-		return keysetExpressionRowValueWhere(sortColumn, schema.metadata.id, cursor, mode.order);
-	}
-
-	return keysetRowValueWhere(sortColumn, schema.metadata.id, cursor, mode.order);
-}
-
-function cursorFromRowFor(mode: KeysetMode): (row: typeof schema.metadata.$inferSelect) => KeysetCursor {
-	if (mode.sort === "createdAt") return (row) => ({ createdAt: row.createdAt.getTime(), id: row.id });
-
-	return (row) => ({ sortValue: mode.sort === "sortTitle" ? (row.sortTitle ?? row.title) : row.title, id: row.id });
-}
-
-/** Columns needed to build the next cursor, on top of the badge columns every page needs. */
-function cursorRequiredFields(mode: KeysetMode | undefined): Array<keyof typeof metadataColumns> {
-	if (mode?.sort === "sortTitle") return ["sortTitle", "title"];
-	if (mode?.sort === "title") return ["title"];
-
-	return [];
-}
-
-function keysetPageResponse<F extends string>({
-	total,
-	pagination,
-	groups,
-	keysetResult,
-	mode,
-}: {
-	total: number;
-	pagination: PaginationConfig;
-	groups: CatalogGroup[] | undefined;
-	keysetResult: { data: Array<SelectFields<MetadataWithRelation, F>>; cursor?: KeysetCursor };
-	mode: KeysetMode;
-}): MetadataPage<SelectFields<MetadataWithRelation, F>> {
-	const hasMore = keysetResult.data.length > pagination.limit;
-	const data = hasMore ? keysetResult.data.slice(0, pagination.limit) : keysetResult.data;
-	const response: MetadataPage<SelectFields<MetadataWithRelation, F>> = {
-		...createPageResponse({
-			total,
-			pagination: { ...pagination, page: 1, offset: 0 },
-			data,
-		}),
-		...(groups ? { groups } : {}),
-		hasMore,
-	};
-	if (!(hasMore && keysetResult.cursor)) return response;
-
-	return { ...response, nextCursor: encodeCursorForMode(mode, keysetResult.cursor) };
-}
-
 export async function findPage<F extends string>(
 	query?: MetadataListQuery<F>,
 ): Promise<MetadataPage<SelectFields<MetadataWithRelation, F>>> {
@@ -346,28 +258,12 @@ export async function findPage<F extends string>(
 	// Keyset cursor serves title/sortTitle (both directions) and descending
 	// createdAt. A page-numbered request without a cursor still uses offset
 	// paging, otherwise page 2 and later would keep repeating the first page.
-	const groupBy = query?.groupBy ?? "none";
-	const foldersFirst = query?.foldersFirst === true;
-	const groupOrder = groupOrderBy(groupBy, foldersFirst);
-	const unwatchedProfileId = query?.unwatchedFirst === true ? filters?.viewerProfileId : undefined;
-	const hasCustomOrder = unwatchedProfileId !== undefined || groupOrder !== undefined;
-	const keysetMode = resolveKeysetMode(query, sorting, hasCustomOrder);
-	const cursorMode = keysetMode !== undefined && (query?.cursor !== undefined || pagination.page <= 1);
-
-	const cursor = decodeCursorForMode(
-		query?.cursor,
-		cursorMode,
-		keysetMode ?? { sort: "createdAt", order: "desc" },
-		"Pagination cursor requires a keyset sorting",
-	);
-	const cursorWhere = cursor && keysetMode ? keysetWhereFor(keysetMode, cursor) : undefined;
-	let combinedWhere = recentSort ? and(where, sql`${schema.metadata.type} IN ('movie', 'tv_show')`) : where;
-	if (cursorWhere) {
-		combinedWhere = combinedWhere ? and(combinedWhere, cursorWhere) : cursorWhere;
-	}
+	const recentWhere = recentSort ? and(where, sql`${schema.metadata.type} IN ('movie', 'tv_show')`) : where;
+	const { groupBy, groupOrder, unwatchedProfileId, hasCustomOrder } = resolveListOptions(query, filters);
+	const page = resolvePageMode(query, sorting, hasCustomOrder, recentWhere, pagination);
 
 	const orderBy = resolveOrderBy({
-		usesCreatedAtCursorOrder: keysetMode?.sort === "createdAt",
+		usesCreatedAtCursorOrder: page.kind === "keyset" && page.mode.sort === "createdAt",
 		sorting,
 		collectionIds: filters?.collectionIds,
 		unwatchedProfileId,
@@ -376,30 +272,38 @@ export async function findPage<F extends string>(
 
 	// Badges are computed from these two columns for every page row, even when
 	// the caller projects a narrow field list; the DTO gets ISO `latestMediaCreatedAt`.
-	const requiredFields: Array<keyof typeof metadataColumns> = ["createdAt", "latestMediaCreatedAt", ...cursorRequiredFields(keysetMode)];
-	const findManyArgs = {
-		where: combinedWhere,
-		orderBy,
-		// One extra row makes hasMore and nextCursor exact on a full final page.
-		limit: cursorMode ? pagination.limit + 1 : pagination.limit,
-		offset: cursorMode ? 0 : pagination.offset,
-		requiredFields,
-		fields,
-	};
+	const requiredFields: Array<keyof typeof metadataColumns> = [
+		"createdAt",
+		"latestMediaCreatedAt",
+		...cursorRequiredFields(page.kind === "keyset" ? page.mode : undefined),
+	];
 	const countPromise = cachedCount("metadata", filterSignature(filters, COUNT_FILTER_KEYS), () => metadataTable.count({ where }));
 	const groupsPromise = readOptionalGroups(where, groupBy);
 
-	if (keysetMode !== undefined && cursorMode) {
+	if (page.kind === "keyset") {
+		const keysetArgs = {
+			where: page.where,
+			orderBy,
+			// One extra row makes hasMore and nextCursor exact on a full final page.
+			limit: pagination.limit + 1,
+			offset: 0,
+			requiredFields,
+			fields,
+		};
 		const [total, keysetResult, groups] = await Promise.all([
 			countPromise,
-			findManyWithCursor(findManyArgs, cursorFromRowFor(keysetMode), pagination.limit),
+			findManyWithCursor(keysetArgs, cursorFromRowFor(page.mode), pagination.limit),
 			groupsPromise,
 		]);
 
-		return keysetPageResponse({ total, pagination, groups, keysetResult, mode: keysetMode });
+		return keysetPageResponse({ total, pagination, groups, keysetResult, mode: page.mode });
 	}
 
-	const [total, data, groups] = await Promise.all([countPromise, findMany(findManyArgs), groupsPromise]);
+	const [total, data, groups] = await Promise.all([
+		countPromise,
+		findMany({ where: page.where, orderBy, limit: pagination.limit, offset: pagination.offset, requiredFields, fields }),
+		groupsPromise,
+	]);
 
 	return {
 		...createPageResponse({

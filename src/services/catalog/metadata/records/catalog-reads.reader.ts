@@ -12,7 +12,7 @@ import type {
 } from "@reelvault/sdk/common";
 import { METADATA_FACET_NAMES, type MetadataFacetName } from "@/repositories/metadata/facets.reader";
 import type { MetadataGroupBy } from "@/repositories/metadata/grouping.reader";
-import type { MetadataPage } from "@/repositories/metadata/queries.reader";
+import type { MetadataPage } from "@/repositories/metadata/keyset-page.utils";
 import { type MetadataRootRow, metadataRepository } from "@/repositories/metadata.repository";
 import type {
 	MetadataRepositoryFilters,

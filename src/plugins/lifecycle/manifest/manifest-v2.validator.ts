@@ -3,6 +3,7 @@ import { isPluginChecksum } from "@/plugins/shared/plugin.constants";
 import { MIB } from "@/utils/bytes.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/type.utils";
+import { validationError } from "./manifest-fields.validator";
 
 type QuotaName = keyof NonNullable<PluginManifest["quotas"]>;
 
@@ -68,65 +69,49 @@ function display(value: unknown): string {
 	return typeof value === "string" ? value : JSON.stringify(value);
 }
 
-function validateApiVersion(value: unknown): void {
-	if (value === undefined) return;
+type FieldError = (message: string, field: string) => DomainError;
 
-	if (value !== 1 && value !== 2) {
-		throw new DomainError("validation", `Plugin manifest apiVersion ${display(value)} is not supported`, {
-			code: "plugin.api_version_unsupported",
-			params: { version: display(value) },
-		});
-	}
+const contributionError: FieldError = (message, field) => validationError("plugin.contribution_invalid", message, { field });
+const dependencyError: FieldError = (message, field) => validationError("plugin.dependency_invalid", message, { field });
+const serviceContractError: FieldError = (message, field) => validationError("plugin.service_contract_invalid", message, { field });
+
+function validateApiVersion(value: unknown): void {
+	if (value === undefined || value === 1 || value === 2) return;
+
+	throw validationError("plugin.api_version_unsupported", `Plugin manifest apiVersion ${display(value)} is not supported`, {
+		version: display(value),
+	});
 }
 
 function validateIsolation(value: unknown): void {
 	if (value === undefined || value === "in-process") return;
 
-	throw new DomainError("validation", `Plugin manifest isolation ${display(value)} is not supported in 1.4.0`, {
-		code: "plugin.isolation_unsupported",
-		params: { isolation: display(value), supported: "in-process" },
+	throw validationError("plugin.isolation_unsupported", `Plugin manifest isolation ${display(value)} is not supported in 1.4.0`, {
+		isolation: display(value),
+		supported: "in-process",
 	});
 }
 
 function validatePermissions(value: unknown): void {
 	if (value === undefined) return;
-	if (!Array.isArray(value))
-		throw new DomainError("validation", "Plugin manifest permissions must be an array", {
-			code: "plugin.permissions_not_array",
-		});
+	if (!Array.isArray(value)) throw validationError("plugin.permissions_not_array", "Plugin manifest permissions must be an array");
 	if (value.length > MAX_PERMISSIONS)
-		throw new DomainError("validation", `Plugin manifest declares more than ${MAX_PERMISSIONS} permissions`, {
-			code: "plugin.permissions_too_many",
-			params: { max: MAX_PERMISSIONS },
+		throw validationError("plugin.permissions_too_many", `Plugin manifest declares more than ${MAX_PERMISSIONS} permissions`, {
+			max: MAX_PERMISSIONS,
 		});
 
 	const seen = new Set<string>();
 	for (const entry of value) {
-		if (!isRecord(entry))
-			throw new DomainError("validation", "Plugin manifest permission must be an object", {
-				code: "plugin.permission_not_object",
-			});
+		if (!isRecord(entry)) throw validationError("plugin.permission_not_object", "Plugin manifest permission must be an object");
 
 		const name = entry.name;
 		if (!isNonEmptyString(name))
-			throw new DomainError("validation", "Plugin manifest permission must name a capability", {
-				code: "plugin.permission_name_invalid",
-			});
+			throw validationError("plugin.permission_name_invalid", "Plugin manifest permission must name a capability");
 		if (!PLUGIN_CAPABILITY_SET.has(name))
-			throw new DomainError("validation", `Plugin manifest requests unknown permission '${name}'`, {
-				code: "plugin.permission_unsupported",
-				params: { name },
-			});
-		if (seen.has(name))
-			throw new DomainError("validation", `Plugin manifest repeats permission '${name}'`, {
-				code: "plugin.permission_duplicate",
-				params: { name },
-			});
+			throw validationError("plugin.permission_unsupported", `Plugin manifest requests unknown permission '${name}'`, { name });
+		if (seen.has(name)) throw validationError("plugin.permission_duplicate", `Plugin manifest repeats permission '${name}'`, { name });
 		if (!isNonEmptyString(entry.reason))
-			throw new DomainError("validation", `Plugin manifest permission '${name}' needs a reason`, {
-				code: "plugin.permission_reason_empty",
-				params: { name },
-			});
+			throw validationError("plugin.permission_reason_empty", `Plugin manifest permission '${name}' needs a reason`, { name });
 
 		seen.add(name);
 	}
@@ -144,9 +129,7 @@ function validatePermissionCoverage(value: Record<string, unknown>): void {
 	if (!Array.isArray(capabilities)) return;
 	const permissions = value.permissions;
 	if (!Array.isArray(permissions)) {
-		throw new DomainError("validation", "Plugin manifest apiVersion 2 requires permissions for every capability", {
-			code: "plugin.permission_required",
-		});
+		throw validationError("plugin.permission_required", "Plugin manifest apiVersion 2 requires permissions for every capability");
 	}
 
 	const granted = new Set<string>();
@@ -157,186 +140,178 @@ function validatePermissionCoverage(value: Record<string, unknown>): void {
 	for (const capability of capabilities) {
 		if (!isNonEmptyString(capability) || granted.has(capability)) continue;
 
-		throw new DomainError("validation", `Plugin manifest apiVersion 2 is missing a permission for '${capability}'`, {
-			code: "plugin.permission_missing",
-			params: { capability },
+		throw validationError("plugin.permission_missing", `Plugin manifest apiVersion 2 is missing a permission for '${capability}'`, {
+			capability,
 		});
 	}
 }
 
-function contributionError(message: string, field: string): DomainError {
-	return new DomainError("validation", message, {
-		code: "plugin.contribution_invalid",
-		params: { field },
-	});
-}
+/** The one field-level rule language shared by every entry list below. */
+type FieldCheck =
+	| { kind: "id"; pattern: RegExp; noun: string }
+	| { kind: "enum"; values: ReadonlySet<string> }
+	| { kind: "integer" }
+	| { kind: "version" };
 
-function dependencyError(message: string, field: string): DomainError {
-	return new DomainError("validation", message, {
-		code: "plugin.dependency_invalid",
-		params: { field },
-	});
-}
+type EntryRule =
+	| { kind: "plain" }
+	| { kind: "route" }
+	| {
+			kind: "object";
+			fields: ReadonlyArray<readonly [name: string, check: FieldCheck]>;
+			/** Reject an entry whose validated text fields repeat an earlier entry's. */
+			dedupe?: boolean;
+	  };
 
-function serviceContractError(message: string, field: string): DomainError {
-	return new DomainError("validation", message, {
-		code: "plugin.service_contract_invalid",
-		params: { field },
-	});
-}
+type ContributionRule = { kind: "list"; max: number; entry: EntryRule; entryFail?: FieldError } | { kind: "ui" };
 
-function assertContributionArray(value: unknown, field: string, max: number): unknown[] {
-	if (!Array.isArray(value)) throw contributionError(`Plugin manifest ${field} must be an array`, field);
-	if (value.length > max) throw contributionError(`Plugin manifest ${field} has too many entries`, field);
-
-	return value;
-}
-
-function assertContributionId(value: unknown, field: string): string {
-	if (!isNonEmptyString(value) || value.length > MAX_ID_LENGTH || !OPERATION_ID_PATTERN.test(value)) {
-		throw contributionError(`Plugin manifest ${field} is not a valid identifier`, field);
-	}
-
-	return value;
-}
-
-function assertPluginId(value: unknown, field: string): string {
-	if (!isNonEmptyString(value) || value.length > MAX_ID_LENGTH || !PLUGIN_ID_PATTERN.test(value)) {
-		throw dependencyError(`Plugin manifest ${field} is not a valid plugin id`, field);
-	}
-
-	return value;
-}
-
-function assertServiceId(value: unknown, field: string): string {
-	if (!isNonEmptyString(value) || value.length > MAX_ID_LENGTH || !SERVICE_ID_PATTERN.test(value)) {
-		throw serviceContractError(`Plugin manifest ${field} is not a valid service id`, field);
-	}
-
-	return value;
-}
-
-function assertVersion(value: unknown, message: string, field: string): string {
-	if (!isNonEmptyString(value) || value.length > MAX_VERSION_LENGTH) throw serviceContractError(message, field);
-
-	return value;
-}
+/**
+ * The contribution kinds in validation order. Adding a kind is one row here,
+ * not another copy of the same loop.
+ */
+const CONTRIBUTION_RULES: ReadonlyArray<readonly [name: string, rule: ContributionRule]> = [
+	[
+		"operations",
+		{
+			kind: "list",
+			max: 64,
+			entry: {
+				kind: "object",
+				dedupe: true,
+				fields: [
+					["id", { kind: "id", pattern: OPERATION_ID_PATTERN, noun: "identifier" }],
+					["phase", { kind: "enum", values: OPERATION_PHASES }],
+					["priority", { kind: "integer" }],
+				],
+			},
+		},
+	],
+	["events", { kind: "list", max: 64, entry: { kind: "plain" } }],
+	[
+		"providers",
+		{
+			kind: "list",
+			max: 32,
+			entry: {
+				kind: "object",
+				dedupe: true,
+				fields: [
+					["id", { kind: "id", pattern: OPERATION_ID_PATTERN, noun: "identifier" }],
+					["kind", { kind: "enum", values: CONTRIBUTION_KINDS }],
+				],
+			},
+		},
+	],
+	["routes", { kind: "list", max: 64, entry: { kind: "route" } }],
+	["jobs", { kind: "list", max: 32, entry: { kind: "plain" } }],
+	["ui", { kind: "ui" }],
+	[
+		"services",
+		{
+			kind: "list",
+			max: MAX_SERVICE_CONTRACTS,
+			entryFail: serviceContractError,
+			entry: {
+				kind: "object",
+				fields: [
+					["id", { kind: "id", pattern: SERVICE_ID_PATTERN, noun: "service id" }],
+					["version", { kind: "version" }],
+				],
+			},
+		},
+	],
+];
 
 function validateContributions(value: unknown): void {
 	if (value === undefined) return;
 	if (!isRecord(value)) throw contributionError("Plugin manifest contributes must be an object", "contributes");
 
-	const operations = validateOperationContributions(value.operations);
-	const events = validateContributionIds(value.events, "contributes.events", 64);
-	const providers = validateProviderContributions(value.providers);
-	const routes = validateRouteContributions(value.routes);
-	const jobs = validateContributionIds(value.jobs, "contributes.jobs", 32);
-	validateUiContribution(value.ui);
-	const services = validateServiceContributions(value.services);
+	let total = 0;
+	for (const [name, rule] of CONTRIBUTION_RULES) {
+		if (rule.kind === "ui") {
+			validateUiContribution(value.ui);
+		} else {
+			total += validateContributionList(value[name], `contributes.${name}`, rule);
+		}
+	}
 
-	if (operations + events + providers + routes + jobs + services > MAX_CONTRIBUTIONS) {
+	if (total > MAX_CONTRIBUTIONS)
 		throw contributionError(`Plugin manifest contributes more than ${MAX_CONTRIBUTIONS} entries`, "contributes");
-	}
 }
 
-function validateOperationContributions(value: unknown): number {
+function validateContributionList(value: unknown, field: string, rule: { max: number; entry: EntryRule; entryFail?: FieldError }): number {
 	if (value === undefined) return 0;
-	const entries = assertContributionArray(value, "contributes.operations", 64);
+	if (!Array.isArray(value)) throw contributionError(`Plugin manifest ${field} must be an array`, field);
+	if (value.length > rule.max) throw contributionError(`Plugin manifest ${field} has too many entries`, field);
+
+	const fail = rule.entryFail ?? contributionError;
 	const seen = new Set<string>();
-	for (const [index, entry] of entries.entries()) {
-		const field = `contributes.operations[${index}]`;
-		if (!isRecord(entry)) throw contributionError(`Plugin manifest ${field} must be an object`, field);
-
-		const id = assertContributionId(entry.id, `${field}.id`);
-		if (typeof entry.phase !== "string" || !OPERATION_PHASES.has(entry.phase)) {
-			throw contributionError(`Plugin manifest ${field}.phase is unsupported`, `${field}.phase`);
-		}
-		if (entry.priority !== undefined && !(isFiniteNumber(entry.priority) && Number.isInteger(entry.priority))) {
-			throw contributionError(`Plugin manifest ${field}.priority must be an integer`, `${field}.priority`);
-		}
-		const key = `${id}:${entry.phase}`;
-		if (seen.has(key)) throw contributionError(`Plugin manifest ${field} is registered more than once`, field);
-		seen.add(key);
-	}
-
-	return entries.length;
-}
-
-function validateContributionIds(value: unknown, field: string, max: number): number {
-	if (value === undefined) return 0;
-	const entries = assertContributionArray(value, field, max);
-	const seen = new Set<string>();
-	for (const [index, entry] of entries.entries()) {
+	for (const [index, entry] of value.entries()) {
 		const entryField = `${field}[${index}]`;
-		if (!isNonEmptyString(entry) || entry.length > MAX_ID_LENGTH)
-			throw contributionError(`Plugin manifest ${entryField} is invalid`, entryField);
-		if (seen.has(entry)) throw contributionError(`Plugin manifest ${entryField} is registered more than once`, entryField);
-		seen.add(entry);
-	}
-
-	return entries.length;
-}
-
-function validateProviderContributions(value: unknown): number {
-	if (value === undefined) return 0;
-	const entries = assertContributionArray(value, "contributes.providers", 32);
-	const seen = new Set<string>();
-	for (const [index, entry] of entries.entries()) {
-		const field = `contributes.providers[${index}]`;
-		if (!isRecord(entry)) throw contributionError(`Plugin manifest ${field} must be an object`, field);
-
-		const id = assertContributionId(entry.id, `${field}.id`);
-		if (typeof entry.kind !== "string" || !CONTRIBUTION_KINDS.has(entry.kind)) {
-			throw contributionError(`Plugin manifest ${field}.kind is unsupported`, `${field}.kind`);
-		}
-		const key = `${id}:${entry.kind}`;
-		if (seen.has(key)) throw contributionError(`Plugin manifest ${field} is registered more than once`, field);
+		const key = validateContributionEntry(entry, entryField, rule.entry, fail);
+		if (key === undefined) continue;
+		if (seen.has(key)) throw contributionError(`Plugin manifest ${entryField} is registered more than once`, entryField);
 		seen.add(key);
 	}
 
-	return entries.length;
+	return value.length;
 }
 
-function validateRouteContributions(value: unknown): number {
-	if (value === undefined) return 0;
-	const entries = assertContributionArray(value, "contributes.routes", 64);
-	const seen = new Set<string>();
-	for (const [index, entry] of entries.entries()) {
-		const field = `contributes.routes[${index}]`;
-		if (!isRecord(entry)) throw contributionError(`Plugin manifest ${field} must be an object`, field);
+/** Returns the entry's dedupe key, or undefined when the kind has no uniqueness rule. */
+function validateContributionEntry(entry: unknown, field: string, rule: EntryRule, fail: FieldError): string | undefined {
+	if (rule.kind === "plain") {
+		if (!isNonEmptyString(entry) || entry.length > MAX_ID_LENGTH) throw contributionError(`Plugin manifest ${field} is invalid`, field);
+		return entry;
+	}
 
-		if (!(isNonEmptyString(entry.method) && isNonEmptyString(entry.path) && entry.path.startsWith("/"))) {
+	if (rule.kind === "route") {
+		if (!isRecord(entry)) throw contributionError(`Plugin manifest ${field} must be an object`, field);
+		if (!(isNonEmptyString(entry.method) && isNonEmptyString(entry.path) && entry.path.startsWith("/")))
 			throw contributionError(`Plugin manifest ${field} has an invalid method or path`, field);
-		}
-		if (typeof entry.access !== "string" || !ROUTE_ACCESS.has(entry.access)) {
-			throw contributionError(`Plugin manifest ${field}.access is unsupported`, `${field}.access`);
-		}
-		const key = `${entry.method.toUpperCase()}:${entry.path}`;
-		if (seen.has(key)) throw contributionError(`Plugin manifest ${field} is registered more than once`, field);
-		seen.add(key);
+		assertOneOf(entry.access, ROUTE_ACCESS, `${field}.access`, contributionError);
+		return `${entry.method.toUpperCase()}:${entry.path}`;
 	}
 
-	return entries.length;
+	if (!isRecord(entry)) throw contributionError(`Plugin manifest ${field} must be an object`, field);
+	const texts: string[] = [];
+	for (const [name, check] of rule.fields) {
+		const text = assertField(entry[name], `${field}.${name}`, check, fail);
+		if (text !== undefined) texts.push(text);
+	}
+
+	return rule.dedupe ? texts.join(":") : undefined;
+}
+
+/** Validates one field and returns its text for checks that narrow to a string (ids, enum members). */
+function assertField(value: unknown, field: string, check: FieldCheck, fail: FieldError): string | undefined {
+	if (check.kind === "id") return assertIdentifier(value, field, check.pattern, check.noun, fail);
+	if (check.kind === "enum") return assertOneOf(value, check.values, field, fail);
+
+	if (check.kind === "integer") {
+		if (value !== undefined && !(isFiniteNumber(value) && Number.isInteger(value)))
+			throw fail(`Plugin manifest ${field} must be an integer`, field);
+		return undefined;
+	}
+
+	assertVersion(value, field, fail);
+	return undefined;
+}
+
+function assertIdentifier(value: unknown, field: string, pattern: RegExp, noun: string, fail: FieldError): string {
+	if (!isNonEmptyString(value) || value.length > MAX_ID_LENGTH || !pattern.test(value))
+		throw fail(`Plugin manifest ${field} is not a valid ${noun}`, field);
+	return value;
+}
+
+function assertOneOf(value: unknown, allowed: ReadonlySet<string>, field: string, fail: FieldError): string {
+	if (typeof value !== "string" || !allowed.has(value)) throw fail(`Plugin manifest ${field} is unsupported`, field);
+	return value;
 }
 
 function validateUiContribution(value: unknown): void {
 	if (value === undefined) return;
-	if (!(isNonEmptyString(value) && value.startsWith("./"))) {
+	if (!(isNonEmptyString(value) && value.startsWith("./")))
 		throw contributionError("Plugin manifest contributes.ui must be a relative path starting with './'", "contributes.ui");
-	}
-}
-
-function validateServiceContributions(value: unknown): number {
-	if (value === undefined) return 0;
-	const entries = assertContributionArray(value, "contributes.services", MAX_SERVICE_CONTRACTS);
-	for (const [index, entry] of entries.entries()) {
-		const field = `contributes.services[${index}]`;
-		if (!isRecord(entry)) throw contributionError(`Plugin manifest ${field} must be an object`, field);
-		assertServiceId(entry.id, `${field}.id`);
-		assertVersion(entry.version, `Plugin manifest ${field}.version must be a non-empty string`, `${field}.version`);
-	}
-
-	return entries.length;
 }
 
 function validateDependencies(dependencies: unknown, conflictsWith: unknown): void {
@@ -348,7 +323,7 @@ function validateDependencies(dependencies: unknown, conflictsWith: unknown): vo
 	const conflictIds = new Set<string>();
 	for (const [index, entry] of conflictsWith.entries()) {
 		const field = `conflictsWith[${index}]`;
-		const id = assertPluginId(entry, field);
+		const id = assertIdentifier(entry, field, PLUGIN_ID_PATTERN, "plugin id", dependencyError);
 		if (conflictIds.has(id)) throw dependencyError(`Plugin manifest ${field} repeats a conflict`, field);
 		if (dependencyIds.has(id)) throw dependencyError(`Plugin manifest ${field} is both a dependency and a conflict`, field);
 		conflictIds.add(id);
@@ -365,16 +340,21 @@ function collectDependencyIds(value: unknown): Set<string> {
 		const field = `dependencies[${index}]`;
 		if (!isRecord(entry)) throw dependencyError(`Plugin manifest ${field} must be an object`, field);
 
-		const id = assertPluginId(entry.id, `${field}.id`);
-		assertVersion(entry.version, `Plugin manifest ${field}.version must be a non-empty string`, `${field}.version`);
-		if (entry.optional !== undefined && typeof entry.optional !== "boolean") {
+		const id = assertIdentifier(entry.id, `${field}.id`, PLUGIN_ID_PATTERN, "plugin id", dependencyError);
+		// Matches the historical behaviour: dependency versions report the service-contract code.
+		assertVersion(entry.version, `${field}.version`, serviceContractError);
+		if (entry.optional !== undefined && typeof entry.optional !== "boolean")
 			throw dependencyError(`Plugin manifest ${field}.optional must be a boolean`, `${field}.optional`);
-		}
 		if (ids.has(id)) throw dependencyError(`Plugin manifest ${field} repeats a dependency`, field);
 		ids.add(id);
 	}
 
 	return ids;
+}
+
+function assertVersion(value: unknown, field: string, fail: FieldError): void {
+	if (!isNonEmptyString(value) || value.length > MAX_VERSION_LENGTH)
+		throw fail(`Plugin manifest ${field} must be a non-empty string`, field);
 }
 
 function validateServiceContracts(value: unknown, fieldName: "provides" | "requires"): void {
@@ -387,8 +367,8 @@ function validateServiceContracts(value: unknown, fieldName: "provides" | "requi
 		const field = `${fieldName}[${index}]`;
 		if (!isRecord(entry)) throw serviceContractError(`Plugin manifest ${field} must be an object`, field);
 
-		const id = assertServiceId(entry.id, `${field}.id`);
-		assertVersion(entry.version, `Plugin manifest ${field}.version must be a non-empty string`, `${field}.version`);
+		const id = assertIdentifier(entry.id, `${field}.id`, SERVICE_ID_PATTERN, "service id", serviceContractError);
+		assertVersion(entry.version, `${field}.version`, serviceContractError);
 		if (seen.has(id)) throw serviceContractError(`Plugin manifest ${field} repeats a service`, field);
 		seen.add(id);
 	}
@@ -396,13 +376,9 @@ function validateServiceContracts(value: unknown, fieldName: "provides" | "requi
 
 function validateHosts(value: unknown): void {
 	if (value === undefined) return;
-	if (!Array.isArray(value))
-		throw new DomainError("validation", "Plugin manifest hosts must be an array", { code: "plugin.hosts_not_array" });
+	if (!Array.isArray(value)) throw validationError("plugin.hosts_not_array", "Plugin manifest hosts must be an array");
 	if (value.length > MAX_HOSTS)
-		throw new DomainError("validation", `Plugin manifest declares more than ${MAX_HOSTS} hosts`, {
-			code: "plugin.hosts_too_many",
-			params: { max: MAX_HOSTS },
-		});
+		throw validationError("plugin.hosts_too_many", `Plugin manifest declares more than ${MAX_HOSTS} hosts`, { max: MAX_HOSTS });
 
 	for (const entry of value) assertHost(entry);
 }
@@ -410,10 +386,7 @@ function validateHosts(value: unknown): void {
 function assertHost(value: unknown): void {
 	if (!isNonEmptyString(value) || value.length > MAX_HOST_LENGTH || value.startsWith("//")) throw hostInvalid(value);
 	if (value.includes("*"))
-		throw new DomainError("validation", `Plugin manifest host '${value}' uses a wildcard`, {
-			code: "plugin.host_wildcard_unsupported",
-			params: { host: value },
-		});
+		throw validationError("plugin.host_wildcard_unsupported", `Plugin manifest host '${value}' uses a wildcard`, { host: value });
 
 	let hostname: string;
 	try {
@@ -433,25 +406,21 @@ function assertHost(value: unknown): void {
 }
 
 function hostInvalid(value: unknown): DomainError {
-	return new DomainError("validation", `Plugin manifest host '${display(value)}' is invalid`, {
-		code: "plugin.host_invalid",
-		params: { host: display(value) },
-	});
+	return validationError("plugin.host_invalid", `Plugin manifest host '${display(value)}' is invalid`, { host: display(value) });
 }
 
 function validateQuotas(value: unknown): void {
 	if (value === undefined) return;
-	if (!isRecord(value))
-		throw new DomainError("validation", "Plugin manifest quotas must be an object", { code: "plugin.quotas_not_object" });
+	if (!isRecord(value)) throw validationError("plugin.quotas_not_object", "Plugin manifest quotas must be an object");
 
 	for (const [name, max] of Object.entries(QUOTA_MAX)) {
 		const quota = value[name];
 		if (quota === undefined) continue;
 
 		if (!isFiniteNumber(quota) || quota <= 0 || quota > max)
-			throw new DomainError("validation", `Plugin manifest quota '${name}' must be between 0 and ${max}`, {
-				code: "plugin.quota_invalid",
-				params: { field: `quotas.${name}`, max },
+			throw validationError("plugin.quota_invalid", `Plugin manifest quota '${name}' must be between 0 and ${max}`, {
+				field: `quotas.${name}`,
+				max,
 			});
 	}
 }
@@ -459,8 +428,5 @@ function validateQuotas(value: unknown): void {
 function validateDigest(value: unknown, field: "checksum" | "signature", isValid: (value: string) => boolean): void {
 	if (value === undefined) return;
 	if (typeof value !== "string" || !isValid(value))
-		throw new DomainError("validation", `Plugin manifest ${field} has an unsupported format`, {
-			code: `plugin.${field}_invalid`,
-			params: { field },
-		});
+		throw validationError(`plugin.${field}_invalid`, `Plugin manifest ${field} has an unsupported format`, { field });
 }

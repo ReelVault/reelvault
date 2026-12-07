@@ -144,6 +144,13 @@ function changedScanDependencies(dependencies: LibraryScanTaskDependencies, chan
 	};
 }
 
+/** What a full scan re-probes versus what an incremental scan refreshes. */
+function scanTargetsFor(state: ScanEnqueueState, mode: ScanMode): { ingest: string[]; refresh: string[] } {
+	if (mode === "full") return { ingest: state.ingestFilePaths, refresh: [] };
+
+	return { ingest: state.newFilePaths, refresh: state.changedMediaFileIds };
+}
+
 async function runScanLibraryTask(
 	data: LibraryScanData,
 	context: ApplicationContext,
@@ -193,19 +200,12 @@ async function runScanLibraryTask(
 		const mode = changedPaths === undefined ? dependencies.getScanMode() : "incremental";
 		// A full scan re-probes every discovered file; an incremental scan relies on
 		// the size/mtime diff and re-probes only new and changed files.
-		const isFull = mode === "full";
-		const ingestTargets = isFull ? state.ingestFilePaths : state.newFilePaths;
-		const refreshTargets = isFull ? [] : state.changedMediaFileIds;
-		state.progressTotal = ingestTargets.length + refreshTargets.length;
+		const targets = scanTargetsFor(state, mode);
+		state.progressTotal = targets.ingest.length + targets.refresh.length;
+		const enqueueOptions = { taskScheduling, context: scanContext, dependencies, checkDeadline };
 		// awaits: sequential — the enqueue steps run in order; the digest is reported only after the checkpoint is cleared
-		await enqueueIngestWork(state, data, libraryType, { taskScheduling, context: scanContext, dependencies, checkDeadline }, ingestTargets);
-		await enqueueRefreshWork(state, data, {
-			taskScheduling,
-			context: scanContext,
-			dependencies,
-			targets: refreshTargets,
-			checkDeadline,
-		});
+		await enqueueIngestWork(state, data, libraryType, enqueueOptions, targets.ingest);
+		await enqueueRefreshWork(state, data, { ...enqueueOptions, targets: targets.refresh });
 
 		// Everything enqueued — the checkpoint has served its purpose.
 		await dependencies.deleteCheckpoint(data.libraryId);
@@ -223,8 +223,8 @@ async function runScanLibraryTask(
 		context.logger?.info("Library scan tasks queued", {
 			...result,
 			scanMode: mode,
-			queuedIngestTasks: ingestTargets.length,
-			queuedRefreshTasks: refreshTargets.length,
+			queuedIngestTasks: targets.ingest.length,
+			queuedRefreshTasks: targets.refresh.length,
 		});
 
 		return result;

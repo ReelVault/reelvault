@@ -11,7 +11,8 @@ import { metadataQueryMap } from "@/repositories/metadata-filters.utils";
 import { seededRandom } from "../../../tests/helpers/random.helper";
 import { insertMetadata } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { findPage, type MetadataPage } from "./queries.reader";
+import type { MetadataPage } from "./keyset-page.utils";
+import { findPage } from "./queries.reader";
 
 const db = useTestDatabase();
 

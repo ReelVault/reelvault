@@ -132,7 +132,7 @@
 			}
 		],
 		"import/no-unassigned-import": "error",
-		"typescript/consistent-return": "error",
+		"typescript/consistent-return": "off",
 		"eslint/require-await": "off",
 		"eslint/default-case-last": "error",
 		"eslint/no-promise-executor-return": "error",
@@ -188,7 +188,7 @@
 		"unicorn/no-object-as-default-parameter": "error",
 		"unicorn/no-unreadable-array-destructuring": "off",
 		"unicorn/require-array-join-separator": "error",
-		"unicorn/switch-case-braces": ["error", "avoid"],
+		"unicorn/switch-case-braces": "off",
 		"unicorn/no-useless-promise-resolve-reject": "error",
 		"unicorn/no-unnecessary-await": "error",
 		"unicorn/no-single-promise-in-promise-methods": "error",

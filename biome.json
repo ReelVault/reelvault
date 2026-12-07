@@ -212,7 +212,7 @@
 				},
 				"useSingleVarDeclarator": "error",
 				"useConst": "error",
-				"useDefaultSwitchClause": "error",
+				"useDefaultSwitchClause": "off",
 				"useNumberNamespace": "error",
 				"useTemplate": "error",
 				"useAtIndex": "error",

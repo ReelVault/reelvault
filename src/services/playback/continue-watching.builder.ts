@@ -79,6 +79,29 @@ function compareCandidates(a: ContinueCandidate, b: ContinueCandidate, sortBy: C
 	return 0;
 }
 
+/** The fields every candidate shares, assembled once. */
+function baseCandidate(
+	meta: MetadataRow,
+	progress: ProgressRow,
+	type: "movie" | "tv_show",
+	ctx: CandidateContext,
+): Omit<ContinueCandidate, "episode"> {
+	return {
+		mediaFileId: progress.mediaFileId,
+		metadata: { id: meta.id, title: meta.title, type },
+		backdropId: ctx.backdropId,
+		backdropUpdatedAt: ctx.backdropUpdatedAt,
+		addedAt: ctx.addedAt,
+		pinned: ctx.pinned,
+		position: progress.position,
+		duration: progress.duration,
+		progressPercent: computeProgressPercent(progress.position, progress.duration),
+		audioStreamIndex: progress.audioStreamIndex,
+		subtitleId: progress.subtitleId,
+		updatedAt: progress.updatedAt,
+	};
+}
+
 function movieCandidate(
 	meta: MetadataRow,
 	movieProgress: ProgressRow | undefined,
@@ -87,21 +110,7 @@ function movieCandidate(
 ): ContinueCandidate | null {
 	if (!movieProgress || isProgressCompleted(movieProgress) || movieProgress.position < minPositionSeconds) return null;
 
-	return {
-		mediaFileId: movieProgress.mediaFileId,
-		metadata: { id: meta.id, title: meta.title, type: "movie" },
-		backdropId: ctx.backdropId,
-		backdropUpdatedAt: ctx.backdropUpdatedAt,
-		addedAt: ctx.addedAt,
-		pinned: ctx.pinned,
-		episode: null,
-		position: movieProgress.position,
-		duration: movieProgress.duration,
-		progressPercent: computeProgressPercent(movieProgress.position, movieProgress.duration),
-		audioStreamIndex: movieProgress.audioStreamIndex,
-		subtitleId: movieProgress.subtitleId,
-		updatedAt: movieProgress.updatedAt,
-	};
+	return { ...baseCandidate(meta, movieProgress, "movie", ctx), episode: null };
 }
 
 function tvCandidate(
@@ -112,12 +121,7 @@ function tvCandidate(
 	ctx: CandidateContext,
 ): ContinueCandidate {
 	return {
-		mediaFileId: progress.mediaFileId,
-		metadata: { id: meta.id, title: meta.title, type: "tv_show" },
-		backdropId: ctx.backdropId,
-		backdropUpdatedAt: ctx.backdropUpdatedAt,
-		addedAt: ctx.addedAt,
-		pinned: ctx.pinned,
+		...baseCandidate(meta, progress, "tv_show", ctx),
 		episode: season
 			? {
 					title: episode.title,
@@ -126,12 +130,6 @@ function tvCandidate(
 					absoluteNumber: episode.absoluteNumber ?? null,
 				}
 			: null,
-		position: progress.position,
-		duration: progress.duration,
-		progressPercent: computeProgressPercent(progress.position, progress.duration),
-		audioStreamIndex: progress.audioStreamIndex,
-		subtitleId: progress.subtitleId,
-		updatedAt: progress.updatedAt,
 	};
 }
 
@@ -310,66 +308,82 @@ function visibleMetadataList(
 	return ratingFilter ? metadataList.filter((m) => ratingFilter(m.id)) : metadataList;
 }
 
+interface CandidateIndexes extends TvCandidateIndexes {
+	metadataById: Map<string, MetadataRow>;
+	backdropByMetadataId: Map<string, { imageId: string; updatedAt: Date }>;
+	pinned: ReadonlySet<string>;
+}
+
+/** Every lookup the candidate builders share, built once per request. */
+function buildCandidateIndexes(
+	data: ContinueWatchingData,
+	options: ContinueWatchingOptions,
+	progressRows: ContinueWatchingData["progressRows"],
+): CandidateIndexes {
+	const { metadataList, mediaFiles, seasons, episodes, backdrops } = data;
+	const { pinnedIds, specialsPolicies = {}, episodeOrders = {}, ratingFilter } = options;
+
+	return {
+		metadataById: toMap(visibleMetadataList(metadataList, ratingFilter), (m) => m.id),
+		backdropByMetadataId: toMap(
+			backdrops,
+			(b) => b.metadataId,
+			(b) => ({ imageId: b.imageId, updatedAt: b.imageUpdatedAt }),
+		),
+		seasonById: toMap(seasons, (s) => s.id),
+		mediaFilesByMetadataId: groupBy(mediaFiles, (file) => file.metadataId),
+		seasonsByMetadataId: groupBy(seasons, (s) => s.metadataId),
+		episodesBySeasonId: groupBy(episodes, (ep) => ep.seasonId),
+		episodeProgressMap: latestProgressByEpisode(progressRows),
+		pinned: new Set(pinnedIds ?? []),
+		specialsPolicies,
+		episodeOrders,
+	};
+}
+
+/** One title's candidate: a movie picks its movie progress row, a show goes through the TV builder. */
+function candidateFor(
+	metadataId: string,
+	progressRows: ProgressRow[],
+	indexes: CandidateIndexes,
+	minPositionSeconds: number,
+): ContinueCandidate | null {
+	const meta = indexes.metadataById.get(metadataId);
+	if (!meta) return null;
+
+	const backdrop = indexes.backdropByMetadataId.get(metadataId) ?? null;
+	const ctx: CandidateContext = {
+		backdropId: backdrop?.imageId ?? null,
+		backdropUpdatedAt: backdrop?.updatedAt ?? null,
+		addedAt: meta.addedAt?.getTime() ?? 0,
+		pinned: indexes.pinned.has(metadataId),
+	};
+
+	if (meta.type === "movie") {
+		const movieProgress = progressRows.find((row) => row.movieId !== null) ?? progressRows[0];
+
+		return movieCandidate(meta, movieProgress, minPositionSeconds, ctx);
+	}
+
+	return buildTvCandidate(meta, metadataId, indexes, minPositionSeconds, ctx);
+}
+
 export function buildContinueWatching(
 	data: ContinueWatchingData,
 	limit: number,
 	minPositionSeconds = 0,
 	options: ContinueWatchingOptions = {},
 ): ContinueWatchingItem[] {
-	const { progressRows, metadataList, mediaFiles, seasons, episodes, backdrops } = data;
-	const { sort, pinnedIds, includeDismissed = false, specialsPolicies = {}, episodeOrders = {}, ratingFilter } = options;
+	const { progressRows } = data;
+	const { sort, includeDismissed = false } = options;
+	if (progressRows.length === 0) return [];
 
-	if (progressRows.length === 0) {
-		return [];
-	}
-
-	const backdropByMetadataId = toMap(
-		backdrops,
-		(b) => b.metadataId,
-		(b) => ({ imageId: b.imageId, updatedAt: b.imageUpdatedAt }),
-	);
-	const metadataById = toMap(visibleMetadataList(metadataList, ratingFilter), (m) => m.id);
-	const seasonById = toMap(seasons, (s) => s.id);
-
-	const progressByMetadataId = groupBy(progressRows, (row) => row.metadataId);
-	const mediaFilesByMetadataId = groupBy(mediaFiles, (file) => file.metadataId);
-	const seasonsByMetadataId = groupBy(seasons, (s) => s.metadataId);
-	const episodesBySeasonId = groupBy(episodes, (ep) => ep.seasonId);
-
-	const episodeProgressMap = latestProgressByEpisode(progressRows);
-
+	const indexes = buildCandidateIndexes(data, options, progressRows);
 	const dismissedAtByMetadataId = latestDismissals(progressRows);
-	const pinned = new Set(pinnedIds ?? []);
 	const candidates: ContinueCandidate[] = [];
-
-	for (const [metadataId, mProgressRows] of progressByMetadataId) {
-		const meta = metadataById.get(metadataId);
-		if (!meta) continue;
-
-		const backdrop = backdropByMetadataId.get(metadataId) ?? null;
-		const ctx: CandidateContext = {
-			backdropId: backdrop?.imageId ?? null,
-			backdropUpdatedAt: backdrop?.updatedAt ?? null,
-			addedAt: meta.addedAt?.getTime() ?? 0,
-			pinned: pinned.has(metadataId),
-		};
-
-		if (meta.type === "movie") {
-			const movieProgress = mProgressRows.find((p) => p.movieId !== null) ?? mProgressRows[0];
-			const candidate = movieCandidate(meta, movieProgress, minPositionSeconds, ctx);
-			if (candidate) candidates.push(candidate);
-
-			continue;
-		}
-
-		const tvCandidateResult = buildTvCandidate(
-			meta,
-			metadataId,
-			{ mediaFilesByMetadataId, seasonsByMetadataId, episodesBySeasonId, seasonById, episodeProgressMap, specialsPolicies, episodeOrders },
-			minPositionSeconds,
-			ctx,
-		);
-		if (tvCandidateResult) candidates.push(tvCandidateResult);
+	for (const [metadataId, rows] of groupBy(progressRows, (row) => row.metadataId)) {
+		const candidate = candidateFor(metadataId, rows, indexes, minPositionSeconds);
+		if (candidate) candidates.push(candidate);
 	}
 
 	const selected = selectCandidates(candidates, dismissedAtByMetadataId, includeDismissed);

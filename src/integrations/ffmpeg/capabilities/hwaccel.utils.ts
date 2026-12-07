@@ -140,7 +140,13 @@ function configuredHwaccel(
 	return undefined;
 }
 
-/** The accelerators the FFmpeg probe reports as usable. */
+interface HwaccelRule {
+	type: HwaccelType;
+	device: string | null;
+	available: boolean;
+}
+
+/** The accelerators the FFmpeg probe reports as usable, in preference order. */
 function detectedHwaccels(
 	encoders: ReadonlySet<string>,
 	hwaccels: ReadonlySet<string>,
@@ -148,38 +154,39 @@ function detectedHwaccels(
 	buildResult: (type: HwaccelType, device: string | null) => DetectedHwaccel,
 ): DetectedHwaccel[] {
 	const driDevice = getDetectedDriDevice();
-	const candidates: DetectedHwaccel[] = [];
+	const hasDriDevice = driDevice !== null;
+	// A device-backed encoder needs a render node, except where the platform does not expose one.
+	const deviceUsable = hasDriDevice || process.platform !== "linux";
+	const noHwaccelReport = hwaccels.size === 0;
+	const rules: readonly HwaccelRule[] = [
+		{
+			type: "nvenc",
+			device: configDevice,
+			available:
+				encoders.has(HWACCEL_DESCRIPTORS.nvenc.h264Encoder) &&
+				(hwaccels.has("cuda") || hwaccels.has("nvdec") || hwaccels.has("cuvid") || noHwaccelReport),
+		},
+		{
+			type: "qsv",
+			device: driDevice,
+			available: encoders.has(HWACCEL_DESCRIPTORS.qsv.h264Encoder) && (hwaccels.has("qsv") || hasDriDevice) && deviceUsable,
+		},
+		{
+			type: "vaapi",
+			device: driDevice,
+			available: encoders.has(HWACCEL_DESCRIPTORS.vaapi.h264Encoder) && (hwaccels.has("vaapi") || hasDriDevice) && deviceUsable,
+		},
+		{
+			type: "amf",
+			device: null,
+			available: encoders.has(HWACCEL_DESCRIPTORS.amf.h264Encoder) && (hwaccels.has("amf") || hwaccels.has("d3d11va") || noHwaccelReport),
+		},
+		{
+			type: "videotoolbox",
+			device: null,
+			available: process.platform === "darwin" && encoders.has(HWACCEL_DESCRIPTORS.videotoolbox.h264Encoder),
+		},
+	];
 
-	if (
-		encoders.has(HWACCEL_DESCRIPTORS.nvenc.h264Encoder) &&
-		(hwaccels.has("cuda") || hwaccels.has("nvdec") || hwaccels.has("cuvid") || hwaccels.size === 0)
-	) {
-		candidates.push(buildResult("nvenc", configDevice));
-	}
-
-	if (
-		encoders.has(HWACCEL_DESCRIPTORS.qsv.h264Encoder) &&
-		(hwaccels.has("qsv") || driDevice !== null) &&
-		(driDevice !== null || process.platform !== "linux")
-	) {
-		candidates.push(buildResult("qsv", driDevice));
-	}
-
-	if (
-		encoders.has(HWACCEL_DESCRIPTORS.vaapi.h264Encoder) &&
-		(hwaccels.has("vaapi") || driDevice !== null) &&
-		(driDevice !== null || process.platform !== "linux")
-	) {
-		candidates.push(buildResult("vaapi", driDevice));
-	}
-
-	if (encoders.has(HWACCEL_DESCRIPTORS.amf.h264Encoder) && (hwaccels.has("amf") || hwaccels.has("d3d11va") || hwaccels.size === 0)) {
-		candidates.push(buildResult("amf", null));
-	}
-
-	if (process.platform === "darwin" && encoders.has(HWACCEL_DESCRIPTORS.videotoolbox.h264Encoder)) {
-		candidates.push(buildResult("videotoolbox", null));
-	}
-
-	return candidates;
+	return rules.filter((rule) => rule.available).map((rule) => buildResult(rule.type, rule.device));
 }
