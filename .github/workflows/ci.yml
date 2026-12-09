@@ -42,6 +42,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -75,6 +77,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -133,8 +137,14 @@ jobs:
         run: |
           set -euo pipefail
           if [ -f test-timings.json ]; then cp test-timings.json shard-timings.json; else printf '{"version":1,"files":{}}\n' > shard-timings.json; fi
+          start=$(date +%s)
           bun test --parallel --randomize --shard="$SHARD/$SHARDS" --timings=shard-timings.json --update-timings \
             --coverage --coverage-reporter=lcov --coverage-dir="coverage/shard-$SHARD"
+          elapsed=$(( $(date +%s) - start ))
+          if [ "$elapsed" -gt 30 ]; then
+            echo "::error::This test shard took ${elapsed}s, over the 30s budget. Split the slowest file or buy cores."
+            exit 1
+          fi
 
       - name: Upload shard coverage
         uses: actions/upload-artifact@v4
@@ -162,6 +172,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
@@ -197,6 +209,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@v2
