@@ -223,3 +223,23 @@ test("refuses a plugin request body above the route byte cap", async () => {
 	expect(response.status).toBe(400);
 	expect(payload).toMatchObject({ statusCode: 400, code: "plugin.route_body_too_large" });
 });
+
+test("a multi-megabyte upload to an unrelated route is read in full over a real connection", async () => {
+	const server = new Elysia()
+		.use(pluginsRoutes)
+		.post("/v1/some-upload", ({ body }) => ({ received: String((body as string).length) }), { parse: "text" })
+		.listen({ port: 0, hostname: "127.0.0.1" });
+
+	try {
+		const response = await fetch(`http://127.0.0.1:${server.server?.port}/v1/some-upload`, {
+			method: "POST",
+			headers: { "content-type": "text/plain" },
+			body: "x".repeat(3 * 1024 * 1024),
+			signal: AbortSignal.timeout(5_000),
+		});
+
+		expect(await response.json()).toEqual({ received: "3145728" });
+	} finally {
+		await server.stop(true);
+	}
+});

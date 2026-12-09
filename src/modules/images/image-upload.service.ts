@@ -38,7 +38,11 @@ class ImageUploadService {
 		if (!detectImageFormat(source))
 			throw new DomainError("validation", "Uploaded file is not a supported raster image", { code: "images.unsupported_format" });
 
-		const { data, info } = await optimizeImageWithInfo(source, serverConfig.images.variants[target.variant]);
+		// The bytes carry a raster signature but may still be damaged or past the
+		// decode ceiling: that is the sender's file, not a server failure.
+		const { data, info } = await optimizeImageWithInfo(source, serverConfig.images.variants[target.variant]).catch((error: unknown) => {
+			throw new DomainError("validation", "Uploaded image cannot be decoded", { cause: error, code: "images.unreadable" });
+		});
 		if (!(info.width && info.height)) {
 			throw new DomainError("internal", "Optimized image is invalid", { code: "images.optimized_invalid" });
 		}

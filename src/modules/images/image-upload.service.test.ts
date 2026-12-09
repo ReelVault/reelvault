@@ -123,3 +123,21 @@ describe("ImageUploadService", () => {
 		}
 	});
 });
+
+describe("ImageUploadService damaged files", () => {
+	const target = { ownerType: "metadata" as const, ownerId: "metadata-1", variant: "poster" as const };
+
+	it("refuses a damaged image as the sender's file instead of failing the server", async () => {
+		const whole = await sharp({ create: { width: 200, height: 300, channels: 3, background: { r: 200, g: 20, b: 20 } } })
+			.png()
+			.toBuffer();
+		// The PNG signature survives, the pixel data does not.
+		const damaged = whole.subarray(0, 40);
+
+		const failure = await imageUploadService
+			.upload(new File([damaged], "poster.png", { type: "image/png" }), target)
+			.catch((error: unknown) => error);
+
+		expect(failure).toMatchObject({ category: "validation", code: "images.unreadable" });
+	});
+});

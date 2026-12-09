@@ -15,6 +15,7 @@ import {
 } from "@/services/plugins/plugin-route-dispatch.service";
 import { timeoutSignal } from "@/utils/cancellation.utils";
 import { DomainError } from "@/utils/domain.errors";
+import { getNormalizedPathname } from "@/utils/http.utils";
 import { raceWithAbort } from "@/utils/promise.utils";
 
 /** Hop-by-hop / security-sensitive headers a plugin must not set on the host response. */
@@ -65,7 +66,10 @@ const pluginRoutesApp = new Elysia({ prefix: "/plugins", tags: ["Plugins"] })
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.onRequest(async ({ request }) => {
-		if (request.body) {
+		// Elysia runs an onRequest hook for every route of the app, not only this plugin's. Cloning
+		// and draining the body of an unrelated upload stalls it once it outgrows the stream buffer
+		// (about 1 MiB), so only the plugin dispatch routes read their body here.
+		if (request.body && isPluginDispatchPath(getNormalizedPathname(request))) {
 			// Clone first: Elysia parses JSON from the original stream after this hook.
 			rawBodies.set(request, await readRawBody(request.clone(), serverConfig.plugins.runtime.maxRouteBodyBytes));
 		}
@@ -219,6 +223,13 @@ async function* boundedChunks(source: PluginHttpStream, signal: AbortSignal): As
 /** A source that fails while being cancelled must not mask the original abort. */
 function ignoreCleanupFailure(): void {
 	// Cleanup is best effort; the stream is already ending.
+}
+
+/** `/v1/plugins/<pluginId>/...` — the routes that hand a raw body to a plugin (never `/v1/admin/plugins/...`). */
+const PLUGIN_DISPATCH_PATH = /^(?:\/v1)?\/plugins\//;
+
+function isPluginDispatchPath(pathname: string): boolean {
+	return PLUGIN_DISPATCH_PATH.test(pathname);
 }
 
 async function readRawBody(request: Request, maxBytes: number): Promise<Uint8Array | undefined> {
