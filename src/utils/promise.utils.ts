@@ -3,7 +3,7 @@ import { basename, dirname } from "node:path";
 import { file } from "bun";
 import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { createLogger } from "@/utils/logger.utils";
-import { DomainError } from "./domain.errors";
+import { DomainError, isMissingFile } from "./domain.errors";
 
 const logger = createLogger("PromiseUtils");
 
@@ -359,10 +359,13 @@ function startDirWatcher(directory: string): DirWatcherEntry {
 						listener(event.filename ?? null);
 					}
 				}
-			} catch {
-				// Aborted by the last waiter releasing — nothing to do. Any other
-				// failure (ENOENT, permission) leaves the waiters to their polling.
-				if (!entry.controller.signal.aborted) logger.warn("Directory watcher failed — falling back to polling", { directory });
+			} catch (error) {
+				// Aborted by the last waiter releasing — nothing to do. A directory that vanished
+				// (temp dir of an ended session) is expected; other failures leave the waiters to their polling.
+				if (!entry.controller.signal.aborted) {
+					if (isMissingFile(error)) logger.debug("Directory watcher target is gone — falling back to polling", { directory });
+					else logger.warn("Directory watcher failed — falling back to polling", { directory });
+				}
 			} finally {
 				if (dirWatchers.get(directory) === entry) dirWatchers.delete(directory);
 			}

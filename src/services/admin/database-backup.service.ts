@@ -5,7 +5,7 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
 import { createDirectory } from "@/utils/directory.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError, isMissingFile } from "@/utils/domain.errors";
 import { deleteFile, isRegularFile, restrictToOwnerSync, statWithTimeout } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { resolveConfinedRealPath } from "@/utils/path.utils";
@@ -136,9 +136,19 @@ class DatabaseBackupService {
 			const sqliteEntries = entries.filter((entry) => entry.isFile() && entry.name.endsWith(".sqlite"));
 			const backups = await mapConcurrent(sqliteEntries, systemResourcesService.getIoConcurrency(), async (entry) => {
 				const fullPath = join(serverConfig.paths.backups, entry.name);
-				// awaits: sequential — the status is inspected only for files that are known to exist
-				const stats = await statWithTimeout(fullPath);
-				const status = await cachedBackupManifestStatus(fullPath);
+				// A retention sweep can delete a backup between readdir and stat; that file is just gone.
+				// The status lookup stats the file again, so it sits inside the same guard.
+				let stats: Awaited<ReturnType<typeof statWithTimeout>>;
+				let status: Awaited<ReturnType<typeof cachedBackupManifestStatus>>;
+				try {
+					// awaits: sequential — the status is inspected only for files that are known to exist
+					stats = await statWithTimeout(fullPath);
+					status = await cachedBackupManifestStatus(fullPath);
+				} catch (error) {
+					if (isMissingFile(error)) return null;
+
+					throw error;
+				}
 
 				return {
 					fileName: entry.name,
@@ -150,7 +160,10 @@ class DatabaseBackupService {
 				};
 			});
 
-			return backups.toSorted((a, b) => b.mtimeMs - a.mtimeMs).map(({ mtimeMs: _mtimeMs, ...backup }) => backup);
+			return backups
+				.filter((backup) => backup !== null)
+				.toSorted((a, b) => b.mtimeMs - a.mtimeMs)
+				.map(({ mtimeMs: _mtimeMs, ...backup }) => backup);
 		});
 	}
 
@@ -254,9 +267,33 @@ class DatabaseBackupService {
 		});
 	}
 
+	/** Backup files by age without touching their contents; a file removed mid-listing is skipped. */
+	private async listBackupFilesNewestFirst(): Promise<Array<{ fileName: string }>> {
+		// awaits: sequential — the backups directory exists before it is read
+		await createDirectory(serverConfig.paths.backups);
+		const entries = await readdir(serverConfig.paths.backups, { withFileTypes: true });
+		const sqliteEntries = entries.filter((entry) => entry.isFile() && entry.name.endsWith(".sqlite"));
+		const files = await mapConcurrent(sqliteEntries, systemResourcesService.getIoConcurrency(), async (entry) => {
+			try {
+				const stats = await statWithTimeout(join(serverConfig.paths.backups, entry.name));
+
+				return { fileName: entry.name, mtimeMs: stats.mtimeMs };
+			} catch (error) {
+				if (isMissingFile(error)) return null;
+
+				throw error;
+			}
+		});
+
+		return files.filter((file) => file !== null).toSorted((a, b) => b.mtimeMs - a.mtimeMs);
+	}
+
 	private async rotateBackups(): Promise<void> {
 		return await runSafely(this, "rotateBackups", async () => {
-			const backups = await this.listBackups();
+			// Retention needs names and ages only. The full listing hashes every retained backup
+			// (gigabytes of reads right after the new backup was written), which starved the
+			// event loop on slow disks.
+			const backups = await this.listBackupFilesNewestFirst();
 			const maxRetainedBackups = serverConfig.database.backupRetentionCount;
 			if (backups.length > maxRetainedBackups) {
 				const toDelete = backups.slice(maxRetainedBackups);

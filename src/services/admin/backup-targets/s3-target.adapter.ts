@@ -20,6 +20,22 @@ function sha256Hex(data: string | Uint8Array): string {
 	return createHash("sha256").update(data).digest("hex");
 }
 
+const HASH_SLICE_BYTES = 8 * 1024 * 1024;
+
+/** Hashes a large buffer in slices, handing the event loop back between them so a multi-gigabyte backup cannot freeze the server. */
+async function sha256HexYielding(data: Uint8Array): Promise<string> {
+	if (data.byteLength <= HASH_SLICE_BYTES) return sha256Hex(data);
+	const hasher = createHash("sha256");
+	for (let offset = 0; offset < data.byteLength; offset += HASH_SLICE_BYTES) {
+		hasher.update(data.subarray(offset, offset + HASH_SLICE_BYTES));
+		await new Promise<void>((resolve) => {
+			setImmediate(resolve);
+		});
+	}
+
+	return hasher.digest("hex");
+}
+
 function hmac(key: Buffer | string, data: string): Buffer {
 	return createHmac("sha256", key).update(data).digest();
 }
@@ -60,6 +76,8 @@ export interface S3SignInput {
 	headers: Record<string, string>;
 	credentials: { accessKeyId: string; secretAccessKey: string; region: string };
 	now: Date;
+	/** Precomputed SHA-256 of the body, for bodies too large to hash synchronously. */
+	payloadHash?: string;
 }
 
 /**
@@ -69,7 +87,7 @@ export interface S3SignInput {
 export function signS3Request(input: S3SignInput): { url: string; method: string; headers: Record<string, string> } {
 	const timestamp = amzDate(input.now);
 	const scope = `${timestamp.slice(0, 8)}/${input.credentials.region}/${SERVICE}/aws4_request`;
-	const payloadHash = sha256Hex(input.body);
+	const payloadHash = input.payloadHash ?? sha256Hex(input.body);
 	const headers: Record<string, string> = {
 		...input.headers,
 		host: input.url.host,
@@ -139,6 +157,7 @@ async function signedRequest(target: S3BackupTarget, options: SignedRequestOptio
 		method: options.method,
 		url: options.url,
 		body,
+		payloadHash: await sha256HexYielding(body),
 		headers: {},
 		credentials: target,
 		now: new Date(),
@@ -211,7 +230,7 @@ async function objectMatches(
 		await head.body?.cancel();
 		const bytes = await getObject(target, objectUrl(target, key), signal);
 
-		return constantTimeEquals(sha256Hex(bytes), expectedSha256);
+		return constantTimeEquals(await sha256HexYielding(bytes), expectedSha256);
 	} catch (error) {
 		if (error instanceof DomainError && error.code === "backup.target_verification_failed") return false;
 		throw error;
