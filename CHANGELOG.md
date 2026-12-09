@@ -23,6 +23,8 @@
 
 ### Fixes
 
+- **Browse by letter includes Polish letters** — choosing L lists titles starting with Ł as well, and the same holds for Ą, Ć, Ę, Ń, Ó, Ś, Ź and Ż under A, C, E, N, O, S and Z. `#` no longer collects them. Sorting by title still places accented first letters after Z.
+- **The public health check hides host details** — `GET /v1/health` without `?fresh=true` reports each subsystem's status only. Free disk space, free memory, uptime and the environment name are returned to an administrator asking for `?fresh=true`.
 - **Paused titles drop finished series** — a series whose episodes are all watched no longer appears in the paused list, even when it was finished out of order or paused before it was marked watched.
 - **Finished episodes are not offered as the next episode** — Continue Watching skips episodes already watched and offers the first unwatched one after the current episode.
 - **Wrong passwords from one address no longer lock the account for everyone** — sign-in attempts are counted per address, so the real owner can still sign in from another address. The account stops accepting sign-ins once 50 attempts from all addresses land within five minutes.

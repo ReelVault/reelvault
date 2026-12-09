@@ -1,9 +1,22 @@
-import { HealthLiveResponseSchema, HealthResponseSchema } from "@reelvault/sdk/common";
+import { HealthLiveResponseSchema, HealthResponseSchema, type HealthStatus } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { healthService } from "@/services/server/health.service";
 import { coerceBoolean } from "@/utils/type.utils";
+
+/**
+ * What a caller who is not an administrator sees: whether each subsystem is up,
+ * without the host's free disk and memory, its uptime or its environment name.
+ */
+function withoutHostDetails(result: HealthStatus): HealthStatus {
+	return {
+		...result,
+		uptime: 0,
+		environment: "",
+		subsystems: result.subsystems.map(({ name, status }) => ({ name, status })),
+	};
+}
 
 export const healthRoutes = new Elysia({
 	prefix: "/health",
@@ -39,8 +52,10 @@ export const healthRoutes = new Elysia({
 			// it is admin-only. Anonymous liveness probes get the cached result;
 			// the dedicated route limit still bounds request volume (the global
 			// limiter exempts /health).
-			const fresh = coerceBoolean(query.fresh) && user?.role === "admin";
-			const result = await healthService.check({ fresh });
+			const isAdmin = user?.role === "admin";
+			const fresh = coerceBoolean(query.fresh) && isAdmin;
+			const checked = await healthService.check({ fresh });
+			const result = isAdmin ? checked : withoutHostDetails(checked);
 			if (result.status === "degraded") {
 				return status(503, result);
 			}

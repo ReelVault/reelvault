@@ -492,3 +492,22 @@ describe("metadata catalog sorting", () => {
 		expect(page.data.map((row) => row.id)).toEqual(["m-2020", "m-1999", "m-1990", "m-2000"]);
 	});
 });
+
+describe("metadata browse by first letter", () => {
+	test("a letter includes titles starting with its Polish accented form and # excludes them", async () => {
+		await seedCatalog();
+		await db
+			.client()
+			.insert(schema.metadata)
+			.values([
+				{ id: "m-lalka", stableKey: "m-lalka", title: "Lalka", type: "movie" as const, releaseDate: "1968-01-01" },
+				{ id: "m-lowca", stableKey: "m-lowca", title: "Łowca androidów", type: "movie" as const, releaseDate: "1982-01-01" },
+				{ id: "m-zniwa", stableKey: "m-zniwa", title: "żniwa", type: "movie" as const, releaseDate: "2001-01-01" },
+				{ id: "m-1984", stableKey: "m-1984", title: "1984", type: "movie" as const, releaseDate: "1984-01-01" },
+			]);
+
+		expect(await idsOf({ startsWith: "L" })).toEqual(["m-lalka", "m-lowca"]);
+		expect(await idsOf({ startsWith: "Z" })).toEqual(["m-zniwa"]);
+		expect(await idsOf({ startsWith: "#" })).toEqual(["m-1984"]);
+	});
+});

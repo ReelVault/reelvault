@@ -94,3 +94,61 @@ test("?fresh=true bypasses the cache only for an authenticated admin", async () 
 	expect(admin.status).toBe(200);
 	expect(requestedFresh[1]).toBe(true);
 });
+
+test("an anonymous caller gets subsystem status without disk, memory, uptime or environment", async () => {
+	stubs.push(
+		stubMethod(healthService, "check", () =>
+			Promise.resolve({
+				status: "ok" as const,
+				timestamp: "2026-01-01T00:00:00.000Z",
+				uptime: 86_400,
+				environment: "production",
+				subsystems: [
+					{ name: "disk", status: "healthy" as const, message: "346.8 GB free" },
+					{ name: "memory", status: "healthy" as const, message: "14528 MB free" },
+				],
+				apiContractVersion: "1.6.0",
+			}),
+		),
+	);
+
+	const res = await app.handle(new Request("http://localhost/v1/health"));
+
+	expect(res.status).toBe(200);
+	expect(await res.json()).toEqual({
+		status: "ok",
+		timestamp: "2026-01-01T00:00:00.000Z",
+		uptime: 0,
+		environment: "",
+		subsystems: [
+			{ name: "disk", status: "healthy" },
+			{ name: "memory", status: "healthy" },
+		],
+		apiContractVersion: "1.6.0",
+	});
+});
+
+test("an administrator asking for ?fresh=true still gets the full diagnostics", async () => {
+	stubs.push(
+		stubMethod(healthService, "check", () =>
+			Promise.resolve({
+				status: "ok" as const,
+				timestamp: "2026-01-01T00:00:00.000Z",
+				uptime: 86_400,
+				environment: "production",
+				subsystems: [{ name: "disk", status: "healthy" as const, message: "346.8 GB free" }],
+			}),
+		),
+		stubMethod(sessionResolver, "fromSessionCookie", () =>
+			Promise.resolve({ user: { id: "user-1", role: "admin" }, session: null, profile: null }),
+		),
+	);
+
+	const res = await app.handle(
+		new Request("http://localhost/v1/health?fresh=true", { headers: { cookie: "better-auth.session_token=admin-details-token" } }),
+	);
+	const body = (await res.json()) as { uptime: number; subsystems: Array<{ message?: string }> };
+
+	expect(body.uptime).toBe(86_400);
+	expect(body.subsystems[0]?.message).toBe("346.8 GB free");
+});

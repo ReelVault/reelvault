@@ -127,21 +127,43 @@ function buildHasPosterFilter(value: boolean | string): SQL {
 }
 
 /**
- * First-letter browse filter. A–Z match the title's first character (ASCII,
- * case-insensitive via LIKE); "#" matches any non-alphabetic start (digits,
- * symbols, and accents SQLite's ASCII-only UPPER does not fold). Falls back to
- * no filter for anything else. Mirrors the title resolution used by `sortTitle`.
+ * Accented letters that browse under their base letter ("Łowca" under L). SQLite's
+ * UPPER and NOCASE fold only ASCII, so each accented form is listed in both cases.
+ */
+const ACCENTED_LETTER_FORMS: Readonly<Record<string, readonly string[]>> = {
+	A: ["Ą", "ą"],
+	C: ["Ć", "ć"],
+	E: ["Ę", "ę"],
+	L: ["Ł", "ł"],
+	N: ["Ń", "ń"],
+	O: ["Ó", "ó"],
+	S: ["Ś", "ś"],
+	Z: ["Ź", "ź", "Ż", "ż"],
+};
+
+const ALL_ACCENTED_FORMS = Object.values(ACCENTED_LETTER_FORMS).flat();
+
+/**
+ * First-letter browse filter. A–Z match the title's first character
+ * case-insensitively, including the Polish accented forms of that letter; "#"
+ * matches any other start (digits, symbols, other accents). Falls back to no
+ * filter for anything else. Mirrors the title resolution used by `sortTitle`.
  */
 function buildStartsWithFilter(value: string): SQL | undefined {
 	const letter = value.trim().toUpperCase();
 	const titleColumn = sql`COALESCE(${schema.metadata.sortTitle}, ${schema.metadata.title}) COLLATE NOCASE`;
 	if (letter === "#") {
-		return sql`UPPER(SUBSTR(${titleColumn}, 1, 1)) NOT BETWEEN 'A' AND 'Z'`;
+		return sql`UPPER(SUBSTR(${titleColumn}, 1, 1)) NOT BETWEEN 'A' AND 'Z' AND SUBSTR(${titleColumn}, 1, 1) NOT IN (${sql.join(
+			ALL_ACCENTED_FORMS.map((form) => sql`${form}`),
+			sql`, `,
+		)})`;
 	}
 
 	if (!ASCII_LETTER_PATTERN.test(letter)) return undefined;
 
-	return sql`${titleColumn} LIKE ${`${letter}%`}`;
+	const accented = (ACCENTED_LETTER_FORMS[letter] ?? []).map((form) => sql`${titleColumn} LIKE ${`${form}%`}`);
+
+	return sql`(${sql.join([sql`${titleColumn} LIKE ${`${letter}%`}`, ...accented], sql` OR `)})`;
 }
 
 function buildRelationFilter(relation: MetadataRelationFilter, ids: string[] | undefined): SQL | undefined {
