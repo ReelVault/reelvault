@@ -228,6 +228,10 @@ export async function insertCompanies(client: TestClient, values: Insertable<typ
 	await client.insert(schema.companies).values(rowsOf(values));
 }
 
+export async function insertMetadataCompanies(client: TestClient, values: Insertable<typeof schema.metadataCompanies>): Promise<void> {
+	await client.insert(schema.metadataCompanies).values(rowsOf(values));
+}
+
 export async function insertPeople(client: TestClient, values: Insertable<typeof schema.people>): Promise<void> {
 	await client.insert(schema.people).values(rowsOf(values));
 }

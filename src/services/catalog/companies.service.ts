@@ -1,5 +1,6 @@
 import type { Company, CompanyFilters, CompanySorting, CreateCompany, Metadata, UpdateCompany } from "@reelvault/sdk/common";
 import { companiesRepository } from "@/repositories/companies.repository";
+import type { MetadataNewContentFields } from "@/repositories/metadata/new-content.mapper";
 import { clamp } from "@/utils/math.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { DictionaryCrudService } from "./dictionary-crud.service";
@@ -16,7 +17,7 @@ class CompaniesService extends DictionaryCrudService<
 		super("CompaniesService", "Company", companiesRepository);
 	}
 
-	async getMetadata(companyId: string, limit = 100): Promise<Metadata[]> {
+	async getMetadata(companyId: string, limit = 100): Promise<Array<Metadata & MetadataNewContentFields>> {
 		return await runSafely(this, "getMetadata", async () => {
 			await this.getById(companyId, { fields: "id" });
 
