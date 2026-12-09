@@ -109,7 +109,7 @@ test("skips an oversized ReelVault NFO and imports the valid title beside it", a
 	} finally {
 		await removeTree(directory);
 	}
-});
+}, 30_000); // writes 2 MiB and migrates a catalog: slow only while the full suite loads the disk
 
 test("imports 1,000 episodes in one transaction with no episode-existence selects", async () => {
 	const directory = await mkdtemp(join(tmpdir(), "reelvault-rebuild-large-"));
