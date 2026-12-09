@@ -20,6 +20,22 @@ Before you start any item:
 
 Update and plugin archives are verified by a checksum taken from the same manifest that names them. Publish a detached signature and verify it against a key shipped with the server. This needs the project's signing key (who holds it, how CI signs) before any code: the server would only ship the public key and refuse an unsigned archive after a transition release.
 
+## 1.6.1 — Sorting and letters for every language
+
+- **Title sort puts accented first letters after Z.** SQLite's `NOCASE` and the plain `title` column compare bytes, so `Łowca androidów`, `Śnieg` and `Żniwa` land after `Zwierzogród` in `sortBy=title` and `sortBy=sortTitle`. Browse by letter already folds the Polish letters (`metadata-filters.utils.ts`, `buildStartsWithFilter`), but the sort does not. A fix means one folded sort key used by the ORDER BY, the keyset cursor value (`keyset-page.utils.ts`, `cursorFromRowFor`) and the roughly ten title indexes in `metadata.schema.ts` (new migration, since 1.6.0 shipped). Decide between an expression index with a `REPLACE` chain and a stored sort-key column filled by the writers.
+- **Check every language with non-ASCII characters.** Sorting, browse by letter, search (FTS tokenizer and prefix match), `LIKE` filters and the `#` bucket for Czech, Slovak, German (ä ö ü ß), French, Spanish (ñ), Nordic (å ø æ), Turkish (İ ı), Greek, Cyrillic, Hebrew, Arabic and CJK titles. Seed a title per language and write the expected order from that language's own rule. Browse by letter only folds Polish today; `#` collects every other accented or non-Latin first letter.
+- **Full file paths reach every signed-in user.** `filePath` is returned to non-admins by the media-file, details, playback-session and subtitle responses; the web UI shows it on purpose (copy path, duplicate-folder grouping). Add a setting such as "hide file paths from non-admins" and redact in each of those responses (and the UI copy action), or return the file name only.
+- **Session release on tab close.** The player does not release its playback session on `pagehide`; the slot frees after `stream.inactivityTimeoutMs` (90 s). Send a keepalive `DELETE` on `pagehide` when the page is really leaving, so the 3-stream limit does not block the next title.
+- **Defence in depth for ffmpeg inputs.** The core ffmpeg and ffprobe calls set no `-protocol_whitelist` (plugins do). Add `file,crypto` for library files and confirm transcoding still works; the scanner only accepts known video extensions, so the risk is low today.
+- **Images are public by id.** `GET /v1/images/:id` answers without a session (UUIDs, needed for `<img>`), so avatars and posters are readable by anyone who knows the id. Decide whether a signed or cookie-checked URL is worth it.
+
+## 1.6.0 — Checks before the release (not done)
+
+- Upgrade a copy of a real 1.5.x production database with the backup step and read the migration log.
+- Build the website for production, serve it from the server and check sign-in, playback and a poster upload.
+- NVENC on a real GPU and HDR through the server (only VAAPI and bare ffmpeg were tested).
+- After release, read the logs for `Event loop was blocked` entries.
+
 ## 1.5.1 — finish the coordinated server and web update
 
 - **`rollback-all`.** Mirror `install-all` for rollback (`POST /v1/admin/update/rollback-all/preview` and `/rollback-all`, same confirmation rules) only if a real need appears; the single-component rollbacks still exist.
