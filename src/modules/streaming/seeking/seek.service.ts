@@ -23,14 +23,20 @@ const defaultDependencies: ServiceDependencies = {
 	seekTo: (sessionId, position, decision) => streamingRuntimeService.seekTo(sessionId, position, decision),
 };
 
+const DECISION_WAIT_MS = 2_000;
+const DECISION_POLL_MS = 100;
+
 export class SeekService {
 	readonly serviceName = "SeekService";
 	readonly logger = createLogger("SeekService");
 
 	private readonly dependencies: ServiceDependencies;
 
-	constructor(dependencies: ServiceDependencies = defaultDependencies) {
+	private readonly decisionWaitMs: number;
+
+	constructor(dependencies: ServiceDependencies = defaultDependencies, decisionWaitMs = DECISION_WAIT_MS) {
 		this.dependencies = dependencies;
+		this.decisionWaitMs = decisionWaitMs;
 	}
 
 	async seek(sessionId: string, requestedPosition: number | null | undefined): Promise<StreamSeekResponse> {
@@ -45,7 +51,15 @@ export class SeekService {
 		// SessionSeeker owns the seek-offset clamp; this only reports the clamped
 		// position back to the client (route contract: [0, duration - EOF guard]).
 		const position = clampSeekOffsetToDuration(rawPosition, duration);
-		const decision = getSessionDecision(sessionId);
+		// A seek can arrive moments after the session was created, before its playback decision is
+		// stored; wait briefly instead of bouncing the client with a retryable error.
+		let decision = getSessionDecision(sessionId);
+		for (let waited = 0; !decision && waited < this.decisionWaitMs; waited += DECISION_POLL_MS) {
+			await Bun.sleep(DECISION_POLL_MS);
+			// A session released while we wait must answer as gone, not as "not ready yet".
+			requireSession(sessionId);
+			decision = getSessionDecision(sessionId);
+		}
 		if (!decision)
 			throw new DomainError("timeout", "Streaming session is not ready yet. Try again in a moment.", {
 				code: "stream.not_ready",

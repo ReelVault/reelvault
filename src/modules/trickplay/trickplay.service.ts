@@ -110,6 +110,9 @@ export interface TrickplayGenerationHooks {
  * `org.reelvault.trickplay` unnecessary. Core writes bypass the per-plugin
  * artifact quota and use the configurable core budget instead.
  */
+/** ffmpeg stderr that means the storage failed the read, as opposed to the stream failing to decode. */
+const STORAGE_IO_ERROR_PATTERN = /input\/output error|stale file handle|connection timed out|transport endpoint|no such device/i;
+
 export class TrickplayService {
 	readonly serviceName = "TrickplayService";
 	readonly logger = createLogger("TrickplayService");
@@ -581,6 +584,8 @@ export class TrickplayService {
 					signal,
 				);
 				if (result.exitCode === 0 && file(frame.framePath).size > 0) return true;
+				// ffmpeg reports a read error and a decode error alike as a non-zero exit; stderr tells them apart.
+				lastReason = STORAGE_IO_ERROR_PATTERN.test(result.stderr) ? "io_error" : "frame_error";
 			} catch (error) {
 				if (signal.aborted) throw error;
 
@@ -588,7 +593,10 @@ export class TrickplayService {
 			}
 			await deleteFile(frame.framePath);
 		}
-		storageHealthService.recordFailure(job.filePath, lastReason);
+		// A frame that fails to decode is a damaged-stream symptom, not a sick mount, and one
+		// bad file would otherwise reach the two-failure block after just two frames. Only
+		// timeouts and read errors point at storage here; a job with no usable frame is recorded by the caller.
+		if (lastReason !== "frame_error") storageHealthService.recordFailure(job.filePath, lastReason);
 		return false;
 	}
 

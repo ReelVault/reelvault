@@ -47,7 +47,36 @@ function createWaiter(caseName: string, options: { session?: { exitCode: number 
 
 	const waiter = new PlaylistWaiter(store, reservations, (_sessionId, fileName) => join(dir, fileName), 4);
 
-	return { waiter, dir, process };
+	return { waiter, dir, process, store };
+}
+
+async function cleanUp(): Promise<void> {
+	for (const p of spawnedProcs) {
+		try {
+			p.kill();
+		} catch {
+			// intentionally empty
+		}
+	}
+
+	await $`rm -rf ${root}`.quiet();
+}
+
+/** The state a playlist request meets right after session creation: reserved, ffmpeg still being spawned. */
+async function spawnWhileWaiting(caseName: string, store: SessionStore, dir: string): Promise<Bun.Subprocess> {
+	await sleep(40);
+	store.register({
+		id: "s1",
+		mediaFileId: "file-1",
+		profileId: "profile-1",
+		decision: createMockPlaybackDecision({ mode: "transcode" }),
+		inputPath: "/media/f.mkv",
+		tempDir: join(dir, caseName),
+	});
+	const dead = fakeProcess(218);
+	store.attachProcess("s1", dead, 0);
+
+	return dead;
 }
 
 describe("playlist waiter", () => {
@@ -170,5 +199,62 @@ describe("playlist waiter", () => {
 		const failure: unknown = await waiter.waitForPlaylist("s1", 60, async () => false).catch((error: unknown) => error);
 
 		expect(failure).toMatchObject({ category: "timeout", code: "playlist_generation_timeout" });
+	});
+});
+
+describe("playlist waiter when ffmpeg dies while it spawns", () => {
+	afterAll(cleanUp);
+
+	test("falls back to the software encoder when ffmpeg dies while the playlist request waits for it to spawn", async () => {
+		const { waiter, dir, store } = createWaiter("dies-while-spawning", { pending: true });
+		await mkdir(dir, { recursive: true });
+		const restart = async (): Promise<boolean> => {
+			store.attachProcess("s1", fakeProcess(null), 0);
+			await writeFile(
+				join(dir, "playlist.m3u8"),
+				"#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:4.0,\nseg_0.m4s\n#EXTINF:4.0,\nseg_1.m4s\n",
+			);
+
+			return true;
+		};
+
+		const [, result] = await Promise.all([
+			spawnWhileWaiting("dies-while-spawning", store, root),
+			waiter.waitForPlaylist("s1", 5_000, restart).then(() => "played"),
+		]);
+
+		expect(result).toBe("played");
+	});
+
+	test("serves the playlist of a short clip whose ffmpeg exited cleanly before the watcher noticed the file", async () => {
+		const { waiter, dir, store } = createWaiter("short-clip", { pending: true });
+		await mkdir(dir, { recursive: true });
+		await writeFile(join(dir, "playlist.m3u8"), "#EXTM3U\n#EXTINF:1.0,\nseg_0.m4s\n#EXT-X-ENDLIST\n");
+		store.register({
+			id: "s1",
+			mediaFileId: "file-1",
+			profileId: "profile-1",
+			decision: createMockPlaybackDecision({ mode: "direct-stream" }),
+			inputPath: "/media/f.mkv",
+			tempDir: dir,
+		});
+		store.attachProcess("s1", fakeProcess(0), 0);
+
+		await expect(waiter.waitForPlaylist("s1", 5_000, async () => false)).resolves.toBeUndefined();
+	});
+
+	test("reports the exit at once when ffmpeg dies while the playlist request waits for it to spawn and no fallback is left", async () => {
+		const { waiter, dir, store } = createWaiter("dies-no-fallback", { pending: true });
+		const started = Date.now();
+
+		const [, failure] = await Promise.all([
+			spawnWhileWaiting("dies-no-fallback", store, dir),
+			waiter.waitForPlaylist("s1", 5_000, async () => false).catch((error: unknown) => error),
+		]);
+
+		expect({ failure, quick: Date.now() - started < 2_000 }).toMatchObject({
+			failure: { category: "internal", code: "streaming_process_exited" },
+			quick: true,
+		});
 	});
 });

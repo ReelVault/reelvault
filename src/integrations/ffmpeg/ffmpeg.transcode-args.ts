@@ -140,9 +140,12 @@ export function buildHwaccelInputArgs(
 	const zeroCopyFormat = ZERO_COPY_OUTPUT_FORMAT[effectiveHw.type];
 	if (zeroCopyFormat === undefined) return [];
 
-	// Only drop the zero-copy output format when an actual software tone-map filter
-	// will run — otherwise frames needlessly round-trip through system RAM.
-	const keepFramesInRam = Boolean(decision.tonemap && toneMap.method !== "none");
+	// Drop the zero-copy output format when a software tone-map filter will run.
+	// NVENC always drops it: its encoder args force `-pix_fmt yuv420p`, which inserts
+	// a CPU scale filter that cannot read CUDA frames ("Impossible to convert between
+	// the formats supported by the filter ... auto_scale_0"), so every NVENC transcode
+	// failed before the first segment. NVENC uploads the system-RAM frames itself.
+	const keepFramesInRam = effectiveHw.type === "nvenc" || Boolean(decision.tonemap && toneMap.method !== "none");
 	if (keepFramesInRam) return hardwareDecodeArgs(effectiveHw);
 
 	// `-hwaccel_output_format` keeps decoded frames on the accelerator (zero-copy);
@@ -255,7 +258,10 @@ function buildVaapiArgs(decision: PlaybackDecision, toneMapChain: string | null,
 		"-c:v",
 		"h264_vaapi",
 		"-vf",
-		toneMapChain ? `${toneMapChain},format=nv12,hwupload` : "format=nv12|vaapi,hwupload", // surface upload when input is in system RAM
+		// Frames may be on the GPU (zero-copy decode) or in system RAM (software decode). `hwupload` passes GPU frames through
+		// and uploads RAM frames; `scale_vaapi` then converts every surface to nv12. A 10-bit source (HEVC Main10) otherwise
+		// reaches h264_vaapi as p010 and the encoder refuses it with "No usable encoding profile found" (exit 218).
+		toneMapChain ? `${toneMapChain},format=nv12,hwupload` : "hwupload,scale_vaapi=format=nv12",
 		...bitrateArgs,
 		...gopArgs,
 	];

@@ -18,19 +18,28 @@ async function seedMediaFile(duration: number | null): Promise<string> {
 	return mediaFileId;
 }
 
-async function createService(options: { duration?: number | null; hasDecision?: boolean } = {}) {
+async function createService(options: { duration?: number | null; hasDecision?: boolean; decisionAfterCalls?: number } = {}) {
 	const mediaFileId = await seedMediaFile(options.duration === undefined ? 600 : options.duration);
 	const seekCalls: Array<{ sessionId: string; position: number }> = [];
-	const service = new SeekService({
-		requireSession: () => ({ mediaFileId, profileId: "profile-1" }),
-		findForStreamingDuration: (fileId) => mediaRepository.findForStreamingDuration(fileId),
-		getSessionDecision: () => (options.hasDecision === false ? undefined : createMockPlaybackDecision({ mode: "transcode" })),
-		seekTo: (sessionId: string, position: number) => {
-			seekCalls.push({ sessionId, position });
+	let decisionCalls = 0;
+	const service = new SeekService(
+		{
+			requireSession: () => ({ mediaFileId, profileId: "profile-1" }),
+			findForStreamingDuration: (fileId) => mediaRepository.findForStreamingDuration(fileId),
+			getSessionDecision: () => {
+				decisionCalls++;
+				if (options.hasDecision === false || decisionCalls <= (options.decisionAfterCalls ?? 0)) return undefined;
 
-			return Promise.resolve({ startTime: position, reusedBuffer: false });
+				return createMockPlaybackDecision({ mode: "transcode" });
+			},
+			seekTo: (sessionId: string, position: number) => {
+				seekCalls.push({ sessionId, position });
+
+				return Promise.resolve({ startTime: position, reusedBuffer: false });
+			},
 		},
-	});
+		options.hasDecision === false ? 0 : undefined,
+	);
 
 	return { service, seekCalls };
 }
@@ -77,6 +86,13 @@ describe("seek service", () => {
 		expect((await service.seek("s1", -10)).position).toBe(0);
 		// SessionSeeker owns flooring negative offsets.
 		expect(seekCalls[0]?.position).toBe(-10);
+	});
+
+	test("waits for a decision that is stored just after the session was created", async () => {
+		const { service, seekCalls } = await createService({ decisionAfterCalls: 2 });
+
+		await expect(service.seek("s1", 10)).resolves.toMatchObject({ position: 10 });
+		expect(seekCalls).toHaveLength(1);
 	});
 
 	test("fails when the session has no decision yet", async () => {

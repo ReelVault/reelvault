@@ -98,22 +98,16 @@ describe("buildHwaccelInputArgs", () => {
 	});
 
 	test.each([
-		["nvenc", ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda", "-hwaccel_device", RENDER_NODE]],
 		["vaapi", ["-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi", "-vaapi_device", RENDER_NODE]],
 		["qsv", ["-hwaccel", "qsv", "-hwaccel_output_format", "qsv", "-hwaccel_device", RENDER_NODE]],
 	] as const)("keeps the decoded frames of an SDR %s session on the GPU", (type, expected) => {
 		expect(buildHwaccelInputArgs(sdrDecision, hw(type), toneMap("tonemapx"))).toEqual([...expected]);
 	});
 
-	test("keeps the GPU path when HDR has no tone-map filter", () => {
-		expect(buildHwaccelInputArgs(hdrDecision, hw("nvenc"), toneMap("none"))).toEqual([
-			"-hwaccel",
-			"cuda",
-			"-hwaccel_output_format",
-			"cuda",
-			"-hwaccel_device",
-			RENDER_NODE,
-		]);
+	test("never keeps NVENC frames on the GPU: the forced -pix_fmt needs a CPU scale filter", () => {
+		const expected = ["-hwaccel", "cuda", "-hwaccel_device", RENDER_NODE];
+		expect(buildHwaccelInputArgs(sdrDecision, hw("nvenc"), toneMap("tonemapx"))).toEqual(expected);
+		expect(buildHwaccelInputArgs(hdrDecision, hw("nvenc"), toneMap("none"))).toEqual(expected);
 	});
 
 	test("allows a software decode fallback on VideoToolbox when its session limit is hit", () => {
@@ -151,6 +145,12 @@ describe("buildTranscodeVideoArgs", () => {
 		const args = buildTranscodeVideoArgs(hdrDecision, config, hw("nvenc"), toneMap("tonemapx"));
 
 		expect(flagValue(args, "-vf")).toBe(TONEMAPX_CHAIN);
+	});
+
+	test("VAAPI converts every surface to nv12 so 10-bit HEVC sources reach h264_vaapi as 8-bit", () => {
+		const args = buildTranscodeVideoArgs(sdrDecision, config, hw("vaapi"), toneMap("none"));
+
+		expect(flagValue(args, "-vf")).toBe("hwupload,scale_vaapi=format=nv12");
 	});
 
 	test("HDR VAAPI uploads the tone-mapped frames to a GPU surface", () => {

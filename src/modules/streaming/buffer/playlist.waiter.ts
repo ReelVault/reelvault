@@ -12,6 +12,16 @@ import { fileExists } from "@/utils/file.utils";
 import { waitForFile } from "@/utils/promise.utils";
 import { isNullish } from "@/utils/type.utils";
 
+/** A promise for the branch of a race that must stay silent. */
+function neverSettles(): Promise<never> {
+	return new Promise<never>(() => {
+		// intentionally empty — the race is decided by another branch
+	});
+}
+
+/** How often a wait looks for a process that is still being spawned. */
+const PROCESS_LOOKUP_MS = 25;
+
 /** Placeholder unregister used until `registerWaiter` replaces it synchronously (no await in between). */
 const noopUnregister = () => {
 	// intentionally empty
@@ -82,19 +92,6 @@ export class PlaylistWaiter {
 				throw new DomainError("internal", "Streaming process was not started", { code: "streaming_process_not_started" });
 			}
 
-			const processHandle = session?.process;
-			let exitPromise: Promise<never>;
-			if (processHandle) {
-				exitPromise = (async () => {
-					const code = await processHandle.exited;
-					throw processExitedError(processHandle, code);
-				})();
-			} else {
-				exitPromise = new Promise<never>(() => {
-					// intentionally empty — promise never resolves (no exit event to handle)
-				});
-			}
-
 			// The waiter owns a controller so `invalidate` stops the fs.watch/poll
 			// loop itself, not just the promise race that observes it.
 			const waitController = new AbortController();
@@ -107,7 +104,11 @@ export class PlaylistWaiter {
 			try {
 				// fs.watch drives the wake-up; the tick below is only the fallback when
 				// no watcher can be created — keep it tight, it sits on playback start.
-				await Promise.race([waitForFile(playlistPath, timeoutMs, 25, waitSignal), exitPromise, cancelled]);
+				await Promise.race([
+					waitForFile(playlistPath, timeoutMs, 25, waitSignal),
+					this.exitOrFallback(sessionId, playlistPath, session?.process, retryWithSoftwareEncoder, waitSignal),
+					cancelled,
+				]);
 			} catch (error) {
 				if (error instanceof DomainError && error.category === "timeout") {
 					throw new DomainError("timeout", `Playlist was not generated within ${timeoutMs}ms`, {
@@ -119,10 +120,48 @@ export class PlaylistWaiter {
 				throw error;
 			} finally {
 				unregister();
+				waitController.abort();
 			}
 		}
 
 		await this.waitForInitialPlaylistCushion(sessionId, playlistPath, signal);
+	}
+
+	/**
+	 * Never resolves while ffmpeg runs. When it dies before writing the playlist it tries the one-shot software
+	 * fallback; a restarted process is watched in turn, and only a dead process with no fallback left rejects. A
+	 * process that exited after writing the playlist is not a failure.
+	 * A playlist request usually arrives while the process is still being spawned (a pending reservation), so
+	 * the process is looked up again until one appears.
+	 */
+	private async exitOrFallback(
+		sessionId: string,
+		playlistPath: string,
+		spawned: Subprocess | null | undefined,
+		retryWithSoftwareEncoder: (sessionId: string, session: StreamingSession) => Promise<boolean>,
+		signal: AbortSignal,
+	): Promise<never> {
+		let watched: Subprocess | null | undefined = spawned;
+		for (;;) {
+			while (!watched) {
+				if (signal.aborted) return await neverSettles();
+
+				await delay(PROCESS_LOOKUP_MS);
+				watched = this.store.get(sessionId)?.process;
+			}
+			const exitCode = await watched.exited;
+			// A short clip is remuxed and ffmpeg exits cleanly before the file watcher noticed the playlist.
+			if (signal.aborted || (await fileExists(playlistPath))) return await neverSettles();
+
+			const session = this.store.get(sessionId);
+			if (!(session && (await retryWithSoftwareEncoder(sessionId, session)))) throw processExitedError(watched, exitCode);
+
+			const restarted = this.store.get(sessionId)?.process;
+			// A fallback that was already spent reports success without a new process: waiting on the dead one again would loop.
+			if (restarted === watched) throw processExitedError(watched, exitCode);
+
+			watched = restarted;
+		}
 	}
 
 	private async waitForInitialPlaylistCushion(sessionId: string, playlistPath: string, signal?: AbortSignal): Promise<void> {

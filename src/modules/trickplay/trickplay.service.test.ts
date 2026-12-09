@@ -34,6 +34,8 @@ const activeStubs: Array<{ restore(): void }> = [];
 let ffmpegCommands: string[][] = [];
 
 /** Every WebP target in a command — a batch command writes one per input seek. */
+const FIRST_FRAMES_PATTERN = /frame_000[01]\.webp$/;
+
 function webpOutputs(args: readonly string[]): string[] {
 	return args.filter((arg) => arg.endsWith(".webp") && !arg.startsWith("-") && !arg.includes("%"));
 }
@@ -413,6 +415,45 @@ describe("trickplayService.generateForMediaFile: failures and skips", () => {
 
 		await expect(trickplayService.generateForMediaFile(mediaFileId)).rejects.toMatchObject({ code: "trickplay_empty_sprite" });
 		expect(await storedArtifacts(mediaFileId)).toEqual([]);
+	});
+});
+
+describe("trickplayService.generateForMediaFile: storage failure classification", () => {
+	test.each([
+		["a decode error", "Invalid data found when processing input", false],
+		["a storage read error", "pipe:0: Input/output error", true],
+	])("%s on a frame is recorded as a storage failure: %s", async (_name, stderr, recorded) => {
+		const mediaFileId = await seedMediaFile("movie", DURATION_SECONDS);
+		const failures: string[] = [];
+		activeStubs.push(
+			stubMethod(storageHealthService, "recordFailure", (_path: string, reason: string) => {
+				failures.push(reason);
+			}),
+		);
+		activeStubs.push(
+			stubMethod(ffMpegService, "runToCompletion", async (args: string[]) => {
+				const outputs = webpOutputs(args);
+				if (outputs.length === 0) throw new Error("The ffmpeg command has no output path");
+				const isPlaceholder = args.includes("lavfi");
+				const unreadable = outputs.filter((path) => FIRST_FRAMES_PATTERN.test(path));
+				if (!isPlaceholder && unreadable.length > 0) {
+					for (const path of outputs) {
+						if (!unreadable.includes(path)) await Bun.write(path, new Uint8Array(SPRITE_BYTES));
+					}
+
+					return { exitCode: 1, stderr };
+				}
+
+				for (const path of outputs) await Bun.write(path, new Uint8Array(SPRITE_BYTES));
+
+				return { exitCode: 0, stderr: "" };
+			}),
+		);
+
+		await trickplayService.generateForMediaFile(mediaFileId);
+
+		expect(failures.includes("io_error")).toBe(recorded);
+		expect(failures.includes("frame_error")).toBe(false);
 	});
 });
 
