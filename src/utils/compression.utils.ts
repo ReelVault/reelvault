@@ -1,3 +1,4 @@
+// blocks: ok-file — only bodies up to 128 KiB (256 KiB for zstd) are compressed synchronously; larger ones use the async form
 import { brotliCompress, constants, deflate, gzip } from "node:zlib";
 import { serverConfig } from "@/config/server/server.config";
 import { SLOW_CORE_FACTOR } from "@/config/system-resources/budgets.utils";

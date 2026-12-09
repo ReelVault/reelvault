@@ -1,3 +1,4 @@
+// blocks: ok-file — admin-triggered plugin install; the archive is capped at 512 MiB uncompressed and written chunk by chunk
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { UnzipFileHandler } from "fflate";

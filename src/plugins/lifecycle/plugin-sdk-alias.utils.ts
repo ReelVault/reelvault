@@ -1,3 +1,4 @@
+// blocks: ok-file — reads package.json manifests while plugins load
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";

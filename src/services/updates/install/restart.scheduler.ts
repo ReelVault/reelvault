@@ -1,3 +1,4 @@
+// blocks: ok-file — writes a restart script of a few lines just before the process exits
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { systemdNotify } from "@/config/env.config";
@@ -12,6 +13,7 @@ import {
 } from "@/services/updates/update-environment.utils";
 import { isShutdownInProgress, requestApplicationRestart } from "@/system/shutdown.service";
 import { createLogger } from "@/utils/logger.utils";
+import { detach } from "@/utils/promise.utils";
 import type { RestartScheduler } from "./shared.types";
 
 const RESTART_FALLBACK_MS = 10_000;
@@ -39,7 +41,7 @@ export function defaultRestartScheduler(): RestartScheduler {
 					// shutdown path runs, and a second in-process restart would race
 					// that signal and force-exit mid-shutdown.
 					logger.info("Requesting systemd restart", { scope: systemdScope });
-					detachedSpawn("systemctl", [...(systemdScope === "user" ? ["--user"] : []), "restart", "reelvault"]);
+					requestSystemdRestart(systemdScope);
 					// A wrong scope or a failed daemon-reload leaves the process alive with
 					// the new files swapped in. Restart ourselves when no shutdown follows.
 					const fallback = setTimeout(() => {
@@ -104,6 +106,33 @@ function writeWindowsSwapScript(root: string): void {
 
 	writeFileSync(script, scriptLines.filter((line) => line.length > 0).join("\r\n"));
 	detachedSpawn("cmd", ["/c", "start", "", script]);
+}
+
+/** Runs `systemctl restart` and logs why it failed; the fallback timer alone never said (permissions, wrong scope, no bus). */
+function requestSystemdRestart(scope: SystemdScope): void {
+	let child: Bun.Subprocess<"ignore", "ignore", "pipe">;
+	try {
+		child = Bun.spawn(["systemctl", ...(scope === "user" ? ["--user"] : []), "restart", "reelvault"], {
+			detached: true,
+			stdio: ["ignore", "ignore", "pipe"],
+		});
+	} catch (error) {
+		// No systemctl binary: the fallback timer below still restarts the process.
+		logger.warn("systemctl could not be started", { scope, error: String(error) });
+
+		return;
+	}
+
+	detach(
+		(async () => {
+			try {
+				const [exitCode, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+				if (exitCode !== 0) logger.warn("systemctl restart failed", { scope, exitCode, stderr: stderr.trim().slice(0, 500) });
+			} catch (error) {
+				logger.warn("systemctl result could not be read", { scope, error: String(error) });
+			}
+		})(),
+	);
 }
 
 export function detachedSpawn(command: string, args: string[]): void {

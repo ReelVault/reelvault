@@ -1,3 +1,4 @@
+// blocks: ok-file — lists the migrations folder once at start-up
 import { Database } from "bun:sqlite";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, mkdirSync, readdirSync } from "node:fs";
@@ -693,6 +694,8 @@ export class DatabaseFactory {
 
 		const proc = Bun.spawn({
 			cmd: [process.execPath, "-e", script],
+			// A debugger attached to the server (BUN_INSPECT*) would make the child try to listen on the same inspector socket and exit.
+			env: Object.fromEntries(Object.entries(Bun.env).filter(([name]) => !name.startsWith("BUN_INSPECT"))),
 			stdout: "pipe",
 			stderr: "pipe",
 			timeout: timeoutMs,

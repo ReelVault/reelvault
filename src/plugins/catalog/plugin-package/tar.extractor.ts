@@ -1,3 +1,4 @@
+// blocks: ok-file — admin-triggered plugin install; the archive is capped at 512 MiB uncompressed and written chunk by chunk
 import { appendFileSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DomainError } from "@/utils/domain.errors";

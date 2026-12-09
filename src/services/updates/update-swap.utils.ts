@@ -1,3 +1,4 @@
+// blocks: ok-file — reads and writes marker files of a few bytes during an update
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { removeTreeSync } from "@/utils/directory.utils";

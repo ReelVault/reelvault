@@ -1,3 +1,4 @@
+// blocks: ok-file — reads one package.json during an update
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SERVER_VERSION } from "@/config/version.constants";

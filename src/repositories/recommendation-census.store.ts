@@ -1,3 +1,4 @@
+// blocks: ok-file — the snapshot is capped by MAX_SNAPSHOT_BYTES before it is read, and the dirty marker is an empty file
 import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { StorageHealthService } from "./storage-health.service";
 
-const FILE_BLOCK_MS = 86_400_000;
+const FILE_BLOCK_MS = 3_600_000;
 const FAILURE_WINDOW_MS = 600_000;
 const ROOT_DEGRADED_MS = 900_000;
 

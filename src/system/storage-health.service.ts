@@ -1,6 +1,7 @@
+// blocks: ok-file — /proc/mounts is a few kilobytes
 import { readFileSync } from "node:fs";
 import { parse, resolve, sep } from "node:path";
-import { DAY, MINUTE } from "@/config/server/server.constants";
+import { MINUTE } from "@/config/server/server.constants";
 import { createLogger } from "@/utils/logger.utils";
 import { registerStorageHealthPort, type StorageFailureReason } from "@/utils/storage-health.ports";
 
@@ -58,7 +59,7 @@ interface StorageHealthDependencies {
 }
 
 /** A file that keeps timing out is skipped for this long instead of being retried on every scan. */
-const FILE_BLOCK_MS = DAY;
+const FILE_BLOCK_MS = 60 * MINUTE;
 /** A root needs this many failures, from this many distinct files, before it is degraded. */
 const ROOT_FAILURE_THRESHOLD = 5;
 const ROOT_DISTINCT_FILE_THRESHOLD = 3;

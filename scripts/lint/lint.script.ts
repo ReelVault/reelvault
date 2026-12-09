@@ -62,6 +62,11 @@ const CHECKS: readonly Check[] = [
 		printOutput: true,
 	},
 	{
+		name: "blocking",
+		description: "synchronous file, process and compression calls that can freeze the event loop",
+		cmd: [process.execPath, "scripts/lint/blocking-calls.script.ts"],
+	},
+	{
 		name: "guard",
 		description: "rules no linter ships (suppressions, ignores, strict flags)",
 		cmd: [process.execPath, "scripts/lint/config-guard.script.ts"],

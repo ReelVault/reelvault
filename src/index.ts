@@ -1,3 +1,4 @@
+import { eventLoopBlockerService } from "@/system/event-loop-blocker.service";
 import { createHttpApp } from "./api/http-app.factory";
 import { env } from "./config/env.config";
 import { serverConfig } from "./config/server/server.config";
@@ -275,6 +276,8 @@ async function startServices(): Promise<void> {
 	await resourceAllocator.initialize();
 	// Arm the server rescue monitor (event-loop lag + system pressure watchdog)
 	serverRescueService.init();
+	// Logs the stack that held the JavaScript thread whenever a freeze of half a second or more happens
+	eventLoopBlockerService.init();
 
 	logger.info("Loading queue service...");
 	const builtInWorkers = await loadBuiltInWorkers();
@@ -396,6 +399,12 @@ const shutdownSteps: ShutdownStep[] = [
 		name: "system-resources",
 		message: "Stopping the event-loop probe...",
 		run: () => systemResourcesService.shutdown(),
+		timeoutMs: SHUTDOWN_FAST_STEP_MS,
+	},
+	{
+		name: "event-loop-blocker",
+		message: "Stopping the event-loop block detector...",
+		run: () => eventLoopBlockerService.shutdown(),
 		timeoutMs: SHUTDOWN_FAST_STEP_MS,
 	},
 	{

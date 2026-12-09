@@ -1,3 +1,4 @@
+// blocks: ok-file — reads and writes the small env file once, while the config loads
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

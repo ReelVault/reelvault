@@ -1,3 +1,4 @@
+// blocks: ok-file — reads a few bytes of /sys and /proc files
 import { readFileSync } from "node:fs";
 import { availableParallelism, cpus, totalmem } from "node:os";
 import type { Logger } from "@reelvault/sdk/common";
