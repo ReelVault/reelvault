@@ -215,6 +215,14 @@ describe("plugin registry: registered plugin state", () => {
 		expect(registry.getCspDirectives()).toEqual({ "img-src": ["https://b.example.com"], "frame-src": ["https://player.example.com"] });
 	});
 
+	it("includes a discovered plugin's csp sources after the empty set was cached", () => {
+		const cachedEmpty = registry.getCspDirectives();
+		const discovered = createRuntime("org.example.discovered");
+		registry.begin({ ...discovered.manifest, csp: { "img-src": ["https://images.example.com"] } });
+
+		expect([cachedEmpty, registry.getCspDirectives()]).toEqual([{}, { "img-src": ["https://images.example.com"] }]);
+	});
+
 	it("leaves a plugin's csp sources out while the admin refuses them, and brings them back when allowed", () => {
 		const plugin = createRuntime("org.example.refused");
 		plugin.manifest.csp = { "frame-src": ["https://embed.example.com"] };

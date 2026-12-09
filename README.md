@@ -15,7 +15,7 @@
 
 </div>
 
-ReelVault is a self-hosted media server. It scans the folders you point it at, builds a library with posters and descriptions, and streams it to a browser, phone or TV on your network. Everything runs on your own hardware.
+ReelVault is a self-hosted media server. It scans the folders you point it at, builds a library with posters and descriptions, and streams it to a browser, phone or TV on your network. Everything runs on your hardware.
 
 <div align="center">
 
@@ -32,7 +32,7 @@ ReelVault is a self-hosted media server. It scans the folders you point it at, b
 | 👨‍👩‍👧 **Profiles for the whole household** | One account, several viewers. Each profile has its own continue-watching list, watchlist and playback settings, and you can lock a profile with a PIN.                                                                                      |
 | 🧩 **Plugins for the extras**           | Metadata, subtitles, requests, webhooks and notifications are all plugins. Install them from the admin panel and they load right away — no restart, no rebuild.                                                                             |
 | 🛠️ **Build on it**                      | The web app's own typed API is published as `@reelvault/sdk`. Write your own client, or add the feature you're missing as a plugin.                                                                                                         |
-| 🔒 **Your data stays with you**         | Files, watch history and settings live on your machine. Plugins are the only things that may reach outside services — and you choose which ones to install.                                                                                 |
+| 🔒 **Your data stays with you**         | Files, watch history and settings stay on your machine. Only plugins can reach outside services, and you choose which ones to install.                                                                                                      |
 
 The full documentation is at [reelvault.org](https://reelvault.org).
 
@@ -102,7 +102,7 @@ bun dev        # API on http://localhost:3030
 
 This runs the API only. The web app lives in [ReelVault/website](https://github.com/ReelVault/website). To serve it from the same port, set `APP_WEB_DIST` to its production build.
 
-Without a `.env` file, the server uses port 3030, keeps its data in `./data` and generates its secrets on first start. Copy `.env.example` to `.env` to change any of that.
+Without a `.env` file, the server uses port 3030, keeps its data in `./data` and generates its secrets on first start. Copy `.env.example` to `.env` to change them.
 
 ### Configuration
 
@@ -118,7 +118,7 @@ Most settings live in the admin panel. The environment variables you're most lik
 
 The full list is in the [configuration guide](https://reelvault.org/guide/configuration).
 
-Devices on your network find the server through a UDP probe on port `7878` (the `discovery.port` setting). In a container, publish that port (`7878/udp`) or use host networking; with Docker's default bridge network the probe does not reach the server.
+Devices on your network find the server through a UDP probe on port `7878` (the `discovery.port` setting). In a container, publish that port (`7878/udp`) or use host networking. The probe cannot reach the server on Docker's default bridge network.
 
 ### Commands
 
@@ -133,7 +133,7 @@ bun run benchmark         # list the benchmark suites
 bunx lefthook install     # git hooks: lint on commit, lint and tests on push
 ```
 
-Contributions are welcome. Please read [CONTRIBUTING.md](https://github.com/ReelVault/.github/blob/main/CONTRIBUTING.md) first.
+Contributions are welcome. Read [CONTRIBUTING.md](https://github.com/ReelVault/.github/blob/main/CONTRIBUTING.md) first.
 
 ## License
 

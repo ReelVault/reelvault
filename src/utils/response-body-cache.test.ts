@@ -175,7 +175,7 @@ describe("response body byte budget", () => {
 	});
 
 	test("evicts the oldest body once compressed variants spend the byte budget", () => {
-		const cache = createResponseBodyCache({ maxWeight: 1000 });
+		const cache = createResponseBodyCache({ maxWeight: 1000, name: "api.responseBody.eviction-test" });
 		const body = "x".repeat(100);
 		const variants = (name: string) => new Map([[name, new Uint8Array(200)]]);
 		cache.set("first", { etag: "first", body, expiresAt: Date.now() + 60_000, encoded: variants("gzip") });

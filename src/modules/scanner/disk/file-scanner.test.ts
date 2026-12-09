@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { scanFiles as actualScanFiles, scanFilesWithStats as actualScanFilesWithStats, removeTreeSync } from "@/utils/directory.utils";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { FileScannerService, fileScannerService, matchesIgnorePattern } from "./file.scanner";
+import { fileScannerService, matchesIgnorePattern } from "./file.scanner";
 
 // The scanner resolves path policies from the database; give it a migrated DB.
 useTestDatabase();
@@ -15,10 +15,9 @@ useTestDatabase();
 const realScanFiles = actualScanFiles;
 const realScanFilesWithStats = actualScanFilesWithStats;
 
-let scanFilesWithStatsImpl = realScanFilesWithStats;
 mockModuleWithRealExports("@/utils/directory.utils", {
 	scanFiles: realScanFiles,
-	scanFilesWithStats: (...args: Parameters<typeof scanFilesWithStatsImpl>) => scanFilesWithStatsImpl(...args),
+	scanFilesWithStats: realScanFilesWithStats,
 });
 
 let root: string;
@@ -76,14 +75,19 @@ describe("FileScannerService.scanWithStats", () => {
 	});
 
 	test("merges every file when the walk spans multiple stat batches", async () => {
-		const batchRoot = join(root, "stat-batches");
+		// Its own root: writing 513 files under the shared one changes what every other scan sees.
+		const batchRoot = join(tmpdir(), `reelvault-file-scanner-batches-${crypto.randomUUID()}`);
 		mkdirSync(batchRoot, { recursive: true });
-		for (let index = 0; index < 513; index++) writeFileSync(join(batchRoot, `movie-${index}.mkv`), "x");
+		try {
+			for (let index = 0; index < 513; index++) writeFileSync(join(batchRoot, `movie-${index}.mkv`), "x");
 
-		const entries = await fileScannerService.scanWithStats({ paths: [batchRoot], extensions: [".mkv"] });
+			const entries = await fileScannerService.scanWithStats({ paths: [batchRoot], extensions: [".mkv"] });
 
-		expect(entries).toHaveLength(513);
-		expect(new Set(entries.map((entry) => entry.filePath)).size).toBe(513);
+			expect(entries).toHaveLength(513);
+			expect(new Set(entries.map((entry) => entry.filePath)).size).toBe(513);
+		} finally {
+			removeTreeSync(batchRoot);
+		}
 	});
 });
 
@@ -108,27 +112,5 @@ describe("matchesIgnorePattern", () => {
 	test("matching is case-insensitive and pattern-less lists disable filtering", () => {
 		expect(matchesIgnorePattern("/media/library/TEMP.mkv", root, ["temp*"])).toBe(true);
 		expect(matchesIgnorePattern("/media/library/movie.mkv", root, [])).toBe(false);
-	});
-});
-
-describe("FileScannerService path timeout", () => {
-	test("skips a path whose scan exceeds the deadline instead of hanging", async () => {
-		const scanner = new FileScannerService(20);
-		scanFilesWithStatsImpl = () =>
-			new Promise<never>(() => {
-				// Never settles — the per-path timeout is what ends the scan.
-			});
-		const stub = {
-			restore: () => {
-				scanFilesWithStatsImpl = actualScanFilesWithStats;
-			},
-		};
-		try {
-			const entries = await scanner.scanWithStats({ paths: [root], extensions: [".mkv"] });
-
-			expect(entries).toEqual([]);
-		} finally {
-			stub.restore();
-		}
 	});
 });

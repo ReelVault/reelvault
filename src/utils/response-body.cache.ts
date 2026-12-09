@@ -81,6 +81,8 @@ export function responseBodyCacheBudget(resources: Pick<SystemResourcesService, 
 export interface ResponseBodyCacheOptions {
 	readonly resources?: Pick<SystemResourcesService, "getRamScaled">;
 	readonly maxWeight?: number;
+	/** Registry name; a test instance needs its own so destroying it cannot unregister the singleton. */
+	readonly name?: string;
 }
 
 /** Body cache with injectable sizing, so eviction is testable without a large host. */
@@ -92,7 +94,7 @@ export function createResponseBodyCache(options: ResponseBodyCacheOptions = {}):
 		maxSize: RESPONSE_BODY_CACHE_MAX_ENTRIES,
 		maxWeight: options.maxWeight ?? responseBodyCacheBudget(options.resources ?? systemResourcesService),
 		weigh: weighResponseBody,
-		name: "api.responseBody",
+		name: options.name ?? "api.responseBody",
 		// Keep the per-profile index honest across LRU evictions.
 		onEvict: (key) => {
 			removeFromProfileIndex(key);

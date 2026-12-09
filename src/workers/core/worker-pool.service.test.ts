@@ -19,7 +19,8 @@ import { WorkerWatchdogService } from "./worker-watchdog.service";
 const db = useTestDatabase();
 const WORKER_ID = "test-worker";
 const RUNNER_ID = "test-runner";
-const JOB_ID = "job-1";
+/** Unique per test: the admin-failure dedup cache is process-wide and keyed by job id. */
+let JOB_ID: string;
 const TIMEOUT_MESSAGE = "Execution timed out after 5ms";
 const BACKOFF_DELAY_MS = 5000;
 
@@ -27,6 +28,7 @@ let pool: WorkerExecutionPoolService;
 const activeStubs: MethodStub[] = [];
 
 beforeEach(() => {
+	JOB_ID = `job-${crypto.randomUUID()}`;
 	pool = new WorkerExecutionPoolService();
 	pool.setRunnerId(RUNNER_ID);
 });

@@ -81,6 +81,9 @@ export class PluginRegistry {
 			failurePhase: "manifest",
 		});
 		this.failures.delete(manifest.id);
+		// A discovered plugin already changes the CSP set; without this the policy cached before
+		// discovery is served until activation bumps the generation.
+		this.generation += 1;
 	}
 
 	advance(pluginId: string, state: "validated" | "resolved" | "initialized", phase: PluginLoadPhase): void {

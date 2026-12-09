@@ -58,7 +58,7 @@ short one. Copy the upgrade/header lines into every proxied location — they ar
 per-location and are not inherited.
 
 Server-level slow-client bounds (recommended for any internet-facing deployment;
-these are the directives that actually bound a slowloris client, because the client
+these are the directives that bound a slowloris client, because the client
 never reaches Bun's `idleTimeout`). The bundled config does not set them, so its
 slow-client bound is nginx's 60 s default:
 
@@ -190,7 +190,7 @@ trickles request headers, is closed after `client_header_timeout` (15 s with the
 recommended setting, nginx's 60 s default). A client that stalls mid-body is closed
 after `client_body_timeout` between reads. An upstream that accepts a request and
 never answers holds a proxy worker for 60 s on an ordinary route instead of Bun's
-255 s. Note that both client timeouts reset on every successful read: a client
+255 s. Both client timeouts reset on every successful read: a client
 sending one byte every 9 s still holds a slot with a 10 s body timeout, so pair them
 with per-IP connection limits where that matters. An idle keep-alive connection is
 bounded by `keepalive_timeout`.

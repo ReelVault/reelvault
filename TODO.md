@@ -18,7 +18,7 @@ Before you start any item:
 
 ### Signed update and plugin archives
 
-Update and plugin archives are verified by a checksum taken from the same manifest that names them. Publish a detached signature and verify it against a key shipped with the server. Needs the project's signing key (who holds it, how CI signs) before any code: the server would only ship the public key and refuse an unsigned archive after a transition release.
+Update and plugin archives are verified by a checksum taken from the same manifest that names them. Publish a detached signature and verify it against a key shipped with the server. This needs the project's signing key (who holds it, how CI signs) before any code: the server would only ship the public key and refuse an unsigned archive after a transition release.
 
 ## 1.5.1 — finish the coordinated server and web update
 
@@ -45,4 +45,3 @@ The first-run LAN addresses, the "run on a PC" path (`docs/lan-access.md`) and t
 
 - **Manual check per tier** on one real install each (Quick, Home HTTPS, Remote).
 - **Passkeys — deferred.** Accounts already have a password and two-factor authentication; passkeys need a stable HTTPS hostname that most installs lack. Design when revisited: the better-auth passkey plugin (check it exists for the installed version), an extra method never the only one, hidden on `http://<LAN-IP>`, the rpID stored with each passkey, backup codes and an administrator reset for recovery, and any new table in the single unreleased migration folder. Passkey-only accounts are out.
-

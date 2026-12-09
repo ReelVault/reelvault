@@ -58,6 +58,15 @@ describe("similar titles cache", () => {
 
 	test("the source read drops unweighted crew and pins the shared-trait order", async () => {
 		await seedSharedGenre();
+		// The job has to fall under the credit floor, which compares the titles that
+		// carry it with every crewed title of the type: 2 of 9 is unweighted, 2 of 2 is not.
+		await insertPeople(db.client(), { id: "p-2", name: "Editor", stableKey: "p-2" });
+		for (let index = 0; index < 7; index++) {
+			await insertMovieMediaFile(db.client(), `/media/filler-${index}.mkv`, `meta-filler-${index}`);
+			await insertMetadataCrew(db.client(), [
+				{ metadataId: `meta-filler-${index}`, personId: "p-2", job: "Editor", department: "Editing" },
+			]);
+		}
 		await insertPeople(db.client(), { id: "p-1", name: "Director", stableKey: "p-1" });
 		await insertMetadataCrew(db.client(), [
 			{ metadataId: "meta-a", personId: "p-1", job: "job-without-census-weight", department: "Camera" },

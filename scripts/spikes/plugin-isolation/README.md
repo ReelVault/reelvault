@@ -21,8 +21,8 @@ exchange newline-delimited JSON-RPC 2.0 messages over stdin/stdout.
 - `plugin.hang` / `plugin.crash` — a never-settling call and a `process.exit(9)`,
   each followed by a fresh child to show host recovery.
 - `plugin.probeGlobals` — reports whether the child still sees `fetch`,
-  `process.env` and `Bun.spawn`. It does: **Bun.spawn is a fault boundary, not a
-  security boundary**.
+  `process.env` and `Bun.spawn`. It still does, which is why the child process is
+  a fault boundary, not a security boundary.
 
 Results and the measurement method are in [MEASUREMENTS.md](./MEASUREMENTS.md).
 The decision and the 1.4.0 fallback are in `docs/adr/0009-plugin-runtime.md`.

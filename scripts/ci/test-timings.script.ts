@@ -1,0 +1,100 @@
+/**
+ * `bun scripts/ci/test-timings.script.ts <merge|verify> ...` keeps the per-file timings that
+ * balance the CI test shards honest.
+ *
+ * - `merge <out.json> <shard.json...>`: each shard writes only the files it ran, so the union is
+ *   the next run's balance input.
+ * - `verify <timings.json>`: proves the shards together ran every test file, and nothing else.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+const ROOT = join(import.meta.dir, "..", "..");
+
+export interface TimingsFile {
+	version: 1;
+	files: Record<string, number>;
+}
+
+export interface TimingsDrift {
+	missing: string[];
+	extra: string[];
+}
+
+function isTimingsFile(value: unknown): value is TimingsFile {
+	if (typeof value !== "object" || value === null) return false;
+	if (!("version" in value) || value.version !== 1) return false;
+	if (!("files" in value) || typeof value.files !== "object" || value.files === null) return false;
+
+	return Object.values(value.files).every((duration) => typeof duration === "number");
+}
+
+export function readTimings(path: string): TimingsFile {
+	const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
+	if (!isTimingsFile(parsed)) throw new Error(`${path} is not a timings file (version 1, files)`);
+
+	return parsed;
+}
+
+/** Every test file the suite discovers from the repository root. */
+export function allTestFiles(root: string): Set<string> {
+	const files = new Set<string>();
+	for (const file of new Bun.Glob("**/*.test.ts").scanSync({ cwd: root })) {
+		if (file.startsWith("node_modules/") || file.startsWith("dist/") || file.startsWith(".agents/")) continue;
+		files.add(file);
+	}
+
+	return files;
+}
+
+export interface MergedTimings {
+	timings: TimingsFile;
+	/** Files timed by more than one shard: a shard ran another shard's file. */
+	duplicates: string[];
+}
+
+export function mergeTimings(inputs: readonly TimingsFile[]): MergedTimings {
+	const files: Record<string, number> = {};
+	const duplicates: string[] = [];
+	for (const input of inputs) {
+		for (const [file, duration] of Object.entries(input.files)) {
+			if (file in files) duplicates.push(file);
+			files[file] = duration;
+		}
+	}
+
+	return { timings: { version: 1, files }, duplicates };
+}
+
+export function timingsDrift(timings: TimingsFile, expected: ReadonlySet<string>): TimingsDrift {
+	const timed = new Set(Object.keys(timings.files));
+
+	return {
+		missing: [...expected].filter((file) => !timed.has(file)),
+		extra: [...timed].filter((file) => !expected.has(file)),
+	};
+}
+
+if (import.meta.main) {
+	const [mode, target, ...rest] = process.argv.slice(2);
+	if (mode === "merge" && target) {
+		const merged = mergeTimings(rest.map((path) => readTimings(path)));
+		if (merged.duplicates.length > 0) {
+			for (const file of merged.duplicates) console.error(`timed by more than one shard: ${file}`);
+			process.exit(1);
+		}
+		await Bun.write(target, `${JSON.stringify(merged.timings, null, "\t")}\n`);
+		console.log(`merged ${rest.length} shard file(s) into ${target}: ${Object.keys(merged.timings.files).length} test files`);
+	} else if (mode === "verify" && target) {
+		const drift = timingsDrift(readTimings(target), allTestFiles(ROOT));
+		if (drift.missing.length > 0 || drift.extra.length > 0) {
+			for (const file of drift.missing) console.error(`missing from the shards: ${file}`);
+			for (const file of drift.extra) console.error(`not a test file anymore: ${file}`);
+			process.exit(1);
+		}
+		console.log(`verified: the shards ran all ${allTestFiles(ROOT).size} test files, and nothing else`);
+	} else {
+		console.error("usage: test-timings.script.ts <merge <out.json> <shard.json...>|verify <timings.json>>");
+		process.exit(2);
+	}
+}

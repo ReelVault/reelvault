@@ -164,12 +164,15 @@ describe("importSidecarSubtitles against stored subtitles", () => {
 });
 
 describe("sidecar discovery over a 500-episode season", () => {
-	let seasonDir: string;
 	const seasonEpisode = (number: number): string => `Show S01E${String(number).padStart(3, "0")}`;
 	const EPISODE_COUNT = 500;
 
-	beforeAll(async () => {
-		seasonDir = await mkdtemp(join(tmpdir(), "rv-sidecar-season-"));
+	/**
+	 * A fresh directory per test: the directory listing is cached process-wide, so a shared season
+	 * would make the "one listing" assertion depend on which test ran first.
+	 */
+	async function createSeason(): Promise<string> {
+		const seasonDir = await mkdtemp(join(tmpdir(), "rv-sidecar-season-"));
 		for (let episode = 1; episode <= EPISODE_COUNT; episode++) {
 			await writeFile(join(seasonDir, `${seasonEpisode(episode)}.mkv`), "x");
 			await writeFile(join(seasonDir, `${seasonEpisode(episode)}.en.srt`), "x");
@@ -177,59 +180,67 @@ describe("sidecar discovery over a 500-episode season", () => {
 		// A directory that looks like a subtitle must never be imported: the
 		// cached listing already says it is not a file, so no stat is needed.
 		await mkdir(join(seasonDir, `${seasonEpisode(1)}.forced.srt`));
-	});
 
-	afterAll(async () => {
-		await removeTree(seasonDir);
-	});
+		return seasonDir;
+	}
 
 	test("discovers all 500 episodes with one listing and no per-candidate stats", async () => {
-		const fsPromises = await import("node:fs/promises");
-		const fileUtils = await import("@/utils/file.utils");
-		const readdirSpy = spyOn(fsPromises, "readdir");
-		const fileExistsSpy = spyOn(fileUtils, "fileExists");
+		const seasonDir = await createSeason();
 		try {
-			const found = await Promise.all(
-				Array.from({ length: EPISODE_COUNT }, (_, index) => findSidecarSubtitles(join(seasonDir, `${seasonEpisode(index + 1)}.mkv`))),
-			);
+			const fsPromises = await import("node:fs/promises");
+			const fileUtils = await import("@/utils/file.utils");
+			const readdirSpy = spyOn(fsPromises, "readdir");
+			const fileExistsSpy = spyOn(fileUtils, "fileExists");
+			try {
+				const found = await Promise.all(
+					Array.from({ length: EPISODE_COUNT }, (_, index) => findSidecarSubtitles(join(seasonDir, `${seasonEpisode(index + 1)}.mkv`))),
+				);
 
-			expect(found).toHaveLength(EPISODE_COUNT);
-			expect(found.every((candidates) => candidates.length === 1)).toBe(true);
-			expect(found[0]).toEqual([
-				{
-					filePath: join(seasonDir, `${seasonEpisode(1)}.en.srt`),
-					language: "en",
-					format: "srt",
-					isDefault: false,
-					isForced: false,
-					isHearingImpaired: false,
-				},
-			]);
-			expect(found[EPISODE_COUNT - 1]?.[0]?.filePath).toBe(join(seasonDir, `${seasonEpisode(EPISODE_COUNT)}.en.srt`));
-			expect(readdirSpy.mock.calls.filter(([path]) => path === seasonDir)).toHaveLength(1);
-			expect(fileExistsSpy).not.toHaveBeenCalled();
+				expect(found).toHaveLength(EPISODE_COUNT);
+				expect(found.every((candidates) => candidates.length === 1)).toBe(true);
+				expect(found[0]).toEqual([
+					{
+						filePath: join(seasonDir, `${seasonEpisode(1)}.en.srt`),
+						language: "en",
+						format: "srt",
+						isDefault: false,
+						isForced: false,
+						isHearingImpaired: false,
+					},
+				]);
+				expect(found[EPISODE_COUNT - 1]?.[0]?.filePath).toBe(join(seasonDir, `${seasonEpisode(EPISODE_COUNT)}.en.srt`));
+				expect(readdirSpy.mock.calls.filter(([path]) => path === seasonDir)).toHaveLength(1);
+				expect(fileExistsSpy).not.toHaveBeenCalled();
+			} finally {
+				readdirSpy.mockRestore();
+				fileExistsSpy.mockRestore();
+			}
 		} finally {
-			readdirSpy.mockRestore();
-			fileExistsSpy.mockRestore();
+			await removeTree(seasonDir);
 		}
 	});
 
 	test("imports the same subtitle rows at both ends of a 500-episode season", async () => {
-		const firstVideo = join(seasonDir, `${seasonEpisode(1)}.mkv`);
-		const lastVideo = join(seasonDir, `${seasonEpisode(EPISODE_COUNT)}.mkv`);
-		const firstId = await insertMovieMediaFile(db.client(), firstVideo, "season-first");
-		const lastId = await insertMovieMediaFile(db.client(), lastVideo, "season-last");
+		const seasonDir = await createSeason();
+		try {
+			const firstVideo = join(seasonDir, `${seasonEpisode(1)}.mkv`);
+			const lastVideo = join(seasonDir, `${seasonEpisode(EPISODE_COUNT)}.mkv`);
+			const firstId = await insertMovieMediaFile(db.client(), firstVideo, "season-first");
+			const lastId = await insertMovieMediaFile(db.client(), lastVideo, "season-last");
 
-		expect(await importSidecarSubtitles(firstId, firstVideo)).toBe(1);
-		expect(await importSidecarSubtitles(lastId, lastVideo)).toBe(1);
+			expect(await importSidecarSubtitles(firstId, firstVideo)).toBe(1);
+			expect(await importSidecarSubtitles(lastId, lastVideo)).toBe(1);
 
-		const firstRows = await db.client().select().from(schema.subtitles).where(eq(schema.subtitles.mediaFileId, firstId));
-		const lastRows = await db.client().select().from(schema.subtitles).where(eq(schema.subtitles.mediaFileId, lastId));
-		expect(firstRows.map((row) => [row.language, row.format, row.type, row.filePath])).toEqual([
-			["en", "srt", "external", join(seasonDir, `${seasonEpisode(1)}.en.srt`)],
-		]);
-		expect(lastRows.map((row) => [row.language, row.format, row.type, row.filePath])).toEqual([
-			["en", "srt", "external", join(seasonDir, `${seasonEpisode(EPISODE_COUNT)}.en.srt`)],
-		]);
+			const firstRows = await db.client().select().from(schema.subtitles).where(eq(schema.subtitles.mediaFileId, firstId));
+			const lastRows = await db.client().select().from(schema.subtitles).where(eq(schema.subtitles.mediaFileId, lastId));
+			expect(firstRows.map((row) => [row.language, row.format, row.type, row.filePath])).toEqual([
+				["en", "srt", "external", join(seasonDir, `${seasonEpisode(1)}.en.srt`)],
+			]);
+			expect(lastRows.map((row) => [row.language, row.format, row.type, row.filePath])).toEqual([
+				["en", "srt", "external", join(seasonDir, `${seasonEpisode(EPISODE_COUNT)}.en.srt`)],
+			]);
+		} finally {
+			await removeTree(seasonDir);
+		}
 	});
 });

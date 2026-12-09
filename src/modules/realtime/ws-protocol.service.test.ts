@@ -11,7 +11,7 @@ interface SocketDouble {
 
 const openSockets: ProtocolSocket[] = [];
 
-function connect(resync?: { since: number; scope?: string }, compact = false, readOnly = false): SocketDouble {
+function connect(resync?: { since: number; scope?: string }, compact = false, readOnly = false, profileId = "profile-1"): SocketDouble {
 	const sent: string[] = [];
 	const closes: Array<{ code: number | undefined; reason: string | undefined }> = [];
 	const socket: ProtocolSocket = {
@@ -35,7 +35,7 @@ function connect(resync?: { since: number; scope?: string }, compact = false, re
 		},
 	};
 	openSockets.push(socket);
-	wsProtocol.onOpen(socket, { userId: "user-1", profileId: "profile-1", sessionId: null, compact, readOnly, ...resync });
+	wsProtocol.onOpen(socket, { userId: "user-1", profileId, sessionId: null, compact, readOnly, ...resync });
 
 	return { socket, sent, closes };
 }
@@ -75,18 +75,21 @@ describe("wsProtocol inbound frame size", () => {
 
 describe("wsProtocol handshake resync", () => {
 	test("replays events from the handshake cursor for the authenticated profile", () => {
-		realtimeService.sendToProfile("profile-1", "notification:created", { id: "handshake-notif" });
+		// The replay buffer is process-wide: a fresh profile keeps an earlier test's events out of this replay.
+		const profileId = `profile-${crypto.randomUUID()}`;
+		realtimeService.sendToProfile(profileId, "notification:created", { id: "handshake-notif" });
 
-		const { sent } = connect({ since: 0, scope: "profile:profile-1" });
+		const { sent } = connect({ since: 0, scope: `profile:${profileId}` }, false, false, profileId);
 		const frames = sent.map((message) => JSON.parse(message));
 		expect(frames.map((frame: { type: string }) => frame.type)).toEqual(["notification:created", "resync.complete"]);
 		expect(frames[0]).toMatchObject({ data: { id: "handshake-notif" } });
 	});
 
 	test("replays in the compact shape when the handshake negotiates it", () => {
-		realtimeService.sendToProfile("profile-1", "notification:created", { id: "compact-handshake" });
+		const profileId = `profile-${crypto.randomUUID()}`;
+		realtimeService.sendToProfile(profileId, "notification:created", { id: "compact-handshake" });
 
-		const { sent } = connect({ since: 0, scope: "profile:profile-1" }, true);
+		const { sent } = connect({ since: 0, scope: `profile:${profileId}` }, true, false, profileId);
 		const frames = sent.map((message) => JSON.parse(message)) as Array<Record<string, unknown>>;
 		const event = frames.at(-2);
 		expect(Object.keys(event ?? {}).toSorted()).toEqual(["data", "seq", "timestamp", "type", "version"]);

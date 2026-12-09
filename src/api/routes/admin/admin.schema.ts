@@ -12,6 +12,6 @@ export const RefreshMetadataSchema = t.Object(
 		),
 	},
 	{
-		description: "Request to manually trigger metadata refresh and download images",
+		description: "Request a metadata refresh and image download",
 	},
 );

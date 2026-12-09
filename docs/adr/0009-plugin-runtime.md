@@ -48,10 +48,10 @@ process, its memory, its globals and its filesystem access.
 | Boot-time version gap                    | `minServerVersion` is checked during package validation (`plugin-package.validator.ts:53-55`) but not rechecked by `PluginLoader.load()`                                | Older servers can load a package validated elsewhere            |
 | UI is same-origin                        | UI contributions are rendered in the host app; CSP only extends content directives (`sdk/plugin/manifest.ts:17-22`)                                                     | No UI trust boundary for plugin-provided content                |
 
-The existing security tests are good at what they cover — package traversal and
-device entries (`tests/security/plugin-archive-hostile.test.ts`), per-plugin
-storage isolation and quotas (`tests/security/plugin-storage-isolation.test.ts`)
-— but they test the host services, not the behaviour of hostile _plugin code_.
+The existing security tests cover package traversal and device entries
+(`tests/security/plugin-archive-hostile.test.ts`) and per-plugin storage
+isolation and quotas (`tests/security/plugin-storage-isolation.test.ts`), but
+they test the host services, not the behaviour of hostile _plugin code_.
 
 ## Options considered
 

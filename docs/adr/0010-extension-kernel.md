@@ -7,11 +7,11 @@
 
 ## Context
 
-Manifest v2 was introduced in 1.4.0 on 2026-11-28. It added `apiVersion`, `isolation`,
+Manifest v2 was introduced in 1.4.0 on 2026-11-28, adding `apiVersion`, `isolation`,
 `permissions`, `hosts`, `quotas`, `checksum`, `signature` and `minServerVersion` to the
 plugin contract (`docs/plugin-platform.md:9-34`, `CHANGELOG.md:1026,1053`). 1.4.0 is still
 unreleased: the SDK publication gate and version alignment are open
-(`docs/release-1.4.0.md:9-53`). There is therefore no installed base of v2 plugins to
+(`docs/release-1.4.0.md:9-53`). So there is no installed base of v2 plugins to
 migrate away from.
 
 The existing extension surface has three buses: events after something happened, hooks
