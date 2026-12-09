@@ -27,6 +27,9 @@ const defaultDependencies: ServiceDependencies = {
 		imageOptimizationService.getOptimizedImage(sourcePath, request, imageId, signal),
 };
 
+/** A missing image is a plain 404 for the client, not a service failure. */
+const IMAGE_MISSING_CODES = ["entity.not_found", "images.not_found"] as const;
+
 export class ImagesService {
 	readonly serviceName = "ImagesService";
 	readonly logger = createLogger("ImagesService");
@@ -40,35 +43,45 @@ export class ImagesService {
 	async getById(
 		imageId: string,
 	): Promise<{ file: ReturnType<typeof bunFile>; localPath: string; contentType: string; width: number | null; height: number | null }> {
-		return await runSafely(this, "getById", async () => {
-			const image = await this.dependencies.findForFileRead(imageId);
-			assertFound(image, "Image", imageId);
-			const file = bunFile(image.localPath);
-			if (!(await this.dependencies.fileExists(image.localPath)))
-				throw new DomainError("not_found", `Image file not found: ${imageId}`, { code: "images.not_found" });
+		return await runSafely(
+			this,
+			"getById",
+			async () => {
+				const image = await this.dependencies.findForFileRead(imageId);
+				assertFound(image, "Image", imageId);
+				const file = bunFile(image.localPath);
+				if (!(await this.dependencies.fileExists(image.localPath)))
+					throw new DomainError("not_found", `Image file not found: ${imageId}`, { code: "images.not_found" });
 
-			return { file, localPath: image.localPath, contentType: image.contentType, width: image.width, height: image.height };
-		});
+				return { file, localPath: image.localPath, contentType: image.contentType, width: image.width, height: image.height };
+			},
+			{ expectedErrorCodes: IMAGE_MISSING_CODES },
+		);
 	}
 
 	async getOptimizedById(imageId: string, request: ImageQuery, signal?: AbortSignal) {
-		return await runSafely(this, "getOptimizedById", async () => {
-			const image = await this.getById(imageId);
-			const noQuery = request.width === undefined && request.height === undefined && request.quality === undefined;
-			if (noQuery || isUnchangedWebpWidth(image, request)) {
-				return { file: image.file, contentType: image.contentType, options: null };
-			}
+		return await runSafely(
+			this,
+			"getOptimizedById",
+			async () => {
+				const image = await this.getById(imageId);
+				const noQuery = request.width === undefined && request.height === undefined && request.quality === undefined;
+				if (noQuery || isUnchangedWebpWidth(image, request)) {
+					return { file: image.file, contentType: image.contentType, options: null };
+				}
 
-			const optimized = await this.dependencies.getOptimizedImage(image.localPath, request, imageId, signal);
+				const optimized = await this.dependencies.getOptimizedImage(image.localPath, request, imageId, signal);
 
-			return {
-				file: optimized.file,
-				contentType: optimized.contentType,
-				options: optimized.options,
-				etag: optimized.etag,
-				lastModifiedMs: optimized.lastModifiedMs,
-			};
-		});
+				return {
+					file: optimized.file,
+					contentType: optimized.contentType,
+					options: optimized.options,
+					etag: optimized.etag,
+					lastModifiedMs: optimized.lastModifiedMs,
+				};
+			},
+			{ expectedErrorCodes: IMAGE_MISSING_CODES },
+		);
 	}
 
 	async delete(imageId: string): Promise<{ success: boolean }> {

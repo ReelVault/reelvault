@@ -103,3 +103,40 @@ describe("runSafely", () => {
 		expect((error as DomainError).cause).toBe(rawError);
 	});
 });
+
+describe("runSafely logging of refused requests", () => {
+	test("a client error logs at debug without being declared, an internal error still logs at error", async () => {
+		const logger = createLogger("TestService");
+		const errorStub = stubMethod(logger, "error", () => undefined);
+		const debugStub = stubMethod(logger, "debug", () => undefined);
+		const context = { serviceName: "TestService", logger };
+
+		try {
+			await expect(
+				runSafely(context, "getTitle", () => {
+					throw new DomainError("not_found", "Metadata not found: m1");
+				}),
+			).rejects.toMatchObject({ category: "not_found" });
+			expect(errorStub.calls).toHaveLength(0);
+			expect(debugStub.calls).toHaveLength(1);
+
+			await expect(
+				runSafely(context, "saveTitle", () => {
+					throw new DomainError("conflict", "Title already exists");
+				}),
+			).rejects.toMatchObject({ category: "conflict" });
+			expect(errorStub.calls).toHaveLength(0);
+			expect(debugStub.calls).toHaveLength(2);
+
+			await expect(
+				runSafely(context, "readTitle", () => {
+					throw new DomainError("internal", "Disk read failed");
+				}),
+			).rejects.toMatchObject({ category: "internal" });
+			expect(errorStub.calls).toHaveLength(1);
+		} finally {
+			debugStub.restore();
+			errorStub.restore();
+		}
+	});
+});

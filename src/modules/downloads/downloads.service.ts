@@ -271,15 +271,20 @@ class DownloadsService {
 		// Checked before runSafely: a plan asked for while downloads are off is a normal refusal, not a service error to log.
 		assertDownloadsAvailable(profileId);
 
-		return await runSafely(this, "smartDownloadPlan", async () => {
-			const plan = await planSmartDownloadsForProfile(profileId, body);
-			if (plan.queue.length > 0) {
-				const paths = await mediaRepository.findPathsByIds(plan.queue.map((item) => item.mediaFileId));
-				await assertDownloadsEnabledForPaths(plan.queue.map((item) => paths.get(item.mediaFileId)?.filePath ?? ""));
-			}
+		return await runSafely(
+			this,
+			"smartDownloadPlan",
+			async () => {
+				const plan = await planSmartDownloadsForProfile(profileId, body);
+				if (plan.queue.length > 0) {
+					const paths = await mediaRepository.findPathsByIds(plan.queue.map((item) => item.mediaFileId));
+					await assertDownloadsEnabledForPaths(plan.queue.map((item) => paths.get(item.mediaFileId)?.filePath ?? ""));
+				}
 
-			return plan;
-		});
+				return plan;
+			},
+			{ expectedErrorCodes: ["downloads.disabled"] },
+		);
 	}
 
 	/** Plans the queue and enqueues it through the normal download runner. */

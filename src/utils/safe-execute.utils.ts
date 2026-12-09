@@ -1,6 +1,6 @@
 import type { Logger } from "@reelvault/sdk";
 import { CancellationError } from "@/utils/cancellation.utils";
-import { DomainError } from "./domain.errors";
+import { DomainError, type DomainErrorCategory } from "./domain.errors";
 import { roundTo } from "./math.utils";
 
 type ErrorFactory = Error | ((cause?: unknown) => Error);
@@ -15,7 +15,8 @@ interface SafeExecuteOptions {
 	/**
 	 * DomainError codes that are normal flow for the caller (a client asking for
 	 * an artifact removed by a regeneration). They still propagate, but log at
-	 * debug instead of error, so a 404 does not look like a service failure.
+	 * debug instead of error, so a failure that is not a 404 can be declared
+	 * normal too. A DomainError that answers a 4xx is always logged at debug.
 	 */
 	expectedErrorCodes?: readonly string[] | undefined;
 }
@@ -30,9 +31,25 @@ function elapsedMs(startTime: number): number {
 	return roundTo(performance.now() - startTime, 2);
 }
 
-/** A DomainError the caller declared as normal flow (a 404 for a removed artifact, …). */
+/** Categories that answer a 4xx: the caller sent something refusable, which is not a service failure. */
+const CLIENT_ERROR_CATEGORIES: ReadonlySet<DomainErrorCategory> = new Set([
+	"validation",
+	"unauthorized",
+	"forbidden",
+	"not_found",
+	"conflict",
+	"payload_too_large",
+	"too_many_requests",
+]);
+
+/**
+ * A DomainError that is normal flow: a refusal of the caller's request (the
+ * request log already records its 4xx) or a code the caller declared expected.
+ */
 function isExpectedFailure(error: unknown, expectedCodes: readonly string[] | undefined): error is DomainError {
-	return error instanceof DomainError && expectedCodes?.includes(error.code) === true;
+	if (!(error instanceof DomainError)) return false;
+
+	return CLIENT_ERROR_CATEGORIES.has(error.category) || expectedCodes?.includes(error.code) === true;
 }
 
 /**

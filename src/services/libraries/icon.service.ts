@@ -108,21 +108,26 @@ export async function removeLibraryIcon(libraryId: string, context?: AdminAuditC
 
 /** The stored icon file of a library, with its content type. 404 when the library has no uploaded icon. */
 export async function getLibraryIcon(libraryId: string) {
-	return await runSafely(librariesLog, "getLibraryIcon", async () => {
-		const library = await librariesRepository.findByIdForRead(libraryId, { fields: "id,icon" });
-		assertFound(library, "Library", libraryId);
+	return await runSafely(
+		librariesLog,
+		"getLibraryIcon",
+		async () => {
+			const library = await librariesRepository.findByIdForRead(libraryId, { fields: "id,icon" });
+			assertFound(library, "Library", libraryId);
 
-		if (isUploadedIcon(library.icon)) {
-			for (const extension of LIBRARY_ICON_EXTENSIONS) {
-				const path = libraryIconPath(libraryId, extension);
-				if (await fileExists(path)) {
-					const format = libraryIconFormat(extension);
+			if (isUploadedIcon(library.icon)) {
+				for (const extension of LIBRARY_ICON_EXTENSIONS) {
+					const path = libraryIconPath(libraryId, extension);
+					if (await fileExists(path)) {
+						const format = libraryIconFormat(extension);
 
-					return { file: getBunFile(path), contentType: format.contentType };
+						return { file: getBunFile(path), contentType: format.contentType };
+					}
 				}
 			}
-		}
 
-		throw new DomainError("not_found", `Library '${libraryId}' has no uploaded icon`, { code: "library.icon_not_found" });
-	});
+			throw new DomainError("not_found", `Library '${libraryId}' has no uploaded icon`, { code: "library.icon_not_found" });
+		},
+		{ expectedErrorCodes: ["library.icon_not_found"] },
+	);
 }

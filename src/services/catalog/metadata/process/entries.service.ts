@@ -181,7 +181,10 @@ async function resolveEpisodeInfo(
 
 	// A season payload can list the episode without its overview; the single-episode
 	// endpoint carries it. Responses are cached per episode, so this costs one call at most.
-	if (parsed.episode !== undefined && !episodeInfo?.overview) {
+	// A synthesized season means the provider has no such season (e.g. TMDB specials as season 0),
+	// so every episode lookup would 404 again; skip it instead of logging one failure per file.
+	const seasonIsFallback = seasonInfo.externalId === fallbackSeasonExternalId(metadata.externalId, seasonInfo.seasonNumber);
+	if (parsed.episode !== undefined && !episodeInfo?.overview && !seasonIsFallback) {
 		const fetchedEpisode = (
 			await providerService.fetchEpisodeFromLinks(providerLinks, Number(seasonInfo.seasonNumber), parsed.episode, language)
 		)[0]?.metadata;
