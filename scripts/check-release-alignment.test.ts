@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { checkServerAlignment, contractForRelease } from "./check-release-alignment";
+import { checkServerAlignment, contractForRelease, isSdkPinAligned } from "./check-release-alignment";
 
 const SCRIPT = resolve(import.meta.dir, "check-release-alignment.ts");
 
@@ -56,11 +56,37 @@ describe("contractForRelease", () => {
 	});
 });
 
+describe("isSdkPinAligned", () => {
+	test("accepts any patch on the contract's minor line", () => {
+		expect(isSdkPinAligned("^1.6.0", "1.6.0")).toBe(true);
+		expect(isSdkPinAligned("^1.6.1", "1.6.0")).toBe(true);
+		expect(isSdkPinAligned("^1.6.42", "1.6.0")).toBe(true);
+		expect(isSdkPinAligned("^1.5.9", "1.5.0")).toBe(true);
+	});
+
+	test("refuses pins on another line and pins without a caret", () => {
+		expect(isSdkPinAligned("^1.5.9", "1.6.0")).toBe(false);
+		expect(isSdkPinAligned("^1.7.0", "1.6.0")).toBe(false);
+		expect(isSdkPinAligned("^2.6.0", "1.6.0")).toBe(false);
+		expect(isSdkPinAligned("1.6.1", "1.6.0")).toBe(false);
+		expect(isSdkPinAligned("~1.6.1", "1.6.0")).toBe(false);
+		expect(isSdkPinAligned("^1.6", "1.6.0")).toBe(false);
+		expect(isSdkPinAligned("^1.6.1-beta.1", "1.6.0")).toBe(false);
+		expect(isSdkPinAligned(undefined, "1.6.0")).toBe(false);
+	});
+});
+
 describe("checkServerAlignment", () => {
 	test("passes when package.json, the contract and the SDK pin all agree with the release", async () => {
 		const root = await fixture({ version: "1.5.1", sdk: "^1.5.0" });
 
 		expect(await checkServerAlignment(root, "1.5.1")).toEqual([]);
+	});
+
+	test("passes when the SDK pin is a later patch on the release line", async () => {
+		const root = await fixture({ version: "1.6.0", sdk: "^1.6.1" });
+
+		expect(await checkServerAlignment(root, "1.6.0")).toEqual([]);
 	});
 
 	test("fails when the API contract constant does not follow the release line", async () => {
@@ -85,9 +111,11 @@ describe("checkServerAlignment", () => {
 
 	test("fails when the SDK is pinned to another line or to an exact version", async () => {
 		const otherLine = await fixture({ version: "1.5.1", sdk: "^1.4.0" });
+		const nextLine = await fixture({ version: "1.5.1", sdk: "^1.6.0" });
 		const exact = await fixture({ version: "1.5.1", sdk: "1.5.0" });
 
 		expect((await checkServerAlignment(otherLine, "1.5.1")).map((problem) => problem.check)).toEqual(["sdk pin"]);
+		expect((await checkServerAlignment(nextLine, "1.5.1")).map((problem) => problem.check)).toEqual(["sdk pin"]);
 		expect((await checkServerAlignment(exact, "1.5.1")).map((problem) => problem.check)).toEqual(["sdk pin"]);
 	});
 

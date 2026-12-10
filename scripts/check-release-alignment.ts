@@ -7,7 +7,7 @@
  * For a release X.Y.Z the rules are:
  * - package.json `version` is X.Y.Z;
  * - `API_CONTRACT_VERSION` (src/config/version.constants.ts) is X.Y.0;
- * - the `@reelvault/sdk` dependency is `^X.Y.0`.
+ * - the `@reelvault/sdk` dependency is `^X.Y.<patch>`, any patch of the release's minor line, so an SDK patch fix (1.6.1 for server 1.6.0) does not block the release.
  *
  * Usage: bun scripts/check-release-alignment.ts <X.Y.Z> [--root <dir>]
  */
@@ -16,6 +16,7 @@ import { pathToFileURL } from "node:url";
 
 const SDK_PACKAGE = "@reelvault/sdk";
 const RELEASE_PATTERN = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$/;
+const SDK_PIN_PATTERN = /^\^(\d+)\.(\d+)\.(\d+)$/;
 const LEADING_V_PATTERN = /^v/;
 
 export interface AlignmentProblem {
@@ -36,6 +37,20 @@ export function contractForRelease(release: string): string | null {
 	if (major === undefined || minor === undefined) return null;
 
 	return `${major}.${minor}.0`;
+}
+
+/**
+ * True for a caret pin on the contract's minor line (`^1.6.<patch>` for contract `1.6.0`): the patch part may
+ * differ from the release's, so an SDK patch released after the server's own patch of the line still aligns.
+ */
+export function isSdkPinAligned(sdk: unknown, contract: string): boolean {
+	if (typeof sdk !== "string") return false;
+
+	const pin = SDK_PIN_PATTERN.exec(sdk);
+	const [contractMajor, contractMinor] = contract.split(".");
+	if (pin?.[1] === undefined || pin[2] === undefined) return false;
+
+	return pin[1] === contractMajor && pin[2] === contractMinor;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -69,7 +84,6 @@ export async function checkServerAlignment(root: string, release: string): Promi
 	if (contract === null) return [{ check: "release", message: `"${release}" is not a release version (X.Y.Z)` }];
 
 	const problems: AlignmentProblem[] = [];
-	const expectedSdk = `^${contract}`;
 
 	try {
 		const manifest = await readManifest(root);
@@ -81,10 +95,11 @@ export async function checkServerAlignment(root: string, release: string): Promi
 		}
 
 		const sdk = manifest.dependencies?.[SDK_PACKAGE];
-		if (sdk !== expectedSdk) {
+		if (!isSdkPinAligned(sdk, contract)) {
+			const [major = "0", minor = "0"] = contract.split(".");
 			problems.push({
 				check: "sdk pin",
-				message: `${SDK_PACKAGE} is ${describeValue(sdk)} in package.json, release ${release} needs ${expectedSdk}`,
+				message: `${SDK_PACKAGE} is ${describeValue(sdk)} in package.json, release ${release} needs ^${major}.${minor}.x`,
 			});
 		}
 	} catch (error) {
@@ -156,7 +171,8 @@ async function main(): Promise<0 | 1 | 2> {
 		return 1;
 	}
 
-	console.log(`release alignment OK: ${parsed.release} -> API contract ${contract}, ${SDK_PACKAGE} ^${contract}`);
+	const [major = "0", minor = "0"] = contract.split(".");
+	console.log(`release alignment OK: ${parsed.release} -> API contract ${contract}, ${SDK_PACKAGE} ^${major}.${minor}.x`);
 	return 0;
 }
 
