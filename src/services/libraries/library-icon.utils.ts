@@ -1,6 +1,6 @@
 import { join } from "node:path";
-import { XMLParser } from "fast-xml-parser";
-import { SyntaxValidator } from "fast-xml-validator";
+import type { XMLParser } from "fast-xml-parser";
+import type { SyntaxValidator } from "fast-xml-validator";
 import { serverConfig } from "@/config/server/server.config";
 import { detectImageFormat } from "@/modules/images/image-format.utils";
 import { KIB } from "@/utils/bytes.utils";
@@ -40,6 +40,26 @@ const UNSAFE_SVG_PATTERNS: readonly RegExp[] = [/<script/i, /\son[a-z]+\s*=/i, /
 /** DTD and entity declarations enable entity expansion and external entity reads. */
 const DTD_OR_ENTITY_PATTERN = /<!DOCTYPE|<!ENTITY/i;
 
+interface LibraryIconXmlTools {
+	readonly parser: XMLParser;
+	readonly validator: typeof SyntaxValidator;
+}
+
+// Loaded on the first SVG icon and shared after that, so boot does not pay for the XML packages.
+let libraryIconXmlTools: Promise<LibraryIconXmlTools> | undefined;
+
+function loadLibraryIconXmlTools(): Promise<LibraryIconXmlTools> {
+	libraryIconXmlTools ??= createLibraryIconXmlTools();
+
+	return libraryIconXmlTools;
+}
+
+async function createLibraryIconXmlTools(): Promise<LibraryIconXmlTools> {
+	const [parserModule, validatorModule] = await Promise.all([import("fast-xml-parser"), import("fast-xml-validator")]);
+
+	return { parser: new parserModule.XMLParser(), validator: validatorModule.SyntaxValidator };
+}
+
 /** Whether a stored `icon` value names an uploaded file. */
 export function isUploadedIcon(icon: string | null | undefined): boolean {
 	return icon?.startsWith("upload:") === true;
@@ -53,7 +73,7 @@ function unsupportedIcon(cause?: unknown): DomainError {
  * Identifies an uploaded icon by its leading bytes (PNG, WebP, JPEG) or by a
  * well-formed SVG root. The declared content type is never consulted.
  */
-export function describeLibraryIcon(source: Buffer): LibraryIconFormat {
+export async function describeLibraryIcon(source: Buffer): Promise<LibraryIconFormat> {
 	if (source.byteLength > LIBRARY_ICON_MAX_BYTES) {
 		throw new DomainError("validation", `Library icon exceeds the ${LIBRARY_ICON_MAX_BYTES / KIB} KB limit`, {
 			code: "library.icon_too_large",
@@ -66,12 +86,12 @@ export function describeLibraryIcon(source: Buffer): LibraryIconFormat {
 	// A known raster format outside the allowlist (GIF, AVIF) is refused without trying the SVG parser.
 	if (raster !== undefined) throw unsupportedIcon();
 
-	assertSafeSvg(source);
+	await assertSafeSvg(source);
 
 	return FORMATS.svg;
 }
 
-function assertSafeSvg(source: Buffer): void {
+async function assertSafeSvg(source: Buffer): Promise<void> {
 	let text: string;
 	try {
 		text = new TextDecoder("utf-8", { fatal: true }).decode(source);
@@ -82,13 +102,14 @@ function assertSafeSvg(source: Buffer): void {
 	if (DTD_OR_ENTITY_PATTERN.test(text)) {
 		throw new DomainError("validation", "Library icon SVG must not declare a DOCTYPE or entities", { code: "library.icon_svg_unsafe" });
 	}
+	const { parser, validator } = await loadLibraryIconXmlTools();
 	try {
-		new SyntaxValidator().validate(text);
+		new validator().validate(text);
 	} catch (error) {
 		throw unsupportedIcon(error);
 	}
 
-	const parsed: unknown = new XMLParser().parse(text);
+	const parsed: unknown = parser.parse(text);
 	const roots = isRecord(parsed) ? Object.keys(parsed).filter((key) => !key.startsWith("?")) : [];
 	if (roots.length !== 1 || roots[0] !== "svg") throw unsupportedIcon();
 

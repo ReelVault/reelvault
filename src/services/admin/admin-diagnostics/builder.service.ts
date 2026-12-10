@@ -1,4 +1,3 @@
-import { zipSync } from "fflate";
 import { archiveTimestamp, toOwnedBytes } from "@/services/admin/admin-files.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { isRecord } from "@/utils/type.utils";
@@ -78,7 +77,7 @@ function buildManifest(input: DiagnosticsInput, files: BundleFile[], logLines: n
 }
 
 /** Serializes and zips the gathered data into a bounded, redacted support bundle. */
-export function buildDiagnosticsBundle(input: DiagnosticsInput): DiagnosticsBundle {
+export async function buildDiagnosticsBundle(input: DiagnosticsInput): Promise<DiagnosticsBundle> {
 	const addJson = (files: BundleFile[], name: string, value: unknown): void => {
 		files.push({ name, bytes: encode(JSON.stringify(redactValue(value), null, 2)) });
 	};
@@ -109,6 +108,7 @@ export function buildDiagnosticsBundle(input: DiagnosticsInput): DiagnosticsBund
 
 	const entries: Record<string, Uint8Array> = {};
 	for (const file of files) entries[file.name] = file.bytes;
+	const { zipSync } = await import("fflate");
 	// blocks: ok — the bundle is capped at 2 MiB uncompressed (DIAGNOSTICS_MAX_UNCOMPRESSED_BYTES) before zipping
 	const data = toOwnedBytes(zipSync(entries, { level: 3 }));
 	if (data.byteLength > DIAGNOSTICS_MAX_ZIP_BYTES) {

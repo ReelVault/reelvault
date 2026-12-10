@@ -1,4 +1,4 @@
-import openapi, { type ElysiaOpenAPIConfig } from "@elysiajs/openapi";
+import type { ElysiaOpenAPIConfig } from "@elysiajs/openapi";
 import Elysia from "elysia";
 import { buildJsonResponse } from "@/api/utils/etag.utils";
 import { serverConfig } from "@/config/server/server.config";
@@ -77,6 +77,7 @@ export const openApiDocumentation = {
 export const openapiMiddleware = new Elysia({ name: "OpenAPI" });
 
 if (serverConfig.api.openapi.enabled) {
+	const { default: openapi } = await import("@elysiajs/openapi");
 	const specPath = `${serverConfig.api.openapi.path}/json`;
 	let serializedSpec: SerializedSpec | undefined;
 

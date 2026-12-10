@@ -2,7 +2,13 @@
 	"$schema": "https://unpkg.com/knip@latest/schema.json",
 	"workspaces": {
 		".": {
-			"entry": ["tests/**/*.test.ts", "scripts/**/*.script.ts", "scripts/benchmarks/*.bench.ts"],
+			"entry": [
+				"tests/**/*.test.ts",
+				"src/**/*.test.ts",
+				"scripts/**/*.test.ts",
+				"scripts/**/*.script.ts",
+				"scripts/benchmarks/*.bench.ts"
+			],
 			"project": ["src/**/*.ts", "scripts/**/*.ts", "tests/**/*.ts"]
 		},
 		"packages/benchkit": {

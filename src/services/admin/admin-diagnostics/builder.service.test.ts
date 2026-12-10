@@ -41,8 +41,8 @@ function input(overrides: Partial<DiagnosticsInput> = {}): DiagnosticsInput {
 	};
 }
 
-test("bundle carries the manifest, README and every diagnostics section", () => {
-	const entries = unzipSync(buildDiagnosticsBundle(input()).data);
+test("bundle carries the manifest, README and every diagnostics section", async () => {
+	const entries = unzipSync((await buildDiagnosticsBundle(input())).data);
 
 	expect(Object.keys(entries).toSorted()).toEqual([
 		"README.txt",
@@ -61,8 +61,8 @@ test("bundle carries the manifest, README and every diagnostics section", () => 
 	});
 });
 
-test("every entry has secrets, tokens, cookies and home paths replaced", () => {
-	const entries = unzipSync(buildDiagnosticsBundle(input()).data);
+test("every entry has secrets, tokens, cookies and home paths replaced", async () => {
+	const entries = unzipSync((await buildDiagnosticsBundle(input())).data);
 	const text = Object.values(entries)
 		.map((bytes) => decoder.decode(bytes))
 		.join("\n");
@@ -76,8 +76,8 @@ test("every entry has secrets, tokens, cookies and home paths replaced", () => {
 	expect(text).toContain("renderD128");
 });
 
-test("the storage-health section keeps failure counts but drops full home paths", () => {
-	const entries = unzipSync(buildDiagnosticsBundle(input({ system: { storageHealth: STORAGE_HEALTH } })).data);
+test("the storage-health section keeps failure counts but drops full home paths", async () => {
+	const entries = unzipSync((await buildDiagnosticsBundle(input({ system: { storageHealth: STORAGE_HEALTH } }))).data);
 	const section = readEntry(entries, "storage-health.json");
 	const system = readEntry(entries, "system.json");
 
@@ -90,9 +90,9 @@ test("the storage-health section keeps failure counts but drops full home paths"
 	expect(system).not.toContain("/home/alice");
 });
 
-test("an oversized tail is capped and the archive stays under one megabyte", () => {
+test("an oversized tail is capped and the archive stays under one megabyte", async () => {
 	const lines = Array.from({ length: DIAGNOSTICS_LOG_LINES + 500 }, () => "x".repeat(20_000));
-	const bundle = buildDiagnosticsBundle(input({ logLines: lines }));
+	const bundle = await buildDiagnosticsBundle(input({ logLines: lines }));
 	const entries = unzipSync(bundle.data);
 
 	expect(JSON.parse(readEntry(entries, "manifest.json")).counts.logLines).toBe(DIAGNOSTICS_LOG_LINES);

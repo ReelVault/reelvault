@@ -10,7 +10,7 @@ export async function getDiagnosticsBundle(signal?: AbortSignal): Promise<Diagno
 	try {
 		const input = await collectDiagnosticsData(signal);
 
-		return buildDiagnosticsBundle(input);
+		return await buildDiagnosticsBundle(input);
 	} catch (error) {
 		if (error instanceof DomainError && error.code === DIAGNOSTICS_BUILD_FAILED_CODE) throw error;
 

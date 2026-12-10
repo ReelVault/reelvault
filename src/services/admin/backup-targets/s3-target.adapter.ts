@@ -1,5 +1,4 @@
 import { createHash, createHmac } from "node:crypto";
-import { XMLParser } from "fast-xml-parser";
 import { hashBackupFile } from "@/services/admin/backup-file-hash.utils";
 import { backupManifestPath } from "@/services/admin/backup-manifest.utils";
 import { constantTimeEquals } from "@/utils/crypto.utils";
@@ -17,6 +16,15 @@ const MILLIS_SUFFIX_REGEX = /\.\d{3}Z$/;
 const TRAILING_SLASH_REGEX = /\/$/;
 const WHITESPACE_REGEX = /\s+/g;
 const ENCODED_SPECIALS_REGEX = /[!'()*]/g;
+
+// Loaded on the first S3 listing and shared after that, so boot does not pay for the XML package.
+let xmlParserModule: Promise<typeof import("fast-xml-parser")> | undefined;
+
+function loadXmlParser(): Promise<typeof import("fast-xml-parser")> {
+	xmlParserModule ??= import("fast-xml-parser");
+
+	return xmlParserModule;
+}
 
 function sha256Hex(data: string | Uint8Array): string {
 	return createHash("sha256").update(data).digest("hex");
@@ -241,12 +249,15 @@ async function getObjectText(target: S3BackupTarget, url: URL, signal: AbortSign
 
 async function listObjects(target: S3BackupTarget, signal: AbortSignal): Promise<string[]> {
 	const query = new URLSearchParams({ "list-type": "2", prefix: target.prefix, "max-keys": String(LIST_MAX_KEYS) });
-	const response = await signedRequest(target, {
-		method: "GET",
-		url: objectUrl(target, "", query),
-		signal,
-		failureCode: "backup.target_unreachable",
-	});
+	const [{ XMLParser }, response] = await Promise.all([
+		loadXmlParser(),
+		signedRequest(target, {
+			method: "GET",
+			url: objectUrl(target, "", query),
+			signal,
+			failureCode: "backup.target_unreachable",
+		}),
+	]);
 	const parsed: unknown = new XMLParser({ ignoreAttributes: false, parseTagValue: false, parseAttributeValue: false }).parse(
 		await response.text(),
 	);

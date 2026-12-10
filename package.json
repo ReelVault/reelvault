@@ -16,7 +16,7 @@
 		"start": "bun src/index.ts",
 		"format": "biome check --write",
 		"lint": "bun scripts/lint/lint.script.ts",
-		"test": "bun test --parallel --timeout=15000",
+		"test": "bun scripts/test-memory-guard.script.ts --parallel --timeout=15000",
 		"coverage": "bun scripts/coverage-check.script.ts",
 		"mutation": "bun scripts/mutation-test.script.ts",
 		"benchmark": "bun scripts/benchmark.script.ts",
@@ -64,6 +64,6 @@
 		"oxlint": "^1.97.0",
 		"oxlint-tsgolint": "^7.0.2009",
 		"pino-pretty": "^13.2.0",
-		"typescript": "^7.0.2"
+		"typescript": "7.1.1-rc"
 	}
 }

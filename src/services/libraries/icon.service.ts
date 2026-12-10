@@ -37,7 +37,7 @@ export async function uploadLibraryIcon(libraryId: string, file: File, context?:
 		assertFound(before, "Library", libraryId);
 
 		const source = Buffer.from(await file.arrayBuffer());
-		const format = describeLibraryIcon(source);
+		const format = await describeLibraryIcon(source);
 		const path = libraryIconPath(libraryId, format.extension);
 
 		// awaits: sequential — the icon directory exists before the file is written into it
