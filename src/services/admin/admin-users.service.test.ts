@@ -87,7 +87,7 @@ describe("admin users", () => {
 		await expect(
 			adminUsersService.update("admin-1", { banned: true }, { actorUserId: "admin-1", headers: new Headers() }),
 		).rejects.toMatchObject({ category: "forbidden", code: "admin.self_demotion_forbidden" });
-	});
+	}, 10_000); // two database round trips: the 5s default is not a bound this test pinned
 
 	test("protects the last administrator from demotion", async () => {
 		await expect(

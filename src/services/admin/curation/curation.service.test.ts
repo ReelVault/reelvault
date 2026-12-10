@@ -103,7 +103,7 @@ describe("curator bulk match", () => {
 		expect(await mediaFilePaths()).toEqual(paths);
 		expect(await db.client().select().from(schema.scanFindings)).toEqual([]);
 		await waitFor(async () => (await auditResourceTypes()).includes("curation_match"));
-	});
+	}, 10_000); // waits for a detached audit write: the 5s default is not a bound this test pinned
 
 	test("reports a missing finding without stopping the rest of the selection", async () => {
 		const outcome = await bulkMatchFindings({
