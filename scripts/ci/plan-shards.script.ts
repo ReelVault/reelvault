@@ -17,19 +17,21 @@ export interface TimingsFile {
 /** The files of one shard, longest first onto the lightest shard, ties broken by path. */
 export function planShard(timings: TimingsFile, shard: number, shards: number): string[] {
 	if (shard < 1 || shard > shards) throw new Error(`shard ${shard} is outside 1..${shards}`);
-	const loads = Array.from({ length: shards }, () => 0);
-	const assigned: string[][] = Array.from({ length: shards }, () => []);
+	const plan = Array.from({ length: shards }, () => ({ load: 0, files: [] as string[] }));
 	const entries = Object.entries(timings.files).toSorted(([pathA, a], [pathB, b]) => b - a || pathA.localeCompare(pathB));
 	for (const [file, duration] of entries) {
-		let lightest = 0;
-		for (let index = 1; index < shards; index++) {
-			if (loads[index] < loads[lightest]) lightest = index;
+		let lightest: { load: number; files: string[] } | undefined;
+		for (const candidate of plan) {
+			if (!lightest || candidate.load < lightest.load) lightest = candidate;
 		}
-		loads[lightest] += duration;
-		assigned[lightest].push(file);
+		if (!lightest) throw new Error("no shard to plan onto");
+		lightest.load += duration;
+		lightest.files.push(file);
 	}
+	const shardPlan = plan[shard - 1];
+	if (!shardPlan) throw new Error(`shard ${shard} is outside 1..${shards}`);
 
-	return assigned[shard - 1];
+	return shardPlan.files;
 }
 
 /** The heaviest shard's total time: the wall floor of the whole plan. */
