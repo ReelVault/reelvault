@@ -180,11 +180,6 @@ jobs:
           echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "Selecting tests from the diff against ${base}." >> "$GITHUB_STEP_SUMMARY"
 
-      # The committed record is kept before the cache can overwrite it: the cache may
-      # predate the current test files, and the plan takes the heavier of the two.
-      - name: Keep the committed timings
-        run: if [ -f test-timings.json ]; then cp test-timings.json baseline-timings.json; fi
-
       # PRs restore the latest timings main saved; main restores its own previous run and
       # rewrites them below.
       - name: Restore test timings
@@ -202,9 +197,6 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          if [ -f baseline-timings.json ]; then
-            bun scripts/ci/test-timings.script.ts heaviest test-timings.json baseline-timings.json
-          fi
           if [ -f test-timings.json ]; then
             bun scripts/ci/test-timings.script.ts seed test-timings.json
             cp test-timings.json shard-timings.json
@@ -222,12 +214,15 @@ jobs:
           # record bun put 15 to 94 files on a shard where the greedy fill puts 50-52.
           bun scripts/ci/plan-shards.script.ts shard-timings.json "$SHARD" "$SHARDS" shard-files.txt
           mapfile -t files < shard-files.txt
+          # A fresh file: bun writes back everything it read, and a record echoed by every
+          # shard can only grow (the max of a stale value and a new one). Measured only.
+          rm -f shard-measured.json
           if [ "${#files[@]}" -eq 0 ]; then
             echo "Nothing assigned to this shard."
             exit 0
           fi
           start=$(date +%s)
-          bun test --parallel --timings=shard-timings.json --update-timings "${selected[@]}" "${coverage[@]}" -- "${files[@]}"
+          bun test --parallel --timings=shard-measured.json --update-timings "${selected[@]}" "${coverage[@]}" -- "${files[@]}"
           elapsed=$(( $(date +%s) - start ))
           if [ "$elapsed" -gt 30 ]; then
             echo "::error::This test shard took ${elapsed}s, over the 30s budget. Split the slowest file or buy cores."
@@ -246,7 +241,7 @@ jobs:
           if-no-files-found: warn
           path: |
             coverage/shard-${{ matrix.shard }}/lcov.info
-            shard-timings.json
+            shard-measured.json
           retention-days: 1
 
   # Folds the shard timings into the file PRs restore and checks the merged coverage
@@ -293,7 +288,7 @@ jobs:
           PARTIAL: ${{ github.event_name == 'pull_request' && '--partial' || '' }}
         run: |
           set -euo pipefail
-          bun scripts/ci/test-timings.script.ts merge test-timings.json shards/*/shard-timings.json --join
+          bun scripts/ci/test-timings.script.ts merge test-timings.json shards/*/shard-measured.json
           bun scripts/ci/test-timings.script.ts verify test-timings.json $PARTIAL
 
       - name: Check the merged coverage floor

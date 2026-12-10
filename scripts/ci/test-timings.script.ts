@@ -4,8 +4,6 @@
  *
  * - `merge <out.json> <shard.json...>`: each shard writes only the files it ran, so the union is
  *   the next run's balance input.
- * - `heaviest <target.json> <other.json...>`: keeps the larger weight per file, so a stale cache
- *   can never make the plan underestimate a file.
  * - `seed <timings.json>`: gives every test file without a recorded time the heaviest recorded one,
  *   so the plan spreads a new file instead of piling it onto one shard.
  * - `verify <timings.json> [--partial]`: proves the shards together ran every test file, and
@@ -62,20 +60,12 @@ export interface MergedTimings {
 /**
  * The weights move halfway toward the new measurement, so one noisy run cannot swing the plan.
  * A file no shard measured is dropped: the record describes the suite as it is now.
- *
- * `join` is for shards whose plan is disjoint by construction (plan-shards.script.ts): bun writes
- * each shard's file with the whole record it read, so the same file appears in every shard's file.
- * Taking the largest value is exact there, and the union check still proves the coverage.
  */
-export function mergeTimings(inputs: readonly TimingsFile[], previous?: TimingsFile, joinOverlap = false): MergedTimings {
+export function mergeTimings(inputs: readonly TimingsFile[], previous?: TimingsFile): MergedTimings {
 	const files: Record<string, number> = {};
 	const duplicates: string[] = [];
 	for (const input of inputs) {
 		for (const [file, duration] of Object.entries(input.files)) {
-			if (joinOverlap && file in files) {
-				files[file] = Math.max(files[file] ?? 0, duration);
-				continue;
-			}
 			if (file in files) duplicates.push(file);
 			const before = previous?.files[file];
 			files[file] = before === undefined ? duration : Math.round((before + duration) / 2);
@@ -83,22 +73,6 @@ export function mergeTimings(inputs: readonly TimingsFile[], previous?: TimingsF
 	}
 
 	return { timings: { version: 1, files }, duplicates };
-}
-
-/**
- * The heavier weight of two records, per file. The committed record and the cache
- * can disagree (the cache may predate a change); the plan must never underestimate
- * a file, so it takes the larger of the two.
- */
-export function heaviestTimings(records: readonly TimingsFile[]): TimingsFile {
-	const files: Record<string, number> = {};
-	for (const record of records) {
-		for (const [file, duration] of Object.entries(record.files)) {
-			files[file] = Math.max(files[file] ?? 0, duration);
-		}
-	}
-
-	return { version: 1, files };
 }
 
 /**
@@ -135,22 +109,16 @@ if (import.meta.main) {
 	const [mode, target, ...rest] = process.argv.slice(2);
 	if (mode === "merge" && target) {
 		const previous = existsSync(target) ? readTimings(target) : undefined;
-		const inputs = rest.filter((path) => path !== "--join");
 		const merged = mergeTimings(
-			inputs.map((path) => readTimings(path)),
+			rest.map((path) => readTimings(path)),
 			previous,
-			rest.includes("--join"),
 		);
 		if (merged.duplicates.length > 0) {
 			for (const file of merged.duplicates) console.error(`timed by more than one shard: ${file}`);
 			process.exit(1);
 		}
 		await Bun.write(target, `${JSON.stringify(merged.timings, null, "\t")}\n`);
-		console.log(`merged ${inputs.length} shard file(s) into ${target}: ${Object.keys(merged.timings.files).length} test files`);
-	} else if (mode === "heaviest" && target) {
-		const heaviest = heaviestTimings([readTimings(target), ...rest.map((path) => readTimings(path))]);
-		await Bun.write(target, `${JSON.stringify(heaviest, null, "\t")}\n`);
-		console.log(`kept the heaviest weight of ${rest.length + 1} records in ${target}`);
+		console.log(`merged ${rest.length} shard file(s) into ${target}: ${Object.keys(merged.timings.files).length} test files`);
 	} else if (mode === "seed" && target) {
 		const seeded = seedTimings(readTimings(target), allTestFiles(ROOT));
 		await Bun.write(target, `${JSON.stringify(seeded, null, "\t")}\n`);
