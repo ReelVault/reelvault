@@ -38,6 +38,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          # A blobless clone skips the file contents of history.
+          filter: blob:none
           persist-credentials: false
 
       - name: Set up Bun
@@ -74,6 +76,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          # A blobless clone skips the file contents of history.
+          filter: blob:none
           persist-credentials: false
 
       - name: Set up Bun
@@ -260,6 +264,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          # A blobless clone skips the file contents of history.
+          filter: blob:none
           persist-credentials: false
 
       - name: Set up Bun
@@ -337,6 +343,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          # A blobless clone skips the file contents of history.
+          filter: blob:none
           persist-credentials: false
 
       - name: Set up Bun
