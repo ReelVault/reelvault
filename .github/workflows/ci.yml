@@ -218,8 +218,16 @@ jobs:
           elif [ "$EVENT_NAME" != "pull_request" ]; then
             coverage=(--coverage --coverage-reporter=lcov --coverage-dir="coverage/shard-$SHARD")
           fi
+          # The shard's file list comes from the recorded times, not bun's --shard: on one
+          # record bun put 15 to 94 files on a shard where the greedy fill puts 50-52.
+          bun scripts/ci/plan-shards.script.ts shard-timings.json "$SHARD" "$SHARDS" shard-files.txt
+          mapfile -t files < shard-files.txt
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "Nothing assigned to this shard."
+            exit 0
+          fi
           start=$(date +%s)
-          bun test --parallel --shard="$SHARD/$SHARDS" --timings=shard-timings.json --update-timings "${selected[@]}" "${coverage[@]}"
+          bun test --parallel --timings=shard-timings.json --update-timings "${selected[@]}" "${coverage[@]}" -- "${files[@]}"
           elapsed=$(( $(date +%s) - start ))
           if [ "$elapsed" -gt 30 ]; then
             echo "::error::This test shard took ${elapsed}s, over the 30s budget. Split the slowest file or buy cores."
