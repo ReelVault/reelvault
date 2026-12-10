@@ -194,6 +194,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
           CHANGED_BASE: ${{ steps.changed.outputs.base }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           if [ -f test-timings.json ]; then
@@ -206,7 +207,7 @@ jobs:
           coverage=()
           if [ -n "${CHANGED_BASE:-}" ]; then
             selected=(--changed="$CHANGED_BASE" --pass-with-no-tests)
-          else
+          elif [ "$EVENT_NAME" != "pull_request" ]; then
             coverage=(--coverage --coverage-reporter=lcov --coverage-dir="coverage/shard-$SHARD")
           fi
           start=$(date +%s)
@@ -220,7 +221,7 @@ jobs:
       # A selected PR run covers only the diff, so the whole-project floor is measured on the
       # full runs (merge queue, main) instead.
       - name: Upload shard coverage
-        if: github.event_name != 'pull_request'
+        if: ${{ !cancelled() && github.event_name != 'pull_request' }}
         uses: actions/upload-artifact@v4
         with:
           name: coverage-shard-${{ matrix.shard }}
@@ -228,6 +229,7 @@ jobs:
           retention-days: 1
 
       - name: Upload shard timings
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: timings-shard-${{ matrix.shard }}
@@ -257,6 +259,14 @@ jobs:
         with:
           bun-version-file: package.json
 
+      # The previous record, so the merge moves each weight halfway instead of overwriting it.
+      - name: Restore test timings
+        uses: actions/cache/restore@v6
+        with:
+          path: test-timings.json
+          key: test-timings-${{ github.sha }}-${{ github.run_id }}
+          restore-keys: test-timings-
+
       - name: Download shard coverage
         if: github.event_name != 'pull_request'
         uses: actions/download-artifact@v4
@@ -284,8 +294,9 @@ jobs:
         if: github.event_name != 'pull_request'
         run: bun scripts/coverage-check.script.ts --merge coverage --expect 16
 
+      # A cache is scoped to the ref that wrote it: a merge_group entry would never be restored.
       - name: Save test timings
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'push' || github.event_name == 'schedule'
         uses: actions/cache/save@v6
         with:
           path: test-timings.json
