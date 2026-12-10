@@ -1,4 +1,5 @@
 import { env } from "@/config/env.config";
+import { serverConfig } from "@/config/server/server.config";
 import { parseOriginUrl } from "@/utils/http.utils";
 import { isLoopbackHost, isOriginAllowed } from "@/utils/origin-trust.utils";
 
@@ -6,9 +7,9 @@ const RAW_IPV4_PATTERN = /^(\d{1,3}\.){3}\d{1,3}$/;
 const COOKIE_DOMAIN_REGEX = /;\s*domain=/i;
 
 export function rewriteCookieDomain(response: Response, origin: string | null | undefined): Response {
-	// Inject Domain into every Set-Cookie the auth handler emits so the
-	// session cookie is shared between api.rv.lan and rv.lan (or any other
-	// subdomain pair) without requiring explicit APP_COOKIE_DOMAIN config.
+	// Cookies stay host-only by default. A Domain attribute is appended only
+	// when APP_COOKIE_DOMAIN is set or the admin opt-in
+	// `network.shareCookiesAcrossSubdomains` is on (see getCookieDomainFromOrigin).
 	const domain = getCookieDomainFromOrigin(origin);
 	if (!domain) return response;
 
@@ -34,12 +35,15 @@ export function rewriteCookieDomain(response: Response, origin: string | null | 
  * Derives the correct `Domain` attribute value for a Set-Cookie header based
  * on the browser `Origin` request header.
  *
- * **Why:** When the API lives on `api.rv.lan` and the frontend on `rv.lan`,
+ * **Why opt-in:** When the API lives on `api.rv.lan` and the frontend on `rv.lan`,
  * a cookie set without a `Domain` attribute is scoped to `api.rv.lan` only.
- * By setting `Domain=.rv.lan` the cookie is automatically shared with `rv.lan`
- * and all other subdomains — no static configuration required.
+ * By setting `Domain=.rv.lan` the cookie is shared with `rv.lan` and all other
+ * subdomains — but that also lets any sibling subdomain plant (toss) a cookie
+ * for the parent domain, so sharing happens only when an administrator asks
+ * for it, never automatically.
  *
- * The domain is only set when the origin is **allowed** (trusted local network,
+ * The domain is set only when sharing is enabled (`network.shareCookiesAcrossSubdomains`
+ * or `APP_COOKIE_DOMAIN`) and the origin is **allowed** (trusted local network,
  * `APP_PUBLIC_URL`, `APP_ALLOWED_ORIGINS`, or `network.allowedOrigins` from the
  * admin panel / system settings store). Untrusted origins never receive a
  * domain-scoped cookie.
@@ -56,10 +60,14 @@ export function rewriteCookieDomain(response: Response, origin: string | null | 
  *
  * Raw IPs and `localhost` return `undefined` because browsers treat cookies as
  * port-independent for the same hostname, so cross-port sharing already works.
+ * With neither opt-in set, every origin returns `undefined` and cookies stay host-only.
  */
 export function getCookieDomainFromOrigin(origin: string | null | undefined): string | undefined {
 	// Explicit env override always wins — skips all dynamic checks.
 	if (env.APP_COOKIE_DOMAIN) return env.APP_COOKIE_DOMAIN;
+
+	// Subdomain sharing is opt-in: host-only cookies are the default.
+	if (!serverConfig.network.shareCookiesAcrossSubdomains) return undefined;
 
 	if (!origin) return undefined;
 

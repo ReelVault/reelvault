@@ -45,15 +45,26 @@ import { subtitleDelayService } from "@/services/playback/subtitle-delay.service
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { assertMediaFileVisibleToProfile } from "@/services/users/content-rating.service";
 import { getStampedClientIp } from "@/utils/client-ip.utils";
-import { assertUserId } from "@/utils/domain.errors";
-import { normalizeHttpUrl } from "@/utils/http.utils";
+import { assertUserId, DomainError } from "@/utils/domain.errors";
+import { normalizeHttpUrl, parseOriginUrl } from "@/utils/http.utils";
 
 /**
  * The playlist URL a cast receiver opens. It is built on `APP_PUBLIC_URL` when the operator set one, otherwise on the origin the
  * caller reached the server by, which is the address the receiver can reach on the same network.
  */
 function castPlaylistUrl(requestUrl: string, sessionId: string, link: string): string {
-	const origin = env.APP_PUBLIC_URL ? normalizeHttpUrl(env.APP_PUBLIC_URL).origin : new URL(requestUrl).origin;
+	let origin: string | undefined;
+	if (env.APP_PUBLIC_URL) {
+		try {
+			origin = normalizeHttpUrl(env.APP_PUBLIC_URL).origin;
+		} catch {
+			// An unparseable configured URL yields no origin; the request's own origin is the fallback below.
+		}
+	}
+	origin ??= parseOriginUrl(requestUrl)?.origin;
+	if (!origin) {
+		throw new DomainError("validation", "Request has no Host header to build a cast URL from", { code: "network.host_required" });
+	}
 
 	return `${origin}${API_ROUTER_PREFIX}/playback-sessions/${sessionId}/cast/${link}/playlist`;
 }

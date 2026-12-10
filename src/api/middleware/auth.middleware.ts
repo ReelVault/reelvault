@@ -14,7 +14,7 @@ import { type ResolvedSession, sessionResolver } from "@/services/auth/session-r
 import { assertViewerProfileKnown } from "@/services/users/content-rating.service";
 import { resolvePolicyById } from "@/services/users/profile-policy.service";
 import { assertProfileId, DomainError } from "@/utils/domain.errors";
-import { getNormalizedPathname } from "@/utils/http.utils";
+import { getNormalizedPathname, getSearchParams } from "@/utils/http.utils";
 import { createLogger } from "@/utils/logger.utils";
 
 const logger = createLogger("AuthMiddleware");
@@ -37,7 +37,7 @@ function isPublicGet(request: Request): boolean {
 
 	// `?fresh=` triggers admin-only I/O probes; only the cached health summary
 	// is public. Parse the URL here, on the rare health path, not per request.
-	if (isHealthSummaryPath(path) && isPublicHealthSummaryPath(path, new URL(request.url).searchParams.has("fresh"))) {
+	if (isHealthSummaryPath(path) && isPublicHealthSummaryPath(path, getSearchParams(request.url).has("fresh"))) {
 		return true;
 	}
 
@@ -92,10 +92,10 @@ export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
 			},
 		}),
 		adminOnly: (required: boolean) => ({
-			async beforeHandle({ user, profile }) {
+			async beforeHandle({ user, profile, apiKey }) {
 				if (!required) return;
 
-				requireAdmin(user);
+				requireAdmin(user, apiKey);
 				await requireUnlockedAdminProfile(profile);
 			},
 		}),
@@ -126,19 +126,36 @@ export function requireUser(user: User | null): asserts user is User {
 }
 
 /**
+ * Whether the profile's policy allows admin powers. The non-throwing twin of
+ * `requireUnlockedAdminProfile`, for surfaces that downgrade a locked profile
+ * to the public result instead of refusing it.
+ */
+export async function isUnlockedAdminProfile(profile: { policyId: string | null } | null): Promise<boolean> {
+	if (!profile?.policyId) return true;
+
+	return !(await resolvePolicyById(profile.policyId)).lockSwitching;
+}
+
+/**
  * A profile held by a switch-locking policy keeps no admin powers on an admin
  * account: otherwise it could open the admin panel and lift its own policy.
  */
 export async function requireUnlockedAdminProfile(profile: { policyId: string | null } | null): Promise<void> {
-	if (!profile?.policyId) return;
-	if (!(await resolvePolicyById(profile.policyId)).lockSwitching) return;
+	if (await isUnlockedAdminProfile(profile)) return;
 
 	throw new DomainError("forbidden", "This profile's policy does not allow admin access", { code: "auth.admin_profile_restricted" });
 }
 
-/** Narrows the derived user for handler bodies after the `adminOnly` macro guard. */
-export function requireAdmin(user: User | null): asserts user is User {
+/**
+ * Narrows the derived user for handler bodies after the `adminOnly` macro guard.
+ * A read-only API key never acts as an administrator, on GETs included: the
+ * session resolver only refuses its writes, so this guard refuses its admin reads.
+ */
+export function requireAdmin(user: User | null, apiKey?: ResolvedSession["apiKey"]): asserts user is User {
 	requireUser(user);
+	if (apiKey?.scope === "read_only") {
+		throw new DomainError("forbidden", "This API key is read-only", { code: "api_key.read_only" });
+	}
 	if (user.role !== "admin") {
 		logger.debug("Admin access required");
 		throw new DomainError("forbidden", "Admin access required", { code: "auth.admin_required" });

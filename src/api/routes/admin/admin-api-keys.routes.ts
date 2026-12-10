@@ -23,8 +23,8 @@ export const adminApiKeysRoutes = adminShell()
 	})
 	.post(
 		"/api-keys",
-		async ({ body, user, actor, status }) => {
-			requireAdmin(user);
+		async ({ body, user, actor, status, apiKey }) => {
+			requireAdmin(user, apiKey);
 
 			return status(
 				201,

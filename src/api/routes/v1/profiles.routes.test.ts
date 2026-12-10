@@ -272,6 +272,55 @@ test("a session held in a restricted profile cannot change another profile's PIN
 	expect(await response.json()).toMatchObject({ code: "profile.management_restricted" });
 });
 
+test("creating an unrestricted profile from a locked profile selection answers 403 and stores nothing", async () => {
+	signInAsUser1();
+	await seedSwitchProfiles();
+
+	const response = await app.handle(
+		new Request("http://localhost/profiles", {
+			method: "POST",
+			headers: { "content-type": "application/json", authorization: "Bearer test", cookie: "current_profile_id=profile-1" },
+			body: JSON.stringify({ name: "Escape", pin: "1234", policyId: null }),
+		}),
+	);
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "profile.management_restricted" });
+	expect((await client().select().from(schema.profiles).all()).map((row) => row.name).toSorted()).toEqual(["Ada", "Bob", "Cy"]);
+});
+
+test("a restricted profile selection updating a sibling profile's preferences answers 403", async () => {
+	signInAsUser1();
+	await seedSwitchProfiles();
+
+	const response = await app.handle(
+		new Request("http://localhost/profiles/profile-2/preferences", {
+			method: "PATCH",
+			headers: { "content-type": "application/json", authorization: "Bearer test", cookie: "current_profile_id=profile-1" },
+			body: JSON.stringify({ theme: "dark" }),
+		}),
+	);
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "profile.management_restricted" });
+});
+
+test("a restricted profile selection updating its own preferences answers 200", async () => {
+	signInAsUser1();
+	await seedSwitchProfiles();
+
+	const response = await app.handle(
+		new Request("http://localhost/profiles/profile-1/preferences", {
+			method: "PATCH",
+			headers: { "content-type": "application/json", authorization: "Bearer test", cookie: "current_profile_id=profile-1" },
+			body: JSON.stringify({ theme: "dark" }),
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({ profileId: "profile-1", theme: "dark" });
+});
+
 test("a switch that passes the target PIN releases the session lock", async () => {
 	await enterLockedProfile();
 

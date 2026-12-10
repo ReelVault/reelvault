@@ -72,6 +72,10 @@ describe("API key lifecycle", () => {
 		const response = await callAdminAudit(key);
 
 		expect(response.status).toBe(200);
+
+		const users = await send("GET", "/v1/admin/users?limit=1", { headers: { "x-api-key": key } });
+
+		expect(users.status).toBe(200);
 	});
 
 	test("a blocked account loses its API keys immediately", async () => {
@@ -142,6 +146,17 @@ describe("API key lifecycle", () => {
 		expect(await refusalOf(await callAdminAudit(key))).toEqual(REFUSED);
 	});
 
+	test("a key with a malformed or unknown secret is refused", async () => {
+		// An administrator exists, so a refusal can only come from the key itself.
+		await seedUser("admin");
+
+		for (const bogus of ["rv_", "rv_0000000000000000000000000000000000000000", "not-a-key", "rv_ spaced value"]) {
+			expect(await refusalOf(await callAdminAudit(bogus))).toEqual(REFUSED);
+		}
+	});
+});
+
+describe("API key read-only scope", () => {
 	test("a read-only key cannot write, even on a route the administrator may use", async () => {
 		const adminId = await seedUser("admin");
 		const { key } = await createKey(adminId, "read_only");
@@ -152,13 +167,40 @@ describe("API key lifecycle", () => {
 		expect(await response.json()).toMatchObject({ code: "api_key.read_only" });
 	});
 
-	test("a key with a malformed or unknown secret is refused", async () => {
-		// An administrator exists, so a refusal can only come from the key itself.
-		await seedUser("admin");
+	test("a read-only administrator key is refused on the user list", async () => {
+		const adminId = await seedUser("admin");
+		const { key } = await createKey(adminId, "read_only");
 
-		for (const bogus of ["rv_", "rv_0000000000000000000000000000000000000000", "not-a-key", "rv_ spaced value"]) {
-			expect(await refusalOf(await callAdminAudit(bogus))).toEqual(REFUSED);
-		}
+		const response = await send("GET", "/v1/admin/users?limit=1", { headers: { "x-api-key": key } });
+
+		expect(await refusalOf(response)).toEqual({ status: 403, code: "api_key.read_only" });
+	});
+
+	test("a read-only administrator key is refused on the system settings", async () => {
+		const adminId = await seedUser("admin");
+		const { key } = await createKey(adminId, "read_only");
+
+		const response = await send("GET", "/v1/admin/settings", { headers: { "x-api-key": key } });
+
+		expect(await refusalOf(response)).toEqual({ status: 403, code: "api_key.read_only" });
+	});
+
+	test("a read-only administrator key is refused on the database backup list", async () => {
+		const adminId = await seedUser("admin");
+		const { key } = await createKey(adminId, "read_only");
+
+		const response = await send("GET", "/v1/admin/database/backups", { headers: { "x-api-key": key } });
+
+		expect(await refusalOf(response)).toEqual({ status: 403, code: "api_key.read_only" });
+	});
+
+	test("a read-only administrator key still reads the catalog", async () => {
+		const adminId = await seedUser("admin");
+		const { key } = await createKey(adminId, "read_only");
+
+		const response = await send("GET", "/v1/metadata", { headers: { "x-api-key": key } });
+
+		expect(response.status).toBe(200);
 	});
 });
 

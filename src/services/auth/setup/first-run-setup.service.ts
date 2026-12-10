@@ -10,7 +10,7 @@ import { toAuthFailure } from "@/integrations/better-auth/better-auth.failures";
 import { type RegistrationInviteReservation, registrationInvitesRepository } from "@/repositories/registration-invites.repository";
 import { usersRepository } from "@/repositories/users.repository";
 import { currentLanAccess, type LanAccessStatus } from "@/system/discovery.service";
-import { getStampedClientIp, isLocalClientAddress } from "@/utils/client-ip.utils";
+import { getStampedClientIp, isLoopbackClientAddress } from "@/utils/client-ip.utils";
 import { constantTimeEquals, createHash } from "@/utils/crypto.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
@@ -18,7 +18,7 @@ import { runSafely } from "@/utils/safe-execute.utils";
 
 interface CreateAdminInput {
 	token: string | null;
-	/** The client address the middleware resolved; without a setup token only a local or private one may create the administrator. */
+	/** The client address the middleware resolved; without a setup token only a loopback one may create the administrator. */
 	clientAddress: string | null;
 	name: string;
 	email: string;
@@ -168,12 +168,12 @@ class FirstRunSetupService {
 
 	async createAdmin(input: CreateAdminInput): Promise<Response> {
 		// Opt-in hardening for exposed instances (SETUP_TOKEN_ENABLED=true). A
-		// default home install completes setup straight from the wizard.
+		// default home install completes setup straight from the wizard on this machine.
 		if (this.tokenRequired && !constantTimeEquals(input.token ?? "", env.SETUP_TOKEN ?? "")) {
 			throw new DomainError("forbidden", "Invalid first-run setup token", { code: "auth.setup_token_invalid" });
 		}
-		if (!(this.tokenRequired || isLocalClientAddress(input.clientAddress))) {
-			throw new DomainError("forbidden", "First-run setup without a setup token is only accepted from a local or private network", {
+		if (!(this.tokenRequired || isLoopbackClientAddress(input.clientAddress))) {
+			throw new DomainError("forbidden", "First-run setup without a setup token is only accepted from a loopback address", {
 				code: "setup.remote_not_allowed",
 			});
 		}

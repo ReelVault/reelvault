@@ -163,12 +163,16 @@ export const metadataRoutes = new Elysia({
 			},
 		},
 	)
-	.get("/:metadataId/images/options", async ({ params }) => await metadataService.getImageOptions(params.metadataId), {
-		params: MetadataIdParams,
-		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: t.Array(CatalogImageOptionSchema) },
-		...cached({ maxAge: 300, private: true }),
-		detail: { description: "Retrieve poster, backdrop and logo candidates from linked metadata providers." },
-	})
+	.get(
+		"/:metadataId/images/options",
+		async ({ params, profile }) => await metadataService.getImageOptions(params.metadataId, profile?.id),
+		{
+			params: MetadataIdParams,
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: t.Array(CatalogImageOptionSchema) },
+			...cached({ maxAge: 300, private: true }),
+			detail: { description: "Retrieve poster, backdrop and logo candidates from linked metadata providers." },
+		},
+	)
 	.post(
 		"/:metadataId/images/select",
 		async ({ params, body, user, request }) => await metadataService.selectImage(params.metadataId, body, actorContext({ user, request })),
@@ -409,15 +413,19 @@ export const metadataRoutes = new Elysia({
 			},
 		},
 	)
-	.get("/:metadataId/similar", async ({ params, query }) => await metadataService.getSimilar(params.metadataId, query), {
-		params: MetadataIdParams,
-		query: t.Composite([PaginationSchema, FieldsSchema]),
-		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.paginated.schema" },
-		...cached({ maxAge: 60, private: true }),
-		detail: {
-			description: "Retrieve a list of metadata entries similar to the specified one, based on various shared attributes.",
+	.get(
+		"/:metadataId/similar",
+		async ({ params, query, profile }) => await metadataService.getSimilar(params.metadataId, query, profile?.id),
+		{
+			params: MetadataIdParams,
+			query: t.Composite([PaginationSchema, FieldsSchema]),
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.paginated.schema" },
+			...cached({ maxAge: 60, private: true }),
+			detail: {
+				description: "Retrieve a list of metadata entries similar to the specified one, based on various shared attributes.",
+			},
 		},
-	})
+	)
 	.post(
 		"/bulk-delete",
 		async ({ body, user, request }) => await metadataService.deleteMany(body.ids, { force: body.force }, actorContext({ user, request })),

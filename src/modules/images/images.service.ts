@@ -5,6 +5,7 @@ import { type ImageFileRead, imageRepository } from "@/repositories/images.repos
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { deleteFile, fileExists } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
+import { resolveConfinedRealPath } from "@/utils/path.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { parseImageRequest } from "./cache/image-request.parser";
 import { imageOptimizationService, type OptimizedImage } from "./image-optimization.service";
@@ -30,6 +31,11 @@ const defaultDependencies: ServiceDependencies = {
 /** A missing image is a plain 404 for the client, not a service failure. */
 const IMAGE_MISSING_CODES = ["entity.not_found", "images.not_found"] as const;
 
+/** Stored image paths are only ever served or removed from inside the image and cache roots. */
+function imageStorageRoots(): string[] {
+	return [serverConfig.paths.images, serverConfig.paths.cache];
+}
+
 export class ImagesService {
 	readonly serviceName = "ImagesService";
 	readonly logger = createLogger("ImagesService");
@@ -49,11 +55,15 @@ export class ImagesService {
 			async () => {
 				const image = await this.dependencies.findForFileRead(imageId);
 				assertFound(image, "Image", imageId);
-				const file = bunFile(image.localPath);
-				if (!(await this.dependencies.fileExists(image.localPath)))
+				const confined = await resolveConfinedRealPath(image.localPath, imageStorageRoots());
+				if (confined.status !== "confined")
+					throw new DomainError("not_found", `Image file not found: ${imageId}`, { code: "images.not_found" });
+				if (!(await this.dependencies.fileExists(confined.path)))
 					throw new DomainError("not_found", `Image file not found: ${imageId}`, { code: "images.not_found" });
 
-				return { file, localPath: image.localPath, contentType: image.contentType, width: image.width, height: image.height };
+				const file = bunFile(confined.path);
+
+				return { file, localPath: confined.path, contentType: image.contentType, width: image.width, height: image.height };
 			},
 			{ expectedErrorCodes: IMAGE_MISSING_CODES },
 		);
@@ -89,7 +99,8 @@ export class ImagesService {
 			const image = await this.dependencies.deleteAndReturn(imageId);
 
 			assertFound(image, "Image", imageId);
-			await this.dependencies.deleteFile(image.localPath);
+			const confined = await resolveConfinedRealPath(image.localPath, imageStorageRoots());
+			if (confined.status === "confined") await this.dependencies.deleteFile(confined.path);
 			invalidateImageVariants(imageId);
 
 			return { success: true };

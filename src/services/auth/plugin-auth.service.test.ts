@@ -322,6 +322,109 @@ describe("plugin redirect flow", () => {
 	});
 });
 
+describe("plugin redirect target trust", () => {
+	test("refuses begin when the supplied redirect target is an untrusted off-site origin", async () => {
+		registerInteractive(redirectProvider());
+		const request = new Request("http://localhost:3030/v1/auth/plugin/oidc/begin", { headers: { origin: "https://evil.example" } });
+
+		await expect(service.begin("oidc", { methodId: "login", redirectUri: "https://evil.example/collect" }, request)).rejects.toMatchObject({
+			category: "validation",
+			code: "auth.plugin_redirect_uri_invalid",
+		});
+	});
+
+	test("refuses begin when Host and Origin agree on an unconfigured public name", async () => {
+		registerInteractive(redirectProvider());
+		const request = new Request("http://evil.example:3030/v1/auth/plugin/oidc/begin", { headers: { origin: "https://evil.example" } });
+
+		await expect(service.begin("oidc", { methodId: "login", redirectUri: "https://evil.example/collect" }, request)).rejects.toMatchObject({
+			category: "validation",
+			code: "auth.plugin_redirect_uri_invalid",
+		});
+	});
+
+	test("hands the provider a host-built callback on the trusted supplied origin", async () => {
+		registerInteractive(redirectProvider());
+		const request = new Request("http://localhost:3030/v1/auth/plugin/oidc/begin", { headers: { origin: "http://localhost:3000" } });
+
+		const challenge = await service.begin("oidc", { methodId: "login", redirectUri: "http://localhost:3000/login/callback" }, request);
+		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+
+		expect(new URL(challenge.url).searchParams.get("redirect")).toBe("http://localhost:3000/v1/auth/plugin/oidc/callback");
+	});
+
+	test("hands the provider a host-built callback on a trusted LAN origin", async () => {
+		systemSettingsStore.setRuntimeValue("network.trustLocalNetworks", true);
+		registerInteractive(redirectProvider());
+		const request = new Request("http://192.168.1.20:3030/v1/auth/plugin/oidc/begin", {
+			headers: { origin: "http://192.168.1.20:3000" },
+		});
+
+		const challenge = await service.begin(
+			"oidc",
+			{ methodId: "login", redirectUri: "http://192.168.1.20:3000/v1/auth/plugin/oidc/callback" },
+			request,
+		);
+		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+
+		expect(new URL(challenge.url).searchParams.get("redirect")).toBe("http://192.168.1.20:3000/v1/auth/plugin/oidc/callback");
+	});
+
+	test("refuses completion whose redirect target differs from begin and accepts the begin target", async () => {
+		await seedUser("user-1", "alice@example.com");
+		registerInteractive(redirectProvider());
+		const beginRequest = new Request("http://localhost:3030/v1/auth/plugin/oidc/begin", {
+			headers: { origin: "http://localhost:3000" },
+		});
+		const challenge = await service.begin("oidc", { methodId: "login", redirectUri: "http://localhost:3000/login/callback" }, beginRequest);
+		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+
+		await expect(
+			complete("oidc", { methodId: "login", state: challenge.state, redirectUri: "https://evil.example/collect" }),
+		).rejects.toMatchObject({ category: "validation", code: "auth.plugin_redirect_uri_invalid" });
+		expect(issued).toEqual([]);
+
+		const response = await complete("oidc", {
+			methodId: "login",
+			state: challenge.state,
+			redirectUri: "http://localhost:3000/v1/auth/plugin/oidc/callback",
+		});
+
+		expect(response.status).toBe(200);
+		expect(issued).toEqual([{ userId: "user-1" }]);
+	});
+
+	test("refuses a redirect completion arriving from another origin than the redirect target", async () => {
+		await seedUser("user-1", "alice@example.com");
+		registerInteractive(redirectProvider());
+		const challenge = await begin("oidc", "login");
+		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
+		const request = new Request("http://localhost:3030/v1/auth/plugin/oidc/complete", {
+			headers: { origin: "http://127.0.0.1:3030" },
+		});
+
+		await expect(service.complete("oidc", { methodId: "login", state: challenge.state }, request)).rejects.toMatchObject({
+			category: "validation",
+			code: "auth.plugin_redirect_uri_invalid",
+		});
+		expect(issued).toEqual([]);
+	});
+
+	test("issues a device-flow session when completion arrives from another origin than begin", async () => {
+		await seedUser("user-1", "alice@example.com");
+		registerInteractive(deviceProvider());
+		await begin();
+		const request = new Request("http://localhost:3030/v1/auth/plugin/oidc/complete", {
+			headers: { origin: "http://127.0.0.1:3030" },
+		});
+
+		const response = await service.complete("oidc", { methodId: "device", deviceCode: "device-code" }, request);
+
+		expect(response.status).toBe(200);
+		expect(issued).toEqual([{ userId: "user-1" }]);
+	});
+});
+
 describe("plugin redirect flow failures", () => {
 	test("rejects an invalid, replayed or expired state without issuing a session", async () => {
 		await seedUser("user-1", "alice@example.com");

@@ -15,6 +15,8 @@ const WEBVTT_BODY = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000 t\n\nhello";
 interface HarnessOptions {
 	mediaFileExists?: (path: string) => Promise<boolean>;
 	runFfmpeg?: (args: string[], signal?: AbortSignal) => Promise<{ exitCode: number | null; stderr: string }>;
+	maxOutputBytesPerStream?: number;
+	maxOutputBytesPerFile?: number;
 }
 
 let subtitlesDir = "";
@@ -56,6 +58,18 @@ async function writeWebVttOutputs(args: string[], bodies: ReadonlyArray<string |
 	);
 }
 
+/** Holds a fake FFmpeg run open until the extraction signal aborts it, as the real runner does. */
+function waitUntilAborted(signal: AbortSignal | undefined): Promise<void> {
+	return new Promise((resolve) => {
+		if (signal?.aborted) {
+			resolve();
+			return;
+		}
+
+		signal?.addEventListener("abort", () => resolve(), { once: true });
+	});
+}
+
 function createExtractor(options: HarnessOptions = {}) {
 	const ffmpegCalls: string[][] = [];
 	const extractor = new SubtitleExtractorService({
@@ -70,6 +84,8 @@ function createExtractor(options: HarnessOptions = {}) {
 		mediaFileExists: options.mediaFileExists ?? (async () => true),
 		subtitlesPath: () => subtitlesDir,
 		getConcurrency: () => 2,
+		maxOutputBytesPerStream: options.maxOutputBytesPerStream,
+		maxOutputBytesPerFile: options.maxOutputBytesPerFile,
 	});
 
 	return { extractor, ffmpegCalls };
@@ -255,6 +271,134 @@ describe("SubtitleExtractorService batched extraction", () => {
 		expect(await readFile(join(subtitlesDir, "good-c.vtt"), "utf8")).toBe("WEBVTT\n\nthird");
 		expect(await readdir(subtitlesDir)).not.toContain("bad.vtt");
 		expect(await tmpLeftovers()).toEqual([]);
+	});
+});
+
+describe("SubtitleExtractorService output limits", () => {
+	test("aborts the run and deletes the partial file when one stream crosses the per-stream cap", async () => {
+		let ffmpegSignal: AbortSignal | undefined;
+		const { extractor } = createExtractor({
+			maxOutputBytesPerStream: 1024,
+			maxOutputBytesPerFile: 4096,
+			runFfmpeg: async (args, signal) => {
+				ffmpegSignal = signal;
+				await writeWebVttOutputs(args, ["x".repeat(1500)]);
+				await waitUntilAborted(signal);
+
+				// The real runner throws on abort instead of returning an exit code.
+				throw new CancellationError();
+			},
+		});
+
+		const results = await extractor.extractBatchToVtt("/media/movie.mkv", [{ subtitleId: "oversized", streamIndex: 2 }]);
+
+		expect(ffmpegSignal?.aborted).toBe(true);
+		expect(
+			results.map(({ subtitleId, status, reason, content }) => ({
+				subtitleId,
+				status,
+				reason: reason ?? null,
+				hasContent: content !== null,
+			})),
+		).toEqual([{ subtitleId: "oversized", status: "failed", reason: "output_limit_exceeded", hasContent: false }]);
+		expect(await readdir(subtitlesDir)).toEqual([]);
+	});
+
+	test("aborts the run and deletes every partial file when the batch crosses the per-file cap", async () => {
+		let ffmpegSignal: AbortSignal | undefined;
+		const { extractor } = createExtractor({
+			maxOutputBytesPerStream: 1024,
+			maxOutputBytesPerFile: 1500,
+			runFfmpeg: async (args, signal) => {
+				ffmpegSignal = signal;
+				await writeWebVttOutputs(args, ["x".repeat(900), "y".repeat(900)]);
+				await waitUntilAborted(signal);
+
+				return { exitCode: 1, stderr: "aborted" };
+			},
+		});
+
+		const results = await extractor.extractBatchToVtt("/media/movie.mkv", [
+			{ subtitleId: "first", streamIndex: 2 },
+			{ subtitleId: "second", streamIndex: 5 },
+		]);
+
+		expect(ffmpegSignal?.aborted).toBe(true);
+		expect(
+			results.map(({ subtitleId, status, reason, content }) => ({
+				subtitleId,
+				status,
+				reason: reason ?? null,
+				hasContent: content !== null,
+			})),
+		).toEqual([
+			{ subtitleId: "first", status: "failed", reason: "total_output_limit_exceeded", hasContent: false },
+			{ subtitleId: "second", status: "failed", reason: "total_output_limit_exceeded", hasContent: false },
+		]);
+		expect(await readdir(subtitlesDir)).toEqual([]);
+	});
+
+	test("refuses a finished rendition over the per-stream cap and keeps the rendition under it", async () => {
+		const { extractor } = createExtractor({
+			maxOutputBytesPerStream: 1024,
+			maxOutputBytesPerFile: 4096,
+			runFfmpeg: async (args) => {
+				await writeWebVttOutputs(args, ["x".repeat(1500), "WEBVTT\n\nkept"]);
+
+				return { exitCode: 0, stderr: "" };
+			},
+		});
+
+		const results = await extractor.extractBatchToVtt("/media/movie.mkv", [
+			{ subtitleId: "oversized", streamIndex: 2 },
+			{ subtitleId: "kept", streamIndex: 5 },
+		]);
+
+		expect(
+			results.map(({ subtitleId, status, reason, content }) => ({
+				subtitleId,
+				status,
+				reason: reason ?? null,
+				hasContent: content !== null,
+			})),
+		).toEqual([
+			{ subtitleId: "oversized", status: "failed", reason: "output_limit_exceeded", hasContent: false },
+			{ subtitleId: "kept", status: "extracted", reason: null, hasContent: true },
+		]);
+		expect(await readdir(subtitlesDir)).toEqual(["kept.vtt"]);
+		expect(await readFile(join(subtitlesDir, "kept.vtt"), "utf8")).toBe("WEBVTT\n\nkept");
+	});
+
+	test("refuses finished renditions beyond the per-file budget and keeps later renditions that fit", async () => {
+		const { extractor } = createExtractor({
+			maxOutputBytesPerStream: 1024,
+			maxOutputBytesPerFile: 1500,
+			runFfmpeg: async (args) => {
+				await writeWebVttOutputs(args, ["x".repeat(900), "y".repeat(900), "WEBVTT\n\nthird"]);
+
+				return { exitCode: 0, stderr: "" };
+			},
+		});
+
+		const results = await extractor.extractBatchToVtt("/media/movie.mkv", [
+			{ subtitleId: "first", streamIndex: 2 },
+			{ subtitleId: "second", streamIndex: 5 },
+			{ subtitleId: "third", streamIndex: 7 },
+		]);
+
+		expect(
+			results.map(({ subtitleId, status, reason, content }) => ({
+				subtitleId,
+				status,
+				reason: reason ?? null,
+				hasContent: content !== null,
+			})),
+		).toEqual([
+			{ subtitleId: "first", status: "extracted", reason: null, hasContent: true },
+			{ subtitleId: "second", status: "failed", reason: "total_output_limit_exceeded", hasContent: false },
+			{ subtitleId: "third", status: "extracted", reason: null, hasContent: true },
+		]);
+		expect((await readdir(subtitlesDir)).toSorted()).toEqual(["first.vtt", "third.vtt"]);
 	});
 });
 

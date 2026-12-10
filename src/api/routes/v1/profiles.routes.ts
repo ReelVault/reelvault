@@ -162,18 +162,23 @@ export const profilesRoutes = new Elysia({
 			},
 		},
 	)
-	.post("/:id/avatar", async ({ params, body, user }) => await profilesService.uploadAvatar(params.id, body.file, user?.id), {
-		rateLimit: routeLimit("profile-avatar-upload", 10),
-		params: IdParams,
-		body: t.Object({ file: t.File({ type: "image/*", maxSize: PROFILE_AVATAR_UPLOAD_MAX_SIZE }) }),
-		response: {
-			...ROUTE_ERRORS.VALIDATED_NOT_FOUND,
-			200: t.Object({ avatarUrl: t.String() }),
+	.post(
+		"/:id/avatar",
+		async ({ params, body, user, profile }) =>
+			await profilesService.uploadAvatar(params.id, body.file, user?.id, { activeProfileId: profile?.id }),
+		{
+			rateLimit: routeLimit("profile-avatar-upload", 10),
+			params: IdParams,
+			body: t.Object({ file: t.File({ type: "image/*", maxSize: PROFILE_AVATAR_UPLOAD_MAX_SIZE }) }),
+			response: {
+				...ROUTE_ERRORS.VALIDATED_NOT_FOUND,
+				200: t.Object({ avatarUrl: t.String() }),
+			},
+			detail: {
+				description: "Upload, optimize and set a custom avatar image for the profile.",
+			},
 		},
-		detail: {
-			description: "Upload, optimize and set a custom avatar image for the profile.",
-		},
-	})
+	)
 	.get("/preferences/defaults", () => profilesService.getPreferenceDefaults(), {
 		response: { ...ROUTE_ERRORS.AUTH, 200: "profile.preferences.defaults" },
 		detail: { description: "Server defaults a profile falls back to when it has no stored preference overrides." },
@@ -188,16 +193,22 @@ export const profilesRoutes = new Elysia({
 		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "profile.preferences" },
 		detail: { description: "Retrieve preferences for an authenticated user's profile." },
 	})
-	.patch("/:id/preferences", async ({ params, body, user }) => await profilesService.updatePreferences(params.id, body, user?.id), {
-		rateLimit: routeLimit("profile-preferences-update", 30),
-		params: IdParams,
-		body: "profile.preferences.update.body",
-		response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "profile.preferences" },
-		detail: { description: "Update preferences for an authenticated user's profile. Accepts a partial delta." },
-	})
+	.patch(
+		"/:id/preferences",
+		async ({ params, body, user, profile }) =>
+			await profilesService.updatePreferences(params.id, body, user?.id, { activeProfileId: profile?.id }),
+		{
+			rateLimit: routeLimit("profile-preferences-update", 30),
+			params: IdParams,
+			body: "profile.preferences.update.body",
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "profile.preferences" },
+			detail: { description: "Update preferences for an authenticated user's profile. Accepts a partial delta." },
+		},
+	)
 	.post(
 		"/:id/preferences/copy",
-		async ({ params, body, user }) => await profilesService.copyPreferences(params.id, body.sourceProfileId, user?.id),
+		async ({ params, body, user, profile }) =>
+			await profilesService.copyPreferences(params.id, body.sourceProfileId, user?.id, { activeProfileId: profile?.id }),
 		{
 			rateLimit: routeLimit("profile-preferences-copy", 10),
 			body: CopyProfilePreferencesSchema,
@@ -207,9 +218,13 @@ export const profilesRoutes = new Elysia({
 			},
 		},
 	)
-	.delete("/:id/preferences", async ({ params, user }) => await profilesService.resetPreferences(params.id, user?.id), {
-		rateLimit: routeLimit("profile-preferences-reset", 10),
-		params: IdParams,
-		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "profile.preferences" },
-		detail: { description: "Reset preferences to server defaults by removing all stored overrides." },
-	});
+	.delete(
+		"/:id/preferences",
+		async ({ params, user, profile }) => await profilesService.resetPreferences(params.id, user?.id, { activeProfileId: profile?.id }),
+		{
+			rateLimit: routeLimit("profile-preferences-reset", 10),
+			params: IdParams,
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "profile.preferences" },
+			detail: { description: "Reset preferences to server defaults by removing all stored overrides." },
+		},
+	);

@@ -59,6 +59,20 @@ describe("ImagesService", () => {
 		await expect(service.getById("image-gone")).rejects.toMatchObject({ category: "not_found", code: "images.not_found" });
 	});
 
+	test("getById refuses an image whose stored path escapes the images root", async () => {
+		const outsideDir = await mkdtemp(join(tmpdir(), "reelvault-images-outside-test-"));
+
+		try {
+			const outsidePath = join(outsideDir, "secret.webp");
+			await writeFile(outsidePath, new Uint8Array([1, 2, 3]));
+			await seedImage("image-escaped", outsidePath, "image/webp");
+
+			await expect(service.getById("image-escaped")).rejects.toMatchObject({ category: "not_found", code: "images.not_found" });
+		} finally {
+			await removeTree(outsideDir);
+		}
+	});
+
 	test("getOptimizedById passes the original file through when the query is empty", async () => {
 		const localPath = join(testImagesDir, "posters", "a.webp");
 		await writeFile(localPath, new Uint8Array([1, 2, 3]));

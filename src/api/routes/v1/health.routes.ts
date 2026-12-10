@@ -1,6 +1,6 @@
 import { HealthLiveResponseSchema, HealthResponseSchema, type HealthStatus } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
-import { authMiddleware } from "@/api/middleware/auth.middleware";
+import { authMiddleware, isUnlockedAdminProfile } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { healthService } from "@/services/server/health.service";
 import { coerceBoolean } from "@/utils/type.utils";
@@ -47,12 +47,15 @@ export const healthRoutes = new Elysia({
 	)
 	.get(
 		"/",
-		async ({ query, status, user }) => {
+		async ({ query, status, user, profile, apiKey }) => {
 			// `?fresh=true` bypasses the cache and runs synchronous DB/IO probes, so
 			// it is admin-only. Anonymous liveness probes get the cached result;
 			// the dedicated route limit still bounds request volume (the global
-			// limiter exempts /health).
-			const isAdmin = user?.role === "admin";
+			// limiter exempts /health). A read-only key gets the public result,
+			// and so does an administrator under a switch-locked profile: the same
+			// profile lock every other admin surface applies, downgraded here to
+			// the public result this route already serves everyone else.
+			const isAdmin = user?.role === "admin" && apiKey?.scope !== "read_only" && (await isUnlockedAdminProfile(profile));
 			const fresh = coerceBoolean(query.fresh) && isAdmin;
 			const checked = await healthService.check({ fresh });
 			const result = isAdmin ? checked : withoutHostDetails(checked);

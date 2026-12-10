@@ -12,6 +12,7 @@ import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertFound, toDomainError } from "@/utils/domain.errors";
 import { getFileStats } from "@/utils/file.utils";
 import type { ApplicationContext } from "@/utils/task-context.types";
+import { isNullish } from "@/utils/type.utils";
 import { enqueueTrickplayGenerationForLibrary } from "@/workers/definitions/media/trickplay-generate.worker";
 import { toApplicationContext } from "@/workers/utils/task-context.mapper";
 import { defineWorkerEnqueue } from "@/workers/utils/worker-enqueue.utils";
@@ -64,6 +65,11 @@ export async function refreshMediaFileTechnicalData(mediaFileId: string, context
 		}
 
 		const data = mapMediaFileData(basename(mediaFile.filePath), probe);
+		// A probe with no usable video stream or no duration cannot describe a
+		// playable file — keep the stored technical data, as for an unreadable one.
+		if (data.videoStreams.length === 0 || isNullish(data.duration)) {
+			return skipUnreadable(true, true);
+		}
 		const previousAudioKeys = mediaFile.audioStreams.map((s) => `${s.index}:${s.codecName}:${s.language ?? ""}`).join("|");
 		const newAudioKeys = data.audioStreams.map((s) => `${s.index}:${s.codecName}:${s.language ?? ""}`).join("|");
 		const audioChanged = previousAudioKeys !== newAudioKeys;

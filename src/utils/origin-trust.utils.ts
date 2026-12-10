@@ -3,6 +3,7 @@ import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { revisionMemo } from "@/config/settings-revision.cache";
 import { unique } from "@/utils/array.utils";
+import { DomainError } from "@/utils/domain.errors";
 import { escapeRegex, normalizeHttpUrl, parseAllowedOrigins, parseOriginUrl } from "@/utils/http.utils";
 import { MemoryCache } from "@/utils/memory.cache";
 import { isPublicAddress } from "@/utils/url-guard.utils";
@@ -16,6 +17,7 @@ import { isPublicAddress } from "@/utils/url-guard.utils";
 const HTTP_URL_PATTERN = /^(https?:\/\/)([^/?]*)(.*)$/;
 const HTTP_SCHEME_PREFIX = /^http:/;
 const IP_SHAPED_HOST_PATTERN = /^[0-9.:*]+$/;
+const HOST_BRACKETS_PATTERN = /^\[|\]$/g;
 const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 const LOCAL_DOMAIN_SUFFIXES = [".lan", ".local", ".home", ".home.arpa", ".internal"];
 
@@ -173,9 +175,16 @@ function getPublicUrlOrigin(): string | null {
 /**
  * The origin a link handed to a client is built on: the configured public URL when the server has one, otherwise the
  * origin the request arrived on. A configured URL is used as given, so the Host header of a request cannot pick it.
+ * With neither — a host-less request and no configured public URL — there is no origin to hand out, so the caller
+ * is refused with `network.host_required` instead of an invented one.
  */
 export function resolvePublicOrigin(request: Request, configuredOrigin: string | null = getPublicUrlOrigin()): string {
-	return configuredOrigin ?? new URL(request.url).origin;
+	const origin = configuredOrigin ?? parseOriginUrl(request.url)?.origin;
+	if (!origin) {
+		throw new DomainError("validation", "Request has no Host header to build an absolute URL from", { code: "network.host_required" });
+	}
+
+	return origin;
 }
 
 /**
@@ -203,9 +212,47 @@ function isNativeShellOrigin(parsed: URL): boolean {
  */
 const dynamicOrigins = revisionMemo((): readonly string[] => serverConfig.network.allowedOrigins);
 
+/** Host names the operator listed for this server (`network.allowedHosts`), memoized per settings revision like allowed origins. */
+const dynamicAllowedHosts = revisionMemo((): readonly string[] => serverConfig.network.allowedHosts);
+
+function normalizedHostName(hostname: string): string {
+	return hostname.toLowerCase().replaceAll(HOST_BRACKETS_PATTERN, "");
+}
+
+function allowedHostName(entry: string): string | null {
+	try {
+		return normalizedHostName(normalizeHttpUrl(entry.trim()).hostname);
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Whether the host a request arrived on may be trusted as the server's own host: loopback, a private or
+ * local-network host, a non-public IP literal (unique-local/link-local IPv6, which `isLocalNetworkHost`
+ * does not cover), the configured public URL's host, or a name in `network.allowedHosts`. A Host header
+ * alone proves none of these, so an unconfigured public name that merely matches the Origin is not trusted
+ * this way; explicit allowlist entries still decide through the rules in {@link isOriginAllowed}.
+ */
+function isTrustedSelfHost(hostname: string): boolean {
+	const normalized = normalizedHostName(hostname);
+	if (normalized.length === 0) return false;
+
+	if (isLocalNetworkHost(normalized)) return true;
+
+	if (isIP(normalized) !== 0 && !isPublicAddress(normalized)) return true;
+
+	const publicOrigin = getPublicUrlOrigin();
+	if (publicOrigin !== null && normalizedHostName(parseOriginUrl(publicOrigin)?.hostname ?? "") === normalized) return true;
+
+	return dynamicAllowedHosts().some((entry) => allowedHostName(entry) === normalized);
+}
+
 /**
  * Checks if the requested origin is allowed based on dynamic settings, LAN trust, and env config.
- * `requestUrl` is the URL the request was sent to: an origin equal to it is the page's own origin and is always accepted.
+ * `requestUrl` is the URL the request was sent to: an origin equal to it is the page's own origin, but it is
+ * only accepted when the request host is trusted in its own right ({@link isTrustedSelfHost}) — the request URL
+ * is built from the Host header, so equality alone would trust any name put in both headers.
  */
 export function isOriginAllowed(
 	reqOrigin: string | null | undefined,
@@ -226,7 +273,8 @@ export function isOriginAllowed(
 		return false;
 	}
 
-	if (requestUrl !== undefined && parseOriginUrl(requestUrl)?.origin === parsed.origin) {
+	const requestParsed = requestUrl === undefined ? undefined : parseOriginUrl(requestUrl);
+	if (requestParsed && requestParsed.origin === parsed.origin && isTrustedSelfHost(requestParsed.hostname)) {
 		return true;
 	}
 
@@ -282,7 +330,10 @@ export function isExplicitlyAllowedOrigin(origin: string): boolean {
  * A WebSocket upgrade carries ambient cookies, so it only trusts origins that
  * name this host exactly (or the website/API sibling: `api.reelvault.lan` also
  * accepts `reelvault.lan`), native shells, and explicitly configured origins.
- * The broad `*.lan`/`*.local` CORS trust would let any local site open a socket.
+ * The broad `*.lan`/`*.local` CORS trust would let any local site open a socket,
+ * and naming the request host is not enough on its own: the host must be trusted
+ * in its own right ({@link isTrustedSelfHost}), because the request URL is built
+ * from the Host header.
  */
 export function isWebSocketOriginAllowed(requestUrl: string, origin: string | null | undefined): boolean {
 	if (!origin) return false;
@@ -296,10 +347,10 @@ export function isWebSocketOriginAllowed(requestUrl: string, origin: string | nu
 
 	const requestHost = parsedRequest.hostname.toLowerCase();
 	const originHost = parsedOrigin.hostname.toLowerCase();
-	if (originHost === requestHost) return true;
+	if (originHost === requestHost && isTrustedSelfHost(requestHost)) return true;
 
 	const apiSibling = requestHost.startsWith("api.") ? requestHost.slice(4) : null;
-	if (apiSibling !== null && originHost === apiSibling) return true;
+	if (apiSibling !== null && originHost === apiSibling && (isTrustedSelfHost(requestHost) || isTrustedSelfHost(originHost))) return true;
 
 	return isExplicitlyAllowedOrigin(origin);
 }

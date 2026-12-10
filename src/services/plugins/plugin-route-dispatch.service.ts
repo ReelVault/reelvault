@@ -1,3 +1,4 @@
+import type { ApiKeyScope } from "@reelvault/sdk/common";
 import type { PluginHttpStream, PluginRouteAccess } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { type PluginRequestContext, runWithPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
@@ -17,7 +18,7 @@ export interface PluginRouteDispatchInput {
 	body: unknown;
 	/** Exact request bytes, for plugins that verify signatures over them. */
 	rawBody?: Uint8Array | undefined;
-	user: { id: string; role?: string; profileId?: string };
+	user: { id: string; role?: string; profileId?: string; apiKeyScope?: ApiKeyScope | undefined };
 }
 
 export type PluginRouteDispatchResult =
@@ -43,11 +44,16 @@ function denial(message: string, code?: string): RouteAuthorizationDenial {
  * user routes need any authenticated account; admin routes need the admin role
  * on an account whose active profile does not lock switching.
  */
-async function authorize(userContext: { id: string; role?: string; profileId?: string }, routeAccess: PluginRouteAccess) {
+async function authorize(
+	userContext: { id: string; role?: string; profileId?: string; apiKeyScope?: ApiKeyScope | undefined },
+	routeAccess: PluginRouteAccess,
+) {
 	if (routeAccess === "public") return null;
 	if (!userContext.id) return denial("Authentication required");
 
 	if (routeAccess === "admin") {
+		// Before the stored-role fallback below: a read-only key never acts as its creator-administrator.
+		if (userContext.apiKeyScope === "read_only") return denial("This API key is read-only", "api_key.read_only");
 		if (userContext.role !== "admin") {
 			const user = await pluginUserData.findById(userContext.id);
 			if (user?.role !== "admin") return denial("Admin role required for this plugin route");

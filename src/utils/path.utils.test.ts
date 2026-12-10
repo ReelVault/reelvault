@@ -13,6 +13,7 @@ describe("isVideoFile", () => {
 	test("classifies by the configured extension list", () => {
 		expect(isVideoFile("/media/movie.mkv")).toBe(true);
 		expect(isVideoFile("/media/movie.MP4")).toBe(true);
+		expect(isVideoFile("/media/movie.ts")).toBe(true);
 		expect(isVideoFile("/media/notes.txt")).toBe(false);
 	});
 

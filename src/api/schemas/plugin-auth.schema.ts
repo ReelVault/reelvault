@@ -51,6 +51,8 @@ export const PluginAuthCompleteBodySchema = t.Object({
 	methodId: t.String({ minLength: 1, maxLength: 64 }),
 	/** Echoed by the external provider; validated against the single-use host state. */
 	state: t.Optional(t.String({ maxLength: 512 })),
+	/** Optional echo of the host-built redirect target from begin; validated against the stored flow. */
+	redirectUri: t.Optional(t.String({ maxLength: 2048 })),
 	code: t.Optional(t.String({ maxLength: 4096 })),
 	deviceCode: t.Optional(t.String({ maxLength: 512 })),
 	params: t.Optional(t.Record(t.String(), t.String())),

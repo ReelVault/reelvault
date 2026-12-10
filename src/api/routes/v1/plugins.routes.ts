@@ -1,4 +1,4 @@
-import { PluginRuntimeStatusSchema } from "@reelvault/sdk/common";
+import { type ApiKeyScope, PluginRuntimeStatusSchema } from "@reelvault/sdk/common";
 import type { PluginHttpStream } from "@reelvault/sdk/plugin";
 import Elysia, { type HTTPHeaders, type StatusMap, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
@@ -15,7 +15,7 @@ import {
 } from "@/services/plugins/plugin-route-dispatch.service";
 import { timeoutSignal } from "@/utils/cancellation.utils";
 import { DomainError } from "@/utils/domain.errors";
-import { getNormalizedPathname } from "@/utils/http.utils";
+import { getNormalizedPathname, getSearchParams } from "@/utils/http.utils";
 import { raceWithAbort } from "@/utils/promise.utils";
 
 /** Hop-by-hop / security-sensitive headers a plugin must not set on the host response. */
@@ -42,6 +42,7 @@ interface PluginRouteContext {
 	set: { status?: number | keyof StatusMap; headers: HTTPHeaders };
 	user: { id?: string; role?: string } | null | undefined;
 	profile?: { id: string } | null | undefined;
+	apiKey?: { scope: ApiKeyScope } | null | undefined;
 }
 
 const PLUGIN_ROUTE_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
@@ -107,7 +108,7 @@ export const pluginsRoutes = pluginRoutesApp;
 
 type SuccessfulPluginRouteResult = Extract<PluginRouteDispatchResult, { type: "success" }>;
 
-async function handlePluginRouteDispatch({ params, request, set, user, profile }: PluginRouteContext) {
+async function handlePluginRouteDispatch({ params, request, set, user, profile, apiKey }: PluginRouteContext) {
 	// Bytes were read once in onRequest, before Elysia's JSON parser saw the body.
 	const rawBody = rawBodies.get(request);
 	const headersObj: Record<string, string> = {};
@@ -118,11 +119,16 @@ async function handlePluginRouteDispatch({ params, request, set, user, profile }
 		pluginId: params.pluginId,
 		method: request.method,
 		path: params["*"] === undefined ? "/" : `/${params["*"]}`,
-		query: Object.fromEntries(new URL(request.url).searchParams),
+		query: Object.fromEntries(getSearchParams(request.url)),
 		headers: headersObj,
 		body: request.headers.get("content-type")?.includes("application/json") ? parseJsonBody(rawBody) : undefined,
 		rawBody,
-		user: { id: user?.id ?? "", role: user?.role ?? "user", ...(profile ? { profileId: profile.id } : {}) },
+		user: {
+			id: user?.id ?? "",
+			role: user?.role ?? "user",
+			...(profile ? { profileId: profile.id } : {}),
+			...(apiKey ? { apiKeyScope: apiKey.scope } : {}),
+		},
 	};
 	const result = await pluginRouteDispatchService.dispatch(input);
 	assertSuccess(result);

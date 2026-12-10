@@ -1,4 +1,5 @@
-import { hashPassword } from "better-auth/crypto";
+import { hashPassword, makeSignature } from "better-auth/crypto";
+import { constantTimeEquals } from "@/utils/crypto.utils";
 import { auth } from "./better-auth.config";
 import { withAuthFailures } from "./better-auth.failures";
 import { invalidateSessionCache } from "./better-auth.session-cache";
@@ -135,6 +136,32 @@ export const betterAuthApi = {
 		);
 	},
 
+	/**
+	 * The account a pending two-factor challenge belongs to: the signed-in account while enrolling,
+	 * else the account the signed `two_factor` challenge cookie names, read back from the verification
+	 * record better-auth issued it for. `null` when neither identifies an account (better-auth then
+	 * refuses the verification itself).
+	 */
+	async resolvePendingTwoFactorUserId(headers: Headers): Promise<string | null> {
+		const session = await auth.api.getSession({ headers, query: { disableCookieCache: true } });
+		if (session) return session.user.id;
+
+		const ctx = await auth.$context;
+		const signedValue = readCookieValue(headers, ctx.createAuthCookie("two_factor").name);
+		if (!signedValue) return null;
+
+		const separator = signedValue.lastIndexOf(".");
+		if (separator < 1) return null;
+		const identifier = signedValue.slice(0, separator);
+		const signature = signedValue.slice(separator + 1);
+		if (!constantTimeEquals(signature, await makeSignature(identifier, ctx.secret))) return null;
+
+		const challenge = await ctx.internalAdapter.findVerificationValue(identifier);
+		if (!(challenge && new Date(challenge.expiresAt).getTime() > Date.now())) return null;
+
+		return challenge.value;
+	},
+
 	async verifyTotp(input: { code: string; headers: Headers }): Promise<Response> {
 		return await auth.api.verifyTOTP({ body: { code: input.code }, headers: input.headers, asResponse: true });
 	},
@@ -147,3 +174,25 @@ export const betterAuthApi = {
 		return await auth.api.generateBackupCodes({ body: { password: input.password }, headers: input.headers, asResponse: true });
 	},
 };
+
+/** The first value sent for one cookie name, URL-decoded the way better-auth reads cookies. */
+function readCookieValue(headers: Headers, name: string): string | null {
+	const cookie = headers.get("cookie");
+	if (!cookie) return null;
+
+	for (const part of cookie.split(";")) {
+		const pair = part.trim();
+		const separator = pair.indexOf("=");
+		if (separator < 1 || pair.slice(0, separator).trim() !== name) continue;
+
+		const raw = pair.slice(separator + 1).trim();
+		const unquoted = raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2 ? raw.slice(1, -1) : raw;
+		try {
+			return decodeURIComponent(unquoted);
+		} catch {
+			return unquoted;
+		}
+	}
+
+	return null;
+}

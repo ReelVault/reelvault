@@ -18,7 +18,10 @@ mockModuleWithRealExports("@/utils/file.utils", {
 const db = useTestDatabase();
 const stubs: MethodStub[] = [];
 const filePath = "/media/Alpha (2020)/Alpha (2020).mkv";
-const validProbe: FFProbeResult = { streams: [], format: { duration: "90.000", bit_rate: "5000000" } };
+const validProbe: FFProbeResult = {
+	streams: [{ codec_type: "video", index: 0, codec_name: "h264", width: 1920, height: 1080 }],
+	format: { duration: "90.000", bit_rate: "5000000" },
+};
 
 beforeEach(async () => {
 	const client = db.client();

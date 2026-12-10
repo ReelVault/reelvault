@@ -3,15 +3,18 @@ import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
 import { mediaRepository } from "@/repositories/media-files.repository";
+import { profilesRepository } from "@/repositories/profiles.repository";
 import { sessionResolver } from "@/services/auth/session-resolver.service";
 import { healthService } from "@/services/server/health.service";
+import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { insertProfilePolicies, insertProfiles, insertUsers } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { healthRoutes } from "./health.routes";
 
 // Readiness reads the migrated test database. Only the failure case stubs the probe, to
 // simulate an outage the test database cannot produce on its own.
-useTestDatabase();
+const db = useTestDatabase();
 
 const stubs: Array<{ restore(): void }> = [];
 afterEach(() => {
@@ -128,6 +131,47 @@ test("an anonymous caller gets subsystem status without disk, memory, uptime or 
 	});
 });
 
+test("a read-only API key acting as an administrator gets the redacted health result for ?fresh=true", async () => {
+	stubs.push(
+		stubMethod(healthService, "check", () =>
+			Promise.resolve({
+				status: "ok" as const,
+				timestamp: "2026-01-01T00:00:00.000Z",
+				uptime: 86_400,
+				environment: "production",
+				subsystems: [
+					{ name: "disk", status: "healthy" as const, message: "346.8 GB free" },
+					{ name: "memory", status: "healthy" as const, message: "14528 MB free" },
+				],
+				apiContractVersion: "1.6.0",
+			}),
+		),
+		stubMethod(sessionResolver, "fromApiKey", () =>
+			Promise.resolve({
+				user: { id: "user-1", role: "admin" },
+				session: null,
+				profile: null,
+				apiKey: { id: "key-1", scope: "read_only" },
+			}),
+		),
+	);
+
+	const res = await app.handle(new Request("http://localhost/v1/health?fresh=true", { headers: { "x-api-key": "rv_read-only" } }));
+
+	expect(res.status).toBe(200);
+	expect(await res.json()).toEqual({
+		status: "ok",
+		timestamp: "2026-01-01T00:00:00.000Z",
+		uptime: 0,
+		environment: "",
+		subsystems: [
+			{ name: "disk", status: "healthy" },
+			{ name: "memory", status: "healthy" },
+		],
+		apiContractVersion: "1.6.0",
+	});
+});
+
 test("an administrator asking for ?fresh=true still gets the full diagnostics", async () => {
 	stubs.push(
 		stubMethod(healthService, "check", () =>
@@ -151,4 +195,83 @@ test("an administrator asking for ?fresh=true still gets the full diagnostics", 
 
 	expect(body.uptime).toBe(86_400);
 	expect(body.subsystems[0]?.message).toBe("346.8 GB free");
+});
+
+async function seedAdminProfile(profileId: string, policyId: string, rules: Record<string, boolean>): Promise<void> {
+	profilesRepository.invalidateCached(profileId);
+	await insertUsers(db.client(), { id: "admin-1", name: "Admin", email: "admin@example.com", emailVerified: true, role: "admin" });
+	await insertProfilePolicies(db.client(), { id: policyId, name: "Policy", rules });
+	await insertProfiles(db.client(), { id: profileId, userId: "admin-1", name: "Kiosk", policyId });
+}
+
+function stubHealthCheck(requestedFresh: Array<boolean | undefined>): void {
+	stubs.push(
+		stubMethod(healthService, "check", (options: { fresh?: boolean | undefined } | undefined) => {
+			requestedFresh.push(options?.fresh);
+
+			return Promise.resolve({
+				status: "ok" as const,
+				timestamp: "2026-01-01T00:00:00.000Z",
+				uptime: 86_400,
+				environment: "production",
+				subsystems: [
+					{ name: "disk", status: "healthy" as const, message: "346.8 GB free" },
+					{ name: "memory", status: "healthy" as const, message: "14528 MB free" },
+				],
+				apiContractVersion: "1.6.0",
+			});
+		}),
+	);
+}
+
+function freshAsProfile(profileId: string): Request {
+	return new Request("http://localhost/v1/health?fresh=true", {
+		headers: { authorization: "Bearer admin-session", "x-profile-id": profileId },
+	});
+}
+
+test("an administrator on an unlocked profile gets the full diagnostics and fresh probes for ?fresh=true", async () => {
+	await seedAdminProfile("profile-open", "policy-open", { "profiles.lockSwitching": false });
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+	const requestedFresh: Array<boolean | undefined> = [];
+	stubHealthCheck(requestedFresh);
+
+	const res = await app.handle(freshAsProfile("profile-open"));
+
+	expect(res.status).toBe(200);
+	expect(requestedFresh).toEqual([true]);
+	expect(await res.json()).toEqual({
+		status: "ok",
+		timestamp: "2026-01-01T00:00:00.000Z",
+		uptime: 86_400,
+		environment: "production",
+		subsystems: [
+			{ name: "disk", status: "healthy", message: "346.8 GB free" },
+			{ name: "memory", status: "healthy", message: "14528 MB free" },
+		],
+		apiContractVersion: "1.6.0",
+	});
+});
+
+test("an administrator on a switch-locked profile gets the redacted diagnostics and no fresh probes for ?fresh=true", async () => {
+	await seedAdminProfile("profile-locked", "policy-lock", { "profiles.lockSwitching": true });
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+	const requestedFresh: Array<boolean | undefined> = [];
+	stubHealthCheck(requestedFresh);
+
+	const res = await app.handle(freshAsProfile("profile-locked"));
+
+	expect(res.status).toBe(200);
+	expect(requestedFresh).toEqual([false]);
+	expect(await res.json()).toEqual({
+		status: "ok",
+		timestamp: "2026-01-01T00:00:00.000Z",
+		uptime: 0,
+		environment: "",
+		subsystems: [
+			{ name: "disk", status: "healthy" },
+			{ name: "memory", status: "healthy" },
+		],
+		apiContractVersion: "1.6.0",
+	});
 });

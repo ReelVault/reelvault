@@ -7,12 +7,14 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { adoptCachedSubtitleVtt, writeSubtitleCacheManifest } from "@/services/subtitles/subtitle-cache.service";
 import { resolveSubtitleStorageMode } from "@/services/subtitles/subtitle-storage.service";
+import { MIB } from "@/utils/bytes.utils";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { createDirectory } from "@/utils/directory.utils";
-import { createTempPath, deleteFile, fileExists } from "@/utils/file.utils";
+import { createTempPath, deleteFile, fileExists, getFileStats } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";
 import { createInFlightCache } from "@/utils/memory.cache";
 import { createSemaphore, detachCatching, withTimeout } from "@/utils/promise.utils";
+import { RecurringTimer } from "@/utils/recurring-timer.utils";
 import { buildWebVttBatchExtractionArgs } from "./extract/ffmpeg-args.builder";
 import type { SubtitleContent } from "./subtitle-content.resolver";
 import { subtitleVttPath } from "./subtitle-path.utils";
@@ -30,6 +32,10 @@ interface ServiceDependencies {
 	getConcurrency: () => number;
 	/** Path policy; omitted by tests that pin the legacy cache directory. */
 	vttPath?: (mediaFilePath: string, subtitleId: string) => Promise<string>;
+	/** Hard cap on one extracted rendition; omitted outside tests, the production default below applies. */
+	maxOutputBytesPerStream?: number | undefined;
+	/** Hard cap on every rendition of one media file together; omitted outside tests. */
+	maxOutputBytesPerFile?: number | undefined;
 }
 
 const defaultDependencies: ServiceDependencies = {
@@ -43,6 +49,21 @@ const defaultDependencies: ServiceDependencies = {
 		subtitleVttPathFor(await resolveSubtitleStorageMode(mediaFilePath), mediaFilePath, subtitleId),
 };
 
+/**
+ * Hard cap on one extracted WebVTT rendition. A compressed embedded track can
+ * expand roughly tenfold inside the FFmpeg timeout, so without a cap a small
+ * hostile Matroska file could fill the data volume during automatic
+ * pre-extraction. 32 MiB is far above a feature-length text track (a few MiB
+ * at most) and far below a disk-filling one.
+ */
+const MAX_OUTPUT_BYTES_PER_STREAM = 32 * MIB;
+/** Hard cap on all renditions extracted from one media file in a single batch. */
+const MAX_OUTPUT_BYTES_PER_FILE = 4 * MAX_OUTPUT_BYTES_PER_STREAM;
+/** How often temp outputs are measured while FFmpeg runs, so an over-cap process is aborted promptly. */
+const OUTPUT_SIZE_POLL_MS = 100;
+
+type OutputLimitReason = "output_limit_exceeded" | "total_output_limit_exceeded";
+
 export interface SubtitleExtractionTrack {
 	subtitleId: string;
 	streamIndex: number;
@@ -53,10 +74,36 @@ export interface SubtitleExtractionResult {
 	subtitleId: string;
 	status: "extracted" | "failed";
 	content: SubtitleContent | null;
+	/** Why a rendition failed; set only when its output exceeded a size cap. */
+	reason?: OutputLimitReason | undefined;
 }
 
-function failedExtraction(subtitleId: string): SubtitleExtractionResult {
+function failedExtraction(subtitleId: string, reason?: OutputLimitReason): SubtitleExtractionResult {
+	if (reason) return { subtitleId, status: "failed", content: null, reason };
+
 	return { subtitleId, status: "failed", content: null };
+}
+
+interface ExtractionOutput {
+	track: SubtitleExtractionTrack;
+	cacheFilePath: string;
+	tempFilePath: string;
+}
+
+/** Sizes of the temp outputs right now; a not-yet-created output measures zero. */
+async function tempOutputSizes(tempFilePaths: readonly string[]): Promise<number[]> {
+	return await Promise.all(tempFilePaths.map(async (tempFilePath) => (await getFileStats(tempFilePath))?.size ?? 0));
+}
+
+/** The cap a set of temp outputs has already crossed, per-stream taking precedence over the total. */
+function outputLimitReason(sizes: readonly number[], maxBytesPerStream: number, maxBytesPerFile: number): OutputLimitReason | undefined {
+	if (sizes.some((size) => size > maxBytesPerStream)) return "output_limit_exceeded";
+
+	let totalBytes = 0;
+	for (const size of sizes) totalBytes += size;
+	if (totalBytes > maxBytesPerFile) return "total_output_limit_exceeded";
+
+	return undefined;
 }
 
 export class SubtitleExtractorService {
@@ -64,7 +111,7 @@ export class SubtitleExtractorService {
 	readonly logger = createLogger("SubtitleExtractorService");
 
 	private readonly dependencies: ServiceDependencies;
-	private readonly inFlightExtractions = createInFlightCache<SubtitleContent | null>();
+	private readonly inFlightExtractions = createInFlightCache<SubtitleExtractionResult>();
 	// Each extraction spawns an FFmpeg — concurrency derives from measured CPU capacity.
 	private readonly extractionSemaphore = createSemaphore(() => this.dependencies.getConcurrency());
 
@@ -117,8 +164,8 @@ export class SubtitleExtractorService {
 		}
 
 		const cachedResults = new Map<string, SubtitleExtractionResult>();
-		const waits = new Map<string, Promise<SubtitleContent | null>>();
-		const resolvers = new Map<string, (content: SubtitleContent | null) => void>();
+		const waits = new Map<string, Promise<SubtitleExtractionResult>>();
+		const resolvers = new Map<string, (result: SubtitleExtractionResult) => void>();
 		const toExtract: SubtitleExtractionTrack[] = [];
 
 		for (const track of tracks) {
@@ -152,8 +199,8 @@ export class SubtitleExtractorService {
 				continue;
 			}
 
-			let resolve!: (content: SubtitleContent | null) => void;
-			const pending = new Promise<SubtitleContent | null>((_resolve) => {
+			let resolve!: (result: SubtitleExtractionResult) => void;
+			const pending = new Promise<SubtitleExtractionResult>((_resolve) => {
 				resolve = _resolve;
 			});
 			detachCatching(
@@ -177,7 +224,7 @@ export class SubtitleExtractorService {
 			}
 
 			for (const track of toExtract) {
-				resolvers.get(track.subtitleId)?.(extracted.get(track.subtitleId)?.content ?? null);
+				resolvers.get(track.subtitleId)?.(extracted.get(track.subtitleId) ?? failedExtraction(track.subtitleId));
 			}
 		}
 
@@ -186,11 +233,68 @@ export class SubtitleExtractorService {
 				const cached = cachedResults.get(track.subtitleId);
 				if (cached) return cached;
 
-				const content = await waits.get(track.subtitleId);
+				const result = await waits.get(track.subtitleId);
 
-				return content ? { subtitleId: track.subtitleId, status: "extracted" as const, content } : failedExtraction(track.subtitleId);
+				return result ?? failedExtraction(track.subtitleId);
 			}),
 		);
+	}
+
+	/**
+	 * Runs FFmpeg for one batch while measuring its temp outputs. Crossing a
+	 * size cap aborts the run through the same signal the process runner
+	 * honours, so the process is killed instead of writing unbounded output
+	 * until its timeout. A run FFmpeg refuses for its own reasons still throws
+	 * to the caller; only a cap abort settles here with `limitReason` set.
+	 */
+	private async runBoundedFfmpeg(
+		mediaFilePath: string,
+		outputs: readonly ExtractionOutput[],
+		signal: AbortSignal | undefined,
+		maxBytesPerStream: number,
+		maxBytesPerFile: number,
+	): Promise<{ limitReason: OutputLimitReason | undefined; runResult: FfmpegRunResult | undefined }> {
+		const controller = new AbortController();
+		let limitReason: OutputLimitReason | undefined;
+
+		const forwardAbort = () => controller.abort();
+		signal?.addEventListener("abort", forwardAbort, { once: true });
+		if (signal?.aborted) forwardAbort();
+
+		const tempFilePaths = outputs.map((output) => output.tempFilePath);
+		const watcher = new RecurringTimer(async () => {
+			if (controller.signal.aborted) return;
+
+			try {
+				const reason = outputLimitReason(await tempOutputSizes(tempFilePaths), maxBytesPerStream, maxBytesPerFile);
+				if (!reason) return;
+
+				limitReason = reason;
+				controller.abort();
+			} catch {
+				// A stat that cannot answer this tick says nothing about the size; the next tick retries.
+			}
+		}, OUTPUT_SIZE_POLL_MS);
+		watcher.start();
+
+		try {
+			const runResult = await this.dependencies.runFfmpeg(
+				buildWebVttBatchExtractionArgs(
+					mediaFilePath,
+					outputs.map((output) => ({ streamIndex: output.track.streamIndex, outputFilePath: output.tempFilePath })),
+				),
+				controller.signal,
+			);
+
+			return { limitReason, runResult };
+		} catch (error) {
+			if (limitReason) return { limitReason, runResult: undefined };
+
+			throw error;
+		} finally {
+			watcher.stop();
+			signal?.removeEventListener("abort", forwardAbort);
+		}
 	}
 
 	private async runBatchExtraction(
@@ -198,7 +302,7 @@ export class SubtitleExtractorService {
 		tracks: readonly SubtitleExtractionTrack[],
 		signal?: AbortSignal,
 	): Promise<Map<string, SubtitleExtractionResult>> {
-		const outputs = await Promise.all(
+		const outputs: ExtractionOutput[] = await Promise.all(
 			tracks.map(async (track) => {
 				const cacheFilePath = await this.cachePathFor(mediaFilePath, track.subtitleId);
 
@@ -206,19 +310,15 @@ export class SubtitleExtractorService {
 			}),
 		);
 		const results = new Map<string, SubtitleExtractionResult>();
+		const maxBytesPerStream = this.dependencies.maxOutputBytesPerStream ?? MAX_OUTPUT_BYTES_PER_STREAM;
+		const maxBytesPerFile = this.dependencies.maxOutputBytesPerFile ?? MAX_OUTPUT_BYTES_PER_FILE;
 
 		try {
 			// awaits: sequential — the output directory exists before ffmpeg writes into it
 			await createDirectory(dirname(outputs[0]?.cacheFilePath ?? this.dependencies.subtitlesPath()));
-			const runResult = await this.dependencies.runFfmpeg(
-				buildWebVttBatchExtractionArgs(
-					mediaFilePath,
-					outputs.map((output) => ({ streamIndex: output.track.streamIndex, outputFilePath: output.tempFilePath })),
-				),
-				signal,
-			);
+			const { limitReason, runResult } = await this.runBoundedFfmpeg(mediaFilePath, outputs, signal, maxBytesPerStream, maxBytesPerFile);
 
-			if (runResult.exitCode !== 0) {
+			if (runResult && runResult.exitCode !== 0) {
 				this.logger.error("FFmpeg failed to extract subtitle streams", new Error(runResult.stderr), {
 					mediaFilePath,
 					streamIndexes: tracks.map((track) => track.streamIndex),
@@ -226,38 +326,103 @@ export class SubtitleExtractorService {
 				});
 			}
 
-			for (const output of outputs) {
-				if (!(await fileExists(output.tempFilePath))) {
-					results.set(output.track.subtitleId, failedExtraction(output.track.subtitleId));
-					continue;
-				}
-
-				await rename(output.tempFilePath, output.cacheFilePath);
-				results.set(output.track.subtitleId, {
-					subtitleId: output.track.subtitleId,
-					status: "extracted",
-					content: { contentType: "text/vtt", file: file(output.cacheFilePath) },
+			if (limitReason) {
+				// The aborted run may have left truncated temp files beside complete-looking
+				// ones; none of them is promoted, and the finally below deletes every temp.
+				this.logger.warn("Subtitle extraction aborted at the output size limit", {
+					mediaFilePath,
+					reason: limitReason,
+					maxBytesPerStream,
+					maxBytesPerFile,
+					streamIndexes: tracks.map((track) => track.streamIndex),
 				});
+				for (const output of outputs) results.set(output.track.subtitleId, failedExtraction(output.track.subtitleId, limitReason));
+
+				return results;
 			}
 
-			if (this.dependencies.vttPath) {
-				const renditions: SubtitleManifestRendition[] = [];
-				for (const output of outputs) {
-					if (results.get(output.track.subtitleId)?.status !== "extracted") continue;
-					renditions.push({
-						subtitleId: output.track.subtitleId,
-						streamIndex: output.track.streamIndex,
-						fileName: basename(output.cacheFilePath),
-					});
-				}
-				if (renditions.length > 0) await writeSubtitleCacheManifest(mediaFilePath, renditions);
-			}
+			const promoted = await this.promoteFinishedOutputs(outputs, maxBytesPerStream, maxBytesPerFile);
+			for (const [subtitleId, result] of promoted) results.set(subtitleId, result);
+
+			await this.writeExtractionManifest(mediaFilePath, outputs, results);
 		} catch (error) {
 			this.logger.error("Error during batched subtitle extraction", error, { mediaFilePath });
 
 			for (const output of outputs) results.set(output.track.subtitleId, failedExtraction(output.track.subtitleId));
 		} finally {
 			for (const output of outputs) await deleteFile(output.tempFilePath);
+		}
+
+		return results;
+	}
+
+	/**
+	 * Measures a finished batch again before anything is renamed into the
+	 * cache, so a rendition that crossed a cap between polls never lands there.
+	 * Renditions are accepted in order against the per-file budget; one refused
+	 * rendition does not discard the smaller ones behind it.
+	 */
+	private async writeExtractionManifest(
+		mediaFilePath: string,
+		outputs: readonly ExtractionOutput[],
+		results: ReadonlyMap<string, SubtitleExtractionResult>,
+	): Promise<void> {
+		if (!this.dependencies.vttPath) return;
+
+		const renditions: SubtitleManifestRendition[] = [];
+		for (const output of outputs) {
+			if (results.get(output.track.subtitleId)?.status !== "extracted") continue;
+			renditions.push({
+				subtitleId: output.track.subtitleId,
+				streamIndex: output.track.streamIndex,
+				fileName: basename(output.cacheFilePath),
+			});
+		}
+		if (renditions.length > 0) await writeSubtitleCacheManifest(mediaFilePath, renditions);
+	}
+
+	private async promoteFinishedOutputs(
+		outputs: readonly ExtractionOutput[],
+		maxBytesPerStream: number,
+		maxBytesPerFile: number,
+	): Promise<Map<string, SubtitleExtractionResult>> {
+		const results = new Map<string, SubtitleExtractionResult>();
+		let acceptedBytes = 0;
+
+		for (const output of outputs) {
+			const stats = await getFileStats(output.tempFilePath);
+			if (!stats) {
+				results.set(output.track.subtitleId, failedExtraction(output.track.subtitleId));
+				continue;
+			}
+
+			if (stats.size > maxBytesPerStream) {
+				this.logger.warn("Extracted subtitle exceeds the per-stream size limit and is refused", {
+					subtitleId: output.track.subtitleId,
+					size: stats.size,
+					maxBytesPerStream,
+				});
+				results.set(output.track.subtitleId, failedExtraction(output.track.subtitleId, "output_limit_exceeded"));
+				continue;
+			}
+
+			if (acceptedBytes + stats.size > maxBytesPerFile) {
+				this.logger.warn("Extracted subtitle exceeds the per-file size limit and is refused", {
+					subtitleId: output.track.subtitleId,
+					size: stats.size,
+					maxBytesPerFile,
+				});
+				results.set(output.track.subtitleId, failedExtraction(output.track.subtitleId, "total_output_limit_exceeded"));
+				continue;
+			}
+
+			acceptedBytes += stats.size;
+			await rename(output.tempFilePath, output.cacheFilePath);
+			results.set(output.track.subtitleId, {
+				subtitleId: output.track.subtitleId,
+				status: "extracted",
+				content: { contentType: "text/vtt", file: file(output.cacheFilePath) },
+			});
 		}
 
 		return results;

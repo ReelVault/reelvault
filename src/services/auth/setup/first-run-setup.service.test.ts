@@ -147,7 +147,7 @@ describe("firstRunSetupService", () => {
 		);
 	});
 
-	test("createAdmin accepts the correct token when enabled", async () => {
+	test("createAdmin accepts the correct token from a loopback address when enabled", async () => {
 		await withFlag("true", () =>
 			withToken(TEST_TOKEN, async () => {
 				stubSignUp();
@@ -172,8 +172,8 @@ describe("firstRunSetupService", () => {
 });
 
 describe("firstRunSetupService setup address", () => {
-	test.each(["127.0.0.1", "192.168.1.20", "10.0.0.5", "172.16.0.1", "::1", "fd00::1", "fe80::1"])(
-		"createAdmin completes setup without a token from the local or private address %s",
+	test.each(["127.0.0.1", "127.255.0.9", "::1", "::ffff:127.0.0.1"])(
+		"createAdmin completes setup without a token from the loopback address %s",
 		async (clientAddress) => {
 			await withFlag("false", async () => {
 				stubSignUp();
@@ -181,12 +181,13 @@ describe("firstRunSetupService setup address", () => {
 				await firstRunSetupService.createAdmin({ ...ADMIN_INPUT, token: null, clientAddress });
 
 				expect(await firstRunSetupService.getStatus()).toEqual({ required: false, tokenRequired: false });
+				expect((await usersRepository.findByEmail(ADMIN_INPUT.email))?.role).toBe("admin");
 			});
 		},
 	);
 
-	test.each(["203.0.113.9", "172.32.0.1", "2001:4860:4860::8888", null])(
-		"createAdmin refuses setup without a token from the address %s and leaves setup pending",
+	test.each(["192.168.1.20", "10.0.0.5", "172.16.0.1", "fd00::1", "fe80::1", "203.0.113.9", "172.32.0.1", "2001:4860:4860::8888", null])(
+		"createAdmin refuses setup without a token from the non-loopback address %s and leaves setup pending",
 		async (clientAddress) => {
 			await withFlag("false", async () => {
 				stubSignUp();
@@ -200,6 +201,19 @@ describe("firstRunSetupService setup address", () => {
 			});
 		},
 	);
+
+	test("createAdmin accepts a private-network address when a setup token is enabled and the token matches", async () => {
+		await withFlag("true", () =>
+			withToken(TEST_TOKEN, async () => {
+				stubSignUp();
+
+				await firstRunSetupService.createAdmin({ ...ADMIN_INPUT, token: TEST_TOKEN, clientAddress: "192.168.1.20" });
+
+				expect(await firstRunSetupService.getStatus()).toEqual({ required: false, tokenRequired: true });
+				expect((await usersRepository.findByEmail(ADMIN_INPUT.email))?.role).toBe("admin");
+			}),
+		);
+	});
 
 	test("createAdmin accepts a remote address when a setup token is enabled and the token matches", async () => {
 		await withFlag("true", () =>

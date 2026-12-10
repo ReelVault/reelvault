@@ -158,8 +158,10 @@ const envSchema = Type.Object({
 	APP_ALLOWED_ORIGINS: optional(Type.String()),
 	APP_SECURE: optional(choice(["true", "false"])),
 	// Advanced override — normally NOT required.
-	// The server automatically derives the correct cookie domain from the
-	// browser's Origin header (e.g. "https://rv.lan" → Domain=.rv.lan).
+	// Cookies are host-only by default. Sharing a cookie across subdomains is
+	// opt-in: set APP_COOKIE_DOMAIN here, or enable the admin setting
+	// `network.shareCookiesAcrossSubdomains` to derive the domain from the
+	// trusted Origin header (e.g. "https://rv.lan" → Domain=.rv.lan).
 	// Only set this if your reverse-proxy strips or rewrites the Origin header.
 	APP_COOKIE_DOMAIN: optional(Type.String()),
 	// How many reverse proxies in front of the server may append X-Forwarded-For.
@@ -222,8 +224,9 @@ const envSchema = Type.Object({
 	APP_FFPROBE_PATH: optional(Type.String()),
 
 	// Opt-in credential for completing first-run setup. Disabled by default so a
-	// home install finishes setup straight from the wizard; enable before
-	// exposing a not-yet-set-up server to an untrusted network.
+	// home install finishes setup straight from the wizard on this machine;
+	// enable before exposing a not-yet-set-up server to an untrusted network,
+	// or to finish setup from another device.
 	SETUP_TOKEN_ENABLED: choice(["true", "false"], { default: "false" }),
 	// Only meaningful when SETUP_TOKEN_ENABLED=true (bootstrap generates and
 	// persists it when absent). Explicit values must still be long enough.

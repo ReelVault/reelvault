@@ -5,9 +5,18 @@ import { env } from "@/config/env.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { DomainError } from "@/utils/domain.errors";
+import { cookieSchemeMiddleware } from "./cookie-scheme.middleware";
 import { domainErrorsMiddleware } from "./domain-errors.middleware";
 import { responseCacheMiddleware } from "./response-cache.middleware";
 import { securityHeadersMiddleware } from "./security.middleware";
+
+/** Bun.serve hands a host-less HTTP/1.0 request an origin-form `url`; `Request` will not construct one, so shadow it. */
+function hostlessRequest(path: string, init?: RequestInit): Request {
+	const request = new Request(`http://localhost${path}`, init);
+	Object.defineProperty(request, "url", { value: path });
+
+	return request;
+}
 
 test("securityHeadersMiddleware sets default security headers", async () => {
 	const app = new Elysia().use(securityHeadersMiddleware).get("/test", () => "hello");
@@ -157,4 +166,38 @@ test("sends Strict-Transport-Security over HTTPS only, and ignores a forwarded s
 	expect(secure.headers.get("Strict-Transport-Security")).toBe("max-age=31536000");
 	expect(plain.headers.get("Strict-Transport-Security")).toBeNull();
 	expect(spoofed.headers.get("Strict-Transport-Security")).toBeNull();
+});
+
+test("returns the body and security headers for a request without a Host header", async () => {
+	const app = new Elysia()
+		.use(cookieSchemeMiddleware)
+		.use(domainErrorsMiddleware)
+		.use(securityHeadersMiddleware)
+		.get("/v1/health", () => ({ status: "ok" }));
+
+	const res = await app.handle(hostlessRequest("/v1/health", { headers: { cookie: "theme=dark" } }));
+
+	expect(res.status).toBe(200);
+	expect(await res.json()).toEqual({ status: "ok" });
+	expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+	expect(res.headers.get("X-Frame-Options")).toBe("DENY");
+	expect(res.headers.get("Cache-Control")).toBe("no-store");
+	expect(res.headers.get("Strict-Transport-Security")).toBeNull();
+});
+
+test("keeps a validation error in the envelope for a request without a Host header", async () => {
+	const app = new Elysia()
+		.use(cookieSchemeMiddleware)
+		.use(domainErrorsMiddleware)
+		.use(securityHeadersMiddleware)
+		.get("/v1/health", () => {
+			throw new DomainError("validation", "Invalid input");
+		});
+
+	const res = await app.handle(hostlessRequest("/v1/health"));
+
+	expect(res.status).toBe(400);
+	expect(await res.json()).toMatchObject({ statusCode: 400, code: "validation" });
+	expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+	expect(res.headers.get("Strict-Transport-Security")).toBeNull();
 });

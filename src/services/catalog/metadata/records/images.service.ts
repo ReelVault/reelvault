@@ -11,6 +11,7 @@ import { mapProviderLinks, runBulkItems, seasonEpisodesFetcher } from "@/service
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { resolveMetadataLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { syncSeasonsAndEpisodes } from "@/services/catalog/metadata/refresh/season-sync.utils";
+import { allowedMetadataIdsForProfile } from "@/services/users/profile-rating.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { toMap } from "@/utils/array.utils";
 import { throwIfAborted } from "@/utils/cancellation.utils";
@@ -25,8 +26,13 @@ import { invalidateResponseCaches } from "./read-caches.utils";
  * Options are ranked by the provider's own score (best first); unscored
  * candidates keep their provider order after the scored ones.
  */
-export async function getImageOptions(metadataId: string): Promise<CatalogImageOption[]> {
+export async function getImageOptions(metadataId: string, viewerProfileId?: string): Promise<CatalogImageOption[]> {
 	return await runSafely(metadataLog, "getImageOptions", async () => {
+		// A title above the profile ceiling is indistinguishable from a missing
+		// one here as in getById, so its artwork options stay hidden too.
+		if (!(await allowedMetadataIdsForProfile(viewerProfileId, [metadataId])).has(metadataId))
+			assertFound(undefined, "Metadata", metadataId);
+
 		const metadata = await metadataRepository.findProviderDetails(metadataId);
 		assertFound(metadata, "Metadata", metadataId);
 		const providers = metadata.providers.filter((provider) => provider.entityType === metadata.type);

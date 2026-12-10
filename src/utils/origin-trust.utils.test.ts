@@ -170,11 +170,36 @@ describe("isOriginAllowed", () => {
 	it("accepts the server's own origin even when it is a LAN address and the local network setting is off", () => {
 		expect(isOriginAllowed("http://192.168.1.20:3000", undefined, "http://192.168.1.20:3000/v1/auth/session")).toBe(true);
 		expect(isOriginAllowed("https://reelvault.lan", undefined, "https://reelvault.lan/v1/events")).toBe(true);
+		expect(isOriginAllowed("http://[fd00::5]:3000", undefined, "http://[fd00::5]:3000/v1/auth/session")).toBe(true);
 	});
 
 	it("refuses another origin on the same LAN address, or the same host on another port", () => {
 		expect(isOriginAllowed("http://192.168.1.30:3000", undefined, "http://192.168.1.20:3000/v1/auth/session")).toBe(false);
 		expect(isOriginAllowed("http://192.168.1.20:3001", undefined, "http://192.168.1.20:3000/v1/auth/session")).toBe(false);
+	});
+
+	it("refuses a public host name that only matches because Host and Origin agree", () => {
+		expect(isOriginAllowed("http://evil.example", undefined, "http://evil.example/v1/auth/logout")).toBe(false);
+		expect(isOriginAllowed("http://evil.example:3030", undefined, "http://evil.example:3030/v1/auth/logout")).toBe(false);
+		expect(isOriginAllowed("http://8.8.8.8:3030", undefined, "http://8.8.8.8:3030/v1/auth/logout")).toBe(false);
+	});
+
+	it("accepts the server's own loopback origin on a state-changing request", () => {
+		expect(isOriginAllowed("http://localhost:3030", undefined, "http://localhost:3030/v1/auth/logout")).toBe(true);
+		expect(isOriginAllowed("http://127.0.0.1:3030", undefined, "http://127.0.0.1:3030/v1/auth/logout")).toBe(true);
+	});
+
+	it("accepts the server's own origin on a configured public host name and refuses an unlisted one", () => {
+		systemSettingsStore.setRuntimeValue("network.allowedHosts", ["media.example.com"]);
+
+		expect(isOriginAllowed("http://media.example.com:3030", undefined, "http://media.example.com:3030/v1/auth/logout")).toBe(true);
+		expect(isOriginAllowed("http://other.example.com:3030", undefined, "http://other.example.com:3030/v1/auth/logout")).toBe(false);
+	});
+
+	it("accepts a public self-origin listed in the allowed origins", () => {
+		systemSettingsStore.setRuntimeValue("network.allowedOrigins", ["https://configured.example.com"]);
+
+		expect(isOriginAllowed("https://configured.example.com", undefined, "https://configured.example.com/v1/auth/logout")).toBe(true);
 	});
 
 	it("allows Tauri desktop custom-protocol origins", () => {
@@ -266,6 +291,16 @@ describe("resolvePublicOrigin", () => {
 
 		expect(resolvePublicOrigin(request, null)).toBe("http://192.168.1.20:3000");
 	});
+
+	it("refuses to build an origin for a request without a Host header and no public URL", () => {
+		const request = new Request("http://192.168.1.20:3000/v1/quick-connect/initiate");
+		// Bun.serve hands a host-less HTTP/1.0 request an origin-form `url`; `Request` will not construct one.
+		Object.defineProperty(request, "url", { value: "/v1/quick-connect/initiate" });
+
+		expect(() => resolvePublicOrigin(request, null)).toThrow(
+			expect.objectContaining({ category: "validation", code: "network.host_required" }),
+		);
+	});
 });
 
 function randomLabel(random: () => number): string {
@@ -334,8 +369,30 @@ describe("origin matching properties", () => {
 	});
 });
 
+describe("isWebSocketOriginAllowed self-host trust", () => {
+	it("refuses a public host and origin that only agree with each other", () => {
+		expect(isWebSocketOriginAllowed("http://evil.example/v1/events/ws", "http://evil.example")).toBe(false);
+		expect(isWebSocketOriginAllowed("http://api.evil.example/v1/events/ws", "http://evil.example")).toBe(false);
+	});
+
+	it("accepts its own loopback and LAN hosts and the website sibling of a LAN api host", () => {
+		expect(isWebSocketOriginAllowed("http://localhost:3030/v1/events/ws", "http://localhost:3030")).toBe(true);
+		expect(isWebSocketOriginAllowed("http://192.168.1.20:3030/v1/events/ws", "http://192.168.1.20:3030")).toBe(true);
+		expect(isWebSocketOriginAllowed("http://[fd00::5]:3030/v1/events/ws", "http://[fd00::5]:3030")).toBe(true);
+		expect(isWebSocketOriginAllowed("http://api.reelvault.lan:3030/v1/events/ws", "http://reelvault.lan:3030")).toBe(true);
+	});
+
+	it("accepts its own host when the host name is configured", () => {
+		systemSettingsStore.setRuntimeValue("network.allowedHosts", ["media.example.com"]);
+
+		expect(isWebSocketOriginAllowed("http://media.example.com:3030/v1/events/ws", "https://media.example.com:8443")).toBe(true);
+		expect(isWebSocketOriginAllowed("http://other.example.com:3030/v1/events/ws", "https://other.example.com:8443")).toBe(false);
+	});
+});
+
 describe("websocket origin properties", () => {
-	const host = custom((random) => `${randomLabel(random)}.${randomLabel(random)}.property.test`);
+	// LAN names: the page's own host is trusted only on loopback/local or configured hosts.
+	const host = custom((random) => `${randomLabel(random)}.${randomLabel(random)}.lan`);
 
 	it("the page's own host is accepted with any scheme and port", () => {
 		checkProperty(

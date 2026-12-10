@@ -110,6 +110,17 @@ function isLoopbackAddress(ip: string): boolean {
 	return ip === IPV6_LOOPBACK || (isIP(ip) === 4 && ip.startsWith("127."));
 }
 
+/**
+ * Whether a client address is loopback: 127/8 or `::1`. An address that does
+ * not parse is not loopback.
+ */
+export function isLoopbackClientAddress(value: string | null | undefined): boolean {
+	const ip = normalizeIp(value);
+	if (ip === null) return false;
+
+	return isLoopbackAddress(ip);
+}
+
 /** The network an address belongs to: its IPv4 /24, or its IPv6 /64 as `toRateLimitKey` names it. */
 function networkOf(ip: string): string {
 	if (isIP(ip) !== 4) return toRateLimitKey(ip);

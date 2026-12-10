@@ -14,16 +14,37 @@ afterEach(() => {
 test("a TOTP code that signed someone in is refused the second time, while a rejected code can be retried", async () => {
 	let accept = false;
 	stubs.push(
+		stubMethod(betterAuthApi, "resolvePendingTwoFactorUserId", () => "replay-user-1"),
 		stubMethod(betterAuthApi, "verifyTotp", () =>
 			accept ? Response.json({ token: "t" }, { status: 200 }) : Response.json({}, { status: 401 }),
 		),
 	);
-	const headers = new Headers();
+	const headers = new Headers({ "x-reelvault-client-ip": "203.0.113.10" });
 
-	await expect(twoFactorService.verifyTotp(headers, "123456")).rejects.toMatchObject({ code: "auth.two_factor.invalid_code" });
+	await expect(twoFactorService.verifyTotp(headers, "123456")).rejects.toMatchObject({
+		category: "unauthorized",
+		code: "auth.two_factor.invalid_code",
+	});
 	accept = true;
 	expect((await twoFactorService.verifyTotp(headers, "123456")).status).toBe(200);
-	await expect(twoFactorService.verifyTotp(headers, "123456")).rejects.toMatchObject({ code: "auth.two_factor.invalid_code" });
+	await expect(twoFactorService.verifyTotp(headers, "123456")).rejects.toMatchObject({
+		category: "unauthorized",
+		code: "auth.two_factor.invalid_code",
+	});
+});
+
+test("the same authenticator code signs in a second account after it signed in the first", async () => {
+	let pendingUserId: string | null = "cross-user-a";
+	stubs.push(
+		stubMethod(betterAuthApi, "resolvePendingTwoFactorUserId", () => pendingUserId),
+		stubMethod(betterAuthApi, "verifyTotp", () => Response.json({ token: "t" }, { status: 200 })),
+	);
+	const headers = new Headers({ "x-reelvault-client-ip": "203.0.113.20" });
+
+	expect((await twoFactorService.verifyTotp(headers, "123456")).status).toBe(200);
+
+	pendingUserId = "cross-user-b";
+	expect((await twoFactorService.verifyTotp(headers, "123456")).status).toBe(200);
 });
 
 function errorCode(error: unknown): string | undefined {
@@ -33,7 +54,9 @@ function errorCode(error: unknown): string | undefined {
 test("a valid code is accepted at most once, and an invalid code is never burned", async () => {
 	let validByCode = new Map<string, boolean>();
 	let calls = 0;
+	let pendingUserId = "property-user-0";
 	stubs.push(
+		stubMethod(betterAuthApi, "resolvePendingTwoFactorUserId", () => pendingUserId),
 		stubMethod(betterAuthApi, "verifyTotp", (input: { code: string }) => {
 			calls += 1;
 			const accept = validByCode.get(input.code) ?? false;
@@ -41,7 +64,6 @@ test("a valid code is accepted at most once, and an invalid code is never burned
 			return accept ? Response.json({ token: "t" }, { status: 200 }) : Response.json({}, { status: 401 });
 		}),
 	);
-	const headers = new Headers();
 	let runIndex = 0;
 
 	await checkPropertyAsync(
@@ -51,12 +73,14 @@ test("a valid code is accepted at most once, and an invalid code is never burned
 		})),
 		async ({ valid, attempts }) => {
 			runIndex += 1;
+			pendingUserId = `property-user-${runIndex}`;
 			const codeOf = (index: number) => `run-${runIndex}-code-${index}`;
 			validByCode = new Map(valid.map((isValid, index) => [codeOf(index), isValid]));
 			calls = 0;
 			const accepted = new Set<number>();
 
-			for (const codeIndex of attempts) {
+			for (const [attemptIndex, codeIndex] of attempts.entries()) {
+				const headers = new Headers({ "x-reelvault-client-ip": `203.0.113.${attemptIndex + 1}` });
 				const code = codeOf(codeIndex);
 				const callsBefore = calls;
 				const alreadyAccepted = accepted.has(codeIndex);
@@ -78,4 +102,55 @@ test("a valid code is accepted at most once, and an invalid code is never burned
 		},
 		{ runs: 100, seed: 0x544f5450 },
 	);
+});
+
+test("backup-code guesses from rotating addresses are refused once the account ceiling is spent", async () => {
+	stubs.push(
+		stubMethod(betterAuthApi, "resolvePendingTwoFactorUserId", () => "ceiling-user"),
+		stubMethod(betterAuthApi, "verifyBackupCode", () => Response.json({}, { status: 401 })),
+	);
+
+	for (let index = 1; index <= 50; index += 1) {
+		const headers = new Headers({ "x-reelvault-client-ip": `203.0.113.${index}` });
+		await expect(twoFactorService.verifyBackupCode(headers, "guess")).rejects.toMatchObject({
+			category: "unauthorized",
+			code: "auth.two_factor.invalid_backup_code",
+		});
+	}
+
+	const headers = new Headers({ "x-reelvault-client-ip": "198.51.100.99" });
+	await expect(twoFactorService.verifyBackupCode(headers, "guess")).rejects.toMatchObject({
+		category: "too_many_requests",
+		code: "rate_limit.exceeded",
+	});
+});
+
+test("a correct backup code signs in and clears the failures counted against its address", async () => {
+	let accept = false;
+	stubs.push(
+		stubMethod(betterAuthApi, "resolvePendingTwoFactorUserId", () => "backup-reset-user"),
+		stubMethod(betterAuthApi, "verifyBackupCode", () =>
+			accept ? Response.json({ token: "t" }, { status: 200 }) : Response.json({}, { status: 401 }),
+		),
+	);
+	const headers = new Headers({ "x-reelvault-client-ip": "203.0.113.77" });
+
+	for (let attempt = 0; attempt < 9; attempt += 1) {
+		await expect(twoFactorService.verifyBackupCode(headers, "guess")).rejects.toMatchObject({
+			category: "unauthorized",
+			code: "auth.two_factor.invalid_backup_code",
+		});
+	}
+
+	accept = true;
+	expect((await twoFactorService.verifyBackupCode(headers, "the-real-one")).status).toBe(200);
+
+	accept = false;
+	// Without the reset the address would already be at its limit here.
+	for (let attempt = 0; attempt < 9; attempt += 1) {
+		await expect(twoFactorService.verifyBackupCode(headers, "guess")).rejects.toMatchObject({
+			category: "unauthorized",
+			code: "auth.two_factor.invalid_backup_code",
+		});
+	}
 });

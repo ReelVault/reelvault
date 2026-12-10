@@ -38,6 +38,7 @@ import {
 	buildCollectionOrderBy,
 	buildContentRatingPolicyFilter,
 	buildWatchedStatusFilter,
+	type ContentRatingPolicyFilter,
 	type MetadataRepositoryFilters,
 	metadataQueryMap,
 } from "@/repositories/metadata-filters.utils";
@@ -408,9 +409,17 @@ export async function findSimilarPage<F extends string>(
 	metadataId: string,
 	query?: PaginationQuery & FieldsQuery<F>,
 	source?: MoreLikeThisSource,
+	contentRatingPolicy?: ContentRatingPolicyFilter,
 ): Promise<PaginatedResponse<SelectFields<MetadataWithRelation, F>>> {
 	const { pagination, fields } = parseStandardQuery(query);
-	const { total, data } = await getMoreLikeThis({ metadataId, source, limit: pagination.limit, offset: pagination.offset, fields });
+	const { total, data } = await getMoreLikeThis({
+		metadataId,
+		source,
+		contentRatingPolicy,
+		limit: pagination.limit,
+		offset: pagination.offset,
+		fields,
+	});
 
 	return createPageResponse({ total, pagination, data });
 }
@@ -525,6 +534,7 @@ export async function findRecentlyAddedByTypes(
 export async function getMoreLikeThis<F extends string>(args: {
 	metadataId: string;
 	source?: MoreLikeThisSource | undefined;
+	contentRatingPolicy?: ContentRatingPolicyFilter | undefined;
 	fields?: FieldsConfig<F> | undefined;
 	limit: number;
 	offset: number;

@@ -139,6 +139,9 @@ export const platformConfig = {
 		get trustLocalNetworks(): boolean {
 			return systemSettingsStore.get("network.trustLocalNetworks");
 		},
+		get shareCookiesAcrossSubdomains(): boolean {
+			return systemSettingsStore.get("network.shareCookiesAcrossSubdomains");
+		},
 	},
 
 	/** LAN discovery listener. Read at boot: the socket is bound once, when the server starts. */

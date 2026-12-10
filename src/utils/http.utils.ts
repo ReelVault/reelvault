@@ -25,6 +25,19 @@ export function parseOriginUrl(origin: string): URL | undefined {
 }
 
 /**
+ * The query parameters of a request URL. An absolute URL reuses the cached parse; a host-less
+ * HTTP/1.0 request arrives in origin form (no scheme or host to parse), so its query is read directly.
+ */
+export function getSearchParams(url: string): URLSearchParams {
+	const parsed = parseOriginUrl(url);
+	if (parsed) return parsed.searchParams;
+
+	const queryStart = url.indexOf("?");
+
+	return new URLSearchParams(queryStart === -1 ? "" : url.slice(queryStart + 1));
+}
+
+/**
  * Shared URL / HTTP utilities used across middleware and integrations.
  */
 
@@ -73,6 +86,13 @@ export function getPathname(url: string): string {
 
 /** The raw pathname of a URL: no query string, no dot-segment normalization. */
 function slicePathname(url: string): string {
+	// A host-less HTTP/1.0 request arrives in origin form (`/v1/health`): the path is the URL itself.
+	if (url.startsWith("/") && !url.startsWith("//")) {
+		const end = url.indexOf("?");
+
+		return end === -1 ? url : url.slice(0, end);
+	}
+
 	const start = url.indexOf("/", 8);
 	if (start === -1) return "/";
 
@@ -144,6 +164,9 @@ function normalizeDotSegments(pathname: string): string {
  * pathWithQuery("http://localhost:3000/v1/health?foo=bar") // "/v1/health?foo=bar"
  */
 export function pathWithQuery(url: string): string {
+	// A host-less HTTP/1.0 request arrives in origin form: it already is the path with its query.
+	if (url.startsWith("/") && !url.startsWith("//")) return url;
+
 	const start = url.indexOf("/", url.indexOf("//") + 2);
 
 	return start === -1 ? url : url.slice(start);

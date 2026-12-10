@@ -16,6 +16,7 @@ import { rebuildMediaStats } from "@/repositories/media-stats.repository";
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { workerJobRepository } from "@/repositories/worker.repository";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
+import { sessionResolver } from "@/services/auth/session-resolver.service";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { stubSignedInSession } from "../../../tests/helpers/better-auth-session.helper";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
@@ -229,6 +230,25 @@ test("accepts an admin session without a metrics token", async () => {
 
 	expect(response.status).toBe(200);
 	expect(await response.text()).toContain("# TYPE reelvault_build_info gauge\n");
+});
+
+test("refuses a read-only API key acting as an administrator", async () => {
+	env.METRICS_TOKEN = undefined;
+	stubs.push(
+		stubMethod(sessionResolver, "fromApiKey", () =>
+			Promise.resolve({
+				user: { id: "admin-1", role: "admin" },
+				session: null,
+				profile: null,
+				apiKey: { id: "key-1", scope: "read_only" },
+			}),
+		),
+	);
+
+	const response = await scrape({ "x-api-key": "rv_read-only-key" });
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ statusCode: 403, code: "api_key.read_only" });
 });
 
 test("refuses an administrator acting through a profile whose policy locks switching", async () => {

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { CORE_POLICY_FLAG_RULES, CORE_POLICY_RATING_RULES, CORE_POLICY_RULE_KEYS } from "@/config/profile-policy-rules.config";
 import type { ProfilePolicyRow } from "@/repositories/profile-policies.repository";
-import { toResolvedPolicy, unrestrictedPolicy } from "./profile-policy.service";
+import { isPolicyAtLeastAsRestrictive, toResolvedPolicy, unrestrictedPolicy } from "./profile-policy.service";
 
 function row(rules: Record<string, unknown>): ProfilePolicyRow {
 	return {
@@ -76,6 +76,38 @@ test("stored core rules reach their matching resolved fields", () => {
 	expect(policy.blockDownloads).toBe(true);
 	expect(policy.blockProfileCreation).toBe(true);
 	expect(policy.lockSwitching).toBe(true);
+});
+
+test("a policy whose plugin rule differs from the baseline is not at least as restrictive", () => {
+	const baselineResolved = toResolvedPolicy(row({ [CORE_POLICY_RULE_KEYS.lockSwitching]: true }));
+	const baseline = { ...baselineResolved, rules: { ...baselineResolved.rules, "plugin.example.strict": true } };
+	const candidateResolved = toResolvedPolicy(row({ [CORE_POLICY_RULE_KEYS.lockSwitching]: true }));
+	const candidate = { ...candidateResolved, rules: { ...candidateResolved.rules, "plugin.example.strict": false } };
+
+	expect(isPolicyAtLeastAsRestrictive(candidate, baseline)).toBe(false);
+});
+
+test("a policy whose plugin rule matches the baseline and restricts a rating subset is at least as restrictive", () => {
+	const baselineResolved = toResolvedPolicy(
+		row({
+			[CORE_POLICY_RULE_KEYS.lockSwitching]: true,
+			[CORE_POLICY_RULE_KEYS.restrictRatings]: true,
+			[CORE_POLICY_RULE_KEYS.allowedRatings]: ["G", "PG"],
+			[CORE_POLICY_RULE_KEYS.includeUnrated]: false,
+		}),
+	);
+	const baseline = { ...baselineResolved, rules: { ...baselineResolved.rules, "plugin.example.strict": true } };
+	const candidateResolved = toResolvedPolicy(
+		row({
+			[CORE_POLICY_RULE_KEYS.lockSwitching]: true,
+			[CORE_POLICY_RULE_KEYS.restrictRatings]: true,
+			[CORE_POLICY_RULE_KEYS.allowedRatings]: ["G"],
+			[CORE_POLICY_RULE_KEYS.includeUnrated]: false,
+		}),
+	);
+	const candidate = { ...candidateResolved, rules: { ...candidateResolved.rules, "plugin.example.strict": true } };
+
+	expect(isPolicyAtLeastAsRestrictive(candidate, baseline)).toBe(true);
 });
 
 test("an unrestricted policy is the same projection with no stored rules", () => {

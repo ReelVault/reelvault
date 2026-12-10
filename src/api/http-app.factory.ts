@@ -1,10 +1,12 @@
 import cors from "@elysiajs/cors";
 import Elysia from "elysia";
 import { isCastStreamPath } from "@/api/utils/route-classification.utils";
+import { getNormalizedPathname } from "@/utils/http.utils";
 import { isOriginAllowed } from "@/utils/origin-trust.utils";
 import { clientIpMiddleware } from "./middleware/client-ip.middleware";
 import { compressionMiddleware } from "./middleware/compression.middleware";
 import { cookieSchemeMiddleware } from "./middleware/cookie-scheme.middleware";
+import { corsCredentialsMiddleware } from "./middleware/cors-credentials.middleware";
 import { domainErrorsMiddleware } from "./middleware/domain-errors.middleware";
 import { hostAllowListMiddleware } from "./middleware/host-allow-list.middleware";
 import { openapiMiddleware } from "./middleware/openapi.middleware";
@@ -55,12 +57,14 @@ export function createHttpApp(): HttpApp {
 		.use(requestDedupMiddleware)
 		.use(responseCacheMiddleware)
 		.use(compressionMiddleware)
+		// Before CORS, so its preflight answer carries the per-path credentials decision:
+		// trusted origins get them, cast-stream paths (any receiver origin) never do.
+		.use(corsCredentialsMiddleware)
 		.use(
 			cors({
 				origin: (request) =>
-					isCastStreamPath(new URL(request.url).pathname) || isOriginAllowed(request.headers.get("origin"), undefined, request.url),
+					isCastStreamPath(getNormalizedPathname(request)) || isOriginAllowed(request.headers.get("origin"), undefined, request.url),
 				methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
-				credentials: true,
 				allowedHeaders: [
 					"Content-Type",
 					"Authorization",

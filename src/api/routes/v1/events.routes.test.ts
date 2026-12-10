@@ -27,3 +27,7 @@ test("an administrator on a profile whose policy locks switching gets no admin-o
 test("an administrator on an unrestricted profile gets admin-only realtime events", async () => {
 	expect(await isAdminRealtimeSocket("admin", "profile-open")).toBe(true);
 });
+
+test("a read-only API key gets no admin-only realtime events for an administrator", async () => {
+	expect(await isAdminRealtimeSocket("admin", "profile-open", "read_only")).toBe(false);
+});

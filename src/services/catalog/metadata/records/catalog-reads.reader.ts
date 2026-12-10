@@ -225,12 +225,20 @@ export async function getRootsById(metadataId: string): Promise<MetadataRootRow 
 export async function getSimilar<F extends string>(
 	metadataId: string,
 	query?: PaginationQuery & FieldsQuery<F>,
+	viewerProfileId?: string,
 ): Promise<PaginatedResponse<SelectFields<MetadataWithRelation, F>>> {
 	return await runSafely(metadataLog, "getSimilar", async () => {
+		// A title above the profile ceiling is indistinguishable from a missing
+		// one here as in getById, and the page below counts only allowed titles.
+		if (!(await allowedMetadataIdsForProfile(viewerProfileId, [metadataId])).has(metadataId))
+			assertFound(undefined, "Metadata", metadataId);
+
 		// The source read doubles as the 404 probe, so no separate existence query.
 		const source = metadataRepository.findSimilarSource(metadataId);
 		assertFound(source, "Metadata", metadataId);
 
-		return await metadataRepository.findSimilarPage(metadataId, query, source);
+		const contentRatingPolicy = await contentRatingPolicyForProfile(viewerProfileId);
+
+		return await metadataRepository.findSimilarPage(metadataId, query, source, contentRatingPolicy);
 	});
 }

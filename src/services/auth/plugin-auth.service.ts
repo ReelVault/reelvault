@@ -20,7 +20,9 @@ import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { getStampedClientIp } from "@/utils/client-ip.utils";
 import { rewriteCookieDomain } from "@/utils/cookie-domain.utils";
 import { DomainError } from "@/utils/domain.errors";
+import { parseOriginUrl } from "@/utils/http.utils";
 import { createLogger } from "@/utils/logger.utils";
+import { isOriginAllowed, resolvePublicOrigin } from "@/utils/origin-trust.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { normalizeLower } from "@/utils/type.utils";
 
@@ -30,7 +32,6 @@ const PLUGIN_AUTH_TIMEOUT_MS = 5_000;
 const FLOW_STATE_TTL_MS = 60_000;
 /** Bounds in-memory flow state when anonymous clients abandon challenges. */
 const MAX_PENDING_FLOWS = 500;
-const TRAILING_SLASH_PATTERN = /\/+$/;
 
 export interface PluginProviderSummary {
 	id: string;
@@ -41,7 +42,10 @@ export interface PluginProviderSummary {
 
 export interface PluginBeginInput {
 	methodId: string;
-	/** Optional same-origin callback supplied by the client; the host never accepts off-site targets. */
+	/**
+	 * Optional callback supplied by the client. Only its origin is read, and only when that origin is a
+	 * configured trusted origin; the host always builds the callback path itself. An untrusted origin is refused.
+	 */
 	redirectUri?: string | undefined;
 }
 
@@ -49,6 +53,8 @@ export interface PluginCompleteInput {
 	methodId: string;
 	/** Host-issued state for a redirect flow. */
 	state?: string | undefined;
+	/** Optional echo of the redirect target used at begin; when supplied it must match that target exactly. */
+	redirectUri?: string | undefined;
 	/** Authorization code echoed by the external provider. */
 	code?: string | undefined;
 	/** Device code issued by the begin step of a device flow. */
@@ -60,6 +66,8 @@ interface PendingFlow {
 	providerId: string;
 	methodId: string;
 	type: "redirect" | "device";
+	/** The trusted callback begin handed to the provider; completion must present the same target. */
+	redirectUri: string;
 	deviceCode?: string | undefined;
 	expiresAt: number;
 }
@@ -87,22 +95,44 @@ function isBlocked(user: User): boolean {
 	return user.banned && (!user.banExpires || user.banExpires.getTime() > Date.now());
 }
 
+/** Scheme + host of a parsed URL — the origin key for schemes whose `URL.origin` is the string "null". */
+function urlOrigin(url: URL): string {
+	return `${url.protocol}//${url.host}`;
+}
+
 /**
- * The callback is same-origin with the request. A caller-supplied URI is kept
- * only when its origin matches; otherwise the host builds a fixed callback path.
+ * The redirect target handed to the provider is built by the host on a trusted origin: the configured
+ * public URL, a configured host/origin rule, an explicitly trusted local origin, or the request's own
+ * host when that host is trusted in its own right ({@link isOriginAllowed}). The caller-supplied URI
+ * contributes at most an origin, and only one that passes the same trust rules — the raw `Origin`
+ * header and the Host-derived request URL are never trusted merely for agreeing with each other, so an
+ * attacker who controls both cannot bind a flow to their own redirect target. The callback path is
+ * always the host's fixed one. Returns `undefined` when no trusted origin can be named.
  */
-function callbackUri(request: Request, providerId: string, supplied: string | undefined): string | undefined {
-	const origin = request.headers.get("origin") ?? new URL(request.url).origin;
-	if (!supplied) return `${origin.replace(TRAILING_SLASH_PATTERN, "")}/v1/auth/plugin/${providerId}/callback`;
+function trustedCallbackUri(request: Request, providerId: string, supplied: string | undefined): string | undefined {
+	const callbackPath = `/v1/auth/plugin/${providerId}/callback`;
+	if (supplied) {
+		const url = parseOriginUrl(supplied);
+		if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) return undefined;
+		if (!isOriginAllowed(url.origin, undefined, request.url)) return undefined;
 
-	try {
-		const url = new URL(supplied);
-		if ((url.protocol !== "https:" && url.protocol !== "http:") || url.origin !== new URL(origin).origin) return undefined;
-
-		return url.toString();
-	} catch {
-		return undefined;
+		return `${url.origin}${callbackPath}`;
 	}
+
+	let configured: string | undefined;
+	try {
+		configured = resolvePublicOrigin(request);
+	} catch {
+		configured = undefined;
+	}
+	if (configured && isOriginAllowed(configured, undefined, request.url)) return `${configured}${callbackPath}`;
+
+	const headerOrigin = request.headers.get("origin");
+	if (!(headerOrigin && isOriginAllowed(headerOrigin, undefined, request.url))) return undefined;
+
+	const parsed = parseOriginUrl(headerOrigin);
+
+	return parsed ? `${urlOrigin(parsed)}${callbackPath}` : undefined;
 }
 
 /**
@@ -188,9 +218,9 @@ export class AuthPluginService {
 					});
 				}
 
-				const redirectUri = callbackUri(request, providerId, input.redirectUri);
+				const redirectUri = trustedCallbackUri(request, providerId, input.redirectUri);
 				if (!redirectUri) {
-					throw new DomainError("validation", "Redirect target must be same-origin", { code: "auth.plugin_redirect_uri_invalid" });
+					throw new DomainError("validation", "Redirect target must be a trusted origin", { code: "auth.plugin_redirect_uri_invalid" });
 				}
 
 				this.pruneFlows();
@@ -211,6 +241,7 @@ export class AuthPluginService {
 					providerId,
 					methodId: method.id,
 					type: method.type,
+					redirectUri,
 					...(challenge.type === "device" ? { deviceCode: challenge.deviceCode } : {}),
 					expiresAt,
 				});
@@ -249,6 +280,7 @@ export class AuthPluginService {
 					"auth.plugin_provider_unknown",
 					"auth.plugin_method_unknown",
 					"auth.plugin_flow_unavailable",
+					"auth.plugin_redirect_uri_invalid",
 					"auth.plugin_state_invalid",
 					"auth.plugin_state_expired",
 					"auth.plugin_device_code_invalid",
@@ -287,6 +319,21 @@ export class AuthPluginService {
 			this.pending.delete(key);
 
 			throw new DomainError("validation", "Flow challenge expired", { code: expiredCode });
+		}
+		// Completion must present the same trusted redirect begin handed to the provider: an echoed
+		// redirect target must match the stored one exactly, and a redirect completion arriving with
+		// an Origin must come from that target's origin. Device flows carry no redirect target, and a
+		// caller without an Origin header (a native client) is bound by the single-use challenge alone.
+		if (input.redirectUri !== undefined && input.redirectUri !== flow.redirectUri) {
+			throw new DomainError("validation", "Redirect target does not match the begin step", { code: "auth.plugin_redirect_uri_invalid" });
+		}
+		if (method.type === "redirect") {
+			const origin = request.headers.get("origin");
+			const parsedOrigin = origin ? parseOriginUrl(origin) : undefined;
+			const redirectOrigin = parseOriginUrl(flow.redirectUri);
+			if (origin && (!(parsedOrigin && redirectOrigin) || urlOrigin(parsedOrigin) !== urlOrigin(redirectOrigin))) {
+				throw new DomainError("validation", "Redirect target does not match the begin step", { code: "auth.plugin_redirect_uri_invalid" });
+			}
 		}
 		// Consume before calling the provider: a failed or replayed attempt cannot be retried.
 		this.pending.delete(key);

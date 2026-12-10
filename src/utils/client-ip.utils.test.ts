@@ -4,6 +4,7 @@ import {
 	CLIENT_IP_HEADER,
 	getStampedClientIp,
 	isLocalClientAddress,
+	isLoopbackClientAddress,
 	isSameNetwork,
 	normalizeIp,
 	resolveClientIp,
@@ -109,6 +110,25 @@ describe("local client address", () => {
 		[null, false],
 	])("classifies %s as local: %p", (address, expected) => {
 		expect(isLocalClientAddress(address)).toBe(expected);
+	});
+});
+
+describe("loopback client address", () => {
+	test.each([
+		["127.0.0.1", true],
+		["127.255.0.9", true],
+		["::1", true],
+		["::ffff:127.0.0.1", true],
+		["192.168.1.20", false],
+		["10.0.0.5", false],
+		["172.16.0.1", false],
+		["fd00::1", false],
+		["fe80::1", false],
+		["203.0.113.9", false],
+		["not-an-ip", false],
+		[null, false],
+	])("classifies %s as loopback: %p", (address, expected) => {
+		expect(isLoopbackClientAddress(address)).toBe(expected);
 	});
 });
 

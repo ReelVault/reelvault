@@ -25,6 +25,42 @@ const PROBE_PACKET_FIELDS = 4;
 // while a shared probe runs does not release the slot the process still holds.
 const probeSemaphore = createSemaphore(() => systemResourcesService.getFfprobeConcurrency());
 
+interface ProbeWaiters {
+	controller: AbortController;
+	waiters: number;
+}
+
+// A cached probe is shared between its waiters, so the process may only be
+// aborted once the last waiter has cancelled; until then the remaining
+// waiters still need its result. Each waiter joins the entry for its cache
+// key and the loader runs under the entry's combined signal.
+const probeWaitersByKey = new Map<string, ProbeWaiters>();
+
+function joinProbeWaiters(cacheKey: string, signal: AbortSignal | undefined): { combinedSignal: AbortSignal; release: () => void } {
+	let entry = probeWaitersByKey.get(cacheKey);
+	if (entry === undefined || entry.controller.signal.aborted) {
+		entry = { controller: new AbortController(), waiters: 0 };
+		probeWaitersByKey.set(cacheKey, entry);
+	}
+	entry.waiters++;
+
+	const current = entry;
+	let released = false;
+	function release(): void {
+		if (released) return;
+		released = true;
+		signal?.removeEventListener("abort", release);
+		current.waiters--;
+		if (current.waiters > 0) return;
+
+		if (probeWaitersByKey.get(cacheKey) === current) probeWaitersByKey.delete(cacheKey);
+		if (signal?.aborted) current.controller.abort(signal.reason);
+	}
+	signal?.addEventListener("abort", release, { once: true });
+
+	return { combinedSignal: current.controller.signal, release };
+}
+
 function isFFProbeResult(value: unknown): value is FFProbeResult {
 	return isRecord(value) && Array.isArray(value.streams) && isRecord(value.format);
 }
@@ -164,12 +200,17 @@ export class FFProbeBuilder {
 		// format probe or as a packet listing, and the two hold different data.
 		const cacheKey = `${filePath}:${statSignature}:${shape}:${this.args.join(" ")}`;
 		const args = [...this.args];
-		const promise = ffprobeCache.getOrSet(cacheKey, () => this.probe(filePath, args));
+		const waiter = joinProbeWaiters(cacheKey, signal);
+		const promise = ffprobeCache.getOrSet(cacheKey, () => this.probe(filePath, args, waiter.combinedSignal));
 
-		return await raceWithAbort(promise, signal, "FFprobe aborted");
+		try {
+			return await raceWithAbort(promise, signal, "FFprobe aborted");
+		} finally {
+			waiter.release();
+		}
 	}
 
-	private async probe(filePath: string, args: string[]): Promise<unknown> {
+	private async probe(filePath: string, args: string[], signal?: AbortSignal): Promise<unknown> {
 		return await probeSemaphore.run(async () => {
 			const {
 				exitCode,
@@ -177,10 +218,11 @@ export class FFProbeBuilder {
 				stderr: errorOutput,
 				timedOut,
 			} = await this.spawn({
-				cmd: [serverConfig.ffprobe.path, ...args, filePath],
+				cmd: [serverConfig.ffprobe.path, ...args, "--", filePath],
 				timeoutMs: serverConfig.ffprobe.timeoutMs,
 				purpose: "probe",
 				maxBuffer: serverConfig.ffprobe.maxOutputBytes,
+				signal,
 			});
 
 			try {
@@ -206,6 +248,6 @@ export class FFProbeBuilder {
 					details: error instanceof Error ? error : new Error(message),
 				});
 			}
-		});
+		}, signal);
 	}
 }

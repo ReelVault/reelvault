@@ -1,6 +1,14 @@
 import { describe, expect, it } from "bun:test";
 import { checkProperty, custom } from "../../tests/helpers/property.helper";
-import { escapeRegex, getPathname, matchesIfNoneMatch, parseAllowedOrigins, requestIdentityKey } from "./http.utils";
+import {
+	escapeRegex,
+	getPathname,
+	getSearchParams,
+	matchesIfNoneMatch,
+	parseAllowedOrigins,
+	pathWithQuery,
+	requestIdentityKey,
+} from "./http.utils";
 
 describe("requestIdentityKey", () => {
 	const url = "http://localhost/v1/items?page=2";
@@ -91,6 +99,19 @@ describe("http.utils", () => {
 });
 
 describe("getPathname", () => {
+	it("reads the path of a host-less origin-form URL", () => {
+		expect(getPathname("/v1/health/live?fresh=1")).toBe("/v1/health/live");
+		expect(getPathname("/v1/health")).toBe("/v1/health");
+		expect(pathWithQuery("/v1/items?page=2")).toBe("/v1/items?page=2");
+		expect(pathWithQuery("http://localhost:3030/v1/items?page=2")).toBe("/v1/items?page=2");
+	});
+
+	it("reads the query of absolute and host-less URLs alike", () => {
+		expect(getSearchParams("http://localhost:3030/v1/health?fresh=1&x=2").get("fresh")).toBe("1");
+		expect(getSearchParams("/v1/health?fresh=1&x=2").get("x")).toBe("2");
+		expect(getSearchParams("/v1/health").has("fresh")).toBe(false);
+	});
+
 	it("agrees with the URL parser on every canonical http URL", () => {
 		const segments = [
 			"a",

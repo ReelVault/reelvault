@@ -30,8 +30,12 @@ export const metricsRoutes = new Elysia({ tags: ["Operations"] })
 	.use(rateLimitMiddleware)
 	.get(
 		"/metrics",
-		async ({ request, user, profile }) => {
+		async ({ request, user, profile, apiKey }) => {
 			if (!hasMetricsToken(request)) {
+				// A read-only key never scrapes as an administrator, GET included.
+				if (apiKey?.scope === "read_only") {
+					throw new DomainError("forbidden", "This API key is read-only", { code: "api_key.read_only" });
+				}
 				if (user?.role !== "admin") {
 					throw new DomainError("unauthorized", "Metrics require an admin session or a configured token", {
 						code: "metrics.unauthorized",

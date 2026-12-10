@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { mkdtemp, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -153,6 +153,150 @@ describe("DirUtils", () => {
 
 		try {
 			const files = await scanFiles(root, ["mp4"]);
+			expect(files).toEqual([join(root, "movie.mp4")]);
+		} finally {
+			await removeTree(root);
+		}
+	});
+});
+
+describe("scanFiles name matching", () => {
+	test("scanFiles finds files whose extensions differ only by letter case", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-case-"));
+		await writeFile(join(root, "MOVIE.MP4"), "upper");
+		await writeFile(join(root, "Movie.MkV"), "mixed");
+		await writeFile(join(root, "notes.txt"), "not media");
+
+		try {
+			const files = await scanFiles(root, ["mp4", "mkv"]);
+			expect(files.toSorted()).toEqual([join(root, "MOVIE.MP4"), join(root, "Movie.MkV")]);
+		} finally {
+			await removeTree(root);
+		}
+	});
+
+	test("scanFiles keeps a caller-supplied glob extension pattern intact", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-pattern-"));
+		await writeFile(join(root, "broken.MkV"), "mixed");
+		await writeFile(join(root, "notes.txt"), "not media");
+
+		try {
+			const files = await scanFiles(root, ["[mM][kK][vV]"]);
+			expect(files).toEqual([join(root, "broken.MkV")]);
+		} finally {
+			await removeTree(root);
+		}
+	});
+
+	test("scanFiles finds names beginning with two dots and still skips hidden names", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-dotdot-"));
+		await writeFile(join(root, ".._.._traversal-name.mp4"), "dotdot name");
+		await writeFile(join(root, "movie.mp4"), "visible");
+		await writeFile(join(root, ".hidden.mp4"), "hidden file");
+		const nested = join(root, "sub");
+		await createDirectory(nested);
+		await writeFile(join(nested, "..foo.mp4"), "nested dotdot name");
+
+		try {
+			const files = await scanFiles(root, ["mp4"]);
+			expect(files.toSorted()).toEqual([join(root, ".._.._traversal-name.mp4"), join(root, "movie.mp4"), join(nested, "..foo.mp4")]);
+		} finally {
+			await removeTree(root);
+		}
+	});
+});
+
+describe("scanFiles through links", () => {
+	test("scanFiles finds a linked file whose target stays inside the root", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-link-file-"));
+		// The target sits in a dot-prefixed directory the glob cannot reach
+		// directly, so the link is the only way the scan can find the file.
+		const storage = join(root, ".storage");
+		await createDirectory(storage);
+		await writeFile(join(storage, "movie.mp4"), "video");
+		await symlink(join(storage, "movie.mp4"), join(root, "linked.mp4"));
+
+		try {
+			const files = await scanFiles(root, ["mp4"]);
+			expect(files).toEqual([join(root, "linked.mp4")]);
+		} finally {
+			await removeTree(root);
+		}
+	});
+
+	test("scanFiles finds files under a linked directory", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-link-dir-"));
+		// The pool directory is dot-prefixed, so the glob cannot reach the file
+		// directly — only through the visible link can.
+		const pool = join(root, ".pool");
+		await createDirectory(pool);
+		await writeFile(join(pool, "movie.mp4"), "video");
+		await symlink(pool, join(root, "dirlink"));
+
+		try {
+			const files = await scanFiles(root, ["mp4"]);
+			expect(files).toEqual([join(root, "dirlink", "movie.mp4")]);
+		} finally {
+			await removeTree(root);
+		}
+	});
+
+	test("scanFiles skips links whose targets lie outside the root", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-link-escape-"));
+		const outside = await mkdtemp(join(tmpdir(), "reelvault-outside-"));
+		await writeFile(join(root, "movie.mp4"), "visible");
+		await writeFile(join(outside, "escaped.mp4"), "outside");
+		await symlink(join(outside, "escaped.mp4"), join(root, "extfile.mp4"));
+		await symlink(outside, join(root, "extdir"));
+
+		try {
+			const files = await scanFiles(root, ["mp4"]);
+			expect(files).toEqual([join(root, "movie.mp4")]);
+		} finally {
+			await Promise.all([removeTree(root), removeTree(outside)]);
+		}
+	});
+
+	test("scanFiles skips a broken link and returns the remaining files", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-link-broken-"));
+		await writeFile(join(root, "movie.mp4"), "visible");
+		await symlink(join(root, "gone.mp4"), join(root, "broken.mp4"));
+
+		try {
+			const files = await scanFiles(root, ["mp4"]);
+			expect(files).toEqual([join(root, "movie.mp4")]);
+		} finally {
+			await removeTree(root);
+		}
+	});
+
+	test("scanFiles yields a file reachable directly and through a link only once", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-link-dedupe-"));
+		await writeFile(join(root, "movie.mp4"), "video");
+		await symlink(join(root, "movie.mp4"), join(root, "link.mp4"));
+
+		try {
+			const files = await scanFiles(root, ["mp4"]);
+			expect(files).toHaveLength(1);
+			const [found] = files;
+			if (!found) throw new Error("Expected one scanned file");
+
+			expect([join(root, "link.mp4"), join(root, "movie.mp4")]).toContain(found);
+		} finally {
+			await removeTree(root);
+		}
+	});
+
+	test("scanFiles returns each file once when the root contains a cyclic link", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-link-cycle-"));
+		await writeFile(join(root, "movie.mp4"), "video");
+		await symlink(".", join(root, "loop"));
+		await symlink("self.mp4", join(root, "self.mp4"));
+
+		try {
+			// The abort bounds the scan if the glob walk ever follows the cycle
+			// instead of ending: a hang then fails this test instead of the suite.
+			const files = await scanFiles(root, ["mp4"], 10, AbortSignal.timeout(2_000));
 			expect(files).toEqual([join(root, "movie.mp4")]);
 		} finally {
 			await removeTree(root);

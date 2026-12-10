@@ -1,4 +1,4 @@
-import { PlaybackCommandResponseSchema, PlaybackCommandSchema } from "@reelvault/sdk/common";
+import { type ApiKeyScope, PlaybackCommandResponseSchema, PlaybackCommandSchema } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth.middleware";
 import { assertWebSocketRequestOrigin } from "@/api/middleware/auth-origin.guard";
@@ -13,8 +13,12 @@ import { DomainError } from "@/utils/domain.errors";
 import { isNullish } from "@/utils/type.utils";
 
 /** Admin-only realtime events reach an administrator's socket only from a profile whose policy does not lock switching. */
-export async function isAdminRealtimeSocket(role: string | undefined, profileId: string | undefined): Promise<boolean> {
-	return role === "admin" && !(await isAdminProfileRestricted(profileId));
+export async function isAdminRealtimeSocket(
+	role: string | undefined,
+	profileId: string | undefined,
+	apiKeyScope?: ApiKeyScope,
+): Promise<boolean> {
+	return role === "admin" && apiKeyScope !== "read_only" && !(await isAdminProfileRestricted(profileId));
 }
 
 export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] })
@@ -73,7 +77,7 @@ export const eventsRoutes = new Elysia({ prefix: "/events", tags: ["Realtime"] }
 			}
 
 			const profileId = profile?.id ?? query.profileId;
-			const isAdmin = await isAdminRealtimeSocket(user.role, profileId);
+			const isAdmin = await isAdminRealtimeSocket(user.role, profileId, apiKey?.scope);
 			// The peer may have closed while the policy was read; registering it now would leak the connection.
 			if (ws.raw.readyState > 1) return;
 

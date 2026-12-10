@@ -1,9 +1,20 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { systemResourcesService } from "@/config/system-resources.service";
+import { assertFFMpegAvailable } from "@/integrations/ffmpeg/ffmpeg.environment";
 import { MIB } from "@/utils/bytes.utils";
 import { budgetsFromMemory } from "../../../tests/helpers/budgets.helper";
+import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { createFFProbeCache, FFProbeBuilder, ffprobeCacheBudgets, weighFFProbeResult } from "./ffprobe.builder";
 
-afterEach(() => setSystemTime());
+const activeStubs: MethodStub[] = [];
+
+afterEach(() => {
+	for (const stub of activeStubs.splice(0).toReversed()) stub.restore();
+	setSystemTime();
+});
 
 /** A probe process that answers with a fixed stdout. */
 function probeAnswering(stdout: string) {
@@ -76,6 +87,134 @@ describe("FFProbeBuilder", () => {
 			category: "internal",
 			code: "ffprobe_invalid_output",
 		});
+	});
+
+	test("probes a media file whose relative path begins with a dash", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-dash-probe-test-"));
+		const originalCwd = process.cwd();
+
+		try {
+			const generated = Bun.spawn(
+				[
+					assertFFMpegAvailable(),
+					"-y",
+					"-v",
+					"error",
+					"-f",
+					"lavfi",
+					"-i",
+					"testsrc=d=1:s=64x64:r=25",
+					"-frames:v",
+					"25",
+					"-c:v",
+					"mpeg4",
+					join(directory, "-evil.mp4"),
+				],
+				{ stdout: "ignore", stderr: "pipe" },
+			);
+			expect(await generated.exited).toBe(0);
+
+			process.chdir(directory);
+			const result = await new FFProbeBuilder().showStreams().showFormat().execute("-evil.mp4");
+
+			expect(result.streams).toHaveLength(1);
+			expect(result.streams[0]).toMatchObject({ codec_name: "mpeg4", codec_type: "video", width: 64, height: 64 });
+			expect(result.format.duration).toBe("1.000000");
+		} finally {
+			process.chdir(originalCwd);
+			await rm(directory, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("FFProbeBuilder cancellation", () => {
+	test("aborting the only waiter stops the probe and frees its slot for the next probe", async () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getFfprobeConcurrency", () => 1));
+
+		let markEntered: () => void = () => undefined;
+		const entered = new Promise<void>((resolve) => {
+			markEntered = resolve;
+		});
+		const builder = new FFProbeBuilder(async (options) => {
+			if (!options.cmd.some((arg) => arg.endsWith("abort-hang.mkv")))
+				return { exitCode: 0, stdout: JSON.stringify({ format: { duration: "7" }, streams: [] }), stderr: "", timedOut: false };
+
+			markEntered();
+
+			return await new Promise<never>((_resolve, reject) => {
+				options.signal?.addEventListener("abort", () => reject(options.signal?.reason), { once: true });
+			});
+		});
+		const controller = new AbortController();
+		const reason = new Error("caller went away");
+		const pending = builder.execute("/media/abort-hang.mkv", controller.signal);
+
+		// awaits: sequential — the abort lands only once the probe process is running
+		await entered;
+		controller.abort(reason);
+
+		await expect(pending).rejects.toBe(reason);
+
+		const result = await builder.execute("/media/abort-next.mkv");
+
+		expect(result.format.duration).toBe("7");
+	});
+
+	test("one waiter aborting a shared probe leaves the other waiter with the probe result", async () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getFfprobeConcurrency", () => 1));
+
+		let markEntered: () => void = () => undefined;
+		const entered = new Promise<void>((resolve) => {
+			markEntered = resolve;
+		});
+		let openGate: () => void = () => undefined;
+		const gate = new Promise<void>((resolve) => {
+			openGate = resolve;
+		});
+		const builder = new FFProbeBuilder(async (options) => {
+			markEntered();
+
+			await Promise.race([
+				gate,
+				new Promise<never>((_resolve, reject) => {
+					options.signal?.addEventListener("abort", () => reject(options.signal?.reason), { once: true });
+				}),
+			]);
+
+			return {
+				exitCode: 0,
+				stdout: JSON.stringify({ format: { duration: "9" }, streams: [{ codec_type: "video" }] }),
+				stderr: "",
+				timedOut: false,
+			};
+		});
+		const first = new AbortController();
+		const second = new AbortController();
+		// The shared probe's second waiter has joined once it registers its abort listener;
+		// forwarding that registration is the synchronization point for the abort below.
+		let markJoined: () => void = () => undefined;
+		const joined = new Promise<void>((resolve) => {
+			markJoined = resolve;
+		});
+		const secondSignal = second.signal;
+		const addAbortListener = secondSignal.addEventListener.bind(secondSignal);
+		secondSignal.addEventListener = (type: string, listener: EventListener, options?: boolean | AddEventListenerOptions) => {
+			if (type === "abort") markJoined();
+			addAbortListener(type, listener, options);
+		};
+		const reason = new Error("first caller went away");
+		const firstPending = builder.execute("/media/shared-probe.mkv", first.signal);
+		const secondPending = builder.execute("/media/shared-probe.mkv", secondSignal);
+
+		// awaits: sequential — the abort lands only once the shared probe is running with both waiters joined
+		await entered;
+		await joined;
+		first.abort(reason);
+
+		await expect(firstPending).rejects.toBe(reason);
+		openGate();
+
+		await expect(secondPending).resolves.toMatchObject({ format: { duration: "9" } });
 	});
 });
 

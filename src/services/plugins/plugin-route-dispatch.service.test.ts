@@ -159,6 +159,15 @@ describe("pluginRouteDispatchService access rules", () => {
 		expect(handled).toEqual([]);
 	});
 
+	test("admin routes refuse a read-only API key even when its creator is an administrator, and the handler never runs", async () => {
+		registerPlugin([echoRoute({ access: "admin" })]);
+
+		await expect(
+			pluginRouteDispatchService.dispatch(createInput({ user: { id: "user-1", role: "admin", apiKeyScope: "read_only" } })),
+		).resolves.toMatchObject({ type: "forbidden", code: "api_key.read_only" });
+		expect(handled).toEqual([]);
+	});
+
 	test("admin routes refuse a caller whose stored role is not admin", async () => {
 		registerPlugin([echoRoute({ access: "admin" })]);
 

@@ -109,6 +109,43 @@ export function allowsAllContent(policy: ResolvedProfilePolicy): boolean {
 	return policy.allowedRatings === null;
 }
 
+/** Core rule keys decided by the projected fields below, not the generic rule pass. */
+const CORE_RULE_KEYS: ReadonlySet<string> = new Set(Object.values(CORE_POLICY_RULE_KEYS));
+
+function ruleValuesEqual(left: ProfilePolicyRuleValue | undefined, right: ProfilePolicyRuleValue | undefined): boolean {
+	if (Array.isArray(left) && Array.isArray(right)) return left.length === right.length && left.every((item) => right.includes(item));
+
+	return left === right;
+}
+
+/**
+ * Whether `candidate` restricts at least everything `baseline` does. The core
+ * boolean flags read `true` as restrictive; ratings compare as sets, with the
+ * unrated decision binding only when both policies restrict ratings. Every
+ * other rule must match exactly, because core cannot rank a plugin rule's
+ * values — a differing plugin rule is never treated as "more restrictive".
+ */
+export function isPolicyAtLeastAsRestrictive(candidate: ResolvedProfilePolicy, baseline: ResolvedProfilePolicy): boolean {
+	if (baseline.allowedRatings !== null) {
+		const baselineRatings = baseline.allowedRatings;
+		if (candidate.allowedRatings === null) return false;
+		if (![...candidate.allowedRatings].every((rating) => baselineRatings.has(rating))) return false;
+		if (!baseline.includeUnrated && candidate.includeUnrated) return false;
+	}
+
+	for (const flag of CORE_POLICY_FLAG_NAMES) {
+		if (baseline[flag] && !candidate[flag]) return false;
+	}
+
+	const keys = new Set([...Object.keys(baseline.rules), ...Object.keys(candidate.rules)]);
+	for (const key of keys) {
+		if (CORE_RULE_KEYS.has(key)) continue;
+		if (!ruleValuesEqual(candidate.rules[key], baseline.rules[key])) return false;
+	}
+
+	return true;
+}
+
 export function toEffectiveProfilePolicy(policy: ResolvedProfilePolicy): EffectiveProfilePolicy {
 	return { id: policy.id, name: policy.name, rules: { ...policy.rules } };
 }

@@ -44,7 +44,10 @@ beforeEach(async () => {
 	});
 	stubs.push(
 		stubMethod(videoParser, "probe", () =>
-			Promise.resolve({ streams: [], format: { duration: "90.000", bit_rate: "5000000" } } satisfies FFProbeResult),
+			Promise.resolve({
+				streams: [{ codec_type: "video", index: 0, codec_name: "h264", width: 1920, height: 1080 }],
+				format: { duration: "90.000", bit_rate: "5000000" },
+			} satisfies FFProbeResult),
 		),
 		stubMethod(defaultDependencies, "saveSidecars", () => Promise.resolve()),
 		stubMethod(defaultDependencies, "emitMediaDiscovered", () => Promise.resolve()),

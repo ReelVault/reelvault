@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { checkProperty, custom } from "../../tests/helpers/property.helper";
-import { adaptRequestCookies, adaptSetCookie, resolveSecureRequest } from "./cookie-scheme.utils";
+import { adaptRequestCookies, adaptSetCookie, resolveSecureRequest, secureCookiesWarningNeeded } from "./cookie-scheme.utils";
 
 const LAN_HTTP = "http://192.168.1.20:3030/v1/me";
 const PUBLIC_HTTPS = "https://rv.lan/v1/me";
@@ -42,8 +42,54 @@ describe("resolveSecureRequest", () => {
 			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "https, http", trustedProxyCount: 1 },
 			false,
 		],
+		[
+			"a host-less origin-form URL is not Secure by itself",
+			{ appSecure: undefined, url: "/v1/health", forwardedProto: null, trustedProxyCount: 0 },
+			false,
+		],
+		[
+			"a host-less URL behind a trusted proxy takes the forwarded scheme",
+			{ appSecure: undefined, url: "/v1/health", forwardedProto: "https", trustedProxyCount: 1 },
+			true,
+		],
+		["an empty URL is not Secure", { appSecure: undefined, url: "", forwardedProto: null, trustedProxyCount: 0 }, false],
 	])("%s", (_name, input, expected) => {
 		expect(resolveSecureRequest(input)).toBe(expected);
+	});
+});
+
+describe("secureCookiesWarningNeeded", () => {
+	test.each([
+		[
+			"warns for an https public URL with no Secure configuration and no trusted proxy",
+			{ publicUrl: "https://rv.example.com", appSecure: undefined, trustedProxyCount: 0 },
+			true,
+		],
+		[
+			"warns for an https public URL when APP_SECURE is false",
+			{ publicUrl: "https://rv.example.com", appSecure: "false" as const, trustedProxyCount: 0 },
+			true,
+		],
+		[
+			"warns for an https public URL when APP_SECURE is false behind a trusted proxy",
+			{ publicUrl: "https://rv.example.com", appSecure: "false" as const, trustedProxyCount: 1 },
+			true,
+		],
+		[
+			"does not warn for an https public URL with APP_SECURE true",
+			{ publicUrl: "https://rv.example.com", appSecure: "true" as const, trustedProxyCount: 0 },
+			false,
+		],
+		[
+			"does not warn for an https public URL behind a trusted proxy",
+			{ publicUrl: "https://rv.example.com", appSecure: undefined, trustedProxyCount: 1 },
+			false,
+		],
+		["does not warn for a plain http public URL", { publicUrl: "http://rv.lan:3030", appSecure: undefined, trustedProxyCount: 0 }, false],
+		["does not warn without a public URL", { publicUrl: undefined, appSecure: undefined, trustedProxyCount: 0 }, false],
+		["does not warn for a malformed public URL", { publicUrl: "not a url", appSecure: undefined, trustedProxyCount: 0 }, false],
+	])("%s", (_name, input, expected) => {
+		expect(secureCookiesWarningNeeded(input)).toBe(expected);
 	});
 });
 

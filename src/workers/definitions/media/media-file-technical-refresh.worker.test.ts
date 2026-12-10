@@ -42,7 +42,11 @@ let markerWrites = 0;
 const published: Array<{ event: string; payload: unknown }> = [];
 
 function probe(chapters?: FFProbeResult["chapters"]): FFProbeResult {
-	return { streams: [], format: { duration: "3600", size: "1000", bit_rate: "5000" }, chapters };
+	return {
+		streams: [{ codec_type: "video", index: 0, codec_name: "h264", width: 1280, height: 720 }],
+		format: { duration: "3600", size: "1000", bit_rate: "5000" },
+		chapters,
+	};
 }
 
 function probeWithStreams(): FFProbeResult {
@@ -162,10 +166,11 @@ describe("technical refresh of stream flags", () => {
 		stubProbe({
 			format: { format_name: "matroska", duration: "120", size: "1000", bit_rate: "5000" },
 			streams: [
-				{ codec_type: "audio", index: 0, codec_name: "aac", channels: 2, disposition: { comment: 1, visual_impaired: 0 } },
+				{ codec_type: "video", index: 0, codec_name: "h264", width: 1280, height: 720 },
+				{ codec_type: "audio", index: 1, codec_name: "aac", channels: 2, disposition: { comment: 1, visual_impaired: 0 } },
 				{
 					codec_type: "subtitle",
-					index: 1,
+					index: 2,
 					codec_name: "subrip",
 					disposition: { machine_translated: 0, foreign_parts_only: 1 },
 					avg_frame_rate: "0/0",
@@ -186,6 +191,34 @@ describe("technical refresh of stream flags", () => {
 		expect(subtitle?.machineTranslated).toBe(false);
 		expect(subtitle?.foreignPartsOnly).toBe(true);
 		expect(subtitle?.fps).toBe(null);
+	});
+});
+
+describe("technical refresh of unusable probes", () => {
+	test("keeps stored technical data when the probe has no video stream", async () => {
+		const mediaFileId = await insertMovieMediaFile(db.client(), "/media/audio-replacement.mkv");
+		stubProbe({
+			format: { format_name: "matroska", duration: "120", size: "1000", bit_rate: "5000" },
+			streams: [{ codec_type: "audio", index: 0, codec_name: "aac", channels: 2 }],
+		});
+
+		const result = await refreshMediaFileTechnicalData(mediaFileId);
+
+		expect(result).toEqual({ mediaFileId, skipped: true, reason: "unreadable" });
+		expect({ technicalWrites, markerWrites, chapterWrites }).toEqual({ technicalWrites: 0, markerWrites: 0, chapterWrites: 0 });
+	});
+
+	test("keeps stored technical data when the probe has no duration", async () => {
+		const mediaFileId = await insertMovieMediaFile(db.client(), "/media/no-duration.mkv");
+		stubProbe({
+			format: { format_name: "matroska", size: "1000", bit_rate: "5000" },
+			streams: [{ codec_type: "video", index: 0, codec_name: "h264", width: 1280, height: 720 }],
+		});
+
+		const result = await refreshMediaFileTechnicalData(mediaFileId);
+
+		expect(result).toEqual({ mediaFileId, skipped: true, reason: "unreadable" });
+		expect({ technicalWrites, markerWrites, chapterWrites }).toEqual({ technicalWrites: 0, markerWrites: 0, chapterWrites: 0 });
 	});
 });
 

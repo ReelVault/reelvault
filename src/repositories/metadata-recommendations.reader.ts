@@ -9,13 +9,16 @@ import { pluckValidIds, toMap } from "@/utils/array.utils";
 import { MIB } from "@/utils/bytes.utils";
 import { MemoryCache } from "@/utils/memory.cache";
 import { isNotNullish } from "@/utils/type.utils";
-import { findCrewRoleWeights } from "./discover-recommendations.reader";
+import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "./metadata-filters.utils";
+import { findCrewRoleWeights } from "./recommendation-census.reader";
 
 /**
- * The "more like this" scoring pass depends only on the source title's traits —
- * never on the viewer — so every profile shares one ranked id page. The TTL
- * outlives the client's 60 s max-age; a generation prefix makes every catalog
- * write an atomic invalidation, including a load that raced the write.
+ * The "more like this" scoring pass depends only on the source title's traits,
+ * but a viewer's rating ceiling filters the ranked page before it is paged, so
+ * the cache key carries that ceiling: profiles sharing a ceiling share one
+ * ranked id page. The TTL outlives the client's 60 s max-age; a generation
+ * prefix makes every catalog write an atomic invalidation, including a load
+ * that raced the write.
  */
 const SIMILAR_IDS_TTL_MS = 10 * MINUTE;
 /** A cached id is a UUID string plus its array slot; the rest covers the page object. */
@@ -248,6 +251,7 @@ interface SimilarPageContext {
 	metadataId: string;
 	typeScore: number;
 	typeFilter: SQL;
+	ratingFilter: SQL;
 	limit: number;
 	offset: number;
 }
@@ -278,38 +282,42 @@ function collectSimilarityTraits(source: MoreLikeThisSource, roleWeights: Readon
 	};
 }
 
-function readFallbackRows({ client, metadataId, typeScore, typeFilter, limit, offset }: SimilarPageContext): RankedRow[] {
+function readFallbackRows({ client, metadataId, typeScore, typeFilter, ratingFilter, limit, offset }: SimilarPageContext): RankedRow[] {
 	return client.all<RankedRow>(sql`
-		SELECT m.id AS id, ${typeScore} AS score, COUNT(*) OVER () AS total
-		FROM ${schema.metadata} AS m
-		WHERE m.id <> ${metadataId}${typeFilter}
-		ORDER BY score DESC, m.id DESC
+		SELECT ${schema.metadata.id} AS id, ${typeScore} AS score, COUNT(*) OVER () AS total
+		FROM ${schema.metadata}
+		WHERE ${schema.metadata.id} <> ${metadataId}${typeFilter}${ratingFilter}
+		ORDER BY score DESC, ${schema.metadata.id} DESC
 		LIMIT ${limit + 1} OFFSET ${offset}
 	`);
 }
 
-function readFallbackTotal({ client, metadataId, typeFilter }: SimilarPageContext): number {
-	return client.get<{ total: number }>(sql`SELECT COUNT(*) AS total FROM ${schema.metadata} AS m WHERE m.id <> ${metadataId}${typeFilter}`)
-		.total;
+function readFallbackTotal({ client, metadataId, typeFilter, ratingFilter }: SimilarPageContext): number {
+	return client.get<{ total: number }>(
+		sql`SELECT COUNT(*) AS total FROM ${schema.metadata} WHERE ${schema.metadata.id} <> ${metadataId}${typeFilter}${ratingFilter}`,
+	).total;
 }
 
-function readScoredRows({ client, metadataId, typeScore, typeFilter, limit, offset }: SimilarPageContext, cte: SQL): RankedRow[] {
+function readScoredRows(
+	{ client, metadataId, typeScore, typeFilter, ratingFilter, limit, offset }: SimilarPageContext,
+	cte: SQL,
+): RankedRow[] {
 	return client.all<RankedRow>(sql`
 		${cte}
-		SELECT m.id AS id, scores.weight + ${typeScore} AS score, COUNT(*) OVER () AS total
-		FROM scores CROSS JOIN ${schema.metadata} AS m ON m.id = scores.metadata_id
-		WHERE m.id <> ${metadataId}${typeFilter}
-		ORDER BY score DESC, m.id DESC
+		SELECT ${schema.metadata.id} AS id, scores.weight + ${typeScore} AS score, COUNT(*) OVER () AS total
+		FROM scores CROSS JOIN ${schema.metadata} ON ${schema.metadata.id} = scores.metadata_id
+		WHERE ${schema.metadata.id} <> ${metadataId}${typeFilter}${ratingFilter}
+		ORDER BY score DESC, ${schema.metadata.id} DESC
 		LIMIT ${limit + 1} OFFSET ${offset}
 	`);
 }
 
-function readScoredTotal({ client, metadataId, typeFilter }: SimilarPageContext, cte: SQL): number {
+function readScoredTotal({ client, metadataId, typeFilter, ratingFilter }: SimilarPageContext, cte: SQL): number {
 	return client.get<{ total: number }>(sql`
 		${cte}
 		SELECT COUNT(*) AS total
-		FROM scores CROSS JOIN ${schema.metadata} AS m ON m.id = scores.metadata_id
-		WHERE m.id <> ${metadataId}${typeFilter}
+		FROM scores CROSS JOIN ${schema.metadata} ON ${schema.metadata.id} = scores.metadata_id
+		WHERE ${schema.metadata.id} <> ${metadataId}${typeFilter}${ratingFilter}
 	`).total;
 }
 
@@ -321,7 +329,12 @@ function rankSimilarIds(
 	client: MoreLikeThisClient,
 	metadataId: string,
 	source: MoreLikeThisSource,
-	page: { limit: number; offset: number; tx?: DatabaseTransaction | undefined },
+	page: {
+		limit: number;
+		offset: number;
+		tx?: DatabaseTransaction | undefined;
+		contentRatingPolicy?: ContentRatingPolicyFilter | undefined;
+	},
 ): { ids: string[]; total: number } {
 	const { limit, offset } = page;
 	const traits = collectSimilarityTraits(source, findCrewRoleWeights(page.tx));
@@ -329,7 +342,8 @@ function rankSimilarIds(
 		client,
 		metadataId,
 		typeScore: source.type ? 50 : 0,
-		typeFilter: source.type ? sql` AND m.type = ${source.type}` : sql``,
+		typeFilter: source.type ? sql` AND ${schema.metadata.type} = ${source.type}` : sql``,
+		ratingFilter: page.contentRatingPolicy ? sql` AND ${buildContentRatingPolicyFilter(page.contentRatingPolicy)}` : sql``,
 		limit,
 		offset,
 	};
@@ -354,6 +368,7 @@ export async function getMoreLikeThis<F extends string>(
 	{
 		metadataId,
 		source: preFetchedSource,
+		contentRatingPolicy,
 		fields,
 		limit,
 		offset,
@@ -361,6 +376,7 @@ export async function getMoreLikeThis<F extends string>(
 	}: {
 		metadataId: string;
 		source?: MoreLikeThisSource | undefined;
+		contentRatingPolicy?: ContentRatingPolicyFilter | undefined;
 		fields?: FieldsConfig<F> | undefined;
 		limit: number;
 		offset: number;
@@ -370,9 +386,14 @@ export async function getMoreLikeThis<F extends string>(
 	const client = databaseFactory.getClient({ tx });
 	// The generation prefix retires a page the moment a catalog write clears the
 	// cache, so a load that started before the write cannot republish old traits.
-	// Traits (and therefore ranking) are viewer-independent; fields only shape
-	// the hydration below, which runs once per request.
-	const cacheKey = `${similarGeneration}\u0000${metadataId}\u0000${limit}\u0000${offset}`;
+	// Traits (and therefore ranking) are viewer-independent; the rating ceiling
+	// is part of the key because it filters the page before paging, and fields
+	// only shape the hydration below, which runs once per request.
+	let ratingKey = "all-ratings";
+	if (contentRatingPolicy) {
+		ratingKey = `${contentRatingPolicy.includeUnrated}:${[...contentRatingPolicy.allowedRatings].toSorted().join("|")}`;
+	}
+	const cacheKey = `${similarGeneration}\u0000${metadataId}\u0000${limit}\u0000${offset}\u0000${ratingKey}`;
 	const shared = preFetchedSource === undefined && tx === undefined;
 	const cached = shared ? similarIdsCache.get(cacheKey) : undefined;
 	let page = cached;
@@ -388,7 +409,7 @@ export async function getMoreLikeThis<F extends string>(
 			}
 		}
 
-		page = rankSimilarIds(client, metadataId, source, { limit, offset, tx });
+		page = rankSimilarIds(client, metadataId, source, { limit, offset, tx, contentRatingPolicy });
 		if (shared) similarIdsCache.set(cacheKey, page);
 	}
 

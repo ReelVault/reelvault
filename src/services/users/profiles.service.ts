@@ -27,7 +27,13 @@ import { isProfileUnlocked, profilePinFingerprint, signProfileUnlock } from "@/u
 import { runSafely } from "@/utils/safe-execute.utils";
 import { runBeforeProfileCreate } from "./profile.hooks";
 import { clearWrongPins, pinAttemptStatus, recordWrongPin } from "./profile-pin-attempts.limiter";
-import { assertPolicyExists, type ResolvedProfilePolicy, resolvePolicyById, resolveProfilePolicy } from "./profile-policy.service";
+import {
+	assertPolicyExists,
+	isPolicyAtLeastAsRestrictive,
+	type ResolvedProfilePolicy,
+	resolvePolicyById,
+	resolveProfilePolicy,
+} from "./profile-policy.service";
 import {
 	clearProfilePreferences,
 	copyProfilePreferences,
@@ -105,21 +111,23 @@ const SELF_EDITABLE_FIELDS = new Set(["name", "avatarUrl"]);
 
 /**
  * What a client acting as `activeProfileId` may do to the account's profiles.
- * A restricted profile edits only its own name and avatar; changing which
- * policy a profile runs under, or removing a restricted profile, needs an
- * active profile without a policy, so a restriction is never lifted from
- * inside it.
+ * A restricted profile edits only its own name and avatar, plus its own
+ * preference and avatar writes (`selfService`); changing which policy a
+ * profile runs under, or removing a restricted profile, needs an active
+ * profile without a policy, so a restriction is never lifted from inside it.
+ * A self-service write to any other profile is a sibling write and refused.
  */
 async function assertCanManage(
 	actor: ProfileActorContext,
 	target: ProfileRow | undefined,
-	change: { fields?: readonly string[]; policyChange?: boolean; deletion?: boolean },
+	change: { fields?: readonly string[]; policyChange?: boolean; deletion?: boolean; selfService?: boolean },
 ): Promise<void> {
 	const activePolicy: ResolvedProfilePolicy = await resolveProfilePolicy(actor.activeProfileId);
 	if (activePolicy.id !== null) {
 		const editsSelf = target?.id === actor.activeProfileId;
 		const onlySelfFields = (change.fields ?? []).every((field) => SELF_EDITABLE_FIELDS.has(field));
-		if (!(editsSelf && onlySelfFields && !change.policyChange && !change.deletion))
+		const allowedSelfChange = onlySelfFields || change.selfService === true;
+		if (!(editsSelf && allowedSelfChange && !change.policyChange && !change.deletion))
 			throw managementRefused("A restricted profile cannot manage profiles", "profile.management_restricted");
 	}
 
@@ -198,6 +206,14 @@ class ProfilesService {
 				throw new DomainError("forbidden", "This profile cannot create profiles", { code: "profile.creation_blocked" });
 			// A new profile may start restricted from anywhere; only lifting a policy is guarded.
 			await assertPolicyExists(body.policyId);
+			// A switch-locked profile must not create its way out of the lock: the new
+			// profile (including an omitted or null policy, i.e. unrestricted) has to
+			// restrict at least everything the active profile's policy restricts.
+			if (activePolicy.lockSwitching) {
+				const candidatePolicy = await resolvePolicyById(body.policyId);
+				if (!isPolicyAtLeastAsRestrictive(candidatePolicy, activePolicy))
+					throw managementRefused("A switch-locked profile cannot create a less restricted profile", "profile.management_restricted");
+			}
 
 			// Administrative quota (0 = unlimited) — keep self-hosted instances from
 			// unbounded profile growth.
@@ -364,18 +380,30 @@ class ProfilesService {
 		});
 	}
 
-	async updatePreferences(profileId: string, body: UpdateProfilePreferences, userId?: string): Promise<ProfilePreferences> {
+	async updatePreferences(
+		profileId: string,
+		body: UpdateProfilePreferences,
+		userId?: string,
+		actor: ProfileActorContext = {},
+	): Promise<ProfilePreferences> {
 		return await runSafely(this, "updatePreferences", async () => {
-			await this.findOwnedProfile(profileId, userId);
+			const profile = await this.findOwnedProfile(profileId, userId);
+			await assertCanManage(actor, profile, { selfService: true });
 
 			return await saveProfilePreferences(profileId, body);
 		});
 	}
 
 	/** Copies another profile's preference overrides onto this one; both profiles must belong to the same account. */
-	async copyPreferences(profileId: string, sourceProfileId: string, userId?: string): Promise<ProfilePreferences> {
+	async copyPreferences(
+		profileId: string,
+		sourceProfileId: string,
+		userId?: string,
+		actor: ProfileActorContext = {},
+	): Promise<ProfilePreferences> {
 		return await runSafely(this, "copyPreferences", async () => {
-			await Promise.all([this.findOwnedProfile(profileId, userId), this.findOwnedProfile(sourceProfileId, userId)]);
+			const [profile] = await Promise.all([this.findOwnedProfile(profileId, userId), this.findOwnedProfile(sourceProfileId, userId)]);
+			await assertCanManage(actor, profile, { selfService: true });
 
 			return await copyProfilePreferences(sourceProfileId, profileId);
 		});
@@ -386,18 +414,20 @@ class ProfilesService {
 		return serverConfig.profiles.defaultPreferences;
 	}
 
-	async resetPreferences(profileId: string, userId?: string): Promise<ProfilePreferences> {
+	async resetPreferences(profileId: string, userId?: string, actor: ProfileActorContext = {}): Promise<ProfilePreferences> {
 		return await runSafely(this, "resetPreferences", async () => {
-			await this.findOwnedProfile(profileId, userId);
+			const profile = await this.findOwnedProfile(profileId, userId);
+			await assertCanManage(actor, profile, { selfService: true });
 
 			return await clearProfilePreferences(profileId);
 		});
 	}
 
-	async uploadAvatar(profileId: string, file: File, userId?: string): Promise<{ avatarUrl: string }> {
+	async uploadAvatar(profileId: string, file: File, userId?: string, actor: ProfileActorContext = {}): Promise<{ avatarUrl: string }> {
 		return await runSafely(this, "uploadAvatar", async () => {
-			// awaits: sequential — ownership is checked before the avatar is uploaded
-			await this.findOwnedProfile(profileId, userId);
+			// awaits: sequential — ownership and the actor's rights are checked before the avatar is uploaded
+			const profile = await this.findOwnedProfile(profileId, userId);
+			await assertCanManage(actor, profile, { fields: ["avatarUrl"] });
 
 			const uploaded = await imageUploadService.upload(file, { ownerType: "profile", ownerId: profileId, variant: "avatar" });
 			const { avatarUrl } = await imageProcessingService.replaceProfileAvatarWithUpload(profileId, uploaded);

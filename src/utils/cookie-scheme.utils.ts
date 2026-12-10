@@ -1,5 +1,6 @@
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
+import { parseOriginUrl } from "@/utils/http.utils";
 
 const SECURE_PREFIX = "__Secure-";
 /** Better Auth's cookies: `better-auth.<name>`, with the `__Secure-` prefix when Better Auth marks them Secure. */
@@ -25,16 +26,40 @@ export interface RequestSchemeInput {
 /**
  * Whether one request is served over HTTPS. `APP_SECURE` decides when it is set. Otherwise the
  * request URL decides, and `X-Forwarded-Proto` counts only behind a trusted proxy: the hop nearest
- * the server is the last entry.
+ * the server is the last entry. An unparseable URL — a host-less HTTP/1.0 request arrives in
+ * origin form, with no scheme to read — is not HTTPS by itself and falls through to the forwarded check.
  */
 export function resolveSecureRequest(input: RequestSchemeInput): boolean {
 	if (input.appSecure !== undefined) return input.appSecure === "true";
-	if (new URL(input.url).protocol === "https:") return true;
+	if (parseOriginUrl(input.url)?.protocol === "https:") return true;
 	if (input.trustedProxyCount <= 0 || !input.forwardedProto) return false;
 
 	const hops = input.forwardedProto.split(",");
 
 	return hops.at(-1)?.trim().toLowerCase() === "https";
+}
+
+export interface SecureCookiesWarningInput {
+	publicUrl: string | undefined;
+	appSecure: "true" | "false" | undefined;
+	trustedProxyCount: number;
+}
+
+/**
+ * Whether startup should warn that the configured public URL is HTTPS while session
+ * cookies would be issued without `Secure`. Behind a TLS-terminating proxy the server
+ * sees plain HTTP, so without `APP_SECURE=true` (or a trusted proxy whose
+ * `X-Forwarded-Proto` is honoured) the browser-visible HTTPS deployment silently gets
+ * non-Secure cookies. An explicit `APP_SECURE=false` never issues Secure cookies, so
+ * it warns even behind a trusted proxy.
+ */
+export function secureCookiesWarningNeeded(input: SecureCookiesWarningInput): boolean {
+	if (!input.publicUrl) return false;
+	if (parseOriginUrl(input.publicUrl)?.protocol !== "https:") return false;
+	if (input.appSecure === "true") return false;
+	if (input.appSecure === undefined && input.trustedProxyCount > 0) return false;
+
+	return true;
 }
 
 export function isSecureRequest(request: Request): boolean {

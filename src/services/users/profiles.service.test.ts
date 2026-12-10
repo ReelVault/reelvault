@@ -1,15 +1,18 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { env } from "@/config/env.config";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
+import { imageUploadService } from "@/modules/images/image-upload.service";
 import { hashProfilePin } from "@/utils/crypto.utils";
 import { verifyProfileUnlock } from "@/utils/profile-unlock.utils";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import {
 	insertProfilePolicies,
+	insertProfilePreferenceOverrides,
 	insertProfiles,
 	insertUsers,
 	type ProfileInsert,
 	type ProfileRow,
+	selectProfilePreferenceOverrides,
 	selectProfiles,
 } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
@@ -46,6 +49,51 @@ async function storedProfile(id: string): Promise<ProfileRow | undefined> {
 
 async function kidsPinHash(): Promise<string | null> {
 	return (await hashProfilePin("2468")) ?? null;
+}
+
+async function seedLockedCreationPolicies(): Promise<void> {
+	await insertProfilePolicies(db.client(), [
+		{
+			id: "policy-locked",
+			name: "Locked",
+			rules: {
+				"profiles.lockSwitching": true,
+				"content.restrictRatings": true,
+				"content.allowedRatings": ["G", "PG"],
+				"content.includeUnrated": false,
+			},
+		},
+		{
+			id: "policy-broader",
+			name: "Broader",
+			rules: {
+				"profiles.lockSwitching": true,
+				"content.restrictRatings": true,
+				"content.allowedRatings": ["G", "PG", "R"],
+				"content.includeUnrated": false,
+			},
+		},
+		{
+			id: "policy-stricter",
+			name: "Stricter",
+			rules: {
+				"profiles.lockSwitching": true,
+				"content.restrictRatings": true,
+				"content.allowedRatings": ["G"],
+				"content.includeUnrated": false,
+				"playback.block": true,
+			},
+		},
+	]);
+}
+
+async function overridesOf(profileId: string): Promise<Array<[string, string]>> {
+	const rows = await selectProfilePreferenceOverrides(db.client());
+
+	return rows
+		.filter((row) => row.profileId === profileId)
+		.map((row) => [row.key, row.value] as [string, string])
+		.toSorted((a, b) => a[0].localeCompare(b[0]));
 }
 
 beforeEach(async () => {
@@ -292,6 +340,157 @@ describe("profilesService.create", () => {
 		await profilesService.create({ name: "Alex" }, undefined, "user-1", { activeProfileId: "parent" });
 
 		expect((await selectProfiles(db.client())).map((row) => row.name).toSorted()).toEqual(["Alex", "Kids", "Parent"]);
+	});
+});
+
+describe("profilesService.create switch-locked guard", () => {
+	test("refuses an unrestricted profile created by a switch-locked profile and stores nothing", async () => {
+		await seedLockedCreationPolicies();
+		await seedProfile({ id: "locked", userId: "user-1", name: "Locked", policyId: "policy-locked" });
+
+		await expect(
+			profilesService.create({ name: "Escape", pin: "1234", policyId: null }, undefined, "user-1", { activeProfileId: "locked" }),
+		).rejects.toMatchObject({ category: "forbidden", code: "profile.management_restricted" });
+		expect((await selectProfiles(db.client())).map((row) => row.name)).toEqual(["Locked"]);
+	});
+
+	test("refuses a less restricted locked profile created by a switch-locked profile and stores nothing", async () => {
+		await seedLockedCreationPolicies();
+		await seedProfile({ id: "locked", userId: "user-1", name: "Locked", policyId: "policy-locked" });
+
+		await expect(
+			profilesService.create({ name: "Broader", pin: "1234", policyId: "policy-broader" }, undefined, "user-1", {
+				activeProfileId: "locked",
+			}),
+		).rejects.toMatchObject({ category: "forbidden", code: "profile.management_restricted" });
+		expect((await selectProfiles(db.client())).map((row) => row.name)).toEqual(["Locked"]);
+	});
+
+	test("allows a profile created under the active switch-locked profile's own policy", async () => {
+		await seedLockedCreationPolicies();
+		await seedProfile({ id: "locked", userId: "user-1", name: "Locked", policyId: "policy-locked" });
+
+		const created = await profilesService.create({ name: "Sibling", pin: "1234", policyId: "policy-locked" }, undefined, "user-1", {
+			activeProfileId: "locked",
+		});
+
+		expect((await storedProfile(created.id))?.policyId).toBe("policy-locked");
+	});
+
+	test("allows a more restrictive profile created by a switch-locked profile", async () => {
+		await seedLockedCreationPolicies();
+		await seedProfile({ id: "locked", userId: "user-1", name: "Locked", policyId: "policy-locked" });
+
+		const created = await profilesService.create({ name: "Tiny", pin: "1234", policyId: "policy-stricter" }, undefined, "user-1", {
+			activeProfileId: "locked",
+		});
+
+		expect((await storedProfile(created.id))?.policyId).toBe("policy-stricter");
+	});
+});
+
+describe("profilesService sibling preference and avatar writes", () => {
+	test("refuses preference updates to a sibling profile from a restricted profile and changes nothing", async () => {
+		await seedProfile({ id: "kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+		await seedProfile({ id: "parent", userId: "user-1", name: "Parent" });
+		await insertProfilePreferenceOverrides(db.client(), [{ profileId: "parent", key: "theme", value: "dark" }]);
+
+		await expect(
+			profilesService.updatePreferences("parent", { theme: "light" }, "user-1", { activeProfileId: "kids" }),
+		).rejects.toMatchObject({ category: "forbidden", code: "profile.management_restricted" });
+		expect(await overridesOf("parent")).toEqual([["theme", "dark"]]);
+	});
+
+	test("refuses a preference reset of a sibling profile from a restricted profile and changes nothing", async () => {
+		await seedProfile({ id: "kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+		await seedProfile({ id: "parent", userId: "user-1", name: "Parent" });
+		await insertProfilePreferenceOverrides(db.client(), [{ profileId: "parent", key: "theme", value: "dark" }]);
+
+		await expect(profilesService.resetPreferences("parent", "user-1", { activeProfileId: "kids" })).rejects.toMatchObject({
+			category: "forbidden",
+			code: "profile.management_restricted",
+		});
+		expect(await overridesOf("parent")).toEqual([["theme", "dark"]]);
+	});
+
+	test("refuses copying preferences onto a sibling profile from a restricted profile and changes nothing", async () => {
+		await seedProfile({ id: "kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+		await seedProfile({ id: "parent", userId: "user-1", name: "Parent" });
+		await insertProfilePreferenceOverrides(db.client(), [
+			{ profileId: "kids", key: "theme", value: "light" },
+			{ profileId: "parent", key: "theme", value: "dark" },
+		]);
+
+		await expect(profilesService.copyPreferences("parent", "kids", "user-1", { activeProfileId: "kids" })).rejects.toMatchObject({
+			category: "forbidden",
+			code: "profile.management_restricted",
+		});
+		expect(await overridesOf("parent")).toEqual([["theme", "dark"]]);
+	});
+
+	test("refuses an avatar upload to a sibling profile from a restricted profile and changes nothing", async () => {
+		await seedProfile({ id: "kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+		await seedProfile({ id: "parent", userId: "user-1", name: "Parent", avatarUrl: "/v1/images/old.png" });
+
+		await expect(
+			profilesService.uploadAvatar("parent", new File(["avatar"], "avatar.png", { type: "image/png" }), "user-1", {
+				activeProfileId: "kids",
+			}),
+		).rejects.toMatchObject({ category: "forbidden", code: "profile.management_restricted" });
+		expect((await storedProfile("parent"))?.avatarUrl).toBe("/v1/images/old.png");
+	});
+
+	test("a restricted profile updates its own preferences", async () => {
+		await seedProfile({ id: "kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+
+		const updated = await profilesService.updatePreferences("kids", { theme: "dark" }, "user-1", { activeProfileId: "kids" });
+
+		expect(updated.theme).toBe("dark");
+		expect(await overridesOf("kids")).toEqual([["theme", "dark"]]);
+	});
+
+	test("a restricted profile resets its own preferences", async () => {
+		await seedProfile({ id: "kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+		await insertProfilePreferenceOverrides(db.client(), [{ profileId: "kids", key: "theme", value: "dark" }]);
+
+		await profilesService.resetPreferences("kids", "user-1", { activeProfileId: "kids" });
+
+		expect(await overridesOf("kids")).toEqual([]);
+	});
+
+	test("a restricted profile uploads its own avatar", async () => {
+		await seedProfile({ id: "kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+		stubs.push(
+			stubMethod(imageUploadService, "upload", () =>
+				Promise.resolve({
+					localPath: "/tmp/avatar.webp",
+					contentType: "image/webp",
+					width: 64,
+					height: 64,
+					fileSize: 10,
+					sourceHash: "abc",
+				}),
+			),
+			stubMethod(imageProcessingService, "replaceProfileAvatarWithUpload", () =>
+				Promise.resolve({ imageId: "image-1", avatarUrl: "/v1/images/avatar-uploaded" }),
+			),
+		);
+
+		const uploaded = await profilesService.uploadAvatar("kids", new File(["avatar"], "avatar.png", { type: "image/png" }), "user-1", {
+			activeProfileId: "kids",
+		});
+
+		expect(uploaded).toEqual({ avatarUrl: "/v1/images/avatar-uploaded" });
+	});
+
+	test("an unrestricted profile updates a sibling profile's preferences", async () => {
+		await seedProfile({ id: "kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+		await seedProfile({ id: "parent", userId: "user-1", name: "Parent" });
+
+		const updated = await profilesService.updatePreferences("kids", { theme: "light" }, "user-1", { activeProfileId: "parent" });
+
+		expect(updated.theme).toBe("light");
+		expect(await overridesOf("kids")).toEqual([["theme", "light"]]);
 	});
 });
 

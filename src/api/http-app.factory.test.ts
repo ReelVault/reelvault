@@ -25,14 +25,31 @@ describe("cross-origin preflight", () => {
 		expect(response.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
 		expect(response.headers.get("access-control-allow-headers")?.split(", ")).toContain("x-registration-invite");
 	});
+
+	test("allows credentials on a preflight from a trusted origin", async () => {
+		const response = await preflight("content-type");
+
+		expect(response.status).toBe(204);
+		expect(response.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
+		expect(response.headers.get("access-control-allow-credentials")).toBe("true");
+	});
+
+	test("allows credentials on a response from a trusted origin", async () => {
+		const response = await createHttpApp().handle(
+			new Request("http://localhost:3030/v1/setup/status", { headers: { origin: "http://localhost:5173" } }),
+		);
+
+		expect(response.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
+		expect(response.headers.get("access-control-allow-credentials")).toBe("true");
+	});
 });
 
 describe("cast receiver access", () => {
-	function preflightFrom(path: string): Promise<Response> {
+	function preflightFrom(path: string, origin = "https://receiver.example"): Promise<Response> {
 		return createHttpApp().handle(
 			new Request(`http://localhost:3030${path}`, {
 				method: "OPTIONS",
-				headers: { origin: "https://receiver.example", "access-control-request-method": "GET" },
+				headers: { origin, "access-control-request-method": "GET" },
 			}),
 		);
 	}
@@ -43,6 +60,58 @@ describe("cast receiver access", () => {
 
 		expect(cast.headers.get("access-control-allow-origin")).toBe("https://receiver.example");
 		expect(other.headers.get("access-control-allow-origin")).toBeNull();
+	});
+
+	test("answers a cast playlist preflight from any origin without allowing credentials", async () => {
+		const response = await preflightFrom("/v1/playback-sessions/session-1/cast/link-1/playlist", "https://evil.example.com");
+
+		expect(response.status).toBe(204);
+		expect(response.headers.get("access-control-allow-origin")).toBe("https://evil.example.com");
+		expect(response.headers.get("access-control-allow-credentials")).toBeNull();
+	});
+
+	test("answers a cast segment preflight from any origin without allowing credentials", async () => {
+		const response = await preflightFrom("/v1/playback-sessions/session-1/cast/link-1/segments/seg_5.m4s", "https://evil.example.com");
+
+		expect(response.status).toBe(204);
+		expect(response.headers.get("access-control-allow-origin")).toBe("https://evil.example.com");
+		expect(response.headers.get("access-control-allow-credentials")).toBeNull();
+	});
+
+	test("answers a cast playlist request from any origin without allowing credentials", async () => {
+		const response = await createHttpApp().handle(
+			new Request("http://localhost:3030/v1/playback-sessions/session-1/cast/link-1/playlist", {
+				headers: { origin: "https://evil.example.com" },
+			}),
+		);
+
+		expect(response.headers.get("access-control-allow-origin")).toBe("https://evil.example.com");
+		expect(response.headers.get("access-control-allow-credentials")).toBeNull();
+	});
+
+	test("answers a cast segment request from any origin without allowing credentials", async () => {
+		const response = await createHttpApp().handle(
+			new Request("http://localhost:3030/v1/playback-sessions/session-1/cast/link-1/segments/seg_5.m4s", {
+				headers: { origin: "https://evil.example.com" },
+			}),
+		);
+
+		expect(response.headers.get("access-control-allow-origin")).toBe("https://evil.example.com");
+		expect(response.headers.get("access-control-allow-credentials")).toBeNull();
+	});
+
+	test("answers a cast preflight without a Host header", async () => {
+		const request = new Request("http://localhost:3030/v1/playback-sessions/session-1/cast/link-1/playlist", {
+			method: "OPTIONS",
+			headers: { origin: "https://receiver.example", "access-control-request-method": "GET" },
+		});
+		// Bun.serve hands a host-less HTTP/1.0 request an origin-form `url`; `Request` will not construct one.
+		Object.defineProperty(request, "url", { value: "/v1/playback-sessions/session-1/cast/link-1/playlist" });
+
+		const response = await createHttpApp().handle(request);
+
+		expect(response.status).toBe(204);
+		expect(response.headers.get("access-control-allow-origin")).toBe("https://receiver.example");
 	});
 });
 
