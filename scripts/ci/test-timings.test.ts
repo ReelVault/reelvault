@@ -17,6 +17,13 @@ describe("mergeTimings", () => {
 		expect(mergeTimings([timings({ "a.test.ts": 10 }), timings({ "a.test.ts": 20 })]).duplicates).toEqual(["a.test.ts"]);
 	});
 
+	test("joins overlapping shard files by their largest value", () => {
+		expect(mergeTimings([timings({ "a.test.ts": 10 }), timings({ "a.test.ts": 30 })], undefined, true)).toEqual({
+			timings: { version: 1, files: { "a.test.ts": 30 } },
+			duplicates: [],
+		});
+	});
+
 	test("moves a weight halfway toward the new measurement", () => {
 		expect(mergeTimings([timings({ "a.test.ts": 30 })], timings({ "a.test.ts": 10 })).timings.files).toEqual({ "a.test.ts": 20 });
 	});

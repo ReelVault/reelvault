@@ -293,7 +293,7 @@ jobs:
           PARTIAL: ${{ github.event_name == 'pull_request' && '--partial' || '' }}
         run: |
           set -euo pipefail
-          bun scripts/ci/test-timings.script.ts merge test-timings.json shards/*/shard-timings.json
+          bun scripts/ci/test-timings.script.ts merge test-timings.json shards/*/shard-timings.json --join
           bun scripts/ci/test-timings.script.ts verify test-timings.json $PARTIAL
 
       - name: Check the merged coverage floor

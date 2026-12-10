@@ -62,12 +62,20 @@ export interface MergedTimings {
 /**
  * The weights move halfway toward the new measurement, so one noisy run cannot swing the plan.
  * A file no shard measured is dropped: the record describes the suite as it is now.
+ *
+ * `join` is for shards whose plan is disjoint by construction (plan-shards.script.ts): bun writes
+ * each shard's file with the whole record it read, so the same file appears in every shard's file.
+ * Taking the largest value is exact there, and the union check still proves the coverage.
  */
-export function mergeTimings(inputs: readonly TimingsFile[], previous?: TimingsFile): MergedTimings {
+export function mergeTimings(inputs: readonly TimingsFile[], previous?: TimingsFile, joinOverlap = false): MergedTimings {
 	const files: Record<string, number> = {};
 	const duplicates: string[] = [];
 	for (const input of inputs) {
 		for (const [file, duration] of Object.entries(input.files)) {
+			if (joinOverlap && file in files) {
+				files[file] = Math.max(files[file] ?? 0, duration);
+				continue;
+			}
 			if (file in files) duplicates.push(file);
 			const before = previous?.files[file];
 			files[file] = before === undefined ? duration : Math.round((before + duration) / 2);
