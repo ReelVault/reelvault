@@ -39,7 +39,8 @@ export const ANONYMOUS_REFUSALS = new Set([400, 401, 403, 404, 405, 413, 422, 42
  */
 export const ANONYMOUS_BY_DESIGN = new Set(["POST /v1/auth/logout", "POST /v1/auth/quick-connect/initiate"]);
 
-export const MALFORMED_BODIES: Array<{ name: string; rawBody: string }> = [
+/** Bodies the JSON parser itself must survive. */
+export const MALFORMED_PARSER_BODIES: Array<{ name: string; rawBody: string }> = [
 	{ name: "truncated JSON", rawBody: '{"name":' },
 	{ name: "JSON null", rawBody: "null" },
 	{ name: "JSON array", rawBody: "[]" },
@@ -48,6 +49,10 @@ export const MALFORMED_BODIES: Array<{ name: string; rawBody: string }> = [
 	{ name: "nested arrays", rawBody: "[[[[[[[[]]]]]]]]" },
 	{ name: "prototype keys", rawBody: '{"__proto__":{"isAdmin":true},"constructor":{"prototype":{"x":1}}}' },
 	{ name: "deep object", rawBody: `${'{"a":'.repeat(200)}1${"}".repeat(200)}` },
+];
+
+/** Bodies that parse but violate every schema they meet. */
+export const MALFORMED_SCHEMA_BODIES: Array<{ name: string; rawBody: string }> = [
 	{ name: "numeric overflow", rawBody: '{"limit":1e400,"page":-0,"ids":[1e999]}' },
 	{ name: "control characters", rawBody: String.raw`{"name":"a\u0000b\u0007\u001f"}` },
 	{ name: "lone surrogate", rawBody: String.raw`{"name":"\uD800"}` },
@@ -56,6 +61,8 @@ export const MALFORMED_BODIES: Array<{ name: string; rawBody: string }> = [
 	{ name: "wrong types everywhere", rawBody: '{"id":[],"name":{},"limit":"ten","enabled":"yes","ids":"x","page":null}' },
 	{ name: "oversized array", rawBody: JSON.stringify({ ids: Array.from({ length: 3000 }, (_, index) => `id-${index}`) }) },
 ];
+
+export const MALFORMED_BODIES = [...MALFORMED_PARSER_BODIES, ...MALFORMED_SCHEMA_BODIES];
 
 export const QUERY_STRINGS = [
 	"?limit=-1",

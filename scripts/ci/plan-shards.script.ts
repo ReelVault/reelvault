@@ -31,7 +31,10 @@ export function planShard(timings: TimingsFile, shard: number, shards: number): 
 	const shardPlan = plan[shard - 1];
 	if (!shardPlan) throw new Error(`shard ${shard} is outside 1..${shards}`);
 
-	return shardPlan.files;
+	// Longest first: bun starts the files in this order, so the last worker finishes
+	// close to the others instead of starting a long file at the end (the ordering
+	// --timings gave before the shard's file became measured-only).
+	return shardPlan.files.toSorted((a, b) => (timings.files[b] ?? 0) - (timings.files[a] ?? 0) || a.localeCompare(b));
 }
 
 /** The heaviest shard's total time: the wall floor of the whole plan. */
