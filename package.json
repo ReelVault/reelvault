@@ -41,7 +41,7 @@
 		"@better-auth/drizzle-adapter": "1.7.30",
 		"@elysiajs/cors": "^1.4.3",
 		"@elysiajs/openapi": "^1.4.17",
-		"@reelvault/sdk": "^1.6.0",
+		"@reelvault/sdk": "^1.6.1",
 		"@sinclair/typebox": "^0.34.52",
 		"better-auth": "1.7.30",
 		"drizzle-orm": "1.0.0-rc.6",
