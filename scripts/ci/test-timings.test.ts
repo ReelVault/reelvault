@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mergeTimings, type TimingsFile, timingsDrift } from "./test-timings.script";
+import { mergeTimings, type TimingsFile, timingsDrift, verifyDrift } from "./test-timings.script";
 
 function timings(files: Record<string, number>): TimingsFile {
 	return { version: 1, files };
@@ -29,5 +29,16 @@ describe("timingsDrift", () => {
 
 	test("reports no drift when the shards ran exactly the test files", () => {
 		expect(timingsDrift(timings({ "a.test.ts": 10 }), new Set(["a.test.ts"]))).toEqual({ missing: [], extra: [] });
+	});
+});
+
+describe("verifyDrift", () => {
+	test("a partial run may leave files out but never reports one the suite does not have", () => {
+		expect(verifyDrift({ missing: ["b.test.ts"], extra: [] }, true)).toEqual({ missing: [], extra: [] });
+		expect(verifyDrift({ missing: [], extra: ["gone.test.ts"] }, true)).toEqual({ missing: [], extra: ["gone.test.ts"] });
+	});
+
+	test("a full run must account for every file", () => {
+		expect(verifyDrift({ missing: ["b.test.ts"], extra: [] }, false)).toEqual({ missing: ["b.test.ts"], extra: [] });
 	});
 });

@@ -4,7 +4,9 @@
  *
  * - `merge <out.json> <shard.json...>`: each shard writes only the files it ran, so the union is
  *   the next run's balance input.
- * - `verify <timings.json>`: proves the shards together ran every test file, and nothing else.
+ * - `verify <timings.json> [--partial]`: proves the shards together ran every test file, and
+ *   nothing else. With `--partial` (a pull request, where the diff selects the tests) only the
+ *   "nothing else" half is checked: a selected run may leave files out, but never invent one.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -75,6 +77,11 @@ export function timingsDrift(timings: TimingsFile, expected: ReadonlySet<string>
 	};
 }
 
+/** A partial (pull request) run may leave files out; it may never report a file the suite does not have. */
+export function verifyDrift(drift: TimingsDrift, partial: boolean): TimingsDrift {
+	return { missing: partial ? [] : drift.missing, extra: drift.extra };
+}
+
 if (import.meta.main) {
 	const [mode, target, ...rest] = process.argv.slice(2);
 	if (mode === "merge" && target) {
@@ -86,15 +93,17 @@ if (import.meta.main) {
 		await Bun.write(target, `${JSON.stringify(merged.timings, null, "\t")}\n`);
 		console.log(`merged ${rest.length} shard file(s) into ${target}: ${Object.keys(merged.timings.files).length} test files`);
 	} else if (mode === "verify" && target) {
-		const drift = timingsDrift(readTimings(target), allTestFiles(ROOT));
+		const partial = rest.includes("--partial");
+		const drift = verifyDrift(timingsDrift(readTimings(target), allTestFiles(ROOT)), partial);
 		if (drift.missing.length > 0 || drift.extra.length > 0) {
 			for (const file of drift.missing) console.error(`missing from the shards: ${file}`);
 			for (const file of drift.extra) console.error(`not a test file anymore: ${file}`);
 			process.exit(1);
 		}
-		console.log(`verified: the shards ran all ${allTestFiles(ROOT).size} test files, and nothing else`);
+		if (partial) console.log(`verified: the shards ran only real test files (partial run, ${allTestFiles(ROOT).size} exist)`);
+		else console.log(`verified: the shards ran all ${allTestFiles(ROOT).size} test files, and nothing else`);
 	} else {
-		console.error("usage: test-timings.script.ts <merge <out.json> <shard.json...>|verify <timings.json>>");
+		console.error("usage: test-timings.script.ts <merge <out.json> <shard.json...>|verify <timings.json> [--partial]>");
 		process.exit(2);
 	}
 }

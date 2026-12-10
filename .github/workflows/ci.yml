@@ -125,6 +125,26 @@ jobs:
       - name: Add FFmpeg to PATH
         run: echo "$HOME/.local/ffmpeg/bin" >> "$GITHUB_PATH"
 
+      # On a pull request the diff selects the tests: bun follows each test file's imports and
+      # runs only the tests that reach a file changed since main. These inputs are invisible to
+      # that import graph, so a change to any of them reruns everything: the lockfile, bunfig,
+      # tsconfig, package.json, patches, the test preload and the CI workflow itself. The merge
+      # queue and main always run the full suite, so selection only narrows PR feedback.
+      - name: Resolve the changed base
+        id: changed
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          git fetch --depth=1 origin main
+          base=$(git rev-parse FETCH_HEAD)
+          changed=$(git diff --name-only "$base" HEAD)
+          if printf '%s\n' "$changed" | grep -Eq '^(bun\.lock|bunfig\.toml|tsconfig\.json|package\.json|patches/|tests/test\.preload\.ts|\.github/)'; then
+            echo "A shared input changed, so every test runs." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "Selecting tests from the diff against ${base}." >> "$GITHUB_STEP_SUMMARY"
+
       # PRs restore the latest timings main saved; main restores its own previous run and
       # rewrites them below.
       - name: Restore test timings
@@ -138,19 +158,29 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
+          CHANGED_BASE: ${{ steps.changed.outputs.base }}
         run: |
           set -euo pipefail
           if [ -f test-timings.json ]; then cp test-timings.json shard-timings.json; else printf '{"version":1,"files":{}}\n' > shard-timings.json; fi
+          selected=()
+          coverage=()
+          if [ -n "${CHANGED_BASE:-}" ]; then
+            selected=(--changed="$CHANGED_BASE" --pass-with-no-tests)
+          else
+            coverage=(--coverage --coverage-reporter=lcov --coverage-dir="coverage/shard-$SHARD")
+          fi
           start=$(date +%s)
-          bun test --parallel --shard="$SHARD/$SHARDS" --timings=shard-timings.json --update-timings \
-            --coverage --coverage-reporter=lcov --coverage-dir="coverage/shard-$SHARD"
+          bun test --parallel --shard="$SHARD/$SHARDS" --timings=shard-timings.json --update-timings "${selected[@]}" "${coverage[@]}"
           elapsed=$(( $(date +%s) - start ))
           if [ "$elapsed" -gt 30 ]; then
             echo "::error::This test shard took ${elapsed}s, over the 30s budget. Split the slowest file or buy cores."
             exit 1
           fi
 
+      # A selected PR run covers only the diff, so the whole-project floor is measured on the
+      # full runs (merge queue, main) instead.
       - name: Upload shard coverage
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: coverage-shard-${{ matrix.shard }}
@@ -188,6 +218,7 @@ jobs:
           bun-version-file: package.json
 
       - name: Download shard coverage
+        if: github.event_name != 'pull_request'
         uses: actions/download-artifact@v4
         with:
           pattern: coverage-shard-*
@@ -200,12 +231,17 @@ jobs:
           path: timings
 
       - name: Merge and verify shard timings
+        env:
+          # A pull request selects tests from the diff, so its shards need not cover every file;
+          # the merge queue and main run the full suite and must.
+          PARTIAL: ${{ github.event_name == 'pull_request' && '--partial' || '' }}
         run: |
           set -euo pipefail
           bun scripts/ci/test-timings.script.ts merge test-timings.json timings/*/shard-timings.json
-          bun scripts/ci/test-timings.script.ts verify test-timings.json
+          bun scripts/ci/test-timings.script.ts verify test-timings.json $PARTIAL
 
       - name: Check the merged coverage floor
+        if: github.event_name != 'pull_request'
         run: bun scripts/coverage-check.script.ts --merge coverage --expect 8
 
       - name: Save test timings
