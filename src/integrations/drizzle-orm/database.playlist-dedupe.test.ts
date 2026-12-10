@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { cpSync, mkdtempSync, readdirSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeSync } from "@/utils/directory.utils";
@@ -14,7 +14,10 @@ afterAll(() => removeTreeSync(root));
 /** The real migrations up to, but not including, the release that adds the unique index. */
 function migrationsBefore(release: string): string {
 	const folder = join(root, "before");
-	for (const name of readdirSync(MIGRATIONS_DIR)) {
+	mkdirSync(folder, { recursive: true });
+	// Directory order is the filesystem's, not alphabetical: without the sort the
+	// loop can hit the release first and copy nothing.
+	for (const name of readdirSync(MIGRATIONS_DIR).toSorted()) {
 		if (name.endsWith(release)) break;
 		cpSync(join(MIGRATIONS_DIR, name), join(folder, name), { recursive: true });
 	}

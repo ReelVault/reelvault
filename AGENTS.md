@@ -18,7 +18,7 @@ Run from the repo root:
 - `bun run db:generate --name "descriptive_name"`, `db:migrate`, `db:studio`, `db:seed`, `db:check`, `db:vacuum`, `db:backup`.
 - `bun run doctor`, `admin:reset-password`, `admin:two-factor-enforcement`: the administration commands in `scripts/admin/`. They ship in the release archive and run there as `./start.sh <command>` (`start.bat` on Windows).
 
-The suite runs the real `ffmpeg` and `ffprobe`, so both must be on PATH. Git hooks (lefthook: Biome and oxlint on commit, `lint` and `test` on push) are installed with `bunx lefthook install`; `bunfig.toml` keeps `bun install` from running lifecycle scripts, so they are not installed automatically.
+The suite runs the real `ffmpeg` and `ffprobe`, so both must be on PATH. Every invocation passes `--timeout=15000`: bun's 5s default is not a bound this suite pins, and a test that legitimately does more I/O pins its own, larger bound. Git hooks (lefthook: Biome and oxlint on commit, `lint` and `test` on push) are installed with `bunx lefthook install`; `bunfig.toml` keeps `bun install` from running lifecycle scripts, so they are not installed automatically.
 
 ## Definition of done
 
@@ -31,6 +31,15 @@ A test earns its place by failing when a behavior that matters breaks. A test th
 `.claude/rules/testing.md` holds the long form with the worked examples. This section is the contract every test must satisfy.
 
 When a test fails, the production code is the suspect first. A test is never bent to match the code (gate 6).
+
+### Logging a failure you fix
+
+Every test failure you fix gets a row in `docs/test-failure-log.md` before the fix is merged, with
+one verdict: **caught regression** (the product broke), **change detector** (nothing broke, the test
+only noticed code moving) or **test bug** (the test itself was fragile). Fix a test bug at its root,
+never with a wider timeout or a retry. After the two-week window, change-detector files are deleted
+and their patterns are banned here; tests for authorization, privacy, migrations or concurrency are
+never deleted.
 
 ### The six gates
 

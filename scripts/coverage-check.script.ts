@@ -62,7 +62,15 @@ function productionFiles(files: readonly FileCoverage[]): FileCoverage[] {
 /** The same run as `bun run test` (parallel workers, each file isolated), with coverage on. */
 async function runSuite(coverageDir: string): Promise<void> {
 	const proc = Bun.spawn({
-		cmd: [process.execPath, "test", "--parallel", "--coverage", "--coverage-reporter=lcov", `--coverage-dir=${coverageDir}`],
+		cmd: [
+			process.execPath,
+			"test",
+			"--parallel",
+			"--timeout=15000",
+			"--coverage",
+			"--coverage-reporter=lcov",
+			`--coverage-dir=${coverageDir}`,
+		],
 		stdout: "ignore",
 		stderr: "inherit",
 	});

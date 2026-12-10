@@ -2,7 +2,9 @@
  * `bun run lint [check ...]` — every static check, side by side. A check prints one line when it
  * passes and its whole output when it fails; the run fails when any check fails, after all of them
  * have finished, so one run reports every problem. Name checks to run only those:
- * `bun run lint types tests`.
+ * `bun run lint types tests`. `--without=<check[,check]>` leaves checks out: CI runs the
+ * type-aware lint in its own job and every other check with `--without=oxlint`, so a check added
+ * here still runs in CI by default.
  */
 import { delimiter, join } from "node:path";
 
@@ -114,7 +116,14 @@ function selectChecks(names: readonly string[]): readonly Check[] {
 	return CHECKS.filter((check) => names.includes(check.name));
 }
 
-const selected = selectChecks(process.argv.slice(2));
+const args = process.argv.slice(2);
+const excluded = new Set(
+	args
+		.filter((arg) => arg.startsWith("--without="))
+		.flatMap((arg) => arg.slice("--without=".length).split(","))
+		.filter((name) => name.length > 0),
+);
+const selected = selectChecks(args.filter((arg) => !arg.startsWith("--without="))).filter((check) => !excluded.has(check.name));
 const startedAt = performance.now();
 const failures: CheckResult[] = [];
 await Promise.all(
