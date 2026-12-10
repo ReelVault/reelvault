@@ -10,8 +10,8 @@ import {
 	computeTrickplayPathKey,
 	createTrickplayStorageKey,
 	resolveArtifactPath,
-	TRICKPLAY_MANIFEST_FILE,
 	type TrickplayManifestArtifact,
+	trickplayManifestFileName,
 } from "@/modules/trickplay/trickplay-storage.utils";
 import { mediaArtifactsRepository } from "@/repositories/media-artifacts.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
@@ -102,6 +102,57 @@ describe("migrateTrickplayStorage", () => {
 		);
 	});
 
+	test("keeps a separate manifest for each version of a movie that shares a folder", async () => {
+		const otherPath = join(libraryRoot, "movie-bluray.mkv");
+		const otherId = await insertMovieMediaFile(db.client(), otherPath, "migrate-movie-bluray");
+		await db
+			.client()
+			.update(schema.mediaFiles)
+			.set({ duration: 60, size: 2_000, sourceMtimeMs: 1_700_000_000_001 })
+			.where(eq(schema.mediaFiles.id, otherId));
+		const otherKey = computeTrickplayPathKey(otherPath);
+		const otherArtifacts = ["sprite-2", "vtt-2"].map((id) => ({
+			id,
+			contentType: id === "vtt-2" ? ("text/vtt" as const) : ("image/webp" as const),
+			storageKey: createTrickplayStorageKey("sidecar", otherPath, otherKey, id),
+		}));
+		await writeFile(resolveArtifactPath(otherArtifacts[0]?.storageKey ?? ""), "content:sprite-2");
+		await writeFile(
+			resolveArtifactPath(otherArtifacts[1]?.storageKey ?? ""),
+			"WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nsprite-2#xywh=0,0,320,180\n\n00:00:01.000 --> 00:00:02.000\nsprite-2#xywh=320,0,320,180\n",
+		);
+		await writeTrickplayManifest({
+			filePath: otherPath,
+			pathKey: otherKey,
+			size: 2_000,
+			mtimeMs: 1_700_000_000_001,
+			frames: 2,
+			sprites: 1,
+			storageMode: "sidecar",
+			artifacts: otherArtifacts,
+		});
+		await mediaArtifactsService.adoptStored(
+			CORE_ARTIFACTS_OWNER,
+			otherArtifacts.map((artifact) => ({ mediaFileId: otherId, kind: "trickplay" as const, ...artifact })),
+		);
+		const sidecarDirectory = join(libraryRoot, ".reelvault-trickplay");
+		expect(await Bun.file(join(sidecarDirectory, trickplayManifestFileName(pathKey))).exists()).toBe(true);
+		expect(await Bun.file(join(sidecarDirectory, trickplayManifestFileName(otherKey))).exists()).toBe(true);
+
+		const result = await migrateTrickplayStorage({ to: "global" });
+
+		expect(result.items.map((item) => item.status)).toEqual(["moved", "moved"]);
+		const globalOf = (key: string) => join(serverConfig.paths.artifacts, "trickplay", key.slice(0, 2), key, trickplayManifestFileName(key));
+		try {
+			expect(JSON.parse(await Bun.file(globalOf(pathKey)).text())).toMatchObject({ filePath, frames: 1 });
+			expect(JSON.parse(await Bun.file(globalOf(otherKey)).text())).toMatchObject({ filePath: otherPath, frames: 2 });
+			expect(await Bun.file(join(sidecarDirectory, trickplayManifestFileName(pathKey))).exists()).toBe(false);
+			expect(await Bun.file(join(sidecarDirectory, trickplayManifestFileName(otherKey))).exists()).toBe(false);
+		} finally {
+			await rm(join(serverConfig.paths.artifacts, "trickplay", otherKey.slice(0, 2), otherKey), { recursive: true, force: true });
+		}
+	});
+
 	test("a dry run changes neither rows nor files", async () => {
 		const before = (await mediaArtifactsRepository.findByMediaFileId(mediaFileId)).map((row) => row.storageKey).toSorted();
 
@@ -119,9 +170,19 @@ describe("migrateTrickplayStorage", () => {
 		});
 	});
 
-	test("a generation without a manifest is reported as failed", async () => {
-		const sidecarDir = join(libraryRoot, ".reelvault-trickplay");
-		await rm(join(sidecarDir, TRICKPLAY_MANIFEST_FILE), { force: true });
+	test("a generation without a manifest is rebuilt from its rows and cue track", async () => {
+		await rm(join(libraryRoot, ".reelvault-trickplay", trickplayManifestFileName(pathKey)), { force: true });
+
+		const result = await migrateTrickplayStorage({ to: "global" });
+
+		expect(result.items).toEqual([{ mediaFileId, status: "moved", from: "sidecar", to: "global" }]);
+		const rows = await mediaArtifactsRepository.findByMediaFileId(mediaFileId);
+		expect(rows.every((row) => row.storageKey.startsWith("trickplay/global/"))).toBe(true);
+	});
+
+	test("a generation without a manifest and without a readable cue track is reported as failed", async () => {
+		await rm(join(libraryRoot, ".reelvault-trickplay", trickplayManifestFileName(pathKey)), { force: true });
+		await writeFile(resolveArtifactPath(artifacts[1]?.storageKey ?? ""), "not a cue track");
 
 		const result = await migrateTrickplayStorage({ to: "global" });
 

@@ -10,8 +10,8 @@ import {
 	resolveArtifactPath,
 	resolveTrickplayDirectory,
 	serializeTrickplayManifest,
-	TRICKPLAY_MANIFEST_FILE,
 	type TrickplayManifestArtifact,
+	trickplayManifestFileName,
 } from "@/modules/trickplay/trickplay-storage.utils";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { getFileStats } from "@/utils/file.utils";
@@ -53,7 +53,7 @@ afterEach(async () => {
 
 async function writeManifest(artifacts: TrickplayManifestArtifact[]): Promise<void> {
 	await writeFile(
-		join(manifestDirectory, TRICKPLAY_MANIFEST_FILE),
+		join(manifestDirectory, trickplayManifestFileName(pathKey)),
 		serializeTrickplayManifest({
 			version: 1,
 			pathKey,

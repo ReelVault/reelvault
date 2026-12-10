@@ -12,7 +12,7 @@ import {
 	computeTrickplayPathKey,
 	parseTrickplayManifest,
 	resolveArtifactPath,
-	TRICKPLAY_MANIFEST_FILE,
+	trickplayManifestFileName,
 } from "@/modules/trickplay/trickplay-storage.utils";
 import { mediaArtifactsRepository } from "@/repositories/media-artifacts.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
@@ -156,7 +156,7 @@ test("recovers a legacy generation mapped through a matching backup without ffmp
 	expect(rewritten).toContain(`/v1/media-files/${mediaFileId}/artifacts/${spriteId}#xywh=0,0,320,180`);
 	expect(rewritten).not.toContain(oldMediaFileId);
 
-	const manifest = parseTrickplayManifest(await Bun.file(join(destinationDirectory, TRICKPLAY_MANIFEST_FILE)).text());
+	const manifest = parseTrickplayManifest(await Bun.file(join(destinationDirectory, trickplayManifestFileName(pathKey))).text());
 	expect(manifest).toMatchObject({ pathKey, filePath, size: 1_000, mtimeMs: 1_700_000_000_000, frames: 2, sprites: 1 });
 	expect(manifest?.artifacts.map((artifact) => artifact.id).toSorted()).toEqual([spriteId, vttId]);
 	expect(await Bun.file(legacy.directory).exists()).toBe(false);
@@ -338,7 +338,7 @@ test("recovers into sidecar storage beside the video", async () => {
 
 	expect(result).toMatchObject({ to: "sidecar", recovered: 1 });
 	const sidecarDirectory = join(videoDirectory, ".reelvault-trickplay");
-	expect(await Bun.file(join(sidecarDirectory, TRICKPLAY_MANIFEST_FILE)).exists()).toBe(true);
+	expect(await Bun.file(join(sidecarDirectory, trickplayManifestFileName(computeTrickplayPathKey(filePath)))).exists()).toBe(true);
 	const rows = await mediaArtifactsRepository.findByMediaFileId(mediaFileId);
 	expect(rows.every((row) => row.storageKey.startsWith("trickplay/sidecar/"))).toBe(true);
 	expect(await Bun.file(legacy.vtt).exists()).toBe(false);

@@ -1,9 +1,11 @@
+import { readdir, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { file } from "bun";
 import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
 import { assertCoreArtifactsBudget, isStorageBudgetError } from "@/modules/artifacts/artifacts-budget.utils";
 import { TRICKPLAY_ARTIFACT_KIND } from "@/modules/trickplay/trickplay-artifacts.utils";
 import {
+	isTrickplayManifestFileName,
 	parseTrickplayManifest,
 	resolveArtifactPath,
 	resolveTrickplayDirectory,
@@ -11,6 +13,7 @@ import {
 	TRICKPLAY_MANIFEST_FILE,
 	type TrickplayManifest,
 	type TrickplayManifestArtifact,
+	trickplayManifestFileName,
 } from "@/modules/trickplay/trickplay-storage.utils";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { DomainError } from "@/utils/domain.errors";
@@ -96,6 +99,46 @@ async function assertAdoptionBudget(specs: ReadonlyArray<{ storageKey: string }>
 	}
 }
 
+async function readManifestFile(path: string): Promise<TrickplayManifest | undefined> {
+	const manifestFile = file(path);
+	if (!(await manifestFile.exists())) return undefined;
+
+	return parseTrickplayManifest(await manifestFile.text());
+}
+
+/** The manifest of one video: its own file, else the legacy shared one when that one belongs to the same video. */
+export async function readTrickplayManifest(directory: string, pathKey: string): Promise<TrickplayManifest | undefined> {
+	const own = await readManifestFile(join(directory, trickplayManifestFileName(pathKey)));
+	if (own) return own;
+	const legacy = await readManifestFile(join(directory, TRICKPLAY_MANIFEST_FILE));
+
+	return legacy?.pathKey === pathKey ? legacy : undefined;
+}
+
+/** Whether the video has a manifest under its own name, not just a legacy shared one. */
+export async function hasOwnTrickplayManifest(directory: string, pathKey: string): Promise<boolean> {
+	return await file(join(directory, trickplayManifestFileName(pathKey))).exists();
+}
+
+/** Removes one video's manifest, leaving a legacy shared file alone when it describes another video. */
+export async function removeTrickplayManifest(directory: string, pathKey: string): Promise<void> {
+	// awaits: sequential — the own manifest goes first, so a failure never leaves only the legacy file behind
+	await rm(join(directory, trickplayManifestFileName(pathKey)), { force: true });
+	const legacy = await readManifestFile(join(directory, TRICKPLAY_MANIFEST_FILE));
+	if (legacy?.pathKey === pathKey) await rm(join(directory, TRICKPLAY_MANIFEST_FILE), { force: true });
+}
+
+/** Whether any readable manifest, of any video, sits in the directory. */
+export async function directoryHasTrickplayManifest(directory: string): Promise<boolean> {
+	const entries = await readdir(directory, { withFileTypes: true }).catch(() => []);
+	for (const entry of entries) {
+		if (!(entry.isFile() && isTrickplayManifestFileName(entry.name))) continue;
+		if (await readManifestFile(join(directory, entry.name))) return true;
+	}
+
+	return false;
+}
+
 /**
  * A fresh database can reuse previews left on disk by an earlier one: the
  * artifact ids in the manifest are the ids in the cue track's URLs, so the
@@ -108,9 +151,7 @@ export async function adoptTrickplayPreviews(params: TrickplayAdoptionParams): P
 	];
 
 	for (const directory of directories) {
-		const manifestFile = file(join(directory, TRICKPLAY_MANIFEST_FILE));
-		if (!(await manifestFile.exists())) continue;
-		const manifest = parseTrickplayManifest(await manifestFile.text());
+		const manifest = await readTrickplayManifest(directory, params.pathKey);
 		if (!(manifest && manifestMatches(manifest, params))) continue;
 		const artifactPaths = await resolveConfinedArtifactPaths(manifest, directory);
 		if (!(artifactPaths && (await manifestBlobsExist(artifactPaths)))) continue;
@@ -169,7 +210,15 @@ export async function writeTrickplayManifest(params: TrickplayManifestWriteParam
 		sprites: params.sprites,
 		artifacts: params.artifacts,
 	};
-	const manifestPath = join(resolveTrickplayDirectory(params.storageMode, params.filePath, params.pathKey), TRICKPLAY_MANIFEST_FILE);
+	const directory = resolveTrickplayDirectory(params.storageMode, params.filePath, params.pathKey);
+	const manifestPath = join(directory, trickplayManifestFileName(params.pathKey));
 	suppressWatcherPath(manifestPath);
+	// awaits: sequential — the new manifest is stored before the legacy one is judged superseded and removed
 	await writeFileIfChanged(manifestPath, serializeTrickplayManifest(manifest));
+	// A legacy shared manifest of this same video is now superseded; another video's stays.
+	const legacy = await readManifestFile(join(directory, TRICKPLAY_MANIFEST_FILE));
+	if (legacy?.pathKey === params.pathKey) {
+		suppressWatcherPath(join(directory, TRICKPLAY_MANIFEST_FILE));
+		await rm(join(directory, TRICKPLAY_MANIFEST_FILE), { force: true });
+	}
 }

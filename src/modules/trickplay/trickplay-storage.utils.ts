@@ -6,6 +6,7 @@ import { DomainError } from "@/utils/domain.errors";
 import { isSubpath, normalizePath } from "@/utils/path.utils";
 
 export const TRICKPLAY_SIDECAR_DIR = ".reelvault-trickplay";
+/** The shared name used before manifests were per video; sidecar folders holding several videos overwrote each other's. */
 export const TRICKPLAY_MANIFEST_FILE = "manifest.json";
 
 const GLOBAL_PREFIX = "trickplay/global/";
@@ -35,6 +36,18 @@ export interface TrickplayManifest {
 	readonly frames: number;
 	readonly sprites: number;
 	readonly artifacts: readonly TrickplayManifestArtifact[];
+}
+
+const MANIFEST_NAME_PATTERN = /^manifest\.[0-9a-f]{64}\.json$/;
+
+/** One manifest per video: a sidecar directory is shared by every video in the folder, so the name carries the path key. */
+export function trickplayManifestFileName(pathKey: string): string {
+	return `manifest.${pathKey}.json`;
+}
+
+/** Whether a directory entry is a trickplay manifest, current or legacy. */
+export function isTrickplayManifestFileName(name: string): boolean {
+	return name === TRICKPLAY_MANIFEST_FILE || MANIFEST_NAME_PATTERN.test(name);
 }
 
 /** Identity of the video file, independent of the database row that points at it. */

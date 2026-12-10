@@ -45,6 +45,7 @@ import { librariesService } from "./services/libraries/libraries.service";
 import { libraryWatcherService } from "./services/libraries/watching/library-watcher.service";
 import { notificationsService, reportChannelFailureToAdministrators } from "./services/notifications/notifications.service";
 import { heartbeatService } from "./services/playback/heartbeat.service";
+import { upgradeTrickplayManifests } from "./services/trickplay/trickplay-manifest-upgrade.service";
 import { scheduleStartupUpdateCheck } from "./services/updates/update-check.service";
 import { contractMismatchWarning } from "./services/updates/update-contract.utils";
 import { updateHistoryService } from "./services/updates/update-history.service";
@@ -291,6 +292,14 @@ async function startServices(): Promise<void> {
 	serverRescueService.init();
 	// Logs the stack that held the JavaScript thread whenever a freeze of half a second or more happens
 	eventLoopBlockerService.init();
+
+	// Videos that share a sidecar folder used to share one manifest; each gets its own before workers can write new ones.
+	try {
+		const upgrade = await upgradeTrickplayManifests();
+		if (upgrade.written > 0 || upgrade.skipped > 0) logger.info("Upgraded trickplay manifests", { ...upgrade });
+	} catch (error) {
+		logger.warn("Trickplay manifest upgrade failed", { error });
+	}
 
 	logger.info("Loading queue service...");
 	const builtInWorkers = await loadBuiltInWorkers();

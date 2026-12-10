@@ -22,7 +22,7 @@ import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { TrickplayService, trickplayService } from "./trickplay.service";
 import { StorageBudgetTracker } from "./trickplay-budget.tracker";
-import { TRICKPLAY_MANIFEST_FILE, TRICKPLAY_SIDECAR_DIR } from "./trickplay-storage.utils";
+import { computeTrickplayPathKey, TRICKPLAY_SIDECAR_DIR, trickplayManifestFileName } from "./trickplay-storage.utils";
 
 // Media files, artifacts, budget settings and the stats cache run against the migrated test database,
 // and the artifacts are real files under the test root. Stubbed: ffmpeg, a process boundary. The stub
@@ -305,7 +305,12 @@ describe("trickplayService.generateForMediaFile: storage reuse", () => {
 			const firstRow = await mediaArtifactsRepository.findById(artifacts[0]?.id ?? "");
 			expect(firstRow?.storageKey.startsWith("trickplay/sidecar/")).toBe(true);
 			const sidecarFiles = await readdir(join(libraryRoot, TRICKPLAY_SIDECAR_DIR));
-			expect(sidecarFiles.toSorted()).toEqual([...artifacts.map((artifact) => artifact.id), TRICKPLAY_MANIFEST_FILE].toSorted());
+			expect(sidecarFiles.toSorted()).toEqual(
+				[
+					...artifacts.map((artifact) => artifact.id),
+					trickplayManifestFileName(computeTrickplayPathKey(join(libraryRoot, "movie.mkv"))),
+				].toSorted(),
+			);
 			for (const artifact of artifacts) {
 				const served = await mediaArtifactsService.findFile(mediaFileId, artifact.id);
 				expect(served?.artifact.contentType).toBe(artifact.contentType);

@@ -219,7 +219,12 @@ export const adminTrickplayRoutes = adminShell()
 	.post(
 		"/derivatives/trickplay/orphans",
 		async ({ body, actor }) => {
-			const result = await deleteOrphanTrickplayDirectories({ dryRun: body.dryRun, onlyPaths: body.paths });
+			const result = await deleteOrphanTrickplayDirectories({
+				dryRun: body.dryRun,
+				// Deleting needs an explicit, previously reviewed path list and no dry-run flag.
+				confirm: body.dryRun !== true && body.paths !== undefined,
+				onlyPaths: body.paths,
+			});
 			if (!result.dryRun) {
 				recordAuditSafe(
 					{
@@ -239,6 +244,8 @@ export const adminTrickplayRoutes = adminShell()
 			rateLimit: routeLimit("admin-derivatives-trickplay-orphans", 5),
 			body: TrickplayOrphanDeleteRequestSchema,
 			response: { ...ROUTE_ERRORS.ADMIN, 200: TrickplayOrphanDeleteResultSchema },
-			detail: { description: "Preview or delete unreferenced trickplay directories; a dry run is the default." },
+			detail: {
+				description: "Preview or delete unreferenced trickplay directories; deletion needs the reviewed paths and no dry-run flag.",
+			},
 		},
 	);

@@ -9,9 +9,7 @@ import {
 	computeTrickplayPathKey,
 	createTrickplayStorageKey,
 	isSidecarStorageKey,
-	parseTrickplayManifest,
 	resolveArtifactPath,
-	TRICKPLAY_MANIFEST_FILE,
 	type TrickplayManifest,
 	type TrickplayManifestArtifact,
 	toTrickplayManifestContentType,
@@ -19,7 +17,12 @@ import {
 import { mediaArtifactsRepository } from "@/repositories/media-artifacts.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
-import { writeTrickplayManifest } from "@/services/trickplay/trickplay-adoption.service";
+import {
+	directoryHasTrickplayManifest,
+	readTrickplayManifest,
+	removeTrickplayManifest,
+	writeTrickplayManifest,
+} from "@/services/trickplay/trickplay-adoption.service";
 import { createDirectory } from "@/utils/directory.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { fileExists, getFileStats } from "@/utils/file.utils";
@@ -52,11 +55,11 @@ export interface TrickplayStorageMigrationResult {
 	readonly items: TrickplayStorageItemResult[];
 }
 
-function modeOf(row: ArtifactRow): StorageMode {
+export function modeOf(row: ArtifactRow): StorageMode {
 	return isSidecarStorageKey(row.storageKey) ? "sidecar" : "global";
 }
 
-function firstRow(rows: readonly ArtifactRow[]): ArtifactRow {
+export function firstRow(rows: readonly ArtifactRow[]): ArtifactRow {
 	const row = rows[0];
 	if (!row) throw new DomainError("internal", "Trickplay generation has no artifacts", { code: "trickplay.migration_empty_generation" });
 
@@ -67,7 +70,7 @@ function isCrossDevice(error: unknown): boolean {
 	return typeof error === "object" && error !== null && "code" in error && error.code === "EXDEV";
 }
 
-function groupByMediaFileId(rows: readonly ArtifactRow[]): Map<string, ArtifactRow[]> {
+export function groupByMediaFileId(rows: readonly ArtifactRow[]): Map<string, ArtifactRow[]> {
 	const groups = new Map<string, ArtifactRow[]>();
 	for (const row of rows) {
 		const group = groups.get(row.mediaFileId) ?? [];
@@ -78,14 +81,37 @@ function groupByMediaFileId(rows: readonly ArtifactRow[]): Map<string, ArtifactR
 	return groups;
 }
 
-async function readManifestAt(directory: string): Promise<TrickplayManifest | undefined> {
-	const manifestFile = file(join(directory, TRICKPLAY_MANIFEST_FILE));
-	if (!(await manifestFile.exists())) return undefined;
+/**
+ * Generations written before manifests existed have none; frames and sprites are recoverable from the rows and the
+ * cue track, which is all a move needs.
+ */
+export async function reconstructManifest(rows: readonly ArtifactRow[], filePath: string): Promise<TrickplayManifest | undefined> {
+	const sprites = rows.filter((row) => row.contentType === "image/webp").length;
+	const cueTrack = rows.find((row) => row.contentType === "text/vtt");
+	if (sprites === 0 || !cueTrack) return undefined;
+	const vtt = await file(resolveArtifactPath(cueTrack.storageKey))
+		.text()
+		.catch(() => "");
+	const frames = vtt.split("#xywh=").length - 1;
+	if (frames === 0) return undefined;
 
-	return parseTrickplayManifest(await manifestFile.text());
+	return {
+		version: 1,
+		pathKey: computeTrickplayPathKey(filePath),
+		filePath,
+		size: null,
+		mtimeMs: null,
+		frames,
+		sprites,
+		artifacts: rows.map((row) => ({
+			id: row.id,
+			contentType: toTrickplayManifestContentType(row.contentType),
+			storageKey: row.storageKey,
+		})),
+	};
 }
 
-async function coreTrickplayRows(): Promise<ArtifactRow[]> {
+export async function coreTrickplayRows(): Promise<ArtifactRow[]> {
 	const rows = await mediaArtifactsRepository.findByPluginId(CORE_ARTIFACTS_OWNER);
 
 	return rows.filter((row) => isCoreTrickplayArtifact(row));
@@ -129,7 +155,7 @@ export async function findOrphanTrickplayDirectories(): Promise<Array<{ path: st
 	const referenced = new Set((await mediaArtifactsRepository.findMany()).map((row) => dirname(resolveArtifactPath(row.storageKey))));
 	const orphans: Array<{ path: string; bytes: number }> = [];
 	for (const directory of await artifactDirectories()) {
-		if (referenced.has(directory) || (await readManifestAt(directory))) continue;
+		if (referenced.has(directory) || (await directoryHasTrickplayManifest(directory))) continue;
 		const bytes = await directorySize(directory);
 		if (bytes > 0) orphans.push({ path: directory, bytes });
 	}
@@ -139,13 +165,16 @@ export async function findOrphanTrickplayDirectories(): Promise<Array<{ path: st
 
 export async function reportTrickplayStorage(): Promise<TrickplayStorageReport> {
 	const groups = groupByMediaFileId(await coreTrickplayRows());
+	const paths = await mediaRepository.findPathsByIds([...groups.keys()]);
 	let globalCount = 0;
 	let sidecarCount = 0;
 	let withManifest = 0;
-	for (const rows of groups.values()) {
+	for (const [mediaFileId, rows] of groups) {
 		if (modeOf(firstRow(rows)) === "sidecar") sidecarCount++;
 		else globalCount++;
-		if (await readManifestAt(dirname(resolveArtifactPath(firstRow(rows).storageKey)))) withManifest++;
+		const source = paths.get(mediaFileId);
+		const directory = dirname(resolveArtifactPath(firstRow(rows).storageKey));
+		if (source && (await readTrickplayManifest(directory, computeTrickplayPathKey(source.filePath)))) withManifest++;
 	}
 	const orphans = await findOrphanTrickplayDirectories();
 
@@ -223,7 +252,7 @@ async function moveGeneration(options: MoveGenerationOptions): Promise<void> {
 			artifacts,
 		});
 		// The old manifest would keep the abandoned location adoption-eligible.
-		await rm(join(directoryOfFirstRow, TRICKPLAY_MANIFEST_FILE), { force: true }).catch(() => {
+		await removeTrickplayManifest(directoryOfFirstRow, pathKey).catch(() => {
 			// A stale manifest in an unwritable directory is harmless; the new one is already stored.
 		});
 	} catch (error) {
@@ -257,7 +286,9 @@ export async function migrateTrickplayStorage(options: TrickplayStorageMigration
 			continue;
 		}
 		const sourceDirectory = dirname(resolveArtifactPath(firstRow(rows).storageKey));
-		const manifest = await readManifestAt(sourceDirectory);
+		const manifest =
+			(await readTrickplayManifest(sourceDirectory, computeTrickplayPathKey(source.filePath))) ??
+			(await reconstructManifest(rows, source.filePath).catch(() => null));
 		if (!manifest) {
 			items.push({ mediaFileId, status: "failed", from, to: options.to, code: "trickplay.migration_manifest_missing" });
 			continue;

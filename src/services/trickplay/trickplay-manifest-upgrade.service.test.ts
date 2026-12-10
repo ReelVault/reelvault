@@ -1,0 +1,137 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { eq } from "drizzle-orm";
+import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import {
+	computeTrickplayPathKey,
+	createTrickplayStorageKey,
+	parseTrickplayManifest,
+	resolveArtifactPath,
+	TRICKPLAY_MANIFEST_FILE,
+	trickplayManifestFileName,
+} from "@/modules/trickplay/trickplay-storage.utils";
+import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
+import { upgradeTrickplayManifests } from "@/services/trickplay/trickplay-manifest-upgrade.service";
+import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
+import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+
+const db = useTestDatabase();
+let libraryRoot = "";
+let sidecarDirectory = "";
+
+interface SeededVideo {
+	readonly filePath: string;
+	readonly pathKey: string;
+}
+
+/** A sidecar generation as an older server left it: sprites and a cue track with `cues` tiles, rows in the database. */
+async function seedGeneration(name: string, cues: number): Promise<SeededVideo> {
+	const filePath = join(libraryRoot, `${name}.mkv`);
+	const mediaFileId = await insertMovieMediaFile(db.client(), filePath, name);
+	await db
+		.client()
+		.update(schema.mediaFiles)
+		.set({ duration: 60, size: 1_000 + cues, sourceMtimeMs: 1_700_000_000_000 + cues })
+		.where(eq(schema.mediaFiles.id, mediaFileId));
+	const pathKey = computeTrickplayPathKey(filePath);
+	const artifacts = [`${name}-sprite`, `${name}-vtt`].map((id) => ({
+		id,
+		contentType: id.endsWith("-vtt") ? ("text/vtt" as const) : ("image/webp" as const),
+		storageKey: createTrickplayStorageKey("sidecar", filePath, pathKey, id),
+	}));
+	const cueBlocks = Array.from(
+		{ length: cues },
+		(_, index) => `00:00:0${index}.000 --> 00:00:0${index + 1}.000\n${name}-sprite#xywh=${index * 320},0,320,180`,
+	);
+	await writeFile(resolveArtifactPath(artifacts[0]?.storageKey ?? ""), "sprite");
+	await writeFile(resolveArtifactPath(artifacts[1]?.storageKey ?? ""), `WEBVTT\n\n${cueBlocks.join("\n\n")}\n`);
+	await mediaArtifactsService.adoptStored(
+		CORE_ARTIFACTS_OWNER,
+		artifacts.map((artifact) => ({ mediaFileId, kind: "trickplay" as const, ...artifact })),
+	);
+
+	return { filePath, pathKey };
+}
+
+async function readOwnManifest(video: SeededVideo) {
+	return parseTrickplayManifest(await Bun.file(join(sidecarDirectory, trickplayManifestFileName(video.pathKey))).text());
+}
+
+beforeEach(async () => {
+	mediaArtifactsService.invalidateByteTotals();
+	libraryRoot = await mkdtemp(join(tmpdir(), "rv-trickplay-upgrade-"));
+	sidecarDirectory = join(libraryRoot, ".reelvault-trickplay");
+	await mkdir(sidecarDirectory, { recursive: true });
+});
+
+afterEach(async () => {
+	mediaArtifactsService.invalidateByteTotals();
+	await rm(libraryRoot, { recursive: true, force: true });
+});
+
+describe("upgradeTrickplayManifests", () => {
+	test("gives every version in a shared folder its own manifest and drops the shared file", async () => {
+		const theatrical = await seedGeneration("movie-theatrical", 1);
+		const bluray = await seedGeneration("movie-bluray", 2);
+		// The old server kept one manifest per folder: the theatrical cut's, written first and never replaced.
+		await writeFile(
+			join(sidecarDirectory, TRICKPLAY_MANIFEST_FILE),
+			JSON.stringify({
+				version: 1,
+				pathKey: theatrical.pathKey,
+				filePath: theatrical.filePath,
+				size: 5_000,
+				mtimeMs: 1_600_000_000_000,
+				frames: 1,
+				sprites: 1,
+				artifacts: [
+					{
+						id: "movie-theatrical-sprite",
+						contentType: "image/webp",
+						storageKey: createTrickplayStorageKey("sidecar", theatrical.filePath, theatrical.pathKey, "movie-theatrical-sprite"),
+					},
+				],
+			}),
+		);
+
+		expect(await upgradeTrickplayManifests()).toEqual({ current: 0, written: 2, skipped: 0 });
+
+		expect(await readOwnManifest(theatrical)).toMatchObject({
+			filePath: theatrical.filePath,
+			frames: 1,
+			sprites: 1,
+			size: 5_000,
+			mtimeMs: 1_600_000_000_000,
+		});
+		expect(await readOwnManifest(bluray)).toMatchObject({
+			filePath: bluray.filePath,
+			frames: 2,
+			sprites: 1,
+			size: 1_002,
+			mtimeMs: 1_700_000_000_002,
+		});
+		expect(await Bun.file(join(sidecarDirectory, TRICKPLAY_MANIFEST_FILE)).exists()).toBe(false);
+	});
+
+	test("a second run finds every generation covered and writes nothing", async () => {
+		await seedGeneration("movie-theatrical", 1);
+		await seedGeneration("movie-bluray", 2);
+		await upgradeTrickplayManifests();
+
+		expect(await upgradeTrickplayManifests()).toEqual({ current: 2, written: 0, skipped: 0 });
+	});
+
+	test("leaves a generation whose cue track is unreadable alone", async () => {
+		const broken = await seedGeneration("movie-broken", 1);
+		await writeFile(
+			resolveArtifactPath(createTrickplayStorageKey("sidecar", broken.filePath, broken.pathKey, "movie-broken-vtt")),
+			"not a cue track",
+		);
+
+		expect(await upgradeTrickplayManifests()).toEqual({ current: 0, written: 0, skipped: 1 });
+		expect(await Bun.file(join(sidecarDirectory, trickplayManifestFileName(broken.pathKey))).exists()).toBe(false);
+	});
+});
