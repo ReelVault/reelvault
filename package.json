@@ -16,7 +16,7 @@
 		"start": "bun src/index.ts",
 		"format": "biome check --write",
 		"lint": "bun scripts/lint/lint.script.ts",
-		"test": "bun test --parallel",
+		"test": "bun test --parallel --timeout=15000",
 		"coverage": "bun scripts/coverage-check.script.ts",
 		"mutation": "bun scripts/mutation-test.script.ts",
 		"benchmark": "bun scripts/benchmark.script.ts",

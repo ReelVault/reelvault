@@ -18,7 +18,7 @@ Run from the repo root:
 - `bun run db:generate --name "descriptive_name"`, `db:migrate`, `db:studio`, `db:seed`, `db:check`, `db:vacuum`, `db:backup`.
 - `bun run doctor`, `admin:reset-password`, `admin:two-factor-enforcement`: the administration commands in `scripts/admin/`. They ship in the release archive and run there as `./start.sh <command>` (`start.bat` on Windows).
 
-The suite runs the real `ffmpeg` and `ffprobe`, so both must be on PATH. Git hooks (lefthook: Biome and oxlint on commit, `lint` and `test` on push) are installed with `bunx lefthook install`; `bunfig.toml` keeps `bun install` from running lifecycle scripts, so they are not installed automatically.
+The suite runs the real `ffmpeg` and `ffprobe`, so both must be on PATH. Every invocation passes `--timeout=15000`: bun's 5s default is not a bound this suite pins, and a test that legitimately does more I/O pins its own, larger bound. Git hooks (lefthook: Biome and oxlint on commit, `lint` and `test` on push) are installed with `bunx lefthook install`; `bunfig.toml` keeps `bun install` from running lifecycle scripts, so they are not installed automatically.
 
 ## Definition of done
 

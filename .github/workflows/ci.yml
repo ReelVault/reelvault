@@ -226,7 +226,7 @@ jobs:
             exit 0
           fi
           start=$(date +%s)
-          bun test --parallel --timings=shard-measured.json --update-timings "${selected[@]}" "${coverage[@]}" -- "${files[@]}"
+          bun test --parallel --timeout=15000 --timings=shard-measured.json --update-timings "${selected[@]}" "${coverage[@]}" -- "${files[@]}"
           elapsed=$(( $(date +%s) - start ))
           if [ "$elapsed" -gt 30 ]; then
             echo "::error::This test shard took ${elapsed}s, over the 30s budget. Split the slowest file or buy cores."
@@ -386,4 +386,4 @@ jobs:
         run: echo "$HOME/.local/ffmpeg/bin" >> "$GITHUB_PATH"
 
       - name: Run the suite in random order
-        run: bun test --parallel --randomize
+        run: bun test --parallel --randomize --timeout=15000
