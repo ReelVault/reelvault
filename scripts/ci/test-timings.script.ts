@@ -8,7 +8,7 @@
  *   nothing else. With `--partial` (a pull request, where the diff selects the tests) only the
  *   "nothing else" half is checked: a selected run may leave files out, but never invent one.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const ROOT = join(import.meta.dir, "..", "..");
@@ -55,13 +55,18 @@ export interface MergedTimings {
 	duplicates: string[];
 }
 
-export function mergeTimings(inputs: readonly TimingsFile[]): MergedTimings {
+/**
+ * The weights move halfway toward the new measurement, so one noisy run cannot swing the plan.
+ * A file no shard measured is dropped: the record describes the suite as it is now.
+ */
+export function mergeTimings(inputs: readonly TimingsFile[], previous?: TimingsFile): MergedTimings {
 	const files: Record<string, number> = {};
 	const duplicates: string[] = [];
 	for (const input of inputs) {
 		for (const [file, duration] of Object.entries(input.files)) {
 			if (file in files) duplicates.push(file);
-			files[file] = duration;
+			const before = previous?.files[file];
+			files[file] = before === undefined ? duration : Math.round((before + duration) / 2);
 		}
 	}
 
@@ -85,7 +90,11 @@ export function verifyDrift(drift: TimingsDrift, partial: boolean): TimingsDrift
 if (import.meta.main) {
 	const [mode, target, ...rest] = process.argv.slice(2);
 	if (mode === "merge" && target) {
-		const merged = mergeTimings(rest.map((path) => readTimings(path)));
+		const previous = existsSync(target) ? readTimings(target) : undefined;
+		const merged = mergeTimings(
+			rest.map((path) => readTimings(path)),
+			previous,
+		);
 		if (merged.duplicates.length > 0) {
 			for (const file of merged.duplicates) console.error(`timed by more than one shard: ${file}`);
 			process.exit(1);

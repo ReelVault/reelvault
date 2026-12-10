@@ -16,6 +16,14 @@ describe("mergeTimings", () => {
 	test("names a file that two shards both timed", () => {
 		expect(mergeTimings([timings({ "a.test.ts": 10 }), timings({ "a.test.ts": 20 })]).duplicates).toEqual(["a.test.ts"]);
 	});
+
+	test("moves a weight halfway toward the new measurement", () => {
+		expect(mergeTimings([timings({ "a.test.ts": 30 })], timings({ "a.test.ts": 10 })).timings.files).toEqual({ "a.test.ts": 20 });
+	});
+
+	test("drops a file no shard measured", () => {
+		expect(mergeTimings([timings({ "a.test.ts": 10 })], timings({ "gone.test.ts": 10 })).timings.files).toEqual({ "a.test.ts": 10 });
+	});
 });
 
 describe("timingsDrift", () => {
