@@ -1,7 +1,7 @@
 import { serverConfig } from "@/config/server/server.config";
 import { metadataRefreshService } from "@/services/catalog/metadata/refresh/metadata-refresh.runtime";
 import { withDomainError } from "@/utils/domain.errors";
-import { CATALOG_LIST_PATH_PREFIXES, invalidateResponseBodiesForPathPrefixes } from "@/utils/response-body.cache";
+import { invalidateCatalogListsInBackground } from "@/utils/response-body.cache";
 import type { ApplicationContext } from "@/utils/task-context.types";
 import { toApplicationContext } from "@/workers/utils/task-context.mapper";
 import { defineWorkerEnqueue } from "@/workers/utils/worker-enqueue.utils";
@@ -42,7 +42,7 @@ export async function refreshMetadataTask(data: MetadataRefreshData, context: Ap
 				signal: context.signal,
 			});
 			// A refresh rewrites titles, credits and artwork the cached list responses embed.
-			invalidateResponseBodiesForPathPrefixes(CATALOG_LIST_PATH_PREFIXES);
+			invalidateCatalogListsInBackground();
 
 			return result;
 		},

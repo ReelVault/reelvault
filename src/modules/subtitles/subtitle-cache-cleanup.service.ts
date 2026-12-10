@@ -1,8 +1,10 @@
 import { serverConfig } from "@/config/server/server.config";
-import { MINUTE } from "@/config/server/server.constants";
+import { MINUTE, serverConstants } from "@/config/server/server.constants";
 import { librariesRepository } from "@/repositories/libraries.repository";
 import { subtitlesRepository } from "@/repositories/subtitles.repository";
+import { chunk } from "@/utils/array.utils";
 import { throwIfAborted } from "@/utils/cancellation.utils";
+import { BACKGROUND_SLICE_MS, createLoopYielder } from "@/utils/event-loop.utils";
 import { deleteFile } from "@/utils/file.utils";
 import { getFileNameWithoutExt } from "@/utils/path.utils";
 import { scanSubtitleVttArtifacts } from "./subtitle-artifact.scanner";
@@ -24,6 +26,19 @@ export interface SubtitleCacheCleanupResult {
 	readonly orphanCandidates: string[];
 }
 
+/** Which of `subtitleIds` still have a row, looked up in id batches with the loop handed back between them. */
+async function findReferencedSubtitleIds(subtitleIds: readonly string[], signal: AbortSignal | undefined): Promise<Set<string>> {
+	const referenced = new Set<string>();
+	const yieldLoop = createLoopYielder(BACKGROUND_SLICE_MS);
+	for (const batch of chunk([...subtitleIds], serverConstants.database.queryChunkSize)) {
+		throwIfAborted(signal);
+		for (const id of await subtitlesRepository.findExistingIds(batch)) referenced.add(id);
+		await yieldLoop();
+	}
+
+	return referenced;
+}
+
 /**
  * Extracted `<subtitleId>.vtt` renditions are deleted together with their row;
  * a crash between the write and the database change (or a restored database)
@@ -42,16 +57,20 @@ export async function cleanupOrphanSubtitleCaches(options: SubtitleCacheCleanupO
 	);
 	if (files.length === 0) return { scannedCount: 0, deletedCount: 0, freedBytes: 0, orphanCandidates: [] };
 
-	const subtitleIds = await subtitlesRepository.findAllIds();
+	// Only a file old enough to be an orphan is looked up, and only by its own id: loading every
+	// subtitle id into memory costs a stall and a resident-set spike that grow with the table.
 	const now = Date.now();
+	const aged = files.filter((file) => now - file.mtimeMs >= minAgeMs);
+	const referencedIds = await findReferencedSubtitleIds(
+		aged.map((file) => getFileNameWithoutExt(file.filePath)),
+		signal,
+	);
 	const orphanCandidates: string[] = [];
 	let deletedCount = 0;
 	let freedBytes = 0;
-	for (const file of files) {
+	for (const file of aged) {
 		throwIfAborted(signal);
-		const subtitleId = getFileNameWithoutExt(file.filePath);
-		if (subtitleIds.has(subtitleId)) continue;
-		if (now - file.mtimeMs < minAgeMs) continue;
+		if (referencedIds.has(getFileNameWithoutExt(file.filePath))) continue;
 
 		orphanCandidates.push(file.filePath);
 		if (dryRun) continue;

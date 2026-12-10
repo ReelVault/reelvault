@@ -33,8 +33,13 @@ export const resourceMetrics = sqliteTable(
 		...timestampColumns,
 	},
 	(table) => [
+		// The daily cleanup deletes rows whose retention has passed
+		// (resource-metrics.repository cleanupOlderThan); without it the sweep scans.
 		index("resource_metrics_retention_idx").on(table.retentionUntil),
+		// getHistory filters createdAt >= cutoff and ranks newest-first for the
+		// chart stride; this index serves both. The pressure index that used to
+		// sit here served no query (pressure is only written and selected) and
+		// was dropped — do not re-add it without a filter or sort on pressure.
 		index("resource_metrics_timestamp_idx").on(table.createdAt),
-		index("resource_metrics_pressure_idx").on(table.pressure),
 	],
 );

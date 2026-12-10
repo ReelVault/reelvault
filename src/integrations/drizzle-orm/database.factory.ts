@@ -284,7 +284,7 @@ export class DatabaseFactory {
 				return Promise.resolve();
 			});
 
-			await sleep(0);
+			await sleep(1);
 		}
 	}
 
@@ -328,7 +328,7 @@ export class DatabaseFactory {
 
 				return Promise.resolve();
 			});
-			await sleep(0);
+			await sleep(1);
 		}
 
 		return true;

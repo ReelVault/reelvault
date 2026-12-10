@@ -1,4 +1,4 @@
-import { getTableColumns, inArray, type SQL, sql } from "drizzle-orm";
+import { and, getTableColumns, inArray, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteUpdateSetSource } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -36,8 +36,14 @@ export function createDerivedColumnWriter({ column, expression, driftExpression,
 			if (ids.length === 0) return;
 
 			const client = databaseFactory.getClient({ tx });
+			// A title whose stored value already matches is left alone: SQLite would rewrite the row and
+			// every index of the column even for an equal value. `IS NOT` compares NULLs as equal values.
+			const disagrees = sql`${column} IS NOT (${expression})`;
 			await forEachChunked(ids, async (chunk) => {
-				await client.update(schema.metadata).set(setValue()).where(inArray(schema.metadata.id, chunk));
+				await client
+					.update(schema.metadata)
+					.set(setValue())
+					.where(and(inArray(schema.metadata.id, chunk), disagrees));
 			});
 		},
 

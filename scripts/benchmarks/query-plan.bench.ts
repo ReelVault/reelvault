@@ -136,6 +136,15 @@ function buildCases(rows: number, now: number): QueryCase[] {
 			sql: `SELECT ${metadataColumns} FROM metadata WHERE type = 'movie' AND ${hasMedia} ORDER BY title, id LIMIT 24`,
 		},
 		{
+			// A typed popularity sort seeks the type and sorts only the ties on id (the planner's
+			// "LAST TERM OF ORDER BY" partial sort); without the (type, popularity) index it sorts
+			// the whole type partition for every page.
+			name: "metadata typed popularity browse (index-hardening)",
+			knownStructural: true,
+			requireIndex: "metadata_type_popularity_created_idx",
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE type = 'movie' AND ${hasMedia} ORDER BY popularity DESC, id DESC LIMIT 24`,
+		},
+		{
 			name: "metadata typed newest browse (index-hardening)",
 			sql: `SELECT ${metadataColumns} FROM metadata WHERE type = 'movie' AND ${hasMedia} ORDER BY created_at DESC, id DESC LIMIT 24`,
 		},

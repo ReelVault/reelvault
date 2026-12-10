@@ -198,7 +198,7 @@ export async function* streamLibraryDeletePages(
 			operation = { ...operation, pendingCleanup: null };
 
 			if (page.length < pageSize) break;
-			await sleep(0);
+			await sleep(1);
 		}
 
 		await databaseFactory

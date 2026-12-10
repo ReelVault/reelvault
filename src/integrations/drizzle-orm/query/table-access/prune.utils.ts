@@ -1,15 +1,16 @@
-import { sleep } from "bun";
-import { asc, inArray, lt } from "drizzle-orm";
+import { inArray, lt } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
+import { BACKGROUND_SLICE_MS, createLoopYielder } from "@/utils/event-loop.utils";
 
 /** Rows removed per DELETE during a retention sweep — bounded so one write never grows without limit. */
 export const PRUNE_BATCH_SIZE = 500;
 
 /**
- * Deletes rows whose `column` is before `cutoff` in bounded batches: read one
- * batch of ids, delete exactly those rows, then yield to the event loop so a
- * long sweep cannot starve HTTP. Returns how many rows were deleted.
+ * Deletes rows whose `column` is before `cutoff` in bounded batches, one statement
+ * per batch: `batchSize` expired ids are chosen and deleted by the same DELETE,
+ * so no id travels through JS. The loop is handed back once a slice of batches has
+ * run, so a long sweep cannot starve HTTP. Returns how many rows were deleted.
  *
  * SQLite is synchronous and single-writer, so an unbounded retention DELETE runs
  * for the whole range on the calling thread and holds the writer lock with it.
@@ -27,31 +28,18 @@ export async function pruneBefore({
 	cutoff: Date;
 	batchSize?: number | undefined;
 }): Promise<number> {
+	const yieldLoop = createLoopYielder(BACKGROUND_SLICE_MS);
 	let deleted = 0;
 	for (;;) {
-		const batch = await databaseFactory
-			.getClient()
-			.select({ id: idColumn })
-			.from(table)
-			.where(lt(column, cutoff))
-			.orderBy(asc(column), asc(idColumn))
-			.limit(batchSize);
-		if (batch.length === 0) break;
-
-		const result = await databaseFactory
-			.getClient()
-			.delete(table)
-			.where(
-				inArray(
-					idColumn,
-					batch.map((row) => row.id),
-				),
-			);
+		const client = databaseFactory.getClient();
+		// No ORDER BY: every row before the cutoff goes, so which batch it falls in does not matter,
+		// and sorting the whole expired range per batch would make a long sweep quadratic.
+		const expired = client.select({ id: idColumn }).from(table).where(lt(column, cutoff)).limit(batchSize);
+		const result = await client.delete(table).where(inArray(idColumn, expired));
 		deleted += result.changes;
-		if (result.changes === 0) break;
+		if (result.changes < batchSize) break;
 
-		// Hand the event loop back between batches so requests are not starved.
-		await sleep(0);
+		await yieldLoop();
 	}
 
 	return deleted;

@@ -52,6 +52,7 @@ import {
 	linkProviders,
 	setLockedFields,
 	updateAndRead,
+	updateChangedValues,
 } from "./metadata/writes.writer";
 import { findSimilarSource } from "./metadata-recommendations.reader";
 
@@ -103,6 +104,7 @@ const overrides = {
 	setLockedFields,
 	createAndRead,
 	updateAndRead,
+	updateChangedValues,
 	deleteAndGetCleanup,
 	findSimilarPage,
 	findSimilarSource,

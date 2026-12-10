@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -118,7 +118,10 @@ function prepareDatabase(rootDir: string, rows: number, pauseBackground: boolean
 	const factory = new DatabaseFactory(join(rootDir, DATABASE_FILE));
 	try {
 		factory.migrate();
-		const posterPath = join(rootDir, "benchmark-poster.png");
+		// The image route serves only files under the server's image or cache folders, so the poster lives there.
+		const imagesDir = join(rootDir, "images");
+		mkdirSync(imagesDir, { recursive: true });
+		const posterPath = join(imagesDir, "benchmark-poster.png");
 		writeFileSync(posterPath, Buffer.from(BENCHMARK_POSTER_PNG_BASE64, "base64"));
 		seedServerCatalog(factory.sqlite, rows, posterPath);
 		seedBenchSettings(factory.sqlite);

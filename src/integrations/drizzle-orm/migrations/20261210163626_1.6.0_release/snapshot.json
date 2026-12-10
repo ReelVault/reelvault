@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "a9835170-4a6c-4836-8e8f-6630d2a3353c",
+	"id": "ed4b4963-dfbf-487e-b5ba-08ca4e7f30f4",
 	"prevIds": ["7fa4c415-a297-4d17-bebc-2b698f997ce0"],
 	"ddl": [
 		{
@@ -8669,96 +8669,6 @@
 			"entityType": "indexes"
 		},
 		{
-			"table": "media_file_audio_streams",
-			"name": "media_file_audio_streams_codec_file_idx",
-			"columns": [
-				{
-					"value": "codec_name",
-					"isExpression": false
-				},
-				{
-					"value": "media_file_id",
-					"isExpression": false
-				}
-			],
-			"isUnique": false,
-			"where": null,
-			"origin": "manual",
-			"entityType": "indexes"
-		},
-		{
-			"table": "media_file_audio_streams",
-			"name": "media_file_audio_streams_language_file_idx",
-			"columns": [
-				{
-					"value": "language",
-					"isExpression": false
-				},
-				{
-					"value": "media_file_id",
-					"isExpression": false
-				}
-			],
-			"isUnique": false,
-			"where": null,
-			"origin": "manual",
-			"entityType": "indexes"
-		},
-		{
-			"table": "media_file_video_streams",
-			"name": "media_file_video_streams_codec_file_idx",
-			"columns": [
-				{
-					"value": "codec_name",
-					"isExpression": false
-				},
-				{
-					"value": "media_file_id",
-					"isExpression": false
-				}
-			],
-			"isUnique": false,
-			"where": null,
-			"origin": "manual",
-			"entityType": "indexes"
-		},
-		{
-			"table": "media_file_video_streams",
-			"name": "media_file_video_streams_height_file_idx",
-			"columns": [
-				{
-					"value": "height",
-					"isExpression": false
-				},
-				{
-					"value": "media_file_id",
-					"isExpression": false
-				}
-			],
-			"isUnique": false,
-			"where": null,
-			"origin": "manual",
-			"entityType": "indexes"
-		},
-		{
-			"table": "media_file_video_streams",
-			"name": "media_file_video_streams_color_transfer_file_idx",
-			"columns": [
-				{
-					"value": "color_transfer",
-					"isExpression": false
-				},
-				{
-					"value": "media_file_id",
-					"isExpression": false
-				}
-			],
-			"isUnique": false,
-			"where": null,
-			"origin": "manual",
-			"entityType": "indexes"
-		},
-		{
 			"table": "media_files",
 			"name": "media_files_path_unlinked_unique",
 			"columns": [
@@ -9264,24 +9174,6 @@
 				},
 				{
 					"value": "id",
-					"isExpression": false
-				}
-			],
-			"isUnique": false,
-			"where": null,
-			"origin": "manual",
-			"entityType": "indexes"
-		},
-		{
-			"table": "metadata",
-			"name": "metadata_popularity_created_idx",
-			"columns": [
-				{
-					"value": "popularity",
-					"isExpression": false
-				},
-				{
-					"value": "created_at",
 					"isExpression": false
 				}
 			],
@@ -10813,20 +10705,6 @@
 			"entityType": "indexes"
 		},
 		{
-			"table": "resource_metrics",
-			"name": "resource_metrics_pressure_idx",
-			"columns": [
-				{
-					"value": "pressure",
-					"isExpression": false
-				}
-			],
-			"isUnique": false,
-			"where": null,
-			"origin": "manual",
-			"entityType": "indexes"
-		},
-		{
 			"table": "scan_findings",
 			"name": "scan_findings_media_file_idx",
 			"columns": [
@@ -11094,24 +10972,6 @@
 				},
 				{
 					"value": "created_at",
-					"isExpression": false
-				}
-			],
-			"isUnique": false,
-			"where": null,
-			"origin": "manual",
-			"entityType": "indexes"
-		},
-		{
-			"table": "subtitles",
-			"name": "subtitles_language_media_file_idx",
-			"columns": [
-				{
-					"value": "language",
-					"isExpression": false
-				},
-				{
-					"value": "media_file_id",
 					"isExpression": false
 				}
 			],

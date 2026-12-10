@@ -118,13 +118,6 @@ const overrides = {
 			.offset(offset);
 	},
 
-	/** Ids of every subtitle row — the orphan FileUtils/worker sweep compares extracted VTT files against it. */
-	async findAllIds(): Promise<Set<string>> {
-		const rows = await databaseFactory.getClient().select({ id: schema.subtitles.id }).from(schema.subtitles);
-
-		return new Set(rows.map((row) => row.id));
-	},
-
 	/** File-backed subtitle paths, so a sidecar with a subtitle row is never reported as an orphan. */
 	async findAllFilePaths(): Promise<Set<string>> {
 		const rows = await databaseFactory

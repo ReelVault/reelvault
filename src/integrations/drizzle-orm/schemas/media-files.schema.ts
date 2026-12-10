@@ -45,13 +45,18 @@ export const mediaFiles = sqliteTable(
 		index("media_files_file_path_idx").on(t.filePath),
 		uniqueIndex("media_files_movie_default_unique").on(t.movieId).where(sql`${t.movieId} IS NOT NULL AND ${t.isDefault} = 1`),
 		uniqueIndex("media_files_episode_default_unique").on(t.episodeId).where(sql`${t.episodeId} IS NOT NULL AND ${t.isDefault} = 1`),
-		// library_id-only lookups are served by the two composites below.
+		// The files page filters by libraryId and defaults to createdAt DESC (id
+		// tiebreaker via media_files_created_at_id_idx below on the unfiltered
+		// page); library-leading composites also serve the library FK cascade.
+		// A replay that never lists one library's files sees no plan use this.
 		index("media_files_library_created_idx").on(t.libraryId, t.createdAt),
 		// Library list/stats aggregate `count(*)` and `sum(file_size)` per library;
 		// this covering index keeps that cold query off the wide media_files rows.
 		index("media_files_library_size_idx").on(t.libraryId, t.size),
-		// Admin dashboard counters are one full aggregate; the covering index
-		// reads only the four counted columns (measured 10k inserts ~6% slower).
+		// Fallback only: the admin counters normally read the media_stats summary;
+		// this covering index exists for the live aggregate that runs when that
+		// summary row is absent, and reads only the four counted columns
+		// (measured 10k inserts ~6% slower).
 		index("media_files_admin_stats_idx").on(t.size, t.movieId, t.episodeId, t.qualityTag),
 		// Scanner keyset (`WHERE library_id = ? AND id > ? ORDER BY id`) walks this
 		// range instead of sorting a library page per poll.
@@ -61,6 +66,10 @@ export const mediaFiles = sqliteTable(
 		index("media_files_metadata_created_idx").on(t.metadataId, t.createdAt),
 		index("media_files_movie_idx").on(t.movieId),
 		index("media_files_episode_idx").on(t.episodeId),
+		// sortBy=updatedAt prefix. Unlike the created_at/file_name sorts below it
+		// carries no id column, so the tiebreaker still falls to a LAST-TERM temp
+		// B-tree — used, but partial; do not delete it for looking unused in replays
+		// that never request that sort.
 		index("media_files_updated_at_idx").on(t.updatedAt),
 		// The list pages append the id as an ORDER BY tiebreaker. These composites
 		// cover both the created_at and file_name sorts (and their column prefixes),
@@ -113,12 +122,14 @@ export const mediaFileVideoStreams = sqliteTable(
 		isForced: integer("is_forced", { mode: "boolean" }).notNull().default(false),
 	},
 	(t) => [
+		// The technical filters (codec, resolution, HDR) are EXISTS probes anchored
+		// on media_file_id, which this PK already seeks; a file has one video
+		// stream, so the residual value check costs nothing. The value-first
+		// indexes that sat here (codec/height/color_transfer, file) served no
+		// plan — every predicate goes through LOWER(column), which a plain-column
+		// index cannot seek — and were dropped. If a value probe ever needs a
+		// seek, the shape is an expression index on LOWER(column), not a plain one.
 		primaryKey({ columns: [t.mediaFileId, t.index] }),
-		// 1.4.0 technical-filter stream probes carry media_file_id alongside the
-		// codec, resolution and transfer value they restrict on.
-		index("media_file_video_streams_codec_file_idx").on(t.codecName, t.mediaFileId),
-		index("media_file_video_streams_height_file_idx").on(t.height, t.mediaFileId),
-		index("media_file_video_streams_color_transfer_file_idx").on(t.colorTransfer, t.mediaFileId),
 		check(
 			"media_file_video_stream_values_check",
 			sql`${t.index} >= 0
@@ -149,11 +160,12 @@ export const mediaFileAudioStreams = sqliteTable(
 		isVisualImpaired: integer("is_visual_impaired", { mode: "boolean" }).notNull().default(false),
 	},
 	(t) => [
+		// Codec/language probes are EXISTS probes anchored on media_file_id, which
+		// this PK already seeks. The value-first codec/language indexes that sat
+		// here served no plan — the predicates go through LOWER(column), which a
+		// plain-column index cannot seek — and were dropped; see the video streams
+		// table above.
 		primaryKey({ columns: [t.mediaFileId, t.index] }),
-		// 1.4.0 codec/language stream probes carry media_file_id alongside the
-		// value they restrict on.
-		index("media_file_audio_streams_codec_file_idx").on(t.codecName, t.mediaFileId),
-		index("media_file_audio_streams_language_file_idx").on(t.language, t.mediaFileId),
 		check(
 			"media_file_audio_stream_values_check",
 			sql`${t.index} >= 0

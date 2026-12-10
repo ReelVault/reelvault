@@ -1,5 +1,6 @@
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import { KIB, MIB } from "@/utils/bytes.utils";
+import { createLeadingTrailingCoalescer } from "@/utils/coalesce.utils";
 import { MemoryCache } from "@/utils/memory.cache";
 
 /** Serialized JSON body plus per-encoding compressed variants, reused across requests. */
@@ -218,6 +219,24 @@ export function invalidateResponseBodiesForPathPrefixes(pathPrefixes: readonly s
 	}
 	// A flush that matched nothing did not stale any preview — no need to drop them all.
 	if (dropped) invalidationEpoch++;
+}
+
+/** Longest a background write waits to flush the catalog lists after another flush; see `invalidateCatalogListsInBackground`. */
+const CATALOG_LIST_FLUSH_WINDOW_MS = 2_000;
+
+const flushCatalogListsBurst = createLeadingTrailingCoalescer<readonly string[]>((prefixSets) => {
+	for (const prefixes of prefixSets) invalidateResponseBodiesForPathPrefixes(prefixes);
+}, CATALOG_LIST_FLUSH_WINDOW_MS);
+
+/**
+ * For writes that arrive in bursts from background workers (one per scanned file, one per refreshed
+ * title). The first flushes at once; the rest of a burst flush together at most every
+ * `CATALOG_LIST_FLUSH_WINDOW_MS`, so a scan of thousands of files does not empty the cache, and force
+ * the heavy list and aggregate reads to run again, after every file. A write a user waits on flushes
+ * with `invalidateResponseBodiesForPathPrefixes` directly.
+ */
+export function invalidateCatalogListsInBackground(): void {
+	flushCatalogListsBurst(CATALOG_LIST_PATH_PREFIXES);
 }
 
 /**

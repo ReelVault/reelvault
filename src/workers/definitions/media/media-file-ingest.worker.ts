@@ -3,7 +3,7 @@ import type { SkippedMediaFile } from "@/modules/scanner/scanner.types";
 import { mediaMarkersRepository } from "@/repositories/media-markers.repository";
 import { replaceChapters } from "@/services/media/media-files/chapters.service";
 import { assertFound, toDomainError } from "@/utils/domain.errors";
-import { CATALOG_LIST_PATH_PREFIXES, invalidateResponseBodiesForPathPrefixes } from "@/utils/response-body.cache";
+import { invalidateCatalogListsInBackground } from "@/utils/response-body.cache";
 import type { ApplicationContext } from "@/utils/task-context.types";
 import { toApplicationContext } from "@/workers/utils/task-context.mapper";
 import { toTaskSchedulingOptions } from "@/workers/utils/task-scheduling.mapper";
@@ -108,7 +108,7 @@ export async function ingestMediaFileTask(
 		if (created) {
 			// A new title must not stay hidden behind a cached catalog list until its
 			// TTL expires (metadata lists are cached for up to a minute).
-			invalidateResponseBodiesForPathPrefixes(CATALOG_LIST_PATH_PREFIXES);
+			invalidateCatalogListsInBackground();
 		}
 
 		const input: IngestCompletionInput = {

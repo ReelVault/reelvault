@@ -13,6 +13,7 @@ import { providersRepository } from "@/repositories/providers.repository";
 import { hasEntry } from "@/utils/array.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { findById, getLockedFields } from "./queries.reader";
+import { changedRefreshColumns, type MetadataRefreshValues } from "./refresh-values.utils";
 import { findMetadataProvider, logger, metadataProviders, metadataTable, normalizeProviderLinks } from "./shared.utils";
 
 /** The scalar values a metadata row is written with. */
@@ -136,6 +137,56 @@ export async function updateAndRead<F extends string>(
 	});
 
 	return await findById({ primaryId: metadataId, fields });
+}
+
+/**
+ * Writes the provider values of a refresh that differ from the stored row and
+ * names only those columns in the update, so a refresh that finds nothing new
+ * (the common case) costs one read. Returns whether a row was rewritten.
+ */
+export async function updateChangedValues(metadataId: string, values: MetadataRefreshValues): Promise<boolean> {
+	return await databaseFactory.transaction(async (tx) => {
+		const client = databaseFactory.getClient({ tx });
+		const [stored] = await client
+			.select({
+				title: schema.metadata.title,
+				originalTitle: schema.metadata.originalTitle,
+				overview: schema.metadata.overview,
+				tagline: schema.metadata.tagline,
+				releaseDate: schema.metadata.releaseDate,
+				status: schema.metadata.status,
+				budget: schema.metadata.budget,
+				revenue: schema.metadata.revenue,
+				popularity: schema.metadata.popularity,
+				hasMissingTranslation: schema.metadata.hasMissingTranslation,
+				type: schema.metadata.type,
+				matchScore: schema.metadata.matchScore,
+			})
+			.from(schema.metadata)
+			.where(eq(schema.metadata.id, metadataId))
+			.limit(1);
+		if (!stored) return false;
+
+		const changed = changedRefreshColumns(stored, values);
+		if (!hasEntry(changed)) return false;
+
+		const [after] = await client
+			.update(schema.metadata)
+			.set({ updatedAt: new Date(), ...changed })
+			.where(eq(schema.metadata.id, metadataId))
+			.returning({
+				type: schema.metadata.type,
+				matchScore: schema.metadata.matchScore,
+				hasMissingTranslation: schema.metadata.hasMissingTranslation,
+			});
+		await applyMetadataStatsChange(
+			{ type: stored.type, matchScore: stored.matchScore, hasMissingTranslation: stored.hasMissingTranslation },
+			after,
+			tx,
+		);
+
+		return true;
+	});
 }
 
 /** The title, type and release date that identify a metadata row (the unique index columns). */

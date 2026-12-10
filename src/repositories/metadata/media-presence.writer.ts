@@ -1,4 +1,4 @@
-import { and, eq, exists, getTableName, isNull, sql } from "drizzle-orm";
+import { and, eq, exists, getTableName, isNull, lt, or, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -44,12 +44,17 @@ export async function markLatestMediaCreatedAt(metadataId: string, createdAt: Da
 	const client = databaseFactory.getClient({ tx });
 	const seconds = Math.floor(createdAt.getTime() / 1_000);
 
+	// Only a title without a stamp, or with an older one, is written: a later file of an already
+	// stamped title would otherwise rewrite the row and its presence indexes for the same value.
 	await client
 		.update(schema.metadata)
-		.set({
-			latestMediaCreatedAt: sql`CASE WHEN ${schema.metadata.latestMediaCreatedAt} IS NULL OR ${schema.metadata.latestMediaCreatedAt} < ${seconds} THEN ${seconds} ELSE ${schema.metadata.latestMediaCreatedAt} END`,
-		})
-		.where(eq(schema.metadata.id, metadataId));
+		.set({ latestMediaCreatedAt: new Date(seconds * 1_000) })
+		.where(
+			and(
+				eq(schema.metadata.id, metadataId),
+				or(isNull(schema.metadata.latestMediaCreatedAt), lt(schema.metadata.latestMediaCreatedAt, new Date(seconds * 1_000))),
+			),
+		);
 }
 
 /** Recomputes the stored latest timestamp after media files were removed or repointed. */

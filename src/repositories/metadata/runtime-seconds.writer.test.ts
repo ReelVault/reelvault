@@ -39,6 +39,17 @@ describe("refreshRuntimeSeconds", () => {
 		expect(storedRuntime("m-1")).toBeNull();
 	});
 
+	test("changes no row when the stored runtime already matches the linked files", async () => {
+		await seedRuntimeTitle(db.client(), "m-1", [{ id: "f-long", duration: 7_200 }]);
+		await refreshRuntimeSeconds(["m-1"]);
+		const changesBefore = (db.sqlite().query("SELECT total_changes() AS n").get() as { n: number }).n;
+
+		await refreshRuntimeSeconds(["m-1"]);
+
+		expect((db.sqlite().query("SELECT total_changes() AS n").get() as { n: number }).n).toBe(changesBefore);
+		expect(storedRuntime("m-1")).toBe(7_200);
+	});
+
 	test("clears a stale runtime when no linked file has a duration", async () => {
 		await seedRuntimeTitle(db.client(), "m-1", [{ id: "f-unknown", duration: null }]);
 		await forceStoredRuntime("m-1", 5_000);

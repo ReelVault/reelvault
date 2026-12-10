@@ -23,7 +23,7 @@ export interface RefreshableMetadata {
 	primaryProviderId?: string | null | undefined;
 }
 
-type RefreshedMetadataValues = Pick<
+export type RefreshedMetadataValues = Pick<
 	ProviderMetadataResult,
 	| "title"
 	| "originalTitle"

@@ -32,9 +32,11 @@ export const subtitles = sqliteTable(
 		uniqueIndex("subtitles_embedded_unique").on(t.mediaFileId, t.streamIndex).where(sql`${t.type} = 'embedded'`),
 		// Default subtitle list sorts by createdAt within a media file.
 		index("subtitles_media_file_created_idx").on(t.mediaFileId, t.createdAt),
-		// 1.4.0 subtitle-language probes carry media_file_id alongside the
-		// language they restrict on.
-		index("subtitles_language_media_file_idx").on(t.language, t.mediaFileId),
+		// The subtitle-language probe is an EXISTS probe anchored on media_file_id,
+		// served by subtitles_media_file_created_idx above. The language-first
+		// index that sat here served no plan — the predicate goes through
+		// LOWER(language), which a plain-column index cannot seek — and was
+		// dropped; a seekable shape would be an expression index on LOWER(language).
 		check("subtitles_type_check", sql`${t.type} IN ('external', 'embedded')`),
 		check(
 			"subtitles_source_check",

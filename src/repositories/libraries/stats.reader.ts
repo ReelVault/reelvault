@@ -230,7 +230,7 @@ async function loadPathStats(
 
 			pagesSinceYield = 0;
 
-			await sleep(0);
+			await sleep(1);
 		},
 	});
 

@@ -13,6 +13,7 @@ import {
 	type MetadataRepositoryFilters,
 	metadataQueryMap,
 } from "@/repositories/metadata-filters.utils";
+import { createLoopYielder } from "@/utils/event-loop.utils";
 import { coerceBoolean } from "@/utils/type.utils";
 import { applyGenreMode } from "./queries.reader";
 import { metadataReleaseYear } from "./release-year.utils";
@@ -407,8 +408,11 @@ export async function readMetadataFacets(
 		else groups.set(signature, { facets: [name], where: whereForFacet(filters, name) });
 	}
 
-	const jobs: Array<Promise<ReadonlyArray<readonly [string, FacetResult]>>> = [
-		...[...groups.values()].map(async (group): Promise<ReadonlyArray<readonly [string, FacetResult]>> => {
+	// Each job is one synchronous SQLite scan of 10–30 ms on 50,000 titles. They run one after another
+	// with the loop handed back between them, so a request waits for one scan, not for all of them.
+	type FacetEntries = ReadonlyArray<readonly [string, FacetResult]>;
+	const jobs: Array<() => Promise<FacetEntries>> = [
+		...[...groups.values()].map((group) => async (): Promise<FacetEntries> => {
 			const fused = await fusedMetadataFacets(group.facets, group.where, viewerProfileId);
 
 			return group.facets.flatMap((name) => {
@@ -418,10 +422,12 @@ export async function readMetadataFacets(
 		}),
 		...unique
 			.filter((name): name is Exclude<MetadataFacetName, MetadataOnlyFacetName> => !isMetadataOnlyFacet(name))
-			.map(async (name): Promise<ReadonlyArray<readonly [string, FacetResult]>> => [[name, await readFacet(name, filters)] as const]),
+			.map((name) => async (): Promise<FacetEntries> => [[name, await readFacet(name, filters)] as const]),
 	];
-	for (const entries of await Promise.all(jobs)) {
-		for (const [name, result] of entries) results.set(name, result);
+	const yieldLoop = createLoopYielder(0);
+	for (const job of jobs) {
+		for (const [name, result] of await job()) results.set(name, result);
+		await yieldLoop();
 	}
 
 	return Object.fromEntries(unique.map((name) => [name, results.get(name) ?? {}]));

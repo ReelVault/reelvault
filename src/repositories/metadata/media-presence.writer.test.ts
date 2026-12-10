@@ -53,6 +53,10 @@ function storedLatest(metadataId: string): number | null {
 	return row?.value ?? null;
 }
 
+function totalChanges(): number {
+	return (db.sqlite().query("SELECT total_changes() AS n").get() as { n: number }).n;
+}
+
 describe("markLatestMediaCreatedAt", () => {
 	test("keeps the newest file timestamp when an older file is added later", async () => {
 		await insertMetadata(["m-1"]);
@@ -61,6 +65,20 @@ describe("markLatestMediaCreatedAt", () => {
 		await markLatestMediaCreatedAt("m-1", new Date(2_000 * 1_000));
 		await markLatestMediaCreatedAt("m-1", new Date(1_500 * 1_000));
 
+		expect(storedLatest("m-1")).toBe(2_000);
+	});
+});
+
+describe("markLatestMediaCreatedAt writes", () => {
+	test("changes no row when a later file is not newer than the stored stamp", async () => {
+		await insertMetadata(["m-1"]);
+		await markLatestMediaCreatedAt("m-1", new Date(2_000 * 1_000));
+		const changesBefore = totalChanges();
+
+		await markLatestMediaCreatedAt("m-1", new Date(1_500 * 1_000));
+		await markLatestMediaCreatedAt("m-1", new Date(2_000 * 1_000));
+
+		expect(totalChanges()).toBe(changesBefore);
 		expect(storedLatest("m-1")).toBe(2_000);
 	});
 });

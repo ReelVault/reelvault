@@ -84,12 +84,17 @@ export const metadata = sqliteTable(
 	(t) => [
 		uniqueIndex("metadata_unique").on(t.title, t.type, t.releaseDate),
 		uniqueIndex("metadata_stable_key_idx").on(t.stableKey),
+		// Untyped sortBy=createdAt + id tiebreaker (typed twin: type_created below).
 		index("metadata_created_id_idx").on(t.createdAt, t.id),
-		index("metadata_popularity_created_idx").on(t.popularity, t.createdAt),
+		// Typed sortBy=popularity: seek the type, sort only id ties — without it the
+		// whole type partition sorts per page. The query-plan bench requires this
+		// index by name. (The dropped popularity+created_at index was the untyped twin.)
 		index("metadata_type_popularity_created_idx").on(t.type, t.popularity, t.createdAt),
 		// Typed browse with sortBy=sortTitle previously had no matching index at all
 		// (the unfiltered expression index cannot serve a `type` filter).
 		index("metadata_type_sort_title_nocase_id_idx").on(t.type, sql`COALESCE(${t.sortTitle}, ${t.title}) COLLATE NOCASE`, t.id),
+		// Filter-only (no sort): the missingTranslation equality filter. The true
+		// side is rare, so the seek pays there; the false side walks either way.
 		index("metadata_missing_translation_idx").on(t.hasMissingTranslation),
 		// `findPage` always appends the primary key as an ORDER BY tiebreaker
 		// (`ORDER BY <sortKey>, id`). Single-column indexes cannot satisfy the
@@ -104,7 +109,12 @@ export const metadata = sqliteTable(
 		// COLLATE NOCASE — this composite covers both the expression sort and the
 		// unfiltered variant (the single-column twin was dropped).
 		index("metadata_sort_title_nocase_id_idx").on(sql`COALESCE(${t.sortTitle}, ${t.title}) COLLATE NOCASE`, t.id),
+		// sortBy=releaseDate with the id tiebreaker; the year/decade/releaseDate
+		// range filters seek its prefix.
 		index("metadata_release_date_id_idx").on(t.releaseDate, t.id),
+		// Untyped sortBy=popularity / matchScore / updatedAt, each with the id
+		// tiebreaker; matchScore also serves the min/maxMatchScore range filters.
+		// Public sort keys — replays that never request them select no plan here.
 		index("metadata_popularity_id_idx").on(t.popularity, t.id),
 		index("metadata_match_score_id_idx").on(t.matchScore, t.id),
 		index("metadata_updated_at_id_idx").on(t.updatedAt, t.id),
@@ -130,7 +140,10 @@ export const metadata = sqliteTable(
 		index("metadata_type_cast_order_id_idx").on(t.type, t.castOrder, t.id),
 		// The same for the typed browse sorted by created_at.
 		index("metadata_type_created_id_idx").on(t.type, t.createdAt, t.id),
-		// Admin dashboard counters scan only these columns.
+		// Fallback only: the admin counters normally read the metadata_stats
+		// summary; this covering index serves the live aggregate that runs when
+		// that summary row is absent, plus the stats rebuild/drift reads, which
+		// scan only these columns.
 		index("metadata_admin_stats_idx").on(t.type, t.matchScore, t.hasMissingTranslation),
 		// Recently-added ranks by the maintained latest media-file stamp. The
 		// index is partial on the two catalog types so the untyped added-date
@@ -140,9 +153,9 @@ export const metadata = sqliteTable(
 		// recentlyAdded/addedAt sorts state the type domain explicitly, so the
 		// planner can use the index; NULL stamps stay in it and sort last.
 		index("metadata_latest_media_id_type_idx").on(t.latestMediaCreatedAt, t.id, t.type).where(sql`${t.type} IN ('movie', 'tv_show')`),
-		// 1.4.0 year/decade filters rank by (release_date, title, id). The old
-		// single-column indexes left the title/id part of that ORDER BY to a
-		// temp B-tree.
+		// Year/decade filters seek the (type?, release_date) prefix; trailing
+		// title/id keep the bench-checked (release_date, title, id) order on the
+		// index. Production value is the range-prefix seek, not a 3-term ORDER BY.
 		index("metadata_type_release_date_title_id_idx").on(t.type, t.releaseDate, t.title, t.id),
 		index("metadata_release_date_title_id_idx").on(t.releaseDate, t.title, t.id),
 		// No index leads with `latest_media_created_at` for the untyped added-date
