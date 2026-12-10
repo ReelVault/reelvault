@@ -29,13 +29,13 @@ This page covers the one path that keeps a server on a desktop and opens it from
 
 4. Allow inbound traffic on the PC's firewall for TCP `APP_PORT` (3030) and UDP `discovery.port` (7878). Without the UDP rule, devices that rely on discovery will not find the server; typing the URL still works.
 
-5. First-run setup: with `SETUP_TOKEN_ENABLED` at its default `false`, the first administrator can be created only from a loopback or private-network address. Create it from the PC or another device on the LAN before the server is reachable from outside (`docs/security.md`).
+5. First-run setup: with `SETUP_TOKEN_ENABLED` at its default `false`, the first administrator can be created only from a loopback address on this PC (for example in a browser on the PC itself). To create it from another device on the LAN, set `SETUP_TOKEN_ENABLED=true` first and use the token, before the server is reachable from outside (`docs/security.md`).
 
 ### Host names and origins
 
 - IP literals, `localhost` and the host of `APP_PUBLIC_URL` always pass the Host check.
 - `network.allowedHosts` is empty by default, which keeps the check off. Once it lists names, a request under any other host name is refused with status 421 and `network.host_not_allowed`, so add the name you use on the LAN (for example a local DNS name) before relying on it.
-- The web UI served from the same port is same-origin, and same-origin requests are always accepted.
+- The web UI served from the same port is same-origin, and same-origin requests on loopback, local-network or configured host names are always accepted.
 - `network.trustLocalNetworks` defaults to `false`. It only governs credentialed cross-origin access from browsers on private addresses and `.lan` or `.local` names. Leave it off unless a separately hosted UI on the LAN needs it.
 
 ## LAN discovery
