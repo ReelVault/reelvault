@@ -157,7 +157,8 @@ test("imports 1,000 episodes in one transaction with no episode-existence select
 		sql.restore();
 		await removeTree(directory);
 	}
-});
+	// 1,000 file writes and a catalog rebuild: I/O bound on a shared runner, not a speed assertion.
+}, 30_000);
 
 test("rolls back and leaves the target catalog unchanged when a sidecar read fails mid import", async () => {
 	const directory = await mkdtemp(join(tmpdir(), "reelvault-rebuild-failure-"));
