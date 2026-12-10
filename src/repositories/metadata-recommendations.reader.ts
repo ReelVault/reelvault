@@ -293,9 +293,11 @@ function readFallbackRows({ client, metadataId, typeScore, typeFilter, ratingFil
 }
 
 function readFallbackTotal({ client, metadataId, typeFilter, ratingFilter }: SimilarPageContext): number {
-	return client.get<{ total: number }>(
-		sql`SELECT COUNT(*) AS total FROM ${schema.metadata} WHERE ${schema.metadata.id} <> ${metadataId}${typeFilter}${ratingFilter}`,
-	).total;
+	return (
+		client.get<{ total: number }>(
+			sql`SELECT COUNT(*) AS total FROM ${schema.metadata} WHERE ${schema.metadata.id} <> ${metadataId}${typeFilter}${ratingFilter}`,
+		)?.total ?? 0
+	);
 }
 
 function readScoredRows(
@@ -313,12 +315,14 @@ function readScoredRows(
 }
 
 function readScoredTotal({ client, metadataId, typeFilter, ratingFilter }: SimilarPageContext, cte: SQL): number {
-	return client.get<{ total: number }>(sql`
+	return (
+		client.get<{ total: number }>(sql`
 		${cte}
 		SELECT COUNT(*) AS total
 		FROM scores CROSS JOIN ${schema.metadata} ON ${schema.metadata.id} = scores.metadata_id
 		WHERE ${schema.metadata.id} <> ${metadataId}${typeFilter}${ratingFilter}
-	`).total;
+	`)?.total ?? 0
+	);
 }
 
 function pageIds(rows: RankedRow[], limit: number): string[] {

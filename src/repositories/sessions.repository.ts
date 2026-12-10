@@ -125,8 +125,10 @@ export const sessionsRepository = {
 			.getClient()
 			.select({
 				userId: sessionsRepository.table.userId,
-				lastUsedSeconds: sql<number | null>`max(${sessionsRepository.table.updatedAt})`,
-				activeSessionCount: sql<number>`sum(case when ${sessionsRepository.table.expiresAt} > ${nowSeconds} then 1 else 0 end)`,
+				lastUsedSeconds: sql<number | null>`max(${sessionsRepository.table.updatedAt})`.mapWith(Number),
+				activeSessionCount: sql<number>`sum(case when ${sessionsRepository.table.expiresAt} > ${nowSeconds} then 1 else 0 end)`.mapWith(
+					Number,
+				),
 			})
 			.from(sessionsRepository.table)
 			.where(inArray(sessionsRepository.table.userId, [...userIds]))

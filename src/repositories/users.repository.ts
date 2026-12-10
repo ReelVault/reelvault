@@ -30,7 +30,10 @@ export interface AdminUsersSorting {
  * correlated probe keeps the filter and the sort inside one SQL statement, so
  * COUNT and the page always agree and no post-filtering can shift a page.
  */
-const lastActiveSeconds = sql<number>`(select max(${schema.sessions.updatedAt}) from ${schema.sessions} where ${schema.sessions.userId} = ${users.table.id})`;
+const lastActiveSeconds =
+	sql<number>`(select max(${schema.sessions.updatedAt}) from ${schema.sessions} where ${schema.sessions.userId} = ${users.table.id})`.mapWith(
+		Number,
+	);
 
 function lastActiveBound(value: string, bound: "from" | "to"): SQL {
 	const field = bound === "from" ? "lastActiveFrom" : "lastActiveTo";

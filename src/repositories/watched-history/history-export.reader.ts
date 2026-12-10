@@ -106,7 +106,7 @@ function eventArm(options: HistoryExportReaderOptions, metadataId?: string) {
 			episode: schema.episodes.episodeNumber,
 			position: schema.playbackEvents.position,
 			duration: schema.playbackEvents.duration,
-			completed: sql<boolean>`${schema.playbackEvents.eventKind} = 'complete'`.as("completed"),
+			completed: sql<boolean>`${schema.playbackEvents.eventKind} = 'complete'`.mapWith(Boolean).as("completed"),
 		})
 		.from(schema.playbackEvents)
 		.innerJoin(schema.metadata, metadataOn(schema.playbackEvents.metadataId))

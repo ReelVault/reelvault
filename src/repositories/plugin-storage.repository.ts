@@ -26,7 +26,7 @@ export const pluginStorageRepository = {
 	async sumValueBytesByPlugin(pluginId: string, tx?: DatabaseTransaction): Promise<number> {
 		const [row] = await databaseFactory
 			.getClient({ tx })
-			.select({ totalBytes: sql<number>`coalesce(sum(length(cast(${pluginStorageRepository.table.value} as blob))), 0)` })
+			.select({ totalBytes: sql<number>`coalesce(sum(length(cast(${pluginStorageRepository.table.value} as blob))), 0)`.mapWith(Number) })
 			.from(pluginStorageRepository.table)
 			.where(eq(pluginStorageRepository.table.pluginId, pluginId));
 

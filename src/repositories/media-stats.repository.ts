@@ -56,7 +56,7 @@ function incrementSet(columns: StatColumns, delta: MediaStatsDelta) {
 }
 
 function sumOfLibraryStat(column: typeof schema.libraryMediaStats.fileCount) {
-	return sql<number>`(SELECT COALESCE(SUM(${column}), 0) FROM ${schema.libraryMediaStats})`;
+	return sql<number>`(SELECT COALESCE(SUM(${column}), 0) FROM ${schema.libraryMediaStats})`.mapWith(Number);
 }
 
 function rowDelta(row: MediaFileStatsRow, sign: 1 | -1): MediaStatsDelta {
@@ -246,7 +246,7 @@ export async function rebuildMediaStats(tx?: DatabaseTransaction): Promise<void>
 				.select({
 					libraryId: schema.mediaFiles.libraryId,
 					fileCount: count().as("file_count"),
-					totalSize: sql<number>`coalesce(sum(${schema.mediaFiles.size}), 0)`.as("total_size"),
+					totalSize: sql<number>`coalesce(sum(${schema.mediaFiles.size}), 0)`.mapWith(Number).as("total_size"),
 					movieCount: count(schema.mediaFiles.movieId).as("movie_count"),
 					episodeCount: count(schema.mediaFiles.episodeId).as("episode_count"),
 					qualityCount: count(schema.mediaFiles.qualityTag).as("quality_count"),

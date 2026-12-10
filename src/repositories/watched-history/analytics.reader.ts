@@ -29,7 +29,7 @@ function analyticsPlays(since: Date, minInterruptedSeconds: number) {
 			profileId: schema.interruptedPlaybackSessions.profileId,
 			mediaFileId: schema.interruptedPlaybackSessions.mediaFileId,
 			durationWatched: schema.interruptedPlaybackSessions.playedSeconds,
-			isFullWatch: sql<boolean>`0`.as("is_full_watch"),
+			isFullWatch: sql<boolean>`0`.mapWith(Boolean).as("is_full_watch"),
 			watchedAt: schema.interruptedPlaybackSessions.endedAt,
 		})
 		.from(schema.interruptedPlaybackSessions)
@@ -117,9 +117,9 @@ function aggregateTitleTotals(
 		.getClient()
 		.select({
 			metadataId: schema.mediaFiles.metadataId,
-			totalDurationWatched: sql<number>`sum(coalesce(${plays.durationWatched}, 0))`.as("total_duration"),
-			watchCount: sql<number>`count(${plays.id})`.as("watch_count"),
-			isCompleted: sql<boolean>`max(coalesce(${plays.isFullWatch}, 0)) > 0`.as("is_completed"),
+			totalDurationWatched: sql<number>`sum(coalesce(${plays.durationWatched}, 0))`.mapWith(Number).as("total_duration"),
+			watchCount: sql<number>`count(${plays.id})`.mapWith(Number).as("watch_count"),
+			isCompleted: sql<boolean>`max(coalesce(${plays.isFullWatch}, 0)) > 0`.mapWith(Boolean).as("is_completed"),
 		})
 		.from(plays)
 		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, plays.mediaFileId))
@@ -215,8 +215,8 @@ async function fetchAnalyticsLeaderboard(plays: AnalyticsPlays) {
 			userEmail: schema.users.email,
 			totalMinutes: playedMinutes(plays),
 			titlesCount: sql<number>`count(distinct ${schema.mediaFiles.metadataId})`.mapWith(Number),
-			// max() returns the raw timestamp column: epoch seconds, not a decoded Date.
-			lastWatchedAt: sql<number | null>`max(${plays.watchedAt})`.mapWith((seconds) => (seconds ? new Date(seconds * 1000) : null)),
+			// max() returns the raw timestamp column: epoch seconds as a bigint, not a decoded Date.
+			lastWatchedAt: sql<bigint | null>`max(${plays.watchedAt})`.mapWith((seconds) => (seconds ? new Date(Number(seconds) * 1000) : null)),
 		})
 		.from(plays)
 		.innerJoin(schema.profiles, eq(schema.profiles.id, plays.profileId))

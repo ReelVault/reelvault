@@ -161,7 +161,7 @@ const overrides = {
 			.select({ metadataId: schema.metadataCrew.metadataId })
 			.from(schema.metadataCrew)
 			.where(eq(schema.metadataCrew.personId, personId));
-		const titleCount = sql<number>`count(distinct ${schema.mediaFiles.metadataId})`;
+		const titleCount = sql<number>`count(distinct ${schema.mediaFiles.metadataId})`.mapWith(Number);
 		const [row] = await databaseFactory
 			.getClient()
 			.select({ libraryId: schema.mediaFiles.libraryId })

@@ -139,7 +139,7 @@ async function countByFkChunked(
 ): Promise<Map<string, number>> {
 	const rows = await mapChunked([...ids], (chunk) =>
 		client(tx)
-			.select({ id: sql<string>`${fk}`, count: sql<number>`count(*)` })
+			.select({ id: sql<string>`${fk}`, count: sql<number>`count(*)`.mapWith(Number) })
 			.from(table)
 			.where(inArray(fk, chunk))
 			.groupBy(fk),

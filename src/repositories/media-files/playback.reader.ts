@@ -99,7 +99,10 @@ const preparedPlaybackSessionData = createPreparedQuery((client: MediaRelationCl
 				progress.pairs,
 				sql`${schema.playbackProgress} WHERE ${schema.playbackProgress.mediaFileId} = ${sql.placeholder("mediaFileId")} AND ${schema.playbackProgress.profileId} = ${sql.placeholder("profileId")}`,
 			),
-			titleHasActiveProgress: sql<number>`EXISTS (SELECT 1 FROM ${schema.playbackProgress} WHERE ${schema.playbackProgress.profileId} = ${sql.placeholder("profileId")} AND ${schema.playbackProgress.completed} = 0 AND ${schema.playbackProgress.position} >= ${sql.placeholder("thresholdSeconds")} AND ${schema.playbackProgress.mediaFileId} IN ${titleFileIds})`,
+			titleHasActiveProgress:
+				sql<number>`EXISTS (SELECT 1 FROM ${schema.playbackProgress} WHERE ${schema.playbackProgress.profileId} = ${sql.placeholder("profileId")} AND ${schema.playbackProgress.completed} = 0 AND ${schema.playbackProgress.position} >= ${sql.placeholder("thresholdSeconds")} AND ${schema.playbackProgress.mediaFileId} IN ${titleFileIds})`.mapWith(
+					Number,
+				),
 			perTitlePreferences: jsonObjectRow(
 				streamPrefs.selectList,
 				streamPrefs.pairs,
@@ -197,8 +200,8 @@ export async function getCatalogAuditRevision(): Promise<CatalogAuditRevision> {
 	const [row] = await databaseFactory
 		.getClient()
 		.select({
-			fileCount: sql<number>`count(*)`,
-			latestChangeSeconds: sql<number | null>`max(${schema.mediaFiles.updatedAt})`,
+			fileCount: sql<number>`count(*)`.mapWith(Number),
+			latestChangeSeconds: sql<number | null>`max(${schema.mediaFiles.updatedAt})`.mapWith(Number),
 		})
 		.from(schema.mediaFiles);
 

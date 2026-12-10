@@ -50,7 +50,10 @@ export const resourceMetricsRepository = {
 	async getHistory(hours = 24, maxPoints = 480): Promise<ResourceHistorySample[]> {
 		const cutoff = new Date(Date.now() - hours * HOUR);
 		const client = databaseFactory.getClient();
-		const [countRow] = await client.select({ count: sql<number>`COUNT(*)` }).from(metrics).where(gte(metrics.createdAt, cutoff));
+		const [countRow] = await client
+			.select({ count: sql<number>`COUNT(*)`.mapWith(Number) })
+			.from(metrics)
+			.where(gte(metrics.createdAt, cutoff));
 		// Even stride over the newest-first rows keeps the newest sample and bounds
 		// the payload for charts — a 24 h window at ~30 s cadence spans thousands of
 		// rows, far past what a graph can render. The stride goes into SQL so the
@@ -63,7 +66,7 @@ export const resourceMetricsRepository = {
 		const ranked = client
 			.select({
 				id: metrics.id,
-				rn: sql<number>`ROW_NUMBER() OVER (ORDER BY ${metrics.createdAt} DESC)`.as("rn"),
+				rn: sql<number>`ROW_NUMBER() OVER (ORDER BY ${metrics.createdAt} DESC)`.mapWith(Number).as("rn"),
 			})
 			.from(metrics)
 			.where(gte(metrics.createdAt, cutoff))
@@ -98,13 +101,13 @@ export const resourceMetricsRepository = {
 		const [result] = await databaseFactory
 			.getClient()
 			.select({
-				avgCpu: sql<number>`AVG(${metrics.cpuUsedPercent})`,
-				maxCpu: sql<number>`MAX(${metrics.cpuUsedPercent})`,
-				avgMemory: sql<number>`AVG(${metrics.memoryPercent})`,
-				maxMemory: sql<number>`MAX(${metrics.memoryPercent})`,
-				avgDisk: sql<number>`AVG(${metrics.diskPercent})`,
-				maxDisk: sql<number>`MAX(${metrics.diskPercent})`,
-				snapshotCount: sql<number>`COUNT(*)`,
+				avgCpu: sql<number>`AVG(${metrics.cpuUsedPercent})`.mapWith(Number),
+				maxCpu: sql<number>`MAX(${metrics.cpuUsedPercent})`.mapWith(Number),
+				avgMemory: sql<number>`AVG(${metrics.memoryPercent})`.mapWith(Number),
+				maxMemory: sql<number>`MAX(${metrics.memoryPercent})`.mapWith(Number),
+				avgDisk: sql<number>`AVG(${metrics.diskPercent})`.mapWith(Number),
+				maxDisk: sql<number>`MAX(${metrics.diskPercent})`.mapWith(Number),
+				snapshotCount: sql<number>`COUNT(*)`.mapWith(Number),
 			})
 			.from(metrics)
 			.where(gte(metrics.createdAt, cutoff));

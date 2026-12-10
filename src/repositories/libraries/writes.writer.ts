@@ -85,7 +85,7 @@ export async function create<F extends string>(
 	const result = await runInTransaction(tx, async (activeTx): Promise<SelectFields<LocalLibraryWithRelations, F> | undefined> => {
 		// A new library goes after every ordered one, so it does not jump ahead of the administrator's order.
 		const [next] = await activeTx
-			.select({ position: sql<number>`coalesce(max(${schema.libraries.sortOrder}) + 1, 0)` })
+			.select({ position: sql<number>`coalesce(max(${schema.libraries.sortOrder}) + 1, 0)`.mapWith(Number) })
 			.from(schema.libraries);
 		const [inserted] = await libraries.insertReturning({
 			values: {

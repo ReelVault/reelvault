@@ -54,7 +54,7 @@ function orderGroups(groups: CatalogGroup[]): CatalogGroup[] {
 async function decadeGroups(where: SQL | undefined): Promise<CatalogGroup[]> {
 	const rows = await databaseFactory
 		.getClient()
-		.select({ key: decadeKey, count: sql<number>`count(*)` })
+		.select({ key: decadeKey, count: sql<number>`count(*)`.mapWith(Number) })
 		.from(schema.metadata)
 		.where(where)
 		.groupBy(decadeKey);
@@ -65,7 +65,7 @@ async function decadeGroups(where: SQL | undefined): Promise<CatalogGroup[]> {
 async function genreGroups(where: SQL | undefined): Promise<CatalogGroup[]> {
 	const rows = await databaseFactory
 		.getClient()
-		.select({ key: primaryGenre, label: schema.genres.name, count: sql<number>`count(*)` })
+		.select({ key: primaryGenre, label: schema.genres.name, count: sql<number>`count(*)`.mapWith(Number) })
 		.from(schema.metadata)
 		.leftJoin(schema.genres, eq(schema.genres.id, primaryGenre))
 		.where(where)

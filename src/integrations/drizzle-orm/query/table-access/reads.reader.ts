@@ -239,11 +239,11 @@ export async function countAggregates<TTable extends DatabaseTables>(
 	},
 ): Promise<Record<string, number>> {
 	const selection: Record<string, SQL<number>> = {};
-	if (total !== false) selection[total] = sql<number>`count(*)`;
-	if (sum) selection[sum.key] = sql<number>`coalesce(sum(${sum.column}), 0)`;
+	if (total !== false) selection[total] = sql<number>`count(*)`.mapWith(Number);
+	if (sum) selection[sum.key] = sql<number>`coalesce(sum(${sum.column}), 0)`.mapWith(Number);
 
 	for (const [key, filter] of Object.entries(counts ?? {})) {
-		selection[key] = filter ? sql<number>`count(case when ${filter} then 1 end)` : sql<number>`count(*)`;
+		selection[key] = filter ? sql<number>`count(case when ${filter} then 1 end)`.mapWith(Number) : sql<number>`count(*)`.mapWith(Number);
 	}
 
 	const [row] = await databaseFactory.getClient({ tx }).select(selection).from(repository.table);
@@ -279,7 +279,7 @@ export async function isExists<TTable extends DatabaseTables>(
 	const whereClause = primaryId ? eq(repository.primaryKeyColumn, primaryId) : where;
 	const [result] = await databaseFactory
 		.getClient({ tx })
-		.select({ exists: sql<number>`1` })
+		.select({ exists: sql<number>`1`.mapWith(Number) })
 		.from(repository.table)
 		.where(whereClause)
 		.limit(1);

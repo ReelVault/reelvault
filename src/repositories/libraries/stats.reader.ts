@@ -42,8 +42,8 @@ export async function loadLibraryStats(libraryIds: readonly string[], tx?: Datab
 		.getClient({ tx })
 		.select({
 			libraryId: schema.mediaFiles.libraryId,
-			totalMediaFiles: sql<number>`count(*)`,
-			totalSize: sql<number>`coalesce(sum(${schema.mediaFiles.size}), 0)`,
+			totalMediaFiles: sql<number>`count(*)`.mapWith(Number),
+			totalSize: sql<number>`coalesce(sum(${schema.mediaFiles.size}), 0)`.mapWith(Number),
 		})
 		.from(schema.mediaFiles)
 		.where(inArray(schema.mediaFiles.libraryId, libraryIds))

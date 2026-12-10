@@ -118,8 +118,8 @@ function readRowidRanges(): { movie: RowidRange | null; episode: RowidRange | nu
 	`);
 
 	return {
-		movie: toRowidRange(row.movie_min, row.movie_max),
-		episode: toRowidRange(row.episode_min, row.episode_max),
+		movie: toRowidRange(row?.movie_min, row?.movie_max),
+		episode: toRowidRange(row?.episode_min, row?.episode_max),
 	};
 }
 

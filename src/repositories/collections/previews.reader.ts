@@ -121,7 +121,7 @@ async function queryCountsOnly(collectionIds: string[], tx: DatabaseTransaction 
 			// unique within a collection and COUNT(*) is exact; it also lets the
 			// planner serve the group from the (collection_id, sort_order) index
 			// instead of deduplicating ids per row.
-			count: sql<number>`COUNT(*)`,
+			count: sql<number>`COUNT(*)`.mapWith(Number),
 		})
 		.from(schema.metadataCollections)
 		.where(inArray(schema.metadataCollections.collectionId, collectionIds))
@@ -188,9 +188,9 @@ async function queryRankedPosters(collectionIds: string[], tx: DatabaseTransacti
 			collectionId: schema.metadataCollections.collectionId,
 			posterId: schema.metadataImages.imageId,
 			posterUpdatedAt: schema.images.updatedAt,
-			rn: sql<number>`ROW_NUMBER() OVER (PARTITION BY ${schema.metadataCollections.collectionId} ORDER BY MIN(${schema.metadataCollections.sortOrder}) ASC, ${schema.metadataImages.imageId} ASC)`.as(
-				"rn",
-			),
+			rn: sql<number>`ROW_NUMBER() OVER (PARTITION BY ${schema.metadataCollections.collectionId} ORDER BY MIN(${schema.metadataCollections.sortOrder}) ASC, ${schema.metadataImages.imageId} ASC)`
+				.mapWith(Number)
+				.as("rn"),
 		})
 		.from(schema.metadataCollections)
 		.innerJoin(schema.metadataImages, posterImagesOn(schema.metadataCollections.metadataId))

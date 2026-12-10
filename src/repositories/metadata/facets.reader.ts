@@ -115,7 +115,7 @@ async function relationFacet({
 		.select({
 			value: sql<string>`${target.id}`,
 			label: sql<string>`${target.name}`,
-			count: sql<number>`count(distinct ${schema.metadata.id})`,
+			count: sql<number>`count(distinct ${schema.metadata.id})`.mapWith(Number),
 		})
 		.from(target)
 		.innerJoin(junction, eq(junctionTarget, target.id))
@@ -149,7 +149,7 @@ async function libraryFacet(where: SQL | undefined): Promise<FacetResult> {
 async function expressionFacet(expression: SQL, where: SQL | undefined): Promise<FacetResult> {
 	const rows = await databaseFactory
 		.getClient()
-		.select({ value: sql<string>`${expression}`, count: sql<number>`count(*)` })
+		.select({ value: sql<string>`${expression}`, count: sql<number>`count(*)`.mapWith(Number) })
 		.from(schema.metadata)
 		.where(and(where, sql`${expression} is not null`))
 		.groupBy(expression);
@@ -177,7 +177,7 @@ async function streamFacet(
 		// No title predicate: media_files.metadata_id is the same unique title
 		// id and every row has a file, so the metadata join only adds a scan.
 		const rows = await client
-			.select({ value, count: sql<number>`count(distinct ${schema.mediaFiles.metadataId})` })
+			.select({ value, count: sql<number>`count(distinct ${schema.mediaFiles.metadataId})`.mapWith(Number) })
 			.from(table)
 			.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, table.mediaFileId))
 			.where(and(...conditions))
@@ -187,7 +187,7 @@ async function streamFacet(
 	}
 
 	const rows = await client
-		.select({ value, count: sql<number>`count(distinct ${schema.metadata.id})` })
+		.select({ value, count: sql<number>`count(distinct ${schema.metadata.id})`.mapWith(Number) })
 		.from(table)
 		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, table.mediaFileId))
 		.innerJoin(schema.metadata, eq(schema.metadata.id, schema.mediaFiles.metadataId))
@@ -200,7 +200,7 @@ async function streamFacet(
 async function typeFacet(where: SQL | undefined): Promise<FacetResult> {
 	const rows = await databaseFactory
 		.getClient()
-		.select({ value: schema.metadata.type, count: sql<number>`count(*)` })
+		.select({ value: schema.metadata.type, count: sql<number>`count(*)`.mapWith(Number) })
 		.from(schema.metadata)
 		.where(where)
 		.groupBy(schema.metadata.type);
@@ -211,7 +211,7 @@ async function typeFacet(where: SQL | undefined): Promise<FacetResult> {
 async function statusFacet(where: SQL | undefined): Promise<FacetResult> {
 	const rows = await databaseFactory
 		.getClient()
-		.select({ value: schema.metadata.status, count: sql<number>`count(*)` })
+		.select({ value: schema.metadata.status, count: sql<number>`count(*)`.mapWith(Number) })
 		.from(schema.metadata)
 		.where(and(where, sql`${schema.metadata.status} is not null`, sql`${schema.metadata.status} <> ''`))
 		.groupBy(schema.metadata.status);
@@ -224,7 +224,7 @@ async function conditionalFacet(where: SQL | undefined, conditions: Record<strin
 	const selection = Object.fromEntries(
 		Object.entries(conditions).map(([value, condition]) => [
 			value,
-			sql<number>`coalesce(sum(case when ${condition} then 1 else 0 end), 0)`,
+			sql<number>`coalesce(sum(case when ${condition} then 1 else 0 end), 0)`.mapWith(Number),
 		]),
 	);
 	const [row] = await databaseFactory.getClient().select(selection).from(schema.metadata).where(where);

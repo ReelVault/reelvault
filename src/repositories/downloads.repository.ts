@@ -436,7 +436,7 @@ const overrides = {
 
 		const rows = await databaseFactory
 			.getClient()
-			.select({ used: sql<number>`coalesce(sum(${downloads.table.sizeBytes}), 0)` })
+			.select({ used: sql<number>`coalesce(sum(${downloads.table.sizeBytes}), 0)`.mapWith(Number) })
 			.from(downloads.table)
 			.where(and(...conditions));
 
@@ -447,7 +447,7 @@ const overrides = {
 	async activeReservedBytes(): Promise<number> {
 		const rows = await databaseFactory
 			.getClient()
-			.select({ used: sql<number>`coalesce(sum(${downloads.table.sizeBytes}), 0)` })
+			.select({ used: sql<number>`coalesce(sum(${downloads.table.sizeBytes}), 0)`.mapWith(Number) })
 			.from(downloads.table)
 			.where(inArray(downloads.table.status, ["pending", "processing"]));
 
@@ -471,7 +471,7 @@ const overrides = {
 				const reservedBytes = values.sizeBytes ?? 0;
 				const client = databaseFactory.getClient({ tx });
 				const [committed] = await client
-					.select({ used: sql<number>`coalesce(sum(${downloads.table.sizeBytes}), 0)` })
+					.select({ used: sql<number>`coalesce(sum(${downloads.table.sizeBytes}), 0)`.mapWith(Number) })
 					.from(downloads.table)
 					.where(
 						and(eq(downloads.table.profileId, values.profileId), inArray(downloads.table.status, ["completed", "pending", "processing"])),

@@ -65,7 +65,7 @@ export const preparedSubtitles = createPreparedQuery((client: MediaRelationClien
 /** One grouped count per relation — list projections ask for totals, never the stream rows. */
 export const preparedAudioStreamCounts = createPreparedQuery((client: MediaRelationClient) =>
 	client
-		.select({ mediaFileId: schema.mediaFileAudioStreams.mediaFileId, count: sql<number>`count(*)` })
+		.select({ mediaFileId: schema.mediaFileAudioStreams.mediaFileId, count: sql<number>`count(*)`.mapWith(Number) })
 		.from(schema.mediaFileAudioStreams)
 		.where(inArray(schema.mediaFileAudioStreams.mediaFileId, idListSubquery))
 		.groupBy(schema.mediaFileAudioStreams.mediaFileId)
@@ -74,7 +74,7 @@ export const preparedAudioStreamCounts = createPreparedQuery((client: MediaRelat
 
 export const preparedSubtitleCounts = createPreparedQuery((client: MediaRelationClient) =>
 	client
-		.select({ mediaFileId: schema.subtitles.mediaFileId, count: sql<number>`count(*)` })
+		.select({ mediaFileId: schema.subtitles.mediaFileId, count: sql<number>`count(*)`.mapWith(Number) })
 		.from(schema.subtitles)
 		.where(inArray(schema.subtitles.mediaFileId, idListSubquery))
 		.groupBy(schema.subtitles.mediaFileId)

@@ -427,7 +427,7 @@ function readGlobalMeanRating(client: RecommendationClient): number {
 		WHERE ${schema.metadataRatings.votes} > 0 AND ${schema.metadataRatings.maxValue} > 0
 	`);
 
-	return meanRow.mean ?? 6.5;
+	return meanRow?.mean ?? 6.5;
 }
 
 interface MetadataGenreRow {
@@ -550,7 +550,7 @@ async function finishRecommendationFeatureStatsChunked(
  */
 function readRecommendationFeatureStats(): RecommendationFeatureStats {
 	const client = databaseFactory.getClient();
-	const totalTitles = client.get<{ total: number }>(sql`SELECT COUNT(*) AS total FROM ${schema.metadata}`).total;
+	const totalTitles = client.get<{ total: number }>(sql`SELECT COUNT(*) AS total FROM ${schema.metadata}`)?.total ?? 0;
 	const roleWeights = findCrewRoleWeights();
 	const rolesJson = JSON.stringify([...roleWeights.keys()]);
 	const documentFrequency = new Map<string, number>();
@@ -570,7 +570,7 @@ function readRecommendationFeatureStats(): RecommendationFeatureStats {
  */
 export async function readRecommendationFeatureStatsAsync(): Promise<RecommendationFeatureStats> {
 	const client = databaseFactory.getClient();
-	const totalTitles = client.get<{ total: number }>(sql`SELECT COUNT(*) AS total FROM ${schema.metadata}`).total;
+	const totalTitles = client.get<{ total: number }>(sql`SELECT COUNT(*) AS total FROM ${schema.metadata}`)?.total ?? 0;
 
 	// awaits: sequential — the crew-weights branch finishes before the credit frequencies are filtered by its jobs
 	await Bun.sleep(0);

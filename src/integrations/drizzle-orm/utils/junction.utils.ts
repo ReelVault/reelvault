@@ -25,6 +25,7 @@ type JunctionTable<TColumns extends Record<string, JunctionEntityColumn>> = SQLi
 	schema: undefined;
 	columns: BuildColumns<string, TColumns & { providerId: JunctionEntityColumn }, "sqlite">;
 	dialect: "sqlite";
+	isAlias: false;
 }>;
 
 /** The entity column of a junction table, which the table builder always declares. */
@@ -86,6 +87,7 @@ type RatingsJunctionTable<TKey extends string> = SQLiteTableWithColumns<{
 	schema: undefined;
 	columns: BuildColumns<string, RatingsJunctionColumns<TKey>, "sqlite">;
 	dialect: "sqlite";
+	isAlias: false;
 }>;
 
 function ratingsSourceColumn() {
@@ -187,6 +189,7 @@ type EntityJunctionTable<TEntityIdColumn extends string> = SQLiteTableWithColumn
 	schema: undefined;
 	columns: BuildColumns<string, Record<TEntityIdColumn, JunctionEntityColumn> & { metadataId: JunctionEntityColumn }, "sqlite">;
 	dialect: "sqlite";
+	isAlias: false;
 }>;
 
 /**

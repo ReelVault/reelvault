@@ -64,8 +64,8 @@ export async function findPluginHistoryTotals(
 	const [row] = await databaseFactory
 		.getClient()
 		.select({
-			totalWatchTime: sql<number>`coalesce(sum(${schema.watchedHistory.durationWatched}), 0)`,
-			completedCount: sql<number>`coalesce(sum(case when ${schema.watchedHistory.isFullWatch} then 1 else 0 end), 0)`,
+			totalWatchTime: sql<number>`coalesce(sum(${schema.watchedHistory.durationWatched}), 0)`.mapWith(Number),
+			completedCount: sql<number>`coalesce(sum(case when ${schema.watchedHistory.isFullWatch} then 1 else 0 end), 0)`.mapWith(Number),
 		})
 		.from(schema.watchedHistory)
 		.where(and(...profileConditions(profileId, since)));

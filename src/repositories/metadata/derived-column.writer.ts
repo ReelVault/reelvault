@@ -52,7 +52,10 @@ export function createDerivedColumnWriter({ column, expression, driftExpression,
 		findDrift: async (limit = 20): Promise<{ count: number; ids: string[] }> => {
 			const client = databaseFactory.getClient();
 			const [[countRow], rows] = await Promise.all([
-				client.select({ count: sql<number>`count(*)` }).from(schema.metadata).where(driftExpression),
+				client
+					.select({ count: sql<number>`count(*)`.mapWith(Number) })
+					.from(schema.metadata)
+					.where(driftExpression),
 				client.select({ id: schema.metadata.id }).from(schema.metadata).where(driftExpression).orderBy(schema.metadata.id).limit(limit),
 			]);
 

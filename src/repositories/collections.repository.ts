@@ -290,7 +290,7 @@ async function nextManualSortOrders(collectionIds: string[], tx?: DatabaseTransa
 	const rows = await client
 		.select({
 			collectionId: schema.metadataCollections.collectionId,
-			maxSortOrder: sql<number>`MAX(${schema.metadataCollections.sortOrder})`,
+			maxSortOrder: sql<number>`MAX(${schema.metadataCollections.sortOrder})`.mapWith(Number),
 		})
 		.from(schema.metadataCollections)
 		.where(inArray(schema.metadataCollections.collectionId, collectionIds))

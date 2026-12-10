@@ -46,7 +46,7 @@ async function streamValues(table: ValueStream, column: SQLiteColumn): Promise<C
 		.getClient()
 		.select({
 			value: sql<string>`lower(${column})`,
-			count: sql<number>`count(distinct ${schema.mediaFiles.metadataId})`,
+			count: sql<number>`count(distinct ${schema.mediaFiles.metadataId})`.mapWith(Number),
 		})
 		.from(table)
 		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, table.mediaFileId))
@@ -62,7 +62,7 @@ async function readGenres(): Promise<CatalogFilterOption[]> {
 		.select({
 			value: schema.genres.id,
 			label: schema.genres.name,
-			count: sql<number>`count(distinct ${schema.mediaFiles.metadataId})`,
+			count: sql<number>`count(distinct ${schema.mediaFiles.metadataId})`.mapWith(Number),
 		})
 		.from(schema.genres)
 		.innerJoin(schema.metadataGenres, eq(schema.metadataGenres.genreId, schema.genres.id))
@@ -78,7 +78,7 @@ async function readLibraries(): Promise<CatalogFilterLibraryOption[]> {
 		.select({
 			id: schema.libraries.id,
 			name: schema.libraries.name,
-			count: sql<number>`count(distinct ${schema.mediaFiles.metadataId})`,
+			count: sql<number>`count(distinct ${schema.mediaFiles.metadataId})`.mapWith(Number),
 		})
 		.from(schema.libraries)
 		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.libraryId, schema.libraries.id))
@@ -91,10 +91,10 @@ async function readYearAndRatingRange(): Promise<Pick<FilterValues, "years" | "r
 	const [row] = await databaseFactory
 		.getClient()
 		.select({
-			minYear: sql<number>`coalesce(min(${releaseYear}), 0)`,
-			maxYear: sql<number>`coalesce(max(${releaseYear}), 0)`,
-			minRating: sql<number>`coalesce(min(${schema.metadata.ratingValue}), 0)`,
-			maxRating: sql<number>`coalesce(max(${schema.metadata.ratingValue}), 0)`,
+			minYear: sql<number>`coalesce(min(${releaseYear}), 0)`.mapWith(Number),
+			maxYear: sql<number>`coalesce(max(${releaseYear}), 0)`.mapWith(Number),
+			minRating: sql<number>`coalesce(min(${schema.metadata.ratingValue}), 0)`.mapWith(Number),
+			maxRating: sql<number>`coalesce(max(${schema.metadata.ratingValue}), 0)`.mapWith(Number),
 		})
 		.from(schema.metadata)
 		.where(titledWithFiles);
@@ -108,7 +108,7 @@ async function readYearAndRatingRange(): Promise<Pick<FilterValues, "years" | "r
 async function readDecades(): Promise<number[]> {
 	const rows = await databaseFactory
 		.getClient()
-		.select({ decade: sql<number>`${decadeOfRelease}` })
+		.select({ decade: sql<number>`${decadeOfRelease}`.mapWith(Number) })
 		.from(schema.metadata)
 		.where(and(titledWithFiles, sql`${releaseYear} is not null`))
 		.groupBy(decadeOfRelease)
@@ -120,7 +120,7 @@ async function readDecades(): Promise<number[]> {
 async function readStatuses(): Promise<CatalogFilterOption[]> {
 	const rows = await databaseFactory
 		.getClient()
-		.select({ value: schema.metadata.status, count: sql<number>`count(*)` })
+		.select({ value: schema.metadata.status, count: sql<number>`count(*)`.mapWith(Number) })
 		.from(schema.metadata)
 		.where(and(isNotNull(schema.metadata.status), ne(schema.metadata.status, ""), titledWithFiles))
 		.groupBy(schema.metadata.status);
@@ -133,7 +133,7 @@ async function readResolutions(): Promise<CatalogFilterOption[]> {
 		.getClient()
 		.select({
 			value: resolutionBucket,
-			count: sql<number>`count(distinct ${schema.mediaFiles.metadataId})`,
+			count: sql<number>`count(distinct ${schema.mediaFiles.metadataId})`.mapWith(Number),
 		})
 		.from(schema.mediaFileVideoStreams)
 		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.mediaFileVideoStreams.mediaFileId))
@@ -147,14 +147,14 @@ async function readHdr(): Promise<CatalogFilterOption[]> {
 	const [streamRows, [sdrRow]] = await Promise.all([
 		client
 			.select({
-				hdr10: sql<number>`count(distinct case when ${hdr10} then ${schema.mediaFiles.metadataId} end)`,
-				hlg: sql<number>`count(distinct case when ${hlg} then ${schema.mediaFiles.metadataId} end)`,
-				dolbyVision: sql<number>`count(distinct case when ${dolbyVision} then ${schema.mediaFiles.metadataId} end)`,
+				hdr10: sql<number>`count(distinct case when ${hdr10} then ${schema.mediaFiles.metadataId} end)`.mapWith(Number),
+				hlg: sql<number>`count(distinct case when ${hlg} then ${schema.mediaFiles.metadataId} end)`.mapWith(Number),
+				dolbyVision: sql<number>`count(distinct case when ${dolbyVision} then ${schema.mediaFiles.metadataId} end)`.mapWith(Number),
 			})
 			.from(schema.mediaFileVideoStreams)
 			.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.mediaFileVideoStreams.mediaFileId)),
 		client
-			.select({ count: sql<number>`count(distinct ${schema.mediaFiles.metadataId})` })
+			.select({ count: sql<number>`count(distinct ${schema.mediaFiles.metadataId})`.mapWith(Number) })
 			.from(schema.mediaFiles)
 			.where(
 				sql`not exists (select 1 from ${schema.mediaFileVideoStreams} where ${schema.mediaFileVideoStreams.mediaFileId} = ${schema.mediaFiles.id} and (${anyHdr}))`,

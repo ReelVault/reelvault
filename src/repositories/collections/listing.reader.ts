@@ -75,7 +75,7 @@ export async function findQualifyingCollectionPage({
 	const base = client
 		.select({
 			...getTableColumns(schema.collections),
-			total: sql<number>`count(*) over()`.as("total"),
+			total: sql<number>`count(*) over()`.mapWith(Number).as("total"),
 		})
 		.from(schema.collections)
 		.where(qualifyingWhere(scope));

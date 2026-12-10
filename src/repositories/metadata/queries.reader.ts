@@ -378,7 +378,7 @@ export async function findByProviderExternalIds({
 			.select({
 				externalId: schema.providers.externalId,
 				metadata: schema.metadata,
-				fileCount: sql<number>`count(${schema.mediaFiles.id})`,
+				fileCount: sql<number>`count(${schema.mediaFiles.id})`.mapWith(Number),
 			})
 			.from(schema.providers)
 			.innerJoin(schema.metadataProviders, eq(schema.metadataProviders.providerId, schema.providers.id))
