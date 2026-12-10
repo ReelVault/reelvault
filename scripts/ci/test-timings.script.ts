@@ -4,6 +4,8 @@
  *
  * - `merge <out.json> <shard.json...>`: each shard writes only the files it ran, so the union is
  *   the next run's balance input.
+ * - `seed <timings.json>`: gives every test file without a recorded time the heaviest recorded one,
+ *   so the plan spreads a new file instead of piling it onto one shard.
  * - `verify <timings.json> [--partial]`: proves the shards together ran every test file, and
  *   nothing else. With `--partial` (a pull request, where the diff selects the tests) only the
  *   "nothing else" half is checked: a selected run may leave files out, but never invent one.
@@ -73,6 +75,22 @@ export function mergeTimings(inputs: readonly TimingsFile[], previous?: TimingsF
 	return { timings: { version: 1, files }, duplicates };
 }
 
+/**
+ * A test file with no recorded time looks free to the shard plan and lands on one
+ * shard. It gets the heaviest recorded time instead: the plan spreads it, and the
+ * halfway merge below brings it down to its real cost over the next runs.
+ */
+export function seedTimings(timings: TimingsFile, expected: ReadonlySet<string>): TimingsFile {
+	const weights = Object.values(timings.files);
+	const fallback = weights.length > 0 ? Math.max(...weights) : 0;
+	const files: Record<string, number> = { ...timings.files };
+	for (const file of expected) {
+		if (!(file in files)) files[file] = fallback;
+	}
+
+	return { version: 1, files };
+}
+
 export function timingsDrift(timings: TimingsFile, expected: ReadonlySet<string>): TimingsDrift {
 	const timed = new Set(Object.keys(timings.files));
 
@@ -101,6 +119,10 @@ if (import.meta.main) {
 		}
 		await Bun.write(target, `${JSON.stringify(merged.timings, null, "\t")}\n`);
 		console.log(`merged ${rest.length} shard file(s) into ${target}: ${Object.keys(merged.timings.files).length} test files`);
+	} else if (mode === "seed" && target) {
+		const seeded = seedTimings(readTimings(target), allTestFiles(ROOT));
+		await Bun.write(target, `${JSON.stringify(seeded, null, "\t")}\n`);
+		console.log(`seeded ${target}: every test file has a weight`);
 	} else if (mode === "verify" && target) {
 		const partial = rest.includes("--partial");
 		const drift = verifyDrift(timingsDrift(readTimings(target), allTestFiles(ROOT)), partial);
@@ -112,7 +134,7 @@ if (import.meta.main) {
 		if (partial) console.log(`verified: the shards ran only real test files (partial run, ${allTestFiles(ROOT).size} exist)`);
 		else console.log(`verified: the shards ran all ${allTestFiles(ROOT).size} test files, and nothing else`);
 	} else {
-		console.error("usage: test-timings.script.ts <merge <out.json> <shard.json...>|verify <timings.json> [--partial]>");
+		console.error("usage: test-timings.script.ts <merge <out.json> <shard.json...>|seed <timings.json>|verify <timings.json> [--partial]>");
 		process.exit(2);
 	}
 }
