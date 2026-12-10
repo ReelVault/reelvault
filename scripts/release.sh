@@ -87,6 +87,11 @@ for required in bun.lock bunfig.toml tsconfig.json package.json src scripts/admi
 	[ -e "$ROOT/$required" ] || die "missing required file in the repository: $required"
 done
 
+# The install resolves package.json's patchedDependencies from patches/.
+if grep -q '"patchedDependencies"' "$ROOT/package.json" && [ ! -d "$ROOT/patches" ]; then
+	die "package.json declares patchedDependencies but patches/ is missing"
+fi
+
 # $1 = absolute zip path, $2 = directory that becomes the zip's top-level entry.
 if command -v zip >/dev/null; then
 	ZIP_DIR() { (cd "$(dirname "$2")" && zip -qr "$1" "$(basename "$2")"); }
@@ -148,6 +153,9 @@ for TARGET in "${TARGETS[@]}"; do
 	cp "$ROOT/install/$LAUNCHER" "$APP/"
 
 	cp "$ROOT/package.json" "$ROOT/bun.lock" "$ROOT/bunfig.toml" "$ROOT/tsconfig.json" "$APP/server/"
+	if [ -d "$ROOT/patches" ]; then
+		cp -r "$ROOT/patches" "$APP/server/"
+	fi
 	cp -r "$ROOT/src" "$APP/server/"
 	# The tests are a quarter of src/ and never run in an installation.
 	find "$APP/server/src" -name '*.test.ts' -delete
