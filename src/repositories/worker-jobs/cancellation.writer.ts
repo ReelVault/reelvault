@@ -91,6 +91,40 @@ export async function cascadeCancel(tx: DatabaseTransaction, parentIds: string[]
 	);
 }
 
+/**
+ * Bulk form of {@link cancelPending} for a claim pass's blocked candidates:
+ * one guarded UPDATE transitions every root still pending, one cascade takes
+ * their dependents, and one counter update per operation covers the roots.
+ * A root that is also a dependent of another root transitions and counts
+ * exactly once, in the root UPDATE, never again in the cascade.
+ */
+export async function cancelPendingIds(ids: readonly string[], tx: DatabaseTransaction, now: Date): Promise<void> {
+	if (ids.length === 0) return;
+
+	const updated: Array<{ id: string; operationId: string | null }> = [];
+	await forEachChunked(ids, async (chunkIds) => {
+		const rows = await tx
+			.update(items)
+			.set({ status: "cancelled", completedAt: now, updatedAt: now })
+			.where(and(inArray(items.id, chunkIds), eq(items.status, "pending")))
+			.returning({ id: items.id, operationId: items.operationId });
+		updated.push(...rows);
+	});
+
+	if (updated.length === 0) return;
+
+	// The cascade runs before the root counters, as in cancelPendingWhere:
+	// both steps settle the rows transitioned above, in that order.
+	await cascadeCancel(
+		tx,
+		updated.map((row) => row.id),
+		now,
+	);
+	await applyOperationCounts(toOperationCounts(updated), (operationId, amount) =>
+		workerOperationRepository.markPendingJobsCancelled(operationId, now, tx, amount),
+	);
+}
+
 export async function cancelRunning(id: string, claimToken?: string): Promise<boolean> {
 	const now = new Date();
 

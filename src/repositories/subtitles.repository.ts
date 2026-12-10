@@ -93,9 +93,12 @@ const overrides = {
 	},
 
 	/**
-	 * Text-embedded tracks for the bounded post-scan pre-extraction pass. The
-	 * plan is a scan of `subtitles` with a LIMIT stop (measured 0.1–1 ms on the
-	 * 28,765-row catalog), so a new index would add write cost without gain.
+	 * Text-embedded tracks for the bounded post-scan pre-extraction pass, with
+	 * the media file path joined in so the pass needs no lookup per candidate.
+	 * The left join keeps a candidate whose media file is gone (path null), so
+	 * the pass still counts and skips it as before. The plan is a scan of
+	 * `subtitles` with a LIMIT stop (measured 0.1–1 ms on the 28,765-row
+	 * catalog), so a new index would add write cost without gain.
 	 */
 	async findEmbeddedCandidates(limit: number, offset = 0) {
 		return await databaseFactory
@@ -105,8 +108,10 @@ const overrides = {
 				mediaFileId: subtitles.table.mediaFileId,
 				streamIndex: subtitles.table.streamIndex,
 				format: subtitles.table.format,
+				mediaFilePath: schema.mediaFiles.filePath,
 			})
 			.from(subtitles.table)
+			.leftJoin(schema.mediaFiles, eq(schema.mediaFiles.id, subtitles.table.mediaFileId))
 			.where(eq(subtitles.table.type, "embedded"))
 			.orderBy(asc(subtitles.table.mediaFileId), asc(subtitles.table.streamIndex), asc(subtitles.table.id))
 			.limit(limit)

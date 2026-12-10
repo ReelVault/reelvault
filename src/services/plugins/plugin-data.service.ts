@@ -45,6 +45,8 @@ export const pluginBlobData = {
 	deleteByKeys: (...args: Parameters<typeof pluginBlobsRepository.deleteByKeys>) => pluginBlobsRepository.deleteByKeys(...args),
 	findExpired: (...args: Parameters<typeof pluginBlobsRepository.findExpired>) => pluginBlobsRepository.findExpired(...args),
 	sumSizeByPlugin: (...args: Parameters<typeof pluginBlobsRepository.sumSizeByPlugin>) => pluginBlobsRepository.sumSizeByPlugin(...args),
+	sumSizeAndEarliestExpiryByPlugin: (...args: Parameters<typeof pluginBlobsRepository.sumSizeAndEarliestExpiryByPlugin>) =>
+		pluginBlobsRepository.sumSizeAndEarliestExpiryByPlugin(...args),
 };
 
 export const pluginMediaData = {

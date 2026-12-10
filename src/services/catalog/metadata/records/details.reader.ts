@@ -12,14 +12,10 @@ import { DEFAULT_NEXT_UP_RULES, type EpisodeOrdering, type NextUpRules, type Spe
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import type { SmartPlay } from "@/modules/streaming/streaming.types";
 import { collectionRepository } from "@/repositories/collections.repository";
-import { episodesRepository } from "@/repositories/episodes.repository";
-import { mediaRepository } from "@/repositories/media-files.repository";
 import { metadataRepository } from "@/repositories/metadata.repository";
 import { playbackRepository } from "@/repositories/playback.repository";
 import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
-import { seasonsRepository } from "@/repositories/seasons.repository";
 import { userRatingsRepository } from "@/repositories/user-ratings.repository";
-import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
 import { watchlistRepository } from "@/repositories/watchlist.repository";
 import { metadataActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
@@ -29,20 +25,8 @@ import { countSpecials, listedEpisodes, resolveSpecialsPolicy } from "@/services
 import { isRatingAllowed } from "@/services/users/content-rating.service";
 import { allowsAllContent, type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profile-policy.service";
 import { groupBy } from "@/utils/array.utils";
-import { assertFound, errorMessage } from "@/utils/domain.errors";
+import { assertFound } from "@/utils/domain.errors";
 import { runSafely } from "@/utils/safe-execute.utils";
-
-/**
- * A read that may degrade: a failure is logged with its context and replaced by `fallback`. Degraded reads must
- * be visible — a silent fallback would present the data as absent.
- */
-function degradeOnError<T>(read: Promise<T>, message: string, context: Record<string, unknown>, fallback: T): Promise<T> {
-	return read.catch((error: unknown) => {
-		metadataLog.logger.warn(message, { ...context, error: errorMessage(error) });
-
-		return fallback;
-	});
-}
 
 /** Bounded related-title read for the opt-in `similar` section. */
 const DETAILS_SIMILAR_LIMIT = 12;
@@ -59,31 +43,7 @@ interface DetailsReadSelection {
 
 /** All aggregate reads that back the details view, skipped when their section is not requested. */
 async function loadDetailsReads(selection: DetailsReadSelection) {
-	const { metadataId, profileId, isTv, wantUserState, wantSmartPlay, wantFiles, wantSeasons } = selection;
-
-	let watchedState: Promise<boolean>;
-	if (profileId && wantUserState) {
-		watchedState = degradeOnError(
-			watchedHistoryRepository.isWatched(profileId, metadataId),
-			"Watched-state lookup failed — reporting as unwatched",
-			{ metadataId, profileId },
-			false,
-		);
-	} else {
-		watchedState = Promise.resolve(false);
-	}
-
-	let progressRowsPromise: Promise<Awaited<ReturnType<typeof playbackRepository.findProgressRows>>>;
-	if (profileId && (wantUserState || wantSmartPlay)) {
-		progressRowsPromise = degradeOnError(
-			playbackRepository.findProgressRows(metadataId, profileId),
-			"Playback progress lookup failed — reporting as no progress",
-			{ metadataId, profileId },
-			[],
-		);
-	} else {
-		progressRowsPromise = Promise.resolve([]);
-	}
+	const { metadataId, profileId, isTv, wantUserState, wantSmartPlay, wantFiles } = selection;
 
 	let policies: Record<string, SpecialsPolicy> = {};
 	let rules: NextUpRules = DEFAULT_NEXT_UP_RULES;
@@ -92,20 +52,38 @@ async function loadDetailsReads(selection: DetailsReadSelection) {
 		({ policies, rules, episodeOrders } = await profilePreferencesRepository.getSmartPlayPreferences({ profileId }));
 	}
 
-	const [seasons, episodes, mediaFiles, inWatchlist, ratingRecord, isWatchedRecord, progressRows] = await Promise.all([
-		wantSeasons && isTv ? seasonsRepository.findByMetadataId(metadataId) : Promise.resolve([]),
-		// The episodes are always read: `specialsCount` is a mandatory section.
-		isTv ? episodesRepository.findByMetadataIdProjected(metadataId) : Promise.resolve([]),
-		// Root rows only — the contract ships MediaFileSchema (no streams), so
-		// the per-batch stream/library relation loads would be pure waste.
-		wantFiles ? mediaRepository.findRootsByMetadataId(metadataId) : Promise.resolve([]),
+	// One bundle statement carries the seasons, episodes, root media files, progress
+	// rows and watched flag. It runs only when a section (or the always-present
+	// `specialsCount` of a series) needs one of them; the per-section gates below
+	// then reproduce exactly which parts the historical separate reads returned.
+	const needsBundle = wantFiles || wantUserState || wantSmartPlay || isTv;
+	const bundlePromise = needsBundle ? playbackRepository.findMetadataDetailsData(metadataId, profileId) : Promise.resolve(null);
+
+	const [bundle, inWatchlist, ratingRecord] = await Promise.all([
+		bundlePromise,
 		profileId && wantUserState ? watchlistRepository.isWatchlisted(profileId, metadataId) : Promise.resolve(false),
 		profileId && wantUserState ? userRatingsRepository.findByProfileAndMetadata(profileId, metadataId) : Promise.resolve(null),
-		watchedState,
-		progressRowsPromise,
 	]);
 
-	return { seasons, episodes, mediaFiles, inWatchlist, ratingRecord, isWatchedRecord, progressRows, policies, rules, episodeOrders };
+	const gated = gateBundleReads(bundle, selection);
+
+	return { ...gated, inWatchlist, ratingRecord, policies, rules, episodeOrders };
+}
+
+type DetailsBundle = Awaited<ReturnType<typeof playbackRepository.findMetadataDetailsData>>;
+
+/** The bundle parts each section gate admits, exactly as the historical separate reads returned them. */
+function gateBundleReads(bundle: DetailsBundle | null, selection: DetailsReadSelection) {
+	const { profileId, isTv, wantUserState, wantSmartPlay, wantFiles, wantSeasons } = selection;
+
+	return {
+		seasons: isTv && wantSeasons ? (bundle?.seasons ?? []) : [],
+		// The episodes feed `specialsCount`, a mandatory section, so a series always reads them.
+		episodes: isTv ? (bundle?.episodes ?? []) : [],
+		mediaFiles: wantFiles ? (bundle?.mediaFiles ?? []) : [],
+		progressRows: profileId && (wantUserState || wantSmartPlay) ? (bundle?.progressRows ?? []) : [],
+		isWatchedRecord: profileId && wantUserState ? (bundle?.isWatched ?? false) : false,
+	};
 }
 
 type DetailsReads = Awaited<ReturnType<typeof loadDetailsReads>>;

@@ -153,9 +153,11 @@ type ProfileMetadataLinkColumns = {
 
 /**
  * Profile↔metadata link table (id, cascade FKs to both entities, timestamps)
- * with the shared unique/metadata/profile-created indexes. `extraColumns` land
- * between the FKs and the timestamps; `extraConfig` is appended after the
- * shared indexes.
+ * with the shared unique and profile-created indexes. A metadata-leading
+ * index is per-table (`extraConfig`): watchlist needs it for metadata-only
+ * lookups, while user_ratings is covered by its (metadata, profile, rating)
+ * composite. `extraColumns` land between the FKs and the timestamps;
+ * `extraConfig` is appended after the shared indexes.
  */
 export function createProfileMetadataLink<TExtraColumns extends Record<string, ColumnBuilderBase>>(
 	tableName: string,
@@ -174,7 +176,6 @@ export function createProfileMetadataLink<TExtraColumns extends Record<string, C
 		},
 		(t) => [
 			uniqueIndex(`${tableName}_unique`).on(t.profileId, t.metadataId),
-			index(`${tableName}_metadata_idx`).on(t.metadataId),
 			// The list pages filter by profile and sort by created_at with the id as
 			// a tiebreaker, so the index has to carry all three in that order.
 			index(`${tableName}_profile_created_id_idx`).on(t.profileId, t.createdAt, t.id),

@@ -1,5 +1,10 @@
 import { pluginStorageData } from "@/services/plugins/plugin-data.service";
-import { assertPluginStorageQuota, withPluginStorageQuota } from "@/services/plugins/plugin-storage-quota.service";
+import {
+	assertPluginStorageQuota,
+	invalidatePluginStorageBytes,
+	updatePluginStorageBytes,
+	withPluginStorageQuota,
+} from "@/services/plugins/plugin-storage-quota.service";
 import { KeyedMutex } from "@/utils/concurrency.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
@@ -7,6 +12,10 @@ import { assertStorageKey, serializeStorageValue } from "./plugin.storage.valida
 
 /** Hard cap on keys returned by `list` so a plugin cannot pull an unbounded result set into memory. */
 const MAX_STORAGE_KEYS = 10_000;
+
+function utf8ByteLength(value: string): number {
+	return new TextEncoder().encode(value).length;
+}
 
 class PluginStorageService {
 	readonly serviceName = "PluginStorageService";
@@ -20,6 +29,63 @@ class PluginStorageService {
 		const value = await pluginStorageData.findValue(pluginId, key);
 		if (value === undefined) return undefined;
 
+		return this.parseStoredValue(pluginId, key, value);
+	}
+
+	async set(pluginId: string, key: string, value: unknown, maxBytes?: number): Promise<void> {
+		assertStorageKey(key);
+		const serialized = serializeStorageValue(value);
+
+		await this.persistSerialized({ pluginId, key, serialized, maxBytes, currentValue: undefined, hasCurrentValue: false });
+	}
+
+	async update(pluginId: string, key: string, updater: (current: unknown) => unknown, maxBytes?: number): Promise<unknown> {
+		assertStorageKey(key);
+
+		return await this.updateMutex.runExclusive(`${pluginId}:${key}`, async () => {
+			// The one current-value read serves both the updater and the quota
+			// check's replacing bytes; `set` re-read it here before.
+			const currentValue = await pluginStorageData.findValue(pluginId, key);
+			let current: unknown;
+			if (currentValue === undefined) {
+				current = undefined;
+			} else {
+				current = this.parseStoredValue(pluginId, key, currentValue);
+			}
+			const next = await updater(current);
+			const serialized = serializeStorageValue(next);
+			await this.persistSerialized({ pluginId, key, serialized, maxBytes, currentValue, hasCurrentValue: true });
+
+			return next;
+		});
+	}
+
+	async delete(pluginId: string, key: string): Promise<void> {
+		assertStorageKey(key);
+
+		await withPluginStorageQuota(pluginId, async () => {
+			await pluginStorageData.delete(pluginId, key);
+			invalidatePluginStorageBytes(pluginId);
+		});
+	}
+
+	/** Keys of this plugin, optionally filtered by prefix (no values — cheap enumeration). */
+	async list(pluginId: string, prefix?: string): Promise<string[]> {
+		// The prefix filter and the cap belong in the query: a plugin with a large
+		// store used to materialize every key to hand back the first page of them.
+		const keys = await pluginStorageData.findKeysByPlugin(pluginId, { prefix, limit: MAX_STORAGE_KEYS });
+
+		return keys;
+	}
+
+	async removeForPlugin(pluginId: string): Promise<void> {
+		await withPluginStorageQuota(pluginId, async () => {
+			await pluginStorageData.deleteForPlugin(pluginId);
+			invalidatePluginStorageBytes(pluginId);
+		});
+	}
+
+	private parseStoredValue(pluginId: string, key: string, value: string): unknown {
 		try {
 			const parsed: unknown = JSON.parse(value);
 
@@ -35,53 +101,47 @@ class PluginStorageService {
 		}
 	}
 
-	async set(pluginId: string, key: string, value: unknown, maxBytes?: number): Promise<void> {
-		assertStorageKey(key);
-		const serialized = serializeStorageValue(value);
-		const serializedBytes = new TextEncoder().encode(serialized).length;
+	/**
+	 * Writes one serialized value under the per-plugin lock. A quota-checked write
+	 * reads the current value only when the caller did not already read it
+	 * (`update`), checks the cached byte total, upserts, then replaces the cached
+	 * total with the written one. An unchecked write upserts and invalidates, so
+	 * the next checked write recomputes from the database.
+	 */
+	private async persistSerialized(input: {
+		pluginId: string;
+		key: string;
+		serialized: string;
+		maxBytes: number | undefined;
+		currentValue: string | undefined;
+		hasCurrentValue: boolean;
+	}): Promise<void> {
+		await withPluginStorageQuota(input.pluginId, async () => {
+			if (input.maxBytes === undefined) {
+				await pluginStorageData.set(input.pluginId, input.key, input.serialized);
+				invalidatePluginStorageBytes(input.pluginId);
 
-		await withPluginStorageQuota(pluginId, maxBytes, async () => {
-			if (maxBytes !== undefined) {
-				const current = await pluginStorageData.findValue(pluginId, key);
-				await assertPluginStorageQuota({
-					pluginId,
-					maxBytes,
-					additionalBytes: serializedBytes,
-					replacingBytes: current === undefined ? 0 : new TextEncoder().encode(current).length,
-				});
+				return;
 			}
-			await pluginStorageData.set(pluginId, key, serialized);
+
+			let currentValue = input.currentValue;
+			if (!input.hasCurrentValue) {
+				currentValue = await pluginStorageData.findValue(input.pluginId, input.key);
+			}
+			const replacingBytes = currentValue === undefined ? 0 : utf8ByteLength(currentValue);
+			// awaits: sequential — the quota verdict must pass before the upsert; the cached total is replaced only after it commits
+			const checked = await assertPluginStorageQuota({
+				pluginId: input.pluginId,
+				maxBytes: input.maxBytes,
+				additionalBytes: utf8ByteLength(input.serialized),
+				replacingBytes,
+			});
+			await pluginStorageData.set(input.pluginId, input.key, input.serialized);
+			updatePluginStorageBytes(input.pluginId, checked, {
+				totalBytes: checked.totalBytes - replacingBytes + utf8ByteLength(input.serialized),
+				blobEarliestExpiryMs: checked.blobEarliestExpiryMs,
+			});
 		});
-	}
-
-	async update(pluginId: string, key: string, updater: (current: unknown) => unknown, maxBytes?: number): Promise<unknown> {
-		assertStorageKey(key);
-
-		return await this.updateMutex.runExclusive(`${pluginId}:${key}`, async () => {
-			const current = await this.get(pluginId, key);
-			const next = await updater(current);
-			await this.set(pluginId, key, next, maxBytes);
-
-			return next;
-		});
-	}
-
-	async delete(pluginId: string, key: string): Promise<void> {
-		assertStorageKey(key);
-		await pluginStorageData.delete(pluginId, key);
-	}
-
-	/** Keys of this plugin, optionally filtered by prefix (no values — cheap enumeration). */
-	async list(pluginId: string, prefix?: string): Promise<string[]> {
-		// The prefix filter and the cap belong in the query: a plugin with a large
-		// store used to materialize every key to hand back the first page of them.
-		const keys = await pluginStorageData.findKeysByPlugin(pluginId, { prefix, limit: MAX_STORAGE_KEYS });
-
-		return keys;
-	}
-
-	async removeForPlugin(pluginId: string): Promise<void> {
-		await pluginStorageData.deleteForPlugin(pluginId);
 	}
 }
 

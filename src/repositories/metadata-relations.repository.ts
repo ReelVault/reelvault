@@ -1,10 +1,8 @@
 import type { FieldsConfig, MetadataWithRelation } from "@reelvault/sdk/common";
-import { serverConstants } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { calculateAverageScore } from "./metadata/rating-aggregation.utils";
 import { emptyRelationData } from "./metadata-relations/payload.mapper";
 import { loadBatchedListRelations, loadExplicitRelations, loadMergedDetailRelations } from "./metadata-relations/relations.loader";
@@ -35,18 +33,8 @@ export async function loadRelations<F extends string>(
 		return relationsByMetadataId;
 	}
 
-	// Explicit projections build one `IN (...)` per relation with bound ids, so
-	// they keep the chunking that stays within SQLite's bound-variable limit.
-	if (metadataIds.length > serverConstants.database.queryChunkSize) {
-		await forEachChunked(metadataIds, async (idsChunk) => {
-			for (const [id, data] of await loadRelations(idsChunk, tx, fields, isDetailPage)) {
-				relationsByMetadataId.set(id, data);
-			}
-		});
-
-		return relationsByMetadataId;
-	}
-
+	// Explicit projections bind the id list as one JSON parameter (`json_each`)
+	// through prepared statements, so no chunk loop is needed here either.
 	await loadExplicitRelations(relationsByMetadataId, client, metadataIds, fields, isDetailPage);
 
 	return relationsByMetadataId;

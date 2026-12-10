@@ -96,7 +96,7 @@ export async function assertMediaFileAllowedForProfile(
 ): Promise<void> {
 	if (policy.allowedRatings === null) return;
 
-	const mediaFile = await mediaRepository.findByIdForRead(mediaFileId, { fields: "id,metadataId" });
+	const mediaFile = await mediaRepository.findIdentityWithLibrary(mediaFileId);
 	assertFound(mediaFile, "MediaFile", mediaFileId);
 	await assertTitleAllowedForProfile(profileId, mediaFile.metadataId);
 }

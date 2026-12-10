@@ -28,7 +28,7 @@ import {
 	runClaimedDownload,
 	type StorageQuota,
 } from "./download.runner";
-import { deleteDownloadFile, insertSharedCompletedDownload, resolveDownloadFile } from "./download-files.utils";
+import { deleteDownloadFile, insertSharedCompletedDownload, loadSharedDownloadInputs, resolveDownloadFile } from "./download-files.utils";
 import { DEFAULT_DOWNLOAD_QUALITY } from "./download-quality.utils";
 import { runBeforeDownloadQueue } from "./download-queue.hooks";
 import { collectSeasonFiles } from "./download-season.utils";
@@ -154,9 +154,10 @@ class DownloadsService {
 		mediaFileId: string,
 		quality: string = DEFAULT_DOWNLOAD_QUALITY,
 		permissions?: readonly Permission[],
-		// A forced season queue keeps its documented bypass of the profile quota;
-		// the reservation is still recorded and the disk guard still applies.
-		options?: { forceQuota?: boolean | undefined },
+		// A forced season queue bypasses the profile quota (reservation and disk
+		// guard still apply); `promote: false` defers promotion to the bulk caller,
+		// which promotes once after its loop instead of repeating enqueues per row.
+		options?: { forceQuota?: boolean | undefined; promote?: boolean | undefined },
 	): Promise<DownloadJobView> {
 		return await runSafely(this, "prepare", async () => {
 			assertDownloadsAvailable(profileId);
@@ -173,10 +174,13 @@ class DownloadsService {
 			}
 
 			const maxBytes = options?.forceQuota ? 0 : serverConfig.downloads.maxStorageBytesPerProfile;
+			// The shared artifact's manifest and source stat are read before the write lock:
+			// neither is part of the last-owner-delete race, so neither may extend it.
+			const sharedInputs = await loadSharedDownloadInputs(mediaFile, resolvedQuality);
 			// Dedupe, pending cap, shared-artifact reuse, disk space and the insert are one immediate
 			// transaction, so a concurrent prepare cannot pass the same checks after this one reads
-			// them; the shared artifact's file checks inside hold the same write lock the last-owner
-			// delete takes before removing the file.
+			// them; the shared artifact's existence check inside holds the same write lock the
+			// last-owner delete takes before removing the file.
 			const row = await unitOfWorkRepository.run(
 				async () => {
 					if (await downloadsRepository.hasActiveByProfileAndMedia(profileId, mediaFileId)) {
@@ -184,9 +188,7 @@ class DownloadsService {
 					}
 
 					if (await downloadsRepository.hasActiveByMediaAndQuality(mediaFileId, resolvedQuality)) {
-						throw new DomainError("conflict", "This title is already downloading for another profile", {
-							code: "downloads.in_progress",
-						});
+						throw new DomainError("conflict", "This title is already downloading for another profile", { code: "downloads.in_progress" });
 					}
 
 					if ((await downloadsRepository.countPendingByProfile(profileId)) >= MAX_QUEUED_DOWNLOADS_PER_PROFILE) {
@@ -200,6 +202,7 @@ class DownloadsService {
 						quality: resolvedQuality,
 						maxBytes,
 						maxPending: MAX_QUEUED_DOWNLOADS_PER_PROFILE,
+						...sharedInputs,
 					});
 					if (sharedRow) return sharedRow;
 
@@ -216,7 +219,7 @@ class DownloadsService {
 				{ immediate: true },
 			);
 
-			if (row.status === "pending") await this.promoteQueued(profileId);
+			if (row.status === "pending" && options?.promote !== false) await this.promoteQueued(profileId);
 
 			return await toView(row, permissions);
 		});
@@ -240,20 +243,20 @@ class DownloadsService {
 			});
 			assertFound(season, "Season", body.seasonId);
 
-			const episodeFiles = await collectSeasonFiles(season);
-
-			let estimatedBytes = 0;
-			for (const chosen of episodeFiles.values()) estimatedBytes += chosen?.sizeBytes ?? 0;
-			const { maxBytes, usedBytes } = await getStorageQuota(profileId);
-			const freeBytes = Math.max(0, maxBytes - usedBytes);
-			if (maxBytes > 0 && estimatedBytes > freeBytes && !body.force) {
+			const [seasonFiles, { maxBytes, usedBytes }] = await Promise.all([collectSeasonFiles(season), getStorageQuota(profileId)]);
+			const { episodeFiles, estimatedBytes } = seasonFiles;
+			if (maxBytes > 0 && estimatedBytes > Math.max(0, maxBytes - usedBytes) && !body.force) {
 				throw new DomainError("conflict", "This season is larger than the free download space", {
 					code: "downloads.season_exceeds_quota",
-					params: { estimatedBytes, freeBytes },
+					params: { estimatedBytes, freeBytes: Math.max(0, maxBytes - usedBytes) },
 				});
 			}
 
 			const results: BulkRefreshItem[] = [];
+			// Prepared without promotion, promoted once after the loop. Every per-episode
+			// failure is caught inside the loop, so the promotion still runs when an
+			// episode queued before a later refusal — exactly as the per-episode passes did.
+			const bulk = { queued: false, forceQuota: body.force === true, promote: false };
 			for (const [episodeId, chosen] of episodeFiles) {
 				if (!chosen) {
 					results.push({ id: episodeId, ok: false, code: "downloads.no_media_file" });
@@ -261,14 +264,14 @@ class DownloadsService {
 				}
 
 				try {
-					// awaits: sequential — access is checked before the download is prepared
 					await assertAccess(chosen.mediaFileId);
-					await this.prepare(profileId, chosen.mediaFileId, body.quality, undefined, { forceQuota: body.force === true });
+					if ((await this.prepare(profileId, chosen.mediaFileId, body.quality, undefined, bulk)).status === "pending") bulk.queued = true;
 					results.push({ id: episodeId, ok: true });
 				} catch (error) {
 					results.push({ id: episodeId, ok: false, code: errorCodeOf(error, "downloads.queue_failed") });
 				}
 			}
+			if (bulk.queued) await this.promoteQueued(profileId);
 
 			return { results };
 		});
@@ -304,12 +307,17 @@ class DownloadsService {
 		return await runSafely(this, "queueSmartDownloads", async () => {
 			assertDownloadsAvailable(profileId);
 
-			return await queueSmartDownloadsForProfile(
-				profileId,
-				body,
-				assertAccess,
-				async (mediaFileId) => await this.prepare(profileId, mediaFileId, body.quality),
-			);
+			// As in queueSeason: prepared without promotion, promoted once after the queue;
+			// the planned queue catches every per-episode failure itself, so earlier
+			// episodes stay promoted exactly as the per-episode passes promoted them.
+			const queued = { pending: false };
+			const outcome = await queueSmartDownloadsForProfile(profileId, body, assertAccess, async (mediaFileId) => {
+				if ((await this.prepare(profileId, mediaFileId, body.quality, undefined, { promote: false })).status === "pending")
+					queued.pending = true;
+			});
+			if (queued.pending) await this.promoteQueued(profileId);
+
+			return outcome;
 		});
 	}
 

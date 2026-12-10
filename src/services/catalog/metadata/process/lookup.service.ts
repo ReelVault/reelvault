@@ -4,7 +4,6 @@ import type { SidecarMetadataHint } from "@/modules/metadata-sidecars/files/loca
 import type { AggregatedProviderLink } from "@/plugins/capabilities/metadata-aggregator.service";
 import { episodesRepository } from "@/repositories/episodes.repository";
 import { metadataRepository } from "@/repositories/metadata.repository";
-import { seasonsRepository } from "@/repositories/seasons.repository";
 import type { CreatedProviderMetadata } from "@/services/catalog/metadata/providers/metadata-create.utils";
 import { exceedsYearTolerance } from "@/utils/media-match/normalize.utils";
 import { normalizeForMatching } from "@/utils/release-tags.constants";
@@ -158,10 +157,8 @@ export async function resolveLocalTVShow(
 	if (parsed.season === undefined) return undefined;
 
 	try {
-		const season = await seasonsRepository.findByMetadataAndNumber(existing.id, parsed.season);
-
-		if (season && parsed.episode !== undefined) {
-			const episode = await episodesRepository.findBySeasonAndNumber(season.id, parsed.episode);
+		if (parsed.episode !== undefined) {
+			const episode = await episodesRepository.findIdByMetadataSeasonAndNumber(existing.id, parsed.season, parsed.episode);
 			if (episode) {
 				return { metadataId: existing.id, movieId: null, episodeId: episode.id };
 			}

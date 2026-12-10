@@ -109,6 +109,57 @@ test("a similar-only TV view omits seasons and media files but keeps playable ac
 	expect(db.statements()).toBeLessThan(fullStatements);
 });
 
+test("ships the full season, episode and media rows of the bundled read", async () => {
+	const view = await getDetailsView("meta-series", "profile-1");
+
+	expect(view.seasons[0]).toMatchObject({
+		id: "season-1",
+		stableKey: "season:1",
+		metadataId: "meta-series",
+		imageId: null,
+		seasonNumber: 1,
+		name: null,
+		overview: null,
+		airDate: null,
+		status: null,
+	});
+	const episode = view.seasons[0]?.episodes[0];
+	expect(episode).toMatchObject({
+		id: "ep-1",
+		stableKey: "episode:1",
+		seasonId: "season-1",
+		imageId: null,
+		episodeType: "regular",
+		episodeNumber: 1,
+		absoluteNumber: null,
+		title: null,
+		overview: null,
+		airDate: null,
+	});
+	expect(episode?.mediaFiles[0]).toMatchObject({
+		id: "mf-1",
+		libraryId: "lib-tv",
+		metadataId: "meta-series",
+		movieId: null,
+		episodeId: "ep-1",
+		filePath: "/tv/e1.mkv",
+		fileName: "e1.mkv",
+		formatName: null,
+		duration: null,
+		isDefault: false,
+		isEnabled: true,
+	});
+	expect(view.userState.progress).toMatchObject({
+		status: "unwatched",
+		completedEpisodes: 0,
+		totalEpisodes: 2,
+		episodes: { "ep-1": { status: "unwatched", progress: null }, "ep-2": { status: "unwatched", progress: null } },
+		fileProgress: {},
+	});
+	expect(view.userState.isWatched).toBe(false);
+	expect(view.smartPlay).toMatchObject({ mediaFileId: "mf-1", seasonNumber: 1, episodeNumber: 1, seriesTitle: "Series" });
+});
+
 test("two projections in sequence do not strip fields from the shared metadata row", async () => {
 	await getDetailsView("meta-series", "profile-1", undefined, { fields: "id" });
 

@@ -90,7 +90,6 @@ export const metadata = sqliteTable(
 		// Typed browse with sortBy=sortTitle previously had no matching index at all
 		// (the unfiltered expression index cannot serve a `type` filter).
 		index("metadata_type_sort_title_nocase_id_idx").on(t.type, sql`COALESCE(${t.sortTitle}, ${t.title}) COLLATE NOCASE`, t.id),
-		index("metadata_type_release_date_idx").on(t.type, t.releaseDate),
 		index("metadata_missing_translation_idx").on(t.hasMissingTranslation),
 		// `findPage` always appends the primary key as an ORDER BY tiebreaker
 		// (`ORDER BY <sortKey>, id`). Single-column indexes cannot satisfy the

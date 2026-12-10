@@ -8,6 +8,7 @@ import { profilePreferencesRepository } from "@/repositories/profile-preferences
 import { profileSessionLocksRepository } from "@/repositories/profile-session-locks.repository";
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { workerJobRepository } from "@/repositories/worker.repository";
+import { clearPluginStorageByteTotals } from "@/services/plugins/plugin-storage-quota.service";
 import { removeTreeSync } from "@/utils/directory.utils";
 
 /**
@@ -43,6 +44,8 @@ export function useTestDatabase(): {
 		profileSessionLocksRepository.invalidateAll();
 		// Worker dashboard stats are process-wide and keyed "all"; a previous file's empty DB must not answer this one.
 		workerJobRepository.clearStatsCache();
+		// Plugin storage byte totals are process-wide per plugin id; a fresh DB starts at zero bytes.
+		clearPluginStorageByteTotals();
 		spies = [
 			spyOn(databaseFactory, "getClient").mockImplementation((options) => current().getClient(options)),
 			spyOn(databaseFactory, "transaction").mockImplementation((callback, options) => current().transaction(callback, options)),

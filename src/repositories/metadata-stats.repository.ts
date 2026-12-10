@@ -185,6 +185,11 @@ export async function applyMetadataStatsChange(
 	await applyDelta(delta, tx);
 }
 
+/** Adds the one counter a missing-translation flag flip changes, for writers that settle the flag without reading the row. */
+export async function applyMissingTranslationDelta(tx?: DatabaseTransaction): Promise<void> {
+	await applyDelta({ ...emptyDelta(), missingTranslationCount: 1 }, tx);
+}
+
 /** Current counter values, read from the live metadata rows. Shared by rebuild and drift checks. */
 async function readLiveMetadataStats(tx?: DatabaseTransaction): Promise<CatalogMetadataStats> {
 	const client = databaseFactory.getClient({ tx });

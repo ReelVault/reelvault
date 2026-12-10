@@ -15,8 +15,11 @@ export function preferDefaultFile(current: SeasonFileCandidate | null, candidate
 	return current;
 }
 
-/** The preferred media file per episode of the season. */
-export async function collectSeasonFiles(season: { id: string; metadataId: string }): Promise<Map<string, SeasonFileCandidate | null>> {
+/** The preferred media file per episode of the season, plus their total size for the season quota check. */
+export async function collectSeasonFiles(season: {
+	id: string;
+	metadataId: string;
+}): Promise<{ episodeFiles: Map<string, SeasonFileCandidate | null>; estimatedBytes: number }> {
 	const episodeFiles = new Map<string, SeasonFileCandidate | null>();
 	for (const row of await episodesRepository.findEpisodesWithFilesByMetadataId(season.metadataId)) {
 		if (row.seasonId !== season.id) continue;
@@ -26,5 +29,8 @@ export async function collectSeasonFiles(season: { id: string; metadataId: strin
 		episodeFiles.set(row.id, preferDefaultFile(episodeFiles.get(row.id) ?? null, candidate));
 	}
 
-	return episodeFiles;
+	let estimatedBytes = 0;
+	for (const chosen of episodeFiles.values()) estimatedBytes += chosen?.sizeBytes ?? 0;
+
+	return { episodeFiles, estimatedBytes };
 }

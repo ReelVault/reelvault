@@ -1,8 +1,8 @@
 import type { ProviderEntityType } from "@reelvault/sdk/common";
-import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
+import type { AnySQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
+import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { createLocalStableKey, createProviderStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
 import { toMap } from "@/utils/array.utils";
 import { createLogger } from "@/utils/logger.utils";
@@ -27,8 +27,7 @@ export interface ProviderEntityAssociation<T extends NamedProviderEntity> {
 
 /** Callbacks both provider-entity sync entry points hand to the shared pipeline. */
 export interface ProviderEntitySyncHandlers<T extends NamedProviderEntity> {
-	insertEntities: (items: Array<{ name: string; stableKey: string }>) => Promise<void>;
-	selectEntities: (names: string[]) => Promise<EntityRow[]>;
+	insertEntities: (items: Array<{ name: string; stableKey: string }>) => Promise<EntityRow[]>;
 	persistAssociations: (associations: Array<ProviderEntityAssociation<T>>) => Promise<void>;
 }
 
@@ -38,7 +37,6 @@ export async function syncNamedProviderEntities<T extends NamedProviderEntity>({
 	entityType,
 	tx,
 	insertEntities,
-	selectEntities,
 	persistAssociations,
 }: {
 	items: T[];
@@ -65,12 +63,11 @@ export async function syncNamedProviderEntities<T extends NamedProviderEntity>({
 	const entityItems = [...entityMap.values()];
 	if (entityItems.length === 0) return;
 
-	const names = entityItems.map((item) => item.name);
+	// Both upserts return the persisted rows (inserted or conflict-updated), so
+	// neither needs a follow-up re-select. RETURNING order is not guaranteed,
+	// so entities are matched by name below, never by position.
 
-	// The provider upsert returns the persisted rows (inserted or conflict-updated),
-	// so the same rows never need a follow-up re-select.
-
-	await insertEntities(entityItems);
+	const entities = await insertEntities(entityItems);
 	const providers = await providersRepository.upsertByStableKey(
 		externalIds.map((externalId) => ({
 			stableKey: createProviderStableKey({ providerName, entityType, externalId }),
@@ -81,10 +78,6 @@ export async function syncNamedProviderEntities<T extends NamedProviderEntity>({
 		tx,
 	);
 
-	// Chunk the entity lookups: a title's full cast/crew can exceed SQLite's
-	// bound-variable limit, and one giant statement blocks the event loop longer
-	// than needed.
-	const entities = await mapChunked(names, (nameChunk) => selectEntities(nameChunk));
 	const entityIds = toMap(
 		entities,
 		(entity) => entity.name,
@@ -116,23 +109,29 @@ export async function syncNamedProviderEntities<T extends NamedProviderEntity>({
 	await persistAssociations(associations);
 }
 
+/** Non-null text column, so the upsert's RETURNING rows type as `EntityRow`. */
+type NamedEntityTextColumn = AnySQLiteColumn<{ data: string; notNull: true }>;
+
 /**
  * Shared upsert for named provider entities (genres, keywords, companies, collections).
- * Inserts rows with `onConflictDoUpdate` touching only `updatedAt`.
+ * Inserts rows with `onConflictDoUpdate` touching only `updatedAt` and returns
+ * the persisted rows (inserted or conflict-updated) so callers never re-select them.
  */
+
 export async function upsertNamedEntities(
-	table: SQLiteTable & { name: SQLiteColumn },
+	table: SQLiteTable & { id: NamedEntityTextColumn; name: NamedEntityTextColumn; stableKey: NamedEntityTextColumn },
 	items: Array<{ name: string; stableKey: string }>,
 	tx?: DatabaseTransaction,
-): Promise<void> {
-	if (items.length === 0) return;
+): Promise<EntityRow[]> {
+	if (items.length === 0) return [];
 
-	await forEachChunked(items, (values) =>
+	return await mapChunked(items, (values) =>
 		databaseFactory
 			.getClient({ tx })
 			.insert(table)
 			.values(values)
-			.onConflictDoUpdate({ target: table.name, set: { updatedAt: new Date() } }),
+			.onConflictDoUpdate({ target: table.name, set: { updatedAt: new Date() } })
+			.returning({ id: table.id, name: table.name, stableKey: table.stableKey }),
 	);
 }
 
@@ -148,7 +147,6 @@ export async function processNamedEntities<T extends NamedProviderEntity>({
 	tx,
 	context,
 	insertEntities,
-	selectEntities,
 	persistAssociations,
 }: {
 	items: T[] | undefined;
@@ -173,7 +171,6 @@ export async function processNamedEntities<T extends NamedProviderEntity>({
 			entityType,
 			tx,
 			insertEntities,
-			selectEntities,
 			persistAssociations,
 		});
 	} catch (error) {

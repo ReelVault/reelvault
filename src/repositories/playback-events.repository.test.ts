@@ -4,7 +4,7 @@ import { decodeCursor } from "@/integrations/drizzle-orm/query/keyset/keyset-cur
 import { insertMovieMediaFile } from "../../tests/helpers/media.fixture";
 import { insertProfiles, insertUsers } from "../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
-import { listByProfile, listByTitle, type NewPlaybackEvent, pruneOlderThan } from "./playback-events.repository";
+import { insertTerminalIfAbsent, listByProfile, listByTitle, type NewPlaybackEvent, pruneOlderThan } from "./playback-events.repository";
 
 const db = useTestDatabase();
 let fileId = "";
@@ -71,6 +71,48 @@ describe("playback events repository", () => {
 		const page = await listByTitle("meta-2");
 
 		expect(page.data).toEqual([expect.objectContaining({ sessionId: "session-2", mediaFileId: otherFileId, metadataId: "meta-2" })]);
+	});
+
+	test("a second terminal event for the same session inserts nothing", async () => {
+		const inserted = await insertTerminalIfAbsent({
+			profileId: "profile-1",
+			mediaFileId: fileId,
+			metadataId: "meta-1",
+			sessionId: "session-1",
+			eventKind: "stop",
+			position: 600,
+			duration: 1000,
+			isAutomated: false,
+		});
+		const duplicate = await insertTerminalIfAbsent({
+			profileId: "profile-1",
+			mediaFileId: fileId,
+			metadataId: "meta-1",
+			sessionId: "session-1",
+			eventKind: "complete",
+			position: 1000,
+			duration: 1000,
+			isAutomated: false,
+		});
+		const otherSession = await insertTerminalIfAbsent({
+			profileId: "profile-1",
+			mediaFileId: fileId,
+			metadataId: "meta-1",
+			sessionId: "session-2",
+			eventKind: "complete",
+			position: 1000,
+			duration: 1000,
+			isAutomated: true,
+		});
+
+		expect(inserted).toBe(true);
+		expect(duplicate).toBe(false);
+		expect(otherSession).toBe(true);
+		const rows = await db.client().select().from(schema.playbackEvents).orderBy(schema.playbackEvents.sessionId);
+		expect(rows).toEqual([
+			expect.objectContaining({ sessionId: "session-1", eventKind: "stop", position: 600, duration: 1000, isAutomated: false }),
+			expect.objectContaining({ sessionId: "session-2", eventKind: "complete", position: 1000, duration: 1000, isAutomated: true }),
+		]);
 	});
 
 	test("prunes only rows older than the cutoff in bounded batches", async () => {

@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, type SQL, type SQLChunk, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
@@ -111,6 +111,16 @@ const progressRevive: RelationJsonKeys = { booleanKeys: booleanKeysOf(progressCo
  * the profile's watchlist flags for the same id list (measured 0.16 → 0.10 ms
  * for 50 ids, replacing the separate watchlist read).
  */
+/** The profile's progress rows for a metadata scope, newest first, as one JSON column. */
+function progressRowsJson(selectList: SQLChunk, pairs: SQLChunk[], metadataScope: SQL) {
+	return orderedJsonArray(
+		selectList,
+		pairs,
+		sql`${schema.playbackProgress} JOIN ${schema.mediaFiles} ON ${schema.mediaFiles.id} = ${schema.playbackProgress.mediaFileId} WHERE ${schema.playbackProgress.profileId} = ${sql.placeholder("profileId")} AND ${schema.mediaFiles.metadataId} ${metadataScope}`,
+		sql`${schema.playbackProgress.updatedAt} DESC`,
+	);
+}
+
 function smartPlayDataQuery(batch: boolean) {
 	const progress = aliasedColumns(batch ? { ...progressColumns, metadataId: schema.mediaFiles.metadataId } : progressColumns, "");
 	const metadataScope = batch ? sql`IN ${metadataIdsJsonTable}` : sql`= ${sql.placeholder("metadataId")}`;
@@ -126,12 +136,7 @@ function smartPlayDataQuery(batch: boolean) {
 					batch ? { ...mediaFileColumns, metadataId: schema.mediaFiles.metadataId } : mediaFileColumns,
 					sql`${schema.mediaFiles} WHERE ${schema.mediaFiles.metadataId} ${metadataScope}`,
 				),
-				progressRows: orderedJsonArray(
-					progress.selectList,
-					progress.pairs,
-					sql`${schema.playbackProgress} JOIN ${schema.mediaFiles} ON ${schema.mediaFiles.id} = ${schema.playbackProgress.mediaFileId} WHERE ${schema.playbackProgress.profileId} = ${sql.placeholder("profileId")} AND ${schema.mediaFiles.metadataId} ${metadataScope}`,
-					sql`${schema.playbackProgress.updatedAt} DESC`,
-				),
+				progressRows: progressRowsJson(progress.selectList, progress.pairs, metadataScope),
 				...seasonsAndEpisodesJson(metadataScope, false),
 				metadataRows: relationJsonArrayOver(
 					batch ? batchMetadataColumns : metadataColumns,
@@ -214,6 +219,132 @@ export async function findPlaybackProgressAndSmartPlayData(metadataId: string, p
 	const episodes = parseJsonRelationArray<EpisodeRow>(smartPlay.episodes, episodeKeys, noRevive);
 
 	return { metadata, mediaFiles, progressRows, seasons, episodes };
+}
+
+/** Full media-file rows for the details view, which ships the root rows verbatim. */
+const detailsMediaFileColumns = {
+	id: schema.mediaFiles.id,
+	libraryId: schema.mediaFiles.libraryId,
+	metadataId: schema.mediaFiles.metadataId,
+	movieId: schema.mediaFiles.movieId,
+	episodeId: schema.mediaFiles.episodeId,
+	filePath: schema.mediaFiles.filePath,
+	fileName: schema.mediaFiles.fileName,
+	formatName: schema.mediaFiles.formatName,
+	duration: schema.mediaFiles.duration,
+	size: schema.mediaFiles.size,
+	sourceMtimeMs: schema.mediaFiles.sourceMtimeMs,
+	bitRate: schema.mediaFiles.bitRate,
+	source: schema.mediaFiles.source,
+	edition: schema.mediaFiles.edition,
+	qualityTag: schema.mediaFiles.qualityTag,
+	isDefault: schema.mediaFiles.isDefault,
+	isEnabled: schema.mediaFiles.isEnabled,
+	createdAt: schema.mediaFiles.createdAt,
+	updatedAt: schema.mediaFiles.updatedAt,
+};
+
+/** Full season rows for the details view. */
+const detailsSeasonColumns = {
+	id: schema.seasons.id,
+	stableKey: schema.seasons.stableKey,
+	metadataId: schema.seasons.metadataId,
+	imageId: schema.seasons.imageId,
+	seasonNumber: schema.seasons.seasonNumber,
+	name: schema.seasons.name,
+	overview: schema.seasons.overview,
+	airDate: schema.seasons.airDate,
+	status: schema.seasons.status,
+	createdAt: schema.seasons.createdAt,
+	updatedAt: schema.seasons.updatedAt,
+};
+
+/** The episode projection the details view ships — every episode column. */
+const detailsEpisodeColumns = {
+	id: schema.episodes.id,
+	stableKey: schema.episodes.stableKey,
+	seasonId: schema.episodes.seasonId,
+	imageId: schema.episodes.imageId,
+	episodeType: schema.episodes.episodeType,
+	episodeNumber: schema.episodes.episodeNumber,
+	absoluteNumber: schema.episodes.absoluteNumber,
+	title: schema.episodes.title,
+	overview: schema.episodes.overview,
+	airDate: schema.episodes.airDate,
+	createdAt: schema.episodes.createdAt,
+	updatedAt: schema.episodes.updatedAt,
+};
+
+export type DetailsMediaFileRow = typeof schema.mediaFiles.$inferSelect;
+export type DetailsSeasonRow = typeof schema.seasons.$inferSelect;
+export type DetailsEpisodeRow = typeof schema.episodes.$inferSelect;
+
+const detailsMediaFileKeys = Object.keys(detailsMediaFileColumns);
+const detailsSeasonKeys = Object.keys(detailsSeasonColumns);
+const detailsEpisodeKeys = Object.keys(detailsEpisodeColumns);
+const detailsMediaFileRevive: RelationJsonKeys = {
+	booleanKeys: booleanKeysOf(detailsMediaFileColumns),
+	dateKeys: dateKeysOf(detailsMediaFileColumns),
+};
+const detailsSeasonRevive: RelationJsonKeys = {
+	booleanKeys: booleanKeysOf(detailsSeasonColumns),
+	dateKeys: dateKeysOf(detailsSeasonColumns),
+};
+const detailsEpisodeRevive: RelationJsonKeys = {
+	booleanKeys: booleanKeysOf(detailsEpisodeColumns),
+	dateKeys: dateKeysOf(detailsEpisodeColumns),
+};
+
+const preparedDetailsData = createPreparedQuery((client: PlaybackRelationClient) => {
+	const progress = aliasedColumns(progressColumns, "");
+	const seasons = aliasedColumns(detailsSeasonColumns, "");
+	const episodes = aliasedColumns(detailsEpisodeColumns, "");
+
+	return client
+		.select({
+			mediaFiles: relationJsonArrayOver(
+				detailsMediaFileColumns,
+				sql`${schema.mediaFiles} WHERE ${schema.mediaFiles.metadataId} = ${sql.placeholder("metadataId")}`,
+			),
+			progressRows: progressRowsJson(progress.selectList, progress.pairs, sql`= ${sql.placeholder("metadataId")}`),
+			seasons: orderedJsonArray(
+				seasons.selectList,
+				seasons.pairs,
+				sql`${schema.seasons} WHERE ${schema.seasons.metadataId} = ${sql.placeholder("metadataId")}`,
+				sql`${schema.seasons.seasonNumber} ASC`,
+			),
+			episodes: orderedJsonArray(
+				episodes.selectList,
+				episodes.pairs,
+				sql`${schema.episodes} JOIN ${schema.seasons} ON ${schema.seasons.id} = ${schema.episodes.seasonId} WHERE ${schema.seasons.metadataId} = ${sql.placeholder("metadataId")}`,
+				sql`${schema.seasons.seasonNumber} ASC, ${schema.episodes.episodeNumber} ASC`,
+			),
+			isWatched: sql<number>`EXISTS(SELECT 1 FROM ${schema.watchedHistory} JOIN ${schema.mediaFiles} ON ${schema.mediaFiles.id} = ${schema.watchedHistory.mediaFileId} WHERE ${schema.watchedHistory.profileId} = ${sql.placeholder("profileId")} AND ${schema.mediaFiles.metadataId} = ${sql.placeholder("metadataId")})`,
+		})
+		.from(sql`(SELECT 1)`)
+		.prepare();
+});
+
+/**
+ * Details-view source data of one title in one statement: full media-file rows,
+ * the profile's progress (newest first), full season rows in season order, the
+ * projected episode rows in season/episode order and the profile's watched flag
+ * (the same watched-history join as the standalone probe) — replacing the five
+ * separate reads the details view ran for these sections. A missing profile
+ * binds the empty id, which matches no progress or history row.
+ */
+export async function findMetadataDetailsData(metadataId: string, profileId: string | undefined) {
+	const client = databaseFactory.getClient();
+	const [details] = await preparedDetailsData(client).execute({ metadataId, profileId: profileId ?? "" });
+	if (!details) return { mediaFiles: [], progressRows: [], seasons: [], episodes: [], isWatched: false };
+
+	return {
+		mediaFiles: parseJsonRelationArray<DetailsMediaFileRow>(details.mediaFiles, detailsMediaFileKeys, detailsMediaFileRevive),
+		progressRows: parseJsonRelationArray<SmartPlayProgressRow>(details.progressRows, progressKeys, progressRevive),
+		seasons: parseJsonRelationArray<DetailsSeasonRow>(details.seasons, detailsSeasonKeys, detailsSeasonRevive),
+		episodes: parseJsonRelationArray<DetailsEpisodeRow>(details.episodes, detailsEpisodeKeys, detailsEpisodeRevive),
+		isWatched: Boolean(details.isWatched),
+	};
 }
 
 export async function findSmartPlayData(metadataId: string, profileId: string) {

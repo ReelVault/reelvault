@@ -29,5 +29,9 @@ export const notifications = sqliteTable(
 		// created_at; the old two-column index left every unread row to a sort.
 		index("notifications_user_read_created_idx").on(table.userId, table.readAt, table.createdAt),
 		index("notifications_plugin_created_idx").on(table.sourcePluginId, table.createdAt),
+		// The retention prune selects a created_at range ordered by
+		// (created_at, id) with no user, profile or plugin predicate, so none
+		// of the leading-column indexes above can serve it.
+		index("notifications_created_id_idx").on(table.createdAt, table.id),
 	],
 );

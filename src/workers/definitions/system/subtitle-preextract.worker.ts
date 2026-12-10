@@ -5,14 +5,12 @@ import { hasCachedSubtitleVtt, scanSubtitleVttArtifacts } from "@/modules/subtit
 import { subtitleExtractorService } from "@/modules/subtitles/subtitle-extractor.service";
 import { preExtractTextSubtitles, type SubtitlePreExtractionDependencies } from "@/modules/subtitles/subtitle-preextraction.service";
 import { librariesRepository } from "@/repositories/libraries.repository";
-import { mediaRepository } from "@/repositories/media-files.repository";
 import { subtitlesRepository } from "@/repositories/subtitles.repository";
 import { defineMaintenanceWorker } from "@/workers/utils/maintenance-worker.utils";
 import { workerService } from "@/workers/worker.service";
 
 const defaultDependencies: SubtitlePreExtractionDependencies = {
 	findCandidates: async (limit, offset) => await subtitlesRepository.findEmbeddedCandidates(limit, offset),
-	findMediaFilePath: async (mediaFileId) => (await mediaRepository.findForSubtitleExtraction(mediaFileId))?.filePath ?? null,
 	hasCachedVtt: async (subtitleId, mediaFilePath) => await hasCachedSubtitleVtt(serverConfig.paths.subtitles, subtitleId, mediaFilePath),
 	extract: async (subtitleId, mediaFilePath, streamIndex, signal) =>
 		await subtitleExtractorService.extractToVtt(subtitleId, mediaFilePath, streamIndex, signal),

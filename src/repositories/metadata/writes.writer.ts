@@ -1,6 +1,6 @@
 import type { CreateMetadata, FieldsQuery, MetadataWithRelation, SelectFields } from "@reelvault/sdk/common";
 import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
-import { and, eq, type SQL } from "drizzle-orm";
+import { and, eq, type SQL, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -8,7 +8,7 @@ import { parseStandardQuery } from "@/integrations/drizzle-orm/query/parsing/que
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
 import { toMetadataValues } from "@/integrations/drizzle-orm/utils/metadata-values.mapper";
 import { createLocalMetadataStableKey, createProviderStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
-import { applyMetadataStatsChange, readMetadataStatsRow } from "@/repositories/metadata-stats.repository";
+import { applyMetadataStatsChange, applyMissingTranslationDelta, readMetadataStatsRow } from "@/repositories/metadata-stats.repository";
 import { providersRepository } from "@/repositories/providers.repository";
 import { hasEntry } from "@/utils/array.utils";
 import { DomainError } from "@/utils/domain.errors";
@@ -27,15 +27,19 @@ type MetadataUpdateValues = (CreateMetadata | Partial<CreateMetadata>) & {
  * A season/episode sync reported fallback-language content for this title —
  * raise the series-level flag so the admin missing-translation filter finds
  * it. Deliberately never clears the flag: child syncs see partial data, only
- * a full metadata refresh (own metadata + all seasons) may clear it.
+ * a full metadata refresh (own metadata + all seasons) may clear it. The
+ * conditional update flips only an unflagged row, so the counter moves
+ * exactly when a row comes back.
  */
 export async function flagMissingTranslation(metadataId: string, tx?: DatabaseTransaction): Promise<void> {
 	const write = async (): Promise<void> => {
-		const before = await readMetadataStatsRow(metadataId, tx);
-		await metadataTable.update({ primaryId: metadataId, values: { hasMissingTranslation: true }, tx });
-		if (before && !before.hasMissingTranslation) {
-			await applyMetadataStatsChange(before, { ...before, hasMissingTranslation: true }, tx);
-		}
+		const client = databaseFactory.getClient({ tx });
+		const [flagged] = await client
+			.update(schema.metadata)
+			.set({ hasMissingTranslation: true, updatedAt: new Date() })
+			.where(and(eq(schema.metadata.id, metadataId), sql`${schema.metadata.hasMissingTranslation} IS NOT 1`))
+			.returning({ id: schema.metadata.id });
+		if (flagged) await applyMissingTranslationDelta(tx);
 	};
 
 	// Inside a caller's transaction the write already holds the lock; standalone
@@ -113,11 +117,17 @@ export async function updateAndRead<F extends string>(
 	await databaseFactory.transaction(async (tx) => {
 		if (hasEntry(metadataValues)) {
 			const before = await readMetadataStatsRow(metadataId, tx);
-			await metadataTable.update({ primaryId: metadataId, values: metadataValues, tx });
-			if (before) {
-				const after = await readMetadataStatsRow(metadataId, tx);
-				await applyMetadataStatsChange(before, after, tx);
-			}
+			const [after] = await databaseFactory
+				.getClient({ tx })
+				.update(schema.metadata)
+				.set({ updatedAt: new Date(), ...metadataValues })
+				.where(eq(schema.metadata.id, metadataId))
+				.returning({
+					type: schema.metadata.type,
+					matchScore: schema.metadata.matchScore,
+					hasMissingTranslation: schema.metadata.hasMissingTranslation,
+				});
+			await applyMetadataStatsChange(before, after, tx);
 		}
 
 		if (lockedFields !== undefined) {

@@ -168,6 +168,35 @@ describe("pluginBlobsService.put", () => {
 	});
 });
 
+describe("pluginBlobsService.put — combined quota cache", () => {
+	test("accepts a blob that fits the combined quota only after the previous blob was deleted", async () => {
+		await pluginBlobsService.put(PLUGIN, "settings.bin", bytes("12345678"), { contentType: "text/plain", expiresInMs: 60_000 }, 10);
+
+		await pluginBlobsService.delete(PLUGIN, "settings.bin");
+		const metadata = await pluginBlobsService.put(
+			PLUGIN,
+			"fresh.bin",
+			bytes("1234567890"),
+			{ contentType: "text/plain", expiresInMs: 60_000 },
+			10,
+		);
+
+		expect(metadata.size).toBe(10);
+	});
+
+	test("stops counting a blob against the combined quota once its expiry passes, without any delete", async () => {
+		const startedAt = new Date("2026-01-01T00:00:00.000Z");
+		setSystemTime(startedAt);
+		await pluginBlobsService.put(PLUGIN, "settings.bin", bytes("12345678"), { contentType: "text/plain", expiresInMs: 60_000 }, 10);
+
+		setSystemTime(new Date(startedAt.getTime() + 61_000));
+		await pluginStorageService.set(PLUGIN, "state", "12345678", 10);
+
+		expect(await pluginStorageService.get(PLUGIN, "state")).toBe("12345678");
+		expect((await storedBlobs()).map((row) => row.key)).toEqual(["settings.bin"]);
+	});
+});
+
 describe("pluginBlobsService.get", () => {
 	test("returns the stored content and metadata for a live entry", async () => {
 		await pluginBlobsService.put(PLUGIN, "settings.json", bytes("live"), { contentType: "text/plain", expiresInMs: 60_000 });

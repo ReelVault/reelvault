@@ -1,4 +1,4 @@
-import { and, count as countRows, desc, eq, inArray, type SQL } from "drizzle-orm";
+import { and, count as countRows, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -26,6 +26,26 @@ const MAX_PAGE_SIZE = 100;
 
 export async function insert(values: NewPlaybackEvent, tx?: DatabaseTransaction): Promise<void> {
 	await databaseFactory.getClient({ tx }).insert(schema.playbackEvents).values(values);
+}
+
+/**
+ * Inserts a terminal (`stop`/`complete`) event only when the session has none
+ * yet: the partial unique index on `session_id` arbitrates in the same
+ * statement, so no existence read precedes the insert. Returns whether a row
+ * was inserted.
+ */
+export async function insertTerminalIfAbsent(values: NewPlaybackEvent, tx?: DatabaseTransaction): Promise<boolean> {
+	const [row] = await databaseFactory
+		.getClient({ tx })
+		.insert(schema.playbackEvents)
+		.values(values)
+		.onConflictDoNothing({
+			target: schema.playbackEvents.sessionId,
+			where: sql`${schema.playbackEvents.eventKind} in ('stop', 'complete')`,
+		})
+		.returning({ id: schema.playbackEvents.id });
+
+	return row !== undefined;
 }
 
 async function findPage(where: SQL | undefined, options: PlaybackEventPageOptions): Promise<PlaybackEventPage> {
@@ -93,6 +113,7 @@ export async function pruneOlderThan(cutoff: Date, batchSize?: number): Promise<
 
 export const playbackEventsRepository = {
 	insert,
+	insertTerminalIfAbsent,
 	listByProfile,
 	listByTitle,
 	count,

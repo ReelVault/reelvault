@@ -93,3 +93,61 @@ describe("plugin storage", () => {
 		expect(keys).toHaveLength(10_000);
 	});
 });
+
+describe("plugin storage quota verdicts", () => {
+	test("refuses the second consecutive write when the first write's bytes fill the quota", async () => {
+		await pluginStorageService.set("org.reelvault.quota-cache", "first", "12345", 10);
+
+		await expect(pluginStorageService.set("org.reelvault.quota-cache", "second", "12", 10)).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.storage_quota_exceeded",
+		});
+
+		expect(await pluginStorageService.get("org.reelvault.quota-cache", "first")).toBe("12345");
+		expect(await pluginStorageService.get("org.reelvault.quota-cache", "second")).toBeUndefined();
+	});
+
+	test("accepts a write that fits only because deleting a key freed its bytes", async () => {
+		await pluginStorageService.set("org.reelvault.quota-delete", "first", "12345", 10);
+
+		await pluginStorageService.delete("org.reelvault.quota-delete", "first");
+		await pluginStorageService.set("org.reelvault.quota-delete", "second", "1234567", 10);
+
+		expect(await pluginStorageService.get("org.reelvault.quota-delete", "second")).toBe("1234567");
+	});
+
+	test("refuses a checked write that a preceding unchecked write pushed over the quota", async () => {
+		await pluginStorageService.set("org.reelvault.quota-unchecked", "first", "12345", 10);
+		await pluginStorageService.set("org.reelvault.quota-unchecked", "second", "12");
+
+		await expect(pluginStorageService.set("org.reelvault.quota-unchecked", "third", "1", 10)).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.storage_quota_exceeded",
+		});
+
+		expect(await pluginStorageService.get("org.reelvault.quota-unchecked", "third")).toBeUndefined();
+	});
+
+	test("accepts an update that fits only through the bytes it replaces and refuses one that does not", async () => {
+		await pluginStorageService.set("org.reelvault.quota-update", "state", "12345", 10);
+
+		await pluginStorageService.update("org.reelvault.quota-update", "state", () => "1234567", 10);
+
+		expect(await pluginStorageService.get("org.reelvault.quota-update", "state")).toBe("1234567");
+		await expect(pluginStorageService.update("org.reelvault.quota-update", "state", () => "123456789", 10)).rejects.toMatchObject({
+			category: "validation",
+			code: "plugin.storage_quota_exceeded",
+		});
+		expect(await pluginStorageService.get("org.reelvault.quota-update", "state")).toBe("1234567");
+	});
+
+	test("an update of a corrupt stored value fails with the corrupt code and keeps the stored bytes", async () => {
+		await pluginStorageData.set("org.reelvault.quota-corrupt", "settings", "not-json");
+
+		await expect(pluginStorageService.update("org.reelvault.quota-corrupt", "settings", (current) => current)).rejects.toMatchObject({
+			category: "internal",
+			code: "plugin.storage_corrupt",
+		});
+		expect(await pluginStorageData.findValue("org.reelvault.quota-corrupt", "settings")).toBe("not-json");
+	});
+});

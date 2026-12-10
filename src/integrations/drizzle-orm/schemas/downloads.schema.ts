@@ -24,6 +24,9 @@ export const downloads = sqliteTable(
 		// The profile page filters by profile, orders by created_at and appends id
 		// as the tiebreaker; without the id the second ORDER BY term sorts.
 		index("downloads_profile_created_id_idx").on(t.profileId, t.createdAt, t.id),
+		// The global/admin list orders by created_at with the id tiebreaker and
+		// carries no profile predicate, so the profile composite cannot serve it.
+		index("downloads_created_id_idx").on(t.createdAt, t.id),
 		// The only FK without an index: every media-file delete cascaded through a
 		// full downloads scan. created_at second serves the per-file list sort.
 		index("downloads_media_file_created_idx").on(t.mediaFileId, t.createdAt),

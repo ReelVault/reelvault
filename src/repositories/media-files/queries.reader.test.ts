@@ -5,9 +5,22 @@ import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.par
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import type { TestClient } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { findMany } from "./queries.reader";
+import { findDownloadSourceById, findIdByFilePath, findIdentityWithLibrary, findMany } from "./queries.reader";
 
 const db = useTestDatabase();
+
+let statements: string[] = [];
+
+beforeEach(() => {
+	statements = [];
+	const sqlite = db.sqlite();
+	const query = sqlite.query.bind(sqlite);
+	spyOn(sqlite, "query").mockImplementation((sql: string) => {
+		statements.push(sql);
+
+		return query(sql);
+	});
+});
 
 function first<T>(rows: T[]): T {
 	const row = rows[0];
@@ -65,19 +78,6 @@ async function seedFiles(client: TestClient, count: number, audioPerFile: number
 }
 
 describe("projected stream counts", () => {
-	let statements: string[] = [];
-
-	beforeEach(() => {
-		statements = [];
-		const sqlite = db.sqlite();
-		const query = sqlite.query.bind(sqlite);
-		spyOn(sqlite, "query").mockImplementation((sql: string) => {
-			statements.push(sql);
-
-			return query(sql);
-		});
-	});
-
 	test("reports the real number of audio and subtitle rows per file, including zeros", async () => {
 		const client = db.client();
 		const [empty, audioOnly, both] = await seedCountsFixture(client);
@@ -155,6 +155,95 @@ describe("projected stream counts", () => {
 		for (const row of rows) {
 			expect(Object.keys(row).toSorted()).toEqual(["audioStreamCount", "id", "subtitleCount"]);
 		}
+	});
+});
+
+describe("findIdByFilePath", () => {
+	test("returns the stored id for a path that exists and undefined for one that does not", async () => {
+		const client = db.client();
+		const id = await insertMovieMediaFile(client, "/media/probe.mkv", "probe-meta-1");
+
+		expect(await findIdByFilePath("/media/probe.mkv")).toEqual({ id });
+		expect(await findIdByFilePath("/media/missing.mkv")).toBeUndefined();
+	});
+
+	test("reads one narrow statement for an existing path", async () => {
+		const client = db.client();
+		const id = await insertMovieMediaFile(client, "/media/probe-narrow.mkv", "probe-meta-2");
+		statements = [];
+
+		const row = await findIdByFilePath("/media/probe-narrow.mkv");
+
+		expect(row).toEqual({ id });
+		expect(statements).toHaveLength(1);
+		expect(statements[0]).toContain('"media_files"');
+		expect(statements[0]).not.toContain("libraries");
+	});
+});
+
+describe("findIdentityWithLibrary", () => {
+	test("returns the stored id and metadata id in one statement", async () => {
+		const client = db.client();
+		const id = await insertMovieMediaFile(client, "/media/identity.mkv", "identity-meta-1");
+		statements = [];
+
+		const row = await findIdentityWithLibrary(id);
+
+		expect(row).toEqual({ id, metadataId: "identity-meta-1" });
+		expect(statements).toHaveLength(1);
+		expect(statements[0]).toContain('"libraries"');
+		expect(statements[0]).not.toContain('"media_files"."file_path"');
+	});
+
+	test("returns undefined for a media file id that does not exist", async () => {
+		expect(await findIdentityWithLibrary("mf-missing")).toBeUndefined();
+	});
+});
+
+describe("findDownloadSourceById", () => {
+	test("returns the flat source fields in one statement", async () => {
+		const client = db.client();
+		const id = await insertMovieMediaFile(client, "/media/source.mkv", "source-meta-1");
+		await client
+			.update(schema.mediaFiles)
+			.set({ duration: 7540, size: 123_456_789, sourceMtimeMs: 1_700_000_000_000 })
+			.where(eq(schema.mediaFiles.id, id));
+		statements = [];
+
+		const row = await findDownloadSourceById(id);
+
+		expect(row).toEqual({
+			id,
+			filePath: "/media/source.mkv",
+			duration: 7540,
+			fileName: "source.mkv",
+			size: 123_456_789,
+			sourceMtimeMs: 1_700_000_000_000,
+		});
+		expect(statements).toHaveLength(1);
+		expect(statements[0]).toContain('"libraries"');
+		expect(statements[0]).not.toContain("format_name");
+		expect(statements[0]).not.toContain("media_file_video_streams");
+	});
+
+	test("returns undefined for a media file id that does not exist", async () => {
+		expect(await findDownloadSourceById("mf-missing")).toBeUndefined();
+	});
+});
+
+describe("narrow reads of a file whose library is gone", () => {
+	test("read as absent from both narrow reads", async () => {
+		const client = db.client();
+		const id = await insertMovieMediaFile(client, "/media/orphan.mkv", "orphan-meta-1");
+		db.sqlite().run("PRAGMA foreign_keys = OFF");
+		try {
+			await client.update(schema.mediaFiles).set({ libraryId: "library-gone" }).where(eq(schema.mediaFiles.id, id));
+		} finally {
+			db.sqlite().run("PRAGMA foreign_keys = ON");
+		}
+
+		expect(await findIdentityWithLibrary(id)).toBeUndefined();
+		expect(await findDownloadSourceById(id)).toBeUndefined();
 	});
 });
 

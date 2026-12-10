@@ -4,7 +4,6 @@ import type { Logger } from "@reelvault/sdk";
 import type { Subprocess } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import type { DownloadQuality } from "@/integrations/drizzle-orm/constants/downloads.constants";
-import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { killFfmpegProcessGracefully } from "@/integrations/ffmpeg/ffmpeg.process";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { readArtifactsVolumeForPath } from "@/modules/artifacts/artifacts-budget.utils";
@@ -88,12 +87,9 @@ export async function getStorageQuota(profileId: string): Promise<StorageQuota> 
 	};
 }
 
-/** The media file fields a download reads: where it lives, its length, its size and its name. */
+/** The media file fields a download reads: where it lives, its length, its size and name, and the stored source mtime the shared-artifact freshness check compares. */
 export async function findDownloadSource(mediaFileId: string) {
-	return await mediaRepository.findByPrimaryId({
-		primaryId: mediaFileId,
-		fields: parseFields({ fields: "id,filePath,duration,fileName,size" }),
-	});
+	return await mediaRepository.findDownloadSourceById(mediaFileId);
 }
 
 /** Fails a download whose source media file disappeared — retrying cannot bring it back. */

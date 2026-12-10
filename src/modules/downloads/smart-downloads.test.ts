@@ -183,6 +183,28 @@ describe("DownloadsService.queueSmartDownloads", () => {
 		}
 	});
 
+	test("starts only the oldest queued episode in the single running slot after the smart queue", async () => {
+		systemSettingsStore.setRuntimeValue("downloads.maxConcurrentPerProfile", 1);
+
+		const result = await downloadsService.queueSmartDownloads("profile-1", { metadataId: "show-1" }, allowAccess);
+
+		expect(result.results).toEqual([
+			{ id: "ep-1", ok: true },
+			{ id: "ep-2", ok: true },
+			{ id: "ep-3", ok: true },
+		]);
+		const rows = await downloadsRepository.findByProfile("profile-1");
+		expect(rows).toHaveLength(3);
+		expect(rows.every((row) => row.status === "pending")).toBe(true);
+		const [oldest] = await downloadsRepository.findPendingByProfile("profile-1", 1);
+		const started: string[] = [];
+		for (const row of rows) {
+			if (await workerService.findActiveItem(downloadsProcessWorker.id, row.id)) started.push(row.id);
+		}
+		expect(started).toHaveLength(1);
+		expect(started[0]).toBe(oldest?.id);
+	});
+
 	test("rebuilding the queue continues FIFO without duplicating any download", async () => {
 		const first = await downloadsService.queueSmartDownloads("profile-1", { metadataId: "show-1" }, allowAccess);
 

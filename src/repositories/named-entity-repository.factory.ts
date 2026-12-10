@@ -1,5 +1,5 @@
 import type { FieldsQuery, PaginatedResponse, PaginationQuery, ProviderEntityType, SelectFields, SortQuery } from "@reelvault/sdk/common";
-import { eq, inArray } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteUpdateSetSource } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTables, DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -28,7 +28,7 @@ export interface NamedEntityRepositoryConfig<
 	TSorting extends SortQuery,
 > {
 	/** Concrete table object, exposed as `table` for provider-sync upserts. */
-	table: SchemaTable[NamedEntityTableName] & { name: SQLiteColumn };
+	table: SchemaTable[NamedEntityTableName] & { id: SQLiteColumn; name: SQLiteColumn; stableKey: SQLiteColumn };
 	/** Table access for the entity table. */
 	entity: TableAccess<TTableName>;
 	/** Table access for the provider junction table — only its `insert` is exposed. */
@@ -150,12 +150,6 @@ export function defineNamedEntityRepository<
 				entityLabel: config.entityLabel,
 				tx,
 				insertEntities: async (entities) => await upsertNamedEntities(config.table, entities, tx),
-				selectEntities: async (names) =>
-					await databaseFactory
-						.getClient({ tx })
-						.select({ id: config.table.id, stableKey: config.table.stableKey, name: config.table.name })
-						.from(config.table)
-						.where(inArray(nameColumn, names)),
 				persistAssociations: async (associations) => {
 					const uniqueEntityIds = unique(associations, ({ entityId }) => entityId);
 					await config.insertProviderLinks(

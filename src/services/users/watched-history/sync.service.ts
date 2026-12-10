@@ -13,7 +13,7 @@ export async function sync(body: CreateWatchedHistory, profileId?: string): Prom
 		assertProfileId(profileId);
 
 		// A stale catalog id would otherwise surface as an FK violation (500).
-		const mediaFile = await mediaRepository.findByIdForRead(body.mediaFileId, { fields: "id,metadataId,duration" });
+		const mediaFile = await mediaRepository.findIdentityWithLibrary(body.mediaFileId);
 		assertFound(mediaFile, "MediaFile", body.mediaFileId);
 		// History is a read-filtered list, so its writes answer the same 404 for a
 		// title the profile's ceiling hides instead of recording it behind the filter.

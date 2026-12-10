@@ -138,6 +138,29 @@ async function removeWatchedTitleFromWatchlist(profileId: string, metadataId: st
 	await watchlistRepository.remove(profileId, metadataId);
 }
 
+/**
+ * The bulk form of {@link removeWatchedTitleFromWatchlist}: one preference read, one
+ * batched progress read and one watchlist delete replace the per-title fan-out. The
+ * decision is unchanged — a title leaves the watchlist only when auto-removal is on
+ * and its status is `watched` — and the rating read of the single-title load is
+ * dropped because that decision never reads it.
+ */
+async function removeWatchedTitlesFromWatchlist(profileId: string, metadataIds: string[]): Promise<void> {
+	if (metadataIds.length === 0) return;
+
+	const preferences = await profilePreferencesRepository.getEffective({ profileId });
+	if (!preferences.watchlistAutoRemoveWatched) return;
+
+	const batch = await playbackRepository.findSmartPlayBatchData(metadataIds, profileId);
+	const watchedIds: string[] = [];
+	for (const { metadataId, data } of batch) {
+		assertFound(data, "Metadata", metadataId);
+		if (computePlaybackProgress(data).status === "watched") watchedIds.push(metadataId);
+	}
+
+	await watchlistRepository.removeMany(profileId, watchedIds);
+}
+
 /** Files and the profile's saved rows in one read; the first unknown id throws `entity.not_found`. */
 async function prepareBulkWatchUpdates(fileIds: string[], profileId: string): Promise<BulkWatchUpdate[]> {
 	const rows = await playbackRepository.findWatchStateBulkData(profileId, fileIds);
@@ -223,11 +246,9 @@ async function applyBulkWatchState(fileIds: string[], profileId: string, depende
 		});
 	}
 
-	// One title check per affected title instead of one per file.
+	// One batched title check over every affected title instead of one per file.
 	const touchedTitles = unique(updates.filter((update) => update.recordsPlay).map((update) => update.metadataId));
-	for (const metadataId of touchedTitles) {
-		await removeWatchedTitleFromWatchlist(profileId, metadataId);
-	}
+	await removeWatchedTitlesFromWatchlist(profileId, touchedTitles);
 
 	return touchedTitles.length;
 }
@@ -302,14 +323,10 @@ async function updatePlaybackProgress(
 
 			// A terminal write adds exactly one event; ordinary heartbeats leave
 			// eventKind unset and, until the title completes, add nothing. The
-			// session check lives in this transaction so a session-end stop that
-			// committed first cannot make this completion a duplicate.
-			if (
-				playbackContext &&
-				(playbackContext.eventKind || completesTitle) &&
-				!(await playbackEventsRepository.hasTerminalEvent(playbackContext.sessionId, tx))
-			) {
-				await playbackEventsRepository.insert(
+			// partial unique index arbitrates inside this transaction, so a
+			// session-end stop that committed first makes this insert add nothing.
+			if (playbackContext && (playbackContext.eventKind || completesTitle)) {
+				await playbackEventsRepository.insertTerminalIfAbsent(
 					{
 						profileId,
 						mediaFileId: fileId,

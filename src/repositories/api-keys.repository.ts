@@ -7,7 +7,11 @@ export type ApiKeyRow = typeof apiKeys.$inferSelect;
 export type ApiKeyInsert = typeof apiKeys.$inferInsert;
 export type ApiKeyChanges = Partial<ApiKeyInsert>;
 
-/** The key's owner, joined in one query on the authentication hot path. */
+/**
+ * The key's owner, joined in one query on the authentication hot path. Every
+ * column of the SDK `User` rides the join (prefixed `user*`), so the cached
+ * principal can serve the full owner record without a second read.
+ */
 export interface ApiKeyOwnerRow {
 	id: string;
 	scope: string;
@@ -15,7 +19,17 @@ export interface ApiKeyOwnerRow {
 	userId: string;
 	userName: string;
 	userEmail: string;
+	userEmailVerified: boolean;
+	userImage: string | null;
 	userRole: string;
+	userBanned: boolean;
+	userBanReason: string | null;
+	userBanExpires: Date | null;
+	userTwoFactorEnabled: boolean;
+	userSessionLifetimeSeconds: number | null;
+	userSessionIdleSeconds: number | null;
+	userCreatedAt: Date;
+	userUpdatedAt: Date;
 }
 
 export const apiKeysRepository = {
@@ -81,7 +95,17 @@ export const apiKeysRepository = {
 				userId: users.id,
 				userName: users.name,
 				userEmail: users.email,
+				userEmailVerified: users.emailVerified,
+				userImage: users.image,
 				userRole: users.role,
+				userBanned: users.banned,
+				userBanReason: users.banReason,
+				userBanExpires: users.banExpires,
+				userTwoFactorEnabled: users.twoFactorEnabled,
+				userSessionLifetimeSeconds: users.sessionLifetimeSeconds,
+				userSessionIdleSeconds: users.sessionIdleSeconds,
+				userCreatedAt: users.createdAt,
+				userUpdatedAt: users.updatedAt,
 			})
 			.from(apiKeys)
 			.innerJoin(users, eq(users.id, apiKeys.createdBy))

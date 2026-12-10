@@ -14,6 +14,7 @@ import {
 	upsertProgressBulk,
 } from "./playback/progress.repository";
 import {
+	findMetadataDetailsData,
 	findPlaybackProgressAndSmartPlayData,
 	findProgressRows,
 	findSmartPlayBatchData,
@@ -26,6 +27,8 @@ export const playbackRepository = {
 	findProgressRows,
 	findPlaybackProgressAndSmartPlayData,
 	findSmartPlayData,
+	/** Details-view bundle: full files/seasons/episodes, progress and watched flag in one statement. */
+	findMetadataDetailsData,
 	/**
 	 * Batched smart-play source data for a card grid (bounded id list, ≤50).
 	 * Replaces the per-id `findSmartPlayData` fan-out; see {@link findSmartPlayBatchData}.

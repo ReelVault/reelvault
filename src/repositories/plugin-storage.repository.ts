@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, inArray, isNull, lte, or, sql, sum } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lte, min, or, sql, sum } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -130,6 +130,29 @@ export const pluginBlobsRepository = {
 			);
 
 		return Number(result?.totalSize ?? 0);
+	},
+
+	/**
+	 * Live-blob bytes plus the earliest live expiry, in the same pass as `sumSizeByPlugin`:
+	 * a cached byte total stays true only until that expiry, when its blob leaves the sum.
+	 */
+	async sumSizeAndEarliestExpiryByPlugin(
+		pluginId: string,
+		tx?: DatabaseTransaction,
+	): Promise<{ totalSize: number; earliestExpiry: Date | null }> {
+		const now = new Date();
+		const [result] = await databaseFactory
+			.getClient({ tx })
+			.select({ totalSize: sum(pluginBlobsRepository.table.size), earliestExpiry: min(pluginBlobsRepository.table.expiresAt) })
+			.from(pluginBlobsRepository.table)
+			.where(
+				and(
+					eq(pluginBlobsRepository.table.pluginId, pluginId),
+					or(isNull(pluginBlobsRepository.table.expiresAt), gt(pluginBlobsRepository.table.expiresAt, now)),
+				),
+			);
+
+		return { totalSize: Number(result?.totalSize ?? 0), earliestExpiry: result?.earliestExpiry ?? null };
 	},
 
 	async findExpired(now: Date, limit?: number) {

@@ -4,6 +4,7 @@ import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { resolutionBucketExpression } from "@/repositories/media-files/filters.utils";
+import { metadataReleaseYear } from "@/repositories/metadata/release-year.utils";
 
 type FilterValues = Omit<CatalogFilterOptions, "updatedAt">;
 
@@ -26,8 +27,6 @@ function titleOptions(rows: ReadonlyArray<CountRow & { label?: string }>): Catal
 
 /** Only titles with a file can appear in a catalog list, so only their values are offered. */
 const titledWithFiles = sql`exists (select 1 from ${schema.mediaFiles} where ${schema.mediaFiles.metadataId} = ${schema.metadata.id})`;
-const releaseYear = sql`case when ${schema.metadata.releaseDate} glob '[0-9][0-9][0-9][0-9]-*' then cast(substr(${schema.metadata.releaseDate}, 1, 4) as integer) end`;
-const decadeOfRelease = sql`${releaseYear} / 10 * 10`;
 
 /** The same transfer characteristics and Dolby Vision marker the `hdr` filter probes. */
 const hdr10 = sql`lower(${schema.mediaFileVideoStreams.colorTransfer}) = 'smpte2084'`;
@@ -87,45 +86,90 @@ async function readLibraries(): Promise<CatalogFilterLibraryOption[]> {
 	return rows.toSorted((left, right) => left.name.localeCompare(right.name));
 }
 
-async function readYearAndRatingRange(): Promise<Pick<FilterValues, "years" | "ratings">> {
-	const [row] = await databaseFactory
-		.getClient()
-		.select({
-			minYear: sql<number>`coalesce(min(${releaseYear}), 0)`.mapWith(Number),
-			maxYear: sql<number>`coalesce(max(${releaseYear}), 0)`.mapWith(Number),
-			minRating: sql<number>`coalesce(min(${schema.metadata.ratingValue}), 0)`.mapWith(Number),
-			maxRating: sql<number>`coalesce(max(${schema.metadata.ratingValue}), 0)`.mapWith(Number),
-		})
-		.from(schema.metadata)
-		.where(titledWithFiles);
+interface MetadataFilterRow {
+	year: number | null;
+	status: string | null;
+	count: number;
+	minRating: number | null;
+	maxRating: number | null;
+}
+
+interface MetadataFilterAccumulator {
+	minYear: number | undefined;
+	maxYear: number | undefined;
+	minRating: number | undefined;
+	maxRating: number | undefined;
+	decades: Set<number>;
+	statusCounts: Map<string, number>;
+}
+
+function addYearTo(accumulator: MetadataFilterAccumulator, row: MetadataFilterRow): void {
+	if (row.year === null) return;
+	accumulator.minYear = accumulator.minYear === undefined ? row.year : Math.min(accumulator.minYear, row.year);
+	accumulator.maxYear = accumulator.maxYear === undefined ? row.year : Math.max(accumulator.maxYear, row.year);
+	accumulator.decades.add(Math.trunc(row.year / 10) * 10);
+}
+
+function addRatingTo(accumulator: MetadataFilterAccumulator, row: MetadataFilterRow): void {
+	if (row.minRating !== null) {
+		accumulator.minRating = accumulator.minRating === undefined ? row.minRating : Math.min(accumulator.minRating, row.minRating);
+	}
+	if (row.maxRating !== null) {
+		accumulator.maxRating = accumulator.maxRating === undefined ? row.maxRating : Math.max(accumulator.maxRating, row.maxRating);
+	}
+}
+
+function addStatusTo(accumulator: MetadataFilterAccumulator, row: MetadataFilterRow): void {
+	if (row.status === null || row.status.length === 0) return;
+	accumulator.statusCounts.set(row.status, (accumulator.statusCounts.get(row.status) ?? 0) + row.count);
+}
+
+/** Marginalizes the grouped title rows into the year/rating ranges, decades and status counts. */
+function marginalizeMetadataRows(rows: readonly MetadataFilterRow[]): Pick<FilterValues, "years" | "ratings" | "decades" | "statuses"> {
+	const accumulator: MetadataFilterAccumulator = {
+		minYear: undefined,
+		maxYear: undefined,
+		minRating: undefined,
+		maxRating: undefined,
+		decades: new Set(),
+		statusCounts: new Map(),
+	};
+	for (const row of rows) {
+		addYearTo(accumulator, row);
+		addRatingTo(accumulator, row);
+		addStatusTo(accumulator, row);
+	}
 
 	return {
-		years: { min: row?.minYear ?? 0, max: row?.maxYear ?? 0 },
-		ratings: { min: row?.minRating ?? 0, max: row?.maxRating ?? 0 },
+		years: { min: accumulator.minYear ?? 0, max: accumulator.maxYear ?? 0 },
+		ratings: { min: accumulator.minRating ?? 0, max: accumulator.maxRating ?? 0 },
+		decades: [...accumulator.decades].toSorted((left, right) => left - right),
+		statuses: titleOptions([...accumulator.statusCounts].map(([value, count]) => ({ value, count }))),
 	};
 }
 
-async function readDecades(): Promise<number[]> {
-	const rows = await databaseFactory
+/**
+ * Years, decades, rating range and statuses ride one titledWithFiles pass,
+ * grouped by year and status. The per-group rating min/max and title counts
+ * marginalize exactly: global min/max are the extreme group extremes, a decade
+ * is its years truncated to ten, and a status count sums its year groups.
+ * Groups with no year or no status still contribute the values they carry.
+ */
+async function readMetadataFilterValues(): Promise<Pick<FilterValues, "years" | "ratings" | "decades" | "statuses">> {
+	const rows = (await databaseFactory
 		.getClient()
-		.select({ decade: sql<number>`${decadeOfRelease}`.mapWith(Number) })
+		.select({
+			year: sql<number | null>`${metadataReleaseYear}`.mapWith(Number),
+			status: schema.metadata.status,
+			count: sql<number>`count(*)`.mapWith(Number),
+			minRating: sql<number | null>`min(${schema.metadata.ratingValue})`.mapWith(Number),
+			maxRating: sql<number | null>`max(${schema.metadata.ratingValue})`.mapWith(Number),
+		})
 		.from(schema.metadata)
-		.where(and(titledWithFiles, sql`${releaseYear} is not null`))
-		.groupBy(decadeOfRelease)
-		.orderBy(decadeOfRelease);
+		.where(titledWithFiles)
+		.groupBy(metadataReleaseYear, schema.metadata.status)) as MetadataFilterRow[];
 
-	return rows.map((row) => row.decade);
-}
-
-async function readStatuses(): Promise<CatalogFilterOption[]> {
-	const rows = await databaseFactory
-		.getClient()
-		.select({ value: schema.metadata.status, count: sql<number>`count(*)`.mapWith(Number) })
-		.from(schema.metadata)
-		.where(and(isNotNull(schema.metadata.status), ne(schema.metadata.status, ""), titledWithFiles))
-		.groupBy(schema.metadata.status);
-
-	return titleOptions(rows.map((row) => ({ value: row.value ?? "", count: row.count })));
+	return marginalizeMetadataRows(rows);
 }
 
 async function readResolutions(): Promise<CatalogFilterOption[]> {
@@ -171,13 +215,11 @@ async function readHdr(): Promise<CatalogFilterOption[]> {
 
 /** Reads every catalog filter value with one grouped query per source, never one query per row. */
 export async function readCatalogFilterValues(): Promise<FilterValues> {
-	const [genres, libraries, range, decades, statuses, resolutions, hdr, videoCodecs, audioCodecs, audioLanguages, subtitleLanguages] =
+	const [genres, libraries, metadataValues, resolutions, hdr, videoCodecs, audioCodecs, audioLanguages, subtitleLanguages] =
 		await Promise.all([
 			readGenres(),
 			readLibraries(),
-			readYearAndRatingRange(),
-			readDecades(),
-			readStatuses(),
+			readMetadataFilterValues(),
 			readResolutions(),
 			readHdr(),
 			streamValues(schema.mediaFileVideoStreams, schema.mediaFileVideoStreams.codecName),
@@ -189,14 +231,12 @@ export async function readCatalogFilterValues(): Promise<FilterValues> {
 	return {
 		genres,
 		libraries,
-		...range,
-		decades,
+		...metadataValues,
 		resolutions,
 		hdr,
 		videoCodecs,
 		audioCodecs,
 		audioLanguages,
 		subtitleLanguages,
-		statuses,
 	};
 }

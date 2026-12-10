@@ -5,7 +5,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { collectKeysetPages } from "@/integrations/drizzle-orm/query/keyset/keyset-pages.utils";
-import { applyFields, includesField, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { applyFields, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import type { PrimaryIdReadParams } from "@/integrations/drizzle-orm/query/primary-id.reader";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { selectManyWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
@@ -51,8 +51,15 @@ export const findPage = definePagedFind({
 
 export const findByIdForRead = defineFindByIdForRead<MediaFileWithRelation>((params) => findByPrimaryId(params));
 
-export async function findIdByFilePath(filePath: string) {
-	return await findByFilePath({ filePath, fields: parseFields({ fields: "id" }) });
+export async function findIdByFilePath(filePath: string, tx?: DatabaseTransaction): Promise<{ id: string } | undefined> {
+	const [row] = await databaseFactory
+		.getClient({ tx })
+		.select({ id: schema.mediaFiles.id })
+		.from(schema.mediaFiles)
+		.where(eq(schema.mediaFiles.filePath, filePath))
+		.limit(1);
+
+	return row;
 }
 
 /** Lightweight connectivity probe for the health endpoint. */
@@ -142,6 +149,61 @@ export async function findIdentity(id: string, tx?: DatabaseTransaction): Promis
 		.getClient({ tx })
 		.select({ id: schema.mediaFiles.id, metadataId: schema.mediaFiles.metadataId })
 		.from(schema.mediaFiles)
+		.where(eq(schema.mediaFiles.id, id))
+		.limit(1);
+
+	return row;
+}
+
+/**
+ * Identity of a media file whose library still exists, in one narrow statement.
+ * The library join is the existence probe the hydrating read performs through
+ * `loadRelations`: a file whose library is gone reads as absent, exactly as a
+ * DTO read drops it, without paying for the full row or a second query.
+ */
+export async function findIdentityWithLibrary(
+	id: string,
+	tx?: DatabaseTransaction,
+): Promise<{ id: string; metadataId: string } | undefined> {
+	const [row] = await databaseFactory
+		.getClient({ tx })
+		.select({ id: schema.mediaFiles.id, metadataId: schema.mediaFiles.metadataId })
+		.from(schema.mediaFiles)
+		.innerJoin(schema.libraries, eq(schema.mediaFiles.libraryId, schema.libraries.id))
+		.where(eq(schema.mediaFiles.id, id))
+		.limit(1);
+
+	return row;
+}
+
+export interface MediaFileDownloadSource {
+	readonly id: string;
+	readonly filePath: string;
+	readonly duration: number | null;
+	readonly fileName: string;
+	readonly size: number | null;
+	readonly sourceMtimeMs: number | null;
+}
+
+/**
+ * The flat source fields a download reads — path, duration, name, size and the
+ * stored source mtime — in one narrow statement. The library join keeps the
+ * hydrating read's contract: a file whose library is gone reads as absent, so
+ * a download against it fails as a missing source instead of transcoding it.
+ */
+export async function findDownloadSourceById(id: string, tx?: DatabaseTransaction): Promise<MediaFileDownloadSource | undefined> {
+	const [row] = await databaseFactory
+		.getClient({ tx })
+		.select({
+			id: schema.mediaFiles.id,
+			filePath: schema.mediaFiles.filePath,
+			duration: schema.mediaFiles.duration,
+			fileName: schema.mediaFiles.fileName,
+			size: schema.mediaFiles.size,
+			sourceMtimeMs: schema.mediaFiles.sourceMtimeMs,
+		})
+		.from(schema.mediaFiles)
+		.innerJoin(schema.libraries, eq(schema.mediaFiles.libraryId, schema.libraries.id))
 		.where(eq(schema.mediaFiles.id, id))
 		.limit(1);
 

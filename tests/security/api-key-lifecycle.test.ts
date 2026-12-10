@@ -5,6 +5,7 @@ import { apiKeys } from "@/integrations/drizzle-orm/schemas/api-keys.schema";
 import { users } from "@/integrations/drizzle-orm/schemas/auth.schema";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { apiKeysService } from "@/services/admin/api-keys.service";
+import { revokeUserSessions } from "@/services/auth/session-revocation.service";
 import { prepareSecuritySuite, send } from "./security.helper";
 
 /**
@@ -82,6 +83,20 @@ describe("API key lifecycle", () => {
 		const adminId = await seedUser("admin");
 		const { key } = await createKey(adminId, "full");
 		await client.update(users).set({ banned: true, banReason: "test block", banExpires: null }).where(eq(users.id, adminId));
+
+		expect(await refusalOf(await callAdminAudit(key))).toEqual(REFUSED);
+	});
+
+	test("a blocked account loses its API keys at once, even while the key's principal is cached", async () => {
+		const adminId = await seedUser("admin");
+		const { key } = await createKey(adminId, "full");
+		// This request fills the authenticate cache with the unbanned owner.
+		expect((await callAdminAudit(key)).status).toBe(200);
+
+		// The production ban path stores the ban, then revokes the account's sessions —
+		// which drops the cached API-key principal along with the session verifications.
+		await client.update(users).set({ banned: true, banReason: "test block", banExpires: null }).where(eq(users.id, adminId));
+		await revokeUserSessions([adminId]);
 
 		expect(await refusalOf(await callAdminAudit(key))).toEqual(REFUSED);
 	});

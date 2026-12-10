@@ -9,7 +9,7 @@ import { type WorkerExecutionRecord, workerSchedulesRepository } from "@/reposit
 import { errorMessage } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { isNotNullish } from "@/utils/type.utils";
-import { cancelPending, cascadeCancel, terminalizeRunning } from "./cancellation.writer";
+import { cancelPendingIds, cascadeCancel, terminalizeRunning } from "./cancellation.writer";
 import { loadParentStatuses } from "./intake.repository";
 import type { ClaimNextInput, WorkerFailureDetails, WorkerItem } from "./shared.types";
 import { applyOperationCounts, items, operations, RELEASE_CLAIM, toOperationCounts } from "./shared.utils";
@@ -123,13 +123,17 @@ async function claimRunnableItems(tx: DatabaseTransaction, input: ClaimNextInput
 	}
 	const cancelledOperations = new Set(cancelledOperationIds);
 	const claimable: Array<{ id: string; operationId: string | null }> = [];
+	// Blocked candidates cancel after the scan, in one bulk pass: blocker
+	// decisions above read the pre-scan snapshots, so deferring the writes
+	// changes no outcome, and the pass still lands before the claim UPDATE.
+	const blockedIds: string[] = [];
 
 	for (const candidate of candidates) {
 		if (claimable.length >= max) break;
 
 		const blocker = claimBlocker(candidate, parentStatuses, cancelledOperations);
 		if (blocker === "cancelled" || blocker === "parent-failed") {
-			await cancelPending(candidate.id, tx);
+			blockedIds.push(candidate.id);
 			continue;
 		}
 
@@ -143,6 +147,8 @@ async function claimRunnableItems(tx: DatabaseTransaction, input: ClaimNextInput
 		runningCount++;
 		claimable.push({ id: candidate.id, operationId: candidate.operationId });
 	}
+
+	if (blockedIds.length > 0) await cancelPendingIds(blockedIds, tx, new Date());
 
 	if (claimable.length === 0) return [];
 

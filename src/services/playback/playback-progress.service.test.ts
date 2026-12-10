@@ -365,6 +365,64 @@ describe("playback progress service: watchlist", () => {
 
 		expect(await storedWatchlist()).toEqual([]);
 	});
+
+	test("bulk watch removes every finished title from the watchlist when removal is on", async () => {
+		const fileA = await seedMovie();
+		const fileB = await seedMovie("meta-2");
+		await seedWatchlist("meta-1");
+		await seedWatchlist("meta-2");
+		await setAutoRemoveWatched(true);
+
+		const result = await createService().setWatchStateBulk({ mediaFileIds: [fileA, fileB], watched: true }, "profile-1");
+
+		expect(result).toEqual({ updated: 2 });
+		expect(await storedWatchlist()).toEqual([]);
+		const progress = await storedProgress();
+		expect(progress.find((row) => row.mediaFileId === fileA)).toMatchObject({ completed: true });
+		expect(progress.find((row) => row.mediaFileId === fileB)).toMatchObject({ completed: true });
+	});
+
+	test("bulk watch keeps a series on the watchlist while one episode is still unwatched", async () => {
+		const [episodeOne] = await seedSeries();
+		await seedWatchlist("show-1");
+		await setAutoRemoveWatched(true);
+
+		await createService().setWatchStateBulk({ mediaFileIds: [episodeOne], watched: true }, "profile-1");
+
+		expect(await storedWatchlist()).toHaveLength(1);
+		expect(await storedProgress()).toEqual([expect.objectContaining({ mediaFileId: episodeOne, completed: true })]);
+	});
+
+	test("bulk watch removes a series when its last unwatched episode finishes", async () => {
+		const [episodeOne, episodeTwo] = await seedSeries();
+		await seedProgress(episodeOne, { position: 1000, completed: true });
+		await seedWatchlist("show-1");
+		await setAutoRemoveWatched(true);
+
+		await createService().setWatchStateBulk({ mediaFileIds: [episodeTwo], watched: true }, "profile-1");
+
+		expect(await storedWatchlist()).toEqual([]);
+	});
+
+	test("bulk watch keeps the watchlist when the profile has not asked for removal", async () => {
+		const fileId = await seedMovie();
+		await seedWatchlist("meta-1");
+
+		await createService().setWatchStateBulk({ mediaFileIds: [fileId], watched: true }, "profile-1");
+
+		expect(await storedWatchlist()).toHaveLength(1);
+	});
+
+	test("bulk watch of an already completed file does not remove its title from the watchlist", async () => {
+		const fileId = await seedMovie();
+		await seedProgress(fileId, { position: 1000, completed: true });
+		await seedWatchlist("meta-1");
+		await setAutoRemoveWatched(true);
+
+		await createService().setWatchStateBulk({ mediaFileIds: [fileId], watched: true }, "profile-1");
+
+		expect(await storedWatchlist()).toHaveLength(1);
+	});
 });
 
 describe("playback progress service: reads and language preferences", () => {

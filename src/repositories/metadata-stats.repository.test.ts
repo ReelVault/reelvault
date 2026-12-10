@@ -148,6 +148,37 @@ describe("catalog metadata statistics writer paths", () => {
 		expect(await findMetadataStatsDrift()).toMatchObject({ count: 0 });
 	});
 
+	test("leaves the translation counter unchanged when a season sync flags an already flagged title", async () => {
+		await seedBothRows();
+		await rebuildMetadataStats();
+
+		await metadataRepository.flagMissingTranslation("meta-show");
+		await metadataRepository.flagMissingTranslation("meta-show");
+
+		expect(await getCatalogMetadataStats()).toEqual(EXPECTED_SEED_SUMMARY);
+		expect(await findMetadataStatsDrift()).toMatchObject({ count: 0 });
+	});
+
+	test("leaves every counter unchanged when a season sync flags a missing title", async () => {
+		await seedBothRows();
+		await rebuildMetadataStats();
+
+		await metadataRepository.flagMissingTranslation("meta-missing");
+
+		expect(await getCatalogMetadataStats()).toEqual(EXPECTED_SEED_SUMMARY);
+		expect(await findMetadataStatsDrift()).toMatchObject({ count: 0 });
+	});
+
+	test("leaves every counter unchanged when an edit targets a missing title", async () => {
+		await seedBothRows();
+		await rebuildMetadataStats();
+
+		await metadataRepository.updateAndRead("meta-missing", { overview: "Ghost", matchScore: 0.1 });
+
+		expect(await getCatalogMetadataStats()).toEqual(EXPECTED_SEED_SUMMARY);
+		expect(await findMetadataStatsDrift()).toMatchObject({ count: 0 });
+	});
+
 	test("clears low confidence when a provider rematch raises the score", async () => {
 		await seedBothRows();
 		await rebuildMetadataStats();

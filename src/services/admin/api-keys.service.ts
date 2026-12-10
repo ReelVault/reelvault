@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { ApiKey, ApiKeyCreated, ApiKeyScope, CreateApiKeyRequest, UpdateApiKeyRequest } from "@reelvault/sdk/common";
+import type { ApiKey, ApiKeyCreated, ApiKeyScope, CreateApiKeyRequest, UpdateApiKeyRequest, User } from "@reelvault/sdk/common";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { type ApiKeyChanges, type ApiKeyRow, apiKeysRepository } from "@/repositories/api-keys.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
@@ -30,12 +30,8 @@ export interface AuthenticatedApiKey {
 	id: string;
 	scope: ApiKeyScope;
 	expiresAt: Date | null;
-	user: {
-		id: string;
-		name: string;
-		email: string;
-		role: string;
-	};
+	/** The full owner record, joined with the key so the resolver needs no second read. */
+	user: User;
 }
 
 function hashKey(rawKey: string): string {
@@ -229,6 +225,15 @@ class ApiKeysService {
 		return removedIds.length;
 	}
 
+	/**
+	 * Drops every cached principal. Account security writes (ban, role, session
+	 * policy, deletion) call this through session revocation, so a cached
+	 * principal never outlives the change that should end it.
+	 */
+	invalidateAuthenticateCache(): void {
+		authenticateCache.clear();
+	}
+
 	/** Resolves the owner of a presented key, or undefined when unknown or expired. */
 	async authenticate(rawKey: string): Promise<AuthenticatedApiKey | undefined> {
 		// One hash serves both the cache key and the stored-hash lookup.
@@ -247,7 +252,22 @@ class ApiKeysService {
 			id: row.id,
 			scope: toScope(row.scope),
 			expiresAt: row.expiresAt,
-			user: { id: row.userId, name: row.userName, email: row.userEmail, role: row.userRole },
+			user: {
+				id: row.userId,
+				createdAt: row.userCreatedAt,
+				updatedAt: row.userUpdatedAt,
+				name: row.userName,
+				email: row.userEmail,
+				emailVerified: row.userEmailVerified,
+				image: row.userImage,
+				role: row.userRole,
+				banned: row.userBanned,
+				banReason: row.userBanReason,
+				banExpires: row.userBanExpires,
+				twoFactorEnabled: row.userTwoFactorEnabled,
+				sessionLifetimeSeconds: row.userSessionLifetimeSeconds,
+				sessionIdleSeconds: row.userSessionIdleSeconds,
+			},
 		};
 		authenticateCache.set(keyHash, authenticated);
 

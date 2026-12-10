@@ -226,7 +226,6 @@ const overrides = {
 			tx,
 			context: { metadataId },
 			insertEntities: async (items) => await upsertNamedEntities(collections.table, items, tx),
-			selectEntities: async (names) => await collections.findByColumnIn(collections.table.name, names, { tx }),
 			persistAssociations: async (associations) => {
 				const uniqueEntityIds = unique(associations, ({ entityId }) => entityId);
 				const nextSortOrders = await nextManualSortOrders(uniqueEntityIds, tx);

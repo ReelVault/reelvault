@@ -1,4 +1,4 @@
-import { index, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { libraries } from "./libraries.schema";
 
@@ -14,8 +14,7 @@ export const scanBlockedPaths = sqliteTable(
 		path: text("path").notNull(),
 		...timestampColumns,
 	},
-	(table) => [
-		primaryKey({ columns: [table.libraryId, table.path] }),
-		index("scan_blocked_paths_library_path_idx").on(table.libraryId, table.path),
-	],
+	// The composite primary key already indexes (library_id, path) for the
+	// per-library list and its path ordering; a second index duplicated it.
+	(table) => [primaryKey({ columns: [table.libraryId, table.path] })],
 );

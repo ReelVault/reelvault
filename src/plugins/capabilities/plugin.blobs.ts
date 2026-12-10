@@ -4,7 +4,13 @@ import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { contentByteSize, createDirectoryOnce, writeFileWithRollback } from "@/plugins/shared/plugin.file-record.utils";
 import { type DatabaseTransaction, type PluginBlobRow, pluginBlobData } from "@/services/plugins/plugin-data.service";
-import { assertPluginStorageQuota, withPluginStorageQuota } from "@/services/plugins/plugin-storage-quota.service";
+import {
+	assertPluginStorageQuota,
+	invalidatePluginStorageBytes,
+	type PluginStorageByteEntry,
+	updatePluginStorageBytes,
+	withPluginStorageQuota,
+} from "@/services/plugins/plugin-storage-quota.service";
 import { KeyedMutex } from "@/utils/concurrency.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { deleteFile } from "@/utils/file.utils";
@@ -35,7 +41,7 @@ class PluginBlobsService {
 		assertPluginBlobWrite(content, options);
 
 		return await this.operationQueue.runExclusive(pluginId, async () => {
-			return await withPluginStorageQuota(pluginId, maxBytes, async () => {
+			return await withPluginStorageQuota(pluginId, async () => {
 				await this.removeExpiredForPluginKey(pluginId, key);
 				const size = contentByteSize(content);
 
@@ -45,12 +51,13 @@ class PluginBlobsService {
 				await this.ensureStorageDirectory();
 
 				let current: PluginBlobRow | undefined;
+				let quotaChecked: PluginStorageByteEntry | undefined;
 				// The file is copied before the transaction, so the database write lock is not held for the copy.
 				// A rejected row (quota) removes the file again through writeFileWithRollback.
 				await writeFileWithRollback(this.storagePath(storageKey), content, () =>
 					pluginBlobData.transaction(async (tx) => {
 						current = await pluginBlobData.findEntry(pluginId, key, tx);
-						await this.assertWithinPluginQuota(pluginId, size, current, tx, maxBytes);
+						quotaChecked = await this.assertWithinPluginQuota(pluginId, size, current, tx, maxBytes);
 						await pluginBlobData.set(
 							{
 								pluginId,
@@ -66,6 +73,22 @@ class PluginBlobsService {
 						);
 					}),
 				);
+
+				// The transaction committed (a rejected write never reaches here, so the
+				// cached total is untouched by rollbacks): replace it with the written
+				// total, or drop it for an unchecked write.
+				if (quotaChecked === undefined) {
+					invalidatePluginStorageBytes(pluginId);
+				} else {
+					let blobEarliestExpiryMs = expiresAt.getTime();
+					if (quotaChecked.blobEarliestExpiryMs !== null) {
+						blobEarliestExpiryMs = Math.min(blobEarliestExpiryMs, quotaChecked.blobEarliestExpiryMs);
+					}
+					updatePluginStorageBytes(pluginId, quotaChecked, {
+						totalBytes: quotaChecked.totalBytes - (current?.size ?? 0) + size,
+						blobEarliestExpiryMs,
+					});
+				}
 
 				if (current) await deleteFile(this.storagePath(current.storageKey));
 
@@ -90,6 +113,7 @@ class PluginBlobsService {
 			const content = file(this.storagePath(entry.storageKey));
 			if (!(await content.exists())) {
 				await pluginBlobData.delete(pluginId, key);
+				invalidatePluginStorageBytes(pluginId);
 
 				return undefined;
 			}
@@ -126,6 +150,7 @@ class PluginBlobsService {
 
 				afterKey = keys.at(-1);
 			}
+			invalidatePluginStorageBytes(pluginId);
 		});
 	}
 
@@ -160,7 +185,7 @@ class PluginBlobsService {
 		replacing: PluginBlobRow | undefined,
 		tx: DatabaseTransaction,
 		maxBytes: number | undefined,
-	): Promise<void> {
+	): Promise<PluginStorageByteEntry | undefined> {
 		const totalSize = (await pluginBlobData.sumSizeByPlugin(pluginId, tx)) - (replacing?.size ?? 0) + newEntrySize;
 		if (totalSize > serverConfig.plugins.blobs.maxStorageBytes) {
 			throw new DomainError("validation", `Plugin blob storage must not exceed ${serverConfig.plugins.blobs.maxStorageBytes} bytes`, {
@@ -168,9 +193,9 @@ class PluginBlobsService {
 				params: { maxBytes: serverConfig.plugins.blobs.maxStorageBytes },
 			});
 		}
-		if (maxBytes === undefined) return;
+		if (maxBytes === undefined) return undefined;
 
-		await assertPluginStorageQuota({
+		return await assertPluginStorageQuota({
 			pluginId,
 			maxBytes,
 			additionalBytes: newEntrySize,
@@ -188,6 +213,8 @@ class PluginBlobsService {
 		// awaits: sequential — rows are deleted before their files, so no row points at a removed file
 		await pluginBlobData.delete(entry.pluginId, entry.key);
 		await deleteFile(this.storagePath(entry.storageKey));
+		// The row is gone: the cached byte total (if any) still counts it.
+		invalidatePluginStorageBytes(entry.pluginId);
 	}
 
 	private toMetadata(entry: PluginBlobRow): PluginBlobMetadata {

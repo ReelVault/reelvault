@@ -177,7 +177,12 @@ describe("1.4.0 ratingValue migration", () => {
 		cpSync(MIGRATIONS_DIR, previous, { recursive: true });
 		const release = readdirSync(previous).find((entry) => entry.endsWith("_1.4.0_release"));
 		if (!release) throw new Error("1.4.0_release migration folder not found");
-		rmSync(join(previous, release), { recursive: true });
+		// A pre-1.4.0 database has none of the later release folders either:
+		// applying 1.5.0/1.6.0 before 1.4.0 would run their statements against
+		// objects 1.4.0 creates. The timestamp prefixes sort chronologically.
+		for (const entry of readdirSync(previous)) {
+			if (entry.endsWith("_release") && entry >= release) rmSync(join(previous, entry), { recursive: true });
+		}
 
 		const factory = new DatabaseFactory(join(root, "upgrade.sqlite"));
 		try {

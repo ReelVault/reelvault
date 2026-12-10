@@ -143,6 +143,36 @@ const overrides = {
 		});
 	},
 
+	/**
+	 * Episode identity by its show, season and episode numbers — one joined
+	 * statement replacing the season read plus the hydrated episode read when
+	 * only the episode id is consumed.
+	 */
+	async findIdByMetadataSeasonAndNumber(
+		metadataId: string,
+		seasonNumber: number,
+		episodeNumber: number,
+		episodeType?: "regular" | "special",
+		tx?: DatabaseTransaction,
+	): Promise<{ id: string } | undefined> {
+		const [row] = await databaseFactory
+			.getClient({ tx })
+			.select({ id: episodes.table.id })
+			.from(episodes.table)
+			.innerJoin(schema.seasons, eq(schema.seasons.id, episodes.table.seasonId))
+			.where(
+				and(
+					eq(schema.seasons.metadataId, metadataId),
+					eq(schema.seasons.seasonNumber, seasonNumber),
+					eq(episodes.table.episodeNumber, episodeNumber),
+					isNotNullish(episodeType) ? eq(episodes.table.episodeType, episodeType) : undefined,
+				),
+			)
+			.limit(1);
+
+		return row;
+	},
+
 	/** Episodes of all seasons of a show projected for the metadata details view. */
 	async findByMetadataIdProjected(metadataId: string) {
 		return await preparedEpisodesProjectedByMetadata(databaseFactory.getClient()).execute({ metadataId });

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawn } from "bun";
 import { eq } from "drizzle-orm";
@@ -143,6 +143,23 @@ async function seedSeason(): Promise<void> {
 			isDefault: true,
 		},
 	]);
+}
+
+/** A third playable episode of season-1, after the file-less ep-2. */
+async function seedExtraSeasonEpisode(): Promise<void> {
+	const client = db.client();
+	await client.insert(schema.episodes).values({ id: "ep-4", stableKey: "show-1-s1e3", seasonId: "season-1", episodeNumber: 3 });
+	await client.insert(schema.mediaFiles).values({
+		id: "ep-file-4",
+		libraryId: "lib-1",
+		metadataId: "show-1",
+		episodeId: "ep-4",
+		fileName: "e4.mkv",
+		filePath: "/tv/e4.mkv",
+		size: 600,
+		duration: 1_500,
+		isDefault: true,
+	});
 }
 
 /** The second episode row of the same physical file as `ep-file-1`: a range import owns both. */
@@ -323,6 +340,14 @@ describe("DownloadsService.prepare", () => {
 		const view = await downloadsService.prepare("profile-1", "file-1");
 
 		expect(view.status).toBe("pending");
+		expect(await workerService.findActiveItem(downloadsProcessWorker.id, view.id)).toBeUndefined();
+	});
+
+	test("queues a pending row without a worker item when the caller defers promotion", async () => {
+		const view = await downloadsService.prepare("profile-1", "file-1", undefined, undefined, { promote: false });
+
+		expect(view).toMatchObject({ mediaFileId: "file-1", status: "pending" });
+		expect(await downloadsRepository.findById(view.id)).toMatchObject({ mediaFileId: "file-1", quality: "720p-mobile", status: "pending" });
 		expect(await workerService.findActiveItem(downloadsProcessWorker.id, view.id)).toBeUndefined();
 	});
 
@@ -757,6 +782,21 @@ describe("DownloadsService shared artifact freshness", () => {
 		});
 		const file = await downloadsService.resolveFileForProfile(second.id, "profile-2");
 		expect(await file.blob.text()).toBe("fresh-video-bytes");
+	});
+
+	test("transcodes from the replaced source instead of reusing the shared artifact when only the stored mtime changed and the file itself cannot be stat'ed", async () => {
+		const sourcePath = await seedRealSourceFile();
+		const first = await downloadsService.prepare("profile-1", "file-1");
+		fakeFfmpeg(0, (outputPath) => writeFileSync(outputPath, SHARED_BYTES));
+		await downloadsService.process(first.id);
+		// The file is gone, so only the stored row can prove the source changed: same size, new mtime.
+		rmSync(sourcePath);
+		await recordSourceFile(sourcePath, 1_000, REPLACED_MTIME_MS);
+
+		const second = await downloadsService.prepare("profile-2", "file-1");
+
+		expect(second.status).toBe("pending");
+		expect(await downloadsRepository.findById(second.id)).toMatchObject({ status: "pending", sizeBytes: 1_000 });
 	});
 
 	test("keeps the stale shared artifact while another completed download still serves it", async () => {
@@ -1415,6 +1455,51 @@ describe("DownloadsService.queueSeason", () => {
 			]),
 		);
 		expect((await downloadsRepository.findByProfile("profile-1")).map((row) => row.mediaFileId)).toEqual(["ep-file-1"]);
+	});
+
+	test("starts only the oldest queued episode in the single running slot after the season queue", async () => {
+		await seedExtraSeasonEpisode();
+		systemSettingsStore.setRuntimeValue("downloads.maxConcurrentPerProfile", 1);
+
+		const { results } = await downloadsService.queueSeason("profile-1", { seasonId: "season-1" }, allowAccess);
+
+		expect(results).toEqual(
+			expect.arrayContaining([
+				{ id: "ep-1", ok: true },
+				{ id: "ep-4", ok: true },
+			]),
+		);
+		const rows = await downloadsRepository.findByProfile("profile-1");
+		expect(rows.map((row) => row.mediaFileId).toSorted()).toEqual(["ep-file-1", "ep-file-4"]);
+		expect(rows.every((row) => row.status === "pending")).toBe(true);
+		const [oldest] = await downloadsRepository.findPendingByProfile("profile-1", 1);
+		const started: string[] = [];
+		for (const row of rows) {
+			if (await workerService.findActiveItem(downloadsProcessWorker.id, row.id)) started.push(row.id);
+		}
+		expect(started).toHaveLength(1);
+		expect(started[0]).toBe(oldest?.id);
+	});
+
+	test("starts an episode queued before a later episode is refused access", async () => {
+		await seedExtraSeasonEpisode();
+		const denyEpisode = (mediaFileId: string) =>
+			mediaFileId === "ep-file-4"
+				? Promise.reject(new DomainError("forbidden", "No access to this file", { code: "stream.forbidden" }))
+				: Promise.resolve();
+
+		const { results } = await downloadsService.queueSeason("profile-1", { seasonId: "season-1" }, denyEpisode);
+
+		expect(results).toEqual(
+			expect.arrayContaining([
+				{ id: "ep-1", ok: true },
+				{ id: "ep-4", ok: false, code: "stream.forbidden" },
+			]),
+		);
+		const rows = await downloadsRepository.findByProfile("profile-1");
+		expect(rows.map((row) => row.mediaFileId)).toEqual(["ep-file-1"]);
+		expect(rows[0]).toMatchObject({ status: "pending" });
+		expect(await workerService.findActiveItem(downloadsProcessWorker.id, rows[0]?.id ?? "")).toMatchObject({ id: expect.any(String) });
 	});
 
 	test("reports an episode whose file the profile may not stream by its code and queues nothing for it", async () => {

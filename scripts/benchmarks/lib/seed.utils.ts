@@ -44,6 +44,8 @@ export interface CatalogSeedOptions {
 	};
 	/** worker_jobs backlog (25% running, rest pending) for the claim queries. */
 	workerJobs?: number;
+	/** First N movie rows also get four embedded text tracks each — the shape the subtitle pre-extraction scan walks. */
+	embeddedSubtitleFiles?: number;
 	/** TV rows: series with seasons × episodesPerSeason episodes, each with a media file. */
 	series?: {
 		shows: number;
@@ -83,6 +85,8 @@ export function seedCatalog(db: Database, options: CatalogSeedOptions): number {
 	if (options.technicalFilters) seedTechnicalFilters(db, options, now);
 
 	if (options.workerJobs !== undefined) seedWorkerJobs(db, options.workerJobs, now);
+
+	if (options.embeddedSubtitleFiles) seedEmbeddedSubtitles(db, Math.min(options.embeddedSubtitleFiles, options.rows), now);
 
 	if (options.series) seedSeries(db, { series: options.series, matchScore: options.matchScore ?? false, now });
 
@@ -255,6 +259,20 @@ function seedTechnicalStreams(db: Database, options: CatalogSeedOptions, now: nu
 		if (i % 2 === 0) {
 			const createdAt = options.staggeredTimestamps ? now + i : now;
 			insertSubtitle.run(`sub-${i}`, fileId, language, `Subtitle ${i}`, `/subs/${i}.srt`, createdAt, createdAt);
+		}
+	}
+}
+
+/** Four embedded text tracks on each of the first `fileCount` movie files, sharing one media file per group. */
+function seedEmbeddedSubtitles(db: Database, fileCount: number, now: number): void {
+	const insertSubtitle = db.prepare(
+		"INSERT INTO subtitles (id, media_file_id, language, label, format, type, stream_index, created_at, updated_at) VALUES (?, ?, 'eng', ?, 'subrip', 'embedded', ?, ?, ?)",
+	);
+
+	for (let i = 0; i < fileCount; i++) {
+		const fileId = `mf-meta-${String(i).padStart(7, "0")}`;
+		for (let track = 0; track < 4; track++) {
+			insertSubtitle.run(`embedded-sub-${i}-${track}`, fileId, `Embedded ${track}`, track + 2, now, now);
 		}
 	}
 }

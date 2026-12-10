@@ -3,7 +3,6 @@ import { env } from "@/config/env.config";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { getOrSetSession } from "@/integrations/better-auth/better-auth.session-cache";
 import { type ProfileRow, profilesRepository } from "@/repositories/profiles.repository";
-import { usersRepository } from "@/repositories/users.repository";
 import { apiKeysService } from "@/services/admin/api-keys.service";
 import { isSessionWithinPolicy } from "@/services/auth/session-policy.service";
 import { profileSessionLockService } from "@/services/users/profile-session-lock.service";
@@ -165,13 +164,14 @@ export const sessionResolver = {
 			throw new DomainError("forbidden", "This API key is read-only", { code: "api_key.read_only" });
 		}
 
-		const [profile, user] = await Promise.all([
-			resolveCurrentProfile(request, selectedProfileId, unlockValue, principal.user.id),
-			// Full owner record — guards and audit consumers read role/ban state. A blocked owner
-			// loses the key at once, the same way a blocked account loses its sessions.
-			usersRepository.findById(principal.user.id),
-		]);
-		if (!user || isBlockedAccount(user, new Date())) return sessionResolver.anonymous();
+		// The cached principal carries the full owner record — guards and audit consumers read
+		// role/ban state from it. Account security writes drop that cache (see revokeUserSessions),
+		// so a blocked owner still loses the key at once, the same way a blocked account loses
+		// its sessions.
+		const user = principal.user;
+		if (isBlockedAccount(user, new Date())) return sessionResolver.anonymous();
+
+		const profile = await resolveCurrentProfile(request, selectedProfileId, unlockValue, user.id);
 
 		return { user, session: null, profile, apiKey: { id: principal.id, scope: principal.scope } };
 	},

@@ -70,6 +70,49 @@ test("stores one genre per unique trimmed name, skips blank names, and links the
 	expect(links).toEqual([{ genreId: genre.id }]);
 });
 
+test("reuses the existing genre row on a name conflict and links each provider row to its named genre", async () => {
+	const metadataId = await insertTitle();
+	// A row written before the conflict, carrying a stable key the sync's computed key differs from.
+	await factory.getClient().insert(schema.genres).values({ id: "genre-existing", stableKey: "stale-stable-key", name: "Action" });
+
+	await genreRepository.process({
+		metadataId,
+		providerName: "tmdb",
+		items: [
+			{ id: "g-action", name: "Action" },
+			{ id: "g-action-again", name: "  Action " },
+			{ id: "g-drama", name: "Drama" },
+		],
+	});
+
+	const client = factory.getClient();
+	const [existing] = await client
+		.select({ id: schema.genres.id, name: schema.genres.name, stableKey: schema.genres.stableKey })
+		.from(schema.genres)
+		.where(eq(schema.genres.name, "Action"));
+	expect(existing).toEqual({ id: "genre-existing", name: "Action", stableKey: "stale-stable-key" });
+
+	const [drama] = await client.select({ id: schema.genres.id }).from(schema.genres).where(eq(schema.genres.name, "Drama"));
+	if (!drama) throw new Error("Expected the drama upsert to write a row");
+
+	const titleLinks = await client
+		.select({ genreId: schema.metadataGenres.genreId })
+		.from(schema.metadataGenres)
+		.where(eq(schema.metadataGenres.metadataId, metadataId));
+	expect(titleLinks.map(({ genreId }) => genreId).toSorted()).toEqual(["genre-existing", drama.id].toSorted());
+
+	const providerLinks = await client
+		.select({ name: schema.genres.name, externalId: schema.providers.externalId })
+		.from(schema.genreProviders)
+		.innerJoin(schema.providers, eq(schema.providers.id, schema.genreProviders.providerId))
+		.innerJoin(schema.genres, eq(schema.genres.id, schema.genreProviders.genreId));
+	expect(providerLinks.map(({ name, externalId }) => `${name}|${externalId}`).toSorted()).toEqual([
+		"Action|g-action",
+		"Action|g-action-again",
+		"Drama|g-drama",
+	]);
+});
+
 test("links every provider row that resolves to the same genre", async () => {
 	const metadataId = await insertTitle();
 

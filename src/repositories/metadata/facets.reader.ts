@@ -15,6 +15,7 @@ import {
 } from "@/repositories/metadata-filters.utils";
 import { coerceBoolean } from "@/utils/type.utils";
 import { applyGenreMode } from "./queries.reader";
+import { metadataReleaseYear } from "./release-year.utils";
 
 /** Facets the metadata catalog can count. The first six are the defaults of `GET /v1/metadata/facets`. */
 export const METADATA_FACET_NAMES = [
@@ -74,11 +75,18 @@ function toFacetResult(rows: readonly FacetRow[]): FacetResult {
 	return result;
 }
 
-function whereForFacet(filters: MetadataRepositoryFilters, name: MetadataFacetName, streamJoin = false): SQL | undefined {
+/** The filters a facet counts over: every filter except its own selection. */
+function remainingFilters(filters: MetadataRepositoryFilters, name: MetadataFacetName): MetadataRepositoryFilters {
 	const remaining: MetadataRepositoryFilters = { ...filters };
 	for (const key of FACET_OWN_FILTERS[name]) {
 		Reflect.deleteProperty(remaining, key);
 	}
+
+	return remaining;
+}
+
+function whereForFacet(filters: MetadataRepositoryFilters, name: MetadataFacetName, streamJoin = false): SQL | undefined {
+	const remaining = remainingFilters(filters, name);
 	// A stream facet reaches metadata through media_files, so "has a file" is
 	// already guaranteed by the join. Dropping the denormalized presence flag
 	// lets the query start from the stream index instead of walking metadata.
@@ -91,10 +99,6 @@ function whereForFacet(filters: MetadataRepositoryFilters, name: MetadataFacetNa
 	const ratingWhere = remaining.contentRatingPolicy ? buildContentRatingPolicyFilter(remaining.contentRatingPolicy) : undefined;
 	return combineFilters([publicWhere, ratingWhere]);
 }
-
-// Same ISO-year probe the global filter options use, so decade/year buckets agree with them.
-const releaseYear = sql`case when ${schema.metadata.releaseDate} glob '[0-9][0-9][0-9][0-9]-*' then cast(substr(${schema.metadata.releaseDate}, 1, 4) as integer) end`;
-const decadeOfRelease = sql`${releaseYear} / 10 * 10`;
 
 /** Distinct-title buckets reached through a junction from a named target table. */
 async function relationFacet({
@@ -146,17 +150,6 @@ async function libraryFacet(where: SQL | undefined): Promise<FacetResult> {
 	});
 }
 
-async function expressionFacet(expression: SQL, where: SQL | undefined): Promise<FacetResult> {
-	const rows = await databaseFactory
-		.getClient()
-		.select({ value: sql<string>`${expression}`, count: sql<number>`count(*)`.mapWith(Number) })
-		.from(schema.metadata)
-		.where(and(where, sql`${expression} is not null`))
-		.groupBy(expression);
-
-	return toFacetResult(rows);
-}
-
 type StreamTable = SQLiteTable & { mediaFileId: SQLiteColumn };
 
 /**
@@ -197,72 +190,173 @@ async function streamFacet(
 	return toFacetResult(rows);
 }
 
-async function typeFacet(where: SQL | undefined): Promise<FacetResult> {
-	const rows = await databaseFactory
-		.getClient()
-		.select({ value: schema.metadata.type, count: sql<number>`count(*)`.mapWith(Number) })
-		.from(schema.metadata)
-		.where(where)
-		.groupBy(schema.metadata.type);
+type MetadataOnlyFacetName = Exclude<MetadataFacetName, "genre" | "library" | "resolution" | "subtitleLanguage" | "audioLanguage">;
 
-	return toFacetResult(rows);
+const METADATA_ONLY_FACETS: ReadonlySet<string> = new Set(["decade", "year", "watched", "rating", "hasPoster", "type", "status"]);
+
+function isMetadataOnlyFacet(name: MetadataFacetName): name is MetadataOnlyFacetName {
+	return METADATA_ONLY_FACETS.has(name);
 }
 
-async function statusFacet(where: SQL | undefined): Promise<FacetResult> {
-	const rows = await databaseFactory
-		.getClient()
-		.select({ value: schema.metadata.status, count: sql<number>`count(*)`.mapWith(Number) })
-		.from(schema.metadata)
-		.where(and(where, sql`${schema.metadata.status} is not null`, sql`${schema.metadata.status} <> ''`))
-		.groupBy(schema.metadata.status);
+/** Recursively sorts plain-object keys so equal filter sets get the same signature. */
+function signatureValue(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map((item) => signatureValue(item));
+	if (value instanceof Date) return `date:${value.toISOString()}`;
+	if (value instanceof Set) return [...value].map((item) => String(item)).toSorted();
+	if (value !== null && typeof value === "object") {
+		return Object.fromEntries(
+			Object.entries(value)
+				.filter(([, item]) => item !== undefined)
+				.toSorted(([left], [right]) => left.localeCompare(right))
+				.map(([key, item]) => [key, signatureValue(item)]),
+		);
+	}
 
-	return toFacetResult(rows);
+	return value;
 }
 
-/** One row of conditional sums over the filtered titles, one bucket per condition. */
-async function conditionalFacet(where: SQL | undefined, conditions: Record<string, SQL>): Promise<FacetResult> {
-	const selection = Object.fromEntries(
-		Object.entries(conditions).map(([value, condition]) => [
-			value,
-			sql<number>`coalesce(sum(case when ${condition} then 1 else 0 end), 0)`.mapWith(Number),
-		]),
-	);
-	const [row] = await databaseFactory.getClient().select(selection).from(schema.metadata).where(where);
-
-	return toFacetResult(Object.keys(conditions).map((value) => ({ value, count: row?.[value] ?? 0 })));
+function filterSignature(remaining: MetadataRepositoryFilters): string {
+	return JSON.stringify(signatureValue(remaining));
 }
 
-async function hasPosterFacet(where: SQL | undefined): Promise<FacetResult> {
-	return await conditionalFacet(where, {
-		true: sql`${schema.metadata.hasPoster}`,
-		false: sql`not ${schema.metadata.hasPoster}`,
-	});
-}
-
-/** Watched counts are conditional probes over the filtered titles, never over other profiles. */
-async function watchedFacet(where: SQL | undefined, profileId: string): Promise<FacetResult> {
+/** Watched condition probes for one profile; undefined for no profile or an unbuildable probe. */
+function watchedConditions(profileId: string | undefined): Record<string, SQL> | undefined {
+	if (!profileId) return undefined;
 	const watched = buildWatchedStatusFilter({ profileId, status: "watched" });
 	const inProgress = buildWatchedStatusFilter({ profileId, status: "in_progress" });
 	const unwatched = buildWatchedStatusFilter({ profileId, status: "unwatched" });
-	if (!(watched && inProgress && unwatched)) return {};
+	if (!(watched && inProgress && unwatched)) return undefined;
 
-	return await conditionalFacet(where, { watched, in_progress: inProgress, unwatched });
+	return { watched, in_progress: inProgress, unwatched };
 }
 
-/** Rating buckets are the viewer's own likes/dislikes, counted over the filtered titles. */
-async function ratingFacet(where: SQL | undefined, profileId: string): Promise<FacetResult> {
+/** The viewer's own rating probes; undefined for no profile or an unbuildable probe. */
+function ratingConditions(profileId: string | undefined): Record<string, SQL> | undefined {
+	if (!profileId) return undefined;
 	const liked = buildUserRatingFilter({ profileId, status: "liked" });
 	const disliked = buildUserRatingFilter({ profileId, status: "disliked" });
 	const unrated = buildUserRatingFilter({ profileId, status: "unrated" });
-	if (!(liked && disliked && unrated)) return {};
+	if (!(liked && disliked && unrated)) return undefined;
 
-	return await conditionalFacet(where, { liked, disliked, unrated });
+	return { liked, disliked, unrated };
 }
 
-async function readFacet(
-	name: MetadataFacetName,
-	filters: MetadataRepositoryFilters,
+/** One conditional-sum column, or a literal zero when its facet is not in this pass. */
+function conditionalSum(condition: SQL | undefined): SQL<number> {
+	if (condition === undefined) return sql<number>`0`.mapWith(Number);
+
+	return sql<number>`coalesce(sum(case when ${condition} then 1 else 0 end), 0)`.mapWith(Number);
+}
+
+function addCount(counts: Map<string, number>, value: string | number | null, count: number): void {
+	if (value === null || String(value).length === 0) return;
+	const key = String(value);
+	counts.set(key, (counts.get(key) ?? 0) + count);
+}
+
+function countedRows(counts: Map<string, number>): FacetRow[] {
+	return [...counts].map(([value, count]) => ({ value, count }));
+}
+
+interface MetadataFacetGroupRow {
+	year: number | null;
+	type: string;
+	status: string | null;
+	hasPoster: boolean;
+	count: number;
+	watched: number;
+	inProgress: number;
+	unwatched: number;
+	liked: number;
+	disliked: number;
+	unrated: number;
+}
+
+/** Marginalizes the grouped rows into one count map per dimension plus the conditional bucket sums. */
+function marginalizeFacetRows(rows: readonly MetadataFacetGroupRow[]) {
+	const yearCounts = new Map<string, number>();
+	const decadeCounts = new Map<string, number>();
+	const typeCounts = new Map<string, number>();
+	const statusCounts = new Map<string, number>();
+	const posterCounts = new Map<string, number>();
+	const watchedCounts: Record<string, number> = { watched: 0, in_progress: 0, unwatched: 0 };
+	const ratingCounts: Record<string, number> = { liked: 0, disliked: 0, unrated: 0 };
+	for (const row of rows) {
+		addCount(yearCounts, row.year, row.count);
+		if (row.year !== null) addCount(decadeCounts, Math.trunc(row.year / 10) * 10, row.count);
+		addCount(typeCounts, row.type, row.count);
+		addCount(statusCounts, row.status, row.count);
+		addCount(posterCounts, coerceBoolean(row.hasPoster) ? "true" : "false", row.count);
+		watchedCounts.watched = (watchedCounts.watched ?? 0) + row.watched;
+		watchedCounts.in_progress = (watchedCounts.in_progress ?? 0) + row.inProgress;
+		watchedCounts.unwatched = (watchedCounts.unwatched ?? 0) + row.unwatched;
+		ratingCounts.liked = (ratingCounts.liked ?? 0) + row.liked;
+		ratingCounts.disliked = (ratingCounts.disliked ?? 0) + row.disliked;
+		ratingCounts.unrated = (ratingCounts.unrated ?? 0) + row.unrated;
+	}
+
+	return { yearCounts, decadeCounts, typeCounts, statusCounts, posterCounts, watchedCounts, ratingCounts };
+}
+
+/**
+ * One grouped pass for every metadata-only facet sharing a filter set: rows are
+ * grouped by year, type, status and poster flag with conditional sums for the
+ * watched and rating buckets, then marginalized in memory. `count(*)` per title
+ * row is additive across groups, so the marginalized buckets are exactly the
+ * per-facet grouped counts. Decade is the year bucket truncated to ten, which
+ * is the same integer division the SQL expression performs.
+ */
+async function fusedMetadataFacets(
+	facets: readonly MetadataOnlyFacetName[],
+	where: SQL | undefined,
 	viewerProfileId: string | undefined,
+): Promise<Partial<Record<MetadataOnlyFacetName, FacetResult>>> {
+	const watched = watchedConditions(viewerProfileId);
+	const rating = ratingConditions(viewerProfileId);
+	const rows = (await databaseFactory
+		.getClient()
+		.select({
+			year: sql<number | null>`${metadataReleaseYear}`.mapWith(Number),
+			type: schema.metadata.type,
+			status: schema.metadata.status,
+			hasPoster: schema.metadata.hasPoster,
+			count: sql<number>`count(*)`.mapWith(Number),
+			watched: conditionalSum(watched?.watched),
+			inProgress: conditionalSum(watched?.in_progress),
+			unwatched: conditionalSum(watched?.unwatched),
+			liked: conditionalSum(rating?.liked),
+			disliked: conditionalSum(rating?.disliked),
+			unrated: conditionalSum(rating?.unrated),
+		})
+		.from(schema.metadata)
+		.where(where)
+		.groupBy(metadataReleaseYear, schema.metadata.type, schema.metadata.status, schema.metadata.hasPoster)) as MetadataFacetGroupRow[];
+
+	const { yearCounts, decadeCounts, typeCounts, statusCounts, posterCounts, watchedCounts, ratingCounts } = marginalizeFacetRows(rows);
+	const wanted = new Set<string>(facets);
+
+	const results: Partial<Record<MetadataOnlyFacetName, FacetResult>> = {};
+	if (wanted.has("decade")) results.decade = toFacetResult(countedRows(decadeCounts));
+	if (wanted.has("year")) results.year = toFacetResult(countedRows(yearCounts));
+	if (wanted.has("watched")) {
+		if (watched) results.watched = toFacetResult(Object.entries(watchedCounts).map(([value, count]) => ({ value, count })));
+		else results.watched = {};
+	}
+	if (wanted.has("rating")) {
+		if (rating) results.rating = toFacetResult(Object.entries(ratingCounts).map(([value, count]) => ({ value, count })));
+		else results.rating = {};
+	}
+	if (wanted.has("hasPoster")) results.hasPoster = toFacetResult(countedRows(posterCounts));
+	if (wanted.has("type")) results.type = toFacetResult(countedRows(typeCounts));
+	if (wanted.has("status")) results.status = toFacetResult(countedRows(statusCounts));
+
+	return results;
+}
+
+/** Junction and stream facets keep their own grouped query; the metadata-only ones fuse above. */
+async function readFacet(
+	name: Exclude<MetadataFacetName, MetadataOnlyFacetName>,
+	filters: MetadataRepositoryFilters,
 ): Promise<FacetResult> {
 	const streamJoin = name === "resolution" || name === "subtitleLanguage" || name === "audioLanguage";
 	const where = whereForFacet(filters, name, streamJoin);
@@ -270,24 +364,8 @@ async function readFacet(
 	switch (name) {
 		case "genre":
 			return await genreFacet(where);
-		case "decade":
-			return await expressionFacet(decadeOfRelease, where);
-		case "year":
-			return await expressionFacet(releaseYear, where);
 		case "library":
 			return await libraryFacet(where);
-		case "watched":
-			if (!viewerProfileId) return {};
-			return await watchedFacet(where, viewerProfileId);
-		case "rating":
-			if (!viewerProfileId) return {};
-			return await ratingFacet(where, viewerProfileId);
-		case "hasPoster":
-			return await hasPosterFacet(where);
-		case "type":
-			return await typeFacet(where);
-		case "status":
-			return await statusFacet(where);
 		case "resolution":
 			return await streamFacet(schema.mediaFileVideoStreams, resolutionBucketExpression(schema.mediaFileVideoStreams.height), where);
 		case "subtitleLanguage":
@@ -299,25 +377,52 @@ async function readFacet(
 				where,
 				schema.mediaFileAudioStreams.language,
 			);
-		default:
-			return {};
 	}
 }
 
 /**
- * One grouped query per facet, each over the same filters except its own. Profile-scoped
- * states (watched, rating, last-watched in the shared filters) always use the viewer profile.
+ * Metadata-only facets sharing one effective filter set ride a single grouped
+ * pass; facets whose own-filter removal leaves a different set keep their own
+ * pass, and junction/stream facets keep one grouped query each. Profile-scoped
+ * states (watched, rating, last-watched in the shared filters) always use the
+ * viewer profile, and without one those facets are empty.
  */
 export async function readMetadataFacets(
 	filters: MetadataRepositoryFilters,
 	facets: readonly MetadataFacetName[],
 	viewerProfileId?: string,
 ): Promise<FacetResults> {
-	const entries = await Promise.all(
-		[...new Set(facets)].map(
-			async (name): Promise<readonly [string, FacetResult]> => [name, await readFacet(name, filters, viewerProfileId)],
-		),
-	);
+	const unique = [...new Set(facets)];
+	const results = new Map<string, FacetResult>();
+	const groups = new Map<string, { facets: MetadataOnlyFacetName[]; where: SQL | undefined }>();
+	for (const name of unique) {
+		if (!isMetadataOnlyFacet(name)) continue;
+		if ((name === "watched" || name === "rating") && !viewerProfileId) {
+			results.set(name, {});
+			continue;
+		}
+		const signature = filterSignature(remainingFilters(filters, name));
+		const group = groups.get(signature);
+		if (group) group.facets.push(name);
+		else groups.set(signature, { facets: [name], where: whereForFacet(filters, name) });
+	}
 
-	return Object.fromEntries(entries);
+	const jobs: Array<Promise<ReadonlyArray<readonly [string, FacetResult]>>> = [
+		...[...groups.values()].map(async (group): Promise<ReadonlyArray<readonly [string, FacetResult]>> => {
+			const fused = await fusedMetadataFacets(group.facets, group.where, viewerProfileId);
+
+			return group.facets.flatMap((name) => {
+				const result = fused[name];
+				return result === undefined ? [] : [[name, result] as const];
+			});
+		}),
+		...unique
+			.filter((name): name is Exclude<MetadataFacetName, MetadataOnlyFacetName> => !isMetadataOnlyFacet(name))
+			.map(async (name): Promise<ReadonlyArray<readonly [string, FacetResult]>> => [[name, await readFacet(name, filters)] as const]),
+	];
+	for (const entries of await Promise.all(jobs)) {
+		for (const [name, result] of entries) results.set(name, result);
+	}
+
+	return Object.fromEntries(unique.map((name) => [name, results.get(name) ?? {}]));
 }

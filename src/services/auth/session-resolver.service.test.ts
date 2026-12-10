@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
+import { apiKeysService } from "@/services/admin/api-keys.service";
 import { stubNoProfileSessionLocks } from "../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { sessionResolver } from "./session-resolver.service";
@@ -12,6 +13,7 @@ const PAST = new Date("2020-01-01T00:00:00.000Z");
 
 let getSessionStub: MethodStub | undefined;
 let locksStub: MethodStub | undefined;
+let authenticateStub: MethodStub | undefined;
 
 beforeEach(() => {
 	locksStub = stubNoProfileSessionLocks();
@@ -22,6 +24,8 @@ beforeEach(() => {
 afterEach(() => {
 	getSessionStub?.restore();
 	getSessionStub = undefined;
+	authenticateStub?.restore();
+	authenticateStub = undefined;
 	locksStub?.restore();
 	invalidateSessionCache();
 	setSystemTime();
@@ -117,6 +121,79 @@ test("a session beyond its per-user lifetime stops resolving", async () => {
 		user: null,
 		session: null,
 		profile: null,
+	});
+});
+
+describe("API-key account status", () => {
+	function apiKeyRequest(): Request {
+		return new Request("http://localhost/v1/me", { headers: { "x-api-key": "rv_owned-key" } });
+	}
+
+	function stubAuthenticate(user: Record<string, unknown>): void {
+		authenticateStub = stubMethod(apiKeysService, "authenticate", async () => ({ id: "key-1", scope: "full", expiresAt: null, user }));
+	}
+
+	/** The owner record a cached principal carries, with per-case ban overrides. */
+	function keyOwner(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+		return {
+			id: "key-owner-1",
+			createdAt: SIGNED_IN_AT,
+			updatedAt: SIGNED_IN_AT,
+			name: "Key Owner",
+			email: "key-owner@example.com",
+			emailVerified: true,
+			image: null,
+			role: "admin",
+			banned: false,
+			banReason: null,
+			banExpires: null,
+			twoFactorEnabled: true,
+			sessionLifetimeSeconds: 3_600,
+			sessionIdleSeconds: 600,
+			...overrides,
+		};
+	}
+
+	test("an integration key resolves to the owner record its principal carries", async () => {
+		stubAuthenticate(keyOwner());
+
+		const resolved = await sessionResolver.fromApiKey(apiKeyRequest(), "rv_owned-key", undefined, undefined);
+
+		expect(resolved.user).toEqual({
+			banned: false,
+			banExpires: null,
+			banReason: null,
+			createdAt: SIGNED_IN_AT,
+			email: "key-owner@example.com",
+			emailVerified: true,
+			id: "key-owner-1",
+			image: null,
+			name: "Key Owner",
+			role: "admin",
+			sessionIdleSeconds: 600,
+			sessionLifetimeSeconds: 3_600,
+			twoFactorEnabled: true,
+			updatedAt: SIGNED_IN_AT,
+		});
+		expect(resolved.session).toBeNull();
+		expect(resolved.profile).toBeNull();
+		expect(resolved.apiKey).toEqual({ id: "key-1", scope: "full" });
+	});
+
+	test("a blocked owner's key yields no principal", async () => {
+		stubAuthenticate(keyOwner({ banned: true, banReason: "abuse" }));
+
+		const resolved = await sessionResolver.fromApiKey(apiKeyRequest(), "rv_owned-key", undefined, undefined);
+
+		expect(resolved).toEqual({ user: null, session: null, profile: null });
+	});
+
+	test("an expired timed ban does not block the owner's key", async () => {
+		stubAuthenticate(keyOwner({ banned: true, banReason: "abuse", banExpires: PAST }));
+
+		const resolved = await sessionResolver.fromApiKey(apiKeyRequest(), "rv_owned-key", undefined, undefined);
+
+		expect(resolved.user).toMatchObject({ id: "key-owner-1", banned: true, role: "admin" });
 	});
 });
 

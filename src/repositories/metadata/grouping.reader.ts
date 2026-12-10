@@ -1,6 +1,7 @@
 import { eq, type SQL, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { metadataDecadeOfRelease } from "./release-year.utils";
 
 export type MetadataGroupBy = "decade" | "genre" | "none";
 
@@ -10,11 +11,8 @@ export interface CatalogGroup {
 	count: number;
 }
 
-// Same ISO-year probe the decade facet and filter options use, so a group
-// contains exactly the titles its decade filter would return.
-const releaseYear = sql`case when ${schema.metadata.releaseDate} glob '[0-9][0-9][0-9][0-9]-*' then cast(substr(${schema.metadata.releaseDate}, 1, 4) as integer) end`;
-const decadeOfRelease = sql`${releaseYear} / 10 * 10`;
-const decadeKey = sql<string>`coalesce(cast(${decadeOfRelease} as text), 'unknown')`;
+// The shared ISO-year probe, so a group contains exactly the titles its decade filter would return.
+const decadeKey = sql<string>`coalesce(cast(${metadataDecadeOfRelease} as text), 'unknown')`;
 
 // One primary genre per title keeps the page a partition of the groups: a
 // title with two genres belongs to one group and appears on one page.
@@ -35,7 +33,7 @@ function lastGroupIsNull(key: SQL): SQL {
 /** Leading ORDER BY terms: groups first, then folders, both with unknown values last. */
 export function groupOrderBy(groupBy: MetadataGroupBy, foldersFirst: boolean): SQL | undefined {
 	const terms: SQL[] = [];
-	if (groupBy === "decade") terms.push(lastGroupIsNull(decadeOfRelease), decadeKey);
+	if (groupBy === "decade") terms.push(lastGroupIsNull(metadataDecadeOfRelease), decadeKey);
 	if (groupBy === "genre") terms.push(lastGroupIsNull(primaryGenre), primaryGenre);
 	if (foldersFirst) terms.push(lastGroupIsNull(folderPath), folderPath);
 

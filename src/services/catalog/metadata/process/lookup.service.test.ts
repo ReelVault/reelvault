@@ -1,8 +1,18 @@
 import { expect, test } from "bun:test";
 import { JellyfinFormatAdapter } from "@/modules/metadata-sidecars/formats/jellyfin/jellyfin-format.adapter";
-import { insertMetadata, insertMetadataProviders, insertProviders } from "../../../../../tests/helpers/rows.fixture";
+import { createLogger } from "@/utils/logger.utils";
+import { createInFlightCache } from "@/utils/memory.cache";
+import {
+	insertEpisodes,
+	insertMetadata,
+	insertMetadataProviders,
+	insertProviders,
+	insertSeasons,
+} from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
-import { findMetadataByIdentifiers } from "./lookup.service";
+import type { CreatedProviderMetadata } from "../providers/metadata-create.utils";
+import { findMetadataByIdentifiers, resolveLocalTVShow } from "./lookup.service";
+import type { MetadataProcessState } from "./shared.types";
 
 const db = useTestDatabase();
 
@@ -84,4 +94,66 @@ test("matches a plugin provider from a typed NFO uniqueid", async () => {
 	const found = await findMetadataByIdentifiers("movie", { identifiers: document.identifiers });
 
 	expect(found?.metadataId).toBe("metadata-nfo");
+});
+
+/** The hit path reads no queue and no cache; the state is the shape the process functions share. */
+function processState(): MetadataProcessState {
+	return {
+		logger: createLogger("lookup-test"),
+		enqueueImages: () => Promise.resolve(),
+		baseMetadataProcesses: createInFlightCache<CreatedProviderMetadata>(),
+		imageEnqueueProcesses: createInFlightCache<void>(),
+	};
+}
+
+/** A local show with episode 1 in seasons 1 and 2. */
+async function seedLocalShow(): Promise<void> {
+	await insertMetadata(db.client(), {
+		id: "show-local",
+		stableKey: "show-local",
+		title: "Local Show",
+		type: "tv_show",
+		releaseDate: "2020-01-01",
+	});
+	await insertSeasons(db.client(), [
+		{ id: "season-local-1", stableKey: "season-local-1", metadataId: "show-local", seasonNumber: 1 },
+		{ id: "season-local-2", stableKey: "season-local-2", metadataId: "show-local", seasonNumber: 2 },
+	]);
+	await insertEpisodes(db.client(), [
+		{ id: "episode-local-s1e1", stableKey: "episode-local-s1e1", seasonId: "season-local-1", episodeNumber: 1, title: "Pilot" },
+		{ id: "episode-local-s2e1", stableKey: "episode-local-s2e1", seasonId: "season-local-2", episodeNumber: 1, title: "Return" },
+	]);
+}
+
+test("resolves a season 1 episode already in the local catalog", async () => {
+	await seedLocalShow();
+
+	const result = await resolveLocalTVShow(processState(), {
+		existing: { id: "show-local", title: "Local Show", releaseDate: "2020-01-01" },
+		parsed: { title: "Local Show", type: "tv_show", season: 1, episode: 1 },
+	});
+
+	expect(result).toEqual({ metadataId: "show-local", movieId: null, episodeId: "episode-local-s1e1" });
+});
+
+test("resolves the season 2 episode rather than the season 1 episode with the same number", async () => {
+	await seedLocalShow();
+
+	const result = await resolveLocalTVShow(processState(), {
+		existing: { id: "show-local", title: "Local Show", releaseDate: "2020-01-01" },
+		parsed: { title: "Local Show", type: "tv_show", season: 2, episode: 1 },
+	});
+
+	expect(result).toEqual({ metadataId: "show-local", movieId: null, episodeId: "episode-local-s2e1" });
+});
+
+test("returns undefined when the local show has no episode with that number", async () => {
+	await seedLocalShow();
+
+	const result = await resolveLocalTVShow(processState(), {
+		existing: { id: "show-local", title: "Local Show", releaseDate: "2020-01-01" },
+		parsed: { title: "Local Show", type: "tv_show", season: 1, episode: 99 },
+	});
+
+	expect(result).toBeUndefined();
 });

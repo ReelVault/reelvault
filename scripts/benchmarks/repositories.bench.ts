@@ -42,6 +42,15 @@ bench(
 	async () => await metadataRepository.findPage({ limit: 24, fields: "id,title,type,releaseDate" }),
 	{ warmup: 5, iterations: args.iterations },
 );
+bench(
+	"metadataRepository.findPage (explicit relation fields, 24)",
+	async () =>
+		await metadataRepository.findPage({
+			limit: 24,
+			fields: "id,title,collections,companies,genres,keywords,cast,crew,images,rating,providers,lockedFields",
+		}),
+	{ warmup: 5, iterations: args.iterations },
+);
 bench("metadataRepository.findOne (movie detail)", async () => await metadataRepository.findById({ primaryId: MOVIE_ID }), {
 	warmup: 5,
 	iterations: args.iterations,

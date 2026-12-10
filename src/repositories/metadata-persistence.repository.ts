@@ -135,17 +135,21 @@ class MetadataPersistenceRepository {
 				}
 
 				const before = await readMetadataStatsRow(metadataId, tx);
-				await metadataRepository.update({
-					where: eq(schema.metadata.id, metadataId),
-					values: {
+				const [after] = await databaseFactory
+					.getClient({ tx })
+					.update(schema.metadata)
+					.set({
 						stableKey,
 						...toUnlockedMetadataValues(toMetadataValues(metadata, providerName, matchScore ?? 1.0), locked),
 						popularity: metadata.popularity ?? 0,
 						updatedAt: new Date(),
-					},
-					tx,
-				});
-				const after = await readMetadataStatsRow(metadataId, tx);
+					})
+					.where(eq(schema.metadata.id, metadataId))
+					.returning({
+						type: schema.metadata.type,
+						matchScore: schema.metadata.matchScore,
+						hasMissingTranslation: schema.metadata.hasMissingTranslation,
+					});
 				await applyMetadataStatsChange(before, after, tx);
 
 				await metadataExternalIdsRepository.replace(metadataId, { [providerName]: metadata.externalId }, tx);
@@ -300,7 +304,13 @@ class MetadataPersistenceRepository {
 			let episodeCreated = false;
 			if (episodeInfo) {
 				// A second file for an already-imported episode must not re-notify viewers.
-				const existingEpisode = await episodesRepository.findBySeasonAndNumber(season.id, Number(episodeInfo.episodeNumber), "regular");
+				const existingEpisode = await episodesRepository.findIdByMetadataSeasonAndNumber(
+					metadataId,
+					Number(seasonInfo.seasonNumber),
+					Number(episodeInfo.episodeNumber),
+					"regular",
+					tx,
+				);
 				episode = await episodesRepository.findOrCreateByIdentity({
 					seasonId: season.id,
 					episodeNumber: Number(episodeInfo.episodeNumber),

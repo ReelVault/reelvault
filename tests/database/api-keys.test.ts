@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { apiKeys } from "@/integrations/drizzle-orm/schemas/api-keys.schema";
+import { users } from "@/integrations/drizzle-orm/schemas/auth.schema";
 import { apiKeysService } from "@/services/admin/api-keys.service";
 import { insertVerifiedUser } from "../helpers/rows.fixture";
 import { useTestDatabase } from "../helpers/test-database.helper";
@@ -107,5 +108,49 @@ describe("apiKeysService", () => {
 	test("rotating or updating an unknown key reports api_key.not_found", async () => {
 		await expect(apiKeysService.rotate("missing")).rejects.toMatchObject({ code: "api_key.not_found" });
 		await expect(apiKeysService.update("missing", { name: "x" })).rejects.toMatchObject({ code: "api_key.not_found" });
+	});
+});
+
+describe("apiKeysService authenticated principal", () => {
+	test("authenticate carries the owner's full record: ban state, role and session policy ride the joined row", async () => {
+		await seedUser("owner-8");
+		const fixed = new Date("2026-01-15T08:30:00.000Z");
+		const banExpires = new Date("2027-01-15T08:30:00.000Z");
+		await testDatabase
+			.client()
+			.update(users)
+			.set({
+				role: "admin",
+				image: "https://example.test/avatar.png",
+				banned: true,
+				banReason: "Repeated abuse",
+				banExpires,
+				twoFactorEnabled: true,
+				sessionLifetimeSeconds: 3_600,
+				sessionIdleSeconds: 600,
+				createdAt: fixed,
+				updatedAt: fixed,
+			})
+			.where(eq(users.id, "owner-8"));
+		const created = await apiKeysService.create({ name: "Full record", scope: "full", creatorUserId: "owner-8" });
+
+		const principal = await apiKeysService.authenticate(created.key);
+
+		expect(principal?.user).toEqual({
+			id: "owner-8",
+			createdAt: fixed,
+			updatedAt: fixed,
+			name: "Creator owner-8",
+			email: "owner-8@example.com",
+			emailVerified: true,
+			image: "https://example.test/avatar.png",
+			role: "admin",
+			banned: true,
+			banReason: "Repeated abuse",
+			banExpires,
+			twoFactorEnabled: true,
+			sessionLifetimeSeconds: 3_600,
+			sessionIdleSeconds: 600,
+		});
 	});
 });

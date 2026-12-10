@@ -130,3 +130,66 @@ describe("set-based worker claims", () => {
 		expect(counters("op-token")).toEqual({ total: 2, pending: 0, running: 1, completed: 1, cancelled: 0, status: "running" });
 	});
 });
+
+describe("blocked candidate cancellation in claims", () => {
+	test("cancels two blocked roots sharing a dependent once each with exact counters in one bulk pass", async () => {
+		seedOperation("op-cancelled", 3, true);
+		seedOperation("op-parent", 3);
+		seedOperation("op-main", 1);
+		seedJobs([
+			{ id: "job-failed-parent", operationId: "op-parent", createdAt: 1 },
+			{ id: "job-root-1", operationId: "op-cancelled", createdAt: 10 },
+			{ id: "job-root-2", operationId: "op-parent", dependsOn: "job-failed-parent", createdAt: 11 },
+			{ id: "job-middle", operationId: "op-cancelled", dependsOn: "job-root-1", createdAt: 12 },
+			{ id: "job-shared", operationId: "op-cancelled", dependsOn: "job-middle", createdAt: 13 },
+			{ id: "job-leaf", operationId: "op-parent", dependsOn: "job-root-2", createdAt: 14 },
+			{ id: "job-runnable", operationId: "op-main", createdAt: 15 },
+		]);
+		const seededAt = Math.floor(Date.now() / 1000);
+		sqlite().run("UPDATE worker_jobs SET status = 'failed', completed_at = ? WHERE id = 'job-failed-parent'", [seededAt]);
+		sqlite().run("UPDATE worker_operations SET pending_items = 2, failed_items = 1 WHERE id = 'op-parent'");
+
+		const { result: claimed, count } = await withUpdateStatementCount(async () => await claim(5, 5, new Date()));
+
+		// One bulk root UPDATE, one cascade UPDATE, three operation-counter UPDATEs
+		// (one cascade, two roots), the claim UPDATE and its started counter.
+		expect(count).toBe(7);
+		expect(claimed.map((item) => item.id)).toEqual(["job-runnable"]);
+		for (const id of ["job-root-1", "job-root-2", "job-middle", "job-shared", "job-leaf"]) {
+			expect(jobStatus(id)).toBe("cancelled");
+		}
+		const shared = sqlite()
+			.query("SELECT completed_at AS completedAt, updated_at AS updatedAt FROM worker_jobs WHERE id = 'job-shared'")
+			.get() as { completedAt: number | null; updatedAt: number };
+		expect(shared.completedAt).toBe(shared.updatedAt);
+		expect(counters("op-cancelled")).toEqual({ total: 3, pending: 0, running: 0, completed: 0, cancelled: 3, status: "cancelled" });
+		expect(counters("op-parent")).toEqual({ total: 3, pending: 0, running: 0, completed: 0, cancelled: 2, status: "cancelled" });
+		expect(counters("op-main")).toEqual({ total: 1, pending: 0, running: 1, completed: 0, cancelled: 0, status: "running" });
+	});
+
+	test("cancels a blocked subtree when no candidate is claimable", async () => {
+		seedOperation("op-blocked-only", 3);
+		seedJobs([
+			{ id: "job-only-failed-parent", operationId: "op-blocked-only", createdAt: 1 },
+			{ id: "job-only-root", operationId: "op-blocked-only", dependsOn: "job-only-failed-parent", createdAt: 2 },
+			{ id: "job-only-dependent", operationId: "op-blocked-only", dependsOn: "job-only-root", createdAt: 3 },
+		]);
+		const seededAt = Math.floor(Date.now() / 1000);
+		sqlite().run("UPDATE worker_jobs SET status = 'failed', completed_at = ? WHERE id = 'job-only-failed-parent'", [seededAt]);
+		sqlite().run("UPDATE worker_operations SET pending_items = 2, failed_items = 1 WHERE id = 'op-blocked-only'");
+
+		const claimed = await claim(5, 5, new Date());
+
+		expect(claimed).toEqual([]);
+		expect(jobStatus("job-only-root")).toBe("cancelled");
+		expect(jobStatus("job-only-dependent")).toBe("cancelled");
+		expect(counters("op-blocked-only")).toEqual({
+			total: 3,
+			pending: 0,
+			running: 0,
+			completed: 0,
+			cancelled: 2,
+			status: "cancelled",
+		});
+	});
+});

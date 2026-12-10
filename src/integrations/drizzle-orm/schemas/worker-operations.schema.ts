@@ -36,10 +36,20 @@ export const workerOperations = sqliteTable(
 	(table) => [
 		// status-only lookups are served by the (status, createdAt) composite.
 		index("worker_operations_status_created_idx").on(table.status, table.createdAt),
-		// Unfiltered operations list sorts by created_at with no status predicate.
-		index("worker_operations_created_idx").on(table.createdAt),
+		// Unfiltered operations list sorts by created_at with the id tiebreaker
+		// and no status predicate.
+		index("worker_operations_created_id_idx").on(table.createdAt, table.id),
 		index("worker_operations_type_status_idx").on(table.type, table.status),
-		index("worker_operations_reference_idx").on(table.referenceType, table.referenceId),
+		// findActiveOperationByReference filters on the reference, the operation
+		// type and the active statuses, then takes the newest by created_at, id.
+		index("worker_operations_reference_type_status_created_idx").on(
+			table.referenceType,
+			table.referenceId,
+			table.type,
+			table.status,
+			table.createdAt,
+			table.id,
+		),
 		index("worker_operations_retention_idx").on(table.retentionUntil),
 	],
 );

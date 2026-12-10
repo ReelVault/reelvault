@@ -16,11 +16,12 @@ export interface PreExtractCandidate {
 	mediaFileId: string;
 	streamIndex: number | null;
 	format: string;
+	/** The media file's path, or null when the media file row is gone. */
+	mediaFilePath: string | null;
 }
 
 export interface SubtitlePreExtractionDependencies {
 	findCandidates: (limit: number, offset?: number) => Promise<PreExtractCandidate[]>;
-	findMediaFilePath: (mediaFileId: string) => Promise<string | null | undefined>;
 	hasCachedVtt: (subtitleId: string, mediaFilePath: string) => Promise<boolean>;
 	extract: (subtitleId: string, mediaFilePath: string, streamIndex: number, signal?: AbortSignal) => Promise<unknown>;
 	/** Extracts all text tracks of one file in a single FFmpeg spawn when the caller supports it. */
@@ -72,7 +73,7 @@ async function collectTargets(
 			throwIfAborted(signal);
 			if (!isExtractable(candidate)) continue;
 
-			const mediaFilePath = await dependencies.findMediaFilePath(candidate.mediaFileId);
+			const mediaFilePath = candidate.mediaFilePath;
 			if (!mediaFilePath || (await dependencies.hasCachedVtt(candidate.id, mediaFilePath))) continue;
 
 			targets.push({ candidate, mediaFilePath });

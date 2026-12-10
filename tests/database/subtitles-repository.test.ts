@@ -68,6 +68,8 @@ describe("subtitlesRepository.findEmbeddedCandidates", () => {
 
 		expect(first.map((row) => row.id)).toEqual(["track-z", "track-y"]);
 		expect(second.map((row) => row.id)).toEqual(["track-x", "track-w"]);
+		expect(first.map((row) => row.mediaFilePath)).toEqual(["/movies/alpha.mkv", "/movies/alpha.mkv"]);
+		expect(second.map((row) => row.mediaFilePath)).toEqual(["/movies/alpha.mkv", "/movies/alpha.mkv"]);
 	});
 });
 

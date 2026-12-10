@@ -3,16 +3,20 @@ import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { pushDevicesRepository } from "@/repositories/push-devices.repository";
 import { sessionsRepository } from "@/repositories/sessions.repository";
+import { apiKeysService } from "@/services/admin/api-keys.service";
 
 /**
  * Ends every session of the users. The rows and the users' push devices go first,
  * then the cached session verifications (a cached hit would keep a revoked token
- * alive for the cache TTL) and finally the open sockets. A phone whose session has
- * ended cannot unregister itself, so its device goes with the session.
+ * alive for the cache TTL) and the cached API-key principals (a cached principal
+ * would keep a banned or demoted account's keys alive for its TTL) and finally
+ * the open sockets. A phone whose session has ended cannot unregister itself, so
+ * its device goes with the session.
  */
 export async function revokeUserSessions(userIds: string[]): Promise<number> {
 	const [revoked] = await Promise.all([sessionsRepository.deleteForUsers(userIds), pushDevicesRepository.deleteForUsers(userIds)]);
 	invalidateSessionCache();
+	apiKeysService.invalidateAuthenticateCache();
 	// A stream outlives the cookie that started it: a cast receiver holding a link keeps pulling segments
 	// until the session ends, so a revoked account loses its live playback together with its sign-in.
 	await Promise.all(userIds.map((userId) => streamingManager.releaseSessionsForUser(userId, "admin.account-revoked")));

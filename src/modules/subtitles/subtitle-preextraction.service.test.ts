@@ -13,7 +13,6 @@ function harness(
 	const extractedIds: string[] = [];
 	const dependencies: SubtitlePreExtractionDependencies = {
 		findCandidates: async () => candidates,
-		findMediaFilePath: async (mediaFileId) => (mediaFileId === "missing" ? null : `/media/${mediaFileId}.mkv`),
 		hasCachedVtt: async () => false,
 		extract: (id) => {
 			extractedIds.push(id);
@@ -29,7 +28,7 @@ function harness(
 }
 
 function embedded(id: string, format = "subrip", mediaFileId = "file-1"): PreExtractCandidate {
-	return { id, mediaFileId, streamIndex: 5, format };
+	return { id, mediaFileId, streamIndex: 5, format, mediaFilePath: mediaFileId === "missing" ? null : `/media/${mediaFileId}.mkv` };
 }
 
 describe("bounded embedded subtitle pre-extraction", () => {
@@ -123,10 +122,10 @@ describe("batched embedded subtitle pre-extraction", () => {
 		const batches: Array<{ mediaFilePath: string; ids: string[]; streamIndexes: number[] }> = [];
 		const { dependencies } = harness(
 			[
-				{ id: "a", mediaFileId: "file-1", streamIndex: 2, format: "subrip" },
-				{ id: "b", mediaFileId: "file-1", streamIndex: 5, format: "subrip" },
-				{ id: "c", mediaFileId: "file-2", streamIndex: 3, format: "mov_text" },
-				{ id: "d", mediaFileId: "file-1", streamIndex: 7, format: "hdmv_pgs_subtitle" },
+				{ id: "a", mediaFileId: "file-1", streamIndex: 2, format: "subrip", mediaFilePath: "/media/file-1.mkv" },
+				{ id: "b", mediaFileId: "file-1", streamIndex: 5, format: "subrip", mediaFilePath: "/media/file-1.mkv" },
+				{ id: "c", mediaFileId: "file-2", streamIndex: 3, format: "mov_text", mediaFilePath: "/media/file-2.mkv" },
+				{ id: "d", mediaFileId: "file-1", streamIndex: 7, format: "hdmv_pgs_subtitle", mediaFilePath: "/media/file-1.mkv" },
 			],
 			{
 				extractBatch: (mediaFilePath, tracks) => {

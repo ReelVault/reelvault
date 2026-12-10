@@ -99,7 +99,7 @@ function attachImages(
 /** The rating rows of a metadata, attached to its relation data. */
 function attachRatings(
 	relationsByMetadataId: Map<string, MetadataRelationData>,
-	ratings: Array<{ metadataId: string | number | null; data: RelationItem<"rating">["scores"][number] }>,
+	ratings: Array<{ metadataId: string | number | null; data: MetadataRelationData["rating"]["scores"][number] }>,
 ): void {
 	forEachRelation(relationsByMetadataId, ratings, (data, row) => data.rating.scores.push(row.data));
 }

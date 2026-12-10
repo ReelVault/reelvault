@@ -250,6 +250,21 @@ test("a regular episode that shares a number with a special is reported as newly
 	expect(result?.episodeCreated).toBe(true);
 });
 
+test("an episode that already exists is not reported as newly created", async () => {
+	const [show] = await insertMetadata(db.client(), [
+		{ stableKey: "show:existing-episode", title: "Show", type: "tv_show", releaseDate: "2001-01-01" },
+	]);
+	if (!show) throw new Error("metadata insert returned no row");
+	const seasonInfo = { externalId: "s1", seasonNumber: 1, name: "Season 1" };
+	const episodeInfo = { externalId: "e1", seasonNumber: 1, episodeNumber: 1, name: "Regular 1" };
+	await metadataPersistenceRepository.createSeasonAndEpisode({ metadataId: show.id, seasonInfo, episodeInfo });
+
+	const again = await metadataPersistenceRepository.createSeasonAndEpisode({ metadataId: show.id, seasonInfo, episodeInfo });
+
+	expect(again?.episodeCreated).toBe(false);
+	expect(again?.episode).toMatchObject({ title: "Regular 1" });
+});
+
 test("replacing thirty tags links each distinct name once in three statements", async () => {
 	const metadataId = await insertMovie();
 	const names = Array.from({ length: 30 }, (_, index) => `tag-${String(index).padStart(2, "0")}`);

@@ -10,6 +10,7 @@ import { isMissingFile } from "@/utils/domain.errors";
 import { getFileStats, isRegularFile } from "@/utils/file.utils";
 import {
 	DOWNLOAD_BY_PATH_DIRECTORY,
+	type DownloadManifest,
 	downloadDirectoryForPath,
 	downloadManifestMatchesSource,
 	readDownloadManifest,
@@ -68,6 +69,21 @@ export async function resolveDownloadFile(row: DownloadRow | null | undefined): 
 }
 
 /**
+ * The shared-artifact reads prepare performs before its write lock: the directory manifest and
+ * the source stat. Neither is part of the last-owner-delete race, so neither may extend the
+ * lock; the stored source identity rides the media read prepare already made.
+ */
+export async function loadSharedDownloadInputs(
+	source: { readonly filePath: string; readonly size: number | null; readonly sourceMtimeMs: number | null },
+	quality: DownloadQuality,
+) {
+	const directory = downloadDirectoryForPath(source.filePath, quality);
+	const [manifest, sourceStats] = await Promise.all([readDownloadManifest(directory), getFileStats(source.filePath)]);
+
+	return { storedSource: { size: source.size, sourceMtimeMs: source.sourceMtimeMs }, manifest, sourceStats };
+}
+
+/**
  * A completed row this profile can reuse instead of transcoding the same source and quality again.
  * Reuse is only instant when the source still matches the manifest the artifact was built from —
  * by the library row and by the file itself — so a source replaced in place is transcoded fresh
@@ -75,7 +91,11 @@ export async function resolveDownloadFile(row: DownloadRow | null | undefined): 
  * still reference it, and a fresh run removes a final-path file only when none serves it (its
  * rename overwrites it otherwise, and a failed fresh run leaves the referenced artifact intact).
  * Prepare calls this inside its transaction, whose write lock the last-owner delete below also
- * takes, so the artifact cannot be removed between the file checks and the completed-row insert.
+ * takes, so the artifact cannot be removed between the file check and the completed-row insert.
+ * The manifest, the source stat and the stored source size/mtime arrive pre-read by the caller
+ * (before the transaction): none of them is part of the delete race, and the in-transaction
+ * `isRegularFile` below is the final guard — an artifact removed after the pre-read still fails
+ * it and queues a fresh download instead of completing over a removed file.
  */
 export async function insertSharedCompletedDownload(params: {
 	profileId: string;
@@ -85,6 +105,12 @@ export async function insertSharedCompletedDownload(params: {
 	/** Profile quota in bytes (0 disables it); the shared artifact's real size must fit it before the row is created. */
 	maxBytes: number;
 	maxPending: number;
+	/** The stored source identity from the caller's media read (prepare already refused a missing media file); a null side skips that comparison. */
+	storedSource: { readonly size: number | null; readonly sourceMtimeMs: number | null };
+	/** The artifact directory's manifest, read by the caller before the transaction. */
+	manifest: DownloadManifest | undefined;
+	/** The source file's stat, read by the caller before the transaction; null when the file cannot be stat'ed. */
+	sourceStats: { readonly size: number; readonly mtimeMs: number } | null;
 }): Promise<DownloadRow | null> {
 	const completed = await downloadsRepository.findCompletedByMediaAndQuality(params.mediaFileId, params.quality);
 	if (!completed?.fileName) return null;
@@ -93,14 +119,12 @@ export async function insertSharedCompletedDownload(params: {
 	const artifactPath = join(directory, completed.fileName);
 	if (!(await isRegularFile(artifactPath))) return null;
 
-	const manifest = await readDownloadManifest(directory);
-	if (!manifest || manifest.fileName !== completed.fileName) return null;
+	if (!params.manifest || params.manifest.fileName !== completed.fileName) return null;
 
-	const media = (await mediaRepository.findPathsByIds([params.mediaFileId])).get(params.mediaFileId);
-	const sourceStats = await getFileStats(params.sourceFilePath);
-	const matchesStoredSource = !media || downloadManifestMatchesSource(manifest, media);
+	const matchesStoredSource = downloadManifestMatchesSource(params.manifest, params.storedSource);
 	const matchesCurrentFile =
-		!sourceStats || downloadManifestMatchesSource(manifest, { size: sourceStats.size, sourceMtimeMs: sourceStats.mtimeMs });
+		!params.sourceStats ||
+		downloadManifestMatchesSource(params.manifest, { size: params.sourceStats.size, sourceMtimeMs: params.sourceStats.mtimeMs });
 	if (!(matchesStoredSource && matchesCurrentFile)) return null;
 
 	return await downloadsRepository.insertWithinQuota(
