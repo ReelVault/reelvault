@@ -89,3 +89,31 @@ export function isJsonError(response: Response, body: string): boolean {
 export function bodyRoutes(): RouteEntry[] {
 	return listApiRoutes().filter((route) => !["GET", "HEAD", "OPTIONS"].includes(route.method));
 }
+
+/**
+ * The anonymous sweep over every body route and the given bodies: a malformed request may be
+ * refused in any documented way, but it must never crash the handler and an anonymous caller
+ * must never succeed. Error responses must use the JSON error envelope.
+ */
+export async function sweepAnonymous(bodies: ReadonlyArray<{ name: string; rawBody: string }>): Promise<string[]> {
+	const findings: string[] = [];
+	for (const route of bodyRoutes()) {
+		for (const malformed of bodies) {
+			const response = await sweep(5000, route.method, route.path, { rawBody: malformed.rawBody });
+			if (response === "timeout") {
+				findings.push(`${route.method} ${route.template} [${malformed.name}] anonymous: timed out`);
+				continue;
+			}
+			const text = await response.text();
+			if (ANONYMOUS_BY_DESIGN.has(`${route.method} ${route.template}`)) {
+				if (response.status >= 500) findings.push(`${route.method} ${route.template} [${malformed.name}] anonymous -> ${response.status}`);
+			} else if (!ANONYMOUS_REFUSALS.has(response.status)) {
+				findings.push(`${route.method} ${route.template} [${malformed.name}] anonymous -> ${response.status} ${text.slice(0, 140)}`);
+			} else if (!isJsonError(response, text) && response.status !== 405) {
+				findings.push(`${route.method} ${route.template} [${malformed.name}] anonymous error without JSON envelope -> ${response.status}`);
+			}
+		}
+	}
+
+	return findings;
+}
