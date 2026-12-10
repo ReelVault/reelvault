@@ -9,6 +9,10 @@ on:
   merge_group:
   # The release workflow runs this as a fallback when the commit has no CI result.
   workflow_call:
+  # Nightly random order run, to flush out files that depend on each other's leftovers.
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -23,22 +27,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Every static check in one job, and the first real step is the gate: lint,
+  # type check, dead code, duplicates and the migration guard run side by side
+  # (scripts/lint/lint.script.ts) and the step lists every failure in one run.
   checks:
-    name: ${{ matrix.name }}
+    name: Checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # Biome, oxlint, TypeScript, knip, jscpd, the test-quality gate, the config guard and
-          # migration drift — the script runs every check side by side.
-          - name: Lint
-            command: bun run lint
-          # The deterministic query audits (statements per operation, query plans), in their own
-          # job so they do not extend the lint job's wall clock.
-          - name: Query audits
-            command: bun run benchmark query-count query-plan --strict
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -50,22 +45,28 @@ jobs:
         with:
           bun-version-file: package.json
 
-      - name: Cache Bun packages
+      # node_modules itself, keyed by the lockfile: a hit skips the install.
+      - name: Cache node_modules
         uses: actions/cache@v6
         with:
-          path: ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
-          restore-keys: ${{ runner.os }}-bun-
+          path: node_modules
+          key: ${{ runner.os }}-${{ runner.arch }}-node_modules-${{ hashFiles('bun.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-node_modules-
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: ${{ matrix.name }}
-        run: ${{ matrix.command }}
+      - name: Lint, types, dead code, duplicates, migrations
+        run: bun run lint
 
-  # Eight shards, balanced from the per-file times main records on every full run. Each shard
-  # gets its own worker processes (one per core) and its own throwaway database: the test preload
-  # roots the data under a directory named after the process id.
+      # The deterministic query audits (statements per operation, query plans) share
+      # the same machine; the step fails with every audit that failed.
+      - name: Query audits
+        run: bun run benchmark query-count query-plan --strict
+
+  # Eight shards balanced from the per-file times recorded on main. Each shard gets
+  # its own worker processes (one per core) and its own throwaway database: the test
+  # preload roots the data under a directory named after the process id.
   tests:
     name: Tests (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
@@ -78,6 +79,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          # Only the commit's tree is needed, and a blobless clone skips the file
+          # contents of history: the suite never reads them.
+          filter: blob:none
           persist-credentials: false
 
       - name: Set up Bun
@@ -85,12 +89,12 @@ jobs:
         with:
           bun-version-file: package.json
 
-      - name: Cache Bun packages
+      - name: Cache node_modules
         uses: actions/cache@v6
         with:
-          path: ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
-          restore-keys: ${{ runner.os }}-bun-
+          path: node_modules
+          key: ${{ runner.os }}-${{ runner.arch }}-node_modules-${{ hashFiles('bun.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-node_modules-
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -138,7 +142,7 @@ jobs:
           set -euo pipefail
           if [ -f test-timings.json ]; then cp test-timings.json shard-timings.json; else printf '{"version":1,"files":{}}\n' > shard-timings.json; fi
           start=$(date +%s)
-          bun test --parallel --randomize --shard="$SHARD/$SHARDS" --timings=shard-timings.json --update-timings \
+          bun test --parallel --shard="$SHARD/$SHARDS" --timings=shard-timings.json --update-timings \
             --coverage --coverage-reporter=lcov --coverage-dir="coverage/shard-$SHARD"
           elapsed=$(( $(date +%s) - start ))
           if [ "$elapsed" -gt 30 ]; then
@@ -160,49 +164,15 @@ jobs:
           path: shard-timings.json
           retention-days: 1
 
-  # Folds the shard timings into the file PRs restore. The verify step proves the shards
-  # together ran every test file and nothing else, so a shard that silently skipped work fails
-  # here instead of making the next run look faster. Runs on PRs too: a partially restored
-  # timings cache would otherwise let two shards run one file and no shard run another.
-  test-timings:
-    name: Test timings
-    needs: tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Set up Bun
-        uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-
-      - name: Download shard timings
-        uses: actions/download-artifact@v4
-        with:
-          pattern: timings-shard-*
-          path: timings
-
-      - name: Merge and verify shard timings
-        run: |
-          set -euo pipefail
-          bun scripts/ci/test-timings.script.ts merge test-timings.json timings/*/shard-timings.json
-          bun scripts/ci/test-timings.script.ts verify test-timings.json
-
-      - name: Save test timings
-        if: github.event_name != 'pull_request'
-        uses: actions/cache/save@v6
-        with:
-          path: test-timings.json
-          key: test-timings-${{ github.sha }}-${{ github.run_id }}
-
-  # The coverage floor still gates the sharded run: each shard writes lcov, and this job merges
-  # them (a line is covered when any shard hit it) before applying the same floor as `bun run coverage`.
-  coverage:
-    name: Coverage
+  # Folds the shard timings into the file PRs restore and checks the merged coverage
+  # floor (8 is the shard count: a missing shard must fail, not shrink the
+  # denominator). The verify step proves the shards together ran every test file and
+  # nothing else, so a shard that silently skipped work fails here instead of making
+  # the next run look faster. Runs on PRs too: a partially restored timings cache
+  # would otherwise let two shards run one file and no shard run another. It waits on
+  # the tests, so it is not a required job of its own.
+  test-results:
+    name: Coverage and test timings
     needs: tests
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -223,15 +193,33 @@ jobs:
           pattern: coverage-shard-*
           path: coverage
 
+      - name: Download shard timings
+        uses: actions/download-artifact@v4
+        with:
+          pattern: timings-shard-*
+          path: timings
+
+      - name: Merge and verify shard timings
+        run: |
+          set -euo pipefail
+          bun scripts/ci/test-timings.script.ts merge test-timings.json timings/*/shard-timings.json
+          bun scripts/ci/test-timings.script.ts verify test-timings.json
+
       - name: Check the merged coverage floor
-        # 8 is the shard count in the test matrix: a missing shard must fail, not shrink the denominator.
         run: bun scripts/coverage-check.script.ts --merge coverage --expect 8
+
+      - name: Save test timings
+        if: github.event_name != 'pull_request'
+        uses: actions/cache/save@v6
+        with:
+          path: test-timings.json
+          key: test-timings-${{ github.sha }}-${{ github.run_id }}
 
   # Keeps the required-check name green only when every check passed, so branch
   # protection rules referencing it keep working.
   quality-gate:
     name: Code quality and tests
-    needs: [checks, tests, coverage, test-timings]
+    needs: [checks, tests, test-results]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -240,11 +228,64 @@ jobs:
         env:
           CHECKS_RESULT: ${{ needs.checks.result }}
           TESTS_RESULT: ${{ needs.tests.result }}
-          COVERAGE_RESULT: ${{ needs.coverage.result }}
-          TIMINGS_RESULT: ${{ needs.test-timings.result }}
+          RESULTS_RESULT: ${{ needs.test-results.result }}
         run: |
           set -euo pipefail
           test "$CHECKS_RESULT" = "success"
           test "$TESTS_RESULT" = "success"
-          test "$COVERAGE_RESULT" = "success"
-          test "$TIMINGS_RESULT" = "success"
+          test "$RESULTS_RESULT" = "success"
+
+  # Nightly, and on demand, the suite runs again in random order: the sharded run
+  # is ordered by recorded time, and random order is what flushes out a file that
+  # depends on another file's leftovers.
+  randomized:
+    name: Randomized suite
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Cache node_modules
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-${{ runner.arch }}-node_modules-${{ hashFiles('bun.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-node_modules-
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Cache FFmpeg
+        id: ffmpeg-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/ffmpeg
+          key: ${{ runner.os }}-${{ runner.arch }}-ffmpeg-${{ env.FFMPEG_VERSION }}
+
+      - name: Install FFmpeg
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        env:
+          FFMPEG_ARCH: ${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/ffmpeg/bin"
+          for tool in ffmpeg ffprobe; do
+            curl -fsSL "https://github.com/shaka-project/static-ffmpeg-binaries/releases/download/$FFMPEG_VERSION/$tool-linux-$FFMPEG_ARCH" \
+              -o "$HOME/.local/ffmpeg/bin/$tool"
+          done
+          chmod +x "$HOME/.local/ffmpeg/bin/ffmpeg" "$HOME/.local/ffmpeg/bin/ffprobe"
+
+      - name: Add FFmpeg to PATH
+        run: echo "$HOME/.local/ffmpeg/bin" >> "$GITHUB_PATH"
+
+      - name: Run the suite in random order
+        run: bun test --parallel --randomize
