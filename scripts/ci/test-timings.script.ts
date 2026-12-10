@@ -4,6 +4,8 @@
  *
  * - `merge <out.json> <shard.json...>`: each shard writes only the files it ran, so the union is
  *   the next run's balance input.
+ * - `heaviest <target.json> <other.json...>`: keeps the larger weight per file, so a stale cache
+ *   can never make the plan underestimate a file.
  * - `seed <timings.json>`: gives every test file without a recorded time the heaviest recorded one,
  *   so the plan spreads a new file instead of piling it onto one shard.
  * - `verify <timings.json> [--partial]`: proves the shards together ran every test file, and
@@ -76,6 +78,22 @@ export function mergeTimings(inputs: readonly TimingsFile[], previous?: TimingsF
 }
 
 /**
+ * The heavier weight of two records, per file. The committed record and the cache
+ * can disagree (the cache may predate a change); the plan must never underestimate
+ * a file, so it takes the larger of the two.
+ */
+export function heaviestTimings(records: readonly TimingsFile[]): TimingsFile {
+	const files: Record<string, number> = {};
+	for (const record of records) {
+		for (const [file, duration] of Object.entries(record.files)) {
+			files[file] = Math.max(files[file] ?? 0, duration);
+		}
+	}
+
+	return { version: 1, files };
+}
+
+/**
  * A test file with no recorded time looks free to the shard plan and lands on one
  * shard. It gets the heaviest recorded time instead: the plan spreads it, and the
  * halfway merge below brings it down to its real cost over the next runs.
@@ -119,6 +137,10 @@ if (import.meta.main) {
 		}
 		await Bun.write(target, `${JSON.stringify(merged.timings, null, "\t")}\n`);
 		console.log(`merged ${rest.length} shard file(s) into ${target}: ${Object.keys(merged.timings.files).length} test files`);
+	} else if (mode === "heaviest" && target) {
+		const heaviest = heaviestTimings([readTimings(target), ...rest.map((path) => readTimings(path))]);
+		await Bun.write(target, `${JSON.stringify(heaviest, null, "\t")}\n`);
+		console.log(`kept the heaviest weight of ${rest.length + 1} records in ${target}`);
 	} else if (mode === "seed" && target) {
 		const seeded = seedTimings(readTimings(target), allTestFiles(ROOT));
 		await Bun.write(target, `${JSON.stringify(seeded, null, "\t")}\n`);
@@ -134,7 +156,9 @@ if (import.meta.main) {
 		if (partial) console.log(`verified: the shards ran only real test files (partial run, ${allTestFiles(ROOT).size} exist)`);
 		else console.log(`verified: the shards ran all ${allTestFiles(ROOT).size} test files, and nothing else`);
 	} else {
-		console.error("usage: test-timings.script.ts <merge <out.json> <shard.json...>|seed <timings.json>|verify <timings.json> [--partial]>");
+		console.error(
+			"usage: test-timings.script.ts <merge <out.json> <shard.json...>|heaviest <target.json> <other.json...>|seed <timings.json>|verify <timings.json> [--partial]>",
+		);
 		process.exit(2);
 	}
 }

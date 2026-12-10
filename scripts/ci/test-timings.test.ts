@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mergeTimings, seedTimings, type TimingsFile, timingsDrift, verifyDrift } from "./test-timings.script";
+import { heaviestTimings, mergeTimings, seedTimings, type TimingsFile, timingsDrift, verifyDrift } from "./test-timings.script";
 
 function timings(files: Record<string, number>): TimingsFile {
 	return { version: 1, files };
@@ -60,5 +60,13 @@ describe("seedTimings", () => {
 
 	test("keeps a recorded time", () => {
 		expect(seedTimings(timings({ "a.test.ts": 10 }), new Set(["a.test.ts"])).files).toEqual({ "a.test.ts": 10 });
+	});
+});
+
+describe("heaviestTimings", () => {
+	test("keeps the larger weight of two records per file", () => {
+		expect(heaviestTimings([timings({ "a.test.ts": 10, "b.test.ts": 5 }), timings({ "a.test.ts": 3, "c.test.ts": 7 })])).toEqual(
+			timings({ "a.test.ts": 10, "b.test.ts": 5, "c.test.ts": 7 }),
+		);
 	});
 });

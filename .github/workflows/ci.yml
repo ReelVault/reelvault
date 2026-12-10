@@ -180,6 +180,11 @@ jobs:
           echo "base=$base" >> "$GITHUB_OUTPUT"
           echo "Selecting tests from the diff against ${base}." >> "$GITHUB_STEP_SUMMARY"
 
+      # The committed record is kept before the cache can overwrite it: the cache may
+      # predate the current test files, and the plan takes the heavier of the two.
+      - name: Keep the committed timings
+        run: if [ -f test-timings.json ]; then cp test-timings.json baseline-timings.json; fi
+
       # PRs restore the latest timings main saved; main restores its own previous run and
       # rewrites them below.
       - name: Restore test timings
@@ -197,6 +202,9 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
+          if [ -f baseline-timings.json ]; then
+            bun scripts/ci/test-timings.script.ts heaviest test-timings.json baseline-timings.json
+          fi
           if [ -f test-timings.json ]; then
             bun scripts/ci/test-timings.script.ts seed test-timings.json
             cp test-timings.json shard-timings.json
