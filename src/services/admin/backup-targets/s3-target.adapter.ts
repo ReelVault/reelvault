@@ -1,8 +1,10 @@
 import { createHash, createHmac } from "node:crypto";
 import { XMLParser } from "fast-xml-parser";
+import { hashBackupFile } from "@/services/admin/backup-file-hash.utils";
 import { backupManifestPath } from "@/services/admin/backup-manifest.utils";
 import { constantTimeEquals } from "@/utils/crypto.utils";
 import { DomainError } from "@/utils/domain.errors";
+import { consumeStreamBounded, readResponseTextBounded } from "@/utils/file.utils";
 import { safeParseJson } from "@/utils/json.utils";
 import { isNonEmptyString, isRecord } from "@/utils/type.utils";
 import type { BackupReplication, S3BackupTarget } from "./backup-targets.types";
@@ -21,6 +23,7 @@ function sha256Hex(data: string | Uint8Array): string {
 }
 
 const HASH_SLICE_BYTES = 8 * 1024 * 1024;
+const MANIFEST_MAX_BYTES = 1024 * 1024;
 
 /** Hashes a large buffer in slices, handing the event loop back between them so a multi-gigabyte backup cannot freeze the server. */
 async function sha256HexYielding(data: Uint8Array): Promise<string> {
@@ -34,6 +37,31 @@ async function sha256HexYielding(data: Uint8Array): Promise<string> {
 	}
 
 	return hasher.digest("hex");
+}
+
+/** Hashes a stream chunk by chunk under a hard byte cap, yielding between chunks so verification cannot freeze the server. */
+async function hashStream(
+	body: ReadableStream<Uint8Array>,
+	maxBytes: number,
+	overflow: () => Error,
+	signal?: AbortSignal,
+): Promise<{ sha256: string; sizeBytes: number }> {
+	const hasher = createHash("sha256");
+	let chunks = 0;
+	const sizeBytes = await consumeStreamBounded(body, {
+		maxBytes,
+		signal,
+		overflow,
+		onChunk: async (chunk) => {
+			hasher.update(chunk);
+			if (++chunks % 8 === 0)
+				await new Promise<void>((resolve) => {
+					setImmediate(resolve);
+				});
+		},
+	});
+
+	return { sha256: hasher.digest("hex"), sizeBytes };
 }
 
 function hmac(key: Buffer | string, data: string): Buffer {
@@ -146,26 +174,45 @@ function objectUrl(target: S3BackupTarget, key: string, query?: URLSearchParams)
 interface SignedRequestOptions {
 	method: "GET" | "HEAD" | "PUT" | "DELETE";
 	url: URL;
-	body?: Uint8Array | undefined;
+	/** In-memory bytes, or a streaming body (a `BunFile`) whose payload hash is already known. */
+	body?: Uint8Array<ArrayBuffer> | Blob | undefined;
+	payloadHash?: string | undefined;
+	contentLength?: number | undefined;
 	signal: AbortSignal;
 	failureCode: string;
 }
 
 async function signedRequest(target: S3BackupTarget, options: SignedRequestOptions): Promise<Response> {
-	const body: Uint8Array<ArrayBuffer> = options.body === undefined ? new Uint8Array() : new Uint8Array(options.body);
+	const streamingBody = options.body instanceof Blob ? options.body : undefined;
+	const body: Uint8Array<ArrayBuffer> = options.body instanceof Uint8Array ? new Uint8Array(options.body) : new Uint8Array();
+	let payloadHash = options.payloadHash;
+	if (payloadHash === undefined && streamingBody) {
+		payloadHash = (
+			await hashStream(
+				streamingBody.stream(),
+				streamingBody.size,
+				() => targetError("backup.target_write_failed", "Backup stream exceeds its declared size", target.id),
+				options.signal,
+			)
+		).sha256;
+	}
+	payloadHash ??= await sha256HexYielding(body);
 	const signed = signS3Request({
 		method: options.method,
 		url: options.url,
 		body,
-		payloadHash: await sha256HexYielding(body),
+		payloadHash,
 		headers: {},
 		credentials: target,
 		now: new Date(),
 	});
 	let response: Response;
 	try {
-		const init: RequestInit = { method: signed.method, headers: signed.headers, signal: options.signal };
-		if (options.method !== "GET" && options.method !== "HEAD") init.body = body;
+		const headers = { ...signed.headers };
+		// Unsigned on purpose: the signed header set stays host;x-amz-content-sha256;x-amz-date, and the length only has to reach the wire.
+		if (options.contentLength !== undefined) headers["content-length"] = String(options.contentLength);
+		const init: RequestInit = { method: signed.method, headers, signal: options.signal };
+		if (options.method !== "GET" && options.method !== "HEAD") init.body = options.body ?? body;
 		response = await fetch(signed.url, init);
 	} catch (error) {
 		throw targetError(options.failureCode, `S3 ${options.method} failed`, target.id, error);
@@ -183,10 +230,13 @@ async function signedRequest(target: S3BackupTarget, options: SignedRequestOptio
 	return response;
 }
 
-async function getObject(target: S3BackupTarget, url: URL, signal: AbortSignal): Promise<Uint8Array> {
+/** Reads a small object (a manifest sidecar) as text under a hard cap, instead of buffering whatever the server returns. */
+async function getObjectText(target: S3BackupTarget, url: URL, signal: AbortSignal): Promise<string> {
 	const response = await signedRequest(target, { method: "GET", url, signal, failureCode: "backup.target_unreachable" });
 
-	return new Uint8Array(await response.arrayBuffer());
+	return await readResponseTextBounded(response, MANIFEST_MAX_BYTES, () =>
+		targetError("backup.target_verification_failed", "Manifest object exceeds the size cap", target.id),
+	);
 }
 
 async function listObjects(target: S3BackupTarget, signal: AbortSignal): Promise<string[]> {
@@ -228,9 +278,16 @@ async function objectMatches(
 		if (declaredSize !== null && Number(declaredSize) !== expectedSize) throw verificationFailed(target.id);
 		// awaits: sequential — the HEAD response is closed before the GET streams the bytes
 		await head.body?.cancel();
-		const bytes = await getObject(target, objectUrl(target, key), signal);
+		const response = await signedRequest(target, {
+			method: "GET",
+			url: objectUrl(target, key),
+			signal,
+			failureCode: "backup.target_unreachable",
+		});
+		if (!response.body) return expectedSize === 0 && constantTimeEquals(sha256Hex(new Uint8Array()), expectedSha256);
+		const { sha256, sizeBytes } = await hashStream(response.body, expectedSize, () => verificationFailed(target.id), signal);
 
-		return constantTimeEquals(await sha256HexYielding(bytes), expectedSha256);
+		return sizeBytes === expectedSize && constantTimeEquals(sha256, expectedSha256);
 	} catch (error) {
 		if (error instanceof DomainError && error.code === "backup.target_verification_failed") return false;
 		throw error;
@@ -244,28 +301,33 @@ export async function testS3(target: S3BackupTarget, signal: AbortSignal): Promi
 export async function uploadS3(target: S3BackupTarget, replication: BackupReplication, signal: AbortSignal): Promise<void> {
 	const databaseKey = joinRemoteDir(target.prefix, replication.fileName);
 	const manifestKey = joinRemoteDir(target.prefix, backupManifestName(replication.fileName));
-	const databaseBytes = new Uint8Array(await Bun.file(replication.filePath).arrayBuffer());
-	const manifestBytes = new Uint8Array(await Bun.file(backupManifestPath(replication.filePath)).arrayBuffer());
+	const manifestPath = backupManifestPath(replication.filePath);
+	// The streamed hashes are the SigV4 payload hashes, so the signature covers exactly the bytes the PUT streams.
+	const [databaseHash, manifestHash] = await Promise.all([hashBackupFile(replication.filePath), hashBackupFile(manifestPath)]);
 
 	// awaits: sequential — each object is accepted only after the previous PUT completed
 	await signedRequest(target, {
 		method: "PUT",
 		url: objectUrl(target, databaseKey),
-		body: databaseBytes,
+		body: Bun.file(replication.filePath),
+		payloadHash: databaseHash.sha256,
+		contentLength: databaseHash.sizeBytes,
 		signal,
 		failureCode: "backup.target_write_failed",
 	});
 	await signedRequest(target, {
 		method: "PUT",
 		url: objectUrl(target, manifestKey),
-		body: manifestBytes,
+		body: Bun.file(manifestPath),
+		payloadHash: manifestHash.sha256,
+		contentLength: manifestHash.sizeBytes,
 		signal,
 		failureCode: "backup.target_write_failed",
 	});
 
 	const [databaseOk, manifestOk] = await Promise.all([
 		objectMatches(target, databaseKey, replication.manifest.sha256, replication.manifest.sizeBytes, signal),
-		objectMatches(target, manifestKey, sha256Hex(manifestBytes), manifestBytes.byteLength, signal),
+		objectMatches(target, manifestKey, manifestHash.sha256, manifestHash.sizeBytes, signal),
 	]);
 	if (!(databaseOk && manifestOk)) throw verificationFailed(target.id);
 }
@@ -281,9 +343,7 @@ export async function applyS3Retention(target: S3BackupTarget, signal: AbortSign
 
 	let newestVerified: string | null = null;
 	for (const name of [...names].toSorted().toReversed()) {
-		const raw = await getObject(target, objectUrl(target, joinRemoteDir(prefix, backupManifestName(name))), signal)
-			.then((bytes) => new TextDecoder().decode(bytes))
-			.catch(() => null);
+		const raw = await getObjectText(target, objectUrl(target, joinRemoteDir(prefix, backupManifestName(name))), signal).catch(() => null);
 		const manifest = safeParseJson(raw);
 		if (!(isRecord(manifest) && isNonEmptyString(manifest.sha256) && Number.isFinite(manifest.sizeBytes))) continue;
 		if (await objectMatches(target, joinRemoteDir(prefix, name), manifest.sha256, Number(manifest.sizeBytes), signal)) {

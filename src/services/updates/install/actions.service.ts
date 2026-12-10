@@ -183,11 +183,14 @@ export function cancelInstall(state: UpdateInstallState, target: UpdateComponent
 	return { target };
 }
 
-/** Removes scratch directories left behind by an interrupted update. */
-export function cleanupStaleArtifacts(state: UpdateInstallState): void {
+/**
+ * Removes scratch directories left behind by an interrupted update, including discard trees whose detached
+ * delete never finished. Awaited at boot so no update can start into a half-cleaned staging or discard area.
+ */
+export async function cleanupStaleArtifacts(state: UpdateInstallState): Promise<void> {
 	if (state.job) return;
 
-	removeScratchDirectories(state, [STAGING_DIR, PENDING_DIR, DISCARD_DIR], (dir, error) =>
+	await removeScratchDirectories(state, [STAGING_DIR, PENDING_DIR, DISCARD_DIR], (dir, error) =>
 		state.logger.debug("Could not remove stale update directory", { dir, error }),
 	);
 }

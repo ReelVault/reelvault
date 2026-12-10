@@ -1,8 +1,10 @@
-// blocks: ok-file — reads and writes marker files of a few bytes during an update
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+// blocks: ok-file — marker and version files are a few bytes; whole trees move by single-syscall renames, and recursive deletes go to .update-discard/ for asynchronous removal
+import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/directory.utils";
 import { DomainError } from "@/utils/domain.errors";
+import { createLogger } from "@/utils/logger.utils";
+import { detachCatching } from "@/utils/promise.utils";
 import {
 	componentMarkerName,
 	DISCARD_DIR,
@@ -20,6 +22,31 @@ import {
  */
 function componentNames(component: UpdateComponent): readonly string[] {
 	return component === "server" ? [...SERVER_DIR_NAMES, ...LAUNCHER_FILE_NAMES] : WEB_DIR_NAMES;
+}
+
+const logger = createLogger("UpdateSwap");
+
+/** Discard-name sequence within a process; the pid in the name separates processes on the same install root. */
+let discardSequence = 0;
+
+/**
+ * Renames a doomed tree into `.update-discard/` under a unique name and deletes it asynchronously. The rename is
+ * a single syscall, so a swap that runs while the server is serving never waits for a recursive delete — the
+ * systemd watchdog heartbeat keeps beating on the same event loop. The unique name cannot collide with the
+ * fixed-name discards a rollback creates. If the process stops before the detached delete finishes, the tree
+ * stays under `.update-discard/` and the next boot removes it with the other stale update scratch.
+ */
+function discardTree(root: string, source: string, label: string): void {
+	const discard = join(root, DISCARD_DIR);
+	mkdirSync(discard, { recursive: true });
+	discardSequence++;
+	const target = join(discard, `${label}-${process.pid}-${discardSequence}`);
+	renameSync(source, target);
+	detachCatching(removeTree(target), (error) => logger.warn("Could not remove discarded update tree", { target, error }));
+}
+
+function discardTreeIfPresent(root: string, source: string, label: string): void {
+	if (existsSync(source)) discardTree(root, source, label);
 }
 
 /**
@@ -45,10 +72,11 @@ export function swapIntoPlace(
 			if (!existsSync(source)) continue;
 			if (name === "bin" && !existsSync(join(stagedDir, name))) continue;
 
-			// A new update supersedes the previous rollback point: clear the destination
-			// first, otherwise POSIX rename fails with ENOTEMPTY once `.previous/<name>`
-			// exists from an earlier update (the Windows swap script clears it wholesale).
-			removeTreeSync(join(previous, name));
+			// A new update supersedes the previous rollback point: move the destination
+			// to the discard area first, otherwise POSIX rename fails with ENOTEMPTY once
+			// `.previous/<name>` exists from an earlier update. The rename is a single
+			// syscall; the discarded tree is deleted asynchronously.
+			discardTreeIfPresent(root, join(previous, name), name);
 			rename(source, join(previous, name));
 			movedAside.push(name);
 		}
@@ -69,8 +97,10 @@ export function swapIntoPlace(
 			moved.push(name);
 		}
 	} catch (error) {
-		// A failure mid-swap must not leave the install root without its server.
-		for (const name of moved) removeTreeSync(join(root, name));
+		// A failure mid-swap must not leave the install root without its server. The partly
+		// moved-in release trees are renamed to the discard area (single syscalls) so the
+		// previous set can be put back at once; their deletion runs asynchronously.
+		for (const name of moved) discardTree(root, join(root, name), name);
 
 		for (const name of componentNames(component)) {
 			const backup = join(previous, name);
@@ -91,8 +121,9 @@ export function swapWebDirectory(root: string, extractedDir: string, replacedVer
 
 	const current = join(root, "web");
 	if (existsSync(current)) {
-		// Same as the server swap: the latest update owns the rollback slot.
-		removeTreeSync(join(previous, "web"));
+		// Same as the server swap: the latest update owns the rollback slot, and the
+		// superseded snapshot is discarded by rename, deleted asynchronously.
+		discardTreeIfPresent(root, join(previous, "web"), "web");
 		renameSync(current, join(previous, "web"));
 	}
 	writeFileSync(join(previous, componentMarkerName("web")), replacedVersion);
@@ -120,11 +151,15 @@ export function swapBackFromPrevious(root: string, component: UpdateComponent): 
 		const backup = join(previous, name);
 		if (existsSync(backup)) renameSync(backup, join(root, name));
 	}
-	rmSync(join(previous, componentMarkerName(component)), { force: true });
+	// One marker file: a single unlink, not a tree delete.
+	const markerPath = join(previous, componentMarkerName(component));
+	if (existsSync(markerPath)) unlinkSync(markerPath);
 	// The other component's marker may still be pending, so the directory
-	// itself survives until both components have been restored.
+	// itself survives until both components have been restored. Once restored, the
+	// empty-or-leftover `.previous/` tree is renamed to the discard area and deleted
+	// asynchronously instead of blocking on a recursive delete.
 	if (!(existsSync(join(previous, componentMarkerName("server"))) || existsSync(join(previous, componentMarkerName("web"))))) {
-		removeTreeSync(previous);
+		discardTree(root, previous, "previous");
 	}
 
 	return restoredVersion;

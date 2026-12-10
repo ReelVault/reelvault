@@ -36,7 +36,7 @@ export interface StreamSessionStartInput {
 export interface StreamInitializerDependencies {
 	startSession(input: StreamSessionStartInput): Promise<void>;
 	/** Keyframe alignment for a resumed direct-stream; a full media probe is never involved. */
-	resolveTimelineStart(mode: string, inputPath: string, offset: number): Promise<number>;
+	resolveTimelineStart(mode: string, inputPath: string, offset: number, signal?: AbortSignal): Promise<number>;
 	discardSession(sessionId: string): Promise<void>;
 	releaseSessionReservation(sessionId: string): void;
 }
@@ -53,7 +53,7 @@ const defaultDependencies: StreamInitializerDependencies = {
 			operationId: input.operationId,
 			signal: input.signal,
 		}),
-	resolveTimelineStart: (mode, inputPath, offset) => resolveSeekTimelineStart(mode, inputPath, offset),
+	resolveTimelineStart: (mode, inputPath, offset, signal) => resolveSeekTimelineStart(mode, inputPath, offset, undefined, signal),
 	discardSession: (sessionId) => streamingManager.discardSession(sessionId),
 	releaseSessionReservation: (sessionId) => streamingManager.releaseSessionReservation(sessionId),
 };
@@ -78,7 +78,8 @@ export class StreamInitializer {
 			try {
 				const startTime = data.startTime ?? 0;
 				let timelineStart = startTime;
-				if (startTime > 0) timelineStart = await this.dependencies.resolveTimelineStart(data.decision.mode, data.filePath, startTime);
+				if (startTime > 0)
+					timelineStart = await this.dependencies.resolveTimelineStart(data.decision.mode, data.filePath, startTime, context.signal);
 				await this.dependencies.startSession({
 					sessionId: data.sessionId,
 					filePath: data.filePath,

@@ -1,9 +1,11 @@
-import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DomainError } from "@/utils/domain.errors";
 import { createTestBackup, type TestBackup } from "../../../../tests/helpers/backup-targets.fixture";
-import type { S3BackupTarget } from "./backup-targets.types";
+import type { BackupReplication, S3BackupTarget } from "./backup-targets.types";
 import { applyS3Retention, signS3Request, testS3, uploadS3 } from "./s3-target.adapter";
 
 interface Call {
@@ -143,6 +145,50 @@ test("fails the target when a downloaded object does not match its manifest", as
 	expect(await codeOf(async () => await uploadS3(target(), backup.replication, new AbortController().signal))).toBe(
 		"backup.target_verification_failed",
 	);
+});
+
+test("streams a multi-megabyte backup without buffering it whole", async () => {
+	const sizeBytes = 2 * 1024 * 1024 + 4099;
+	const bytes = new Uint8Array(sizeBytes);
+	for (let index = 0; index < sizeBytes; index++) bytes[index] = index % 251;
+	const sha256 = createHash("sha256").update(bytes).digest("hex");
+	const dir = await mkdtemp(join(tmpdir(), "rv-offsite-large-test-"));
+	const fileName = "reelvault_backup_2026-11-29_01-00-00-000.sqlite";
+	const filePath = join(dir, fileName);
+	const manifest = {
+		formatVersion: 1,
+		sha256,
+		sizeBytes,
+		createdAt: "2026-11-29T01:00:00.000Z",
+		serverVersion: "test-version",
+		migrationTags: [],
+		schemaVersion: null,
+	};
+	const replication: BackupReplication = { fileName, filePath, manifest };
+	active.push({ dir, replication, cleanup: async () => await rm(dir, { recursive: true, force: true }) });
+	await Promise.all([writeFile(filePath, bytes), writeFile(`${filePath}.manifest.json`, `${JSON.stringify(manifest, null, "\t")}\n`)]);
+
+	const blobArrayBuffer = spyOn(Blob.prototype, "arrayBuffer");
+	const responseArrayBuffer = spyOn(Response.prototype, "arrayBuffer");
+	let blobArrayBufferCalls = 0;
+	let responseArrayBufferCalls = 0;
+	try {
+		await uploadS3(target(), replication, new AbortController().signal);
+		blobArrayBufferCalls = blobArrayBuffer.mock.calls.length;
+		responseArrayBufferCalls = responseArrayBuffer.mock.calls.length;
+	} finally {
+		blobArrayBuffer.mockRestore();
+		responseArrayBuffer.mockRestore();
+	}
+
+	expect(blobArrayBufferCalls).toBe(0);
+	expect(responseArrayBufferCalls).toBe(0);
+	const stored = objects.get(`backups/${fileName}`) ?? new Uint8Array();
+	expect(stored.byteLength).toBe(sizeBytes);
+	expect(Buffer.from(stored).equals(await readFile(filePath))).toBe(true);
+	const databasePut = calls.find((call) => call.method === "PUT");
+	expect(databasePut?.headers.get("content-length")).toBe(String(sizeBytes));
+	expect(databasePut?.headers.get("x-amz-content-sha256")).toBe(sha256);
 });
 
 test("tests connectivity with a signed list request", async () => {

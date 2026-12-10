@@ -6,6 +6,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { operationLogSegment } from "@/integrations/ffmpeg/ffmpeg.operation-log";
 import { isMissingFile } from "@/utils/domain.errors";
 import { archiveTimestamp, LOG_ARCHIVE_MAX_BYTES } from "./admin-files.utils";
+import { zipLogEntries } from "./admin-logs/log-bundle.runner";
 
 /** `FfmpegOperationLog` file names end with the operation id, after the date and time it started. */
 const OPERATION_LOG_NAME_REGEX = /^FFmpeg\.(?:Transcode|DirectStream)-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_(.+)\.log$/;
@@ -109,9 +110,14 @@ export async function readSessionLogFiles(segments: readonly string[]): Promise<
 }
 
 /** A zip with every log file of the session under `ffmpeg/` and a `timeline.json` of its runs by start time. */
-export async function buildSessionLogArchive(sessionId: string, files: readonly SessionLogFile[], truncated: boolean): Promise<Uint8Array> {
+export async function buildSessionLogArchive(
+	sessionId: string,
+	files: readonly SessionLogFile[],
+	truncated: boolean,
+	signal?: AbortSignal,
+): Promise<Uint8Array> {
 	// Loaded on the first session download, not at boot.
-	const { strToU8, zipSync } = await import("fflate");
+	const { strToU8 } = await import("fflate");
 	const decoder = new TextDecoder();
 	const runs = files
 		.map((file) => summarizeFfmpegLog(file.name, decoder.decode(file.bytes)))
@@ -122,7 +128,7 @@ export async function buildSessionLogArchive(sessionId: string, files: readonly 
 	};
 	for (const file of files) entries[`ffmpeg/${file.name}`] = file.bytes;
 
-	return zipSync(entries, { level: 6 });
+	return await zipLogEntries(entries, signal);
 }
 
 /** Archive file name for a session's logs; the session id keeps only the characters a log name keeps. */

@@ -9,9 +9,10 @@ export async function resolveSeekTimelineStart(
 	mode: string,
 	inputPath: string,
 	offset: number,
-	probe: (path: string, offset: number) => number | null | Promise<number | null> = findKeyframeBefore,
+	probe: (path: string, offset: number, signal?: AbortSignal) => number | null | Promise<number | null> = findKeyframeBefore,
+	signal?: AbortSignal,
 ): Promise<number> {
 	if (mode !== "direct-stream") return offset;
 
-	return (await probe(inputPath, offset)) ?? offset;
+	return (await probe(inputPath, offset, signal)) ?? offset;
 }

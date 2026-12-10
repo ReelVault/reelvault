@@ -109,6 +109,7 @@ export function buildDiagnosticsBundle(input: DiagnosticsInput): DiagnosticsBund
 
 	const entries: Record<string, Uint8Array> = {};
 	for (const file of files) entries[file.name] = file.bytes;
+	// blocks: ok — the bundle is capped at 2 MiB uncompressed (DIAGNOSTICS_MAX_UNCOMPRESSED_BYTES) before zipping
 	const data = toOwnedBytes(zipSync(entries, { level: 3 }));
 	if (data.byteLength > DIAGNOSTICS_MAX_ZIP_BYTES) {
 		throw new DomainError("internal", "Diagnostic archive exceeded its size limit", {

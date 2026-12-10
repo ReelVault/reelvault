@@ -71,8 +71,8 @@ export const adminLiveSessionsRoutes = adminShell({ prefix: "/live-activity" })
 	)
 	.get(
 		"/:sessionId/log",
-		async ({ params }) => {
-			const archive = await adminLiveSessionsService.getSessionLog(params.sessionId);
+		async ({ params, request }) => {
+			const archive = await adminLiveSessionsService.getSessionLog(params.sessionId, request.signal);
 
 			return attachmentResponse(archive.data, { filename: archive.filename, contentType: "application/zip" });
 		},

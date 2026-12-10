@@ -1,4 +1,7 @@
+import { throwIfAborted } from "@/utils/cancellation.utils";
 import { DomainError } from "@/utils/domain.errors";
+import { detach } from "@/utils/promise.utils";
+import { killFfmpegProcessGracefully } from "./ffmpeg.process";
 import type { FfmpegProcessPurpose } from "./ffmpeg.process-tracker";
 import { runTracked } from "./ffmpeg.spawn.utils";
 
@@ -14,6 +17,8 @@ export interface SpawnCollectOptions {
 	timeoutMs?: number | undefined;
 	purpose: FfmpegProcessPurpose;
 	maxBuffer?: number | undefined;
+	/** Aborting ends the child (SIGTERM, then SIGKILL) and rejects with the cancellation error. */
+	signal?: AbortSignal | undefined;
 }
 
 /**
@@ -21,12 +26,27 @@ export interface SpawnCollectOptions {
  * timeout (SIGKILL) and collects the full stdout/stderr as text. Streaming
  * runs with output caps or graceful kills use the dedicated FFmpeg runner.
  */
-export async function spawnAndCollect({ cmd, timeoutMs, purpose, maxBuffer }: SpawnCollectOptions): Promise<SpawnCollectResult> {
+export async function spawnAndCollect({ cmd, timeoutMs, purpose, maxBuffer, signal }: SpawnCollectOptions): Promise<SpawnCollectResult> {
+	throwIfAborted(signal);
+
 	const tracked = runTracked({
 		cmd,
 		purpose,
 		maxBuffer,
 		timeoutMs,
+		signal,
+		onAbort: (process, boundReap) => {
+			detach(
+				(async () => {
+					try {
+						await killFfmpegProcessGracefully(process);
+					} catch {
+						// Graceful-kill failures are non-fatal; the abort already fired.
+					}
+				})(),
+			);
+			boundReap();
+		},
 		// A process stuck in an uninterruptible state never reaps after SIGKILL;
 		// the bounded reap wait is what releases the caller's semaphore slot.
 		unreapedMessage: "Process did not exit after SIGKILL",
@@ -44,8 +64,12 @@ export async function spawnAndCollect({ cmd, timeoutMs, purpose, maxBuffer }: Sp
 			Promise.all([tracked.process.exited, new Response(stdoutStream).text(), new Response(stderrStream).text()]),
 			tracked.unreaped,
 		]);
+		throwIfAborted(signal);
 
 		return { exitCode, stdout, stderr, timedOut: tracked.timedOut() };
+	} catch (error) {
+		throwIfAborted(signal);
+		throw error;
 	} finally {
 		tracked.cleanup();
 	}

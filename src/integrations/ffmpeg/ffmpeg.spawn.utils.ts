@@ -14,6 +14,8 @@ export interface RunTrackedOptions {
 	onTimeout?: ((process: Subprocess, boundReap: () => void) => void) | undefined;
 	/** Aborting kills the process with SIGKILL. */
 	signal?: AbortSignal | undefined;
+	/** How an abort stops the process; `boundReap` arms the bounded reap wait. Defaults to SIGKILL. */
+	onAbort?: ((process: Subprocess, boundReap: () => void) => void) | undefined;
 	/** Owner tag and stderr provider for the admin process list and failure diagnostics. */
 	label?: string | undefined;
 	stderrTail?: (() => string) | undefined;
@@ -39,6 +41,15 @@ function killOnTimeout(process: Subprocess, boundReap: () => void): void {
 	boundReap();
 }
 
+function killOnAbort(process: Subprocess, boundReap: () => void): void {
+	try {
+		process.kill("SIGKILL");
+	} catch {
+		// Already exited.
+	}
+	boundReap();
+}
+
 /**
  * The one ffmpeg/ffprobe spawn path. Registers the process with the admin
  * tracker, arms the optional hard timeout and abort, bounds the SIGKILL wait
@@ -52,6 +63,7 @@ export function runTracked({
 	timeoutMs,
 	onTimeout = killOnTimeout,
 	signal,
+	onAbort = killOnAbort,
 	label,
 	stderrTail,
 	onExit,
@@ -79,13 +91,13 @@ export function runTracked({
 
 	const abort = () => {
 		try {
-			process.kill("SIGKILL");
+			onAbort(process, boundReap);
 		} catch {
 			// Already exited.
 		}
-		boundReap();
 	};
 	signal?.addEventListener("abort", abort, { once: true });
+	if (signal?.aborted) abort();
 
 	let cleaned = false;
 	return {

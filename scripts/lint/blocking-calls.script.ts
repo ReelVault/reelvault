@@ -22,7 +22,7 @@ import { collectTypeScriptFiles } from "./source-files.script";
 const ROOT = join(import.meta.dir, "..", "..");
 const SOURCE_ROOT = join(ROOT, "src");
 const BLOCKING_CALL =
-	/\b(?:readFileSync|writeFileSync|appendFileSync|copyFileSync|cpSync|readdirSync|execSync|execFileSync|spawnSync|gzipSync|gunzipSync|deflateSync|inflateSync|brotliCompressSync|brotliDecompressSync|zstdCompressSync|zstdDecompressSync)\s*\(/;
+	/\b(?:readFileSync|writeFileSync|appendFileSync|copyFileSync|cpSync|readdirSync|execSync|execFileSync|spawnSync|gzipSync|gunzipSync|deflateSync|inflateSync|brotliCompressSync|brotliDecompressSync|zstdCompressSync|zstdDecompressSync|zipSync|unzipSync|rmSync|removeTreeSync)\s*\(/;
 const MARKER = /\/\/\s*blocks:\s*(ok-file|ok)\b\s*[—–-]\s*(\S.*)$/;
 const COMMENT_LINE = /^\s*(?:\/\/|\*|\/\*)/;
 
@@ -32,7 +32,7 @@ interface Finding {
 	text: string;
 }
 
-function findingsOf(file: string, source: string): Finding[] {
+export function findingsOf(file: string, source: string): Finding[] {
 	const lines = source.split("\n");
 	if (lines.some((line) => MARKER.exec(line)?.[1] === "ok-file")) return [];
 
@@ -46,17 +46,19 @@ function findingsOf(file: string, source: string): Finding[] {
 	return findings;
 }
 
-const files = await collectTypeScriptFiles(SOURCE_ROOT, { excludeSuffixes: [".test.ts", ".test.tsx", ".d.ts"] });
-const findings: Finding[] = [];
-for (const path of files) findings.push(...findingsOf(relative(ROOT, path), await readFile(path, "utf8")));
+if (import.meta.main) {
+	const files = await collectTypeScriptFiles(SOURCE_ROOT, { excludeSuffixes: [".test.ts", ".test.tsx", ".d.ts"] });
+	const findings: Finding[] = [];
+	for (const path of files) findings.push(...findingsOf(relative(ROOT, path), await readFile(path, "utf8")));
 
-if (findings.length > 0) {
-	console.error("blocking: synchronous calls that hold the event loop for as long as the data is big");
-	for (const finding of findings) console.error(`  ${finding.file}:${finding.line}  ${finding.text}`);
-	console.error(
-		"\nUse the async form (node:fs/promises, Bun.file, Bun.spawn, gzip from node:zlib), or explain why the input is small with\n`// blocks: ok — <reason>` above the call (`// blocks: ok-file — <reason>` for a whole file).",
-	);
-	process.exit(1);
+	if (findings.length > 0) {
+		console.error("blocking: synchronous calls that hold the event loop for as long as the data is big");
+		for (const finding of findings) console.error(`  ${finding.file}:${finding.line}  ${finding.text}`);
+		console.error(
+			"\nUse the async form (node:fs/promises, Bun.file, Bun.spawn, gzip from node:zlib), or explain why the input is small with\n`// blocks: ok — <reason>` above the call (`// blocks: ok-file — <reason>` for a whole file).",
+		);
+		process.exit(1);
+	}
+
+	console.log(`blocking: ${files.length} files, no unexplained blocking calls`);
 }
-
-console.log(`blocking: ${files.length} files, no unexplained blocking calls`);

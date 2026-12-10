@@ -79,7 +79,7 @@ export async function runInstall(
 			notifiedVersion: release.version,
 		});
 		// staging cleanup must never mask the original failure
-		removeScratchDirectories(state, [STAGING_DIR, PENDING_DIR]);
+		await removeScratchDirectories(state, [STAGING_DIR, PENDING_DIR]);
 		try {
 			await updateHistoryService.fail(historyId, errorCode);
 		} catch (historyError) {
@@ -152,7 +152,8 @@ export async function finishCancelledInstall(state: UpdateInstallState, descript
 	const job = state.job;
 	state.job = null;
 	if (job) publishJobProgress(job, "cancelled");
-	removeScratchDirectories(state, [STAGING_DIR, PENDING_DIR]);
+	// awaits: sequential — scratch is removed before the cancelled run is recorded
+	await removeScratchDirectories(state, [STAGING_DIR, PENDING_DIR]);
 	await updateHistoryService.cancel(historyId);
 }
 

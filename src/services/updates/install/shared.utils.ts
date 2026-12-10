@@ -5,7 +5,7 @@ import type { UpdateHistoryComponents } from "@/integrations/drizzle-orm/schemas
 import { adminFailureNotificationService } from "@/services/admin/admin-failure-notification.service";
 import { publishMaintenanceProgress } from "@/services/admin/maintenance-progress.publisher";
 import { readInstalledWebVersion, type UpdateComponent } from "@/services/updates/update-environment.utils";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/directory.utils";
 import { DomainError } from "@/utils/domain.errors";
 import type { InstallAllReleases } from "./preconditions.guard";
 import type { UpdateInstallState, UpdateJob, UpdateJobState, UpdateProgressTerminal } from "./shared.types";
@@ -102,14 +102,18 @@ export function assertNotCancelled(state: UpdateInstallState): void {
 	}
 }
 
-export function removeScratchDirectories(
+/**
+ * Removes update scratch trees asynchronously, one after another. A directory that cannot be removed is
+ * reported through `onError` and left for the next boot cleanup; it never fails the caller's outcome.
+ */
+export async function removeScratchDirectories(
 	state: UpdateInstallState,
 	directories: readonly string[],
 	onError?: (dir: string, error: unknown) => void,
-): void {
+): Promise<void> {
 	for (const dir of directories) {
 		try {
-			removeTreeSync(join(state.root, dir));
+			await removeTree(join(state.root, dir));
 		} catch (error) {
 			onError?.(dir, error);
 		}

@@ -1,4 +1,4 @@
-import { inArray, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -12,6 +12,13 @@ export type SystemSettingRow = typeof table.$inferSelect;
 export const systemSettingsRepository = {
 	async list(tx?: DatabaseTransaction): Promise<SystemSettingRow[]> {
 		return await databaseFactory.getClient({ tx }).select().from(table);
+	},
+
+	/** The stored row for one key, including keys the settings definitions do not expose. */
+	async findByKey(key: string, tx?: DatabaseTransaction): Promise<SystemSettingRow | undefined> {
+		const [row] = await databaseFactory.getClient({ tx }).select().from(table).where(eq(table.key, key)).limit(1);
+
+		return row;
 	},
 
 	/** Saves values; `lastModifiedBy` names the administrator who saved each one (null when none is known). */

@@ -3,7 +3,6 @@ import { HOUR } from "@/config/server/server.constants";
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import {
 	findRecommendationCandidates,
-	findRecommendationCensus,
 	findRecommendationFallbackCandidates,
 	findRecommendationFeatureRows,
 	findRecommendationQuality,
@@ -11,6 +10,7 @@ import {
 	type RecommendationCandidateRow,
 	type RecommendationSeedRow,
 } from "@/repositories/discover-recommendations.reader";
+import { findRecommendationCensus } from "@/repositories/recommendation-census.reader";
 import {
 	RECOMMENDATION_CANDIDATE_FEATURE_DF_MAX_SHARE,
 	RECOMMENDATION_CANDIDATE_LIMIT,

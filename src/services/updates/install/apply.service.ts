@@ -1,4 +1,4 @@
-// blocks: ok-file — reads one package.json during an update
+// blocks: ok-file — reads one package.json during an update; staging deletes use the async removeTree
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SERVER_VERSION } from "@/config/version.constants";
@@ -6,7 +6,7 @@ import { extractArchiveInWorker } from "@/plugins/catalog/plugin-package/plugin-
 import { PENDING_DIR, readInstalledWebVersion, STAGING_DIR } from "@/services/updates/update-environment.utils";
 import { swapIntoPlace, swapWebDirectory } from "@/services/updates/update-swap.utils";
 import { GIB } from "@/utils/bytes.utils";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/directory.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { safeParseJson } from "@/utils/json.utils";
 import { isRecord } from "@/utils/type.utils";
@@ -72,7 +72,7 @@ export async function applyServerUpdate(state: UpdateInstallState, archivePath: 
 
 		assertNotCancelled(state);
 		setJob(state, "swapping", 90, null);
-		swapStagedServerRelease(state, stagedApp);
+		await swapStagedServerRelease(state, stagedApp);
 
 		setJob(state, "restarting", 97, null);
 		state.restartScheduler.scheduleRestart(state.root);
@@ -94,16 +94,18 @@ export async function stageServerRelease(state: UpdateInstallState, archivePath:
 
 /**
  * Swaps a staged server release in place (POSIX) and removes the staging directory. Returns false on Windows, where
- * the post-exit script performs the swap and nothing has been replaced yet.
+ * the post-exit script performs the swap and nothing has been replaced yet. The staging removal is awaited
+ * asynchronously after the swap, so the event loop stays free while the tree is deleted and the restart is only
+ * scheduled once the scratch directory is gone.
  */
-export function swapStagedServerRelease(state: UpdateInstallState, stagedApp: string): boolean {
+export async function swapStagedServerRelease(state: UpdateInstallState, stagedApp: string): Promise<boolean> {
 	if (process.platform === "win32") return false;
 
 	swapIntoPlace(state.root, stagedApp, "server", installedServerVersion(state));
 	// The swap is the commit point. A staging directory that cannot be removed is left for the next start, and
 	// must not roll back a server that already runs the new files.
 	try {
-		removeTreeSync(join(state.root, STAGING_DIR));
+		await removeTree(join(state.root, STAGING_DIR));
 	} catch (error) {
 		state.logger.warn("Could not remove the update staging directory", { error });
 	}
@@ -153,7 +155,7 @@ async function extractWebRelease(archivePath: string, destination: string): Prom
 
 /** Extracts a release archive into an emptied directory, within the update's size and time limits. */
 async function extractArchive(archivePath: string, destination: string): Promise<void> {
-	removeTreeSync(destination);
+	await removeTree(destination);
 	mkdirSync(destination, { recursive: true });
 	await extractArchiveInWorker(archivePath, destination, MAX_UNCOMPRESSED_BYTES, UPDATE_EXTRACT_TIMEOUT_MS);
 }

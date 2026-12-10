@@ -72,10 +72,43 @@ describe("buildSessionLogArchive", () => {
 		const entries = unzipSync(archive);
 		expect(Object.keys(entries).toSorted()).toEqual(["ffmpeg/2026-10-09/first.log", "ffmpeg/2026-10-09/later.log", "timeline.json"]);
 		expect(strFromU8(entries["ffmpeg/2026-10-09/first.log"] ?? new Uint8Array())).toBe(LOG_TEXT);
+		expect(strFromU8(entries["ffmpeg/2026-10-09/later.log"] ?? new Uint8Array())).toBe(later);
 
 		const timeline = JSON.parse(strFromU8(entries["timeline.json"] ?? new Uint8Array()));
 		expect(timeline).toMatchObject({ sessionId: "sess-1", truncated: true });
-		expect(timeline.runs.map((run: { file: string }) => run.file)).toEqual(["2026-10-09/first.log", "2026-10-09/later.log"]);
+		expect(timeline.runs).toEqual([
+			{
+				file: "2026-10-09/first.log",
+				mode: "transcode",
+				startedAt: "2026-10-09T18:01:51.000Z",
+				finishedAt: "2026-10-09T18:02:10.000Z",
+				durationMs: 19000,
+				processId: 4242,
+				exitCode: "1",
+				signalCode: null,
+				error: "ffmpeg exited with status 1",
+			},
+			{
+				file: "2026-10-09/later.log",
+				mode: "transcode",
+				startedAt: "2026-10-09T19:00:00.000Z",
+				finishedAt: "2026-10-09T18:02:10.000Z",
+				durationMs: 19000,
+				processId: 4242,
+				exitCode: "1",
+				signalCode: null,
+				error: "ffmpeg exited with status 1",
+			},
+		]);
+	});
+
+	test("rejects when the caller has already aborted", async () => {
+		const controller = new AbortController();
+		controller.abort();
+
+		await expect(
+			buildSessionLogArchive("sess-1", [{ name: "2026-10-09/first.log", bytes: strToU8(LOG_TEXT) }], false, controller.signal),
+		).rejects.toMatchObject({ name: "CancellationError" });
 	});
 });
 

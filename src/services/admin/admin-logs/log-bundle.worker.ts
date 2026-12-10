@@ -12,6 +12,7 @@ function post(response: LogBundleWorkerResponse): void {
  */
 globalThis.addEventListener("message", (event: MessageEvent<Record<string, Uint8Array>>) => {
 	try {
+		// blocks: ok — zipSync runs in this worker thread, so the main event loop never waits for it
 		post({ data: zipSync(event.data, { level: 3 }) });
 	} catch (error) {
 		post({ error: error instanceof Error ? error.message : "Log bundle compression failed" });

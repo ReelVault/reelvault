@@ -104,7 +104,7 @@ if (dbPath) {
 		recommendationCensusStore.setDirectory(() => cacheDir);
 		const client = drizzle({ client: sqlite, relations });
 		await mock.module("@/integrations/drizzle-orm/database.factory", () => ({ databaseFactory: { getClient: () => client } }));
-		const reader = await import("@/repositories/discover-recommendations.reader");
+		const reader = await import("@/repositories/recommendation-census.reader");
 
 		try {
 			const weights = reader.findCrewRoleWeights();

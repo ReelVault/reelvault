@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { clearRecommendationFeatureStats } from "@/repositories/discover-recommendations.reader";
+import { clearRecommendationFeatureStats } from "@/repositories/recommendation-census.reader";
 import { discoverService } from "@/services/users/discover/discover.service";
 import { discoverRefreshMetrics } from "@/services/users/discover/discover-refresh.metrics";
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";

@@ -1,7 +1,7 @@
 import { latencyCells, measureAsync, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { clearRecommendationFeatureStats } from "@/repositories/discover-recommendations.reader";
+import { clearRecommendationFeatureStats } from "@/repositories/recommendation-census.reader";
 import { discoverService } from "@/services/users/discover/discover.service";
 import { discoverRefreshMetrics } from "@/services/users/discover/discover-refresh.metrics";
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";

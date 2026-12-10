@@ -4,7 +4,7 @@ import { type HttpScenarioResult, printHttpResults, printTable, runScenarioMatri
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { drainQueryTrace, type QueryTraceRecord } from "@/integrations/drizzle-orm/query-logger.logger";
-import { clearRecommendationFeatureStats } from "@/repositories/discover-recommendations.reader";
+import { clearRecommendationFeatureStats } from "@/repositories/recommendation-census.reader";
 import { discoverRefreshMetrics } from "@/services/users/discover/discover-refresh.metrics";
 import { buildDiscoverFullView, loadDiscoverGlobalData } from "@/services/users/discover/discover-view.builder";
 import { type QueryScope, queryTracingEnabled, runWithQueryScope } from "@/utils/query-scope.utils";

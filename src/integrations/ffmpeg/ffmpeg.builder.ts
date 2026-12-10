@@ -187,7 +187,10 @@ export class FFmpegBuilder {
 
 				const chunk = decoder.decode(value, { stream: true });
 				// The operation log mirrors ffmpeg's raw stderr stream, chunk for chunk.
-				this.operationLog?.writeStderr(chunk);
+				// Awaiting it pauses this reader while the log drains (bounded by the
+				// log's own drain timeout, after which it drops lines) instead of
+				// buffering a whole transcode's stderr in memory on a stalled disk.
+				await this.operationLog?.writeStderr(chunk);
 				const lines = (pendingLine + chunk).split(LINE_SEPARATOR_PATTERN);
 				pendingLine = lines.pop() ?? "";
 

@@ -559,3 +559,52 @@ describe("worker execution pool: drain", () => {
 		expect(await jobRow()).toMatchObject({ status: "completed" });
 	});
 });
+
+describe("worker execution pool: timer lifecycle", () => {
+	// `hasRef()` is Bun's observable timer state: a ref'd timer keeps the process
+	// alive until it fires or is cleared, so this is the invariant itself, not a
+	// call count. The sentinel delays identify the pool's two timers among any
+	// the runtime creates while the wrapper is installed.
+	test("execution timeout and force-release grace timers are unref'd while a job is pending", async () => {
+		const EXECUTION_TIMEOUT_MS = 61_000;
+		const FORCE_RELEASE_GRACE_MS = 62_000;
+		await insertPendingJob(3);
+		const item = await claimJob();
+		const timerPool = new WorkerExecutionPoolService(FORCE_RELEASE_GRACE_MS);
+		timerPool.setRunnerId(RUNNER_ID);
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const realSetTimeout = globalThis.setTimeout;
+		const timers: Array<{ delay: number | undefined; timer: Timer }> = [];
+		const stub = stubMethod(globalThis, "setTimeout", (...args: Parameters<typeof realSetTimeout>) => {
+			const timer = realSetTimeout(...args);
+			timers.push({ delay: args[1], timer });
+
+			return timer;
+		});
+
+		try {
+			timerPool.start(
+				makeDefinition(async () => {
+					await gate; // deliberately ignores the abort signal
+					return { ok: true };
+				}, EXECUTION_TIMEOUT_MS),
+				item,
+			);
+			const timeoutTimers = timers.filter(({ delay }) => delay === EXECUTION_TIMEOUT_MS);
+			expect(timeoutTimers).toHaveLength(1);
+			expect(timeoutTimers[0]?.timer.hasRef()).toBe(false);
+
+			expect(timerPool.cancel(JOB_ID)).toBe(true);
+			const graceTimers = timers.filter(({ delay }) => delay === FORCE_RELEASE_GRACE_MS);
+			expect(graceTimers).toHaveLength(1);
+			expect(graceTimers[0]?.timer.hasRef()).toBe(false);
+		} finally {
+			stub.restore();
+			release();
+			await timerPool.drain();
+		}
+	});
+});

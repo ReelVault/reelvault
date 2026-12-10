@@ -30,6 +30,39 @@ test("drains to a stdout-like target whose flush is a boolean, so shutdown can f
 	expect(written.join("")).toBe("first line\nsecond line\n");
 });
 
+test("drops lines beyond the pending bound while the target is stalled", async () => {
+	const written: string[] = [];
+	let heldCallback: ((error?: Error | null) => void) | undefined;
+	let stalled = true;
+	const target = new Writable({
+		write(chunk: Buffer, _encoding, callback) {
+			written.push(chunk.toString());
+			if (stalled) {
+				heldCallback = callback;
+
+				return;
+			}
+
+			callback();
+		},
+	});
+	const stream = new CoalescingStream(target);
+
+	stream.write("first\n");
+	await Bun.sleep(20);
+	expect(written).toEqual(["first\n"]);
+
+	// 32 chunks of 64 KiB: only the first 16 (1 MiB) may pend behind the stalled first batch.
+	const chunks = Array.from({ length: 32 }, (_, index) => `${index}:`.padEnd(65536, "x"));
+	for (const chunk of chunks) stream.write(chunk);
+
+	stalled = false;
+	heldCallback?.();
+	await stream.drain();
+
+	expect(written.join("")).toBe(["first\n", ...chunks.slice(0, 16)].join(""));
+});
+
 test("drains and then flushes a file target that offers flush", async () => {
 	const flushed: string[] = [];
 	const { target, written } = recordingTarget(() => {

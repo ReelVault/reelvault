@@ -2,6 +2,13 @@ import { Writable } from "node:stream";
 
 /** How long a coalesced log batch may wait before it is written out. */
 const LOG_COALESCE_FLUSH_MS = 2;
+/**
+ * Most bytes `pending` may hold while the target is stalled; lines beyond it
+ * are dropped. Holding `_write`'s callback until the batch flushes instead
+ * would serialize writes to one line per target write and defeat the
+ * coalescing, so the bound lives on the buffer both entry points share.
+ */
+const MAX_PENDING_BYTES = 1024 * 1024;
 
 /**
  * A log target. A file stream offers `flush()` to reach the disk; Bun's
@@ -12,13 +19,15 @@ type LogTarget = Writable & { flush?: (() => Promise<void>) | boolean };
 /**
  * Batches log lines into one target write per flush window. Per-line writes
  * cost a libuv request each; at request-log volume that event-loop churn shows
- * up as throughput loss. Lines are accepted immediately — the pending buffer is
- * bounded by the flush cadence and the target's write latency — and written as
- * one buffer in arrival order.
+ * up as throughput loss. Lines are accepted immediately and written as one
+ * buffer in arrival order; in the normal path the pending buffer is bounded by
+ * the flush cadence, and during a target stall by `MAX_PENDING_BYTES`, beyond
+ * which lines drop rather than grow without bound.
  */
 export class CoalescingStream extends Writable {
 	private readonly target: LogTarget;
 	private pending: Buffer[] = [];
+	private pendingBytes = 0;
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private flushing = false;
 	private finalCallback: ((error?: Error | null) => void) | undefined;
@@ -41,9 +50,14 @@ export class CoalescingStream extends Writable {
 	}
 
 	override _write(chunk: Buffer | string, encoding: BufferEncoding, callback: (error?: Error | null) => void): void {
-		this.pending.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding));
+		const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, encoding);
+		if (this.pendingBytes + buffer.length <= MAX_PENDING_BYTES) {
+			this.pending.push(buffer);
+			this.pendingBytes += buffer.length;
+			this.scheduleFlush();
+		}
+
 		callback();
-		this.scheduleFlush();
 	}
 
 	/**
@@ -54,8 +68,10 @@ export class CoalescingStream extends Writable {
 	 */
 	writeLine(line: Buffer): void {
 		if (this.destroyed || this.writableEnded || this.finalCallback) return;
+		if (this.pendingBytes + line.length > MAX_PENDING_BYTES) return;
 
 		this.pending.push(line);
+		this.pendingBytes += line.length;
 		this.scheduleFlush();
 	}
 
@@ -91,6 +107,7 @@ export class CoalescingStream extends Writable {
 
 		const batch = this.pending.length === 1 ? this.pending[0] : Buffer.concat(this.pending);
 		this.pending = [];
+		this.pendingBytes = 0;
 		this.flushing = true;
 
 		this.target.write(batch, (error) => {
@@ -98,6 +115,7 @@ export class CoalescingStream extends Writable {
 			if (error) {
 				// Nothing can be written after the destroy, so the lines still pending are dropped with it.
 				this.pending = [];
+				this.pendingBytes = 0;
 				this.settleDrain();
 				this.destroy(error);
 

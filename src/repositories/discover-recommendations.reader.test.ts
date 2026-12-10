@@ -6,18 +6,26 @@ import { serverConfig } from "@/config/server/server.config";
 import { HOUR } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { RecommendationFeatureStats } from "@/utils/recommendation-feature.utils";
-import { insertGenres, insertMetadata, insertMetadataCrew, insertPeople } from "../../tests/helpers/rows.fixture";
+import {
+	insertCollections,
+	insertGenres,
+	insertKeywords,
+	insertMetadata,
+	insertMetadataCast,
+	insertMetadataCrew,
+	insertPeople,
+} from "../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
+import { findRecommendationCandidates, findRecommendationFeatureRows } from "./discover-recommendations.reader";
 import {
 	clearRecommendationFeatureStats,
 	findCrewRoleWeights,
-	findRecommendationCandidates,
 	findRecommendationCensus,
-	findRecommendationFeatureRows,
 	findRecommendationFeatureStats,
 	markRecommendationFeatureCensusDirty,
 	peekRecommendationCensusRefresh,
-} from "./discover-recommendations.reader";
+	readRecommendationFeatureStatsAsync,
+} from "./recommendation-census.reader";
 import { recommendationCensusStore } from "./recommendation-census.store";
 
 const db = useTestDatabase();
@@ -41,6 +49,29 @@ async function seedShows(client: ReturnType<typeof db.client>): Promise<void> {
 		if (index >= 2) await insertPeople(client, { id: personId, stableKey: personId, name: `Director ${index}` });
 		await insertMetadataCrew(client, { metadataId: id, personId, job: "Reżyseria", department: "Reżyseria" });
 	}
+}
+
+async function seedOneGenreTitle(): Promise<void> {
+	const client = db.client();
+	await insertGenres(client, { id: "genre-drama", stableKey: "genre-drama", name: "Drama" });
+	await insertMetadata(client, {
+		id: "title-1",
+		stableKey: "title-1",
+		title: "Title 1",
+		type: "movie",
+		releaseDate: "2020-01-01",
+	});
+	await client.insert(schema.metadataGenres).values({ metadataId: "title-1", genreId: "genre-drama" });
+}
+
+function snapshotStats(): RecommendationFeatureStats {
+	return {
+		totalTitles: 99,
+		documentFrequency: new Map([["genre\u0000genre-drama", 42]]),
+		globalMeanRating: 7.25,
+		keywordConcentration: new Map(),
+		roleWeights: new Map(),
+	};
 }
 
 beforeEach(() => {
@@ -247,6 +278,55 @@ describe("stale-while-revalidate census", () => {
 	});
 });
 
+describe("chunked recommendation census", () => {
+	test("builds the same census asynchronously as synchronously on the same catalog", async () => {
+		// Flush any snapshot save a previous case left in flight, so it cannot recreate the file after the clear below.
+		await recommendationCensusStore.save(snapshotStats(), Date.now());
+		clearRecommendationFeatureStats();
+
+		const client = db.client();
+		await seedShows(client);
+		await insertGenres(client, { id: "genre-drama", stableKey: "genre-drama", name: "Drama" });
+		await insertGenres(client, { id: "genre-comedy", stableKey: "genre-comedy", name: "Comedy" });
+		await client.insert(schema.metadataGenres).values([
+			{ metadataId: "show-0", genreId: "genre-drama" },
+			{ metadataId: "show-1", genreId: "genre-drama" },
+			{ metadataId: "show-2", genreId: "genre-comedy" },
+		]);
+		await insertKeywords(client, { id: "keyword-space", stableKey: "keyword-space", name: "Space" });
+		await insertKeywords(client, { id: "keyword-mixed", stableKey: "keyword-mixed", name: "Mixed" });
+		await client.insert(schema.metadataKeywords).values([
+			{ metadataId: "show-0", keywordId: "keyword-space" },
+			{ metadataId: "show-1", keywordId: "keyword-space" },
+			{ metadataId: "show-1", keywordId: "keyword-mixed" },
+			{ metadataId: "show-2", keywordId: "keyword-mixed" },
+		]);
+		await insertPeople(client, { id: "cast-1", stableKey: "cast-1", name: "Cast One" });
+		await insertMetadataCast(client, { metadataId: "show-0", personId: "cast-1", role: "Lead", sortOrder: 0 });
+		await insertMetadataCast(client, { metadataId: "show-1", personId: "cast-1", role: "Lead", sortOrder: 0 });
+		await insertCollections(client, { id: "collection-saga", stableKey: "collection:saga", name: "Saga" });
+		await client.insert(schema.metadataCollections).values({ metadataId: "show-0", collectionId: "collection-saga" });
+
+		const syncStats = findRecommendationFeatureStats();
+		await recommendationCensusStore.save(syncStats, Date.now());
+		clearRecommendationFeatureStats();
+		const asyncStats = await readRecommendationFeatureStatsAsync();
+
+		expect(asyncStats.totalTitles).toBe(5);
+		expect(asyncStats.globalMeanRating).toBe(6.5);
+		expect(asyncStats.roleWeights).toEqual(new Map([["Reżyseria", 1]]));
+		expect(asyncStats.documentFrequency.get("genre\u0000genre-drama")).toBe(2);
+		expect(asyncStats.documentFrequency.get("genre\u0000genre-comedy")).toBe(1);
+		expect(asyncStats.documentFrequency.get("keyword\u0000keyword-space")).toBe(2);
+		expect(asyncStats.documentFrequency.get("cast\u0000cast-1")).toBe(2);
+		expect(asyncStats.documentFrequency.get("credit\u0000director-person")).toBe(2);
+		expect(asyncStats.documentFrequency.get("collection\u0000collection-saga")).toBe(1);
+		expect(asyncStats.keywordConcentration?.get("keyword\u0000keyword-space")).toBe(1);
+		// Both censuses read the same catalog through the same branch queries and per-row steps.
+		expect(asyncStats).toEqual(syncStats);
+	});
+});
+
 describe("persisted recommendation census", () => {
 	let censusDirectory: string;
 
@@ -262,29 +342,6 @@ describe("persisted recommendation census", () => {
 		rmSync(censusDirectory, { recursive: true, force: true });
 	});
 
-	async function seedOneGenreTitle(): Promise<void> {
-		const client = db.client();
-		await insertGenres(client, { id: "genre-drama", stableKey: "genre-drama", name: "Drama" });
-		await insertMetadata(client, {
-			id: "title-1",
-			stableKey: "title-1",
-			title: "Title 1",
-			type: "movie",
-			releaseDate: "2020-01-01",
-		});
-		await client.insert(schema.metadataGenres).values({ metadataId: "title-1", genreId: "genre-drama" });
-	}
-
-	function snapshotStats(): RecommendationFeatureStats {
-		return {
-			totalTitles: 99,
-			documentFrequency: new Map([["genre\u0000genre-drama", 42]]),
-			globalMeanRating: 7.25,
-			keywordConcentration: new Map(),
-			roleWeights: new Map(),
-		};
-	}
-
 	test("serves a persisted snapshot without rebuilding the census", async () => {
 		await seedOneGenreTitle();
 		const stats = snapshotStats();
@@ -296,6 +353,33 @@ describe("persisted recommendation census", () => {
 		expect(census.stats.totalTitles).toBe(99);
 		expect(census.stats.documentFrequency.get("genre\u0000genre-drama")).toBe(42);
 		expect(peekRecommendationCensusRefresh()).toBeNull();
+	});
+
+	test("seeds crew role weights from the persisted snapshot when the census loads", async () => {
+		await seedOneGenreTitle();
+		await recommendationCensusStore.save({ ...snapshotStats(), roleWeights: new Map([["PersistedRole", 0.75]]) }, Date.now());
+
+		findRecommendationCensus();
+
+		// The catalog has no crew credits, so a catalog scan could only return an empty map.
+		expect(findCrewRoleWeights()).toEqual(new Map([["PersistedRole", 0.75]]));
+	});
+
+	test("seeds crew role weights from the persisted snapshot on a cold crew lookup", async () => {
+		await seedOneGenreTitle();
+		await recommendationCensusStore.save({ ...snapshotStats(), roleWeights: new Map([["PersistedRole", 0.75]]) }, Date.now());
+
+		expect(findCrewRoleWeights()).toEqual(new Map([["PersistedRole", 0.75]]));
+	});
+
+	test("drops seeded crew role weights when the census stats are cleared", async () => {
+		await seedOneGenreTitle();
+		await recommendationCensusStore.save({ ...snapshotStats(), roleWeights: new Map([["PersistedRole", 0.75]]) }, Date.now());
+		expect(findCrewRoleWeights()).toEqual(new Map([["PersistedRole", 0.75]]));
+
+		clearRecommendationFeatureStats();
+
+		expect(findCrewRoleWeights()).toEqual(new Map<string, number>());
 	});
 
 	test("refreshes a stale persisted snapshot and replaces the file", async () => {

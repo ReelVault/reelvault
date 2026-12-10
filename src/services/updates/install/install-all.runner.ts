@@ -44,7 +44,7 @@ export async function runInstallAll(state: UpdateInstallState, releases: Install
 
 		current = "server";
 		setJob(state, "swapping", 92, null, "server");
-		if (swapStagedServerRelease(state, stagedServer)) replaced.push("server");
+		if (await swapStagedServerRelease(state, stagedServer)) replaced.push("server");
 
 		// The commit point: the restart ends this process, and the restarted server takes over the job state.
 		setJob(state, "restarting", 97, note, "server");
@@ -71,7 +71,7 @@ export async function runInstallAll(state: UpdateInstallState, releases: Install
 			notifiedVersion: releases[current].release.version,
 		});
 		// staging cleanup must never mask the original failure
-		removeScratchDirectories(state, [STAGING_DIR, PENDING_DIR]);
+		await removeScratchDirectories(state, [STAGING_DIR, PENDING_DIR]);
 		try {
 			await updateHistoryService.fail(historyId, errorCode);
 		} catch (historyError) {

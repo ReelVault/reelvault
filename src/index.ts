@@ -25,11 +25,7 @@ import {
 	rebuildMediaStats,
 	resetCatalogMediaStatsCache,
 } from "./repositories/media-stats.repository";
-import { backfillCastOrder } from "./repositories/metadata/cast-order.writer";
-import { backfillLatestMediaCreatedAt } from "./repositories/metadata/media-presence.writer";
-import { backfillHasPoster } from "./repositories/metadata/poster-presence.writer";
-import { backfillRatingValue } from "./repositories/metadata/rating-value.writer";
-import { backfillRuntimeSeconds } from "./repositories/metadata/runtime-seconds.writer";
+import { backfillDerivedColumns } from "./repositories/metadata/derived-columns-backfill.writer";
 import {
 	hasCatalogMetadataStats as hasMetadataStats,
 	initializeCatalogMetadataStatsCache as initializeMetadataStatsCache,
@@ -60,6 +56,7 @@ import { ensureDatabaseDirectory, prepareRuntimeDirectories } from "./system/ser
 import { serverRescueService } from "./system/server-rescue.service";
 import { Shutdown, type ShutdownStep, setActiveShutdown } from "./system/shutdown.service";
 import { systemdWatchdogService } from "./system/systemd-watchdog.service";
+import { secureCookiesWarningNeeded } from "./utils/cookie-scheme.utils";
 import { flushLogs, logger, setLogLevel } from "./utils/logger.utils";
 import { isUsableOriginEntry } from "./utils/origin-trust.utils";
 import { detach, detachCatching, withTimeout } from "./utils/promise.utils";
@@ -153,8 +150,9 @@ async function prepareDatabaseStorage(): Promise<void> {
 /** Creates and wipes the data directories from the effective settings. Runs after `loadRuntimeSettings`. */
 async function prepareRuntimeStorage(): Promise<void> {
 	logger.info("Checking directories and files...");
+	// awaits: sequential — stale update scratch is removed after the data directories exist, before boot continues
 	await prepareRuntimeDirectories();
-	updateInstallService.cleanupStaleArtifacts();
+	await updateInstallService.cleanupStaleArtifacts();
 }
 
 /** Seeds the state the first request reads, once the schema and settings are ready. */
@@ -165,12 +163,9 @@ async function prepareDatabaseState(): Promise<void> {
 	await consumeRestoreMarker(env.ROOT_DIR);
 
 	// Fill the denormalized fields for databases that predate their columns, so
-	// catalog lists and the recently-added rank never miss a title.
-	await backfillLatestMediaCreatedAt();
-	await backfillRuntimeSeconds();
-	await backfillCastOrder();
-	await backfillHasPoster();
-	await backfillRatingValue();
+	// catalog lists and the recently-added rank never miss a title. Steady-state
+	// boots skip the probes once the completion marker matches this version.
+	await backfillDerivedColumns();
 	await buildMediaStatsIfMissing();
 	await buildMetadataStatsIfMissing();
 
@@ -219,11 +214,29 @@ async function checkDependencies(): Promise<void> {
 	const setupStatus = await firstRunSetupService.getStatus();
 	if (setupStatus.required && !setupStatus.tokenRequired && isPublicBindHost(serverConfig.network.host)) {
 		logger.warn(
-			`First-run setup is still pending and the server is bound to ${serverConfig.network.host} without a setup token — anyone who can reach it can create the first administrator. Set SETUP_TOKEN_ENABLED=true before exposing it.`,
+			`First-run setup is still pending and the server is bound to ${serverConfig.network.host} without a setup token — it can then only be completed from this machine (loopback). Set SETUP_TOKEN_ENABLED=true before exposing it.`,
 		);
 	}
 
+	warnOnInsecureSessionCookies();
 	warnOnContractMismatch();
+}
+
+/** Logs an HTTPS public URL whose session cookies would be issued without Secure. Boot continues; the line names the fix. */
+function warnOnInsecureSessionCookies(): void {
+	if (
+		!secureCookiesWarningNeeded({
+			publicUrl: env.APP_PUBLIC_URL,
+			appSecure: env.APP_SECURE,
+			trustedProxyCount: serverConfig.network.trustedProxyCount,
+		})
+	) {
+		return;
+	}
+
+	logger.warn(
+		"APP_PUBLIC_URL is https but session cookies would be issued without Secure — set APP_SECURE=true or set APP_TRUSTED_PROXY_COUNT to the number of TLS proxies in front of the server",
+	);
 }
 
 /** Logs a web UI whose API contract differs from this server's. Boot continues; the line says which side to update. */

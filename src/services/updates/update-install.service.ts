@@ -80,8 +80,8 @@ export class UpdateInstallService {
 	}
 
 	/** Removes scratch directories left behind by an interrupted update. */
-	cleanupStaleArtifacts(): void {
-		cleanupStaleArtifacts(this.state);
+	async cleanupStaleArtifacts(): Promise<void> {
+		await cleanupStaleArtifacts(this.state);
 	}
 
 	/** Read-only description of an install: runs its guards, starts no job and writes no history. */

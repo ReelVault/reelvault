@@ -139,6 +139,7 @@ export class WorkerExecutionPoolService {
 			this.logger.warn("Worker task execution timed out, aborting", { workerId: exec.workerId, taskId: jobId, timeoutMs });
 			this.abortExecution(exec, jobId, "timeout", `Execution timed out after ${timeoutMs}ms`, "timeout grace period");
 		}, timeoutMs);
+		exec.timeoutTimer.unref();
 	}
 
 	/**
@@ -382,6 +383,7 @@ export class WorkerExecutionPoolService {
 			// row's own outcome only when the handler eventually settles.
 			detach(this.finalizeAbandonedExecution(exec));
 		}, this.forceReleaseGraceMs);
+		exec.graceTimer.unref();
 	}
 
 	/**

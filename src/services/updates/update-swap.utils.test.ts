@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removeTreeSync } from "@/utils/directory.utils";
+import { waitFor } from "../../../tests/helpers/wait.helper";
 import { readPreviousVersion, swapBackFromPrevious, swapIntoPlace, swapWebDirectory } from "./update-swap.utils";
 
 const tempDirs: string[] = [];
@@ -56,6 +57,12 @@ function makeWebZipLayout(version: string): string {
 	writeFileSync(join(dir, "version.json"), JSON.stringify({ version }));
 
 	return dir;
+}
+
+/** Waits until every tree discarded by a swap has been removed asynchronously. */
+async function expectDiscardEmpty(root: string): Promise<void> {
+	const discard = join(root, ".update-discard");
+	await waitFor(() => !existsSync(discard) || readdirSync(discard).length === 0, 2500);
 }
 
 describe("server component swap", () => {
@@ -117,6 +124,30 @@ describe("server component swap", () => {
 		expect(existsSync(join(root, ".previous", "server"))).toBe(false);
 	});
 
+	test("a failure while the staged server moves in discards the partly moved release and restores the previous set", async () => {
+		const root = makeInstalledRoot("1.0.0", "0.1.0");
+		const staged = tempDir("rv-update-staged-");
+		const app = makeAppLayout(staged, "1.1.0");
+		const failure = new Error("EIO: input/output error");
+		const rename = (oldPath: string, newPath: string) => {
+			if (oldPath === join(app, "bun")) throw failure;
+			renameSync(oldPath, newPath);
+		};
+
+		let thrown: unknown;
+		try {
+			swapIntoPlace(root, app, "server", "1.0.0", rename);
+		} catch (error) {
+			thrown = error;
+		}
+
+		expect(thrown).toBe(failure);
+		expect(JSON.parse(readFileSync(join(root, "server", "package.json"), "utf8")).version).toBe("1.0.0");
+		expect(readFileSync(join(root, "bun", "bun"), "utf8")).toBe("bun-1.0.0");
+		expect(existsSync(join(root, ".previous", "server"))).toBe(false);
+		await expectDiscardEmpty(root);
+	});
+
 	test("a server archive without bin/ keeps the installed bin/", () => {
 		const root = makeInstalledRoot("1.0.0", "0.1.0");
 		mkdirSync(join(root, "bin"), { recursive: true });
@@ -167,7 +198,7 @@ describe("web component swap", () => {
 });
 
 describe("repeated updates", () => {
-	test("a second server update replaces the rollback snapshot instead of failing", () => {
+	test("a second server update discards the superseded rollback snapshot and removes it after the swap", async () => {
 		const ownRoot = makeInstalledRoot("1.0.0", "0.1.0");
 		const first = tempDir("rv-update-first-");
 		makeAppLayout(first, "1.1.0");
@@ -180,9 +211,10 @@ describe("repeated updates", () => {
 		expect(readFileSync(join(ownRoot, "server", "src", "index.ts"), "utf8")).toContain("1.2.0");
 		expect(readPreviousVersion(ownRoot, "server")).toBe("1.1.0");
 		expect(JSON.parse(readFileSync(join(ownRoot, ".previous", "server", "package.json"), "utf8")).version).toBe("1.1.0");
+		await expectDiscardEmpty(ownRoot);
 	});
 
-	test("a second web update replaces the rollback snapshot instead of failing", () => {
+	test("a second web update discards the superseded rollback snapshot and removes it after the swap", async () => {
 		const ownRoot = makeInstalledRoot("1.0.0", "0.1.0");
 		swapWebDirectory(ownRoot, makeWebZipLayout("0.2.0"), "0.1.0");
 
@@ -190,5 +222,6 @@ describe("repeated updates", () => {
 		expect(readFileSync(join(ownRoot, "web", "index.html"), "utf8")).toContain("web v0.3.0");
 		expect(readPreviousVersion(ownRoot, "web")).toBe("0.2.0");
 		expect(readFileSync(join(ownRoot, ".previous", "web", "index.html"), "utf8")).toContain("web v0.2.0");
+		await expectDiscardEmpty(ownRoot);
 	});
 });

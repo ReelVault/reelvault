@@ -224,7 +224,7 @@ class AdminLiveSessionsService {
 	}
 
 	/** The FFmpeg logs of a live or recently ended session as one zip, with a timeline of its runs. */
-	async getSessionLog(sessionId: string): Promise<{ data: Uint8Array<ArrayBuffer>; filename: string }> {
+	async getSessionLog(sessionId: string, signal?: AbortSignal): Promise<{ data: Uint8Array<ArrayBuffer>; filename: string }> {
 		return await runSafely(this, "getSessionLog", async () => {
 			const active = streamingManager.getAllActiveSessions().find((item) => item.id === sessionId);
 			// An ended session is no longer active; its history entry names the operation its logs were written under.
@@ -241,7 +241,7 @@ class AdminLiveSessionsService {
 
 			const operationId = active ? active.operationId : ended?.operationId;
 			const { files, truncated } = await readSessionLogFiles(sessionLogSegments(sessionId, operationId));
-			const data = toOwnedBytes(await buildSessionLogArchive(sessionId, files, truncated));
+			const data = toOwnedBytes(await buildSessionLogArchive(sessionId, files, truncated, signal));
 
 			return { data, filename: sessionLogArchiveName(sessionId, new Date()) };
 		});
