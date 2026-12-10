@@ -135,16 +135,18 @@ if (import.meta.main) {
 	const [mode, target, ...rest] = process.argv.slice(2);
 	if (mode === "merge" && target) {
 		const previous = existsSync(target) ? readTimings(target) : undefined;
+		const inputs = rest.filter((path) => path !== "--join");
 		const merged = mergeTimings(
-			rest.map((path) => readTimings(path)),
+			inputs.map((path) => readTimings(path)),
 			previous,
+			rest.includes("--join"),
 		);
 		if (merged.duplicates.length > 0) {
 			for (const file of merged.duplicates) console.error(`timed by more than one shard: ${file}`);
 			process.exit(1);
 		}
 		await Bun.write(target, `${JSON.stringify(merged.timings, null, "\t")}\n`);
-		console.log(`merged ${rest.length} shard file(s) into ${target}: ${Object.keys(merged.timings.files).length} test files`);
+		console.log(`merged ${inputs.length} shard file(s) into ${target}: ${Object.keys(merged.timings.files).length} test files`);
 	} else if (mode === "heaviest" && target) {
 		const heaviest = heaviestTimings([readTimings(target), ...rest.map((path) => readTimings(path))]);
 		await Bun.write(target, `${JSON.stringify(heaviest, null, "\t")}\n`);
