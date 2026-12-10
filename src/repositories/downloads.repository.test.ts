@@ -15,8 +15,13 @@ beforeEach(async () => {
 	mediaFileId = await insertMovieMediaFile(client, "/media/movie.mkv");
 });
 
-async function insertDownload(id: string, status: DownloadStatus, createdAt = new Date()): Promise<void> {
-	await db.client().insert(schema.downloads).values({ id, profileId: "profile-1", mediaFileId, status, createdAt });
+async function insertDownload(id: string, status: DownloadStatus, createdAt = new Date(), fileId: string = mediaFileId): Promise<void> {
+	await db.client().insert(schema.downloads).values({ id, profileId: "profile-1", mediaFileId: fileId, status, createdAt });
+}
+
+/** A second media file, so two waiting/running rows never share one file (the active unique indexes forbid it). */
+async function insertSecondMediaFile(): Promise<string> {
+	return await insertMovieMediaFile(db.client(), "/media/movie-2.mkv", "movie-2");
 }
 
 describe("downloadsRepository terminal transitions", () => {
@@ -37,7 +42,7 @@ describe("downloadsRepository terminal transitions", () => {
 
 	test("fails only a pending or processing download", async () => {
 		await insertDownload("dl-pending", "pending");
-		await insertDownload("dl-processing", "processing");
+		await insertDownload("dl-processing", "processing", new Date(), await insertSecondMediaFile());
 		await insertDownload("dl-completed", "completed");
 		await insertDownload("dl-cancelled", "cancelled");
 
@@ -73,7 +78,7 @@ describe("downloadsRepository terminal transitions", () => {
 
 	test("requeues a pending download as well as a processing one", async () => {
 		await insertDownload("dl-pending", "pending");
-		await insertDownload("dl-processing", "processing");
+		await insertDownload("dl-processing", "processing", new Date(), await insertSecondMediaFile());
 		await insertDownload("dl-cancelled", "cancelled");
 
 		expect(await downloadsRepository.requeueIfActive("dl-pending")).toBe(true);

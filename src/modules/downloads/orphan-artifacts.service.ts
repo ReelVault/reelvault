@@ -1,9 +1,18 @@
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { downloadsRepository } from "@/repositories/downloads.repository";
-import { type DirectoryEntry, readDirectoryEntries } from "@/utils/directory.utils";
-import { isMissingFile } from "@/utils/domain.errors";
-import { listDownloadManifestDirectories, readDownloadManifest } from "./download-storage.utils";
+import { type DirectoryEntry, readDirectoryEntries, removeTree } from "@/utils/directory.utils";
+import { errorMessage, isMissingFile } from "@/utils/domain.errors";
+import { createLogger } from "@/utils/logger.utils";
+import { pruneEmptyDownloadAncestors } from "./download-files.utils";
+import {
+	computeDownloadPathKey,
+	type DownloadByPathDirectory,
+	listDownloadByPathDirectories,
+	readDownloadManifest,
+} from "./download-storage.utils";
+
+const logger = createLogger("DownloadsOrphans");
 
 /** A UUID directory named after a download; anything else under the root is left alone. */
 const DOWNLOAD_ID_DIRECTORY_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -29,9 +38,25 @@ async function orphanIdsWithoutRows(ids: readonly string[]): Promise<string[]> {
 }
 
 /**
- * Reports manifest-bearing directories as adoptable and legacy id-named
- * directories without a row as orphans. Reads nothing but the disk and the
- * download ids, so the boot sweep can show its work before deleting anything.
+ * The `pathKey/quality` identities an active or completed row serves. A
+ * by-path directory is kept while its identity is in this set, however its
+ * files got there.
+ */
+async function referencedByPathKeys(): Promise<Set<string>> {
+	const referenced = await downloadsRepository.findActiveOrCompletedSourcePaths();
+
+	return new Set(referenced.map(({ filePath, quality }) => `${computeDownloadPathKey(filePath, quality)}/${quality}`));
+}
+
+/**
+ * Reports manifest-bearing directories as adoptable and directories no
+ * download row references as orphans, for both layouts: legacy id-named
+ * directories and the by-path tree. A by-path directory without a parseable
+ * manifest — a crashed or failed run's partial, whose manifest is written
+ * only on success — is matched by its directory naming instead; a directory
+ * whose naming is malformed is never listed, so it is never deleted.
+ * Reads nothing but the disk and the download rows, so the boot sweep can
+ * show its work before deleting anything.
  */
 export async function reportOrphanArtifacts(): Promise<OrphanArtifactsReport> {
 	const root = serverConfig.paths.downloads;
@@ -54,10 +79,41 @@ export async function reportOrphanArtifacts(): Promise<OrphanArtifactsReport> {
 		else candidateIds.push(entry.name);
 	}
 
-	const orphanIds = await orphanIdsWithoutRows(candidateIds);
-	for (const path of await listDownloadManifestDirectories()) {
-		if (await readDownloadManifest(path)) adoptable.push(path);
+	const orphans = (await orphanIdsWithoutRows(candidateIds)).map((id) => join(root, id));
+
+	const candidates: DownloadByPathDirectory[] = [];
+	for (const entry of await listDownloadByPathDirectories()) {
+		if (await readDownloadManifest(entry.directory)) adoptable.push(entry.directory);
+		else candidates.push(entry);
 	}
 
-	return { adoptable, orphans: orphanIds.map((id) => join(root, id)) };
+	if (candidates.length > 0) {
+		const referenced = await referencedByPathKeys();
+		for (const candidate of candidates) {
+			if (!referenced.has(`${candidate.pathKey}/${candidate.quality}`)) orphans.push(candidate.directory);
+		}
+	}
+
+	return { adoptable, orphans };
+}
+
+/**
+ * Removes orphan artifact trees one at a time and prunes the empty parent
+ * directories each removal leaves behind. One unremovable tree warns and
+ * does not stop the sweep; the caller reports the bounded count removed.
+ */
+export async function removeOrphanArtifacts(orphans: readonly string[]): Promise<number> {
+	let removed = 0;
+	for (const path of orphans) {
+		try {
+			// awaits: sequential — the empty parents are pruned only once the tree itself is gone
+			await removeTree(path);
+			await pruneEmptyDownloadAncestors(path);
+			removed++;
+		} catch (error) {
+			logger.warn("Could not remove the artifacts of a deleted download", { path, error: errorMessage(error) });
+		}
+	}
+
+	return removed;
 }

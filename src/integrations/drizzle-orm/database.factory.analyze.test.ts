@@ -37,7 +37,7 @@ test("first boot analyzes with a 1000-row sample and leaves the limit reset", ()
 		expect(sql.filter((statement) => statement === "ANALYZE")).toEqual(["ANALYZE"]);
 		expect(sql.filter((statement) => statement === "PRAGMA analysis_limit = 0")).toEqual(["PRAGMA analysis_limit = 0"]);
 		expect(pragmaValue(factory, "analysis_limit")).toBe(0);
-		expect(statRowCount(factory)).toBe(20);
+		expect(statRowCount(factory)).toBe(22);
 	} finally {
 		factory.shutdown();
 		removeTreeSync(root);

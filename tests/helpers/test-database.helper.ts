@@ -46,6 +46,9 @@ export function useTestDatabase(): {
 		spies = [
 			spyOn(databaseFactory, "getClient").mockImplementation((options) => current().getClient(options)),
 			spyOn(databaseFactory, "transaction").mockImplementation((callback, options) => current().transaction(callback, options)),
+			// runWrite takes the same lock as a transaction, so it must land on the test factory too —
+			// otherwise a queued write and a transaction serialize against different lock chains.
+			spyOn(databaseFactory, "runWrite").mockImplementation((write) => current().runWrite(write)),
 		];
 	});
 

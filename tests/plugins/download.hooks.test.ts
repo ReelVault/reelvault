@@ -137,7 +137,7 @@ describe("download events", () => {
 		if (!row) throw new Error("Expected the download row");
 		await runClaimedDownload(
 			{ logger: downloadsService.logger, abortHandles: new Map() },
-			{ row, filePath: "/media/movie.mkv", durationSeconds: 3_600, sourceFileName: "My.Movie.mkv" },
+			{ row, filePath: "/media/movie.mkv", durationSeconds: 3_600, sourceFileName: "My.Movie.mkv", sourceSizeBytes: 1_000 },
 			{},
 		);
 	}

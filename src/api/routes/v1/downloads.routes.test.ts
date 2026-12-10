@@ -11,6 +11,7 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
+import { UP_TO_PG } from "../../../../tests/helpers/kids-policy.fixture";
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../../tests/helpers/media.fixture";
 import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
 import { insertProfilePolicies, insertProfiles, insertVerifiedUser } from "../../../../tests/helpers/rows.fixture";
@@ -38,6 +39,15 @@ interface DownloadsPage {
 
 interface BulkResult {
 	results: Array<{ id: string; ok: boolean; code?: string }>;
+}
+
+interface SmartPlanBody {
+	metadataId: string;
+	total: number;
+	downloaded: number;
+	remaining: number;
+	progress: string;
+	queue: Array<{ episodeId: string; mediaFileId: string; seasonNumber: number; episodeNumber: number }>;
 }
 
 interface ProblemEnvelope {
@@ -148,6 +158,57 @@ async function seedSeriesFile(): Promise<string> {
 	if (!file) throw new Error("The series fixture must insert an episode file");
 
 	return file.id;
+}
+
+function getForProfile(path: string, profileId: string): Promise<Response> {
+	return app.handle(new Request(`http://localhost${path}`, { headers: { authorization: "Bearer test", "x-profile-id": profileId } }));
+}
+
+/** Three regular episodes of one series at the given content rating, one file each. */
+async function seedSmartSeries(metadataId: string, contentRating: string): Promise<void> {
+	const dbClient = client();
+	await dbClient.insert(schema.libraries).values({ id: `lib-${metadataId}`, name: metadataId, type: "tv_shows" });
+	await dbClient
+		.insert(schema.metadata)
+		.values({ id: metadataId, stableKey: metadataId, title: metadataId, type: "tv_show", releaseDate: "2020-01-01", contentRating });
+	await dbClient.insert(schema.seasons).values({ id: `season-${metadataId}`, stableKey: `${metadataId}-s1`, metadataId, seasonNumber: 1 });
+	await dbClient.insert(schema.episodes).values(
+		[1, 2, 3].map((number) => ({
+			id: `ep-${metadataId}-${number}`,
+			stableKey: `${metadataId}-e${number}`,
+			seasonId: `season-${metadataId}`,
+			episodeNumber: number,
+		})),
+	);
+	await dbClient.insert(schema.mediaFiles).values(
+		[1, 2, 3].map((number) => ({
+			id: `file-${metadataId}-${number}`,
+			libraryId: `lib-${metadataId}`,
+			metadataId,
+			episodeId: `ep-${metadataId}-${number}`,
+			fileName: `${metadataId}-e${number}.mkv`,
+			filePath: `/tv/${metadataId}-e${number}.mkv`,
+			duration: 1_500,
+			size: 100,
+			isDefault: true,
+		})),
+	);
+}
+
+/** Puts the Kids ceiling (up to PG, unrated excluded) on profile-1. */
+async function assignKidsPolicy(): Promise<void> {
+	await insertProfilePolicies(client(), {
+		id: "policy-kids",
+		name: "Kids",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": UP_TO_PG, "content.includeUnrated": false },
+	});
+	await client().update(schema.profiles).set({ policyId: "policy-kids" }).where(eq(schema.profiles.id, "profile-1"));
+}
+
+/** Blocks downloads for profile-1. */
+async function assignDownloadsBlockedPolicy(): Promise<void> {
+	await insertProfilePolicies(client(), { id: "policy-blocked", name: "Blocked", rules: { "downloads.block": true } });
+	await client().update(schema.profiles).set({ policyId: "policy-blocked" }).where(eq(schema.profiles.id, "profile-1"));
 }
 
 test("GET /v1/downloads/:jobId/file refuses a profile whose policy blocks downloads", async () => {
@@ -489,4 +550,93 @@ test("POST /v1/downloads/bulk refuses an unknown action and too many ids with st
 	expect(unknown.body.code).toBe("downloads.bulk_unknown_action");
 	expect(tooMany.status).toBe(400);
 	expect(tooMany.body.code).toBe("downloads.bulk_too_many");
+});
+
+test("GET /v1/downloads/smart/:metadataId/plan refuses a restricted profile a series above its ceiling", async () => {
+	await assignKidsPolicy();
+	await seedSmartSeries("show-r", "R");
+
+	const response = await getForProfile("/v1/downloads/smart/show-r/plan?limit=3", "profile-1");
+	const body = (await response.json()) as ProblemEnvelope;
+
+	expect(response.status).toBe(404);
+	expect(body.code).toBe("entity.not_found");
+	expect(JSON.stringify(body).includes("ep-show-r-1")).toBe(false);
+	expect(JSON.stringify(body).includes("file-show-r-1")).toBe(false);
+});
+
+test("GET /v1/downloads/smart/:metadataId/plan returns the full plan to a restricted profile within its ceiling", async () => {
+	await assignKidsPolicy();
+	await seedSmartSeries("show-g", "G");
+
+	const response = await getForProfile("/v1/downloads/smart/show-g/plan?limit=3", "profile-1");
+	const body = (await response.json()) as SmartPlanBody;
+
+	expect(response.status).toBe(200);
+	expect(body).toMatchObject({ metadataId: "show-g", total: 3, downloaded: 0, remaining: 3, progress: "0/3" });
+	expect(body.queue.map((item) => item.episodeId)).toEqual(["ep-show-g-1", "ep-show-g-2", "ep-show-g-3"]);
+	expect(body.queue.map((item) => item.mediaFileId)).toEqual(["file-show-g-1", "file-show-g-2", "file-show-g-3"]);
+});
+
+test("GET /v1/downloads/smart/:metadataId/plan returns the full plan to an unrestricted profile", async () => {
+	await seedSmartSeries("show-r", "R");
+
+	const response = await getForProfile("/v1/downloads/smart/show-r/plan?limit=3", "profile-2");
+	const body = (await response.json()) as SmartPlanBody;
+
+	expect(response.status).toBe(200);
+	expect(body).toMatchObject({ metadataId: "show-r", total: 3, downloaded: 0, remaining: 3, progress: "0/3" });
+	expect(body.queue.map((item) => item.episodeId)).toEqual(["ep-show-r-1", "ep-show-r-2", "ep-show-r-3"]);
+	expect(body.queue.map((item) => item.mediaFileId)).toEqual(["file-show-r-1", "file-show-r-2", "file-show-r-3"]);
+});
+
+test("GET /v1/downloads/smart/:metadataId/plan refuses a downloads-blocked profile", async () => {
+	await assignDownloadsBlockedPolicy();
+	await seedSmartSeries("show-g", "G");
+
+	const response = await getForProfile("/v1/downloads/smart/show-g/plan?limit=3", "profile-1");
+	const body = (await response.json()) as ProblemEnvelope;
+
+	expect(response.status).toBe(403);
+	expect(body.code).toBe("profile.downloads_blocked");
+	expect(JSON.stringify(body).includes("ep-show-g-1")).toBe(false);
+	expect(JSON.stringify(body).includes("file-show-g-1")).toBe(false);
+});
+
+test("POST /v1/downloads/smart refuses a restricted profile a series above its ceiling without a plan", async () => {
+	await assignKidsPolicy();
+	await seedSmartSeries("show-r", "R");
+
+	const { status, body } = await post("/v1/downloads/smart", { metadataId: "show-r", limit: 3 });
+
+	expect(status).toBe(404);
+	expect(body.code).toBe("entity.not_found");
+	expect(JSON.stringify(body).includes("ep-show-r-1")).toBe(false);
+	expect(JSON.stringify(body).includes("file-show-r-1")).toBe(false);
+	expect(await client().select().from(schema.downloads)).toEqual([]);
+});
+
+test("GET /v1/downloads/auto-delete/preview counts only the requesting profile", async () => {
+	systemSettingsStore.setRuntimeValue("downloads.autoDeleteWatchedDays", 14);
+	const ownFile = await seedMovieFile("Own", "movie-own");
+	const otherFileA = await seedMovieFile("Other A", "movie-other-a");
+	const otherFileB = await seedMovieFile("Other B", "movie-other-b");
+	await seedDownload({ id: "dl-own", mediaFileId: ownFile });
+	await seedDownload({ id: "dl-other-a", mediaFileId: otherFileA, profileId: "profile-2" });
+	await seedDownload({ id: "dl-other-b", mediaFileId: otherFileB, profileId: "profile-2" });
+	await client()
+		.insert(schema.playbackProgress)
+		.values([
+			{ profileId: "profile-1", mediaFileId: ownFile, position: 100, duration: 100, completed: true, updatedAt: daysAgo(30) },
+			{ profileId: "profile-2", mediaFileId: otherFileA, position: 100, duration: 100, completed: true, updatedAt: daysAgo(30) },
+			{ profileId: "profile-2", mediaFileId: otherFileB, position: 100, duration: 100, completed: true, updatedAt: daysAgo(30) },
+		]);
+
+	const ownResponse = await getForProfile("/v1/downloads/auto-delete/preview", "profile-1");
+	const otherResponse = await getForProfile("/v1/downloads/auto-delete/preview", "profile-2");
+
+	expect(ownResponse.status).toBe(200);
+	expect(await ownResponse.json()).toEqual({ count: 1, retentionDays: 14 });
+	expect(otherResponse.status).toBe(200);
+	expect(await otherResponse.json()).toEqual({ count: 2, retentionDays: 14 });
 });

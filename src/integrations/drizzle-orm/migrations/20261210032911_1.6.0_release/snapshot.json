@@ -1,7 +1,7 @@
 {
 	"version": "7",
 	"dialect": "sqlite",
-	"id": "ef99ff29-dcc9-4da0-afd5-70603cbcf66a",
+	"id": "2e91587b-355a-4d82-93be-e5fef7d66d04",
 	"prevIds": ["7fa4c415-a297-4d17-bebc-2b698f997ce0"],
 	"ddl": [
 		{
@@ -9682,6 +9682,42 @@
 			"where": null,
 			"origin": "manual",
 			"name": "downloads_status_updated_idx",
+			"entityType": "indexes",
+			"table": "downloads"
+		},
+		{
+			"columns": [
+				{
+					"value": "profile_id",
+					"isExpression": false
+				},
+				{
+					"value": "media_file_id",
+					"isExpression": false
+				}
+			],
+			"isUnique": true,
+			"where": "\"downloads\".\"status\" IN ('pending', 'processing')",
+			"origin": "manual",
+			"name": "downloads_profile_media_active_unique",
+			"entityType": "indexes",
+			"table": "downloads"
+		},
+		{
+			"columns": [
+				{
+					"value": "media_file_id",
+					"isExpression": false
+				},
+				{
+					"value": "quality",
+					"isExpression": false
+				}
+			],
+			"isUnique": true,
+			"where": "\"downloads\".\"status\" IN ('pending', 'processing')",
+			"origin": "manual",
+			"name": "downloads_media_quality_active_unique",
 			"entityType": "indexes",
 			"table": "downloads"
 		},

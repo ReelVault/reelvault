@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { check, index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { DOWNLOAD_QUALITIES, DOWNLOAD_STATUSES } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { profileMediaFileRefs, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { mediaFiles } from "./media-files.schema";
@@ -29,6 +29,14 @@ export const downloads = sqliteTable(
 		index("downloads_media_file_created_idx").on(t.mediaFileId, t.createdAt),
 		// Global retention sweep (`findExpired`) filters status + updatedAt without a profile.
 		index("downloads_status_updated_idx").on(t.status, t.updatedAt),
+		// One waiting/running download per profile and file: a second active row
+		// would transcode the same source twice for the same profile.
+		uniqueIndex("downloads_profile_media_active_unique")
+			.on(t.profileId, t.mediaFileId)
+			.where(sql`${t.status} IN ('pending', 'processing')`),
+		// One waiting/running download per file and quality across profiles: a
+		// second run would write the artifact the first one is producing.
+		uniqueIndex("downloads_media_quality_active_unique").on(t.mediaFileId, t.quality).where(sql`${t.status} IN ('pending', 'processing')`),
 		check("downloads_progress_check", sql`${t.progressPercent} >= 0 AND ${t.progressPercent} <= 100`),
 	],
 );

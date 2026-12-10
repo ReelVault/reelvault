@@ -1,3 +1,4 @@
+import { rename } from "node:fs/promises";
 import { join } from "node:path";
 import type { Logger } from "@reelvault/sdk";
 import type { Subprocess } from "bun";
@@ -6,17 +7,27 @@ import type { DownloadQuality } from "@/integrations/drizzle-orm/constants/downl
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { killFfmpegProcessGracefully } from "@/integrations/ffmpeg/ffmpeg.process";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
+import { readArtifactsVolumeForPath } from "@/modules/artifacts/artifacts-budget.utils";
+import { assertActiveStreamAccess } from "@/modules/streaming/sessions/stream-access.guard";
 import { type DownloadRow, downloadsRepository } from "@/repositories/downloads.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { profilesRepository } from "@/repositories/profiles.repository";
 import { notificationsService } from "@/services/notifications/notifications.service";
+import { resolveDownloadsPolicy } from "@/services/policies/library-policy.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
+import { GIB } from "@/utils/bytes.utils";
 import { createDirectory } from "@/utils/directory.utils";
 import { DomainError, errorMessage } from "@/utils/domain.errors";
 import { getFileStats } from "@/utils/file.utils";
 import { clamp } from "@/utils/math.utils";
 import { detachCatching } from "@/utils/promise.utils";
-import { deleteDownloadOutputIfUnreferenced, downloadFileName } from "./download-files.utils";
+import {
+	deleteDownloadFile,
+	deleteDownloadOutput,
+	deleteDownloadOutputIfUnreferenced,
+	downloadFileName,
+	downloadPartialFileName,
+} from "./download-files.utils";
 import { buildDownloadOutputArgs, ffmpegTimeToSeconds } from "./download-quality.utils";
 import { computeDownloadPathKey, downloadDirectoryForPath, writeDownloadManifest } from "./download-storage.utils";
 
@@ -38,18 +49,57 @@ export interface PendingDownload {
 	filePath: string;
 	durationSeconds: number;
 	sourceFileName: string;
+	/** Source size in bytes (0 when unknown): the reservation a row queued before reservations existed still needs. */
+	sourceSizeBytes: number;
 }
 
-/** The media file fields a download reads: where it lives, its length and its name. */
+/** Free space a download write must always leave on the downloads volume, as the artifacts budget does. */
+const MIN_FREE_DISK_BYTES = GIB;
+
+/**
+ * Refuses a write of `reservedBytes` when the downloads volume cannot hold it
+ * while keeping one gibibyte free. An unreadable volume does not block the
+ * write: the disk then fails the write loudly instead of queueing forever.
+ */
+export async function assertDownloadDiskSpace(reservedBytes: number): Promise<void> {
+	const volume = await readArtifactsVolumeForPath(join(serverConfig.paths.downloads, "disk-probe")).catch(() => null);
+	if (!volume) return;
+
+	const requiredBytes = Math.max(0, reservedBytes) + MIN_FREE_DISK_BYTES;
+	if (volume.freeBytes < requiredBytes) {
+		throw new DomainError("conflict", "The download disk does not have enough free space", {
+			code: "downloads.disk_space_low",
+			params: { freeBytes: volume.freeBytes, requiredBytes, reservedBytes, minimumFreeBytes: MIN_FREE_DISK_BYTES },
+		});
+	}
+}
+
+/** A profile's download quota: the cap and the bytes committed against it right now. */
+export interface StorageQuota {
+	maxBytes: number;
+	usedBytes: number;
+}
+
+/** The cap and committed bytes of one profile; waiting downloads count at their reservation. */
+export async function getStorageQuota(profileId: string): Promise<StorageQuota> {
+	return {
+		maxBytes: serverConfig.downloads.maxStorageBytesPerProfile,
+		usedBytes: await downloadsRepository.storageUsedByProfile(profileId),
+	};
+}
+
+/** The media file fields a download reads: where it lives, its length, its size and its name. */
 export async function findDownloadSource(mediaFileId: string) {
 	return await mediaRepository.findByPrimaryId({
 		primaryId: mediaFileId,
-		fields: parseFields({ fields: "id,filePath,duration,fileName" }),
+		fields: parseFields({ fields: "id,filePath,duration,fileName,size" }),
 	});
 }
 
 /** Fails a download whose source media file disappeared — retrying cannot bring it back. */
-export async function failMissingSource(download: Pick<DownloadRow, "id" | "profileId" | "mediaFileId">): Promise<boolean> {
+export async function failMissingSource(
+	download: Pick<DownloadRow, "id" | "profileId" | "mediaFileId" | "quality" | "fileName">,
+): Promise<boolean> {
 	if (!(await downloadsRepository.failIfActive(download.id, "download.media_missing"))) return false;
 
 	pluginEventBus.publish("download.failed", {
@@ -58,8 +108,33 @@ export async function failMissingSource(download: Pick<DownloadRow, "id" | "prof
 		mediaFileId: download.mediaFileId,
 		reason: "download.media_missing",
 	});
+	await deleteDownloadFile(download);
 
 	return true;
+}
+
+/**
+ * Removes a crashed run's leftovers from disk: its partial output always, and a
+ * file at the final path (written there before runs used partial outputs) when
+ * no completed row serves it. Neither can resume a transcode, so the requeued
+ * job restarts from byte zero instead of ffmpeg refusing the existing output.
+ */
+export async function discardStaleDownloadOutput(
+	row: Pick<DownloadRow, "id" | "mediaFileId" | "quality" | "fileName">,
+	sourceFilePath: string,
+	sourceFileName: string,
+): Promise<void> {
+	const fileName = row.fileName ?? downloadFileName(sourceFileName, row.quality);
+	const directory = downloadDirectoryForPath(sourceFilePath, row.quality);
+
+	// awaits: sequential — the partial goes before the final-path check reads the completed rows
+	await deleteDownloadOutput(join(directory, downloadPartialFileName(fileName, row.id)));
+	await deleteDownloadOutputIfUnreferenced({
+		downloadId: row.id,
+		mediaFileId: row.mediaFileId,
+		quality: row.quality,
+		outputPath: join(directory, fileName),
+	});
 }
 
 /** The download and its source, when it still waits to run; a missing source fails it instead of leaving it `pending`. */
@@ -78,7 +153,73 @@ export async function loadPendingDownload(downloadId: string): Promise<PendingDo
 		return null;
 	}
 
-	return { row, filePath: mediaFile.filePath, durationSeconds: mediaFile.duration ?? 0, sourceFileName: mediaFile.fileName };
+	return {
+		row,
+		filePath: mediaFile.filePath,
+		durationSeconds: mediaFile.duration ?? 0,
+		sourceFileName: mediaFile.fileName,
+		sourceSizeBytes: mediaFile.size ?? 0,
+	};
+}
+
+/**
+ * The code of a guard refusal as the job's own reason. The rating ceiling refuses a
+ * hidden title as a `Metadata` that does not exist, so an API answer cannot confirm
+ * the title; the job's owner already knows its own download, so the reason is named.
+ */
+function executionDenialCode(error: DomainError): string {
+	if (error.code === "entity.not_found" && error.params?.entityType === "Metadata") return "download.rating_blocked";
+
+	return error.code;
+}
+
+/**
+ * Why a queued download may no longer run, or `null` when it still may. The checks are
+ * the routes' own: the live server switch, the library's downloads policy for the
+ * source path, then the stream-access guard for the owning profile (downloads block,
+ * rating ceiling and plugin access policy). A repair-worthy failure (a database read
+ * that throws) is not a denial and propagates for the worker's retry.
+ */
+async function downloadAccessDenialCode(pending: PendingDownload) {
+	if (!serverConfig.downloads.enabled) return "downloads.disabled";
+	if ((await resolveDownloadsPolicy(pending.filePath)) === "disabled") return "downloads.disabled";
+
+	const profile = await profilesRepository.findByPrimaryIdCached(pending.row.profileId);
+	try {
+		await assertActiveStreamAccess({
+			userId: profile?.userId,
+			profileId: pending.row.profileId,
+			mediaFileId: pending.row.mediaFileId,
+			resource: "download",
+		});
+	} catch (error) {
+		if (error instanceof DomainError) return executionDenialCode(error);
+
+		throw error;
+	}
+
+	return null;
+}
+
+/**
+ * Cancels a queued download whose access was revoked after it was queued; `true`
+ * when it was cancelled, `false` when it may still run (or already stopped). The
+ * cancellation is terminal: the quota reservation is released and the run's
+ * leftover files go, so the worker neither transcodes it nor retries it.
+ */
+export async function cancelIfDownloadAccessRevoked(pending: PendingDownload, context: DownloadRunContext): Promise<boolean> {
+	const denialCode = await downloadAccessDenialCode(pending);
+	if (!denialCode) return false;
+	if (!(await downloadsRepository.cancelIfActive(pending.row.id, denialCode))) return false;
+
+	context.logger.warn("Cancelled a download whose access was revoked after it was queued", {
+		downloadId: pending.row.id,
+		profileId: pending.row.profileId,
+		code: denialCode,
+	});
+	await discardStaleDownloadOutput(pending.row, pending.filePath, pending.sourceFileName);
+
+	return true;
 }
 
 /** The live ffmpeg process of one run; `aborted` stays set when cancellation arrives before the spawn. */
@@ -114,15 +255,34 @@ export async function runClaimedDownload(
 	// still stop the run before ffmpeg starts.
 	context.abortHandles.set(row.id, abortProcess);
 
+	let prepared: Awaited<ReturnType<typeof prepareOutput>> | undefined;
 	try {
-		const output = await prepareOutput(row.id, row.quality, sourceFileName, filePath);
-		if (processState.aborted) {
-			await deleteDownloadOutputIfUnreferenced({
+		// The disk is re-read before any byte is written: reservations queued
+		// earlier may have been overtaken by other writes since.
+		const reservedBytes = row.sizeBytes ?? pending.sourceSizeBytes;
+		try {
+			await assertDownloadDiskSpace(reservedBytes);
+		} catch (error) {
+			if (!(error instanceof DomainError) || error.code !== "downloads.disk_space_low") throw error;
+
+			const fileName = downloadFileName(sourceFileName, row.quality);
+			const directory = downloadDirectoryForPath(filePath, row.quality);
+			await failFinalizing({
 				downloadId: row.id,
+				profileId: row.profileId,
 				mediaFileId: row.mediaFileId,
 				quality: row.quality,
-				outputPath: output.outputPath,
+				outputPath: join(directory, fileName),
+				partialPath: join(directory, downloadPartialFileName(fileName, row.id)),
+				errorText: "download.storage_limit",
 			});
+
+			return;
+		}
+
+		prepared = await prepareOutput(row.id, row.mediaFileId, row.quality, sourceFileName, filePath);
+		if (processState.aborted) {
+			await deleteDownloadOutput(prepared.partialPath);
 
 			return;
 		}
@@ -132,7 +292,7 @@ export async function runClaimedDownload(
 			filePath,
 			durationSeconds,
 			quality: row.quality,
-			outputPath: output.outputPath,
+			outputPath: prepared.partialPath,
 			options,
 			processState,
 			abortProcess,
@@ -144,13 +304,27 @@ export async function runClaimedDownload(
 			mediaFileId: row.mediaFileId,
 			quality: row.quality,
 			sourceFilePath: filePath,
-			directory: output.directory,
-			fileName: output.fileName,
-			outputPath: output.outputPath,
+			directory: prepared.directory,
+			fileName: prepared.fileName,
+			outputPath: prepared.outputPath,
+			partialPath: prepared.partialPath,
 			exitCode,
 			aborted: processState.aborted,
 		});
 	} catch (error) {
+		// A run that throws (spawn failure, abort before start) hands its slot
+		// back for the worker's retry; the partial it may have written belongs
+		// to no completed row and is removed instead of leaking or blocking
+		// the retry with an "already exists" refusal.
+		if (prepared) {
+			await deleteDownloadOutput(prepared.partialPath).catch((deleteError: unknown) =>
+				context.logger.warn("Could not remove the download partial file", {
+					downloadId: row.id,
+					error: errorMessage(deleteError),
+				}),
+			);
+		}
+
 		await downloadsRepository.releaseClaim(row.id);
 		throw error;
 	} finally {
@@ -160,18 +334,28 @@ export async function runClaimedDownload(
 
 async function prepareOutput(
 	downloadId: string,
-	quality: string,
+	mediaFileId: string,
+	quality: DownloadQuality,
 	sourceFileName: string,
 	sourceFilePath: string,
-): Promise<{ directory: string; fileName: string; outputPath: string }> {
+): Promise<{ directory: string; fileName: string; outputPath: string; partialPath: string }> {
 	const fileName = downloadFileName(sourceFileName, quality);
 	const directory = downloadDirectoryForPath(sourceFilePath, quality);
+	const outputPath = join(directory, fileName);
+	const partialPath = join(directory, downloadPartialFileName(fileName, downloadId));
 
-	// awaits: sequential — the output directory exists before the file name is recorded
+	// awaits: sequential — the directory exists before leftovers are cleared, and leftovers are cleared before the
+	// file name is recorded and ffmpeg starts. The partial is this run's own, so it always goes. A file at the final
+	// path is a pre-fix crash leftover (runs now write the partial), so it goes only when no completed row serves
+	// it — either way ffmpeg never meets an existing output and refuses with "already exists". Deleting a leftover
+	// prunes the directory when it empties, so it is created again before ffmpeg writes into it.
+	await createDirectory(directory);
+	await deleteDownloadOutput(partialPath);
+	await deleteDownloadOutputIfUnreferenced({ downloadId, mediaFileId, quality, outputPath });
 	await createDirectory(directory);
 	await downloadsRepository.update(downloadId, { fileName });
 
-	return { directory, fileName, outputPath: join(directory, fileName) };
+	return { directory, fileName, outputPath, partialPath };
 }
 
 /** Progress writes must never reject into ffmpeg's callbacks: a failure is logged and the run goes on. */
@@ -252,15 +436,29 @@ async function finalizeDownload(params: {
 	directory: string;
 	fileName: string;
 	outputPath: string;
+	partialPath: string;
 	exitCode: number | null;
 	aborted: boolean;
 }): Promise<void> {
-	const { logger, downloadId, profileId, mediaFileId, quality, sourceFilePath, directory, fileName, outputPath, exitCode, aborted } =
-		params;
+	const {
+		logger,
+		downloadId,
+		profileId,
+		mediaFileId,
+		quality,
+		sourceFilePath,
+		directory,
+		fileName,
+		outputPath,
+		partialPath,
+		exitCode,
+		aborted,
+	} = params;
 
 	const fresh = await downloadsRepository.findById(downloadId);
 	if (fresh?.status === "cancelled") {
-		await deleteDownloadOutputIfUnreferenced({ downloadId, mediaFileId, quality, outputPath });
+		// Only the partial is this run's: the final path may serve a shared completed row.
+		await deleteDownloadOutput(partialPath);
 
 		return;
 	}
@@ -268,9 +466,9 @@ async function finalizeDownload(params: {
 	// Rescue/shutdown aborts the handler and requeues the job. The row must stay
 	// resumable: marking it failed here made the requeued job a no-op.
 	if (aborted && exitCode !== 0) {
-		// awaits: sequential — the row is requeued before the status check decides whether to delete the output
+		// awaits: sequential — the row is requeued before its partial output is removed
 		await downloadsRepository.requeueIfActive(downloadId);
-		await deleteOutputUnlessCompleted(downloadId, mediaFileId, quality, outputPath);
+		await deleteDownloadOutput(partialPath);
 
 		return;
 	}
@@ -282,27 +480,50 @@ async function finalizeDownload(params: {
 			mediaFileId,
 			quality,
 			outputPath,
+			partialPath,
 			errorText: quality === "original" ? "download.source_not_mp4" : "download.ffmpeg_failed",
 		});
 
 		return;
 	}
 
-	const outputStats = await getFileStats(outputPath);
+	const outputStats = await getFileStats(partialPath);
 	const sizeBytes = outputStats?.size ?? 0;
 	if (sizeBytes === 0) {
-		await failFinalizing({ downloadId, profileId, mediaFileId, quality, outputPath, errorText: "download.empty_output" });
+		await failFinalizing({
+			downloadId,
+			profileId,
+			mediaFileId,
+			quality,
+			outputPath,
+			partialPath,
+			errorText: "download.empty_output",
+		});
 
 		return;
 	}
 
 	const maxBytes = serverConfig.downloads.maxStorageBytesPerProfile;
-	const usedBytes = await downloadsRepository.storageUsedByProfile(profileId);
+	// Backstop behind the queue-time reservation: committed bytes without this
+	// download's own reservation, plus the artifact's real size.
+	const usedBytes = await downloadsRepository.storageUsedByProfile(profileId, downloadId);
 	if (maxBytes > 0 && usedBytes + sizeBytes > maxBytes) {
-		await failFinalizing({ downloadId, profileId, mediaFileId, quality, outputPath, errorText: "download.storage_limit" });
+		await failFinalizing({
+			downloadId,
+			profileId,
+			mediaFileId,
+			quality,
+			outputPath,
+			partialPath,
+			errorText: "download.storage_limit",
+		});
 
 		return;
 	}
+
+	// The artifact becomes visible at its final path only now that it is complete
+	// and inside the quota; the completion below is what serves it.
+	await rename(partialPath, outputPath);
 
 	if (!(await downloadsRepository.completeProcessing(downloadId, sizeBytes))) {
 		await deleteOutputUnlessCompleted(downloadId, mediaFileId, quality, outputPath);
@@ -310,22 +531,48 @@ async function finalizeDownload(params: {
 		return;
 	}
 	pluginEventBus.publish("download.completed", { downloadId, profileId, mediaFileId });
-	await notifyDownloadCompleted({ downloadId, profileId, mediaFileId, fileName, logger });
+	await Promise.all([
+		notifyDownloadCompleted({ downloadId, profileId, mediaFileId, fileName, logger }),
+		writeCompletedDownloadManifest({ logger, downloadId, mediaFileId, sourceFilePath, directory, quality, fileName, profileId }),
+	]);
+}
 
+/**
+ * Records the source this artifact was built from, so a later shared reuse can
+ * tell an unchanged source from one replaced in place. The file itself is the
+ * record; the stored library row stands in when the file cannot be stat'ed.
+ */
+async function writeCompletedDownloadManifest(params: {
+	logger: Logger;
+	downloadId: string;
+	mediaFileId: string;
+	sourceFilePath: string;
+	directory: string;
+	quality: DownloadQuality;
+	fileName: string;
+	profileId: string;
+}): Promise<void> {
 	try {
-		const source = await getFileStats(sourceFilePath);
+		const source = await getFileStats(params.sourceFilePath);
+		let sourceSize = source?.size ?? null;
+		let sourceMtimeMs = source ? Math.floor(source.mtimeMs) : null;
+		if (!source) {
+			const stored = (await mediaRepository.findPathsByIds([params.mediaFileId])).get(params.mediaFileId);
+			sourceSize = stored?.size ?? null;
+			sourceMtimeMs = stored?.sourceMtimeMs ?? null;
+		}
 		await writeDownloadManifest({
-			directory,
-			pathKey: computeDownloadPathKey(sourceFilePath, quality),
-			filePath: sourceFilePath,
-			sourceSize: source?.size ?? null,
-			sourceMtimeMs: source?.mtimeMs ?? null,
-			quality,
-			fileName,
-			profileId,
+			directory: params.directory,
+			pathKey: computeDownloadPathKey(params.sourceFilePath, params.quality),
+			filePath: params.sourceFilePath,
+			sourceSize,
+			sourceMtimeMs,
+			quality: params.quality,
+			fileName: params.fileName,
+			profileId: params.profileId,
 		});
 	} catch (error) {
-		logger.warn("Could not write the download manifest", { downloadId, error: errorMessage(error) });
+		params.logger.warn("Could not write the download manifest", { downloadId: params.downloadId, error: errorMessage(error) });
 	}
 }
 
@@ -361,16 +608,21 @@ async function failFinalizing(params: {
 	mediaFileId: string;
 	quality: DownloadQuality;
 	outputPath: string;
+	partialPath: string;
 	errorText: string;
 }): Promise<void> {
-	const { downloadId, profileId, mediaFileId, quality, outputPath, errorText } = params;
+	const { downloadId, profileId, mediaFileId, quality, outputPath, partialPath, errorText } = params;
 	if (await downloadsRepository.failIfActive(downloadId, errorText)) {
 		pluginEventBus.publish("download.failed", { downloadId, profileId, mediaFileId, reason: errorText });
+		// awaits: sequential — this run's partial goes unconditionally, then a final-path leftover goes unless shared
+		await deleteDownloadOutput(partialPath);
 		await deleteDownloadOutputIfUnreferenced({ downloadId, mediaFileId, quality, outputPath });
 
 		return;
 	}
 
+	// awaits: sequential — the partial goes before the final-path check reads the row state
+	await deleteDownloadOutput(partialPath);
 	await deleteOutputUnlessCompleted(downloadId, mediaFileId, quality, outputPath);
 }
 

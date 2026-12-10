@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { listDirectoryEntries } from "@/utils/directory.utils";
@@ -29,6 +29,28 @@ export interface DownloadManifest {
 	readonly quality: string;
 	readonly fileName: string;
 	readonly profileId?: string | undefined;
+}
+
+/**
+ * Whether a source still matches the size and mtime an artifact was built
+ * from. A field either side does not know cannot prove a change, so it is
+ * skipped; mtimes compare floored to whole milliseconds, as the scanner
+ * stores them.
+ */
+export function downloadManifestMatchesSource(
+	manifest: Pick<DownloadManifest, "sourceMtimeMs" | "sourceSize">,
+	current: { readonly size: number | null; readonly sourceMtimeMs: number | null },
+): boolean {
+	if (manifest.sourceSize !== null && current.size !== null && manifest.sourceSize !== current.size) return false;
+	if (
+		manifest.sourceMtimeMs !== null &&
+		current.sourceMtimeMs !== null &&
+		Math.floor(manifest.sourceMtimeMs) !== Math.floor(current.sourceMtimeMs)
+	) {
+		return false;
+	}
+
+	return true;
 }
 
 /** Identity of the source file and quality, independent of any database row. */
@@ -140,16 +162,50 @@ async function listMatchingDirectories(parent: string, pattern: RegExp): Promise
 	return entries.filter((entry) => entry.isDirectory && pattern.test(entry.name)).map((entry) => join(parent, entry.name));
 }
 
-/** Every path-keyed directory that carries a manifest file, two bucket levels down at most. */
-export async function listDownloadManifestDirectories(): Promise<string[]> {
+/** One artifact directory in the by-path tree: its identity is the directory naming itself. */
+export interface DownloadByPathDirectory {
+	readonly directory: string;
+	readonly bucket: string;
+	readonly pathKey: string;
+	readonly quality: string;
+}
+
+async function listByPathDirectories(): Promise<DownloadByPathDirectory[]> {
 	const root = join(serverConfig.paths.downloads, DOWNLOAD_BY_PATH_DIRECTORY);
-	const directories: string[] = [];
+	const directories: DownloadByPathDirectory[] = [];
 	for (const bucket of await listMatchingDirectories(root, BUCKET_REGEX)) {
 		for (const key of await listMatchingDirectories(bucket, PATH_KEY_REGEX)) {
 			for (const quality of await listMatchingDirectories(key, QUALITY_DIRECTORY_REGEX)) {
-				if (await file(downloadManifestPath(quality)).exists()) directories.push(quality);
+				directories.push({
+					directory: quality,
+					bucket: basename(bucket),
+					pathKey: basename(key),
+					quality: basename(quality),
+				});
 			}
 		}
+	}
+
+	return directories;
+}
+
+/**
+ * Every well-formed by-path artifact directory, manifest or not. A directory
+ * whose bucket is not the first two characters of its path key was never
+ * produced by `downloadDirectoryForPath`, so it is not listed: callers that
+ * delete must never mistake foreign or malformed entries for artifacts.
+ */
+export async function listDownloadByPathDirectories(): Promise<DownloadByPathDirectory[]> {
+	const directories = await listByPathDirectories();
+
+	return directories.filter((entry) => entry.bucket === entry.pathKey.slice(0, 2));
+}
+
+/** Every path-keyed directory that carries a manifest file, two bucket levels down at most. */
+export async function listDownloadManifestDirectories(): Promise<string[]> {
+	const directories: string[] = [];
+	for (const entry of await listByPathDirectories()) {
+		if (await file(downloadManifestPath(entry.directory)).exists()) directories.push(entry.directory);
 	}
 
 	return directories;

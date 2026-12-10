@@ -6,9 +6,9 @@ import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsi
 import { type DownloadRow, downloadsRepository } from "@/repositories/downloads.repository";
 import { mediaRepository } from "@/repositories/media-files.repository";
 import { seasonsRepository } from "@/repositories/seasons.repository";
+import { unitOfWorkRepository } from "@/repositories/unit-of-work.repository";
 import { resolveDownloadsPolicy } from "@/services/policies/library-policy.service";
 import { toMap } from "@/utils/array.utils";
-import { removeTree } from "@/utils/directory.utils";
 import { assertFound, assertProfileId, DomainError, errorCodeOf, errorMessage } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { detach } from "@/utils/promise.utils";
@@ -16,12 +16,17 @@ import { runSafely } from "@/utils/safe-execute.utils";
 import { assertDateRange } from "@/utils/time.utils";
 import { enqueueDownloadsProcess } from "@/workers/definitions/downloads/downloads-process.worker";
 import {
+	assertDownloadDiskSpace,
+	cancelIfDownloadAccessRevoked,
 	type DownloadRunContext,
 	type DownloadRunOptions,
+	discardStaleDownloadOutput,
 	failMissingSource,
 	findDownloadSource,
+	getStorageQuota,
 	loadPendingDownload,
 	runClaimedDownload,
+	type StorageQuota,
 } from "./download.runner";
 import { deleteDownloadFile, insertSharedCompletedDownload, resolveDownloadFile } from "./download-files.utils";
 import { DEFAULT_DOWNLOAD_QUALITY } from "./download-quality.utils";
@@ -29,7 +34,7 @@ import { runBeforeDownloadQueue } from "./download-queue.hooks";
 import { collectSeasonFiles } from "./download-season.utils";
 import { type DownloadJobView, type DownloadListView, displayOf, toDownloadView } from "./download-view.mapper";
 import { runBulkDownloadAction } from "./downloads-bulk.service";
-import { type OrphanArtifactsReport, reportOrphanArtifacts } from "./orphan-artifacts.service";
+import { type OrphanArtifactsReport, removeOrphanArtifacts, reportOrphanArtifacts } from "./orphan-artifacts.service";
 import type { SmartDownloadPlan } from "./smart-downloads.planner";
 import { planSmartDownloadsForProfile, queueSmartDownloadsForProfile, type SmartDownloadBody } from "./smart-downloads.service";
 
@@ -52,11 +57,6 @@ export interface DownloadsListQuery {
 	sortBy?: "createdAt" | "title" | "size" | "status" | "fileName" | undefined;
 	sortOrder?: "asc" | "desc" | undefined;
 	q?: string | undefined;
-}
-
-interface StorageQuota {
-	maxBytes: number;
-	usedBytes: number;
 }
 
 /** Refuses the call before any work: downloads must be enabled and the caller must have a profile. */
@@ -91,13 +91,6 @@ function downloadNotFound(): DomainError {
 
 function completedDownloadCancel(): DomainError {
 	return new DomainError("conflict", "Completed download cannot be cancelled", { code: "completed_download_cancel" });
-}
-
-async function getStorageQuota(profileId: string): Promise<StorageQuota> {
-	return {
-		maxBytes: serverConfig.downloads.maxStorageBytesPerProfile,
-		usedBytes: await downloadsRepository.storageUsedByProfile(profileId),
-	};
 }
 
 /** The download when it belongs to the profile; another profile's id reads as absent, so ids leak nothing. */
@@ -161,6 +154,9 @@ class DownloadsService {
 		mediaFileId: string,
 		quality: string = DEFAULT_DOWNLOAD_QUALITY,
 		permissions?: readonly Permission[],
+		// A forced season queue keeps its documented bypass of the profile quota;
+		// the reservation is still recorded and the disk guard still applies.
+		options?: { forceQuota?: boolean | undefined },
 	): Promise<DownloadJobView> {
 		return await runSafely(this, "prepare", async () => {
 			assertDownloadsAvailable(profileId);
@@ -176,39 +172,51 @@ class DownloadsService {
 				throw new DomainError("validation", "Transcoded download requires a known file duration", { code: "downloads.duration_unknown" });
 			}
 
-			if (await downloadsRepository.hasActiveByProfileAndMedia(profileId, mediaFileId)) {
-				throw new DomainError("conflict", "This title is already downloading for this profile", { code: "downloads.in_progress" });
-			}
+			const maxBytes = options?.forceQuota ? 0 : serverConfig.downloads.maxStorageBytesPerProfile;
+			// Dedupe, pending cap, shared-artifact reuse, disk space and the insert are one immediate
+			// transaction, so a concurrent prepare cannot pass the same checks after this one reads
+			// them; the shared artifact's file checks inside hold the same write lock the last-owner
+			// delete takes before removing the file.
+			const row = await unitOfWorkRepository.run(
+				async () => {
+					if (await downloadsRepository.hasActiveByProfileAndMedia(profileId, mediaFileId)) {
+						throw new DomainError("conflict", "This title is already downloading for this profile", { code: "downloads.in_progress" });
+					}
 
-			if (await downloadsRepository.hasActiveByMediaAndQuality(mediaFileId, resolvedQuality)) {
-				throw new DomainError("conflict", "This title is already downloading for another profile", {
-					code: "downloads.in_progress",
-				});
-			}
+					if (await downloadsRepository.hasActiveByMediaAndQuality(mediaFileId, resolvedQuality)) {
+						throw new DomainError("conflict", "This title is already downloading for another profile", {
+							code: "downloads.in_progress",
+						});
+					}
 
-			if ((await downloadsRepository.countPendingByProfile(profileId)) >= MAX_QUEUED_DOWNLOADS_PER_PROFILE) {
-				throw new DomainError("conflict", "This profile already has too many downloads waiting", { code: "downloads.queue_full" });
-			}
+					if ((await downloadsRepository.countPendingByProfile(profileId)) >= MAX_QUEUED_DOWNLOADS_PER_PROFILE) {
+						throw new DomainError("conflict", "This profile already has too many downloads waiting", { code: "downloads.queue_full" });
+					}
 
-			const { maxBytes, usedBytes } = await getStorageQuota(profileId);
-			if (maxBytes > 0 && usedBytes >= maxBytes) {
-				throw new DomainError("conflict", "Storage quota exceeded — delete older downloads first", {
-					code: "downloads.quota_exceeded",
-					params: { maxBytes, usedBytes },
-				});
-			}
+					const sharedRow = await insertSharedCompletedDownload({
+						profileId,
+						mediaFileId,
+						sourceFilePath: mediaFile.filePath,
+						quality: resolvedQuality,
+						maxBytes,
+						maxPending: MAX_QUEUED_DOWNLOADS_PER_PROFILE,
+					});
+					if (sharedRow) return sharedRow;
 
-			const sharedRow = await insertSharedCompletedDownload({
-				profileId,
-				mediaFileId,
-				sourceFilePath: mediaFile.filePath,
-				quality: resolvedQuality,
-			});
-			if (sharedRow) return await toView(sharedRow, permissions);
+					// The source size is the reservation: it is charged against the quota
+					// from queueing until the download finishes, fails or is cancelled.
+					const reservedBytes = mediaFile.size ?? 0;
+					await assertDownloadDiskSpace(reservedBytes + (await downloadsRepository.activeReservedBytes()));
 
-			// awaits: sequential — the queued row must exist before the queue is promoted
-			const row = await downloadsRepository.insert({ profileId, mediaFileId, quality: resolvedQuality });
-			await this.promoteQueued(profileId);
+					return await downloadsRepository.insertWithinQuota(
+						{ profileId, mediaFileId, quality: resolvedQuality, sizeBytes: reservedBytes },
+						{ maxBytes, maxPending: MAX_QUEUED_DOWNLOADS_PER_PROFILE },
+					);
+				},
+				{ immediate: true },
+			);
+
+			if (row.status === "pending") await this.promoteQueued(profileId);
 
 			return await toView(row, permissions);
 		});
@@ -255,7 +263,7 @@ class DownloadsService {
 				try {
 					// awaits: sequential — access is checked before the download is prepared
 					await assertAccess(chosen.mediaFileId);
-					await this.prepare(profileId, chosen.mediaFileId, body.quality);
+					await this.prepare(profileId, chosen.mediaFileId, body.quality, undefined, { forceQuota: body.force === true });
 					results.push({ id: episodeId, ok: true });
 				} catch (error) {
 					results.push({ id: episodeId, ok: false, code: errorCodeOf(error, "downloads.queue_failed") });
@@ -468,7 +476,7 @@ class DownloadsService {
 	 * `pending`/`processing` with no live ffmpeg, which blocks the profile's only
 	 * active slot. Re-check the source, fail it when the file is gone, otherwise
 	 * reset to `pending` and re-enqueue the processor (the worker dedupe key keeps
-	 * this single-shot even when the job row was already recovered).
+	 * this single-shot even when the job row was already recovered). Leftovers go first.
 	 */
 	async reconcileOnStartup(): Promise<number> {
 		const stale = await downloadsRepository.findByStatuses(["pending", "processing"]);
@@ -480,6 +488,8 @@ class DownloadsService {
 				continue;
 			}
 
+			await discardStaleDownloadOutput(row, mediaFile.filePath, mediaFile.fileName);
+
 			if (!(await downloadsRepository.requeueIfActive(row.id))) continue;
 
 			await enqueueDownloadsProcess(row.id);
@@ -489,19 +499,19 @@ class DownloadsService {
 		return requeued;
 	}
 
-	/** Marks a download failed unless it already finished or was cancelled. */
+	/** Marks a download failed unless it already finished or was cancelled; its leftover output goes with it. */
 	async markFailed(downloadId: string, errorCode: string): Promise<void> {
 		const row = await downloadsRepository.findById(downloadId);
 		if (!row) return;
 		if (!(await downloadsRepository.failIfActive(downloadId, errorCode))) return;
 
 		this.killInFlight(downloadId);
+		await deleteDownloadFile(row);
 		detach(this.promoteQueued(row.profileId));
 	}
 
 	/**
-	 * Runs one download job inside the worker: pending → processing → ffmpeg MP4
-	 * (faststart) → completed. Only a free running slot starts it; otherwise it waits
+	 * Runs one download job inside the worker: pending → processing → ffmpeg MP4 (faststart) → completed, after rechecking live access before claiming a slot. Only a free running slot starts it; otherwise it waits
 	 * and is started when a slot frees up.
 	 */
 	async process(downloadId: string, options: DownloadRunOptions = {}): Promise<void> {
@@ -509,6 +519,12 @@ class DownloadsService {
 		if (!pending) return;
 
 		const { profileId } = pending.row;
+		if (await cancelIfDownloadAccessRevoked(pending, this.runContext)) {
+			detach(this.promoteQueued(profileId));
+
+			return;
+		}
+
 		if (!(await downloadsRepository.claimForProcessing(downloadId, profileId, serverConfig.downloads.maxConcurrentPerProfile))) return;
 
 		try {
@@ -546,12 +562,12 @@ class DownloadsService {
 		);
 	}
 
-	/** Counts the downloads the watched-retention sweep would delete right now, and reports the configured delay. */
-	async previewAutoDeleteWatched(): Promise<{ count: number; retentionDays: number }> {
+	/** Counts the downloads the watched-retention sweep would delete right now for the requesting profile, and reports the configured delay. No profile id (the admin twin) counts every profile. */
+	async previewAutoDeleteWatched(profileId?: string): Promise<{ count: number; retentionDays: number }> {
 		const retentionDays = serverConfig.downloads.autoDeleteWatchedDays;
 		if (retentionDays <= 0) return { count: 0, retentionDays };
 
-		return { count: await downloadsRepository.countWatchedExpired(retentionDays), retentionDays };
+		return { count: await downloadsRepository.countWatchedExpired(retentionDays, profileId), retentionDays };
 	}
 
 	/** A profile pins or unpins one of its own downloads; a foreign id reads as not found. */
@@ -569,8 +585,12 @@ class DownloadsService {
 	}
 
 	/**
-	 * Removes legacy artifact directories whose download row is gone. A directory
-	 * with a manifest is adoptable after a database reset and is always kept.
+	 * Removes artifact directories no download row references, in both layouts:
+	 * legacy directories after their row is gone, and by-path trees a crashed
+	 * or failed run left behind. A directory with a manifest is adoptable
+	 * after a database reset and is always kept. This sweep runs regardless
+	 * of the retention window — retention governs finished downloads, and an
+	 * orphan is referenced by none.
 	 */
 	async sweepOrphanArtifacts(): Promise<{ removed: number }> {
 		const report = await this.reportOrphanArtifacts();
@@ -578,17 +598,14 @@ class DownloadsService {
 			this.logger.info("Keeping download artifacts that a fresh database can adopt", { count: report.adoptable.length });
 		}
 
-		let removed = 0;
-		for (const path of report.orphans) {
-			try {
-				await removeTree(path);
-				removed++;
-			} catch (error) {
-				this.logger.warn("Could not remove the artifacts of a deleted download", { path, error: errorMessage(error) });
-			}
+		const removed = await removeOrphanArtifacts(report.orphans);
+		if (removed > 0) {
+			this.logger.info("Removed artifacts of deleted downloads", {
+				removed,
+				orphanDirectories: report.orphans.length,
+				adoptableKept: report.adoptable.length,
+			});
 		}
-
-		if (removed > 0) this.logger.info("Removed artifacts of deleted downloads", { removed });
 
 		return { removed };
 	}

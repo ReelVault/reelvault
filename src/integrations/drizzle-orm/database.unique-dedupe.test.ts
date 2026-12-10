@@ -12,8 +12,8 @@ const UNIQUE_INDEX_RELEASE = "1.6.0_release";
 afterAll(() => removeTreeSync(root));
 
 /** The real migrations up to, but not including, the release that adds the unique index. */
-function migrationsBefore(release: string): string {
-	const folder = join(root, "before");
+function migrationsBefore(release: string, name: string): string {
+	const folder = join(root, name);
 	mkdirSync(folder, { recursive: true });
 	// Directory order is the filesystem's, not alphabetical: without the sort the
 	// loop can hit the release first and copy nothing.
@@ -27,7 +27,7 @@ function migrationsBefore(release: string): string {
 
 describe("1.6.0 playlist title uniqueness", () => {
 	test("a database that already repeats a title in one playlist migrates and keeps the first position", () => {
-		const folder = migrationsBefore(UNIQUE_INDEX_RELEASE);
+		const folder = migrationsBefore(UNIQUE_INDEX_RELEASE, "before-playlists");
 		const factory = new DatabaseFactory(join(root, "repeated.sqlite"));
 		factory.migrate(folder);
 
@@ -49,5 +49,40 @@ describe("1.6.0 playlist title uniqueness", () => {
 		factory.shutdown();
 
 		expect(rows).toEqual([{ id: "item-a" }, { id: "item-b" }]);
+	});
+});
+
+describe("1.6.0 active download uniqueness", () => {
+	test("a database that already repeats an active download migrates and keeps the earliest active row", () => {
+		const folder = migrationsBefore(UNIQUE_INDEX_RELEASE, "before-downloads");
+		const factory = new DatabaseFactory(join(root, "repeated-downloads.sqlite"));
+		factory.migrate(folder);
+
+		factory.sqlite.run("PRAGMA foreign_keys = OFF");
+		factory.sqlite.run(
+			"INSERT INTO downloads (id, profile_id, media_file_id, quality, status, progress_percent, created_at, updated_at) VALUES " +
+				"('dl-done', 'profile-1', 'file-1', '720p-mobile', 'completed', 100, 500, 500), " +
+				"('dl-early', 'profile-1', 'file-1', '720p-mobile', 'pending', 0, 1000, 1000), " +
+				"('dl-late', 'profile-1', 'file-1', '720p-mobile', 'processing', 10, 2000, 2000), " +
+				"('dl-other-profile', 'profile-2', 'file-1', '720p-mobile', 'pending', 0, 3000, 3000), " +
+				"('dl-other-quality', 'profile-3', 'file-1', 'original', 'pending', 0, 4000, 4000)",
+		);
+		factory.sqlite.run("PRAGMA foreign_keys = ON");
+
+		const release = readdirSync(MIGRATIONS_DIR).find((name) => name.endsWith(UNIQUE_INDEX_RELEASE));
+		if (release === undefined) throw new Error("the 1.6.0 migration folder is missing");
+		cpSync(join(MIGRATIONS_DIR, release), join(folder, release), { recursive: true });
+		factory.migrate(folder);
+
+		const rows = factory.sqlite.query("SELECT id, status FROM downloads ORDER BY created_at").all();
+		factory.shutdown();
+
+		expect(rows).toEqual([
+			{ id: "dl-done", status: "completed" },
+			{ id: "dl-early", status: "pending" },
+			{ id: "dl-late", status: "cancelled" },
+			{ id: "dl-other-profile", status: "cancelled" },
+			{ id: "dl-other-quality", status: "pending" },
+		]);
 	});
 });

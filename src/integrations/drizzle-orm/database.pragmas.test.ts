@@ -68,7 +68,7 @@ describe("database connection pragmas", () => {
 		// indexes on the empty migrated tables are skipped by ANALYZE. The count is
 		// the schema's partial-index set plus the populated FTS shadow tables.
 		const stats = factory.sqlite.query("SELECT count(*) AS count FROM sqlite_stat1").get() as Record<string, unknown> | null;
-		expect(stats?.count).toBe(20);
+		expect(stats?.count).toBe(22);
 		expect(pragmaValue(factory, "analysis_limit")).toBe(0);
 	});
 });

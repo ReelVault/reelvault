@@ -38,7 +38,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 				"Page through the calling profile's offline downloads, filtered by status/type/text and sorted server-side, with the storage quota and each job's pin and display state.",
 		},
 	})
-	.get("/auto-delete/preview", async () => await downloadsService.previewAutoDeleteWatched(), {
+	.get("/auto-delete/preview", async ({ profile }) => await downloadsService.previewAutoDeleteWatched(requireProfileId(profile)), {
 		rateLimit: routeLimit("downloads-auto-delete-preview", 30),
 		response: { ...ROUTE_ERRORS.AUTH, 200: AutoDeletePreviewSchema },
 		detail: {
@@ -117,7 +117,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 		{
 			rateLimit: routeLimit("downloads-smart-queue", 10),
 			body: SmartDownloadBodySchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 429: "error.response", 200: SmartDownloadQueueResponseSchema },
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 429: "error.response", 200: SmartDownloadQueueResponseSchema },
 			detail: {
 				description:
 					"Queue a bounded FIFO window of a series' remaining episodes for offline download, starting at the first unwatched one. Already downloaded episodes are skipped.",

@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { deleteDownloadFile } from "./download-files.utils";
 import { downloadDirectoryForPath, writeDownloadManifest } from "./download-storage.utils";
 import { downloadsService } from "./downloads.service";
 
@@ -44,16 +45,43 @@ async function seedDownloadOwner(): Promise<void> {
 	});
 }
 
+/** The known download row, with the fields a given scenario needs. */
+async function insertKnownDownload(values: { status?: "pending" | "completed" | "failed"; fileName?: string }): Promise<void> {
+	await db
+		.client()
+		.insert(schema.downloads)
+		.values({
+			id: KNOWN_ID,
+			profileId: "profile-1",
+			mediaFileId: "file-1",
+			quality: "720p-mobile",
+			...values,
+		});
+}
+
+/** A manifest keeps the legacy orphan directory adoptable, so a test's counts are about the by-path tree alone. */
+async function keepLegacyOrphanAdoptable(): Promise<void> {
+	await writeDownloadManifest({
+		directory: pathOf(ORPHAN_ID),
+		pathKey: PATH_KEY,
+		filePath: SOURCE_PATH,
+		sourceSize: 1_000,
+		sourceMtimeMs: 1_700_000_000_000,
+		quality: "720p-mobile",
+		fileName: "Heat.720p-mobile.mp4",
+	});
+}
+
+beforeEach(async () => {
+	for (const name of CREATED) mkdirSync(pathOf(name), { recursive: true });
+	await seedDownloadOwner();
+});
+
+afterEach(() => {
+	for (const name of CREATED) removeTreeSync(pathOf(name));
+});
+
 describe("DownloadsService.sweepOrphanArtifacts", () => {
-	beforeEach(async () => {
-		for (const name of CREATED) mkdirSync(pathOf(name), { recursive: true });
-		await seedDownloadOwner();
-	});
-
-	afterEach(() => {
-		for (const name of CREATED) removeTreeSync(pathOf(name));
-	});
-
 	test("removes the directories of deleted downloads and keeps the rest", async () => {
 		await db.client().insert(schema.downloads).values({ id: KNOWN_ID, profileId: "profile-1", mediaFileId: "file-1" });
 
@@ -105,5 +133,90 @@ describe("DownloadsService.sweepOrphanArtifacts", () => {
 		expect(report.orphans).toEqual([pathOf(ORPHAN_ID)]);
 		expect(await downloadsService.sweepOrphanArtifacts()).toEqual({ removed: 1 });
 		expect(existsSync(pathOf(ORPHAN_ID))).toBe(false);
+	});
+});
+
+describe("DownloadsService.sweepOrphanArtifacts by-path artifacts", () => {
+	test("sweeps a by-path partial that no download row references, even without a manifest", async () => {
+		await insertKnownDownload({});
+		await keepLegacyOrphanAdoptable();
+		const orphanDirectory = downloadDirectoryForPath("/media/ghost.mkv", "720p-mobile");
+		mkdirSync(orphanDirectory, { recursive: true });
+		writeFileSync(join(orphanDirectory, `Ghost.720p-mobile.mp4.${ORPHAN_ID}.part.mp4`), "partial");
+
+		const report = await downloadsService.reportOrphanArtifacts();
+
+		expect(report).toEqual({ adoptable: [pathOf(ORPHAN_ID)], orphans: [orphanDirectory] });
+		expect(await downloadsService.sweepOrphanArtifacts()).toEqual({ removed: 1 });
+		expect(existsSync(orphanDirectory)).toBe(false);
+		expect(existsSync(dirname(orphanDirectory))).toBe(false);
+		expect(existsSync(dirname(dirname(orphanDirectory)))).toBe(false);
+		expect(existsSync(pathOf(BY_PATH_DIRECTORY))).toBe(true);
+	});
+
+	test("keeps the by-path artifact a completed download serves", async () => {
+		await insertKnownDownload({ status: "completed", fileName: "Heat.720p-mobile.mp4" });
+		await keepLegacyOrphanAdoptable();
+		const directory = downloadDirectoryForPath(SOURCE_PATH, "720p-mobile");
+		mkdirSync(directory, { recursive: true });
+		writeFileSync(join(directory, "Heat.720p-mobile.mp4"), "finished-video");
+
+		const report = await downloadsService.reportOrphanArtifacts();
+
+		expect(report).toEqual({ adoptable: [pathOf(ORPHAN_ID)], orphans: [] });
+		expect(await downloadsService.sweepOrphanArtifacts()).toEqual({ removed: 0 });
+		expect(readFileSync(join(directory, "Heat.720p-mobile.mp4"), "utf8")).toBe("finished-video");
+	});
+
+	test("keeps the by-path partial of a download that is still waiting", async () => {
+		await insertKnownDownload({});
+		await keepLegacyOrphanAdoptable();
+		const directory = downloadDirectoryForPath(SOURCE_PATH, "720p-mobile");
+		mkdirSync(directory, { recursive: true });
+		writeFileSync(join(directory, `Heat.720p-mobile.mp4.${KNOWN_ID}.part.mp4`), "partial");
+
+		expect(await downloadsService.sweepOrphanArtifacts()).toEqual({ removed: 0 });
+		expect(readFileSync(join(directory, `Heat.720p-mobile.mp4.${KNOWN_ID}.part.mp4`), "utf8")).toBe("partial");
+	});
+
+	test("sweeps the by-path partial of a failed download, which no row serves any more", async () => {
+		await insertKnownDownload({ status: "failed", fileName: "Heat.720p-mobile.mp4" });
+		await keepLegacyOrphanAdoptable();
+		const directory = downloadDirectoryForPath(SOURCE_PATH, "720p-mobile");
+		mkdirSync(directory, { recursive: true });
+		writeFileSync(join(directory, `Heat.720p-mobile.mp4.${KNOWN_ID}.part.mp4`), "partial");
+
+		expect(await downloadsService.reportOrphanArtifacts()).toEqual({
+			adoptable: [pathOf(ORPHAN_ID)],
+			orphans: [directory],
+		});
+		expect(await downloadsService.sweepOrphanArtifacts()).toEqual({ removed: 1 });
+		expect(existsSync(directory)).toBe(false);
+	});
+
+	test("leaves a by-path directory whose naming no download artifact matches", async () => {
+		await insertKnownDownload({});
+		await keepLegacyOrphanAdoptable();
+		const mismatched = join(pathOf(BY_PATH_DIRECTORY), "ab", PATH_KEY, "720p-mobile");
+		mkdirSync(mismatched, { recursive: true });
+		writeFileSync(join(mismatched, "Ghost.720p-mobile.mp4"), "partial");
+
+		expect(await downloadsService.sweepOrphanArtifacts()).toEqual({ removed: 0 });
+		expect(readFileSync(join(mismatched, "Ghost.720p-mobile.mp4"), "utf8")).toBe("partial");
+	});
+
+	test("prunes the empty by-path directories behind a deleted download file", async () => {
+		await insertKnownDownload({ status: "completed", fileName: "Heat.720p-mobile.mp4" });
+		const directory = downloadDirectoryForPath(SOURCE_PATH, "720p-mobile");
+		mkdirSync(directory, { recursive: true });
+		writeFileSync(join(directory, "Heat.720p-mobile.mp4"), "finished-video");
+
+		await deleteDownloadFile({ id: KNOWN_ID, mediaFileId: "file-1", quality: "720p-mobile", fileName: "Heat.720p-mobile.mp4" });
+
+		expect(existsSync(join(directory, "Heat.720p-mobile.mp4"))).toBe(false);
+		expect(existsSync(directory)).toBe(false);
+		expect(existsSync(dirname(directory))).toBe(false);
+		expect(existsSync(dirname(dirname(directory)))).toBe(false);
+		expect(existsSync(pathOf(BY_PATH_DIRECTORY))).toBe(true);
 	});
 });

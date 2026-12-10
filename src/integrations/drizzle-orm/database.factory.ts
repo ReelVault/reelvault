@@ -175,16 +175,33 @@ export class DatabaseFactory {
 	 * Removes the rows a pending unique index would reject, so its generated migration (which must not be edited)
 	 * applies to a database that already holds them. Runs only while the index is missing, so it acts once.
 	 * - `playlist_items_playlist_metadata_unique` (1.6.0): a title repeated in one playlist keeps its first position.
+	 * - `downloads_*_active_unique` (1.6.0): duplicate waiting/running downloads from the prepare race keep
+	 *   their earliest row; later duplicates are cancelled so the history and its released reservation stay.
 	 */
 	private removeRowsBlockingPendingUniqueIndexes(): void {
-		const hasTable = this.sqlite.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'playlist_items'").get();
-		const hasIndex = this.sqlite
+		const hasPlaylistItems = this.sqlite.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'playlist_items'").get();
+		const hasPlaylistIndex = this.sqlite
 			.query("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'playlist_items_playlist_metadata_unique'")
 			.get();
-		if (!hasTable || hasIndex) return;
+		if (hasPlaylistItems && !hasPlaylistIndex) {
+			this.sqlite.run(
+				"DELETE FROM playlist_items WHERE EXISTS (SELECT 1 FROM playlist_items AS earlier WHERE earlier.playlist_id = playlist_items.playlist_id AND earlier.metadata_id = playlist_items.metadata_id AND earlier.position < playlist_items.position)",
+			);
+		}
 
+		const hasDownloads = this.sqlite.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'downloads'").get();
+		const hasDownloadsIndex = this.sqlite
+			.query("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'downloads_profile_media_active_unique'")
+			.get();
+		if (!hasDownloads || hasDownloadsIndex) return;
+
+		const earlierActive =
+			"earlier.status IN ('pending', 'processing') AND (earlier.created_at < downloads.created_at OR (earlier.created_at = downloads.created_at AND earlier.id < downloads.id))";
 		this.sqlite.run(
-			"DELETE FROM playlist_items WHERE EXISTS (SELECT 1 FROM playlist_items AS earlier WHERE earlier.playlist_id = playlist_items.playlist_id AND earlier.metadata_id = playlist_items.metadata_id AND earlier.position < playlist_items.position)",
+			`UPDATE downloads SET status = 'cancelled' WHERE status IN ('pending', 'processing') AND EXISTS (SELECT 1 FROM downloads AS earlier WHERE earlier.profile_id = downloads.profile_id AND earlier.media_file_id = downloads.media_file_id AND ${earlierActive})`,
+		);
+		this.sqlite.run(
+			`UPDATE downloads SET status = 'cancelled' WHERE status IN ('pending', 'processing') AND EXISTS (SELECT 1 FROM downloads AS earlier WHERE earlier.media_file_id = downloads.media_file_id AND earlier.quality = downloads.quality AND ${earlierActive})`,
 		);
 	}
 
@@ -569,7 +586,6 @@ export class DatabaseFactory {
 		this.transactionLock = new Promise<void>((resolve) => {
 			releaseLock = resolve;
 		});
-
 		await previousLock;
 
 		return releaseLock;

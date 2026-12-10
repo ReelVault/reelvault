@@ -2,7 +2,12 @@ import { defineSettings, SystemSettingsCreator } from "@/config/system-settings.
 
 const creator = SystemSettingsCreator("downloads");
 
-/** Storage quota per profile in bytes; 0 disables the quota. Retention 0 = keep forever. */
+/**
+ * Storage quota per profile in bytes; 0 disables the quota.
+ * Retention 0 = keep finished downloads forever. It never spares artifacts no
+ * download row references: the orphan sweep removes those regardless, because
+ * nothing serves them — only referenced downloads live as long as retention says.
+ */
 export const DOWNLOADS_SETTINGS_DEFINITIONS = defineSettings(
 	creator.boolean("downloads.enabled", true),
 	creator.number("downloads.maxStorageBytesPerProfile", 0, Number.MAX_SAFE_INTEGER, 21_474_836_480),

@@ -5,6 +5,8 @@ import { mediaRepository } from "@/repositories/media-files.repository";
 import { findSmartPlayData } from "@/repositories/playback/smart-play.reader";
 import { isProgressCompleted, latestProgressByEpisode } from "@/services/playback/progress.utils";
 import { selectPreferredMediaFile } from "@/services/playback/smart-play.resolver";
+import { resolveProfilePolicy } from "@/services/users/profile-policy.service";
+import { allowedMetadataIdsForProfile } from "@/services/users/profile-rating.service";
 import { toMap } from "@/utils/array.utils";
 import { assertFound, DomainError, errorCodeOf } from "@/utils/domain.errors";
 import { clamp } from "@/utils/math.utils";
@@ -73,6 +75,16 @@ async function collectEpisodes(profileId: string, data: SmartPlayData): Promise<
 
 /** Builds a series' plan from the first unwatched episode; no row is written. */
 export async function planSmartDownloadsForProfile(profileId: string, body: SmartDownloadBody): Promise<SmartDownloadPlan> {
+	// Blocked profiles and titles above the ceiling are refused before any episode is read, in the stream-access guard's order.
+	const policy = await resolveProfilePolicy(profileId);
+	if (policy.blockPlayback)
+		throw new DomainError("forbidden", "Playback is not available for this profile", { code: "profile.playback_blocked" });
+	if (policy.blockDownloads)
+		throw new DomainError("forbidden", "Downloads are not available for this profile", { code: "profile.downloads_blocked" });
+
+	if (!(await allowedMetadataIdsForProfile(profileId, [body.metadataId], policy)).has(body.metadataId))
+		assertFound(undefined, "Metadata", body.metadataId);
+
 	const data = await findSmartPlayData(body.metadataId, profileId);
 	assertFound(data, "Metadata", body.metadataId);
 	if (data.metadata.type !== "tv_show") {

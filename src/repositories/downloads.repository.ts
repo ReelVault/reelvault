@@ -8,6 +8,7 @@ import { anyOf, filterEquals, filterInArray, filterLike, parseIdList } from "@/i
 import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { applySorting, withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
+import { isUniqueConflict } from "@/integrations/drizzle-orm/query/upsert-by-identity.writer";
 import { DomainError } from "@/utils/domain.errors";
 import { parseDateBound } from "@/utils/time.utils";
 
@@ -76,9 +77,12 @@ function watchedProgressJoin(days: number) {
 	);
 }
 
-/** Only finished, unpinned rows are candidates; a pin is a row in `download_pins`. */
-function autoDeleteCandidateWhere() {
-	return and(eq(downloads.table.status, "completed"), isNull(schema.downloadPins.downloadId));
+/** Only finished, unpinned rows are candidates; a pin is a row in `download_pins`. A profile id scopes the candidates to that profile. */
+function autoDeleteCandidateWhere(profileId?: string) {
+	const conditions = [eq(downloads.table.status, "completed"), isNull(schema.downloadPins.downloadId)];
+	if (profileId) conditions.push(eq(downloads.table.profileId, profileId));
+
+	return and(...conditions);
 }
 
 /**
@@ -87,9 +91,9 @@ function autoDeleteCandidateWhere() {
  * the media-file id alone would split one artifact into several references. The
  * episode-id predicate keeps the lookup on the matching partial path index.
  */
-async function sameSourcePath(mediaFileId: string) {
-	const [source] = await databaseFactory
-		.getClient()
+async function sameSourcePath(mediaFileId: string, tx?: DatabaseTransaction) {
+	const client = databaseFactory.getClient({ tx });
+	const [source] = await client
 		.select({ filePath: schema.mediaFiles.filePath, episodeId: schema.mediaFiles.episodeId })
 		.from(schema.mediaFiles)
 		.where(eq(schema.mediaFiles.id, mediaFileId))
@@ -98,8 +102,7 @@ async function sameSourcePath(mediaFileId: string) {
 
 	return inArray(
 		downloads.table.mediaFileId,
-		databaseFactory
-			.getClient()
+		client
 			.select({ id: schema.mediaFiles.id })
 			.from(schema.mediaFiles)
 			.where(
@@ -109,6 +112,61 @@ async function sameSourcePath(mediaFileId: string) {
 				),
 			),
 	);
+}
+
+/** True while the profile has this file waiting or running: a second copy of the same download would repeat the work. */
+async function hasActiveByProfileAndMedia(profileId: string, mediaFileId: string, tx?: DatabaseTransaction): Promise<boolean> {
+	return await downloads.isExists({
+		where: and(
+			eq(downloads.table.profileId, profileId),
+			eq(downloads.table.mediaFileId, mediaFileId),
+			inArray(downloads.table.status, ["pending", "processing"]),
+		),
+		tx,
+	});
+}
+
+/**
+ * True while any profile has this source path at this quality waiting or running.
+ * A second run would write the same file another profile is reading.
+ */
+async function hasActiveByMediaAndQuality(mediaFileId: string, quality: DownloadQuality, tx?: DatabaseTransaction): Promise<boolean> {
+	return await downloads.isExists({
+		where: and(
+			await sameSourcePath(mediaFileId, tx),
+			eq(downloads.table.quality, quality),
+			inArray(downloads.table.status, ["pending", "processing"]),
+		),
+		tx,
+	});
+}
+
+/** The conflict a duplicate active download is reported with, whichever check caught it first. */
+function downloadInProgress(): DomainError {
+	return new DomainError("conflict", "This download is already in progress", { code: "downloads.in_progress" });
+}
+
+/** Refuses a row while another active row already serves this profile/file or this path at this quality. */
+async function assertNoActiveDownload(values: DownloadInsert, tx: DatabaseTransaction): Promise<void> {
+	const quality: DownloadQuality = values.quality ?? "720p-mobile";
+	if (await hasActiveByProfileAndMedia(values.profileId, values.mediaFileId, tx)) throw downloadInProgress();
+	if (await hasActiveByMediaAndQuality(values.mediaFileId, quality, tx)) throw downloadInProgress();
+}
+
+/** Inserts one row, translating the active unique indexes' verdict to the same conflict the checks raise. */
+async function insertDownloadRow(values: DownloadInsert, tx: DatabaseTransaction): Promise<DownloadRow> {
+	let row: DownloadRow | undefined;
+	try {
+		[row] = await downloads.insertReturning({ values, tx });
+	} catch (error) {
+		if (isUniqueConflict(error))
+			throw new DomainError("conflict", "This download is already in progress", { cause: error, code: "downloads.in_progress" });
+
+		throw error;
+	}
+	if (!row) throw new DomainError("internal", "Failed to insert download", { code: "downloads.create_failed" });
+
+	return row;
 }
 
 export interface DownloadProfilePageQuery {
@@ -267,6 +325,22 @@ const overrides = {
 		return await downloads.findExistingIds(ids);
 	},
 
+	/**
+	 * The distinct source path and quality pairs an active or completed row
+	 * serves, so the orphan sweep can tell a referenced artifact from a
+	 * leftover. Failed and cancelled rows serve nothing — their cleanup
+	 * already ran, and a retry queues a fresh row — so they do not protect
+	 * a leftover from the sweep.
+	 */
+	async findActiveOrCompletedSourcePaths(): Promise<Array<{ filePath: string; quality: DownloadQuality }>> {
+		return await databaseFactory
+			.getClient()
+			.selectDistinct({ filePath: schema.mediaFiles.filePath, quality: downloads.table.quality })
+			.from(downloads.table)
+			.innerJoin(schema.mediaFiles, eq(downloads.table.mediaFileId, schema.mediaFiles.id))
+			.where(inArray(downloads.table.status, ["pending", "processing", "completed"]));
+	},
+
 	/** Active (pending/processing) rows across profiles — the boot reconciliation source. */
 	async findByStatuses(statuses: readonly DownloadStatus[], limit = MAX_LIST_ROWS): Promise<DownloadRow[]> {
 		if (statuses.length === 0) return [];
@@ -305,15 +379,15 @@ const overrides = {
 			.limit(limit);
 	},
 
-	/** Preview count of the exact rows `findWatchedExpired` would delete, without a limit. */
-	async countWatchedExpired(days: number): Promise<number> {
+	/** Preview count of the exact rows `findWatchedExpired` would delete, without a limit; a profile id scopes it to that profile. */
+	async countWatchedExpired(days: number, profileId?: string): Promise<number> {
 		const [row] = await databaseFactory
 			.getClient()
 			.select({ total: count() })
 			.from(downloads.table)
 			.innerJoin(schema.playbackProgress, watchedProgressJoin(days))
 			.leftJoin(schema.downloadPins, eq(schema.downloadPins.downloadId, downloads.table.id))
-			.where(autoDeleteCandidateWhere());
+			.where(autoDeleteCandidateWhere(profileId));
 
 		return row?.total ?? 0;
 	},
@@ -350,14 +424,79 @@ const overrides = {
 		return new Set(rows.map((row) => row.downloadId));
 	},
 
-	async storageUsedByProfile(profileId: string): Promise<number> {
+	/**
+	 * Bytes the profile has committed: completed artifacts at their real size plus
+	 * waiting/processing downloads at `sizeBytes`, which holds the source-size
+	 * reservation while a download has not finished. A failed or cancelled row
+	 * commits nothing, so leaving those statuses releases the reservation.
+	 */
+	async storageUsedByProfile(profileId: string, excludeDownloadId?: string): Promise<number> {
+		const conditions = [eq(downloads.table.profileId, profileId), inArray(downloads.table.status, ["completed", "pending", "processing"])];
+		if (excludeDownloadId) conditions.push(ne(downloads.table.id, excludeDownloadId));
+
 		const rows = await databaseFactory
 			.getClient()
 			.select({ used: sql<number>`coalesce(sum(${downloads.table.sizeBytes}), 0)` })
 			.from(downloads.table)
-			.where(and(eq(downloads.table.profileId, profileId), eq(downloads.table.status, "completed")));
+			.where(and(...conditions));
 
 		return rows[0]?.used ?? 0;
+	},
+
+	/** Bytes waiting/processing downloads have reserved across every profile — the disk those writes still need. */
+	async activeReservedBytes(): Promise<number> {
+		const rows = await databaseFactory
+			.getClient()
+			.select({ used: sql<number>`coalesce(sum(${downloads.table.sizeBytes}), 0)` })
+			.from(downloads.table)
+			.where(inArray(downloads.table.status, ["pending", "processing"]));
+
+		return rows[0]?.used ?? 0;
+	},
+
+	/**
+	 * Inserts a download only while no active row already serves this profile/file
+	 * or this source path at this quality, the profile's committed bytes plus this
+	 * row's `sizeBytes` fit `maxBytes` (0 disables the quota) and, for a waiting
+	 * row, fewer than `maxPending` downloads already wait. The checks, the sums,
+	 * the count and the insert run in one immediate transaction, so two concurrent
+	 * queues cannot both pass dedupe or reserve past the quota; the partial unique
+	 * indexes on the active rows are the backstop when a writer bypasses this path.
+	 */
+	async insertWithinQuota(values: DownloadInsert, limits: { maxBytes: number; maxPending: number }): Promise<DownloadRow> {
+		return await databaseFactory.transaction(
+			async (tx) => {
+				await assertNoActiveDownload(values, tx);
+
+				const reservedBytes = values.sizeBytes ?? 0;
+				const client = databaseFactory.getClient({ tx });
+				const [committed] = await client
+					.select({ used: sql<number>`coalesce(sum(${downloads.table.sizeBytes}), 0)` })
+					.from(downloads.table)
+					.where(
+						and(eq(downloads.table.profileId, values.profileId), inArray(downloads.table.status, ["completed", "pending", "processing"])),
+					);
+				const usedBytes = committed?.used ?? 0;
+				if (limits.maxBytes > 0 && usedBytes + reservedBytes > limits.maxBytes) {
+					throw new DomainError("conflict", "Storage quota exceeded — delete older downloads first", {
+						code: "downloads.quota_exceeded",
+						params: { maxBytes: limits.maxBytes, usedBytes, reservedBytes },
+					});
+				}
+
+				if ((values.status ?? "pending") === "pending") {
+					const pending = await countByProfileAndStatus(values.profileId, "pending");
+					if (pending >= limits.maxPending) {
+						throw new DomainError("conflict", "This profile already has too many downloads waiting", {
+							code: "downloads.queue_full",
+						});
+					}
+				}
+
+				return await insertDownloadRow(values, tx);
+			},
+			{ immediate: true },
+		);
 	},
 
 	/** Downloads of the profile that run right now: they hold its running slots. */
@@ -383,29 +522,12 @@ const overrides = {
 		return new Set(rows.map((row) => row.mediaFileId));
 	},
 
-	/** True while the profile has this file waiting or running: a second copy of the same download would repeat the work. */
 	async hasActiveByProfileAndMedia(profileId: string, mediaFileId: string): Promise<boolean> {
-		return await downloads.isExists({
-			where: and(
-				eq(downloads.table.profileId, profileId),
-				eq(downloads.table.mediaFileId, mediaFileId),
-				inArray(downloads.table.status, ["pending", "processing"]),
-			),
-		});
+		return await hasActiveByProfileAndMedia(profileId, mediaFileId);
 	},
 
-	/**
-	 * True while any profile has this source path at this quality waiting or running.
-	 * A second run would write the same file another profile is reading.
-	 */
 	async hasActiveByMediaAndQuality(mediaFileId: string, quality: DownloadQuality): Promise<boolean> {
-		return await downloads.isExists({
-			where: and(
-				await sameSourcePath(mediaFileId),
-				eq(downloads.table.quality, quality),
-				inArray(downloads.table.status, ["pending", "processing"]),
-			),
-		});
+		return await hasActiveByMediaAndQuality(mediaFileId, quality);
 	},
 
 	/** A finished row for this source path and quality: another profile reuses its MP4 instead of transcoding again. */
@@ -478,6 +600,17 @@ const overrides = {
 			.getClient()
 			.update(downloads.table)
 			.set({ status: "failed", errorText })
+			.where(and(eq(downloads.table.id, id), inArray(downloads.table.status, ["pending", "processing"])));
+
+		return result.changes > 0;
+	},
+
+	/** Cancels a pending or processing download and records why, releasing its quota reservation; a terminal row is left untouched. */
+	async cancelIfActive(id: string, errorText: string): Promise<boolean> {
+		const result = await databaseFactory
+			.getClient()
+			.update(downloads.table)
+			.set({ status: "cancelled", errorText })
 			.where(and(eq(downloads.table.id, id), inArray(downloads.table.status, ["pending", "processing"])));
 
 		return result.changes > 0;

@@ -4,6 +4,7 @@ import { isDownloadQuality } from "@/modules/downloads/download-quality.utils";
 import {
 	computeDownloadPathKey,
 	type DownloadManifest,
+	downloadManifestMatchesSource,
 	listDownloadManifestDirectories,
 	readDownloadManifest,
 } from "@/modules/downloads/download-storage.utils";
@@ -77,14 +78,6 @@ function adoptionItem(
 	};
 }
 
-/** A source that changed size or mtime since the artifact was made must not inherit it. */
-function sourceMatches(manifest: DownloadManifest, media: { size: number | null; sourceMtimeMs: number | null }): boolean {
-	if (manifest.sourceSize !== null && media.size !== null && manifest.sourceSize !== media.size) return false;
-	if (manifest.sourceMtimeMs !== null && media.sourceMtimeMs !== null && manifest.sourceMtimeMs !== media.sourceMtimeMs) return false;
-
-	return true;
-}
-
 async function adoptOne(directory: string, options: AdoptDownloadsOptions, dryRun: boolean): Promise<DownloadAdoptionItem> {
 	const manifest = await readDownloadManifest(directory);
 	if (!manifest) return adoptionItem("skipped", DOWNLOAD_ADOPTION_CODES.invalidManifest, directory);
@@ -97,7 +90,7 @@ async function adoptOne(directory: string, options: AdoptDownloadsOptions, dryRu
 		fields: parseFields({ fields: "id,filePath,size,sourceMtimeMs" }),
 	});
 	if (!media) return adoptionItem("skipped", DOWNLOAD_ADOPTION_CODES.sourceMissing, directory, manifest);
-	if (computeDownloadPathKey(media.filePath, manifest.quality) !== manifest.pathKey || !sourceMatches(manifest, media)) {
+	if (computeDownloadPathKey(media.filePath, manifest.quality) !== manifest.pathKey || !downloadManifestMatchesSource(manifest, media)) {
 		return adoptionItem("skipped", DOWNLOAD_ADOPTION_CODES.sourceChanged, directory, manifest);
 	}
 

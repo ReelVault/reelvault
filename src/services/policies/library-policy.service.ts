@@ -44,17 +44,20 @@ type MetadataRefreshPolicy = "inherit" | "auto" | "manual" | "never";
 type RecognitionStrategy = "inherit" | "auto" | "movies_first" | "series_first" | "name_only";
 type ArtworkPolicy = "inherit" | "download" | "local_only" | "none";
 
-const serverDownloadsPolicy: "enabled" | "disabled" = serverConfig.downloads.enabled ? "enabled" : "disabled";
+/** Read live on every call: the server toggle is a runtime setting, so an import-time snapshot would freeze it. */
+function serverDownloadsPolicy(): "enabled" | "disabled" {
+	return serverConfig.downloads.enabled ? "enabled" : "disabled";
+}
 
 export async function resolveDownloadsPolicy(filePath: string): Promise<"enabled" | "disabled"> {
 	const policy = await resolvePathPolicy<DownloadsPolicy>(
 		filePath,
-		serverDownloadsPolicy,
+		serverDownloadsPolicy(),
 		(entry) => entry.downloadsPolicy,
 		(entry) => entry.libraryDownloadsPolicy,
 	);
 
-	return policy === "inherit" ? serverDownloadsPolicy : policy;
+	return policy === "inherit" ? serverDownloadsPolicy() : policy;
 }
 
 export async function resolveMetadataRefreshPolicy(filePath: string): Promise<"auto" | "manual" | "never"> {

@@ -61,7 +61,9 @@ export function toDownloadView(
 		quality: row.quality,
 		status: row.status,
 		progressPercent: row.progressPercent,
-		sizeBytes: row.sizeBytes,
+		// While a download waits or runs, sizeBytes holds its quota reservation
+		// (the source size); only a completed row reports an artifact size.
+		sizeBytes: row.status === "completed" ? row.sizeBytes : null,
 		fileName: row.fileName,
 		downloadUrl: row.status === "completed" ? `/v1/downloads/${row.id}/file` : null,
 		errorCode: toErrorCode(row.errorText, "download.failed"),
