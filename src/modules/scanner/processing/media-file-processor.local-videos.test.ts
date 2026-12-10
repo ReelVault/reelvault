@@ -37,7 +37,10 @@ const metadataMatcher: MetadataMatcher = {
 };
 
 const processor = createMediaFileProcessor(metadataMatcher);
-const validProbe: FFProbeResult = { streams: [], format: { duration: "90.000", bit_rate: "1000000" } };
+const validProbe: FFProbeResult = {
+	streams: [{ codec_type: "video", index: 0, codec_name: "h264", width: 1920, height: 1080 }],
+	format: { duration: "90.000", bit_rate: "1000000" },
+};
 
 beforeEach(() => {
 	checkMetadataCalls = [];

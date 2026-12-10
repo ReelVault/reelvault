@@ -25,6 +25,7 @@ import { createLogger } from "@/utils/logger.utils";
 import { createInFlightCache } from "@/utils/memory.cache";
 import { normalizePath } from "@/utils/path.utils";
 import type { TaskSchedulingOptions } from "@/utils/task-context.types";
+import { isNotNullish } from "@/utils/type.utils";
 import { ensureLocalVideoMetadata } from "./local-video-metadata.service";
 
 interface ProbeAndMapResult {
@@ -138,15 +139,18 @@ class MediaFileProcessor {
 
 	/**
 	 * Probes the file and applies the "never import without technical data" guard
-	 * shared by the single- and multi-episode paths. A failed probe or a vanished
-	 * file returns undefined; importing it would leave a row the scanner never
-	 * revisits (size/mtime would match next time).
+	 * shared by the single- and multi-episode paths. A failed probe, a vanished
+	 * file, no usable video stream or no duration returns undefined; importing
+	 * it would leave a row the scanner never revisits (size/mtime would match
+	 * next time), and a file without video can never start a playback session.
 	 */
 	private async probeOrSkip(filePath: string, fileName: string, signal?: AbortSignal): Promise<ProbeAndMapResult | undefined> {
 		const probe = await this.probeAndMap(filePath, fileName, signal);
 		throwIfAborted(signal);
 
-		if (probe.tech && probe.stats) return probe;
+		const { mediaFileData } = probe;
+		if (probe.tech && probe.stats && mediaFileData && mediaFileData.videoStreams.length > 0 && isNotNullish(mediaFileData.duration))
+			return probe;
 
 		this.logger.warn("Failed to probe video — recording a scan finding and retrying on the next scan", { filePath });
 

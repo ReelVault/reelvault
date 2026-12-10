@@ -43,6 +43,7 @@ export const SCANNING_SETTINGS_DEFINITIONS = defineSettings(
 		".flv",
 		".m2ts",
 		".mts",
+		".ts",
 		".vob",
 		".ogv",
 		".3gp",

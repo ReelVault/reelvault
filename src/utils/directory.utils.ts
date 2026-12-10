@@ -7,7 +7,7 @@ import { isMissingFile } from "./domain.errors";
 import { statWithTimeout } from "./file.utils";
 import { createLogger } from "./logger.utils";
 import { createInFlightCache, MemoryCache } from "./memory.cache";
-import { isVideoFile } from "./path.utils";
+import { isVideoFile, resolveConfinedRealPath } from "./path.utils";
 import { mapConcurrent, PromiseTimeoutError } from "./promise.utils";
 import { withStorageHealth } from "./storage-health.ports";
 
@@ -25,8 +25,14 @@ export function removeTree(path: string): Promise<void> {
 	return rm(path, { recursive: true, force: true });
 }
 
-/** Synchronous counterpart of `removeTree`; a missing path is not an error. */
+/**
+ * Synchronous counterpart of `removeTree`; a missing path is not an error. Runtime update swaps never call it —
+ * they rename doomed trees to the discard area and delete asynchronously. A caller that cannot await (test
+ * cleanup, boot/shutdown scratch work) carries its own justification marker.
+ */
+// blocks: ok — definition of the synchronous recursive delete; every production caller is flagged on its own line
 export function removeTreeSync(path: string): void {
+	// blocks: ok — the synchronous recursive delete itself; production call sites must justify themselves
 	rmSync(path, { recursive: true, force: true });
 }
 
@@ -258,10 +264,9 @@ export async function listDirectories(basePath: string): Promise<string[]> {
 
 const globCache = new MemoryCache<Glob>({ ttlMs: -1, maxSize: 32, name: "glob-pattern" });
 
-function getGlobForExtensions(extensions: readonly string[]): Glob {
+function globForPattern(pattern: string): Glob {
 	// Compiling a Glob is expensive and libraries contain thousands of
-	// directories — reuse one instance per extension-set signature.
-	const pattern = `**/*.{${extensions.map((extension) => extension.replace(".", "")).join(",")}}`;
+	// directories — reuse one instance per pattern.
 	let glob = globCache.get(pattern);
 	if (glob === null) {
 		glob = new Glob(pattern);
@@ -269,6 +274,35 @@ function getGlobForExtensions(extensions: readonly string[]): Glob {
 	}
 
 	return glob;
+}
+
+/** `mp4` → `[mM][pP]4`, so the glob matches extensions in any letter case. */
+/** Extension entries that are already glob fragments (e.g. "[mM][kK][vV]") are kept verbatim. */
+const GLOB_PATTERN_CHARACTERS = /[[\]{}*?]/;
+
+function foldExtensionCase(extension: string): string {
+	const raw = extension.replace(".", "");
+	// Callers may pass a ready-made glob fragment (e.g. "[mM][kK][vV]"); folding
+	// its characters would corrupt it, so pattern entries are kept verbatim.
+	if (GLOB_PATTERN_CHARACTERS.test(raw)) return raw;
+
+	let folded = "";
+	for (const character of raw.toLowerCase()) {
+		folded += character >= "a" && character <= "z" ? `[${character}${character.toUpperCase()}]` : character;
+	}
+
+	return folded;
+}
+
+function getGlobsForExtensions(extensions: readonly string[], includeDotDotNames: boolean): Glob[] {
+	const folded = extensions.map((extension) => foldExtensionCase(extension)).join(",");
+	const globs = [globForPattern(`**/*.{${folded}}`)];
+	// With dot:false the `*` above never matches a name starting with a dot —
+	// not even `..foo`, which is not hidden. A literal `..` pattern finds
+	// those names while single-dot hidden names stay excluded.
+	if (includeDotDotNames) globs.push(globForPattern(`**/..*.{${folded}}`));
+
+	return globs;
 }
 
 function collectGlobPaths(
@@ -281,6 +315,63 @@ function collectGlobPaths(
 	return Array.fromAsync(iterateGlob(basePath, extensions, maxDepth, signal, options));
 }
 
+/** Bounds escaped-link warnings per scan; an escaping tree may hold thousands of files. */
+const ESCAPED_LINK_WARNING_LIMIT = 20;
+
+/**
+ * Admits one globbed path: its real path must stay inside `basePath` and not
+ * have been admitted before (the same file reached through a link). Broken
+ * or vanished entries and duplicates are skipped silently; an escaping real
+ * path is skipped with a bounded warning.
+ */
+async function admitConfinedPath(
+	fullPath: string,
+	basePath: string,
+	seenRealPaths: Set<string>,
+	warnings: { escaped: number },
+): Promise<boolean> {
+	const confined = await resolveConfinedRealPath(fullPath, [basePath]);
+	if (confined.status === "missing") return false;
+
+	if (confined.status === "escaped") {
+		if (warnings.escaped < ESCAPED_LINK_WARNING_LIMIT) {
+			warnings.escaped++;
+			logger.warn("Skipping file whose real path escapes the scan root", {
+				directoryPath: basePath,
+				filePath: fullPath,
+				realPath: confined.path,
+			});
+		}
+
+		return false;
+	}
+
+	if (seenRealPaths.has(confined.path)) return false;
+
+	seenRealPaths.add(confined.path);
+
+	return true;
+}
+
+/** Depth of a globbed relative path, from its separator count. */
+function globRelativeDepth(file: string): number {
+	let depth = 1;
+	for (let i = 0; i < file.length; i++) {
+		if (file.charCodeAt(i) === 47) depth++;
+	}
+
+	return depth;
+}
+
+/**
+ * Yields each globbed file under its path as reached from `basePath`, after
+ * confining its real path to `basePath` and deduping by that real path: a
+ * broken or vanished entry is skipped, a target outside the root is skipped
+ * (with a bounded warning), and a file reachable both directly and through a
+ * link is yielded once. The confinement check runs after the glob walk, so
+ * the walk itself can still descend an escaping directory — the caller's
+ * per-path scan timeout (file scanner) and the depth filter bound that.
+ */
 async function* iterateGlob(
 	basePath: string,
 	extensions: readonly string[],
@@ -288,21 +379,22 @@ async function* iterateGlob(
 	signal?: AbortSignal,
 	options?: { dot?: boolean | undefined },
 ): AsyncIterableIterator<string> {
-	const glob = getGlobForExtensions(extensions);
 	// dot defaults to false: dot-prefixed files AND directories are treated as
 	// non-media (hidden OS artifacts). Internal sweeps over server-owned roots
 	// (e.g. the images dir with its .tmp/.cache) opt back in via options.dot.
-	for await (const file of glob.scan({ cwd: basePath, onlyFiles: true, dot: options?.dot ?? false })) {
-		if (signal?.aborted) throw signal.reason ?? new Error("Operation aborted");
+	const dot = options?.dot ?? false;
+	const globs = getGlobsForExtensions(extensions, !dot);
+	const seenRealPaths = new Set<string>();
+	const warnings = { escaped: 0 };
+	for (const glob of globs) {
+		for await (const file of glob.scan({ cwd: basePath, onlyFiles: true, dot, followSymlinks: true })) {
+			if (signal?.aborted) throw signal.reason ?? new Error("Operation aborted");
 
-		let depth = 1;
-		for (let i = 0; i < file.length; i++) {
-			if (file.charCodeAt(i) === 47) depth++;
+			if (globRelativeDepth(file) > maxDepth) continue;
+
+			const fullPath = join(basePath, file);
+			if (await admitConfinedPath(fullPath, basePath, seenRealPaths, warnings)) yield fullPath;
 		}
-
-		if (depth > maxDepth) continue;
-
-		yield join(basePath, file);
 	}
 }
 

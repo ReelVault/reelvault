@@ -11,7 +11,7 @@ import {
 } from "@/utils/release-tags.constants";
 
 type MediaFileTechnicalData = Pick<TechnicalMediaFileData, "formatName" | "duration" | "bitRate"> & {
-	size: number;
+	size: number | null;
 	videoStreams: TechnicalMediaFileData["videoStreams"];
 	audioStreams: TechnicalMediaFileData["audioStreams"];
 	subtitles: MediaFileSubtitleWrite[];
@@ -65,9 +65,9 @@ export function mapMediaProbe(tech: FFProbeResult): MediaFileTechnicalData {
 
 	return {
 		formatName: tech.format.format_name ?? "",
-		duration: parseInteger(tech.format.duration, -1),
-		size: parseInteger(tech.format.size, -1),
-		bitRate: parseInteger(tech.format.bit_rate, -1),
+		duration: parseOptionalInteger(tech.format.duration),
+		size: parseOptionalInteger(tech.format.size),
+		bitRate: parseOptionalInteger(tech.format.bit_rate),
 		videoStreams,
 		audioStreams,
 		subtitles,
@@ -136,12 +136,6 @@ function mapSharedStreamFields(stream: VideoStream | FfprobeAudioStream) {
 	};
 }
 
-function parseInteger(value: string | undefined, fallback: number): number {
-	const parsed = parseOptionalInteger(value);
-
-	return parsed ?? fallback;
-}
-
 function isUsableVideoStream(stream: FFProbeStream): stream is Extract<FFProbeStream, { codec_type: "video" }> {
 	if (stream.codec_type !== "video") return false;
 
@@ -162,7 +156,9 @@ function isUsableAudioStream(stream: FFProbeStream): stream is Extract<FFProbeSt
 function parseOptionalInteger(value: string | undefined): number | null {
 	const parsed = Number.parseInt(value ?? "", 10);
 
-	return Number.isNaN(parsed) ? null : parsed;
+	// A missing or negative value is unknown, not a measurement: the numeric
+	// columns accept null or a non-negative number, never a sentinel.
+	return Number.isNaN(parsed) || parsed < 0 ? null : parsed;
 }
 
 /** A flag can arrive as a numeric ffprobe disposition or as a boolean stream tag. */

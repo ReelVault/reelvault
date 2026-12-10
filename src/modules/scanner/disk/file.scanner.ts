@@ -248,15 +248,19 @@ const EXTRA_FILE_NAME_PATTERN = /^sample\.[a-z0-9]+$/i;
 const TEMPORARY_FILE_SUFFIXES = ["~", ".tmp", ".part", ".crdownload"] as const;
 
 /**
- * Fixed (non-configurable) scanner ignore rules: hidden dot-segments and
- * editor/partial-download suffixes. Must be given a path relative to the scan
- * root (or a bare file name) — an absolute path would classify a library that
- * lives under a hidden directory as entirely ignored.
+ * Fixed (non-configurable) scanner ignore rules: traversal markers, real
+ * hidden (single-leading-dot) segments and editor/partial-download suffixes.
+ * Names starting with two dots (`..foo`) are ordinary names, not hidden.
+ * Must be given a path relative to the scan root (or a bare file name) — an
+ * absolute path would classify a library that lives under a hidden directory
+ * as entirely ignored.
  */
 export function isIgnoredRelativePath(filePath: string): boolean {
 	const segments = filePath.replaceAll("\\", "/").split("/");
 	for (const segment of segments) {
-		if (segment.startsWith(".") && segment !== "." && segment !== "..") return true;
+		if (segment === "." || segment === "..") return true;
+
+		if (segment.startsWith(".") && !segment.startsWith("..")) return true;
 
 		if (TEMPORARY_FILE_SUFFIXES.some((suffix) => segment.endsWith(suffix))) return true;
 	}

@@ -27,7 +27,10 @@ const stubs: MethodStub[] = [];
 let checkMetadataCalls: MetadataCheckInput[] = [];
 let resolveMetadata: (input: MetadataCheckInput) => Promise<MetadataMatch | undefined> = () => Promise.resolve(undefined);
 
-const validProbe: FFProbeResult = { streams: [], format: { duration: "90.000" } };
+const validProbe: FFProbeResult = {
+	streams: [{ codec_type: "video", index: 0, codec_name: "h264", width: 1920, height: 1080 }],
+	format: { duration: "90.000" },
+};
 
 const metadataMatcher: MetadataMatcher = {
 	checkMetadata(input) {
@@ -123,6 +126,43 @@ describe("mediaFileProcessor.process skip outcomes", () => {
 			fileName: "movie.mkv",
 		});
 	});
+
+	test("reports probe_failed when the probe has no video stream", async () => {
+		stubPhysicalFile();
+		stubs.push(
+			stubMethod(videoParser, "probe", () =>
+				Promise.resolve({
+					streams: [
+						{ codec_type: "audio", index: 0, codec_name: "aac", channels: 2 },
+						{ codec_type: "subtitle", index: 1, codec_name: "subrip" },
+					],
+					format: { duration: "90.000", bit_rate: "500000" },
+				} satisfies FFProbeResult),
+			),
+		);
+
+		await expect(mediaFileProcessor.process("movie", "/media/Movie (2020)/movie.mkv")).resolves.toEqual({
+			skipReason: "probe_failed",
+			fileName: "movie.mkv",
+		});
+	});
+
+	test("reports probe_failed when the probe has no duration", async () => {
+		stubPhysicalFile();
+		stubs.push(
+			stubMethod(videoParser, "probe", () =>
+				Promise.resolve({
+					streams: [{ codec_type: "video", index: 0, codec_name: "h264", width: 1920, height: 1080 }],
+					format: { bit_rate: "5000000" },
+				} satisfies FFProbeResult),
+			),
+		);
+
+		await expect(mediaFileProcessor.process("movie", "/media/Movie (2020)/movie.mkv")).resolves.toEqual({
+			skipReason: "probe_failed",
+			fileName: "movie.mkv",
+		});
+	});
 });
 
 describe("mediaFileProcessor.process processed movies", () => {
@@ -133,7 +173,7 @@ describe("mediaFileProcessor.process processed movies", () => {
 		stubs.push(
 			stubMethod(videoParser, "probe", () =>
 				Promise.resolve({
-					streams: [],
+					streams: [{ codec_type: "video", index: 0, codec_name: "h264", width: 1920, height: 1080 }],
 					format: { duration: "90.000" },
 					chapters: [
 						{ start_time: "00:00:00.000", end_time: "00:01:30.000", tags: { title: "Intro" } },

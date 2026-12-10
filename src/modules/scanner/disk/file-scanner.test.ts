@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { scanFiles as actualScanFiles, scanFilesWithStats as actualScanFilesWithStats, removeTreeSync } from "@/utils/directory.utils";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { fileScannerService, matchesIgnorePattern } from "./file.scanner";
+import { fileScannerService, isIgnoredRelativePath, matchesIgnorePattern } from "./file.scanner";
 
 // The scanner resolves path policies from the database; give it a migrated DB.
 useTestDatabase();
@@ -88,6 +88,30 @@ describe("FileScannerService.scanWithStats", () => {
 		} finally {
 			removeTreeSync(batchRoot);
 		}
+	});
+});
+
+describe("isIgnoredRelativePath", () => {
+	test("ignores paths with real hidden segments", () => {
+		expect(isIgnoredRelativePath(".git/movie.mp4")).toBe(true);
+		expect(isIgnoredRelativePath(".hidden/movie.mp4")).toBe(true);
+		expect(isIgnoredRelativePath(".thumbnails/poster.jpg")).toBe(true);
+		expect(isIgnoredRelativePath(".hidden.mp4")).toBe(true);
+		expect(isIgnoredRelativePath("nested/.hidden/movie.mp4")).toBe(true);
+	});
+
+	test("does not ignore names beginning with two dots", () => {
+		expect(isIgnoredRelativePath("..foo.mp4")).toBe(false);
+		expect(isIgnoredRelativePath(".._.._traversal-name.mp4")).toBe(false);
+		expect(isIgnoredRelativePath("..foo/movie.mp4")).toBe(false);
+		expect(isIgnoredRelativePath("nested/..foo.mp4")).toBe(false);
+	});
+
+	test("ignores exact dot segments as traversal markers", () => {
+		expect(isIgnoredRelativePath(".")).toBe(true);
+		expect(isIgnoredRelativePath("..")).toBe(true);
+		expect(isIgnoredRelativePath("../movie.mp4")).toBe(true);
+		expect(isIgnoredRelativePath("nested/../movie.mp4")).toBe(true);
 	});
 });
 

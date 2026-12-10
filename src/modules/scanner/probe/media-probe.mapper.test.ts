@@ -168,6 +168,27 @@ describe("mapMediaProbe", () => {
 	});
 });
 
+describe("mapMediaProbe missing format values", () => {
+	test("maps missing or negative format values to null instead of a sentinel", () => {
+		const videoStream: FFProbeResult["streams"][number] = {
+			codec_type: "video",
+			index: 0,
+			codec_name: "h264",
+			width: 1920,
+			height: 1080,
+		};
+
+		const missing = mapMediaProbe({ format: { format_name: "matroska" }, streams: [videoStream] });
+		const negative = mapMediaProbe({
+			format: { format_name: "matroska", duration: "-1", size: "-1", bit_rate: "-1" },
+			streams: [videoStream],
+		});
+
+		expect(missing).toMatchObject({ duration: null, size: null, bitRate: null });
+		expect(negative).toMatchObject({ duration: null, size: null, bitRate: null });
+	});
+});
+
 describe("mapMediaProbe stream flags", () => {
 	test("reads boolean flags from stream tags and a rational subtitle frame rate", () => {
 		const probe: FFProbeResult = {
