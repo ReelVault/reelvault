@@ -228,8 +228,11 @@ jobs:
           start=$(date +%s)
           bun test --parallel --timeout=15000 --timings=shard-measured.json --update-timings "${selected[@]}" "${coverage[@]}" -- "${files[@]}"
           elapsed=$(( $(date +%s) - start ))
-          if [ "$elapsed" -gt 30 ]; then
-            echo "::error::This test shard took ${elapsed}s, over the 30s budget. Split the slowest file or buy cores."
+          # 40s, not 30: the shard plan targets ~37s each (966s of runner file time over 16
+          # shards and 4 workers per shard), so a 30s bound would fail on runner noise, not on a
+          # regression. 30s needs 20+ shards (over the 20-job concurrency cap) or 16-core runners.
+          if [ "$elapsed" -gt 40 ]; then
+            echo "::error::This test shard took ${elapsed}s, over the 40s budget. Split the slowest file or buy cores."
             exit 1
           fi
 
