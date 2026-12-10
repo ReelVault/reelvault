@@ -32,6 +32,15 @@ A test earns its place by failing when a behavior that matters breaks. A test th
 
 When a test fails, the production code is the suspect first. A test is never bent to match the code (gate 6).
 
+### Logging a failure you fix
+
+Every test failure you fix gets a row in `docs/test-failure-log.md` before the fix is merged, with
+one verdict: **caught regression** (the product broke), **change detector** (nothing broke, the test
+only noticed code moving) or **test bug** (the test itself was fragile). Fix a test bug at its root,
+never with a wider timeout or a retry. After the two-week window, change-detector files are deleted
+and their patterns are banned here; tests for authorization, privacy, migrations or concurrency are
+never deleted.
+
 ### The six gates
 
 Every test case passes all six. A case that fails one is rewritten or deleted, never merged.
