@@ -19,7 +19,7 @@ import { requireProfileId } from "@/api/utils/access-context.utils";
 import { DEFAULT_ITEM_PAGE_LIMIT, playlistItemsService } from "@/services/playlists/playlist-items.service";
 import { playlistsService } from "@/services/playlists/playlists.service";
 
-export const playlistsRoutes = new Elysia({ prefix: "/playlists", tags: ["Playlists"] })
+export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Playlists"] })
 	.use(commonModel)
 	.use(authMiddleware)
 	.guard({ auth: true, profileRequired: true })
@@ -35,6 +35,15 @@ export const playlistsRoutes = new Elysia({ prefix: "/playlists", tags: ["Playli
 		body: CreatePlaylistRequestSchema,
 		response: { ...ROUTE_ERRORS.VALIDATED, 409: "error.response", 200: PlaylistSchema },
 		detail: { description: `Create a playlist for the active profile. A profile may own at most ${MAX_PLAYLISTS_PER_PROFILE} playlists.` },
+	})
+	.get("/:playlistId", async ({ params, profile }) => await playlistsService.get(requireProfileId(profile), params.playlistId), {
+		params: idParams("playlistId"),
+		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: PlaylistSchema },
+		detail: {
+			operationId: "getMePlaylist",
+			summary: "Read one playlist",
+			description: "One of the active profile's playlists with its item count. Another profile's playlist answers 404.",
+		},
 	})
 	.patch(
 		"/:playlistId",

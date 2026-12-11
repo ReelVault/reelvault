@@ -45,6 +45,14 @@ export async function listPlaylists(profileId: string | undefined, query: Pagina
 	});
 }
 
+/** One playlist of the profile with its item count; another profile's playlist is reported as missing. */
+export async function getPlaylist(profileId: string | undefined, playlistId: string): Promise<Playlist> {
+	assertProfileId(profileId);
+	const playlist = await requireOwnedPlaylist(profileId, playlistId);
+
+	return toPlaylist(playlist, await playlistItemsRepository.countForPlaylist(playlist.id));
+}
+
 /** Creates a playlist. The bound is checked inside the transaction, so two concurrent creates cannot both pass it. */
 export async function createPlaylist(profileId: string | undefined, body: CreatePlaylistRequest): Promise<Playlist> {
 	assertProfileId(profileId);
@@ -91,6 +99,7 @@ export async function deletePlaylist(profileId: string | undefined, playlistId: 
 
 export const playlistsService = {
 	list: listPlaylists,
+	get: getPlaylist,
 	create: createPlaylist,
 	rename: renamePlaylist,
 	remove: deletePlaylist,

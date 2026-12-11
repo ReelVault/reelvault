@@ -37,14 +37,14 @@ afterEach(() => {
 test("refuses a playlist request without a signed-in session", async () => {
 	for (const stub of stubs.splice(0)) stub.restore();
 
-	const response = await app.handle(new Request("http://localhost/playlists"));
+	const response = await app.handle(new Request("http://localhost/me/playlists"));
 
 	expect(response.status).toBe(401);
 	expect(await response.json()).toMatchObject({ code: "auth.session_invalid" });
 });
 
 test("creates a playlist and answers with the SDK playlist shape", async () => {
-	const response = await send("POST", "/playlists", { name: "Weekend" });
+	const response = await send("POST", "/me/playlists", { name: "Weekend" });
 
 	expect(response.status).toBe(200);
 	const body = (await response.json()) as { id: string; name: string; description: string | null; itemCount: number; createdAt: string };
@@ -56,7 +56,7 @@ test("creates a playlist and answers with the SDK playlist shape", async () => {
 test("lists the active profile's playlists in one page", async () => {
 	await insertPlaylists(client(), playlistSeed("playlist-1", "profile-1", "Weekend", "2026-01-01T00:00:00Z"));
 
-	const response = await send("GET", "/playlists");
+	const response = await send("GET", "/me/playlists");
 
 	expect(response.status).toBe(200);
 	expect(await response.json()).toMatchObject({
@@ -78,7 +78,7 @@ test("answers a reorder that leaves out a visible item with a validation error",
 		addedAt: new Date("2026-01-01T00:00:00Z"),
 	});
 
-	const response = await send("PUT", "/playlists/playlist-1/items/order", { itemIds: [] });
+	const response = await send("PUT", "/me/playlists/playlist-1/items/order", { itemIds: [] });
 
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "playlists.reorder_mismatch" });
@@ -87,7 +87,7 @@ test("answers a reorder that leaves out a visible item with a validation error",
 test("answers another profile's playlist as not found", async () => {
 	await insertPlaylists(client(), playlistSeed("playlist-2", "profile-2", "Theirs", "2026-01-01T00:00:00Z"));
 
-	const response = await send("GET", "/playlists/playlist-2/items");
+	const response = await send("GET", "/me/playlists/playlist-2/items");
 
 	expect(response.status).toBe(404);
 	expect(await response.json()).toMatchObject({ code: "playlists.not_found" });
