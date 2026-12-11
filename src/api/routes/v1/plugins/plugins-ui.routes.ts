@@ -2,6 +2,7 @@ import { dirname, join, relative as relativePath, resolve, sep } from "node:path
 import { file } from "bun";
 import Elysia, { t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { BinaryResponseSchema } from "@/api/schemas/common/common.schema";
 import { binaryFileResponse } from "@/api/utils/binary-response.utils";
 import { headersFromRecord } from "@/api/utils/http-response.utils";
 import { serverConfig } from "@/config/server/server.config";
@@ -185,6 +186,7 @@ export const pluginsUiRoutes = new Elysia({ prefix: "/plugins/ui", tags: ["Plugi
 		{
 			// No explicit params schema: TypeBox/Elysia cannot mirror a wildcard
 			// (`*`) key, which produced "Failed to create exactMirror" and a 404.
+			response: BinaryResponseSchema,
 			detail: {
 				description: "Serves static UI files (with SPA fallback) from a plugin's directory.",
 			},
