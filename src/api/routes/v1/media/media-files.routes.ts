@@ -275,7 +275,7 @@ export const mediaFilesRoutes = new Elysia({
 		},
 	)
 	.post(
-		"/:mediaFileId/scan",
+		"/:mediaFileId/verify",
 		async ({ params, body, request }) => {
 			return await mediaService.scan(params.mediaFileId, body, request.signal);
 		},

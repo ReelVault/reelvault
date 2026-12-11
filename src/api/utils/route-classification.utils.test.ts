@@ -39,7 +39,7 @@ test.each([
 	["/v1/playback-sessions/s1/cast/link/segments/seg-0001.m4s", true],
 	["/v1/playback-sessions/s1/playlist", false],
 	["/v1/playback-sessions/s1/cast/link/segments/a/b", false],
-	["/v1/playback-sessions/s1/cast-url", false],
+	["/v1/playback-sessions/s1/cast-links", false],
 ])("classifies %s as a cast stream path: %p", (pathname, expected) => {
 	expect(isCastStreamPath(pathname)).toBe(expected);
 });

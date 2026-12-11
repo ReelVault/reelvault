@@ -24,7 +24,7 @@ const { stubs, unregisterPolicies } = useStreamRouteFixtures(client);
 /** A cast-url request from `profile-1`, the profile the owner plays through. */
 function requestCastUrl(): Promise<Response> {
 	return app.handle(
-		new Request("http://localhost/playback-sessions/session-1/cast-url", {
+		new Request("http://localhost/playback-sessions/session-1/cast-links", {
 			method: "POST",
 			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
 		}),

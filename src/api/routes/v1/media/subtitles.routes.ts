@@ -38,22 +38,6 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 		"subtitle.update.body": UpdateSubtitleRequestSchema,
 	})
 	.guard({ auth: true, profileUnlessOpenAccount: true })
-	.get("/providers", async () => await subtitlesService.getProviders(), {
-		response: { ...ROUTE_ERRORS.AUTH, 200: t.Array(SubtitleProviderInfoSchema) },
-		detail: {
-			description: "List installed subtitle providers and whether each one is on.",
-		},
-	})
-	.patch("/providers/:providerId", async ({ params, body }) => await subtitlesService.setProviderEnabled(params.providerId, body.enabled), {
-		rateLimit: routeLimit("subtitle-provider-update", 30),
-		adminOnly: true,
-		params: ProviderIdParams,
-		body: t.Object({ enabled: t.Boolean() }),
-		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: SubtitleProviderInfoSchema },
-		detail: {
-			description: "Turn a subtitle provider on or off. An off provider is not searched and cannot be downloaded from.",
-		},
-	})
 	.post("/search", async ({ body }) => await subtitlesService.searchProviders(body), {
 		rateLimit: routeLimit("subtitle-search", 30),
 		body: SubtitleProviderSearchRequestSchema,
@@ -194,5 +178,29 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "success.response" },
 		detail: {
 			description: "Permanently remove a subtitle record.",
+		},
+	});
+
+/** The installed subtitle providers and whether each one is on. */
+export const subtitleProvidersRoutes = new Elysia({ prefix: "/subtitle-providers", tags: ["Subtitles"] })
+	.use(commonModel)
+	.use(authMiddleware)
+	.guard({ auth: true, profileUnlessOpenAccount: true })
+	.get("/", async () => await subtitlesService.getProviders(), {
+		response: { ...ROUTE_ERRORS.AUTH, 200: t.Array(SubtitleProviderInfoSchema) },
+		detail: {
+			operationId: "listSubtitleProviders",
+			summary: "List the subtitle providers",
+			description: "List installed subtitle providers and whether each one is on.",
+		},
+	})
+	.patch("/:providerId", async ({ params, body }) => await subtitlesService.setProviderEnabled(params.providerId, body.enabled), {
+		rateLimit: routeLimit("subtitle-provider-update", 30),
+		adminOnly: true,
+		params: ProviderIdParams,
+		body: t.Object({ enabled: t.Boolean() }),
+		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: SubtitleProviderInfoSchema },
+		detail: {
+			description: "Turn a subtitle provider on or off. An off provider is not searched and cannot be downloaded from.",
 		},
 	});

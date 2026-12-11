@@ -196,7 +196,7 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		},
 	)
 	.post(
-		"/:sessionId/cast-url",
+		"/:sessionId/cast-links",
 		async ({ params, request, set, user, profile }) => {
 			assertCastEnabled();
 			const userId = user?.id;
