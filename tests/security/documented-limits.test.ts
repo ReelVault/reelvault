@@ -60,7 +60,7 @@ const LIMIT_CASES: LimitCase[] = [
 	},
 	{
 		method: "POST",
-		template: "/v1/admin/plugins/bulk",
+		template: "/v1/admin/plugins/bulk-update",
 		body: (count) => ({ enabled: true, pluginIds: ids(count, "plugin") }),
 		role: "admin",
 		max: 100,

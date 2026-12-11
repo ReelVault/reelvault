@@ -17,7 +17,7 @@ function createHarness() {
 
 			return { ok: true };
 		})
-		.post("/v1/admin/plugins/validate", () => {
+		.post("/v1/admin/plugins/uploads/validate", () => {
 			uploadCalls += 1;
 
 			return { ok: true };
@@ -68,7 +68,7 @@ test("an unrepresentable declared length is still refused before the handler run
 test("an upload route accepts a declared body at its own cap", async () => {
 	const harness = createHarness();
 
-	const response = await harness.app.handle(declaredBodyRequest("/v1/admin/plugins/validate", UPLOAD_BODY_LIMIT_BYTES));
+	const response = await harness.app.handle(declaredBodyRequest("/v1/admin/plugins/uploads/validate", UPLOAD_BODY_LIMIT_BYTES));
 
 	expect(response.status).toBe(200);
 	expect(harness.uploadCalls()).toBe(1);
@@ -77,7 +77,7 @@ test("an upload route accepts a declared body at its own cap", async () => {
 test("an upload route refuses a declared body above its own cap", async () => {
 	const harness = createHarness();
 
-	const response = await harness.app.handle(declaredBodyRequest("/v1/admin/plugins/validate", UPLOAD_BODY_LIMIT_BYTES + 1));
+	const response = await harness.app.handle(declaredBodyRequest("/v1/admin/plugins/uploads/validate", UPLOAD_BODY_LIMIT_BYTES + 1));
 
 	expect(response.status).toBe(413);
 	expect(await response.json()).toMatchObject({
@@ -104,11 +104,11 @@ test("the gate does not block a request without Content-Length", async () => {
 });
 
 test("the path policy uses exact routes, not substrings", () => {
-	expect(requestBodyLimitFor("POST", "/v1/admin/plugins/validate")).toBe(UPLOAD_BODY_LIMIT_BYTES);
+	expect(requestBodyLimitFor("POST", "/v1/admin/plugins/uploads/validate")).toBe(UPLOAD_BODY_LIMIT_BYTES);
 	expect(requestBodyLimitFor("POST", "/v1/metadata/m1/images/upload")).toBe(UPLOAD_BODY_LIMIT_BYTES);
 	expect(requestBodyLimitFor("POST", "/v1/subtitles/upload")).toBe(1024 * 1024);
 	expect(requestBodyLimitFor("POST", "/v1/auth/login")).toBe(DEFAULT_BODY_LIMIT_BYTES);
-	expect(requestBodyLimitFor("POST", "/v1/admin/plugins/validate/extra")).toBe(DEFAULT_BODY_LIMIT_BYTES);
+	expect(requestBodyLimitFor("POST", "/v1/admin/plugins/uploads/validate/extra")).toBe(DEFAULT_BODY_LIMIT_BYTES);
 });
 
 test("an avatar or library image upload gets the upload limit under its PUT route", () => {
@@ -127,7 +127,7 @@ test("a chunked body is refused on an ordinary route before the handler runs and
 		});
 
 	const ordinary = await harness.app.handle(chunked("/v1/auth/login"));
-	const upload = await harness.app.handle(chunked("/v1/admin/plugins/validate"));
+	const upload = await harness.app.handle(chunked("/v1/admin/plugins/uploads/validate"));
 
 	expect(ordinary.status).toBe(413);
 	expect(await ordinary.json()).toMatchObject({ code: "validation.payload_length_required" });

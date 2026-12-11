@@ -61,13 +61,13 @@ afterEach(() => {
 const headers = { authorization: "Bearer admin", "content-type": "application/json" };
 
 test("the stats route rejects an unauthenticated request", async () => {
-	const response = await app.handle(new Request("http://localhost/admin/plugins/operations/stats"));
+	const response = await app.handle(new Request("http://localhost/admin/plugins/call-stats"));
 
 	expect(response.status).toBe(401);
 });
 
 test("the stats route returns sorted in-memory counters and an allowed reset decision", async () => {
-	const response = await app.handle(new Request("http://localhost/admin/plugins/operations/stats", { headers }));
+	const response = await app.handle(new Request("http://localhost/admin/plugins/call-stats", { headers }));
 
 	expect(response.status).toBe(200);
 	const view = await response.json();
@@ -81,7 +81,7 @@ test("the stats route returns sorted in-memory counters and an allowed reset dec
 });
 
 test("the stats route narrows the snapshot to one plugin and caps it", async () => {
-	let response = await app.handle(new Request(`http://localhost/admin/plugins/operations/stats?pluginId=${PLUGIN_ID}`, { headers }));
+	let response = await app.handle(new Request(`http://localhost/admin/plugins/call-stats?pluginId=${PLUGIN_ID}`, { headers }));
 	expect(response.status).toBe(200);
 	expect((await response.json()).stats).toHaveLength(2);
 
@@ -94,15 +94,15 @@ test("the stats route narrows the snapshot to one plugin and caps it", async () 
 		circuitState: "closed" as const,
 		skipped: 0,
 	}));
-	response = await app.handle(new Request("http://localhost/admin/plugins/operations/stats", { headers }));
+	response = await app.handle(new Request("http://localhost/admin/plugins/call-stats", { headers }));
 	expect(response.status).toBe(200);
 	expect((await response.json()).stats).toHaveLength(256);
 });
 
 test("the reset route clears one operation's circuits and audits the actor", async () => {
 	const response = await app.handle(
-		new Request(`http://localhost/admin/plugins/operations/${PLUGIN_ID}/reset`, {
-			method: "POST",
+		new Request(`http://localhost/admin/plugins/${PLUGIN_ID}/call-stats`, {
+			method: "DELETE",
 			headers,
 			body: JSON.stringify({ operation: "search.query" }),
 		}),
@@ -125,8 +125,8 @@ test("the reset route clears one operation's circuits and audits the actor", asy
 
 test("the reset route clears every circuit of the plugin when no operation is given", async () => {
 	const response = await app.handle(
-		new Request(`http://localhost/admin/plugins/operations/${PLUGIN_ID}/reset`, {
-			method: "POST",
+		new Request(`http://localhost/admin/plugins/${PLUGIN_ID}/call-stats`, {
+			method: "DELETE",
 			headers,
 			body: JSON.stringify({}),
 		}),
@@ -139,7 +139,7 @@ test("the reset route clears every circuit of the plugin when no operation is gi
 test("the stats route exposes the server's denial when plugin.manage is missing", async () => {
 	const permissions = spyOn(permissionModule, "getPermissions").mockReturnValue([]);
 	try {
-		const response = await app.handle(new Request("http://localhost/admin/plugins/operations/stats", { headers }));
+		const response = await app.handle(new Request("http://localhost/admin/plugins/call-stats", { headers }));
 
 		expect(response.status).toBe(200);
 		expect((await response.json()).actions).toEqual({ reset: { allowed: false, reason: "permission.denied" } });
@@ -152,8 +152,8 @@ test("the reset route refuses an actor without plugin.manage and records no audi
 	const permissions = spyOn(permissionModule, "getPermissions").mockReturnValue([]);
 	try {
 		const response = await app.handle(
-			new Request(`http://localhost/admin/plugins/operations/${PLUGIN_ID}/reset`, {
-				method: "POST",
+			new Request(`http://localhost/admin/plugins/${PLUGIN_ID}/call-stats`, {
+				method: "DELETE",
 				headers,
 				body: JSON.stringify({}),
 			}),
@@ -170,8 +170,8 @@ test("the reset route refuses an actor without plugin.manage and records no audi
 
 test("the reset route rejects an unknown operation with a stable validation code", async () => {
 	const response = await app.handle(
-		new Request(`http://localhost/admin/plugins/operations/${PLUGIN_ID}/reset`, {
-			method: "POST",
+		new Request(`http://localhost/admin/plugins/${PLUGIN_ID}/call-stats`, {
+			method: "DELETE",
 			headers,
 			body: JSON.stringify({ operation: "unknown.operation" }),
 		}),

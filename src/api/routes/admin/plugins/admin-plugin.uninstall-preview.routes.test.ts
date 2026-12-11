@@ -20,8 +20,8 @@ const stubs: MethodStub[] = [];
 const PLUGIN_ID = "org.example.demo";
 
 function post(body: unknown): Request {
-	return new Request(`http://localhost/admin/plugins/${PLUGIN_ID}/uninstall`, {
-		method: "POST",
+	return new Request(`http://localhost/admin/plugins/${PLUGIN_ID}`, {
+		method: "DELETE",
 		headers: ADMIN_HEADERS,
 		body: JSON.stringify(body),
 	});

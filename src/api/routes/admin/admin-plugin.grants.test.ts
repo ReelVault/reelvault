@@ -64,8 +64,8 @@ test("the grant route returns the declared reasons, current hash and missing con
 
 test("approving through the admin route stores the grant and audits the actor", async () => {
 	const response = await app.handle(
-		new Request(`http://localhost/admin/plugins/${PLUGIN_ID}/grant/approve`, {
-			method: "POST",
+		new Request(`http://localhost/admin/plugins/${PLUGIN_ID}/grant`, {
+			method: "PUT",
 			headers,
 			body: JSON.stringify({ capabilities: ["eventHandler"] }),
 		}),
@@ -82,7 +82,7 @@ test("approving through the admin route stores the grant and audits the actor", 
 
 test("revoking through the admin route withdraws the stored grant", async () => {
 	await pluginGrantsService.approve(consentFromManifest(manifest), "admin-1");
-	const response = await app.handle(new Request(`http://localhost/admin/plugins/${PLUGIN_ID}/grant/revoke`, { method: "POST", headers }));
+	const response = await app.handle(new Request(`http://localhost/admin/plugins/${PLUGIN_ID}/grant`, { method: "DELETE", headers }));
 
 	expect(response.status).toBe(200);
 	expect(await response.json()).toMatchObject({ status: "revoked" });
