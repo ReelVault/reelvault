@@ -56,6 +56,15 @@ const RebuildBodySchema = t.Object({
 	libraryId: t.Optional(t.String({ minLength: 1, maxLength: 128 })),
 	metadataIds: t.Optional(t.Array(t.String({ minLength: 1, maxLength: 128 }), { minItems: 1, maxItems: 200 })),
 	noOverwrite: t.Optional(t.Boolean()),
+	dryRun: t.Optional(t.Boolean({ description: "Return the plan without writing any document." })),
+});
+
+const RebuildPlanSchema = t.Object({
+	titleCount: t.Integer({ minimum: 0 }),
+	sidecarCount: t.Integer({ minimum: 0 }),
+	existingCount: t.Integer({ minimum: 0 }),
+	missingMediaPathCount: t.Integer({ minimum: 0 }),
+	missingMediaPaths: t.Array(t.String(), { maxItems: 20 }),
 });
 
 const RebuildSummarySchema = t.Object({
@@ -101,16 +110,18 @@ export const adminSidecarsRoutes = adminShell()
 			},
 		},
 	)
-	.delete("/sidecars/orphans", async ({ body, actor }) => await orphanSidecarsService.deleteOrphans(body, actor), {
+	.post("/sidecars/orphans/bulk-delete", async ({ body, actor }) => await orphanSidecarsService.deleteOrphans(body, actor), {
 		rateLimit: routeLimit("admin-sidecars-delete", 20),
 		body: DeleteOrphansBodySchema,
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: t.Object({ deletedCount: t.Integer({ minimum: 0 }) }) },
 		detail: {
+			operationId: "bulkDeleteOrphanSidecars",
+			summary: "Delete orphan sidecars",
 			description:
 				"Delete one or many reported orphan sidecars. The relative paths must still appear in the current report and `confirm: true` is required; the deletion is audited.",
 		},
 	})
-	.post("/sidecars/orphans/move", async ({ body, actor }) => await orphanSidecarsService.moveOrphans(body, actor), {
+	.post("/sidecars/orphans/bulk-move", async ({ body, actor }) => await orphanSidecarsService.moveOrphans(body, actor), {
 		rateLimit: routeLimit("admin-sidecars-move", 20),
 		body: MoveOrphansBodySchema,
 		response: {
@@ -119,43 +130,28 @@ export const adminSidecarsRoutes = adminShell()
 			200: t.Object({ movedCount: t.Integer({ minimum: 0 }), targetFolder: t.String() }),
 		},
 		detail: {
+			operationId: "bulkMoveOrphanSidecars",
+			summary: "Move orphan sidecars",
 			description:
 				"Move reported orphan sidecars into a folder inside an active library path, refusing traversal and existing destinations. The move is audited.",
 		},
 	})
-	.post("/sidecars/rebuild/dry-run", async ({ body }) => await sidecarRebuildService.dryRun(body), {
-		rateLimit: routeLimit("admin-sidecars-rebuild-dry-run", 20),
-		body: RebuildBodySchema,
-		response: {
-			...ROUTE_ERRORS.VALIDATED_ADMIN,
-			200: t.Object({
-				titleCount: t.Integer({ minimum: 0 }),
-				sidecarCount: t.Integer({ minimum: 0 }),
-				existingCount: t.Integer({ minimum: 0 }),
-				missingMediaPathCount: t.Integer({ minimum: 0 }),
-				missingMediaPaths: t.Array(t.String(), { maxItems: 20 }),
-			}),
+	.post(
+		"/sidecars/rebuild",
+		async ({ body, actor }) => {
+			if (body.dryRun === true) return await sidecarRebuildService.dryRun(body);
+
+			return await sidecarRebuildService.rebuild(body, actor);
 		},
-		detail: {
-			description:
-				"Count the managed NFO documents a rebuild would plan for a library or selected titles without writing to disk. Missing media paths are reported, not treated as an error.",
+		{
+			rateLimit: routeLimit("admin-sidecars-rebuild", 20),
+			body: RebuildBodySchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: t.Union([RebuildSummarySchema, RebuildPlanSchema]) },
+			detail: {
+				operationId: "rebuildSidecars",
+				summary: "Rebuild managed NFO documents",
+				description:
+					"Regenerate managed NFO documents from the database for a library or for selected titles (one title saves just that title). Existing files are backed up as `.bak` unless `noOverwrite` is set. With `dryRun: true` nothing is written and the response is the plan: document counts and missing media paths. A real run returns written, skipped and failed counts and is audited.",
+			},
 		},
-	})
-	.post("/sidecars/rebuild", async ({ body, actor }) => await sidecarRebuildService.rebuild(body, actor), {
-		rateLimit: routeLimit("admin-sidecars-rebuild", 10),
-		body: RebuildBodySchema,
-		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: RebuildSummarySchema },
-		detail: {
-			description:
-				"Regenerate managed NFO documents from the database for a library or selected titles. Existing files are backed up as `.bak` unless `noOverwrite` is set; each run returns written, skipped and failed counts, and is audited.",
-		},
-	})
-	.post("/sidecars/save", async ({ body, actor }) => await sidecarRebuildService.saveTitle(body, actor), {
-		rateLimit: routeLimit("admin-sidecars-save", 30),
-		body: t.Object({ metadataId: t.String({ minLength: 1, maxLength: 128 }), noOverwrite: t.Optional(t.Boolean()) }),
-		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: RebuildSummarySchema },
-		detail: {
-			description:
-				"Write the managed NFO documents of one title on demand from the database, using the same overwrite and `.bak` rules as a rebuild. The save is audited.",
-		},
-	});
+	);

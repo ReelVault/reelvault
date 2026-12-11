@@ -214,7 +214,7 @@ describe("orphan sidecar delete", () => {
 	test("delete requires confirmation, removes one or many orphans and writes an audit entry", async () => {
 		await place("one.nfo");
 		await place("two.nfo");
-		const unconfirmed = await actionRequest("DELETE", "/sidecars/orphans", {
+		const unconfirmed = await actionRequest("POST", "/sidecars/orphans/bulk-delete", {
 			libraryId: "lib-1",
 			paths: ["one.nfo", "two.nfo"],
 		});
@@ -223,7 +223,7 @@ describe("orphan sidecar delete", () => {
 		expect(await unconfirmed.json()).toMatchObject({ code: "sidecar.confirmation_required" });
 		expect(await fileExists(join(root, "one.nfo"))).toBe(true);
 
-		const deleted = await actionRequest("DELETE", "/sidecars/orphans", {
+		const deleted = await actionRequest("POST", "/sidecars/orphans/bulk-delete", {
 			libraryId: "lib-1",
 			paths: ["one.nfo", "two.nfo"],
 			confirm: true,
@@ -251,7 +251,7 @@ describe("orphan sidecar delete", () => {
 		await place("Movie (2020).nfo");
 		await writeFile(join(root, "secret.nfo"), "x");
 
-		const traversal = await actionRequest("DELETE", "/sidecars/orphans", {
+		const traversal = await actionRequest("POST", "/sidecars/orphans/bulk-delete", {
 			libraryId: "lib-1",
 			paths: ["../secret.nfo"],
 			confirm: true,
@@ -260,7 +260,7 @@ describe("orphan sidecar delete", () => {
 		expect(await traversal.json()).toMatchObject({ code: "sidecar.path_invalid" });
 		expect(await fileExists(join(root, "secret.nfo"))).toBe(true);
 
-		const owned = await actionRequest("DELETE", "/sidecars/orphans", {
+		const owned = await actionRequest("POST", "/sidecars/orphans/bulk-delete", {
 			libraryId: "lib-1",
 			paths: ["Movie (2020).nfo"],
 			confirm: true,
@@ -276,7 +276,7 @@ describe("orphan sidecar move and export", () => {
 		await place("extras/stray.nfo");
 		await mkdir(join(root, "archive"));
 
-		const escaped = await actionRequest("POST", "/sidecars/orphans/move", {
+		const escaped = await actionRequest("POST", "/sidecars/orphans/bulk-move", {
 			libraryId: "lib-1",
 			paths: ["extras/stray.nfo"],
 			targetFolder: "../outside",
@@ -284,7 +284,7 @@ describe("orphan sidecar move and export", () => {
 		expect(escaped.status).toBe(400);
 		expect(await escaped.json()).toMatchObject({ code: "sidecar.target_invalid" });
 
-		const outside = await actionRequest("POST", "/sidecars/orphans/move", {
+		const outside = await actionRequest("POST", "/sidecars/orphans/bulk-move", {
 			libraryId: "lib-1",
 			paths: ["extras/stray.nfo"],
 			targetFolder: join(tmpdir(), "rv-sidecars-outside"),
@@ -292,7 +292,7 @@ describe("orphan sidecar move and export", () => {
 		expect(outside.status).toBe(400);
 		expect(await outside.json()).toMatchObject({ code: "sidecar.target_invalid" });
 
-		const moved = await actionRequest("POST", "/sidecars/orphans/move", {
+		const moved = await actionRequest("POST", "/sidecars/orphans/bulk-move", {
 			libraryId: "lib-1",
 			paths: ["extras/stray.nfo"],
 			targetFolder: "archive",
@@ -306,7 +306,7 @@ describe("orphan sidecar move and export", () => {
 		await place("collision.nfo");
 		await writeFile(join(root, "archive/collision.nfo"), "x");
 		invalidateOrphanSidecarReport();
-		const conflict = await actionRequest("POST", "/sidecars/orphans/move", {
+		const conflict = await actionRequest("POST", "/sidecars/orphans/bulk-move", {
 			libraryId: "lib-1",
 			paths: ["collision.nfo"],
 			targetFolder: "archive",
@@ -320,7 +320,7 @@ describe("orphan sidecar move and export", () => {
 		outsideRoot = await mkdtemp(join(tmpdir(), "rv-sidecars-outside-"));
 		await symlink(outsideRoot, join(root, "link"), "dir");
 
-		const response = await actionRequest("POST", "/sidecars/orphans/move", {
+		const response = await actionRequest("POST", "/sidecars/orphans/bulk-move", {
 			libraryId: "lib-1",
 			paths: ["extras/linked.nfo"],
 			targetFolder: "link",

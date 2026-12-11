@@ -257,12 +257,4 @@ export const sidecarRebuildService = {
 	async rebuild(request: SidecarRebuildRequest, context?: AdminAuditContext): Promise<SidecarRebuildResult> {
 		return await runRebuild(request, context, "sidecar_rebuild");
 	},
-
-	/** Writes the sidecars of one title on demand through the same storage path as a rebuild. */
-	async saveTitle(
-		request: { metadataId: string; noOverwrite?: boolean | undefined },
-		context?: AdminAuditContext,
-	): Promise<SidecarRebuildResult> {
-		return await runRebuild({ metadataIds: [request.metadataId], noOverwrite: request.noOverwrite }, context, "sidecar");
-	},
 };

@@ -134,13 +134,13 @@ describe("admin sidecar rebuild", () => {
 		expect((await readdir(directory)).toSorted()).toEqual(["Movie.mkv", SIDECAR]);
 	});
 
-	test("a manual save writes one title and audits the action", async () => {
+	test("a rebuild scoped to one title writes only that title and audits the run", async () => {
 		await mkdir(join(root, "First"));
 		await mkdir(join(root, "Second"));
 		await seedMovie("movie-first", "First/First.mkv");
 		await seedMovie("movie-second", "Second/Second.mkv");
 
-		const result = await sidecarRebuildService.saveTitle({ metadataId: "movie-first" }, { actorUserId: "admin-1" });
+		const result = await sidecarRebuildService.rebuild({ metadataIds: ["movie-first"] }, { actorUserId: "admin-1" });
 
 		expect(result).toMatchObject({ titles: 1, written: 1, failed: 0 });
 		expect(await fileExists(join(root, "First", SIDECAR))).toBe(true);
@@ -155,7 +155,7 @@ describe("admin sidecar rebuild", () => {
 				})
 				.from(schema.adminAuditLogs);
 		await waitFor(async () => (await readAudit()).length === 1);
-		expect(await readAudit()).toEqual([{ action: "update", resourceType: "sidecar", resourceId: "movie-first" }]);
+		expect(await readAudit()).toEqual([{ action: "update", resourceType: "sidecar_rebuild", resourceId: "movie-first" }]);
 	});
 
 	test("refuses an invalid scope, an unknown title and a traversal id with stable codes", async () => {

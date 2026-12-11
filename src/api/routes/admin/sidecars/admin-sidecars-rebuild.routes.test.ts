@@ -89,7 +89,7 @@ async function post(path: string, body: object): Promise<Response> {
 
 describe("admin sidecar rebuild routes", () => {
 	test("dry run returns a plan and creates no document", async () => {
-		const response = await post("/sidecars/rebuild/dry-run", { libraryId: "lib-1" });
+		const response = await post("/sidecars/rebuild", { libraryId: "lib-1", dryRun: true });
 
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({
@@ -116,7 +116,7 @@ describe("admin sidecar rebuild routes", () => {
 	});
 
 	test("manual save rejects an unknown title with a stable error code", async () => {
-		const response = await post("/sidecars/save", { metadataId: "missing" });
+		const response = await post("/sidecars/rebuild", { metadataIds: ["missing"] });
 
 		expect(response.status).toBe(404);
 		expect(await response.json()).toMatchObject({ code: "sidecar.title_not_found" });
