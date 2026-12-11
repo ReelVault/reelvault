@@ -1,5 +1,5 @@
 import { MINUTE } from "@/config/server/server.constants";
-import { adminLogsService } from "@/services/admin/admin-logs.service";
+import { adminLogsService } from "@/services/admin/admin-logs/admin-logs.service";
 import { defineMaintenanceWorker } from "@/workers/utils/maintenance-worker.utils";
 
 export const cleanupLogsWorker = defineMaintenanceWorker({

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
-import { apiKeysService } from "@/services/admin/api-keys.service";
+import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { stubNoProfileSessionLocks } from "../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { sessionResolver } from "./session-resolver.service";

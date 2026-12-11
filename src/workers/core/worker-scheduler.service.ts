@@ -12,7 +12,7 @@ import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { workerSchedulesRepository } from "@/repositories/workers/worker-schedules.repository";
-import { backupAlertService } from "@/services/admin/backup-alert.service";
+import { backupAlertService } from "@/services/admin/database/backup-alert.service";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { RecurringTimer } from "@/utils/async/recurring-timer.utils";
 import { DomainError } from "@/utils/errors/domain.errors";

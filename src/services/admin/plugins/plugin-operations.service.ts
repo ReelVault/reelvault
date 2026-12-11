@@ -6,8 +6,8 @@ import type {
 	ResetPluginOperationBody,
 } from "@reelvault/sdk/common";
 import { adminLog } from "@/services/admin/admin.logger";
-import { recordUpdateAudit } from "@/services/admin/admin-audit.service";
-import type { AdminAuditContext } from "@/services/admin/audit-context.types";
+import { recordUpdateAudit } from "@/services/admin/audit/admin-audit.service";
+import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { pluginOperationBus } from "@/system/extensions/plugin.operations";
 import { DomainError } from "@/utils/errors/domain.errors";
 

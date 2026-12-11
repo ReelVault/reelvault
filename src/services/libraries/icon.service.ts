@@ -1,7 +1,7 @@
 import { dirname } from "node:path";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
-import { recordAuditSafe } from "@/services/admin/admin-audit.service";
-import type { AdminAuditContext } from "@/services/admin/audit-context.types";
+import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
+import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { invalidateResponseBodiesForPathPrefixes } from "@/utils/cache/response-body.cache";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";

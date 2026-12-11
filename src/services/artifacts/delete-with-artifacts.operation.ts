@@ -1,6 +1,6 @@
 import type { Logger } from "@reelvault/sdk/common";
-import { recordAuditSafe } from "@/services/admin/admin-audit.service";
-import type { AdminAuditContext } from "@/services/admin/audit-context.types";
+import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
+import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { type MediaCleanupPlan, runMediaCleanup } from "./media-cleanup.cleaner";
 
 export interface EntityDeleteFinalizer {

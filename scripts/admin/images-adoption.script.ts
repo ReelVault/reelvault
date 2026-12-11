@@ -8,7 +8,7 @@
  */
 
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { migrateWithBackup } from "@/services/admin/migration-safety.service";
+import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
 import { adoptImagesForOwner, scanImagesForAdoption } from "@/services/images/image-adoption.service";
 
 const options = process.argv.slice(2);

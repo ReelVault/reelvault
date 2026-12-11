@@ -29,12 +29,12 @@ import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { ApprovePluginGrantBodySchema, PluginGrantViewSchema } from "@/api/schemas/plugin-grant.schema";
 import { PluginArchiveUpload, PluginIdParams, ProviderIdParams, RepositoryIdParams } from "@/api/schemas/route-params.schema";
-import { adminPluginCatalogService } from "@/services/admin/admin-plugin-catalog.service";
 import {
 	getMetadataProviderConfigurations,
 	reorderMetadataProviderConfigurations,
 	updateMetadataProviderConfiguration,
-} from "@/services/admin/metadata-providers/metadata-providers.service";
+} from "@/services/admin/metadata/metadata-providers/metadata-providers.service";
+import { adminPluginCatalogService } from "@/services/admin/plugins/admin-plugin-catalog.service";
 import {
 	exportPluginConfig,
 	getPluginConfig,

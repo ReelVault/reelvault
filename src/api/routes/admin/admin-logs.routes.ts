@@ -11,7 +11,7 @@ import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { BinaryResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { LogFileQuery } from "@/api/schemas/route-params.schema";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
-import { adminLogsService } from "@/services/admin/admin-logs.service";
+import { adminLogsService } from "@/services/admin/admin-logs/admin-logs.service";
 import { adminShell } from "./admin-shell.routes";
 
 /** The log page keeps its tail metadata, but each line may be field-projected. */

@@ -1,4 +1,4 @@
-import type { AdminAuditContext } from "@/services/admin/audit-context.types";
+import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";

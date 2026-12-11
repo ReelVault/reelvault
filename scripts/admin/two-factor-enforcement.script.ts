@@ -8,8 +8,8 @@
  */
 
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { migrateWithBackup } from "@/services/admin/migration-safety.service";
-import { systemSettingsService } from "@/services/admin/system-settings.service";
+import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
+import { systemSettingsService } from "@/services/admin/settings/system-settings.service";
 
 const state = process.argv[2];
 if (state !== "on" && state !== "off") {

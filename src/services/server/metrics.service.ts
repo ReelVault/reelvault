@@ -8,7 +8,7 @@ import { librariesRepository } from "@/repositories/libraries/libraries.reposito
 import { playbackEventsRepository } from "@/repositories/playback/playback-events.repository";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import type { WorkerItemStats } from "@/repositories/workers/worker-jobs.types";
-import { databaseBackupService } from "@/services/admin/database-backup.service";
+import { databaseBackupService } from "@/services/admin/database/database-backup.service";
 import { discoverRefreshMetrics } from "@/services/users/discover/discover-refresh.metrics";
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";
 import { createLogger } from "@/utils/logging/logger.utils";

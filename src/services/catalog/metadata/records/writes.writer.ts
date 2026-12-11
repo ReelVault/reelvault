@@ -2,8 +2,8 @@ import type { CreateMetadata, FieldsQuery, MetadataWithRelation, SelectFields, U
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { metadataMergeRepository } from "@/repositories/catalog/metadata/metadata-merge.repository";
-import { auditBeforeFields, recordAuditSafe, recordUpdateAudit } from "@/services/admin/admin-audit.service";
-import type { AdminAuditContext } from "@/services/admin/audit-context.types";
+import { auditBeforeFields, recordAuditSafe, recordUpdateAudit } from "@/services/admin/audit/admin-audit.service";
+import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";

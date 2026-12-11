@@ -8,8 +8,8 @@ import type {
 	UpdateCollection,
 } from "@reelvault/sdk/common";
 import { collectionRepository } from "@/repositories/catalog/collections/collections.repository";
-import { auditBeforeFields, recordAuditSafe, recordUpdateAudit } from "@/services/admin/admin-audit.service";
-import type { AdminAuditContext } from "@/services/admin/audit-context.types";
+import { auditBeforeFields, recordAuditSafe, recordUpdateAudit } from "@/services/admin/audit/admin-audit.service";
+import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { collectionActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";

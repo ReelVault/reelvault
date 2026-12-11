@@ -3,8 +3,8 @@ import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { BinaryResponseSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
-import { orphanSidecarsService } from "@/services/admin/orphan-sidecars/orphan-sidecars.service";
-import { sidecarRebuildService } from "@/services/admin/sidecar-rebuild/sidecar-rebuild.service";
+import { orphanSidecarsService } from "@/services/admin/sidecars/orphan-sidecars/orphan-sidecars.service";
+import { sidecarRebuildService } from "@/services/admin/sidecars/sidecar-rebuild/sidecar-rebuild.service";
 import { adminShell } from "./admin-shell.routes";
 
 const SidecarTypeSchema = t.Union([t.Literal("nfo"), t.Literal("subtitle"), t.Literal("artwork")]);

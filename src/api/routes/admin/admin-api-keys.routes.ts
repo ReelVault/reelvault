@@ -10,7 +10,7 @@ import { requireAdmin } from "@/api/middleware/auth.middleware";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { IdParams } from "@/api/schemas/route-params.schema";
-import { apiKeysService } from "@/services/admin/api-keys.service";
+import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { adminShell } from "./admin-shell.routes";
 
 export const adminApiKeysRoutes = adminShell()

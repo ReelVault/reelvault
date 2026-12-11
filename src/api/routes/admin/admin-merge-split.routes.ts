@@ -9,8 +9,8 @@ import {
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { IdParams } from "@/api/schemas/route-params.schema";
-import { mergeMetadataTitles, previewMetadataMerge } from "@/services/admin/metadata-merge.service";
-import { previewMetadataSplit, splitMetadataTitle } from "@/services/admin/metadata-split.service";
+import { mergeMetadataTitles, previewMetadataMerge } from "@/services/admin/metadata/metadata-merge.service";
+import { previewMetadataSplit, splitMetadataTitle } from "@/services/admin/metadata/metadata-split.service";
 import { adminShell } from "./admin-shell.routes";
 
 /** Manual merge and split of duplicate titles. Both preview endpoints are read-only. */

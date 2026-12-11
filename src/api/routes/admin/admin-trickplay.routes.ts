@@ -15,7 +15,7 @@ import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { MediaFileIdParams, OperationIdParams } from "@/api/schemas/route-params.schema";
-import { recordAuditSafe } from "@/services/admin/admin-audit.service";
+import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { trickplayAdminService } from "@/services/trickplay/trickplay-admin.service";
 import {

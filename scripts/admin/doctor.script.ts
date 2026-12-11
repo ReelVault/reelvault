@@ -11,7 +11,7 @@ import { resolveWebDistRoot } from "@/config/server/web-dist.utils";
 import { MIN_BUN_VERSION } from "@/config/version.constants";
 import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { migrateWithBackup } from "@/services/admin/migration-safety.service";
+import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
 import { quickCheckProblems } from "./database-integrity.script";
 
 type Level = "ok" | "warn" | "fail";

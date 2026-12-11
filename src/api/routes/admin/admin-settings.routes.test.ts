@@ -11,7 +11,7 @@ import { useTestDatabase } from "../../../../tests/helpers/test-database.helper"
 
 const [{ adminSettingsRoutes }, { systemSettingsService }] = await Promise.all([
 	import("./admin-settings.routes"),
-	import("@/services/admin/system-settings.service"),
+	import("@/services/admin/settings/system-settings.service"),
 ]);
 
 useTestDatabase();

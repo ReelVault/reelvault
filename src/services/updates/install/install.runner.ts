@@ -1,7 +1,7 @@
 import type { AdminUpdateRelease } from "@reelvault/sdk/common";
 import { downloadArchive } from "@/plugins/catalog/plugin-package/download.fetcher";
-import { databaseBackupService } from "@/services/admin/database-backup.service";
-import { databaseMaintenanceService } from "@/services/admin/database-maintenance.service";
+import { databaseBackupService } from "@/services/admin/database/database-backup.service";
+import { databaseMaintenanceService } from "@/services/admin/database/database-maintenance.service";
 import { PENDING_DIR, STAGING_DIR, type UpdateComponent } from "@/services/updates/update-environment.utils";
 import { updateHistoryService } from "@/services/updates/update-history.service";
 import { checksumForFile } from "@/services/updates/update-release.utils";

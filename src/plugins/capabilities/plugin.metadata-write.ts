@@ -1,8 +1,8 @@
 import type { MetadataItem } from "@reelvault/sdk/common";
 import type { PluginMetadataPatch, PluginUserRatingUpdate, PluginWatchedUpdate } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
-import { recordAuditSafe } from "@/services/admin/admin-audit.service";
-import type { AdminAuditContext } from "@/services/admin/audit-context.types";
+import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
+import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import type { MetadataUpdateBody } from "@/services/catalog/metadata/records/writes.writer";
 import { titleHistoryService } from "@/services/users/title-history.service";

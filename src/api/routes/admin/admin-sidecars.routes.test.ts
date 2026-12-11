@@ -7,7 +7,7 @@ import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middlewar
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
 import { auth } from "@/integrations/better-auth/better-auth.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { invalidateOrphanSidecarReport } from "@/services/admin/orphan-sidecars/orphan-sidecars.detector";
+import { invalidateOrphanSidecarReport } from "@/services/admin/sidecars/orphan-sidecars/orphan-sidecars.detector";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { fileExists } from "@/utils/filesystem/file.utils";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";

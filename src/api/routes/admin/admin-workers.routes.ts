@@ -24,7 +24,7 @@ import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { AdminWorkerOperationSchema } from "@/api/schemas/library-scan.schema";
 import { JobIdParams, OperationIdParams, WorkerIdParams } from "@/api/schemas/route-params.schema";
-import { adminWorkerOperationsService } from "@/services/admin/admin-worker-operations.service";
+import { adminWorkerOperationsService } from "@/services/admin/admin-worker-operations/admin-worker-operations.service";
 import { adminShell } from "./admin-shell.routes";
 
 /**

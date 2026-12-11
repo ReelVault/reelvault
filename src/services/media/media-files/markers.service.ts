@@ -2,8 +2,8 @@ import type { CreateMediaMarker, MediaMarker, MediaMarkerFilters } from "@reelva
 import { toPublicMarker } from "@/integrations/drizzle-orm/utils/media-marker.mapper";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { mediaMarkersRepository } from "@/repositories/media/media-markers.repository";
-import { recordAuditSafe } from "@/services/admin/admin-audit.service";
-import type { AdminAuditContext } from "@/services/admin/audit-context.types";
+import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
+import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import {
 	groupMarkersByMediaFile,
 	MARKER_TRANSFER_MAX_LINES,

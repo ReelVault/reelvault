@@ -4,8 +4,8 @@ import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.reposit
 import { findTitleHistoryPage, type TitleHistoryEntry } from "@/repositories/users/watched-history/history-export.reader";
 import { findMediaFileForTitle, findViewingForTitle, titleExists } from "@/repositories/users/watched-history/title-history.reader";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
-import { recordAuditSafe } from "@/services/admin/admin-audit.service";
-import type { AdminAuditContext } from "@/services/admin/audit-context.types";
+import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
+import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute/safe-execute.utils";

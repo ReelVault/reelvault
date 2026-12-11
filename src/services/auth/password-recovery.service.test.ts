@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { verifyPassword } from "better-auth/crypto";
-import { apiKeysService } from "@/services/admin/api-keys.service";
+import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import {
 	insertAccounts,
 	insertSessions,

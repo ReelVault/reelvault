@@ -4,7 +4,7 @@ import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middlewar
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
 import { auth } from "@/integrations/better-auth/better-auth.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { preMajorChecklistService } from "@/services/admin/pre-major-checklist.service";
+import { preMajorChecklistService } from "@/services/admin/release/pre-major-checklist.service";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { adminStatusRoutes } from "./admin-status.routes";

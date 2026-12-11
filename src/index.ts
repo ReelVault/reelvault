@@ -11,6 +11,11 @@ import {
 	rebuildMediaStats,
 	resetCatalogMediaStatsCache,
 } from "@/repositories/media/media-stats.repository";
+import { profilePoliciesService } from "@/services/admin/access/profile-policies.service";
+import { adminFailureNotificationService } from "@/services/admin/dashboard/admin-failure-notification.service";
+import { consumeRestoreMarker } from "@/services/admin/database/database-restore.service";
+import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
+import { systemSettingsService } from "@/services/admin/settings/system-settings.service";
 import { eventLoopBlockerService } from "@/system/event-loop-blocker.service";
 import { detach, detachCatching, withTimeout } from "@/utils/async/promise.utils";
 import { secureCookiesWarningNeeded } from "@/utils/http/cookie-scheme.utils";
@@ -37,11 +42,6 @@ import { providerService } from "./plugins/capabilities/provider.service";
 import { pluginManager } from "./plugins/lifecycle/plugin.manager";
 import { onNotificationChannelFailure } from "./plugins/runtime/notification-channel.registry";
 import { adminService } from "./services/admin/admin.service";
-import { adminFailureNotificationService } from "./services/admin/admin-failure-notification.service";
-import { consumeRestoreMarker } from "./services/admin/database-restore.service";
-import { migrateWithBackup } from "./services/admin/migration-safety.service";
-import { profilePoliciesService } from "./services/admin/profile-policies.service";
-import { systemSettingsService } from "./services/admin/system-settings.service";
 import { registerAuthListeners } from "./services/auth/auth.service";
 import { authorizeRealtimeConnection } from "./services/auth/realtime-connection.authorizer";
 import { firstRunSetupService } from "./services/auth/setup/first-run-setup.service";

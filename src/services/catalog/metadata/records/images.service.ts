@@ -5,8 +5,8 @@ import { imageProcessingService } from "@/modules/images/image-processing.servic
 import { imageUploadService } from "@/modules/images/image-upload.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
-import { recordAuditSafe } from "@/services/admin/admin-audit.service";
-import type { AdminAuditContext } from "@/services/admin/audit-context.types";
+import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
+import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { mapProviderLinks, runBulkItems, seasonEpisodesFetcher } from "@/services/catalog/catalog.utils";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { resolveMetadataLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";

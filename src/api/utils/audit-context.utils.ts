@@ -1,4 +1,4 @@
-import type { AdminAuditContext } from "@/services/admin/audit-context.types";
+import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { getPermissions } from "@/services/auth/permission.service";
 
 /**

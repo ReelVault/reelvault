@@ -1,6 +1,6 @@
 import type { OperationQueuedResponse } from "@reelvault/sdk/common";
-import { recordAuditSafe } from "@/services/admin/admin-audit.service";
-import type { AdminAuditContext } from "@/services/admin/audit-context.types";
+import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
+import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { getLibraryForScan } from "@/services/libraries/crud.service";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import {

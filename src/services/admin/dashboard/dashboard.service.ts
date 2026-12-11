@@ -1,7 +1,7 @@
 import type { AdminDashboardViewResponse, AdminStats, Permission } from "@reelvault/sdk/common";
 import { adminLog } from "@/services/admin/admin.logger";
-import { adminAuditService } from "@/services/admin/admin-audit.service";
-import { adminLogsService } from "@/services/admin/admin-logs.service";
+import { adminLogsService } from "@/services/admin/admin-logs/admin-logs.service";
+import { adminAuditService } from "@/services/admin/audit/admin-audit.service";
 import { librariesService } from "@/services/libraries/libraries.service";
 import { buildUpdateStatus } from "@/services/updates/update-status.service";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";

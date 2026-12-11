@@ -6,7 +6,7 @@ import { waitFor } from "../helpers/wait.helper";
 
 const { pluginHookBus } = await import("@/system/extensions/plugin.hooks");
 const { pluginEventBus } = await import("@/system/extensions/plugin.events");
-const { systemSettingsService } = await import("@/services/admin/system-settings.service");
+const { systemSettingsService } = await import("@/services/admin/settings/system-settings.service");
 
 const RETRY = "stream.sessionLimitRetryAfterSeconds";
 const GRACE = "stream.switchReleaseGraceMs";

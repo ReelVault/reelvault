@@ -20,9 +20,9 @@ import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { UserIdParams, UserProfileIdParams, UserSessionParams } from "@/api/schemas/route-params.schema";
-import { revokeSessionsForAdministration } from "@/services/admin/admin-user-sessions.service";
-import { adminUsersService } from "@/services/admin/admin-users.service";
-import { previewSeriesProgressTransfer, transferSeriesProgress } from "@/services/admin/progress-transfer.service";
+import { revokeSessionsForAdministration } from "@/services/admin/users/admin-user-sessions.service";
+import { adminUsersService } from "@/services/admin/users/admin-users.service";
+import { previewSeriesProgressTransfer, transferSeriesProgress } from "@/services/admin/users/progress-transfer.service";
 import { actionViewer } from "@/services/auth/admin-actions.service";
 import { adminShell } from "./admin-shell.routes";
 

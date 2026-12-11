@@ -13,7 +13,7 @@ import {
 	toScenarioEntries,
 } from "benchkit";
 import { serverConfig } from "@/config/server/server.config";
-import { adminLogsService } from "@/services/admin/admin-logs.service";
+import { adminLogsService } from "@/services/admin/admin-logs/admin-logs.service";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { isRecord } from "@/utils/types/type.utils";
 import { workerCookie } from "./lib/identity.utils";

@@ -9,7 +9,7 @@ import { auth } from "@/integrations/better-auth/better-auth.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
-import { adminAuditService } from "@/services/admin/admin-audit.service";
+import { adminAuditService } from "@/services/admin/audit/admin-audit.service";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";

@@ -27,8 +27,8 @@ import { findMetadataStatsDrift } from "@/repositories/catalog/metadata/metadata
 import { findHasPosterDrift } from "@/repositories/catalog/metadata/poster-presence.writer";
 import { findRatingValueDrift } from "@/repositories/catalog/metadata/rating-value.writer";
 import { findRuntimeSecondsDrift } from "@/repositories/catalog/metadata/runtime-seconds.writer";
-import { inspectBackupManifest, writeBackupManifest } from "@/services/admin/backup-manifest.utils";
-import { migrateWithBackup } from "@/services/admin/migration-safety.service";
+import { inspectBackupManifest, writeBackupManifest } from "@/services/admin/database/backup-manifest.utils";
+import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
 import { quickCheckProblems } from "./database-integrity.script";
 
 const [command, target] = process.argv.slice(2);

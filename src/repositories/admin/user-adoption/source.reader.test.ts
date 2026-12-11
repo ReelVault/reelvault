@@ -12,7 +12,7 @@ import {
 	BACKUP_STABLE_KEY,
 	BACKUP_WATCHED_AT,
 	createAdoptionBackup,
-} from "@/services/admin/user-data-adoption.planner.fixture";
+} from "@/services/admin/users/user-data-adoption/user-data-adoption.planner.fixture";
 import { useTempDir } from "../../../../tests/helpers/temp-dir.helper";
 import { readAdoptionSourceCatalog, readAdoptionSourcePage } from "./source.reader";
 

@@ -4,11 +4,11 @@ import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { AdminPreMajorChecklistSchema } from "@/api/schemas/admin-pre-major.schema";
 import { BinaryResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
-import { adminAnalyticsService } from "@/services/admin/admin-analytics.service";
+import { remoteAccessService } from "@/services/admin/access/remote-access.service";
+import { adminProcessesService } from "@/services/admin/admin-diagnostics/admin-processes.service";
 import { getDiagnosticsBundle } from "@/services/admin/admin-diagnostics/diagnostics.service";
-import { adminProcessesService } from "@/services/admin/admin-processes.service";
-import { preMajorChecklistService } from "@/services/admin/pre-major-checklist.service";
-import { remoteAccessService } from "@/services/admin/remote-access.service";
+import { adminAnalyticsService } from "@/services/admin/dashboard/admin-analytics.service";
+import { preMajorChecklistService } from "@/services/admin/release/pre-major-checklist.service";
 import { adminShell } from "./admin-shell.routes";
 
 /**

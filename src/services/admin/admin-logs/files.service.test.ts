@@ -19,7 +19,7 @@ mockModuleWithRealExports("@/config/server/server.config", {
 mockModuleWithRealExports("@/config/system-resources.service", {
 	systemResourcesService: { getIoConcurrency: () => 1 },
 });
-mockModuleWithRealExports("@/services/admin/admin-audit.service", { recordAuditSafe: () => undefined });
+mockModuleWithRealExports("@/services/admin/audit/admin-audit.service", { recordAuditSafe: () => undefined });
 
 const { deleteLogFile, getLogFileDownloadContent, listLogFiles, resolveLogFilePath } = await import("./files.service");
 const { serverConfig: mockedServerConfig } = await import("@/config/server/server.config");

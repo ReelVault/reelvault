@@ -24,11 +24,11 @@ import { BinaryResponseSchema, ClampedNumeric, paginationQueryFields, ROUTE_ERRO
 import { OperationIdParams } from "@/api/schemas/route-params.schema";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { adminService } from "@/services/admin/admin.service";
-import { adminAuditService } from "@/services/admin/admin-audit.service";
-import { adminFfmpegCapabilitiesService } from "@/services/admin/admin-ffmpeg-capabilities.service";
-import { adminResourcesService, RESOURCE_HISTORY_MAX_HOURS } from "@/services/admin/admin-resources.service";
+import { adminFfmpegCapabilitiesService } from "@/services/admin/admin-diagnostics/admin-ffmpeg-capabilities.service";
+import { adminResourcesService, RESOURCE_HISTORY_MAX_HOURS } from "@/services/admin/admin-diagnostics/admin-resources.service";
+import { adminAuditService } from "@/services/admin/audit/admin-audit.service";
+import { getMaintenanceStatus } from "@/services/admin/database/maintenance-progress.publisher";
 import { browseFilesystem } from "@/services/admin/filesystem/filesystem.service";
-import { getMaintenanceStatus } from "@/services/admin/maintenance-progress.publisher";
 import { getPermissions } from "@/services/auth/permission.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { metadataRefreshQueueService } from "@/services/catalog/metadata/refresh/metadata-refresh-queue.service";

@@ -7,7 +7,7 @@ import { cancelRunningWithSchedule, type ScheduleFold } from "@/repositories/wor
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import type { WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { type WorkerExecutionRecord, workerSchedulesRepository } from "@/repositories/workers/worker-schedules.repository";
-import { adminFailureNotificationService } from "@/services/admin/admin-failure-notification.service";
+import { adminFailureNotificationService } from "@/services/admin/dashboard/admin-failure-notification.service";
 import { detach } from "@/utils/async/promise.utils";
 import { DomainError, type DomainErrorCategory, errorMessage } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";

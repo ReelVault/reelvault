@@ -11,7 +11,7 @@ import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { IdParams } from "@/api/schemas/route-params.schema";
-import { profilePoliciesService } from "@/services/admin/profile-policies.service";
+import { profilePoliciesService } from "@/services/admin/access/profile-policies.service";
 import { adminShell } from "./admin-shell.routes";
 
 export const adminProfilePoliciesRoutes = adminShell()

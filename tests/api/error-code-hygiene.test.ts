@@ -28,8 +28,8 @@ const ALLOWANCES: Record<string, { count: number; reason: string }> = {
 	// `cause` values of coded DomainErrors; diagnostics never sends the cause text.
 	"services/admin/admin-diagnostics/builder.service.ts": { count: 2, reason: "causes of coded DomainErrors" },
 	// `cause` values of coded backup-target DomainErrors.
-	"services/admin/backup-targets/s3-target.adapter.ts": { count: 1, reason: "cause of a coded DomainError" },
-	"services/admin/backup-targets/sftp-target.adapter.ts": { count: 1, reason: "cause of a coded DomainError" },
+	"services/admin/database/backup-targets/s3-target.adapter.ts": { count: 1, reason: "cause of a coded DomainError" },
+	"services/admin/database/backup-targets/sftp-target.adapter.ts": { count: 1, reason: "cause of a coded DomainError" },
 	// A non-Error throw from one admin is rethrown after every other admin is tried.
 	"services/notifications/notification-fanout.service.ts": { count: 1, reason: "exotic throw normalization, never a response" },
 	// The derived-column factory refuses a column that is not on the metadata table.

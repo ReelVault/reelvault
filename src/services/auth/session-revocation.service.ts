@@ -3,7 +3,7 @@ import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
-import { apiKeysService } from "@/services/admin/api-keys.service";
+import { apiKeysService } from "@/services/admin/access/api-keys.service";
 
 /**
  * Ends every session of the users. The rows and the users' push devices go first,

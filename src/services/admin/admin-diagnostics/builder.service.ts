@@ -1,4 +1,4 @@
-import { archiveTimestamp, toOwnedBytes } from "@/services/admin/admin-files.utils";
+import { archiveTimestamp, toOwnedBytes } from "@/services/admin/filesystem/admin-files.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
 import {

@@ -1,7 +1,7 @@
 import { env } from "@/config/env.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import type { AdminAuditContext } from "@/services/admin/audit-context.types";
-import { systemSettingsService } from "@/services/admin/system-settings.service";
+import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
+import { systemSettingsService } from "@/services/admin/settings/system-settings.service";
 import { detachCatching } from "@/utils/async/promise.utils";
 import { createHmac } from "@/utils/crypto/crypto.utils";
 import { decryptSecret, encryptSecret } from "@/utils/crypto/secret-crypto.utils";

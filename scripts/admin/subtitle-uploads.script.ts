@@ -10,7 +10,7 @@
  */
 
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { migrateWithBackup } from "@/services/admin/migration-safety.service";
+import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
 import { adoptUploadedSubtitles, reportSubtitleUploads } from "@/services/subtitles/subtitle-upload-adoption.service";
 
 const args = process.argv.slice(2);

@@ -1,11 +1,11 @@
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import type { AdminStats } from "@reelvault/sdk/common";
 import { adminStatsRepository } from "@/repositories/admin/admin-stats.repository";
+import { adminLogsService } from "@/services/admin/admin-logs/admin-logs.service";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { adminService } from "../admin.service";
-import { adminLogsService } from "../admin-logs.service";
 import { dashboardView } from "./dashboard.service";
 
 const forceFlags: boolean[] = [];

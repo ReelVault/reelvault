@@ -5,6 +5,11 @@ import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { getOptimizedImageCacheDir } from "@/modules/images/image-cache-key.utils";
 import { imageMaintenanceService } from "@/modules/images/image-maintenance.service";
+import { resourceSettings } from "@/services/admin/admin-diagnostics/admin-resources.service";
+import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
+import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
+import { getMetadataProviderConfigurations } from "@/services/admin/metadata/metadata-providers/metadata-providers.service";
+import { systemSettingsService } from "@/services/admin/settings/system-settings.service";
 import { pluginAdminService } from "@/services/plugins/plugin-admin.service";
 import { detachCatching, mapConcurrent } from "@/utils/async/promise.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
@@ -13,13 +18,8 @@ import { directoryExists } from "@/utils/filesystem/directory.utils";
 import { getFileStats } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
-import { recordAuditSafe } from "./admin-audit.service";
-import { resourceSettings } from "./admin-resources.service";
-import type { AdminAuditContext } from "./audit-context.types";
 import { dashboardView } from "./dashboard/dashboard.service";
 import { computeStats, measureDiskCaches } from "./dashboard/stats.service";
-import { getMetadataProviderConfigurations } from "./metadata-providers/metadata-providers.service";
-import { systemSettingsService } from "./system-settings.service";
 
 // Full-table COUNT/SUM triple (media_files/metadata/markers) — cheap data that
 // only moves on scans and playback, so a poll every few seconds would just

@@ -3,8 +3,8 @@ import type { AdminUpdateInstallAllPlan } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { auth } from "@/integrations/better-auth/better-auth.config";
-import type { AdminAuditRecord } from "@/services/admin/audit-context.types";
-import { clearConfirmations } from "@/services/admin/maintenance-confirmation.service";
+import type { AdminAuditRecord } from "@/services/admin/audit/audit-context.types";
+import { clearConfirmations } from "@/services/admin/database/maintenance-confirmation.service";
 import type { UpdateActionPlan } from "@/services/updates/install/update-preview.service";
 import { updateInstallService } from "@/services/updates/update-install.service";
 import { DomainError } from "@/utils/errors/domain.errors";
@@ -14,7 +14,7 @@ import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests
 import { adminUpdateRoutes } from "./admin-update.routes";
 
 const auditEntries: AdminAuditRecord[] = [];
-mockModuleWithRealExports("@/services/admin/admin-audit.service", {
+mockModuleWithRealExports("@/services/admin/audit/admin-audit.service", {
 	recordAuditSafe: (entry: AdminAuditRecord) => {
 		auditEntries.push(entry);
 	},

@@ -2,8 +2,8 @@ import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.ser
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { metadataPersistenceRepository } from "@/repositories/catalog/metadata/metadata-persistence.repository";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
-import { recordAuditSafe } from "@/services/admin/admin-audit.service";
-import type { AdminAuditContext } from "@/services/admin/audit-context.types";
+import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
+import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertFound } from "@/utils/errors/domain.errors";

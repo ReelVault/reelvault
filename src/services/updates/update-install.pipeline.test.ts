@@ -8,9 +8,9 @@ import { strToU8, zipSync } from "fflate";
 import { SERVER_VERSION } from "@/config/version.constants";
 import type { ArchiveFetcher } from "@/plugins/catalog/plugin-package/download.fetcher";
 import { updateHistoryRepository } from "@/repositories/updates/update-history.repository";
-import { databaseBackupService } from "@/services/admin/database-backup.service";
-import { databaseMaintenanceService } from "@/services/admin/database-maintenance.service";
-import type { PublishProgressInput } from "@/services/admin/maintenance-progress.publisher";
+import { databaseBackupService } from "@/services/admin/database/database-backup.service";
+import { databaseMaintenanceService } from "@/services/admin/database/database-maintenance.service";
+import type { PublishProgressInput } from "@/services/admin/database/maintenance-progress.publisher";
 import type { RestartScheduler } from "@/services/updates/install/update-install.types";
 import { detach } from "@/utils/async/promise.utils";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
@@ -35,7 +35,7 @@ interface ProgressEvent {
 }
 
 const progressEvents: ProgressEvent[] = [];
-mockModuleWithRealExports("@/services/admin/maintenance-progress.publisher", {
+mockModuleWithRealExports("@/services/admin/database/maintenance-progress.publisher", {
 	publishMaintenanceProgress: (input: PublishProgressInput) => {
 		progressEvents.push({
 			operationId: input.operationId,

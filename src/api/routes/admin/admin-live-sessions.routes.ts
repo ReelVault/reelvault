@@ -5,7 +5,7 @@ import { BinaryResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema"
 import { SessionIdParams } from "@/api/schemas/route-params.schema";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { ENDED_SESSION_HISTORY_LIMIT } from "@/modules/streaming/runtime/ended-session.history";
-import { adminLiveSessionsService } from "@/services/admin/admin-live-sessions.service";
+import { adminLiveSessionsService } from "@/services/admin/live-sessions/admin-live-sessions.service";
 import { adminShell } from "./admin-shell.routes";
 
 /** How many ended sessions the history returns when the request does not ask for a count. */

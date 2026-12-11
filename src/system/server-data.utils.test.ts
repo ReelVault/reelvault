@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { systemSettingsService } from "@/services/admin/system-settings.service";
+import { systemSettingsService } from "@/services/admin/settings/system-settings.service";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { useTestDatabase } from "../../tests/helpers/test-database.helper";
 import { cleanupStartupDirectories, measureDirectory, prepareRuntimeDirectories } from "./server-data.utils";

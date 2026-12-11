@@ -1,0 +1,305 @@
+import { Database } from "bun:sqlite";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { serverConfig } from "@/config/server/server.config";
+import { systemSettingsStore } from "@/config/system-settings.store";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
+import { removeTree } from "@/utils/filesystem/directory.utils";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { useRestoreEnvironment } from "../../../../tests/helpers/restore-environment.helper";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { writeBackupManifest } from "./backup-manifest.utils";
+import { databaseBackupService } from "./database-backup.service";
+import { DatabaseRestoreService } from "./database-restore.service";
+
+useRestoreEnvironment();
+
+const db = useTestDatabase();
+const stubs: Array<{ restore(): void }> = [];
+const BACKUP_NAME = "preview.sqlite";
+const MAPPING = [{ from: "/old/movies", to: "/new/movies" }];
+const FREE_BYTES = 64 * 1024 * 1024;
+const ORIGINAL_BACKUPS_DIR = serverConfig.paths.backups;
+
+let backupsDir = "";
+let restoreRoot = "";
+
+function service(activeStreams = 0): DatabaseRestoreService {
+	return new DatabaseRestoreService(
+		() => activeStreams,
+		() => FREE_BYTES,
+	);
+}
+
+async function seedBackup(
+	options: { futureTag?: boolean | undefined; omitLastTag?: boolean | undefined; extraTag?: string | undefined } = {},
+): Promise<string> {
+	const client = db.client();
+	await client.insert(schema.libraries).values({ id: "lib-1", name: "Movies", type: "movies" });
+	await client.insert(schema.libraryPaths).values([
+		{ id: "path-1", libraryId: "lib-1", stableKey: "old-movies", path: "/old/movies" },
+		{ id: "path-2", libraryId: "lib-1", stableKey: "other-root", path: "/other/root" },
+	]);
+	await client
+		.insert(schema.metadata)
+		.values({ id: "meta-1", stableKey: "movie-heat", title: "Heat", type: "movie", releaseDate: "1995-12-15" });
+	await client.insert(schema.movies).values({ id: "movie-1", stableKey: "movie-heat", metadataId: "meta-1" });
+	await client.insert(schema.mediaFiles).values({
+		id: "file-1",
+		libraryId: "lib-1",
+		metadataId: "meta-1",
+		movieId: "movie-1",
+		fileName: "Heat.mkv",
+		filePath: "/old/movies/Heat.mkv",
+		size: 1_000,
+		duration: 3_600,
+		isDefault: true,
+	});
+
+	const backupPath = join(backupsDir, BACKUP_NAME);
+	db.sqlite().run(`VACUUM INTO '${backupPath}'`);
+	const { tags, applied } = databaseMaintenanceRepository.getMigrationStatus();
+	const appliedTags = tags.slice(0, applied);
+	let migrationTags = appliedTags;
+	if (options.futureTag === true) migrationTags = [...appliedTags, "9999_future_release"];
+	else if (options.omitLastTag === true) migrationTags = appliedTags.slice(0, -1);
+	else if (options.extraTag) migrationTags = [...appliedTags, options.extraTag];
+	if (options.futureTag === true || options.omitLastTag === true || options.extraTag) {
+		const snapshot = new Database(backupPath);
+		snapshot.run("DELETE FROM __drizzle_migrations");
+		for (const [index, tag] of migrationTags.entries()) {
+			snapshot.run("INSERT INTO __drizzle_migrations (hash, created_at, name, applied_at) VALUES (?, ?, ?, ?)", [
+				`hash-${index}`,
+				Date.now(),
+				tag,
+				new Date().toISOString(),
+			]);
+		}
+		snapshot.close();
+	}
+	await writeBackupManifest(backupPath, { migrationTags });
+
+	return BACKUP_NAME;
+}
+
+async function corruptChecksum(fileName: string): Promise<void> {
+	const path = join(backupsDir, fileName);
+	const bytes = Buffer.from(await readFile(path));
+	bytes[24] = (bytes[24] ?? 0) ^ 0x01;
+	await writeFile(path, bytes);
+}
+
+async function restore(fileName: string, pathRemap?: typeof MAPPING): Promise<unknown> {
+	restoreRoot = await mkdtemp(join(tmpdir(), "rv-preview-restore-"));
+	stubs.push(
+		stubMethod(databaseBackupService, "createBackup", () =>
+			Promise.resolve({
+				fileName: "pre-restore.sqlite",
+				filePath: "/backups/pre-restore.sqlite",
+				sizeBytes: 1_024,
+				createdAt: "2026-10-09T10:00:00.000Z",
+				manifestStatus: "valid" as const,
+			}),
+		),
+	);
+
+	return await service().restore(fileName, restoreRoot, "reelvault.sqlite", process.cwd(), { pathRemap });
+}
+
+function stagedRows(): { roots: string[]; files: string[] } {
+	const staged = new Database(join(restoreRoot, "reelvault.sqlite.restore"), { readonly: true });
+	try {
+		return {
+			roots: staged
+				.query<{ path: string }, []>("SELECT path FROM library_paths ORDER BY id")
+				.all()
+				.map((row) => row.path),
+			files: staged
+				.query<{ file_path: string }, []>("SELECT file_path FROM media_files")
+				.all()
+				.map((row) => row.file_path),
+		};
+	} finally {
+		staged.close();
+	}
+}
+
+afterEach(async () => {
+	for (const stub of stubs.splice(0)) stub.restore();
+	systemSettingsStore.setRuntimeValue("paths.backups", ORIGINAL_BACKUPS_DIR);
+	if (restoreRoot) {
+		await removeTree(restoreRoot);
+		restoreRoot = "";
+	}
+	if (backupsDir) {
+		await removeTree(backupsDir);
+		backupsDir = "";
+	}
+});
+
+describe("DatabaseRestoreService.preview", () => {
+	test("reports backup counts, migration direction and the remap plan without changing live rows", async () => {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const fileName = await seedBackup();
+		const before = db.client().select().from(schema.libraryPaths).all();
+
+		const preview = await service().preview(fileName, backupsDir, "reelvault.sqlite", { pathRemap: MAPPING });
+
+		expect(preview.fileName).toBe(fileName);
+		expect(preview.manifestStatus).toBe("valid");
+		expect(preview.tables.find((table) => table.table === "library_paths")?.rows).toBe(2);
+		expect(preview.tables.find((table) => table.table === "media_files")?.rows).toBe(1);
+		expect(preview.migration.direction).toBe("same");
+		expect(preview.activeStreams).toBe(0);
+		expect(preview.blockedByStreams).toBe(false);
+		expect(preview.pathRemap.mappings).toEqual(MAPPING);
+		expect(preview.pathRemap.rewrites).toEqual({ libraryPaths: 1, mediaFiles: 1 });
+		expect(preview.pathRemap.unmappedRoots).toEqual(["/other/root"]);
+		expect(db.client().select().from(schema.libraryPaths).all()).toEqual(before);
+	});
+
+	test("reports an active stream as blocking unless the caller forces the restore", async () => {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const fileName = await seedBackup();
+
+		const blocked = await service(2).preview(fileName, backupsDir, "reelvault.sqlite");
+		const forced = await service(2).preview(fileName, backupsDir, "reelvault.sqlite", { force: true });
+
+		expect(blocked.activeStreams).toBe(2);
+		expect(blocked.blockedByStreams).toBe(true);
+		expect(forced.blockedByStreams).toBe(false);
+	});
+
+	test("reports the disk space needed for the staged copy and the pre-restore backup", async () => {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const fileName = await seedBackup();
+		const sizeBytes = (await databaseBackupService.listBackups())[0]?.sizeBytes ?? 0;
+
+		const preview = await service().preview(fileName, backupsDir, "reelvault.sqlite");
+
+		expect(preview.diskSpace).toEqual({ requiredBytes: sizeBytes * 2, availableBytes: FREE_BYTES, sufficient: true });
+	});
+
+	test("refuses a preview whose checksum no longer matches its manifest", async () => {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const fileName = await seedBackup();
+		await corruptChecksum(fileName);
+
+		await expect(service().preview(fileName, backupsDir, "reelvault.sqlite")).rejects.toMatchObject({
+			code: "database.restore_invalid_manifest",
+			params: { reason: "checksum_mismatch" },
+		});
+	});
+
+	test("refuses a preview from a schema newer than this server", async () => {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const fileName = await seedBackup({ futureTag: true });
+
+		await expect(service().preview(fileName, backupsDir, "reelvault.sqlite")).rejects.toMatchObject({
+			code: "database.restore_newer_schema",
+			params: { unknownTagCount: 1 },
+		});
+	});
+
+	test("refuses a mapping whose old roots overlap", async () => {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const fileName = await seedBackup();
+
+		await expect(
+			service().preview(fileName, backupsDir, "reelvault.sqlite", {
+				pathRemap: [
+					{ from: "/old", to: "/new" },
+					{ from: "/old/movies", to: "/new/movies" },
+				],
+			}),
+		).rejects.toMatchObject({ code: "database.restore_invalid_path_mapping", params: { reason: "overlap" } });
+	});
+
+	test("refuses a mapping that traverses out of an absolute root", async () => {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const fileName = await seedBackup();
+
+		await expect(
+			service().preview(fileName, backupsDir, "reelvault.sqlite", { pathRemap: [{ from: "/old/../movies", to: "/new" }] }),
+		).rejects.toMatchObject({ code: "database.restore_invalid_path_mapping", params: { reason: "traversal" } });
+		await expect(
+			service().preview(fileName, backupsDir, "reelvault.sqlite", { pathRemap: [{ from: "old/movies", to: "/new" }] }),
+		).rejects.toMatchObject({ code: "database.restore_invalid_path_mapping", params: { reason: "not_absolute" } });
+	});
+});
+
+describe("DatabaseRestoreService.preview migration directions", () => {
+	test("labels a backup older than live as an upgrade with one pending migration", async () => {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const fileName = await seedBackup({ omitLastTag: true });
+
+		const preview = await service().preview(fileName, backupsDir, "reelvault.sqlite");
+
+		expect(preview.migration.direction).toBe("upgrade");
+		expect(preview.migration.pendingAfterRestore).toBe(1);
+	});
+
+	test("labels a backup newer than live as a downgrade without a downgrade migration", async () => {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const newestTag = databaseMaintenanceRepository.getMigrationStatus().tags.at(-1);
+		if (!newestTag) throw new Error("Expected an applied migration tag");
+		db.sqlite().run("DELETE FROM __drizzle_migrations WHERE name = ?", [newestTag]);
+		const fileName = await seedBackup({ extraTag: newestTag });
+
+		const preview = await service().preview(fileName, backupsDir, "reelvault.sqlite");
+
+		expect(preview.migration.direction).toBe("downgrade");
+		expect(preview.migration.pendingAfterRestore).toBe(0);
+	});
+});
+
+describe("DatabaseRestoreService.restore with a path remap", () => {
+	test("rewrites only staged rows and keeps the live library paths untouched", async () => {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const fileName = await seedBackup();
+		const liveBefore = db.client().select().from(schema.libraryPaths).all();
+
+		await restore(fileName, MAPPING);
+
+		expect(stagedRows()).toEqual({ roots: ["/new/movies", "/other/root"], files: ["/new/movies/Heat.mkv"] });
+		expect(db.client().select().from(schema.libraryPaths).all()).toEqual(liveBefore);
+	});
+
+	test("keeps the restore acknowledgement and pre-restore backup unchanged", async () => {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const fileName = await seedBackup();
+
+		expect(await restore(fileName, MAPPING)).toMatchObject({
+			success: true,
+			restarting: true,
+			restoredFrom: fileName,
+			preRestoreBackup: "pre-restore.sqlite",
+			manifestStatus: "valid",
+		});
+	});
+
+	test("refuses a restore blocked by an active stream before staging anything", async () => {
+		backupsDir = await mkdtemp(join(tmpdir(), "rv-preview-backups-"));
+		systemSettingsStore.setRuntimeValue("paths.backups", backupsDir);
+		const fileName = await seedBackup();
+		restoreRoot = await mkdtemp(join(tmpdir(), "rv-preview-restore-"));
+
+		await expect(
+			service(2).restore(fileName, restoreRoot, "reelvault.sqlite", process.cwd(), { pathRemap: MAPPING }),
+		).rejects.toMatchObject({ code: "database.restore_blocked_active_streams", params: { activeStreams: 2 } });
+	});
+});

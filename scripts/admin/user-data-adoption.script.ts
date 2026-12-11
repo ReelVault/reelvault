@@ -9,9 +9,9 @@
  */
 
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { migrateWithBackup } from "@/services/admin/migration-safety.service";
-import { parseAdoptionManifest } from "@/services/admin/user-data-adoption.manifest";
-import { adoptUserData } from "@/services/admin/user-data-adoption.service";
+import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
+import { parseAdoptionManifest } from "@/services/admin/users/user-data-adoption/user-data-adoption.manifest";
+import { adoptUserData } from "@/services/admin/users/user-data-adoption/user-data-adoption.service";
 
 function usage(): never {
 	console.error("Usage: bun scripts/admin/user-data-adoption.script.ts --manifest=<path> [--apply] [--actor=<userId>]");

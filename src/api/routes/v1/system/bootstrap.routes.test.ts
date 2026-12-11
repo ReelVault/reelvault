@@ -6,7 +6,7 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { API_CONTRACT_VERSION } from "@/config/version.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
-import { announcementService } from "@/services/admin/announcement.service";
+import { announcementService } from "@/services/admin/settings/announcement.service";
 import { firstRunSetupService } from "@/services/auth/setup/first-run-setup.service";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";

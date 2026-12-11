@@ -1,8 +1,8 @@
 import { parseFileName } from "@/modules/recognition/utils/recognition.utils";
 import { scanFindingsRepository } from "@/repositories/libraries/scan-findings.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
-import { recordAuditSafe } from "@/services/admin/admin-audit.service";
-import type { AdminAuditContext } from "@/services/admin/audit-context.types";
+import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
+import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { getLibraryForScan } from "@/services/libraries/crud.service";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { mapLibraryType } from "@/utils/media/media-metadata.utils";

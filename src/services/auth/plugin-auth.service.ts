@@ -12,7 +12,7 @@ import { issueSession } from "@/integrations/better-auth/better-auth.session";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginAuthRepository } from "@/repositories/plugins/plugin-auth.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
-import { recordAuditSafe } from "@/services/admin/admin-audit.service";
+import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import { runBeforeUserLogin } from "@/services/auth/auth.hooks";
 import { assertTwoFactorLoginAllowed, toPublicUser } from "@/services/auth/auth.service";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";

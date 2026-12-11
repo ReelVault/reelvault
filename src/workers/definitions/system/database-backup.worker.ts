@@ -1,6 +1,6 @@
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
-import { databaseBackupService } from "@/services/admin/database-backup.service";
+import { databaseBackupService } from "@/services/admin/database/database-backup.service";
 import { defineMaintenanceWorker } from "@/workers/utils/maintenance-worker.utils";
 
 export const databaseBackupWorker = defineMaintenanceWorker({

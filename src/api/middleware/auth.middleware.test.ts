@@ -5,7 +5,7 @@ import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middlewar
 import { profilePoliciesRepository } from "@/repositories/users/profiles/profile-policies.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
-import { apiKeysService } from "@/services/admin/api-keys.service";
+import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { stubNoProfileSessionLocks } from "../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 
