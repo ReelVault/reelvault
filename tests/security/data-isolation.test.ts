@@ -198,9 +198,9 @@ describe("profile ownership", () => {
 	});
 
 	test("another account's profile cannot be read, renamed or deleted", async () => {
-		const read = await send("GET", `/v1/profiles/${PROFILE.foreign}`, { role: "user" });
-		const renamed = await send("PATCH", `/v1/profiles/${PROFILE.foreign}`, { role: "user", body: { name: "hijacked" } });
-		const removed = await send("DELETE", `/v1/profiles/${PROFILE.foreign}`, { role: "user" });
+		const read = await send("GET", `/v1/me/profiles/${PROFILE.foreign}`, { role: "user" });
+		const renamed = await send("PATCH", `/v1/me/profiles/${PROFILE.foreign}`, { role: "user", body: { name: "hijacked" } });
+		const removed = await send("DELETE", `/v1/me/profiles/${PROFILE.foreign}`, { role: "user" });
 		const [row] = await client.select({ name: profiles.name }).from(profiles).where(eq(profiles.id, PROFILE.foreign));
 
 		expect([read.status, renamed.status, removed.status]).toEqual([403, 403, 403]);

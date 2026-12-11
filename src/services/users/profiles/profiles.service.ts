@@ -141,9 +141,8 @@ class ProfilesService {
 	readonly logger = createLogger("ProfilesService");
 
 	#stripPin<T extends { pin: string | null }>(profile: T): T {
-		// The (hashed) PIN never leaves the server; the frontend learns
-		// "PIN required" from the switch endpoint's 403 instead.
-		return { ...profile, pin: null };
+		// The (hashed) PIN never leaves the server; `hasPin` tells the client a switch will ask for one.
+		return { ...profile, pin: null, hasPin: profile.pin !== null };
 	}
 
 	async getAll<F extends string>(
@@ -368,15 +367,6 @@ class ProfilesService {
 			await this.findOwnedProfile(profileId, userId);
 
 			return await readProfilePreferences(profileId);
-		});
-	}
-
-	/** Whether a PIN is set. The PIN itself never leaves the server; the owner only needs this to offer removing it. */
-	async hasPin(profileId: string, userId?: string): Promise<{ hasPin: boolean }> {
-		return await runSafely(this, "hasPin", async () => {
-			const profile = await this.findOwnedProfile(profileId, userId);
-
-			return { hasPin: profile.pin !== null };
 		});
 	}
 

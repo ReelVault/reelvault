@@ -6,8 +6,8 @@ import {
 	ProfilePolicyListSchema,
 	ProfilePreferenceDefaultsSchema,
 	ProfilePreferencesSchema,
-	ProfileSchema,
 	ProfileSortingSchema,
+	ProfileWithPinSchema,
 	ProjectedResponseSchema,
 	SwitchProfileSchema,
 	UpdateProfilePreferencesSchema,
@@ -31,15 +31,15 @@ function profileCookieOptions(secure: boolean, domain: string | undefined, maxAg
 }
 
 export const profilesRoutes = new Elysia({
-	prefix: "/profiles",
+	prefix: "/me/profiles",
 	tags: ["Profiles"],
 })
 	.use(commonModel)
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.model({
-		"profile.schema": ProjectedResponseSchema(ProfileSchema),
-		"profiles.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(ProfileSchema)),
+		"profile.schema": ProjectedResponseSchema(ProfileWithPinSchema),
+		"profiles.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(ProfileWithPinSchema)),
 		"profile.create.body": CreateProfileSchema,
 		"profile.update.body": UpdateProfileSchema,
 		"profile.preferences": ProfilePreferencesSchema,
@@ -53,12 +53,6 @@ export const profilesRoutes = new Elysia({
 		response: { ...ROUTE_ERRORS.AUTH, 200: "profiles.paginated.schema" },
 		detail: {
 			description: "Retrieve all profiles associated with the authenticated user account.",
-		},
-	})
-	.get("/policies", async () => await listProfilePolicies(), {
-		response: { ...ROUTE_ERRORS.AUTH, 200: ProfilePolicyListSchema },
-		detail: {
-			description: "List the profile policies an administrator defined, for assigning one to a profile of this account.",
 		},
 	})
 	.post(
@@ -120,49 +114,7 @@ export const profilesRoutes = new Elysia({
 			},
 		},
 	)
-	.post(
-		"/switch",
-		async ({ body, cookie: { current_profile_id, profile_unlock }, request, user, session }) => {
-			const results = await profilesService.switch(body, user?.id, {
-				sessionId: session?.id,
-				activeProfileId:
-					typeof current_profile_id?.value === "string" ? current_profile_id.value : (request.headers.get("x-profile-id") ?? undefined),
-				unlockToken: typeof profile_unlock?.value === "string" ? profile_unlock.value : undefined,
-			});
-			const cookieDomain = getCookieDomainFromOrigin(request.headers.get("origin"));
-			const secure = isSecureRequest(request);
-			current_profile_id?.set({ value: body.profileId, ...profileCookieOptions(secure, cookieDomain, 7 * 86400) });
-			if (results.unlockToken) {
-				profile_unlock?.set({ value: results.unlockToken, ...profileCookieOptions(secure, cookieDomain, 12 * 60 * 60) });
-			} else {
-				profile_unlock?.remove();
-			}
-
-			const isNativeShell = request.headers.get("x-client-shell") === "native";
-
-			return {
-				success: results.success,
-				// Browser clients unlock via the Set-Cookie pair only; native shells
-				// cannot read Set-Cookie reliably and replay the token as a Cookie
-				// header instead — same escape hatch as quick-connect redeem.
-				...(results.unlockToken && isNativeShell ? { unlockToken: results.unlockToken } : {}),
-			};
-		},
-		{
-			// PIN verification runs argon2id — cap attempts per account (middleware
-			// identity is userId when no profile is active) to slow brute force.
-			rateLimit: routeLimit("profile-switch", 10, ACCOUNT_SECURITY_WINDOW_MS),
-			body: "profile.switch.body",
-			response: {
-				...ROUTE_ERRORS.VALIDATED,
-				200: t.Object({ success: t.Boolean(), unlockToken: t.Optional(t.String()) }),
-			},
-			detail: {
-				description: "Switch the active profile for the current session. Updates the session cookie.",
-			},
-		},
-	)
-	.post(
+	.put(
 		"/:id/avatar",
 		async ({ params, body, user, profile }) =>
 			await profilesService.uploadAvatar(params.id, body.file, user?.id, { activeProfileId: profile?.id }),
@@ -179,15 +131,6 @@ export const profilesRoutes = new Elysia({
 			},
 		},
 	)
-	.get("/preferences/defaults", () => profilesService.getPreferenceDefaults(), {
-		response: { ...ROUTE_ERRORS.AUTH, 200: "profile.preferences.defaults" },
-		detail: { description: "Server defaults a profile falls back to when it has no stored preference overrides." },
-	})
-	.get("/:id/pin", async ({ params, user }) => await profilesService.hasPin(params.id, user?.id), {
-		params: IdParams,
-		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: t.Object({ hasPin: t.Boolean() }) },
-		detail: { description: "Whether the authenticated user's profile has a PIN set. The PIN itself is never returned." },
-	})
 	.get("/:id/preferences", async ({ params, user }) => await profilesService.getPreferences(params.id, user?.id), {
 		params: IdParams,
 		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "profile.preferences" },
@@ -228,3 +171,80 @@ export const profilesRoutes = new Elysia({
 			detail: { description: "Reset preferences to server defaults by removing all stored overrides." },
 		},
 	);
+
+/** The session's own state: which profile is active. */
+export const meSessionRoutes = new Elysia({ prefix: "/me/sessions", tags: ["Profiles"] })
+	.use(commonModel)
+	.use(authMiddleware)
+	.use(rateLimitMiddleware)
+	.model({ "profile.switch.body": SwitchProfileSchema })
+	.guard({ auth: true })
+	.patch(
+		"/current",
+		async ({ body, cookie: { current_profile_id, profile_unlock }, request, user, session }) => {
+			const results = await profilesService.switch(body, user?.id, {
+				sessionId: session?.id,
+				activeProfileId:
+					typeof current_profile_id?.value === "string" ? current_profile_id.value : (request.headers.get("x-profile-id") ?? undefined),
+				unlockToken: typeof profile_unlock?.value === "string" ? profile_unlock.value : undefined,
+			});
+			const cookieDomain = getCookieDomainFromOrigin(request.headers.get("origin"));
+			const secure = isSecureRequest(request);
+			current_profile_id?.set({ value: body.profileId, ...profileCookieOptions(secure, cookieDomain, 7 * 86400) });
+			if (results.unlockToken) {
+				profile_unlock?.set({ value: results.unlockToken, ...profileCookieOptions(secure, cookieDomain, 12 * 60 * 60) });
+			} else {
+				profile_unlock?.remove();
+			}
+
+			const isNativeShell = request.headers.get("x-client-shell") === "native";
+
+			return {
+				success: results.success,
+				// Browser clients unlock via the Set-Cookie pair only; native shells
+				// cannot read Set-Cookie reliably and replay the token as a Cookie
+				// header instead — same escape hatch as quick-connect redeem.
+				...(results.unlockToken && isNativeShell ? { unlockToken: results.unlockToken } : {}),
+			};
+		},
+		{
+			// PIN verification runs argon2id — cap attempts per account (middleware
+			// identity is userId when no profile is active) to slow brute force.
+			rateLimit: routeLimit("profile-switch", 10, ACCOUNT_SECURITY_WINDOW_MS),
+			body: "profile.switch.body",
+			response: {
+				...ROUTE_ERRORS.VALIDATED,
+				200: t.Object({ success: t.Boolean(), unlockToken: t.Optional(t.String()) }),
+			},
+			detail: {
+				operationId: "switchMeProfile",
+				summary: "Switch the active profile of this session",
+				description:
+					"Requires a session. Sets the active profile (`profileId`, plus `pin` when the profile has one) and updates the session cookies. Native shells receive `unlockToken` and replay it as a cookie.",
+			},
+		},
+	);
+
+/** Reference data every signed-in caller reads: the policies a profile can be assigned and the preference defaults. */
+export const profileReferenceRoutes = new Elysia({ tags: ["Profiles"] })
+	.use(commonModel)
+	.use(authMiddleware)
+	.use(rateLimitMiddleware)
+	.model({ "profile.preferences.defaults": ProfilePreferenceDefaultsSchema })
+	.guard({ auth: true })
+	.get("/profile-policies", async () => await listProfilePolicies(), {
+		response: { ...ROUTE_ERRORS.AUTH, 200: ProfilePolicyListSchema },
+		detail: {
+			operationId: "listProfilePolicies",
+			summary: "List the profile policies",
+			description: "Requires a session. The policies an administrator defined, for assigning one to a profile of the caller's account.",
+		},
+	})
+	.get("/preferences/defaults", () => profilesService.getPreferenceDefaults(), {
+		response: { ...ROUTE_ERRORS.AUTH, 200: "profile.preferences.defaults" },
+		detail: {
+			operationId: "getPreferenceDefaults",
+			summary: "Read the preference defaults",
+			description: "Requires a session. The server defaults a profile falls back to when it has no stored preference overrides.",
+		},
+	});

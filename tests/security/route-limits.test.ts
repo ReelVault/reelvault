@@ -102,7 +102,7 @@ describe("route budgets", () => {
 	});
 
 	test("reads the budget of a route that carries one", () => {
-		expect(hasOwnBudget(findRoute("POST", "/v1/profiles/switch"))).toBe(true);
+		expect(hasOwnBudget(findRoute("PATCH", "/v1/me/sessions/current"))).toBe(true);
 	});
 
 	test("names each budget once, except the reviewed shared families", () => {

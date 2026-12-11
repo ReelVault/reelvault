@@ -12,8 +12,8 @@ import { useTestDatabase } from "../../../../../tests/helpers/test-database.help
 
 const UNLOCK_TOKEN_FORMAT = /^profile-3\.\d+\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+$/;
 
-const { profilesRoutes } = await import("./profiles.routes");
-const app = new Elysia().use(domainErrorsMiddleware).use(profilesRoutes);
+const { profilesRoutes, meSessionRoutes, profileReferenceRoutes } = await import("./profiles.routes");
+const app = new Elysia().use(domainErrorsMiddleware).use(profilesRoutes).use(meSessionRoutes).use(profileReferenceRoutes);
 const { client } = useTestDatabase();
 
 const PROFILE_IDS = ["profile-1", "profile-2", "profile-3"];
@@ -42,7 +42,7 @@ function signInAsUser1(): void {
 }
 
 test("profile preferences endpoint rejects unauthenticated requests", async () => {
-	const response = await app.handle(new Request("http://localhost/profiles/profile-1/preferences"));
+	const response = await app.handle(new Request("http://localhost/me/profiles/profile-1/preferences"));
 
 	expect(response.status).toBe(401);
 });
@@ -59,7 +59,7 @@ test("a signed-in member without admin permissions lists every policy in its wir
 	await client().update(schema.profiles).set({ policyId: "policy-kids" }).where(eq(schema.profiles.id, "profile-1"));
 	signInAsUser1();
 
-	const response = await app.handle(new Request("http://localhost/profiles/policies", { headers: { authorization: "Bearer test" } }));
+	const response = await app.handle(new Request("http://localhost/profile-policies", { headers: { authorization: "Bearer test" } }));
 
 	expect(response.status).toBe(200);
 	expect(await response.json()).toEqual([
@@ -79,7 +79,7 @@ test("POST /profiles answers 201 with the created profile", async () => {
 	signInAsUser1();
 
 	const response = await app.handle(
-		new Request("http://localhost/profiles", {
+		new Request("http://localhost/me/profiles", {
 			method: "POST",
 			headers: { "content-type": "application/json", authorization: "Bearer test" },
 			body: JSON.stringify({ name: "Cy" }),
@@ -94,7 +94,7 @@ test("profile preferences store an update and read it back for an authorized pro
 	signInAsUser1();
 
 	const patch = await app.handle(
-		new Request("http://localhost/profiles/profile-1/preferences", {
+		new Request("http://localhost/me/profiles/profile-1/preferences", {
 			method: "PATCH",
 			headers: { "content-type": "application/json", authorization: "Bearer test" },
 			body: JSON.stringify({ theme: "dark", autoplay: true, audioLanguage: "pl" }),
@@ -105,7 +105,7 @@ test("profile preferences store an update and read it back for an authorized pro
 	expect(await patch.json()).toMatchObject({ profileId: "profile-1", theme: "dark", autoplay: true, audioLanguage: "pl" });
 
 	const get = await app.handle(
-		new Request("http://localhost/profiles/profile-1/preferences", { headers: { authorization: "Bearer test" } }),
+		new Request("http://localhost/me/profiles/profile-1/preferences", { headers: { authorization: "Bearer test" } }),
 	);
 
 	expect(get.status).toBe(200);
@@ -116,7 +116,7 @@ test("the audio language mode survives a save and a read of profile preferences"
 	signInAsUser1();
 
 	const patch = await app.handle(
-		new Request("http://localhost/profiles/profile-1/preferences", {
+		new Request("http://localhost/me/profiles/profile-1/preferences", {
 			method: "PATCH",
 			headers: { "content-type": "application/json", authorization: "Bearer test" },
 			body: JSON.stringify({ audioLanguageMode: "original" }),
@@ -126,7 +126,7 @@ test("the audio language mode survives a save and a read of profile preferences"
 	expect(((await patch.json()) as { audioLanguageMode: string }).audioLanguageMode).toBe("original");
 
 	const get = await app.handle(
-		new Request("http://localhost/profiles/profile-1/preferences", { headers: { authorization: "Bearer test" } }),
+		new Request("http://localhost/me/profiles/profile-1/preferences", { headers: { authorization: "Bearer test" } }),
 	);
 
 	expect(get.status).toBe(200);
@@ -136,7 +136,7 @@ test("the audio language mode survives a save and a read of profile preferences"
 test("resetting preferences restores the pinned audio language mode", async () => {
 	signInAsUser1();
 	await app.handle(
-		new Request("http://localhost/profiles/profile-1/preferences", {
+		new Request("http://localhost/me/profiles/profile-1/preferences", {
 			method: "PATCH",
 			headers: { "content-type": "application/json", authorization: "Bearer test" },
 			body: JSON.stringify({ audioLanguageMode: "profile" }),
@@ -144,7 +144,7 @@ test("resetting preferences restores the pinned audio language mode", async () =
 	);
 
 	const reset = await app.handle(
-		new Request("http://localhost/profiles/profile-1/preferences", { method: "DELETE", headers: { authorization: "Bearer test" } }),
+		new Request("http://localhost/me/profiles/profile-1/preferences", { method: "DELETE", headers: { authorization: "Bearer test" } }),
 	);
 
 	expect(reset.status).toBe(200);
@@ -158,8 +158,8 @@ test("profile switch returns the unlock token in the body only for native shells
 		.values({ id: "profile-3", userId: "user-1", name: "Cy", pin: (await hashProfilePin("1234")) ?? null });
 
 	const native = await app.handle(
-		new Request("http://localhost/profiles/switch", {
-			method: "POST",
+		new Request("http://localhost/me/sessions/current", {
+			method: "PATCH",
 			headers: { "content-type": "application/json", authorization: "Bearer test", "x-client-shell": "native" },
 			body: JSON.stringify({ profileId: "profile-3", pin: "1234" }),
 		}),
@@ -171,8 +171,8 @@ test("profile switch returns the unlock token in the body only for native shells
 	expect(native.headers.getSetCookie().join("\n")).toContain(`profile_unlock=${nativeBody.unlockToken}`);
 
 	const browser = await app.handle(
-		new Request("http://localhost/profiles/switch", {
-			method: "POST",
+		new Request("http://localhost/me/sessions/current", {
+			method: "PATCH",
 			headers: { "content-type": "application/json", authorization: "Bearer test" },
 			body: JSON.stringify({ profileId: "profile-3", pin: "1234" }),
 		}),
@@ -193,8 +193,8 @@ async function seedSwitchProfiles(): Promise<void> {
 }
 
 function switchFromKids(pin?: string): Request {
-	return new Request("http://localhost/profiles/switch", {
-		method: "POST",
+	return new Request("http://localhost/me/sessions/current", {
+		method: "PATCH",
 		headers: {
 			"content-type": "application/json",
 			authorization: "Bearer test",
@@ -226,8 +226,8 @@ test("a locked profile selection switches to the adult profile when its PIN is s
 
 /** A switch request that names no active profile, as a client that dropped its cookie sends it. */
 function switchWithoutCookie(profileId: string, pin?: string): Request {
-	return new Request("http://localhost/profiles/switch", {
-		method: "POST",
+	return new Request("http://localhost/me/sessions/current", {
+		method: "PATCH",
 		headers: { "content-type": "application/json", authorization: "Bearer test" },
 		body: JSON.stringify({ profileId, ...(pin ? { pin } : {}) }),
 	});
@@ -261,7 +261,7 @@ test("a session held in a restricted profile cannot change another profile's PIN
 	await enterLockedProfile();
 
 	const response = await app.handle(
-		new Request("http://localhost/profiles/profile-3", {
+		new Request("http://localhost/me/profiles/profile-3", {
 			method: "PATCH",
 			headers: { "content-type": "application/json", authorization: "Bearer test" },
 			body: JSON.stringify({ pin: "9999" }),
@@ -277,7 +277,7 @@ test("creating an unrestricted profile from a locked profile selection answers 4
 	await seedSwitchProfiles();
 
 	const response = await app.handle(
-		new Request("http://localhost/profiles", {
+		new Request("http://localhost/me/profiles", {
 			method: "POST",
 			headers: { "content-type": "application/json", authorization: "Bearer test", cookie: "current_profile_id=profile-1" },
 			body: JSON.stringify({ name: "Escape", pin: "1234", policyId: null }),
@@ -294,7 +294,7 @@ test("a restricted profile selection updating a sibling profile's preferences an
 	await seedSwitchProfiles();
 
 	const response = await app.handle(
-		new Request("http://localhost/profiles/profile-2/preferences", {
+		new Request("http://localhost/me/profiles/profile-2/preferences", {
 			method: "PATCH",
 			headers: { "content-type": "application/json", authorization: "Bearer test", cookie: "current_profile_id=profile-1" },
 			body: JSON.stringify({ theme: "dark" }),
@@ -310,7 +310,7 @@ test("a restricted profile selection updating its own preferences answers 200", 
 	await seedSwitchProfiles();
 
 	const response = await app.handle(
-		new Request("http://localhost/profiles/profile-1/preferences", {
+		new Request("http://localhost/me/profiles/profile-1/preferences", {
 			method: "PATCH",
 			headers: { "content-type": "application/json", authorization: "Bearer test", cookie: "current_profile_id=profile-1" },
 			body: JSON.stringify({ theme: "dark" }),
@@ -334,7 +334,7 @@ const REMOVED_PROFILE_COOKIE = /current_profile_id=;.*(Max-Age=0|Expires=)/i;
 
 async function deleteProfile(profileId: string): Promise<Response> {
 	return await app.handle(
-		new Request(`http://localhost/profiles/${profileId}`, {
+		new Request(`http://localhost/me/profiles/${profileId}`, {
 			method: "DELETE",
 			headers: { authorization: "Bearer test", cookie: "current_profile_id=profile-1; profile_unlock=proof" },
 		}),

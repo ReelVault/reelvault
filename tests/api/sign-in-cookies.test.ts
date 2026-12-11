@@ -109,10 +109,16 @@ describe("sign-in cookies follow the request scheme", () => {
 	test("a profile selected over plain HTTP is stored by the browser and carried to the next request", async () => {
 		const jar: CookieJar = new Map();
 		storeSetCookies(jar, await signIn(LAN_ORIGIN), false);
-		const listed = await call({ origin: LAN_ORIGIN, path: "/v1/profiles", jar });
+		const listed = await call({ origin: LAN_ORIGIN, path: "/v1/me/profiles", jar });
 		const [profile] = (await listed.json()).data;
 
-		const switched = await call({ origin: LAN_ORIGIN, path: "/v1/profiles/switch", method: "POST", body: { profileId: profile.id }, jar });
+		const switched = await call({
+			origin: LAN_ORIGIN,
+			path: "/v1/me/sessions/current",
+			method: "PATCH",
+			body: { profileId: profile.id },
+			jar,
+		});
 		expect(switched.status).toBe(200);
 		storeSetCookies(jar, switched, false);
 

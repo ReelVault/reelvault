@@ -111,11 +111,22 @@ afterEach(() => {
 	for (const key of ATTEMPT_KEYS) clearWrongPins(key);
 });
 
-describe("profilesService.hasPin", () => {
-	test("refuses to say whether another account's profile has a PIN", async () => {
+describe("profilesService.getById", () => {
+	test("reports whether a profile has a PIN without returning it", async () => {
+		await seedProfile({ id: "profile-kids", userId: "user-1", name: "Kids", pin: await kidsPinHash() });
+		await seedProfile({ id: "profile-open", userId: "user-1", name: "Open" });
+
+		const locked = await profilesService.getById("profile-kids", undefined, "user-1");
+		const open = await profilesService.getById("profile-open", undefined, "user-1");
+
+		expect(locked).toMatchObject({ pin: null, hasPin: true });
+		expect(open).toMatchObject({ pin: null, hasPin: false });
+	});
+
+	test("refuses to show another account's profile", async () => {
 		await seedProfile({ id: "profile-other", userId: "user-2", name: "NotMine" });
 
-		await expect(profilesService.hasPin("profile-other", "user-1")).rejects.toMatchObject({
+		await expect(profilesService.getById("profile-other", undefined, "user-1")).rejects.toMatchObject({
 			category: "forbidden",
 			code: "profile.not_owned",
 		});
