@@ -316,11 +316,11 @@ A coverage test compares the left column with the old route table and the right 
 
 These follow from the rules and need no product decision:
 
-1. Whether `GET /catalog/filter-options` and `GET /metadata/facets` return different data. If identical, merge; if different, both stay (`filter-options` values, `facets` counts).
-2. The semantics of `POST /playback-sessions/:id/switch` (an attribute change means `PATCH`, otherwise an action).
-3. Whether `curation` `findings/match` and `findings/ignore` accept lists (then `bulk-*`).
-4. Whether `DELETE /admin/metadata/orphans` is already a worker task (then `POST /admin/workers/:id/run`).
-5. Whether `GET /admin/announcement` has fields beyond the public `GET /announcement`.
+1. **Confirmed (code, 2026-12-11):** `GET /catalog/filter-options` and `GET /metadata/facets` differ. `filter-options` is a global list of values with title counts and no profile or filter scope; `facets` is profile-aware, scoped by the active filters and reports `exhaustive`. Both stay: `GET /metadata/filter-options` (values) and `GET /metadata/facets` (counts). Open point: `filter-options` ignores the profile policy, so a restricted profile can be offered values that exist only on excluded titles; decide during the gap audit whether to scope it.
+2. **Confirmed:** `switch` creates a replacement session with a new id (`replacedSessionId`), a new playlist URL and slot accounting. It is not an attribute change, so it stays an action: `POST /playback-sessions/:id/switch`.
+3. **Confirmed:** both take lists (up to 50 paths) and `match` already has `dryRun`. They become `POST /admin/curation/findings/bulk-match` and `bulk-ignore` with the bulk response shape.
+4. **Confirmed:** it already queues an operation and answers `202` with `operationId`. It is not a `DELETE` of a resource; it becomes an action that returns `202` + `Location` to `/admin/operations/:id`.
+5. **Confirmed:** same `AnnouncementSchema`; the admin read only also returns an inactive announcement. One resource `GET /announcement` (public: active only; admin: the stored one with its `active` flag) with role-checked writes.
 6. Whether clients exist outside the `app`, `website` and `sdk` repositories.
 7. `GET /me/series/:id/...` takes the `metadataId` of a series; for a film it answers `404`.
 8. Renaming plugin routes to `/ext/:pluginId/*` changes the contract for plugin authors: the plugin guide and the CHANGELOG say so.
