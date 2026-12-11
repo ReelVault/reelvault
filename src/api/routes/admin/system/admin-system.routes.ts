@@ -219,7 +219,7 @@ export const adminSystemRoutes = adminShell()
 		...cached({ maxAge: 10, private: true }),
 		detail: { description: "Retrieve administrator audit events with pagination and resource filters." },
 	})
-	.get("/audit/options", async () => await adminAuditService.getFilterOptions(), {
+	.get("/audit/facets", async () => await adminAuditService.getFilterOptions(), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminAuditOptionsSchema },
 		detail: { description: "Resource types and administrators in the audit log, for the audit filter dropdowns." },
 	})

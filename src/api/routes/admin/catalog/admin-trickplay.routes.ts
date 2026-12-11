@@ -168,7 +168,7 @@ export const adminTrickplayRoutes = adminShell()
 		},
 	)
 	.get(
-		"/trickplay/operations/:operationId/report",
+		"/operations/:operationId/report",
 		async ({ params }) => {
 			if (!(await trickplayAdminService.isGenerationOperation(params.operationId))) {
 				throw new DomainError("not_found", "Trickplay operation was not found", {

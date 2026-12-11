@@ -228,7 +228,7 @@ export const adminUsersRoutes = adminShell()
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.user" },
 		detail: { description: "Change a user's role, account block status or session policy." },
 	})
-	.post("/users/:userId/password", async ({ params, body, actor }) => await adminUsersService.setPassword(params.userId, body, actor), {
+	.put("/users/:userId/password", async ({ params, body, actor }) => await adminUsersService.setPassword(params.userId, body, actor), {
 		rateLimit: routeLimit("admin-users-set-password", 10),
 		params: UserIdParams,
 		body: "admin.setUserPassword",
