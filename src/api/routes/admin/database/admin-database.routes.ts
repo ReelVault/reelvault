@@ -146,7 +146,7 @@ export const adminDatabaseRoutes = adminShell()
 		},
 	)
 	.get(
-		"/database/backups/:fileName/download",
+		"/database/backups/:fileName",
 		async ({ params }) => {
 			const backup = await databaseBackupService.findBackupFile(params.fileName);
 

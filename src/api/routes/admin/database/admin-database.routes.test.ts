@@ -153,7 +153,7 @@ test("a backup download reports the manifest status without changing the file", 
 	const created = await app.handle(new Request("http://localhost/admin/database/backups", { method: "POST", headers }));
 	const backup = (await created.json()) as { fileName: string };
 
-	const download = await app.handle(new Request(`http://localhost/admin/database/backups/${backup.fileName}/download`, { headers }));
+	const download = await app.handle(new Request(`http://localhost/admin/database/backups/${backup.fileName}`, { headers }));
 
 	expect(download.status).toBe(200);
 	expect(download.headers.get("X-Backup-Manifest-Status")).toBe("valid");

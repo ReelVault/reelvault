@@ -1,16 +1,12 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { AdminCacheStats, AdminDashboardViewResponse, AdminStats, Permission } from "@reelvault/sdk/common";
+import type { AdminCacheStats, AdminStats } from "@reelvault/sdk/common";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { getOptimizedImageCacheDir } from "@/modules/images/image-cache-key.utils";
 import { imageMaintenanceService } from "@/modules/images/image-maintenance.service";
-import { resourceSettings } from "@/services/admin/admin-diagnostics/admin-resources.service";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
-import { getMetadataProviderConfigurations } from "@/services/admin/metadata/metadata-providers/metadata-providers.service";
-import { systemSettingsService } from "@/services/admin/settings/system-settings.service";
-import { pluginAdminService } from "@/services/plugins/plugin-admin.service";
 import { detachCatching, mapConcurrent } from "@/utils/async/promise.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { cacheRegistrySnapshot } from "@/utils/cache/memory-cache/cache-registry.registry";
@@ -18,7 +14,6 @@ import { directoryExists } from "@/utils/filesystem/directory.utils";
 import { getFileStats } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
-import { dashboardView } from "./dashboard/dashboard.service";
 import { computeStats, measureDiskCaches } from "./dashboard/stats.service";
 
 // Full-table COUNT/SUM triple (media_files/metadata/markers) — cheap data that
@@ -168,23 +163,6 @@ class AdminService {
 
 			return preview;
 		});
-	}
-
-	async dashboard() {
-		return await runSafely(this, "dashboard", async () => {
-			const [stats, providers, plugins, settings] = await Promise.all([
-				this.stats(),
-				getMetadataProviderConfigurations(),
-				pluginAdminService.list(),
-				systemSettingsService.getAll(),
-			]);
-
-			return { stats, resources: resourceSettings(), providers, plugins, settings };
-		});
-	}
-
-	dashboardView(permissions?: readonly Permission[]): Promise<AdminDashboardViewResponse> {
-		return dashboardView(() => this.stats(), permissions);
 	}
 }
 

@@ -51,7 +51,7 @@ const HOSTILE_NAMES = [
 test("backup downloads never serve a file outside the backups directory", async () => {
 	const findings: string[] = [];
 	for (const fileName of HOSTILE_NAMES) {
-		const response = await send("GET", `/v1/admin/database/backups/${fileName}/download`, { role: "admin" });
+		const response = await send("GET", `/v1/admin/database/backups/${fileName}`, { role: "admin" });
 		const body = await response.text();
 		if (response.status === 200 || body.includes(SENTINEL_CONTENT)) findings.push(`${fileName} -> ${response.status}`);
 		if (response.status >= 500) findings.push(`${fileName} -> ${response.status}`);
@@ -70,7 +70,7 @@ test("backup deletions never remove a file outside the backups directory", async
 });
 
 test("a backup download never follows a link outside the backups directory", async () => {
-	const response = await send("GET", `/v1/admin/database/backups/${linkName}/download`, { role: "admin" });
+	const response = await send("GET", `/v1/admin/database/backups/${linkName}`, { role: "admin" });
 
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "admin.invalid_backup_name" });

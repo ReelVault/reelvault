@@ -4,18 +4,14 @@ import {
 	AdminAuditQuerySchema,
 	AdminAuditSummarySchema,
 	AdminCacheStatsSchema,
-	AdminDashboardViewResponseSchema,
 	AdminFfmpegCapabilitiesSchema,
 	AdminFilesystemBrowseSchema,
 	AdminResourcesResponseSchema,
 	AdminStatsSchema,
 	MaintenanceStatusSchema,
-	MetadataProviderConfigurationSchema,
 	OperationQueuedResponseSchema,
 	PaginatedResponseSchema,
-	PluginAdminStatusSchema,
 	ProjectedResponseSchema,
-	SystemSettingsGroupedSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
@@ -31,7 +27,6 @@ import { adminResourcesService, RESOURCE_HISTORY_MAX_HOURS } from "@/services/ad
 import { adminAuditService } from "@/services/admin/audit/admin-audit.service";
 import { getMaintenanceStatus } from "@/services/admin/database/maintenance-progress.publisher";
 import { browseFilesystem } from "@/services/admin/filesystem/filesystem.service";
-import { getPermissions } from "@/services/auth/permissions/permission.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { metadataRefreshQueueService } from "@/services/catalog/metadata/refresh/metadata-refresh-queue.service";
 import { getWebhookConfig, setWebhookConfig } from "@/services/notifications/delivery/notification-webhook.service";
@@ -77,12 +72,11 @@ export const adminSystemRoutes = adminShell()
 	.model({
 		"admin.refreshMetadata": RefreshMetadataSchema,
 		"admin.stats": AdminStatsSchema,
-		"admin.dashboardView": AdminDashboardViewResponseSchema,
 		"admin.audit": PaginatedResponseSchema(ProjectedResponseSchema(AdminAuditEntrySchema)),
 		"admin.filesystemBrowse": AdminFilesystemBrowseSchema,
 	})
 	.get(
-		"/maintenance/status/:operationId",
+		"/maintenance-operations/:operationId",
 		({ params }) => {
 			const status = getMaintenanceStatus(params.operationId);
 			if (!status) {
@@ -142,35 +136,6 @@ export const adminSystemRoutes = adminShell()
 			},
 		},
 	)
-	.get("/dashboard", async () => await adminService.dashboard(), {
-		response: {
-			200: t.Object({
-				stats: AdminStatsSchema,
-				resources: t.Object({
-					monitoringEnabled: t.Boolean(),
-					memoryThresholdPercent: t.Number(),
-					diskThresholdPercent: t.Number(),
-					enableDynamicThrottling: t.Boolean(),
-				}),
-				providers: t.Array(MetadataProviderConfigurationSchema),
-				plugins: t.Array(PluginAdminStatusSchema),
-				settings: SystemSettingsGroupedSchema,
-			}),
-			...ROUTE_ERRORS.ADMIN,
-		},
-		...cached({ maxAge: 10, private: true }),
-		detail: {
-			description: "Aggregate dashboard: stats, resource config, providers, plugins, and settings in one call.",
-		},
-	})
-	.get("/dashboard-view", async ({ user }) => await adminService.dashboardView(getPermissions(user)), {
-		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.dashboardView" },
-		...cached({ maxAge: 4, private: true }),
-		detail: {
-			description:
-				"Admin dashboard composite: stats, libraries, recent worker operations, audit feed, error logs and update status in one call.",
-		},
-	})
 	.get("/system/resources", async ({ query }) => await adminResourcesService.getResourcesView(query.hours), {
 		query: t.Object({ hours: ResourceHistoryHours }),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminResourcesResponseSchema },

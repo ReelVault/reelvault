@@ -4,8 +4,11 @@ import { adminStatsRepository } from "@/repositories/admin/admin-stats.repositor
 import { DomainError } from "@/utils/errors/domain.errors";
 import { workerService } from "@/workers/worker.service";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
+import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { adminService } from "./admin.service";
 import { setPluginCspEnabled, setPluginsEnabled } from "./plugins/plugin-state.service";
+
+useTestDatabase();
 
 const stubs: Array<{ restore(): void }> = [];
 afterEach(() => {
@@ -114,4 +117,49 @@ describe("adminService.stats stale-while-revalidate", () => {
 		expect(afterRefresh.value.metadata?.totalCount).toBe(2);
 		expect(metadataReads).toBe(2);
 	});
+});
+
+test("concurrent stats reads share one cached aggregate snapshot", async () => {
+	adminService.invalidateStatsCache();
+	const media = { totalFiles: 12, totalSize: 819, moviesCount: 8, episodesCount: 4, withQualityCount: 2 };
+	let mediaReads = 0;
+	stubs.push(
+		stubMethod(adminStatsRepository, "getMediaStats", () => {
+			mediaReads++;
+
+			return Promise.resolve(media);
+		}),
+	);
+
+	const [first, second] = await Promise.all([adminService.stats(), adminService.stats()]);
+
+	expect(mediaReads).toBe(1);
+	expect(first.media).toEqual(media);
+	expect(second.media).toEqual(media);
+});
+
+test("a catalog write invalidation makes the next stats read recompute the counters", async () => {
+	adminService.invalidateStatsCache();
+	let reads = 0;
+	stubs.push(
+		stubMethod(adminStatsRepository, "getMediaStats", () => {
+			reads++;
+
+			return Promise.resolve({
+				totalFiles: reads === 1 ? 7 : 9,
+				totalSize: 819,
+				moviesCount: 4,
+				episodesCount: 2,
+				withQualityCount: 1,
+			});
+		}),
+	);
+
+	const before = await adminService.stats();
+	adminService.invalidateStatsCache();
+	const after = await adminService.stats();
+
+	expect(before).toMatchObject({ media: { totalFiles: 7 } });
+	expect(after).toMatchObject({ media: { totalFiles: 9 } });
+	expect(reads).toBe(2);
 });

@@ -104,18 +104,16 @@ test("deleting a log file that no longer exists answers 404, not a server error"
 	expect(response.status).toBe(404);
 });
 
-test("a missing main log file reads as an empty log for the list and the dashboard, not as a failure", async () => {
+test("a missing main log file reads as an empty log for the list, not as a failure", async () => {
 	const mainLog = serverConfig.paths.logFile;
 	const original = existsSync(mainLog) ? readFileSync(mainLog) : undefined;
 	rmSync(mainLog, { force: true });
 
 	try {
 		const list = await send("GET", "/v1/admin/logs", { role: "admin" });
-		const dashboard = await send("GET", "/v1/admin/dashboard-view", { role: "admin" });
 
 		expect(list.status).toBe(200);
 		expect(((await list.json()) as { data: unknown[] }).data).toEqual([]);
-		expect(dashboard.status).toBe(200);
 	} finally {
 		if (original) writeFileSync(mainLog, original);
 	}
