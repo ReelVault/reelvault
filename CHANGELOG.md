@@ -16,6 +16,7 @@
 - **Library routes are regular** — `POST /libraries/bulk-scan` scans every library, `DELETE /libraries/:libraryId/scan` cancels a library's scans, `PUT /libraries/:libraryId/image` replaces its image, and the ignored sidecar assets are `GET /libraries/:libraryId/sidecar-assets`. Uploading an avatar is `PUT /me/profiles/:id/avatar`, and both uploads keep their upload size limit.
 - **Files, playback and subtitles use their own names** — a file is checked with `POST /media-files/:mediaFileId/verify` (not `/scan`, which a library scan owns), a cast link is `POST /playback-sessions/:sessionId/cast-links`, and subtitle providers are `GET /subtitle-providers` and `PATCH /subtitle-providers/:providerId`.
 - **Three admin routes are regular** — an administrator sets a password with `PUT /admin/users/:userId/password`, the audit filter values are `GET /admin/audit/facets`, and a trickplay operation report is `GET /admin/operations/:operationId/report`.
+- **Jobs and operations are their own admin resources** — the job queue is `GET /admin/jobs` and `/admin/jobs/:jobId`, operations are `/admin/operations`, and the bulk cancels are `POST /admin/workers/bulk-cancel` and `POST /admin/operations/bulk-cancel`.
 - **Every operation in the OpenAPI document has an `operationId`** — routes that are not named explicitly get the lower-case method followed by the path (`postV1MeDownloadsByJobIdCancel`), and a test fails when an operation has no unique id, description, tag or success response.
 
 # v1.6.1

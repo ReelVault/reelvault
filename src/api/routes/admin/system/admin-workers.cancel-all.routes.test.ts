@@ -56,7 +56,7 @@ afterEach(() => {
 });
 
 test("a cancel-all preview counts pending jobs per worker and leaves them queued", async () => {
-	const response = await app.handle(post("/workers/cancel-all", { dryRun: true }));
+	const response = await app.handle(post("/workers/bulk-cancel", { dryRun: true }));
 
 	expect(response.status).toBe(200);
 	expect(await response.json()).toEqual({
@@ -70,7 +70,7 @@ test("a cancel-all preview counts pending jobs per worker and leaves them queued
 });
 
 test("a real cancel-all cancels the jobs the preview counted", async () => {
-	const response = await app.handle(post("/workers/cancel-all", { dryRun: false }));
+	const response = await app.handle(post("/workers/bulk-cancel", { dryRun: false }));
 
 	expect(response.status).toBe(200);
 	expect(await response.json()).toEqual({ success: true, dryRun: false, cancelledCount: 2 });
@@ -79,7 +79,7 @@ test("a real cancel-all cancels the jobs the preview counted", async () => {
 });
 
 test("a cancel-all operations preview leaves the active operation running", async () => {
-	const response = await app.handle(post("/workers/operations/cancel-all", { dryRun: true }));
+	const response = await app.handle(post("/operations/bulk-cancel", { dryRun: true }));
 
 	expect(response.status).toBe(200);
 	expect(await response.json()).toEqual({ success: true, dryRun: true, cancelledCount: 1 });
@@ -88,7 +88,7 @@ test("a cancel-all operations preview leaves the active operation running", asyn
 });
 
 test("a real operations cancel-all stops the operation the preview counted", async () => {
-	const response = await app.handle(post("/workers/operations/cancel-all", { dryRun: false }));
+	const response = await app.handle(post("/operations/bulk-cancel", { dryRun: false }));
 
 	expect(response.status).toBe(200);
 	expect(await response.json()).toEqual({ success: true, dryRun: false, cancelledCount: 1 });

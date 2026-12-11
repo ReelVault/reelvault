@@ -92,11 +92,11 @@ test("cancelling a pending job stores it as cancelled and the worker-scoped bulk
 	await enqueueJob("job-other", "library-scan");
 	const headers = { authorization: "Bearer admin" };
 
-	const listed = await app.handle(new Request("http://localhost/admin/workers/jobs", { headers }));
+	const listed = await app.handle(new Request("http://localhost/admin/jobs", { headers }));
 	expect(listed.status).toBe(200);
 	expect((await listed.json()).data).toHaveLength(3);
 
-	const cancelItem = await app.handle(new Request("http://localhost/admin/workers/jobs/job-1/cancel", { method: "POST", headers }));
+	const cancelItem = await app.handle(new Request("http://localhost/admin/jobs/job-1/cancel", { method: "POST", headers }));
 	expect(cancelItem.status).toBe(200);
 	expect(await workerJobRepository.findItem("job-1")).toMatchObject({ status: "cancelled" });
 
@@ -114,14 +114,14 @@ test("cancelling an operation through the admin routes cancels its pending jobs"
 	await enqueueJob("job-op-1", "library-scan", "op-1");
 	const headers = { authorization: "Bearer admin" };
 
-	const operation = await app.handle(new Request("http://localhost/admin/workers/operations/op-1", { headers }));
+	const operation = await app.handle(new Request("http://localhost/admin/operations/op-1", { headers }));
 	expect(operation.status).toBe(200);
 	expect(await operation.json()).toMatchObject({ id: "op-1", totalItems: 1 });
 
-	const operationJobs = await app.handle(new Request("http://localhost/admin/workers/operations/op-1/jobs", { headers }));
+	const operationJobs = await app.handle(new Request("http://localhost/admin/operations/op-1/jobs", { headers }));
 	expect((await operationJobs.json()).data).toEqual([expect.objectContaining({ id: "job-op-1" })]);
 
-	const cancel = await app.handle(new Request("http://localhost/admin/workers/operations/op-1/cancel", { method: "POST", headers }));
+	const cancel = await app.handle(new Request("http://localhost/admin/operations/op-1/cancel", { method: "POST", headers }));
 	expect(cancel.status).toBe(200);
 	expect(await workerOperationRepository.findById("op-1")).toMatchObject({ status: "cancelled", cancelledItems: 1 });
 });
@@ -144,7 +144,7 @@ test("admin worker operations expose the stored scan phase and counters", async 
 	});
 
 	const response = await app.handle(
-		new Request("http://localhost/admin/workers/operations/op-scan-progress", { headers: { authorization: "Bearer admin" } }),
+		new Request("http://localhost/admin/operations/op-scan-progress", { headers: { authorization: "Bearer admin" } }),
 	);
 
 	expect(response.status).toBe(200);
@@ -205,7 +205,7 @@ test("retrying a job that has not failed is refused with 409", async () => {
 	await enqueueJob("job-pending", "library-scan");
 
 	const response = await app.handle(
-		new Request("http://localhost/admin/workers/jobs/job-pending/retry", { method: "POST", headers: { authorization: "Bearer admin" } }),
+		new Request("http://localhost/admin/jobs/job-pending/retry", { method: "POST", headers: { authorization: "Bearer admin" } }),
 	);
 
 	expect(response.status).toBe(409);
@@ -414,40 +414,36 @@ describe("admin worker jobs list query contract", () => {
 	test("workerId accepts a single value, repeated keys and a comma-separated list", async () => {
 		await seedJobs();
 
-		expect(sortedIdsOf(await list("/admin/workers/jobs?workerId=image-processing"))).toEqual(["job-a", "job-c"]);
-		expect(sortedIdsOf(await list("/admin/workers/jobs?workerId=image-processing&workerId=library-scan"))).toEqual([
-			"job-a",
-			"job-b",
-			"job-c",
-		]);
-		expect(sortedIdsOf(await list("/admin/workers/jobs?workerId=image-processing,library-scan"))).toEqual(["job-a", "job-b", "job-c"]);
+		expect(sortedIdsOf(await list("/admin/jobs?workerId=image-processing"))).toEqual(["job-a", "job-c"]);
+		expect(sortedIdsOf(await list("/admin/jobs?workerId=image-processing&workerId=library-scan"))).toEqual(["job-a", "job-b", "job-c"]);
+		expect(sortedIdsOf(await list("/admin/jobs?workerId=image-processing,library-scan"))).toEqual(["job-a", "job-b", "job-c"]);
 	});
 
 	test("status and q narrow the job list and the status value is validated", async () => {
 		await seedJobs();
 
-		const failed = await list("/admin/workers/jobs?status=failed&limit=1");
+		const failed = await list("/admin/jobs?status=failed&limit=1");
 		expect(idsOf(failed)).toEqual(["job-c"]);
 		expect(failed.total).toBe(1);
-		expect(idsOf(await list("/admin/workers/jobs?q=alpha"))).toEqual(["job-a"]);
-		expect(idsOf(await list("/admin/workers/jobs?q=ref-2"))).toEqual(["job-b"]);
-		expect(idsOf(await list("/admin/workers/jobs?q=boom"))).toEqual(["job-c"]);
-		expect((await app.handle(new Request("http://localhost/admin/workers/jobs?status=done", { headers: adminHeaders }))).status).toBe(400);
+		expect(idsOf(await list("/admin/jobs?q=alpha"))).toEqual(["job-a"]);
+		expect(idsOf(await list("/admin/jobs?q=ref-2"))).toEqual(["job-b"]);
+		expect(idsOf(await list("/admin/jobs?q=boom"))).toEqual(["job-c"]);
+		expect((await app.handle(new Request("http://localhost/admin/jobs?status=done", { headers: adminHeaders }))).status).toBe(400);
 	});
 
 	test("created range and sort keys order the jobs without post-filtering", async () => {
 		await seedJobs();
 
-		expect(idsOf(await list("/admin/workers/jobs?createdFrom=2026-02-01T00:00:00Z&createdTo=2026-02-28T00:00:00Z"))).toEqual(["job-b"]);
-		expect(idsOf(await list("/admin/workers/jobs?sortBy=createdAt&sortOrder=asc"))).toEqual(["job-a", "job-b", "job-c"]);
-		expect(idsOf(await list("/admin/workers/jobs?sortBy=status&sortOrder=asc"))).toEqual(["job-b", "job-c", "job-a"]);
-		expect(idsOf(await list("/admin/workers/jobs?sortBy=updatedAt&sortOrder=desc"))).toEqual(["job-c", "job-b", "job-a"]);
+		expect(idsOf(await list("/admin/jobs?createdFrom=2026-02-01T00:00:00Z&createdTo=2026-02-28T00:00:00Z"))).toEqual(["job-b"]);
+		expect(idsOf(await list("/admin/jobs?sortBy=createdAt&sortOrder=asc"))).toEqual(["job-a", "job-b", "job-c"]);
+		expect(idsOf(await list("/admin/jobs?sortBy=status&sortOrder=asc"))).toEqual(["job-b", "job-c", "job-a"]);
+		expect(idsOf(await list("/admin/jobs?sortBy=updatedAt&sortOrder=desc"))).toEqual(["job-c", "job-b", "job-a"]);
 	});
 
 	test("fields projects worker job rows", async () => {
 		await seedJobs();
 
-		const projected = await list("/admin/workers/jobs?fields=id,status&sortBy=createdAt&sortOrder=asc");
+		const projected = await list("/admin/jobs?fields=id,status&sortBy=createdAt&sortOrder=asc");
 		expect(projected.data).toEqual([
 			{ id: "job-a", status: "pending" },
 			{ id: "job-b", status: "completed" },
@@ -459,7 +455,7 @@ describe("admin worker jobs list query contract", () => {
 		await seedJobs();
 
 		const response = await app.handle(
-			new Request("http://localhost/admin/workers/jobs?createdFrom=2026-03-01T00:00:00Z&createdTo=2026-01-01T00:00:00Z", {
+			new Request("http://localhost/admin/jobs?createdFrom=2026-03-01T00:00:00Z&createdTo=2026-01-01T00:00:00Z", {
 				headers: adminHeaders,
 			}),
 		);
@@ -480,10 +476,10 @@ describe("admin worker job failure details", () => {
 			labelKey: "scan.file_missing",
 		};
 
-		const listed = await list("/admin/workers/jobs?status=failed");
+		const listed = await list("/admin/jobs?status=failed");
 		expect(listed.data[0]).toMatchObject({ id: "job-c", failure: expectedFailure });
 
-		const response = await app.handle(new Request("http://localhost/admin/workers/jobs/job-c", { headers: adminHeaders }));
+		const response = await app.handle(new Request("http://localhost/admin/jobs/job-c", { headers: adminHeaders }));
 		expect(response.status).toBe(200);
 		expect(await response.json()).toMatchObject({ id: "job-c", failure: expectedFailure });
 	});

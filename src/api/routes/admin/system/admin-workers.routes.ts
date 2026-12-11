@@ -149,7 +149,7 @@ export const adminWorkersRoutes = adminShell()
 		},
 	)
 	.post(
-		"/workers/cancel-all",
+		"/workers/bulk-cancel",
 		async ({ body, actor }) => {
 			if (body?.dryRun === true) {
 				const { count, byWorker } = await adminWorkerOperationsService.previewCancelPendingItems();
@@ -187,39 +187,39 @@ export const adminWorkersRoutes = adminShell()
 		},
 	)
 
-	.get("/workers/jobs", async ({ query }) => await adminWorkerOperationsService.getItems(query), {
+	.get("/jobs", async ({ query }) => await adminWorkerOperationsService.getItems(query), {
 		rateLimit: routeLimit("admin-workers-jobs-list", 120),
 		query: AdminWorkerJobsQuerySchema,
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.workerJobs" },
 		detail: { description: "List queued, running, and finished worker jobs, one page at a time, filtered by worker and status." },
 	})
-	.get("/workers/jobs/:jobId", async ({ params }) => await adminWorkerOperationsService.getItem(params.jobId), {
+	.get("/jobs/:jobId", async ({ params }) => await adminWorkerOperationsService.getItem(params.jobId), {
 		rateLimit: routeLimit("admin-workers-jobs-get", 120),
 		params: JobIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.workerJob" },
 		detail: { description: "Retrieve a single worker job with its status, progress, and result/error." },
 	})
-	.post("/workers/jobs/:jobId/cancel", async ({ params, actor }) => await adminWorkerOperationsService.cancelItem(params.jobId, actor), {
+	.post("/jobs/:jobId/cancel", async ({ params, actor }) => await adminWorkerOperationsService.cancelItem(params.jobId, actor), {
 		rateLimit: routeLimit("admin-workers-jobs-cancel", 30),
 		params: JobIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_CONFLICT, 200: SuccessResponseSchema },
 		detail: { description: "Cancel a pending or running worker job." },
 	})
 
-	.post("/workers/jobs/:jobId/retry", async ({ params, actor }) => await adminWorkerOperationsService.retryItem(params.jobId, actor), {
+	.post("/jobs/:jobId/retry", async ({ params, actor }) => await adminWorkerOperationsService.retryItem(params.jobId, actor), {
 		rateLimit: routeLimit("admin-workers-jobs-retry", 30),
 		params: JobIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_CONFLICT, 200: WorkerRetryResponseSchema },
 		detail: { description: "Re-enqueue a failed worker job as a new task with the same payload; the failed job stays in its history." },
 	})
-	.get("/workers/operations", async ({ query }) => await adminWorkerOperationsService.getOperations(query), {
+	.get("/operations", async ({ query }) => await adminWorkerOperationsService.getOperations(query), {
 		rateLimit: routeLimit("admin-workers-operations-list", 120),
 		query: t.Composite([PaginationSchema, t.Object({ status: t.Optional(WorkerStatusFilterSchema) })]),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.workerOperations" },
 		detail: { description: "List worker operations with progress percent and status." },
 	})
 	.post(
-		"/workers/operations/cancel-all",
+		"/operations/bulk-cancel",
 		async ({ body, actor }) => {
 			if (body?.dryRun === true) {
 				const { count } = await adminWorkerOperationsService.previewCancelAllOperations();
@@ -242,7 +242,7 @@ export const adminWorkersRoutes = adminShell()
 		},
 	)
 	.post(
-		"/workers/operations/:operationId/resume",
+		"/operations/:operationId/resume",
 		async ({ params, actor }) => await adminWorkerOperationsService.resumeOperation(params.operationId, actor),
 		{
 			params: OperationIdParams,
@@ -251,14 +251,14 @@ export const adminWorkersRoutes = adminShell()
 			detail: { description: "Re-enqueue the cancelled tasks of a stopped worker operation." },
 		},
 	)
-	.get("/workers/operations/:operationId", async ({ params }) => await adminWorkerOperationsService.getOperation(params.operationId), {
+	.get("/operations/:operationId", async ({ params }) => await adminWorkerOperationsService.getOperation(params.operationId), {
 		rateLimit: routeLimit("admin-workers-operations-get", 120),
 		params: OperationIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.workerOperation" },
 		detail: { description: "Retrieve a specific worker operation batch with progress counters." },
 	})
 	.get(
-		"/workers/operations/:operationId/jobs",
+		"/operations/:operationId/jobs",
 		async ({ params, query }) => await adminWorkerOperationsService.getOperationItems(params.operationId, query),
 		{
 			rateLimit: routeLimit("admin-workers-operations-jobs", 120),
@@ -275,7 +275,7 @@ export const adminWorkersRoutes = adminShell()
 		},
 	)
 	.post(
-		"/workers/operations/:operationId/cancel",
+		"/operations/:operationId/cancel",
 		async ({ params, actor }) => await adminWorkerOperationsService.cancelOperation(params.operationId, actor),
 		{
 			rateLimit: routeLimit("admin-workers-operations-cancel", 20),
