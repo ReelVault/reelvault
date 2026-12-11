@@ -1,5 +1,5 @@
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
-import { getPermissions } from "@/services/auth/permission.service";
+import { getPermissions } from "@/services/auth/permissions/permission.service";
 
 /**
  * The audit context of the acting caller: who acts, with which permissions and headers.

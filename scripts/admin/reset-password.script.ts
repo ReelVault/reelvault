@@ -9,7 +9,7 @@
 import { randomBytes } from "node:crypto";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
-import { passwordRecoveryService } from "@/services/auth/password-recovery.service";
+import { passwordRecoveryService } from "@/services/auth/password/password-recovery.service";
 
 function readOption(args: string[], name: string): string | undefined {
 	const index = args.indexOf(name);

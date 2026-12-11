@@ -42,7 +42,7 @@ import { requireProfileId } from "@/api/utils/access-context.utils";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { withEtagResponse } from "@/api/utils/etag.utils";
 import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
-import { toResourceActionContext } from "@/services/auth/resource-actions.service";
+import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { episodeQueueService } from "@/services/playback/queue/episode-queue.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";

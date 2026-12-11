@@ -4,7 +4,7 @@ import type { PublicMediaChapter } from "@/integrations/drizzle-orm/utils/media-
 import { decideSegments, type SegmentDecision, type SegmentModes } from "@/modules/streaming/decisions/segment-decision.resolver";
 import { type PublicSubtitle, toPublicSubtitle } from "@/modules/subtitles/subtitle.mapper";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
-import { mediaFileActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
+import { mediaFileActions, type ResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
 import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
 import { playbackProgressService } from "@/services/playback/progress/playback-progress.service";
 import { assertFound, assertProfileId } from "@/utils/errors/domain.errors";

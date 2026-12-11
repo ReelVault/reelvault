@@ -28,7 +28,7 @@ import { MediaFileArtifactParams, MediaFileIdParams } from "@/api/schemas/route-
 import { assertRouteMediaAccess } from "@/api/utils/access-context.utils";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
-import { toResourceActionContext } from "@/services/auth/resource-actions.service";
+import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { mediaService } from "@/services/media/media-files/media-files.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { assertMediaFileVisibleToProfile } from "@/services/users/ratings/content-rating.service";

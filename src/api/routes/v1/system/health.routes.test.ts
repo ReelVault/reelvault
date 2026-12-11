@@ -4,7 +4,7 @@ import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.mi
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
-import { sessionResolver } from "@/services/auth/session-resolver.service";
+import { sessionResolver } from "@/services/auth/sessions/session-resolver.service";
 import { healthService } from "@/services/server/health.service";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";

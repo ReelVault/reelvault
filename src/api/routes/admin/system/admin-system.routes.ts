@@ -31,7 +31,7 @@ import { adminResourcesService, RESOURCE_HISTORY_MAX_HOURS } from "@/services/ad
 import { adminAuditService } from "@/services/admin/audit/admin-audit.service";
 import { getMaintenanceStatus } from "@/services/admin/database/maintenance-progress.publisher";
 import { browseFilesystem } from "@/services/admin/filesystem/filesystem.service";
-import { getPermissions } from "@/services/auth/permission.service";
+import { getPermissions } from "@/services/auth/permissions/permission.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { metadataRefreshQueueService } from "@/services/catalog/metadata/refresh/metadata-refresh-queue.service";
 import { getWebhookConfig, setWebhookConfig } from "@/services/notifications/delivery/notification-webhook.service";

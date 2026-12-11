@@ -24,7 +24,7 @@ import { JobIdParams, MetadataIdParams } from "@/api/schemas/route-params.schema
 import { assertRouteMediaAccess, requireProfileId } from "@/api/utils/access-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { downloadsService } from "@/modules/downloads/downloads.service";
-import { getPermissions } from "@/services/auth/permission.service";
+import { getPermissions } from "@/services/auth/permissions/permission.service";
 
 export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downloads"] })
 	.use(commonModel)

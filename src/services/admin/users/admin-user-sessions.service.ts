@@ -2,7 +2,7 @@ import { DAY } from "@/config/server/server.constants";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
-import { revokeUserSessions } from "@/services/auth/session-revocation.service";
+import { revokeUserSessions } from "@/services/auth/sessions/session-revocation.service";
 import { unique } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";

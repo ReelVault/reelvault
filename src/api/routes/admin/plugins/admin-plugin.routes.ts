@@ -55,7 +55,7 @@ import {
 	setPluginsEnabled,
 } from "@/services/admin/plugins/plugin-state.service";
 import { getPluginUiSettings, resetPluginUiSettings, updatePluginUiSettings } from "@/services/admin/plugins/plugin-ui.service";
-import { getPermissions } from "@/services/auth/permission.service";
+import { getPermissions } from "@/services/auth/permissions/permission.service";
 import { pluginAdminService } from "@/services/plugins/plugin-admin.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 

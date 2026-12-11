@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { DAY } from "@/config/server/server.constants";
-import { checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
-import { insertSessions, insertUsers } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { checkPropertyAsync, custom } from "../../../../tests/helpers/property.helper";
+import { insertSessions, insertUsers } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { authorizeRealtimeConnection } from "./realtime-connection.authorizer";
 
 const db = useTestDatabase();

@@ -10,7 +10,7 @@ import { stubSignedInSession } from "../../../../tests/helpers/better-auth-sessi
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 
-const permissionModule = await import("@/services/auth/permission.service");
+const permissionModule = await import("@/services/auth/permissions/permission.service");
 
 const db = useTestDatabase();
 const app = new Elysia().use(domainErrorsMiddleware).use(adminRoutes);

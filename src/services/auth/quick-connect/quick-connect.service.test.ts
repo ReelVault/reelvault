@@ -3,8 +3,8 @@ import type { Profile, User } from "@reelvault/sdk/common";
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { CLIENT_IP_HEADER } from "@/utils/http/client-ip.utils";
-import { insertUsers } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { insertUsers } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { QuickConnectService } from "./quick-connect.service";
 
 const CODE_REGEX = /^[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;

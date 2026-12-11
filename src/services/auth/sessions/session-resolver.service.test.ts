@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bu
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
-import { stubNoProfileSessionLocks } from "../../../tests/helpers/better-auth-session.helper";
-import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
+import { stubNoProfileSessionLocks } from "../../../../tests/helpers/better-auth-session.helper";
+import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { sessionResolver } from "./session-resolver.service";
 
 const NOW = new Date("2026-06-01T12:00:00.000Z");

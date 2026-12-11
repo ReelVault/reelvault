@@ -24,8 +24,8 @@ import {
 } from "@/api/schemas/plugin-auth.schema";
 import { SessionIdParams } from "@/api/schemas/route-params.schema";
 import { authService } from "@/services/auth/auth.service";
-import { authPluginService } from "@/services/auth/plugin-auth.service";
-import { sessionsService } from "@/services/auth/sessions.service";
+import { authPluginService } from "@/services/auth/plugin-auth/plugin-auth.service";
+import { sessionsService } from "@/services/auth/sessions/sessions.service";
 import { quickConnectRoutes } from "./quick-connect.routes";
 
 export const authRoutes = new Elysia({

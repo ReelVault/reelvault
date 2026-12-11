@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { isRecord } from "@/utils/types/type.utils";
-import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { checkPropertyAsync, custom } from "../../../../tests/helpers/property.helper";
 import { twoFactorService } from "./two-factor.service";
 
 const stubs: Array<{ restore(): void }> = [];

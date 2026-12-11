@@ -2,7 +2,7 @@ import { BootstrapResponseSchema } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { buildBootstrap } from "@/services/auth/bootstrap.service";
+import { buildBootstrap } from "@/services/auth/bootstrap/bootstrap.service";
 
 export const bootstrapRoutes = new Elysia({
 	prefix: "/bootstrap",

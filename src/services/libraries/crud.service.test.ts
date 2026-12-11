@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { toResourceActionContext } from "@/services/auth/resource-actions.service";
+import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { resolveLibraryLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";

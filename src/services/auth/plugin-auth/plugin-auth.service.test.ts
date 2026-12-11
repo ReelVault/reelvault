@@ -6,10 +6,10 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
-import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { insertUsers, selectAccounts, selectAdminAuditLogs, selectSessions, selectUsers } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { waitFor } from "../../../tests/helpers/wait.helper";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { insertUsers, selectAccounts, selectAdminAuditLogs, selectSessions, selectUsers } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { AuthPluginService, type PluginCompleteInput } from "./plugin-auth.service";
 
 const PLUGIN_ID = "org.example.plugin-auth";

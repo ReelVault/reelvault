@@ -2,7 +2,7 @@ import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { credentialsRepository } from "@/repositories/auth/credentials.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
-import { revokeUserSessions } from "@/services/auth/session-revocation.service";
+import { revokeUserSessions } from "@/services/auth/sessions/session-revocation.service";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";

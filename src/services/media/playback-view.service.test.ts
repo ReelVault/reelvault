@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { mediaChaptersRepository } from "@/repositories/media/media-chapters.repository";
-import { toResourceActionContext } from "@/services/auth/resource-actions.service";
+import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../tests/helpers/media.fixture";
 import {
 	insertMediaFiles,

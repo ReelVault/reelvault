@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { realtimeService } from "@/modules/realtime/realtime.service";
-import { sessionResolver } from "@/services/auth/session-resolver.service";
-import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { pushDeviceSeed } from "../../../tests/helpers/push-devices.fixture";
-import { insertPushDevices, insertSessions, insertUsers, selectPushDevices, selectSessions } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
+import { insertPushDevices, insertSessions, insertUsers, selectPushDevices, selectSessions } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { sessionResolver } from "./session-resolver.service";
 import { sessionsService } from "./sessions.service";
 
 const db = useTestDatabase();

@@ -37,7 +37,7 @@ import { listMinePlaybackSessions } from "@/modules/streaming/runtime/streaming.
 import { seekService } from "@/modules/streaming/seeking/seek.service";
 import { assertSegmentAccess, assertSessionAccess, assertSessionOwnershipById } from "@/modules/streaming/sessions/session-access.guard";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
-import { toResourceActionContext } from "@/services/auth/resource-actions.service";
+import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { mediaService } from "@/services/media/media-files/media-files.service";
 import { playbackViewService } from "@/services/media/playback-view.service";
 import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";

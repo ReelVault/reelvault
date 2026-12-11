@@ -2,13 +2,13 @@ import type { BootstrapResponse, Permission, ProfilePreferences, ServerCapabilit
 import { API_CONTRACT_VERSION, SERVER_VERSION } from "@/config/version.constants";
 import type { ProfileRow } from "@/repositories/users/profiles/profiles.repository";
 import { announcementService } from "@/services/admin/settings/announcement.service";
+import { toPublicProfile, toPublicUser } from "@/services/auth/auth.service";
+import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
+import { getNavigation, getProfilePermissions } from "@/services/auth/permissions/permission.service";
 import { healthService } from "@/services/server/health.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { profilesService } from "@/services/users/profiles/profiles.service";
-import { toPublicProfile, toPublicUser } from "./auth.service";
-import { getNavigation, getProfilePermissions } from "./permission.service";
-import { firstRunSetupService } from "./setup/first-run-setup.service";
 
 /** Where the client should send the user after reading this payload. */
 type BootstrapNext = "setup" | "login" | "profiles" | "app";

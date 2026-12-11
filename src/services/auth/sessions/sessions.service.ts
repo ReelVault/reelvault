@@ -4,10 +4,10 @@ import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.s
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
-import { revokeOtherUserSessions } from "@/services/auth/session-revocation.service";
 import { assertPresent, assertUserId, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { revokeOtherUserSessions } from "./session-revocation.service";
 
 /** The public view of a session row: dates as ISO strings, tokens never included. */
 export function toSessionView(session: {

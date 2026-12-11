@@ -12,7 +12,7 @@ import { adminShell } from "@/api/routes/admin/admin-shell.routes";
 import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { JobIdParams } from "@/api/schemas/route-params.schema";
 import { downloadsService } from "@/modules/downloads/downloads.service";
-import { getPermissions } from "@/services/auth/permission.service";
+import { getPermissions } from "@/services/auth/permissions/permission.service";
 
 /** The admin download page keeps its status counters, but each job may be field-projected. */
 const ProjectedDownloadsResponseSchema = t.Object({

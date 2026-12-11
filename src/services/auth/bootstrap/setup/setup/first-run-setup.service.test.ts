@@ -6,8 +6,8 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { createRegistrationInvitesRepository } from "@/repositories/auth/registration-invites.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
-import { insertUsers, selectRegistrationInvites } from "../../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { insertUsers, selectRegistrationInvites } from "../../../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../../../tests/helpers/test-database.helper";
 import { firstRunSetupService, issueRegistrationInvite } from "./first-run-setup.service";
 
 const db = useTestDatabase();

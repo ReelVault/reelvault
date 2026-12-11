@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { toResourceActionContext } from "@/services/auth/resource-actions.service";
+import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { insertCollections } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { collectionsService } from "./collections.service";

@@ -24,7 +24,7 @@ import { UserIdParams, UserProfileIdParams, UserSessionParams } from "@/api/sche
 import { revokeSessionsForAdministration } from "@/services/admin/users/admin-user-sessions.service";
 import { adminUsersService } from "@/services/admin/users/admin-users.service";
 import { previewSeriesProgressTransfer, transferSeriesProgress } from "@/services/admin/users/progress-transfer.service";
-import { actionViewer } from "@/services/auth/admin-actions.service";
+import { actionViewer } from "@/services/auth/permissions/admin-actions.service";
 
 /** Explicit ids and/or a scope; the server resolves both and applies the safety guards. */
 const RevokeSessionsWithScopeSchema = t.Object({

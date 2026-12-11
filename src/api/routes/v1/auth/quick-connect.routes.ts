@@ -11,7 +11,7 @@ import { Elysia, t } from "elysia";
 import { authMiddleware, requireUser } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { quickConnectService } from "@/services/auth/quick-connect.service";
+import { quickConnectService } from "@/services/auth/quick-connect/quick-connect.service";
 import { resolvePublicOrigin } from "@/utils/http/origin-trust.utils";
 
 export const quickConnectRoutes = new Elysia({

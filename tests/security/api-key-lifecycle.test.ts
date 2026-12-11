@@ -5,7 +5,7 @@ import { apiKeys } from "@/integrations/drizzle-orm/schemas/auth/api-keys.schema
 import { users } from "@/integrations/drizzle-orm/schemas/auth/auth.schema";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
-import { revokeUserSessions } from "@/services/auth/session-revocation.service";
+import { revokeUserSessions } from "@/services/auth/sessions/session-revocation.service";
 import { prepareSecuritySuite, send } from "./security.helper";
 
 /**

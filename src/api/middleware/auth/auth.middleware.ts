@@ -9,7 +9,7 @@ import {
 	isPublicV1GetPath,
 	isWebAssetPath,
 } from "@/api/utils/route-classification.utils";
-import { type ResolvedSession, sessionResolver } from "@/services/auth/session-resolver.service";
+import { type ResolvedSession, sessionResolver } from "@/services/auth/sessions/session-resolver.service";
 import { resolvePolicyById } from "@/services/users/profiles/profile-policy.service";
 import { assertViewerProfileKnown } from "@/services/users/ratings/content-rating.service";
 import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";

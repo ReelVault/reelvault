@@ -4,7 +4,7 @@ import { TWO_FACTOR_MANAGEMENT_WINDOW_MS, TWO_FACTOR_VERIFY_WINDOW_MS } from "@/
 import { assertAuthRequestOrigin } from "@/api/middleware/auth/auth-origin.guard";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { twoFactorService } from "@/services/auth/two-factor.service";
+import { twoFactorService } from "@/services/auth/two-factor/two-factor.service";
 
 export const twoFactorRoutes = new Elysia({
 	prefix: "/auth/two-factor",

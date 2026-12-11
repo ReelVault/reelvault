@@ -3,7 +3,7 @@ import { createWebhookVerifier, type WebhookVerificationResult } from "@reelvaul
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
-import { sessionResolver } from "@/services/auth/session-resolver.service";
+import { sessionResolver } from "@/services/auth/sessions/session-resolver.service";
 import {
 	type PluginRouteDispatchInput,
 	type PluginRouteDispatchResult,

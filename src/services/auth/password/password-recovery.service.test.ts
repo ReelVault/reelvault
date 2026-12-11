@@ -10,8 +10,8 @@ import {
 	selectSessions,
 	selectTwoFactors,
 	selectUsers,
-} from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+} from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { passwordRecoveryService } from "./password-recovery.service";
 
 // Rows live in the migrated test database. The password is hashed by the real better-auth hasher.

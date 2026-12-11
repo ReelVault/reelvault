@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
-import { authPluginService } from "@/services/auth/plugin-auth.service";
+import { authPluginService } from "@/services/auth/plugin-auth/plugin-auth.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { authRoutes } from "./auth.routes";

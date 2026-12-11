@@ -19,15 +19,15 @@ import { usersRepository } from "@/repositories/users/users.repository";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
-import { type ActionViewer, adminUserActions } from "@/services/auth/admin-actions.service";
 import { runBeforeUserCreate } from "@/services/auth/auth.hooks";
+import { type ActionViewer, adminUserActions } from "@/services/auth/permissions/admin-actions.service";
 import {
 	MIN_SESSION_IDLE_SECONDS,
 	MIN_SESSION_LIFETIME_SECONDS,
 	serverSessionLifetimeSeconds,
-} from "@/services/auth/session-policy.service";
-import { revokeUserSession, revokeUserSessions } from "@/services/auth/session-revocation.service";
-import { toSessionView } from "@/services/auth/sessions.service";
+} from "@/services/auth/sessions/session-policy.service";
+import { revokeUserSession, revokeUserSessions } from "@/services/auth/sessions/session-revocation.service";
+import { toSessionView } from "@/services/auth/sessions/sessions.service";
 import { runBeforeProfileCreate } from "@/services/users/profiles/profile.hooks";
 import { assertPolicyExists } from "@/services/users/profiles/profile-policy.service";
 import {

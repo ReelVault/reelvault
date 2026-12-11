@@ -16,6 +16,8 @@ import { adminFailureNotificationService } from "@/services/admin/dashboard/admi
 import { consumeRestoreMarker } from "@/services/admin/database/database-restore.service";
 import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
 import { systemSettingsService } from "@/services/admin/settings/system-settings.service";
+import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
+import { authorizeRealtimeConnection } from "@/services/auth/sessions/realtime-connection.authorizer";
 import { notificationsService, reportChannelFailureToAdministrators } from "@/services/notifications/core/notifications.service";
 import { heartbeatService } from "@/services/playback/progress/heartbeat.service";
 import { eventLoopBlockerService } from "@/system/event-loop-blocker.service";
@@ -45,8 +47,6 @@ import { pluginManager } from "./plugins/lifecycle/plugin.manager";
 import { onNotificationChannelFailure } from "./plugins/runtime/notification-channel.registry";
 import { adminService } from "./services/admin/admin.service";
 import { registerAuthListeners } from "./services/auth/auth.service";
-import { authorizeRealtimeConnection } from "./services/auth/realtime-connection.authorizer";
-import { firstRunSetupService } from "./services/auth/setup/first-run-setup.service";
 import { librariesService } from "./services/libraries/libraries.service";
 import { libraryWatcherService } from "./services/libraries/watching/library-watcher.service";
 import { upgradeTrickplayManifests } from "./services/trickplay/trickplay-manifest-upgrade.service";

@@ -4,7 +4,7 @@ import { adminShell } from "@/api/routes/admin/admin-shell.routes";
 import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { serverConfig } from "@/config/server/server.config";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
-import { issueRegistrationInvite } from "@/services/auth/setup/first-run-setup.service";
+import { issueRegistrationInvite } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
 import { createLogger } from "@/utils/logging/logger.utils";
 
 const inviteAuditLogger = createLogger("AdminRegistrationInvitesRoutes");

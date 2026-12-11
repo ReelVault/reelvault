@@ -26,7 +26,7 @@ import { binaryFileResponse } from "@/api/utils/binary-response.utils";
 import { headersFromRecord } from "@/api/utils/http-response.utils";
 import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
 import { sidecarAssetsService } from "@/modules/metadata-sidecars/sidecar-assets.service";
-import { toResourceActionContext } from "@/services/auth/resource-actions.service";
+import { toResourceActionContext } from "@/services/auth/permissions/resource-actions.service";
 import { librariesService } from "@/services/libraries/libraries.service";
 import { LIBRARY_ICON_MAX_BYTES } from "@/services/libraries/library-icon.utils";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";

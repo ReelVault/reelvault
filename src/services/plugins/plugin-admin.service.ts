@@ -2,7 +2,7 @@ import type { Permission, PluginAdminStatus } from "@reelvault/sdk/common";
 import type { PluginStatus } from "@reelvault/sdk/plugin";
 import { pluginCatalogService } from "@/plugins/catalog/plugin-catalog.service";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
-import { pluginActions } from "@/services/auth/admin-actions.service";
+import { pluginActions } from "@/services/auth/permissions/admin-actions.service";
 
 /**
  * Admin use cases over the plugin lifecycle. Mutations swallow the failure and

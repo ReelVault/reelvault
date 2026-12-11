@@ -16,7 +16,7 @@ import { rebuildMediaStats } from "@/repositories/media/media-stats.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { databaseBackupService } from "@/services/admin/database/database-backup.service";
-import { sessionResolver } from "@/services/auth/session-resolver.service";
+import { sessionResolver } from "@/services/auth/sessions/session-resolver.service";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { stubSignedInSession } from "../../../tests/helpers/better-auth-session.helper";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";

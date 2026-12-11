@@ -17,7 +17,7 @@ import { PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { consumeConfirmation, issueConfirmation, verifyConfirmation } from "@/services/admin/database/maintenance-confirmation.service";
-import { getPermissions } from "@/services/auth/permission.service";
+import { getPermissions } from "@/services/auth/permissions/permission.service";
 import type { UpdateActionPreview } from "@/services/updates/install/update-preview.service";
 import { updateHistoryService } from "@/services/updates/update-history.service";
 import { updateInstallService } from "@/services/updates/update-install.service";

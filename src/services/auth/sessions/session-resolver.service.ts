@@ -4,12 +4,12 @@ import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { getOrSetSession } from "@/integrations/better-auth/better-auth.session-cache";
 import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
-import { isSessionWithinPolicy } from "@/services/auth/session-policy.service";
 import { profileSessionLockService } from "@/services/users/profiles/profile-session-lock.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isProfileLocked } from "@/utils/profiles/profile-unlock.utils";
 import { isNonEmptyString } from "@/utils/types/type.utils";
+import { isSessionWithinPolicy } from "./session-policy.service";
 
 const logger = createLogger("SessionResolver");
 const AUTH_CREDENTIALS_REGEX = /(?:^|;\s*)(?:__Secure-|__Host-)?(?:better-auth\.|session_token=)/;

@@ -16,7 +16,7 @@ import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { finalizeEntityDelete } from "@/services/artifacts/delete-with-artifacts.operation";
 import { runMediaCleanupChunked } from "@/services/artifacts/media-cleanup.cleaner";
-import { libraryActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
+import { libraryActions, type ResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
 import { clearDefaultFacetCache } from "@/services/catalog/metadata/records/facets.cache";
 import { invalidateIngestLibrary } from "@/services/libraries/ingest-library.cache";
 import { librariesLog } from "@/services/libraries/libraries.logger";

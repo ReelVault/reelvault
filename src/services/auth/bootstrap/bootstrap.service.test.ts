@@ -3,9 +3,9 @@ import type { User } from "@reelvault/sdk/common";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { healthService } from "@/services/server/health.service";
-import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { insertProfilePolicies, insertProfiles, insertUsers } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { insertProfilePolicies, insertProfiles, insertUsers } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { buildBootstrap } from "./bootstrap.service";
 
 const db = useTestDatabase();

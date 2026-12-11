@@ -1,11 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { getOrSetSession, invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
-import { pushDeviceSeed } from "../../../tests/helpers/push-devices.fixture";
-import { connectSocketDouble, unregisterSocketDoubles } from "../../../tests/helpers/realtime-socket.helper";
-import { insertPushDevices, insertSessions, insertUsers, selectPushDevices, selectSessions } from "../../../tests/helpers/rows.fixture";
-import { createMockPlaybackDecision } from "../../../tests/helpers/streaming.helper";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
+import { connectSocketDouble, unregisterSocketDoubles } from "../../../../tests/helpers/realtime-socket.helper";
+import { insertPushDevices, insertSessions, insertUsers, selectPushDevices, selectSessions } from "../../../../tests/helpers/rows.fixture";
+import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import {
 	endSessionsAfterPasswordChange,
 	revokeOtherUserSessions,

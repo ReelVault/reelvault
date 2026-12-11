@@ -17,7 +17,7 @@ import { playbackRepository } from "@/repositories/playback/playback.repository"
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { userRatingsRepository } from "@/repositories/users/user-ratings.repository";
 import { watchlistRepository } from "@/repositories/users/watchlist.repository";
-import { metadataActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
+import { metadataActions, type ResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { computePlaybackProgress, computeSmartPlay } from "@/services/playback/progress/playback-progress.aggregator";
 import { orderEpisodes, resolveEpisodeOrdering } from "@/services/playback/queue/episode-order.resolver";
