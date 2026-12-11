@@ -10,6 +10,7 @@
 - **Rating a title is one route** — `PUT /me/ratings/:metadataId` creates or replaces the rating and answers `200` with it; `POST /me/ratings` is gone.
 - **The watchlist is addressed by title** — `PUT /me/watchlist/:metadataId` puts a title on the list (idempotent), `POST /me/watchlist/bulk-create` and `bulk-delete` take `metadataIds` (up to 500), and the toggle route is gone: clients send the state they want.
 - **Playlists live under `/me/playlists`** — the routes of `/playlists` and its items move to `/me/playlists`, and `GET /me/playlists/:playlistId` reads one playlist.
+- **Notifications and push devices live under `/me`** — `GET /me/notifications` is the one paginated list (`read=false` for unread, `total` is the unread count), `POST /me/notifications/bulk-update` and `bulk-delete` act on several, and push devices are `/me/push-devices`. The array list, `/page` and `/unread-count` routes are gone.
 
 # v1.6.1
 

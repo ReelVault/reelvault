@@ -70,7 +70,7 @@ const LIMIT_CASES: LimitCase[] = [
 	{ method: "POST", template: "/v1/me/watch-state/bulk", body: (count) => ({ mediaFileIds: ids(count) }), role: "user", max: 500 },
 	{
 		method: "POST",
-		template: "/v1/notifications/delete",
+		template: "/v1/me/notifications/bulk-delete",
 		body: (count) => ({ ids: ids(count) }),
 		acceptsLimit: true,
 		role: "user",

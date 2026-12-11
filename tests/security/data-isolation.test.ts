@@ -150,10 +150,10 @@ async function notifyAccount(userId: string): Promise<string> {
 }
 
 async function listNotificationIds(profileId: string): Promise<string[]> {
-	const response = await send("GET", "/v1/notifications", { role: "user", headers: { "x-profile-id": profileId } });
-	const body = (await response.json()) as Array<{ id: string }>;
+	const response = await send("GET", "/v1/me/notifications", { role: "user", headers: { "x-profile-id": profileId } });
+	const body = (await response.json()) as { data: Array<{ id: string }> };
 
-	return body.map((item) => item.id);
+	return body.data.map((item) => item.id);
 }
 
 async function insertHistory(profileId: string): Promise<string> {
@@ -288,13 +288,13 @@ describe("notifications", () => {
 		const locked = await listNotificationIds(PROFILE.pinned);
 
 		const token = signProfileUnlock(PROFILE.pinned, env.BETTER_AUTH_SECRET, profilePinFingerprint(PINNED_PIN));
-		const unlocked = await send("GET", "/v1/notifications", {
+		const unlocked = await send("GET", "/v1/me/notifications", {
 			headers: {
 				cookie: `better-auth.session_token=user-token; ${PROFILE_UNLOCK_COOKIE}=${token}`,
 				"x-profile-id": PROFILE.pinned,
 			},
 		});
-		const unlockedIds = ((await unlocked.json()) as Array<{ id: string }>).map((item) => item.id);
+		const unlockedIds = ((await unlocked.json()) as { data: Array<{ id: string }> }).data.map((item) => item.id);
 
 		expect(locked).not.toContain(lockedId);
 		expect(unlockedIds).toContain(lockedId);
@@ -314,9 +314,9 @@ describe("notifications", () => {
 		const foreignId = await notifyProfile(OTHER_ID, PROFILE.foreign);
 		const headers = { "x-profile-id": PROFILE.mine };
 
-		const removed = await send("DELETE", `/v1/notifications/${foreignId}`, { role: "user", headers });
-		const bulk = await send("POST", "/v1/notifications/delete", { role: "user", headers, body: { ids: [foreignId] } });
-		const marked = await send("PATCH", `/v1/notifications/${foreignId}`, { role: "user", headers, body: { read: true } });
+		const removed = await send("DELETE", `/v1/me/notifications/${foreignId}`, { role: "user", headers });
+		const bulk = await send("POST", "/v1/me/notifications/bulk-delete", { role: "user", headers, body: { ids: [foreignId] } });
+		const marked = await send("PATCH", `/v1/me/notifications/${foreignId}`, { role: "user", headers, body: { read: true } });
 		const [row] = await client.select({ readAt: notifications.readAt }).from(notifications).where(eq(notifications.id, foreignId));
 
 		expect(await removed.json()).toEqual({ deleted: 0 });

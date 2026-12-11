@@ -342,7 +342,7 @@ class NotificationsService {
 	 * client asking to mark notifications unread marked them read instead.
 	 */
 	async updateStatus(
-		params: { ids?: string[]; all?: boolean; read?: boolean; type?: string },
+		params: { ids?: string[] | undefined; all?: boolean | undefined; read?: boolean | undefined; type?: string | undefined },
 		userId?: string,
 		profileId?: string,
 	): Promise<{ success: true }> {
