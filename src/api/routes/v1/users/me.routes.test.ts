@@ -282,7 +282,7 @@ test("GET /me/playback-progress exposes the title's exact rating value additivel
 		.values({ profileId: "profile-1", metadataId: "meta-rated-progress", rating: 1, ratingValue: 6.25 });
 
 	const response = await app.handle(
-		new Request("http://localhost/me/playback-progress/meta-rated-progress", {
+		new Request("http://localhost/me/playback-progress?metadataId=meta-rated-progress", {
 			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
 		}),
 	);

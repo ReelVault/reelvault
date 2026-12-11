@@ -22,8 +22,6 @@ import {
 	WatchlistSchema,
 	WatchlistSortingSchema,
 	WatchlistStatusesResponseSchema,
-	WatchStateBulkResultSchema,
-	WatchStateBulkSchema,
 	WatchStateScopeSchema,
 	WatchStatusesResponseSchema,
 	WrappedInsightsSchema,
@@ -50,7 +48,7 @@ import {
 	SpecialsPolicySchema,
 } from "@/api/schemas/playback/series-preferences.schema";
 import { hydratedWatchlistPaginatedSchema, watchlistPaginatedSchema, watchlistResponseSchema } from "@/api/schemas/users/watchlist.schema";
-import { assertRouteMediaAccess, assertRouteMediaAccessMany, requireProfileId, requireUser } from "@/api/utils/access-context.utils";
+import { assertRouteMediaAccess, requireProfileId, requireUser } from "@/api/utils/access-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { authService } from "@/services/auth/auth.service";
 import { seriesPreferencesService } from "@/services/playback/preferences/series-preferences.service";
@@ -177,10 +175,10 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		},
 	)
 	.get(
-		"/playback-progress/:metadataId",
-		async ({ params, profile }) => await playbackProgressService.getPlaybackProgress(params.metadataId, requireProfileId(profile)),
+		"/playback-progress",
+		async ({ query, profile }) => await playbackProgressService.getPlaybackProgress(query.metadataId, requireProfileId(profile)),
 		{
-			params: MetadataIdParams,
+			query: t.Object({ metadataId: t.String({ minLength: 1, maxLength: 128, description: "Title to read the progress of." }) }),
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: MetadataPlaybackProgressSchema },
 			...cached({ maxAge: 10, private: true }),
 			detail: {
@@ -190,7 +188,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		},
 	)
 	.put(
-		"/media-files/:mediaFileId/playback-progress",
+		"/playback-progress/:mediaFileId",
 		async ({ params, body, user, profile }) => {
 			await assertRouteMediaAccess({ user, profile }, params.mediaFileId);
 
@@ -223,7 +221,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		},
 	)
 	.delete(
-		"/media-files/:mediaFileId/playback-progress",
+		"/playback-progress/:mediaFileId",
 		async ({ params, query, user, profile }) => {
 			await assertRouteMediaAccess({ user, profile }, params.mediaFileId);
 
@@ -422,24 +420,6 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 				operationId: "bulkRemoveFromWatchlist",
 				summary: "Take several titles off the watchlist",
 				description: "Removes up to 500 titles from the active profile's watchlist.",
-			},
-		},
-	)
-
-	.post(
-		"/watch-state/bulk",
-		async ({ body, user, profile }) => {
-			await assertRouteMediaAccessMany({ user, profile }, body.mediaFileIds);
-
-			return await playbackProgressService.setWatchStateBulk(body, requireProfileId(profile));
-		},
-		{
-			rateLimit: routeLimit("watch-state-bulk", 30),
-			body: WatchStateBulkSchema,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: WatchStateBulkResultSchema },
-			detail: {
-				description:
-					"Mark up to 500 media files of the active profile watched (finished, as a single update does) or unwatched (their progress is removed). Unknown ids reject the whole request.",
 			},
 		},
 	)

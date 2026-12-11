@@ -34,6 +34,7 @@
 - **The admin dashboard composites are gone** — `GET /admin/dashboard` and `GET /admin/dashboard-view` are removed; the dashboard reads the stats, libraries, operations, audit, log and update resources it shows. Backup files download from `GET /admin/database/backups/:fileName`, and a maintenance operation reads from `GET /admin/maintenance-operations/:operationId`.
 - **Season and smart downloads are one bulk route** — `POST /me/downloads/bulk-create` takes `scope: "season"` or `scope: "next-episodes"` (with `dryRun` for the plan) in place of `/me/downloads/seasons`, `/smart` and `/plan`.
 - **Title merge and split previews are a `dryRun`** — `POST /admin/metadata/:id/merge` and `/split` take `dryRun: true` to report what would change; the `/merge/preview` and `/split/preview` routes are gone.
+- **Playback progress and watch state follow the resource rules** — `PUT`/`DELETE /me/playback-progress/:mediaFileId` replace the `/me/media-files/:id/playback-progress` routes, `GET /me/playback-progress?metadataId=` reads a title, and `POST /me/watched-history/bulk-create` and `/bulk-delete` replace `/me/watch-state/bulk`.
 - **Every operation in the OpenAPI document has an `operationId`** — routes that are not named explicitly get the lower-case method followed by the path (`postV1MeDownloadsByJobIdCancel`), and a test fails when an operation has no unique id, description, tag or success response.
 
 # v1.6.1
