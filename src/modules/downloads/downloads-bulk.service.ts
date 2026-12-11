@@ -17,18 +17,12 @@ export interface DownloadBulkTargets {
  */
 export async function runBulkDownloadAction(
 	profileId: string,
-	body: { action: string; jobIds: string[] },
+	body: { action: "cancel" | "retry" | "delete"; jobIds: string[] },
 	targets: DownloadBulkTargets,
 	assertAccess: (mediaFileId: string) => Promise<void>,
 	permissions?: readonly Permission[],
 ): Promise<{ results: BulkRefreshItem[] }> {
 	const action = body.action;
-	if (action !== "cancel" && action !== "retry" && action !== "delete") {
-		throw new DomainError("validation", "Unknown bulk download action", {
-			code: "downloads.bulk_unknown_action",
-			params: { action },
-		});
-	}
 	if (body.jobIds.length > MAX_BULK_DOWNLOADS) {
 		throw new DomainError("validation", "Too many downloads in one bulk request", {
 			code: "downloads.bulk_too_many",

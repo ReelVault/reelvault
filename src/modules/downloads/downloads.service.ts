@@ -438,7 +438,7 @@ class DownloadsService {
 	/** Bulk actions reuse the per-job handlers through the bounded runner. */
 	async bulk(
 		profileId: string | undefined,
-		body: { action: string; jobIds: string[] },
+		body: { action: "cancel" | "retry" | "delete"; jobIds: string[] },
 		assertAccess: (mediaFileId: string) => Promise<void>,
 		permissions?: readonly Permission[],
 	): Promise<{ results: BulkRefreshItem[] }> {

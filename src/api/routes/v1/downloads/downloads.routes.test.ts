@@ -494,12 +494,12 @@ test("POST /v1/me/downloads/:jobId/cancel answers 409 in the problem envelope fo
 	});
 });
 
-test("POST /v1/me/downloads/bulk deletes each owned job in one bounded request", async () => {
+test("the bulk download routes deletes each owned job in one bounded request", async () => {
 	const mediaFileId = await seedMovieFile();
 	await seedDownload({ id: "dl-1", mediaFileId });
 	await seedDownload({ id: "dl-2", mediaFileId });
 
-	const { status, body } = await post("/v1/me/downloads/bulk", { action: "delete", jobIds: ["dl-1", "dl-2"] });
+	const { status, body } = await post("/v1/me/downloads/bulk-delete", { jobIds: ["dl-1", "dl-2"] });
 
 	expect(status).toBe(200);
 	expect(body.results).toEqual([
@@ -509,12 +509,12 @@ test("POST /v1/me/downloads/bulk deletes each owned job in one bounded request",
 	expect(await client().select().from(schema.downloads)).toEqual([]);
 });
 
-test("POST /v1/me/downloads/bulk reports per-job failures without reversing successes", async () => {
+test("the bulk download routes reports per-job failures without reversing successes", async () => {
 	const mediaFileId = await seedMovieFile();
 	await seedDownload({ id: "dl-pending", mediaFileId, status: "pending" });
 	await seedDownload({ id: "dl-completed", mediaFileId, status: "completed" });
 
-	const { status, body } = await post("/v1/me/downloads/bulk", { action: "cancel", jobIds: ["dl-pending", "dl-completed"] });
+	const { status, body } = await post("/v1/me/downloads/bulk-cancel", { jobIds: ["dl-pending", "dl-completed"] });
 
 	expect(status).toBe(200);
 	expect(body.results).toEqual([
@@ -529,12 +529,12 @@ test("POST /v1/me/downloads/bulk reports per-job failures without reversing succ
 	).toEqual([{ status: "completed" }]);
 });
 
-test("POST /v1/me/downloads/bulk retries a failed job through the per-item handler", async () => {
+test("the bulk download routes retries a failed job through the per-item handler", async () => {
 	const mediaFileId = await seedMovieFile();
 	await client().update(schema.mediaFiles).set({ duration: 3600 }).where(eq(schema.mediaFiles.id, mediaFileId));
 	await seedDownload({ id: "dl-failed", mediaFileId, status: "failed" });
 
-	const { status, body } = await post("/v1/me/downloads/bulk", { action: "retry", jobIds: ["dl-failed"] });
+	const { status, body } = await post("/v1/me/downloads/bulk-retry", { jobIds: ["dl-failed"] });
 
 	expect(status).toBe(200);
 	expect(body.results).toEqual([{ id: "dl-failed", ok: true }]);
@@ -543,15 +543,9 @@ test("POST /v1/me/downloads/bulk retries a failed job through the per-item handl
 	expect(rows.map((row) => row.id)).not.toContain("dl-failed");
 });
 
-test("POST /v1/me/downloads/bulk refuses an unknown action and too many ids with stable codes", async () => {
-	const unknown = await post("/v1/me/downloads/bulk", { action: "pause", jobIds: ["dl-1"] });
-	const tooMany = await post("/v1/me/downloads/bulk", {
-		action: "delete",
-		jobIds: Array.from({ length: 51 }, (_, index) => `dl-${index}`),
-	});
+test("POST /v1/me/downloads/bulk-delete refuses too many ids with a stable code", async () => {
+	const tooMany = await post("/v1/me/downloads/bulk-delete", { jobIds: Array.from({ length: 51 }, (_, index) => `dl-${index}`) });
 
-	expect(unknown.status).toBe(400);
-	expect(unknown.body.code).toBe("downloads.bulk_unknown_action");
 	expect(tooMany.status).toBe(400);
 	expect(tooMany.body.code).toBe("downloads.bulk_too_many");
 });

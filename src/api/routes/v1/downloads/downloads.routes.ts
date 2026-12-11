@@ -81,21 +81,65 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		},
 	)
 	.post(
-		"/bulk",
+		"/bulk-cancel",
 		async ({ body, user, profile }) =>
 			await downloadsService.bulk(
 				requireProfileId(profile),
-				body,
+				{ action: "cancel", jobIds: body.jobIds },
 				(mediaFileId) => assertRouteMediaAccess({ user, profile }, mediaFileId, "download"),
 				getPermissions(user),
 			),
 		{
-			rateLimit: routeLimit("downloads-bulk", 30),
+			rateLimit: routeLimit("downloads-bulk-cancel", 30),
 			body: BulkDownloadsBodySchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 429: "error.response", 200: BulkDownloadsResponseSchema },
 			detail: {
+				operationId: "bulkCancelMeDownloads",
+				summary: "Cancel downloads",
 				description:
-					"Cancel, retry or delete up to 50 of the calling profile's downloads in one bounded request. Each job reports its own outcome; the per-job routes remain available.",
+					"Cancel downloads — up to 50 of the calling profile's downloads in one bounded request. Each job reports its own outcome.",
+			},
+		},
+	)
+	.post(
+		"/bulk-retry",
+		async ({ body, user, profile }) =>
+			await downloadsService.bulk(
+				requireProfileId(profile),
+				{ action: "retry", jobIds: body.jobIds },
+				(mediaFileId) => assertRouteMediaAccess({ user, profile }, mediaFileId, "download"),
+				getPermissions(user),
+			),
+		{
+			rateLimit: routeLimit("downloads-bulk-retry", 30),
+			body: BulkDownloadsBodySchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 429: "error.response", 200: BulkDownloadsResponseSchema },
+			detail: {
+				operationId: "bulkRetryMeDownloads",
+				summary: "Retry downloads",
+				description:
+					"Retry downloads — up to 50 of the calling profile's downloads in one bounded request. Each job reports its own outcome.",
+			},
+		},
+	)
+	.post(
+		"/bulk-delete",
+		async ({ body, user, profile }) =>
+			await downloadsService.bulk(
+				requireProfileId(profile),
+				{ action: "delete", jobIds: body.jobIds },
+				(mediaFileId) => assertRouteMediaAccess({ user, profile }, mediaFileId, "download"),
+				getPermissions(user),
+			),
+		{
+			rateLimit: routeLimit("downloads-bulk-delete", 30),
+			body: BulkDownloadsBodySchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 429: "error.response", 200: BulkDownloadsResponseSchema },
+			detail: {
+				operationId: "bulkDeleteMeDownloads",
+				summary: "Delete downloads",
+				description:
+					"Delete downloads — up to 50 of the calling profile's downloads in one bounded request. Each job reports its own outcome.",
 			},
 		},
 	)
