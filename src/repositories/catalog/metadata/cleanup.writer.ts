@@ -8,7 +8,7 @@ import { findMediaCleanupData } from "@/integrations/drizzle-orm/utils/media-cle
 import { removeMediaFileRows } from "@/repositories/media/media-files/writes.writer";
 import { applyMetadataStats, type MetadataStatsRow, readMetadataStatsRow, readMetadataStatsRows } from "./metadata-stats.repository";
 
-import { metadataTable } from "./shared.utils";
+import { metadataTable } from "./metadata-tables.utils";
 
 export async function deleteAndGetCleanup(metadataId: string) {
 	return await databaseFactory.transaction(async (tx) => {

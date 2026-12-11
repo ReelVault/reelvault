@@ -12,9 +12,9 @@ import { providersRepository } from "@/repositories/catalog/providers.repository
 import { hasEntry } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { applyMetadataStatsChange, applyMissingTranslationDelta, readMetadataStatsRow } from "./metadata-stats.repository";
+import { findMetadataProvider, logger, metadataProviders, metadataTable, normalizeProviderLinks } from "./metadata-tables.utils";
 import { findById, getLockedFields } from "./queries.reader";
 import { changedRefreshColumns, type MetadataRefreshValues } from "./refresh-values.utils";
-import { findMetadataProvider, logger, metadataProviders, metadataTable, normalizeProviderLinks } from "./shared.utils";
 
 /** The scalar values a metadata row is written with. */
 type MetadataInsertValues = Parameters<typeof metadataTable.findOrCreate>[0]["values"];

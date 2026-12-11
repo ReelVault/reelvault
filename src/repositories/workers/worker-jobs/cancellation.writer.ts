@@ -3,12 +3,19 @@ import type { SQLiteUpdateSetSource } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
+import type { WorkerItem } from "@/repositories/workers/worker-jobs.types";
+import {
+	ACTIVE_JOB_STATUSES,
+	applyOperationCounts,
+	items,
+	RELEASE_CLAIM,
+	runningJobWhere,
+	toOperationCounts,
+} from "@/repositories/workers/worker-jobs.utils";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { toMap, unique } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isNullish } from "@/utils/types/type.utils";
-import type { WorkerItem } from "./shared.types";
-import { ACTIVE_JOB_STATUSES, applyOperationCounts, items, RELEASE_CLAIM, runningJobWhere, toOperationCounts } from "./shared.utils";
 
 export async function cancelPending(id: string, tx?: DatabaseTransaction): Promise<boolean> {
 	// Without a caller's transaction, the item, its operation counter and its dependents change together or not at all.

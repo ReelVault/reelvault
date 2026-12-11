@@ -1,4 +1,11 @@
 import { defineRepository } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
+import {
+	type MediaFileAuditRow,
+	mediaFileAudioStreams,
+	mediaFileSubtitles,
+	mediaFiles,
+	mediaFileVideoStreams,
+} from "@/repositories/media/media-files.utils";
 import { findIngestProgress, markIngestDiscoveredEmitted, markIngestSidecarWritten } from "./ingest.writer";
 import {
 	findForPlaybackSession,
@@ -38,7 +45,6 @@ import {
 	scanAllIdentities,
 	scanAllStoragePaths,
 } from "./queries.reader";
-import { type MediaFileAuditRow, mediaFileAudioStreams, mediaFileSubtitles, mediaFiles, mediaFileVideoStreams } from "./shared.utils";
 import { findSidecarRebuildRows } from "./sidecar-rebuild.reader";
 import {
 	createWithStreams,

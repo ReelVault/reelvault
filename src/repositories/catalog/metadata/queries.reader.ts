@@ -31,13 +31,6 @@ import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunki
 import { selectManyWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
 import { cachedCount, filterSignature } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { findFirstProviderLinkFor } from "@/integrations/drizzle-orm/utils/provider-link.reader";
-import { loadRelations, withRelations } from "@/repositories/catalog/metadata-relations/metadata-relations.repository";
-import { loadMergedDetailRow } from "@/repositories/catalog/metadata-relations/relations.loader";
-import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read.utils";
-import { toMap } from "@/utils/array/array.utils";
-import { assertPaginationMode } from "@/utils/http/pagination.utils";
-import { groupOrderBy, type MetadataGroupBy, readOptionalGroups } from "./grouping.reader";
-import { cursorFromRowFor, cursorRequiredFields, keysetPageResponse, type MetadataPage, resolvePageMode } from "./keyset-page.utils";
 import {
 	buildCollectionOrderBy,
 	buildContentRatingPolicyFilter,
@@ -45,9 +38,16 @@ import {
 	type ContentRatingPolicyFilter,
 	type MetadataRepositoryFilters,
 	metadataQueryMap,
-} from "./metadata-filters.utils";
+} from "@/repositories/catalog/metadata-filters.utils";
+import { loadRelations, withRelations } from "@/repositories/catalog/metadata-relations/metadata-relations.repository";
+import { loadMergedDetailRow } from "@/repositories/catalog/metadata-relations/relations.loader";
+import { withNewContentFields } from "@/repositories/catalog/new-content.mapper";
+import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read.utils";
+import { toMap } from "@/utils/array/array.utils";
+import { assertPaginationMode } from "@/utils/http/pagination.utils";
+import { groupOrderBy, type MetadataGroupBy, readOptionalGroups } from "./grouping.reader";
+import { cursorFromRowFor, cursorRequiredFields, keysetPageResponse, type MetadataPage, resolvePageMode } from "./keyset-page.utils";
 import { type MoreLikeThisSource, getMoreLikeThis as recommendMoreLikeThis } from "./metadata-recommendations.reader";
-import { withNewContentFields } from "./new-content.mapper";
 import {
 	logger,
 	type MetadataRootRow,
@@ -55,7 +55,7 @@ import {
 	type metadataColumns,
 	metadataTable,
 	preparedFindRootsById,
-} from "./shared.utils";
+} from "./metadata-tables.utils";
 
 /** Counts must vary with the server-derived policy, which is not a public filter. */
 const COUNT_FILTER_KEYS = { ...metadataQueryMap.filters, contentRatingPolicy: true };

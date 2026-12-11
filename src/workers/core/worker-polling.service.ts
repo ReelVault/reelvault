@@ -1,8 +1,8 @@
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { terminalizePendingForUnregisteredWorker } from "@/repositories/workers/worker-jobs/maintenance.writer";
-import type { ClaimNextInput } from "@/repositories/workers/worker-jobs/shared.types";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+import type { ClaimNextInput } from "@/repositories/workers/worker-jobs.types";
 import { detach } from "@/utils/async/promise.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { getWorkerRuntime } from "./worker.runtime";

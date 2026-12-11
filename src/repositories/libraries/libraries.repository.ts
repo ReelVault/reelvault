@@ -11,6 +11,7 @@ import type {
 	LocalLibraryWithRelations,
 	LocalUpdateLibrary,
 } from "@/utils/media/library.types";
+import { clearStatsCaches, createLibraryStatsCaches, libraries } from "./libraries-tables.utils";
 import { writeOrder } from "./order.writer";
 import {
 	createFindByIdForRead,
@@ -30,7 +31,6 @@ import {
 	type LibraryDeleteResult,
 	streamLibraryDeletePages,
 } from "./remove.writer";
-import { clearStatsCaches, createLibraryStatsCaches, libraries } from "./shared.utils";
 import { create, createAndRead, type LibraryCreateParams, type LibraryUpdateParams, update, updateAndRead } from "./writes.writer";
 
 const caches = createLibraryStatsCaches();

@@ -13,7 +13,6 @@ import {
 	parseJsonRelationObject,
 	type RelationJsonKeys,
 } from "@/integrations/drizzle-orm/utils/relation-json.utils";
-import { findByPrimaryId } from "./queries.reader";
 import {
 	AUDIT_ROW_PAGE_SIZE,
 	type MediaFileAuditRow,
@@ -22,7 +21,8 @@ import {
 	mediaFileRelationsJson,
 	parseMediaFileWithRelations,
 	streamingDurationCache,
-} from "./shared.utils";
+} from "@/repositories/media/media-files.utils";
+import { findByPrimaryId } from "./queries.reader";
 
 export async function findForTechnicalRefresh(mediaFileId: string) {
 	return await findByPrimaryId({

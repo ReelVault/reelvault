@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull, lt, type SQL } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import type { TerminalRowsPurgeOptions } from "./shared.types";
+import type { TerminalRowsPurgeOptions } from "./worker-jobs.types";
 
 export const items = schema.workerJobs;
 export const operations = schema.workerOperations;

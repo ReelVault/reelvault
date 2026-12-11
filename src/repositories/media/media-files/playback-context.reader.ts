@@ -10,7 +10,12 @@ import {
 	orderedJsonArray,
 	parseJsonRelationArray,
 } from "@/integrations/drizzle-orm/utils/relation-json.utils";
-import { type LoadedMediaFileRelations, type MediaRelationClient, mediaFileRelationsJson, parseMediaFileRelations } from "./shared.utils";
+import {
+	type LoadedMediaFileRelations,
+	type MediaRelationClient,
+	mediaFileRelationsJson,
+	parseMediaFileRelations,
+} from "@/repositories/media/media-files.utils";
 
 const markerColumns = getTableColumns(schema.mediaMarkers);
 const markerKeys = Object.keys(markerColumns);

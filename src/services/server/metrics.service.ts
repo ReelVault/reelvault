@@ -6,8 +6,8 @@ import { streamingManager } from "@/modules/streaming/runtime/streaming.manager"
 import { adminStatsRepository } from "@/repositories/admin/admin-stats.repository";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { playbackEventsRepository } from "@/repositories/playback/playback-events.repository";
-import type { WorkerItemStats } from "@/repositories/workers/worker-jobs/shared.types";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+import type { WorkerItemStats } from "@/repositories/workers/worker-jobs.types";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
 import { discoverRefreshMetrics } from "@/services/users/discover/discover-refresh.metrics";
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";

@@ -10,6 +10,15 @@ import { markLatestMediaCreatedAt } from "@/repositories/catalog/metadata/media-
 import { refreshMediaSummaries } from "@/repositories/catalog/metadata/media-summaries.writer";
 import { refreshRuntimeSeconds } from "@/repositories/catalog/metadata/runtime-seconds.writer";
 import {
+	type MediaFileCreateData,
+	mediaFileAudioStreams,
+	mediaFileSubtitles,
+	mediaFiles,
+	mediaFileVideoStreams,
+	streamingDurationCache,
+	type TechnicalMediaFileData,
+} from "@/repositories/media/media-files.utils";
+import {
 	applyMediaFileFlagDelta,
 	applyMediaFileQualityDelta,
 	applyMediaFileSizeDelta,
@@ -20,15 +29,6 @@ import {
 import { hasEntry } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { findByLibraryAndPaths, findByPrimaryId, findCleanupData, findCleanupDataByMediaFileIds } from "./queries.reader";
-import {
-	type MediaFileCreateData,
-	mediaFileAudioStreams,
-	mediaFileSubtitles,
-	mediaFiles,
-	mediaFileVideoStreams,
-	streamingDurationCache,
-	type TechnicalMediaFileData,
-} from "./shared.utils";
 
 export async function updateAndRead<F extends string>(mediaFileId: string, body: UpdateMediaFile, query?: FieldsQuery<F>) {
 	const { fields } = parseStandardQuery(query);

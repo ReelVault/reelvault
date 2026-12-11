@@ -25,12 +25,12 @@ import {
 	buildContentRatingPolicyFilter,
 	buildQFilter,
 	type ContentRatingPolicyFilter,
-} from "@/repositories/catalog/metadata/metadata-filters.utils";
+} from "@/repositories/catalog/metadata-filters.utils";
 import { unique } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { parseDateRangeBound } from "@/utils/time/time.utils";
 import { coerceBoolean } from "@/utils/types/type.utils";
-import { watchedHistory } from "./shared.schema";
+import { watchedHistory } from "./watched-history-access.utils";
 
 /** Every media file of a title, used to keep catalog filters independent of the joined page row. */
 function filesMatching(condition: SQL): SQL {

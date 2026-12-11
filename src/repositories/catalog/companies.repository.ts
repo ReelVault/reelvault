@@ -7,8 +7,8 @@ import { filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.p
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
-import { type MetadataNewContentFields, withNewContentFields } from "@/repositories/catalog/metadata/new-content.mapper";
 import { defineNamedEntityRepository } from "./named-entity-repository.factory";
+import { type MetadataNewContentFields, withNewContentFields } from "./new-content.mapper";
 
 const companies = defineTableAccess("companies", { primaryKeyColumn: "id" });
 const companyProviders = defineTableAccess("companyProviders", { primaryKeyColumn: "companyId" });

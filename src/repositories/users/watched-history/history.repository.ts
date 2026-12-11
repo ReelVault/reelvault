@@ -6,7 +6,7 @@ import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.ty
 import { pruneBefore } from "@/integrations/drizzle-orm/query/table-access/prune.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { utcDayBounds } from "@/utils/time/time.utils";
-import { watchedHistory } from "./shared.schema";
+import { watchedHistory } from "./watched-history-access.utils";
 
 /** Total history rows, as a bounded SQL count for the pre-major report. */
 export async function countAll(): Promise<number> {

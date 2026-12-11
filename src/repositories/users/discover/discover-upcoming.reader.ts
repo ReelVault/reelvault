@@ -2,7 +2,7 @@ import { type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { DAY } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata/metadata-filters.utils";
+import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { formatDateOnly } from "@/utils/time/time.utils";
 import {

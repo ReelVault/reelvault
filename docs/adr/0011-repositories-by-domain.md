@@ -38,5 +38,5 @@ The same pattern repeats elsewhere (`utils/` has 93 entries, `integrations/drizz
 - A reader finds a repository by the feature they are working on: `services/catalog` → `repositories/catalog`.
 - Moving a domain is a folder move plus an import codemod (708 import lines across 394 files at the time of the move), with no behavior change.
 - The domain list is a deliberate contract: adding one is an ADR-and-guard change, not an accidental folder.
-- Cross-domain deep imports are still possible. The next level (a per-domain barrel and a guard against deep imports from outside the domain) is applied incrementally to the largest domains (`catalog`, `media`, `workers`, `users`), not to every domain at once.
-- `shared.*` catch-all files remain in some domains; renaming them to the concept they hold is part of the follow-up cleanup, not of this decision.
+- A pure helper is private to its domain. `*.utils.ts`, `*.types.ts`, `*.mapper.ts`, `*.sql.ts`, `*.schema.ts` and `*.constants.ts` may not be imported from another domain (`bun run lint guard` enforces it); the file moves to the owning domain's root when it is genuinely public, or to `repositories/shared/` when two domains need it and it knows no domain. Repositories, readers and writers are the cross-domain API.
+- No `shared.*` catch-all file remains: each was renamed to the concept it holds (`libraries.types.ts`, `worker-jobs.utils.ts`, `metadata-tables.utils.ts`, …).

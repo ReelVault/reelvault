@@ -3,11 +3,11 @@ import { asc, desc, eq, type SQL, type SQLWrapper } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { keysetExpressionRowValueWhere, type SortValueCursor } from "@/integrations/drizzle-orm/query/keyset/keyset-cursor.utils";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
+import { metadataQueryMap } from "@/repositories/catalog/metadata-filters.utils";
 import { seededRandom } from "../../../../tests/helpers/random.helper";
 import { insertMetadata } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import type { MetadataPage } from "./keyset-page.utils";
-import { metadataQueryMap } from "./metadata-filters.utils";
 import { findPage } from "./queries.reader";
 
 const db = useTestDatabase();

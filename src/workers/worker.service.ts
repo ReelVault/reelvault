@@ -5,8 +5,8 @@ import type {
 	WorkerJob as WorkerItemContract,
 	WorkerQueueStats,
 } from "@reelvault/sdk/common";
-import type { ActiveWorkerItem, WorkerItem } from "@/repositories/workers/worker-jobs/shared.types";
-import type { WorkerOperationRecord, WorkerOperationStatus } from "@/repositories/workers/worker-operation/shared.types";
+import type { ActiveWorkerItem, WorkerItem } from "@/repositories/workers/worker-jobs.types";
+import type { WorkerOperationRecord, WorkerOperationStatus } from "@/repositories/workers/worker-operation.types";
 import { serverRescueService } from "@/system/server-rescue.service";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { safeParseJson } from "@/utils/text/json.utils";

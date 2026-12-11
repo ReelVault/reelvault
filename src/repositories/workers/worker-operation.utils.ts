@@ -3,7 +3,7 @@ import type { SQLiteUpdateSetSource } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import type { WorkerOperationStatus } from "./shared.types";
+import type { WorkerOperationStatus } from "./worker-operation.types";
 
 export const operations = schema.workerOperations;
 export const jobs = schema.workerJobs;

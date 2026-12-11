@@ -1,5 +1,6 @@
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import type { TerminalRowsPurgeOptions } from "@/repositories/workers/worker-jobs/shared.types";
+import type { TerminalRowsPurgeOptions } from "@/repositories/workers/worker-jobs.types";
+import type { CreateWorkerOperationInput } from "@/repositories/workers/worker-operation.types";
 import { createOperation, markResumed, removeOperation, requestCancel } from "./lifecycle.writer";
 import {
 	incrementTotalItems,
@@ -25,7 +26,6 @@ import {
 import { cleanupExpiredOperations, countTerminalOperations, finalizeTerminalOperations, purgeTerminalOperations } from "./retention.writer";
 import type { ScanProgress } from "./scan-progress.types";
 import { writeScanProgress } from "./scan-progress.writer";
-import type { CreateWorkerOperationInput } from "./shared.types";
 
 import { completeStreamSlot, markStreamAttached, releaseStreamSlot } from "./streams.writer";
 

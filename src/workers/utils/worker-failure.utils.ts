@@ -1,4 +1,4 @@
-import type { WorkerFailureDetails, WorkerItem } from "@/repositories/workers/worker-jobs/shared.types";
+import type { WorkerFailureDetails, WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isRecord } from "@/utils/types/type.utils";
 

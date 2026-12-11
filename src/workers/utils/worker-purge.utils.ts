@@ -1,5 +1,5 @@
 import { daysAgo } from "@/config/server/server.constants";
-import type { TerminalJobStatus } from "@/repositories/workers/worker-jobs/shared.types";
+import type { TerminalJobStatus } from "@/repositories/workers/worker-jobs.types";
 
 export interface TerminalPurgeOptions {
 	status?: TerminalJobStatus | undefined;

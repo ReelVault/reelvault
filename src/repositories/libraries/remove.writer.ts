@@ -10,8 +10,8 @@ import { refreshMediaSummaries } from "@/repositories/catalog/metadata/media-sum
 import { imageRepository } from "@/repositories/images/images.repository";
 import { hasCatalogMediaStats, rebuildCatalogFromLibraries } from "@/repositories/media/media-stats.repository";
 import { DomainError } from "@/utils/errors/domain.errors";
-import type { LibraryStatsCaches } from "./shared.types";
-import { clearStatsCaches } from "./shared.utils";
+import type { LibraryStatsCaches } from "./libraries.types";
+import { clearStatsCaches } from "./libraries-tables.utils";
 
 type DeleteOperation = typeof schema.libraryDeleteOperations.$inferSelect;
 

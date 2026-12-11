@@ -6,10 +6,10 @@ import { parseStandardQuery } from "@/integrations/drizzle-orm/query/parsing/que
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
 import { hasEntry } from "@/utils/array/array.utils";
 import type { LocalCreateLibrary, LocalLibraryWithRelations, LocalUpdateLibrary } from "@/utils/media/library.types";
+import type { LibraryStatsCaches } from "./libraries.types";
+import { clearStatsCaches, libraries } from "./libraries-tables.utils";
 import { replacePaths } from "./paths.writer";
 import { findById } from "./reads.reader";
-import type { LibraryStatsCaches } from "./shared.types";
-import { clearStatsCaches, libraries } from "./shared.utils";
 
 export interface LibraryCreateParams<F extends string> {
 	values: LocalCreateLibrary;

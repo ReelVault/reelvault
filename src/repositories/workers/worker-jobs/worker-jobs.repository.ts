@@ -1,3 +1,4 @@
+import type { WorkerItemStats } from "@/repositories/workers/worker-jobs.types";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import {
 	cancelAllPending,
@@ -32,9 +33,8 @@ import {
 	listItems,
 } from "./intake.repository";
 import { countTerminalJobs, getOldestPendingCreatedAt, getStats, purgeTerminalJobs, trim, trimMany } from "./maintenance.writer";
-import type { WorkerItemStats } from "./shared.types";
 
-export type { ActiveWorkerItem, WorkerItem, WorkerItemSummary } from "./shared.types";
+export type { ActiveWorkerItem, WorkerItem, WorkerItemSummary } from "@/repositories/workers/worker-jobs.types";
 
 /**
  * Facade over the worker job queue. The behavior lives in `worker-jobs/`, grouped

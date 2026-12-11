@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { useTimeZone } from "../../../../tests/helpers/time-zone.helper";
+import { useTimeZone } from "../../../tests/helpers/time-zone.helper";
 import { recentDayKeys } from "./analytics.utils";
 
 // Europe/Berlin moves its clock forward on 2026-03-29 (02:00 to 03:00).

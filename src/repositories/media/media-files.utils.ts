@@ -18,7 +18,7 @@ import {
 	parseJsonRelationArray,
 	parseJsonRelationObject,
 } from "@/integrations/drizzle-orm/utils/relation-json.utils";
-import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata/metadata-filters.utils";
+import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
 import { groupBy, toMap } from "@/utils/array/array.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { createLogger } from "@/utils/logging/logger.utils";

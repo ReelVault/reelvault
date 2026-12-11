@@ -13,10 +13,6 @@ import { definePagedFind } from "@/integrations/drizzle-orm/query/table-access/r
 import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
 import { findCleanupDataForMediaFileIds } from "@/integrations/drizzle-orm/utils/media-cleanup.reader";
 import { buildRelationProjection } from "@/integrations/drizzle-orm/utils/media-file-projection.builder";
-import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read.utils";
-import { unique } from "@/utils/array/array.utils";
-import { normalizePath } from "@/utils/filesystem/path.utils";
-
 import {
 	AUDIT_ROW_PAGE_SIZE,
 	assembleRelations,
@@ -41,7 +37,10 @@ import {
 	type StreamCountRow,
 	subtitleColumns,
 	videoStreamColumns,
-} from "./shared.utils";
+} from "@/repositories/media/media-files.utils";
+import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read.utils";
+import { unique } from "@/utils/array/array.utils";
+import { normalizePath } from "@/utils/filesystem/path.utils";
 
 export const findPage = definePagedFind({
 	access: mediaFiles,

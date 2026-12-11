@@ -7,7 +7,7 @@ import { applyFields, includesField } from "@/integrations/drizzle-orm/query/par
 import { buildMediaFileProjection } from "@/integrations/drizzle-orm/utils/media-file-projection.builder";
 import { groupBy } from "@/utils/array/array.utils";
 import type { LocalLibraryWithRelations } from "@/utils/media/library.types";
-import type { EnrichedLibraryPath, LibraryRelations, LibraryStats, LibraryStatsCaches } from "./shared.types";
+import type { EnrichedLibraryPath, LibraryRelations, LibraryStats, LibraryStatsCaches } from "./libraries.types";
 import { enrichPathsWithStats, loadLibraryStats } from "./stats.reader";
 
 export async function loadRelations<F extends string>(

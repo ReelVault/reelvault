@@ -36,7 +36,7 @@ import {
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { titleSortKeySql } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
-import { resolutionBucketExpression } from "@/repositories/media/media-files/filters.utils";
+import { resolutionBucketExpression } from "@/repositories/media/filters.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { ftsMatchQuery } from "@/utils/media/media-match/fts-query.utils";
 import { REVIEW_MATCH_SCORE } from "@/utils/media/media-match/score.matcher";

@@ -1,6 +1,6 @@
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { updateOperation } from "@/repositories/workers/worker-operation.utils";
 import type { ScanProgress } from "./scan-progress.types";
-import { updateOperation } from "./shared.utils";
 
 /** Replaces the scan phase and counters in one statement; callers batch their updates per chunk. */
 export async function writeScanProgress(operationId: string, progress: ScanProgress, tx?: DatabaseTransaction): Promise<void> {

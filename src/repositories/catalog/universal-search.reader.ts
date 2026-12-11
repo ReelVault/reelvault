@@ -5,9 +5,9 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { createPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
-import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata/metadata-filters.utils";
 import { ftsMatchQuery } from "@/utils/media/media-match/fts-query.utils";
 import { normalizeSearchText, titlePrefixPatterns } from "@/utils/media/media-match/search-relevance.utils";
+import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "./metadata-filters.utils";
 
 /**
  * FTS5 virtual tables are trigger-maintained in a raw migration, so drizzle-kit

@@ -434,6 +434,45 @@ function checkRepositoryLayout(): Finding[] {
 	return findings;
 }
 
+/**
+ * File roles that are private to their repository domain. A repository, reader
+ * or writer is a cross-domain API; a pure helper (utils, types, mapper, SQL,
+ * schema, constants) is not. Two domains needing the same helper move it to
+ * `repositories/shared/` or lift it to the owning domain's root.
+ */
+const PRIVATE_REPOSITORY_ROLE = /\.(?:utils|types|mapper|sql|schema|constants)$/;
+
+/** The domain a source file belongs to: its service or repository domain, else its top-level folder. */
+function repositoryOwner(file: string): string {
+	const parts = file.split("/");
+	if (parts[1] === "repositories" || parts[1] === "services") return parts[2] ?? "";
+	return parts[1] ?? "";
+}
+
+/** Cross-domain imports of private repository helpers. */
+function checkRepositoryBoundaries(file: string, content: string): Finding[] {
+	if (!file.startsWith("src/")) return [];
+
+	const findings: Finding[] = [];
+	const pattern = /from "@\/repositories\/([^"]+)"/g;
+	let match: RegExpExecArray | null = pattern.exec(content);
+	while (match !== null) {
+		const spec = match[1] ?? "";
+		const [domain = "", ...rest] = spec.split("/");
+		const target = rest.at(-1) ?? "";
+		const crossesDomain = domain !== "shared" && repositoryOwner(file) !== domain;
+		if (crossesDomain && rest.length > 1 && PRIVATE_REPOSITORY_ROLE.test(target)) {
+			findings.push({
+				file: `${file} -> @/repositories/${spec}`,
+				problem: "cross-domain import of a private repository helper; move it to the domain root or repositories/shared",
+			});
+		}
+		match = pattern.exec(content);
+	}
+
+	return findings;
+}
+
 /** Removes the comments from a JSONC document so a commented-out flag cannot satisfy a check. */
 function stripJsonComments(text: string): string {
 	return text.replaceAll(/^[ \t]*\/\*[\s\S]*?\*\//gm, "").replaceAll(/^[ \t]*\/\/.*$/gm, "");
@@ -656,6 +695,7 @@ async function main(): Promise<void> {
 		if (file === GUARD_SCRIPT_PATH) continue;
 		const content = await readFile(file, "utf8");
 		findings.push(...scanFileForSuppressions(file, content));
+		findings.push(...checkRepositoryBoundaries(file, content));
 		if (!mayReadHost(file)) findings.push(...scanFileForHostResources(file, content));
 	}
 	findings.push(...checkIgnoreLists(), ...checkTsconfig(), ...checkBiomePlugins(), ...checkRuleSeverities(), ...checkRepositoryLayout());

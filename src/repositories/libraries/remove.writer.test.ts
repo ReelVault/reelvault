@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { createLibraryStatsCaches } from "@/repositories/libraries/shared.utils";
 import { rebuildMediaStats, resetCatalogMediaStatsCache } from "@/repositories/media/media-stats.repository";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { createLibraryStatsCaches } from "./libraries-tables.utils";
 import { deleteWithDependents } from "./remove.writer";
 
 const db = useTestDatabase();

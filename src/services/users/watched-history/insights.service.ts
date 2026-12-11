@@ -1,7 +1,7 @@
 import type { GenreDistribution, InsightsRange, ProfileInsights, TopWatchedMedia, WrappedInsights } from "@reelvault/sdk/common";
 import { DAY } from "@/config/server/server.constants";
-import type { ContentRatingPolicyFilter } from "@/repositories/catalog/metadata/metadata-filters.utils";
-import { buildHourlyHeatmap, recentDayKeys } from "@/repositories/users/watched-history/analytics.utils";
+import type { ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
+import { buildHourlyHeatmap, recentDayKeys } from "@/repositories/users/analytics.utils";
 import type { InsightAggregate } from "@/repositories/users/watched-history/insights.reader";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { profileInsightsCache, wrappedInsightsCache } from "@/services/users/cache-invalidation.cache";

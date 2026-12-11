@@ -4,6 +4,8 @@ import { MINUTE } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
+import type { ClaimNextInput, WorkerFailureDetails, WorkerItem } from "@/repositories/workers/worker-jobs.types";
+import { applyOperationCounts, items, operations, RELEASE_CLAIM, toOperationCounts } from "@/repositories/workers/worker-jobs.utils";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { type WorkerExecutionRecord, workerSchedulesRepository } from "@/repositories/workers/worker-schedules.repository";
 import { errorMessage } from "@/utils/errors/domain.errors";
@@ -11,8 +13,6 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { isNotNullish } from "@/utils/types/type.utils";
 import { cancelPendingIds, cascadeCancel, terminalizeRunning } from "./cancellation.writer";
 import { loadParentStatuses } from "./intake.repository";
-import type { ClaimNextInput, WorkerFailureDetails, WorkerItem } from "./shared.types";
-import { applyOperationCounts, items, operations, RELEASE_CLAIM, toOperationCounts } from "./shared.utils";
 
 /**
  * Claims every runnable job for one worker in a single transaction, up to

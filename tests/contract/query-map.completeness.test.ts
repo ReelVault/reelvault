@@ -27,9 +27,9 @@ import { collectionQueryMap } from "@/repositories/catalog/collections/collectio
 import { companyQueryMap } from "@/repositories/catalog/companies.repository";
 import { genreQueryMap } from "@/repositories/catalog/genres.repository";
 import { keywordQueryMap } from "@/repositories/catalog/keywords.repository";
-import { metadataQueryMap } from "@/repositories/catalog/metadata/metadata-filters.utils";
+import { metadataQueryMap } from "@/repositories/catalog/metadata-filters.utils";
 import { downloadJobQueryMap } from "@/repositories/downloads/downloads.repository";
-import { mediaFileQueryMap } from "@/repositories/media/media-files/shared.utils";
+import { mediaFileQueryMap } from "@/repositories/media/media-files.utils";
 import { adminUsersQueryMap } from "@/repositories/users/users.repository";
 import { watchedHistoryQueryMap } from "@/repositories/users/watched-history/listing.reader";
 import { watchlistQueryMap } from "@/repositories/users/watchlist.repository";

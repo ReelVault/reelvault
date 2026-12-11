@@ -11,9 +11,9 @@ import { findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-acc
 import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
 import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read.utils";
 import type { LocalLibraryFilters, LocalLibraryType, LocalLibraryWithRelations } from "@/utils/media/library.types";
+import type { LibraryStatsCaches } from "./libraries.types";
+import { libraries } from "./libraries-tables.utils";
 import { loadRelations, toLibraryWithRelations } from "./relations.utils";
-import type { LibraryStatsCaches } from "./shared.types";
-import { libraries } from "./shared.utils";
 
 const libraryQueryMap: QueryMap<LocalLibraryFilters, LibrarySorting> = {
 	filters: {

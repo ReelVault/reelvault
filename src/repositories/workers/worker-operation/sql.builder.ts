@@ -1,6 +1,6 @@
 import { type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
-import { operations } from "./shared.utils";
+import { operations } from "@/repositories/workers/worker-operation.utils";
 
 /**
  * Item-ratio progress percent, frozen while `running` holds a live slot (the

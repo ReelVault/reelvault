@@ -1,5 +1,5 @@
 import { systemSettingsStore } from "@/config/system-settings.store";
-import type { WorkerFailureDetails } from "@/repositories/workers/worker-jobs/shared.types";
+import type { WorkerFailureDetails } from "@/repositories/workers/worker-jobs.types";
 import { notificationsService } from "@/services/notifications/notifications.service";
 import { detachCatching } from "@/utils/async/promise.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";

@@ -2,7 +2,7 @@ import type { MetadataWithRelation } from "@reelvault/sdk";
 import type { DiscoverResponse } from "@reelvault/sdk/common";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
-import { withNewContentFields } from "@/repositories/catalog/metadata/new-content.mapper";
+import { withNewContentFields } from "@/repositories/catalog/new-content.mapper";
 import { discoverRepository } from "@/repositories/users/discover/discover.repository";
 import { findDislikedMetadataIds, findMetadataTitles } from "@/repositories/users/discover/discover-recommendations.reader";
 import { scoreTrending, TRENDING_CANDIDATE_LIMIT, TRENDING_DAYS } from "@/services/users/recommendation-trending.service";

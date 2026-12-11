@@ -5,16 +5,16 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { combineFilters } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { buildWhereConditions } from "@/integrations/drizzle-orm/query/parsing/query.parser";
-import { resolutionBucketExpression } from "@/repositories/media/media-files/filters.utils";
-import { createLoopYielder } from "@/utils/async/event-loop.utils";
-import { coerceBoolean } from "@/utils/types/type.utils";
 import {
 	buildContentRatingPolicyFilter,
 	buildUserRatingFilter,
 	buildWatchedStatusFilter,
 	type MetadataRepositoryFilters,
 	metadataQueryMap,
-} from "./metadata-filters.utils";
+} from "@/repositories/catalog/metadata-filters.utils";
+import { resolutionBucketExpression } from "@/repositories/media/filters.utils";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
+import { coerceBoolean } from "@/utils/types/type.utils";
 import { applyGenreMode } from "./queries.reader";
 import { metadataReleaseYear } from "./release-year.utils";
 

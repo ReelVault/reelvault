@@ -1,5 +1,5 @@
 import type { AddWorkerItemOptions, WorkerDefinition } from "@reelvault/sdk/common";
-import type { ActiveWorkerItem, WorkerItem } from "@/repositories/workers/worker-jobs/shared.types";
+import type { ActiveWorkerItem, WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { DomainError } from "@/utils/errors/domain.errors";
 
 export interface WorkerRuntimeRegistry {

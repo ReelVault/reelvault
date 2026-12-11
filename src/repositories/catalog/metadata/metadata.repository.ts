@@ -10,6 +10,19 @@ import {
 import { readMetadataFacets } from "./facets.reader";
 import { findByTitleAndType } from "./lookup.reader";
 import { findSimilarSource } from "./metadata-recommendations.reader";
+import {
+	findMetadataProvider,
+	metadataCast,
+	metadataCollections,
+	metadataCompanies,
+	metadataCrew,
+	metadataGenres,
+	metadataImages,
+	metadataKeywords,
+	metadataProviders,
+	metadataRatings,
+	metadataTable,
+} from "./metadata-tables.utils";
 import { findPluginMetadataPage, findPluginProviderLinks } from "./plugin-list.reader";
 import {
 	findById,
@@ -32,19 +45,6 @@ import {
 	getLockedFields,
 	getMoreLikeThis,
 } from "./queries.reader";
-import {
-	findMetadataProvider,
-	metadataCast,
-	metadataCollections,
-	metadataCompanies,
-	metadataCrew,
-	metadataGenres,
-	metadataImages,
-	metadataKeywords,
-	metadataProviders,
-	metadataRatings,
-	metadataTable,
-} from "./shared.utils";
 import {
 	createAndRead,
 	findOrCreateByIdentity,
@@ -124,4 +124,4 @@ const overrides = {
 
 export const metadataRepository = defineRepository(metadataTable, overrides);
 
-export type { MetadataRootRow } from "./shared.utils";
+export type { MetadataRootRow } from "./metadata-tables.utils";

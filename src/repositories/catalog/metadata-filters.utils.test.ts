@@ -10,8 +10,8 @@ import {
 	insertPlaybackProgress,
 	insertProfiles,
 	insertUsers,
-} from "../../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+} from "../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import {
 	buildContentRatingPolicyFilter,
 	type ContentRatingPolicyFilter,

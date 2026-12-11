@@ -1,10 +1,6 @@
 import type { FFProbeResult, FFProbeStream, FfprobeAudioStream, SubtitleStream, VideoStream } from "@/integrations/ffprobe/ffprobe.types";
 import { selectDefaultOrFirstStream } from "@/modules/streaming/utils/stream-selection.utils";
-import type {
-	MediaFileSubtitleWrite,
-	MediaFileVideoStreamWrite,
-	TechnicalMediaFileData,
-} from "@/repositories/media/media-files/shared.utils";
+import type { MediaFileSubtitleWrite, MediaFileVideoStreamWrite, TechnicalMediaFileData } from "@/repositories/media/media-files.utils";
 import { escapeRegex } from "@/utils/http/http.utils";
 import {
 	EDITION_TAGS,

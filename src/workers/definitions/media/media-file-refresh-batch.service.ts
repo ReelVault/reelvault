@@ -1,4 +1,4 @@
-import type { WorkerItem } from "@/repositories/workers/worker-jobs/shared.types";
+import type { WorkerItem } from "@/repositories/workers/worker-jobs.types";
 import { chunk } from "@/utils/array/array.utils";
 import type { TaskSchedulingOptions } from "@/utils/safe-execute/task-context.types";
 import { metadataRefreshWorker } from "@/workers/definitions/metadata/metadata-refresh.worker";

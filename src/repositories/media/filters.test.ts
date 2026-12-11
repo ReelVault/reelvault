@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { MediaFileFilters, MediaFileSorting } from "@reelvault/sdk/common";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { findPage } from "./queries.reader";
+import { findPage } from "@/repositories/media/media-files/queries.reader";
+import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 
 const db = useTestDatabase();
 

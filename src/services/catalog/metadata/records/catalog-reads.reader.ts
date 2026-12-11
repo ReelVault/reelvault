@@ -14,13 +14,13 @@ import { METADATA_FACET_NAMES, type MetadataFacetName } from "@/repositories/cat
 import type { MetadataGroupBy } from "@/repositories/catalog/metadata/grouping.reader";
 import type { MetadataPage } from "@/repositories/catalog/metadata/keyset-page.utils";
 import { type MetadataRootRow, metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { searchGlobal as searchGlobalIndex } from "@/repositories/catalog/metadata/metadata-search.reader";
 import type {
 	MetadataRepositoryFilters,
 	ProfileScopedBooleanFilter,
 	ProfileScopedDateFilter,
 	ProfileScopedStatusFilter,
-} from "@/repositories/catalog/metadata/metadata-filters.utils";
-import { searchGlobal as searchGlobalIndex } from "@/repositories/catalog/metadata/metadata-search.reader";
+} from "@/repositories/catalog/metadata-filters.utils";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { contentRatingPolicyForProfile, filterTitlesForProfile } from "@/services/users/content-rating.service";
 import { allowedMetadataIdsForProfile } from "@/services/users/profile-rating.service";

@@ -20,9 +20,9 @@ import {
 import { createPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { resolveSortOrder } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { titleSortKey } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
+import { metadataQueryMap } from "@/repositories/catalog/metadata-filters.utils";
 import type { CatalogGroup } from "./grouping.reader";
-import { metadataQueryMap } from "./metadata-filters.utils";
-import type { metadataColumns } from "./shared.utils";
+import type { metadataColumns } from "./metadata-tables.utils";
 
 /** A page of metadata rows, keyset or offset, with the optional grouping the catalog list adds. */
 export type MetadataPage<T> = PaginatedResponse<T> & { groups?: CatalogGroup[] };

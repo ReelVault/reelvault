@@ -1,6 +1,6 @@
 import { and, eq, ne, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { operations, updateOperation } from "./shared.utils";
+import { operations, updateOperation } from "@/repositories/workers/worker-operation.utils";
 
 /**
  * Keeps a streaming-session operation alive while its ffmpeg process runs,

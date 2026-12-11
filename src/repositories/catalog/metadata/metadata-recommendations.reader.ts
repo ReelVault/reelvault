@@ -5,12 +5,12 @@ import { type SystemResourcesService, systemResourcesService } from "@/config/sy
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
+import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-filters.utils";
 import { findCrewRoleWeights } from "@/repositories/users/discover/recommendation-census.reader";
 import { pluckValidIds, toMap } from "@/utils/array/array.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { isNotNullish } from "@/utils/types/type.utils";
-import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "./metadata-filters.utils";
 
 /**
  * The "more like this" scoring pass depends only on the source title's traits,
