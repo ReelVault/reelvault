@@ -71,7 +71,7 @@ afterEach(() => {
 test("streams a CSV attachment with private, non-cacheable headers", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 
-	const response = await app.handle(new Request("http://localhost/me/history/export", { headers: AUTH_HEADERS }));
+	const response = await app.handle(new Request("http://localhost/me/watched-history/export", { headers: AUTH_HEADERS }));
 	const body = await response.text();
 
 	expect(response.status).toBe(200);
@@ -85,7 +85,7 @@ test("streams a CSV attachment with private, non-cacheable headers", async () =>
 test("streams a JSON attachment for format=json", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 
-	const response = await app.handle(new Request("http://localhost/me/history/export?format=json", { headers: AUTH_HEADERS }));
+	const response = await app.handle(new Request("http://localhost/me/watched-history/export?format=json", { headers: AUTH_HEADERS }));
 	const body = await response.text();
 
 	expect(response.status).toBe(200);
@@ -122,7 +122,9 @@ test("includes a viewing later on a date-only export bound", async () => {
 			isFullWatch: true,
 		});
 
-	const response = await app.handle(new Request("http://localhost/me/history/export?format=json&to=2025-03-05", { headers: AUTH_HEADERS }));
+	const response = await app.handle(
+		new Request("http://localhost/me/watched-history/export?format=json&to=2025-03-05", { headers: AUTH_HEADERS }),
+	);
 
 	expect(response.status).toBe(200);
 	expect(JSON.parse(await response.text())).toEqual([
@@ -144,7 +146,7 @@ test("includes a viewing later on a date-only export bound", async () => {
 test("refuses an invalid export date with a stable code", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 
-	const response = await app.handle(new Request("http://localhost/me/history/export?to=not-a-date", { headers: AUTH_HEADERS }));
+	const response = await app.handle(new Request("http://localhost/me/watched-history/export?to=not-a-date", { headers: AUTH_HEADERS }));
 
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "history.export.invalid_date" });
@@ -153,7 +155,7 @@ test("refuses an invalid export date with a stable code", async () => {
 test("refuses an unsupported format with a stable code", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 
-	const response = await app.handle(new Request("http://localhost/me/history/export?format=xml", { headers: AUTH_HEADERS }));
+	const response = await app.handle(new Request("http://localhost/me/watched-history/export?format=xml", { headers: AUTH_HEADERS }));
 
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "history.export.invalid_format" });
@@ -163,7 +165,7 @@ test("ignores profile and user overrides in the query string", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 
 	const response = await app.handle(
-		new Request("http://localhost/me/history/export?profileId=profile-2&userId=user-2", { headers: AUTH_HEADERS }),
+		new Request("http://localhost/me/watched-history/export?profileId=profile-2&userId=user-2", { headers: AUTH_HEADERS }),
 	);
 	const body = await response.text();
 

@@ -147,7 +147,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		},
 	)
 	.put(
-		"/continue-watching/pins/:metadataId",
+		"/continue-watching/:metadataId/pin",
 		async ({ params, profile }) => await playbackProgressService.setContinueWatchingPin(params.metadataId, true, requireProfileId(profile)),
 		{
 			rateLimit: routeLimit("continue-watching-pin", 60),
@@ -157,7 +157,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		},
 	)
 	.delete(
-		"/continue-watching/pins/:metadataId",
+		"/continue-watching/:metadataId/pin",
 		async ({ params, profile }) =>
 			await playbackProgressService.setContinueWatchingPin(params.metadataId, false, requireProfileId(profile)),
 		{
@@ -429,7 +429,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 
 	// --- WATCHED HISTORY ---
 	.get(
-		"/history/export",
+		"/watched-history/export",
 		async ({ query, profile, request }) => {
 			const exported = await historyExportService.createExport({
 				profileId: requireProfileId(profile),
@@ -474,18 +474,14 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
 		detail: { description: "Log a watched history entry for the active profile." },
 	})
+	.get("/insights", async ({ query, profile }) => await watchedHistoryService.getInsights(query.range, requireProfileId(profile)), {
+		query: t.Object({ range: InsightsRangeSchema }),
+		response: { ...ROUTE_ERRORS.AUTH, 200: ProfileInsightsSchema },
+		...cached({ maxAge: 30, private: true }),
+		detail: { description: "Aggregate profile viewing activity insights." },
+	})
 	.get(
-		"/watched-history/insights",
-		async ({ query, profile }) => await watchedHistoryService.getInsights(query.range, requireProfileId(profile)),
-		{
-			query: t.Object({ range: InsightsRangeSchema }),
-			response: { ...ROUTE_ERRORS.AUTH, 200: ProfileInsightsSchema },
-			...cached({ maxAge: 30, private: true }),
-			detail: { description: "Aggregate profile viewing activity insights." },
-		},
-	)
-	.get(
-		"/watched-history/wrapped",
+		"/wrapped",
 		async ({ query, profile }) => {
 			const targetYear = query.year ?? new Date().getFullYear();
 
