@@ -13,6 +13,7 @@
 - **Notifications and push devices live under `/me`** — `GET /me/notifications` is the one paginated list (`read=false` for unread, `total` is the unread count), `POST /me/notifications/bulk-update` and `bulk-delete` act on several, and push devices are `/me/push-devices`. The array list, `/page` and `/unread-count` routes are gone.
 - **Downloads live under `/me/downloads`** — a download is prepared with `POST /me/downloads`, one is read with `GET /me/downloads/:jobId` (`404` when missing or not yours, instead of `200` with `null`), and the smart-download preview is `GET /me/downloads/plan?metadataId=`. The `downloadUrl` of a finished job points at the new file route.
 - **The calendar and the popular list are their own resources** — `GET /calendar` replaces `GET /discover/upcoming`, and `GET /discover/popular` replaces `GET /discover/top10`.
+- **Library routes are regular** — `POST /libraries/bulk-scan` scans every library, `DELETE /libraries/:libraryId/scan` cancels a library's scans, `PUT /libraries/:libraryId/image` replaces its image, and the ignored sidecar assets are `GET /libraries/:libraryId/sidecar-assets`. Uploading an avatar is `PUT /me/profiles/:id/avatar`, and both uploads keep their upload size limit.
 - **Every operation in the OpenAPI document has an `operationId`** — routes that are not named explicitly get the lower-case method followed by the path (`postV1MeDownloadsByJobIdCancel`), and a test fails when an operation has no unique id, description, tag or success response.
 
 # v1.6.1

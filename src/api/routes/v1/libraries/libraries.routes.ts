@@ -123,16 +123,18 @@ export const librariesRoutes = new Elysia({
 			},
 		},
 	)
-	.post("/scan", async ({ status, user, request }) => status(202, await librariesService.scanAll(actorContext({ user, request }))), {
+	.post("/bulk-scan", async ({ status, user, request }) => status(202, await librariesService.scanAll(actorContext({ user, request }))), {
 		adminOnly: true,
 		rateLimit: routeLimit("library-scan-all", 10),
 		response: { ...ROUTE_ERRORS.ADMIN, 202: LibraryScanAllResponseSchema },
 		detail: {
+			operationId: "bulkScanLibraries",
+			summary: "Scan every library",
 			description: "Queue a scan of every library. The scans run one after another, in library order.",
 		},
 	})
-	.post(
-		"/:libraryId/scan/cancel",
+	.delete(
+		"/:libraryId/scan",
 		async ({ params, user, request }) => await librariesService.cancelScans(params.libraryId, actorContext({ user, request })),
 		{
 			adminOnly: true,
@@ -145,7 +147,7 @@ export const librariesRoutes = new Elysia({
 			},
 		},
 	)
-	.get("/:libraryId/metadata-sidecars/assets", async ({ params }) => await sidecarAssetsService.getIgnoredAssets(params.libraryId), {
+	.get("/:libraryId/sidecar-assets", async ({ params }) => await sidecarAssetsService.getIgnoredAssets(params.libraryId), {
 		// Full recursive directory walk over every library root — admin tooling.
 		adminOnly: true,
 		rateLimit: routeLimit("library-sidecar-assets", 10),
@@ -185,7 +187,7 @@ export const librariesRoutes = new Elysia({
 			},
 		},
 	)
-	.post(
+	.put(
 		"/:libraryId/image",
 		async ({ params, body, user, request }) =>
 			await librariesService.uploadImage(params.libraryId, body.file, actorContext({ user, request })),

@@ -25,8 +25,8 @@ export const REQUEST_BODY_LIMIT_POLICIES: readonly RequestBodyLimitPolicy[] = [
 	{ method: "POST", path: /^\/v1\/admin\/plugins\/install-upload\/?$/, limitBytes: MAX_REQUEST_BODY_BYTES },
 	{ method: "POST", path: /^\/v1\/subtitles\/upload\/?$/, limitBytes: SUBTITLE_UPLOAD_MAX_SIZE },
 	{ method: "POST", path: /^\/v1\/metadata\/[^/]+\/images\/upload\/?$/, limitBytes: MAX_REQUEST_BODY_BYTES },
-	{ method: "POST", path: /^\/v1\/libraries\/[^/]+\/image\/?$/, limitBytes: MAX_REQUEST_BODY_BYTES },
-	{ method: "POST", path: /^\/v1\/profiles\/[^/]+\/avatar\/?$/, limitBytes: PROFILE_AVATAR_UPLOAD_MAX_SIZE },
+	{ method: "PUT", path: /^\/v1\/libraries\/[^/]+\/image\/?$/, limitBytes: MAX_REQUEST_BODY_BYTES },
+	{ method: "PUT", path: /^\/v1\/me\/profiles\/[^/]+\/avatar\/?$/, limitBytes: PROFILE_AVATAR_UPLOAD_MAX_SIZE },
 ];
 
 /** The body cap for a request: its exact upload policy, or the ordinary-route default. */

@@ -111,6 +111,12 @@ test("the path policy uses exact routes, not substrings", () => {
 	expect(requestBodyLimitFor("POST", "/v1/admin/plugins/validate/extra")).toBe(DEFAULT_BODY_LIMIT_BYTES);
 });
 
+test("an avatar or library image upload gets the upload limit under its PUT route", () => {
+	expect(requestBodyLimitFor("PUT", "/v1/me/profiles/p1/avatar")).toBe(2 * 1024 * 1024);
+	expect(requestBodyLimitFor("PUT", "/v1/libraries/lib-1/image")).toBe(UPLOAD_BODY_LIMIT_BYTES);
+	expect(requestBodyLimitFor("POST", "/v1/me/profiles/p1/avatar")).toBe(DEFAULT_BODY_LIMIT_BYTES);
+});
+
 test("a chunked body is refused on an ordinary route before the handler runs and left to the backstop on an upload route", async () => {
 	const harness = createHarness();
 	const chunked = (path: string) =>

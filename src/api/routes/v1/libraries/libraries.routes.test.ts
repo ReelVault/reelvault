@@ -107,7 +107,7 @@ test("POST /libraries refuses scan timeouts outside zero to 1440 minutes", async
 	expect((await postLibrary(root, { name: "Negative", scanTimeoutMinutes: -1 })).status).toBe(400);
 });
 
-test("POST /libraries/:id/image returns the stored image id and DELETE removes it", async () => {
+test("PUT /libraries/:id/image returns the stored image id and DELETE removes it", async () => {
 	const root = mkdtempSync(join(tmpdir(), "rv-library-image-"));
 	tempDirs.push(root);
 	stubs.push(
@@ -137,7 +137,7 @@ test("POST /libraries/:id/image returns the stored image id and DELETE removes i
 	form.set("file", new File([onePixelPng], "library.png", { type: "image/png" }));
 	const uploaded = await app.handle(
 		new Request(`http://localhost/libraries/${id}/image`, {
-			method: "POST",
+			method: "PUT",
 			headers: { authorization: "Bearer test" },
 			body: form,
 		}),
