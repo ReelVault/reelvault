@@ -1,4 +1,4 @@
-import { cleanupOrphanSubtitleCaches } from "@/modules/subtitles/subtitle-cache-cleanup.service";
+import { cleanupOrphanSubtitleCaches } from "@/modules/subtitles/files/subtitle-cache-cleanup.service";
 import { defineMaintenanceWorker } from "@/workers/utils/maintenance-worker.utils";
 
 export const cleanupOrphanSubtitlesWorker = defineMaintenanceWorker({

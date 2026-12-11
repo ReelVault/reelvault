@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
-import { subtitleVttPathFor } from "@/modules/subtitles/subtitle-storage.utils";
+import { subtitleVttPathFor } from "@/modules/subtitles/files/subtitle-storage.utils";
 import { type MediaCleanupPlan, runMediaCleanupChunked } from "./media-cleanup.cleaner";
 
 const prefix = `cleanup-test-${process.pid}`;

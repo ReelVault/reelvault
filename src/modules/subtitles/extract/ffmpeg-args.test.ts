@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { isBitmapSubtitleFormat } from "@/modules/subtitles/subtitle-formats.utils";
+import { isBitmapSubtitleFormat } from "@/modules/subtitles/content/subtitle-formats.utils";
 import { buildWebVttBatchExtractionArgs, buildWebVttExtractionArgs } from "./ffmpeg-args.builder";
 
 describe("buildWebVttExtractionArgs", () => {

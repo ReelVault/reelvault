@@ -2,7 +2,7 @@ import type { PlaybackViewResponse } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import type { PublicMediaChapter } from "@/integrations/drizzle-orm/utils/media-chapter.mapper";
 import { decideSegments, type SegmentDecision, type SegmentModes } from "@/modules/streaming/decisions/segment-decision.resolver";
-import { type PublicSubtitle, toPublicSubtitle } from "@/modules/subtitles/subtitle.mapper";
+import { type PublicSubtitle, toPublicSubtitle } from "@/modules/subtitles/core/subtitle.mapper";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { mediaFileActions, type ResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
 import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";

@@ -18,7 +18,7 @@ const ALLOWANCES: Record<string, { count: number; reason: string }> = {
 	// Abort fallbacks and the `details` of an already-coded ffprobe DomainError.
 	"integrations/ffprobe/ffprobe.builder.ts": { count: 2, reason: "abort fallback and log-only details" },
 	// Log arguments: extraction returns null and the caller serves no subtitle.
-	"modules/subtitles/subtitle-extractor.service.ts": { count: 1, reason: "logger argument, not thrown" },
+	"modules/subtitles/extract/subtitle-extractor.service.ts": { count: 1, reason: "logger argument, not thrown" },
 	// Log arguments: ffmpeg stderr is attached to a diagnostic, never to a response.
 	"plugins/capabilities/plugin.ffmpeg.ts": { count: 2, reason: "logger arguments, not thrown" },
 	// An exotic fflate throw is rethrown by the worker, which posts a coded failure DTO.

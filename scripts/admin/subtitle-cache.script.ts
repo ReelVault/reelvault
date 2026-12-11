@@ -9,7 +9,7 @@
  */
 
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { cleanupOrphanSubtitleCaches } from "@/modules/subtitles/subtitle-cache-cleanup.service";
+import { cleanupOrphanSubtitleCaches } from "@/modules/subtitles/files/subtitle-cache-cleanup.service";
 import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
 
 const [command, ...options] = process.argv.slice(2);

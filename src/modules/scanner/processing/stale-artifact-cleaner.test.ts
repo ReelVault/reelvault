@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import type { PluginEventInput } from "@reelvault/sdk/plugin";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { subtitleVttPathFor } from "@/modules/subtitles/subtitle-storage.utils";
+import { subtitleVttPathFor } from "@/modules/subtitles/files/subtitle-storage.utils";
 import { createDirectory, removeTree } from "@/utils/filesystem/directory.utils";
 import { writeFile } from "@/utils/filesystem/file.utils";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";

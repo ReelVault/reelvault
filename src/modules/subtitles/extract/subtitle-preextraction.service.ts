@@ -1,8 +1,8 @@
+import { isBitmapSubtitleFormat } from "@/modules/subtitles/content/subtitle-formats.utils";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import type { SubtitleExtractionResult, SubtitleExtractionTrack } from "./subtitle-extractor.service";
-import { isBitmapSubtitleFormat } from "./subtitle-formats.utils";
 
 /** A scan can add tens of thousands of tracks; one pass extracts a small slice. */
 const CANDIDATE_LIMIT = 200;

@@ -1,6 +1,6 @@
 import { dirname, join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
-import { subtitleSidecarDirectory, subtitleVttLocations } from "@/modules/subtitles/subtitle-storage.utils";
+import { subtitleSidecarDirectory, subtitleVttLocations } from "@/modules/subtitles/files/subtitle-storage.utils";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { deleteDirectory, directoryExists } from "@/utils/filesystem/directory.utils";

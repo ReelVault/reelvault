@@ -5,6 +5,9 @@ import { serverConfig } from "@/config/server/server.config";
 import { FFMPEG_TIMEOUT_MS, FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
+import type { SubtitleContent } from "@/modules/subtitles/content/subtitle-content.resolver";
+import { subtitleVttPath } from "@/modules/subtitles/files/subtitle-path.utils";
+import { type SubtitleManifestRendition, subtitleVttPathFor } from "@/modules/subtitles/files/subtitle-storage.utils";
 import { adoptCachedSubtitleVtt, writeSubtitleCacheManifest } from "@/services/subtitles/subtitle-cache.service";
 import { resolveSubtitleStorageMode } from "@/services/subtitles/subtitle-storage.service";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
@@ -15,10 +18,7 @@ import { createInFlightCache } from "@/utils/cache/memory.cache";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { createTempPath, deleteFile, fileExists, getFileStats } from "@/utils/filesystem/file.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
-import { buildWebVttBatchExtractionArgs } from "./extract/ffmpeg-args.builder";
-import type { SubtitleContent } from "./subtitle-content.resolver";
-import { subtitleVttPath } from "./subtitle-path.utils";
-import { type SubtitleManifestRendition, subtitleVttPathFor } from "./subtitle-storage.utils";
+import { buildWebVttBatchExtractionArgs } from "./ffmpeg-args.builder";
 
 interface FfmpegRunResult {
 	exitCode: number | null;

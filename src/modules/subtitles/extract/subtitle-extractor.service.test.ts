@@ -6,8 +6,8 @@ import { sleep } from "bun";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { CancellationError } from "@/utils/async/cancellation.utils";
 import { removeTree } from "@/utils/filesystem/directory.utils";
-import { stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { waitFor } from "../../../tests/helpers/wait.helper";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { SubtitleExtractorService } from "./subtitle-extractor.service";
 
 const WEBVTT_BODY = "WEBVTT\n\n00:00:00.000 --> 00:00:01.000 t\n\nhello";

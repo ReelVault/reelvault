@@ -1,9 +1,12 @@
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { hasCachedSubtitleVtt, scanSubtitleVttArtifacts } from "@/modules/subtitles/subtitle-artifact.scanner";
-import { subtitleExtractorService } from "@/modules/subtitles/subtitle-extractor.service";
-import { preExtractTextSubtitles, type SubtitlePreExtractionDependencies } from "@/modules/subtitles/subtitle-preextraction.service";
+import { subtitleExtractorService } from "@/modules/subtitles/extract/subtitle-extractor.service";
+import {
+	preExtractTextSubtitles,
+	type SubtitlePreExtractionDependencies,
+} from "@/modules/subtitles/extract/subtitle-preextraction.service";
+import { hasCachedSubtitleVtt, scanSubtitleVttArtifacts } from "@/modules/subtitles/files/subtitle-artifact.scanner";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import { defineMaintenanceWorker } from "@/workers/utils/maintenance-worker.utils";

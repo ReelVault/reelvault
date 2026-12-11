@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
-import { insertLibraries, insertLibraryPaths } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
+import { insertLibraries, insertLibraryPaths } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { cleanupOrphanSubtitleCaches, SUBTITLE_ORPHAN_MIN_AGE_MS } from "./subtitle-cache-cleanup.service";
 
 const db = useTestDatabase();

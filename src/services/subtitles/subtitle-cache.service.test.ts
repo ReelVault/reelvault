@@ -8,7 +8,7 @@ import {
 	SUBTITLE_MANIFEST_FILE,
 	serializeSubtitleManifest,
 	subtitleVttPathFor,
-} from "@/modules/subtitles/subtitle-storage.utils";
+} from "@/modules/subtitles/files/subtitle-storage.utils";
 import { getFileStats } from "@/utils/filesystem/file.utils";
 import { adoptCachedSubtitleVtt } from "./subtitle-cache.service";
 

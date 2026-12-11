@@ -1,7 +1,7 @@
 import type { PluginEventInput } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { deleteSubtitleVttArtifacts } from "@/modules/subtitles/subtitle-file.cleaner";
+import { deleteSubtitleVttArtifacts } from "@/modules/subtitles/files/subtitle-file.cleaner";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";

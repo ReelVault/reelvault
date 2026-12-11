@@ -9,7 +9,7 @@ import {
 	type SubtitleManifestRendition,
 	serializeSubtitleManifest,
 	subtitleVttPathFor,
-} from "@/modules/subtitles/subtitle-storage.utils";
+} from "@/modules/subtitles/files/subtitle-storage.utils";
 import { resolveSubtitleStorageMode } from "@/services/subtitles/subtitle-storage.service";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { fileExists, getFileStats, writeFileIfChanged } from "@/utils/filesystem/file.utils";

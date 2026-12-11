@@ -16,6 +16,12 @@ import type {
 	SubtitleSorting,
 	UpdateSubtitleRequest,
 } from "@reelvault/sdk/common";
+import { subtitleContentCache } from "@/modules/subtitles/content/subtitle-content.cache";
+import { type SubtitleContent, subtitleContentResolver } from "@/modules/subtitles/content/subtitle-content.resolver";
+import { subtitleExtractorService } from "@/modules/subtitles/extract/subtitle-extractor.service";
+import { subtitleFileCleaner } from "@/modules/subtitles/files/subtitle-file.cleaner";
+import { detectUploadedSubtitleFormat } from "@/modules/subtitles/files/subtitle-upload.utils";
+import { subtitleInfoCache } from "@/modules/subtitles/info/subtitle-info.cache";
 import { subtitleProviderService } from "@/plugins/capabilities/subtitle-provider.service";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
@@ -34,12 +40,6 @@ import { normalizePath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { resolveSubtitleType, toPublicSubtitle } from "./subtitle.mapper";
-import { subtitleContentCache } from "./subtitle-content.cache";
-import { type SubtitleContent, subtitleContentResolver } from "./subtitle-content.resolver";
-import { subtitleExtractorService } from "./subtitle-extractor.service";
-import { subtitleFileCleaner } from "./subtitle-file.cleaner";
-import { subtitleInfoCache } from "./subtitle-info.cache";
-import { detectUploadedSubtitleFormat } from "./subtitle-upload.utils";
 
 export class SubtitlesService {
 	readonly serviceName = "SubtitlesService";

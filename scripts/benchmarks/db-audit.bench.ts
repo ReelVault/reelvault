@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { bench, fmtMs, metric, printTable, suiteArgs, task } from "benchkit";
 import { serverConfig } from "@/config/server/server.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { cleanupOrphanSubtitleCaches } from "@/modules/subtitles/subtitle-cache-cleanup.service";
+import { cleanupOrphanSubtitleCaches } from "@/modules/subtitles/files/subtitle-cache-cleanup.service";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { readCatalogFilterValues } from "@/repositories/catalog/catalog-filter-options.reader";
 import { markLatestMediaCreatedAt } from "@/repositories/catalog/metadata/media-presence.writer";
