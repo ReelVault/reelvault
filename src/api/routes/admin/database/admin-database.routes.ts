@@ -61,6 +61,11 @@ const restoreConfirmBody = t.Object({
 	...restoreBody.properties,
 	// Optional in the schema so a missing token is answered by the confirmation service's 409 code.
 	confirmToken: t.Optional(t.String()),
+	dryRun: t.Optional(
+		t.Boolean({
+			description: "Validate the restore and return its plan with a confirm token; the default. Pass false, with the token, to restore.",
+		}),
+	),
 });
 
 const confirmedRestorePreviewSchema = t.Object({
@@ -193,43 +198,28 @@ export const adminDatabaseRoutes = adminShell()
 		},
 	})
 	.post(
-		"/database/restore/preview",
-		async ({ body, user }) => {
-			const preview = await databaseRestoreService.preview(body.fileName, env.ROOT_DIR, env.DB_FILE_NAME, {
-				force: body.force,
-				pathRemap: body.pathRemap,
-			});
-			const confirmation = issueConfirmation({
-				action: "database-restore",
-				actorUserId: user?.id ?? "",
-				fingerprint: await restoreFingerprint(preview, body.force === true),
-				plan: preview,
-			});
-
-			return {
-				...preview,
-				confirmToken: confirmation.confirmToken,
-				expiresAt: confirmation.expiresAt,
-				operationId: confirmation.operationId,
-			};
-		},
-		{
-			rateLimit: routeLimit("admin-db-restore-preview", 10, ADMIN_MAINTENANCE_WINDOW_MS),
-			body: restoreBody,
-			response: { ...ROUTE_ERRORS.ADMIN, 200: confirmedRestorePreviewSchema },
-			detail: {
-				description:
-					"Validate a backup and report what a restore would change without touching the live database: manifest status, row counts, migration direction, active streams, disk space and the library path remap plan. Also issues a single-use `confirmToken`, bound to the backup and the requested options, that `/database/restore` must present. Refuses an invalid manifest, a newer schema or an invalid mapping with a stable error code. Read-only, so it is not audited.",
-			},
-		},
-	)
-	.post(
 		"/database/restore",
 		async ({ body, user, request, actor, status }) => {
 			const preview = await databaseRestoreService.preview(body.fileName, env.ROOT_DIR, env.DB_FILE_NAME, {
 				force: body.force,
 				pathRemap: body.pathRemap,
 			});
+			if (body.dryRun !== false) {
+				const confirmation = issueConfirmation({
+					action: "database-restore",
+					actorUserId: user?.id ?? "",
+					fingerprint: await restoreFingerprint(preview, body.force === true),
+					plan: preview,
+				});
+
+				return {
+					...preview,
+					confirmToken: confirmation.confirmToken,
+					expiresAt: confirmation.expiresAt,
+					operationId: confirmation.operationId,
+				};
+			}
+
 			const verification = {
 				token: body.confirmToken,
 				action: "database-restore" as const,
@@ -259,12 +249,17 @@ export const adminDatabaseRoutes = adminShell()
 			return status(202, result);
 		},
 		{
-			rateLimit: routeLimit("admin-db-restore", 3, ADMIN_MAINTENANCE_WINDOW_MS),
+			rateLimit: routeLimit("admin-db-restore", 10, ADMIN_MAINTENANCE_WINDOW_MS),
 			body: restoreConfirmBody,
-			response: { ...ROUTE_ERRORS.ADMIN, 409: "error.response", 202: AdminDatabaseRestoreWithManifestSchema },
+			response: {
+				...ROUTE_ERRORS.ADMIN,
+				409: "error.response",
+				200: confirmedRestorePreviewSchema,
+				202: AdminDatabaseRestoreWithManifestSchema,
+			},
 			detail: {
 				description:
-					"Queue a database restore from an existing backup. Requires the single-use `confirmToken` from a preview of the same backup and options; a missing, expired or stale token is refused with 409. The manifest's checksum, size and migration tags are verified before the swap; an invalid manifest is refused and a newer schema is refused rather than downgraded. An optional `pathRemap` array rewrites library and media paths in the staged copy only. The current database is backed up first. The server shuts down, a detached helper swaps the database file and relaunches — expect a restart. Refused while streams are active unless `force` is set.",
+					"Restore from an existing backup. The default dry run validates the backup and reports what a restore would change without touching the live database — manifest status, row counts, migration direction, active streams, disk space and the library path remap plan — and issues a single-use `confirmToken` bound to the backup and options. `dryRun: false` with that token queues the restore (202). Refuses an invalid manifest, a newer schema or an invalid mapping with a stable error code; a missing, expired or stale token is refused with 409. The manifest's checksum, size and migration tags are verified before the swap; an invalid manifest is refused and a newer schema is refused rather than downgraded. An optional `pathRemap` array rewrites library and media paths in the staged copy only. The current database is backed up first. The server shuts down, a detached helper swaps the database file and relaunches — expect a restart. Refused while streams are active unless `force` is set.",
 			},
 		},
 	)

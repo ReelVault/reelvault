@@ -89,7 +89,7 @@ async function createBackupName(): Promise<string> {
 }
 
 async function preview(fileName: string, force = false): Promise<{ confirmToken: string; operationId: string; expiresAt: string }> {
-	const response = await post("/database/restore/preview", { fileName, force });
+	const response = await post("/database/restore", { fileName, force });
 	expect(response.status).toBe(200);
 
 	return (await response.json()) as { confirmToken: string; operationId: string; expiresAt: string };
@@ -97,7 +97,7 @@ async function preview(fileName: string, force = false): Promise<{ confirmToken:
 
 test("a preview issues a restore token for the acting admin and stays un-audited", async () => {
 	const fileName = await createBackupName();
-	const response = await post("/database/restore/preview", { fileName });
+	const response = await post("/database/restore", { fileName });
 
 	expect(response.status).toBe(200);
 	const body = (await response.json()) as {
@@ -117,7 +117,7 @@ test("a preview issues a restore token for the acting admin and stays un-audited
 
 test("a restore without a confirmation token is refused with the confirmation error code", async () => {
 	const fileName = await createBackupName();
-	const response = await post("/database/restore", { fileName });
+	const response = await post("/database/restore", { dryRun: false, fileName });
 
 	expect(response.status).toBe(409);
 	expect(await response.json()).toMatchObject({ code: "maintenance.confirmation_required" });
@@ -126,7 +126,7 @@ test("a restore without a confirmation token is refused with the confirmation er
 test("a confirmed restore returns the queued result and records the admin and operation", async () => {
 	const fileName = await createBackupName();
 	const confirmation = await preview(fileName);
-	const response = await post("/database/restore", { fileName, confirmToken: confirmation.confirmToken });
+	const response = await post("/database/restore", { dryRun: false, fileName, confirmToken: confirmation.confirmToken });
 
 	expect(response.status).toBe(202);
 	expect(await response.json()).toEqual(restoreResult);
@@ -142,7 +142,7 @@ test("a confirmed restore returns the queued result and records the admin and op
 test("changing the requested force invalidates the preview token", async () => {
 	const fileName = await createBackupName();
 	const confirmation = await preview(fileName, false);
-	const response = await post("/database/restore", { fileName, confirmToken: confirmation.confirmToken, force: true });
+	const response = await post("/database/restore", { dryRun: false, fileName, confirmToken: confirmation.confirmToken, force: true });
 
 	expect(response.status).toBe(409);
 	expect(await response.json()).toMatchObject({ code: "maintenance.token_state_changed" });
@@ -152,9 +152,9 @@ test("changing the requested force invalidates the preview token", async () => {
 test("a consumed restore token cannot authorize a second restore", async () => {
 	const fileName = await createBackupName();
 	const confirmation = await preview(fileName);
-	expect((await post("/database/restore", { fileName, confirmToken: confirmation.confirmToken })).status).toBe(202);
+	expect((await post("/database/restore", { dryRun: false, fileName, confirmToken: confirmation.confirmToken })).status).toBe(202);
 
-	const second = await post("/database/restore", { fileName, confirmToken: confirmation.confirmToken });
+	const second = await post("/database/restore", { dryRun: false, fileName, confirmToken: confirmation.confirmToken });
 
 	expect(second.status).toBe(409);
 	expect(await second.json()).toMatchObject({ code: "maintenance.invalid_token" });

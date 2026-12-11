@@ -59,7 +59,7 @@ async function storedSettings() {
 }
 
 async function previewImport(settings: Record<string, unknown>): Promise<Preview> {
-	const response = await post("/settings/import/preview", importBody(settings));
+	const response = await post("/settings/import", importBody(settings));
 	expect(response.status).toBe(200);
 
 	return (await response.json()) as Preview;
@@ -92,7 +92,7 @@ afterEach(() => {
 test("settings import preview returns a redacted plan and token without writing", async () => {
 	stubs.push(stubMethod(Date, "now", () => PINNED_NOW));
 
-	const response = await post("/settings/import/preview", importBody({ "stream.maxSessions": 8 }));
+	const response = await post("/settings/import", importBody({ "stream.maxSessions": 8 }));
 
 	expect(response.status).toBe(200);
 	const preview = (await response.json()) as Preview;
@@ -109,7 +109,7 @@ test("settings import preview returns a redacted plan and token without writing"
 test("settings reset preview lists custom keys as reset and leaves them in place", async () => {
 	systemSettingsStore.setRuntimeValue("stream.maxSessions", 8);
 
-	const response = await post("/settings/reset/preview", { keys: ["stream.maxSessions", "stream.maxSessionsPerUser"] });
+	const response = await post("/settings/reset", { keys: ["stream.maxSessions", "stream.maxSessionsPerUser"] });
 
 	expect(response.status).toBe(200);
 	const preview = (await response.json()) as Preview;
@@ -124,7 +124,7 @@ test("settings reset preview lists custom keys as reset and leaves them in place
 test("a settings reset preview without a body covers every custom setting", async () => {
 	systemSettingsStore.setRuntimeValue("stream.maxSessions", 8);
 
-	const response = await post("/settings/reset/preview");
+	const response = await post("/settings/reset");
 
 	expect(response.status).toBe(200);
 	const preview = (await response.json()) as Preview;
@@ -132,14 +132,13 @@ test("a settings reset preview without a body covers every custom setting", asyn
 	expect(systemSettingsService.get("stream.maxSessions")).toBe(8);
 });
 
-test("a dry-run settings apply returns the plan without a token or a write", async () => {
+test("a dry-run settings import returns the plan with a confirm token and writes nothing", async () => {
 	const response = await post("/settings/import", importBody({ "stream.maxSessions": 8 }));
 
 	expect(response.status).toBe(200);
 	expect(await response.json()).toMatchObject({
-		kind: "import",
-		changed: 1,
-		items: [{ key: "stream.maxSessions", before: 5, after: 8, status: "changed" }],
+		plan: { kind: "import", changed: 1, items: [{ key: "stream.maxSessions", before: 5, after: 8, status: "changed" }] },
+		confirmToken: expect.any(String),
 	});
 	expect(await storedSettings()).toEqual([]);
 	expect(await audits()).toEqual([]);
@@ -297,7 +296,7 @@ test("a settings import never exposes secrets in the plan or the audit trail", a
 test("a confirmed reset clears only settings the plan marked as reset", async () => {
 	systemSettingsStore.setRuntimeValue("stream.maxSessions", 8);
 	systemSettingsStore.setRuntimeValue("stream.maxSessionsPerUser", 2);
-	const previewResponse = await post("/settings/reset/preview", {
+	const previewResponse = await post("/settings/reset", {
 		keys: ["stream.maxSessions", "stream.maxSessionsPerUser", "stream.maxSoftwareTranscodes"],
 	});
 	expect(previewResponse.status).toBe(200);

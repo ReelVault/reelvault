@@ -1,9 +1,6 @@
 import {
 	AdminUpdateCancelResponseSchema,
 	AdminUpdateHistoryPageSchema,
-	AdminUpdateInstallAllPreviewRequestSchema,
-	AdminUpdateInstallAllPreviewResponseSchema,
-	AdminUpdateInstallAllRequestSchema,
 	AdminUpdateInstallAllResponseSchema,
 	AdminUpdateInstallResponseSchema,
 	AdminUpdateStatusSchema,
@@ -28,7 +25,21 @@ const updateRoutesLogger = createLogger("AdminUpdateRoutes");
 
 const TargetBody = t.Object({ target: t.Union([t.Literal("server"), t.Literal("web")]) });
 const ActionBody = t.Object({ ...TargetBody.properties, force: t.Optional(t.Boolean()) });
-const ConfirmActionBody = t.Object({ ...ActionBody.properties, confirmToken: t.Optional(t.String({ minLength: 1 })) });
+const DRY_RUN_DESCRIPTION =
+	"Validate and describe the action with a single-use `confirmToken`, changing nothing; the default. Pass false, with the token, to run it.";
+const InstallBody = t.Object({
+	target: t.Union([t.Literal("server"), t.Literal("web"), t.Literal("all")], {
+		description: "`all` installs the server and the web UI together.",
+	}),
+	force: t.Optional(t.Boolean()),
+	confirmToken: t.Optional(t.String({ minLength: 1 })),
+	dryRun: t.Optional(t.Boolean({ description: DRY_RUN_DESCRIPTION })),
+});
+const RollbackBody = t.Object({
+	...ActionBody.properties,
+	confirmToken: t.Optional(t.String({ minLength: 1 })),
+	dryRun: t.Optional(t.Boolean({ description: DRY_RUN_DESCRIPTION })),
+});
 
 type UpdateAction = "update-install" | "update-rollback";
 type UpdateTarget = "server" | "web";
@@ -121,14 +132,10 @@ async function confirmedInstallAll(input: ConfirmedInstallAllInput) {
 export const adminUpdateRoutes = adminShell({ prefix: "/update" })
 	.model({
 		"admin.updateStatus": AdminUpdateStatusSchema,
-		"admin.updateInstall": AdminUpdateInstallResponseSchema,
-		"admin.updateInstallAllPreview": AdminUpdateInstallAllPreviewResponseSchema,
-		"admin.updateInstallAll": AdminUpdateInstallAllResponseSchema,
 		"admin.updateCancel": AdminUpdateCancelResponseSchema,
 		"admin.updateHistory": AdminUpdateHistoryPageSchema,
-		"admin.maintenancePreview": MaintenancePreviewResponseSchema,
 	})
-	.get("/status", async ({ user }) => await buildUpdateStatus(false, getPermissions(user)), {
+	.get("/", async ({ user }) => await buildUpdateStatus(false, getPermissions(user)), {
 		rateLimit: routeLimit("admin-update-status", 120),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.updateStatus" },
 		detail: {
@@ -144,96 +151,72 @@ export const adminUpdateRoutes = adminShell({ prefix: "/update" })
 		},
 	})
 	.post(
-		"/install/preview",
-		async ({ body, user }) => await previewAction("update-install", body.target, body.force === true, user?.id ?? ""),
-		{
-			rateLimit: routeLimit("admin-update-install-preview", 10, ADMIN_MAINTENANCE_WINDOW_MS),
-			body: ActionBody,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: "admin.maintenancePreview" },
-			detail: {
-				description:
-					"Validate an install of the chosen component and describe it without starting a job or writing history: versions, release archive, checksum, active streams and whether force is set. The returned token confirms this exact state; it expires after two minutes.",
-			},
-		},
-	)
-	.post(
 		"/install",
-		async ({ body, user, actor }) =>
-			await confirmedAction({
+		async ({ body, user, actor }) => {
+			const actorUserId = user?.id ?? "";
+			if (body.target === "all") {
+				if (body.dryRun !== false) return await previewInstallAllAction(body.force === true, actorUserId);
+
+				return await confirmedInstallAll({ force: body.force, token: body.confirmToken, actorUserId, context: actor });
+			}
+			if (body.dryRun !== false) return await previewAction("update-install", body.target, body.force === true, actorUserId);
+
+			return await confirmedAction({
 				action: "update-install",
 				target: body.target,
 				force: body.force,
 				token: body.confirmToken,
-				actorUserId: user?.id ?? "",
+				actorUserId,
 				context: actor,
-			}),
+			});
+		},
 		{
 			// Successful starts are rare, but a refused attempt (streams, missing
 			// archive, disk space) still counts; three was enough to lock an admin
 			// out for ten minutes while fixing the cause.
-			rateLimit: routeLimit("admin-update-install", 10, ADMIN_MAINTENANCE_WINDOW_MS),
-			body: ConfirmActionBody,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 409: "error.response", 200: "admin.updateInstall" },
-			detail: {
-				description:
-					"Download, verify (SHA256) and install the latest release of the chosen component, then restart (server only — the web UI is live immediately). Only for archive installs — container installs (Docker or Podman) are updated by pulling a new image. Requires the token from `/admin/update/install/preview`; a missing, expired or state-changed token is refused with `maintenance.*`. A server install is refused with `update.blocked_active_streams` while streams play, unless `force` is set.",
+			rateLimit: routeLimit("admin-update-install", 30, ADMIN_MAINTENANCE_WINDOW_MS),
+			body: InstallBody,
+			response: {
+				...ROUTE_ERRORS.VALIDATED_ADMIN,
+				409: "error.response",
+				200: t.Union([MaintenancePreviewResponseSchema, AdminUpdateInstallResponseSchema, AdminUpdateInstallAllResponseSchema]),
 			},
-		},
-	)
-	.post("/install-all/preview", async ({ body, user }) => await previewInstallAllAction(body.force === true, user?.id ?? ""), {
-		rateLimit: routeLimit("admin-update-install-all-preview", 10, ADMIN_MAINTENANCE_WINDOW_MS),
-		body: AdminUpdateInstallAllPreviewRequestSchema,
-		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: "admin.updateInstallAllPreview" },
-		detail: {
-			description:
-				"Validate a combined install of the server and the web UI and describe it without starting a job or writing history: both components' versions, the API contract the pair will speak, active streams and whether force is set. Both archives must download and verify, and both releases must speak one API contract. The returned token confirms this exact state; it expires after two minutes.",
-		},
-	})
-	.post(
-		"/install-all",
-		async ({ body, user, actor }) =>
-			await confirmedInstallAll({ force: body.force, token: body.confirmToken, actorUserId: user?.id ?? "", context: actor }),
-		{
-			rateLimit: routeLimit("admin-update-install-all", 10, ADMIN_MAINTENANCE_WINDOW_MS),
-			body: AdminUpdateInstallAllRequestSchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 409: "error.response", 200: "admin.updateInstallAll" },
 			detail: {
+				operationId: "installUpdate",
+				summary: "Install an update",
 				description:
-					"Install the server and the web UI together. Both archives are verified before the first file is replaced, the web UI goes live, the server restarts once, and one history run records both versions. Requires the token from `/admin/update/install-all/preview`; a missing, expired or state-changed token is refused with `maintenance.*`, and releases whose API contracts differ are refused with `update.contract_mismatch`. A server restart is refused with `update.blocked_active_streams` while streams play, unless `force` is set.",
-			},
-		},
-	)
-	.post(
-		"/rollback/preview",
-		async ({ body, user }) => await previewAction("update-rollback", body.target, body.force === true, user?.id ?? ""),
-		{
-			rateLimit: routeLimit("admin-update-rollback-preview", 10, ADMIN_MAINTENANCE_WINDOW_MS),
-			body: ActionBody,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: "admin.maintenancePreview" },
-			detail: {
-				description:
-					"Validate a rollback of the chosen component and describe it without swapping files or writing history: the version to restore, install type, active streams and whether force is set. The returned token confirms this exact state; it expires after two minutes.",
+					"Install the latest release of the server, the web UI or both (`target: all`). The default dry run validates the install and returns its plan with a single-use `confirmToken`; `dryRun: false` with that token downloads, verifies (SHA256) and installs, then restarts the server when it is part of the install. Archive installs only; a missing, expired or stale token is refused with a stable code.",
 			},
 		},
 	)
 	.post(
 		"/rollback",
-		async ({ body, user, actor }) =>
-			await confirmedAction({
+		async ({ body, user, actor }) => {
+			const actorUserId = user?.id ?? "";
+			if (body.dryRun !== false) return await previewAction("update-rollback", body.target, body.force === true, actorUserId);
+
+			return await confirmedAction({
 				action: "update-rollback",
 				target: body.target,
 				force: body.force,
 				token: body.confirmToken,
-				actorUserId: user?.id ?? "",
+				actorUserId,
 				context: actor,
-			}),
+			});
+		},
 		{
-			rateLimit: routeLimit("admin-update-rollback", 3, ADMIN_MAINTENANCE_WINDOW_MS),
-			body: ConfirmActionBody,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 409: "error.response", 200: "admin.updateInstall" },
+			rateLimit: routeLimit("admin-update-rollback", 10, ADMIN_MAINTENANCE_WINDOW_MS),
+			body: RollbackBody,
+			response: {
+				...ROUTE_ERRORS.VALIDATED_ADMIN,
+				409: "error.response",
+				200: t.Union([MaintenancePreviewResponseSchema, AdminUpdateInstallResponseSchema]),
+			},
 			detail: {
+				operationId: "rollbackUpdate",
+				summary: "Roll an update back",
 				description:
-					"Restore the chosen component from its previous-version backup (server rollback restarts, web rollback is live immediately). Requires the token from `/admin/update/rollback/preview`; a missing, expired or state-changed token is refused with `maintenance.*`. A server rollback is refused while streams play unless `force` is set, as for an install.",
+					"Restore the chosen component from its previous-version backup (server rollback restarts, web rollback is live immediately). The default dry run validates the rollback and returns its plan with a single-use `confirmToken`; `dryRun: false` with that token performs it. A missing, expired or stale token is refused with a stable code.",
 			},
 		},
 	)

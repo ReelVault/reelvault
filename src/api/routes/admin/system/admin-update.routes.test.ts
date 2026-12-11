@@ -64,14 +64,14 @@ function post(path: string, body: object): Request {
 }
 
 async function preview(path: string, force?: boolean): Promise<{ confirmToken: string; operationId: string }> {
-	const response = await app.handle(post(path, { target: "server", ...(force === undefined ? {} : { force }) }));
+	const response = await app.handle(post(path, { target: "server", dryRun: true, ...(force === undefined ? {} : { force }) }));
 	expect(response.status).toBe(200);
 
 	return (await response.json()) as { confirmToken: string; operationId: string };
 }
 
 async function previewInstallAll(force?: boolean): Promise<{ confirmToken: string; operationId: string }> {
-	const response = await app.handle(post("/update/install-all/preview", force === undefined ? {} : { force }));
+	const response = await app.handle(post("/update/install", { target: "all", dryRun: true, ...(force === undefined ? {} : { force }) }));
 	expect(response.status).toBe(200);
 
 	return (await response.json()) as { confirmToken: string; operationId: string };
@@ -125,36 +125,38 @@ afterAll(() => {
 });
 
 test("an install preview issues a single-use token that the real action consumes", async () => {
-	const token = await preview("/update/install/preview");
+	const token = await preview("/update/install");
 	expect(token.confirmToken.startsWith("rv1.update-install.")).toBe(true);
 
-	const response = await app.handle(post("/update/install", { target: "server", confirmToken: token.confirmToken }));
+	const response = await app.handle(post("/update/install", { dryRun: false, target: "server", confirmToken: token.confirmToken }));
 	expect(response.status).toBe(200);
 
-	const replay = await app.handle(post("/update/install", { target: "server", confirmToken: token.confirmToken }));
+	const replay = await app.handle(post("/update/install", { dryRun: false, target: "server", confirmToken: token.confirmToken }));
 	expect(replay.status).toBe(409);
 	expect(await replay.json()).toMatchObject({ code: "maintenance.invalid_token" });
 });
 
 test("an install without a token is refused before the action runs", async () => {
-	const response = await app.handle(post("/update/install", { target: "server" }));
+	const response = await app.handle(post("/update/install", { dryRun: false, target: "server" }));
 
 	expect(response.status).toBe(409);
 	expect(await response.json()).toMatchObject({ code: "maintenance.confirmation_required" });
 });
 
 test("a token from another action is refused", async () => {
-	const token = await preview("/update/rollback/preview");
+	const token = await preview("/update/rollback");
 
-	const response = await app.handle(post("/update/install", { target: "server", confirmToken: token.confirmToken }));
+	const response = await app.handle(post("/update/install", { dryRun: false, target: "server", confirmToken: token.confirmToken }));
 	expect(response.status).toBe(409);
 	expect(await response.json()).toMatchObject({ code: "maintenance.token_state_changed" });
 });
 
 test("a token whose state changed between preview and action is refused", async () => {
-	const token = await preview("/update/install/preview");
+	const token = await preview("/update/install");
 
-	const response = await app.handle(post("/update/install", { target: "server", confirmToken: token.confirmToken, force: true }));
+	const response = await app.handle(
+		post("/update/install", { dryRun: false, target: "server", confirmToken: token.confirmToken, force: true }),
+	);
 	expect(response.status).toBe(409);
 	expect(await response.json()).toMatchObject({ code: "maintenance.token_state_changed" });
 });
@@ -162,17 +164,17 @@ test("a token whose state changed between preview and action is refused", async 
 test("an expired token is refused", async () => {
 	const clock = stubMethod(Date, "now", () => Date.parse("2020-01-01T00:00:00Z"));
 	stubs.push(clock);
-	const token = await preview("/update/install/preview");
+	const token = await preview("/update/install");
 	clock.restore();
 
-	const response = await app.handle(post("/update/install", { target: "server", confirmToken: token.confirmToken }));
+	const response = await app.handle(post("/update/install", { dryRun: false, target: "server", confirmToken: token.confirmToken }));
 	expect(response.status).toBe(409);
 	expect(await response.json()).toMatchObject({ code: "maintenance.invalid_token" });
 });
 
 test("a confirmed install audits the planned versions and operation id at request time", async () => {
-	const token = await preview("/update/install/preview");
-	const response = await app.handle(post("/update/install", { target: "server", confirmToken: token.confirmToken }));
+	const token = await preview("/update/install");
+	const response = await app.handle(post("/update/install", { dryRun: false, target: "server", confirmToken: token.confirmToken }));
 	expect(response.status).toBe(200);
 
 	expect(auditEntries).toEqual([
@@ -188,8 +190,10 @@ test("a confirmed install audits the planned versions and operation id at reques
 });
 
 test("a confirmed rollback audits its restore version and forced flag", async () => {
-	const token = await preview("/update/rollback/preview", true);
-	const response = await app.handle(post("/update/rollback", { target: "server", confirmToken: token.confirmToken, force: true }));
+	const token = await preview("/update/rollback", true);
+	const response = await app.handle(
+		post("/update/rollback", { dryRun: false, target: "server", confirmToken: token.confirmToken, force: true }),
+	);
 	expect(response.status).toBe(200);
 
 	expect(auditEntries).toEqual([
@@ -206,17 +210,17 @@ test("a confirmed rollback audits its restore version and forced flag", async ()
 test("a combined install token starts the install once and is refused on replay", async () => {
 	const token = await previewInstallAll();
 
-	const response = await app.handle(post("/update/install-all", { confirmToken: token.confirmToken }));
+	const response = await app.handle(post("/update/install", { target: "all", dryRun: false, confirmToken: token.confirmToken }));
 	expect(response.status).toBe(200);
 	expect(await response.json()).toEqual({ started: true, versions: { server: "1.1.0", web: "1.1.0" } });
 
-	const replay = await app.handle(post("/update/install-all", { confirmToken: token.confirmToken }));
+	const replay = await app.handle(post("/update/install", { target: "all", dryRun: false, confirmToken: token.confirmToken }));
 	expect(replay.status).toBe(409);
 	expect(await replay.json()).toMatchObject({ code: "maintenance.invalid_token" });
 });
 
 test("a combined install without a token is refused before the action runs", async () => {
-	const response = await app.handle(post("/update/install-all", {}));
+	const response = await app.handle(post("/update/install", { target: "all", dryRun: false }));
 
 	expect(response.status).toBe(409);
 	expect(await response.json()).toMatchObject({ code: "maintenance.confirmation_required" });
@@ -224,9 +228,9 @@ test("a combined install without a token is refused before the action runs", asy
 });
 
 test("a single install token is refused by the combined install", async () => {
-	const token = await preview("/update/install/preview");
+	const token = await preview("/update/install");
 
-	const response = await app.handle(post("/update/install-all", { confirmToken: token.confirmToken }));
+	const response = await app.handle(post("/update/install", { target: "all", dryRun: false, confirmToken: token.confirmToken }));
 	expect(response.status).toBe(409);
 	expect(await response.json()).toMatchObject({ code: "maintenance.token_state_changed" });
 });
@@ -234,7 +238,9 @@ test("a single install token is refused by the combined install", async () => {
 test("a combined install token whose state changed between preview and confirm is refused", async () => {
 	const token = await previewInstallAll();
 
-	const response = await app.handle(post("/update/install-all", { confirmToken: token.confirmToken, force: true }));
+	const response = await app.handle(
+		post("/update/install", { target: "all", dryRun: false, confirmToken: token.confirmToken, force: true }),
+	);
 	expect(response.status).toBe(409);
 	expect(await response.json()).toMatchObject({ code: "maintenance.token_state_changed" });
 });
@@ -257,7 +263,7 @@ test("a combined install token is refused for another admin", async () => {
 		})),
 	);
 
-	const response = await app.handle(post("/update/install-all", { confirmToken: token.confirmToken }));
+	const response = await app.handle(post("/update/install", { target: "all", dryRun: false, confirmToken: token.confirmToken }));
 	expect(response.status).toBe(409);
 	expect(await response.json()).toMatchObject({ code: "maintenance.token_wrong_actor" });
 });
@@ -268,7 +274,7 @@ test("an expired combined install token is refused", async () => {
 	const token = await previewInstallAll();
 	clock.restore();
 
-	const response = await app.handle(post("/update/install-all", { confirmToken: token.confirmToken }));
+	const response = await app.handle(post("/update/install", { target: "all", dryRun: false, confirmToken: token.confirmToken }));
 	expect(response.status).toBe(409);
 	expect(await response.json()).toMatchObject({ code: "maintenance.invalid_token" });
 });
@@ -285,14 +291,14 @@ test("a combined install whose releases speak different API contracts is refused
 		),
 	);
 
-	const response = await app.handle(post("/update/install-all/preview", {}));
+	const response = await app.handle(post("/update/install", { target: "all", dryRun: true }));
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "update.contract_mismatch" });
 });
 
 test("a confirmed combined install audits both component versions and the operation id at request time", async () => {
 	const token = await previewInstallAll();
-	const response = await app.handle(post("/update/install-all", { confirmToken: token.confirmToken }));
+	const response = await app.handle(post("/update/install", { target: "all", dryRun: false, confirmToken: token.confirmToken }));
 	expect(response.status).toBe(200);
 
 	expect(auditEntries).toEqual([

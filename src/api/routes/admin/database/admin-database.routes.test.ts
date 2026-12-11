@@ -118,7 +118,7 @@ test("previewing a restore reports the remap plan without recording an audit ent
 	const body = JSON.stringify({ fileName: backup.fileName, pathRemap: [{ from: "/old/movies", to: "/new/movies" }] });
 
 	const response = await app.handle(
-		new Request("http://localhost/admin/database/restore/preview", {
+		new Request("http://localhost/admin/database/restore", {
 			method: "POST",
 			headers: { ...headers, "content-type": "application/json" },
 			body,
@@ -138,7 +138,7 @@ test("previewing with a relative library root returns the mapping error code", a
 	const body = JSON.stringify({ fileName: backup.fileName, pathRemap: [{ from: "old/movies", to: "/new/movies" }] });
 
 	const response = await app.handle(
-		new Request("http://localhost/admin/database/restore/preview", {
+		new Request("http://localhost/admin/database/restore", {
 			method: "POST",
 			headers: { ...headers, "content-type": "application/json" },
 			body,

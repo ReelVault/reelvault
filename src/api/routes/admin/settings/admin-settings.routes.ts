@@ -83,12 +83,12 @@ interface ApplySettingsInput {
 	readonly write: (keys: readonly string[]) => Promise<SystemSettingsGrouped>;
 }
 
-async function applySettings(input: ApplySettingsInput): Promise<SettingsChangePlan | SystemSettingsGrouped> {
+async function applySettings(input: ApplySettingsInput) {
 	const { action, planInput, payload, confirmToken, dryRun, actorUserId, write } = input;
 	const fingerprint = fingerprintBody(payload);
 
-	// A dry run only explains the change; no token, write, audit or event is needed.
-	if (dryRun !== false) return await buildSettingsChangePlan(planInput);
+	// A dry run explains the change and hands back the single-use token that applies it; nothing is written or audited.
+	if (dryRun !== false) return issueConfirmation({ action, actorUserId, fingerprint, plan: await buildSettingsChangePlan(planInput) });
 
 	const confirmation = { token: confirmToken, action, actorUserId, fingerprint };
 	// Read-only check before planning: a stale token must not spend work on a doomed apply.
@@ -176,27 +176,6 @@ export const adminSettingsRoutes = adminShell()
 		},
 	})
 	.post(
-		"/settings/import/preview",
-		async ({ body, user }) => {
-			assertUserId(user?.id);
-
-			return issueConfirmation({
-				action: "settings-import",
-				actorUserId: user.id,
-				fingerprint: fingerprintBody(body),
-				plan: await buildSettingsChangePlan({ kind: "import", settings: body.settings }),
-			});
-		},
-		{
-			rateLimit: routeLimit("admin-settings-import-preview", 10),
-			body: ImportSystemSettingsSchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: "admin.maintenancePreview" },
-			detail: {
-				description: "Preview an import as a read-only change plan with a single-use confirmation token. Nothing is written or audited.",
-			},
-		},
-	)
-	.post(
 		"/settings/import",
 		async ({ body, user, actor }) => {
 			assertUserId(user?.id);
@@ -218,33 +197,11 @@ export const adminSettingsRoutes = adminShell()
 			response: {
 				...ROUTE_ERRORS.VALIDATED_ADMIN,
 				409: "error.response",
-				200: t.Union([SettingsChangePlanSchema, SystemSettingsGroupedSchema]),
+				200: t.Union([MaintenancePreviewResponseSchema, SystemSettingsGroupedSchema]),
 			},
 			detail: {
 				description:
-					"Import a settings export. The default dry run returns the change plan; dryRun: false with the preview's confirmToken applies only the changed settings, once.",
-			},
-		},
-	)
-	.post(
-		"/settings/reset/preview",
-		async ({ body, user }) => {
-			assertUserId(user?.id);
-
-			return issueConfirmation({
-				action: "settings-reset",
-				actorUserId: user.id,
-				fingerprint: fingerprintBody(body ?? {}),
-				plan: await buildSettingsChangePlan(resetPlanInput(body ?? undefined)),
-			});
-		},
-		{
-			rateLimit: routeLimit("admin-settings-reset-preview", 10),
-			body: t.Optional(ResetSystemSettingsSchema),
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: "admin.maintenancePreview" },
-			detail: {
-				description:
-					"Preview a settings reset as a read-only change plan with a single-use confirmation token. Nothing is written or audited.",
+					"Import a settings export. The default dry run returns the change plan with a single-use `confirmToken` and writes nothing; `dryRun: false` with that token applies only the changed settings, once.",
 			},
 		},
 	)
@@ -270,11 +227,11 @@ export const adminSettingsRoutes = adminShell()
 			response: {
 				...ROUTE_ERRORS.ADMIN,
 				409: "error.response",
-				200: t.Union([SettingsChangePlanSchema, SystemSettingsGroupedSchema]),
+				200: t.Union([MaintenancePreviewResponseSchema, SystemSettingsGroupedSchema]),
 			},
 			detail: {
 				description:
-					"Reset specified settings or all settings to factory defaults. The default dry run returns the change plan; dryRun: false with the preview's confirmToken applies only the reset settings, once.",
+					"Reset specified settings or all settings to factory defaults. The default dry run returns the change plan with a single-use `confirmToken` and writes nothing; `dryRun: false` with that token applies only the reset settings, once.",
 			},
 		},
 	);
