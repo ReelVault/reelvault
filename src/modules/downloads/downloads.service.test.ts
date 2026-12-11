@@ -956,7 +956,7 @@ describe("DownloadsService job ownership", () => {
 
 		await insertDownload({ id: "dl-2", status: "completed", sizeBytes: 5, fileName: "movie.mp4" });
 		expect(await downloadsService.getJobViewForProfile("dl-2", "profile-1")).toMatchObject({
-			downloadUrl: "/v1/downloads/dl-2/file",
+			downloadUrl: "/v1/me/downloads/dl-2/file",
 		});
 	});
 

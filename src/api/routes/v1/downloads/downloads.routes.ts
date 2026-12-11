@@ -3,6 +3,7 @@ import {
 	BulkDownloadsBodySchema,
 	BulkDownloadsResponseSchema,
 	DownloadJobSchema,
+	DownloadPlanQuerySchema,
 	DownloadSeasonQueueResultSchema,
 	DownloadsListQuerySchema,
 	DownloadsListResponseSchema,
@@ -11,22 +12,22 @@ import {
 	PrepareDownloadSchema,
 	QueueSeasonDownloadSchema,
 	SmartDownloadBodySchema,
-	SmartDownloadLimitQuerySchema,
 	SmartDownloadPlanSchema,
 	SmartDownloadQueueResponseSchema,
 	SuccessResponseSchema,
 } from "@reelvault/sdk/common";
-import { Elysia, t } from "elysia";
+import { Elysia } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { BinaryResponseSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
-import { JobIdParams, MetadataIdParams } from "@/api/schemas/common/route-params.schema";
+import { JobIdParams } from "@/api/schemas/common/route-params.schema";
 import { assertRouteMediaAccess, requireProfileId } from "@/api/utils/access-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { downloadsService } from "@/modules/downloads/downloads.service";
 import { getPermissions } from "@/services/auth/permissions/permission.service";
+import { DomainError } from "@/utils/errors/domain.errors";
 
-export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downloads"] })
+export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Downloads"] })
 	.use(commonModel)
 	.use(authMiddleware)
 	.guard({ auth: true, profileRequired: true })
@@ -46,7 +47,7 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 		},
 	})
 	.post(
-		"/prepare",
+		"/",
 		async ({ body, user, profile }) => {
 			await assertRouteMediaAccess({ user, profile }, body.mediaFileId, "download");
 
@@ -56,7 +57,11 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 			rateLimit: routeLimit("downloads-prepare", 10),
 			body: PrepareDownloadSchema,
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 429: "error.response", 200: DownloadJobSchema },
-			detail: { description: "Prepare an offline (MP4) download of a media file." },
+			detail: {
+				operationId: "createMeDownload",
+				summary: "Prepare a download",
+				description: "Prepare an offline (MP4) download of a media file for the active profile.",
+			},
 		},
 	)
 	.post(
@@ -95,13 +100,12 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 		},
 	)
 	.get(
-		"/smart/:metadataId/plan",
-		async ({ params, query, profile }) =>
-			await downloadsService.smartDownloadPlan(requireProfileId(profile), { metadataId: params.metadataId, limit: query.limit }),
+		"/plan",
+		async ({ query, profile }) =>
+			await downloadsService.smartDownloadPlan(requireProfileId(profile), { metadataId: query.metadataId, limit: query.limit }),
 		{
 			rateLimit: routeLimit("downloads-smart-plan", 30),
-			params: MetadataIdParams,
-			query: SmartDownloadLimitQuerySchema,
+			query: DownloadPlanQuerySchema,
 			response: { ...ROUTE_ERRORS.FORBIDDEN_NOT_FOUND, 200: SmartDownloadPlanSchema },
 			detail: {
 				description: "Preview a series' smart-download queue from its first unwatched episode, with downloaded/total progress.",
@@ -125,18 +129,22 @@ export const downloadsRoutes = new Elysia({ prefix: "/downloads", tags: ["Downlo
 		},
 	)
 	.get(
-		"/:jobId/status",
+		"/:jobId",
 		async ({ params, profile, user }) => {
 			const view = await downloadsService.getJobViewForProfile(params.jobId, requireProfileId(profile), getPermissions(user));
+			if (view === null) {
+				throw new DomainError("not_found", "Download was not found", { code: "downloads.not_found", params: { jobId: params.jobId } });
+			}
 
-			// Elysia serializes a top-level null as an empty body; the poll contract is JSON null.
-			return Response.json(view);
+			return view;
 		},
 		{
 			params: JobIdParams,
-			response: { ...ROUTE_ERRORS.AUTH, 200: t.Nullable(DownloadJobSchema) },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: DownloadJobSchema },
 			detail: {
-				description: "Poll a single download job owned by the calling profile. A missing or not-owned job answers 200 with `null`.",
+				operationId: "getMeDownload",
+				summary: "Read one download",
+				description: "Poll a single download job owned by the calling profile. A missing or not-owned job answers 404.",
 			},
 		},
 	)

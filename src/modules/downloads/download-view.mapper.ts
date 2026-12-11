@@ -65,7 +65,7 @@ export function toDownloadView(
 		// (the source size); only a completed row reports an artifact size.
 		sizeBytes: row.status === "completed" ? row.sizeBytes : null,
 		fileName: row.fileName,
-		downloadUrl: row.status === "completed" ? `/v1/downloads/${row.id}/file` : null,
+		downloadUrl: row.status === "completed" ? `/v1/me/downloads/${row.id}/file` : null,
 		errorCode: toErrorCode(row.errorText, "download.failed"),
 		pinned,
 		createdAt: row.createdAt.toISOString(),
