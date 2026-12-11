@@ -28,7 +28,7 @@ interface LimitCase {
 const LIMIT_CASES: LimitCase[] = [
 	{
 		method: "POST",
-		template: "/v1/admin/trickplay/regenerate",
+		template: "/v1/admin/trickplay/bulk-regenerate",
 		body: (count) => ({ scope: "titles", ids: ids(count), force: false }),
 		role: "admin",
 		max: 50,

@@ -60,7 +60,7 @@ describe("admin derivatives routes", () => {
 		await signInAsAdmin();
 
 		const response = await app.handle(
-			new Request("http://localhost/derivatives/trickplay/migrate", {
+			new Request("http://localhost/derivatives/trickplay/bulk-migrate", {
 				method: "POST",
 				headers: { authorization: "Bearer admin", "content-type": "application/json" },
 				body: JSON.stringify({ to: "sidecar", dryRun: true }),
@@ -75,7 +75,7 @@ describe("admin derivatives routes", () => {
 		await signInAsAdmin();
 
 		const response = await app.handle(
-			new Request("http://localhost/derivatives/trickplay/orphans", {
+			new Request("http://localhost/derivatives/trickplay/orphans/bulk-delete", {
 				method: "POST",
 				headers: { authorization: "Bearer admin", "content-type": "application/json" },
 				body: "{}",

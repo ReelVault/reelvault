@@ -47,7 +47,7 @@ export const adminCurationRoutes = adminShell()
 				"List curation findings with server-side paging, library/status/source/reason/blocked filters and a substring search over the file path and name. `status` defaults to active; `blocked` marks paths a curator excluded from future scans.",
 		},
 	})
-	.post("/curation/findings/match", async ({ body, actor }) => await bulkMatchFindings({ ...body, context: actor }), {
+	.post("/curation/findings/bulk-match", async ({ body, actor }) => await bulkMatchFindings({ ...body, context: actor }), {
 		rateLimit: routeLimit("admin-curation-match", 10),
 		body: CurationMatchBodySchema,
 		response: {
@@ -72,7 +72,7 @@ export const adminCurationRoutes = adminShell()
 				"Import an unmatched file as a playable media file through the normal ingest and probe path, using an existing metadata id or creating a minimal title. The finding is kept until it is matched; an existing file at the path is refused.",
 		},
 	})
-	.post("/curation/block", async ({ body, actor }) => await setBlockedPaths({ ...body, context: actor }), {
+	.post("/curation/findings/bulk-block", async ({ body, actor }) => await setBlockedPaths({ ...body, context: actor }), {
 		rateLimit: routeLimit("admin-curation-block", 20),
 		body: CurationBlockBodySchema,
 		response: {
@@ -84,7 +84,7 @@ export const adminCurationRoutes = adminShell()
 				"Block up to 50 files or directories for a library so later scans never ingest them, or unblock them. A blocked path also covers its descendants; `dryRun: true` reports what would change without writing.",
 		},
 	})
-	.post("/curation/findings/ignore", async ({ body, actor }) => await setFindingsIgnored({ ...body, context: actor }), {
+	.post("/curation/findings/bulk-ignore", async ({ body, actor }) => await setFindingsIgnored({ ...body, context: actor }), {
 		rateLimit: routeLimit("admin-curation-ignore", 120),
 		body: CurationIgnoreBodySchema,
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: CurationIgnoreResultSchema },

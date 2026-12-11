@@ -21,7 +21,7 @@ const ProjectedDownloadsResponseSchema = t.Object({
 });
 
 export const adminDownloadsRoutes = adminShell({ prefix: "/downloads" })
-	.get("/jobs", async ({ query, user }) => await downloadsService.listAllPage(query, getPermissions(user)), {
+	.get("/", async ({ query, user }) => await downloadsService.listAllPage(query, getPermissions(user)), {
 		rateLimit: routeLimit("admin-downloads-jobs", 60),
 		query: AdminDownloadJobsQuerySchema,
 		response: { ...ROUTE_ERRORS.ADMIN, 200: ProjectedDownloadsResponseSchema },
@@ -29,12 +29,12 @@ export const adminDownloadsRoutes = adminShell({ prefix: "/downloads" })
 			description: "Page through all users' download jobs (admin overview), optionally filtered by status, with the counts per status.",
 		},
 	})
-	.get("/auto-delete/preview", async () => await downloadsService.previewAutoDeleteWatched(), {
+	.get("/auto-delete", async () => await downloadsService.previewAutoDeleteWatched(), {
 		rateLimit: routeLimit("admin-downloads-auto-delete-preview", 30),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AutoDeletePreviewSchema },
 		detail: { description: "Count the finished downloads the daily watched-retention sweep would delete right now (admin)." },
 	})
-	.delete("/jobs/:jobId", async ({ params }) => await downloadsService.delete(params.jobId), {
+	.delete("/:jobId", async ({ params }) => await downloadsService.delete(params.jobId), {
 		rateLimit: routeLimit("admin-downloads-delete", 30),
 		params: JobIdParams,
 		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: SuccessResponseSchema },

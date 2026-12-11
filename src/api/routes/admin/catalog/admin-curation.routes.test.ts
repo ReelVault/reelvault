@@ -105,7 +105,7 @@ describe("admin curation routes", () => {
 	});
 
 	test("reports foreign metadata with a stable code", async () => {
-		const response = await request("/curation/findings/match", {
+		const response = await request("/curation/findings/bulk-match", {
 			libraryId: "lib-1",
 			metadataId: "meta-tv",
 			filePaths: ["/media/Alpha.mkv"],
@@ -116,7 +116,7 @@ describe("admin curation routes", () => {
 	});
 
 	test("previews a match without importing it", async () => {
-		const response = await request("/curation/findings/match", {
+		const response = await request("/curation/findings/bulk-match", {
 			libraryId: "lib-1",
 			metadataId: "meta-1",
 			filePaths: ["/media/Alpha.mkv"],
@@ -145,7 +145,7 @@ describe("admin curation routes", () => {
 	});
 
 	test("previews a block without writing it", async () => {
-		const response = await request("/curation/block", {
+		const response = await request("/curation/findings/bulk-block", {
 			libraryId: "lib-1",
 			paths: ["/media/Alpha.mkv"],
 			blocked: true,

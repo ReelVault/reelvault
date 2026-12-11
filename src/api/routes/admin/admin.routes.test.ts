@@ -674,35 +674,31 @@ describe("admin download jobs list query contract", () => {
 	test("status, profileId and q narrow the download queue", async () => {
 		await seedDownloads();
 
-		const completed = await list("/admin/downloads/jobs?status=completed&limit=1");
+		const completed = await list("/admin/downloads?status=completed&limit=1");
 		expect(idsOf(completed)).toEqual(["dl-2"]);
 		expect(completed.total).toBe(1);
-		expect(sortedIdsOf(await list("/admin/downloads/jobs?profileId=dl-profile-1"))).toEqual(["dl-1", "dl-2"]);
-		expect(sortedIdsOf(await list("/admin/downloads/jobs?profileId=dl-profile-1&profileId=dl-profile-2"))).toEqual([
-			"dl-1",
-			"dl-2",
-			"dl-3",
-		]);
-		expect(idsOf(await list("/admin/downloads/jobs?q=beta"))).toEqual(["dl-2"]);
-		expect(idsOf(await list("/admin/downloads/jobs?q=boom"))).toEqual(["dl-3"]);
+		expect(sortedIdsOf(await list("/admin/downloads?profileId=dl-profile-1"))).toEqual(["dl-1", "dl-2"]);
+		expect(sortedIdsOf(await list("/admin/downloads?profileId=dl-profile-1&profileId=dl-profile-2"))).toEqual(["dl-1", "dl-2", "dl-3"]);
+		expect(idsOf(await list("/admin/downloads?q=beta"))).toEqual(["dl-2"]);
+		expect(idsOf(await list("/admin/downloads?q=boom"))).toEqual(["dl-3"]);
 	});
 
 	test("date bounds and sort keys order the download queue", async () => {
 		await seedDownloads();
 
-		expect(idsOf(await list("/admin/downloads/jobs?from=2026-02-01T00:00:00Z&to=2026-02-28T00:00:00Z"))).toEqual(["dl-2"]);
-		expect(idsOf(await list("/admin/downloads/jobs?sortBy=createdAt&sortOrder=asc"))).toEqual(["dl-1", "dl-2", "dl-3"]);
-		expect(idsOf(await list("/admin/downloads/jobs?sortBy=status&sortOrder=asc"))).toEqual(["dl-3", "dl-2", "dl-1"]);
-		expect(idsOf(await list("/admin/downloads/jobs?sortBy=updatedAt&sortOrder=desc"))).toEqual(["dl-3", "dl-2", "dl-1"]);
+		expect(idsOf(await list("/admin/downloads?from=2026-02-01T00:00:00Z&to=2026-02-28T00:00:00Z"))).toEqual(["dl-2"]);
+		expect(idsOf(await list("/admin/downloads?sortBy=createdAt&sortOrder=asc"))).toEqual(["dl-1", "dl-2", "dl-3"]);
+		expect(idsOf(await list("/admin/downloads?sortBy=status&sortOrder=asc"))).toEqual(["dl-3", "dl-2", "dl-1"]);
+		expect(idsOf(await list("/admin/downloads?sortBy=updatedAt&sortOrder=desc"))).toEqual(["dl-3", "dl-2", "dl-1"]);
 	});
 
 	test("status counters exclude their own filter and fields projects the jobs", async () => {
 		await seedDownloads();
 
-		const scoped = await list("/admin/downloads/jobs?q=alpha&status=pending");
+		const scoped = await list("/admin/downloads?q=alpha&status=pending");
 		expect(scoped.counts).toEqual({ pending: 1, processing: 0, completed: 0, failed: 0, cancelled: 0 });
 
-		const projected = await list("/admin/downloads/jobs?fields=id,status&sortBy=createdAt&sortOrder=asc");
+		const projected = await list("/admin/downloads?fields=id,status&sortBy=createdAt&sortOrder=asc");
 		expect(projected.data).toEqual([
 			{ id: "dl-1", status: "pending" },
 			{ id: "dl-2", status: "completed" },
@@ -713,12 +709,10 @@ describe("admin download jobs list query contract", () => {
 	test("the download list rejects invalid dates, ranges and statuses", async () => {
 		await seedDownloads();
 
-		expect((await app.handle(new Request("http://localhost/admin/downloads/jobs?from=nope", { headers: adminHeaders }))).status).toBe(400);
-		expect((await app.handle(new Request("http://localhost/admin/downloads/jobs?status=queued", { headers: adminHeaders }))).status).toBe(
-			400,
-		);
+		expect((await app.handle(new Request("http://localhost/admin/downloads?from=nope", { headers: adminHeaders }))).status).toBe(400);
+		expect((await app.handle(new Request("http://localhost/admin/downloads?status=queued", { headers: adminHeaders }))).status).toBe(400);
 		const inverted = await app.handle(
-			new Request("http://localhost/admin/downloads/jobs?from=2026-03-01T00:00:00Z&to=2026-01-01T00:00:00Z", {
+			new Request("http://localhost/admin/downloads?from=2026-03-01T00:00:00Z&to=2026-01-01T00:00:00Z", {
 				headers: adminHeaders,
 			}),
 		);

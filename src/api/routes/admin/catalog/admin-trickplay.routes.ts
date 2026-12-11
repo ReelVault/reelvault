@@ -48,7 +48,7 @@ export const adminTrickplayRoutes = adminShell()
 		detail: { description: "Artifact rows per owner (core or plugin) and kind, for the storage overview." },
 	})
 	.delete(
-		"/trickplay/media/:mediaFileId",
+		"/media-files/:mediaFileId/trickplay",
 		async ({ params, actor }) => {
 			const result = { ...(await trickplayAdminService.deletePreviews([params.mediaFileId])), dryRun: false };
 			recordAuditSafe(
@@ -72,7 +72,7 @@ export const adminTrickplayRoutes = adminShell()
 		},
 	)
 	.post(
-		"/trickplay/media/delete",
+		"/trickplay/bulk-delete",
 		async ({ body, actor }) => {
 			const dryRun = body.dryRun === true;
 			const result = await trickplayAdminService.deletePreviews(body.mediaFileIds, { dryRun });
@@ -103,7 +103,7 @@ export const adminTrickplayRoutes = adminShell()
 		},
 	)
 	.post(
-		"/trickplay/generate/:mediaFileId",
+		"/media-files/:mediaFileId/trickplay",
 		async ({ params, status }) => {
 			const { operationId } = await trickplayAdminService.enqueueGeneration(params.mediaFileId);
 
@@ -120,7 +120,7 @@ export const adminTrickplayRoutes = adminShell()
 		},
 	)
 	.post(
-		"/trickplay/generate-all",
+		"/trickplay/bulk-generate",
 		async ({ status }) => {
 			const mediaFileIds = await trickplayAdminService.findMediaFileIdsMissingTrickplay();
 			// One batched enqueue (shared operation, chunked inserts) instead of a
@@ -139,7 +139,7 @@ export const adminTrickplayRoutes = adminShell()
 		},
 	)
 	.post(
-		"/trickplay/regenerate",
+		"/trickplay/bulk-regenerate",
 		async ({ body, status }) => {
 			const scopes =
 				body.scope === "titles" ? unique(body.ids).map((id) => ({ kind: "title" as const, id })) : [{ kind: body.scope, id: body.id }];
@@ -190,7 +190,7 @@ export const adminTrickplayRoutes = adminShell()
 		detail: { description: "Where generated previews are stored and which old directories are unreachable." },
 	})
 	.post(
-		"/derivatives/trickplay/migrate",
+		"/derivatives/trickplay/bulk-migrate",
 		async ({ body, actor }) => {
 			const result = await migrateTrickplayStorage(body);
 			if (!body.dryRun) {
@@ -217,7 +217,7 @@ export const adminTrickplayRoutes = adminShell()
 		},
 	)
 	.post(
-		"/derivatives/trickplay/orphans",
+		"/derivatives/trickplay/orphans/bulk-delete",
 		async ({ body, actor }) => {
 			const result = await deleteOrphanTrickplayDirectories({
 				dryRun: body.dryRun,
