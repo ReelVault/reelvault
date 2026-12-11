@@ -7,6 +7,7 @@
 - **Server state, setup and announcement are separate resources** — `GET /server` (version, contract version, minimum web version, health; `include=capabilities`), `GET /server/capabilities`, `GET /setup` (first-run state plus the screen to open next), `GET /announcement` (`404` while none is published), `GET /me/permissions` and `GET /me/navigation` replace `GET /bootstrap`, `GET /capabilities` and `GET /setup/status`. Nothing aliases the old routes: clients call the new ones.
 - **Profiles live under `/me/profiles`** — `/me/profiles` and `/me/profiles/:id` (with `/avatar`, now `PUT`, and `/preferences`) replace `/profiles`, the active profile is switched with `PATCH /me/sessions/current`, and `GET /profile-policies` and `GET /preferences/defaults` replace `/profiles/policies` and `/profiles/preferences/defaults`. A profile now carries `hasPin`, so `GET /profiles/:id/pin` is gone.
 - **Title state routes are regular** — a pin is `PUT/DELETE /me/continue-watching/:metadataId/pin`, viewing insights and the yearly wrap-up are `GET /me/insights` and `GET /me/wrapped`, and the history download is `GET /me/watched-history/export`. The old `/pins/`, `/watched-history/insights`, `/watched-history/wrapped` and `/history/export` routes are gone.
+- **Rating a title is one route** — `PUT /me/ratings/:metadataId` creates or replaces the rating and answers `200` with it; `POST /me/ratings` is gone.
 
 # v1.6.1
 

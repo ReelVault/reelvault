@@ -34,14 +34,6 @@ export const meRatingsRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & 
 		...cached({ maxAge: 10, private: true }),
 		detail: { description: "List ratings; `ratingValue` is returned, filters and sort use the 0–2 `rating` bucket." },
 	})
-	.post("/ratings", async ({ body, profile, status }) => status(201, await userRatingsService.rate(body, requireProfileId(profile))), {
-		rateLimit: routeLimit("rating-create", 120),
-		body: "me.userRating.create.body",
-		response: { ...ROUTE_ERRORS.VALIDATED, 201: "me.userRating.schema" },
-		detail: {
-			description: "Rate with `ratingValue` (0–10) and/or `rating` (0–2); mismatch fails with `user_rating.value_bucket_mismatch`.",
-		},
-	})
 	.put(
 		"/ratings/:metadataId",
 		async ({ params, body, profile }) =>
@@ -51,7 +43,12 @@ export const meRatingsRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & 
 			params: MetadataIdParams,
 			body: "me.userRating.update.body",
 			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "me.userRating.schema" },
-			detail: { description: "Update one rating with POST's rules; a null value clears the number and answers 200." },
+			detail: {
+				operationId: "rateMetadata",
+				summary: "Rate a title",
+				description:
+					"Creates or replaces the active profile's rating of the title. Send `ratingValue` (0–10) and/or `rating` (0–2); a mismatch fails with `user_rating.value_bucket_mismatch`. A null `ratingValue` clears the number and keeps the bucket.",
+			},
 		},
 	)
 	.delete(
