@@ -36,7 +36,7 @@ describe("cross-origin preflight", () => {
 
 	test("allows credentials on a response from a trusted origin", async () => {
 		const response = await createHttpApp().handle(
-			new Request("http://localhost:3030/v1/setup/status", { headers: { origin: "http://localhost:5173" } }),
+			new Request("http://localhost:3030/v1/server", { headers: { origin: "http://localhost:5173" } }),
 		);
 
 		expect(response.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
@@ -120,7 +120,7 @@ describe("host allow-list in the full stack", () => {
 		systemSettingsStore.setRuntimeValue("network.allowedHosts", ["nas.lan"]);
 
 		const response = await createHttpApp().handle(
-			new Request("http://localhost:3030/v1/setup/status", { headers: { host: "rebind.example.org:3030" } }),
+			new Request("http://localhost:3030/v1/server", { headers: { host: "rebind.example.org:3030" } }),
 		);
 
 		expect(response.status).toBe(421);

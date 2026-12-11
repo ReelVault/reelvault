@@ -17,12 +17,13 @@ beforeEach(() => invalidateSessionCache());
 
 /** Routes that answer without a session on purpose, with the only statuses they may return. */
 const PUBLIC_ROUTES: Record<string, { statuses: number[]; reason: string }> = {
-	"GET /v1/bootstrap/": { statuses: [200], reason: "public startup payload; the session field is null for anonymous callers" },
-	"GET /v1/capabilities/": { statuses: [200], reason: "server capabilities shown on the sign-in and setup screens" },
+	"GET /v1/server": { statuses: [200], reason: "public server state: version, contract version and health" },
+	"GET /v1/server/capabilities": { statuses: [200], reason: "server capabilities shown on the sign-in and setup screens" },
+	"GET /v1/announcement": { statuses: [200, 404], reason: "public banner; 404 while none is published" },
 	"GET /v1/health/live": { statuses: [200], reason: "liveness probe" },
 	"GET /v1/health/": { statuses: [200, 503], reason: "health summary; 503 while a subsystem is down" },
 	"GET /v1/health/ready": { statuses: [200, 503], reason: "readiness probe" },
-	"GET /v1/setup/status": { statuses: [200], reason: "first-run wizard asks whether setup is required" },
+	"GET /v1/setup": { statuses: [200], reason: "first-run wizard asks whether setup is required; the next step is null-session safe" },
 	"POST /v1/auth/logout": { statuses: [200], reason: "idempotent sign-out, clears cookies without a session" },
 	"POST /v1/auth/quick-connect/initiate": { statuses: [200], reason: "device-code flow starts before sign-in" },
 	"GET /v1/auth/plugin-providers": { statuses: [200], reason: "public list of enabled external sign-in options on the sign-in screen" },

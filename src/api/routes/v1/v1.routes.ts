@@ -25,9 +25,9 @@ import { playbackSessionsRoutes } from "@/api/routes/v1/playback/playback-sessio
 import { playlistsRoutes } from "@/api/routes/v1/playlists/playlists.routes";
 import { pluginsRoutes } from "@/api/routes/v1/plugins/plugins.routes";
 import { pluginsUiRoutes } from "@/api/routes/v1/plugins/plugins-ui.routes";
-import { bootstrapRoutes } from "@/api/routes/v1/system/bootstrap.routes";
-import { capabilitiesRoutes } from "@/api/routes/v1/system/capabilities.routes";
+import { announcementRoutes } from "@/api/routes/v1/system/announcement.routes";
 import { healthRoutes } from "@/api/routes/v1/system/health.routes";
+import { serverRoutes } from "@/api/routes/v1/system/server.routes";
 import { discoverRoutes } from "@/api/routes/v1/users/discover.routes";
 import { meRoutes } from "@/api/routes/v1/users/me.routes";
 import { nextUpRoutes, subtitleDelayRoutes } from "@/api/routes/v1/users/me-preferences.routes";
@@ -70,9 +70,9 @@ export const v1Routes = new Elysia()
 	.use(episodesRoutes)
 
 	// System
-	.use(bootstrapRoutes)
+	.use(announcementRoutes)
 	.use(healthRoutes)
-	.use(capabilitiesRoutes)
+	.use(serverRoutes)
 	.use(eventsRoutes)
 
 	// Plugins

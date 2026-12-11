@@ -1,10 +1,10 @@
-import type { BootstrapResponse, Permission, User } from "@reelvault/sdk/common";
+import type { MeNavigation, Permission, User } from "@reelvault/sdk/common";
 import type { ResolvedProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 
 /** The account shape the permission decision needs; `null` is an anonymous request. */
 type Principal = Pick<User, "role"> | null | undefined;
 
-type Navigation = BootstrapResponse["navigation"];
+type Navigation = MeNavigation;
 
 /** Only the two policy flags that change which pages this session should be offered. */
 type NavigationPolicy = Pick<ResolvedProfilePolicy, "blockPlayback" | "blockProfileCreation">;

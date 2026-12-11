@@ -3,13 +3,13 @@ import { isCastStreamPath, isHealthSummaryPath, isPublicHealthSummaryPath, isPub
 
 describe("isPublicV1GetPath", () => {
 	test("exempts the user-independent GET endpoints", () => {
-		for (const path of ["/v1/health/live", "/v1/health/ready", "/v1/setup/status", "/v1/capabilities", "/v1/capabilities/"]) {
+		for (const path of ["/v1/health/live", "/v1/health/ready", "/v1/server", "/v1/server/capabilities", "/v1/announcement"]) {
 			expect(isPublicV1GetPath(path)).toBe(true);
 		}
 	});
 
 	test("keeps admin and metrics endpoints authenticated", () => {
-		for (const path of ["/metrics", "/v1/setup", "/v1/capabilities/org.example", "/v1/admin/users"]) {
+		for (const path of ["/metrics", "/v1/setup", "/v1/server/org.example", "/v1/admin/users"]) {
 			expect(isPublicV1GetPath(path)).toBe(false);
 		}
 	});

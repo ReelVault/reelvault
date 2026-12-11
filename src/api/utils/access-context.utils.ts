@@ -20,6 +20,13 @@ export function requireProfileId(profile: { id: string } | null | undefined): st
 	return profileId;
 }
 
+/** The signed-in user of an `auth: true` route; the guard already rejected a missing session. */
+export function requireUser<TUser extends { id: string }>(user: TUser | null | undefined): TUser {
+	if (!user) throw new DomainError("unauthorized", "Authentication required", { code: "auth.session_invalid" });
+
+	return user;
+}
+
 /** Route guard for a media file: pulls the actor ids from the request context once. */
 export async function assertRouteMediaAccess(
 	context: RouteAccessContext,

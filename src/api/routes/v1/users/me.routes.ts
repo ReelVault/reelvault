@@ -4,6 +4,8 @@ import {
 	CreateWatchedHistorySchema,
 	CreateWatchlistSchema,
 	InsightsRangeSchema,
+	MeNavigationSchema,
+	MePermissionsSchema,
 	MetadataPlaybackProgressSchema,
 	PaginatedResponseSchema,
 	ProfileInsightsSchema,
@@ -49,11 +51,12 @@ import {
 	SpecialsPolicySchema,
 } from "@/api/schemas/playback/series-preferences.schema";
 import { hydratedWatchlistPaginatedSchema, watchlistPaginatedSchema, watchlistResponseSchema } from "@/api/schemas/users/watchlist.schema";
-import { assertRouteMediaAccess, assertRouteMediaAccessMany, requireProfileId } from "@/api/utils/access-context.utils";
+import { assertRouteMediaAccess, assertRouteMediaAccessMany, requireProfileId, requireUser } from "@/api/utils/access-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { authService } from "@/services/auth/auth.service";
 import { seriesPreferencesService } from "@/services/playback/preferences/series-preferences.service";
 import { playbackProgressService } from "@/services/playback/progress/playback-progress.service";
+import { serverStateService } from "@/services/server/server-state.service";
 import { continueWatchingForProfile } from "@/services/users/discover/discover-random.service";
 import { historyExportService } from "@/services/users/history/history-export.service";
 import { watchedHistoryService } from "@/services/users/history/watched-history.service";
@@ -108,6 +111,24 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	.get("/", async ({ session, user, profile }) => await authService.getMe(session, user, profile), {
 		response: { ...ROUTE_ERRORS.AUTH, 200: "me.session.response" },
 		detail: { description: "Returns information about current user, session, and active profile (null before a profile is selected)." },
+	})
+	.get("/permissions", async ({ user, profile }) => await serverStateService.getMePermissions(requireUser(user), profile), {
+		response: { ...ROUTE_ERRORS.AUTH, 200: MePermissionsSchema },
+		detail: {
+			operationId: "getMePermissions",
+			summary: "Read the caller's permissions",
+			description:
+				"Requires a session, not a profile. Returns the permission ids the server enforces for the active profile (a switch-locked or restricted profile gets fewer), the server capability flags and `profileSelectionRequired`.",
+		},
+	})
+	.get("/navigation", async ({ user, profile }) => await serverStateService.getMeNavigation(requireUser(user), profile), {
+		response: { ...ROUTE_ERRORS.AUTH, 200: MeNavigationSchema },
+		detail: {
+			operationId: "getMeNavigation",
+			summary: "Read the pages the caller may open",
+			description:
+				"Requires a session, not a profile. Returns the admin and user page ids, the pages hidden by the profile policy and the plugin pages.",
+		},
 	})
 	.guard({ auth: true, profileRequired: true })
 

@@ -1,10 +1,12 @@
-import { RegisterResponseSchema, SetupAdminRequestSchema, SetupStatusSchema } from "@reelvault/sdk/common";
+import { RegisterResponseSchema, SetupAdminRequestSchema, SetupStateSchema } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { ACCOUNT_SECURITY_WINDOW_MS } from "@/api/api.constants";
+import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { assertAuthRequestOrigin } from "@/api/middleware/auth/auth-origin.guard";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel } from "@/api/schemas/common/common.schema";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
+import { serverStateService } from "@/services/server/server-state.service";
 
 export const setupRoutes = new Elysia({
 	prefix: "/setup",
@@ -15,15 +17,19 @@ export const setupRoutes = new Elysia({
 	.onBeforeHandle(({ request }) => assertAuthRequestOrigin(request))
 	.model({
 		"setup.admin.body": SetupAdminRequestSchema,
-		"setup.status": SetupStatusSchema,
+		"setup.state": SetupStateSchema,
 		"setup.admin.response": RegisterResponseSchema,
 	})
-	.get("/status", async () => await firstRunSetupService.getStatus(), {
+	.use(authMiddleware)
+	.get("", async ({ user, profile }) => await serverStateService.getSetupState(user, profile), {
 		response: {
-			200: "setup.status",
+			200: "setup.state",
 		},
 		detail: {
-			description: "Check whether the first-run server setup is still required.",
+			operationId: "getSetup",
+			summary: "Read the first-run setup state",
+			description:
+				"Public, needs no session. `required` says whether the first administrator still has to be created, `tokenRequired` whether `POST /setup` expects `x-setup-token`, and `next` names the screen this caller should open (`setup`, `login`, `profiles` or `app`). The LAN fields appear only while setup is required and no public URL is set.",
 		},
 	})
 	.post("/", async ({ body, request }) => await firstRunSetupService.createAdminFromRequest(body, request.headers), {

@@ -48,9 +48,9 @@ export function isHealthPath(pathname: string): boolean {
 const publicV1GetPaths: ReadonlySet<string> = new Set([
 	"/v1/health/live",
 	"/v1/health/ready",
-	"/v1/setup/status",
-	"/v1/capabilities",
-	"/v1/capabilities/",
+	"/v1/server",
+	"/v1/server/capabilities",
+	"/v1/announcement",
 ]);
 
 export function isPublicV1GetPath(pathname: string): boolean {

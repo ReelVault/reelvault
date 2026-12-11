@@ -76,9 +76,9 @@ function probeApp() {
 		.get("/v1/health", ({ user }) => ({ role: user?.role ?? null }))
 		.get("/v1/health/live", () => ({ ok: true }))
 		.get("/v1/health/ready", () => ({ ok: true }))
-		.get("/v1/setup/status", () => ({ ok: true }))
-		.get("/v1/capabilities", () => ({ ok: true }))
-		.get("/v1/capabilities/", () => ({ ok: true }))
+		.get("/v1/server", () => ({ ok: true }))
+		.get("/v1/server/capabilities", () => ({ ok: true }))
+		.get("/v1/announcement", () => ({ ok: true }))
 		.get("/metrics", () => ({ ok: true }));
 }
 
@@ -198,9 +198,9 @@ test("public health, setup and capability GETs skip session verification", async
 		"/v1/health/",
 		"/v1/health/live",
 		"/v1/health/ready",
-		"/v1/setup/status",
-		"/v1/capabilities",
-		"/v1/capabilities/",
+		"/v1/server",
+		"/v1/server/capabilities",
+		"/v1/announcement",
 	]) {
 		const response = await probeApp().handle(new Request(`http://localhost${path}`, { headers: { cookie: "session_token=abc" } }));
 		expect(response.status).toBe(200);

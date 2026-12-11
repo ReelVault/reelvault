@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import type { SetupStatus } from "@reelvault/sdk/common";
+import type { SetupState } from "@reelvault/sdk/common";
+
 import { env, generatedSecrets } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { HOUR } from "@/config/server/server.constants";
@@ -15,6 +16,9 @@ import { DomainError } from "@/utils/errors/domain.errors";
 import { getStampedClientIp, isLoopbackClientAddress } from "@/utils/http/client-ip.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+
+/** First-run state before the caller-specific `next` step is added. */
+type SetupStatus = Omit<SetupState, "next">;
 
 interface CreateAdminInput {
 	token: string | null;
