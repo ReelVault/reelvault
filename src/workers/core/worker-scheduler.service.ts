@@ -288,6 +288,17 @@ export class WorkerSchedulerService {
 		return { workerId, enabled, nextRunAt: nextRunAt?.toISOString() ?? null };
 	}
 
+	/** The pause state and next deadline of one worker's schedule; a worker without a stored schedule row is enabled. */
+	async getScheduleState(workerId: string): Promise<{ workerId: string; enabled: boolean; nextRunAt: string | null }> {
+		if (!getWorkerRuntime().registry.has(workerId)) {
+			throw new DomainError("not_found", `Worker "${workerId}" was not found`, { code: "worker.not_found" });
+		}
+
+		const row = await workerSchedulesRepository.getSchedule(workerId);
+
+		return { workerId, enabled: row?.isEnabled ?? true, nextRunAt: row?.nextRunAt?.toISOString() ?? null };
+	}
+
 	async runWorkerManually(workerId: string, data: unknown = {}): Promise<{ success: true; jobId: string; operationId?: string }> {
 		const def = getWorkerRuntime().registry.get(workerId);
 		if (!def) throw new DomainError("not_found", `Worker "${workerId}" was not found`, { code: "worker.not_found" });

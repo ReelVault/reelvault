@@ -9,6 +9,7 @@ import {
 	runWorker,
 	runWorkerCategory,
 	setScheduleEnabled,
+	updateWorker,
 	updateWorkerTriggers,
 } from "./control.service";
 import { purgeHistory } from "./purge.service";
@@ -34,6 +35,7 @@ export const adminWorkerOperationsService = {
 
 	runWorker,
 	runWorkerCategory,
+	updateWorker,
 	updateWorkerTriggers,
 	setScheduleEnabled,
 

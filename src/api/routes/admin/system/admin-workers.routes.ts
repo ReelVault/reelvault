@@ -5,16 +5,14 @@ import {
 	PurgeWorkerHistoryOptionsSchema,
 	PurgeWorkerHistoryResponseSchema,
 	SuccessResponseSchema,
-	TaskTriggerSchema,
-	UpdateTaskTriggersRequestSchema,
+	UpdateWorkerBodySchema,
+	UpdateWorkerResultSchema,
 	WorkerCategoryRunResponseSchema,
 	WorkerCategorySchema,
 	WorkerJobSchema,
 	WorkerJobStateSchema,
 	WorkerOperationJobsResponseSchema,
 	WorkerRetryResponseSchema,
-	WorkerScheduleEnabledRequestSchema,
-	WorkerScheduleStateSchema,
 	WorkerStatusFilterSchema,
 	WorkerSummarySchema,
 	WorkerWatchdogStateSchema,
@@ -58,7 +56,6 @@ export const adminWorkersRoutes = adminShell()
 		"admin.workerOperation": AdminWorkerOperationSchema,
 		"admin.workerOperations": PaginatedResponseSchema(AdminWorkerOperationSchema),
 		"admin.workerOperationJobsResponse": WorkerOperationJobsResponseSchema,
-		"admin.workerTriggers": t.Array(TaskTriggerSchema),
 		"admin.workerRunResponse": t.Object({
 			success: t.Literal(true),
 			jobId: t.String(),
@@ -128,28 +125,20 @@ export const adminWorkersRoutes = adminShell()
 			detail: { description: "Cancel active and pending tasks in a specific worker queue." },
 		},
 	)
-	.put(
-		"/workers/:workerId/triggers",
-		async ({ params, body, actor }) => {
-			return await adminWorkerOperationsService.updateWorkerTriggers(params.workerId, body.triggers, actor);
-		},
+	.patch(
+		"/workers/:workerId",
+		async ({ params, body, actor }) => await adminWorkerOperationsService.updateWorker(params.workerId, body, actor),
 		{
-			rateLimit: routeLimit("admin-workers-triggers", 20),
+			rateLimit: routeLimit("admin-workers-update", 20),
 			params: WorkerIdParams,
-			body: UpdateTaskTriggersRequestSchema,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "admin.workerTriggers" },
-			detail: { description: "Update triggers and schedule for a worker (startup, daily, weekly, interval)." },
-		},
-	)
-	.put(
-		"/workers/:workerId/enabled",
-		async ({ params, body, actor }) => await adminWorkerOperationsService.setScheduleEnabled(params.workerId, body.enabled, actor),
-		{
-			rateLimit: routeLimit("admin-workers-enabled", 20),
-			params: WorkerIdParams,
-			body: WorkerScheduleEnabledRequestSchema,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: WorkerScheduleStateSchema },
-			detail: { description: "Pause (enabled: false) or resume a worker's scheduled runs. Manual runs are not affected." },
+			body: UpdateWorkerBodySchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: UpdateWorkerResultSchema },
+			detail: {
+				operationId: "updateWorker",
+				summary: "Update a worker's schedule",
+				description:
+					"Pause (`enabled: false`) or resume a worker's scheduled runs and replace its triggers (startup, daily, weekly, interval). Manual runs are not affected. The reply carries the resulting schedule state and, when changed, the triggers.",
+			},
 		},
 	)
 	.post(

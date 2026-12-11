@@ -54,6 +54,25 @@ export async function updateWorkerTriggers(workerId: string, triggers: TaskTrigg
 	return result;
 }
 
+async function applyScheduleFlag(workerId: string, enabled: boolean | undefined, context?: AdminAuditContext) {
+	if (enabled === undefined) return await workerService.scheduler.getScheduleState(workerId);
+
+	return await setScheduleEnabled(workerId, enabled, context);
+}
+
+export async function updateWorker(
+	workerId: string,
+	body: { enabled?: boolean | undefined; triggers?: TaskTrigger[] | undefined },
+	context?: AdminAuditContext,
+) {
+	const triggers = body.triggers;
+	if (triggers !== undefined) await updateWorkerTriggers(workerId, triggers, context);
+
+	const state = await applyScheduleFlag(workerId, body.enabled, context);
+
+	return triggers === undefined ? state : { ...state, triggers };
+}
+
 export async function setScheduleEnabled(workerId: string, enabled: boolean, context?: AdminAuditContext) {
 	const result = await workerService.scheduler.setScheduleEnabled(workerId, enabled);
 	recordAuditSafe(

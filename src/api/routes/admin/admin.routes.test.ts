@@ -189,8 +189,8 @@ test("pausing the schedule of a worker that is not registered answers 404", asyn
 	await signInAs("admin");
 
 	const response = await app.handle(
-		new Request("http://localhost/admin/workers/no-such-worker/enabled", {
-			method: "PUT",
+		new Request("http://localhost/admin/workers/no-such-worker", {
+			method: "PATCH",
 			headers: { authorization: "Bearer admin", "content-type": "application/json" },
 			body: JSON.stringify({ enabled: false }),
 		}),
