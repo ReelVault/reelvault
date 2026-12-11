@@ -9,10 +9,10 @@ import {
 	insertPolicyProfiles,
 	POLICY_PROFILE_IDS,
 	RESTRICTED_PROFILE_IDS,
-} from "../../../tests/helpers/kids-policy.fixture";
-import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
-import { insertWatchedHistory } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+} from "../../../../tests/helpers/kids-policy.fixture";
+import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
+import { insertWatchedHistory } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { watchedHistoryService } from "./watched-history.service";
 
 const { client } = useTestDatabase();

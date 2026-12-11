@@ -4,7 +4,7 @@ import { imageProcessingService } from "@/modules/images/image-processing.servic
 import { imageUploadService } from "@/modules/images/image-upload.service";
 import { hashProfilePin } from "@/utils/crypto/crypto.utils";
 import { verifyProfileUnlock } from "@/utils/profiles/profile-unlock.utils";
-import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
+import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import {
 	insertProfilePolicies,
 	insertProfilePreferenceOverrides,
@@ -14,8 +14,8 @@ import {
 	type ProfileRow,
 	selectProfilePreferenceOverrides,
 	selectProfiles,
-} from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+} from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { clearWrongPins, recordWrongPin } from "./profile-pin-attempts.limiter";
 import { profilesService } from "./profiles.service";
 

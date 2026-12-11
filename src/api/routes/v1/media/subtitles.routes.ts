@@ -23,7 +23,7 @@ import { binaryFileResponse } from "@/api/utils/binary-response.utils";
 import { headersFromRecord } from "@/api/utils/http-response.utils";
 import { SUBTITLE_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
 import { subtitlesService } from "@/modules/subtitles/subtitles.service";
-import { assertMediaFileVisibleToProfile } from "@/services/users/content-rating.service";
+import { assertMediaFileVisibleToProfile } from "@/services/users/ratings/content-rating.service";
 
 const SUBTITLE_CONTENT_CACHE_OPTIONS: CacheOptions = { maxAge: 300, private: true };
 const SUBTITLE_CACHE_CONTROL = cacheControlFor(SUBTITLE_CONTENT_CACHE_OPTIONS);

@@ -55,9 +55,9 @@ import { authService } from "@/services/auth/auth.service";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
 import { seriesPreferencesService } from "@/services/playback/series-preferences.service";
 import { continueWatchingForProfile } from "@/services/users/discover/discover-random.service";
-import { historyExportService } from "@/services/users/history-export.service";
-import { watchedHistoryService } from "@/services/users/watched-history.service";
-import { MAX_STATUSES_IDS, watchlistService } from "@/services/users/watchlist.service";
+import { historyExportService } from "@/services/users/history/history-export.service";
+import { watchedHistoryService } from "@/services/users/history/watched-history.service";
+import { MAX_STATUSES_IDS, watchlistService } from "@/services/users/watchlist/watchlist.service";
 import { splitCommaList } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 

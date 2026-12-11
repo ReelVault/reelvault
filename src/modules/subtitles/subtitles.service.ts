@@ -25,7 +25,7 @@ import {
 	resolveSubtitleUploadDirectory,
 	writeSubtitleUploadManifest,
 } from "@/services/subtitles/subtitle-upload-adoption.service";
-import { contentRatingPolicyForProfile } from "@/services/users/content-rating.service";
+import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { assertFound, DomainError, errorCodeOf } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";

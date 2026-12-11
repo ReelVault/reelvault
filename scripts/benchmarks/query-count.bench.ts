@@ -61,8 +61,8 @@ const { computeDownloadPathKey, downloadDirectoryForPath, writeDownloadManifest 
 	"@/modules/downloads/download-storage.utils"
 );
 const { findDownloadSource } = await import("@/modules/downloads/download.runner");
-const { assertMediaFileAllowedForProfile } = await import("@/services/users/content-rating.service");
-const { watchedHistoryService } = await import("@/services/users/watched-history.service");
+const { assertMediaFileAllowedForProfile } = await import("@/services/users/ratings/content-rating.service");
+const { watchedHistoryService } = await import("@/services/users/history/watched-history.service");
 const { getDetailsView } = await import("@/services/catalog/metadata/records/details.reader");
 const { readCatalogFilterValues } = await import("@/repositories/catalog/catalog-filter-options.reader");
 const { pluginStorageService } = await import("@/plugins/capabilities/plugin.storage");

@@ -20,7 +20,7 @@ import { mediaRepository } from "@/repositories/media/media-files/media-files.re
 import { liveSessionsRepository } from "@/repositories/playback/live-sessions.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { episodeQueueService, type SessionQueue } from "@/services/playback/episode-queue.service";
-import { resolveProfilePolicy } from "@/services/users/profile-policy.service";
+import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
 import { detachCatching } from "@/utils/async/promise.utils";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";

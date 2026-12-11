@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import type { PluginMetadataPatch, PluginUserRatingUpdate, PluginWatchedUpdate } from "@reelvault/sdk/plugin";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { userRatingsService } from "@/services/users/user-ratings.service";
+import { userRatingsService } from "@/services/users/ratings/user-ratings.service";
 import { responseBodyEpoch } from "@/utils/cache/response-body.cache";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import {

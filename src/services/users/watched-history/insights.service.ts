@@ -4,9 +4,9 @@ import type { ContentRatingPolicyFilter } from "@/repositories/catalog/metadata-
 import { buildHourlyHeatmap, recentDayKeys } from "@/repositories/users/analytics.utils";
 import type { InsightAggregate } from "@/repositories/users/watched-history/insights.reader";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
-import { profileInsightsCache, wrappedInsightsCache } from "@/services/users/cache-invalidation.cache";
-import { contentRatingPolicyForProfile } from "@/services/users/content-rating.service";
-import { toTopWatchedMedia } from "@/services/users/top-media.mapper";
+import { toTopWatchedMedia } from "@/services/users/history/top-media.mapper";
+import { profileInsightsCache, wrappedInsightsCache } from "@/services/users/profiles/cache-invalidation.cache";
+import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
 import { maxBy } from "@/utils/array/array.utils";
 import { assertProfileId } from "@/utils/errors/domain.errors";
 

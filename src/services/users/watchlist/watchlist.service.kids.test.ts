@@ -5,9 +5,9 @@ import {
 	insertPolicyProfiles,
 	POLICY_PROFILE_IDS,
 	RESTRICTED_PROFILE_IDS,
-} from "../../../tests/helpers/kids-policy.fixture";
-import { insertMetadata, insertWatchlist } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+} from "../../../../tests/helpers/kids-policy.fixture";
+import { insertMetadata, insertWatchlist } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { watchlistService } from "./watchlist.service";
 
 const { client } = useTestDatabase();

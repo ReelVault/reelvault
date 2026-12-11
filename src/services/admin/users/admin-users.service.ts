@@ -28,15 +28,19 @@ import {
 } from "@/services/auth/session-policy.service";
 import { revokeUserSession, revokeUserSessions } from "@/services/auth/session-revocation.service";
 import { toSessionView } from "@/services/auth/sessions.service";
-import { runBeforeProfileCreate } from "@/services/users/profile.hooks";
-import { assertPolicyExists } from "@/services/users/profile-policy.service";
-import { clearProfilePreferences, readProfilePreferences, saveProfilePreferences } from "@/services/users/profile-preferences.service";
+import { runBeforeProfileCreate } from "@/services/users/profiles/profile.hooks";
+import { assertPolicyExists } from "@/services/users/profiles/profile-policy.service";
+import {
+	clearProfilePreferences,
+	readProfilePreferences,
+	saveProfilePreferences,
+} from "@/services/users/profiles/profile-preferences.service";
 import {
 	assertProfileFields,
 	assertProfileNameAvailable,
 	normalizeProfilePin,
 	requireOwnedProfile,
-} from "@/services/users/profile-writes.service";
+} from "@/services/users/profiles/profile-writes.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { hasEntry } from "@/utils/array/array.utils";
 import { KeyedMutex } from "@/utils/async/concurrency.utils";

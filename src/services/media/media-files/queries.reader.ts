@@ -18,7 +18,7 @@ import { mediaRepository, type PlaybackContext } from "@/repositories/media/medi
 import { type MediaMarkerListQuery, mediaMarkersRepository } from "@/repositories/media/media-markers.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { mediaFileActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
-import { contentRatingPolicyForProfile } from "@/services/users/content-rating.service";
+import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
 import { assertExists, assertFound } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { mediaFilesLog } from "./media-files.logger";

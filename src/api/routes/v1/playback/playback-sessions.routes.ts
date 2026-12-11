@@ -43,7 +43,7 @@ import { playbackViewService } from "@/services/media/playback-view.service";
 import { heartbeatService } from "@/services/playback/heartbeat.service";
 import { subtitleDelayService } from "@/services/playback/subtitle-delay.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
-import { assertMediaFileVisibleToProfile } from "@/services/users/content-rating.service";
+import { assertMediaFileVisibleToProfile } from "@/services/users/ratings/content-rating.service";
 import { assertUserId, DomainError } from "@/utils/errors/domain.errors";
 import { getStampedClientIp } from "@/utils/http/client-ip.utils";
 import { normalizeHttpUrl, parseOriginUrl } from "@/utils/http/http.utils";

@@ -2,10 +2,10 @@ import { afterEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { HistoryExportRow } from "@/repositories/users/watched-history/history-export.reader";
-import { clearPolicyState, insertPolicyProfiles } from "../../../tests/helpers/kids-policy.fixture";
-import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
-import { insertWatchedHistory } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { clearPolicyState, insertPolicyProfiles } from "../../../../tests/helpers/kids-policy.fixture";
+import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
+import { insertWatchedHistory } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { createExportStream, historyExportService } from "./history-export.service";
 
 const db = useTestDatabase();

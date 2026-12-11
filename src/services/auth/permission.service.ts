@@ -1,5 +1,5 @@
 import type { BootstrapResponse, Permission, User } from "@reelvault/sdk/common";
-import type { ResolvedProfilePolicy } from "@/services/users/profile-policy.service";
+import type { ResolvedProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 
 /** The account shape the permission decision needs; `null` is an anonymous request. */
 type Principal = Pick<User, "role"> | null | undefined;

@@ -5,7 +5,7 @@ import { getOrSetSession } from "@/integrations/better-auth/better-auth.session-
 import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { apiKeysService } from "@/services/admin/access/api-keys.service";
 import { isSessionWithinPolicy } from "@/services/auth/session-policy.service";
-import { profileSessionLockService } from "@/services/users/profile-session-lock.service";
+import { profileSessionLockService } from "@/services/users/profiles/profile-session-lock.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isProfileLocked } from "@/utils/profiles/profile-unlock.utils";

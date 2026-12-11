@@ -6,13 +6,13 @@ import { findMediaFileForTitle, findViewingForTitle, titleExists } from "@/repos
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
+import { invalidateProfileCaches } from "@/services/users/profiles/cache-invalidation.cache";
+import { assertTitleAllowedForProfile } from "@/services/users/ratings/content-rating.service";
+import { allowedMetadataIdsForProfile } from "@/services/users/ratings/profile-rating.service";
 import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute/safe-execute.utils";
 import { parseDateRangeBound } from "@/utils/time/time.utils";
-import { invalidateProfileCaches } from "./cache-invalidation.cache";
-import { assertTitleAllowedForProfile } from "./content-rating.service";
-import { allowedMetadataIdsForProfile } from "./profile-rating.service";
 
 /** SDK optional fields do not include `undefined`; callers pass parsed values that may be absent. */
 type LooseOptional<T> = { [K in keyof T]?: T[K] | undefined };

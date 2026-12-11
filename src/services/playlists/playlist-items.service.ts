@@ -14,7 +14,7 @@ import { type PlaylistItemInsert, type PlaylistItemRow, playlistItemsRepository 
 import { type PlaylistTitle, playlistTitlesReader } from "@/repositories/playlists/playlist-titles.reader";
 import { playlistsRepository } from "@/repositories/playlists/playlists.repository";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
-import { resolveProfilePolicy } from "@/services/users/profile-policy.service";
+import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
 import { requireOwnedPlaylist } from "./playlist.access";
 import { toPlaylistItem } from "./playlist.mapper";

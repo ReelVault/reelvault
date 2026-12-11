@@ -14,8 +14,8 @@ import {
 	invalidateProfileCaches,
 	profileInsightsCache,
 	wrappedInsightsCache,
-} from "@/services/users/cache-invalidation.cache";
-import { contentRatingPolicyForProfile } from "@/services/users/content-rating.service";
+} from "@/services/users/profiles/cache-invalidation.cache";
+import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
 import { assertProfileId } from "@/utils/errors/domain.errors";
 import { assertPaginationMode } from "@/utils/http/pagination.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";

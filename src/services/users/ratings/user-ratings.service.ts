@@ -7,15 +7,14 @@ import type {
 	UserRatingSorting,
 } from "@reelvault/sdk/common";
 import { userRatingsRepository } from "@/repositories/users/user-ratings.repository";
+import { invalidateProfileCaches } from "@/services/users/profiles/cache-invalidation.cache";
+import { assertMetadataExists } from "@/services/users/profiles/metadata-existence.utils";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertFound, assertProfileId, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { isNotNullish } from "@/utils/types/type.utils";
-
-import { invalidateProfileCaches } from "./cache-invalidation.cache";
 import { assertTitleAllowedForProfile } from "./content-rating.service";
-import { assertMetadataExists } from "./metadata-existence.utils";
 
 /** Buckets the exact 0–10 value onto the profile's 0–2 like scale. */
 export function toRatingBucket(value: number): 0 | 1 | 2 {

@@ -14,16 +14,19 @@ import type {
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { watchlistRepository } from "@/repositories/users/watchlist.repository";
+import { invalidateProfileCaches } from "@/services/users/profiles/cache-invalidation.cache";
+import { assertMetadataExists } from "@/services/users/profiles/metadata-existence.utils";
+import {
+	assertTitleAllowedForProfile,
+	assertTitlesAllowedForProfile,
+	contentRatingPolicyForProfile,
+} from "@/services/users/ratings/content-rating.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { toMap, unique } from "@/utils/array/array.utils";
 import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { isNotNullish } from "@/utils/types/type.utils";
-
-import { invalidateProfileCaches } from "./cache-invalidation.cache";
-import { assertTitleAllowedForProfile, assertTitlesAllowedForProfile, contentRatingPolicyForProfile } from "./content-rating.service";
-import { assertMetadataExists } from "./metadata-existence.utils";
 
 /** Hard cap for batch status checks (guards against giant query strings). */
 export const MAX_STATUSES_IDS = 500;

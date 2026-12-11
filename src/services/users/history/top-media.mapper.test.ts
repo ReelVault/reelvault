@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { useTimeZone } from "../../../tests/helpers/time-zone.helper";
+import { useTimeZone } from "../../../../tests/helpers/time-zone.helper";
 import { toTopWatchedMedia } from "./top-media.mapper";
 
 // West of UTC, midnight UTC on 1 January is still 31 December of the year before.

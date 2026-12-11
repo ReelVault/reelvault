@@ -10,7 +10,7 @@ import { Value } from "@sinclair/typebox/value";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { findCardContentRatings, type RatedCardKey } from "@/repositories/catalog/metadata/content-rating.reader";
 import { searchUniversal as readUniversalSearch } from "@/repositories/catalog/universal-search.reader";
-import { contentRatingPolicyForProfile, isRatingAllowed } from "@/services/users/content-rating.service";
+import { contentRatingPolicyForProfile, isRatingAllowed } from "@/services/users/ratings/content-rating.service";
 import { pluginOperationBus } from "@/system/extensions/plugin.operations";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { resolvePaginationInput } from "@/utils/http/pagination.utils";

@@ -1,6 +1,6 @@
 import type { PlaylistTitle } from "@/repositories/playlists/playlist-titles.reader";
-import { isRatingAllowed } from "@/services/users/content-rating.service";
-import type { ResolvedProfilePolicy } from "@/services/users/profile-policy.service";
+import type { ResolvedProfilePolicy } from "@/services/users/profiles/profile-policy.service";
+import { isRatingAllowed } from "@/services/users/ratings/content-rating.service";
 
 /** How one item looks to one profile. `hidden` items leave the list and are only counted. */
 export type PlaylistItemVisibility = "playable" | "unavailable" | "hidden";

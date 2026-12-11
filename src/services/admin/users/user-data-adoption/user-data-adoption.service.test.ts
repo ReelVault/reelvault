@@ -42,7 +42,7 @@ mockModuleWithRealExports("@/services/admin/users/user-data-adoption/user-data-a
 mockModuleWithRealExports("@/services/admin/audit/admin-audit.service", {
 	recordAuditSafe: (entry: AdminAuditRecord) => audits.push(entry),
 });
-mockModuleWithRealExports("@/services/users/cache-invalidation.cache", {
+mockModuleWithRealExports("@/services/users/profiles/cache-invalidation.cache", {
 	invalidateProfileCaches: (profileId: string, scope: string) => invalidations.push({ profileId, scope }),
 });
 

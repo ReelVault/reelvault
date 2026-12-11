@@ -22,8 +22,8 @@ import type {
 	ProfileScopedStatusFilter,
 } from "@/repositories/catalog/metadata-filters.utils";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
-import { contentRatingPolicyForProfile, filterTitlesForProfile } from "@/services/users/content-rating.service";
-import { allowedMetadataIdsForProfile } from "@/services/users/profile-rating.service";
+import { contentRatingPolicyForProfile, filterTitlesForProfile } from "@/services/users/ratings/content-rating.service";
+import { allowedMetadataIdsForProfile } from "@/services/users/ratings/profile-rating.service";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { assertPaginationMode } from "@/utils/http/pagination.utils";
 import { clamp } from "@/utils/math/math.utils";

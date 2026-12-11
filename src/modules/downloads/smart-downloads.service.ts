@@ -5,8 +5,8 @@ import { mediaRepository } from "@/repositories/media/media-files/media-files.re
 import { findSmartPlayData } from "@/repositories/playback/smart-play.reader";
 import { isProgressCompleted, latestProgressByEpisode } from "@/services/playback/progress.utils";
 import { selectPreferredMediaFile } from "@/services/playback/smart-play.resolver";
-import { resolveProfilePolicy } from "@/services/users/profile-policy.service";
-import { allowedMetadataIdsForProfile } from "@/services/users/profile-rating.service";
+import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
+import { allowedMetadataIdsForProfile } from "@/services/users/ratings/profile-rating.service";
 import { toMap } from "@/utils/array/array.utils";
 import { assertFound, DomainError, errorCodeOf } from "@/utils/errors/domain.errors";
 import { clamp } from "@/utils/math/math.utils";

@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { HydratedWatchlistItemSchema, PaginatedResponseSchema } from "@reelvault/sdk/common";
 import { Value } from "@sinclair/typebox/value";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { clearPolicyState, insertPolicyProfiles } from "../../../tests/helpers/kids-policy.fixture";
-import { insertMetadata, insertProfiles, insertUsers, insertWatchlist, selectWatchlist } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { waitFor } from "../../../tests/helpers/wait.helper";
+import { clearPolicyState, insertPolicyProfiles } from "../../../../tests/helpers/kids-policy.fixture";
+import { insertMetadata, insertProfiles, insertUsers, insertWatchlist, selectWatchlist } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { watchlistService } from "./watchlist.service";
 
 const db = useTestDatabase();

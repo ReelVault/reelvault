@@ -1,7 +1,7 @@
 import type { PluginAccessContext } from "@reelvault/sdk/plugin";
 import type { SessionAccessInfo } from "@/modules/streaming/runtime/session-state/session.store";
-import { assertMediaFileAllowedForProfile } from "@/services/users/content-rating.service";
-import { type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profile-policy.service";
+import { type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
+import { assertMediaFileAllowedForProfile } from "@/services/users/ratings/content-rating.service";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { DomainError } from "@/utils/errors/domain.errors";
 

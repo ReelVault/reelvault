@@ -8,7 +8,7 @@ import { userRatingsRepository } from "@/repositories/users/user-ratings.reposit
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
-import { invalidateProfileCaches } from "@/services/users/cache-invalidation.cache";
+import { invalidateProfileCaches } from "@/services/users/profiles/cache-invalidation.cache";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { isNullish } from "@/utils/types/type.utils";

@@ -4,8 +4,8 @@ import type { ProfileRow } from "@/repositories/users/profiles/profiles.reposito
 import { announcementService } from "@/services/admin/settings/announcement.service";
 import { healthService } from "@/services/server/health.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
-import { type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profile-policy.service";
-import { profilesService } from "@/services/users/profiles.service";
+import { type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
+import { profilesService } from "@/services/users/profiles/profiles.service";
 import { toPublicProfile, toPublicUser } from "./auth.service";
 import { getNavigation, getProfilePermissions } from "./permission.service";
 import { firstRunSetupService } from "./setup/first-run-setup.service";

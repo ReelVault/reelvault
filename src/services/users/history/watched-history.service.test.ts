@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { clearPolicyState, UP_TO_PG } from "../../../tests/helpers/kids-policy.fixture";
-import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
+import { clearPolicyState, UP_TO_PG } from "../../../../tests/helpers/kids-policy.fixture";
+import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import {
 	insertProfilePolicies,
 	insertProfiles,
@@ -11,8 +11,8 @@ import {
 	selectPlaybackProgress,
 	selectWatchedHistory,
 	updateMediaFileDuration,
-} from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+} from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { watchedHistoryService } from "./watched-history.service";
 
 // Media files, playback progress and watched history run against the migrated test database.

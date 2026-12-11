@@ -18,9 +18,9 @@ import { profileStreamPrefsRepository } from "@/repositories/users/profiles/prof
 import { userRatingsRepository } from "@/repositories/users/user-ratings.repository";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { watchlistRepository } from "@/repositories/users/watchlist.repository";
-import { invalidateProfileCaches, type ProfileInvalidationScope } from "@/services/users/cache-invalidation.cache";
-import { assertTitlesAllowedForProfile } from "@/services/users/content-rating.service";
-import { MAX_STATUSES_IDS } from "@/services/users/watchlist.service";
+import { invalidateProfileCaches, type ProfileInvalidationScope } from "@/services/users/profiles/cache-invalidation.cache";
+import { assertTitlesAllowedForProfile } from "@/services/users/ratings/content-rating.service";
+import { MAX_STATUSES_IDS } from "@/services/users/watchlist/watchlist.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { trimAndFilter, unique } from "@/utils/array/array.utils";
 import { assertFound, assertProfileId, DomainError, errorMessage } from "@/utils/errors/domain.errors";

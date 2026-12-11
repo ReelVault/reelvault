@@ -5,9 +5,9 @@ import { metadataRepository } from "@/repositories/catalog/metadata/metadata.rep
 import { withNewContentFields } from "@/repositories/catalog/new-content.mapper";
 import { discoverRepository } from "@/repositories/users/discover/discover.repository";
 import { findDislikedMetadataIds, findMetadataTitles } from "@/repositories/users/discover/discover-recommendations.reader";
-import { scoreTrending, TRENDING_CANDIDATE_LIMIT, TRENDING_DAYS } from "@/services/users/recommendation-trending.service";
 import { buildRecommendationReasons, reasonSeedIds } from "@/services/users/recommendations/recommendation-reasons.builder";
 import type { RecommendationScore } from "@/services/users/recommendations/recommendation-score.utils";
+import { scoreTrending, TRENDING_CANDIDATE_LIMIT, TRENDING_DAYS } from "@/services/users/recommendations/recommendation-trending.service";
 import { toMap } from "@/utils/array/array.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { roundTo } from "@/utils/math/math.utils";

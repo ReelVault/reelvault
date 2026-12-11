@@ -5,7 +5,7 @@ import { type PluginRequestContext, runWithPluginRequestContext } from "@/plugin
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { PluginRouteValidationError, pluginRoutesRegistry } from "@/plugins/runtime/plugin.routes";
 import { pluginUserData } from "@/services/plugins/plugin-data.service";
-import { isAdminProfileRestricted } from "@/services/users/profile-policy.service";
+import { isAdminProfileRestricted } from "@/services/users/profiles/profile-policy.service";
 import { withTimeout } from "@/utils/async/promise.utils";
 import type { DomainErrorParams } from "@/utils/errors/domain.errors";
 

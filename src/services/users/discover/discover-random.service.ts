@@ -1,9 +1,9 @@
 import { findRandomPick } from "@/repositories/users/discover/discover-random.reader";
 import { CONTINUE_WATCHING_PROBE_LIMIT } from "@/services/playback/continue-watching.builder";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
-import { contentRatingPolicyForProfile } from "@/services/users/content-rating.service";
-import { allowsAllContent, resolveProfilePolicy } from "@/services/users/profile-policy.service";
-import { allowedMetadataIdsForProfile } from "@/services/users/profile-rating.service";
+import { allowsAllContent, resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
+import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
+import { allowedMetadataIdsForProfile } from "@/services/users/ratings/profile-rating.service";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
 

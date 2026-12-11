@@ -6,9 +6,9 @@ import {
 	POLICY_PROFILE_IDS,
 	RESTRICTED_PROFILE_IDS,
 	setContentRating,
-} from "../../../tests/helpers/kids-policy.fixture";
-import { insertWatchedHistory, selectMediaFiles, selectWatchedHistory } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+} from "../../../../tests/helpers/kids-policy.fixture";
+import { insertWatchedHistory, selectMediaFiles, selectWatchedHistory } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { titleHistoryService } from "./title-history.service";
 
 const { client } = useTestDatabase();

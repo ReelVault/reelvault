@@ -8,7 +8,7 @@ import { SessionIdParams } from "@/api/schemas/route-params.schema";
 import { assertRouteSessionAccess } from "@/api/utils/access-context.utils";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { wsProtocol } from "@/modules/realtime/ws-protocol.service";
-import { isAdminProfileRestricted } from "@/services/users/profile-policy.service";
+import { isAdminProfileRestricted } from "@/services/users/profiles/profile-policy.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isNullish } from "@/utils/types/type.utils";
 

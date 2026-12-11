@@ -5,8 +5,8 @@ import {
 	insertPolicyProfiles,
 	RESTRICTED_PROFILE_IDS,
 	setContentRating,
-} from "../../../tests/helpers/kids-policy.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+} from "../../../../tests/helpers/kids-policy.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { userRatingsService } from "./user-ratings.service";
 
 const { client } = useTestDatabase();

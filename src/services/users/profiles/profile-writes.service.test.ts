@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from "bun:test";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { insertProfiles, insertVerifiedUser } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { insertProfiles, insertVerifiedUser } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { assertProfileFields, normalizeProfilePin, requireOwnedProfile } from "./profile-writes.service";
 
 const db = useTestDatabase();

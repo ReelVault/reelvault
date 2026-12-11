@@ -12,8 +12,8 @@ import { countContentRatings } from "@/repositories/catalog/metadata/content-rat
 import { profilePoliciesRepository } from "@/repositories/users/profiles/profile-policies.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
-import { listProfilePolicies, toProfilePolicy } from "@/services/users/profile-policy.service";
-import { profilePolicyRuleRegistry, toPublicDefinition } from "@/services/users/profile-policy-rules.registry";
+import { listProfilePolicies, toProfilePolicy } from "@/services/users/profiles/profile-policy.service";
+import { profilePolicyRuleRegistry, toPublicDefinition } from "@/services/users/profiles/profile-policy-rules.registry";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";

@@ -10,8 +10,8 @@ import {
 	isWebAssetPath,
 } from "@/api/utils/route-classification.utils";
 import { type ResolvedSession, sessionResolver } from "@/services/auth/session-resolver.service";
-import { assertViewerProfileKnown } from "@/services/users/content-rating.service";
-import { resolvePolicyById } from "@/services/users/profile-policy.service";
+import { resolvePolicyById } from "@/services/users/profiles/profile-policy.service";
+import { assertViewerProfileKnown } from "@/services/users/ratings/content-rating.service";
 import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
 import { getNormalizedPathname, getSearchParams } from "@/utils/http/http.utils";
 import { createLogger } from "@/utils/logging/logger.utils";

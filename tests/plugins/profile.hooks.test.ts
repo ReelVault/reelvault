@@ -7,7 +7,7 @@ import { waitFor } from "../helpers/wait.helper";
 const { pluginHookBus } = await import("@/system/extensions/plugin.hooks");
 const { pluginEventBus } = await import("@/system/extensions/plugin.events");
 const { authUserCreated } = await import("@/integrations/better-auth/better-auth.ports");
-const { profilesService } = await import("@/services/users/profiles.service");
+const { profilesService } = await import("@/services/users/profiles/profiles.service");
 const { adminUsersService } = await import("@/services/admin/users/admin-users.service");
 const { profilesRepository } = await import("@/repositories/users/profiles/profiles.repository");
 

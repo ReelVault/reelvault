@@ -1,9 +1,9 @@
 // awaits: sequential-file — the catalog and watchlist rows are written before each read
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { clearPolicyState, insertPolicyProfiles } from "../../../tests/helpers/kids-policy.fixture";
-import { chunksOf, insertLargeMovieCatalog, LARGE_LIST_SIZE } from "../../../tests/helpers/large-list.fixture";
-import { insertWatchlist } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { clearPolicyState, insertPolicyProfiles } from "../../../../tests/helpers/kids-policy.fixture";
+import { chunksOf, insertLargeMovieCatalog, LARGE_LIST_SIZE } from "../../../../tests/helpers/large-list.fixture";
+import { insertWatchlist } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { watchlistService } from "./watchlist.service";
 
 const { client } = useTestDatabase();

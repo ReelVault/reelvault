@@ -14,7 +14,7 @@ import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limi
 import { commonModel, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { MetadataIdParams } from "@/api/schemas/route-params.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
-import { userRatingsService } from "@/services/users/user-ratings.service";
+import { userRatingsService } from "@/services/users/ratings/user-ratings.service";
 
 /** The active profile's ratings: a 0–10 value or a 0–2 bucket per title. */
 export const meRatingsRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playback"] })

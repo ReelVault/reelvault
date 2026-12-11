@@ -31,7 +31,7 @@ import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { mediaService } from "@/services/media/media-files/media-files.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
-import { assertMediaFileVisibleToProfile } from "@/services/users/content-rating.service";
+import { assertMediaFileVisibleToProfile } from "@/services/users/ratings/content-rating.service";
 
 export const mediaFilesRoutes = new Elysia({
 	prefix: "/media-files",

@@ -8,7 +8,7 @@ import { SOFTWARE_HWACCEL } from "@/integrations/ffmpeg/capabilities/hwaccel.uti
 import { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
 import type { SessionLifecycleRuntime } from "@/modules/streaming/sessions/session-lifecycle.service";
-import { unrestrictedPolicy } from "@/services/users/profile-policy.service";
+import { unrestrictedPolicy } from "@/services/users/profiles/profile-policy.service";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

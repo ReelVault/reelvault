@@ -1,7 +1,7 @@
 import { DAY } from "@/config/server/server.constants";
 import type { DiscoverCardRow } from "@/repositories/users/discover/discover-card.reader";
 import { findUpcoming } from "@/repositories/users/discover/discover-upcoming.reader";
-import { contentRatingPolicyForProfile } from "@/services/users/content-rating.service";
+import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { formatDateOnly, parseDateRangeBound } from "@/utils/time/time.utils";

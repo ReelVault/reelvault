@@ -11,7 +11,7 @@ import { mapProviderLinks, runBulkItems, seasonEpisodesFetcher } from "@/service
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { resolveMetadataLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { syncSeasonsAndEpisodes } from "@/services/catalog/metadata/refresh/season-sync.utils";
-import { allowedMetadataIdsForProfile } from "@/services/users/profile-rating.service";
+import { allowedMetadataIdsForProfile } from "@/services/users/ratings/profile-rating.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { toMap } from "@/utils/array/array.utils";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";

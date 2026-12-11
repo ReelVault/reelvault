@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { SOFTWARE_HWACCEL } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import type { SessionLifecycleRuntime } from "@/modules/streaming/sessions/session-lifecycle.service";
-import { unrestrictedPolicy } from "@/services/users/profile-policy.service";
+import { unrestrictedPolicy } from "@/services/users/profiles/profile-policy.service";
 import type { PluginCandidateHook } from "@/system/extensions/plugin.hooks";
 import { insertMovieMediaFile } from "../helpers/media.fixture";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../helpers/module-mock.helper";

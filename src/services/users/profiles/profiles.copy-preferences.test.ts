@@ -4,8 +4,8 @@ import {
 	insertProfiles,
 	insertUsers,
 	selectProfilePreferenceOverrides,
-} from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+} from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { profilesService } from "./profiles.service";
 
 // Profiles and their preference overrides are real rows. Ownership is decided by the stored profile rows.

@@ -1,7 +1,7 @@
 import { findCardContentRatings, type RatedCardKey } from "@/repositories/catalog/metadata/content-rating.reader";
+import { allowsAllContent, type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { unique } from "@/utils/array/array.utils";
 import { isRatingAllowed } from "./content-rating.service";
-import { allowsAllContent, type ResolvedProfilePolicy, resolveProfilePolicy } from "./profile-policy.service";
 
 /**
  * Resolves the profile's ceiling once and returns the metadata ids that may be

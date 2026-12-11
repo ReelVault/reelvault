@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { userRatingsService } from "@/services/users/user-ratings.service";
-import { watchlistService } from "@/services/users/watchlist.service";
+import { userRatingsService } from "@/services/users/ratings/user-ratings.service";
+import { watchlistService } from "@/services/users/watchlist/watchlist.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { insertMetadata } from "../helpers/rows.fixture";
 import { useTestDatabase } from "../helpers/test-database.helper";
