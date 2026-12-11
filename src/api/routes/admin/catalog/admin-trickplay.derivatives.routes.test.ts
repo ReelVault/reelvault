@@ -41,14 +41,14 @@ afterEach(() => {
 
 describe("admin derivatives routes", () => {
 	test("rejects anonymous callers", async () => {
-		const response = await app.handle(new Request("http://localhost/derivatives/summary", { headers: { authorization: "Bearer admin" } }));
+		const response = await app.handle(new Request("http://localhost/derivatives", { headers: { authorization: "Bearer admin" } }));
 		expect(response.status).toBe(401);
 	});
 
 	test("reports trickplay storage for administrators", async () => {
 		await signInAsAdmin();
 
-		const response = await app.handle(new Request("http://localhost/derivatives/summary", { headers: { authorization: "Bearer admin" } }));
+		const response = await app.handle(new Request("http://localhost/derivatives", { headers: { authorization: "Bearer admin" } }));
 
 		expect(response.status).toBe(200);
 		expect(await response.json()).toMatchObject({

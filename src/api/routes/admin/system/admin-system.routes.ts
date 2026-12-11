@@ -97,7 +97,7 @@ export const adminSystemRoutes = adminShell()
 			detail: { description: "Poll fallback for the latest stage of a maintenance operation." },
 		},
 	)
-	.get("/filesystem/browse", async ({ query }) => await browseFilesystem(query.path), {
+	.get("/directories", async ({ query }) => await browseFilesystem(query.path), {
 		query: t.Object({
 			path: t.Optional(t.String()),
 		}),
@@ -108,7 +108,7 @@ export const adminSystemRoutes = adminShell()
 		},
 	})
 	.get(
-		"/stats",
+		"/system",
 		async ({ set }) => {
 			const { value, stale } = await adminService.statsWithFreshness();
 			if (stale) set.headers[STATS_STALE_HEADER] = "1";
@@ -122,22 +122,26 @@ export const adminSystemRoutes = adminShell()
 			},
 		},
 	)
-	.get("/cache-stats", async () => await adminService.cacheStats(), {
+	.get("/system/caches", async () => await adminService.cacheStats(), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminCacheStatsSchema },
 		detail: {
 			description:
 				"Retrieve server cache statistics: disk usage of transcode, image, and subtitle caches plus in-memory cache entry counts and hit rates.",
 		},
 	})
-	.post("/image-cache/purge", async ({ body, actor }) => await adminService.purgeImageCache({ dryRun: body?.dryRun ?? true }, actor), {
-		rateLimit: routeLimit("admin-image-cache-purge", 10),
-		body: t.Optional(t.Object({ dryRun: t.Optional(t.Boolean()) })),
-		response: { ...ROUTE_ERRORS.ADMIN, 200: ImageCachePurgePreviewSchema },
-		detail: {
-			description:
-				"Preview or delete the optimized image copies. Originals are kept; a deleted copy is rebuilt on its next request. Defaults to a dry run that removes nothing; pass dryRun: false to actually delete. The preview lists up to 100 cache paths.",
+	.delete(
+		"/system/caches/images",
+		async ({ query, actor }) => await adminService.purgeImageCache({ dryRun: query.dryRun ?? true }, actor),
+		{
+			rateLimit: routeLimit("admin-image-cache-purge", 10),
+			query: t.Object({ dryRun: t.Optional(t.Boolean()) }),
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: ImageCachePurgePreviewSchema },
+			detail: {
+				description:
+					"Preview or delete the optimized image copies. Originals are kept; a deleted copy is rebuilt on its next request. Defaults to a dry run that removes nothing; pass dryRun: false to actually delete. The preview lists up to 100 cache paths.",
+			},
 		},
-	})
+	)
 	.get("/dashboard", async () => await adminService.dashboard(), {
 		response: {
 			200: t.Object({
@@ -167,7 +171,7 @@ export const adminSystemRoutes = adminShell()
 				"Admin dashboard composite: stats, libraries, recent worker operations, audit feed, error logs and update status in one call.",
 		},
 	})
-	.get("/resources", async ({ query }) => await adminResourcesService.getResourcesView(query.hours), {
+	.get("/system/resources", async ({ query }) => await adminResourcesService.getResourcesView(query.hours), {
 		query: t.Object({ hours: ResourceHistoryHours }),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminResourcesResponseSchema },
 		// The monitoring page polls this continuously; a 2s body cache collapses
@@ -178,7 +182,7 @@ export const adminSystemRoutes = adminShell()
 		},
 	})
 	.get(
-		"/resources/export",
+		"/system/resources/export",
 		async ({ query }) => {
 			const exported = await adminResourcesService.exportHistory(query.hours, query.format);
 
@@ -197,7 +201,7 @@ export const adminSystemRoutes = adminShell()
 			},
 		},
 	)
-	.get("/ffmpeg-capabilities", () => adminFfmpegCapabilitiesService.getCapabilities(), {
+	.get("/system/ffmpeg", () => adminFfmpegCapabilitiesService.getCapabilities(), {
 		rateLimit: routeLimit("admin-ffmpeg-capabilities", 30),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminFfmpegCapabilitiesSchema },
 		detail: {
@@ -205,7 +209,7 @@ export const adminSystemRoutes = adminShell()
 				"Report what FFmpeg supports and which hardware accelerator the server actually uses: version, binary path, configured vs effective hwaccel, test-encode verification (with the failure reason), hardware APIs and encoders, and the detected DRM device.",
 		},
 	})
-	.post("/ffmpeg-capabilities/refresh", async () => await adminFfmpegCapabilitiesService.refreshCapabilities(), {
+	.post("/system/ffmpeg/refresh", async () => await adminFfmpegCapabilitiesService.refreshCapabilities(), {
 		rateLimit: routeLimit("admin-ffmpeg-capabilities-refresh", 5),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminFfmpegCapabilitiesSchema },
 		detail: {

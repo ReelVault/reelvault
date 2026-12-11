@@ -299,13 +299,13 @@ export const adminDatabaseRoutes = adminShell()
 			},
 		},
 	)
-	.get("/backups/targets", () => backupTargetsService.list(), {
+	.get("/backup-targets", () => backupTargetsService.list(), {
 		rateLimit: routeLimit("admin-backup-targets-list", 60),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: BackupTargetListSchema },
 		detail: { description: "List offsite backup targets with their last success, failure and age. Secrets are redacted." },
 	})
 	.post(
-		"/backups/targets/:id/test",
+		"/backup-targets/:id/test",
 		async ({ params, request, actor, status }) => {
 			const result = await backupTargetsService.test(params.id, request.signal);
 			auditBackupTarget(params.id, "test", result, actor);
@@ -320,7 +320,7 @@ export const adminDatabaseRoutes = adminShell()
 		},
 	)
 	.post(
-		"/backups/targets/:id/run",
+		"/backup-targets/:id/run",
 		async ({ params, request, actor, status }) => {
 			const result = await backupTargetsService.run(params.id, request.signal);
 			auditBackupTarget(params.id, "run", result, actor);

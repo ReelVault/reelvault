@@ -73,7 +73,7 @@ test("listing targets never returns a stored secret", async () => {
 		]),
 	);
 
-	const response = await app.handle(new Request("http://localhost/admin/backups/targets", { headers }));
+	const response = await app.handle(new Request("http://localhost/admin/backup-targets", { headers }));
 	const body = await response.text();
 
 	expect(response.status).toBe(200);
@@ -84,7 +84,7 @@ test("listing targets never returns a stored secret", async () => {
 test("testing an unknown target answers with the stable not-found code", async () => {
 	systemSettingsStore.setRuntimeValue(BACKUP_TARGETS_SETTING_KEY, "[]");
 
-	const response = await app.handle(new Request("http://localhost/admin/backups/targets/missing/test", { method: "POST", headers }));
+	const response = await app.handle(new Request("http://localhost/admin/backup-targets/missing/test", { method: "POST", headers }));
 	const body = (await response.json()) as { code: string };
 
 	expect(response.status).toBe(404);
@@ -97,7 +97,7 @@ test("testing a local target audits the action", async () => {
 		JSON.stringify([{ id: "nas", type: "local", dir: targetDir, retentionCount: 2 }]),
 	);
 
-	const response = await app.handle(new Request("http://localhost/admin/backups/targets/nas/test", { method: "POST", headers }));
+	const response = await app.handle(new Request("http://localhost/admin/backup-targets/nas/test", { method: "POST", headers }));
 	const body = (await response.json()) as { id: string; ok: boolean; code: string | null; fileName: string | null };
 
 	expect(response.status).toBe(200);

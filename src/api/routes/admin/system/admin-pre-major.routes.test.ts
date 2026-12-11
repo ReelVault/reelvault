@@ -41,7 +41,7 @@ async function signInAs(role: "admin" | "user"): Promise<"pre-major-admin" | "pr
 }
 
 test("the pre-major checklist refuses an anonymous caller", async () => {
-	const response = await app.handle(new Request("http://localhost/admin/pre-major-checklist"));
+	const response = await app.handle(new Request("http://localhost/admin/system/upgrade-readiness"));
 
 	expect(response.status).toBe(401);
 });
@@ -68,7 +68,7 @@ test("the pre-major checklist returns stable codes and the server-computed ready
 	);
 
 	const response = await app.handle(
-		new Request("http://localhost/admin/pre-major-checklist", { headers: { authorization: `Bearer ${id}` } }),
+		new Request("http://localhost/admin/system/upgrade-readiness", { headers: { authorization: `Bearer ${id}` } }),
 	);
 
 	expect(response.status).toBe(200);

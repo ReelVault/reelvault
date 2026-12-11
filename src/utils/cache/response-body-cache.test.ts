@@ -261,7 +261,7 @@ describe("invalidation properties", () => {
 		"/v1/collections",
 		"/v1/me/continue-watching",
 		"/v1/me/playback-progress",
-		"/v1/admin/stats",
+		"/v1/admin/system",
 		"/health",
 	];
 	const PROFILES = ["profile-a", "profile-b"];

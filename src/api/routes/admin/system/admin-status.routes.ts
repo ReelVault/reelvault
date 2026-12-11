@@ -31,17 +31,17 @@ export const adminStatusRoutes = adminShell()
 			description: "Retrieve comprehensive server-wide streaming and watch statistics for administrators.",
 		},
 	})
-	.get("/network/remote-access", async () => await remoteAccessService.getDiagnostics(), {
+	.get("/system/remote-access", async () => await remoteAccessService.getDiagnostics(), {
 		rateLimit: routeLimit("admin-network-remote-access", 30),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: RemoteAccessDiagnosticsSchema },
 		detail: { description: "Remote-access configuration checks and generated reverse-proxy snippets." },
 	})
-	.get("/processes", () => adminProcessesService.getProcesses(), {
+	.get("/system/processes", () => adminProcessesService.getProcesses(), {
 		rateLimit: routeLimit("admin-processes-list", 120),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.processes" },
 		detail: { description: "Snapshot of every live child process (ffmpeg streaming/background, ffprobe, diagnostics)." },
 	})
-	.get("/pre-major-checklist", async () => await preMajorChecklistService.getChecklist(), {
+	.get("/system/upgrade-readiness", async () => await preMajorChecklistService.getChecklist(), {
 		rateLimit: routeLimit("admin-pre-major-checklist", 30),
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AdminPreMajorChecklistSchema },
 		detail: {
@@ -50,7 +50,7 @@ export const adminStatusRoutes = adminShell()
 		},
 	})
 	.get(
-		"/diagnostics",
+		"/system/diagnostics",
 		async ({ request }) => {
 			const bundle = await getDiagnosticsBundle(request.signal);
 			const { bundleVersion, counts, generatedAt } = bundle.manifest;

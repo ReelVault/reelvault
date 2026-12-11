@@ -52,7 +52,7 @@ afterEach(() => {
 
 test("an image-cache purge previews by default and leaves the cached file in place", async () => {
 	const response = await app.handle(
-		new Request("http://localhost/admin/image-cache/purge", { method: "POST", headers: ADMIN_HEADERS, body: "{}" }),
+		new Request("http://localhost/admin/system/caches/images", { method: "DELETE", headers: ADMIN_HEADERS }),
 	);
 
 	expect(response.status).toBe(200);
@@ -62,11 +62,7 @@ test("an image-cache purge previews by default and leaves the cached file in pla
 
 test("an explicit image-cache purge deletes the same files it counted", async () => {
 	const response = await app.handle(
-		new Request("http://localhost/admin/image-cache/purge", {
-			method: "POST",
-			headers: ADMIN_HEADERS,
-			body: JSON.stringify({ dryRun: false }),
-		}),
+		new Request("http://localhost/admin/system/caches/images?dryRun=false", { method: "DELETE", headers: ADMIN_HEADERS }),
 	);
 
 	expect(response.status).toBe(200);

@@ -57,7 +57,7 @@ test("a stats response served from the stale snapshot carries the stale header",
 		})),
 	);
 
-	const response = await app.handle(new Request("http://localhost/admin/stats", { headers }));
+	const response = await app.handle(new Request("http://localhost/admin/system", { headers }));
 
 	expect(response.status).toBe(200);
 	expect(response.headers.get("X-Admin-Stats-Stale")).toBe("1");
@@ -84,7 +84,7 @@ test("resource history export answers with an attachment carrying the sampled ro
 		updatedAt: sampledAt,
 	});
 
-	const response = await app.handle(new Request("http://localhost/admin/resources/export?hours=1&format=json", { headers }));
+	const response = await app.handle(new Request("http://localhost/admin/system/resources/export?hours=1&format=json", { headers }));
 
 	expect(response.status).toBe(200);
 	expect(response.headers.get("Content-Type")).toBe("application/json");

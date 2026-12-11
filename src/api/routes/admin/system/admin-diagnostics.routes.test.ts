@@ -41,7 +41,7 @@ async function signInAs(role: "admin" | "user"): Promise<void> {
 }
 
 test("the diagnostics download refuses an anonymous caller", async () => {
-	const response = await app.handle(new Request("http://localhost/admin/diagnostics"));
+	const response = await app.handle(new Request("http://localhost/admin/system/diagnostics"));
 
 	expect(response.status).toBe(401);
 });
@@ -50,7 +50,7 @@ test("the diagnostics download serves a bounded zip with count headers to an adm
 	await signInAs("admin");
 
 	const response = await app.handle(
-		new Request("http://localhost/admin/diagnostics", { headers: { authorization: "Bearer diagnostics-admin" } }),
+		new Request("http://localhost/admin/system/diagnostics", { headers: { authorization: "Bearer diagnostics-admin" } }),
 	);
 
 	expect(response.status).toBe(200);

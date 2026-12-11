@@ -34,11 +34,11 @@ const derivativesAuditLogger = createLogger("AdminDerivativesRoutes");
 const REGENERATE_MAX_FILES = 2000;
 
 export const adminTrickplayRoutes = adminShell()
-	.get("/trickplay/stats", async () => await trickplayAdminService.stats(), {
+	.get("/trickplay", async () => await trickplayAdminService.stats(), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: TrickplayStatsSchema },
 		detail: { description: "Counts of media files with and without built-in trickplay previews, plus core artifact storage usage." },
 	})
-	.get("/trickplay/artifacts/stats", async () => ({ artifacts: await mediaArtifactsService.countByOwnerAndKind() }), {
+	.get("/trickplay/artifacts", async () => ({ artifacts: await mediaArtifactsService.countByOwnerAndKind() }), {
 		response: {
 			...ROUTE_ERRORS.ADMIN,
 			200: t.Object({
@@ -185,7 +185,7 @@ export const adminTrickplayRoutes = adminShell()
 			detail: { description: "Outcome counts of a trickplay operation, including the jobs the storage budget skipped." },
 		},
 	)
-	.get("/derivatives/summary", async () => ({ trickplay: await reportTrickplayStorage() }), {
+	.get("/derivatives", async () => ({ trickplay: await reportTrickplayStorage() }), {
 		response: { ...ROUTE_ERRORS.ADMIN, 200: DerivativesSummarySchema },
 		detail: { description: "Where generated previews are stored and which old directories are unreachable." },
 	})
