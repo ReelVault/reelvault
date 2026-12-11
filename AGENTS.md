@@ -254,6 +254,17 @@ Everything core lets a plugin observe or change goes through `system/extensions/
 
 Plugins reach data through services, never repositories, so a plugin write passes the same checks, events and hooks as a core write. The hook points planned for 1.4.0 are listed in `TODO.md`.
 
+## HTTP API
+
+The contract for every route is `docs/api-design.md` (ADR 0012); the old-to-new route table for 1.7.0 is `docs/migration-1.7.md`; the query and envelope contract is `docs/query-contract.md`. The rules you must keep when you add or change a route:
+
+- An endpoint is a resource, not a view. Never add a route that assembles several resources, and never name one `bootstrap`, `*-view`, `dashboard` or after a client.
+- The default response is the frozen core of the resource. Never add a field to core, and never make an `include` default. New data is a new `include` value or a field outside core; a change to core is a breaking change with an ADR.
+- Placement: caller-owned under `/me`, administrator-only under `/admin`, credential exchange under `/auth`, plugin routes under `/ext/:pluginId/*`, external lookups under `/lookup/*`. Everything else is a top-level resource.
+- Every collection returns `Page<T>`. A mutation returns the resource, not `{ success }`. A bulk route is `POST /resources/bulk-<verb>`; a risky route takes `dryRun` instead of a `/preview` route; slow work answers `202` with a resource to poll; a missing resource is `404`.
+- Every request and response schema is named (`$id`) in `sdk/common`, exported under the name of its type, and described in OpenAPI (route, parameters, fields, enum values, every error status). The SDK client follows `operationId`; clients never use `ReturnType<typeof client.x>`.
+- A route change updates `docs/migration-1.7.md` while it is unreleased, the OpenAPI description, and `CHANGELOG.md`.
+
 ## Layout and naming
 
 This is the agreed layout. Put new code where it belongs. Don't create a new top-level folder in `src/`, and don't add a loose file to the `src/` root (only `src/index.ts`), without asking the user first.
