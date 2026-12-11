@@ -35,6 +35,7 @@ import {
 } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
+import { titleSortKeySql } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
 import { resolutionBucketExpression } from "@/repositories/media-files/filters.utils";
 import { DomainError } from "@/utils/domain.errors";
 import { ftsMatchQuery } from "@/utils/media-match/fts-query.utils";
@@ -583,10 +584,11 @@ export const metadataQueryMap: QueryMap<MetadataRepositoryFilters, MetadataSorti
 		subtitleLanguage: (value: string) => buildStreamLanguageFilter(schema.subtitles, value),
 	},
 	orderBy: {
-		title: schema.metadata.title,
+		// Folded key: accents removed and case ignored, so "Łowca" sorts among the L titles.
+		title: titleSortKeySql(schema.metadata.title),
 		// Manual sort override; NULL falls back to the regular title so a
 		// partially filled sortTitle never pushes entries to the end of the list.
-		sortTitle: sql`COALESCE(${schema.metadata.sortTitle}, ${schema.metadata.title}) COLLATE NOCASE`,
+		sortTitle: titleSortKeySql(sql`COALESCE(${schema.metadata.sortTitle}, ${schema.metadata.title})`),
 		releaseDate: schema.metadata.releaseDate,
 		budget: schema.metadata.budget,
 		revenue: schema.metadata.revenue,

@@ -3,6 +3,7 @@
 ### Fixes
 
 - **MP2 audio plays on clients that cannot decode it** — a file with MPEG Layer II audio is copied only for a client that claims `mp2`; every other client, including one that claims only `mp3`, gets an AAC transcode.
+- **Titles sort by their base letter** — sorting by title or sort title puts `Łowca`, `Śnieg` and `Żniwa` among the L, S and Z titles instead of after Z, and ignores case. Accents of Polish, Czech, Slovak, German, French, Spanish and Nordic letters are folded; Greek, Cyrillic, Hebrew, Arabic and CJK titles still sort by character code. The first start after the update rebuilds the title indexes, which can take a few seconds on a very large library.
 
 # v1.6.0
 

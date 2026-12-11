@@ -19,6 +19,7 @@ import {
 } from "@/integrations/drizzle-orm/query/keyset/keyset-cursor.utils";
 import { createPageResponse } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { resolveSortOrder } from "@/integrations/drizzle-orm/query/parsing/query.parser";
+import { titleSortKey } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
 import type { CatalogGroup } from "@/repositories/metadata/grouping.reader";
 import { metadataQueryMap } from "@/repositories/metadata-filters.utils";
 import type { metadataColumns } from "./shared.utils";
@@ -71,7 +72,7 @@ function keysetWhereFor(mode: KeysetMode, cursor: KeysetCursor): SQL | undefined
 	if ("createdAt" in cursor) return keysetWhere(schema.metadata.createdAt, schema.metadata.id, cursor);
 
 	const sortColumn = mode.sort === "createdAt" ? schema.metadata.title : keysetSortColumn(mode.sort);
-	if (mode.sort === "sortTitle") {
+	if (mode.sort === "sortTitle" || mode.sort === "title") {
 		// The sortTitle index is on a COALESCE expression; SQLite needs the
 		// boundary term to seek it, the row value keeps the id tiebreaker exact.
 		return keysetExpressionRowValueWhere(sortColumn, schema.metadata.id, cursor, mode.order);
@@ -83,7 +84,7 @@ function keysetWhereFor(mode: KeysetMode, cursor: KeysetCursor): SQL | undefined
 export function cursorFromRowFor(mode: KeysetMode): (row: typeof schema.metadata.$inferSelect) => KeysetCursor {
 	if (mode.sort === "createdAt") return (row) => ({ createdAt: row.createdAt.getTime(), id: row.id });
 
-	return (row) => ({ sortValue: mode.sort === "sortTitle" ? (row.sortTitle ?? row.title) : row.title, id: row.id });
+	return (row) => ({ sortValue: titleSortKey(mode.sort === "sortTitle" ? (row.sortTitle ?? row.title) : row.title), id: row.id });
 }
 
 /** Columns needed to build the next cursor, on top of the badge columns every page needs. */

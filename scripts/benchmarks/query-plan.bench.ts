@@ -21,10 +21,16 @@
  */
 
 import { printTable, suiteArgs, task } from "benchkit";
+import { titleSortKeyText } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
 import { isRecord } from "@/utils/type.utils";
 import { benchDb } from "./lib/db.fixture";
+
 import { deepestAcceptedOffset } from "./lib/pagination.fixture";
 import { seedCatalog } from "./lib/seed.utils";
+
+/** The ORDER BY terms the metadata repository emits: folded keys, not the raw columns. */
+const TITLE_KEY = titleSortKeyText("title");
+const SORT_TITLE_KEY = titleSortKeyText("COALESCE(sort_title, title)");
 
 export const meta = { description: "EXPLAIN QUERY PLAN audit (flags TEMP B-TREE sorts and full table scans)" };
 
@@ -100,11 +106,11 @@ function buildCases(rows: number, now: number): QueryCase[] {
 	const baseCases: QueryCase[] = [
 		{
 			name: "metadata browse (ORDER BY title, id)",
-			sql: `SELECT ${metadataColumns} FROM metadata WHERE ${hasMedia} ORDER BY title, id LIMIT 24 OFFSET 0`,
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE ${hasMedia} ORDER BY ${TITLE_KEY}, id LIMIT 24 OFFSET 0`,
 		},
 		{
 			name: "metadata deep offset page (accepted ceiling)",
-			sql: `SELECT ${metadataColumns} FROM metadata WHERE ${hasMedia} ORDER BY title, id LIMIT 24 OFFSET ${deepOffset}`,
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE ${hasMedia} ORDER BY ${TITLE_KEY}, id LIMIT 24 OFFSET ${deepOffset}`,
 		},
 		{
 			name: "metadata sort by popularity",
@@ -120,20 +126,20 @@ function buildCases(rows: number, now: number): QueryCase[] {
 		},
 		{
 			name: "metadata sort by sortTitle (COLLATE NOCASE)",
-			sql: `SELECT ${metadataColumns} FROM metadata WHERE ${hasMedia} ORDER BY COALESCE(sort_title, title) COLLATE NOCASE, id LIMIT 24`,
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE ${hasMedia} ORDER BY ${SORT_TITLE_KEY}, id LIMIT 24`,
 		},
 		{
 			name: "metadata filtered (year + genre)",
 			knownStructural: true,
-			sql: `SELECT ${metadataColumns} FROM metadata WHERE release_date >= '2020-01-01' AND release_date <= '2023-12-31' AND EXISTS (SELECT 1 FROM metadata_genres WHERE metadata_genres.metadata_id = metadata.id AND metadata_genres.genre_id IN ('genre-1')) AND ${hasMedia} ORDER BY title, id LIMIT 24`,
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE release_date >= '2020-01-01' AND release_date <= '2023-12-31' AND EXISTS (SELECT 1 FROM metadata_genres WHERE metadata_genres.metadata_id = metadata.id AND metadata_genres.genre_id IN ('genre-1')) AND ${hasMedia} ORDER BY ${TITLE_KEY}, id LIMIT 24`,
 		},
 		{
 			name: "metadata typed sortTitle browse (index-hardening)",
-			sql: `SELECT ${metadataColumns} FROM metadata WHERE type = 'movie' AND ${hasMedia} ORDER BY COALESCE(sort_title, title) COLLATE NOCASE, id LIMIT 24`,
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE type = 'movie' AND ${hasMedia} ORDER BY ${SORT_TITLE_KEY}, id LIMIT 24`,
 		},
 		{
 			name: "metadata typed title browse (index-hardening)",
-			sql: `SELECT ${metadataColumns} FROM metadata WHERE type = 'movie' AND ${hasMedia} ORDER BY title, id LIMIT 24`,
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE type = 'movie' AND ${hasMedia} ORDER BY ${TITLE_KEY}, id LIMIT 24`,
 		},
 		{
 			// A typed popularity sort seeks the type and sorts only the ties on id (the planner's
@@ -445,7 +451,7 @@ function buildFilterCases(rows: number, now: number, metadataColumns: string): Q
 		},
 		{
 			name: "1.4.0 metadata added-date filter (latest_media_created_at)",
-			sql: `SELECT ${metadataColumns} FROM metadata WHERE latest_media_created_at >= ? AND latest_media_created_at <= ? ORDER BY title, id LIMIT 24`,
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE latest_media_created_at >= ? AND latest_media_created_at <= ? ORDER BY ${TITLE_KEY}, id LIMIT 24`,
 			params: [now - 3600, now + rows + 3600],
 		},
 		{
@@ -457,28 +463,28 @@ function buildFilterCases(rows: number, now: number, metadataColumns: string): Q
 		},
 		{
 			name: "1.4.0 metadata typed added-date filter",
-			sql: `SELECT ${metadataColumns} FROM metadata WHERE type = 'movie' AND latest_media_created_at >= ? AND latest_media_created_at <= ? ORDER BY title, id LIMIT 24`,
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE type = 'movie' AND latest_media_created_at >= ? AND latest_media_created_at <= ? ORDER BY ${TITLE_KEY}, id LIMIT 24`,
 			params: [now - 3600, now + rows + 3600],
 		},
 		{
 			name: "1.4.0 metadata hasPoster filter",
-			sql: `SELECT ${metadataColumns} FROM metadata WHERE has_poster = 1 ORDER BY title, id LIMIT 24`,
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE has_poster = 1 ORDER BY ${TITLE_KEY}, id LIMIT 24`,
 		},
 		{
 			name: "1.4.0 metadata typed hasPoster filter",
-			sql: `SELECT ${metadataColumns} FROM metadata WHERE type = 'movie' AND has_poster = 1 ORDER BY title, id LIMIT 24`,
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE type = 'movie' AND has_poster = 1 ORDER BY ${TITLE_KEY}, id LIMIT 24`,
 		},
 		{
 			// status and originCountry are exposed equality filters. Their
 			// composite seeks the value and walks the default title order.
 			name: "1.4.0 metadata status filter (index-hardening)",
 			requireIndex: "metadata_status_title_id_idx",
-			sql: `SELECT ${metadataColumns} FROM metadata WHERE status = 'released' ORDER BY title, id LIMIT 24`,
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE status = 'released' ORDER BY ${TITLE_KEY}, id LIMIT 24`,
 		},
 		{
 			name: "1.4.0 metadata origin-country filter (index-hardening)",
 			requireIndex: "metadata_origin_country_title_id_idx",
-			sql: `SELECT ${metadataColumns} FROM metadata WHERE origin_country = 'US' ORDER BY title, id LIMIT 24`,
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE origin_country = 'US' ORDER BY ${TITLE_KEY}, id LIMIT 24`,
 		},
 		{
 			// Runtime is the maintained MAX(duration) column, so both sorts walk
@@ -513,19 +519,19 @@ function buildFilterCases(rows: number, now: number, metadataColumns: string): Q
 		},
 		{
 			name: "1.4.0 metadata min-duration EXISTS probe",
-			sql: `SELECT ${metadataColumns} FROM metadata WHERE EXISTS (SELECT 1 FROM media_files WHERE media_files.metadata_id = metadata.id AND media_files.duration >= 3600) ORDER BY title, id LIMIT 24`,
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE EXISTS (SELECT 1 FROM media_files WHERE media_files.metadata_id = metadata.id AND media_files.duration >= 3600) ORDER BY ${TITLE_KEY}, id LIMIT 24`,
 		},
 		{
 			name: "1.4.0 metadata library EXISTS probe",
-			sql: `SELECT ${metadataColumns} FROM metadata WHERE EXISTS (SELECT 1 FROM media_files WHERE media_files.metadata_id = metadata.id AND media_files.library_id = 'lib-bench') ORDER BY title, id LIMIT 24`,
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE EXISTS (SELECT 1 FROM media_files WHERE media_files.metadata_id = metadata.id AND media_files.library_id = 'lib-bench') ORDER BY ${TITLE_KEY}, id LIMIT 24`,
 		},
 		{
 			name: "1.4.0 metadata watched-status EXISTS probe",
-			sql: `SELECT ${metadataColumns} FROM metadata WHERE EXISTS (SELECT 1 FROM media_files INNER JOIN playback_progress ON playback_progress.media_file_id = media_files.id WHERE media_files.metadata_id = metadata.id AND playback_progress.profile_id = 'profile-1' AND playback_progress.completed = 1) ORDER BY title, id LIMIT 24`,
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE EXISTS (SELECT 1 FROM media_files INNER JOIN playback_progress ON playback_progress.media_file_id = media_files.id WHERE media_files.metadata_id = metadata.id AND playback_progress.profile_id = 'profile-1' AND playback_progress.completed = 1) ORDER BY ${TITLE_KEY}, id LIMIT 24`,
 		},
 		{
 			name: "1.4.0 metadata liked-rating EXISTS probe",
-			sql: `SELECT ${metadataColumns} FROM metadata WHERE EXISTS (SELECT 1 FROM user_ratings WHERE user_ratings.metadata_id = metadata.id AND user_ratings.profile_id = 'profile-1' AND user_ratings.rating > 0) ORDER BY title, id LIMIT 24`,
+			sql: `SELECT ${metadataColumns} FROM metadata WHERE EXISTS (SELECT 1 FROM user_ratings WHERE user_ratings.metadata_id = metadata.id AND user_ratings.profile_id = 'profile-1' AND user_ratings.rating > 0) ORDER BY ${TITLE_KEY}, id LIMIT 24`,
 		},
 	];
 }
@@ -609,7 +615,7 @@ function buildMediaFileFilterCases(): QueryCase[] {
 		{
 			// The scanner's per-file identity probe, split into its two indexed arms.
 			name: "1.4.0 metadata title identity arm (index-hardening)",
-			requireIndex: "metadata_type_title_id_latest_media_idx",
+			requireIndex: "metadata_unique",
 			sql: "SELECT id, title, release_date, stable_key FROM metadata WHERE type = 'movie' AND title = 'Benchmark Title 1' LIMIT 1",
 		},
 		{

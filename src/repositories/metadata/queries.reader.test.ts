@@ -1,11 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { asc, desc, eq, type SQL, type SQLWrapper } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import {
-	keysetExpressionRowValueWhere,
-	keysetRowValueWhere,
-	type SortValueCursor,
-} from "@/integrations/drizzle-orm/query/keyset/keyset-cursor.utils";
+import { keysetExpressionRowValueWhere, type SortValueCursor } from "@/integrations/drizzle-orm/query/keyset/keyset-cursor.utils";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
 import { metadataQueryMap } from "@/repositories/metadata-filters.utils";
 import { seededRandom } from "../../../tests/helpers/random.helper";
@@ -81,10 +77,10 @@ function explainSeekPlan(where: SQL, sortColumn: SQLWrapper, order: "asc" | "des
 
 describe("metadata keyset title pagination", () => {
 	test.each([
-		["title", "asc", ["m-1", "m-4", "m-5", "m-6", "m-2", "m-3"]],
-		["title", "desc", ["m-3", "m-2", "m-6", "m-5", "m-4", "m-1"]],
-		["sortTitle", "asc", ["m-4", "m-5", "m-1", "m-2", "m-6", "m-3"]],
-		["sortTitle", "desc", ["m-3", "m-6", "m-2", "m-1", "m-5", "m-4"]],
+		["title", "asc", ["m-3", "m-1", "m-2", "m-4", "m-5", "m-6"]],
+		["title", "desc", ["m-6", "m-5", "m-4", "m-2", "m-1", "m-3"]],
+		["sortTitle", "asc", ["m-4", "m-5", "m-3", "m-1", "m-2", "m-6"]],
+		["sortTitle", "desc", ["m-6", "m-2", "m-1", "m-3", "m-5", "m-4"]],
 	] as const)("walks every title by %s %s with no duplicates or skips", async (sortBy, sortOrder, expected) => {
 		await seedTitles();
 
@@ -100,8 +96,8 @@ describe("metadata keyset title pagination", () => {
 		const first = await findPage({ limit: 2, page: 1, sortBy: "title", sortOrder: "asc" });
 		const second = await findPage({ limit: 2, page: 2, sortBy: "title", sortOrder: "asc" });
 
-		expect(first.data.map((row) => row.id)).toEqual(["m-1", "m-4"]);
-		expect(second.data.map((row) => row.id)).toEqual(["m-5", "m-6"]);
+		expect(first.data.map((row) => row.id)).toEqual(["m-3", "m-1"]);
+		expect(second.data.map((row) => row.id)).toEqual(["m-2", "m-4"]);
 		expect(second.page).toBe(2);
 		expect(second.nextCursor).toBeUndefined();
 	});
@@ -164,7 +160,7 @@ describe("metadata keyset title pagination", () => {
 			next = page.nextCursor;
 		}
 
-		expect(ids).toEqual(["m-1", "m-4", "m-5", "m-7", "m-2", "m-3"]);
+		expect(ids).toEqual(["m-3", "m-1", "m-2", "m-5", "m-7"]);
 	});
 });
 
@@ -374,11 +370,11 @@ describe("NOCASE sortTitle cursor traversal", () => {
 describe("metadata keyset seek plans", () => {
 	test("seeks the title index instead of scanning it", () => {
 		const cursor: SortValueCursor = { sortValue: "Beta", id: "m-4" };
-		const where = keysetRowValueWhere(metadataQueryMap.orderBy.title, schema.metadata.id, cursor, "asc");
+		const where = keysetExpressionRowValueWhere(metadataQueryMap.orderBy.title, schema.metadata.id, cursor, "asc");
 
 		const plan = explainSeekPlan(where, metadataQueryMap.orderBy.title, "asc");
 
-		expect(plan).toContain("SEARCH metadata USING COVERING INDEX metadata_title_id_latest_media_idx");
+		expect(plan).toContain("SEARCH metadata USING COVERING INDEX metadata_title_key_id_latest_media_idx");
 		expect(plan).not.toContain("SCAN");
 		expect(plan).not.toContain("TEMP B-TREE");
 	});
@@ -389,7 +385,7 @@ describe("metadata keyset seek plans", () => {
 
 		const plan = explainSeekPlan(where, metadataQueryMap.orderBy.sortTitle, "desc");
 
-		expect(plan).toContain("SEARCH metadata USING INDEX metadata_sort_title_nocase_id_idx");
+		expect(plan).toContain("SEARCH metadata USING COVERING INDEX metadata_sort_title_nocase_id_idx");
 		expect(plan).not.toContain("SCAN");
 		expect(plan).not.toContain("TEMP B-TREE");
 	});
