@@ -164,6 +164,16 @@ function getForProfile(path: string, profileId: string): Promise<Response> {
 	return app.handle(new Request(`http://localhost${path}`, { headers: { authorization: "Bearer test", "x-profile-id": profileId } }));
 }
 
+function postForProfile(path: string, body: unknown, profileId: string): Promise<Response> {
+	return app.handle(
+		new Request(`http://localhost${path}`, {
+			method: "POST",
+			headers: { authorization: "Bearer test", "x-profile-id": profileId, "content-type": "application/json" },
+			body: JSON.stringify(body),
+		}),
+	);
+}
+
 /** Three regular episodes of one series at the given content rating, one file each. */
 async function seedSmartSeries(metadataId: string, contentRating: string): Promise<void> {
 	const dbClient = client();
@@ -550,11 +560,15 @@ test("POST /v1/me/downloads/bulk-delete refuses too many ids with a stable code"
 	expect(tooMany.body.code).toBe("downloads.bulk_too_many");
 });
 
-test("GET /v1/me/downloads/plan refuses a restricted profile a series above its ceiling", async () => {
+test("POST /v1/me/downloads/bulk-create with dryRun refuses a restricted profile a series above its ceiling", async () => {
 	await assignKidsPolicy();
 	await seedSmartSeries("show-r", "R");
 
-	const response = await getForProfile("/v1/me/downloads/plan?metadataId=show-r&limit=3", "profile-1");
+	const response = await postForProfile(
+		"/v1/me/downloads/bulk-create",
+		{ scope: "next-episodes", dryRun: true, metadataId: "show-r", limit: 3 },
+		"profile-1",
+	);
 	const body = (await response.json()) as ProblemEnvelope;
 
 	expect(response.status).toBe(404);
@@ -563,11 +577,15 @@ test("GET /v1/me/downloads/plan refuses a restricted profile a series above its 
 	expect(JSON.stringify(body).includes("file-show-r-1")).toBe(false);
 });
 
-test("GET /v1/me/downloads/plan returns the full plan to a restricted profile within its ceiling", async () => {
+test("POST /v1/me/downloads/bulk-create with dryRun returns the full plan to a restricted profile within its ceiling", async () => {
 	await assignKidsPolicy();
 	await seedSmartSeries("show-g", "G");
 
-	const response = await getForProfile("/v1/me/downloads/plan?metadataId=show-g&limit=3", "profile-1");
+	const response = await postForProfile(
+		"/v1/me/downloads/bulk-create",
+		{ scope: "next-episodes", dryRun: true, metadataId: "show-g", limit: 3 },
+		"profile-1",
+	);
 	const body = (await response.json()) as SmartPlanBody;
 
 	expect(response.status).toBe(200);
@@ -576,10 +594,14 @@ test("GET /v1/me/downloads/plan returns the full plan to a restricted profile wi
 	expect(body.queue.map((item) => item.mediaFileId)).toEqual(["file-show-g-1", "file-show-g-2", "file-show-g-3"]);
 });
 
-test("GET /v1/me/downloads/plan returns the full plan to an unrestricted profile", async () => {
+test("POST /v1/me/downloads/bulk-create with dryRun returns the full plan to an unrestricted profile", async () => {
 	await seedSmartSeries("show-r", "R");
 
-	const response = await getForProfile("/v1/me/downloads/plan?metadataId=show-r&limit=3", "profile-2");
+	const response = await postForProfile(
+		"/v1/me/downloads/bulk-create",
+		{ scope: "next-episodes", dryRun: true, metadataId: "show-r", limit: 3 },
+		"profile-2",
+	);
 	const body = (await response.json()) as SmartPlanBody;
 
 	expect(response.status).toBe(200);
@@ -588,11 +610,15 @@ test("GET /v1/me/downloads/plan returns the full plan to an unrestricted profile
 	expect(body.queue.map((item) => item.mediaFileId)).toEqual(["file-show-r-1", "file-show-r-2", "file-show-r-3"]);
 });
 
-test("GET /v1/me/downloads/plan refuses a downloads-blocked profile", async () => {
+test("POST /v1/me/downloads/bulk-create with dryRun refuses a downloads-blocked profile", async () => {
 	await assignDownloadsBlockedPolicy();
 	await seedSmartSeries("show-g", "G");
 
-	const response = await getForProfile("/v1/me/downloads/plan?metadataId=show-g&limit=3", "profile-1");
+	const response = await postForProfile(
+		"/v1/me/downloads/bulk-create",
+		{ scope: "next-episodes", dryRun: true, metadataId: "show-g", limit: 3 },
+		"profile-1",
+	);
 	const body = (await response.json()) as ProblemEnvelope;
 
 	expect(response.status).toBe(403);
@@ -601,11 +627,16 @@ test("GET /v1/me/downloads/plan refuses a downloads-blocked profile", async () =
 	expect(JSON.stringify(body).includes("file-show-g-1")).toBe(false);
 });
 
-test("POST /v1/me/downloads/smart refuses a restricted profile a series above its ceiling without a plan", async () => {
+test("POST /v1/me/downloads/bulk-create refuses a restricted profile a series above its ceiling without a plan", async () => {
 	await assignKidsPolicy();
 	await seedSmartSeries("show-r", "R");
 
-	const { status, body } = await post("/v1/me/downloads/smart", { metadataId: "show-r", limit: 3 });
+	const { status, body } = await post("/v1/me/downloads/bulk-create", {
+		scope: "next-episodes",
+		dryRun: false,
+		metadataId: "show-r",
+		limit: 3,
+	});
 
 	expect(status).toBe(404);
 	expect(body.code).toBe("entity.not_found");

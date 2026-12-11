@@ -1,22 +1,20 @@
 import {
 	AutoDeletePreviewSchema,
+	BulkCreateDownloadsBodySchema,
 	BulkDownloadsBodySchema,
 	BulkDownloadsResponseSchema,
 	DownloadJobSchema,
-	DownloadPlanQuerySchema,
 	DownloadSeasonQueueResultSchema,
 	DownloadsListQuerySchema,
 	DownloadsListResponseSchema,
 	PinDownloadBodySchema,
 	PinDownloadResultSchema,
 	PrepareDownloadSchema,
-	QueueSeasonDownloadSchema,
-	SmartDownloadBodySchema,
 	SmartDownloadPlanSchema,
 	SmartDownloadQueueResponseSchema,
 	SuccessResponseSchema,
 } from "@reelvault/sdk/common";
-import { Elysia } from "elysia";
+import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { BinaryResponseSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
@@ -61,22 +59,6 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 				operationId: "createMeDownload",
 				summary: "Prepare a download",
 				description: "Prepare an offline (MP4) download of a media file for the active profile.",
-			},
-		},
-	)
-	.post(
-		"/seasons",
-		async ({ body, user, profile }) =>
-			await downloadsService.queueSeason(requireProfileId(profile), body, (mediaFileId) =>
-				assertRouteMediaAccess({ user, profile }, mediaFileId, "download"),
-			),
-		{
-			rateLimit: routeLimit("downloads-queue-season", 10),
-			body: QueueSeasonDownloadSchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 429: "error.response", 200: DownloadSeasonQueueResultSchema },
-			detail: {
-				description:
-					"Queue every episode of a season for offline download. Each episode reports its own outcome. A season larger than the free storage is refused unless `force` is set.",
 			},
 		},
 	)
@@ -143,32 +125,35 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 			},
 		},
 	)
-	.get(
-		"/plan",
-		async ({ query, profile }) =>
-			await downloadsService.smartDownloadPlan(requireProfileId(profile), { metadataId: query.metadataId, limit: query.limit }),
-		{
-			rateLimit: routeLimit("downloads-smart-plan", 30),
-			query: DownloadPlanQuerySchema,
-			response: { ...ROUTE_ERRORS.FORBIDDEN_NOT_FOUND, 200: SmartDownloadPlanSchema },
-			detail: {
-				description: "Preview a series' smart-download queue from its first unwatched episode, with downloaded/total progress.",
-			},
-		},
-	)
 	.post(
-		"/smart",
-		async ({ body, user, profile }) =>
-			await downloadsService.queueSmartDownloads(requireProfileId(profile), body, (mediaFileId) =>
+		"/bulk-create",
+		async ({ body, user, profile }) => {
+			const profileId = requireProfileId(profile);
+			if (body.scope === "season") {
+				return await downloadsService.queueSeason(profileId, body, (mediaFileId) =>
+					assertRouteMediaAccess({ user, profile }, mediaFileId, "download"),
+				);
+			}
+			if (body.dryRun === true)
+				return await downloadsService.smartDownloadPlan(profileId, { metadataId: body.metadataId, limit: body.limit });
+
+			return await downloadsService.queueSmartDownloads(profileId, body, (mediaFileId) =>
 				assertRouteMediaAccess({ user, profile }, mediaFileId, "download"),
-			),
+			);
+		},
 		{
-			rateLimit: routeLimit("downloads-smart-queue", 10),
-			body: SmartDownloadBodySchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 429: "error.response", 200: SmartDownloadQueueResponseSchema },
+			rateLimit: routeLimit("downloads-bulk-create", 20),
+			body: BulkCreateDownloadsBodySchema,
+			response: {
+				...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND,
+				429: "error.response",
+				200: t.Union([DownloadSeasonQueueResultSchema, SmartDownloadQueueResponseSchema, SmartDownloadPlanSchema]),
+			},
 			detail: {
+				operationId: "bulkCreateMeDownloads",
+				summary: "Queue many downloads",
 				description:
-					"Queue a bounded FIFO window of a series' remaining episodes for offline download, starting at the first unwatched one. Already downloaded episodes are skipped.",
+					"Queue several downloads for offline use, chosen by `scope`. `season` queues every episode of a season, each reporting its own outcome, and refuses a season larger than the free storage unless `force` is set. `next-episodes` queues a bounded window of a series' remaining episodes from the first unwatched one, skipping those already downloaded; with `dryRun: true` it returns the plan (queue, downloaded and total progress) and queues nothing.",
 			},
 		},
 	)
