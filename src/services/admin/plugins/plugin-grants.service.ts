@@ -5,7 +5,7 @@ import { adminLog } from "@/services/admin/admin.logger";
 import { recordUpdateAudit } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { type PluginConsent, type PluginGrant, pluginGrantsService, pluginPermissionsHash } from "@/services/plugins/plugin-grants.service";
-import { isNotNullish } from "@/utils/type.utils";
+import { isNotNullish } from "@/utils/types/type.utils";
 
 export type PluginGrantStatus = "granted" | "legacy" | "consent_required" | "outdated" | "revoked";
 

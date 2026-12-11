@@ -6,8 +6,8 @@ import type { DownloadQuality } from "@/integrations/drizzle-orm/constants/downl
 import { type DownloadRow, downloadsRepository } from "@/repositories/downloads/downloads.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
-import { isMissingFile } from "@/utils/domain.errors";
-import { getFileStats, isRegularFile } from "@/utils/file.utils";
+import { isMissingFile } from "@/utils/errors/domain.errors";
+import { getFileStats, isRegularFile } from "@/utils/filesystem/file.utils";
 import {
 	DOWNLOAD_BY_PATH_DIRECTORY,
 	type DownloadManifest,

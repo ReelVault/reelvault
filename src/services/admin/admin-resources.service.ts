@@ -4,10 +4,10 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { resourceMetricsRepository } from "@/repositories/admin/resource-metrics.repository";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { serverRescueService } from "@/system/server-rescue.service";
-import { buildCsvExport, toCsvLine } from "@/utils/csv.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
-import { serializeDate } from "@/utils/time.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { buildCsvExport, toCsvLine } from "@/utils/text/csv.utils";
+import { serializeDate } from "@/utils/time/time.utils";
 
 const ALLOCATION_WORKER_IDS = [
 	"imageProcessing",

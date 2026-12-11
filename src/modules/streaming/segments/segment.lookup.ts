@@ -1,9 +1,9 @@
 import type { BunFile } from "bun";
 import { INIT_SEGMENT_FILE_NAME } from "@/modules/streaming/utils/segment-name.utils";
 import { initialSegmentTimeoutMs, seekSegmentTimeoutMs } from "@/modules/streaming/utils/stream-timings.utils";
-import { DomainError, isMissingFile } from "@/utils/domain.errors";
-import { fileExists, getBunFile } from "@/utils/file.utils";
-import { waitForFile } from "@/utils/promise.utils";
+import { waitForFile } from "@/utils/async/promise.utils";
+import { DomainError, isMissingFile } from "@/utils/errors/domain.errors";
+import { fileExists, getBunFile } from "@/utils/filesystem/file.utils";
 
 const POLL_INTERVAL_MS = 200;
 

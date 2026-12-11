@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { serverConstants } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MemoryCache } from "@/utils/cache/memory.cache";
 
 const table = schema.profileSessionLocks;
 

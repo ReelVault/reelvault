@@ -4,10 +4,10 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
-import { KeyedMutex } from "@/utils/concurrency.utils";
-import { removeTree } from "@/utils/directory.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { PromiseTimeoutError } from "@/utils/promise.utils";
+import { KeyedMutex } from "@/utils/async/concurrency.utils";
+import { PromiseTimeoutError } from "@/utils/async/promise.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { PluginManager } from "./manager/plugin-manager.service";
 import { type PluginManagerState, runLifecycle } from "./manager/state.utils";
@@ -21,7 +21,7 @@ import { pluginRegistry } from "./plugin.registry";
  * The entry records what happens to it in a global log, and a test makes a plugin
  * fail by listing its `id@version` in the failure sets. Nothing inside the manager is stubbed.
  */
-const DOMAIN_ERRORS_MODULE = join(import.meta.dir, "../../utils/domain.errors.ts");
+const DOMAIN_ERRORS_MODULE = join(import.meta.dir, "../../utils/errors/domain.errors.ts");
 const CONTROL_KEY = "__reelvaultPluginManagerTest";
 
 interface PluginControl {

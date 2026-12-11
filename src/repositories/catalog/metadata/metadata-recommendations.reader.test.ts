@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { MIB } from "@/utils/bytes.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
 import { budgetsFromMemory } from "../../../../tests/helpers/budgets.helper";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { insertMetadataCrew, insertPeople } from "../../../../tests/helpers/rows.fixture";

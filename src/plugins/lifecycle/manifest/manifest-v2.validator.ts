@@ -1,8 +1,8 @@
 import { PLUGIN_CAPABILITY_SET, type PluginManifest } from "@reelvault/sdk/plugin";
 import { isPluginChecksum } from "@/plugins/shared/plugin.constants";
-import { MIB } from "@/utils/bytes.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/type.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import { validationError } from "./manifest-fields.validator";
 
 type QuotaName = keyof NonNullable<PluginManifest["quotas"]>;

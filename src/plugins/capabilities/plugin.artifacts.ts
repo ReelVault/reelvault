@@ -1,8 +1,8 @@
 import type { PlaybackArtifact, PlaybackArtifactWrite } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
-import { MIB } from "@/utils/bytes.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 function assertWithinPluginQuota(pluginId: string, totalBytes: number): void {
 	const maxTotalBytes = serverConfig.plugins.artifacts.maxTotalBytesPerPlugin;

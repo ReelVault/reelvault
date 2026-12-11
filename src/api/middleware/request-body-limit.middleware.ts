@@ -1,8 +1,8 @@
 import { Elysia } from "elysia";
 import { MAX_REQUEST_BODY_BYTES, PROFILE_AVATAR_UPLOAD_MAX_SIZE, SUBTITLE_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
-import { MIB } from "@/utils/bytes.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { getNormalizedPathname } from "@/utils/http.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { getNormalizedPathname } from "@/utils/http/http.utils";
 
 /** Ordinary API routes carry JSON, not files; 2 MiB is well above the largest bulk body the API accepts. */
 export const DEFAULT_REQUEST_BODY_LIMIT_BYTES = 2 * MIB;

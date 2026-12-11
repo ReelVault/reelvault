@@ -1,7 +1,7 @@
 import type { MaintenanceAction } from "@reelvault/sdk/common";
 import type { ArchiveFetcher } from "@/plugins/catalog/plugin-package/download.fetcher";
 import type { UpdateComponent, UpdateFlavor, UpdateInstallType } from "@/services/updates/update-environment.utils";
-import type { createLogger } from "@/utils/logger.utils";
+import type { createLogger } from "@/utils/logging/logger.utils";
 
 /** Caller options for an install or rollback. `force` lets a server restart go ahead while streams play. */
 export interface UpdateActionOptions {

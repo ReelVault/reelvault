@@ -5,8 +5,8 @@ import { librariesRepository } from "@/repositories/libraries/libraries.reposito
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { resourceAllocator } from "@/system/resource-allocator.service";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { databaseBackupService } from "./database-backup.service";
 import { databaseMaintenanceService } from "./database-maintenance.service";
 import type { BackupStatusRow, ChecklistCounts, ChecklistDependencies, PreMajorChecklist } from "./pre-major-checklist.types";

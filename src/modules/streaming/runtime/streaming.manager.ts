@@ -18,10 +18,10 @@ import type {
 import { resolveSeekTimelineStart } from "@/modules/streaming/utils/seek-timeline.utils";
 import { PLAYLIST_FILE_NAME, parseSegmentName } from "@/modules/streaming/utils/segment-name.utils";
 import { cleanupIntervalMs, playlistTimeoutMs } from "@/modules/streaming/utils/stream-timings.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { detachCatching } from "@/utils/promise.utils";
-import { isFiniteNumber } from "@/utils/type.utils";
+import { detachCatching } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { isFiniteNumber } from "@/utils/types/type.utils";
 import { SessionReaper } from "./session-state/session.reaper";
 import { type SessionContext, SessionStore } from "./session-state/session.store";
 import { SessionReservationTracker } from "./session-state/session-reservation.tracker";

@@ -1,4 +1,4 @@
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /** The error for a plugin id that is neither loaded nor present on disk. */
 export function pluginNotFoundError(pluginId: string): DomainError {

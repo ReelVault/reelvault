@@ -1,5 +1,5 @@
 import { type TerminalBatchEntry, terminalizeBatch } from "@/repositories/workers/worker-jobs/terminal-batch.writer";
-import { detach } from "@/utils/promise.utils";
+import { detach } from "@/utils/async/promise.utils";
 
 /** Bounds how long a terminal outcome may wait for its batch to fill. */
 const TERMINAL_FLUSH_WINDOW_MS = 25;

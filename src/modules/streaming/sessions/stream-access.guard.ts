@@ -3,7 +3,7 @@ import type { SessionAccessInfo } from "@/modules/streaming/runtime/session-stat
 import { assertMediaFileAllowedForProfile } from "@/services/users/content-rating.service";
 import { type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profile-policy.service";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 type MediaAccessResource = PluginAccessContext["resource"];
 

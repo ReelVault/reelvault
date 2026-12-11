@@ -9,7 +9,7 @@ import { profileSessionLocksRepository } from "@/repositories/users/profiles/pro
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { clearPluginStorageByteTotals } from "@/services/plugins/plugin-storage-quota.service";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 
 /**
  * Gives every test in the calling file its own migrated SQLite database and routes the

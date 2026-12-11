@@ -2,10 +2,10 @@ import { countEncryptedBackupCodes } from "@/integrations/better-auth/backup-cod
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { twoFactorRepository } from "@/repositories/auth/two-factor.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { getStampedClientIp, toRateLimitKey } from "@/utils/client-ip.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { InMemoryRateLimiter } from "@/utils/in-memory.limiter";
-import { MemoryCache } from "@/utils/memory.cache";
+import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { getStampedClientIp, toRateLimitKey } from "@/utils/http/client-ip.utils";
 
 /** One TOTP step is 30 seconds and the verifier accepts one step either side; the record outlives that. */
 const USED_TOTP_CODE_TTL_MS = 120_000;

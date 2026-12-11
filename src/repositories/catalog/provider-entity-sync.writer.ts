@@ -4,8 +4,8 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { createLocalStableKey, createProviderStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
-import { toMap } from "@/utils/array.utils";
-import { createLogger } from "@/utils/logger.utils";
+import { toMap } from "@/utils/array/array.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { providersRepository } from "./providers.repository";
 
 export interface NamedProviderEntity {

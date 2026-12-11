@@ -1,7 +1,7 @@
 import { type SQL, type SQLChunk, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
-import { safeParseJson } from "@/utils/json.utils";
-import { isRecord } from "@/utils/type.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 /**
  * Builders and readers for relation payloads carried as JSON columns: one

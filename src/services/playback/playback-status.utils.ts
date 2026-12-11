@@ -1,5 +1,5 @@
 import type { PlaybackItemStatus, PlaybackProgressItem } from "@reelvault/sdk/common";
-import { maxBy } from "@/utils/array.utils";
+import { maxBy } from "@/utils/array/array.utils";
 import { isProgressCompleted } from "./progress.utils";
 
 export function getPlaybackItemStatus(progress: readonly PlaybackProgressItem[]): PlaybackItemStatus {

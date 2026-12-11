@@ -1,5 +1,5 @@
-import { DomainError } from "@/utils/domain.errors";
-import { isOriginAllowed, isWebSocketOriginAllowed } from "@/utils/origin-trust.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isOriginAllowed, isWebSocketOriginAllowed } from "@/utils/http/origin-trust.utils";
 
 /**
  * Origin check for state-changing auth requests. Better Auth's own CSRF

@@ -1,6 +1,6 @@
 import type { WorkerItem } from "@/repositories/workers/worker-jobs/shared.types";
-import { chunk } from "@/utils/array.utils";
-import type { TaskSchedulingOptions } from "@/utils/task-context.types";
+import { chunk } from "@/utils/array/array.utils";
+import type { TaskSchedulingOptions } from "@/utils/safe-execute/task-context.types";
 import { metadataRefreshWorker } from "@/workers/definitions/metadata/metadata-refresh.worker";
 import { assertOperationCompatibility } from "@/workers/utils/operation-compat.guard";
 import { ENQUEUE_BATCH_SIZE } from "@/workers/worker.constants";

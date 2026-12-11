@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
-import { deleteFile as actualDeleteFile, fileExists as actualFileExists } from "@/utils/file.utils";
+import { deleteFile as actualDeleteFile, fileExists as actualFileExists } from "@/utils/filesystem/file.utils";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
@@ -18,7 +18,7 @@ const realDeleteFile = actualDeleteFile;
 const realFileExists = actualFileExists;
 
 let fileExistsImpl: (path: string) => Promise<boolean> = realFileExists;
-mockModuleWithRealExports("@/utils/file.utils", {
+mockModuleWithRealExports("@/utils/filesystem/file.utils", {
 	deleteFile: realDeleteFile,
 	fileExists: (path: string) => fileExistsImpl(path),
 });

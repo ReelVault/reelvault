@@ -5,7 +5,7 @@ import {
 	type RecommendationFeatureStats,
 	recommendationFeatureKey,
 	recommendationFeatureSpecificity,
-} from "@/utils/recommendation-feature.utils";
+} from "@/utils/recommendation/recommendation-feature.utils";
 import { buildRecommendationItemVector } from "./recommendation-vector.builder";
 
 const CATALOG_SIZE = 100;

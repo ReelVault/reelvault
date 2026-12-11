@@ -4,7 +4,7 @@ import { problemDetails } from "@/api/utils/problem-details.utils";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { redactCastLinkPath } from "@/modules/streaming/cast/cast-token.utils";
-import { getNormalizedPathname, normalizeHttpUrl } from "@/utils/http.utils";
+import { getNormalizedPathname, normalizeHttpUrl } from "@/utils/http/http.utils";
 import { applySecurityHeaders } from "./security-headers.utils";
 
 const BRACKETS_PATTERN = /^\[|\]$/g;

@@ -2,9 +2,9 @@ import { and, eq, gte, inArray, lte, or, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { serverConstants } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { trimAndFilter } from "@/utils/array.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { isNotNullish } from "@/utils/type.utils";
+import { trimAndFilter } from "@/utils/array/array.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isNotNullish } from "@/utils/types/type.utils";
 
 export function filterEquals(column: SQLiteColumn, value: string | number | boolean): SQL {
 	return eq(column, value);

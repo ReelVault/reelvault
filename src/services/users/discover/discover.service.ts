@@ -3,11 +3,11 @@ import { serverConfig } from "@/config/server/server.config";
 import { DAY } from "@/config/server/server.constants";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { ratingFilterForProfile } from "@/services/users/content-rating.service";
-import { assertProfileId } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { clamp } from "@/utils/math.utils";
-import { detachCatching } from "@/utils/promise.utils";
-import { queryTracingEnabled, runWithQueryScope } from "@/utils/query-scope.utils";
+import { detachCatching } from "@/utils/async/promise.utils";
+import { assertProfileId } from "@/utils/errors/domain.errors";
+import { queryTracingEnabled, runWithQueryScope } from "@/utils/http/query-scope.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { clamp } from "@/utils/math/math.utils";
 import { discoverSnapshotStore } from "./discover-snapshot.store";
 import { buildDiscoverFallback, loadDiscoverGlobalData } from "./discover-view.builder";
 

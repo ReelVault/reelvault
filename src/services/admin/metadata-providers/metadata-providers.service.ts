@@ -3,7 +3,7 @@ import { providerService } from "@/plugins/capabilities/provider.service";
 import { adminLog } from "@/services/admin/admin.logger";
 import { auditedChange } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 export async function getMetadataProviderConfigurations(): Promise<MetadataProviderConfiguration[]> {
 	return await providerService.getConfigurations();

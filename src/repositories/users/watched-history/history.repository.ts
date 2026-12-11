@@ -4,8 +4,8 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { pruneBefore } from "@/integrations/drizzle-orm/query/table-access/prune.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { utcDayBounds } from "@/utils/time.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { utcDayBounds } from "@/utils/time/time.utils";
 import { watchedHistory } from "./shared.schema";
 
 /** Total history rows, as a bounded SQL count for the pre-major report. */

@@ -5,8 +5,8 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { metadataOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
 import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata/metadata-filters.utils";
-import { unique } from "@/utils/array.utils";
-import { formatDateOnly } from "@/utils/time.utils";
+import { unique } from "@/utils/array/array.utils";
+import { formatDateOnly } from "@/utils/time/time.utils";
 
 export interface InsightAggregate {
 	metadataId: string;

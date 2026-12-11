@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { filterLike, filterM2M, parseCommaSeparated } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
-import { assertPresent } from "@/utils/domain.errors";
+import { assertPresent } from "@/utils/errors/domain.errors";
 import { seededRandom } from "../../../../../tests/helpers/random.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 

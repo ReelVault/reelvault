@@ -6,13 +6,13 @@ import type { PluginManifest } from "@reelvault/sdk/plugin";
 import { write } from "bun";
 import { consentFromManifest, pluginGrantsService } from "@/services/plugins/plugin-grants.service";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
-import { removeTree } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import type { PluginConfig } from "./plugin.config";
 import { PluginLoader } from "./plugin.loader";
 import { PluginRegistry } from "./plugin.registry";
 
-const DOMAIN_ERRORS_MODULE = join(import.meta.dir, "../../utils/domain.errors.ts");
+const DOMAIN_ERRORS_MODULE = join(import.meta.dir, "../../utils/errors/domain.errors.ts");
 const lifecycleKey = "__reelvaultPluginLifecycle";
 const reloadKey = "__reelvaultPluginReload";
 const failUnloadKey = "__reelvaultPluginFailUnload";

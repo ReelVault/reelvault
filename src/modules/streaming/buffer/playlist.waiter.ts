@@ -6,11 +6,11 @@ import { playlistFileCache } from "@/modules/streaming/playlist/playlist.cache";
 import type { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import type { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
 import { PLAYLIST_FILE_NAME } from "@/modules/streaming/utils/segment-name.utils";
-import { delay, linkSignals } from "@/utils/cancellation.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { fileExists } from "@/utils/file.utils";
-import { waitForFile } from "@/utils/promise.utils";
-import { isNullish } from "@/utils/type.utils";
+import { delay, linkSignals } from "@/utils/async/cancellation.utils";
+import { waitForFile } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { fileExists } from "@/utils/filesystem/file.utils";
+import { isNullish } from "@/utils/types/type.utils";
 
 /** A promise for the branch of a race that must stay silent. */
 function neverSettles(): Promise<never> {

@@ -1,6 +1,6 @@
 import type { MaintenanceAction, MaintenanceStatus } from "@reelvault/sdk/common";
 import { realtimeService } from "@/modules/realtime/realtime.service";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MemoryCache } from "@/utils/cache/memory.cache";
 
 const STATUS_TTL_MS = 15 * 60_000;
 

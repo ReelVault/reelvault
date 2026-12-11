@@ -1,7 +1,7 @@
 import { DAY, serverConstants } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { clamp } from "@/utils/math.utils";
+import { clamp } from "@/utils/math/math.utils";
 
 /** Plugin storage, notifications, lifecycle and provider caches. */
 export const pluginConfig = {

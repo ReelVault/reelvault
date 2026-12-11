@@ -3,8 +3,8 @@ import { serverConfig } from "@/config/server/server.config";
 import type { DetectedHwaccel } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import { selectTargetAudioStream } from "@/modules/streaming/diagnostics/audio-selection.utils";
 import { computeProgressPercent } from "@/modules/streaming/utils/playback-position.utils";
-import { extractYear } from "@/utils/media-match/normalize.utils";
-import { serializeDate } from "@/utils/time.utils";
+import { extractYear } from "@/utils/media/media-match/normalize.utils";
+import { serializeDate } from "@/utils/time/time.utils";
 import type { SessionMaps } from "./session-maps.utils";
 import { parseUserAgent } from "./user-agent.parser";
 

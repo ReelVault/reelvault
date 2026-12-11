@@ -14,8 +14,8 @@ import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/tab
 import { findCleanupDataForMediaFileIds } from "@/integrations/drizzle-orm/utils/media-cleanup.reader";
 import { buildRelationProjection } from "@/integrations/drizzle-orm/utils/media-file-projection.builder";
 import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read.utils";
-import { unique } from "@/utils/array.utils";
-import { normalizePath } from "@/utils/path.utils";
+import { unique } from "@/utils/array/array.utils";
+import { normalizePath } from "@/utils/filesystem/path.utils";
 
 import {
 	AUDIT_ROW_PAGE_SIZE,

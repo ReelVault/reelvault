@@ -8,8 +8,8 @@ import type {
 import type { ActiveWorkerItem, WorkerItem } from "@/repositories/workers/worker-jobs/shared.types";
 import type { WorkerOperationRecord, WorkerOperationStatus } from "@/repositories/workers/worker-operation/shared.types";
 import { serverRescueService } from "@/system/server-rescue.service";
-import { safeParseJson } from "@/utils/json.utils";
-import { createLogger } from "@/utils/logger.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
 import { setWorkerRuntime } from "./core/worker.runtime";
 import { type WorkerOperationsService, workerOperationsService } from "./core/worker-operations.service";
 import { WorkerPollingService } from "./core/worker-polling.service";

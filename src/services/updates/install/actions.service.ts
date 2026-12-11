@@ -1,8 +1,8 @@
 import { DISCARD_DIR, PENDING_DIR, STAGING_DIR, type UpdateComponent } from "@/services/updates/update-environment.utils";
 import { updateHistoryService } from "@/services/updates/update-history.service";
 import { readPreviousVersion } from "@/services/updates/update-swap.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { detach, detachCatching } from "@/utils/promise.utils";
+import { detach, detachCatching } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { runInstall } from "./install.runner";
 import { runInstallAll } from "./install-all.runner";
 import {

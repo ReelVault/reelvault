@@ -9,11 +9,11 @@ import {
 } from "@/plugins/capabilities/metadata-aggregator.service";
 import { metadataProviderSettingsService } from "@/plugins/capabilities/metadata-provider-settings.service";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
-import { hasEntry } from "@/utils/array.utils";
-import { DomainError, errorMessage } from "@/utils/domain.errors";
-import { isAcceptableMatch } from "@/utils/media-match/ranking.utils";
-import { withTimeout } from "@/utils/promise.utils";
-import { isNullish, normalizeLower } from "@/utils/type.utils";
+import { hasEntry } from "@/utils/array/array.utils";
+import { withTimeout } from "@/utils/async/promise.utils";
+import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
+import { isAcceptableMatch } from "@/utils/media/media-match/ranking.utils";
+import { isNullish, normalizeLower } from "@/utils/types/type.utils";
 import { mapProvidersSafely } from "./fan-out.service";
 import { providerCaches } from "./inflight.cache";
 import { isExternalIdentifierAwareProvider, matchesExternalIdentifiers, normalizeMetadataDetails } from "./match-ranking.utils";

@@ -3,8 +3,8 @@ import { authMiddleware, requireUnlockedAdminProfile } from "@/api/middleware/au
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { env } from "@/config/env.config";
 import { metricsService } from "@/services/server/metrics.service";
-import { constantTimeEquals } from "@/utils/crypto.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 const BEARER_PREFIX = "Bearer ";
 const METRICS_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8";

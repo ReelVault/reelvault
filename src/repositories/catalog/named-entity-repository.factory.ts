@@ -15,7 +15,7 @@ import type {
 } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
 import { createLocalStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
 import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read.utils";
-import { unique } from "@/utils/array.utils";
+import { unique } from "@/utils/array/array.utils";
 import { type NamedProviderEntity, processNamedEntities, upsertNamedEntities } from "./provider-entity-sync.writer";
 
 /** Named-entity tables this factory supports — a union lets the internal inserts/selects resolve their column shapes. */

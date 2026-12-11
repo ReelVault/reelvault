@@ -17,8 +17,8 @@ import {
 	type MediaFileStatsRow,
 	mediaFileStatsColumns,
 } from "@/repositories/media/media-stats.repository";
-import { hasEntry } from "@/utils/array.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { hasEntry } from "@/utils/array/array.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { findByLibraryAndPaths, findByPrimaryId, findCleanupData, findCleanupDataByMediaFileIds } from "./queries.reader";
 import {
 	type MediaFileCreateData,

@@ -5,8 +5,8 @@ import { streamingManager as streamingRuntimeService } from "@/modules/streaming
 import type { SeekResult } from "@/modules/streaming/streaming.types";
 import { INIT_SEGMENT_FILE_NAME, isSegmentFile } from "@/modules/streaming/utils/segment-name.utils";
 import { recoverySegmentTimeoutMs } from "@/modules/streaming/utils/stream-timings.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { implicitSeekCoordinator } from "./implicit-seek.coordinator";
 import { SegmentLookup, type SegmentWaitContext } from "./segment.lookup";
 

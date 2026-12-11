@@ -5,9 +5,9 @@ import { realtimeService } from "@/modules/realtime/realtime.service";
 import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
 import { revokeOtherUserSessions } from "@/services/auth/session-revocation.service";
-import { assertPresent, assertUserId, DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { assertPresent, assertUserId, DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
 /** The public view of a session row: dates as ISO strings, tokens never included. */
 export function toSessionView(session: {

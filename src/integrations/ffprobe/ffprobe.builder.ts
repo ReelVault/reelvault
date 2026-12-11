@@ -2,12 +2,12 @@ import { serverConfig } from "@/config/server/server.config";
 import { HOUR } from "@/config/server/server.constants";
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
 import { type SpawnCollectOptions, type SpawnCollectResult, spawnAndCollect } from "@/integrations/ffmpeg/ffmpeg.process-runner";
-import { MIB } from "@/utils/bytes.utils";
-import { DomainError, errorMessage } from "@/utils/domain.errors";
-import { fileVersionSignature } from "@/utils/file.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { createSemaphore, raceWithAbort } from "@/utils/promise.utils";
-import { isRecord } from "@/utils/type.utils";
+import { createSemaphore, raceWithAbort } from "@/utils/async/promise.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
+import { fileVersionSignature } from "@/utils/filesystem/file.utils";
+import { isRecord } from "@/utils/types/type.utils";
 import type { FFProbePacket, FFProbeResult } from "./ffprobe.types";
 
 // Heap cost of a parsed probe, estimated from its parts: a stream has ~48 JSON

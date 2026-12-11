@@ -1,6 +1,6 @@
 import { serverConfig } from "@/config/server/server.config";
 import { serverRescueService } from "@/system/server-rescue.service";
-import { detachCatching } from "@/utils/promise.utils";
+import { detachCatching } from "@/utils/async/promise.utils";
 import type { LibraryWatcherState, WatcherFailureEntry, WatcherFailureInfo } from "./state.types";
 import { armTimer, RESCUE_RECHECK_MS } from "./timing.utils";
 

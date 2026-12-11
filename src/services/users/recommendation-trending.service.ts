@@ -1,5 +1,5 @@
 import type { MetadataWithRelation } from "@reelvault/sdk";
-import { toMap } from "@/utils/array.utils";
+import { toMap } from "@/utils/array/array.utils";
 
 /** Trending window: how many days back to count server-wide play activity. */
 export const TRENDING_DAYS = 14;

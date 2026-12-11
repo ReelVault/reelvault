@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { removeTree } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 import { isPluginDirectoryName, PluginDirectoryIndex } from "./plugin-directory.indexer";
 
 const temporaryDirectories: string[] = [];

@@ -1,8 +1,8 @@
 import { serverConfig } from "@/config/server/server.config";
 import type { AudioStream, PlaybackPreferenceOverrides, PlaybackPreferencesInput, Subtitle } from "@/modules/streaming/streaming.types";
 import { selectDefaultOrFirstStream } from "@/modules/streaming/utils/stream-selection.utils";
-import { unique } from "@/utils/array.utils";
-import { normalizeLower } from "@/utils/type.utils";
+import { unique } from "@/utils/array/array.utils";
+import { normalizeLower } from "@/utils/types/type.utils";
 import { toIso639_1 } from "./language-codes.utils";
 
 export function selectPreferredAudioStream<T extends AudioStream>(

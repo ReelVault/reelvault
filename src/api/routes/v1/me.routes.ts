@@ -58,8 +58,8 @@ import { continueWatchingForProfile } from "@/services/users/discover/discover-r
 import { historyExportService } from "@/services/users/history-export.service";
 import { watchedHistoryService } from "@/services/users/watched-history.service";
 import { MAX_STATUSES_IDS, watchlistService } from "@/services/users/watchlist.service";
-import { splitCommaList } from "@/utils/array.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { splitCommaList } from "@/utils/array/array.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /** The comma-separated title ids of a batch status read; more than the cap is refused with `code`. */
 function statusIds(ids: string, code: string): string[] {

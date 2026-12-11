@@ -3,9 +3,9 @@ import type { PluginValidationIssue, PluginValidationResult } from "@reelvault/s
 import { validatePluginUiManifest } from "@/plugins/lifecycle/manifest/ui.validator";
 import { installDirection } from "@/plugins/lifecycle/plugin.installer";
 import { loadPluginManifest, resolvePluginEntry, resolvePluginUiSchemas } from "@/plugins/lifecycle/plugin.manifest";
-import { DomainError, definedParams, errorMessage } from "@/utils/domain.errors";
-import { isRegularFile } from "@/utils/file.utils";
-import { requiresNewerServer, serverVersionRequirementMessage } from "@/utils/semver.utils";
+import { DomainError, definedParams, errorMessage } from "@/utils/errors/domain.errors";
+import { isRegularFile } from "@/utils/filesystem/file.utils";
+import { requiresNewerServer, serverVersionRequirementMessage } from "@/utils/release/semver.utils";
 
 export interface InstalledVersion {
 	id: string;

@@ -23,10 +23,10 @@ import {
 	removeTrickplayManifest,
 	writeTrickplayManifest,
 } from "@/services/trickplay/trickplay-adoption.service";
-import { createDirectory } from "@/utils/directory.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { fileExists, getFileStats } from "@/utils/file.utils";
-import { suppressWatcherPath } from "@/utils/watcher-write-suppression.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createDirectory } from "@/utils/filesystem/directory.utils";
+import { fileExists, getFileStats } from "@/utils/filesystem/file.utils";
+import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
 
 type ArtifactRow = Awaited<ReturnType<typeof mediaArtifactsRepository.findByPluginId>>[number];
 export type StorageMode = "global" | "sidecar";

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { removeTree } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 import { databaseBackupService } from "./database-backup.service";
 
 const UPLOAD_SETTING = "system.database.backupUploadEnabled";

@@ -1,5 +1,5 @@
 import { SystemResourcesService } from "@/config/system-resources.service";
-import { MIB } from "@/utils/bytes.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
 
 /**
  * Applies a cache budget function to each installed-RAM value. The owner test

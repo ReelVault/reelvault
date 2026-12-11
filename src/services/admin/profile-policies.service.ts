@@ -14,9 +14,9 @@ import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { listProfilePolicies, toProfilePolicy } from "@/services/users/profile-policy.service";
 import { profilePolicyRuleRegistry, toPublicDefinition } from "@/services/users/profile-policy-rules.registry";
-import { assertFound, DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { assertFound, DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
 const RESOURCE_TYPE = "profile_policy";
 

@@ -1,10 +1,10 @@
 import { MAX_NEXT_UP_AGE_DAYS, type NextUpRules } from "@/config/playback-rules.config";
 import { profilePreferencesRepository as defaultProfilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
-import { unique } from "@/utils/array.utils";
-import { assertProfileId, DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { invalidateProfileResponseBodies } from "@/utils/response-body.cache";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { unique } from "@/utils/array/array.utils";
+import { invalidateProfileResponseBodies } from "@/utils/cache/response-body.cache";
+import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
 export interface NextUpRulesRepo {
 	getNextUpRules(input: { profileId: string }): Promise<NextUpRules>;

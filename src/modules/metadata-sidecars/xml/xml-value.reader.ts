@@ -1,4 +1,4 @@
-import { isRecord } from "@/utils/type.utils";
+import { isRecord } from "@/utils/types/type.utils";
 import type { XmlDocument } from "./xml-document.reader";
 
 const TEXT_NODE_NAME = "#text";

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { serverConfig } from "@/config/server/server.config";
-import { errorMessage } from "@/utils/domain.errors";
+import { errorMessage } from "@/utils/errors/domain.errors";
 import { currentLogDate } from "@/utils/logging/file-archive.utils";
 
 const UNSAFE_ID_REGEX = /[^a-zA-Z0-9_-]/g;

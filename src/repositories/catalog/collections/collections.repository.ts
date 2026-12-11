@@ -38,7 +38,7 @@ import { metadataRepository } from "@/repositories/catalog/metadata/metadata.rep
 import { findOrCreateByNameKey } from "@/repositories/catalog/named-entity-repository.factory";
 import { processNamedEntities, upsertNamedEntities } from "@/repositories/catalog/provider-entity-sync.writer";
 import { defineFindByIdForRead, type ReadByIdParams } from "@/repositories/shared/find-by-id-for-read.utils";
-import { groupBy, toMap, unique } from "@/utils/array.utils";
+import { groupBy, toMap, unique } from "@/utils/array/array.utils";
 import { findQualifyingCollectionPage } from "./listing.reader";
 import { loadMetadataPreviews } from "./previews.reader";
 

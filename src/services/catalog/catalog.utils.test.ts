@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { runBulkItems } from "./catalog.utils";
 
 test("runs each distinct id once, in order, and reports a failure by its code, never its message", async () => {

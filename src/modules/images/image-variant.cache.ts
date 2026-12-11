@@ -1,9 +1,9 @@
 import { file as bunFile } from "bun";
 import { MINUTE } from "@/config/server/server.constants";
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
-import { MIB } from "@/utils/bytes.utils";
-import { createHash } from "@/utils/crypto.utils";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { createHash } from "@/utils/crypto/crypto.utils";
 
 /**
  * Response descriptors for immutable image variants. The variants themselves

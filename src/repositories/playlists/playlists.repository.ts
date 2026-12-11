@@ -2,7 +2,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { playlists } from "@/integrations/drizzle-orm/schemas/playlists/playlists.schema";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 export type PlaylistRow = typeof playlists.$inferSelect;
 export type PlaylistInsert = typeof playlists.$inferInsert;

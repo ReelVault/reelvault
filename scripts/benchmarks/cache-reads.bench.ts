@@ -7,7 +7,7 @@ import { bench, suiteArgs } from "benchkit";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { adminService } from "@/services/admin/admin.service";
 import { getFacets } from "@/services/catalog/metadata/records/catalog-reads.reader";
-import { getCachedResponseBody, responseCacheKey, setCachedResponseBody } from "@/utils/response-body.cache";
+import { getCachedResponseBody, responseCacheKey, setCachedResponseBody } from "@/utils/cache/response-body.cache";
 import { seedCatalog } from "./lib/seed.utils";
 
 export const meta = { description: "Warm cache-hit timings: admin stats, default facets, repeated media-files list body" };

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Fixture, fixture } from "benchkit";
 import { DatabaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { removeTree } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 
 export interface BenchDb {
 	factory: DatabaseFactory;

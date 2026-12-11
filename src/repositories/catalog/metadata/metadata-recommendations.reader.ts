@@ -6,10 +6,10 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { findCrewRoleWeights } from "@/repositories/users/discover/recommendation-census.reader";
-import { pluckValidIds, toMap } from "@/utils/array.utils";
-import { MIB } from "@/utils/bytes.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { isNotNullish } from "@/utils/type.utils";
+import { pluckValidIds, toMap } from "@/utils/array/array.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { isNotNullish } from "@/utils/types/type.utils";
 import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "./metadata-filters.utils";
 
 /**

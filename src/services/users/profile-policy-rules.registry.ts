@@ -1,7 +1,7 @@
 import type { ProfilePolicyRuleDefinition, ProfilePolicyRuleValue } from "@reelvault/sdk/common";
 import { CORE_POLICY_RULE_KEYS } from "@/config/profile-policy-rules.config";
 import { createValueCodecs } from "@/config/value-codecs.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 type RuleType = ProfilePolicyRuleDefinition["type"];
 

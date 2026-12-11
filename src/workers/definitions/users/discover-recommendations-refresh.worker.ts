@@ -8,10 +8,10 @@ import { discoverRefreshMetrics } from "@/services/users/discover/discover-refre
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";
 import type { DiscoverGlobalData } from "@/services/users/discover/discover-snapshot.types";
 import { buildDiscoverFullView, loadDiscoverGlobalData } from "@/services/users/discover/discover-view.builder";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { clamp } from "@/utils/math.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { clamp } from "@/utils/math/math.utils";
 import { defineWorkerEnqueue } from "@/workers/utils/worker-enqueue.utils";
 import { createWorkerDefinition } from "@/workers/worker.types";
 

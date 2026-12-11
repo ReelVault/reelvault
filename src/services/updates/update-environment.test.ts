@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { detectInstallType } from "./update-environment.utils";
 
 const roots: string[] = [];
@@ -39,8 +39,9 @@ async function importReleaseLayoutModule(root: string): Promise<{ resolveInstall
 	const utilsDir = join(moduleDir, "utils");
 	mkdirSync(utilsDir, { recursive: true });
 	const source = readFileSync(join(import.meta.dir, "update-environment.utils.ts"), "utf8");
-	const module = source.replaceAll(/@\/utils\/([\w.-]+)/g, (_match, name: string) => {
-		copyFileSync(join(import.meta.dir, "../../utils", `${name}.ts`), join(utilsDir, `${name}.ts`));
+	const module = source.replaceAll(/@\/utils\/([\w./-]+)/g, (_match, subpath: string) => {
+		const name = subpath.split("/").pop() ?? subpath;
+		copyFileSync(join(import.meta.dir, "../../utils", `${subpath}.ts`), join(utilsDir, `${name}.ts`));
 
 		return `./utils/${name}.ts`;
 	});

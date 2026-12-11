@@ -2,8 +2,8 @@ import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { type DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { createDirectory } from "@/utils/directory.utils";
-import { createLogger } from "@/utils/logger.utils";
+import { createDirectory } from "@/utils/filesystem/directory.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { writeBackupManifest } from "./backup-manifest.utils";
 import { databaseMaintenanceService } from "./database-maintenance.service";
 

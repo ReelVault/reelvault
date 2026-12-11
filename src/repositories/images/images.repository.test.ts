@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { imageRepository, type PersistedImageInput } from "./images.repository";
 
 /** Same isolation as the shared helper, with per-statement counting enabled. */

@@ -11,7 +11,7 @@ import { type PrimaryIdReadParams, selectByIdWithFields } from "@/integrations/d
 import { definePagedFind } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { defineFindByIdForRead, type ReadByIdParams } from "@/repositories/shared/find-by-id-for-read.utils";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MemoryCache } from "@/utils/cache/memory.cache";
 
 const profiles = defineTableAccess("profiles", {
 	primaryKeyColumn: "id",

@@ -1,5 +1,5 @@
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /**
  * Refuses a deletion while a stream is playing any of the given media files,

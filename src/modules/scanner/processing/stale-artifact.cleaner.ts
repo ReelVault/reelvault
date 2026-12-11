@@ -6,11 +6,11 @@ import { librariesRepository } from "@/repositories/libraries/libraries.reposito
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { deleteFile } from "@/utils/file.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { isSubpath } from "@/utils/path.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { deleteFile } from "@/utils/filesystem/file.utils";
+import { isSubpath } from "@/utils/filesystem/path.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 /** The cleaner's boundaries: the plugin event sink, the subtitles root and the host I/O budget. */
 interface ServiceDependencies {

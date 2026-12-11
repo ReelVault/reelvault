@@ -1,7 +1,7 @@
 import { and, eq, gt, gte, lt, lte, or, type SQL, type SQLWrapper, sql } from "drizzle-orm";
-import { DomainError } from "@/utils/domain.errors";
-import { safeParseJson } from "@/utils/json.utils";
-import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { safeParseJson } from "@/utils/text/json.utils";
+import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 
 export interface CreatedAtCursor {
 	createdAt: number;

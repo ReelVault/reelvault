@@ -20,17 +20,17 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { parseSegmentName } from "@/modules/streaming/utils/segment-name.utils";
 import type { RecommendationScore } from "@/services/users/recommendations/recommendation-score.utils";
 import { buildRecommendationSlate } from "@/services/users/recommendations/recommendation-slate.builder";
-import { compressBuffer, negotiateEncoding } from "@/utils/compression.utils";
-import { EventLoopMonitor } from "@/utils/event-loop-monitor.utils";
-import { getPathname, matchesIfNoneMatch } from "@/utils/http.utils";
-import { writeBigramCodes } from "@/utils/media-match/bigram.utils";
-import { boundedLevenshtein } from "@/utils/media-match/fuzzy.matcher";
-import { splitToSet, stripDiacritics } from "@/utils/media-match/normalize.utils";
-import { getTrustedOriginPatterns } from "@/utils/origin-trust.utils";
-import { profilePinFingerprint } from "@/utils/profile-unlock.utils";
-import { deriveSecretKey } from "@/utils/secret-crypto.utils";
-import { parseColonSeparatedSeconds } from "@/utils/time.utils";
-import { suppressWatcherPath } from "@/utils/watcher-write-suppression.utils";
+import { EventLoopMonitor } from "@/utils/async/event-loop-monitor.utils";
+import { deriveSecretKey } from "@/utils/crypto/secret-crypto.utils";
+import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
+import { compressBuffer, negotiateEncoding } from "@/utils/http/compression.utils";
+import { getPathname, matchesIfNoneMatch } from "@/utils/http/http.utils";
+import { getTrustedOriginPatterns } from "@/utils/http/origin-trust.utils";
+import { writeBigramCodes } from "@/utils/media/media-match/bigram.utils";
+import { boundedLevenshtein } from "@/utils/media/media-match/fuzzy.matcher";
+import { splitToSet, stripDiacritics } from "@/utils/media/media-match/normalize.utils";
+import { profilePinFingerprint } from "@/utils/profiles/profile-unlock.utils";
+import { parseColonSeparatedSeconds } from "@/utils/time/time.utils";
 
 export const meta = {
 	description: "A/B implementation pairs (cache keys, LRU touch, parsers, hashing, compression) — informs, never auto-adopts",

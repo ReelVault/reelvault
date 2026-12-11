@@ -1,5 +1,5 @@
 import Elysia from "elysia";
-import { CLIENT_IP_HEADER, resolveRequestClientIp } from "@/utils/client-ip.utils";
+import { CLIENT_IP_HEADER, resolveRequestClientIp } from "@/utils/http/client-ip.utils";
 
 /**
  * Resolves the real client IP once per request and stamps it on the request

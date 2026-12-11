@@ -1,7 +1,7 @@
 import type { PathContext, RecognitionResult, RecognitionStrategy } from "@/modules/recognition/recognition.types";
 import { YEAR_FOLDER_PATTERN } from "@/modules/recognition/utils/recognition.constants";
 import { parseFileName } from "@/modules/recognition/utils/recognition.utils";
-import { GENERIC_FOLDER_NAMES } from "@/utils/release-tags.constants";
+import { GENERIC_FOLDER_NAMES } from "@/utils/release/release-tags.constants";
 
 export const moviesCategorizedStrategy: RecognitionStrategy = {
 	recognize(ctx: PathContext): RecognitionResult | null {

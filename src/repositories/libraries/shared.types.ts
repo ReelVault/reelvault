@@ -1,5 +1,5 @@
 import type { schema } from "@/integrations/drizzle-orm/database.schema";
-import type { MemoryCache } from "@/utils/memory.cache";
+import type { MemoryCache } from "@/utils/cache/memory.cache";
 
 export interface LibraryStats {
 	totalMediaFiles: number;

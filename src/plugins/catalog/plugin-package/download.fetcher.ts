@@ -1,11 +1,11 @@
 import { join } from "node:path";
-import { MIB } from "@/utils/bytes.utils";
-import { timeoutSignal } from "@/utils/cancellation.utils";
-import { createHash } from "@/utils/crypto.utils";
-import { removeTree } from "@/utils/directory.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { consumeStreamBounded } from "@/utils/file.utils";
-import { guardedFetch } from "@/utils/url-guard.utils";
+import { timeoutSignal } from "@/utils/async/cancellation.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { createHash } from "@/utils/crypto/crypto.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { removeTree } from "@/utils/filesystem/directory.utils";
+import { consumeStreamBounded } from "@/utils/filesystem/file.utils";
+import { guardedFetch } from "@/utils/http/url-guard.utils";
 import { pluginPackageTempDirectory } from "./plugin-package-temp.utils";
 
 const DEFAULT_MAX_DOWNLOAD_BYTES = 200 * MIB;

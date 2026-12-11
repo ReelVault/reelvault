@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { env } from "@/config/env.config";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { imageUploadService } from "@/modules/images/image-upload.service";
-import { hashProfilePin } from "@/utils/crypto.utils";
-import { verifyProfileUnlock } from "@/utils/profile-unlock.utils";
+import { hashProfilePin } from "@/utils/crypto/crypto.utils";
+import { verifyProfileUnlock } from "@/utils/profiles/profile-unlock.utils";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import {
 	insertProfilePolicies,

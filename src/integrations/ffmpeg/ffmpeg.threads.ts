@@ -1,5 +1,5 @@
 import { systemResourcesService } from "@/config/system-resources.service";
-import { clamp } from "@/utils/math.utils";
+import { clamp } from "@/utils/math/math.utils";
 
 /** Hard ceiling for the adaptive (unconfigured) per-process thread budget. */
 const MAX_ADAPTIVE_THREADS = 8;

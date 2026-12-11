@@ -1,6 +1,6 @@
 import type { PluginLifecycleState, PluginLoadPhase, PluginStatus } from "@reelvault/sdk/plugin";
-import { DomainError } from "@/utils/domain.errors";
-import { pickDefined } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { pickDefined } from "@/utils/types/type.utils";
 
 export interface PluginStatusInput {
 	id: string;

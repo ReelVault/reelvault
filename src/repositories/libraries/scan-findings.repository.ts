@@ -5,7 +5,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
-import { isSubpath } from "@/utils/path.utils";
+import { isSubpath } from "@/utils/filesystem/path.utils";
 import { isBlockedPath, scanBlockedPathsRepository } from "./scan-blocked-paths.repository";
 
 const scanFindingsAccess = defineTableAccess("scanFindings", { primaryKeyColumn: "libraryId" });

@@ -1,0 +1,419 @@
+import { isIP } from "node:net";
+import { env } from "@/config/env.config";
+import { serverConfig } from "@/config/server/server.config";
+import { revisionMemo } from "@/config/settings-revision.cache";
+import { unique } from "@/utils/array/array.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { escapeRegex, normalizeHttpUrl, parseAllowedOrigins, parseOriginUrl } from "./http.utils";
+import { isPublicAddress } from "./url-guard.utils";
+
+/**
+ * Which browser origins the server trusts: the local network, the configured public URL,
+ * the admin-managed allowlist and the native client shells. Used by CORS, auth cookies and
+ * the Better Auth trusted-origin list.
+ */
+
+const HTTP_URL_PATTERN = /^(https?:\/\/)([^/?]*)(.*)$/;
+const HTTP_SCHEME_PREFIX = /^http:/;
+const IP_SHAPED_HOST_PATTERN = /^[0-9.:*]+$/;
+const HOST_BRACKETS_PATTERN = /^\[|\]$/g;
+const LOOPBACK_HOSTNAMES = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+const LOCAL_DOMAIN_SUFFIXES = [".lan", ".local", ".home", ".home.arpa", ".internal"];
+
+export function isLoopbackHost(hostname: string): boolean {
+	return LOOPBACK_HOSTNAMES.has(hostname);
+}
+
+/** True when the matcher can use an allowed-origin entry: a wildcard pattern or
+ * an http(s) URL/host. A typo (spaces, stray scheme) would otherwise silently
+ * never match — boot warns about every entry this rejects. */
+export function isUsableOriginEntry(value: string): boolean {
+	const trimmed = value.trim();
+	if (trimmed.length === 0) return false;
+
+	if (trimmed.includes("*")) return true;
+
+	try {
+		return normalizeHttpUrl(trimmed).hostname.length > 0;
+	} catch {
+		return false;
+	}
+}
+
+/** Single source of truth for non-routable IPv4 ranges: the `url-guard` CIDR table. */
+function isPrivateIpv4(ip: string): boolean {
+	return isIP(ip) === 4 && !isPublicAddress(ip);
+}
+
+/**
+ * Checks if a given hostname belongs to a local private network or loopback.
+ * Results are memoized because hostnames repeat heavily on the request path.
+ */
+const localHostCache = new MemoryCache<boolean>({ ttlMs: -1, maxSize: 500, name: "local-host" });
+
+export function isLocalNetworkHost(hostname: string): boolean {
+	const cached = localHostCache.get(hostname);
+	if (cached !== null) return cached;
+
+	const result = computeLocalNetworkHost(hostname);
+	localHostCache.set(hostname, result);
+
+	return result;
+}
+
+function computeLocalNetworkHost(hostname: string): boolean {
+	const lower = hostname.toLowerCase();
+	if (isLoopbackHost(lower)) {
+		return true;
+	}
+
+	if (isPrivateIpv4(lower)) {
+		return true;
+	}
+
+	return LOCAL_DOMAIN_SUFFIXES.some((suffix) => lower.endsWith(suffix) || lower === suffix.slice(1));
+}
+
+const regexPatternCache = new MemoryCache<RegExp>({ ttlMs: -1, maxSize: 500, name: "regex-pattern" });
+const patternOriginCache = new MemoryCache<string>({ ttlMs: -1, maxSize: 500, name: "pattern-origin" });
+
+/**
+ * Returns the cached `URL.origin` for a static pattern, avoiding a `new URL`
+ * allocation per request for the same pattern.
+ */
+function getPatternOrigin(pattern: string): string | null {
+	const cached = patternOriginCache.get(pattern);
+	if (cached !== null) return cached || null;
+
+	let origin = "";
+	try {
+		origin = normalizeHttpUrl(pattern).origin;
+	} catch {
+		// Invalid pattern yields no cached origin.
+	}
+
+	patternOriginCache.set(pattern, origin);
+
+	return origin || null;
+}
+
+/**
+ * Converts a wildcard string pattern (e.g. `http://*.ts:*` or `*.lan:3000`) into a RegExp.
+ *
+ * Semantics by position: in the HOST, `*` matches a single DNS label — except in
+ * IP-shaped patterns (`192.168.*`), where it matches the rest of the numeric
+ * host. This keeps `http://192.168.*:*` from also matching attacker-controlled
+ * `http://192.168.evil.com`. In the PATH, `*` matches anything.
+ */
+export function wildcardPatternToRegex(pattern: string): RegExp {
+	const trimmed = pattern.trim();
+	const cached = regexPatternCache.get(trimmed);
+	if (cached) return cached;
+
+	const hasScheme = trimmed.includes("://");
+	const withScheme = hasScheme ? trimmed : `http://${trimmed}`;
+
+	const match = HTTP_URL_PATTERN.exec(withScheme);
+	let regexString: string;
+	if (match) {
+		const scheme = match[1] ?? "";
+		const host = match[2] ?? "";
+		const rest = match[3] ?? "";
+		const ipShaped = IP_SHAPED_HOST_PATTERN.test(host);
+		const wildcard = ipShaped ? "[0-9.]*" : "[^.]*";
+		const schemePattern = hasScheme ? escapeRegex(scheme) : "https?://";
+		regexString = `^${schemePattern}${escapeRegex(host).replaceAll(String.raw`\*`, wildcard)}${escapeRegex(rest).replaceAll(String.raw`\*`, ".*")}$`;
+	} else {
+		regexString = `^${escapeRegex(withScheme).replaceAll(String.raw`\*`, ".*")}$`;
+	}
+
+	const compiled = new RegExp(regexString, "i");
+	regexPatternCache.set(trimmed, compiled);
+
+	return compiled;
+}
+
+function matchOriginRule(origin: string, rule: string | RegExp): boolean {
+	if (rule instanceof RegExp) return rule.test(origin);
+
+	if (rule === origin) return true;
+
+	if (rule.includes("*")) return wildcardPatternToRegex(rule).test(origin);
+
+	const patternOrigin = getPatternOrigin(rule);
+	if (patternOrigin === origin) return true;
+
+	// A bare host is scheme-agnostic; normalizeHttpUrl stores its http:// form.
+	return patternOrigin !== null && !rule.includes("://") && origin === patternOrigin.replace(HTTP_SCHEME_PREFIX, "https:");
+}
+
+function matchesOriginRules(origin: string, rules: ReadonlyArray<string | RegExp>): boolean {
+	for (const rule of rules) {
+		if (matchOriginRule(origin, rule)) return true;
+	}
+
+	return false;
+}
+
+// Static origin lists derived from env — computed once, `env` never changes at runtime.
+const envAllowedOrigins = parseAllowedOrigins(env.APP_ALLOWED_ORIGINS);
+let publicUrlOriginCache: string | null | undefined;
+
+function getPublicUrlOrigin(): string | null {
+	if (publicUrlOriginCache === undefined) {
+		try {
+			publicUrlOriginCache = env.APP_PUBLIC_URL ? normalizeHttpUrl(env.APP_PUBLIC_URL).origin : null;
+		} catch {
+			publicUrlOriginCache = null;
+		}
+	}
+
+	return publicUrlOriginCache;
+}
+
+/**
+ * The origin a link handed to a client is built on: the configured public URL when the server has one, otherwise the
+ * origin the request arrived on. A configured URL is used as given, so the Host header of a request cannot pick it.
+ * With neither — a host-less request and no configured public URL — there is no origin to hand out, so the caller
+ * is refused with `network.host_required` instead of an invented one.
+ */
+export function resolvePublicOrigin(request: Request, configuredOrigin: string | null = getPublicUrlOrigin()): string {
+	const origin = configuredOrigin ?? parseOriginUrl(request.url)?.origin;
+	if (!origin) {
+		throw new DomainError("validation", "Request has no Host header to build an absolute URL from", { code: "network.host_required" });
+	}
+
+	return origin;
+}
+
+/**
+ * Origins of the native client shells, allowed before the general protocol
+ * allowlist (they never share the server's scheme/host):
+ * - Tauri desktop: `tauri://localhost` (macOS/Linux) or `http://tauri.localhost` (Windows).
+ * - Capacitor mobile: Android WebView serves over https with the appId as
+ *   hostname (e.g. `https://pl.reelvault.mobile`), iOS over `capacitor://localhost`.
+ * All of them must pass CORS **with credentials**, so they need to be explicit.
+ */
+function isNativeShellOrigin(parsed: URL): boolean {
+	if (parsed.protocol === "tauri:" && parsed.hostname === "localhost") return true;
+
+	if (parsed.protocol === "http:" && parsed.hostname === "tauri.localhost") return true;
+
+	if (parsed.protocol === "capacitor:") return true;
+
+	return parsed.protocol === "https:" && (parsed.hostname === "localhost" || parsed.hostname.endsWith(".reelvault.mobile"));
+}
+
+/**
+ * Dynamic allowed origins for the current settings revision. The store clones
+ * the array on every read, so cache the clone until the revision moves —
+ * this runs on every request carrying an `Origin` header.
+ */
+const dynamicOrigins = revisionMemo((): readonly string[] => serverConfig.network.allowedOrigins);
+
+/** Host names the operator listed for this server (`network.allowedHosts`), memoized per settings revision like allowed origins. */
+const dynamicAllowedHosts = revisionMemo((): readonly string[] => serverConfig.network.allowedHosts);
+
+function normalizedHostName(hostname: string): string {
+	return hostname.toLowerCase().replaceAll(HOST_BRACKETS_PATTERN, "");
+}
+
+function allowedHostName(entry: string): string | null {
+	try {
+		return normalizedHostName(normalizeHttpUrl(entry.trim()).hostname);
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Whether the host a request arrived on may be trusted as the server's own host: loopback, a private or
+ * local-network host, a non-public IP literal (unique-local/link-local IPv6, which `isLocalNetworkHost`
+ * does not cover), the configured public URL's host, or a name in `network.allowedHosts`. A Host header
+ * alone proves none of these, so an unconfigured public name that merely matches the Origin is not trusted
+ * this way; explicit allowlist entries still decide through the rules in {@link isOriginAllowed}.
+ */
+function isTrustedSelfHost(hostname: string): boolean {
+	const normalized = normalizedHostName(hostname);
+	if (normalized.length === 0) return false;
+
+	if (isLocalNetworkHost(normalized)) return true;
+
+	if (isIP(normalized) !== 0 && !isPublicAddress(normalized)) return true;
+
+	const publicOrigin = getPublicUrlOrigin();
+	if (publicOrigin !== null && normalizedHostName(parseOriginUrl(publicOrigin)?.hostname ?? "") === normalized) return true;
+
+	return dynamicAllowedHosts().some((entry) => allowedHostName(entry) === normalized);
+}
+
+/**
+ * Checks if the requested origin is allowed based on dynamic settings, LAN trust, and env config.
+ * `requestUrl` is the URL the request was sent to: an origin equal to it is the page's own origin, but it is
+ * only accepted when the request host is trusted in its own right ({@link isTrustedSelfHost}) — the request URL
+ * is built from the Host header, so equality alone would trust any name put in both headers.
+ */
+export function isOriginAllowed(
+	reqOrigin: string | null | undefined,
+	explicitAllowedOrigins?: ReadonlyArray<string | RegExp>,
+	requestUrl?: string,
+): boolean {
+	if (!reqOrigin) return false;
+
+	const parsed = parseOriginUrl(reqOrigin);
+	if (!parsed) return false;
+
+	// URL.origin is "null" for non-special schemes, so compare protocol + host.
+	if (isNativeShellOrigin(parsed)) {
+		return true;
+	}
+
+	if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+		return false;
+	}
+
+	const requestParsed = requestUrl === undefined ? undefined : parseOriginUrl(requestUrl);
+	if (requestParsed && requestParsed.origin === parsed.origin && isTrustedSelfHost(requestParsed.hostname)) {
+		return true;
+	}
+
+	// 1. Loopback is this machine, always trusted. Private and local-domain hosts (192.168.x.x, *.lan, *.local, etc.) need the setting.
+	if (isLoopbackHost(parsed.hostname)) {
+		return true;
+	}
+
+	if (serverConfig.network.trustLocalNetworks && isLocalNetworkHost(parsed.hostname)) {
+		return true;
+	}
+
+	// 2. Check APP_PUBLIC_URL
+	const publicOrigin = getPublicUrlOrigin();
+	if (publicOrigin && publicOrigin === parsed.origin) {
+		return true;
+	}
+
+	// 3. Dynamic allowed origins from database / system settings store
+	const allowedOrigins = dynamicOrigins();
+	if (allowedOrigins.length > 0 && matchesOriginRules(reqOrigin, allowedOrigins)) {
+		return true;
+	}
+
+	// 4. Configured origins from env.APP_ALLOWED_ORIGINS
+	if (envAllowedOrigins.length > 0 && matchesOriginRules(reqOrigin, envAllowedOrigins)) {
+		return true;
+	}
+
+	// 5. Explicitly passed origins/regexes (if provided)
+	if (explicitAllowedOrigins && explicitAllowedOrigins.length > 0 && matchesOriginRules(reqOrigin, explicitAllowedOrigins)) {
+		return true;
+	}
+
+	return false;
+}
+
+/** Origins named in settings, env or the public URL — no LAN-suffix or native-shell wildcard trust. */
+export function isExplicitlyAllowedOrigin(origin: string): boolean {
+	const parsed = parseOriginUrl(origin);
+	if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) return false;
+
+	const publicOrigin = getPublicUrlOrigin();
+	if (publicOrigin !== null && publicOrigin === parsed.origin) return true;
+
+	const configured = dynamicOrigins();
+	if (configured.length > 0 && matchesOriginRules(origin, configured)) return true;
+
+	return envAllowedOrigins.length > 0 && matchesOriginRules(origin, envAllowedOrigins);
+}
+
+/**
+ * A WebSocket upgrade carries ambient cookies, so it only trusts origins that
+ * name this host exactly (or the website/API sibling: `api.reelvault.lan` also
+ * accepts `reelvault.lan`), native shells, and explicitly configured origins.
+ * The broad `*.lan`/`*.local` CORS trust would let any local site open a socket,
+ * and naming the request host is not enough on its own: the host must be trusted
+ * in its own right ({@link isTrustedSelfHost}), because the request URL is built
+ * from the Host header.
+ */
+export function isWebSocketOriginAllowed(requestUrl: string, origin: string | null | undefined): boolean {
+	if (!origin) return false;
+
+	const parsedOrigin = parseOriginUrl(origin);
+	const parsedRequest = parseOriginUrl(requestUrl);
+	if (!(parsedOrigin && parsedRequest)) return false;
+
+	if (isNativeShellOrigin(parsedOrigin)) return true;
+	if (parsedOrigin.protocol !== "http:" && parsedOrigin.protocol !== "https:") return false;
+
+	const requestHost = parsedRequest.hostname.toLowerCase();
+	const originHost = parsedOrigin.hostname.toLowerCase();
+	if (originHost === requestHost && isTrustedSelfHost(requestHost)) return true;
+
+	const apiSibling = requestHost.startsWith("api.") ? requestHost.slice(4) : null;
+	if (apiSibling !== null && originHost === apiSibling && (isTrustedSelfHost(requestHost) || isTrustedSelfHost(originHost))) return true;
+
+	return isExplicitlyAllowedOrigin(origin);
+}
+
+const BOTH_SCHEMES = ["http", "https"] as const;
+
+/** Native shells trusted by {@link isNativeShellOrigin} — they never share the
+ * server's scheme/host, so they need explicit patterns in the auth origin list. */
+const NATIVE_SHELL_ORIGIN_PATTERNS = [
+	"tauri://localhost",
+	"http://tauri.localhost",
+	"capacitor://localhost",
+	"https://*.reelvault.mobile",
+] as const;
+
+/** Loopback hosts a browser can name in an origin. IPv6 spellings are not valid
+ * wildcard hosts; {@link isLoopbackHost} still recognizes them at request time. */
+const LOOPBACK_ORIGIN_HOSTS = [...LOOPBACK_HOSTNAMES].filter((host) => host === "localhost" || isIP(host) === 4);
+
+/** RFC1918 ranges trusted by {@link isPrivateIpv4}. 172.16/12 is expanded into
+ * its 16 /16 blocks because Better Auth's wildcard matcher accepts only one
+ * `*` per host label. */
+const PRIVATE_IPV4_172_HOSTS = Array.from({ length: 16 }, (_, index) => `172.${index + 16}.*`);
+const LOCAL_DOMAIN_ORIGIN_HOSTS = LOCAL_DOMAIN_SUFFIXES.map((suffix) => `*.${suffix.slice(1)}`);
+
+function originPatterns(hosts: readonly string[], schemes: readonly string[]): string[] {
+	return schemes.flatMap((scheme) => hosts.map((host) => `${scheme}://${host}:*`));
+}
+
+/** Origins Better Auth's wildcard matcher accepts statically. Derived from the
+ * same definitions the runtime trust checks use, so adding a local suffix or a
+ * native shell does not require editing a second list. */
+const STATIC_TRUSTED_ORIGIN_PATTERNS: readonly string[] = [
+	...NATIVE_SHELL_ORIGIN_PATTERNS,
+	...originPatterns(LOOPBACK_ORIGIN_HOSTS, BOTH_SCHEMES),
+	...originPatterns(["10.*"], BOTH_SCHEMES),
+	...originPatterns(PRIVATE_IPV4_172_HOSTS, ["http"]),
+	...originPatterns(["192.168.*"], BOTH_SCHEMES),
+	...originPatterns(LOCAL_DOMAIN_ORIGIN_HOSTS, BOTH_SCHEMES),
+];
+
+let staticTrustedOriginPatterns: string[] | undefined;
+const dynamicPatterns = revisionMemo((): string[] => {
+	const origins = dynamicOrigins();
+	const base = staticTrustedOriginPatterns ? [...staticTrustedOriginPatterns] : [];
+
+	return origins.length === 0 ? base : unique([...base, ...origins]);
+});
+
+/**
+ * Builds standard wildcard patterns and configured origins for Better Auth and CORS fallback.
+ * Static patterns/env origins are computed once; the merged dynamic list is
+ * cached per settings revision.
+ */
+export function getTrustedOriginPatterns(): string[] {
+	if (!staticTrustedOriginPatterns) {
+		const base = [...STATIC_TRUSTED_ORIGIN_PATTERNS];
+		const publicOrigin = getPublicUrlOrigin();
+		if (publicOrigin) base.push(publicOrigin);
+
+		base.push(...envAllowedOrigins);
+		staticTrustedOriginPatterns = unique(base);
+	}
+
+	return dynamicPatterns();
+}

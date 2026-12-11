@@ -6,7 +6,7 @@ import { responseCacheMiddleware } from "@/api/middleware/response-cache.middlew
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { discoverTop10Service } from "@/services/users/discover/discover-top10.service";
-import { invalidateResponseBodies } from "@/utils/response-body.cache";
+import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";

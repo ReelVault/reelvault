@@ -11,7 +11,7 @@ import {
 	type RelationJsonKeys,
 	relationJsonArrayOver,
 } from "@/integrations/drizzle-orm/utils/relation-json.utils";
-import { groupBy, toMap, unique } from "@/utils/array.utils";
+import { groupBy, toMap, unique } from "@/utils/array/array.utils";
 import {
 	type EpisodeRow,
 	episodeKeys,

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type RecommendationFeatureStats, recommendationFeatureKey } from "@/utils/recommendation-feature.utils";
+import { type RecommendationFeatureStats, recommendationFeatureKey } from "@/utils/recommendation/recommendation-feature.utils";
 import type { RecommendationSeedSet } from "./recommendation-seed.builder";
 import { buildRecommendationTasteProfile, closestSeed, type RecommendationSeedVector } from "./recommendation-taste.builder";
 import { buildRecommendationItemVector, type RecommendationItemVector } from "./recommendation-vector.builder";

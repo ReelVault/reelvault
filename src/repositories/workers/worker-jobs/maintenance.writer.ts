@@ -2,7 +2,7 @@ import { and, count, eq, inArray, isNull, min, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { buildCompletedAtCase, buildProgressPercentCase, buildStatusCase } from "@/repositories/workers/worker-operation/sql.builder";
-import type { MemoryCache } from "@/utils/memory.cache";
+import type { MemoryCache } from "@/utils/cache/memory.cache";
 import type { TerminalRowsPurgeOptions, WorkerItemStats, WorkerItemStatus } from "./shared.types";
 import { applyOperationCounts, items, operations, RELEASE_CLAIM, terminalStandaloneJobsWhere, toOperationCounts } from "./shared.utils";
 

@@ -26,13 +26,13 @@ import {
 	writeSubtitleUploadManifest,
 } from "@/services/subtitles/subtitle-upload-adoption.service";
 import { contentRatingPolicyForProfile } from "@/services/users/content-rating.service";
-import { createDirectory } from "@/utils/directory.utils";
-import { assertFound, DomainError, errorCodeOf } from "@/utils/domain.errors";
-import { deleteFile } from "@/utils/file.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { normalizePath } from "@/utils/path.utils";
-import { invalidateResponseBodies } from "@/utils/response-body.cache";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
+import { assertFound, DomainError, errorCodeOf } from "@/utils/errors/domain.errors";
+import { createDirectory } from "@/utils/filesystem/directory.utils";
+import { deleteFile } from "@/utils/filesystem/file.utils";
+import { normalizePath } from "@/utils/filesystem/path.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { resolveSubtitleType, toPublicSubtitle } from "./subtitle.mapper";
 import { subtitleContentCache } from "./subtitle-content.cache";
 import { type SubtitleContent, subtitleContentResolver } from "./subtitle-content.resolver";

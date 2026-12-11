@@ -2,7 +2,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
-import { isSubpath, normalizePath } from "@/utils/path.utils";
+import { isSubpath, normalizePath } from "@/utils/filesystem/path.utils";
 
 /** A blocked path blocks itself and everything below it. */
 export function isBlockedPath(filePath: string, blockedPaths: readonly string[]): boolean {

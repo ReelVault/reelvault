@@ -1,9 +1,9 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { sleep } from "bun";
-import { MIB } from "@/utils/bytes.utils";
-import { removeTree } from "@/utils/directory.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 import { extractArchiveInWorker } from "./plugin-package-extract.runner";
 import { pluginPackageTempDirectory } from "./plugin-package-temp.utils";
 import { createTarStreamExtractor } from "./tar.extractor";

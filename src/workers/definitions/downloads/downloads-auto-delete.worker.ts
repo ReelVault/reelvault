@@ -1,5 +1,5 @@
 import { MINUTE } from "@/config/server/server.constants";
-import { throwIfAborted } from "@/utils/cancellation.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { defineMaintenanceWorker } from "@/workers/utils/maintenance-worker.utils";
 
 /**

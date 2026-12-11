@@ -1,4 +1,4 @@
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { attachedToOperation, enqueueWithOperation } from "@/workers/core/worker-operation.service";
 
 /** Result shared by every scan/refresh trigger endpoint. */

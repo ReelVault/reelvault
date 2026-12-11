@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
-import { invalidateProfileResponseBodies, invalidateResponseBodies } from "@/utils/response-body.cache";
+import { invalidateProfileResponseBodies, invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
 import { withEtagResponse } from "./etag.utils";
 

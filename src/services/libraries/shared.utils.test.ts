@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PromiseTimeoutError } from "@/utils/promise.utils";
+import { PromiseTimeoutError } from "@/utils/async/promise.utils";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { describePath } from "./shared.utils";
 
@@ -17,7 +17,7 @@ describe("describePath", () => {
 	});
 
 	test("reports a path whose stat times out as missing instead of waiting on it", async () => {
-		mockModuleWithRealExports("@/utils/file.utils", {
+		mockModuleWithRealExports("@/utils/filesystem/file.utils", {
 			statWithTimeout: () => Promise.reject(new PromiseTimeoutError("stat timed out")),
 		});
 		try {

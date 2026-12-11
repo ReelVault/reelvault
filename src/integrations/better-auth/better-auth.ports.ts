@@ -1,4 +1,4 @@
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /** Runs after Better Auth creates a user. The app registers the implementation at startup. */
 export interface AuthUserCreatedPort {

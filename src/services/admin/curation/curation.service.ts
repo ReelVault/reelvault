@@ -13,10 +13,10 @@ import { mediaRepository } from "@/repositories/media/media-files/media-files.re
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { getLibraryForScan } from "@/services/libraries/crud.service";
-import { assertFound, DomainError, errorCodeOf } from "@/utils/domain.errors";
-import { mapLibraryType } from "@/utils/media-metadata.utils";
-import { normalizePath } from "@/utils/path.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { assertFound, DomainError, errorCodeOf } from "@/utils/errors/domain.errors";
+import { normalizePath } from "@/utils/filesystem/path.utils";
+import { mapLibraryType } from "@/utils/media/media-metadata.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { assertMetadataForLibrary, CURATION_BULK_LIMIT, curatedIngest, getCuratedMetadata } from "./curated-match.service";
 import { curatorLog } from "./curator.logger";
 

@@ -1,6 +1,6 @@
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { moviesRepository } from "@/repositories/catalog/movies.repository";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import type { MetadataMatch } from "./media-file.processor";
 
 /**

@@ -9,8 +9,8 @@ import {
 	type PluginServices,
 	type ServiceValue,
 } from "@reelvault/sdk/plugin";
-import { DomainError } from "@/utils/domain.errors";
-import { isRecord } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isRecord } from "@/utils/types/type.utils";
 
 /**
  * Live in-process service contracts published by plugin scopes.

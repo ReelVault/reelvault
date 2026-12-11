@@ -1,7 +1,7 @@
 import { beforeEach, expect, setSystemTime, test } from "bun:test";
 import Elysia from "elysia";
 import { serverConfig } from "@/config/server/server.config";
-import { CLIENT_IP_HEADER } from "@/utils/client-ip.utils";
+import { CLIENT_IP_HEADER } from "@/utils/http/client-ip.utils";
 import { domainErrorsMiddleware } from "./domain-errors.middleware";
 import { clearRateLimitBuckets, isExemptFromGlobalLimit, rateLimitMiddleware } from "./rate-limit.middleware";
 

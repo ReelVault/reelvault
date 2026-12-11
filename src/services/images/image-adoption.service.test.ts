@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { type ImageManifest, writeImageManifest } from "@/services/images/image-manifest.utils";
-import { removeTree } from "@/utils/directory.utils";
-import { writeFile } from "@/utils/file.utils";
-import { normalizePath } from "@/utils/path.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
+import { writeFile } from "@/utils/filesystem/file.utils";
+import { normalizePath } from "@/utils/filesystem/path.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { adoptImagesForOwner, scanImagesForAdoption } from "./image-adoption.service";
 

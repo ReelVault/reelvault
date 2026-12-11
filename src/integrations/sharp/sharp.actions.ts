@@ -2,8 +2,8 @@ import type { ImageQuality } from "@reelvault/sdk/common";
 import type { Sharp } from "sharp";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { createSemaphore } from "@/utils/promise.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { createSemaphore } from "@/utils/async/promise.utils";
 import type { SharpImageOptions } from "./sharp.types";
 
 type SharpFactory = typeof import("sharp").default;

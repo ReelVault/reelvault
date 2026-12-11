@@ -3,9 +3,9 @@ import { collectKeysetPages } from "@/integrations/drizzle-orm/query/keyset/keys
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
-import { trimAndFilter, unique } from "@/utils/array.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
+import { trimAndFilter, unique } from "@/utils/array/array.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { enqueueWithOperation } from "@/workers/core/worker-operation.service";
 import { enqueueManyMetadataRefresh, enqueueMetadataRefresh } from "@/workers/definitions/metadata/metadata-refresh.worker";
 import { batchChunks } from "@/workers/utils/batch-chunker.utils";

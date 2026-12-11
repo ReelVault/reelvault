@@ -2,8 +2,8 @@ import { resolve } from "node:path";
 import type { TrickplayStorageMode } from "@/config/definitions/trickplay.definitions";
 import { serverConfig } from "@/config/server/server.config";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
-import type { LocalLibraryWithRelations } from "@/utils/library.types";
-import { isSubpath } from "@/utils/path.utils";
+import { isSubpath } from "@/utils/filesystem/path.utils";
+import type { LocalLibraryWithRelations } from "@/utils/media/library.types";
 
 type LibraryPath = LocalLibraryWithRelations["paths"][number];
 

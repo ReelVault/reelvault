@@ -3,7 +3,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PLAYLIST_FILE_NAME } from "@/modules/streaming/utils/segment-name.utils";
-import { removeTree } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 import { PlaylistFileCache } from "./playlist.cache";
 import { PlaylistService } from "./playlist.service";
 

@@ -3,9 +3,9 @@ import type { Database } from "bun:sqlite";
 import { appendFileSync } from "node:fs";
 import type { Logger } from "drizzle-orm/logger";
 import { env } from "@/config/env.config";
-import { createLogger } from "@/utils/logger.utils";
-import { roundTo } from "@/utils/math.utils";
-import { currentQueryScope, type QueryScope } from "@/utils/query-scope.utils";
+import { currentQueryScope, type QueryScope } from "@/utils/http/query-scope.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { roundTo } from "@/utils/math/math.utils";
 
 const log = createLogger("QueryLogger");
 

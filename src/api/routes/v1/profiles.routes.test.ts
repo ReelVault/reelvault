@@ -4,7 +4,7 @@ import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
-import { hashProfilePin } from "@/utils/crypto.utils";
+import { hashProfilePin } from "@/utils/crypto/crypto.utils";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
 import { insertProfilePolicies, insertSessions } from "../../../../tests/helpers/rows.fixture";

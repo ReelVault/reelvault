@@ -5,8 +5,8 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { FFmpegBuilder } from "@/integrations/ffmpeg/ffmpeg.builder";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
-import { removeTreeSync } from "@/utils/directory.utils";
-import { detach } from "@/utils/promise.utils";
+import { detach } from "@/utils/async/promise.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { useTestDatabase } from "../helpers/test-database.helper";
 import { waitFor } from "../helpers/wait.helper";
 

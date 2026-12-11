@@ -25,7 +25,7 @@ import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers
 import { PLUGIN_HOOK_NAMES } from "@/system/extensions/plugin.hooks";
 import { buildServicesCapability } from "@/system/extensions/plugin.services";
 import { pluginWriteBus } from "@/system/extensions/plugin.write";
-import { pickDefined } from "@/utils/type.utils";
+import { pickDefined } from "@/utils/types/type.utils";
 import type { PluginScopeApi } from "./plugin.scope";
 
 /** Declares the capability, then runs the host action — the single gate every host method goes through. */

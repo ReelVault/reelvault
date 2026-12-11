@@ -1,7 +1,7 @@
 import { fmtMs, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
 import { sleep } from "bun";
 import { MAX_REALTIME_CONNECTIONS_PER_USER } from "@/modules/realtime/realtime.constants";
-import { isRecord } from "@/utils/type.utils";
+import { isRecord } from "@/utils/types/type.utils";
 import { createPlaybackSession, deletePlaybackSession } from "./lib/playback.utils";
 import { suiteServerFixture } from "./lib/server.fixture";
 import type { ManagedServer } from "./lib/server.launcher";

@@ -7,8 +7,8 @@ import { watchedHistoryRepository } from "@/repositories/users/watched-history/w
 import { profileInsightsCache, wrappedInsightsCache } from "@/services/users/cache-invalidation.cache";
 import { contentRatingPolicyForProfile } from "@/services/users/content-rating.service";
 import { toTopWatchedMedia } from "@/services/users/top-media.mapper";
-import { maxBy } from "@/utils/array.utils";
-import { assertProfileId } from "@/utils/domain.errors";
+import { maxBy } from "@/utils/array/array.utils";
+import { assertProfileId } from "@/utils/errors/domain.errors";
 
 const RANGE_DAYS: Record<InsightsRange, number> = { "7d": 7, "30d": 30, "90d": 90, "1y": 365, all: 365 };
 /** All-time totals cover every play, but the chart shows only the most recent month. */

@@ -1,7 +1,7 @@
 import { asc, count, eq, isNotNull } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 export type ProfilePolicyRow = typeof schema.profilePolicies.$inferSelect;
 export type ProfilePolicyValues = Omit<typeof schema.profilePolicies.$inferInsert, "id" | "createdAt" | "updatedAt">;

@@ -3,7 +3,7 @@ import { CAST_LINK_TTL_MS, type CastLinkClaims, mintCastLink, verifyCastLink } f
 import type { SessionAccessInfo } from "@/modules/streaming/runtime/session-state/session.store";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { resolveSessionAccess } from "@/modules/streaming/sessions/stream-access.guard";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /**
  * Refuses casting while the `cast.enabled` setting is off. It is read per request, so switching it off also stops the links

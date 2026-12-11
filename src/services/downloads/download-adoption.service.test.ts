@@ -5,7 +5,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { downloadDirectoryForPath, writeDownloadManifest } from "@/modules/downloads/download-storage.utils";
 import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { adoptDownloads } from "./download-adoption.service";
 

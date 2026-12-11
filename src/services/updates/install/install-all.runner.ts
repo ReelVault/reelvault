@@ -1,7 +1,7 @@
 import { PENDING_DIR, STAGING_DIR, type UpdateComponent } from "@/services/updates/update-environment.utils";
 import { updateHistoryService } from "@/services/updates/update-history.service";
 import { swapBackFromPrevious } from "@/services/updates/update-swap.utils";
-import { errorCodeOf } from "@/utils/domain.errors";
+import { errorCodeOf } from "@/utils/errors/domain.errors";
 import { stageServerRelease, stageWebRelease, swapStagedServerRelease, swapStagedWebRelease } from "./apply.service";
 import { cleanupDownload, downloadVerifiedArchive, finishCancelledInstall, preUpdateCheck, type VerifiedDownload } from "./install.runner";
 import type { InstallAllReleases } from "./preconditions.guard";

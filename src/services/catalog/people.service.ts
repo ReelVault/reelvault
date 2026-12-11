@@ -3,8 +3,8 @@ import { imageProcessingService } from "@/modules/images/image-processing.servic
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { peopleRepository } from "@/repositories/catalog/people.repository";
 import { resolvePersonLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
-import { assertFound } from "@/utils/domain.errors";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { assertFound } from "@/utils/errors/domain.errors";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { findFirstProviderResult, invalidateCatalogLists, runBulkItems } from "./catalog.utils";
 import { DictionaryCrudService } from "./dictionary-crud.service";
 

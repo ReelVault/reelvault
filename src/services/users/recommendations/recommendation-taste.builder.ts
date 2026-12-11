@@ -1,5 +1,9 @@
 import type { MetadataType } from "@reelvault/sdk/common";
-import { cosineSimilarity, normalizeRecommendationVector, type RecommendationFeatureKind } from "@/utils/recommendation-feature.utils";
+import {
+	cosineSimilarity,
+	normalizeRecommendationVector,
+	type RecommendationFeatureKind,
+} from "@/utils/recommendation/recommendation-feature.utils";
 import { RECOMMENDATION_MIN_SEED_WEIGHT, RECOMMENDATION_THEME_SPECIFICITY } from "./recommendation.constants";
 import { type RecommendationSeed, type RecommendationSeedSet, typeShareOf } from "./recommendation-seed.builder";
 import {

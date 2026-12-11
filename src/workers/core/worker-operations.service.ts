@@ -4,10 +4,10 @@ import type { WorkerItem } from "@/repositories/workers/worker-jobs/shared.types
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import type { WorkerOperationRecord, WorkerOperationStatus } from "@/repositories/workers/worker-operation/shared.types";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
-import { DomainError } from "@/utils/domain.errors";
-import { safeParseJson } from "@/utils/json.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
 import { type TerminalPurgeRequest, terminalPurgeFilter } from "@/workers/utils/worker-purge.utils";
 import { toJobContract, toOperationContract } from "@/workers/utils/worker-stats.mapper";
 import type { WorkerOperationJobsQuery } from "@/workers/worker.types";

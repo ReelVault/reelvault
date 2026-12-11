@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { TranscodeConfig } from "@reelvault/sdk/common";
 import { segmentStartNumber } from "@/integrations/ffmpeg/ffmpeg.hls-muxer";
 import { parseSegmentName } from "@/modules/streaming/utils/segment-name.utils";
-import { removeTree } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { ImplicitSeekCoordinator } from "./implicit-seek.coordinator";
 import { SegmentLookup } from "./segment.lookup";

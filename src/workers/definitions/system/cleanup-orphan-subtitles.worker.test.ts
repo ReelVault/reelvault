@@ -3,8 +3,11 @@ import { join } from "node:path";
 import type { Logger } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { directoryExists as actualDirectoryExists, scanFilesWithStats as actualScanFilesWithStats } from "@/utils/directory.utils";
-import { deleteFile as actualDeleteFile } from "@/utils/file.utils";
+import {
+	directoryExists as actualDirectoryExists,
+	scanFilesWithStats as actualScanFilesWithStats,
+} from "@/utils/filesystem/directory.utils";
+import { deleteFile as actualDeleteFile } from "@/utils/filesystem/file.utils";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -21,11 +24,11 @@ const realDeleteFile = actualDeleteFile;
 let directoryExistsImpl = realDirectoryExists;
 let scanFilesWithStatsImpl = realScanFilesWithStats;
 let deleteFileImpl: (path: string) => Promise<boolean> = realDeleteFile;
-mockModuleWithRealExports("@/utils/directory.utils", {
+mockModuleWithRealExports("@/utils/filesystem/directory.utils", {
 	directoryExists: (path: string) => directoryExistsImpl(path),
 	scanFilesWithStats: (...args: Parameters<typeof scanFilesWithStatsImpl>) => scanFilesWithStatsImpl(...args),
 });
-mockModuleWithRealExports("@/utils/file.utils", {
+mockModuleWithRealExports("@/utils/filesystem/file.utils", {
 	deleteFile: (path: string) => deleteFileImpl(path),
 });
 

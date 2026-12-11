@@ -1,8 +1,8 @@
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { pluginBlobData, pluginStorageData } from "@/services/plugins/plugin-data.service";
-import { KeyedMutex } from "@/utils/concurrency.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { MemoryCache } from "@/utils/memory.cache";
+import { KeyedMutex } from "@/utils/async/concurrency.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /**
  * Serializes storage writes per plugin. Key-value entries and blobs share one

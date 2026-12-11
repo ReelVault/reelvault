@@ -1,4 +1,4 @@
-import { trimAndFilter, unique } from "@/utils/array.utils";
+import { trimAndFilter, unique } from "@/utils/array/array.utils";
 
 /**
  * The notification types a profile has muted, from the comma-separated preference value. Blanks and repeats are

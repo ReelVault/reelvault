@@ -1,6 +1,6 @@
 import type { CreateSubtitleRequest, Subtitle, SubtitleType } from "@reelvault/sdk/common";
-import { DomainError } from "@/utils/domain.errors";
-import { serializeDate } from "@/utils/time.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { serializeDate } from "@/utils/time/time.utils";
 import { isBitmapSubtitleFormat } from "./subtitle-formats.utils";
 
 export function resolveSubtitleType(body: Pick<Partial<CreateSubtitleRequest>, "sourcePath" | "streamIndex" | "type">): SubtitleType {

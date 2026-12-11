@@ -11,7 +11,7 @@ import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-j
 import { databaseBackupService } from "@/services/admin/database-backup.service";
 import { discoverRefreshMetrics } from "@/services/users/discover/discover-refresh.metrics";
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";
-import { createLogger } from "@/utils/logger.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 const logger = createLogger("MetricsService");
 const LABEL_ESCAPE_PATTERN = /[\\"\n]/g;

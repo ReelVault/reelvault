@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { workerJobRepository } from "./worker-jobs.repository";
 
 const tempDirs: string[] = [];

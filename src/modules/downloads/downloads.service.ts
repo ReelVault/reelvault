@@ -8,12 +8,12 @@ import { type DownloadRow, downloadsRepository } from "@/repositories/downloads/
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { resolveDownloadsPolicy } from "@/services/policies/library-policy.service";
-import { toMap } from "@/utils/array.utils";
-import { assertFound, assertProfileId, DomainError, errorCodeOf, errorMessage } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { detach } from "@/utils/promise.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
-import { assertDateRange } from "@/utils/time.utils";
+import { toMap } from "@/utils/array/array.utils";
+import { detach } from "@/utils/async/promise.utils";
+import { assertFound, assertProfileId, DomainError, errorCodeOf, errorMessage } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { assertDateRange } from "@/utils/time/time.utils";
 import { enqueueDownloadsProcess } from "@/workers/definitions/downloads/downloads-process.worker";
 import {
 	assertDownloadDiskSpace,

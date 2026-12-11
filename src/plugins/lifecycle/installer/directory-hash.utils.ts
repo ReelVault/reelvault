@@ -1,8 +1,8 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { file } from "bun";
-import { createHash } from "@/utils/crypto.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { createHash } from "@/utils/crypto/crypto.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /** Admin-owned runtime state at the package root — mutable, so excluded from the hash. */
 export const MUTABLE_CONFIG_FILENAME = "config.json";

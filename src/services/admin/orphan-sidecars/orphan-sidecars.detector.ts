@@ -20,10 +20,10 @@ import { parseSidecarSubtitleName } from "@/modules/scanner/processing/sidecar-s
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { scanFilesWithStats } from "@/utils/directory.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { getExtension, getFileNameWithoutExt, isSubpath, normalizePath } from "@/utils/path.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { scanFilesWithStats } from "@/utils/filesystem/directory.utils";
+import { getExtension, getFileNameWithoutExt, isSubpath, normalizePath } from "@/utils/filesystem/path.utils";
 import type { OrphanSidecarRecord, OrphanSidecarType } from "./orphan-sidecars.types";
 
 /** Bounds for one report scan: a report is an admin view, never an unbounded disk walk. */

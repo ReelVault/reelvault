@@ -1,5 +1,5 @@
 import { serverConfig } from "@/config/server/server.config";
-import { isLocalNetworkHost } from "@/utils/origin-trust.utils";
+import { isLocalNetworkHost } from "@/utils/http/origin-trust.utils";
 
 /** Quality profile selected from the network the playback request arrived on. */
 export type NetworkQualityProfile = "lan" | "wan";

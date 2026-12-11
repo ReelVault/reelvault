@@ -13,10 +13,10 @@ import { profilesRepository } from "@/repositories/users/profiles/profiles.repos
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
-import { removeTreeSync } from "@/utils/directory.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { fileExists } from "@/utils/file.utils";
-import { detach } from "@/utils/promise.utils";
+import { detach } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+import { fileExists } from "@/utils/filesystem/file.utils";
 import { downloadsProcessWorker } from "@/workers/definitions/downloads/downloads-process.worker";
 import { workerService } from "@/workers/worker.service";
 import { insertProfilePolicies, selectNotifications } from "../../../tests/helpers/rows.fixture";

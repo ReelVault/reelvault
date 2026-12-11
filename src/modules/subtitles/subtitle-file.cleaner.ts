@@ -1,7 +1,7 @@
 import { serverConfig } from "@/config/server/server.config";
-import { deleteFile } from "@/utils/file.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { isSubpath } from "@/utils/path.utils";
+import { deleteFile } from "@/utils/filesystem/file.utils";
+import { isSubpath } from "@/utils/filesystem/path.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { subtitleVttLocations } from "./subtitle-storage.utils";
 
 interface SubtitleRowReference {

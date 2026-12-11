@@ -17,7 +17,7 @@ import {
 	invalidateResponseBodiesForPathPrefixes,
 	responseBodyEpoch,
 	setEtagResponseBody,
-} from "@/utils/response-body.cache";
+} from "@/utils/cache/response-body.cache";
 import { seedCatalog } from "./lib/seed.utils";
 
 export const meta = {

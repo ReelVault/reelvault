@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { databaseMaintenanceRepository } from "./database-maintenance.repository";
 
 let tempDir: string;

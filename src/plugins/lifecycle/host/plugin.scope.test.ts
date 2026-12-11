@@ -4,7 +4,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { dispatchNotificationToChannels } from "@/plugins/runtime/notification-channel.registry";
 import { createPluginRooms } from "@/plugins/runtime/plugin.rooms";
 import { pluginServicesBus } from "@/system/extensions/plugin.services";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { scheduledTasksService } from "@/workers/scheduled-tasks.service";
 import { workerService } from "@/workers/worker.service";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";

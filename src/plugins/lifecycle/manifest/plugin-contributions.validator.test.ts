@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import type { PluginManifest } from "@reelvault/sdk/plugin";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { assertRuntimeContributions, type RuntimeContributions } from "./plugin-contributions.validator";
 
 const EMPTY: RuntimeContributions = { routes: [], events: [], jobs: [], operations: [], providers: [], services: [] };

@@ -1,8 +1,8 @@
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { normalizeStringList } from "@/modules/streaming/utils/string-list.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { detach } from "@/utils/promise.utils";
-import { normalizeLower } from "@/utils/type.utils";
+import { detach } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { normalizeLower } from "@/utils/types/type.utils";
 
 interface Entry<T> {
 	fingerprint: string;

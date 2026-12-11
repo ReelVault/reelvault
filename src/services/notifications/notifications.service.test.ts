@@ -5,7 +5,7 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { notificationsRepository } from "@/repositories/notifications/notifications.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
-import { getCachedResponseBody, responseBodyEpoch, responseCacheKey, setCachedResponseBody } from "@/utils/response-body.cache";
+import { getCachedResponseBody, responseBodyEpoch, responseCacheKey, setCachedResponseBody } from "@/utils/cache/response-body.cache";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import {

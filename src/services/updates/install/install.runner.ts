@@ -5,11 +5,11 @@ import { databaseMaintenanceService } from "@/services/admin/database-maintenanc
 import { PENDING_DIR, STAGING_DIR, type UpdateComponent } from "@/services/updates/update-environment.utils";
 import { updateHistoryService } from "@/services/updates/update-history.service";
 import { checksumForFile } from "@/services/updates/update-release.utils";
-import { MIB } from "@/utils/bytes.utils";
-import { assertChecksumMatches } from "@/utils/crypto.utils";
-import { DomainError, errorCodeOf } from "@/utils/domain.errors";
-import { readResponseTextBounded } from "@/utils/file.utils";
-import { guardedFetch } from "@/utils/url-guard.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { assertChecksumMatches } from "@/utils/crypto/crypto.utils";
+import { DomainError, errorCodeOf } from "@/utils/errors/domain.errors";
+import { readResponseTextBounded } from "@/utils/filesystem/file.utils";
+import { guardedFetch } from "@/utils/http/url-guard.utils";
 import { applyServerUpdate, applyWebUpdate } from "./apply.service";
 import { assertReleaseArchive } from "./preconditions.guard";
 import type { UpdateInstallState } from "./shared.types";

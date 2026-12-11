@@ -11,8 +11,8 @@ import { collectionRepository } from "@/repositories/catalog/collections/collect
 import { auditBeforeFields, recordAuditSafe, recordUpdateAudit } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { collectionActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
-import { assertFound, DomainError } from "@/utils/domain.errors";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { assertFound, DomainError } from "@/utils/errors/domain.errors";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { invalidateCatalogLists } from "./catalog.utils";
 import { DictionaryCrudService } from "./dictionary-crud.service";
 

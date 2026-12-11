@@ -6,7 +6,7 @@ import { sleep } from "bun";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { LibraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 
 /**
  * Library watcher suite. Zero coverage before this existed: fs.watch feeds a

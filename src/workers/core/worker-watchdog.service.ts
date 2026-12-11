@@ -2,8 +2,8 @@ import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
-import { createLogger } from "@/utils/logger.utils";
-import { RecurringTimer } from "@/utils/recurring-timer.utils";
+import { RecurringTimer } from "@/utils/async/recurring-timer.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { getWorkerRuntime } from "./worker.runtime";
 
 // A 15 s poll gap is normal on a loaded slow box (SQLite checkpoint, GC) —

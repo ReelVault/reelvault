@@ -8,7 +8,7 @@ import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/
 import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { pruneBefore } from "@/integrations/drizzle-orm/query/table-access/prune.utils";
 import { findOffsetPage } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
-import { parseDateBound } from "@/utils/time.utils";
+import { parseDateBound } from "@/utils/time/time.utils";
 
 const sensitiveKeyRegex = /(password|pin|token|secret|refresh.?token|access.?token|id.?token)/i;
 

@@ -1,10 +1,10 @@
 import { basename, dirname, join, relative } from "node:path";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { isIgnoredFixedPath } from "@/modules/scanner/disk/file.scanner";
-import { type DirectoryEntry, readDirectoryEntries } from "@/utils/directory.utils";
-import { errorMessage } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { errorMessage } from "@/utils/errors/domain.errors";
+import { type DirectoryEntry, readDirectoryEntries } from "@/utils/filesystem/directory.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 export interface CatalogDirectoryNode {
 	readonly files: string[];

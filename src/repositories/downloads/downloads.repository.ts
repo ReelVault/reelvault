@@ -9,8 +9,8 @@ import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/
 import { applySorting, withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { isUniqueConflict } from "@/integrations/drizzle-orm/query/upsert-by-identity.writer";
-import { DomainError } from "@/utils/domain.errors";
-import { parseDateBound } from "@/utils/time.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { parseDateBound } from "@/utils/time/time.utils";
 
 export type DownloadRow = typeof schema.downloads.$inferSelect;
 type DownloadInsert = Pick<

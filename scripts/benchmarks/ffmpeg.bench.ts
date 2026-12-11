@@ -6,7 +6,7 @@ import { fmtMs, printTable, task } from "benchkit";
 import { $ } from "bun";
 import { DirectStreamStrategy } from "@/modules/streaming/ffmpeg/strategies/direct-stream.strategy";
 import { TranscodeStrategy } from "@/modules/streaming/ffmpeg/strategies/transcode.strategy";
-import { removeTree } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 
 const config: TranscodeConfig = {
 	maxSessions: 4,

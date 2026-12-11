@@ -5,8 +5,8 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { createLocalStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
-import { toMap } from "@/utils/array.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { toMap } from "@/utils/array/array.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { libraryPaths } from "./shared.utils";
 
 /**

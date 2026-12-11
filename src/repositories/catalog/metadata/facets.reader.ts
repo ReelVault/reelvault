@@ -6,8 +6,8 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { combineFilters } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { buildWhereConditions } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { resolutionBucketExpression } from "@/repositories/media/media-files/filters.utils";
-import { createLoopYielder } from "@/utils/event-loop.utils";
-import { coerceBoolean } from "@/utils/type.utils";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
+import { coerceBoolean } from "@/utils/types/type.utils";
 import {
 	buildContentRatingPolicyFilter,
 	buildUserRatingFilter,

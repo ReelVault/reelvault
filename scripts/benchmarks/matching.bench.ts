@@ -1,8 +1,8 @@
 import { bench, suiteArgs } from "benchkit";
-import { fuzzyTitleDistance } from "@/utils/media-match/fuzzy.matcher";
-import { generateQueryVariants } from "@/utils/media-match/query-variants.utils";
-import { pickBestMatch, rankCandidates } from "@/utils/media-match/ranking.utils";
-import { isSequelMismatch } from "@/utils/media-match/score.matcher";
+import { fuzzyTitleDistance } from "@/utils/media/media-match/fuzzy.matcher";
+import { generateQueryVariants } from "@/utils/media/media-match/query-variants.utils";
+import { pickBestMatch, rankCandidates } from "@/utils/media/media-match/ranking.utils";
+import { isSequelMismatch } from "@/utils/media/media-match/score.matcher";
 
 export const meta = { description: "Title matching & ranking (rankCandidates, pickBestMatch, fuzzy distance, query variants)" };
 

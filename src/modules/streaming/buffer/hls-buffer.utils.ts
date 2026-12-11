@@ -1,7 +1,7 @@
 import type { HlsBufferAnalysis, HlsBufferedSegment, HlsBufferRange } from "@/modules/streaming/streaming.types";
 import { parseSegmentUriIndex } from "@/modules/streaming/utils/segment-name.utils";
-import { clamp } from "@/utils/math.utils";
-import { isFiniteNumber } from "@/utils/type.utils";
+import { clamp } from "@/utils/math/math.utils";
+import { isFiniteNumber } from "@/utils/types/type.utils";
 
 const DURATION_PATTERN = /^#EXTINF:([\d.]+)/;
 const LINE_SEPARATOR_PATTERN = /\r?\n/;

@@ -6,8 +6,8 @@ import { auditBeforeFields, recordAuditSafe, recordUpdateAudit } from "@/service
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { assertFound, DomainError } from "@/utils/domain.errors";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { assertFound, DomainError } from "@/utils/errors/domain.errors";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { invalidateReadCaches } from "./read-caches.utils";
 
 export async function create<F extends string>(

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { MIB } from "@/utils/bytes.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
 import {
 	type PreExtractCandidate,
 	preExtractTextSubtitles,

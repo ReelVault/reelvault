@@ -5,7 +5,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { collectKeysetPages } from "@/integrations/drizzle-orm/query/keyset/keyset-pages.utils";
 import { getLibraryMediaStats, hasCatalogMediaStats } from "@/repositories/media/media-stats.repository";
-import { groupBy } from "@/utils/array.utils";
+import { groupBy } from "@/utils/array/array.utils";
 import type { EnrichedLibraryPath, LibraryPathStats, LibraryStats, LibraryStatsCaches } from "./shared.types";
 
 /** Rows per keyset page when aggregating per-path stats on a cold cache. */

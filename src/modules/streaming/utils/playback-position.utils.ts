@@ -1,6 +1,6 @@
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { clamp } from "@/utils/math.utils";
-import { isFiniteNumber, isNullish } from "@/utils/type.utils";
+import { clamp } from "@/utils/math/math.utils";
+import { isFiniteNumber, isNullish } from "@/utils/types/type.utils";
 
 export function normalizePlaybackPosition(position: number | null | undefined, duration: number): number {
 	// Server-side normalization: non-finite or missing positions collapse to 0,

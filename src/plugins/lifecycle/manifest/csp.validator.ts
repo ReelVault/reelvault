@@ -1,6 +1,6 @@
 import { PLUGIN_CSP_DIRECTIVE_SET } from "@reelvault/sdk/plugin";
-import { DomainError } from "@/utils/domain.errors";
-import { isNonEmptyString, isRecord } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 
 /** A CSP source is a plain http(s) origin — optional `*.` subdomain wildcard and port, never a path. */
 const CSP_SOURCE_PATTERN = /^https?:\/\/(?:\*\.)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::\d{1,5})?$/i;

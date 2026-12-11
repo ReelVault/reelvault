@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import type { LibraryPathPolicies } from "@/repositories/libraries/reads.reader";
-import { isSubpath } from "@/utils/path.utils";
+import { isSubpath } from "@/utils/filesystem/path.utils";
 
 const PATTERN_SEPARATOR = /[\n,]/;
 

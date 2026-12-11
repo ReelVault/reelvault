@@ -6,10 +6,10 @@ import { type ProfileRow, profilesRepository } from "@/repositories/users/profil
 import { apiKeysService } from "@/services/admin/api-keys.service";
 import { isSessionWithinPolicy } from "@/services/auth/session-policy.service";
 import { profileSessionLockService } from "@/services/users/profile-session-lock.service";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { isProfileLocked } from "@/utils/profile-unlock.utils";
-import { isNonEmptyString } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { isProfileLocked } from "@/utils/profiles/profile-unlock.utils";
+import { isNonEmptyString } from "@/utils/types/type.utils";
 
 const logger = createLogger("SessionResolver");
 const AUTH_CREDENTIALS_REGEX = /(?:^|;\s*)(?:__Secure-|__Host-)?(?:better-auth\.|session_token=)/;

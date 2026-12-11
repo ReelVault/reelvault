@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import type { RemoteAccessCheck } from "@reelvault/sdk/common";
-import { isLocalClientAddress } from "@/utils/client-ip.utils";
+import { isLocalClientAddress } from "@/utils/http/client-ip.utils";
 
 /**
  * Deployment tiers, decided from the public URL alone:

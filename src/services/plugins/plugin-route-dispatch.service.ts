@@ -6,8 +6,8 @@ import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { PluginRouteValidationError, pluginRoutesRegistry } from "@/plugins/runtime/plugin.routes";
 import { pluginUserData } from "@/services/plugins/plugin-data.service";
 import { isAdminProfileRestricted } from "@/services/users/profile-policy.service";
-import type { DomainErrorParams } from "@/utils/domain.errors";
-import { withTimeout } from "@/utils/promise.utils";
+import { withTimeout } from "@/utils/async/promise.utils";
+import type { DomainErrorParams } from "@/utils/errors/domain.errors";
 
 export interface PluginRouteDispatchInput {
 	pluginId: string;

@@ -7,9 +7,9 @@ import { profilePreferencesRepository } from "@/repositories/users/profiles/prof
 import { mediaFileActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
 import { subtitleDelayService } from "@/services/playback/subtitle-delay.service";
-import { assertFound, assertProfileId } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { assertFound, assertProfileId } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { mediaService } from "./media-files/media-files.service";
 import { resolveEffectivePlaybackPreferences, selectCompatibleProgress } from "./playback-view.utils";
 

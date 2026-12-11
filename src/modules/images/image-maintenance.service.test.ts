@@ -11,9 +11,9 @@ import { sourceVersionCache } from "@/modules/images/cache/source-version.cache"
 import { imageMaintenanceService } from "@/modules/images/image-maintenance.service";
 import { clearImageVariantCache, getCachedImageVariant, rememberImageVariant } from "@/modules/images/image-variant.cache";
 import { writeImageManifest } from "@/services/images/image-manifest.utils";
-import { createDirectory, removeTree } from "@/utils/directory.utils";
-import { fileExists, writeFile } from "@/utils/file.utils";
-import { normalizePath } from "@/utils/path.utils";
+import { createDirectory, removeTree } from "@/utils/filesystem/directory.utils";
+import { fileExists, writeFile } from "@/utils/filesystem/file.utils";
+import { normalizePath } from "@/utils/filesystem/path.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 
 /** Large, high-entropy PNG so the WebP produced by the optimizer is always smaller. */

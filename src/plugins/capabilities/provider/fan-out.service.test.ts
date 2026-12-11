@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { PromiseTimeoutError } from "@/utils/promise.utils";
+import { PromiseTimeoutError } from "@/utils/async/promise.utils";
 import { mapProvidersSafely } from "./fan-out.service";
 
 describe("mapProvidersSafely", () => {

@@ -14,13 +14,13 @@ import { usersRepository } from "@/repositories/users/users.repository";
 import { runBeforeUserLogin } from "@/services/auth/auth.hooks";
 import { toPublicUser } from "@/services/auth/auth.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { getStampedClientIp, isSameNetwork } from "@/utils/client-ip.utils";
-import { rewriteCookieDomain } from "@/utils/cookie-domain.utils";
-import { secureRandomInt } from "@/utils/crypto.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
-import { isExpired } from "@/utils/time.utils";
+import { secureRandomInt } from "@/utils/crypto/crypto.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { getStampedClientIp, isSameNetwork } from "@/utils/http/client-ip.utils";
+import { rewriteCookieDomain } from "@/utils/http/cookie-domain.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { isExpired } from "@/utils/time/time.utils";
 
 /** The device that started a pairing request, kept so the authorizer can see it and `check` can compare networks. */
 export interface QuickConnectInitiator {

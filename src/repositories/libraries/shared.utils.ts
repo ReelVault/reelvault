@@ -1,6 +1,6 @@
 import { MINUTE } from "@/config/server/server.constants";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MemoryCache } from "@/utils/cache/memory.cache";
 import type { LibraryPathStats, LibraryStats, LibraryStatsCaches } from "./shared.types";
 
 export const libraries = defineTableAccess("libraries", {

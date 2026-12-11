@@ -3,8 +3,8 @@ import type { ScanFindingReason } from "@/integrations/drizzle-orm/constants/sca
 import type { ProcessRunOptions } from "@/modules/scanner/processing/media-file.processor";
 import type { LibraryType, ProcessedMediaFileWithMarkers, SkippedMediaFile } from "@/modules/scanner/scanner.types";
 import type { MediaFileCreateData } from "@/repositories/media/media-files/shared.utils";
-import type { LocalLibraryWithRelations } from "@/utils/library.types";
-import type { ApplicationContext, TaskSchedulingOptions } from "@/utils/task-context.types";
+import type { LocalLibraryWithRelations } from "@/utils/media/library.types";
+import type { ApplicationContext, TaskSchedulingOptions } from "@/utils/safe-execute/task-context.types";
 import type { MediaFileAnalysisData } from "@/workers/definitions/media/media-file-analysis.worker";
 
 export interface MediaFileIngestData {

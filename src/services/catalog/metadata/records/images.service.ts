@@ -13,12 +13,12 @@ import { resolveMetadataLanguage } from "@/services/catalog/metadata/providers/l
 import { syncSeasonsAndEpisodes } from "@/services/catalog/metadata/refresh/season-sync.utils";
 import { allowedMetadataIdsForProfile } from "@/services/users/profile-rating.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { toMap } from "@/utils/array.utils";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { assertFound, DomainError } from "@/utils/domain.errors";
-import { type CatalogImageOption, type CatalogImageType, rankImageOptions } from "@/utils/image-storage.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { toMap } from "@/utils/array/array.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { assertFound, DomainError } from "@/utils/errors/domain.errors";
+import { type CatalogImageOption, type CatalogImageType, rankImageOptions } from "@/utils/images/image-storage.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { invalidateResponseCaches } from "./read-caches.utils";
 
 /**

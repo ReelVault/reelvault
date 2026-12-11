@@ -1,5 +1,5 @@
 import type { OptimizedImageResult } from "@/integrations/sharp/sharp.actions";
-import { createHash } from "@/utils/crypto.utils";
+import { createHash } from "@/utils/crypto/crypto.utils";
 
 /** The one codec every optimized image is stored and served as. */
 export const OPTIMIZED_IMAGE_CONTENT_TYPE = "image/webp";

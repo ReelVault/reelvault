@@ -8,11 +8,11 @@ import { findDislikedMetadataIds, findMetadataTitles } from "@/repositories/user
 import { scoreTrending, TRENDING_CANDIDATE_LIMIT, TRENDING_DAYS } from "@/services/users/recommendation-trending.service";
 import { buildRecommendationReasons, reasonSeedIds } from "@/services/users/recommendations/recommendation-reasons.builder";
 import type { RecommendationScore } from "@/services/users/recommendations/recommendation-score.utils";
-import { toMap } from "@/utils/array.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { roundTo } from "@/utils/math.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
-import { isNotNullish } from "@/utils/type.utils";
+import { toMap } from "@/utils/array/array.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { roundTo } from "@/utils/math/math.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { isNotNullish } from "@/utils/types/type.utils";
 import { rankRecommendations, rankTrending } from "./discover-rank.operation";
 import { buildRecommendations, buildRecommendationsAsync, type RecommendationPipelineResult } from "./discover-recommendations.service";
 import type { DiscoverGlobalData } from "./discover-snapshot.types";

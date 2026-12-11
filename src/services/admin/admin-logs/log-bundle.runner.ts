@@ -1,5 +1,5 @@
-import { CancellationError, throwIfAborted } from "@/utils/cancellation.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { CancellationError, throwIfAborted } from "@/utils/async/cancellation.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 import type { LogBundleWorkerResponse } from "./log-bundle.types";
 
 /**

@@ -13,10 +13,10 @@ import {
 	type PluginRouteDispatchResult,
 	pluginRouteDispatchService,
 } from "@/services/plugins/plugin-route-dispatch.service";
-import { timeoutSignal } from "@/utils/cancellation.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { getNormalizedPathname, getSearchParams } from "@/utils/http.utils";
-import { raceWithAbort } from "@/utils/promise.utils";
+import { timeoutSignal } from "@/utils/async/cancellation.utils";
+import { raceWithAbort } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { getNormalizedPathname, getSearchParams } from "@/utils/http/http.utils";
 
 /** Hop-by-hop / security-sensitive headers a plugin must not set on the host response. */
 const FORBIDDEN_PLUGIN_RESPONSE_HEADERS: ReadonlySet<string> = new Set([

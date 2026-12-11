@@ -7,7 +7,7 @@ import { KodiFormatAdapter } from "@/modules/metadata-sidecars/formats/kodi/kodi
 import { ReelVaultFormatAdapter } from "@/modules/metadata-sidecars/formats/reelvault/reelvault-format.adapter";
 import { InMemorySidecarFormatRegistry } from "@/modules/metadata-sidecars/formats/sidecar-format.registry";
 import type { SidecarSnapshotDocument } from "@/modules/metadata-sidecars/sidecar.types";
-import { removeTree } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { databaseSidecarSnapshotResolver } from "../sidecar-snapshot.resolver";

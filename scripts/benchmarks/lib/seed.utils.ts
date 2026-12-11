@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { copyFileSync } from "node:fs";
-import { isRecord } from "@/utils/type.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 /**
  * Suites run against a fresh migrated database in the run's temp ROOT_DIR.

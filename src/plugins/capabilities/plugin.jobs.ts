@@ -1,9 +1,9 @@
 import type { PluginEnqueueOptions, PluginJobDefinition, PluginJobHandle } from "@reelvault/sdk/plugin";
 import { resourceAllocator } from "@/system/resource-allocator.service";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { clamp } from "@/utils/math.utils";
-import { isNonEmptyString } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { clamp } from "@/utils/math/math.utils";
+import { isNonEmptyString } from "@/utils/types/type.utils";
 import { anyAttachedToOperation, attachedToOperation, enqueueWithOperation } from "@/workers/core/worker-operation.service";
 import { assertCronExpression } from "@/workers/utils/worker-policy.utils";
 import { workerService } from "@/workers/worker.service";

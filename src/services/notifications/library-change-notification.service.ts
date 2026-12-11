@@ -1,4 +1,4 @@
-import { createLogger } from "@/utils/logger.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { notificationCoalescer } from "./notification-coalescer.service";
 import type { CoalesceItem } from "./notification-coalescer.types";
 import { notificationsService } from "./notifications.service";

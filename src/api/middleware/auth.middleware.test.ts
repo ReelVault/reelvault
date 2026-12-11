@@ -392,7 +392,7 @@ test("an origin-less API key still authenticates", async () => {
 
 test("API keys cannot select a PIN-protected profile without an unlock token", async () => {
 	const [{ signProfileUnlock, profilePinFingerprint, PROFILE_UNLOCK_COOKIE }, { env }] = await Promise.all([
-		import("@/utils/profile-unlock.utils"),
+		import("@/utils/profiles/profile-unlock.utils"),
 		import("@/config/env.config"),
 	]);
 

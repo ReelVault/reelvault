@@ -1,6 +1,6 @@
 import { DAY } from "@/config/server/server.constants";
 import { defineSettings, SystemSettingsCreator } from "@/config/system-settings.utils";
-import { MIB } from "@/utils/bytes.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
 
 const creator = SystemSettingsCreator("images");
 

@@ -3,7 +3,7 @@ import { serverConfig } from "@/config/server/server.config";
 import type { AggregatedProviderLink } from "@/plugins/capabilities/metadata-aggregator.service";
 import { metadataPersistenceRepository } from "@/repositories/catalog/metadata/metadata-persistence.repository";
 import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
-import { mapConcurrent } from "@/utils/promise.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
 import { applyMetadataCandidate, toMetadataCandidate } from "./metadata-normalization.mapper";
 
 export interface CreatedProviderMetadata {

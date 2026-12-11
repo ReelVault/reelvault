@@ -1,6 +1,6 @@
 import type { SeekCandidate } from "@reelvault/sdk/plugin";
 import { assertHookChangesAllowed, hookCandidateInvalid, PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
-import { isFiniteNumber } from "@/utils/type.utils";
+import { isFiniteNumber } from "@/utils/types/type.utils";
 
 /**
  * Runs `beforeSeek` and returns the position to seek to. A plugin may change the position, but a changed position must

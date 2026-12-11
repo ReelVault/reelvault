@@ -11,11 +11,11 @@ import {
 	type PluginUiSchemaSurface,
 } from "@reelvault/sdk/plugin";
 import { PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
-import { DomainError } from "@/utils/domain.errors";
-import { getFileStats, readJsonFile } from "@/utils/file.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { isValidSemver } from "@/utils/semver.utils";
-import { isRecord } from "@/utils/type.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { getFileStats, readJsonFile } from "@/utils/filesystem/file.utils";
+import { isValidSemver } from "@/utils/release/semver.utils";
+import { isRecord } from "@/utils/types/type.utils";
 import { validatePluginCsp } from "./manifest/csp.validator";
 import {
 	assertNonEmptyString,

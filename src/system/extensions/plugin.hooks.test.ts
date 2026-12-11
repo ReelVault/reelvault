@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { PluginHookRejection, rejectPluginHook } from "@reelvault/sdk/plugin";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { PluginHookBus } from "./plugin.hooks";
 
 const candidate = {

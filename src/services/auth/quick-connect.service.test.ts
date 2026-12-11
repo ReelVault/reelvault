@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { Profile, User } from "@reelvault/sdk/common";
 import { rejectPluginHook } from "@reelvault/sdk/plugin";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
-import { CLIENT_IP_HEADER } from "@/utils/client-ip.utils";
+import { CLIENT_IP_HEADER } from "@/utils/http/client-ip.utils";
 import { insertUsers } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { QuickConnectService } from "./quick-connect.service";

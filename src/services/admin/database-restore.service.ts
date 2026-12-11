@@ -9,11 +9,11 @@ import { databaseBackupService } from "@/services/admin/database-backup.service"
 import { databaseMaintenanceService } from "@/services/admin/database-maintenance.service";
 import { detachedSpawn } from "@/services/updates/install/restart.scheduler";
 import { requestApplicationRestart } from "@/system/shutdown.service";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
-import { isNonEmptyString, isRecord } from "@/utils/type.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import { recordAuditSafe } from "./admin-audit.service";
 import { publishMaintenanceProgress } from "./maintenance-progress.publisher";
 import { type LibraryPathMapping, planPathRemap, validatePathRemap } from "./restore-path-remap.utils";

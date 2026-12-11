@@ -2,11 +2,11 @@ import { dirname, join, resolve } from "node:path";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import type { PersistedImageInput } from "@/repositories/images/images.repository";
-import { KeyedMutex } from "@/utils/concurrency.utils";
-import { createHash } from "@/utils/crypto.utils";
-import { createDirectory, listDirectoryEntries } from "@/utils/directory.utils";
-import { getFileStats, writeFileIfChanged } from "@/utils/file.utils";
-import { normalizePath } from "@/utils/path.utils";
+import { KeyedMutex } from "@/utils/async/concurrency.utils";
+import { createHash } from "@/utils/crypto/crypto.utils";
+import { createDirectory, listDirectoryEntries } from "@/utils/filesystem/directory.utils";
+import { getFileStats, writeFileIfChanged } from "@/utils/filesystem/file.utils";
+import { normalizePath } from "@/utils/filesystem/path.utils";
 
 export const IMAGE_MANIFEST_VERSION = 1;
 export const IMAGE_MANIFEST_DIR = ".manifests";

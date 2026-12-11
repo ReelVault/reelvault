@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { MetadataType } from "@reelvault/sdk/common";
-import { recommendationFeatureKey } from "@/utils/recommendation-feature.utils";
+import { recommendationFeatureKey } from "@/utils/recommendation/recommendation-feature.utils";
 import type { RecommendationCandidate, RecommendationScore } from "./recommendation-score.utils";
 import { buildRecommendationSlate } from "./recommendation-slate.builder";
 import type { RecommendationItemVector } from "./recommendation-vector.builder";

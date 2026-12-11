@@ -1,5 +1,5 @@
 import type { ConfigDefinition, PluginRuntime, ReelVaultPlugin } from "@reelvault/sdk/plugin";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import type { PluginScope } from "./host/plugin.scope";
 import type { loadPluginManifest } from "./plugin.manifest";
 

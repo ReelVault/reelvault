@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { assertSameApiContract } from "@/services/updates/install/preconditions.guard";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /** The refusal code of a combined install's contract check, or null when the two releases pass it. */
 function refusalCodeOf(serverRelease: string, webRelease: string): string | null {

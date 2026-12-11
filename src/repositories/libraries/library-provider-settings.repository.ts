@@ -2,7 +2,7 @@ import type { LibraryProviderPriority } from "@reelvault/sdk/common";
 import { eq } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { libraryProviderSettings } from "@/integrations/drizzle-orm/schemas/libraries/library-provider-settings.schema";
-import { toMap } from "@/utils/array.utils";
+import { toMap } from "@/utils/array/array.utils";
 
 export interface LibraryProviderSettingRow {
 	libraryId: string;

@@ -13,8 +13,8 @@ import { invalidateReadCaches } from "@/services/catalog/metadata/records/read-c
 import { metadataRefreshService } from "@/services/catalog/metadata/refresh/metadata-refresh.runtime";
 import { syncSeasonsAndEpisodes } from "@/services/catalog/metadata/refresh/season-sync.utils";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { assertFound, DomainError } from "@/utils/domain.errors";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { assertFound, DomainError } from "@/utils/errors/domain.errors";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
 interface LinkedProviderTarget {
 	metadataId: string;

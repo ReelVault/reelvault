@@ -1,8 +1,8 @@
 import { basename } from "node:path";
 import { ffProbeService } from "@/integrations/ffprobe/ffprobe.service";
 import type { FFProbeResult } from "@/integrations/ffprobe/ffprobe.types";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { createLogger } from "@/utils/logger.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 export const videoParser = {
 	serviceName: "VideoParser",

@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { subtitlesService } from "@/modules/subtitles/subtitles.service";
-import { normalizePath } from "@/utils/path.utils";
+import { normalizePath } from "@/utils/filesystem/path.utils";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { adoptUploadedSubtitles, reportSubtitleUploads, resolveSubtitleUploadDirectory } from "./subtitle-upload-adoption.service";

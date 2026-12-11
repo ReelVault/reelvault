@@ -2,9 +2,9 @@ import type { PluginMediaFile } from "@reelvault/sdk/common";
 import type { PluginMediaRevision } from "@reelvault/sdk/plugin";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { pluginMediaData } from "@/services/plugins/plugin-data.service";
-import { groupBy } from "@/utils/array.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { clamp } from "@/utils/math.utils";
+import { groupBy } from "@/utils/array/array.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { clamp } from "@/utils/math/math.utils";
 
 const MAX_LIST_MEDIA_LIMIT = 10_000;
 

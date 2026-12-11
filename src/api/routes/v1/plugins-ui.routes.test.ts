@@ -7,8 +7,8 @@ import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middlewar
 import { serverConfig } from "@/config/server/server.config";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
-import { removeTreeSync } from "@/utils/directory.utils";
-import { isRegularFile } from "@/utils/file.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+import { isRegularFile } from "@/utils/filesystem/file.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { checkPropertyAsync, custom } from "../../../../tests/helpers/property.helper";
@@ -17,7 +17,7 @@ import { pluginsUiRoutes } from "./plugins-ui.routes";
 let regularFileCalls = 0;
 const realIsRegularFile = isRegularFile;
 
-mockModuleWithRealExports("@/utils/file.utils", {
+mockModuleWithRealExports("@/utils/filesystem/file.utils", {
 	isRegularFile: async (path: string) => {
 		regularFileCalls += 1;
 

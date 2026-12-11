@@ -1,5 +1,5 @@
-import { DomainError } from "@/utils/domain.errors";
-import { clamp } from "@/utils/math.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { clamp } from "@/utils/math/math.utils";
 
 // Single-core score of a modern desktop core in benchmark iterations per ms
 // (see runBenchmarkRound). Calibrated on Zen-class hardware; older server CPUs

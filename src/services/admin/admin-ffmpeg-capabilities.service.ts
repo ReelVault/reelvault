@@ -10,7 +10,7 @@ import {
 	initializeFfmpegCapabilities,
 } from "@/integrations/ffmpeg/ffmpeg.capabilities";
 import { clearFFProbeCache } from "@/integrations/ffprobe/ffprobe.builder";
-import { createLogger } from "@/utils/logger.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 const HARDWARE_ENCODER_PATTERN = /_(nvenc|vaapi|qsv|amf|videotoolbox)$/;
 

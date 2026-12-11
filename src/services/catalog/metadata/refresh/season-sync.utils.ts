@@ -3,9 +3,9 @@ import { episodesRepository } from "@/repositories/catalog/episodes.repository";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { firstWinsByNumber } from "@/services/catalog/catalog.utils";
-import { groupBy } from "@/utils/array.utils";
-import { errorMessage } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
+import { groupBy } from "@/utils/array/array.utils";
+import { errorMessage } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 const logger = createLogger("SeasonSync");
 

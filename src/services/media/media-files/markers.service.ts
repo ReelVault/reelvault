@@ -10,8 +10,8 @@ import {
 	parseMarkersNdjson,
 	serializeMarkersNdjson,
 } from "@/services/media/media-files/marker-transfer.utils";
-import { assertExists, DomainError } from "@/utils/domain.errors";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { assertExists, DomainError } from "@/utils/errors/domain.errors";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { mediaFilesLog } from "./media-files.logger";
 import { assertMediaFileExists } from "./queries.reader";
 

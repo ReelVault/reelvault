@@ -5,7 +5,7 @@ import type { AuthSessionCreation } from "@/integrations/better-auth/better-auth
 import { usersRepository } from "@/repositories/users/users.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertHookChangesAllowed, hookCandidateInvalid, PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
-import { getStampedClientIp } from "@/utils/client-ip.utils";
+import { getStampedClientIp } from "@/utils/http/client-ip.utils";
 
 /** Request headers a registration hook never sees: they carry the caller's credentials. */
 const WITHHELD_REGISTRATION_HEADERS = new Set(["cookie", "authorization"]);

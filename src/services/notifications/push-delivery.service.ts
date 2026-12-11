@@ -6,9 +6,9 @@ import {
 	expoPushTransport,
 } from "@/integrations/expo-push/expo-push.adapter";
 import { type PushDeliveryTarget, pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
-import { createLogger } from "@/utils/logger.utils";
+import { detachCatching } from "@/utils/async/promise.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { sanitizeLogValue } from "@/utils/logging/sanitize.utils";
-import { detachCatching } from "@/utils/promise.utils";
 import type { NotificationEvent } from "./notifications.service";
 
 const logger = createLogger("PushDelivery");

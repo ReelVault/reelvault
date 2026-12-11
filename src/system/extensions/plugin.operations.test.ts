@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { UniversalSearchResponse } from "@reelvault/sdk/common";
 import { PluginOperationRejection, rejectPluginOperation, type SearchOperationInput } from "@reelvault/sdk/plugin";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { PluginOperationBus } from "./plugin.operations";
 
 const input: SearchOperationInput = { q: "matrix", types: ["movie"], page: 1, limit: 20 };

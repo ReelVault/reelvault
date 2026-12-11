@@ -1,4 +1,4 @@
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import type { PluginPackageExtractRequest, PluginPackageExtractResponse } from "./plugin-package-extract.types";
 
 /** A package extraction that never finishes must not pin the install request forever. */

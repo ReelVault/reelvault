@@ -3,7 +3,7 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { type PushDeviceRow, pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
 import { type DatabaseTransaction, unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
-import { assertUserId, DomainError } from "@/utils/domain.errors";
+import { assertUserId, DomainError } from "@/utils/errors/domain.errors";
 
 /** Most phones one account may register. A registration beyond it is refused; no device is evicted to make room. */
 export const MAX_PUSH_DEVICES_PER_USER = 10;

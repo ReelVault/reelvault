@@ -1,8 +1,8 @@
 import { Elysia } from "elysia";
 import { headersFromRecord, mergeVary, unwrapRouteResponse } from "@/api/utils/http-response.utils";
 import { serverConfig } from "@/config/server/server.config";
-import { compressBuffer, negotiateEncoding } from "@/utils/compression.utils";
-import { isRecord, normalizeLower } from "@/utils/type.utils";
+import { compressBuffer, negotiateEncoding } from "@/utils/http/compression.utils";
+import { isRecord, normalizeLower } from "@/utils/types/type.utils";
 import { serializedBodyCache } from "./serialized-body.cache";
 
 function matchesType(contentType: string, pattern: string): boolean {

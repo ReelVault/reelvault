@@ -2,11 +2,11 @@ import { dirname, join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { subtitleSidecarDirectory, subtitleVttLocations } from "@/modules/subtitles/subtitle-storage.utils";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
-import { deleteDirectory, directoryExists } from "@/utils/directory.utils";
-import { deleteFile } from "@/utils/file.utils";
-import { isSubpath } from "@/utils/path.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
-import { suppressWatcherPath } from "@/utils/watcher-write-suppression.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { deleteDirectory, directoryExists } from "@/utils/filesystem/directory.utils";
+import { deleteFile } from "@/utils/filesystem/file.utils";
+import { isSubpath } from "@/utils/filesystem/path.utils";
+import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
 import { mediaArtifactsService } from "./media-artifacts.service";
 
 export interface MediaCleanupPlan {

@@ -6,8 +6,8 @@ import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/ch
 import { episodesRepository } from "@/repositories/catalog/episodes.repository";
 import { moviesRepository } from "@/repositories/catalog/movies.repository";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
-import { groupBy, toMap } from "@/utils/array.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { groupBy, toMap } from "@/utils/array/array.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { refreshCastOrder } from "./cast-order.writer";
 import { refreshMediaSummaries } from "./media-summaries.writer";
 import { metadataRepository } from "./metadata.repository";

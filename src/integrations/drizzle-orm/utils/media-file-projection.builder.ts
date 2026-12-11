@@ -16,7 +16,7 @@ import {
 	orderedJsonArray,
 	parseJsonRelationArray,
 } from "@/integrations/drizzle-orm/utils/relation-json.utils";
-import { groupBy } from "@/utils/array.utils";
+import { groupBy } from "@/utils/array/array.utils";
 
 /**
  * The media file columns, straight from the schema: a hand-kept list of them

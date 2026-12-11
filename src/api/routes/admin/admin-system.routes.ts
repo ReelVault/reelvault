@@ -33,7 +33,7 @@ import { getPermissions } from "@/services/auth/permission.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { metadataRefreshQueueService } from "@/services/catalog/metadata/refresh/metadata-refresh-queue.service";
 import { getWebhookConfig, setWebhookConfig } from "@/services/notifications/notification-webhook.service";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { RefreshMetadataSchema } from "./admin.schema";
 import { adminShell } from "./admin-shell.routes";
 

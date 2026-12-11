@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { eq, inArray } from "drizzle-orm";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { insertEpisodes, insertMetadata } from "../../../../tests/helpers/rows.fixture";
 import { metadataPersistenceRepository } from "./metadata-persistence.repository";
 

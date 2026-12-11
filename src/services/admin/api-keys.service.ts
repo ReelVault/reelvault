@@ -4,12 +4,12 @@ import { realtimeService } from "@/modules/realtime/realtime.service";
 import { type ApiKeyChanges, type ApiKeyRow, apiKeysRepository } from "@/repositories/auth/api-keys.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
-import { createHash } from "@/utils/crypto.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { detachCatching } from "@/utils/promise.utils";
-import { isNullish } from "@/utils/type.utils";
+import { detachCatching } from "@/utils/async/promise.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { createHash } from "@/utils/crypto/crypto.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { isNullish } from "@/utils/types/type.utils";
 
 const KEY_TAG = "rv_";
 const KEY_RANDOM_BYTES = 24;

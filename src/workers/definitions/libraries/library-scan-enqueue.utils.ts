@@ -1,7 +1,7 @@
 import { MINUTE } from "@/config/server/server.constants";
 import type { LibraryType } from "@/modules/scanner/scanner.types";
 import type { ScanProgress } from "@/repositories/workers/worker-operation/scan-progress.types";
-import type { ApplicationContext, TaskSchedulingOptions } from "@/utils/task-context.types";
+import type { ApplicationContext, TaskSchedulingOptions } from "@/utils/safe-execute/task-context.types";
 import { enqueueInBatches } from "@/workers/utils/batch-enqueue.utils";
 import type { CheckDeadline, LibraryScanData, LibraryScanTaskDependencies, ScanEnqueueState } from "./library-scan.types";
 

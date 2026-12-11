@@ -1,7 +1,7 @@
 import { basename, dirname, join, resolve } from "node:path";
-import { DomainError, isMissingFile } from "@/utils/domain.errors";
-import { getFileStats, readFile, writeFileAtomic } from "@/utils/file.utils";
-import { isNonEmptyString, isRecord } from "@/utils/type.utils";
+import { DomainError, isMissingFile } from "@/utils/errors/domain.errors";
+import { getFileStats, readFile, writeFileAtomic } from "@/utils/filesystem/file.utils";
+import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 
 export const LOCKFILE_NAME = "plugins.lock.json";
 const LOCKFILE_VERSION = 1;

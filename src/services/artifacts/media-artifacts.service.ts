@@ -12,15 +12,15 @@ import { mediaArtifactsRepository } from "@/repositories/artifacts/media-artifac
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
-import { KeyedMutex } from "@/utils/concurrency.utils";
-import { createDirectory } from "@/utils/directory.utils";
-import { assertExists, DomainError } from "@/utils/domain.errors";
-import { deleteFile, getFileStats } from "@/utils/file.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { resolveConfinedRealPath } from "@/utils/path.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
-import { suppressWatcherPath } from "@/utils/watcher-write-suppression.utils";
+import { KeyedMutex } from "@/utils/async/concurrency.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { assertExists, DomainError } from "@/utils/errors/domain.errors";
+import { createDirectory } from "@/utils/filesystem/directory.utils";
+import { deleteFile, getFileStats } from "@/utils/filesystem/file.utils";
+import { resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
+import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 type MediaArtifactRow = InferTable<"mediaArtifacts">;
 

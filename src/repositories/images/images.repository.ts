@@ -14,10 +14,10 @@ import { refreshHasPoster } from "@/repositories/catalog/metadata/poster-presenc
 import { peopleRepository } from "@/repositories/catalog/people.repository";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
-import { assertExists, DomainError } from "@/utils/domain.errors";
-import type { CatalogImageType } from "@/utils/image-storage.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { normalizePath } from "@/utils/path.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { assertExists, DomainError } from "@/utils/errors/domain.errors";
+import { normalizePath } from "@/utils/filesystem/path.utils";
+import type { CatalogImageType } from "@/utils/images/image-storage.utils";
 
 /** A processed image file ready to be stored under its stable key. */
 export interface PersistedImageInput {

@@ -1,4 +1,4 @@
-import { MemoryCache } from "@/utils/memory.cache";
+import { MemoryCache } from "@/utils/cache/memory.cache";
 import {
 	cancelAllPending,
 	cancelAllRunning,

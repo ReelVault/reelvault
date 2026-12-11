@@ -1,7 +1,7 @@
 import type { PlaybackDecision } from "@reelvault/sdk/common";
 import { resolveSeekTimelineStart } from "@/modules/streaming/utils/seek-timeline.utils";
-import { toDomainError } from "@/utils/domain.errors";
-import type { ApplicationContext } from "@/utils/task-context.types";
+import { toDomainError } from "@/utils/errors/domain.errors";
+import type { ApplicationContext } from "@/utils/safe-execute/task-context.types";
 import { streamingManager } from "./streaming.manager";
 
 export interface StreamInitData {

@@ -2,8 +2,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { safeParseJson } from "@/utils/json.utils";
-import { isRecord } from "@/utils/type.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 export type UpdateInstallType = "archive" | "docker" | "dev";
 export type UpdateFlavor = "default" | "full";

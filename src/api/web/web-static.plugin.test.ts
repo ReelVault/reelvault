@@ -5,15 +5,15 @@ import { join } from "node:path";
 import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
 import { Elysia } from "elysia";
 import { env } from "@/config/env.config";
-import { removeTreeSync } from "@/utils/directory.utils";
-import { getFileStats } from "@/utils/file.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+import { getFileStats } from "@/utils/filesystem/file.utils";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { webStaticPlugin } from "./web-static.plugin";
 
 let statCalls = 0;
 const realGetFileStats = getFileStats;
 
-mockModuleWithRealExports("@/utils/file.utils", {
+mockModuleWithRealExports("@/utils/filesystem/file.utils", {
 	getFileStats: async (path: string) => {
 		statCalls += 1;
 

@@ -1,9 +1,9 @@
 import { MINUTE } from "@/config/server/server.constants";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { detachCatching } from "@/utils/promise.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { detachCatching } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
 /** A quick_check scans the whole database, so back-to-back admin polls share one result. */
 const INTEGRITY_CACHE_TTL_MS = MINUTE;

@@ -1,9 +1,9 @@
 import { join } from "node:path";
 import type { Logger } from "@reelvault/sdk/common";
 import { file as bunFile } from "bun";
-import { type DirectoryEntry, readDirectoryEntries } from "@/utils/directory.utils";
-import { errorMessage } from "@/utils/domain.errors";
-import { mapConcurrent } from "@/utils/promise.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { errorMessage } from "@/utils/errors/domain.errors";
+import { type DirectoryEntry, readDirectoryEntries } from "@/utils/filesystem/directory.utils";
 
 export interface LogFileStats {
 	size: number;

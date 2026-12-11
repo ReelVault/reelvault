@@ -7,8 +7,8 @@ import { asc, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { DatabaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { removeTree } from "@/utils/directory.utils";
-import { isRecord } from "@/utils/type.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
+import { isRecord } from "@/utils/types/type.utils";
 import { benchDb } from "./lib/db.fixture";
 import { seedCatalog } from "./lib/seed.utils";
 

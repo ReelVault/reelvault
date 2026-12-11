@@ -20,12 +20,12 @@ import {
 } from "@/integrations/ffmpeg/ffmpeg.frame-extract";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { pluginMediaData } from "@/services/plugins/plugin-data.service";
-import { createDirectory, deleteTemporaryDirectory } from "@/utils/directory.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { deleteFile, fileExists } from "@/utils/file.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { clamp } from "@/utils/math.utils";
-import { createSemaphore, mapConcurrent } from "@/utils/promise.utils";
+import { createSemaphore, mapConcurrent } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createDirectory, deleteTemporaryDirectory } from "@/utils/filesystem/directory.utils";
+import { deleteFile, fileExists } from "@/utils/filesystem/file.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { clamp } from "@/utils/math/math.utils";
 import { hardenAnalyseArgs, processFailureDetail } from "./ffmpeg/analyse-args.hardener";
 import { assertFrameExtractionRequest, assertSpriteExtractionRequest, contentTypeFor } from "./ffmpeg/request-validation.guard";
 

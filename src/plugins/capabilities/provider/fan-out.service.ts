@@ -2,8 +2,8 @@ import type { MetadataProvider } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { metadataProviderSettingsService } from "@/plugins/capabilities/metadata-provider-settings.service";
 import type { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
-import { mapConcurrent, withTimeout } from "@/utils/promise.utils";
-import { isNotNullish } from "@/utils/type.utils";
+import { mapConcurrent, withTimeout } from "@/utils/async/promise.utils";
+import { isNotNullish } from "@/utils/types/type.utils";
 import { trimNameAndOverview } from "./match-ranking.utils";
 import { providerLog } from "./provider-lookup.utils";
 

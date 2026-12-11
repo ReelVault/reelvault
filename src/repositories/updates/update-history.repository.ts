@@ -4,7 +4,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { pruneBefore } from "@/integrations/drizzle-orm/query/table-access/prune.utils";
 import { findOffsetPage } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import type { UpdateHistoryComponents } from "@/integrations/drizzle-orm/schemas/updates/update-history.schema";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 export type UpdateHistoryAction = "install" | "rollback";
 export type UpdateHistoryTarget = "server" | "web";

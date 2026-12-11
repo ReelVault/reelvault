@@ -13,9 +13,9 @@ import {
 } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { applySorting, withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { selectByIdWithFields } from "@/integrations/drizzle-orm/query/primary-id.reader";
-import { unique } from "@/utils/array.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { isNotNullish } from "@/utils/type.utils";
+import { unique } from "@/utils/array/array.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isNotNullish } from "@/utils/types/type.utils";
 import { mapChunked } from "./chunking.utils";
 import { selectManyWithFields } from "./field-projection.utils";
 import { cachedCount, filterSignature } from "./row-count.cache";

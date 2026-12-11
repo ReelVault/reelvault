@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
-import { isNullish } from "@/utils/type.utils";
+import { isNullish } from "@/utils/types/type.utils";
 import type { ImageProcessingData } from "@/workers/definitions/images/image-processing.worker";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { selectEpisodes, selectMetadata, selectMovies, selectSeasons } from "../../../../../tests/helpers/rows.fixture";

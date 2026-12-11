@@ -11,8 +11,8 @@ import { updateHistoryRepository } from "@/repositories/updates/update-history.r
 import { databaseBackupService } from "@/services/admin/database-backup.service";
 import { databaseMaintenanceService } from "@/services/admin/database-maintenance.service";
 import type { PublishProgressInput } from "@/services/admin/maintenance-progress.publisher";
-import { removeTreeSync } from "@/utils/directory.utils";
-import { detach } from "@/utils/promise.utils";
+import { detach } from "@/utils/async/promise.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { insertUsers } from "../../../tests/helpers/rows.fixture";

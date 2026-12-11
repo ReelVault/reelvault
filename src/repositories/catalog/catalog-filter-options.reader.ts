@@ -6,7 +6,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { metadataReleaseYear } from "@/repositories/catalog/metadata/release-year.utils";
 import { resolutionBucketExpression } from "@/repositories/media/media-files/filters.utils";
-import { createLoopYielder } from "@/utils/event-loop.utils";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
 
 type FilterValues = Omit<CatalogFilterOptions, "updatedAt">;
 

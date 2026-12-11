@@ -16,12 +16,12 @@ import { buildLibraryScanDedupeKey } from "@/services/libraries/scans/scan-dedup
 import { mediaFileRefreshService } from "@/services/media/media-files/refresh-media-file.operation";
 import { libraryChangeNotificationService } from "@/services/notifications/library-change-notification.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { KeyedMutex } from "@/utils/concurrency.utils";
-import { assertFound, toDomainError } from "@/utils/domain.errors";
-import { mapLibraryType } from "@/utils/media-metadata.utils";
-import { detachCatching } from "@/utils/promise.utils";
-import type { ApplicationContext } from "@/utils/task-context.types";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { KeyedMutex } from "@/utils/async/concurrency.utils";
+import { detachCatching } from "@/utils/async/promise.utils";
+import { assertFound, toDomainError } from "@/utils/errors/domain.errors";
+import { mapLibraryType } from "@/utils/media/media-metadata.utils";
+import type { ApplicationContext } from "@/utils/safe-execute/task-context.types";
 import { enqueueManyMediaFileIngest, enqueueMediaFileIngest } from "@/workers/definitions/media/media-file-ingest.worker";
 import { enqueueMediaFileRefreshBatch } from "@/workers/definitions/media/media-file-refresh-batch.service";
 import { enqueueSubtitlePreExtraction } from "@/workers/definitions/system/subtitle-preextract.worker";

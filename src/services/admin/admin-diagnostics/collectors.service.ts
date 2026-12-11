@@ -8,7 +8,7 @@ import { readLogTailLines } from "@/services/admin/admin-logs/tail.utils";
 import { adminLogsService } from "@/services/admin/admin-logs.service";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { storageHealthService } from "@/system/storage-health.service";
-import { throwIfAborted } from "@/utils/cancellation.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { DIAGNOSTICS_ERROR_ENTRIES } from "./diagnostics.constants";
 import type { DiagnosticsInput } from "./diagnostics.types";
 

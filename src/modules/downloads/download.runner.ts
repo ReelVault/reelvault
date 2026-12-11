@@ -14,12 +14,12 @@ import { profilesRepository } from "@/repositories/users/profiles/profiles.repos
 import { notificationsService } from "@/services/notifications/notifications.service";
 import { resolveDownloadsPolicy } from "@/services/policies/library-policy.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { GIB } from "@/utils/bytes.utils";
-import { createDirectory } from "@/utils/directory.utils";
-import { DomainError, errorMessage } from "@/utils/domain.errors";
-import { getFileStats } from "@/utils/file.utils";
-import { clamp } from "@/utils/math.utils";
-import { detachCatching } from "@/utils/promise.utils";
+import { detachCatching } from "@/utils/async/promise.utils";
+import { GIB } from "@/utils/bytes/bytes.utils";
+import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
+import { createDirectory } from "@/utils/filesystem/directory.utils";
+import { getFileStats } from "@/utils/filesystem/file.utils";
+import { clamp } from "@/utils/math/math.utils";
 import {
 	deleteDownloadFile,
 	deleteDownloadOutput,

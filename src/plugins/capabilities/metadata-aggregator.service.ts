@@ -1,7 +1,7 @@
 import type { ProviderMetadataResult, ProviderRating } from "@reelvault/sdk/plugin";
-import { DomainError } from "@/utils/domain.errors";
-import { isValidRating } from "@/utils/media-metadata.utils";
-import { isNonEmptyString, isNullish } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isValidRating } from "@/utils/media/media-metadata.utils";
+import { isNonEmptyString, isNullish } from "@/utils/types/type.utils";
 
 export interface ProviderContribution {
 	providerId: string;

@@ -11,7 +11,7 @@ import { importFinding } from "./import.service";
 
 // ffprobe, stats and the worker/sidecar side effects are the external boundaries;
 // findings, metadata, media files and audit rows are real test-database rows.
-mockModuleWithRealExports("@/utils/file.utils", {
+mockModuleWithRealExports("@/utils/filesystem/file.utils", {
 	getFileStats: () => Promise.resolve({ size: 12_345, mtimeMs: 1234.7 }),
 });
 

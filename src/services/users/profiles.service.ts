@@ -20,11 +20,11 @@ import { imageProcessingService } from "@/modules/images/image-processing.servic
 import { imageUploadService } from "@/modules/images/image-upload.service";
 import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { verifyProfilePin } from "@/utils/crypto.utils";
-import { assertFound, assertUserId, DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { isProfileUnlocked, profilePinFingerprint, signProfileUnlock } from "@/utils/profile-unlock.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { verifyProfilePin } from "@/utils/crypto/crypto.utils";
+import { assertFound, assertUserId, DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { isProfileUnlocked, profilePinFingerprint, signProfileUnlock } from "@/utils/profiles/profile-unlock.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { runBeforeProfileCreate } from "./profile.hooks";
 import { clearWrongPins, pinAttemptStatus, recordWrongPin } from "./profile-pin-attempts.limiter";
 import {

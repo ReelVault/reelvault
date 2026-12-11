@@ -9,10 +9,10 @@ import {
 } from "@/modules/metadata-sidecars/files/artwork.constants";
 import { writeSidecarFileIfChanged } from "@/modules/metadata-sidecars/sidecar-storage.utils";
 import { imageRepository } from "@/repositories/images/images.repository";
-import { errorMessage } from "@/utils/domain.errors";
-import { fileStatSignature, fileVersionSignature, getFileStats } from "@/utils/file.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { errorMessage } from "@/utils/errors/domain.errors";
+import { fileStatSignature, fileVersionSignature, getFileStats } from "@/utils/filesystem/file.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { assertEpisodeBaseName, seasonFileName } from "./sidecar-path.policy";
 
 const JPEG_QUALITY: ImageQuality = 85;

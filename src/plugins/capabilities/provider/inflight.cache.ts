@@ -8,9 +8,9 @@ import type {
 	ProviderPersonDetails,
 	ProviderSeasonDetails,
 } from "@/plugins/capabilities/provider.service";
-import { MIB } from "@/utils/bytes.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { estimateJsonHeapBytes } from "@/utils/memory-cache/heap-weight.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { estimateJsonHeapBytes } from "@/utils/cache/memory-cache/heap-weight.utils";
 
 const PROVIDER_CACHE_COUNT = 7;
 

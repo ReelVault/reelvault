@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { getCachedResponseBody, invalidateResponseBodies, responseCacheKey, setCachedResponseBody } from "@/utils/response-body.cache";
+import {
+	getCachedResponseBody,
+	invalidateResponseBodies,
+	responseCacheKey,
+	setCachedResponseBody,
+} from "@/utils/cache/response-body.cache";
 import { insertCollections, insertPeople, selectCollections, selectPeople } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { collectionsService } from "./collections.service";

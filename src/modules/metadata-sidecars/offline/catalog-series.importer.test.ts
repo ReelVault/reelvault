@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { removeTree } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 import { CatalogSchemaBuilder } from "./catalog-schema.builder";
 import { CatalogSeriesImporter } from "./catalog-series.importer";
 import { CatalogTreeWalker } from "./catalog-tree.walker";

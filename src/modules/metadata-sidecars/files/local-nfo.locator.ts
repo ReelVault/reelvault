@@ -13,9 +13,9 @@ import {
 } from "@/modules/metadata-sidecars/saver/sidecar-path.policy";
 import { readSeasonFolderNumber } from "@/modules/recognition/utils/recognition.utils";
 import { resolveNfoCaseInsensitive, resolveNfoLookupDepth } from "@/services/policies/library-policy.service";
-import { fileExists } from "@/utils/file.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { getFileNameWithoutExt } from "@/utils/path.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { fileExists } from "@/utils/filesystem/file.utils";
+import { getFileNameWithoutExt } from "@/utils/filesystem/path.utils";
 
 export interface LocalNfoChain {
 	readonly movieDocument?: string | undefined;

@@ -7,7 +7,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { scanBlockedPathsRepository } from "@/repositories/libraries/scan-blocked-paths.repository";
 import type { ScanCheckpoint } from "@/repositories/libraries/scan-state.repository";
 import type { ScanProgress } from "@/repositories/workers/worker-operation/scan-progress.types";
-import type { LocalLibraryWithRelations } from "@/utils/library.types";
+import type { LocalLibraryWithRelations } from "@/utils/media/library.types";
 import { setWorkerRuntime } from "@/workers/core/worker.runtime";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../../tests/helpers/worker-runtime.helper";

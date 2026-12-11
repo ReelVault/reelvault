@@ -3,7 +3,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { sessions } from "@/integrations/drizzle-orm/schemas/auth/auth.schema";
 import { pushDevices } from "@/integrations/drizzle-orm/schemas/notifications/push-devices.schema";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 export type PushDeviceRow = typeof pushDevices.$inferSelect;
 export type PushDeviceInsert = typeof pushDevices.$inferInsert;

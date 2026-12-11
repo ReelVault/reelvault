@@ -1,5 +1,5 @@
 import { ElysiaCustomStatusResponse } from "elysia";
-import { getResponseStatus } from "@/utils/http.utils";
+import { getResponseStatus } from "@/utils/http/http.utils";
 
 /** A body-less 304 answering a conditional GET; the headers repeat the validators the client already holds. */
 export function notModifiedResponse(headers: HeadersInit): Response {

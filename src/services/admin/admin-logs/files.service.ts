@@ -8,10 +8,10 @@ import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import { resolveConfinedPath } from "@/services/admin/admin-files.utils";
 import { walkLogFiles } from "@/services/admin/admin-logs/log-walker.utils";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
-import { DomainError, isMissingFile } from "@/utils/domain.errors";
-import { isRegularFile, statWithTimeout } from "@/utils/file.utils";
-import { normalizePath, resolveConfinedRealPath } from "@/utils/path.utils";
-import { normalizeLower } from "@/utils/type.utils";
+import { DomainError, isMissingFile } from "@/utils/errors/domain.errors";
+import { isRegularFile, statWithTimeout } from "@/utils/filesystem/file.utils";
+import { normalizePath, resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
+import { normalizeLower } from "@/utils/types/type.utils";
 import { adminLogsLog } from "./admin-logs.logger";
 
 /** Ordered log-type markers — the first match wins, so "transcode" must be

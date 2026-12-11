@@ -2,8 +2,8 @@ import { hash as bunHash } from "bun";
 import { Elysia, ElysiaCustomStatusResponse } from "elysia";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
-import { normalizeAcceptEncoding } from "@/utils/compression.utils";
-import { requestIdentityKey } from "@/utils/http.utils";
+import { normalizeAcceptEncoding } from "@/utils/http/compression.utils";
+import { requestIdentityKey } from "@/utils/http/http.utils";
 import { responseStatus } from "./request-logger.middleware";
 import { serializedBodyCache } from "./serialized-body.cache";
 

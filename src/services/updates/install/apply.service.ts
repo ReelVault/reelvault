@@ -5,11 +5,11 @@ import { SERVER_VERSION } from "@/config/version.constants";
 import { extractArchiveInWorker } from "@/plugins/catalog/plugin-package/plugin-package-extract.runner";
 import { PENDING_DIR, readInstalledWebVersion, STAGING_DIR } from "@/services/updates/update-environment.utils";
 import { swapIntoPlace, swapWebDirectory } from "@/services/updates/update-swap.utils";
-import { GIB } from "@/utils/bytes.utils";
-import { removeTree } from "@/utils/directory.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { safeParseJson } from "@/utils/json.utils";
-import { isRecord } from "@/utils/type.utils";
+import { GIB } from "@/utils/bytes/bytes.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { removeTree } from "@/utils/filesystem/directory.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
+import { isRecord } from "@/utils/types/type.utils";
 import type { UpdateInstallState } from "./shared.types";
 import { assertNotCancelled, publishJobProgress, setJob } from "./shared.utils";
 

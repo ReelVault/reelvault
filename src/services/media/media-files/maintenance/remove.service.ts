@@ -7,7 +7,7 @@ import { mediaFilesLog } from "@/services/media/media-files/media-files.logger";
 import { getById } from "@/services/media/media-files/queries.reader";
 import { assertNoActiveStreamsForMediaFileIds } from "@/services/playback/active-streams.guard";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
 /**
  * Removes the listed media file records one after another; each id reports its own outcome. Files a stream is playing are

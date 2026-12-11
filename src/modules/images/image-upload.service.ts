@@ -3,12 +3,12 @@ import { serverConfig } from "@/config/server/server.config";
 import { optimizeImageWithInfo } from "@/integrations/sharp/sharp.actions";
 import { detectImageFormat } from "@/modules/images/image-format.utils";
 import { createImageTemporaryPath } from "@/modules/images/image-temp-path.utils";
-import { MIB } from "@/utils/bytes.utils";
-import { createDirectory } from "@/utils/directory.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { writeFileAtomic } from "@/utils/file.utils";
-import type { CatalogImageType } from "@/utils/image-storage.utils";
-import { createLogger } from "@/utils/logger.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createDirectory } from "@/utils/filesystem/directory.utils";
+import { writeFileAtomic } from "@/utils/filesystem/file.utils";
+import type { CatalogImageType } from "@/utils/images/image-storage.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { type OptimizedImageFields, toOptimizedImageFields } from "./optimized-image.utils";
 
 type ImageUploadTarget =

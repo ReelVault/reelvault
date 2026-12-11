@@ -4,11 +4,11 @@ import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.par
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { videoParser } from "@/modules/scanner/probe/video-parser.service";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { assertFound, errorCodeOf } from "@/utils/domain.errors";
-import { getFileStats } from "@/utils/file.utils";
-import { createSemaphore } from "@/utils/promise.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { createSemaphore } from "@/utils/async/promise.utils";
+import { assertFound, errorCodeOf } from "@/utils/errors/domain.errors";
+import { getFileStats } from "@/utils/filesystem/file.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { mediaFilesLog } from "./media-files.logger";
 
 // Concurrency guard for on-demand ffmpeg/ffprobe integrity scans triggered from the API.

@@ -11,10 +11,10 @@ import {
 	subtitleVttPathFor,
 } from "@/modules/subtitles/subtitle-storage.utils";
 import { resolveSubtitleStorageMode } from "@/services/subtitles/subtitle-storage.service";
-import { createDirectory } from "@/utils/directory.utils";
-import { fileExists, getFileStats, writeFileIfChanged } from "@/utils/file.utils";
-import { isSubpath, normalizePath, resolveConfinedRealPath } from "@/utils/path.utils";
-import { suppressWatcherPath } from "@/utils/watcher-write-suppression.utils";
+import { createDirectory } from "@/utils/filesystem/directory.utils";
+import { fileExists, getFileStats, writeFileIfChanged } from "@/utils/filesystem/file.utils";
+import { isSubpath, normalizePath, resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
+import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
 
 interface AdoptionParams {
 	readonly mediaFilePath: string;

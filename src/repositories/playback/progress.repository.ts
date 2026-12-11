@@ -6,7 +6,7 @@ import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-q
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { mediaFiles } from "@/repositories/media/media-files/shared.utils";
-import { isNullish } from "@/utils/type.utils";
+import { isNullish } from "@/utils/types/type.utils";
 
 const playbackProgress = defineTableAccess("playbackProgress", { primaryKeyColumn: "id" });
 

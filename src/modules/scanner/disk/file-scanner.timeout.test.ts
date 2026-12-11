@@ -7,7 +7,7 @@ import { FileScannerService } from "./file.scanner";
 useTestDatabase();
 
 // The per-path timeout is the only thing that can end a scan whose filesystem call never settles.
-mockModuleWithRealExports("@/utils/directory.utils", {
+mockModuleWithRealExports("@/utils/filesystem/directory.utils", {
 	scanFilesWithStats: () =>
 		new Promise<never>(() => {
 			// Never settles: the per-path timeout is the only thing that can end the scan.

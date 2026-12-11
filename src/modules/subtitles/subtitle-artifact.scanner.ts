@@ -1,7 +1,7 @@
 import { join, resolve } from "node:path";
-import { directoryExists, type ScannedFileEntry, scanFilesWithStats } from "@/utils/directory.utils";
-import { fileExists } from "@/utils/file.utils";
-import { isSubpath } from "@/utils/path.utils";
+import { directoryExists, type ScannedFileEntry, scanFilesWithStats } from "@/utils/filesystem/directory.utils";
+import { fileExists } from "@/utils/filesystem/file.utils";
+import { isSubpath } from "@/utils/filesystem/path.utils";
 import { SUBTITLE_GLOBAL_DIR, SUBTITLE_SIDECAR_DIR, subtitleVttLocations } from "./subtitle-storage.utils";
 
 interface SubtitleVttScanRoot {

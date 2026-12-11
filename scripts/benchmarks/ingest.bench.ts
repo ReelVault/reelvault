@@ -1,4 +1,4 @@
-import { removeTree } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 /**
  * Ingest pipeline benchmark.
  *

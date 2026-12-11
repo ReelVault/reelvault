@@ -1,7 +1,7 @@
 import { lstat } from "node:fs/promises";
 import { resolve } from "node:path";
-import { getFileStats } from "@/utils/file.utils";
-import { normalizePath } from "@/utils/path.utils";
+import { getFileStats } from "@/utils/filesystem/file.utils";
+import { normalizePath } from "@/utils/filesystem/path.utils";
 
 /** Items a scan loop handles between `sleep(0)` yields, so a large library walk cannot hold the event loop. */
 export const SCAN_YIELD_INTERVAL = 5_000;

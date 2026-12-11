@@ -26,7 +26,7 @@
 
 import { readdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { isRecord } from "@/utils/type.utils";
+import { isRecord } from "@/utils/types/type.utils";
 import { collectTypeScriptFiles, collectTypeScriptFilesSync } from "./source-files.script";
 
 /** The directories the guards apply to. */

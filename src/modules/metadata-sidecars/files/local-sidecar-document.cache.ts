@@ -1,6 +1,6 @@
 import type { CanonicalSidecarDocument } from "@/modules/metadata-sidecars/sidecar.types";
-import { fileVersionSignature } from "@/utils/file.utils";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { fileVersionSignature } from "@/utils/filesystem/file.utils";
 
 const DOCUMENT_CACHE_TTL_MS = 60_000;
 const DOCUMENT_CACHE_MAX_SIZE = 1_024;

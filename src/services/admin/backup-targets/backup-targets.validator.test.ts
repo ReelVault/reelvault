@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { SystemSettingsCreator } from "@/config/system-settings.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { checkProperty, custom } from "../../../../tests/helpers/property.helper";
 import {
 	BACKUP_TARGETS_SETTING_KEY,

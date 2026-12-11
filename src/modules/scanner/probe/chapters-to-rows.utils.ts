@@ -1,6 +1,6 @@
 import type { FFProbeChapter } from "@/integrations/ffprobe/ffprobe.types";
-import { parseColonSeparatedSeconds } from "@/utils/time.utils";
-import { isFiniteNumber } from "@/utils/type.utils";
+import { parseColonSeparatedSeconds } from "@/utils/time/time.utils";
+import { isFiniteNumber } from "@/utils/types/type.utils";
 
 /** A file never stores more chapters than this, however many the container advertises. */
 export const MAX_MEDIA_CHAPTERS = 500;

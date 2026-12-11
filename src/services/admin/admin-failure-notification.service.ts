@@ -1,9 +1,9 @@
 import { systemSettingsStore } from "@/config/system-settings.store";
 import type { WorkerFailureDetails } from "@/repositories/workers/worker-jobs/shared.types";
 import { notificationsService } from "@/services/notifications/notifications.service";
-import { createLogger } from "@/utils/logger.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { detachCatching } from "@/utils/promise.utils";
+import { detachCatching } from "@/utils/async/promise.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 /**
  * Failures an administrator must not miss:

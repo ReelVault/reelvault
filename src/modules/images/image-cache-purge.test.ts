@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { imageMaintenanceService } from "@/modules/images/image-maintenance.service";
 import { clearImageVariantCache, getCachedImageVariant, rememberImageVariant } from "@/modules/images/image-variant.cache";
-import { createDirectory, removeTree } from "@/utils/directory.utils";
+import { createDirectory, removeTree } from "@/utils/filesystem/directory.utils";
 
 let testImagesDir: string;
 let originalImagesPath: string;

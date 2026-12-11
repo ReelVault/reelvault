@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
-import { createHash } from "@/utils/crypto.utils";
+import { createHash } from "@/utils/crypto/crypto.utils";
 
 /** Directory holding the optimized copies, under the images root. */
 export function getOptimizedImageCacheDir(): string {

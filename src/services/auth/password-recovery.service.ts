@@ -3,9 +3,9 @@ import { credentialsRepository } from "@/repositories/auth/credentials.repositor
 import { usersRepository } from "@/repositories/users/users.repository";
 import { apiKeysService } from "@/services/admin/api-keys.service";
 import { revokeUserSessions } from "@/services/auth/session-revocation.service";
-import { assertFound, DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { assertFound, DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
 const MIN_PASSWORD_LENGTH = 8;
 const MAX_PASSWORD_LENGTH = 128;

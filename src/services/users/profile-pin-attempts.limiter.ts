@@ -1,5 +1,5 @@
 import { MINUTE } from "@/config/server/server.constants";
-import { InMemoryRateLimiter } from "@/utils/in-memory.limiter";
+import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
 
 /** Wrong PINs allowed per user and profile in one window. Same budget as the profile switch route, so the warning is never stricter. */
 export const PIN_ATTEMPT_LIMIT = 10;

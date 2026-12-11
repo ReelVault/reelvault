@@ -4,8 +4,8 @@ import { adminLog } from "@/services/admin/admin.logger";
 import { recordUpdateAudit } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { pluginAdminService } from "@/services/plugins/plugin-admin.service";
-import { DomainError, errorMessage } from "@/utils/domain.errors";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
 type PluginAction = "enable" | "disable" | "reload";
 

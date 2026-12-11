@@ -23,14 +23,14 @@ import { firstRunSetupService } from "@/services/auth/setup/first-run-setup.serv
 import { runBeforeProfileCreate } from "@/services/users/profile.hooks";
 import { type ResolvedProfilePolicy, resolvePolicyById, toEffectiveProfilePolicy } from "@/services/users/profile-policy.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { getStampedClientIp, toRateLimitKey } from "@/utils/client-ip.utils";
-import { rewriteCookieDomain } from "@/utils/cookie-domain.utils";
-import { assertFound, assertPresent, assertUserId, DomainError } from "@/utils/domain.errors";
-import { InMemoryRateLimiter } from "@/utils/in-memory.limiter";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
-import { serializeDate } from "@/utils/time.utils";
-import { normalizeLower } from "@/utils/type.utils";
+import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
+import { assertFound, assertPresent, assertUserId, DomainError } from "@/utils/errors/domain.errors";
+import { getStampedClientIp, toRateLimitKey } from "@/utils/http/client-ip.utils";
+import { rewriteCookieDomain } from "@/utils/http/cookie-domain.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { serializeDate } from "@/utils/time/time.utils";
+import { normalizeLower } from "@/utils/types/type.utils";
 
 const LOGIN_ACCOUNT_WINDOW_MS = 5 * 60_000;
 /** Attempts from every address against one account in the window. Far above the per-address threshold, so one address

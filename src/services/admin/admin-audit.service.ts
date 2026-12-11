@@ -16,14 +16,14 @@ import {
 	type AdminAuditRepository,
 	adminAuditRepository,
 } from "@/repositories/admin/admin-audit.repository";
-import { getStampedClientIp } from "@/utils/client-ip.utils";
-import { buildCsvExport, toCsvLine } from "@/utils/csv.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { safeParseJson } from "@/utils/json.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { detachCatching } from "@/utils/promise.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
-import { assertDateRange, formatDateOnly } from "@/utils/time.utils";
+import { detachCatching } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { getStampedClientIp } from "@/utils/http/client-ip.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { buildCsvExport, toCsvLine } from "@/utils/text/csv.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
+import { assertDateRange, formatDateOnly } from "@/utils/time/time.utils";
 import type { AdminAuditContext, AdminAuditRecord } from "./audit-context.types";
 
 /** Largest audit export; a wider one is refused, so an export never silently drops entries. */

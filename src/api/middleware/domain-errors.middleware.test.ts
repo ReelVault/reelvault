@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import Elysia, { t } from "elysia";
 import { requestLoggerMiddleware } from "@/api/middleware/request-logger.middleware";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { domainErrorsMiddleware } from "./domain-errors.middleware";
 
 test("domain error middleware maps categories to HTTP responses without user-facing text", async () => {

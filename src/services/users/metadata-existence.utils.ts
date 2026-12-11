@@ -1,5 +1,5 @@
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
-import { assertExists } from "@/utils/domain.errors";
+import { assertExists } from "@/utils/errors/domain.errors";
 
 /**
  * Every id must be a catalog title: a stale id is a 404 here, not an FK violation

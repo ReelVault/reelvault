@@ -9,8 +9,8 @@ import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.u
 import { toMetadataValues } from "@/integrations/drizzle-orm/utils/metadata-values.mapper";
 import { createLocalMetadataStableKey, createProviderStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
 import { providersRepository } from "@/repositories/catalog/providers.repository";
-import { hasEntry } from "@/utils/array.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { hasEntry } from "@/utils/array/array.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { applyMetadataStatsChange, applyMissingTranslationDelta, readMetadataStatsRow } from "./metadata-stats.repository";
 import { findById, getLockedFields } from "./queries.reader";
 import { changedRefreshColumns, type MetadataRefreshValues } from "./refresh-values.utils";

@@ -3,13 +3,13 @@ import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { HOUR } from "@/config/server/server.constants";
-import { MIB } from "@/utils/bytes.utils";
-import { createDirectory } from "@/utils/directory.utils";
-import { writeFileAtomic } from "@/utils/file.utils";
-import { safeParseJson } from "@/utils/json.utils";
-import { createLogger } from "@/utils/logger.utils";
-import type { RecommendationFeatureStats } from "@/utils/recommendation-feature.utils";
-import { isRecord } from "@/utils/type.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { createDirectory } from "@/utils/filesystem/directory.utils";
+import { writeFileAtomic } from "@/utils/filesystem/file.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import type { RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 const FILE_NAME = "recommendation-census.v1.json";
 const DIRTY_FILE_NAME = `${FILE_NAME}.dirty`;

@@ -1,6 +1,6 @@
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { detach } from "@/utils/promise.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { detach } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { killFfmpegProcessGracefully } from "./ffmpeg.process";
 import type { FfmpegProcessPurpose } from "./ffmpeg.process-tracker";
 import { runTracked } from "./ffmpeg.spawn.utils";

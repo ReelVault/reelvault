@@ -12,6 +12,10 @@ import {
 	resetCatalogMediaStatsCache,
 } from "@/repositories/media/media-stats.repository";
 import { eventLoopBlockerService } from "@/system/event-loop-blocker.service";
+import { detach, detachCatching, withTimeout } from "@/utils/async/promise.utils";
+import { secureCookiesWarningNeeded } from "@/utils/http/cookie-scheme.utils";
+import { isUsableOriginEntry } from "@/utils/http/origin-trust.utils";
+import { flushLogs, logger, setLogLevel } from "@/utils/logging/logger.utils";
 import { createHttpApp } from "./api/http-app.factory";
 import { env } from "./config/env.config";
 import { serverConfig } from "./config/server/server.config";
@@ -57,10 +61,6 @@ import { ensureDatabaseDirectory, prepareRuntimeDirectories } from "./system/ser
 import { serverRescueService } from "./system/server-rescue.service";
 import { Shutdown, type ShutdownStep, setActiveShutdown } from "./system/shutdown.service";
 import { systemdWatchdogService } from "./system/systemd-watchdog.service";
-import { secureCookiesWarningNeeded } from "./utils/cookie-scheme.utils";
-import { flushLogs, logger, setLogLevel } from "./utils/logger.utils";
-import { isUsableOriginEntry } from "./utils/origin-trust.utils";
-import { detach, detachCatching, withTimeout } from "./utils/promise.utils";
 import { loadBuiltInWorkers } from "./workers/built-in.loader";
 import { workerService } from "./workers/worker.service";
 

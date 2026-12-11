@@ -1,7 +1,7 @@
 import type { CpuProfile } from "@/config/system-settings.types";
 import { type BudgetedWorkerId, type CanonicalWorkerId, canonicalWorkerId } from "@/config/worker-ids.utils";
-import { MIB } from "@/utils/bytes.utils";
-import { clamp } from "@/utils/math.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { clamp } from "@/utils/math/math.utils";
 import { type CpuSettings, isReservedProfile } from "./settings.reader";
 
 export interface CpuResourceMetrics {

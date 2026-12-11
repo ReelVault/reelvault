@@ -33,15 +33,15 @@ import { resolveTrickplayStorageMode } from "@/services/trickplay/trickplay-stor
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { serverRescueService } from "@/system/server-rescue.service";
 import { type StorageFailureReason, storageHealthService } from "@/system/storage-health.service";
-import { chunk } from "@/utils/array.utils";
-import { MIB } from "@/utils/bytes.utils";
-import { delay, linkSignals, throwIfAborted } from "@/utils/cancellation.utils";
-import { createDirectory, deleteTemporaryDirectory } from "@/utils/directory.utils";
-import { DomainError, errorMessage } from "@/utils/domain.errors";
-import { deleteFile } from "@/utils/file.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { clamp } from "@/utils/math.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
+import { chunk } from "@/utils/array/array.utils";
+import { delay, linkSignals, throwIfAborted } from "@/utils/async/cancellation.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
+import { createDirectory, deleteTemporaryDirectory } from "@/utils/filesystem/directory.utils";
+import { deleteFile } from "@/utils/filesystem/file.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { clamp } from "@/utils/math/math.utils";
 
 const CONTENT_TYPE_WEBP = "image/webp";
 /** The media file fields the preview generator reads: identity, location and duration. */

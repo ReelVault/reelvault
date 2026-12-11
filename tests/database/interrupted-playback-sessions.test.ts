@@ -8,7 +8,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { recordInterruptedSession } from "@/modules/streaming/runtime/interrupted-session.recorder";
 import { interruptedPlaybackSessionRepository } from "@/repositories/playback/interrupted-playback-session.repository";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { seedTitle } from "../helpers/media.fixture";
 
 // Fixed, so the timestamps the rows store (second precision) can be written as literals.

@@ -1,6 +1,6 @@
 import type { SortQuery } from "@reelvault/sdk/common";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
-import { isRecord } from "@/utils/type.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 /** String literals a TypeBox schema declares, including unions nested in intersections. */
 function declaredLiterals(schema: unknown): string[] {

@@ -2,9 +2,9 @@ import type { Database } from "bun:sqlite";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.constants";
-import { trimAndFilter } from "@/utils/array.utils";
-import { fileExists, readFile } from "@/utils/file.utils";
-import { createLogger } from "@/utils/logger.utils";
+import { trimAndFilter } from "@/utils/array/array.utils";
+import { fileExists, readFile } from "@/utils/filesystem/file.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 interface ServiceDependencies {
 	migrationDirectory: () => string;

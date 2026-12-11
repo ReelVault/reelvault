@@ -1,5 +1,5 @@
 import type { ApiProblemError } from "@reelvault/sdk/common";
-import { ERROR_CODE_PATTERN } from "@/utils/domain.errors";
+import { ERROR_CODE_PATTERN } from "@/utils/errors/domain.errors";
 
 const PROBLEM_TYPE_BASE = "https://reelvault.org/problems";
 

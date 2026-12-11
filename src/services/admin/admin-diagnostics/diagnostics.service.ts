@@ -1,4 +1,4 @@
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { buildDiagnosticsBundle } from "./builder.service";
 import { collectDiagnosticsData } from "./collectors.service";
 import type { DiagnosticsBundle } from "./diagnostics.types";

@@ -12,11 +12,11 @@ import { findCardContentRatings, type RatedCardKey } from "@/repositories/catalo
 import { searchUniversal as readUniversalSearch } from "@/repositories/catalog/universal-search.reader";
 import { contentRatingPolicyForProfile, isRatingAllowed } from "@/services/users/content-rating.service";
 import { pluginOperationBus } from "@/system/extensions/plugin.operations";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { resolvePaginationInput } from "@/utils/pagination.utils";
-import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute.utils";
-import { isRecord } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { resolvePaginationInput } from "@/utils/http/pagination.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute/safe-execute.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 const searchLog: SafeExecuteContext = { serviceName: "UniversalSearchService", logger: createLogger("UniversalSearchService") };
 

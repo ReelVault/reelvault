@@ -1,6 +1,6 @@
 import { serverConfig } from "@/config/server/server.config";
 import { PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 export function assertStorageKey(key: string): void {
 	if (!PLUGIN_IDENTIFIER_PATTERN.test(key) || key.length > serverConfig.plugins.storage.maxKeyLength) {

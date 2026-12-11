@@ -1,6 +1,6 @@
 import { playlistService } from "@/modules/streaming/playlist/playlist.service";
 import { segmentService } from "@/modules/streaming/segments/segment.service";
-import { byteRangeResponse } from "@/utils/http-range.utils";
+import { byteRangeResponse } from "@/utils/http/http-range.utils";
 
 /**
  * Serves the HLS manifest of a live session. The owner route and the cast route share this, so both answer with the same headers.

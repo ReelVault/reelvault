@@ -4,10 +4,10 @@ import type { PluginInstaller } from "@/plugins/lifecycle/plugin.installer";
 import type { PluginLoader } from "@/plugins/lifecycle/plugin.loader";
 import type { PluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { createPluginStatus } from "@/plugins/lifecycle/plugin.status";
-import type { KeyedMutex } from "@/utils/concurrency.utils";
-import { DomainError } from "@/utils/domain.errors";
-import type { createLogger } from "@/utils/logger.utils";
-import { PromiseTimeoutError, withTimeout } from "@/utils/promise.utils";
+import type { KeyedMutex } from "@/utils/async/concurrency.utils";
+import { PromiseTimeoutError, withTimeout } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import type { createLogger } from "@/utils/logging/logger.utils";
 
 /** One lifecycle operation may legitimately install a package; it may not run forever. */
 const PLUGIN_LIFECYCLE_TIMEOUT_MS = 5 * 60_000;

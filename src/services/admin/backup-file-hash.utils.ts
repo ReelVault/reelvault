@@ -1,4 +1,4 @@
-import { createHash } from "@/utils/crypto.utils";
+import { createHash } from "@/utils/crypto/crypto.utils";
 
 /** Streams a backup through SHA-256, counting the bytes actually read. */
 export async function hashBackupFile(path: string): Promise<{ sha256: string; sizeBytes: number }> {

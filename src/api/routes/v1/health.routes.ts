@@ -3,7 +3,7 @@ import { Elysia, t } from "elysia";
 import { authMiddleware, isUnlockedAdminProfile } from "@/api/middleware/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
 import { healthService } from "@/services/server/health.service";
-import { coerceBoolean } from "@/utils/type.utils";
+import { coerceBoolean } from "@/utils/types/type.utils";
 
 /**
  * What a caller who is not an administrator sees: whether each subsystem is up,

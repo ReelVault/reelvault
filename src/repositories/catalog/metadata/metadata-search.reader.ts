@@ -4,11 +4,11 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { filterLike, filterStartsWith } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { metadataImageOn, posterImagesOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
-import { toMap } from "@/utils/array.utils";
-import { ftsMatchQuery } from "@/utils/media-match/fts-query.utils";
-import { fuzzyTitleDistancePrepared, prepareFuzzyQuery } from "@/utils/media-match/fuzzy.matcher";
-import { prepareSearchNeedle, titlePrefixPatterns, titleSearchRelevancePrepared } from "@/utils/media-match/search-relevance.utils";
-import { isNullish } from "@/utils/type.utils";
+import { toMap } from "@/utils/array/array.utils";
+import { ftsMatchQuery } from "@/utils/media/media-match/fts-query.utils";
+import { fuzzyTitleDistancePrepared, prepareFuzzyQuery } from "@/utils/media/media-match/fuzzy.matcher";
+import { prepareSearchNeedle, titlePrefixPatterns, titleSearchRelevancePrepared } from "@/utils/media/media-match/search-relevance.utils";
+import { isNullish } from "@/utils/types/type.utils";
 import { titleMatchFilter } from "./metadata-filters.utils";
 
 const WHITESPACE_RE = /\s+/;

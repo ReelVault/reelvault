@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { TranscodeConfig } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
-import { normalizePath } from "@/utils/path.utils";
+import { normalizePath } from "@/utils/filesystem/path.utils";
 
 /** Which streams a command takes from the source. */
 export interface StreamMapOptions {

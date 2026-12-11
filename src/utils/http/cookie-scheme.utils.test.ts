@@ -1,0 +1,233 @@
+import { describe, expect, test } from "bun:test";
+import { checkProperty, custom } from "../../../tests/helpers/property.helper";
+import { adaptRequestCookies, adaptSetCookie, resolveSecureRequest, secureCookiesWarningNeeded } from "./cookie-scheme.utils";
+
+const LAN_HTTP = "http://192.168.1.20:3030/v1/me";
+const PUBLIC_HTTPS = "https://rv.lan/v1/me";
+
+describe("resolveSecureRequest", () => {
+	test.each([
+		[
+			"APP_SECURE=true marks a plain HTTP request Secure",
+			{ appSecure: "true" as const, url: LAN_HTTP, forwardedProto: null, trustedProxyCount: 0 },
+			true,
+		],
+		[
+			"APP_SECURE=false never marks an HTTPS request Secure",
+			{ appSecure: "false" as const, url: PUBLIC_HTTPS, forwardedProto: null, trustedProxyCount: 0 },
+			false,
+		],
+		[
+			"an HTTPS request is Secure when APP_SECURE is unset",
+			{ appSecure: undefined, url: PUBLIC_HTTPS, forwardedProto: null, trustedProxyCount: 0 },
+			true,
+		],
+		[
+			"a plain HTTP request from a LAN address is not Secure",
+			{ appSecure: undefined, url: LAN_HTTP, forwardedProto: null, trustedProxyCount: 0 },
+			false,
+		],
+		[
+			"X-Forwarded-Proto https counts behind a trusted proxy",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "https", trustedProxyCount: 1 },
+			true,
+		],
+		[
+			"X-Forwarded-Proto is ignored when no proxy is trusted",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "https", trustedProxyCount: 0 },
+			false,
+		],
+		[
+			"the hop nearest the server decides the forwarded scheme",
+			{ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto: "https, http", trustedProxyCount: 1 },
+			false,
+		],
+		[
+			"a host-less origin-form URL is not Secure by itself",
+			{ appSecure: undefined, url: "/v1/health", forwardedProto: null, trustedProxyCount: 0 },
+			false,
+		],
+		[
+			"a host-less URL behind a trusted proxy takes the forwarded scheme",
+			{ appSecure: undefined, url: "/v1/health", forwardedProto: "https", trustedProxyCount: 1 },
+			true,
+		],
+		["an empty URL is not Secure", { appSecure: undefined, url: "", forwardedProto: null, trustedProxyCount: 0 }, false],
+	])("%s", (_name, input, expected) => {
+		expect(resolveSecureRequest(input)).toBe(expected);
+	});
+});
+
+describe("secureCookiesWarningNeeded", () => {
+	test.each([
+		[
+			"warns for an https public URL with no Secure configuration and no trusted proxy",
+			{ publicUrl: "https://rv.example.com", appSecure: undefined, trustedProxyCount: 0 },
+			true,
+		],
+		[
+			"warns for an https public URL when APP_SECURE is false",
+			{ publicUrl: "https://rv.example.com", appSecure: "false" as const, trustedProxyCount: 0 },
+			true,
+		],
+		[
+			"warns for an https public URL when APP_SECURE is false behind a trusted proxy",
+			{ publicUrl: "https://rv.example.com", appSecure: "false" as const, trustedProxyCount: 1 },
+			true,
+		],
+		[
+			"does not warn for an https public URL with APP_SECURE true",
+			{ publicUrl: "https://rv.example.com", appSecure: "true" as const, trustedProxyCount: 0 },
+			false,
+		],
+		[
+			"does not warn for an https public URL behind a trusted proxy",
+			{ publicUrl: "https://rv.example.com", appSecure: undefined, trustedProxyCount: 1 },
+			false,
+		],
+		["does not warn for a plain http public URL", { publicUrl: "http://rv.lan:3030", appSecure: undefined, trustedProxyCount: 0 }, false],
+		["does not warn without a public URL", { publicUrl: undefined, appSecure: undefined, trustedProxyCount: 0 }, false],
+		["does not warn for a malformed public URL", { publicUrl: "not a url", appSecure: undefined, trustedProxyCount: 0 }, false],
+	])("%s", (_name, input, expected) => {
+		expect(secureCookiesWarningNeeded(input)).toBe(expected);
+	});
+});
+
+describe("adaptRequestCookies", () => {
+	test("gives a plain HTTP request the session cookie under the plain name Better Auth's client stored", () => {
+		const header = "theme=dark; better-auth.session_token=tok-1; lang=en";
+
+		expect(adaptRequestCookies(header, { internalSecure: true, requestSecure: false })).toBe(
+			"theme=dark; __Secure-better-auth.session_token=tok-1; lang=en",
+		);
+	});
+
+	test("prefers the plain name over HTTP when a client replays both names", () => {
+		const header = "__Secure-better-auth.session_token=old; better-auth.session_token=new";
+
+		expect(adaptRequestCookies(header, { internalSecure: true, requestSecure: false })).toBe("__Secure-better-auth.session_token=new");
+	});
+
+	test("ignores a plain session cookie over HTTPS and reads the prefixed one", () => {
+		const header = "better-auth.session_token=injected; __Secure-better-auth.session_token=real";
+
+		expect(adaptRequestCookies(header, { internalSecure: false, requestSecure: true })).toBe("better-auth.session_token=real");
+	});
+
+	test("drops a plain-only session cookie over HTTPS", () => {
+		expect(adaptRequestCookies("better-auth.session_token=injected", { internalSecure: false, requestSecure: true })).toBe("");
+	});
+
+	test("renames every chunk of a split cookie", () => {
+		const header = "better-auth.session_data.0=a; better-auth.session_data.1=b";
+
+		expect(adaptRequestCookies(header, { internalSecure: true, requestSecure: false })).toBe(
+			"__Secure-better-auth.session_data.0=a; __Secure-better-auth.session_data.1=b",
+		);
+	});
+
+	test("leaves the header untouched when the scheme matches Better Auth's naming", () => {
+		const header = "__Secure-better-auth.session_token=tok-1; theme=dark";
+
+		expect(adaptRequestCookies(header, { internalSecure: true, requestSecure: true })).toBe(header);
+	});
+});
+
+describe("adaptSetCookie", () => {
+	test("sends a plain HTTP client the unprefixed session cookie without Secure", () => {
+		const setCookie = "__Secure-better-auth.session_token=tok-1; Max-Age=604800; Path=/; HttpOnly; SameSite=lax; Secure";
+
+		expect(adaptSetCookie(setCookie, { internalSecure: true, requestSecure: false })).toBe(
+			"better-auth.session_token=tok-1; Max-Age=604800; Path=/; HttpOnly; SameSite=lax",
+		);
+	});
+
+	test("sends an HTTPS client the prefixed session cookie with Secure", () => {
+		const setCookie = "better-auth.session_token=tok-1; Path=/; HttpOnly; SameSite=lax; Max-Age=604800";
+
+		expect(adaptSetCookie(setCookie, { internalSecure: false, requestSecure: true })).toBe(
+			"__Secure-better-auth.session_token=tok-1; Path=/; HttpOnly; SameSite=lax; Max-Age=604800; Secure",
+		);
+	});
+
+	test("removes Secure from an application cookie for a plain HTTP client and keeps its name", () => {
+		const setCookie = "current_profile_id=p-1; Path=/; SameSite=Lax; Max-Age=604800; Secure";
+
+		expect(adaptSetCookie(setCookie, { internalSecure: true, requestSecure: false })).toBe(
+			"current_profile_id=p-1; Path=/; SameSite=Lax; Max-Age=604800",
+		);
+	});
+
+	test("keeps the Domain attribute while changing the prefix and Secure", () => {
+		const setCookie = "__Secure-better-auth.session_token=tok-1; Domain=.rv.lan; Path=/; Secure";
+
+		expect(adaptSetCookie(setCookie, { internalSecure: true, requestSecure: false })).toBe(
+			"better-auth.session_token=tok-1; Domain=.rv.lan; Path=/",
+		);
+	});
+
+	test("expires the plain cookie for a plain HTTP client on sign-out", () => {
+		const setCookie = "__Secure-better-auth.session_token=; Max-Age=0; Path=/; HttpOnly; SameSite=lax; Secure";
+
+		expect(adaptSetCookie(setCookie, { internalSecure: true, requestSecure: false })).toBe(
+			"better-auth.session_token=; Max-Age=0; Path=/; HttpOnly; SameSite=lax",
+		);
+	});
+
+	test("leaves the cookie untouched when the scheme matches Better Auth's naming", () => {
+		const setCookie = "__Secure-better-auth.session_token=tok-1; Path=/; HttpOnly; Secure";
+
+		expect(adaptSetCookie(setCookie, { internalSecure: true, requestSecure: true })).toBe(setCookie);
+	});
+});
+
+describe("resolveSecureRequest properties", () => {
+	const HOP = ["https", "http", "HTTPS", " http ", "hTTpS", "", "wss"];
+
+	test("a forwarded scheme counts only from its last hop", () => {
+		checkProperty(
+			custom((random) => ({
+				hops: Array.from({ length: 1 + Math.floor(random() * 4) }, () => HOP[Math.floor(random() * HOP.length)] ?? "http"),
+			})),
+			({ hops }) => {
+				const last = hops.at(-1)?.trim().toLowerCase();
+
+				expect(
+					resolveSecureRequest({
+						appSecure: undefined,
+						url: "http://rv.lan/v1/me",
+						forwardedProto: hops.join(","),
+						trustedProxyCount: 1,
+					}),
+				).toBe(last === "https");
+			},
+		);
+	});
+
+	test("no forwarded scheme is trusted without a trusted proxy", () => {
+		checkProperty(
+			custom((random) =>
+				Array.from({ length: Math.floor(random() * 4) }, () => HOP[Math.floor(random() * HOP.length)] ?? "http").join(","),
+			),
+			(forwardedProto) => {
+				expect(resolveSecureRequest({ appSecure: undefined, url: "http://rv.lan/v1/me", forwardedProto, trustedProxyCount: 0 })).toBe(
+					false,
+				);
+			},
+		);
+	});
+
+	test("an explicit APP_SECURE wins over the URL and every forwarded hop", () => {
+		checkProperty(
+			custom((random) => ({
+				appSecure: random() < 0.5 ? ("true" as const) : ("false" as const),
+				url: random() < 0.5 ? "http://rv.lan/x" : "https://rv.lan/x",
+				forwardedProto: random() < 0.5 ? "https" : "http",
+				trustedProxyCount: Math.floor(random() * 3),
+			})),
+			(input) => {
+				expect(resolveSecureRequest(input)).toBe(input.appSecure === "true");
+			},
+		);
+	});
+});

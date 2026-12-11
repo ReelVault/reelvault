@@ -4,7 +4,7 @@ import { adminAuditService } from "@/services/admin/admin-audit.service";
 import { adminLogsService } from "@/services/admin/admin-logs.service";
 import { librariesService } from "@/services/libraries/libraries.service";
 import { buildUpdateStatus } from "@/services/updates/update-status.service";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { workerService } from "@/workers/worker.service";
 
 /**

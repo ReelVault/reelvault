@@ -4,9 +4,9 @@ import { streamingManager as streamingRuntimeService } from "@/modules/streaming
 import type { RequireSession } from "@/modules/streaming/streaming.types";
 import { clampSeekOffsetToDuration } from "@/modules/streaming/utils/playback-budgets.utils";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { assertFound, DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { isFiniteNumber } from "@/utils/type.utils";
+import { assertFound, DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { isFiniteNumber } from "@/utils/types/type.utils";
 import { runBeforeSeek } from "./seek.hooks";
 
 interface ServiceDependencies {

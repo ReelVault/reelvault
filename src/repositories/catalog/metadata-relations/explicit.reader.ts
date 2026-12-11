@@ -5,7 +5,7 @@ import { includesField } from "@/integrations/drizzle-orm/query/parsing/fields.p
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
 import { metadataImageOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
 import { loadNamedRelation } from "@/integrations/drizzle-orm/utils/named-relation.reader";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MemoryCache } from "@/utils/cache/memory.cache";
 import { castColumns, crewColumns, imageColumns, personColumns, ratingColumns, selectColumns } from "./columns.constants";
 import { idListSubquery } from "./json.reader";
 import { NAMED_RELATIONS, type NamedRelationName } from "./named-relations.constants";

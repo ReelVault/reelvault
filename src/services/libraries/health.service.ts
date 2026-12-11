@@ -4,9 +4,9 @@ import { librariesRepository } from "@/repositories/libraries/libraries.reposito
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { librariesLog } from "@/services/libraries/libraries.logger";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
-import { toMap } from "@/utils/array.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { toMap } from "@/utils/array/array.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { describePath } from "./shared.utils";
 
 /** Most libraries one health report covers; the admin libraries page lists libraries on one page anyway. */

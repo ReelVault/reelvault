@@ -6,8 +6,8 @@ import {
 	type UpdateHistoryStart,
 	updateHistoryRepository,
 } from "@/repositories/updates/update-history.repository";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
 type UpdateHistoryRow = Awaited<ReturnType<UpdateHistoryRepository["findPage"]>>["data"][number];
 

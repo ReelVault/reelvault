@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import type { TrickplayStorageMode } from "@/config/definitions/trickplay.definitions";
 import { serverConfig } from "@/config/server/server.config";
-import { DomainError } from "@/utils/domain.errors";
-import { isSubpath, normalizePath } from "@/utils/path.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isSubpath, normalizePath } from "@/utils/filesystem/path.utils";
 
 export const TRICKPLAY_SIDECAR_DIR = ".reelvault-trickplay";
 /** The shared name used before manifests were per video; sidecar folders holding several videos overwrote each other's. */

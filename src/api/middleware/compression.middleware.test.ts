@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
 import Elysia from "elysia";
-import { FAST_GZIP_MAX_BYTES } from "@/utils/compression.utils";
+import { FAST_GZIP_MAX_BYTES } from "@/utils/http/compression.utils";
 import { compressionMiddleware } from "./compression.middleware";
 
 test("compresses large JSON responses with brotli when it is accepted", async () => {

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { assertFFMpegAvailable } from "@/integrations/ffmpeg/ffmpeg.environment";
-import { MIB } from "@/utils/bytes.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
 import { budgetsFromMemory } from "../../../tests/helpers/budgets.helper";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { createFFProbeCache, FFProbeBuilder, ffprobeCacheBudgets, weighFFProbeResult } from "./ffprobe.builder";

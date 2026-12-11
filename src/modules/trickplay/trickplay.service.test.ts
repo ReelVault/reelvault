@@ -16,7 +16,7 @@ import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.serv
 import { trickplayAdminService } from "@/services/trickplay/trickplay-admin.service";
 import { resolveTrickplayStorageMode } from "@/services/trickplay/trickplay-storage.service";
 import { storageHealthService } from "@/system/storage-health.service";
-import { GIB } from "@/utils/bytes.utils";
+import { GIB } from "@/utils/bytes/bytes.utils";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";

@@ -1,5 +1,5 @@
 import { CooldownMap } from "@/modules/streaming/utils/cooldown.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 const DEFAULT_COOLDOWN_MS = 500;
 const DEFAULT_MAX_ENTRIES = 1_000;

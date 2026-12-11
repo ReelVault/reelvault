@@ -2,7 +2,7 @@ import { and, asc, count, countDistinct, eq, gt, inArray, isNotNull, notExists, 
 import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MemoryCache } from "@/utils/cache/memory.cache";
 
 /** One job-count row of a regeneration operation: a status, and the skip reason from its result when there is one. */
 export interface RegenerationOutcomeRow {

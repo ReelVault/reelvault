@@ -10,7 +10,7 @@ import type {
 	SidecarWritePolicy,
 	SidecarWriteResult,
 } from "@/modules/metadata-sidecars/sidecar.types";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { getSidecarPathPolicy } from "./sidecar-path.policy";
 
 export class RegistrySidecarMetadataWriter implements SidecarMetadataWriter {

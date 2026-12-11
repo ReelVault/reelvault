@@ -8,7 +8,7 @@ import { mediaChaptersRepository } from "@/repositories/media/media-chapters.rep
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { mediaMarkersRepository } from "@/repositories/media/media-markers.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { getFileStats as actualGetFileStats } from "@/utils/file.utils";
+import { getFileStats as actualGetFileStats } from "@/utils/filesystem/file.utils";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
@@ -18,7 +18,7 @@ import { refreshMediaFileTechnicalData } from "./media-file-technical-refresh.wo
 // The paths are fixtures, not real files: ffprobe and file stats leave the process.
 const realGetFileStats = actualGetFileStats;
 let statsImpl: (path: string) => Promise<unknown> = realGetFileStats;
-mockModuleWithRealExports("@/utils/file.utils", {
+mockModuleWithRealExports("@/utils/filesystem/file.utils", {
 	getFileStats: (path: string) => statsImpl(path),
 });
 

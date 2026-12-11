@@ -12,8 +12,8 @@ import {
 	type SystemdScope,
 } from "@/services/updates/update-environment.utils";
 import { isShutdownInProgress, requestApplicationRestart } from "@/system/shutdown.service";
-import { createLogger } from "@/utils/logger.utils";
-import { detach } from "@/utils/promise.utils";
+import { detach } from "@/utils/async/promise.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import type { RestartScheduler } from "./shared.types";
 
 const RESTART_FALLBACK_MS = 10_000;

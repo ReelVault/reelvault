@@ -5,11 +5,11 @@ import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { fileScannerService } from "@/modules/scanner/disk/file.scanner";
 import { scanFindingsRepository } from "@/repositories/libraries/scan-findings.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
-import { trimAndFilter, unique } from "@/utils/array.utils";
-import { createHash } from "@/utils/crypto.utils";
-import { withDomainError } from "@/utils/domain.errors";
-import { mapConcurrent } from "@/utils/promise.utils";
-import type { ApplicationContext } from "@/utils/task-context.types";
+import { trimAndFilter, unique } from "@/utils/array/array.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { createHash } from "@/utils/crypto/crypto.utils";
+import { withDomainError } from "@/utils/errors/domain.errors";
+import type { ApplicationContext } from "@/utils/safe-execute/task-context.types";
 import { defineWorkerEnqueue } from "@/workers/utils/worker-enqueue.utils";
 import { createWorkerDefinition, type WorkerEnqueueOptions } from "@/workers/worker.types";
 

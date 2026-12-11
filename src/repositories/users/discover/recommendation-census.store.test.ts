@@ -3,8 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from "
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HOUR } from "@/config/server/server.constants";
-import { MIB } from "@/utils/bytes.utils";
-import type { RecommendationFeatureStats } from "@/utils/recommendation-feature.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import type { RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
 import { RecommendationCensusStore } from "./recommendation-census.store";
 
 const FILE_NAME = "recommendation-census.v1.json";

@@ -1,8 +1,8 @@
 import type { AddWorkerItemOptions, AdminWorkerJobsQuery, WorkerDefinition } from "@reelvault/sdk/common";
 import type { ActiveWorkerItem, EnqueueWorkerItemInput, WorkerItem } from "@/repositories/workers/worker-jobs/shared.types";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { type TerminalPurgeRequest, terminalPurgeFilter } from "@/workers/utils/worker-purge.utils";
 import { getWorkerRuntime } from "./worker.runtime";
 import { anyAttachedToOperation, attachedToOperation, enqueueWithOperation } from "./worker-operation.service";

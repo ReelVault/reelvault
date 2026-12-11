@@ -1,7 +1,7 @@
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { DomainError } from "@/utils/domain.errors";
-import { mapConcurrent } from "@/utils/promise.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /** Rejects any package tree that contains a symbolic link at any depth. */
 export async function assertNoSymbolicLinks(directory: string, concurrency: number): Promise<void> {

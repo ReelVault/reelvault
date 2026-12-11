@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { pickBestMatch } from "@/utils/media-match/ranking.utils";
-import { scoreCandidate } from "@/utils/media-match/score.matcher";
+import { pickBestMatch } from "@/utils/media/media-match/ranking.utils";
+import { scoreCandidate } from "@/utils/media/media-match/score.matcher";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { type SearchCandidate, searchWithVariants } from "./query-variants.service";
 
@@ -138,7 +138,7 @@ describe("searchWithVariants", () => {
 
 describe("searchWithVariants score reuse", () => {
 	test("scores each unique candidate once across six variants and keeps the full re-score decision", async () => {
-		mockModuleWithRealExports("@/utils/media-match/score.matcher", {
+		mockModuleWithRealExports("@/utils/media/media-match/score.matcher", {
 			scoreCandidate: (...args: Parameters<typeof realScoreCandidate>) => {
 				scoreCalls++;
 

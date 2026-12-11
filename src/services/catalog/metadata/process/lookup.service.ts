@@ -5,9 +5,9 @@ import type { AggregatedProviderLink } from "@/plugins/capabilities/metadata-agg
 import { episodesRepository } from "@/repositories/catalog/episodes.repository";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import type { CreatedProviderMetadata } from "@/services/catalog/metadata/providers/metadata-create.utils";
-import { exceedsYearTolerance } from "@/utils/media-match/normalize.utils";
-import { normalizeForMatching } from "@/utils/release-tags.constants";
-import type { TaskSchedulingOptions } from "@/utils/task-context.types";
+import { exceedsYearTolerance } from "@/utils/media/media-match/normalize.utils";
+import { normalizeForMatching } from "@/utils/release/release-tags.constants";
+import type { TaskSchedulingOptions } from "@/utils/safe-execute/task-context.types";
 import { ensureBaseMetadata } from "./base.service";
 import { processTVShowMetadata } from "./entries.service";
 import type { MetadataProcessResult, MetadataProcessState } from "./shared.types";

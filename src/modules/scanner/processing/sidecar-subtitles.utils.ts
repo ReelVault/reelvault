@@ -1,8 +1,8 @@
 import { dirname, join } from "node:path";
 import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
-import { type DirectoryEntry, listDirectoryEntriesCached } from "@/utils/directory.utils";
-import { LANGUAGE_TAG_PATTERN } from "@/utils/language.utils";
-import { getExtension, getFileNameWithoutExt } from "@/utils/path.utils";
+import { type DirectoryEntry, listDirectoryEntriesCached } from "@/utils/filesystem/directory.utils";
+import { getExtension, getFileNameWithoutExt } from "@/utils/filesystem/path.utils";
+import { LANGUAGE_TAG_PATTERN } from "@/utils/text/language.utils";
 
 export const SIDECAR_SUBTITLE_EXTENSIONS = new Set(["srt", "ass", "ssa"]);
 

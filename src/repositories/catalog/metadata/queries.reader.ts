@@ -34,8 +34,8 @@ import { findFirstProviderLinkFor } from "@/integrations/drizzle-orm/utils/provi
 import { loadRelations, withRelations } from "@/repositories/catalog/metadata-relations/metadata-relations.repository";
 import { loadMergedDetailRow } from "@/repositories/catalog/metadata-relations/relations.loader";
 import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read.utils";
-import { toMap } from "@/utils/array.utils";
-import { assertPaginationMode } from "@/utils/pagination.utils";
+import { toMap } from "@/utils/array/array.utils";
+import { assertPaginationMode } from "@/utils/http/pagination.utils";
 import { groupOrderBy, type MetadataGroupBy, readOptionalGroups } from "./grouping.reader";
 import { cursorFromRowFor, cursorRequiredFields, keysetPageResponse, type MetadataPage, resolvePageMode } from "./keyset-page.utils";
 import {

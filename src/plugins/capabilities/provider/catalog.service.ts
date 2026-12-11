@@ -7,9 +7,9 @@ import type {
 } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
-import { errorMessage } from "@/utils/domain.errors";
-import { CATALOG_IMAGE_TYPES } from "@/utils/image-storage.utils";
-import { withTimeout } from "@/utils/promise.utils";
+import { withTimeout } from "@/utils/async/promise.utils";
+import { errorMessage } from "@/utils/errors/domain.errors";
+import { CATALOG_IMAGE_TYPES } from "@/utils/images/image-storage.utils";
 import { fetchFromEveryProvider } from "./fan-out.service";
 import { providerCaches } from "./inflight.cache";
 import { discoveryCacheKey } from "./match-ranking.utils";

@@ -1,8 +1,8 @@
 import { MINUTE } from "@/config/server/server.constants";
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
-import { MIB } from "@/utils/bytes.utils";
-import { fileVersionSignature } from "@/utils/file.utils";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { fileVersionSignature } from "@/utils/filesystem/file.utils";
 import { ffProbeService } from "./ffprobe.service";
 import type { FFProbePacket } from "./ffprobe.types";
 

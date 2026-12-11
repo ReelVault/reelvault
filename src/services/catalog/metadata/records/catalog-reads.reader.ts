@@ -24,11 +24,11 @@ import { searchGlobal as searchGlobalIndex } from "@/repositories/catalog/metada
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { contentRatingPolicyForProfile, filterTitlesForProfile } from "@/services/users/content-rating.service";
 import { allowedMetadataIdsForProfile } from "@/services/users/profile-rating.service";
-import { assertFound, DomainError } from "@/utils/domain.errors";
-import { clamp } from "@/utils/math.utils";
-import { assertPaginationMode } from "@/utils/pagination.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
-import { coerceBoolean } from "@/utils/type.utils";
+import { assertFound, DomainError } from "@/utils/errors/domain.errors";
+import { assertPaginationMode } from "@/utils/http/pagination.utils";
+import { clamp } from "@/utils/math/math.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { coerceBoolean } from "@/utils/types/type.utils";
 import { defaultFacetCache, defaultFacetCacheKey } from "./facets.cache";
 
 const PROFILE_SCOPED_FILTERS = ["watchedStatus", "userRating", "watchlist", "lastWatchedFrom", "lastWatchedTo"] as const;

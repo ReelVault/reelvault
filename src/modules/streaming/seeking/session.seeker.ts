@@ -2,7 +2,7 @@ import type { PlaybackDecision } from "@reelvault/sdk/common";
 import type { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import type { SeekResult } from "@/modules/streaming/streaming.types";
 import { clampSeekOffsetToDuration } from "@/modules/streaming/utils/playback-budgets.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { type SeekExecutor, SeekScheduler } from "./seek.scheduler";
 
 export interface SeekHooks {

@@ -1,9 +1,9 @@
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
-import { type DirectoryEntry, readDirectoryEntries, removeTree } from "@/utils/directory.utils";
-import { errorMessage, isMissingFile } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
+import { errorMessage, isMissingFile } from "@/utils/errors/domain.errors";
+import { type DirectoryEntry, readDirectoryEntries, removeTree } from "@/utils/filesystem/directory.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { pruneEmptyDownloadAncestors } from "./download-files.utils";
 import {
 	computeDownloadPathKey,

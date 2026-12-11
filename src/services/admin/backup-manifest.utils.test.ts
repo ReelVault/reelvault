@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { MIGRATIONS_DIR } from "@/integrations/drizzle-orm/constants/migrations.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { removeTree } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 import { backupManifestPath, inspectBackupManifest, writeBackupManifest } from "./backup-manifest.utils";
 
 /** sha256 of these exact bytes, computed outside the implementation. */

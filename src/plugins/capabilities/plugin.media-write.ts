@@ -3,8 +3,8 @@ import type { PluginMediaDeleteOptions, PluginMediaDeleteResult } from "@reelvau
 import { serverConfig } from "@/config/server/server.config";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { mediaService } from "@/services/media/media-files/media-files.service";
-import { DomainError } from "@/utils/domain.errors";
-import { withTimeout } from "@/utils/promise.utils";
+import { withTimeout } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { pluginMediaService } from "./plugin.media";
 
 function invalid(code: string): DomainError {

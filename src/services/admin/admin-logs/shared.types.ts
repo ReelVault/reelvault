@@ -1,4 +1,4 @@
-import { MIB } from "@/utils/bytes.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
 
 export const LOG_TAIL_BYTES = 2 * MIB;
 export const LOG_MAX_PARSED_LINES = 10_000;

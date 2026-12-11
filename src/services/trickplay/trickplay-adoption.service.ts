@@ -16,11 +16,11 @@ import {
 	trickplayManifestFileName,
 } from "@/modules/trickplay/trickplay-storage.utils";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
-import { DomainError } from "@/utils/domain.errors";
-import { getFileStats, writeFileIfChanged } from "@/utils/file.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { isSubpath, normalizePath, resolveConfinedRealPath } from "@/utils/path.utils";
-import { suppressWatcherPath } from "@/utils/watcher-write-suppression.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { getFileStats, writeFileIfChanged } from "@/utils/filesystem/file.utils";
+import { isSubpath, normalizePath, resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
+import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 export interface TrickplayAdoptionParams {
 	readonly mediaFileId: string;

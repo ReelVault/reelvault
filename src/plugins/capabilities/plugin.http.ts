@@ -1,12 +1,12 @@
 import { isIP } from "node:net";
 import type { PluginCapabilityName, PluginManifest } from "@reelvault/sdk/plugin";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { timeoutSignal } from "@/utils/cancellation.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { InMemoryRateLimiter } from "@/utils/in-memory.limiter";
-import { MemoryCache } from "@/utils/memory.cache";
-import { normalizeLower } from "@/utils/type.utils";
-import { guardedFetch, isPublicAddress } from "@/utils/url-guard.utils";
+import { timeoutSignal } from "@/utils/async/cancellation.utils";
+import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { guardedFetch, isPublicAddress } from "@/utils/http/url-guard.utils";
+import { normalizeLower } from "@/utils/types/type.utils";
 
 const MAX_REDIRECTS = 5;
 const PLUGIN_HTTP_PROTOCOLS = ["http:", "https:"] as const;

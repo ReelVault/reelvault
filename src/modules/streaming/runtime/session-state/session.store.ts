@@ -1,8 +1,8 @@
 import type { PlaybackDecision, StreamingSession } from "@reelvault/sdk/common";
 import type { PlaybackSessionInput, TerminatedSessionEntry } from "@/modules/streaming/streaming.types";
 import { playedSecondsBetween } from "@/modules/streaming/utils/playback-position.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { isFiniteNumber, isNullish } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isFiniteNumber, isNullish } from "@/utils/types/type.utils";
 
 /** A creating session without a process past this deadline is a stuck stream-init — the reaper releases it. */
 export const RESERVATION_DEADLINE_MS = 60_000;

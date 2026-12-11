@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
-import { DomainError, fsErrorCode } from "@/utils/domain.errors";
-import { isSubpath } from "@/utils/path.utils";
+import { DomainError, fsErrorCode } from "@/utils/errors/domain.errors";
+import { isSubpath } from "@/utils/filesystem/path.utils";
 
 export function unsafeEntryPath(entryPath: string): DomainError {
 	return new DomainError("validation", `Plugin package contains an unsafe entry path: ${entryPath}`, {

@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineConfig, field, type PluginManifest, type PluginUiSchemaSurface } from "@reelvault/sdk/plugin";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { validatePluginSchema } from "./manifest/schema.validator";
 import { validatePluginUiManifest } from "./manifest/ui.validator";
 import { resolvePluginEntry, resolvePluginUiSchemas, validatePluginConfig, validatePluginManifest } from "./plugin.manifest";

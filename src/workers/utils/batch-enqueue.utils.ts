@@ -1,5 +1,5 @@
 import { systemResourcesService } from "@/config/system-resources.service";
-import { mapConcurrent } from "@/utils/promise.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
 import { batchChunks } from "@/workers/utils/batch-chunker.utils";
 import { ENQUEUE_BATCH_SIZE } from "@/workers/worker.constants";
 

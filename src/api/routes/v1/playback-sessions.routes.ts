@@ -44,9 +44,9 @@ import { heartbeatService } from "@/services/playback/heartbeat.service";
 import { subtitleDelayService } from "@/services/playback/subtitle-delay.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { assertMediaFileVisibleToProfile } from "@/services/users/content-rating.service";
-import { getStampedClientIp } from "@/utils/client-ip.utils";
-import { assertUserId, DomainError } from "@/utils/domain.errors";
-import { normalizeHttpUrl, parseOriginUrl } from "@/utils/http.utils";
+import { assertUserId, DomainError } from "@/utils/errors/domain.errors";
+import { getStampedClientIp } from "@/utils/http/client-ip.utils";
+import { normalizeHttpUrl, parseOriginUrl } from "@/utils/http/http.utils";
 
 /**
  * The playlist URL a cast receiver opens. It is built on `APP_PUBLIC_URL` when the operator set one, otherwise on the origin the

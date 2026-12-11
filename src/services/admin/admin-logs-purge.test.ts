@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { daysAgo } from "@/config/server/server.constants";
 import { adminLogsService } from "@/services/admin/admin-logs.service";
-import { createDirectory, removeTree } from "@/utils/directory.utils";
-import { fileExists, writeFile } from "@/utils/file.utils";
+import { createDirectory, removeTree } from "@/utils/filesystem/directory.utils";
+import { fileExists, writeFile } from "@/utils/filesystem/file.utils";
 
 describe("adminLogsService purgeOldLogs", () => {
 	let testLogsDir: string;

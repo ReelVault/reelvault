@@ -1,10 +1,10 @@
 import { DAY } from "@/config/server/server.constants";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { revokeUserSessions } from "@/services/auth/session-revocation.service";
-import { unique } from "@/utils/array.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { unique } from "@/utils/array/array.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { recordAuditSafe } from "./admin-audit.service";
 import type { AdminAuditContext } from "./audit-context.types";
 

@@ -3,8 +3,8 @@ import { serverConfig } from "@/config/server/server.config";
 import { hardwareDecodeArgs } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/ffmpeg.capabilities";
 import { activeLibraryRootPaths } from "@/services/libraries/shared.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { isSubpath, resolveConfinedRealPath } from "@/utils/path.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isSubpath, resolveConfinedRealPath } from "@/utils/filesystem/path.utils";
 
 /** Flags that read a caller-supplied local file outside the media input. */
 const BANNED_ANALYSE_FLAGS = new Set([

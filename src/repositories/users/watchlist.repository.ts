@@ -21,7 +21,7 @@ import {
 	buildQFilter,
 	type ContentRatingPolicyFilter,
 } from "@/repositories/catalog/metadata/metadata-filters.utils";
-import { coerceBoolean } from "@/utils/type.utils";
+import { coerceBoolean } from "@/utils/types/type.utils";
 
 const watchlist = defineTableAccess("watchlist", {
 	primaryKeyColumn: "id",

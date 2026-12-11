@@ -13,9 +13,9 @@ import {
 import { type ResolvedSession, sessionResolver } from "@/services/auth/session-resolver.service";
 import { assertViewerProfileKnown } from "@/services/users/content-rating.service";
 import { resolvePolicyById } from "@/services/users/profile-policy.service";
-import { assertProfileId, DomainError } from "@/utils/domain.errors";
-import { getNormalizedPathname, getSearchParams } from "@/utils/http.utils";
-import { createLogger } from "@/utils/logger.utils";
+import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
+import { getNormalizedPathname, getSearchParams } from "@/utils/http/http.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 const logger = createLogger("AuthMiddleware");
 

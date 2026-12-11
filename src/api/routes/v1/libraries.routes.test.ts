@@ -10,7 +10,7 @@ import { imageProcessingService } from "@/modules/images/image-processing.servic
 import { imageUploadService } from "@/modules/images/image-upload.service";
 import { imageRepository } from "@/repositories/images/images.repository";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { PNG_ICON, SCRIPT_SVG_ICON } from "../../../../tests/helpers/library-icon.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";

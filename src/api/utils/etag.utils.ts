@@ -1,9 +1,9 @@
 import { hash as bunHash } from "bun";
 import { mergeVary, notModifiedResponse } from "@/api/utils/http-response.utils";
 import { serverConfig } from "@/config/server/server.config";
-import { compressBuffer, negotiateEncoding } from "@/utils/compression.utils";
-import { matchesIfNoneMatch, requestIdentityKey } from "@/utils/http.utils";
-import { getCachedResponseBody, setEtagResponseBody } from "@/utils/response-body.cache";
+import { getCachedResponseBody, setEtagResponseBody } from "@/utils/cache/response-body.cache";
+import { compressBuffer, negotiateEncoding } from "@/utils/http/compression.utils";
+import { matchesIfNoneMatch, requestIdentityKey } from "@/utils/http/http.utils";
 
 /** Per-profile aggregation responses must be revalidated by the browser on every use. */
 const ETAG_CACHE_CONTROL = "private, no-cache";

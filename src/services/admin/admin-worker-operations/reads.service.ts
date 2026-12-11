@@ -2,8 +2,8 @@ import type { AdminWorkerJobsQuery, WorkerJob as WorkerJobContract, WorkerSummar
 import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import type { WorkerFailureDetails } from "@/repositories/workers/worker-jobs/shared.types";
-import { assertFound } from "@/utils/domain.errors";
-import { assertDateRange } from "@/utils/time.utils";
+import { assertFound } from "@/utils/errors/domain.errors";
+import { assertDateRange } from "@/utils/time/time.utils";
 import { isWorkerFailureDetails } from "@/workers/utils/worker-failure.utils";
 import { workerService } from "@/workers/worker.service";
 

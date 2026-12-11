@@ -89,7 +89,7 @@ async function isolateRun(args: BenchmarkArgs): Promise<void> {
 	}
 	if (args.flags["pause-background"] !== undefined) process.env.REELVAULT_BENCH_PAUSE_BACKGROUND = "true";
 
-	const { removeTreeSync } = await import("@/utils/directory.utils");
+	const { removeTreeSync } = await import("@/utils/filesystem/directory.utils");
 	process.on("exit", () => {
 		removeTreeSync(benchmarkRoot);
 	});

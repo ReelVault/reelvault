@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, mock, spyOn } from "bun:test";
-import { MIB } from "@/utils/bytes.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
 import { budgetsFromMemory } from "../../../tests/helpers/budgets.helper";
 import { FFProbeBuilder } from "./ffprobe.builder";
 import {

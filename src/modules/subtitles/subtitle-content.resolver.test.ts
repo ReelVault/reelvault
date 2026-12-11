@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { removeTree } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 import { readExternalSubtitle, type SubtitleContent, SubtitleContentResolver, subtitleContentResolver } from "./subtitle-content.resolver";
 
 const CONTROLLER = new AbortController();

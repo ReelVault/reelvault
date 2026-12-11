@@ -4,11 +4,11 @@ import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { boundScanMaxDepth, SCAN_DEFAULT_RULES_OPT_OUT, SCAN_YIELD_INTERVAL } from "@/modules/scanner/utils/scanner.utils";
 import { resolveScanIgnorePatterns, resolveScanMaxDepth } from "@/services/policies/library-policy.service";
-import { timeoutSignal } from "@/utils/cancellation.utils";
-import { type ScannedFileEntry, scanFiles, scanFilesWithStats } from "@/utils/directory.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { mapConcurrent, PromiseTimeoutError, withTimeout } from "@/utils/promise.utils";
+import { timeoutSignal } from "@/utils/async/cancellation.utils";
+import { mapConcurrent, PromiseTimeoutError, withTimeout } from "@/utils/async/promise.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { type ScannedFileEntry, scanFiles, scanFilesWithStats } from "@/utils/filesystem/directory.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 interface ScanOptions {
 	paths: string[];

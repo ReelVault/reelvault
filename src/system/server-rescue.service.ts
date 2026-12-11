@@ -2,9 +2,9 @@ import { serverConfig } from "@/config/server/server.config";
 import { timeoutMultiplierForFactor } from "@/config/system-resources.service";
 import { PROTECTED_WORKER_IDS } from "@/config/worker-ids.utils";
 import { ffmpegProcessTracker } from "@/integrations/ffmpeg/ffmpeg.process-tracker";
-import { createLogger } from "@/utils/logger.utils";
-import { detachCatching } from "@/utils/promise.utils";
-import { RecurringTimer } from "@/utils/recurring-timer.utils";
+import { detachCatching } from "@/utils/async/promise.utils";
+import { RecurringTimer } from "@/utils/async/recurring-timer.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 export type RescueState = "healthy" | "rescuing";
 

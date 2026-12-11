@@ -1,7 +1,7 @@
 import type { MetadataType } from "@reelvault/sdk/common";
 import { DAY } from "@/config/server/server.constants";
 import type { RecommendationSeedRow } from "@/repositories/users/discover/discover-recommendations.reader";
-import { releaseYear } from "@/utils/media-match/normalize.utils";
+import { releaseYear } from "@/utils/media/media-match/normalize.utils";
 import {
 	RECOMMENDATION_MAX_NEGATIVE_SEEDS,
 	RECOMMENDATION_MAX_SEEDS,

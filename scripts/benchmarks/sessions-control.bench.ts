@@ -9,7 +9,7 @@ import {
 	suiteArgs,
 	task,
 } from "benchkit";
-import { isRecord } from "@/utils/type.utils";
+import { isRecord } from "@/utils/types/type.utils";
 import { contextHeaders, rotatingIdentity } from "./lib/identity.utils";
 import { createPlaybackSession } from "./lib/playback.utils";
 import { suiteServerFixture } from "./lib/server.fixture";

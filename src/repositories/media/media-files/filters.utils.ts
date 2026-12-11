@@ -3,7 +3,7 @@ import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { anyOf, filterGte, filterLike, filterLte, parseCommaSeparated } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
-import { coerceBoolean, isFiniteNumber } from "@/utils/type.utils";
+import { coerceBoolean, isFiniteNumber } from "@/utils/types/type.utils";
 
 /**
  * Search shared by `q` and `fileName`: file name, path and id. Wildcards inside

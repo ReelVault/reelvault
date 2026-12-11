@@ -1,9 +1,9 @@
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { liveSessionsRepository } from "@/repositories/playback/live-sessions.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { toMap } from "@/utils/array.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { detach, detachCatching } from "@/utils/promise.utils";
+import { toMap } from "@/utils/array/array.utils";
+import { detach, detachCatching } from "@/utils/async/promise.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { workerService } from "@/workers/worker.service";
 import { endedSessionHistory } from "./ended-session.history";
 import { recordInterruptedSession } from "./interrupted-session.recorder";

@@ -9,10 +9,10 @@ import type {
 	PluginAuthProvider,
 	PluginAuthResult,
 } from "@reelvault/sdk/plugin";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { raceWithAbort, withTimeout } from "@/utils/promise.utils";
-import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/type.utils";
+import { raceWithAbort, withTimeout } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 
 /** Ids are used in URLs and as mapping namespaces, so they stay URL-safe and bounded. */
 const AUTH_PROVIDER_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;

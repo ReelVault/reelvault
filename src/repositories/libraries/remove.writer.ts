@@ -9,7 +9,7 @@ import { deleteOrphansByIds } from "@/repositories/catalog/metadata/cleanup.writ
 import { refreshMediaSummaries } from "@/repositories/catalog/metadata/media-summaries.writer";
 import { imageRepository } from "@/repositories/images/images.repository";
 import { hasCatalogMediaStats, rebuildCatalogFromLibraries } from "@/repositories/media/media-stats.repository";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import type { LibraryStatsCaches } from "./shared.types";
 import { clearStatsCaches } from "./shared.utils";
 

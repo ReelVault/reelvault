@@ -24,9 +24,9 @@ import { computePlaybackProgress, computeSmartPlay } from "@/services/playback/p
 import { countSpecials, listedEpisodes, resolveSpecialsPolicy } from "@/services/playback/specials.policy";
 import { isRatingAllowed } from "@/services/users/content-rating.service";
 import { allowsAllContent, type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profile-policy.service";
-import { groupBy } from "@/utils/array.utils";
-import { assertFound } from "@/utils/domain.errors";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { groupBy } from "@/utils/array/array.utils";
+import { assertFound } from "@/utils/errors/domain.errors";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
 /** Bounded related-title read for the opt-in `similar` section. */
 const DETAILS_SIMILAR_LIMIT = 12;

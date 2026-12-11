@@ -1,7 +1,7 @@
 import type { Subprocess } from "bun";
 import { serverConfig } from "@/config/server/server.config";
-import { DomainError } from "@/utils/domain.errors";
-import { detach, withTimeout } from "@/utils/promise.utils";
+import { detach, withTimeout } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /** How long to wait for a SIGKILLed process to reap before giving up on the handle. */
 const KILL_EXIT_GRACE_MS = 10_000;

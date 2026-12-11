@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { DatabaseFactory, queryCacheEntriesForMemoryKiB } from "./database.factory";
 
 const root = mkdtempSync(join(tmpdir(), "reelvault-pragmas-"));

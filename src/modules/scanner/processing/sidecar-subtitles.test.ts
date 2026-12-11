@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { removeTree } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { findSidecarSubtitles, importSidecarSubtitles, parseSidecarSubtitleName } from "./sidecar-subtitles.utils";
@@ -188,7 +188,7 @@ describe("sidecar discovery over a 500-episode season", () => {
 		const seasonDir = await createSeason();
 		try {
 			const fsPromises = await import("node:fs/promises");
-			const fileUtils = await import("@/utils/file.utils");
+			const fileUtils = await import("@/utils/filesystem/file.utils");
 			const readdirSpy = spyOn(fsPromises, "readdir");
 			const fileExistsSpy = spyOn(fileUtils, "fileExists");
 			try {

@@ -18,14 +18,14 @@ import type {
 } from "@/modules/scanner/scanner.types";
 import { resolveLocalVideoTitle } from "@/modules/scanner/utils/local-video-title.utils";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
-import { CancellationError, throwIfAborted } from "@/utils/cancellation.utils";
-import { DomainError, toDomainError } from "@/utils/domain.errors";
-import { getFileStats } from "@/utils/file.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { createInFlightCache } from "@/utils/memory.cache";
-import { normalizePath } from "@/utils/path.utils";
-import type { TaskSchedulingOptions } from "@/utils/task-context.types";
-import { isNotNullish } from "@/utils/type.utils";
+import { CancellationError, throwIfAborted } from "@/utils/async/cancellation.utils";
+import { createInFlightCache } from "@/utils/cache/memory.cache";
+import { DomainError, toDomainError } from "@/utils/errors/domain.errors";
+import { getFileStats } from "@/utils/filesystem/file.utils";
+import { normalizePath } from "@/utils/filesystem/path.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import type { TaskSchedulingOptions } from "@/utils/safe-execute/task-context.types";
+import { isNotNullish } from "@/utils/types/type.utils";
 import { ensureLocalVideoMetadata } from "./local-video-metadata.service";
 
 interface ProbeAndMapResult {

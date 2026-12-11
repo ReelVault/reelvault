@@ -2,11 +2,11 @@ import { dirname } from "node:path";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
-import { createDirectory } from "@/utils/directory.utils";
-import { assertFound, DomainError } from "@/utils/domain.errors";
-import { deleteFile, fileExists, getBunFile, writeFileAtomic } from "@/utils/file.utils";
-import { invalidateResponseBodiesForPathPrefixes } from "@/utils/response-body.cache";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { invalidateResponseBodiesForPathPrefixes } from "@/utils/cache/response-body.cache";
+import { assertFound, DomainError } from "@/utils/errors/domain.errors";
+import { createDirectory } from "@/utils/filesystem/directory.utils";
+import { deleteFile, fileExists, getBunFile, writeFileAtomic } from "@/utils/filesystem/file.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { librariesLog } from "./libraries.logger";
 import {
 	describeLibraryIcon,

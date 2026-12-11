@@ -1,11 +1,11 @@
 import { statfs } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
-import { MIB } from "@/utils/bytes.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { getFileStats } from "@/utils/file.utils";
-import { clamp } from "@/utils/math.utils";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { getFileStats } from "@/utils/filesystem/file.utils";
+import { clamp } from "@/utils/math/math.utils";
 
 const GIBIBYTE = 1024 * MIB;
 /** Auto budget (`coreMaxStorageGb = 0`): share of the artifacts volume capacity. */

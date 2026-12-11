@@ -1,4 +1,4 @@
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /** A required media tool is missing; the code carries the tool names for the translated message. */
 export class DependencyError extends DomainError {

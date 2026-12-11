@@ -1,8 +1,8 @@
 import type { Logger } from "@reelvault/sdk/common";
 import type { SidecarMetadataHint } from "@/modules/metadata-sidecars/files/local-sidecar.reader";
 import type { CreatedProviderMetadata } from "@/services/catalog/metadata/providers/metadata-create.utils";
-import type { InFlightCache } from "@/utils/memory.cache";
-import type { TaskSchedulingOptions } from "@/utils/task-context.types";
+import type { InFlightCache } from "@/utils/cache/memory.cache";
+import type { TaskSchedulingOptions } from "@/utils/safe-execute/task-context.types";
 import type { ImageProcessingData } from "@/workers/definitions/images/image-processing.worker";
 
 export type EnqueueImages = (data: ImageProcessingData, options?: TaskSchedulingOptions) => Promise<unknown>;

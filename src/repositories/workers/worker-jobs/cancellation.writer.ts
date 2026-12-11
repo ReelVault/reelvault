@@ -4,9 +4,9 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
-import { toMap, unique } from "@/utils/array.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { isNullish } from "@/utils/type.utils";
+import { toMap, unique } from "@/utils/array/array.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isNullish } from "@/utils/types/type.utils";
 import type { WorkerItem } from "./shared.types";
 import { ACTIVE_JOB_STATUSES, applyOperationCounts, items, RELEASE_CLAIM, runningJobWhere, toOperationCounts } from "./shared.utils";
 

@@ -1,5 +1,5 @@
-import type { LocalLibraryWithRelations } from "@/utils/library.types";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import type { LocalLibraryWithRelations } from "@/utils/media/library.types";
 
 /**
  * One ingest job = one file, and every job needs the same immutable-during-scan

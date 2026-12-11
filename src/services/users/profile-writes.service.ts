@@ -1,6 +1,6 @@
 import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
-import { hashProfilePin } from "@/utils/crypto.utils";
-import { assertFound, assertUserId, DomainError } from "@/utils/domain.errors";
+import { hashProfilePin } from "@/utils/crypto/crypto.utils";
+import { assertFound, assertUserId, DomainError } from "@/utils/errors/domain.errors";
 
 /** Longest profile name the server stores. */
 export const MAX_PROFILE_NAME_LENGTH = 100;

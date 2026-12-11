@@ -2,11 +2,11 @@ import { serverConfig } from "@/config/server/server.config";
 import { MINUTE, serverConstants } from "@/config/server/server.constants";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
-import { chunk } from "@/utils/array.utils";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { BACKGROUND_SLICE_MS, createLoopYielder } from "@/utils/event-loop.utils";
-import { deleteFile } from "@/utils/file.utils";
-import { getFileNameWithoutExt } from "@/utils/path.utils";
+import { chunk } from "@/utils/array/array.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { BACKGROUND_SLICE_MS, createLoopYielder } from "@/utils/async/event-loop.utils";
+import { deleteFile } from "@/utils/filesystem/file.utils";
+import { getFileNameWithoutExt } from "@/utils/filesystem/path.utils";
 import { scanSubtitleVttArtifacts } from "./subtitle-artifact.scanner";
 
 /** An extraction that is still running while the sweep walks the directory is younger than this. */

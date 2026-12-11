@@ -1,5 +1,5 @@
 import { hashPassword, makeSignature } from "better-auth/crypto";
-import { constantTimeEquals } from "@/utils/crypto.utils";
+import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
 import { auth } from "./better-auth.config";
 import { withAuthFailures } from "./better-auth.failures";
 import { invalidateSessionCache } from "./better-auth.session-cache";

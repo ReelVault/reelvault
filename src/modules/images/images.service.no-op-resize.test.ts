@@ -7,8 +7,8 @@ import sharp from "sharp";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { imageRepository } from "@/repositories/images/images.repository";
-import { createDirectory, removeTree } from "@/utils/directory.utils";
-import { deleteFile, fileExists, writeFile } from "@/utils/file.utils";
+import { createDirectory, removeTree } from "@/utils/filesystem/directory.utils";
+import { deleteFile, fileExists, writeFile } from "@/utils/filesystem/file.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { ImagesService } from "./images.service";
 

@@ -6,7 +6,7 @@ import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.ty
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
-import { toMap } from "@/utils/array.utils";
+import { toMap } from "@/utils/array/array.utils";
 
 /** A worker's persisted triggers and whether they replace the definition defaults. */
 export interface WorkerTriggerOverride {

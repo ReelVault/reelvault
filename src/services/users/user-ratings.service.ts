@@ -8,10 +8,10 @@ import type {
 } from "@reelvault/sdk/common";
 import { userRatingsRepository } from "@/repositories/users/user-ratings.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { assertFound, assertProfileId, DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
-import { isNotNullish } from "@/utils/type.utils";
+import { assertFound, assertProfileId, DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { isNotNullish } from "@/utils/types/type.utils";
 
 import { invalidateProfileCaches } from "./cache-invalidation.cache";
 import { assertTitleAllowedForProfile } from "./content-rating.service";

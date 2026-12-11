@@ -3,7 +3,7 @@ import { basename, dirname, relative } from "node:path";
 import type { OfflineRebuildIssue } from "@/modules/metadata-sidecars/offline-rebuild.types";
 import { MOVIE_DOCUMENT_NAMES } from "@/modules/metadata-sidecars/saver/sidecar-path.policy";
 import { isIgnoredFixedPath } from "@/modules/scanner/disk/file.scanner";
-import { isVideoFile } from "@/utils/path.utils";
+import { isVideoFile } from "@/utils/filesystem/path.utils";
 import { CatalogImporter, type CollectImportDocumentsOptions, insertMetadataRow } from "./catalog-importer.operation";
 import { type CatalogDirectoryNode, findDocumentsByNames, findMatchingFiles } from "./catalog-tree.walker";
 

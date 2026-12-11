@@ -22,8 +22,8 @@ import { IdParams } from "@/api/schemas/route-params.schema";
 import { PROFILE_AVATAR_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";
 import { listProfilePolicies } from "@/services/users/profile-policy.service";
 import { profilesService } from "@/services/users/profiles.service";
-import { getCookieDomainFromOrigin } from "@/utils/cookie-domain.utils";
-import { isSecureRequest } from "@/utils/cookie-scheme.utils";
+import { getCookieDomainFromOrigin } from "@/utils/http/cookie-domain.utils";
+import { isSecureRequest } from "@/utils/http/cookie-scheme.utils";
 
 /** Attributes shared by the profile selection cookie and the PIN unlock cookie. */
 function profileCookieOptions(secure: boolean, domain: string | undefined, maxAge: number) {

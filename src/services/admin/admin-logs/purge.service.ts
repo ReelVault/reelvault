@@ -6,10 +6,10 @@ import { DAY } from "@/config/server/server.constants";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import { walkLogFiles } from "@/services/admin/admin-logs/log-walker.utils";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { directoryExists } from "@/utils/directory.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
-import { isFiniteNumber } from "@/utils/type.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { directoryExists } from "@/utils/filesystem/directory.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { isFiniteNumber } from "@/utils/types/type.utils";
 import { adminLogsLog } from "./admin-logs.logger";
 
 /** Settings shared by every directory visited during one log purge pass. */

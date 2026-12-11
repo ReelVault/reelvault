@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { HOUR } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import type { RecommendationFeatureStats } from "@/utils/recommendation-feature.utils";
+import type { RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
 import {
 	insertCollections,
 	insertGenres,

@@ -1,7 +1,7 @@
 import { mock } from "bun:test";
 import { createRequire } from "node:module";
-import { detach } from "@/utils/promise.utils";
-import { isRecord } from "@/utils/type.utils";
+import { detach } from "@/utils/async/promise.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 const requireModule = createRequire(import.meta.url);
 

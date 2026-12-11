@@ -2,7 +2,7 @@ import { join, resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { isIgnoredRelativePath } from "@/modules/scanner/disk/file.scanner";
 import { serverRescueService } from "@/system/server-rescue.service";
-import { isWatcherPathSuppressed } from "@/utils/watcher-write-suppression.utils";
+import { isWatcherPathSuppressed } from "@/utils/filesystem/watcher-write-suppression.utils";
 import type { LibraryWatcherState } from "./state.types";
 import { armTimer, RESCUE_RECHECK_MS } from "./timing.utils";
 

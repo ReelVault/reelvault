@@ -8,11 +8,11 @@ import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { invalidateCatalogLists } from "@/services/catalog/catalog.utils";
 import { mediaFilesLog } from "@/services/media/media-files/media-files.logger";
-import { DomainError } from "@/utils/domain.errors";
-import { isRegularFile } from "@/utils/file.utils";
-import { isSubpath, resolveConfinedRealPath, resolveWithin } from "@/utils/path.utils";
-import { withTimeout } from "@/utils/promise.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { withTimeout } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isRegularFile } from "@/utils/filesystem/file.utils";
+import { isSubpath, resolveConfinedRealPath, resolveWithin } from "@/utils/filesystem/path.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { refresh } from "./refresh.service";
 import { deleteOne } from "./remove.service";
 

@@ -1,7 +1,7 @@
 import type { MetadataCandidate } from "@reelvault/sdk/common";
 import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
-import { toMap } from "@/utils/array.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { toMap } from "@/utils/array/array.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 export function toMetadataCandidate(type: "movie" | "tv_show", providerId: string, metadata: ProviderMetadataResult): MetadataCandidate {
 	const artwork: MetadataCandidate["artwork"] = [];

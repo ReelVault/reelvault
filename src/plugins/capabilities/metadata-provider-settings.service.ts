@@ -3,9 +3,9 @@ import type { MetadataProvider } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { type MetadataProviderSetting, pluginProviderSettingsData } from "@/services/plugins/plugin-data.service";
-import { toMap } from "@/utils/array.utils";
-import { assertFound, DomainError } from "@/utils/domain.errors";
-import { MemoryCache } from "@/utils/memory.cache";
+import { toMap } from "@/utils/array/array.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 
 /** Upper bound on cached per-library override sets (oldest entry is dropped first). */
 const LIBRARY_OVERRIDES_CACHE_MAX_ENTRIES = 200;

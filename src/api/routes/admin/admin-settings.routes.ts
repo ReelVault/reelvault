@@ -20,8 +20,8 @@ import { consumeConfirmation, issueConfirmation, verifyConfirmation } from "@/se
 import { publishMaintenanceProgress } from "@/services/admin/maintenance-progress.publisher";
 import { buildSettingsChangePlan, type SettingsChangePlanInput } from "@/services/admin/settings-change-plan.builder";
 import { systemSettingsService } from "@/services/admin/system-settings.service";
-import { assertUserId, DomainError } from "@/utils/domain.errors";
-import { isRecord } from "@/utils/type.utils";
+import { assertUserId, DomainError } from "@/utils/errors/domain.errors";
+import { isRecord } from "@/utils/types/type.utils";
 import { adminShell } from "./admin-shell.routes";
 
 const ConfirmationFieldsSchema = t.Object({

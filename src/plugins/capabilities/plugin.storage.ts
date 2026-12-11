@@ -5,9 +5,9 @@ import {
 	updatePluginStorageBytes,
 	withPluginStorageQuota,
 } from "@/services/plugins/plugin-storage-quota.service";
-import { KeyedMutex } from "@/utils/concurrency.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
+import { KeyedMutex } from "@/utils/async/concurrency.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { assertStorageKey, serializeStorageValue } from "./plugin.storage.validator";
 
 /** Hard cap on keys returned by `list` so a plugin cannot pull an unbounded result set into memory. */

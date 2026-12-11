@@ -1,7 +1,7 @@
 import { peopleRepository } from "@/repositories/catalog/people.repository";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MemoryCache } from "@/utils/cache/memory.cache";
 
 /**
  * Per-library metadata language overrides. A scan re-reads one library row per

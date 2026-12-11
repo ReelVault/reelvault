@@ -1,5 +1,5 @@
 import type { PluginManifest } from "@reelvault/sdk/plugin";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /** One directory the loader would call `load()` on, with the manifest read before loading. */
 export interface PluginLoadNode {

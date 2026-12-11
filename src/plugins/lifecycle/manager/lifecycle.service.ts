@@ -1,5 +1,5 @@
 import { pluginUiSettingsService } from "@/plugins/lifecycle/plugin-ui-settings.service";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { statusFromManifest, statusFromRegistry } from "./disabled.service";
 import { directoryNameOf, type PluginManagerState, runLifecycle } from "./state.utils";
 import { confirmUpgrade, rollBackUpgrade } from "./upgrade.service";

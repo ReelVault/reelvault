@@ -1,8 +1,8 @@
 import { type CreateMediaMarker, CreateMediaMarkerSchema, type MediaMarker } from "@reelvault/sdk/common";
 import { Value } from "@sinclair/typebox/value";
-import { groupBy } from "@/utils/array.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { isRecord } from "@/utils/type.utils";
+import { groupBy } from "@/utils/array/array.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isRecord } from "@/utils/types/type.utils";
 
 /** Most markers one export or import handles; a larger one is refused rather than cut short. */
 export const MARKER_TRANSFER_MAX_LINES = 50_000;

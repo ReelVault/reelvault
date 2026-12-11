@@ -1,7 +1,7 @@
 import type { SidecarStorageLibrary, SidecarStorageMediaFile } from "@/modules/metadata-sidecars/sidecar.types";
-import { errorMessage } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { detach } from "@/utils/promise.utils";
+import { detach } from "@/utils/async/promise.utils";
+import { errorMessage } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 /** Bounds a pending scan window: a full 13k-episode scan never holds more than this many files. */
 const DEFAULT_MAX_FILES = 512;

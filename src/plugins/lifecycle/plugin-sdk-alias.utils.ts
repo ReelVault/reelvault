@@ -2,11 +2,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { errorMessage } from "@/utils/domain.errors";
-import { writeFileIfChanged } from "@/utils/file.utils";
-import { safeParseJson } from "@/utils/json.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { isRecord } from "@/utils/type.utils";
+import { errorMessage } from "@/utils/errors/domain.errors";
+import { writeFileIfChanged } from "@/utils/filesystem/file.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 /**
  * Makes the host's own SDK importable from plugin code. Plugins import

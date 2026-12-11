@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { env } from "@/config/env.config";
-import { KIB, MIB } from "@/utils/bytes.utils";
+import { KIB, MIB } from "@/utils/bytes/bytes.utils";
 
 export const MINUTE = 60_000;
 

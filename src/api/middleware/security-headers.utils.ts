@@ -2,9 +2,9 @@ import { isImageAssetPath, isPluginUiPath, isWebApiPath } from "@/api/utils/rout
 import { serverConfig } from "@/config/server/server.config";
 import { resolveWebDistRoot } from "@/config/server/web-dist.utils";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
-import { isSecureRequest } from "@/utils/cookie-scheme.utils";
-import { getNormalizedPathname } from "@/utils/http.utils";
-import { isFiniteNumber } from "@/utils/type.utils";
+import { isSecureRequest } from "@/utils/http/cookie-scheme.utils";
+import { getNormalizedPathname } from "@/utils/http/http.utils";
+import { isFiniteNumber } from "@/utils/types/type.utils";
 import { appendCspSources } from "./csp.utils";
 
 /** The small slice of Elysia's `set` that header application needs. */

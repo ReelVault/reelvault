@@ -10,10 +10,10 @@ import { transcodeProgressMonitor } from "@/modules/streaming/runtime/transcode-
 import type { SessionSeeker } from "@/modules/streaming/seeking/session.seeker";
 import type { StreamingLifecycleCallbacks } from "@/modules/streaming/streaming.types";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
-import { createLogger } from "@/utils/logger.utils";
-import { detach, mapConcurrent } from "@/utils/promise.utils";
-import { RecurringTimer } from "@/utils/recurring-timer.utils";
-import { isNullish } from "@/utils/type.utils";
+import { detach, mapConcurrent } from "@/utils/async/promise.utils";
+import { RecurringTimer } from "@/utils/async/recurring-timer.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { isNullish } from "@/utils/types/type.utils";
 import { RESERVATION_DEADLINE_MS, type SessionStore } from "./session.store";
 import type { SessionReservationTracker } from "./session-reservation.tracker";
 

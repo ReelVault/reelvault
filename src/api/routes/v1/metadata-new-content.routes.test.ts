@@ -4,7 +4,7 @@ import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middlewar
 import { clearRateLimitBuckets, rateLimitMiddleware } from "@/api/middleware/rate-limit.middleware";
 import { responseCacheMiddleware } from "@/api/middleware/response-cache.middleware";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { invalidateResponseBodies } from "@/utils/response-body.cache";
+import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
 import {

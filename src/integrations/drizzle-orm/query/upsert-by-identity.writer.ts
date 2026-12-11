@@ -1,7 +1,7 @@
 import { eq, type SQL } from "drizzle-orm";
 import type { DatabaseTables, DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { DomainError } from "@/utils/domain.errors";
-import { isRecord } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isRecord } from "@/utils/types/type.utils";
 import type { TableAccess, TableInsertValue, TableSelect, TableUpdateSet } from "./table-access/table-access.types";
 
 const UNIQUE_CONSTRAINT_CODES = new Set(["SQLITE_CONSTRAINT_UNIQUE", "SQLITE_CONSTRAINT_PRIMARYKEY"]);

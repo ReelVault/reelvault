@@ -5,8 +5,8 @@ import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { invalidateCatalogLists, runBulkItems } from "@/services/catalog/catalog.utils";
 import { mediaFilesLog } from "@/services/media/media-files/media-files.logger";
 import { mediaFileRefreshService } from "@/services/media/media-files/refresh-media-file.operation";
-import { assertFound } from "@/utils/domain.errors";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { assertFound } from "@/utils/errors/domain.errors";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { enqueueAllMediaFilesRefresh } from "@/workers/definitions/media/media-files-refresh-all.worker";
 import { enqueueDeduped } from "@/workers/utils/enqueue-deduped.utils";
 

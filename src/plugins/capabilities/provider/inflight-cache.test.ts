@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { SystemResourcesService } from "@/config/system-resources.service";
-import { MIB } from "@/utils/bytes.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
 import { ProviderResultCaches, providerCacheByteBudget, providerCaches, resetProviderCaches } from "./inflight.cache";
 
 describe("ProviderResultCaches", () => {

@@ -1,9 +1,9 @@
 import type { PluginHistoryEntry, PluginHistoryReadOptions, PluginHistoryStats, PluginHistoryStatsOptions } from "@reelvault/sdk/plugin";
 import { currentPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { pluginHistoryData } from "@/services/plugins/plugin-data.service";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { clamp } from "@/utils/math.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { clamp } from "@/utils/math/math.utils";
 
 /** Host-side page bounds: a plugin never gets an unbounded history scan. */
 export const PLUGIN_HISTORY_MAX_LIMIT = 5000;

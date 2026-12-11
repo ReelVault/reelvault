@@ -4,7 +4,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
-import { REVIEW_MATCH_SCORE } from "@/utils/media-match/score.matcher";
+import { REVIEW_MATCH_SCORE } from "@/utils/media/media-match/score.matcher";
 
 /** The three metadata columns the dashboard counters follow. */
 export interface MetadataStatsRow {

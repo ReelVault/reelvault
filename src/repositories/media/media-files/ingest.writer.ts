@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
-import { isNullish } from "@/utils/type.utils";
+import { isNullish } from "@/utils/types/type.utils";
 
 const ingestState = defineTableAccess("mediaFileIngestState", { primaryKeyColumn: "mediaFileId" });
 

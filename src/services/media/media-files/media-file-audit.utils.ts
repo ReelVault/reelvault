@@ -4,9 +4,9 @@ import { recognitionService } from "@/modules/recognition/recognition.service";
 import { parseFileName } from "@/modules/recognition/utils/recognition.utils";
 import { type DerivedFindingInput, scanFindingsRepository } from "@/repositories/libraries/scan-findings.repository";
 import { type MediaFileAuditRow, mediaRepository } from "@/repositories/media/media-files/media-files.repository";
-import { exceedsYearTolerance, extractYear } from "@/utils/media-match/normalize.utils";
-import { rankCandidates } from "@/utils/media-match/ranking.utils";
-import { isSequelMismatch, REVIEW_MATCH_SCORE } from "@/utils/media-match/score.matcher";
+import { exceedsYearTolerance, extractYear } from "@/utils/media/media-match/normalize.utils";
+import { rankCandidates } from "@/utils/media/media-match/ranking.utils";
+import { isSequelMismatch, REVIEW_MATCH_SCORE } from "@/utils/media/media-match/score.matcher";
 
 export interface MediaAuditRunOptions {
 	/** Epoch seconds of the last completed audit; only rows touched since then are checked. */

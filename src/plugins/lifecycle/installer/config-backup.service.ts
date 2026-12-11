@@ -1,7 +1,7 @@
 import { chmod, mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { file, write } from "bun";
-import { isRegularFile } from "@/utils/file.utils";
+import { isRegularFile } from "@/utils/filesystem/file.utils";
 import { MUTABLE_CONFIG_FILENAME } from "./directory-hash.utils";
 
 /** Uninstalled configurations wait here until the same plugin is installed again. Dot-directory, so it is never a plugin. */

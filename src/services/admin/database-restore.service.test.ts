@@ -7,7 +7,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { backupManifestPath } from "@/services/admin/backup-manifest.utils";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
-import { removeTree } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { DatabaseRestoreService } from "./database-restore.service";

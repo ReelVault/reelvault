@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import type { CreateWorkerOperationInput, WorkerOperationRecord } from "./shared.types";
 import { operations, updateOperation } from "./shared.utils";
 

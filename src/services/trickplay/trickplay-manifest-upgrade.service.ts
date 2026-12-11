@@ -9,8 +9,8 @@ import {
 	modeOf,
 	reconstructManifest,
 } from "@/services/trickplay/trickplay-storage-migration.service";
-import { errorMessage } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
+import { errorMessage } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 const log = createLogger("TrickplayManifestUpgrade");
 

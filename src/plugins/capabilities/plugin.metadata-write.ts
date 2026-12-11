@@ -9,10 +9,10 @@ import { titleHistoryService } from "@/services/users/title-history.service";
 import { toRatingBucket, userRatingsService } from "@/services/users/user-ratings.service";
 import { watchedHistoryService } from "@/services/users/watched-history.service";
 import { deepFreeze } from "@/system/extensions/plugin.object.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { withTimeout } from "@/utils/promise.utils";
-import { isRecord } from "@/utils/type.utils";
+import { withTimeout } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { isRecord } from "@/utils/types/type.utils";
 import { pluginMetadataService } from "./plugin.metadata";
 
 const MAX_TAGS = 50;

@@ -1,6 +1,6 @@
 import type { AdminUpdateRelease } from "@reelvault/sdk/common";
 import type { UpdateComponent } from "@/services/updates/update-environment.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 const SHA256_LINE_REGEX = /^([0-9a-fA-F]{64})\s+\*?(.+)$/;
 const CURRENT_DIRECTORY_PREFIX_REGEX = /^\.\//;

@@ -1,8 +1,8 @@
 import type { FieldsConfig, SelectFields } from "@reelvault/sdk/common";
 import { serverConstants } from "@/config/server/server.constants";
-import { trimAndFilter, unique } from "@/utils/array.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { isRecord } from "@/utils/type.utils";
+import { trimAndFilter, unique } from "@/utils/array/array.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isRecord } from "@/utils/types/type.utils";
 
 const FORBIDDEN_FIELD_SEGMENTS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 

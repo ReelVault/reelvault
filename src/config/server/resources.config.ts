@@ -1,7 +1,7 @@
 import { serverConstants } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { maxInputPixelsForRam } from "@/utils/image-pixel-limit.utils";
+import { maxInputPixelsForRam } from "@/utils/images/image-pixel-limit.utils";
 
 /** CPU, memory and rescue settings, plus the settings that scale with installed RAM and measured capacity. */
 export const resourceConfig = {

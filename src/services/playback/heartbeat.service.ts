@@ -8,9 +8,9 @@ import type { RequireSession } from "@/modules/streaming/streaming.types";
 import { isCompleted } from "@/modules/streaming/utils/playback-position.utils";
 import { type PlaybackCompletionContext, playbackProgressService } from "@/services/playback/playback-progress.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { createLogger } from "@/utils/logger.utils";
-import { detach } from "@/utils/promise.utils";
-import { isFiniteNumber, isNullish } from "@/utils/type.utils";
+import { detach } from "@/utils/async/promise.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { isFiniteNumber, isNullish } from "@/utils/types/type.utils";
 
 /**
  * Resume state is persisted at most once per window per session. The realtime

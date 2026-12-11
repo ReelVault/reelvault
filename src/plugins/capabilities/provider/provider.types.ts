@@ -6,8 +6,8 @@ import type {
 	ProviderPersonResult,
 	ProviderSeasonResult,
 } from "@reelvault/sdk/plugin";
-import type { CatalogImageType } from "@/utils/image-storage.utils";
-import type { ScoredCandidate } from "@/utils/media-match/score.matcher";
+import type { CatalogImageType } from "@/utils/images/image-storage.utils";
+import type { ScoredCandidate } from "@/utils/media/media-match/score.matcher";
 import type { SearchCandidate } from "./query-variants.service";
 
 /** Provider artwork as the 1.4.0 catalog accepts it, including logo. */

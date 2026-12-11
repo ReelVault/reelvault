@@ -1,11 +1,11 @@
 import { createHash, createHmac } from "node:crypto";
 import { hashBackupFile } from "@/services/admin/backup-file-hash.utils";
 import { backupManifestPath } from "@/services/admin/backup-manifest.utils";
-import { constantTimeEquals } from "@/utils/crypto.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { consumeStreamBounded, readResponseTextBounded } from "@/utils/file.utils";
-import { safeParseJson } from "@/utils/json.utils";
-import { isNonEmptyString, isRecord } from "@/utils/type.utils";
+import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { consumeStreamBounded, readResponseTextBounded } from "@/utils/filesystem/file.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
+import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import type { BackupReplication, S3BackupTarget } from "./backup-targets.types";
 import { BACKUP_FILE_PATTERN, backupManifestName, joinRemoteDir, selectBackupsToDelete, targetError } from "./backup-targets.utils";
 

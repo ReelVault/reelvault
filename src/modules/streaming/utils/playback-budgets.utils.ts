@@ -1,5 +1,5 @@
-import { clamp } from "@/utils/math.utils";
-import { isFiniteNumber } from "@/utils/type.utils";
+import { clamp } from "@/utils/math/math.utils";
+import { isFiniteNumber } from "@/utils/types/type.utils";
 
 /**
  * Seeks never target the exact end of the input: ffmpeg input-seeking to (or

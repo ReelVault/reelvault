@@ -7,9 +7,9 @@ import { episodesRepository } from "@/repositories/catalog/episodes.repository";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { resolveMetadataLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
-import { assertFound, DomainError } from "@/utils/domain.errors";
-import { runSafely } from "@/utils/safe-execute.utils";
-import { isNonEmptyString } from "@/utils/type.utils";
+import { assertFound, DomainError } from "@/utils/errors/domain.errors";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { isNonEmptyString } from "@/utils/types/type.utils";
 import { findFirstProviderResult, invalidateCatalogLists, mapProviderLinks, runBulkItems } from "./catalog.utils";
 import { DictionaryReadService } from "./dictionary-crud.service";
 

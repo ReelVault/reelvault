@@ -8,7 +8,7 @@ import {
 	readXmlTexts,
 	readXmlValue,
 } from "@/modules/metadata-sidecars/xml/xml-value.reader";
-import { isSubpath } from "@/utils/path.utils";
+import { isSubpath } from "@/utils/filesystem/path.utils";
 
 const REMOTE_URL_REGEX = /^[a-z][a-z0-9+.-]*:\/\//i;
 

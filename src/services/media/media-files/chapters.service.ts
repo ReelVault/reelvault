@@ -1,6 +1,6 @@
 import { type ChapterWrite, mediaChaptersRepository } from "@/repositories/media/media-chapters.repository";
-import { invalidateResponseBodiesForPathPrefixes } from "@/utils/response-body.cache";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { invalidateResponseBodiesForPathPrefixes } from "@/utils/cache/response-body.cache";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { mediaFilesLog } from "./media-files.logger";
 
 /** Cached GETs that embed a file's chapters and must be dropped when they change. */

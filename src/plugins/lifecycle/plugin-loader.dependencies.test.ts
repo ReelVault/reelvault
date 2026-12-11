@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PluginManifest } from "@reelvault/sdk/plugin";
 import { write } from "bun";
-import { removeTree } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import type { PluginConfig } from "./plugin.config";
 import { PluginLoader } from "./plugin.loader";

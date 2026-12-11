@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { assertSftpSupported, sftpBinariesAvailable } from "./sftp-target.adapter";
 
 function failureCode(run: () => unknown): string {

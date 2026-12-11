@@ -1,4 +1,4 @@
-import { releaseYear } from "@/utils/media-match/normalize.utils";
+import { releaseYear } from "@/utils/media/media-match/normalize.utils";
 import type { SidecarSnapshotDocument } from "./sidecar.types";
 
 export interface SeasonSnapshotInput {

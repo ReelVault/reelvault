@@ -3,7 +3,7 @@ import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
 import { authPluginService } from "@/services/auth/plugin-auth.service";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { authRoutes } from "./auth.routes";
 

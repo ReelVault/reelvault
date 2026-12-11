@@ -5,7 +5,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { type CreatedAtCursor, keysetWhere } from "@/integrations/drizzle-orm/query/keyset/keyset-cursor.utils";
 import { metadataOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
 import { buildContentRatingPolicyFilter, type ContentRatingPolicyFilter } from "@/repositories/catalog/metadata/metadata-filters.utils";
-import { throwIfAborted } from "@/utils/cancellation.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
 
 /** A row of the merged watch-history export. `season`/`episode` are null for movies. */
 export interface HistoryExportRow {

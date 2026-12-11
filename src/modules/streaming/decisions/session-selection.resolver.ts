@@ -8,7 +8,7 @@ import type {
 	Subtitle,
 } from "@/modules/streaming/streaming.types";
 import { selectDefaultOrFirstStream } from "@/modules/streaming/utils/stream-selection.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { decidePlaybackMode, type StreamingDecision } from "./playback-decision.resolver";
 import { resolveQualityProfile } from "./quality-profile.resolver";
 import { resolvePlaybackPreferences, selectPreferredAudioStream, selectPreferredSubtitle } from "./stream-preferences.resolver";

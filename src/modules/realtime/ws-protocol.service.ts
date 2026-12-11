@@ -4,11 +4,11 @@ import { env } from "@/config/env.config";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { assertActiveStreamAccess } from "@/modules/streaming/sessions/stream-access.guard";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
-import { DomainError } from "@/utils/domain.errors";
-import { InMemoryRateLimiter } from "@/utils/in-memory.limiter";
-import { safeParseJson } from "@/utils/json.utils";
-import { isProfileLocked } from "@/utils/profile-unlock.utils";
-import { isRecord } from "@/utils/type.utils";
+import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isProfileLocked } from "@/utils/profiles/profile-unlock.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
+import { isRecord } from "@/utils/types/type.utils";
 import { realtimeService } from "./realtime.service";
 import type { RealtimeSocket } from "./realtime.types";
 

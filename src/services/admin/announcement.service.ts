@@ -8,10 +8,10 @@ import {
 import { Value } from "@sinclair/typebox/value";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { systemSettingsRepository } from "@/repositories/admin/system-settings.repository";
-import { DomainError } from "@/utils/domain.errors";
-import { safeParseJson } from "@/utils/json.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { invalidateResponseBodies } from "@/utils/response-body.cache";
+import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
 import { recordAuditSafe } from "./admin-audit.service";
 import type { AdminAuditContext } from "./audit-context.types";
 import { systemSettingsService } from "./system-settings.service";

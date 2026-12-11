@@ -1,4 +1,4 @@
-import { MIB } from "@/utils/bytes.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
 
 export const DIAGNOSTICS_BUNDLE_VERSION = 1;
 export const DIAGNOSTICS_FILENAME_PREFIX = "reelvault-diagnostics";

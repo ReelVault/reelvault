@@ -3,7 +3,7 @@ import type { PluginPolicyRuleInput } from "@reelvault/sdk/plugin";
 import { currentPluginRequestContext } from "@/plugins/lifecycle/host/plugin-request-context.store";
 import { resolveProfilePolicy, toEffectiveProfilePolicy } from "@/services/users/profile-policy.service";
 import { profilePolicyRuleRegistry, ruleFromPluginInput } from "@/services/users/profile-policy-rules.registry";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /** Local keys follow the same shape as the segments of a full rule key. */
 const LOCAL_KEY_PATTERN = /^[a-zA-Z][a-zA-Z0-9-]*(\.[a-zA-Z0-9-]+)*$/;

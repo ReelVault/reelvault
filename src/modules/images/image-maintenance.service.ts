@@ -12,15 +12,15 @@ import { getOptimizedImageCacheDir, getRegisteredImageIdFromCacheKey } from "@/m
 import { clearImageVariantCache, forgetImageVariant } from "@/modules/images/image-variant.cache";
 import { imageRepository } from "@/repositories/images/images.repository";
 import { listManifestProtectedPaths } from "@/services/images/image-manifest.utils";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { directoryExists, scanFilesWithStats } from "@/utils/directory.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { deleteFile, getFileStats, writeFileAtomic } from "@/utils/file.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { BatchGarbageCollector } from "@/utils/mem.utils";
-import { normalizePath } from "@/utils/path.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { directoryExists, scanFilesWithStats } from "@/utils/filesystem/directory.utils";
+import { deleteFile, getFileStats, writeFileAtomic } from "@/utils/filesystem/file.utils";
+import { normalizePath } from "@/utils/filesystem/path.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { BatchGarbageCollector } from "@/utils/memory/mem.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
 export type ImageOptimizationOutcome = "reoptimized" | "kept" | "missing" | "skipped";
 

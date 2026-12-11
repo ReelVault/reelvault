@@ -27,7 +27,7 @@ import { databaseBackupService } from "@/services/admin/database-backup.service"
 import { databaseMaintenanceService } from "@/services/admin/database-maintenance.service";
 import { databaseRestoreService, type RestorePreview } from "@/services/admin/database-restore.service";
 import { consumeConfirmation, issueConfirmation, verifyConfirmation } from "@/services/admin/maintenance-confirmation.service";
-import { createLogger } from "@/utils/logger.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { adminShell } from "./admin-shell.routes";
 
 const databaseRestoreLogger = createLogger("AdminDatabaseRestore");

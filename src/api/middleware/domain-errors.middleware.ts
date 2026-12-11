@@ -4,9 +4,9 @@ import { logRequestFailure } from "@/api/middleware/request-logger.middleware";
 import { applySecurityHeaders, type SecurityHeaderSet } from "@/api/middleware/security-headers.utils";
 import { problemDetails } from "@/api/utils/problem-details.utils";
 import { redactCastLinkPath } from "@/modules/streaming/cast/cast-token.utils";
-import { DomainError, type DomainErrorCategory, definedParams } from "@/utils/domain.errors";
-import { getNormalizedPathname } from "@/utils/http.utils";
-import { isRecord } from "@/utils/type.utils";
+import { DomainError, type DomainErrorCategory, definedParams } from "@/utils/errors/domain.errors";
+import { getNormalizedPathname } from "@/utils/http/http.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 const statusByCategory: Record<DomainErrorCategory, number> = {
 	validation: 400,

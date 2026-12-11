@@ -14,8 +14,8 @@ import {
 } from "benchkit";
 import { serverConfig } from "@/config/server/server.config";
 import { adminLogsService } from "@/services/admin/admin-logs.service";
-import { removeTree } from "@/utils/directory.utils";
-import { isRecord } from "@/utils/type.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
+import { isRecord } from "@/utils/types/type.utils";
 import { workerCookie } from "./lib/identity.utils";
 import { preloadUnreadNotificationIds } from "./lib/notifications.utils";
 import { suiteServerFixture } from "./lib/server.fixture";

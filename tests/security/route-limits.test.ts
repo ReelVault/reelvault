@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { apiRouter } from "@/api/routes/api.routes";
-import { isRecord } from "@/utils/type.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 /**
  * Every write route (POST, PUT, PATCH, DELETE) carries its own route budget, so one client cannot spend the

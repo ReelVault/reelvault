@@ -13,7 +13,7 @@ import { bulkMatchFindings, getFindingCandidates, listFindings, setBlockedPaths,
 
 // Probe and stats are the external boundaries; metadata, findings, media files and
 // audit rows are real test-database rows.
-mockModuleWithRealExports("@/utils/file.utils", {
+mockModuleWithRealExports("@/utils/filesystem/file.utils", {
 	getFileStats: () => Promise.resolve({ size: 12_345, mtimeMs: 1234.7 }),
 });
 

@@ -1,12 +1,12 @@
 import { systemResourcesService } from "@/config/system-resources.service";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
-import { groupBy } from "@/utils/array.utils";
-import { errorMessage } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { createSemaphore, detach } from "@/utils/promise.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { groupBy } from "@/utils/array/array.utils";
+import { createSemaphore, detach } from "@/utils/async/promise.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { errorMessage } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { SidecarMetadataStorageService } from "./sidecar-metadata-storage.service";
 import { sidecarMetadataWriter } from "./sidecar-metadata-writer.runtime";
 

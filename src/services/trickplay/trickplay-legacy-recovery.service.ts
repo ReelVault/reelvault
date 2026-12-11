@@ -20,12 +20,12 @@ import { mediaRepository } from "@/repositories/media/media-files/media-files.re
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { writeTrickplayManifest } from "@/services/trickplay/trickplay-adoption.service";
 import { findOrphanTrickplayDirectories, type StorageMode } from "@/services/trickplay/trickplay-storage-migration.service";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { createDirectory } from "@/utils/directory.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { deleteFile, fileExists, getFileStats, writeFileAtomic } from "@/utils/file.utils";
-import { isSubpath, normalizePath } from "@/utils/path.utils";
-import { suppressWatcherPath } from "@/utils/watcher-write-suppression.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createDirectory } from "@/utils/filesystem/directory.utils";
+import { deleteFile, fileExists, getFileStats, writeFileAtomic } from "@/utils/filesystem/file.utils";
+import { isSubpath, normalizePath } from "@/utils/filesystem/path.utils";
+import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
 
 interface LegacyBackupArtifact {
 	readonly id: string;

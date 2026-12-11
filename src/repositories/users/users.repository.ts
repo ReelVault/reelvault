@@ -8,8 +8,8 @@ import type { FindFirstReadParams } from "@/integrations/drizzle-orm/query/prima
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { selectFirstWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
-import { parseDateBound } from "@/utils/time.utils";
-import { normalizeLower } from "@/utils/type.utils";
+import { parseDateBound } from "@/utils/time/time.utils";
+import { normalizeLower } from "@/utils/types/type.utils";
 
 const users = defineTableAccess("users", {
 	primaryKeyColumn: "id",

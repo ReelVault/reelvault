@@ -1,9 +1,9 @@
 import { systemResourcesService } from "@/config/system-resources.service";
 import { isMassRemoval } from "@/modules/scanner/utils/scanner.utils";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { checkFileExistence } from "@/utils/file.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { checkFileExistence } from "@/utils/filesystem/file.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 export interface RemovalAssessment {
 	/** Paths confirmed gone from disk — safe to purge from the database. */

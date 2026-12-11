@@ -10,11 +10,11 @@ import { toAuthFailure } from "@/integrations/better-auth/better-auth.failures";
 import { type RegistrationInviteReservation, registrationInvitesRepository } from "@/repositories/auth/registration-invites.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { currentLanAccess, type LanAccessStatus } from "@/system/discovery.service";
-import { getStampedClientIp, isLoopbackClientAddress } from "@/utils/client-ip.utils";
-import { constantTimeEquals, createHash } from "@/utils/crypto.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { constantTimeEquals, createHash } from "@/utils/crypto/crypto.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { getStampedClientIp, isLoopbackClientAddress } from "@/utils/http/client-ip.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
 interface CreateAdminInput {
 	token: string | null;

@@ -1,7 +1,7 @@
 import type { FacetResults } from "@reelvault/sdk/common";
 import type { MetadataRepositoryFilters } from "@/repositories/catalog/metadata/metadata-filters.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { isRecord } from "@/utils/type.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { isRecord } from "@/utils/types/type.utils";
 
 /** The default six facets are cheap to serve from memory; the other six stay computed on demand. */
 const FACETS_CACHE_TTL_MS = 45_000;

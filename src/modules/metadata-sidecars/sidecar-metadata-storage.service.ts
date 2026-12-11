@@ -3,14 +3,14 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { episodesRepository } from "@/repositories/catalog/episodes.repository";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
-import { toMap, unique } from "@/utils/array.utils";
-import { KeyedMutex } from "@/utils/concurrency.utils";
-import { createDirectory } from "@/utils/directory.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { getFileNameWithoutExt } from "@/utils/path.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
-import { isNotNullish } from "@/utils/type.utils";
+import { toMap, unique } from "@/utils/array/array.utils";
+import { KeyedMutex } from "@/utils/async/concurrency.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createDirectory } from "@/utils/filesystem/directory.utils";
+import { getFileNameWithoutExt } from "@/utils/filesystem/path.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { isNotNullish } from "@/utils/types/type.utils";
 import { type SidecarArtworkWriter, sidecarArtworkExporter } from "./saver/sidecar-artwork.exporter";
 import type {
 	SidecarEpisodeRecord,

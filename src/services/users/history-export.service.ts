@@ -1,10 +1,10 @@
 import { type HistoryExportRow, streamHistoryExportRows } from "@/repositories/users/watched-history/history-export.reader";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { toCsvLine } from "@/utils/csv.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute.utils";
-import { parseDateRangeBound } from "@/utils/time.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute/safe-execute.utils";
+import { toCsvLine } from "@/utils/text/csv.utils";
+import { parseDateRangeBound } from "@/utils/time/time.utils";
 import { contentRatingPolicyForProfile } from "./content-rating.service";
 
 /** Literal CSV header: every export has these ten columns in this order. */

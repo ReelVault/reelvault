@@ -40,7 +40,7 @@ mockModuleWithRealExports("@/integrations/ffmpeg/ffmpeg.process", {
 mockModuleWithRealExports("@/integrations/ffmpeg/ffmpeg.capabilities", { getEffectiveHwaccel: () => ({ type: "nvenc" }) });
 
 const tempDirOps = { checked: 0, deleted: 0 };
-mockModuleWithRealExports("@/utils/directory.utils", {
+mockModuleWithRealExports("@/utils/filesystem/directory.utils", {
 	directoryExists: async (path: string) => {
 		tempDirOps.checked += 1;
 		try {

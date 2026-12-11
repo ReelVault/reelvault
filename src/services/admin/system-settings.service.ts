@@ -25,11 +25,11 @@ import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertHookChangesAllowed, hookCandidateInvalid, PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { serverRescueService } from "@/system/server-rescue.service";
-import { toMap } from "@/utils/array.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger, setLogLevel } from "@/utils/logger.utils";
-import { invalidateResponseBodies } from "@/utils/response-body.cache";
-import { isRecord } from "@/utils/type.utils";
+import { toMap } from "@/utils/array/array.utils";
+import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger, setLogLevel } from "@/utils/logging/logger.utils";
+import { isRecord } from "@/utils/types/type.utils";
 import { recordAuditSafe } from "./admin-audit.service";
 import { refreshFfmpegCapabilities } from "./admin-ffmpeg-capabilities.service";
 import {

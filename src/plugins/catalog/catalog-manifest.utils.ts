@@ -1,8 +1,8 @@
 import { isPluginChecksum, PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
-import { MIB } from "@/utils/bytes.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { isValidSemver } from "@/utils/semver.utils";
-import { isNonEmptyString, isRecord } from "@/utils/type.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isValidSemver } from "@/utils/release/semver.utils";
+import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 
 /** The repository seeded into a fresh server so the catalog is never empty. */
 export const OFFICIAL_PLUGIN_REPOSITORY = {

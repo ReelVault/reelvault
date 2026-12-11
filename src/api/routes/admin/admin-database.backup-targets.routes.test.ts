@@ -10,7 +10,7 @@ import { auth } from "@/integrations/better-auth/better-auth.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { BACKUP_TARGETS_SETTING_KEY } from "@/services/admin/backup-targets/backup-targets.validator";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { selectAdminAuditLogs } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

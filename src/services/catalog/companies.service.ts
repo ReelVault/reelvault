@@ -1,8 +1,8 @@
 import type { Company, CompanyFilters, CompanySorting, CreateCompany, Metadata, UpdateCompany } from "@reelvault/sdk/common";
 import { companiesRepository } from "@/repositories/catalog/companies.repository";
 import type { MetadataNewContentFields } from "@/repositories/catalog/metadata/new-content.mapper";
-import { clamp } from "@/utils/math.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { clamp } from "@/utils/math/math.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { DictionaryCrudService } from "./dictionary-crud.service";
 
 class CompaniesService extends DictionaryCrudService<

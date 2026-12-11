@@ -5,7 +5,7 @@ import { getEffectiveHwaccel, getToneMappingMethod } from "@/integrations/ffmpeg
 import { type AudioFilterReason, isAudioFilterReason } from "@/integrations/ffmpeg/ffmpeg.transcode-args";
 import { type HdrStatus, isHdrStatus } from "@/modules/streaming/decisions/playback-decision.resolver";
 import { resolveStreamEncoders } from "@/modules/streaming/diagnostics/encoder-map.resolver";
-import { serializeDate } from "@/utils/time.utils";
+import { serializeDate } from "@/utils/time/time.utils";
 
 /**
  * FFmpeg environment a session was created with. Diagnostics must describe the

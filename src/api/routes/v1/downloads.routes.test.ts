@@ -9,7 +9,7 @@ import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { UP_TO_PG } from "../../../../tests/helpers/kids-policy.fixture";
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../../tests/helpers/media.fixture";

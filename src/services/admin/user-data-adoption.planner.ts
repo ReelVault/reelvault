@@ -19,7 +19,7 @@ import { profilesRepository } from "@/repositories/users/profiles/profiles.repos
 import { userRatingsRepository } from "@/repositories/users/user-ratings.repository";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { watchlistRepository } from "@/repositories/users/watchlist.repository";
-import { normalizePath } from "@/utils/path.utils";
+import { normalizePath } from "@/utils/filesystem/path.utils";
 import { inspectBackupManifest } from "./backup-manifest.utils";
 import {
 	ADOPTION_CODES,

@@ -1,5 +1,5 @@
-import { flushLogs, logger } from "@/utils/logger.utils";
-import { detach, PromiseTimeoutError, withTimeout } from "@/utils/promise.utils";
+import { detach, PromiseTimeoutError, withTimeout } from "@/utils/async/promise.utils";
+import { flushLogs, logger } from "@/utils/logging/logger.utils";
 
 /** Default budget for one stop step; a later step must still get its turn. */
 const DEFAULT_STEP_TIMEOUT_MS = 5_000;

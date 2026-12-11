@@ -5,8 +5,8 @@ import type { UpdateHistoryComponents } from "@/integrations/drizzle-orm/schemas
 import { adminFailureNotificationService } from "@/services/admin/admin-failure-notification.service";
 import { publishMaintenanceProgress } from "@/services/admin/maintenance-progress.publisher";
 import { readInstalledWebVersion, type UpdateComponent } from "@/services/updates/update-environment.utils";
-import { removeTree } from "@/utils/directory.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 import type { InstallAllReleases } from "./preconditions.guard";
 import type { UpdateInstallState, UpdateJob, UpdateJobState, UpdateProgressTerminal } from "./shared.types";
 

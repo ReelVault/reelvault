@@ -2,8 +2,8 @@ import type { ExternalIdentity, MetadataItem } from "@reelvault/sdk/common";
 import type { MetadataAvailability, ProviderMediaType } from "@reelvault/sdk/plugin";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { pluginMetadataData } from "@/services/plugins/plugin-data.service";
-import { createLogger } from "@/utils/logger.utils";
-import { clamp } from "@/utils/math.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { clamp } from "@/utils/math/math.utils";
 
 /** Bounds for the plugin catalog page: no plugin may walk the whole table in one call. */
 export const PLUGIN_METADATA_MAX_LIMIT = 200;

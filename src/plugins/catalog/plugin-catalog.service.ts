@@ -11,14 +11,14 @@ import type {
 import { env } from "@/config/env.config";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { pluginCatalogRepositoryData } from "@/services/plugins/plugin-data.service";
-import { assertChecksumMatches } from "@/utils/crypto.utils";
-import { DomainError, errorCodeOf, errorMessage, toErrorCode } from "@/utils/domain.errors";
-import { consumeStreamBounded } from "@/utils/file.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { decryptSecret, encryptSecret } from "@/utils/secret-crypto.utils";
-import { minServerVersionError } from "@/utils/semver.utils";
-import { guardedFetch } from "@/utils/url-guard.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { assertChecksumMatches } from "@/utils/crypto/crypto.utils";
+import { decryptSecret, encryptSecret } from "@/utils/crypto/secret-crypto.utils";
+import { DomainError, errorCodeOf, errorMessage, toErrorCode } from "@/utils/errors/domain.errors";
+import { consumeStreamBounded } from "@/utils/filesystem/file.utils";
+import { guardedFetch } from "@/utils/http/url-guard.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { minServerVersionError } from "@/utils/release/semver.utils";
 import {
 	isHttpsUrl,
 	OFFICIAL_PLUGIN_REPOSITORY,

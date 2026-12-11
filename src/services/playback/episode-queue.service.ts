@@ -1,10 +1,10 @@
 import type { EpisodeOrdering, NextUpRules, SpecialsPolicy } from "@/config/playback-rules.config";
 import { playbackRepository as defaultPlaybackRepository } from "@/repositories/playback/playback.repository";
 import { profilePreferencesRepository as defaultProfilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
-import { groupBy, toMap } from "@/utils/array.utils";
-import { assertFound, assertProfileId } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { groupBy, toMap } from "@/utils/array/array.utils";
+import { assertFound, assertProfileId } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { orderEpisodes, resolveEpisodeOrdering } from "./episode-order.resolver";
 import { isNextUpRejected, isRewatching, selectNextUpProgress } from "./next-up-rules.policy";
 import { isProgressCompleted, latestProgressByEpisode } from "./progress.utils";

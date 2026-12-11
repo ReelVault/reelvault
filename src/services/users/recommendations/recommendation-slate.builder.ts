@@ -1,5 +1,5 @@
 import type { MetadataType } from "@reelvault/sdk/common";
-import { cosineSimilarity } from "@/utils/recommendation-feature.utils";
+import { cosineSimilarity } from "@/utils/recommendation/recommendation-feature.utils";
 import {
 	RECOMMENDATION_MAX_ITEMS_PER_COLLECTION,
 	RECOMMENDATION_MAX_ITEMS_PER_CREATOR,

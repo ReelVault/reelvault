@@ -2,7 +2,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 
 /** The CLI is the only adopted surface, so it is exercised as a separate process like the other admin commands. */
 const REPO_ROOT = join(import.meta.dir, "..", "..");

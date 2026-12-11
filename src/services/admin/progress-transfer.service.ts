@@ -14,8 +14,8 @@ import {
 	updateProgressRows,
 } from "@/repositories/playback/series-progress-transfer.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
-import { DomainError } from "@/utils/domain.errors";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { adminLog } from "./admin.logger";
 import { recordAuditSafe } from "./admin-audit.service";
 import type { AdminAuditContext } from "./audit-context.types";

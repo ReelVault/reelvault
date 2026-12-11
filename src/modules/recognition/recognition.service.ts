@@ -1,8 +1,8 @@
 import type { MediaRecognitionCandidate } from "@reelvault/sdk/plugin";
 import { resolveRecognitionStrategy } from "@/services/policies/library-policy.service";
 import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
-import { createLogger } from "@/utils/logger.utils";
-import { normalizePath } from "@/utils/path.utils";
+import { normalizePath } from "@/utils/filesystem/path.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import type { PathContext, RecognitionResult, RecognitionStrategy, RecognitionStrategyName } from "./recognition.types";
 import { moviesBasicStrategy } from "./strategies/movies-basic.strategy";
 import { moviesCategorizedStrategy } from "./strategies/movies-categorized.strategy";

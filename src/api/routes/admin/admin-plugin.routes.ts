@@ -56,7 +56,7 @@ import {
 import { getPluginUiSettings, resetPluginUiSettings, updatePluginUiSettings } from "@/services/admin/plugins/plugin-ui.service";
 import { getPermissions } from "@/services/auth/permission.service";
 import { pluginAdminService } from "@/services/plugins/plugin-admin.service";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { adminShell } from "./admin-shell.routes";
 
 /** A preview needs no options; a real uninstall must echo the plugin id back. */

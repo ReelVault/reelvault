@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { deleteDownloadFile } from "./download-files.utils";
 import { downloadDirectoryForPath, writeDownloadManifest } from "./download-storage.utils";

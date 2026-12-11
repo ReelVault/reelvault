@@ -1,9 +1,9 @@
 // blocks: ok-file — reads the small update-check state file
 import { readFileSync } from "node:fs";
 import type { AdminUpdateRelease } from "@reelvault/sdk/common";
-import { writeFileAtomic } from "@/utils/file.utils";
-import { safeParseJson } from "@/utils/json.utils";
-import { isRecord } from "@/utils/type.utils";
+import { writeFileAtomic } from "@/utils/filesystem/file.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 /**
  * The release check's last known result, persisted so a restart does not blank

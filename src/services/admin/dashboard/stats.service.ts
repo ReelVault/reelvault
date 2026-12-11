@@ -5,8 +5,8 @@ import { sessionLifecycleService } from "@/modules/streaming/sessions/session-li
 import { adminStatsRepository } from "@/repositories/admin/admin-stats.repository";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { measureDirectory } from "@/system/server-data.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { workerService } from "@/workers/worker.service";
 
 const statsLogger = createLogger("AdminStats");

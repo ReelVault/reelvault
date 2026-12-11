@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import { basename, join, resolve } from "node:path";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
-import { listDirectoryEntries } from "@/utils/directory.utils";
-import { writeFileIfChanged } from "@/utils/file.utils";
-import { normalizePath } from "@/utils/path.utils";
+import { listDirectoryEntries } from "@/utils/filesystem/directory.utils";
+import { writeFileIfChanged } from "@/utils/filesystem/file.utils";
+import { normalizePath } from "@/utils/filesystem/path.utils";
 
 export const DOWNLOAD_BY_PATH_DIRECTORY = "by-path";
 export const DOWNLOAD_MANIFEST_FILE = "manifest.json";

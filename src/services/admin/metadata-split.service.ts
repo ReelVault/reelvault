@@ -17,7 +17,7 @@ import {
 import { refreshRatingValue } from "@/repositories/catalog/metadata/rating-value.writer";
 import { invalidateReadCaches } from "@/services/catalog/metadata/records/read-caches.utils";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { adminLog } from "./admin.logger";
 import { recordAuditSafe } from "./admin-audit.service";
 import type { AdminAuditContext } from "./audit-context.types";

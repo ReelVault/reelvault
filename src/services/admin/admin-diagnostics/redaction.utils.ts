@@ -1,4 +1,4 @@
-import { isRecord } from "@/utils/type.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 const SENSITIVE_KEY = /(?:token|secret|password|credential|cookie|authorization|api[_-]?key)/i;
 const PATH_KEY = /^(?:binaryPath|driDevice|device|path|filePath|file|filename|root|rootDir|logFile)$/;

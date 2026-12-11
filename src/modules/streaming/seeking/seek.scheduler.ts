@@ -1,8 +1,8 @@
 import type { PlaybackDecision } from "@reelvault/sdk/common";
 import type { SeekResult } from "@/modules/streaming/streaming.types";
-import { KeyedMutex } from "@/utils/concurrency.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { detach } from "@/utils/promise.utils";
+import { KeyedMutex } from "@/utils/async/concurrency.utils";
+import { detach } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 interface SeekWaiter {
 	resolve: (result: SeekResult) => void;

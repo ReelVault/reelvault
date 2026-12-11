@@ -3,11 +3,11 @@ import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { imageRepository, type PersistedImageInput } from "@/repositories/images/images.repository";
 import { type ImageManifestEntry, listImageManifests, readImageManifest } from "@/services/images/image-manifest.utils";
-import { createHash } from "@/utils/crypto.utils";
-import { getFileStats } from "@/utils/file.utils";
-import { createImageStableKey } from "@/utils/image-storage.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { isSubpath, normalizePath } from "@/utils/path.utils";
+import { createHash } from "@/utils/crypto/crypto.utils";
+import { getFileStats } from "@/utils/filesystem/file.utils";
+import { isSubpath, normalizePath } from "@/utils/filesystem/path.utils";
+import { createImageStableKey } from "@/utils/images/image-storage.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 export type ImageAdoptionCode = "adopted" | "skipped" | "conflict" | "failed";
 

@@ -2,8 +2,8 @@ import { ApiErrorResponseSchema, SuccessResponseSchema } from "@reelvault/sdk/co
 import type { TSchema } from "@sinclair/typebox";
 import Elysia, { t } from "elysia";
 import { serverConstants } from "@/config/server/server.constants";
-import { clamp } from "@/utils/math.utils";
-import { resolvePaginationInput } from "@/utils/pagination.utils";
+import { resolvePaginationInput } from "@/utils/http/pagination.utils";
+import { clamp } from "@/utils/math/math.utils";
 
 /** An integer query value clamped to `[minimum, maximum]`. A fraction such as `1.5` is refused, not clamped: it would reach the response unchanged. */
 export function ClampedNumeric(minimum: number, maximum: number, options?: Parameters<typeof t.Integer>[0]) {

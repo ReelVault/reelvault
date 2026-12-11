@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { createDirectory, removeTree } from "@/utils/directory.utils";
+import { createDirectory, removeTree } from "@/utils/filesystem/directory.utils";
 import { hasCachedSubtitleVtt, scanSubtitleVttArtifacts } from "./subtitle-artifact.scanner";
 import { subtitleVttPathFor } from "./subtitle-storage.utils";
 

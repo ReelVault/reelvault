@@ -6,8 +6,8 @@ import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/dat
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { parseFieldsForRead } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
-import { removeTreeSync } from "@/utils/directory.utils";
-import { invalidateResponseBodies } from "@/utils/response-body.cache";
+import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { collectionRepository } from "./collections.repository";
 
 describe("collectionRepository minimum metadata threshold", () => {

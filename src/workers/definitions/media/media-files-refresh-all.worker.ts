@@ -1,7 +1,7 @@
 import { serverConfig } from "@/config/server/server.config";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
-import { withDomainError } from "@/utils/domain.errors";
-import type { ApplicationContext } from "@/utils/task-context.types";
+import { withDomainError } from "@/utils/errors/domain.errors";
+import type { ApplicationContext } from "@/utils/safe-execute/task-context.types";
 import { type ScanAndEnqueueResult, scanAndEnqueueTask } from "@/workers/utils/scan-and-enqueue.service";
 import { toApplicationContext } from "@/workers/utils/task-context.mapper";
 import { defineWorkerEnqueue } from "@/workers/utils/worker-enqueue.utils";

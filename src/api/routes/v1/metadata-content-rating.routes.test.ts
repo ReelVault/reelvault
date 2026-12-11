@@ -3,7 +3,7 @@ import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { clearRateLimitBuckets, rateLimitMiddleware } from "@/api/middleware/rate-limit.middleware";
 import { responseCacheMiddleware } from "@/api/middleware/response-cache.middleware";
-import { invalidateResponseBodies } from "@/utils/response-body.cache";
+import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
 import { insertMetadata } from "../../../../tests/helpers/rows.fixture";

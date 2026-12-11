@@ -14,7 +14,7 @@ import {
 	trickplayManifestFileName,
 } from "@/modules/trickplay/trickplay-storage.utils";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
-import { getFileStats } from "@/utils/file.utils";
+import { getFileStats } from "@/utils/filesystem/file.utils";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { adoptTrickplayPreviews } from "./trickplay-adoption.service";

@@ -8,8 +8,8 @@ import { streamingManager as streamingRuntimeService } from "@/modules/streaming
 import type { HlsBufferAnalysis, RequireSession } from "@/modules/streaming/streaming.types";
 import { selectDefaultOrFirstStream } from "@/modules/streaming/utils/stream-selection.utils";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
-import { assertFound } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
+import { assertFound } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { selectTargetAudioStream } from "./audio-selection.utils";
 
 export interface DiagnosticsMediaFile {

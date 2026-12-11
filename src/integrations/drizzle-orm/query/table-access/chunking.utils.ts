@@ -1,6 +1,6 @@
 import { serverConstants } from "@/config/server/server.constants";
-import { chunk } from "@/utils/array.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
+import { chunk } from "@/utils/array/array.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
 
 /**
  * Runs `fn` over id/value lists chunked by `queryChunkSize` so one statement

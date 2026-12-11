@@ -1,4 +1,4 @@
-import type { RecommendationFeatureKind } from "@/utils/recommendation-feature.utils";
+import type { RecommendationFeatureKind } from "@/utils/recommendation/recommendation-feature.utils";
 
 /** Candidate ceiling before scoring. Beyond this, SQLite prepares more rows than the rank can use. */
 export const RECOMMENDATION_CANDIDATE_LIMIT = 500;

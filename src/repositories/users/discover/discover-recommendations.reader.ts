@@ -2,8 +2,12 @@ import type { MetadataType } from "@reelvault/sdk/common";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import type { RecommendationFeatureKind, RecommendationFeatureRef, RecommendationFeatureRow } from "@/utils/recommendation-feature.utils";
-import { isNotNullish } from "@/utils/type.utils";
+import type {
+	RecommendationFeatureKind,
+	RecommendationFeatureRef,
+	RecommendationFeatureRow,
+} from "@/utils/recommendation/recommendation-feature.utils";
+import { isNotNullish } from "@/utils/types/type.utils";
 
 export interface RecommendationSeedRow {
 	metadataId: string;

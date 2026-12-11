@@ -8,7 +8,7 @@ import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-j
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { workerSchedulesRepository } from "@/repositories/workers/worker-schedules.repository";
 import { runMediaFileAudit } from "@/services/media/media-files/media-file-audit.utils";
-import { createLogger } from "@/utils/logger.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { setWorkerRuntime } from "@/workers/core/worker.runtime";
 import { WorkerQueueService } from "@/workers/core/worker-queue.service";
 import { WorkerSchedulerService } from "@/workers/core/worker-scheduler.service";

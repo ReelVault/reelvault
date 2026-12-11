@@ -6,7 +6,7 @@ import type { TranscodeConfig } from "@reelvault/sdk/common";
 import { spawn } from "bun";
 import { FFmpegBuilder } from "@/integrations/ffmpeg/ffmpeg.builder";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { createMockPlaybackDecision } from "../../../../../tests/helpers/streaming.helper";
 import { DirectStreamStrategy } from "./direct-stream.strategy";
 

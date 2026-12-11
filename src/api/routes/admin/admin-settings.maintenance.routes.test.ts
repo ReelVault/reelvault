@@ -9,7 +9,7 @@ import { realtimeService } from "@/modules/realtime/realtime.service";
 import { clearConfirmations } from "@/services/admin/maintenance-confirmation.service";
 import { clearMaintenanceProgress, getMaintenanceStatus } from "@/services/admin/maintenance-progress.publisher";
 import { systemSettingsService } from "@/services/admin/system-settings.service";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

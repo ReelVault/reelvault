@@ -1,6 +1,6 @@
 import { env } from "@/config/env.config";
 import { defineSettings, SystemSettingsCreator } from "@/config/system-settings.utils";
-import { splitCommaList } from "@/utils/array.utils";
+import { splitCommaList } from "@/utils/array/array.utils";
 
 const creator = SystemSettingsCreator("network");
 

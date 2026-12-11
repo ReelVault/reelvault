@@ -3,8 +3,8 @@ import { DAY } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearRecommendationFeatureStats } from "@/repositories/users/discover/recommendation-census.reader";
 import type { WeightedRecommendationFeature } from "@/services/users/recommendations/recommendation-vector.builder";
-import { MIB } from "@/utils/bytes.utils";
-import type { RecommendationFeatureRow, RecommendationFeatureStats } from "@/utils/recommendation-feature.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import type { RecommendationFeatureRow, RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
 import { budgetsFromMemory } from "../../../../tests/helpers/budgets.helper";
 import {
 	insertEpisodes,

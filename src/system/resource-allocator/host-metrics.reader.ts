@@ -3,17 +3,17 @@ import { freemem, loadavg, totalmem } from "node:os";
 import { file as bunFile } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { GIB, KIB, MIB } from "@/utils/bytes.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { clamp, roundTo } from "@/utils/math.utils";
+import { GIB, KIB, MIB } from "@/utils/bytes/bytes.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { clamp, roundTo } from "@/utils/math/math.utils";
 import {
 	getAvailableMemoryKiB,
 	getTotalMemoryKiB,
 	getZfsArcReclaimableKiB,
 	readCgroupMemoryLimitKiB,
 	readCgroupMemoryUsageKiB,
-} from "@/utils/mem.utils";
-import { isFiniteNumber } from "@/utils/type.utils";
+} from "@/utils/memory/mem.utils";
+import { isFiniteNumber } from "@/utils/types/type.utils";
 import type { ResourceMetrics, ResourceSnapshot } from "./resource-allocator.types";
 
 type MemoryReading = ResourceSnapshot["memory"];

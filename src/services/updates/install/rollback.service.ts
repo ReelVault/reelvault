@@ -2,7 +2,7 @@ import { SERVER_VERSION } from "@/config/version.constants";
 import type { UpdateComponent } from "@/services/updates/update-environment.utils";
 import { updateHistoryService } from "@/services/updates/update-history.service";
 import { swapBackFromPrevious } from "@/services/updates/update-swap.utils";
-import { errorCodeOf } from "@/utils/domain.errors";
+import { errorCodeOf } from "@/utils/errors/domain.errors";
 import type { UpdateInstallState } from "./shared.types";
 import { publishJobProgress, recordComponentFailure, setJob } from "./shared.utils";
 

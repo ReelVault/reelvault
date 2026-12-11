@@ -1,7 +1,7 @@
 import type { ExtractedFrame, FrameExtractionRequest, FrameImageFormat, SpriteExtractionRequest } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
-import { DomainError } from "@/utils/domain.errors";
-import { isFiniteNumber } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isFiniteNumber } from "@/utils/types/type.utils";
 
 export function assertFrameExtractionRequest(request: FrameExtractionRequest): void {
 	if (!request.mediaFileId)

@@ -1,8 +1,8 @@
 import type { TaskTrigger } from "@reelvault/sdk/common";
 import type { BackoffType } from "@reelvault/sdk/plugin";
 import { DAY, MINUTE } from "@/config/server/server.constants";
-import { DomainError } from "@/utils/domain.errors";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /** A runaway attempt counter must not overflow `Date` or schedule a retry years out. */
 const MAX_RETRY_DELAY_MS = DAY;

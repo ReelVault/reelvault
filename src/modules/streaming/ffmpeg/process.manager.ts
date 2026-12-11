@@ -7,10 +7,10 @@ import { killFfmpegProcessGracefully, waitForExitWithTimeout } from "@/integrati
 import { ffmpegProcessTracker } from "@/integrations/ffmpeg/ffmpeg.process-tracker";
 import type { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import type { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
-import { createDirectory, deleteTemporaryDirectory, directoryExists } from "@/utils/directory.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { withTimeout } from "@/utils/promise.utils";
+import { withTimeout } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createDirectory, deleteTemporaryDirectory, directoryExists } from "@/utils/filesystem/directory.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { isSoftwareFallbackEligible } from "./software-fallback.policy";
 import { createStrategyRegistry } from "./strategies/strategy.factory";
 

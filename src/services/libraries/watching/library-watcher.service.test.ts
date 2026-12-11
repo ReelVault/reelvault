@@ -7,7 +7,7 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { serverRescueService } from "@/system/server-rescue.service";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import {
 	deleteLibraryPath,

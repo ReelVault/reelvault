@@ -16,9 +16,9 @@ import {
 	wrappedInsightsCache,
 } from "@/services/users/cache-invalidation.cache";
 import { contentRatingPolicyForProfile } from "@/services/users/content-rating.service";
-import { assertProfileId } from "@/utils/domain.errors";
-import { assertPaginationMode } from "@/utils/pagination.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { assertProfileId } from "@/utils/errors/domain.errors";
+import { assertPaginationMode } from "@/utils/http/pagination.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { watchedHistoryLog } from "./watched-history.logger";
 
 export function clearCache(profileId?: string): void {

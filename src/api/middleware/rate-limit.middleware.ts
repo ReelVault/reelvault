@@ -3,11 +3,11 @@ import { isHealthPath, isImageAssetPath, isPlaybackSegmentPath, isPluginUiPath, 
 import { tunedRouteMax } from "@/config/rate-limit-overrides.utils";
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
-import { getRequestClientIp, toRateLimitKey } from "@/utils/client-ip.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { getNormalizedPathname } from "@/utils/http.utils";
-import { InMemoryRateLimiter } from "@/utils/in-memory.limiter";
-import { isRecord } from "@/utils/type.utils";
+import { InMemoryRateLimiter } from "@/utils/cache/in-memory.limiter";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { getRequestClientIp, toRateLimitKey } from "@/utils/http/client-ip.utils";
+import { getNormalizedPathname } from "@/utils/http/http.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 const rateLimiter = new InMemoryRateLimiter();
 

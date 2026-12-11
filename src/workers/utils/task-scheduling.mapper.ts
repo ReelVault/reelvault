@@ -1,4 +1,4 @@
-import type { TaskSchedulingOptions } from "@/utils/task-context.types";
+import type { TaskSchedulingOptions } from "@/utils/safe-execute/task-context.types";
 
 /**
  * Shared mapping from a worker's orchestration context (`{ operationId,

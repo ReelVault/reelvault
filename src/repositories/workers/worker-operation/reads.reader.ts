@@ -6,7 +6,7 @@ import { findOffsetPage } from "@/integrations/drizzle-orm/query/table-access/re
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { readWorkerJobSummaryPage } from "@/repositories/workers/worker-job.projection";
 import type { WorkerItemSummary } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
-import { unique } from "@/utils/array.utils";
+import { unique } from "@/utils/array/array.utils";
 import { EMPTY_SCAN_PROGRESS, type ScanProgress } from "./scan-progress.types";
 import type { WorkerOperation, WorkerOperationRecord, WorkerOperationStatus } from "./shared.types";
 import { ACTIVE_STATUSES, jobs, operations } from "./shared.utils";

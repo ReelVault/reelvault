@@ -15,7 +15,7 @@ import { type PlaylistTitle, playlistTitlesReader } from "@/repositories/playlis
 import { playlistsRepository } from "@/repositories/playlists/playlists.repository";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { resolveProfilePolicy } from "@/services/users/profile-policy.service";
-import { assertProfileId, DomainError } from "@/utils/domain.errors";
+import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
 import { requireOwnedPlaylist } from "./playlist.access";
 import { toPlaylistItem } from "./playlist.mapper";
 import { planVisibleReorder } from "./playlist-reorder.utils";

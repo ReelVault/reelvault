@@ -17,7 +17,7 @@ import { profilesRepository } from "@/repositories/users/profiles/profiles.repos
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
 import { sessionResolver } from "@/services/auth/session-resolver.service";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { stubSignedInSession } from "../../../tests/helpers/better-auth-session.helper";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import {

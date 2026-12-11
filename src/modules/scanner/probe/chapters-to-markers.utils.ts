@@ -1,9 +1,9 @@
 import { serverConfig } from "@/config/server/server.config";
 import type { FFProbeChapter } from "@/integrations/ffprobe/ffprobe.types";
-import { stripDiacritics } from "@/utils/media-match/normalize.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { parseColonSeparatedSeconds } from "@/utils/time.utils";
-import { isFiniteNumber, normalizeLower } from "@/utils/type.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { stripDiacritics } from "@/utils/media/media-match/normalize.utils";
+import { parseColonSeparatedSeconds } from "@/utils/time/time.utils";
+import { isFiniteNumber, normalizeLower } from "@/utils/types/type.utils";
 
 export type AutomaticMarkerType = "intro" | "credits" | "recap";
 

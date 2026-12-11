@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
-import { toMap } from "@/utils/array.utils";
+import { toMap } from "@/utils/array/array.utils";
 import { insertMetadata } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { scoreTrending } from "./recommendation-trending.service";

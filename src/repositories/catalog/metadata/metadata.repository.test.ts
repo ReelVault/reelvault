@@ -3,7 +3,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { metadataRepository } from "./metadata.repository";
 import { calculateAverageScore } from "./rating-aggregation.utils";
 

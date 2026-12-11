@@ -1,10 +1,10 @@
 import type { Logger } from "@reelvault/sdk/common";
 import { env } from "@/config/env.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { EventLoopMonitor } from "@/utils/event-loop-monitor.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { clamp } from "@/utils/math.utils";
-import { getTotalMemoryKiB } from "@/utils/mem.utils";
+import { EventLoopMonitor } from "@/utils/async/event-loop-monitor.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { clamp } from "@/utils/math/math.utils";
+import { getTotalMemoryKiB } from "@/utils/memory/mem.utils";
 import { clampSpeedFactor, measureSpeedFactor } from "./system-resources/benchmark.utils";
 import {
 	type CpuResourceMetrics,

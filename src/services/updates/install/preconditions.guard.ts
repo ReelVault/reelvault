@@ -6,8 +6,8 @@ import { updateCheckService } from "@/services/updates/update-check.service";
 import { compareContracts } from "@/services/updates/update-contract.utils";
 import { isPreviousVersionPresent, readInstalledWebVersion, type UpdateComponent } from "@/services/updates/update-environment.utils";
 import { findReleaseAsset, releaseAssetName } from "@/services/updates/update-release.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { isNewerVersion, minServerVersionError } from "@/utils/semver.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isNewerVersion, minServerVersionError } from "@/utils/release/semver.utils";
 import type { UpdateInstallState } from "./shared.types";
 
 /**

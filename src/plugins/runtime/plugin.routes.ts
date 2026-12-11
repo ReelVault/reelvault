@@ -1,8 +1,8 @@
 import type { PluginHttpMethod, PluginHttpRequest, PluginHttpResponse, PluginHttpRoute, PluginHttpStream } from "@reelvault/sdk/plugin";
 import type { TSchema } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
-import { DomainError } from "@/utils/domain.errors";
-import { isRecord } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isRecord } from "@/utils/types/type.utils";
 
 const PLUGIN_HTTP_METHODS: ReadonlySet<string> = new Set<PluginHttpMethod>(["DELETE", "GET", "PATCH", "POST", "PUT"]);
 const PLUGIN_ROUTE_ACCESS_LEVELS: ReadonlySet<string> = new Set(["admin", "public", "user"]);

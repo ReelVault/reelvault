@@ -1,7 +1,7 @@
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { inspectBackupManifest } from "@/services/admin/backup-manifest.utils";
-import { errorCodeOf } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
+import { errorCodeOf } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { getTargetStatus, pruneTargetStatuses, recordTargetFailure, recordTargetSuccess } from "./backup-targets.store";
 import type { BackupReplication, BackupTarget, BackupTargetView, ReplicableBackup, TargetResult } from "./backup-targets.types";
 import { targetError } from "./backup-targets.utils";

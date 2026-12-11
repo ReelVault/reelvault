@@ -5,11 +5,11 @@ import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsi
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
-import { DomainError } from "@/utils/domain.errors";
-import { deleteFile, fileExists, statWithTimeout } from "@/utils/file.utils";
-import { isSubpath, resolveConfinedRealPath, resolveWithin } from "@/utils/path.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
-import { formatDateOnly } from "@/utils/time.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { deleteFile, fileExists, statWithTimeout } from "@/utils/filesystem/file.utils";
+import { isSubpath, resolveConfinedRealPath, resolveWithin } from "@/utils/filesystem/path.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { formatDateOnly } from "@/utils/time/time.utils";
 import { getOrphanSidecarReport, invalidateOrphanSidecarReport } from "./orphan-sidecars.detector";
 import { orphanSidecarsLog } from "./orphan-sidecars.logger";
 import {

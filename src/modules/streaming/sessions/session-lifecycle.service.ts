@@ -22,11 +22,11 @@ import { profilePreferencesRepository } from "@/repositories/users/profiles/prof
 import { episodeQueueService, type SessionQueue } from "@/services/playback/episode-queue.service";
 import { resolveProfilePolicy } from "@/services/users/profile-policy.service";
 import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";
-import { assertFound, DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { detachCatching } from "@/utils/promise.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
-import { isNullish } from "@/utils/type.utils";
+import { detachCatching } from "@/utils/async/promise.utils";
+import { assertFound, DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { isNullish } from "@/utils/types/type.utils";
 import { enqueueStreamInit } from "@/workers/definitions/streaming/stream-initialization.worker";
 import { workerService } from "@/workers/worker.service";
 import { fingerprintPlaybackSession, PlaybackSessionIdempotencyRegistry } from "./playback-session.registry";

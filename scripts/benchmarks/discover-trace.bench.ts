@@ -7,8 +7,8 @@ import { drainQueryTrace, type QueryTraceRecord } from "@/integrations/drizzle-o
 import { clearRecommendationFeatureStats } from "@/repositories/users/discover/recommendation-census.reader";
 import { discoverRefreshMetrics } from "@/services/users/discover/discover-refresh.metrics";
 import { buildDiscoverFullView, loadDiscoverGlobalData } from "@/services/users/discover/discover-view.builder";
-import { type QueryScope, queryTracingEnabled, runWithQueryScope } from "@/utils/query-scope.utils";
-import { isRecord } from "@/utils/type.utils";
+import { type QueryScope, queryTracingEnabled, runWithQueryScope } from "@/utils/http/query-scope.utils";
+import { isRecord } from "@/utils/types/type.utils";
 import { seedCatalog } from "./lib/seed.utils";
 import { type ManagedServer, repoRoot, startBenchmarkServer } from "./lib/server.launcher";
 

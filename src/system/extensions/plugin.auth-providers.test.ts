@@ -6,7 +6,7 @@ import type {
 	PluginAuthMethod,
 	PluginAuthProvider,
 } from "@reelvault/sdk/plugin";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { pluginAuthProviderBus } from "./plugin.auth-providers";
 

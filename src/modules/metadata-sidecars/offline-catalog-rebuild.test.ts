@@ -3,7 +3,7 @@ import { expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { removeTree } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 import { SqliteOfflineCatalogRebuildService } from "./offline-catalog-rebuild.service";
 import type { CanonicalSidecarDocument } from "./sidecar.types";
 

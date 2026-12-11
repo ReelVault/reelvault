@@ -2,8 +2,8 @@ import type { ElysiaOpenAPIConfig } from "@elysiajs/openapi";
 import Elysia from "elysia";
 import { buildJsonResponse } from "@/api/utils/etag.utils";
 import { serverConfig } from "@/config/server/server.config";
-import { createHash } from "@/utils/crypto.utils";
-import { isRecord } from "@/utils/type.utils";
+import { createHash } from "@/utils/crypto/crypto.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 /** The spec is immutable for a running server: one serialize, one validator, one hour of reuse. */
 const OPENAPI_CACHE_CONTROL = "public, max-age=3600";

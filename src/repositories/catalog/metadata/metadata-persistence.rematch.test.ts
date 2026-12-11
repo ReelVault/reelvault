@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { createProviderStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { metadataPersistenceRepository } from "./metadata-persistence.repository";
 
 const tempDirs: string[] = [];

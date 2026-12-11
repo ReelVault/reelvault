@@ -23,9 +23,9 @@ import {
 	migrateTrickplayStorage,
 	reportTrickplayStorage,
 } from "@/services/trickplay/trickplay-storage-migration.service";
-import { unique } from "@/utils/array.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
+import { unique } from "@/utils/array/array.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { adminShell } from "./admin-shell.routes";
 
 const trickplayAuditLogger = createLogger("AdminTrickplayRoutes");

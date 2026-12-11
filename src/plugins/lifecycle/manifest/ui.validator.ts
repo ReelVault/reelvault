@@ -4,7 +4,7 @@ import {
 	PLUGIN_TAB_HOST_NAMES as PLUGIN_TAB_HOST_NAME_VALUES,
 	type PluginUiManifest,
 } from "@reelvault/sdk/plugin";
-import { isNonEmptyString, isRecord } from "@/utils/type.utils";
+import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import {
 	assertKnownDialog,
 	assertLocalizedText,

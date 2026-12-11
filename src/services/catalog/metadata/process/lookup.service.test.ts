@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { JellyfinFormatAdapter } from "@/modules/metadata-sidecars/formats/jellyfin/jellyfin-format.adapter";
-import { createLogger } from "@/utils/logger.utils";
-import { createInFlightCache } from "@/utils/memory.cache";
+import { createInFlightCache } from "@/utils/cache/memory.cache";
+import { createLogger } from "@/utils/logging/logger.utils";
 import {
 	insertEpisodes,
 	insertMetadata,

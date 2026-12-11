@@ -22,10 +22,10 @@ import { invalidateProfileCaches, type ProfileInvalidationScope } from "@/servic
 import { assertTitlesAllowedForProfile } from "@/services/users/content-rating.service";
 import { MAX_STATUSES_IDS } from "@/services/users/watchlist.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { trimAndFilter, unique } from "@/utils/array.utils";
-import { assertFound, assertProfileId, DomainError, errorMessage } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute.utils";
+import { trimAndFilter, unique } from "@/utils/array/array.utils";
+import { assertFound, assertProfileId, DomainError, errorMessage } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute/safe-execute.utils";
 import { buildContinueWatching, type LooseOptional } from "./continue-watching.builder";
 import { resolveEpisodeOrdering } from "./episode-order.resolver";
 import { isNextUpRejected } from "./next-up-rules.policy";

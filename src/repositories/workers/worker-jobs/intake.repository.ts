@@ -11,9 +11,9 @@ import { filterSignature } from "@/integrations/drizzle-orm/query/table-access/r
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { readWorkerJobSummaryPage } from "@/repositories/workers/worker-job.projection";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
-import { toMap, unique } from "@/utils/array.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { parseDateBound } from "@/utils/time.utils";
+import { toMap, unique } from "@/utils/array/array.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { parseDateBound } from "@/utils/time/time.utils";
 import type { ActiveWorkerItem, EnqueueWorkerItemInput, WorkerItem, WorkerItemSummary } from "./shared.types";
 import { ACTIVE_JOB_STATUSES, applyOperationCounts, items, operations, toOperationCounts } from "./shared.utils";
 

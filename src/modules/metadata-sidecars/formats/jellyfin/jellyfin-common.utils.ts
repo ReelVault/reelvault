@@ -9,7 +9,7 @@ import {
 	readXmlTexts,
 	readXmlValue,
 } from "@/modules/metadata-sidecars/xml/xml-value.reader";
-import { extractYear } from "@/utils/media-match/normalize.utils";
+import { extractYear } from "@/utils/media/media-match/normalize.utils";
 import { mapJellyfinArtwork } from "./jellyfin-artwork.mapper";
 
 const IMDB_REGEX = /^tt\d+$/;

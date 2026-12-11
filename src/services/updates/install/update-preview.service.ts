@@ -2,8 +2,8 @@ import type { AdminUpdateInstallAllPlan, AdminUpdateRelease } from "@reelvault/s
 import type { UpdateComponent, UpdateInstallType } from "@/services/updates/update-environment.utils";
 import { checksumForFile, findReleaseAsset } from "@/services/updates/update-release.utils";
 import { readPreviousVersion } from "@/services/updates/update-swap.utils";
-import { readResponseTextBounded } from "@/utils/file.utils";
-import { guardedFetch } from "@/utils/url-guard.utils";
+import { readResponseTextBounded } from "@/utils/filesystem/file.utils";
+import { guardedFetch } from "@/utils/http/url-guard.utils";
 import {
 	assertDiskSpace,
 	assertInstallAllReleases,

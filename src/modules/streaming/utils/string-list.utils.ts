@@ -1,4 +1,4 @@
-import { normalizeLower } from "@/utils/type.utils";
+import { normalizeLower } from "@/utils/types/type.utils";
 
 /** Trims/lowercases string entries, drops blanks, then dedupes and sorts. */
 export function normalizeStringList(values: readonly unknown[]): string[] {

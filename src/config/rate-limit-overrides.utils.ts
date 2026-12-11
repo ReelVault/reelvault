@@ -1,6 +1,6 @@
 import { revisionMemo } from "@/config/settings-revision.cache";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { splitCommaList } from "@/utils/array.utils";
+import { splitCommaList } from "@/utils/array/array.utils";
 
 const WHOLE_NUMBER_PATTERN = /^[1-9][0-9]*$/;
 

@@ -1,6 +1,6 @@
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { type PlaylistRow, playlistsRepository } from "@/repositories/playlists/playlists.repository";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /**
  * The playlist when the profile owns it. Another profile's playlist is reported as missing, so its existence is never

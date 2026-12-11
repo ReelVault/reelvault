@@ -4,10 +4,10 @@ import type { MetadataCheckInput, MetadataMatcher } from "@/modules/scanner/proc
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { resolveLibraryLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import type { CreatedProviderMetadata } from "@/services/catalog/metadata/providers/metadata-create.utils";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { createInFlightCache } from "@/utils/memory.cache";
-import type { TaskSchedulingOptions } from "@/utils/task-context.types";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { createInFlightCache } from "@/utils/cache/memory.cache";
+import { createLogger } from "@/utils/logging/logger.utils";
+import type { TaskSchedulingOptions } from "@/utils/safe-execute/task-context.types";
 import { enqueueImageProcessing, type ImageProcessingData } from "@/workers/definitions/images/image-processing.worker";
 import { processAggregatedMatch, processCreatedBase } from "./base.service";
 import { processMovieMetadata, processTVShowMetadata } from "./entries.service";

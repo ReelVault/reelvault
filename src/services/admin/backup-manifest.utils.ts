@@ -2,10 +2,10 @@ import { rename } from "node:fs/promises";
 import type { AdminDatabaseBackup } from "@reelvault/sdk/common";
 import { SERVER_VERSION } from "@/config/version.constants";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
-import { constantTimeEquals } from "@/utils/crypto.utils";
-import { fileExists, statWithTimeout, withTempPath } from "@/utils/file.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/type.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
+import { fileExists, statWithTimeout, withTempPath } from "@/utils/filesystem/file.utils";
+import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import { hashBackupFile } from "./backup-file-hash.utils";
 
 /** Bumped only when the fields or their meaning change; old formats are reported as invalid, never silently accepted. */

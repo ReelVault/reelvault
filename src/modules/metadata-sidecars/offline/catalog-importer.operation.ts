@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { metadataSidecarsService } from "@/modules/metadata-sidecars/metadata-sidecars.service";
 import type { CatalogImportResult, OfflineRebuildIssue } from "@/modules/metadata-sidecars/offline-rebuild.types";
 import type { CanonicalSidecarDocument, SidecarDocumentReader } from "@/modules/metadata-sidecars/sidecar.types";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import type { CatalogDirectoryNode } from "./catalog-tree.walker";
 
 export interface CatalogImporterDependencies {

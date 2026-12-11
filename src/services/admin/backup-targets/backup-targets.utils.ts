@@ -1,4 +1,4 @@
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /** Backup names are timestamped, so lexical order is chronological order. */
 export const BACKUP_FILE_PATTERN = /^reelvault_backup_.+\.sqlite$/;

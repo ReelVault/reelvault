@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /**
  * Stores the library order: each id's index in `libraryIds` becomes its sortOrder.

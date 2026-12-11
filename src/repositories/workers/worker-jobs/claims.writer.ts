@@ -6,9 +6,9 @@ import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.ty
 import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { type WorkerExecutionRecord, workerSchedulesRepository } from "@/repositories/workers/worker-schedules.repository";
-import { errorMessage } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { isNotNullish } from "@/utils/type.utils";
+import { errorMessage } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { isNotNullish } from "@/utils/types/type.utils";
 import { cancelPendingIds, cascadeCancel, terminalizeRunning } from "./cancellation.writer";
 import { loadParentStatuses } from "./intake.repository";
 import type { ClaimNextInput, WorkerFailureDetails, WorkerItem } from "./shared.types";

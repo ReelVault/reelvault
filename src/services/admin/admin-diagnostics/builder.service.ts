@@ -1,6 +1,6 @@
 import { archiveTimestamp, toOwnedBytes } from "@/services/admin/admin-files.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { isRecord } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isRecord } from "@/utils/types/type.utils";
 import {
 	DIAGNOSTICS_BUNDLE_VERSION,
 	DIAGNOSTICS_ERROR_ENTRIES,

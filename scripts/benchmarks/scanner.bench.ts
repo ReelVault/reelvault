@@ -6,8 +6,8 @@ import { parseFileName } from "@/modules/recognition/utils/recognition.utils";
 import { fileScannerService, matchesIgnorePattern } from "@/modules/scanner/disk/file.scanner";
 import { findSidecarSubtitles } from "@/modules/scanner/processing/sidecar-subtitles.utils";
 import { filterPathsWithinRoots } from "@/modules/scanner/utils/scanner.utils";
-import { removeTree } from "@/utils/directory.utils";
-import { isVideoFile } from "@/utils/path.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
+import { isVideoFile } from "@/utils/filesystem/path.utils";
 
 export const meta = { description: "File scanner & recognition (directory walk, diff, parseFileName caching)" };
 

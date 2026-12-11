@@ -3,9 +3,9 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { metadataImageOn, posterImagesOn } from "@/integrations/drizzle-orm/utils/join-conditions.utils";
-import { toMap } from "@/utils/array.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { responseBodyEpoch } from "@/utils/response-body.cache";
+import { toMap } from "@/utils/array/array.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { responseBodyEpoch } from "@/utils/cache/response-body.cache";
 
 export interface PosterImage {
 	imageId: string;

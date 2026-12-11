@@ -2,8 +2,8 @@ import type { WorkerJob as WorkerJobContract, WorkerOperation as WorkerOperation
 import type { WorkerItemStats, WorkerItemSummary } from "@/repositories/workers/worker-jobs/shared.types";
 import type { StoredScanProgress } from "@/repositories/workers/worker-operation/scan-progress.types";
 import type { WorkerOperation } from "@/repositories/workers/worker-operation/shared.types";
-import { safeParseJson } from "@/utils/json.utils";
-import { pickDefined } from "@/utils/type.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
+import { pickDefined } from "@/utils/types/type.utils";
 
 export function toJobContract(item: WorkerItemSummary, dependsOnTaskIds: string[] = []): WorkerJobContract {
 	return {

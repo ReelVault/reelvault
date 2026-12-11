@@ -1,6 +1,6 @@
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { CPU_PROFILE_OPTIONS, type CpuProfile } from "@/config/system-settings.types";
-import { isFiniteNumber, isNonEmptyString } from "@/utils/type.utils";
+import { isFiniteNumber, isNonEmptyString } from "@/utils/types/type.utils";
 
 const CPU_PROFILES = new Set<string>(CPU_PROFILE_OPTIONS);
 

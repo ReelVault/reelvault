@@ -5,7 +5,7 @@ import { unzipSync } from "fflate";
 import { serverConfig } from "@/config/server/server.config";
 import { operationLogSegment } from "@/integrations/ffmpeg/ffmpeg.operation-log";
 import { endedSessionHistory } from "@/modules/streaming/runtime/ended-session.history";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { adminLiveSessionsService } from "./admin-live-sessions.service";
 
 /**

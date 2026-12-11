@@ -1,5 +1,5 @@
 import type { AdminUpdateContractCompatibility } from "@reelvault/sdk/common";
-import { isNewerVersion, isValidSemver } from "@/utils/semver.utils";
+import { isNewerVersion, isValidSemver } from "@/utils/release/semver.utils";
 
 /** How two API contract versions compare. `server_newer` means the web UI must be updated; `web_newer` is harmless. */
 export type ContractOrder = "matching" | "server_newer" | "web_newer";

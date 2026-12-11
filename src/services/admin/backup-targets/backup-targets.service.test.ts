@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { createTestBackup, type TestBackup } from "../../../../tests/helpers/backup-targets.fixture";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";

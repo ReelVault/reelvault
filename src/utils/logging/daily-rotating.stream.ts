@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { dirname, join } from "node:path";
 import { Writable } from "node:stream";
-import { formatDateOnly } from "@/utils/time.utils";
+import { formatDateOnly } from "@/utils/time/time.utils";
 import { archiveExistingFile, archiveTarget, currentLogDate } from "./file-archive.utils";
 
 type LogDateProvider = () => string;

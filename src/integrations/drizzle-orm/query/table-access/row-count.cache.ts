@@ -1,7 +1,7 @@
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
-import { MIB } from "@/utils/bytes.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { isNotNullish, isRecord } from "@/utils/type.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { isNotNullish, isRecord } from "@/utils/types/type.utils";
 
 // Paginated lists re-run the same COUNT every page. The count scan (often with
 // a correlated EXISTS per row) is serialized onto the same connection as the

@@ -6,7 +6,7 @@ import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/dat
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 
 const RELATION_KEYS = [
 	"collections",

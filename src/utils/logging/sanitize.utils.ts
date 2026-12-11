@@ -1,4 +1,4 @@
-import { isNullish, isRecord } from "@/utils/type.utils";
+import { isNullish, isRecord } from "@/utils/types/type.utils";
 
 const SENSITIVE_LOG_KEY = /(authorization|cookie|password|secret|token|api[-_]?key|access[-_]?token|refresh[-_]?token|storage[-_]?key)/i;
 

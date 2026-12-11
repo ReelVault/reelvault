@@ -1,7 +1,7 @@
 import { MINUTE } from "@/config/server/server.constants";
 import { type SystemResourcesService, systemResourcesService } from "@/config/system-resources.service";
-import { MIB } from "@/utils/bytes.utils";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
 import type { SubtitleContent } from "./subtitle-content.resolver";
 
 /**

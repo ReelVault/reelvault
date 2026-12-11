@@ -23,7 +23,7 @@ import {
 	type ProviderRatingRow,
 	type UserRatingRow,
 } from "@/repositories/catalog/metadata/metadata-merge-split.repository";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import {
 	EMPTY_MERGE_COUNTS,
 	MERGE_MAX_SOURCES,

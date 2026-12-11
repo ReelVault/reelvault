@@ -12,7 +12,7 @@ import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { adminCurationRoutes } from "./admin-curation.routes";
 
-mockModuleWithRealExports("@/utils/file.utils", {
+mockModuleWithRealExports("@/utils/filesystem/file.utils", {
 	getFileStats: () => Promise.resolve({ size: 12_345, mtimeMs: 1234.7 }),
 });
 

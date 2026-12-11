@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { adminLiveSessionsService } from "./admin-live-sessions.service";

@@ -1,9 +1,9 @@
 import type { BulkRefreshItem } from "@reelvault/sdk/common";
 import type { ProviderSeasonResult } from "@reelvault/sdk/plugin";
 import { providerService } from "@/plugins/capabilities/provider.service";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { errorCodeOf } from "@/utils/domain.errors";
-import { CATALOG_LIST_PATH_PREFIXES, invalidateResponseBodiesForPathPrefixes } from "@/utils/response-body.cache";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { CATALOG_LIST_PATH_PREFIXES, invalidateResponseBodiesForPathPrefixes } from "@/utils/cache/response-body.cache";
+import { errorCodeOf } from "@/utils/errors/domain.errors";
 
 /** Maps raw provider entries to the { providerId, externalId } shape used by fetcher APIs. */
 export function mapProviderLinks(providers: ReadonlyArray<{ name: string; externalId: string }>) {

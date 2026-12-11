@@ -1,6 +1,6 @@
 import type { WorkerFailureDetails, WorkerItem } from "@/repositories/workers/worker-jobs/shared.types";
-import { DomainError } from "@/utils/domain.errors";
-import { isRecord } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isRecord } from "@/utils/types/type.utils";
 
 /** The notification title an admin can always translate, even for an unnamed failure. */
 const WORKER_FAILURE_LABEL_KEY = "notification.worker_failed";

@@ -5,12 +5,12 @@ import { collectKeysetPages } from "@/integrations/drizzle-orm/query/keyset/keys
 import { episodeRangeSpan, parseFileName } from "@/modules/recognition/utils/recognition.utils";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import type { ScannedFileEntry } from "@/utils/directory.utils";
-import { toDomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { toDomainError } from "@/utils/errors/domain.errors";
+import type { ScannedFileEntry } from "@/utils/filesystem/directory.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { fileScannerService } from "./disk/file.scanner";
 import { type RemovalGuard, removalGuard } from "./disk/removal.guard";
 import { type StaleArtifactCleaner, staleArtifactCleaner } from "./processing/stale-artifact.cleaner";

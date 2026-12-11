@@ -10,12 +10,12 @@ import { profilesRepository } from "@/repositories/users/profiles/profiles.repos
 import { usersRepository } from "@/repositories/users/users.repository";
 import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { assertUserId, DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { detach } from "@/utils/promise.utils";
-import { invalidateProfileResponseBodies, invalidateResponseBodies } from "@/utils/response-body.cache";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { detach } from "@/utils/async/promise.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { invalidateProfileResponseBodies, invalidateResponseBodies } from "@/utils/cache/response-body.cache";
+import { assertUserId, DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { assertPluginNotificationType, categoryForNotification } from "./notification-categories.policy";
 import { notificationCoalescer } from "./notification-coalescer.service";
 import type { CoalesceItem } from "./notification-coalescer.types";

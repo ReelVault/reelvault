@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import type { FFProbeResult } from "@/integrations/ffprobe/ffprobe.types";
 import { recognitionService } from "@/modules/recognition/recognition.service";
 import { videoParser } from "@/modules/scanner/probe/video-parser.service";
-import { getFileStats as actualGetFileStats } from "@/utils/file.utils";
+import { getFileStats as actualGetFileStats } from "@/utils/filesystem/file.utils";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
@@ -15,7 +15,7 @@ import { createMediaFileProcessor, type MetadataCheckInput, type MetadataMatch, 
 const realGetFileStats = actualGetFileStats;
 
 let getFileStatsImpl: (path: string) => Promise<unknown> = realGetFileStats;
-mockModuleWithRealExports("@/utils/file.utils", {
+mockModuleWithRealExports("@/utils/filesystem/file.utils", {
 	getFileStats: (path: string) => getFileStatsImpl(path),
 });
 

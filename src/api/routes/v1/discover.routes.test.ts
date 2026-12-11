@@ -13,7 +13,7 @@ import { metadataRepository } from "@/repositories/catalog/metadata/metadata.rep
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { discoverService } from "@/services/users/discover/discover.service";
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";
-import { invalidateResponseBodies } from "@/utils/response-body.cache";
+import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import {
 	insertEpisodes,

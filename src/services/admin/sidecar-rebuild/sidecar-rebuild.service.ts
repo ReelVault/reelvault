@@ -7,11 +7,11 @@ import { mediaRepository } from "@/repositories/media/media-files/media-files.re
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { invalidateOrphanSidecarReport } from "@/services/admin/orphan-sidecars/orphan-sidecars.detector";
-import { chunk } from "@/utils/array.utils";
-import { DomainError, errorMessage } from "@/utils/domain.errors";
-import { fileExists, isRegularFile } from "@/utils/file.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { chunk } from "@/utils/array/array.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
+import { fileExists, isRegularFile } from "@/utils/filesystem/file.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { sidecarRebuildLog } from "./sidecar-rebuild.logger";
 import {
 	REBUILD_BATCH_SIZE,

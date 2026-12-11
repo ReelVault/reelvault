@@ -10,7 +10,7 @@ import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import { transcodeProgressMonitor } from "@/modules/streaming/runtime/transcode-progress.monitor";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { createMockPlaybackDecision } from "../../../../../tests/helpers/streaming.helper";
 import { TranscodeStrategy } from "./transcode.strategy";

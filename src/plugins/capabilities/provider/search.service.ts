@@ -1,6 +1,6 @@
 import type { MetadataProviderSearchRequest, MetadataProviderSearchResponse } from "@reelvault/sdk/common";
 import type { ProviderSearchRequest, ProviderSearchResponse } from "@reelvault/sdk/plugin";
-import { DomainError, errorMessage } from "@/utils/domain.errors";
+import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { searchByProviderExternalId } from "./details.service";
 import { mapProvidersSafely } from "./fan-out.service";
 import { providerLog, publishSearchRequested, rankProviderResults, resolveProviders } from "./provider-lookup.utils";

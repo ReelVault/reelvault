@@ -1,7 +1,7 @@
 import type { PlaybackDecision, TranscodeConfig } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { clamp } from "@/utils/math.utils";
+import { clamp } from "@/utils/math/math.utils";
 import { type DetectedHwaccel, hardwareDecodeArgs } from "./capabilities/hwaccel.utils";
 import type { ToneMapConfig } from "./capabilities/tone-mapping.resolver";
 import { getEffectiveHwaccel } from "./ffmpeg.capabilities";

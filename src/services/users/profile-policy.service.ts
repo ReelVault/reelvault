@@ -2,7 +2,7 @@ import type { EffectiveProfilePolicy, ProfilePolicy, ProfilePolicyRuleValue } fr
 import { CORE_POLICY_FLAG_RULES, CORE_POLICY_RULE_KEYS } from "@/config/profile-policy-rules.config";
 import { type ProfilePolicyRow, profilePoliciesRepository } from "@/repositories/users/profiles/profile-policies.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { profilePolicyRuleRegistry, toStoredRules } from "./profile-policy-rules.registry";
 
 /**

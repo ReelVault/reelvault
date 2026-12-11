@@ -1,6 +1,6 @@
 import { type PlaybackCommand, REALTIME_SCHEMA_VERSION, type RealtimeEventName, type RealtimePayload } from "@reelvault/sdk/common";
-import { createLogger } from "@/utils/logger.utils";
-import { RecurringTimer } from "@/utils/recurring-timer.utils";
+import { RecurringTimer } from "@/utils/async/recurring-timer.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { ClientConnection } from "./connection/client.connection";
 import { ConnectionRegistry } from "./connection/connection.registry";
 import {

@@ -1,8 +1,8 @@
 import cors from "@elysiajs/cors";
 import Elysia from "elysia";
 import { isCastStreamPath } from "@/api/utils/route-classification.utils";
-import { getNormalizedPathname } from "@/utils/http.utils";
-import { isOriginAllowed } from "@/utils/origin-trust.utils";
+import { getNormalizedPathname } from "@/utils/http/http.utils";
+import { isOriginAllowed } from "@/utils/http/origin-trust.utils";
 import { clientIpMiddleware } from "./middleware/client-ip.middleware";
 import { compressionMiddleware } from "./middleware/compression.middleware";
 import { cookieSchemeMiddleware } from "./middleware/cookie-scheme.middleware";

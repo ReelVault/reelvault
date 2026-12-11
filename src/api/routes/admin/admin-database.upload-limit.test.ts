@@ -8,7 +8,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { adminDatabaseRoutes } from "./admin-database.routes";

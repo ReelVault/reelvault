@@ -1,8 +1,8 @@
 import { createPluginEventPayload, type PluginEventHandler, type PluginEventInput, type PluginEventName } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { createLogger } from "@/utils/logger.utils";
-import { detach, mapConcurrent, withTimeout } from "@/utils/promise.utils";
+import { detach, mapConcurrent, withTimeout } from "@/utils/async/promise.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { PluginHandlerTable } from "./plugin-handler.registry";
 
 /** Contravariant erase: every typed event handler is assignable to this bus-facing shape. */

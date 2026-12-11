@@ -1,12 +1,12 @@
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { PLUGIN_IDENTIFIER_PATTERN } from "@/plugins/shared/plugin.constants";
-import { KIB } from "@/utils/bytes.utils";
-import { KeyedMutex } from "@/utils/concurrency.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { fileExists, readJsonFile, writeFileAtomic } from "@/utils/file.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { isRecord } from "@/utils/type.utils";
+import { KeyedMutex } from "@/utils/async/concurrency.utils";
+import { KIB } from "@/utils/bytes/bytes.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { fileExists, readJsonFile, writeFileAtomic } from "@/utils/filesystem/file.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 const CONFIG_FILENAME = "config.json";
 const MAX_CONFIG_BYTES = 512 * KIB;

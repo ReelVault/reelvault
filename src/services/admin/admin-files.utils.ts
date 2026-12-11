@@ -1,5 +1,5 @@
-import { MIB } from "@/utils/bytes.utils";
-import { resolveWithin } from "@/utils/path.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { resolveWithin } from "@/utils/filesystem/path.utils";
 
 /** Ceiling for one log archive (support bundle or session log): archives are read into memory. */
 export const LOG_ARCHIVE_MAX_BYTES = 64 * MIB;

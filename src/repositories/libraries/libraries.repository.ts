@@ -10,7 +10,7 @@ import type {
 	LocalLibraryType,
 	LocalLibraryWithRelations,
 	LocalUpdateLibrary,
-} from "@/utils/library.types";
+} from "@/utils/media/library.types";
 import { writeOrder } from "./order.writer";
 import {
 	createFindByIdForRead,

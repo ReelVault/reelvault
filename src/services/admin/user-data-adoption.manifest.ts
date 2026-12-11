@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
-import { DomainError } from "@/utils/domain.errors";
-import { isNonEmptyString, isRecord } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import {
 	USER_DATA_ADOPTION_FORMAT,
 	USER_DATA_ADOPTION_FORMAT_VERSION,

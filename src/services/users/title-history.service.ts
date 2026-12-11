@@ -6,10 +6,10 @@ import { findMediaFileForTitle, findViewingForTitle, titleExists } from "@/repos
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
-import { assertProfileId, DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute.utils";
-import { parseDateRangeBound } from "@/utils/time.utils";
+import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute/safe-execute.utils";
+import { parseDateRangeBound } from "@/utils/time/time.utils";
 import { invalidateProfileCaches } from "./cache-invalidation.cache";
 import { assertTitleAllowedForProfile } from "./content-rating.service";
 import { allowedMetadataIdsForProfile } from "./profile-rating.service";

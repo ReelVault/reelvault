@@ -10,7 +10,7 @@ import { pluginCatalogService } from "./plugin-catalog.service";
 // repository state and the catalog service's cache run for real.
 type FetchImpl = (url: string) => Promise<Response>;
 let fetchImpl: FetchImpl = async () => new Response();
-mockModuleWithRealExports("@/utils/url-guard.utils", {
+mockModuleWithRealExports("@/utils/http/url-guard.utils", {
 	guardedFetch: (url: string) => fetchImpl(url),
 });
 

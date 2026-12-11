@@ -1,8 +1,8 @@
 import { DEFAULT_EPISODE_ORDERING, type EpisodeOrdering } from "@/config/playback-rules.config";
 import type { SmartPlaySuggestion } from "@/modules/streaming/streaming.types";
-import { groupBy, toMap } from "@/utils/array.utils";
-import { extractYear } from "@/utils/media-match/normalize.utils";
-import { isNullish } from "@/utils/type.utils";
+import { groupBy, toMap } from "@/utils/array/array.utils";
+import { extractYear } from "@/utils/media/media-match/normalize.utils";
+import { isNullish } from "@/utils/types/type.utils";
 import { orderEpisodes } from "./episode-order.resolver";
 import { isProgressCompleted, latestProgressByEpisode } from "./progress.utils";
 

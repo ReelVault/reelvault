@@ -1,7 +1,7 @@
 import { MINUTE } from "@/config/server/server.constants";
 import type { ScanProgress } from "@/repositories/workers/worker-operation/scan-progress.types";
-import { timeoutSignal } from "@/utils/cancellation.utils";
-import type { ApplicationContext } from "@/utils/task-context.types";
+import { timeoutSignal } from "@/utils/async/cancellation.utils";
+import type { ApplicationContext } from "@/utils/safe-execute/task-context.types";
 import { type CheckDeadline, type LibraryScanResults, ScanDeadlineExceededError, type ScanEnqueueState } from "./library-scan.types";
 
 /** A nullable/zero timeout means no per-library cap: the worker's stall guard stays in charge. */

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { file as bunFile } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { operationLogSegment } from "@/integrations/ffmpeg/ffmpeg.operation-log";
-import { isMissingFile } from "@/utils/domain.errors";
+import { isMissingFile } from "@/utils/errors/domain.errors";
 import { archiveTimestamp, LOG_ARCHIVE_MAX_BYTES } from "./admin-files.utils";
 import { zipLogEntries } from "./admin-logs/log-bundle.runner";
 

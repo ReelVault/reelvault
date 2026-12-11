@@ -12,11 +12,11 @@ import { type CreatedProviderMetadata, createFromProvider } from "@/services/cat
 import { invalidateReadCaches } from "@/services/catalog/metadata/records/read-caches.utils";
 import { getLibraryForScan } from "@/services/libraries/crud.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { assertFound, DomainError } from "@/utils/domain.errors";
-import { mapLibraryType } from "@/utils/media-metadata.utils";
-import { createInFlightCache } from "@/utils/memory.cache";
-import { normalizeForMatching } from "@/utils/release-tags.constants";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { createInFlightCache } from "@/utils/cache/memory.cache";
+import { assertFound, DomainError } from "@/utils/errors/domain.errors";
+import { mapLibraryType } from "@/utils/media/media-metadata.utils";
+import { normalizeForMatching } from "@/utils/release/release-tags.constants";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { defaultDependencies } from "@/workers/definitions/media/media-file-ingest/dependencies.utils";
 import type { MediaFileIngestTaskDependencies } from "@/workers/definitions/media/media-file-ingest/media-file-ingest.types";
 import { ingestMediaFileTask } from "@/workers/definitions/media/media-file-ingest.worker";

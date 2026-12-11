@@ -2,8 +2,8 @@ import type { AdminLogEntry, AdminLogsPage, AdminLogsQuery } from "@reelvault/sd
 import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { firstId, parseIdList } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
-import { assertDateRange } from "@/utils/time.utils";
-import { normalizeLower } from "@/utils/type.utils";
+import { assertDateRange } from "@/utils/time/time.utils";
+import { normalizeLower } from "@/utils/types/type.utils";
 import {
 	buildJsonLogEntry,
 	buildPlainLogEntry,

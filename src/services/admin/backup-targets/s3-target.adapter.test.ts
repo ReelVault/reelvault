@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { createTestBackup, type TestBackup } from "../../../../tests/helpers/backup-targets.fixture";
 import type { BackupReplication, S3BackupTarget } from "./backup-targets.types";
 import { applyS3Retention, signS3Request, testS3, uploadS3 } from "./s3-target.adapter";

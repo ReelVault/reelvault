@@ -1,6 +1,6 @@
 import type { PluginRealtimeRooms, PluginRoom, PluginRoomMember, PluginRoomMessage, PluginRoomOptions } from "@reelvault/sdk/plugin";
 import { realtimeService } from "@/modules/realtime/realtime.service";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 export const PLUGIN_ROOM_MAX_PER_PLUGIN = 64;
 export const PLUGIN_ROOM_MAX_MEMBERS = 64;

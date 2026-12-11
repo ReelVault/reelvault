@@ -2,11 +2,11 @@ import type { StreamingSession } from "@reelvault/sdk/common";
 import type { Subprocess } from "bun";
 import type { FFmpegProgress } from "@/integrations/ffmpeg/ffmpeg.builder";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
-import { createLogger } from "@/utils/logger.utils";
-import { clamp } from "@/utils/math.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { parseColonSeparatedSeconds } from "@/utils/time.utils";
-import { isNullish } from "@/utils/type.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { clamp } from "@/utils/math/math.utils";
+import { parseColonSeparatedSeconds } from "@/utils/time/time.utils";
+import { isNullish } from "@/utils/types/type.utils";
 import type { SessionStore } from "./session-state/session.store";
 
 const logger = createLogger("TranscodeProgressMonitor");

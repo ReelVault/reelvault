@@ -7,7 +7,11 @@ import { clearRateLimitBuckets, rateLimitMiddleware } from "@/api/middleware/rat
 import { responseCacheMiddleware } from "@/api/middleware/response-cache.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
-import { CATALOG_LIST_PATH_PREFIXES, invalidateResponseBodies, invalidateResponseBodiesForPathPrefixes } from "@/utils/response-body.cache";
+import {
+	CATALOG_LIST_PATH_PREFIXES,
+	invalidateResponseBodies,
+	invalidateResponseBodiesForPathPrefixes,
+} from "@/utils/cache/response-body.cache";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
 import {

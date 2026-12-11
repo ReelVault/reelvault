@@ -1,8 +1,8 @@
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { loadPluginManifest } from "@/plugins/lifecycle/plugin.manifest";
-import { directoryExists, listDirectories } from "@/utils/directory.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { directoryExists, listDirectories } from "@/utils/filesystem/directory.utils";
 
 /** `node_modules` (the SDK runtime shim) and dot-directories are never plugin packages. */
 export function isPluginDirectoryName(name: string): boolean {

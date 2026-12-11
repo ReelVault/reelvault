@@ -1,5 +1,5 @@
 import { parseFileName } from "@/modules/recognition/utils/recognition.utils";
-import { normalizePath } from "@/utils/path.utils";
+import { normalizePath } from "@/utils/filesystem/path.utils";
 
 const EXTENSION_PATTERN = /\.[^.]+$/;
 const SEPARATOR_PATTERN = /[._]+/g;

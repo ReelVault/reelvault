@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { isNonEmptyString } from "@/utils/type.utils";
+import { isNonEmptyString } from "@/utils/types/type.utils";
 
 export const metadataExternalIdsRepository = {
 	async replace(metadataId: string, identifiers: ExternalIdentifiers, tx?: DatabaseTransaction): Promise<void> {

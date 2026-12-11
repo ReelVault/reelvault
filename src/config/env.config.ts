@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { join } from "node:path";
 import { type SchemaOptions, type TSchema, Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
-import { errorMessage } from "@/utils/domain.errors";
+import { errorMessage } from "@/utils/errors/domain.errors";
 
 const DEFAULT_ROOT_DIR = "./data";
 const DEFAULT_APP_PORT = 3030;

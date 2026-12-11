@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { unzipSync } from "fflate";
 import { serverConfig } from "@/config/server/server.config";
 import { adminLogsService } from "@/services/admin/admin-logs.service";
-import { createDirectory, removeTree } from "@/utils/directory.utils";
+import { createDirectory, removeTree } from "@/utils/filesystem/directory.utils";
 
 function jsonLine(message: string): string {
 	return `${JSON.stringify({ level: 30, time: Date.now(), msg: message, module: "Test" })}\n`;

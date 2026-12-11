@@ -9,9 +9,9 @@ import { deleteWithArtifacts } from "@/services/artifacts/delete-with-artifacts.
 import { runBulkItems } from "@/services/catalog/catalog.utils";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { assertNoActiveStreamsForMediaFileIds } from "@/services/playback/active-streams.guard";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { assertFound } from "@/utils/domain.errors";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { assertFound } from "@/utils/errors/domain.errors";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { invalidateReadCaches } from "./read-caches.utils";
 
 /** Ids kept in the `metadata_orphans` audit payload (the full set is unbounded). */

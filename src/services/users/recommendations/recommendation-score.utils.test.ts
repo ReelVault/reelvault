@@ -3,7 +3,7 @@ import {
 	type RecommendationFeatureRow,
 	type RecommendationFeatureStats,
 	recommendationFeatureKey,
-} from "@/utils/recommendation-feature.utils";
+} from "@/utils/recommendation/recommendation-feature.utils";
 import {
 	hasGenreFeature,
 	type RecommendationCandidate,

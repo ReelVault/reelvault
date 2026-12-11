@@ -6,7 +6,7 @@ import { filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.p
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
-import { groupBy } from "@/utils/array.utils";
+import { groupBy } from "@/utils/array/array.utils";
 
 const mediaMarkers = defineTableAccess("mediaMarkers", {
 	primaryKeyColumn: "id",

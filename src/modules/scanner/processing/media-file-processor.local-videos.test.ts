@@ -3,7 +3,7 @@ import type { FFProbeResult } from "@/integrations/ffprobe/ffprobe.types";
 import { videoParser } from "@/modules/scanner/probe/video-parser.service";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { findProgressUpdateData, upsertProgress } from "@/repositories/playback/progress.repository";
-import { getFileStats as actualGetFileStats } from "@/utils/file.utils";
+import { getFileStats as actualGetFileStats } from "@/utils/filesystem/file.utils";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import {
@@ -20,7 +20,7 @@ import { createMediaFileProcessor, type MetadataCheckInput, type MetadataMatcher
 
 const realGetFileStats = actualGetFileStats;
 let getFileStatsImpl: (path: string) => Promise<unknown> = realGetFileStats;
-mockModuleWithRealExports("@/utils/file.utils", {
+mockModuleWithRealExports("@/utils/filesystem/file.utils", {
 	getFileStats: (path: string) => getFileStatsImpl(path),
 });
 

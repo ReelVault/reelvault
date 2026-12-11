@@ -3,10 +3,10 @@ import { readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { env } from "@/config/env.config";
 import { contractVersionOf } from "@/config/version.constants";
-import { fileCacheKey } from "@/utils/file.utils";
-import { logger } from "@/utils/logger.utils";
-import { isValidSemver } from "@/utils/semver.utils";
-import { isRecord } from "@/utils/type.utils";
+import { fileCacheKey } from "@/utils/filesystem/file.utils";
+import { logger } from "@/utils/logging/logger.utils";
+import { isValidSemver } from "@/utils/release/semver.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 const DEFAULT_WEB_DIST_DIR_NAME = "web";
 const VERSION_FILE = "version.json";

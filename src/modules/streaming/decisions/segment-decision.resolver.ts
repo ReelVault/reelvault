@@ -1,6 +1,6 @@
 import { SEGMENT_TYPES, type SegmentMode, type SegmentType } from "@/config/definitions/markers.definitions";
 import { serverConfig } from "@/config/server/server.config";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 export type SegmentModes = Record<SegmentType, SegmentMode>;
 

@@ -5,14 +5,14 @@ import type {
 	MediaFileVideoStreamWrite,
 	TechnicalMediaFileData,
 } from "@/repositories/media/media-files/shared.utils";
-import { escapeRegex } from "@/utils/http.utils";
+import { escapeRegex } from "@/utils/http/http.utils";
 import {
 	EDITION_TAGS,
 	normalizeForMatching,
 	RESOLUTION_BUCKETS,
 	type ReleaseTagDefinition,
 	SOURCE_TAGS,
-} from "@/utils/release-tags.constants";
+} from "@/utils/release/release-tags.constants";
 
 type MediaFileTechnicalData = Pick<TechnicalMediaFileData, "formatName" | "duration" | "bitRate"> & {
 	size: number | null;

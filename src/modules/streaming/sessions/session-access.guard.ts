@@ -1,5 +1,5 @@
 import type { SessionAccessInfo } from "@/modules/streaming/runtime/session-state/session.store";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MemoryCache } from "@/utils/cache/memory.cache";
 import { sessionLifecycleService } from "./session-lifecycle.service";
 import { assertActiveStreamAccess, assertSessionOwnership, resolveSessionAccess } from "./stream-access.guard";
 

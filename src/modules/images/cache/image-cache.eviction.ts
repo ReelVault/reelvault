@@ -2,9 +2,9 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { forgetImageVariant } from "@/modules/images/image-variant.cache";
-import { deleteFile, getFileStats } from "@/utils/file.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { deleteFile, getFileStats } from "@/utils/filesystem/file.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 // Bounded on-disk variants cache: oldest entries beyond the RAM-scaled cap are
 // removed after each RECHECK_WRITES-th cache write.

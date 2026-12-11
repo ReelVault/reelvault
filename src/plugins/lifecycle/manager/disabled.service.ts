@@ -1,7 +1,7 @@
 import type { PluginStatus } from "@reelvault/sdk/plugin";
 import type { InstalledPlugin, InstalledPluginRecord } from "@/plugins/lifecycle/plugin.installer";
 import { loadPluginManifest } from "@/plugins/lifecycle/plugin.manifest";
-import { errorMessage } from "@/utils/domain.errors";
+import { errorMessage } from "@/utils/errors/domain.errors";
 import { disabledStatus, type PluginManagerState } from "./state.utils";
 
 /** The loader skips lockfile-disabled plugins entirely — without this seed they would be invisible to the admin API. */

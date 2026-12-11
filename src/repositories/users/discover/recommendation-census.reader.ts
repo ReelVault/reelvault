@@ -4,9 +4,9 @@ import { HOUR } from "@/config/server/server.constants";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { createLogger } from "@/utils/logger.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { detachCatching } from "@/utils/promise.utils";
+import { detachCatching } from "@/utils/async/promise.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { createLogger } from "@/utils/logging/logger.utils";
 import {
 	crewRoleWeight,
 	keywordGenreConcentration,
@@ -14,7 +14,7 @@ import {
 	type RecommendationFeatureKind,
 	type RecommendationFeatureStats,
 	recommendationFeatureKey,
-} from "@/utils/recommendation-feature.utils";
+} from "@/utils/recommendation/recommendation-feature.utils";
 import { recommendationCensusStore } from "./recommendation-census.store";
 
 const censusLog = createLogger("RecommendationFeatureCensus");

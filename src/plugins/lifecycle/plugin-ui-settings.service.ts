@@ -1,9 +1,9 @@
 import type { PluginUiSettings, UpdatePluginUiSettingsBody } from "@reelvault/sdk/common";
 import { pluginNotFoundError } from "@/plugins/shared/plugin.errors";
 import { pluginUiOverrideData } from "@/services/plugins/plugin-data.service";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { pluginRegistry } from "./plugin.registry";
 import { listUiContributions, PLUGIN_UI_MASTER_KEY } from "./plugin-ui-contributions.utils";
 

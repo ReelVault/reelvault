@@ -1,6 +1,6 @@
 import jsc from "bun:jsc";
-import { createLogger } from "@/utils/logger.utils";
-import { RecurringTimer } from "@/utils/recurring-timer.utils";
+import { RecurringTimer } from "@/utils/async/recurring-timer.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 /** A timer that fires this much later than planned means the JavaScript thread was busy that long. */
 const BLOCK_THRESHOLD_MS = 500;

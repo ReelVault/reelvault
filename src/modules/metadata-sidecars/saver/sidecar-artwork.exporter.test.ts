@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { removeTree } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { SidecarArtworkExporter } from "./sidecar-artwork.exporter";
 

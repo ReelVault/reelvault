@@ -4,12 +4,12 @@ import { Elysia } from "elysia";
 import { NotFoundError } from "elysia/error";
 import { isWebApiPath } from "@/api/utils/route-classification.utils";
 import { resolveWebDistRoot } from "@/config/server/web-dist.utils";
-import { fileCacheKey, getFileStats } from "@/utils/file.utils";
-import { getPathname, getRequestPathname, matchesIfNoneMatch } from "@/utils/http.utils";
-import { byteRangeResponse } from "@/utils/http-range.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { contentTypeForPath, MIME_TYPES } from "@/utils/mime.utils";
-import { getExtension } from "@/utils/path.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { fileCacheKey, getFileStats } from "@/utils/filesystem/file.utils";
+import { getExtension } from "@/utils/filesystem/path.utils";
+import { getPathname, getRequestPathname, matchesIfNoneMatch } from "@/utils/http/http.utils";
+import { byteRangeResponse } from "@/utils/http/http-range.utils";
+import { contentTypeForPath, MIME_TYPES } from "@/utils/http/mime.utils";
 import { acceptsStaticEncoding, STATIC_ENCODING_PREFERENCE, type StaticEncoding } from "./web-static-encoding.utils";
 
 const HTML_ENTRY = "index.html";

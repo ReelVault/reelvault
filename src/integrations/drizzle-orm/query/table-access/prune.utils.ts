@@ -1,7 +1,7 @@
 import { inArray, lt } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { BACKGROUND_SLICE_MS, createLoopYielder } from "@/utils/event-loop.utils";
+import { BACKGROUND_SLICE_MS, createLoopYielder } from "@/utils/async/event-loop.utils";
 
 /** Rows removed per DELETE during a retention sweep — bounded so one write never grows without limit. */
 export const PRUNE_BATCH_SIZE = 500;

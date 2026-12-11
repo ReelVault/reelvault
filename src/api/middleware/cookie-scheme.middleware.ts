@@ -1,5 +1,5 @@
 import Elysia from "elysia";
-import { adaptRequestCookies, adaptSetCookie, type CookieScheme, cookieSchemeFor } from "@/utils/cookie-scheme.utils";
+import { adaptRequestCookies, adaptSetCookie, type CookieScheme, cookieSchemeFor } from "@/utils/http/cookie-scheme.utils";
 
 /** A copy of the response whose `Set-Cookie` values are rewritten for the request's scheme. */
 function withSchemeSetCookies(response: Response, scheme: CookieScheme): Response {

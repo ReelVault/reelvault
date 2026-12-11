@@ -17,14 +17,14 @@ import { runBeforeUserLogin } from "@/services/auth/auth.hooks";
 import { assertTwoFactorLoginAllowed, toPublicUser } from "@/services/auth/auth.service";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { getStampedClientIp } from "@/utils/client-ip.utils";
-import { rewriteCookieDomain } from "@/utils/cookie-domain.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { parseOriginUrl } from "@/utils/http.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { isOriginAllowed, resolvePublicOrigin } from "@/utils/origin-trust.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
-import { normalizeLower } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { getStampedClientIp } from "@/utils/http/client-ip.utils";
+import { rewriteCookieDomain } from "@/utils/http/cookie-domain.utils";
+import { parseOriginUrl } from "@/utils/http/http.utils";
+import { isOriginAllowed, resolvePublicOrigin } from "@/utils/http/origin-trust.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { normalizeLower } from "@/utils/types/type.utils";
 
 /** An external identity provider call must not hold a login request open. */
 const PLUGIN_AUTH_TIMEOUT_MS = 5_000;

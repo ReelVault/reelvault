@@ -1,5 +1,5 @@
-import { DomainError } from "@/utils/domain.errors";
-import { isRecord } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isRecord } from "@/utils/types/type.utils";
 import { isSystemSettingKey, SYSTEM_SETTINGS, type SystemSettingKey, type SystemSettingValue } from "./system-settings.definitions";
 import type { SettingDefinition } from "./system-settings.types";
 import { serializeStringArray } from "./value-codecs.utils";

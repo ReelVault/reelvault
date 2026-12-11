@@ -1,7 +1,7 @@
 import type { TopWatchedMedia } from "@reelvault/sdk/common";
 import { serverConstants } from "@/config/server/server.constants";
 import type { TopWatchedRow } from "@/repositories/users/watched-history/top-media.mapper";
-import { extractYear } from "@/utils/media-match/normalize.utils";
+import { extractYear } from "@/utils/media/media-match/normalize.utils";
 
 export function toTopWatchedMedia(row: TopWatchedRow): TopWatchedMedia {
 	return {

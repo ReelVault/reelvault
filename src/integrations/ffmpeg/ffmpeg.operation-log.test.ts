@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { FfmpegOperationLog } from "@/integrations/ffmpeg/ffmpeg.operation-log";
-import { removeTree } from "@/utils/directory.utils";
-import { readFile } from "@/utils/file.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
+import { readFile } from "@/utils/filesystem/file.utils";
 
 const temporaryDirectories: string[] = [];
 

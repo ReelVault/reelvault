@@ -4,9 +4,9 @@ import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { isSystemSettingKey, SYSTEM_SETTINGS } from "@/config/system-settings.definitions";
 import type { SettingDefinition } from "@/config/system-settings.types";
-import { DomainError } from "@/utils/domain.errors";
-import { decryptSecret, encryptSecret } from "@/utils/secret-crypto.utils";
-import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/type.utils";
+import { decryptSecret, encryptSecret } from "@/utils/crypto/secret-crypto.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import type { BackupTarget, RedactedBackupTarget } from "./backup-targets.types";
 
 /** The targets live in the settings table as JSON, so adding one needs no migration. */

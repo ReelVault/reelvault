@@ -3,7 +3,7 @@ import {
 	type RecommendationFeatureKind,
 	type RecommendationFeatureStats,
 	recommendationFeatureKey,
-} from "@/utils/recommendation-feature.utils";
+} from "@/utils/recommendation/recommendation-feature.utils";
 import { buildRecommendationReason, reasonSeedIds } from "./recommendation-reasons.builder";
 import type { RecommendationScore } from "./recommendation-score.utils";
 import type { RecommendationTasteProfile } from "./recommendation-taste.builder";

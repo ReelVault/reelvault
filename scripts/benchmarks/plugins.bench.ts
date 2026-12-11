@@ -24,10 +24,10 @@ import { materializePluginRuntime, pluginRuntimeRoot } from "@/plugins/lifecycle
 import { ensurePluginSdkShim } from "@/plugins/lifecycle/plugin-sdk-alias.utils";
 import { pluginRepositoriesRepository } from "@/repositories/plugins/plugin-repositories.repository";
 import { PluginEventBus } from "@/system/extensions/plugin.events";
-import { removeTree } from "@/utils/directory.utils";
-import { getFileStats, writeFile } from "@/utils/file.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
-import { isRecord } from "@/utils/type.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
+import { getFileStats, writeFile } from "@/utils/filesystem/file.utils";
+import { isRecord } from "@/utils/types/type.utils";
 import { contextHeaders, rotatingIdentity, workerCookie } from "./lib/identity.utils";
 import { suiteServerFixture } from "./lib/server.fixture";
 import type { ManagedServer } from "./lib/server.launcher";

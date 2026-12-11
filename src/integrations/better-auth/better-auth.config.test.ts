@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { trustedOriginsFor } from "@/integrations/better-auth/better-auth.config";
-import { isOriginAllowed } from "@/utils/origin-trust.utils";
+import { isOriginAllowed } from "@/utils/http/origin-trust.utils";
 
 // The settings store is process-global: never leak a LAN setting into other tests.
 afterEach(() => systemSettingsStore.clearRuntimeValues());

@@ -1,4 +1,4 @@
-import { normalizeLower } from "@/utils/type.utils";
+import { normalizeLower } from "@/utils/types/type.utils";
 
 const BITMAP_SUBTITLE_FORMATS = new Set([
 	"hdmv_pgs_subtitle",

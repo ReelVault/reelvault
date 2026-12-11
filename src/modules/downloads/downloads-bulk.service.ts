@@ -1,5 +1,5 @@
 import type { BulkRefreshItem, Permission } from "@reelvault/sdk/common";
-import { DomainError, errorCodeOf } from "@/utils/domain.errors";
+import { DomainError, errorCodeOf } from "@/utils/errors/domain.errors";
 
 const MAX_BULK_DOWNLOADS = 50;
 

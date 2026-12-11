@@ -7,7 +7,7 @@ import type { AdminAuditRecord } from "@/services/admin/audit-context.types";
 import { clearConfirmations } from "@/services/admin/maintenance-confirmation.service";
 import type { UpdateActionPlan } from "@/services/updates/install/update-preview.service";
 import { updateInstallService } from "@/services/updates/update-install.service";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { stubNoProfileSessionLocks } from "../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";

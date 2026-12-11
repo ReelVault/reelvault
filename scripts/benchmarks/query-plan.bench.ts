@@ -22,7 +22,7 @@
 
 import { printTable, suiteArgs, task } from "benchkit";
 import { titleSortKeyText } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
-import { isRecord } from "@/utils/type.utils";
+import { isRecord } from "@/utils/types/type.utils";
 import { benchDb } from "./lib/db.fixture";
 
 import { deepestAcceptedOffset } from "./lib/pagination.fixture";

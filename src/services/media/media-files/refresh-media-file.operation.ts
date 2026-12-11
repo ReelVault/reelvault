@@ -1,9 +1,9 @@
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import type { ActiveWorkerItem } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
-import { DomainError, toDomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
-import type { TaskSchedulingOptions } from "@/utils/task-context.types";
+import { DomainError, toDomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import type { TaskSchedulingOptions } from "@/utils/safe-execute/task-context.types";
 import { enqueueMediaFileTechnicalRefresh } from "@/workers/definitions/media/media-file-technical-refresh.worker";
 import { enqueueMetadataRefresh } from "@/workers/definitions/metadata/metadata-refresh.worker";
 import { assertOperationCompatibility } from "@/workers/utils/operation-compat.guard";

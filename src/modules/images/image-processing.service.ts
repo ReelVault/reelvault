@@ -5,14 +5,14 @@ import { mediaRepository } from "@/repositories/media/media-files/media-files.re
 import { findAdoptableImage } from "@/services/images/image-adoption.service";
 import { recordImageManifest } from "@/services/images/image-manifest.utils";
 import { resolveArtworkPolicy } from "@/services/policies/library-policy.service";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { errorMessage } from "@/utils/domain.errors";
-import { fileExists } from "@/utils/file.utils";
-import type { CatalogImageType } from "@/utils/image-storage.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { BatchGarbageCollector } from "@/utils/mem.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { errorMessage } from "@/utils/errors/domain.errors";
+import { fileExists } from "@/utils/filesystem/file.utils";
+import type { CatalogImageType } from "@/utils/images/image-storage.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { BatchGarbageCollector } from "@/utils/memory/mem.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import type { UploadedImage } from "./image-upload.service";
 import { type ImageDownloadPipeline, imageDownloadPipeline } from "./processing/image-download.pipeline";
 

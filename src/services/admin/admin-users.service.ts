@@ -37,12 +37,12 @@ import {
 	requireOwnedProfile,
 } from "@/services/users/profile-writes.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { hasEntry } from "@/utils/array.utils";
-import { KeyedMutex } from "@/utils/concurrency.utils";
-import { assertExists, assertFound, assertPresent, DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
-import { assertDateRange } from "@/utils/time.utils";
+import { hasEntry } from "@/utils/array/array.utils";
+import { KeyedMutex } from "@/utils/async/concurrency.utils";
+import { assertExists, assertFound, assertPresent, DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { assertDateRange } from "@/utils/time/time.utils";
 import { recordAuditSafe } from "./admin-audit.service";
 
 interface AdminUserUpdate {

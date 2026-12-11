@@ -1,6 +1,6 @@
 import { MINUTE } from "@/config/server/server.constants";
-import { fileStatSignature, getFileStats } from "@/utils/file.utils";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { fileStatSignature, getFileStats } from "@/utils/filesystem/file.utils";
 
 interface ServiceDependencies {
 	getStats: (path: string) => Promise<{ size: number; mtimeMs: number } | null>;

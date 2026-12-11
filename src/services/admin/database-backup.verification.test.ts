@@ -6,7 +6,7 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { notificationsService } from "@/services/notifications/notifications.service";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { insertUsers, selectNotifications } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";

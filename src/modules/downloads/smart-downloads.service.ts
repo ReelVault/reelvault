@@ -7,10 +7,10 @@ import { isProgressCompleted, latestProgressByEpisode } from "@/services/playbac
 import { selectPreferredMediaFile } from "@/services/playback/smart-play.resolver";
 import { resolveProfilePolicy } from "@/services/users/profile-policy.service";
 import { allowedMetadataIdsForProfile } from "@/services/users/profile-rating.service";
-import { toMap } from "@/utils/array.utils";
-import { assertFound, DomainError, errorCodeOf } from "@/utils/domain.errors";
-import { clamp } from "@/utils/math.utils";
-import { isNullish } from "@/utils/type.utils";
+import { toMap } from "@/utils/array/array.utils";
+import { assertFound, DomainError, errorCodeOf } from "@/utils/errors/domain.errors";
+import { clamp } from "@/utils/math/math.utils";
+import { isNullish } from "@/utils/types/type.utils";
 import { planSmartDownloads, type SmartDownloadEpisode, type SmartDownloadPlan } from "./smart-downloads.planner";
 
 const SMART_DOWNLOAD_WINDOW_DEFAULT = 3;

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
-import { removeTreeSync } from "@/utils/directory.utils";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import {
 	insertEpisodes,
 	insertLibraries,

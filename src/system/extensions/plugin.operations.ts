@@ -11,9 +11,9 @@ import {
 	PluginOperationRejection,
 } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { withTimeout } from "@/utils/promise.utils";
+import { withTimeout } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { deepFreeze } from "./plugin.object.utils";
 import {
 	PluginOperationReliability,

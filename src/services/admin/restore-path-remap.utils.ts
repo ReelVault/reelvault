@@ -1,7 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
-import { DomainError } from "@/utils/domain.errors";
-import { isSubpath } from "@/utils/path.utils";
-import { isNullish } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isSubpath } from "@/utils/filesystem/path.utils";
+import { isNullish } from "@/utils/types/type.utils";
 
 /** An explicit library-root mapping: rows under `from` are rewritten to start at `to`. */
 export interface LibraryPathMapping {

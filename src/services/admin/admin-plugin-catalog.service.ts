@@ -11,8 +11,8 @@ import { pluginStorageService } from "@/plugins/capabilities/plugin.storage";
 import { pluginCatalogService } from "@/plugins/catalog/plugin-catalog.service";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { pluginBlobData } from "@/services/plugins/plugin-data.service";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { recordAuditSafe } from "./admin-audit.service";
 import type { AdminAuditContext } from "./audit-context.types";
 

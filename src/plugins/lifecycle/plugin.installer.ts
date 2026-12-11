@@ -2,11 +2,11 @@ import { cp, mkdir, rename } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { PluginInstallDirection } from "@reelvault/sdk/common";
 import { resolvePluginDirectoryName } from "@/plugins/lifecycle/host/plugin-directory.resolver";
-import { directoryExists, removeTree } from "@/utils/directory.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
-import { isNewerVersion } from "@/utils/semver.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { directoryExists, removeTree } from "@/utils/filesystem/directory.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { isNewerVersion } from "@/utils/release/semver.utils";
 import { readPluginManifests } from "./host/plugin-directory.reader";
 import { activateStagedPackage } from "./installer/activate.service";
 import {

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { PluginManifest } from "@reelvault/sdk/plugin";
 import { loadPluginManifest } from "@/plugins/lifecycle/plugin.manifest";
-import { listDirectories } from "@/utils/directory.utils";
+import { listDirectories } from "@/utils/filesystem/directory.utils";
 import { isPluginDirectoryName } from "./plugin-directory.indexer";
 
 /**

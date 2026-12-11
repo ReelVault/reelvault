@@ -1,9 +1,9 @@
 import { basename, dirname, resolve } from "node:path";
 import type { MetadataStorageMode } from "@reelvault/sdk/common";
 import { readSeasonFolderNumber } from "@/modules/recognition/utils/recognition.utils";
-import { writeFileIfChanged } from "@/utils/file.utils";
-import { isSubpath } from "@/utils/path.utils";
-import { suppressWatcherPath } from "@/utils/watcher-write-suppression.utils";
+import { writeFileIfChanged } from "@/utils/filesystem/file.utils";
+import { isSubpath } from "@/utils/filesystem/path.utils";
+import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
 import type { SidecarStorageLibrary, SidecarWritePolicy } from "./sidecar.types";
 
 export interface PreparedStorageRoots {

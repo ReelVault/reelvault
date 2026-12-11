@@ -1,4 +1,4 @@
-import { createLogger } from "@/utils/logger.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { JellyfinFormatAdapter } from "./formats/jellyfin/jellyfin-format.adapter";
 import { KodiFormatAdapter } from "./formats/kodi/kodi-format.adapter";
 import { ReelVaultFormatAdapter } from "./formats/reelvault/reelvault-format.adapter";

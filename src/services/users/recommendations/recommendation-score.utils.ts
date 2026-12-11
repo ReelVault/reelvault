@@ -1,7 +1,7 @@
 import type { MetadataType } from "@reelvault/sdk/common";
 import { DAY } from "@/config/server/server.constants";
-import { releaseYear } from "@/utils/media-match/normalize.utils";
-import { cosineSimilarity, type RecommendationFeatureKind } from "@/utils/recommendation-feature.utils";
+import { releaseYear } from "@/utils/media/media-match/normalize.utils";
+import { cosineSimilarity, type RecommendationFeatureKind } from "@/utils/recommendation/recommendation-feature.utils";
 import {
 	RECOMMENDATION_CAST_EVIDENCE_SCORE,
 	RECOMMENDATION_CAST_EVIDENCE_WEIGHT,

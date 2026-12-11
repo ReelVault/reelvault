@@ -8,11 +8,11 @@ import { serverConfig } from "@/config/server/server.config";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
 import { pluginUiSettingsService } from "@/plugins/lifecycle/plugin-ui-settings.service";
-import { DomainError } from "@/utils/domain.errors";
-import { isRegularFile } from "@/utils/file.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { contentTypeForPath, MIME_TYPES } from "@/utils/mime.utils";
-import { getExtension, isSubpath } from "@/utils/path.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isRegularFile } from "@/utils/filesystem/file.utils";
+import { getExtension, isSubpath } from "@/utils/filesystem/path.utils";
+import { contentTypeForPath, MIME_TYPES } from "@/utils/http/mime.utils";
 
 /**
  * UI assets are an allowlist — plugin sources and `config.json` (may hold

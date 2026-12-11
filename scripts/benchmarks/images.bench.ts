@@ -13,7 +13,7 @@ import {
 	summarizeLatencies,
 	task,
 } from "benchkit";
-import { removeTree } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 import { adminHeaders } from "./lib/identity.utils";
 import { suiteServerFixture } from "./lib/server.fixture";
 

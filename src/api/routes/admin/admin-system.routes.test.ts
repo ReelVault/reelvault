@@ -4,7 +4,7 @@ import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middlewar
 import { auth } from "@/integrations/better-auth/better-auth.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { adminService } from "@/services/admin/admin.service";
-import { safeParseJson } from "@/utils/json.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
 import { metadataOrphanPurgeWorker } from "@/workers/definitions/metadata/metadata-orphan-purge.worker";
 import { workerService } from "@/workers/worker.service";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";

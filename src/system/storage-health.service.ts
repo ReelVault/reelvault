@@ -2,10 +2,10 @@
 import { readFileSync } from "node:fs";
 import { parse, resolve, sep } from "node:path";
 import { MINUTE } from "@/config/server/server.constants";
-import { createLogger } from "@/utils/logger.utils";
-import { registerStorageHealthPort, type StorageFailureReason } from "@/utils/storage-health.ports";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { registerStorageHealthPort, type StorageFailureReason } from "@/utils/storage/storage-health.ports";
 
-export type { StorageFailureReason } from "@/utils/storage-health.ports";
+export type { StorageFailureReason } from "@/utils/storage/storage-health.ports";
 
 interface FileHealth {
 	failures: number;

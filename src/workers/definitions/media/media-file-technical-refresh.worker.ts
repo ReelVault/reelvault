@@ -9,10 +9,10 @@ import { mediaMarkersRepository } from "@/repositories/media/media-markers.repos
 import { replaceChapters } from "@/services/media/media-files/chapters.service";
 import { resolveTrickplayAutoGeneration } from "@/services/trickplay/trickplay-storage.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { assertFound, toDomainError } from "@/utils/domain.errors";
-import { getFileStats } from "@/utils/file.utils";
-import type { ApplicationContext } from "@/utils/task-context.types";
-import { isNullish } from "@/utils/type.utils";
+import { assertFound, toDomainError } from "@/utils/errors/domain.errors";
+import { getFileStats } from "@/utils/filesystem/file.utils";
+import type { ApplicationContext } from "@/utils/safe-execute/task-context.types";
+import { isNullish } from "@/utils/types/type.utils";
 import { enqueueTrickplayGenerationForLibrary } from "@/workers/definitions/media/trickplay-generate.worker";
 import { toApplicationContext } from "@/workers/utils/task-context.mapper";
 import { defineWorkerEnqueue } from "@/workers/utils/worker-enqueue.utils";

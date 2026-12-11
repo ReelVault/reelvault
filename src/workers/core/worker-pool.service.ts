@@ -8,10 +8,10 @@ import type { WorkerItem } from "@/repositories/workers/worker-jobs/shared.types
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { type WorkerExecutionRecord, workerSchedulesRepository } from "@/repositories/workers/worker-schedules.repository";
 import { adminFailureNotificationService } from "@/services/admin/admin-failure-notification.service";
-import { DomainError, type DomainErrorCategory, errorMessage } from "@/utils/domain.errors";
-import { safeParseJson } from "@/utils/json.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { detach } from "@/utils/promise.utils";
+import { detach } from "@/utils/async/promise.utils";
+import { DomainError, type DomainErrorCategory, errorMessage } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
 import { buildAbandonedWorkerFailureDetails, buildWorkerFailureDetails } from "@/workers/utils/worker-failure.utils";
 import { getRetryDelay } from "@/workers/utils/worker-policy.utils";
 import { WorkerTerminalBatcher } from "./worker-terminal.writer";

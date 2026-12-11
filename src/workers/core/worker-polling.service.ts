@@ -3,8 +3,8 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { terminalizePendingForUnregisteredWorker } from "@/repositories/workers/worker-jobs/maintenance.writer";
 import type { ClaimNextInput } from "@/repositories/workers/worker-jobs/shared.types";
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
-import { createLogger } from "@/utils/logger.utils";
-import { detach } from "@/utils/promise.utils";
+import { detach } from "@/utils/async/promise.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { getWorkerRuntime } from "./worker.runtime";
 
 export class WorkerPollingService {

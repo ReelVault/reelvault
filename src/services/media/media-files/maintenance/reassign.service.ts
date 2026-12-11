@@ -16,9 +16,9 @@ import { resolveLibraryLanguage } from "@/services/catalog/metadata/providers/li
 import { createFromProvider, processPersonImages } from "@/services/catalog/metadata/providers/metadata-create.utils";
 import { mediaFilesLog } from "@/services/media/media-files/media-files.logger";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { assertFound, DomainError } from "@/utils/domain.errors";
-import { mapLibraryType } from "@/utils/media-metadata.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { assertFound, DomainError } from "@/utils/errors/domain.errors";
+import { mapLibraryType } from "@/utils/media/media-metadata.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
 /**
  * Fetches provider details and persists a brand-new metadata record for a

@@ -11,7 +11,7 @@ import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-or
 import { playlistItemsRepository } from "@/repositories/playlists/playlist-items.repository";
 import { playlistsRepository } from "@/repositories/playlists/playlists.repository";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
-import { assertProfileId, DomainError } from "@/utils/domain.errors";
+import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
 import { requireOwnedPlaylist } from "./playlist.access";
 import { toPlaylist } from "./playlist.mapper";
 

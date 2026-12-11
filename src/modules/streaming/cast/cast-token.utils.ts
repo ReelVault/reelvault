@@ -1,8 +1,8 @@
 import { hkdfSync } from "node:crypto";
 import { env } from "@/config/env.config";
 import { HOUR } from "@/config/server/server.constants";
-import { constantTimeEquals, createHmac } from "@/utils/crypto.utils";
-import { isRecord } from "@/utils/type.utils";
+import { constantTimeEquals, createHmac } from "@/utils/crypto/crypto.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 /**
  * Stateless signed links for a cast receiver. The receiver sends no cookies, so the link is the credential: it names one

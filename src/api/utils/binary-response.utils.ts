@@ -1,5 +1,5 @@
 import { mergeVary, notModifiedResponse } from "@/api/utils/http-response.utils";
-import { matchesIfNoneMatch } from "@/utils/http.utils";
+import { matchesIfNoneMatch } from "@/utils/http/http.utils";
 
 /**
  * Shared helpers for serving binary files (images, subtitles, plugin UI

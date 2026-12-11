@@ -40,18 +40,18 @@ import {
 	type RecommendationItemVector,
 	type WeightedRecommendationFeature,
 } from "@/services/users/recommendations/recommendation-vector.builder";
-import { groupBy } from "@/utils/array.utils";
-import { MIB } from "@/utils/bytes.utils";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { clamp, roundTo } from "@/utils/math.utils";
-import { MemoryCache } from "@/utils/memory.cache";
+import { groupBy } from "@/utils/array/array.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { clamp, roundTo } from "@/utils/math/math.utils";
 import type {
 	RecommendationFeatureKind,
 	RecommendationFeatureRef,
 	RecommendationFeatureRow,
 	RecommendationFeatureStats,
-} from "@/utils/recommendation-feature.utils";
+} from "@/utils/recommendation/recommendation-feature.utils";
 import type { RecommendationStages } from "./discover-recommendations.types";
 
 const logger = createLogger("DiscoverRecommendations");

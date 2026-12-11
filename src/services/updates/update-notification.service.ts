@@ -2,8 +2,8 @@ import type { AdminUpdateRelease } from "@reelvault/sdk/common";
 import { notificationsRepository } from "@/repositories/notifications/notifications.repository";
 import { notificationsService } from "@/services/notifications/notifications.service";
 import type { UpdateComponent } from "@/services/updates/update-environment.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { updateCheckService } from "./update-check.service";
 
 const UPDATE_NOTIFICATION_TYPE = "update_available";

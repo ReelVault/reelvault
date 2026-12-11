@@ -1,7 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
-import { DomainError, type DomainErrorParams } from "@/utils/domain.errors";
-import { isSubpath } from "@/utils/path.utils";
-import { isNonEmptyString, isRecord } from "@/utils/type.utils";
+import { DomainError, type DomainErrorParams } from "@/utils/errors/domain.errors";
+import { isSubpath } from "@/utils/filesystem/path.utils";
+import { isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 
 /** The one constructor for manifest/UI validation errors: a stable code plus optional interpolation params. */
 export function validationError(code: string, message: string, params?: DomainErrorParams): DomainError {

@@ -5,8 +5,8 @@ import { metadataRepository } from "@/repositories/catalog/metadata/metadata.rep
 import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { queueMetadataOrphanPurge } from "@/services/catalog/metadata/records/orphan-purge.queue.service";
 import { deleteOrphans } from "@/services/catalog/metadata/records/remove.service";
-import { CancellationError } from "@/utils/cancellation.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { CancellationError } from "@/utils/async/cancellation.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { workerService } from "@/workers/worker.service";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertMetadata, selectMetadata } from "../../../../tests/helpers/rows.fixture";

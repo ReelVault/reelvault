@@ -8,9 +8,9 @@ import { userRatingsRepository } from "@/repositories/users/user-ratings.reposit
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { invalidateProfileCaches } from "@/services/users/cache-invalidation.cache";
-import { DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { isNullish } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { isNullish } from "@/utils/types/type.utils";
 import { recordAuditSafe } from "./admin-audit.service";
 import { planUserDataAdoption as buildUserDataAdoptionPlan } from "./user-data-adoption.planner";
 import { ADOPTION_CODES, type AdoptionPlan, type PreparedAdoptionRow, type UserDataAdoptionManifest } from "./user-data-adoption.types";

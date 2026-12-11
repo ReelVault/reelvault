@@ -10,8 +10,8 @@ import {
 } from "@/modules/downloads/download-storage.utils";
 import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
-import { getFileStats } from "@/utils/file.utils";
-import { normalizePath } from "@/utils/path.utils";
+import { getFileStats } from "@/utils/filesystem/file.utils";
+import { normalizePath } from "@/utils/filesystem/path.utils";
 
 export type DownloadAdoptionStatus = "adopted" | "skipped" | "conflict" | "failed" | "needs-profile";
 

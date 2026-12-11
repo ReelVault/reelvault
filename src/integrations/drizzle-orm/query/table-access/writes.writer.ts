@@ -4,8 +4,8 @@ import type { AnySQLiteInsert, SQLiteColumn, SQLiteTable } from "drizzle-orm/sql
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTables, DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { applyFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
-import { hasEntry } from "@/utils/array.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { hasEntry } from "@/utils/array/array.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { forEachChunked } from "./chunking.utils";
 import { selectFirst } from "./select.builder";
 import type {

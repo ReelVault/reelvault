@@ -7,7 +7,7 @@ import { profilerFlags, spawnManagedProcess, stringField, waitForHealth } from "
 import { makeSignature } from "better-auth/crypto";
 import { file, spawnSync } from "bun";
 import { DatabaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { removeTree } from "@/utils/directory.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
 import { BENCHMARK_IMAGE_ID, seedServerCatalog, seedServerProfiles } from "./seed.utils";
 
 export interface ManagedServer {

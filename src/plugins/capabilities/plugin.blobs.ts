@@ -11,11 +11,11 @@ import {
 	updatePluginStorageBytes,
 	withPluginStorageQuota,
 } from "@/services/plugins/plugin-storage-quota.service";
-import { KeyedMutex } from "@/utils/concurrency.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { deleteFile } from "@/utils/file.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
-import { isExpired } from "@/utils/time.utils";
+import { KeyedMutex } from "@/utils/async/concurrency.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { deleteFile } from "@/utils/filesystem/file.utils";
+import { isExpired } from "@/utils/time/time.utils";
 import { assertPluginBlobWrite } from "./plugin.blobs.validator";
 import { assertStorageKey } from "./plugin.storage.validator";
 

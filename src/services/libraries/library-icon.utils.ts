@@ -3,9 +3,9 @@ import type { XMLParser } from "fast-xml-parser";
 import type { SyntaxValidator } from "fast-xml-validator";
 import { serverConfig } from "@/config/server/server.config";
 import { detectImageFormat } from "@/modules/images/image-format.utils";
-import { KIB } from "@/utils/bytes.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { isRecord } from "@/utils/type.utils";
+import { KIB } from "@/utils/bytes/bytes.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isRecord } from "@/utils/types/type.utils";
 
 /** Largest uploaded library icon. The HTTP route refuses anything bigger before the service runs. */
 export const LIBRARY_ICON_MAX_BYTES = 256 * KIB;

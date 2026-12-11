@@ -4,8 +4,8 @@ import { playbackProgressService } from "@/services/playback/playback-progress.s
 import { contentRatingPolicyForProfile } from "@/services/users/content-rating.service";
 import { allowsAllContent, resolveProfilePolicy } from "@/services/users/profile-policy.service";
 import { allowedMetadataIdsForProfile } from "@/services/users/profile-rating.service";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { assertProfileId, DomainError } from "@/utils/domain.errors";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
 
 export interface RandomPickServiceQuery {
 	type?: "movie" | "episode" | "any" | undefined;

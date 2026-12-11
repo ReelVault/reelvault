@@ -5,7 +5,7 @@ import { file } from "bun";
 import { eq } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { isNullish } from "@/utils/type.utils";
+import { isNullish } from "@/utils/types/type.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { pluginBlobsService } from "./plugin.blobs";
 import { pluginStorageService } from "./plugin.storage";

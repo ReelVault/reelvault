@@ -2,9 +2,9 @@ import type { SubtitleEntity } from "@reelvault/sdk/common";
 import { MINUTE } from "@/config/server/server.constants";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
-import { assertFound } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { assertFound } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 export interface SubtitleContentInfo {
 	type: string;

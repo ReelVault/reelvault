@@ -9,10 +9,10 @@ import { serverConfig } from "@/config/server/server.config";
 import { authSession, authUserCreated } from "@/integrations/better-auth/better-auth.ports";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { CLIENT_IP_HEADER } from "@/utils/client-ip.utils";
-import { normalizeHttpUrl, parseAllowedOrigins } from "@/utils/http.utils";
-import { getTrustedOriginPatterns, isOriginAllowed } from "@/utils/origin-trust.utils";
-import { isRecord } from "@/utils/type.utils";
+import { CLIENT_IP_HEADER } from "@/utils/http/client-ip.utils";
+import { normalizeHttpUrl, parseAllowedOrigins } from "@/utils/http/http.utils";
+import { getTrustedOriginPatterns, isOriginAllowed } from "@/utils/http/origin-trust.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 const publicUrl = env.APP_PUBLIC_URL ? normalizeHttpUrl(env.APP_PUBLIC_URL).toString() : undefined;
 const baseUrl = publicUrl ?? `http://localhost:${env.APP_PORT}`;

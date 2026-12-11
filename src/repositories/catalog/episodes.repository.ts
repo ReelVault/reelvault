@@ -32,8 +32,8 @@ import {
 } from "@/integrations/drizzle-orm/utils/media-file-projection.builder";
 import { createChildStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
 import { defineFindByIdForRead, type ReadByIdParams } from "@/repositories/shared/find-by-id-for-read.utils";
-import { unique } from "@/utils/array.utils";
-import { isNotNullish } from "@/utils/type.utils";
+import { unique } from "@/utils/array/array.utils";
+import { isNotNullish } from "@/utils/types/type.utils";
 
 const episodes = defineTableAccess("episodes", {
 	primaryKeyColumn: "id",

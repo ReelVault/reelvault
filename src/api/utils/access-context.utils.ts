@@ -1,8 +1,8 @@
 import type { PluginAccessContext } from "@reelvault/sdk/plugin";
 import { assertSessionAccess } from "@/modules/streaming/sessions/session-access.guard";
 import { assertActiveStreamAccess } from "@/modules/streaming/sessions/stream-access.guard";
-import { assertProfileId, DomainError } from "@/utils/domain.errors";
-import { mapConcurrent } from "@/utils/promise.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
 
 /** How many access checks run at once. The check asks the plugin policy, so it is I/O bound. */
 const ACCESS_CHECK_CONCURRENCY = 16;

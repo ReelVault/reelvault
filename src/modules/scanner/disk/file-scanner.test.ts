@@ -2,7 +2,11 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { scanFiles as actualScanFiles, scanFilesWithStats as actualScanFilesWithStats, removeTreeSync } from "@/utils/directory.utils";
+import {
+	scanFiles as actualScanFiles,
+	scanFilesWithStats as actualScanFilesWithStats,
+	removeTreeSync,
+} from "@/utils/filesystem/directory.utils";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { fileScannerService, isIgnoredRelativePath, matchesIgnorePattern } from "./file.scanner";
@@ -15,7 +19,7 @@ useTestDatabase();
 const realScanFiles = actualScanFiles;
 const realScanFilesWithStats = actualScanFilesWithStats;
 
-mockModuleWithRealExports("@/utils/directory.utils", {
+mockModuleWithRealExports("@/utils/filesystem/directory.utils", {
 	scanFiles: realScanFiles,
 	scanFilesWithStats: realScanFilesWithStats,
 });

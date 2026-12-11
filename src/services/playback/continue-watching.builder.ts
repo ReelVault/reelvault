@@ -7,8 +7,8 @@ import type {
 import type { EpisodeOrdering, SpecialsPolicy } from "@/config/playback-rules.config";
 import type { ContinueWatchingData } from "@/modules/streaming/streaming.types";
 import { computeProgressPercent } from "@/modules/streaming/utils/playback-position.utils";
-import { groupBy, toMap } from "@/utils/array.utils";
-import { clamp } from "@/utils/math.utils";
+import { groupBy, toMap } from "@/utils/array/array.utils";
+import { clamp } from "@/utils/math/math.utils";
 import { orderEpisodes, resolveEpisodeOrdering } from "./episode-order.resolver";
 import { isProgressCompleted, latestProgressByEpisode } from "./progress.utils";
 import { findMostRecentProgress, selectPreferredMediaFile } from "./smart-play.resolver";

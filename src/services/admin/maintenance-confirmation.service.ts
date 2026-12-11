@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { MaintenanceAction, MaintenancePreviewResponse } from "@reelvault/sdk/common";
-import { DomainError } from "@/utils/domain.errors";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 interface ConfirmationEntry {
 	readonly action: MaintenanceAction;

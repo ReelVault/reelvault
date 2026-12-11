@@ -1,8 +1,8 @@
 import type { Logger } from "@reelvault/sdk";
 import type { FieldsQuery, PaginatedResponse, PaginationQuery, SelectFields } from "@reelvault/sdk/common";
-import { assertFound } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { assertFound } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { invalidateCatalogLists } from "./catalog.utils";
 
 interface DictionaryReadRepository<TEntity, TFilters, TSorting> {

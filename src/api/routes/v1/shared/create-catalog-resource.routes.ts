@@ -13,7 +13,7 @@ import { cached } from "@/api/middleware/response-cache.middleware";
 import { commonModel, type FieldsSchema, listQuerySchema, type PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { type ResourceActionContext, toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
-import { assertPresent } from "@/utils/domain.errors";
+import { assertPresent } from "@/utils/errors/domain.errors";
 
 /**
  * Shared route shape for the single-id catalog resources (genres, keywords,

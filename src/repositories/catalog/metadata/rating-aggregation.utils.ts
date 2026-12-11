@@ -1,4 +1,4 @@
-import { isNotNullish } from "@/utils/type.utils";
+import { isNotNullish } from "@/utils/types/type.utils";
 
 const RATING_DEFAULT_SOURCE_WEIGHT = 1;
 

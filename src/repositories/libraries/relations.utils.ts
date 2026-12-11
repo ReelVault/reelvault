@@ -5,8 +5,8 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { applyFields, includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { buildMediaFileProjection } from "@/integrations/drizzle-orm/utils/media-file-projection.builder";
-import { groupBy } from "@/utils/array.utils";
-import type { LocalLibraryWithRelations } from "@/utils/library.types";
+import { groupBy } from "@/utils/array/array.utils";
+import type { LocalLibraryWithRelations } from "@/utils/media/library.types";
 import type { EnrichedLibraryPath, LibraryRelations, LibraryStats, LibraryStatsCaches } from "./shared.types";
 import { enrichPathsWithStats, loadLibraryStats } from "./stats.reader";
 

@@ -1,8 +1,8 @@
 import { which } from "bun";
 import { systemdNotify } from "@/config/env.config";
-import { createLogger } from "@/utils/logger.utils";
-import { detachCatching, withTimeout } from "@/utils/promise.utils";
-import { RecurringTimer } from "@/utils/recurring-timer.utils";
+import { detachCatching, withTimeout } from "@/utils/async/promise.utils";
+import { RecurringTimer } from "@/utils/async/recurring-timer.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 /** systemd sends these when the unit has `WatchdogSec=`; without them the integration is inert. */
 const NOTIFY_SOCKET = systemdNotify.socketPath;

@@ -14,7 +14,7 @@ import { watchlist } from "@/integrations/drizzle-orm/schemas/users/watchlist.sc
 import { twoFactorRepository } from "@/repositories/auth/two-factor.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { notificationsService } from "@/services/notifications/notifications.service";
-import { PROFILE_UNLOCK_COOKIE, profilePinFingerprint, signProfileUnlock } from "@/utils/profile-unlock.utils";
+import { PROFILE_UNLOCK_COOKIE, profilePinFingerprint, signProfileUnlock } from "@/utils/profiles/profile-unlock.utils";
 import { installSessionStub, prepareSecuritySuite, send } from "./security.helper";
 
 /**

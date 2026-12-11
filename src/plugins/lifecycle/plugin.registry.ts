@@ -13,8 +13,8 @@ import type {
 	SubtitleProvider,
 	SubtitleProviderStatus,
 } from "@reelvault/sdk/plugin";
-import { DomainError, errorMessage } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
+import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { createPluginStatus, pluginErrorCode } from "./plugin.status";
 import { applyUiOverrides, PLUGIN_UI_MASTER_KEY } from "./plugin-ui-contributions.utils";
 import { MediaAnalysisFanout } from "./registry/media-analysis.fanout";

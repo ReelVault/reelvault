@@ -29,8 +29,8 @@ import { findFirstProviderLinkFor } from "@/integrations/drizzle-orm/utils/provi
 import { createLocalStableKey, createProviderPersonId, createProviderStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { defineFindByIdForRead, type ReadByIdParams } from "@/repositories/shared/find-by-id-for-read.utils";
-import { toMap } from "@/utils/array.utils";
-import { isNonEmptyString } from "@/utils/type.utils";
+import { toMap } from "@/utils/array/array.utils";
+import { isNonEmptyString } from "@/utils/types/type.utils";
 import { findOrCreateByNameKey } from "./named-entity-repository.factory";
 import { providersRepository } from "./providers.repository";
 

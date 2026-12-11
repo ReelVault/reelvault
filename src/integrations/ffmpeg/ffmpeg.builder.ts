@@ -1,7 +1,7 @@
 import type { Subprocess } from "bun";
 import { serverConfig } from "@/config/server/server.config";
-import { createLogger } from "@/utils/logger.utils";
-import { detach } from "@/utils/promise.utils";
+import { detach } from "@/utils/async/promise.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { FFMPEG_GLOBAL_ARGS, FFMPEG_NO_STATS_ARGS } from "./ffmpeg.args";
 import { FfmpegOperationLog, type FfmpegOperationLogOptions } from "./ffmpeg.operation-log";
 import type { FfmpegProcessPurpose } from "./ffmpeg.process-tracker";

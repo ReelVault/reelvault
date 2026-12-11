@@ -12,8 +12,8 @@ import { SIDECAR_SNAPSHOT_SCHEMA_VERSION } from "@/modules/metadata-sidecars/sid
 import { writeXmlDocument, writeXmlIfChanged } from "@/modules/metadata-sidecars/xml/xml.writer";
 import { loadXmlDocumentFile } from "@/modules/metadata-sidecars/xml/xml-document.reader";
 import { readXmlObject, readXmlText } from "@/modules/metadata-sidecars/xml/xml-value.reader";
-import { safeParseJson } from "@/utils/json.utils";
-import { isRecord } from "@/utils/type.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 export class ReelVaultFormatAdapter implements SidecarFormatAdapter {
 	readonly id = "reelvault";

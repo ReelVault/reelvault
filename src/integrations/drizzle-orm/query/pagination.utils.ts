@@ -1,6 +1,6 @@
 import type { PaginatedResponse, PaginationConfig, PaginationQuery } from "@reelvault/sdk/common";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { assertPaginationOffset, resolvePaginationInput } from "@/utils/pagination.utils";
+import { assertPaginationOffset, resolvePaginationInput } from "@/utils/http/pagination.utils";
 
 /** Parses URL parameters, applies limits and builds the pagination config (the default limit is a system setting). */
 export function parsePagination(query: PaginationQuery): PaginationConfig {

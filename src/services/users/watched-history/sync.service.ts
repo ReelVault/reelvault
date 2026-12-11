@@ -4,8 +4,8 @@ import { watchedHistoryRepository } from "@/repositories/users/watched-history/w
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
 import { invalidateProfileCaches } from "@/services/users/cache-invalidation.cache";
 import { assertTitleAllowedForProfile } from "@/services/users/content-rating.service";
-import { assertFound, assertProfileId } from "@/utils/domain.errors";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { assertFound, assertProfileId } from "@/utils/errors/domain.errors";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { watchedHistoryLog } from "./watched-history.logger";
 
 export async function sync(body: CreateWatchedHistory, profileId?: string): Promise<{ success: true }> {

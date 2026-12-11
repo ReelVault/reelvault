@@ -3,7 +3,7 @@ import { HDR_TRANSFER_ALLOWLIST } from "@/modules/streaming/decisions/codec-maps
 import type { NetworkQualityProfile } from "@/modules/streaming/decisions/quality-profile.resolver";
 import type { CreatePlaybackSessionWithHdr, PlaybackSessionInput } from "@/modules/streaming/streaming.types";
 import { normalizeStringList } from "@/modules/streaming/utils/string-list.utils";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 const SAFE_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 

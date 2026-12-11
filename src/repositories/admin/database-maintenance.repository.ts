@@ -4,7 +4,7 @@ import { getTableColumns, getTableName } from "drizzle-orm";
 import { serverConstants } from "@/config/server/server.constants";
 import { databaseFactory, MIGRATIONS_TABLE_NAME } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /** Opens a backup read-only; a file that cannot be read yields no answer rather than throwing at the caller. */
 export function readBackupDatabase<T>(path: string, read: (db: Database) => T): T | null {

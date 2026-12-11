@@ -2,15 +2,15 @@ import { Elysia } from "elysia";
 import { serializedBodyCache } from "@/api/middleware/serialized-body.cache";
 import { buildJsonResponse, jsonEtag } from "@/api/utils/etag.utils";
 import { mergeVary, unwrapRouteResponse } from "@/api/utils/http-response.utils";
-import { requestIdentityKey } from "@/utils/http.utils";
 import {
 	type CachedResponseBody,
 	getCachedResponseBody,
 	RESPONSE_BODY_CACHE_MAX_BYTES,
 	responseBodyCacheTtlMs,
 	setCachedResponseBody,
-} from "@/utils/response-body.cache";
-import { isRecord } from "@/utils/type.utils";
+} from "@/utils/cache/response-body.cache";
+import { requestIdentityKey } from "@/utils/http/http.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 export interface CacheOptions {
 	maxAge: number;

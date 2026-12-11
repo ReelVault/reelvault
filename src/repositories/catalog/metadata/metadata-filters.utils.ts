@@ -37,11 +37,11 @@ import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.pa
 import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { titleSortKeySql } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
 import { resolutionBucketExpression } from "@/repositories/media/media-files/filters.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { ftsMatchQuery } from "@/utils/media-match/fts-query.utils";
-import { REVIEW_MATCH_SCORE } from "@/utils/media-match/score.matcher";
-import { parseDateRangeBound } from "@/utils/time.utils";
-import { coerceBoolean, isFiniteNumber } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { ftsMatchQuery } from "@/utils/media/media-match/fts-query.utils";
+import { REVIEW_MATCH_SCORE } from "@/utils/media/media-match/score.matcher";
+import { parseDateRangeBound } from "@/utils/time/time.utils";
+import { coerceBoolean, isFiniteNumber } from "@/utils/types/type.utils";
 
 type MetadataRelationFilter = "library" | "company" | "genre" | "keyword" | "collection" | "cast" | "crew" | "file";
 const ASCII_LETTER_PATTERN = /^[A-Z]$/;

@@ -3,7 +3,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { playlistItems } from "@/integrations/drizzle-orm/schemas/playlists/playlist-items.schema";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 export type PlaylistItemRow = typeof playlistItems.$inferSelect;
 export type PlaylistItemInsert = typeof playlistItems.$inferInsert;

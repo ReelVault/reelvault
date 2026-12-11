@@ -1,7 +1,7 @@
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
-import { DomainError } from "@/utils/domain.errors";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { enqueueWithOperation } from "@/workers/core/worker-operation.service";
 import { enqueueMetadataOrphanPurge } from "@/workers/definitions/metadata/metadata-orphan-purge.worker";
 

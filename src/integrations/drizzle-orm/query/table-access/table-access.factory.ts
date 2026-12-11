@@ -4,7 +4,7 @@ import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTables } from "@/integrations/drizzle-orm/database.types";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { selectFirstByIdPrepared } from "./by-id.reader";
 import {
 	countAggregates,

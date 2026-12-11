@@ -21,7 +21,7 @@ import type { UpdateActionPreview } from "@/services/updates/install/update-prev
 import { updateHistoryService } from "@/services/updates/update-history.service";
 import { updateInstallService } from "@/services/updates/update-install.service";
 import { buildUpdateStatus } from "@/services/updates/update-status.service";
-import { createLogger } from "@/utils/logger.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { adminShell } from "./admin-shell.routes";
 
 const updateRoutesLogger = createLogger("AdminUpdateRoutes");

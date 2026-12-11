@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { PluginCapabilityName } from "@reelvault/sdk/plugin";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { buildServicesCapability, pluginServicesBus } from "./plugin.services";
 
 const PROVIDER_A = "org.example.provider-a";

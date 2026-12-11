@@ -7,11 +7,11 @@ import { probeBudgetForFormat } from "@/integrations/ffprobe/ffprobe.probe-budge
 import { transcodeProgressMonitor } from "@/modules/streaming/runtime/transcode-progress.monitor";
 import type { StreamingStrategy, StreamStartInput } from "@/modules/streaming/streaming.types";
 import { PLAYLIST_FILE_NAME, SEGMENT_OUTPUT_PATTERN } from "@/modules/streaming/utils/segment-name.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { fileExists } from "@/utils/file.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { detach } from "@/utils/promise.utils";
-import { isNullish } from "@/utils/type.utils";
+import { detach } from "@/utils/async/promise.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { fileExists } from "@/utils/filesystem/file.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { isNullish } from "@/utils/types/type.utils";
 
 /**
  * Shared plumbing for streaming strategies: the ffmpeg builder chain, progress

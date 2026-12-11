@@ -1,8 +1,8 @@
 import { Elysia } from "elysia";
 import { unwrapRouteResponse } from "@/api/utils/http-response.utils";
 import { redactCastLinkPath } from "@/modules/streaming/cast/cast-token.utils";
-import { getNormalizedPathname } from "@/utils/http.utils";
-import { createLogger, isInfoLevelEnabled, logAccessRecord } from "@/utils/logger.utils";
+import { getNormalizedPathname } from "@/utils/http/http.utils";
+import { createLogger, isInfoLevelEnabled, logAccessRecord } from "@/utils/logging/logger.utils";
 
 const logger = createLogger("RequestLogger");
 

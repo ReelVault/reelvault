@@ -9,8 +9,8 @@ import { assertRouteSessionAccess } from "@/api/utils/access-context.utils";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { wsProtocol } from "@/modules/realtime/ws-protocol.service";
 import { isAdminProfileRestricted } from "@/services/users/profile-policy.service";
-import { DomainError } from "@/utils/domain.errors";
-import { isNullish } from "@/utils/type.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { isNullish } from "@/utils/types/type.utils";
 
 /** Admin-only realtime events reach an administrator's socket only from a profile whose policy does not lock switching. */
 export async function isAdminRealtimeSocket(

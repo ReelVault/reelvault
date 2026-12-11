@@ -3,8 +3,8 @@ import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
 import { adminLog } from "@/services/admin/admin.logger";
 import { auditedChange } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
-import { DomainError } from "@/utils/domain.errors";
-import { runSafely } from "@/utils/safe-execute.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
 export async function getPluginConfig(pluginId: string): Promise<PluginConfigDetails> {
 	return await runSafely(adminLog, "pluginConfig", () => pluginManager.getPluginConfigDetails(pluginId));

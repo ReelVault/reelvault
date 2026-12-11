@@ -7,12 +7,12 @@ import { createImageTemporaryPath } from "@/modules/images/image-temp-path.utils
 import { toOptimizedImageFields } from "@/modules/images/optimized-image.utils";
 import type { ImageOwnerTarget, PersistedImageInput } from "@/repositories/images/images.repository";
 import { recordImageManifest } from "@/services/images/image-manifest.utils";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { createDirectory } from "@/utils/directory.utils";
-import { DomainError, errorMessage } from "@/utils/domain.errors";
-import { createTempPath, deleteFile, downloadFile, fileExists, getFileStats, writeFileAtomic } from "@/utils/file.utils";
-import { type CatalogImageType, createImageStableKey, createImageStoragePath } from "@/utils/image-storage.utils";
-import { createLogger } from "@/utils/logger.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
+import { createDirectory } from "@/utils/filesystem/directory.utils";
+import { createTempPath, deleteFile, downloadFile, fileExists, getFileStats, writeFileAtomic } from "@/utils/filesystem/file.utils";
+import { type CatalogImageType, createImageStableKey, createImageStoragePath } from "@/utils/images/image-storage.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { getContentType } from "./content-types.utils";
 
 interface ServiceDependencies {

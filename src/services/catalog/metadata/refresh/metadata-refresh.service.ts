@@ -7,13 +7,13 @@ import { mediaRepository } from "@/repositories/media/media-files/media-files.re
 import { processPersonImages } from "@/services/catalog/metadata/providers/metadata-create.utils";
 import { applyMetadataCandidate, toMetadataCandidate } from "@/services/catalog/metadata/providers/metadata-normalization.mapper";
 import { resolveMetadataRefreshPolicy } from "@/services/policies/library-policy.service";
-import { hasEntry } from "@/utils/array.utils";
-import { assertFound, errorMessage } from "@/utils/domain.errors";
-import type { CatalogImageType } from "@/utils/image-storage.utils";
-import { createLogger } from "@/utils/logger.utils";
-import { mapConcurrent } from "@/utils/promise.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
-import { isNotNullish } from "@/utils/type.utils";
+import { hasEntry } from "@/utils/array/array.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { assertFound, errorMessage } from "@/utils/errors/domain.errors";
+import type { CatalogImageType } from "@/utils/images/image-storage.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { isNotNullish } from "@/utils/types/type.utils";
 import type { ImageProcessingData } from "@/workers/definitions/images/image-processing.worker";
 
 export interface RefreshableMetadata {

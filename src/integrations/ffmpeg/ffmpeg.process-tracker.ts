@@ -1,6 +1,6 @@
-import { createLogger } from "@/utils/logger.utils";
-import { detach } from "@/utils/promise.utils";
-import { isNullish } from "@/utils/type.utils";
+import { detach } from "@/utils/async/promise.utils";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { isNullish } from "@/utils/types/type.utils";
 
 const logger = createLogger("FFmpegProcessTracker");
 

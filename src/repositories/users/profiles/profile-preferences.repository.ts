@@ -26,10 +26,10 @@ import { type DatabaseFactory, databaseFactory } from "@/integrations/drizzle-or
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
-import { unique } from "@/utils/array.utils";
-import { safeParseJson } from "@/utils/json.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { isRecord } from "@/utils/type.utils";
+import { unique } from "@/utils/array/array.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { safeParseJson } from "@/utils/text/json.utils";
+import { isRecord } from "@/utils/types/type.utils";
 
 const preferences = defineTableAccess("profilePreferenceOverrides", { primaryKeyColumn: "profileId" });
 

@@ -2,8 +2,8 @@ import type { CreateMediaMarker, MediaMarker } from "@reelvault/sdk/common";
 import { toPublicMarker } from "@/integrations/drizzle-orm/utils/media-marker.mapper";
 import { pluginMarkerData, pluginMediaData } from "@/services/plugins/plugin-data.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { assertExists, DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
+import { assertExists, DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
 
 export const pluginMarkersService = {
 	serviceName: "PluginMarkersService",

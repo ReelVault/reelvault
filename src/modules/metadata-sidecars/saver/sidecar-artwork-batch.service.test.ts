@@ -9,8 +9,8 @@ import type { SidecarStorageLibrary, SidecarStorageMediaFile } from "@/modules/m
 import { SidecarMetadataStorageService } from "@/modules/metadata-sidecars/sidecar-metadata-storage.service";
 import { databaseSidecarSnapshotResolver } from "@/modules/metadata-sidecars/sidecar-snapshot.resolver";
 import { writeSidecarFileIfChanged } from "@/modules/metadata-sidecars/sidecar-storage.utils";
-import { removeTree } from "@/utils/directory.utils";
-import { fileVersionSignature } from "@/utils/file.utils";
+import { removeTree } from "@/utils/filesystem/directory.utils";
+import { fileVersionSignature } from "@/utils/filesystem/file.utils";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { SidecarArtworkExporter } from "./sidecar-artwork.exporter";
 import { SidecarArtworkBatch } from "./sidecar-artwork-batch.service";

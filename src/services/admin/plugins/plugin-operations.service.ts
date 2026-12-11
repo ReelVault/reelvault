@@ -9,7 +9,7 @@ import { adminLog } from "@/services/admin/admin.logger";
 import { recordUpdateAudit } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { pluginOperationBus } from "@/system/extensions/plugin.operations";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 
 /** Upper bound of one response; the kernel itself already caps tracked plugin/operation pairs. */
 export const MAX_REPORTED_OPERATION_STATS = 256;

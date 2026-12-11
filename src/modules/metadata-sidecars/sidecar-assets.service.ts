@@ -1,9 +1,9 @@
 import { systemResourcesService } from "@/config/system-resources.service";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
-import { assertFound } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { MemoryCache } from "@/utils/memory.cache";
-import { mapConcurrent } from "@/utils/promise.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { assertFound } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
 import { findIgnoredLocalAssets } from "./files/ignored-assets.diagnostics";
 
 /** Assets found by a recursive library-root walk — same shape as one root's result. */

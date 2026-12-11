@@ -2,8 +2,8 @@ import { findCardContentRatings, type RatedCardKey } from "@/repositories/catalo
 import type { ContentRatingPolicyFilter } from "@/repositories/catalog/metadata/metadata-filters.utils";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
-import { unique } from "@/utils/array.utils";
-import { assertExists, assertFound, DomainError } from "@/utils/domain.errors";
+import { unique } from "@/utils/array/array.utils";
+import { assertExists, assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { allowsAllContent, type ResolvedProfilePolicy, resolveProfilePolicy } from "./profile-policy.service";
 
 export type RatingPredicate<T> = (item: T) => boolean;

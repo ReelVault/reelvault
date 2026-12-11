@@ -4,7 +4,7 @@ import Elysia from "elysia";
 import { env } from "@/config/env.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
-import { DomainError } from "@/utils/domain.errors";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { cookieSchemeMiddleware } from "./cookie-scheme.middleware";
 import { domainErrorsMiddleware } from "./domain-errors.middleware";
 import { responseCacheMiddleware } from "./response-cache.middleware";

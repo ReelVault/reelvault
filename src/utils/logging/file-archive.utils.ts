@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
-import { formatDateOnly } from "@/utils/time.utils";
+import { formatDateOnly } from "@/utils/time/time.utils";
 
 export function currentLogDate(): string {
 	return formatDateOnly(new Date());

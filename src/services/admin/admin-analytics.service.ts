@@ -4,9 +4,9 @@ import { DAY, MINUTE } from "@/config/server/server.constants";
 import { buildHourlyHeatmap, recentDayKeys } from "@/repositories/users/watched-history/analytics.utils";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { toTopWatchedMedia } from "@/services/users/top-media.mapper";
-import { createLogger } from "@/utils/logger.utils";
-import { clamp } from "@/utils/math.utils";
-import { MemoryCache } from "@/utils/memory.cache";
+import { MemoryCache } from "@/utils/cache/memory.cache";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { clamp } from "@/utils/math/math.utils";
 
 const ANALYTICS_CACHE_TTL_MS = MINUTE;
 const MAX_ANALYTICS_DAYS = 365;

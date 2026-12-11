@@ -15,11 +15,11 @@ import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsi
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { toMap, unique } from "@/utils/array.utils";
-import { assertProfileId, DomainError } from "@/utils/domain.errors";
-import { createLogger } from "@/utils/logger.utils";
-import { runSafely } from "@/utils/safe-execute.utils";
-import { isNotNullish } from "@/utils/type.utils";
+import { toMap, unique } from "@/utils/array/array.utils";
+import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { isNotNullish } from "@/utils/types/type.utils";
 
 import { invalidateProfileCaches } from "./cache-invalidation.cache";
 import { assertTitleAllowedForProfile, assertTitlesAllowedForProfile, contentRatingPolicyForProfile } from "./content-rating.service";

@@ -13,7 +13,7 @@ import type {
 	SmartPlayOptions,
 	SmartPlaySuggestion,
 } from "@/modules/streaming/streaming.types";
-import { groupBy, toMap } from "@/utils/array.utils";
+import { groupBy, toMap } from "@/utils/array/array.utils";
 import { orderEpisodes } from "./episode-order.resolver";
 import { isNextUpRejected, selectNextUpProgress } from "./next-up-rules.policy";
 import { getPlaybackItemStatus } from "./playback-status.utils";

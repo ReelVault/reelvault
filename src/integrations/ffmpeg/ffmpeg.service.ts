@@ -1,9 +1,9 @@
 import type { Subprocess } from "bun";
 import { serverConfig } from "@/config/server/server.config";
-import { MIB } from "@/utils/bytes.utils";
-import { throwIfAborted } from "@/utils/cancellation.utils";
-import { DomainError } from "@/utils/domain.errors";
-import { detach } from "@/utils/promise.utils";
+import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { detach } from "@/utils/async/promise.utils";
+import { MIB } from "@/utils/bytes/bytes.utils";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { FFmpegBuilder } from "./ffmpeg.builder";
 import { assertFFMpegAvailable } from "./ffmpeg.environment";
 import { killFfmpegProcessGracefully } from "./ffmpeg.process";
