@@ -1,6 +1,6 @@
 # Agent workflow (parallel work)
 
-This is the repository copy of the master plan's §0 execution contract and §13 agent roster/rhythm (the plan is supplied by the operator, not stored here). Tool-enforced rules are in `../AGENTS.md`; the per-repo definition of done is in `../../START-HERE.md`. The coordinator splits work and reviews; agents own files and do not decide scope.
+This is the repository copy of the master plan's §0 execution contract and §13 agent roster/rhythm (the plan is supplied by the operator, not stored here). Tool-enforced rules and the tiered definition of done (verification proportional to the diff) are in `../AGENTS.md`; cross-repo rules are in the workspace `../../AGENTS.md`. The coordinator splits work and reviews; agents own files and do not decide scope.
 
 ## Roles and file ownership
 
@@ -18,19 +18,23 @@ This is the repository copy of the master plan's §0 execution contract and §13
 
 ## Before you start
 
-1. Read `architecture.md` for the current tree, `../AGENTS.md` for enforced rules, `../../START-HERE.md` for the S/W/C decision tree, and your WP's acceptance criteria.
+1. Read `architecture.md` for the current tree, `../AGENTS.md` for enforced rules and verification tiers, the workspace `../../AGENTS.md` for cross-repo rules, and your WP's acceptance criteria.
 2. Confirm the contract origin: a shared shape, enum, error code or client type starts in `sdk/`, then the server, then the website. A data/authorization/state decision starts in the server; rendering starts in the website. Do not work around the chain.
 3. Restate the file list and the exact commands for the gate in your report before editing, so a reviewer can tell when scope changed.
 
 ## Gates (before you call a WP done)
 
-Run from the touched repo's root, after your **last** edit, and report each outcome:
+The table below is the **Tier 3 (shared/release) gate**; per-repo tiers in each
+repo's `AGENTS.md` define the smaller runs for isolated changes (docs-only = no
+repo-wide checks at all). Run from the touched repo's root, after your last
+**in-scope** edit, and report each outcome (an edit invalidates results only for
+its scope):
 
 | Repo         | Commands                                                                                    | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | ------------ | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sdk/`       | `bun run build`, `bun run lint`, `bun run check-types`, `bun run test`                      | Contract changes also need schema↔SDK parity and serialization tests; a hardcoded count is not parity.                                                                                                                                                                                                                                                                                                                                  |
 | `reelvault/` | `bun run format`, `bun run lint`, `bun run test`                                            | `format` writes Biome fixes; `lint` is the gate for **every** static check (`biome`, `oxlint`, `types`, `deadcode`, `duplicates`, `tests`, `awaits`, `guard`, `migrations`). `bun run lint types` is the type check — there is no `check-types` script here. `bun run coverage` runs in CI; add `bun run lint migrations` and `bun run db:check` for schema changes; benchmark hot paths before/after with `bun run benchmark <suite>`. |
-| `website/`   | `bun run format`, `bun run lint`, `bun run check-types`, `bun run deadcode`, `bun run test` | `format` is formatting only; `lint:biome` writes fixes; `lint:ci` is read-only. Add `bun run doctor` (react-doctor score ≥ 70) for changed components/hooks and `bun run build` for bundle/routing changes.                                                                                                                                                                                                                             |
+| `website/`   | `bun run format`, `bun run lint`, `bun run check-types`, `bun run deadcode`, `bun run test` | `format` is formatting only; `lint:biome` writes fixes; `lint:ci` is read-only. For changed components/hooks: scoped `bunx react-doctor@latest --scope changed --blocking warning` (full 100/100 is the Tier 3/release gate, per `website/AGENTS.md`). Add `bun run build` for bundle/routing changes.                                                                                                                                  |
 
 - A wave gate is automated DoD + review + read-only verifier. A contract change additionally needs an OpenAPI/SDK parity check; a migration needs the migration upgrade and drift checks; a performance claim needs before/after numbers from `bun run benchmark`; a UI change needs a browser check.
 - Zero suppression to get green: no `biome-ignore`, `oxlint-disable`, `@ts-ignore`, `@ts-expect-error`, `test.skip`, `test.todo`, `.only`, or `knip ignore`. Fix the root cause. A deliberately ordered pair of awaits is documented, not suppressed.
@@ -41,7 +45,7 @@ Run from the touched repo's root, after your **last** edit, and report each outc
 
 1. Fetch the integration branch and rebase **your own** branch onto it: `git fetch && git rebase origin/<integration-branch>`. Never rebase a branch you do not own and never force-push a shared branch.
 2. Resolve conflicts from your own files only. If a conflict is in another agent's file, stop and ask the coordinator; do not pick a side to "keep the build green".
-3. After rebase, re-run the full gate table above. A clean pre-rebase run is not evidence for the merged state. Re-run contract parity if a sibling repo moved.
+3. After rebase, re-run the tier-appropriate gate (the full table when shared files moved or conflicts touched them). A clean pre-rebase run is not evidence for the merged state. Re-run contract parity if a sibling repo moved.
 4. Push your branch, open the merge request with the WP id, files touched, gate output and verifier notes, then stop editing. The integrator merges sequentially; sequencing, not simultaneity, is the conflict-resolution strategy.
 
 ## Conflict-resolution rules
@@ -76,4 +80,4 @@ Run from the touched repo's root, after your **last** edit, and report each outc
 - `architecture.md` — current tree and where a change goes.
 - `query-contract.md`, `security.md` — contracts a change must not break.
 - `release-1.4.0.md` — SDK publish gate, version alignment and release checklist.
-- `../../START-HERE.md` — repo map, decision tree, DoD and human gates.
+- `../../AGENTS.md` — workspace repo map, cross-repo rules and verification tiers.

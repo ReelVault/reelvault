@@ -9,68 +9,40 @@ import { profilePreferencesRepository } from "@/repositories/users/profiles/prof
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { watchlistRepository } from "@/repositories/users/watchlist.repository";
-import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { detach } from "@/utils/async/promise.utils";
-import { MemoryCache } from "@/utils/cache/memory.cache";
-import { invalidateProfileResponseBodies, invalidateResponseBodies } from "@/utils/cache/response-body.cache";
-import { assertUserId, DomainError } from "@/utils/errors/domain.errors";
-import { createLogger } from "@/utils/logging/logger.utils";
-import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
-import { assertPluginNotificationType, categoryForNotification } from "./notification-categories.policy";
-import { notificationCoalescer } from "./notification-coalescer.service";
-import type { CoalesceItem } from "./notification-coalescer.types";
-import { runBeforeNotificationCreate } from "./notification-create.hooks";
-import { type BufferedNotification, type DigestNotification, NotificationDeliveryBuffer } from "./notification-delivery.buffer";
-import { type DeliveryDecision, decideDeliveryAction, readNotificationDeliverySettings } from "./notification-delivery.policy";
+import { notificationCoalescer } from "@/services/notifications/coalescer/notification-coalescer.service";
+import type { CoalesceItem } from "@/services/notifications/coalescer/notification-coalescer.types";
+import {
+	type BufferedNotification,
+	type DigestNotification,
+	NotificationDeliveryBuffer,
+} from "@/services/notifications/delivery/notification-delivery.buffer";
+import {
+	type DeliveryDecision,
+	decideDeliveryAction,
+	readNotificationDeliverySettings,
+} from "@/services/notifications/delivery/notification-delivery.policy";
 import {
 	collectRecipients,
 	createForRecipientsFanout,
 	createUserNotificationFanout,
 	type FanoutRecipient,
 	pluginNotificationQuotaError,
-} from "./notification-fanout.service";
-import { parseMutedNotificationTypes } from "./notification-mute.utils";
-import { dispatchWebhookCatching } from "./notification-webhook.service";
-import { dispatchPushCatching } from "./push-delivery.service";
+} from "@/services/notifications/delivery/notification-fanout.service";
+import { dispatchWebhookCatching } from "@/services/notifications/delivery/notification-webhook.service";
+import { assertPluginNotificationType, categoryForNotification } from "@/services/notifications/preferences/notification-categories.policy";
+import { parseMutedNotificationTypes } from "@/services/notifications/preferences/notification-mute.utils";
+import { dispatchPushCatching } from "@/services/notifications/push/push-delivery.service";
+import { pluginEventBus } from "@/system/extensions/plugin.events";
+import { detach } from "@/utils/async/promise.utils";
+import { invalidateProfileResponseBodies, invalidateResponseBodies } from "@/utils/cache/response-body.cache";
+import { assertUserId, DomainError } from "@/utils/errors/domain.errors";
+import { createLogger } from "@/utils/logging/logger.utils";
+import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
+import { runBeforeNotificationCreate } from "./notification-create.hooks";
+import { episodeLabel, type NotificationEvent, toRealtimePayload } from "./notification-event.utils";
+import { unreadCountCache, unreadCountKey } from "./unread-count.cache";
 
-// Clients poll unread-count on an interval; a short TTL absorbs the poll storm
-// and every mutation below invalidates eagerly, so badge updates stay immediate.
-const UNREAD_COUNT_CACHE_TTL_MS = 5_000;
-const UNREAD_COUNT_CACHE_MAX = 2_000;
-const unreadCountCache = new MemoryCache<number>({
-	ttlMs: UNREAD_COUNT_CACHE_TTL_MS,
-	maxSize: UNREAD_COUNT_CACHE_MAX,
-	name: "notifications.unreadCount",
-});
-
-function unreadCountKey(userId: string, profileId?: string): string {
-	return profileId ? `${userId}:${profileId}` : userId;
-}
-
-/** Stable, human-readable digest sample entry, e.g. `S01E02`. */
-function episodeLabel(season: number, episode: number): string {
-	return `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`;
-}
-
-/** The one created-notification shape the plugin bus, delivery channels and realtime derive from. */
-export interface NotificationEvent {
-	id: string;
-	userId: string;
-	profileId?: string | undefined;
-	type: string;
-	title: string;
-	message: string | null;
-	link: string | null;
-	data: Record<string, unknown>;
-	sourcePluginId?: string | null | undefined;
-}
-
-/** Realtime clients get the notification without the plugin attribution or the full data blob. */
-function toRealtimePayload(event: NotificationEvent): RealtimePayload<"notification:created"> {
-	const { id, userId, profileId, type, title, message, link } = event;
-
-	return { id, userId, profileId, type, title, message, link };
-}
+export type { NotificationEvent } from "./notification-event.utils";
 
 class NotificationsService {
 	readonly serviceName = "NotificationsService";

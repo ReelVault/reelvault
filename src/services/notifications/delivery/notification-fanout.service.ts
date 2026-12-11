@@ -2,10 +2,10 @@ import type { CreateNotification } from "@reelvault/sdk/common";
 import type { NotificationCreationCandidate } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { notificationsRepository } from "@/repositories/notifications/notifications.repository";
+import type { NotificationDraft } from "@/services/notifications/core/notification-create.hooks";
+import { parseMutedNotificationTypes } from "@/services/notifications/preferences/notification-mute.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
-import type { NotificationDraft } from "./notification-create.hooks";
 import { type DeliveryDecision, decideDeliveryAction, readNotificationDeliverySettings } from "./notification-delivery.policy";
-import { parseMutedNotificationTypes } from "./notification-mute.utils";
 
 /** A fan-out recipient with its delivery preferences already loaded. */
 export interface FanoutRecipient {

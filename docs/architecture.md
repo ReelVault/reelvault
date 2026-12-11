@@ -101,5 +101,5 @@ If no folder fits, ask the user instead of creating one. Naming: `<subject>.<rol
 - `agent-workflow.md` — worktrees, ownership, gates, SDK sync and merge order for parallel agents.
 - `security.md` — controls present in this tree and the remaining 1.4.0 gaps.
 - `media-server-patterns.md` — external research on Jellyfin/Plex/Emby patterns and what ReelVault adopts.
-- `../../START-HERE.md` — repo map, decision tree, DoD and human gates.
+- `../../AGENTS.md` — repo map, decision tree, DoD and human gates.
 - `.agents/skills/` — `rv-contract-sync`, `rv-query-filter-design`, `rv-agent-parallel-work`, `rv-migration-release`.

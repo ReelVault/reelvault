@@ -11,7 +11,7 @@ import { assertActiveStreamAccess } from "@/modules/streaming/sessions/stream-ac
 import { type DownloadRow, downloadsRepository } from "@/repositories/downloads/downloads.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
-import { notificationsService } from "@/services/notifications/notifications.service";
+import { notificationsService } from "@/services/notifications/core/notifications.service";
 import { resolveDownloadsPolicy } from "@/services/policies/library-policy.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { detachCatching } from "@/utils/async/promise.utils";

@@ -4,7 +4,7 @@ import { providerService } from "@/plugins/capabilities/provider.service";
 import { metadataPersistenceRepository } from "@/repositories/catalog/metadata/metadata-persistence.repository";
 import { moviesRepository } from "@/repositories/catalog/movies.repository";
 import { fallbackEpisodeExternalId, fallbackSeasonExternalId, fetchSeason, firstWinsByNumber } from "@/services/catalog/catalog.utils";
-import { notificationsService } from "@/services/notifications/notifications.service";
+import { notificationsService } from "@/services/notifications/core/notifications.service";
 import type { MetadataProcessResult, MetadataProcessState, TvProcessOptions } from "./metadata-process.types";
 
 type ProviderLinks = Array<{ providerId: string; externalId: string }>;

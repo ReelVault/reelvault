@@ -34,7 +34,7 @@ import { browseFilesystem } from "@/services/admin/filesystem/filesystem.service
 import { getPermissions } from "@/services/auth/permission.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { metadataRefreshQueueService } from "@/services/catalog/metadata/refresh/metadata-refresh-queue.service";
-import { getWebhookConfig, setWebhookConfig } from "@/services/notifications/notification-webhook.service";
+import { getWebhookConfig, setWebhookConfig } from "@/services/notifications/delivery/notification-webhook.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 
 /** Audit filters shared by the list and the export. */

@@ -31,7 +31,7 @@ const ALLOWANCES: Record<string, { count: number; reason: string }> = {
 	"services/admin/database/backup-targets/s3-target.adapter.ts": { count: 1, reason: "cause of a coded DomainError" },
 	"services/admin/database/backup-targets/sftp-target.adapter.ts": { count: 1, reason: "cause of a coded DomainError" },
 	// A non-Error throw from one admin is rethrown after every other admin is tried.
-	"services/notifications/notification-fanout.service.ts": { count: 1, reason: "exotic throw normalization, never a response" },
+	"services/notifications/delivery/notification-fanout.service.ts": { count: 1, reason: "exotic throw normalization, never a response" },
 	// The derived-column factory refuses a column that is not on the metadata table.
 	"repositories/catalog/metadata/derived-column.writer.ts": { count: 1, reason: "programmer invariant when wiring a derived column" },
 	// Abort fallbacks in bounded filesystem/promise primitives; callers map them to domain codes.

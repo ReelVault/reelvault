@@ -138,4 +138,4 @@ translates `code` with `params`.
 - `query-contract.md` — list envelope, filters, facets and the error envelope.
 - `plugin-platform.md` — manifest v2, capabilities, consent and boot floor.
 - `../../website/docs/data-only-ui.md` — how the website consumes these payloads.
-- `../AGENTS.md`, `../../START-HERE.md` — rules, DoD and merge order.
+- `../AGENTS.md`, `../../AGENTS.md` — rules, DoD and merge order.

@@ -1,6 +1,6 @@
 import type { AdminUpdateRelease } from "@reelvault/sdk/common";
 import { notificationsRepository } from "@/repositories/notifications/notifications.repository";
-import { notificationsService } from "@/services/notifications/notifications.service";
+import { notificationsService } from "@/services/notifications/core/notifications.service";
 import type { UpdateComponent } from "@/services/updates/update-environment.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";

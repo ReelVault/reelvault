@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { insertUsers, selectNotifications } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { notificationCoalescer } from "@/services/notifications/coalescer/notification-coalescer.service";
+import { insertUsers, selectNotifications } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { libraryChangeNotificationService } from "./library-change-notification.service";
-import { notificationCoalescer } from "./notification-coalescer.service";
 
 const db = useTestDatabase();
 

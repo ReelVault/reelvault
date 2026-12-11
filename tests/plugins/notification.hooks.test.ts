@@ -4,7 +4,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { useTestDatabase } from "../helpers/test-database.helper";
 
 const { pluginHookBus } = await import("@/system/extensions/plugin.hooks");
-const { notificationsService } = await import("@/services/notifications/notifications.service");
+const { notificationsService } = await import("@/services/notifications/core/notifications.service");
 
 const db = useTestDatabase();
 const unsubscribers: Array<() => void> = [];

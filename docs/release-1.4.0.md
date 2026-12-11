@@ -1,6 +1,6 @@
 # Releasing 1.4.0
 
-The 1.4.0 release has three human gates (see `../../START-HERE.md`): contract/architecture freeze,
+The 1.4.0 release has three human gates (see `../../AGENTS.md`): contract/architecture freeze,
 migration/breaking-change approval, and SDK publication plus final release. Everything else is
 automated DoD, review and verifier. This guide records the SDK publish gate, version alignment,
 artifact verification, backup/restore and the clean-install checklist. The integrator owns version
@@ -118,4 +118,4 @@ beside the additive RFC 9457 fields (`query-contract.md`).
 - `server-capabilities.md` — bootstrap, permissions and actions to verify at first boot.
 - `data-model.md` — migrations, denormalizations and ownership.
 - `plugin-platform.md` — manifest v2 and ADR-0009.
-- `../../START-HERE.md`, `../AGENTS.md` — gates and DoD.
+- `../../AGENTS.md`, `../AGENTS.md` — gates and DoD.

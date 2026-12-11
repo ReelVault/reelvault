@@ -2,6 +2,8 @@ import { env } from "@/config/env.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { systemSettingsService } from "@/services/admin/settings/system-settings.service";
+import type { NotificationEvent } from "@/services/notifications/core/notifications.service";
+import { categoryForNotification, isCriticalNotification } from "@/services/notifications/preferences/notification-categories.policy";
 import { detachCatching } from "@/utils/async/promise.utils";
 import { createHmac } from "@/utils/crypto/crypto.utils";
 import { decryptSecret, encryptSecret } from "@/utils/crypto/secret-crypto.utils";
@@ -9,8 +11,6 @@ import { DomainError } from "@/utils/errors/domain.errors";
 import { guardedFetch } from "@/utils/http/url-guard.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { sanitizeLogValue } from "@/utils/logging/sanitize.utils";
-import { categoryForNotification, isCriticalNotification } from "./notification-categories.policy";
-import type { NotificationEvent } from "./notifications.service";
 
 const logger = createLogger("NotificationWebhook");
 const WEBHOOK_TIMEOUT_MS = 10_000;

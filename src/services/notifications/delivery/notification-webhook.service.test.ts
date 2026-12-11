@@ -3,9 +3,10 @@ import { eq } from "drizzle-orm";
 import { env } from "@/config/env.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import type { NotificationEvent } from "@/services/notifications/core/notifications.service";
 import { decryptSecret, encryptSecret } from "@/utils/crypto/secret-crypto.utils";
-import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import {
 	dispatchWebhook,
 	setWebhookConfig,
@@ -14,7 +15,6 @@ import {
 	WEBHOOK_URL_KEY,
 	webhookTransport,
 } from "./notification-webhook.service";
-import type { NotificationEvent } from "./notifications.service";
 
 const { client } = useTestDatabase();
 const stubs: MethodStub[] = [];

@@ -2,11 +2,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { type ExpoPushMessage, type ExpoPushTicket, expoPushTransport } from "@/integrations/expo-push/expo-push.adapter";
-import { deliverPushNotification, type PushNotificationEvent } from "@/services/notifications/push-delivery.service";
-import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { pushDeviceSeed } from "../../../tests/helpers/push-devices.fixture";
-import { insertProfiles, insertPushDevices, insertUsers, selectPushDevices, type TestClient } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
+import { insertProfiles, insertPushDevices, insertUsers, selectPushDevices, type TestClient } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { deliverPushNotification, type PushNotificationEvent } from "./push-delivery.service";
 
 const { client } = useTestDatabase();
 

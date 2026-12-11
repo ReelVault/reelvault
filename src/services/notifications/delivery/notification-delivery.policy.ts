@@ -1,6 +1,10 @@
 import { MINUTE } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { categoryForNotification, isCriticalNotification, isDigestNotification } from "./notification-categories.policy";
+import {
+	categoryForNotification,
+	isCriticalNotification,
+	isDigestNotification,
+} from "@/services/notifications/preferences/notification-categories.policy";
 
 /** All controls are off until an administrator sets them; defaults preserve immediate delivery. */
 export interface NotificationDeliverySettings {

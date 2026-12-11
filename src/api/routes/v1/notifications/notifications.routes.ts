@@ -11,8 +11,8 @@ import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { ClampedNumeric, commonModel, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { IdParams } from "@/api/schemas/route-params.schema";
-import { notificationsService } from "@/services/notifications/notifications.service";
-import { pushDevicesService } from "@/services/notifications/push-devices.service";
+import { notificationsService } from "@/services/notifications/core/notifications.service";
+import { pushDevicesService } from "@/services/notifications/push/push-devices.service";
 
 const deletedCountResponse = t.Object({ deleted: t.Integer({ minimum: 0 }) });
 

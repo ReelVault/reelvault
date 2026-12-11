@@ -28,7 +28,7 @@ import {
 	sealBackupTargetSecrets,
 } from "@/services/admin/database/backup-targets/backup-targets.validator";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
-import { isKnownNotificationCategory } from "@/services/notifications/notification-categories.policy";
+import { isKnownNotificationCategory } from "@/services/notifications/preferences/notification-categories.policy";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertHookChangesAllowed, hookCandidateInvalid, PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { resourceAllocator } from "@/system/resource-allocator.service";

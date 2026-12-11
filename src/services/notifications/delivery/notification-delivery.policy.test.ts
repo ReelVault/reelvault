@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { useTimeZone } from "../../../tests/helpers/time-zone.helper";
+import { useTimeZone } from "../../../../tests/helpers/time-zone.helper";
 import { decideDeliveryAction, isWithinQuietHours, type NotificationDeliverySettings } from "./notification-delivery.policy";
 
 useTimeZone("Europe/Warsaw");

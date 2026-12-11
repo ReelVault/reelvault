@@ -20,7 +20,7 @@ import { pluginProfilePoliciesService } from "@/plugins/capabilities/plugin.prof
 import { pluginStorageService } from "@/plugins/capabilities/plugin.storage";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { createPluginRooms } from "@/plugins/runtime/plugin.rooms";
-import { notificationsService } from "@/services/notifications/notifications.service";
+import { notificationsService } from "@/services/notifications/core/notifications.service";
 import { pluginAuthProviderBus } from "@/system/extensions/plugin.auth-providers";
 import { PLUGIN_HOOK_NAMES } from "@/system/extensions/plugin.hooks";
 import { buildServicesCapability } from "@/system/extensions/plugin.services";

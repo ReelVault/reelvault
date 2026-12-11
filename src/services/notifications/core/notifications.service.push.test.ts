@@ -5,12 +5,12 @@ import { sleep } from "bun";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { type ExpoPushMessage, type ExpoPushTicket, expoPushTransport } from "@/integrations/expo-push/expo-push.adapter";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
-import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
-import { pushDeviceSeed } from "../../../tests/helpers/push-devices.fixture";
-import { insertProfiles, insertPushDevices, insertUsers, selectNotifications } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { waitFor } from "../../../tests/helpers/wait.helper";
-import { notificationCoalescer } from "./notification-coalescer.service";
+import { notificationCoalescer } from "@/services/notifications/coalescer/notification-coalescer.service";
+import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
+import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
+import { insertProfiles, insertPushDevices, insertUsers, selectNotifications } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { waitFor } from "../../../../tests/helpers/wait.helper";
 import { notificationsService } from "./notifications.service";
 
 const db = useTestDatabase();

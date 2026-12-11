@@ -1,6 +1,6 @@
-import type { NotificationCategory } from "./notification-categories.policy";
-import { summarizeCoalescedItems } from "./notification-coalescer.service";
-import type { CoalesceItem } from "./notification-coalescer.types";
+import { summarizeCoalescedItems } from "@/services/notifications/coalescer/notification-coalescer.service";
+import type { CoalesceItem } from "@/services/notifications/coalescer/notification-coalescer.types";
+import type { NotificationCategory } from "@/services/notifications/preferences/notification-categories.policy";
 import type { DeliveryDecision } from "./notification-delivery.policy";
 
 export const MAX_DIGEST_KEYS = 64;

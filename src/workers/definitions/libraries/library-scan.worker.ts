@@ -14,7 +14,7 @@ import { EMPTY_SCAN_PROGRESS, type ScanProgress } from "@/repositories/workers/w
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { buildLibraryScanDedupeKey } from "@/services/libraries/scans/scan-dedupe.utils";
 import { mediaFileRefreshService } from "@/services/media/media-files/refresh-media-file.operation";
-import { libraryChangeNotificationService } from "@/services/notifications/library-change-notification.service";
+import { libraryChangeNotificationService } from "@/services/notifications/core/library-change-notification.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { KeyedMutex } from "@/utils/async/concurrency.utils";

@@ -2,7 +2,7 @@ import type { ScanMode } from "@/config/definitions/scanning.definitions";
 import type { LibraryType } from "@/modules/scanner/scanner.types";
 import type { ScanCheckpoint } from "@/repositories/libraries/scan-state.repository";
 import type { ScanProgress } from "@/repositories/workers/worker-operation/scan-progress.types";
-import type { LibraryChangeInput } from "@/services/notifications/library-change-notification.service";
+import type { LibraryChangeInput } from "@/services/notifications/core/library-change-notification.service";
 import type { LocalLibraryWithRelations } from "@/utils/media/library.types";
 import type { TaskSchedulingOptions } from "@/utils/safe-execute/task-context.types";
 import type { MediaFileIngestData } from "@/workers/definitions/media/media-file-ingest/media-file-ingest.types";

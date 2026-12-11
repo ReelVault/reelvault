@@ -11,7 +11,7 @@ const WATCHER_FAILURE_NOTIFICATION_TYPE = "library_watcher_unavailable";
  * the notifications/repository graph out of this service's module cycle.
  */
 export async function notifyAdminsOfWatcherFailure(failure: WatcherFailureInfo): Promise<void> {
-	const { notificationsService } = await import("@/services/notifications/notifications.service");
+	const { notificationsService } = await import("@/services/notifications/core/notifications.service");
 	const fallbackMinutes = serverConfig.scanning.watcherFallbackIntervalMinutes;
 	const message =
 		fallbackMinutes > 0

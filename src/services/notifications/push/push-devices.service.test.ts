@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { pushDevicesService } from "@/services/notifications/push-devices.service";
-import { seedTwoAccounts } from "../../../tests/helpers/accounts.fixture";
-import { pushDeviceSeed } from "../../../tests/helpers/push-devices.fixture";
-import { insertPushDevices, selectPushDevices, type TestClient } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { seedTwoAccounts } from "../../../../tests/helpers/accounts.fixture";
+import { pushDeviceSeed } from "../../../../tests/helpers/push-devices.fixture";
+import { insertPushDevices, selectPushDevices, type TestClient } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
+import { pushDevicesService } from "./push-devices.service";
 
 const { client } = useTestDatabase();
 

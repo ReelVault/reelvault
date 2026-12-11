@@ -4,7 +4,7 @@ The SDK owns the plugin contract (`sdk/plugin/`), the server owns the runtime
 (`src/plugins/` and `src/system/extensions/`). This guide records the manifest v2 fields, the
 capability gate, consent, the boot floor, the ADR-0009 trust decision and the procedure for adding
 a hook or event. For the general layered model see `architecture.md`; for cross-repo contract
-changes see `../../START-HERE.md` (`rv-contract-sync`).
+changes see `../../AGENTS.md` (`rv-contract-sync`).
 
 ## Manifest v2
 
@@ -194,4 +194,4 @@ Current hook points: `beforeArtifactCreate`, `beforeMediaRecognition`, `beforeMe
 - [`adr/0009-plugin-runtime.md`](adr/0009-plugin-runtime.md) — full decision, options, evidence and verification.
 - `server-capabilities.md` — viewer, permissions and actions (client-facing decisions).
 - `architecture.md` — extension buses, lifecycle and "where to add a change".
-- `../../reelvault/TODO.md` — planned hook call sites; `../../START-HERE.md` — merge order.
+- `../../reelvault/TODO.md` — planned hook call sites; `../../AGENTS.md` — merge order.

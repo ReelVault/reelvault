@@ -5,9 +5,10 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { notificationsRepository } from "@/repositories/notifications/notifications.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
+import { notificationCoalescer } from "@/services/notifications/coalescer/notification-coalescer.service";
 import { getCachedResponseBody, responseBodyEpoch, responseCacheKey, setCachedResponseBody } from "@/utils/cache/response-body.cache";
-import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
-import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
+import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
+import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import {
 	insertMetadata,
 	insertNotifications,
@@ -15,9 +16,8 @@ import {
 	insertUsers,
 	insertWatchlist,
 	selectNotifications,
-} from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
-import { notificationCoalescer } from "./notification-coalescer.service";
+} from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { notificationsService, reportChannelFailureToAdministrators } from "./notifications.service";
 
 const db = useTestDatabase();
