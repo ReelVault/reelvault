@@ -18,6 +18,15 @@ import { profileStreamPrefsRepository } from "@/repositories/users/profiles/prof
 import { userRatingsRepository } from "@/repositories/users/user-ratings.repository";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { watchlistRepository } from "@/repositories/users/watchlist.repository";
+import { buildContinueWatching, type LooseOptional } from "@/services/playback/continue-watching/continue-watching.builder";
+import { resolveEpisodeOrdering } from "@/services/playback/queue/episode-order.resolver";
+import { isNextUpRejected } from "@/services/playback/queue/next-up-rules.policy";
+import {
+	selectNextEpisodeFileInSeries,
+	smartPlayDisplayByFileId,
+	withSmartPlayDisplay,
+} from "@/services/playback/smart-play/smart-play.resolver";
+import { nextUpEpisodes, resolveSpecialsPolicy } from "@/services/playback/smart-play/specials.policy";
 import { invalidateProfileCaches, type ProfileInvalidationScope } from "@/services/users/profiles/cache-invalidation.cache";
 import { assertTitlesAllowedForProfile } from "@/services/users/ratings/content-rating.service";
 import { MAX_STATUSES_IDS } from "@/services/users/watchlist/watchlist.service";
@@ -26,14 +35,9 @@ import { trimAndFilter, unique } from "@/utils/array/array.utils";
 import { assertFound, assertProfileId, DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute/safe-execute.utils";
-import { buildContinueWatching, type LooseOptional } from "./continue-watching.builder";
-import { resolveEpisodeOrdering } from "./episode-order.resolver";
-import { isNextUpRejected } from "./next-up-rules.policy";
 import { computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
 import { PlaybackProgressPublisher } from "./playback-progress.publisher";
 import { normalizeStreamPrefLanguage, resolveProgressState, resolveTracks, toWatchStatus } from "./progress.utils";
-import { selectNextEpisodeFileInSeries, smartPlayDisplayByFileId, withSmartPlayDisplay } from "./smart-play.resolver";
-import { nextUpEpisodes, resolveSpecialsPolicy } from "./specials.policy";
 
 /** Hard cap for the batch smart-play endpoint (guards giant query strings). */
 const MAX_BATCH_IDS = 50;

@@ -12,8 +12,8 @@ import {
 } from "@/api/schemas/next-up-rules.schema";
 import { MediaFileIdParams, MetadataIdParams } from "@/api/schemas/route-params.schema";
 import { assertRouteMediaAccess, requireProfileId } from "@/api/utils/access-context.utils";
-import { nextUpRulesService } from "@/services/playback/next-up-rules.service";
-import { subtitleDelayService } from "@/services/playback/subtitle-delay.service";
+import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
+import { nextUpRulesService } from "@/services/playback/queue/next-up-rules.service";
 
 /**
  * The active profile's playback preferences that are not part of the shared

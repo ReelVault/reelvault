@@ -49,7 +49,7 @@ export function registerStreamingLifecycle(): void {
 			// guards against a repeated end writing a second terminal event.
 			detachCatching(
 				(async () => {
-					const { playbackEventsService } = await import("@/services/playback/playback-events.service");
+					const { playbackEventsService } = await import("@/services/playback/events/playback-events.service");
 
 					await playbackEventsService.recordSessionEnd({
 						sessionId,

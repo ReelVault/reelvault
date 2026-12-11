@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
-import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
+import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { assertNoActiveStreamsForMediaFileIds } from "./active-streams.guard";
 
 const stubs: MethodStub[] = [];

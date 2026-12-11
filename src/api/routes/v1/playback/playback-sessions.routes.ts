@@ -40,8 +40,8 @@ import { sessionLifecycleService } from "@/modules/streaming/sessions/session-li
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { mediaService } from "@/services/media/media-files/media-files.service";
 import { playbackViewService } from "@/services/media/playback-view.service";
-import { heartbeatService } from "@/services/playback/heartbeat.service";
-import { subtitleDelayService } from "@/services/playback/subtitle-delay.service";
+import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
+import { heartbeatService } from "@/services/playback/progress/heartbeat.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { assertMediaFileVisibleToProfile } from "@/services/users/ratings/content-rating.service";
 import { assertUserId, DomainError } from "@/utils/errors/domain.errors";

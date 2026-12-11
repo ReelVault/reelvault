@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
-import { insertProfiles, insertUsers } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { insertProfiles, insertUsers } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { NextUpRulesService } from "./next-up-rules.service";
 
 useTestDatabase();

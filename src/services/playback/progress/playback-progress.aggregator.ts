@@ -13,12 +13,17 @@ import type {
 	SmartPlayOptions,
 	SmartPlaySuggestion,
 } from "@/modules/streaming/streaming.types";
+import { orderEpisodes } from "@/services/playback/queue/episode-order.resolver";
+import { isNextUpRejected, selectNextUpProgress } from "@/services/playback/queue/next-up-rules.policy";
+import {
+	selectEpisodeSmartPlay,
+	selectMovieSmartPlay,
+	smartPlayDisplayByFileId,
+	withSmartPlayDisplay,
+} from "@/services/playback/smart-play/smart-play.resolver";
+import { countSpecials, isSpecialEpisode, nextUpEpisodes } from "@/services/playback/smart-play/specials.policy";
 import { groupBy, toMap } from "@/utils/array/array.utils";
-import { orderEpisodes } from "./episode-order.resolver";
-import { isNextUpRejected, selectNextUpProgress } from "./next-up-rules.policy";
 import { getPlaybackItemStatus } from "./playback-status.utils";
-import { selectEpisodeSmartPlay, selectMovieSmartPlay, smartPlayDisplayByFileId, withSmartPlayDisplay } from "./smart-play.resolver";
-import { countSpecials, isSpecialEpisode, nextUpEpisodes } from "./specials.policy";
 
 type ProgressByMediaFile = Map<string, PlaybackProgressItem>;
 

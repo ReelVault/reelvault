@@ -7,12 +7,12 @@ import type {
 import type { EpisodeOrdering, SpecialsPolicy } from "@/config/playback-rules.config";
 import type { ContinueWatchingData } from "@/modules/streaming/streaming.types";
 import { computeProgressPercent } from "@/modules/streaming/utils/playback-position.utils";
+import { isProgressCompleted, latestProgressByEpisode } from "@/services/playback/progress/progress.utils";
+import { orderEpisodes, resolveEpisodeOrdering } from "@/services/playback/queue/episode-order.resolver";
+import { findMostRecentProgress, selectPreferredMediaFile } from "@/services/playback/smart-play/smart-play.resolver";
+import { nextUpEpisodes, resolveSpecialsPolicy } from "@/services/playback/smart-play/specials.policy";
 import { groupBy, toMap } from "@/utils/array/array.utils";
 import { clamp } from "@/utils/math/math.utils";
-import { orderEpisodes, resolveEpisodeOrdering } from "./episode-order.resolver";
-import { isProgressCompleted, latestProgressByEpisode } from "./progress.utils";
-import { findMostRecentProgress, selectPreferredMediaFile } from "./smart-play.resolver";
-import { nextUpEpisodes, resolveSpecialsPolicy } from "./specials.policy";
 
 /** SDK optional fields do not include `undefined`; callers pass parsed query values that may be absent. */
 export type LooseOptional<T> = { [K in keyof T]?: T[K] | undefined };

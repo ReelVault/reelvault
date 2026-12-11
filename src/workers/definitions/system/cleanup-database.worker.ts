@@ -8,7 +8,7 @@ import { pushDevicesRepository } from "@/repositories/notifications/push-devices
 import { interruptedPlaybackSessionRepository } from "@/repositories/playback/interrupted-playback-session.repository";
 import { updateHistoryRepository } from "@/repositories/updates/update-history.repository";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
-import { playbackEventsService } from "@/services/playback/playback-events.service";
+import { playbackEventsService } from "@/services/playback/events/playback-events.service";
 import { workerOperationsService } from "@/workers/core/worker-operations.service";
 import { defineMaintenanceWorker } from "@/workers/utils/maintenance-worker.utils";
 

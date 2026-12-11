@@ -6,14 +6,14 @@ import {
 	insertPolicyProfiles,
 	RESTRICTED_PROFILE_IDS,
 	setContentRating,
-} from "../../../tests/helpers/kids-policy.fixture";
+} from "../../../../tests/helpers/kids-policy.fixture";
 import {
 	insertPlaybackProgress,
 	selectMediaFiles,
 	selectPlaybackProgress,
 	selectWatchedHistory,
-} from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+} from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { createPlaybackProgressService } from "./playback-progress.service";
 
 const { client } = useTestDatabase();

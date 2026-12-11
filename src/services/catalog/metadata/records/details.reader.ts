@@ -19,9 +19,9 @@ import { userRatingsRepository } from "@/repositories/users/user-ratings.reposit
 import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { metadataActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
-import { orderEpisodes, resolveEpisodeOrdering } from "@/services/playback/episode-order.resolver";
-import { computePlaybackProgress, computeSmartPlay } from "@/services/playback/playback-progress.aggregator";
-import { countSpecials, listedEpisodes, resolveSpecialsPolicy } from "@/services/playback/specials.policy";
+import { computePlaybackProgress, computeSmartPlay } from "@/services/playback/progress/playback-progress.aggregator";
+import { orderEpisodes, resolveEpisodeOrdering } from "@/services/playback/queue/episode-order.resolver";
+import { countSpecials, listedEpisodes, resolveSpecialsPolicy } from "@/services/playback/smart-play/specials.policy";
 import { allowsAllContent, type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { isRatingAllowed } from "@/services/users/ratings/content-rating.service";
 import { groupBy } from "@/utils/array/array.utils";

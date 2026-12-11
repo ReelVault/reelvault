@@ -16,6 +16,7 @@ import { adminFailureNotificationService } from "@/services/admin/dashboard/admi
 import { consumeRestoreMarker } from "@/services/admin/database/database-restore.service";
 import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
 import { systemSettingsService } from "@/services/admin/settings/system-settings.service";
+import { heartbeatService } from "@/services/playback/progress/heartbeat.service";
 import { eventLoopBlockerService } from "@/system/event-loop-blocker.service";
 import { detach, detachCatching, withTimeout } from "@/utils/async/promise.utils";
 import { secureCookiesWarningNeeded } from "@/utils/http/cookie-scheme.utils";
@@ -48,7 +49,6 @@ import { firstRunSetupService } from "./services/auth/setup/first-run-setup.serv
 import { librariesService } from "./services/libraries/libraries.service";
 import { libraryWatcherService } from "./services/libraries/watching/library-watcher.service";
 import { notificationsService, reportChannelFailureToAdministrators } from "./services/notifications/notifications.service";
-import { heartbeatService } from "./services/playback/heartbeat.service";
 import { upgradeTrickplayManifests } from "./services/trickplay/trickplay-manifest-upgrade.service";
 import { scheduleStartupUpdateCheck } from "./services/updates/update-check.service";
 import { contractMismatchWarning } from "./services/updates/update-contract.utils";

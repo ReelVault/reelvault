@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { playbackRepository } from "@/repositories/playback/playback.repository";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
+import { SeriesPreferencesService } from "@/services/playback/preferences/series-preferences.service";
 import {
 	insertEpisodes,
 	insertLibraries,
@@ -11,11 +12,10 @@ import {
 	insertProfiles,
 	insertSeasons,
 	insertUsers,
-} from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+} from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { EpisodeQueueService } from "./episode-queue.service";
 import { NextUpRulesService } from "./next-up-rules.service";
-import { SeriesPreferencesService } from "./series-preferences.service";
 
 useTestDatabase();
 

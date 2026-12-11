@@ -2,7 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
-import { createPlaybackProgressService } from "@/services/playback/playback-progress.service";
+import { createPlaybackProgressService } from "@/services/playback/progress/playback-progress.service";
 import { seedTitle } from "../helpers/media.fixture";
 import { useTestDatabase } from "../helpers/test-database.helper";
 

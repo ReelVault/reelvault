@@ -1,15 +1,15 @@
 import type { EpisodeOrdering, NextUpRules, SpecialsPolicy } from "@/config/playback-rules.config";
 import { playbackRepository as defaultPlaybackRepository } from "@/repositories/playback/playback.repository";
 import { profilePreferencesRepository as defaultProfilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
+import { isProgressCompleted, latestProgressByEpisode } from "@/services/playback/progress/progress.utils";
+import { findMostRecentProgress, selectPreferredMediaFile } from "@/services/playback/smart-play/smart-play.resolver";
+import { isSpecialEpisode, nextUpEpisodes, resolveSpecialsPolicy } from "@/services/playback/smart-play/specials.policy";
 import { groupBy, toMap } from "@/utils/array/array.utils";
 import { assertFound, assertProfileId } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { orderEpisodes, resolveEpisodeOrdering } from "./episode-order.resolver";
 import { isNextUpRejected, isRewatching, selectNextUpProgress } from "./next-up-rules.policy";
-import { isProgressCompleted, latestProgressByEpisode } from "./progress.utils";
-import { findMostRecentProgress, selectPreferredMediaFile } from "./smart-play.resolver";
-import { isSpecialEpisode, nextUpEpisodes, resolveSpecialsPolicy } from "./specials.policy";
 
 type SeriesData = NonNullable<Awaited<ReturnType<typeof defaultPlaybackRepository.findPlaybackProgressAndSmartPlayData>>>;
 type ProgressRow = SeriesData["progressRows"][number];

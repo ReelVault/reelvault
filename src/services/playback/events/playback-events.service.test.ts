@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
-import { insertProfiles, insertUsers } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
+import { insertProfiles, insertUsers } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { playbackEventsService } from "./playback-events.service";
 
 const db = useTestDatabase();

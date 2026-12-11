@@ -7,8 +7,8 @@ import { profilePreferencesRepository } from "@/repositories/users/profiles/prof
 import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { discoverService } from "@/services/users/discover/discover.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
-import { stubMethod } from "../../../tests/helpers/method-stub.helper";
+import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import {
 	insertEpisodes,
 	insertLibraries,
@@ -25,8 +25,8 @@ import {
 	selectWatchedHistory,
 	selectWatchlist,
 	updateMediaFileDuration,
-} from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+} from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import type { PlaybackProgressUpdateEvent } from "./playback-progress.publisher";
 import { createPlaybackProgressService } from "./playback-progress.service";
 

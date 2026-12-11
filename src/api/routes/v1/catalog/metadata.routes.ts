@@ -44,7 +44,7 @@ import { withEtagResponse } from "@/api/utils/etag.utils";
 import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
 import { toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
-import { episodeQueueService } from "@/services/playback/episode-queue.service";
+import { episodeQueueService } from "@/services/playback/queue/episode-queue.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 import { titleHistoryService } from "@/services/users/history/title-history.service";
 

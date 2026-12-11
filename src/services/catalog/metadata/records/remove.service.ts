@@ -8,7 +8,7 @@ import type { AdminAuditContext } from "@/services/admin/audit/audit-context.typ
 import { deleteWithArtifacts } from "@/services/artifacts/delete-with-artifacts.operation";
 import { runBulkItems } from "@/services/catalog/catalog.utils";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
-import { assertNoActiveStreamsForMediaFileIds } from "@/services/playback/active-streams.guard";
+import { assertNoActiveStreamsForMediaFileIds } from "@/services/playback/sessions/active-streams.guard";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { assertFound } from "@/utils/errors/domain.errors";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";

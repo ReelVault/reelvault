@@ -52,8 +52,8 @@ import { hydratedWatchlistPaginatedSchema, watchlistPaginatedSchema, watchlistRe
 import { assertRouteMediaAccess, assertRouteMediaAccessMany, requireProfileId } from "@/api/utils/access-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { authService } from "@/services/auth/auth.service";
-import { playbackProgressService } from "@/services/playback/playback-progress.service";
-import { seriesPreferencesService } from "@/services/playback/series-preferences.service";
+import { seriesPreferencesService } from "@/services/playback/preferences/series-preferences.service";
+import { playbackProgressService } from "@/services/playback/progress/playback-progress.service";
 import { continueWatchingForProfile } from "@/services/users/discover/discover-random.service";
 import { historyExportService } from "@/services/users/history/history-export.service";
 import { watchedHistoryService } from "@/services/users/history/watched-history.service";

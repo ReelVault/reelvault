@@ -5,8 +5,8 @@ import { decideSegments, type SegmentDecision, type SegmentModes } from "@/modul
 import { type PublicSubtitle, toPublicSubtitle } from "@/modules/subtitles/subtitle.mapper";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { mediaFileActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
-import { playbackProgressService } from "@/services/playback/playback-progress.service";
-import { subtitleDelayService } from "@/services/playback/subtitle-delay.service";
+import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
+import { playbackProgressService } from "@/services/playback/progress/playback-progress.service";
 import { assertFound, assertProfileId } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";

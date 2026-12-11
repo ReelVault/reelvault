@@ -1,10 +1,10 @@
 import { DEFAULT_EPISODE_ORDERING, type EpisodeOrdering } from "@/config/playback-rules.config";
 import type { SmartPlaySuggestion } from "@/modules/streaming/streaming.types";
+import { isProgressCompleted, latestProgressByEpisode } from "@/services/playback/progress/progress.utils";
+import { orderEpisodes } from "@/services/playback/queue/episode-order.resolver";
 import { groupBy, toMap } from "@/utils/array/array.utils";
 import { extractYear } from "@/utils/media/media-match/normalize.utils";
 import { isNullish } from "@/utils/types/type.utils";
-import { orderEpisodes } from "./episode-order.resolver";
-import { isProgressCompleted, latestProgressByEpisode } from "./progress.utils";
 
 /** Optional display fields a client can use to label a smart-play suggestion. */
 export interface SmartPlayDisplay {

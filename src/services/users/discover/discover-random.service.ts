@@ -1,6 +1,6 @@
 import { findRandomPick } from "@/repositories/users/discover/discover-random.reader";
-import { CONTINUE_WATCHING_PROBE_LIMIT } from "@/services/playback/continue-watching.builder";
-import { playbackProgressService } from "@/services/playback/playback-progress.service";
+import { CONTINUE_WATCHING_PROBE_LIMIT } from "@/services/playback/continue-watching/continue-watching.builder";
+import { playbackProgressService } from "@/services/playback/progress/playback-progress.service";
 import { allowsAllContent, resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
 import { allowedMetadataIdsForProfile } from "@/services/users/ratings/profile-rating.service";

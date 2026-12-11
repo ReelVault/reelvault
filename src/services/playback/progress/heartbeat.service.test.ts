@@ -2,9 +2,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { SessionLifecycleState } from "@reelvault/sdk/common";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
-import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
-import { insertProfiles, insertUsers, selectPlaybackProgress, updateMediaFileDuration } from "../../../tests/helpers/rows.fixture";
-import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
+import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";
+import { insertProfiles, insertUsers, selectPlaybackProgress, updateMediaFileDuration } from "../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { HeartbeatService } from "./heartbeat.service";
 import { playbackProgressService } from "./playback-progress.service";
 

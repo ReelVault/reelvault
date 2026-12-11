@@ -5,7 +5,7 @@ import { deleteWithArtifacts } from "@/services/artifacts/delete-with-artifacts.
 import { invalidateCatalogLists, runBulkItems } from "@/services/catalog/catalog.utils";
 import { mediaFilesLog } from "@/services/media/media-files/media-files.logger";
 import { getById } from "@/services/media/media-files/queries.reader";
-import { assertNoActiveStreamsForMediaFileIds } from "@/services/playback/active-streams.guard";
+import { assertNoActiveStreamsForMediaFileIds } from "@/services/playback/sessions/active-streams.guard";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 
