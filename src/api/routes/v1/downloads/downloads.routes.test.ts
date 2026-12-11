@@ -1,0 +1,642 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { openapi } from "@elysiajs/openapi";
+import { eq } from "drizzle-orm";
+import { Elysia } from "elysia";
+import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
+import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
+import { serverConfig } from "@/config/server/server.config";
+import { systemSettingsStore } from "@/config/system-settings.store";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
+import { UP_TO_PG } from "../../../../../tests/helpers/kids-policy.fixture";
+import { insertMovieMediaFile, insertSeriesEpisode } from "../../../../../tests/helpers/media.fixture";
+import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
+import { insertProfilePolicies, insertProfiles, insertVerifiedUser } from "../../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
+import { downloadsRoutes } from "./downloads.routes";
+
+interface DownloadsPage {
+	data: Array<{
+		id: string;
+		type?: string;
+		mediaType?: string | null;
+		title?: string;
+		seasonNumber?: number | null;
+		episodeNumber?: number | null;
+		episodeTitle?: string | null;
+		status: string;
+	}>;
+	page: number;
+	limit: number;
+	total: number;
+	totalPages: number;
+	hasMore: boolean;
+	quota: { usedBytes: number; maxBytes: number };
+}
+
+interface BulkResult {
+	results: Array<{ id: string; ok: boolean; code?: string }>;
+}
+
+interface SmartPlanBody {
+	metadataId: string;
+	total: number;
+	downloaded: number;
+	remaining: number;
+	progress: string;
+	queue: Array<{ episodeId: string; mediaFileId: string; seasonNumber: number; episodeNumber: number }>;
+}
+
+interface ProblemEnvelope {
+	type: string;
+	title: string;
+	status: number;
+	detail: string;
+	instance: string;
+	statusCode: number;
+	code: string;
+}
+
+interface OpenApiResponse {
+	content?: Record<string, { schema?: Record<string, unknown> } | undefined> | undefined;
+}
+
+interface OpenApiOperation {
+	responses?: Record<string, OpenApiResponse>;
+}
+
+interface OpenApiDocument {
+	paths?: Record<string, { get?: OpenApiOperation | undefined; post?: OpenApiOperation | undefined } | undefined> | undefined;
+}
+
+const app = new Elysia({ prefix: "/v1" }).use(domainErrorsMiddleware).use(downloadsRoutes);
+const { client } = useTestDatabase();
+const stubs: MethodStub[] = [];
+
+const HEADERS = { authorization: "Bearer test", "x-profile-id": "profile-1" };
+
+function at(day: number): Date {
+	return new Date(Date.UTC(2026, 0, day));
+}
+
+function daysAgo(days: number): Date {
+	return new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+}
+
+beforeEach(async () => {
+	clearRateLimitBuckets();
+	stubs.push(stubSignedInSession("user-1"));
+	await insertVerifiedUser(client(), "user-1", "Ann");
+	await insertProfiles(client(), [
+		{ id: "profile-1", userId: "user-1", name: "Ann" },
+		{ id: "profile-2", userId: "user-1", name: "Ben" },
+	]);
+});
+
+afterEach(() => {
+	for (const stub of stubs.splice(0)) stub.restore();
+	systemSettingsStore.clearRuntimeValues();
+	removeTreeSync(serverConfig.paths.downloads);
+});
+
+async function get(path: string) {
+	const response = await app.handle(new Request(`http://localhost${path}`, { headers: HEADERS }));
+
+	return { status: response.status, body: (await response.json()) as DownloadsPage & { code?: string } };
+}
+
+async function post(path: string, body: unknown) {
+	const response = await app.handle(
+		new Request(`http://localhost${path}`, {
+			method: "POST",
+			headers: { ...HEADERS, "content-type": "application/json" },
+			body: JSON.stringify(body),
+		}),
+	);
+
+	return { status: response.status, body: (await response.json()) as BulkResult & { code?: string } };
+}
+
+async function seedDownload(values: {
+	id: string;
+	mediaFileId: string;
+	status?: "pending" | "processing" | "completed" | "failed" | "cancelled";
+	sizeBytes?: number | null;
+	createdAt?: Date;
+	profileId?: string;
+	fileName?: string;
+}): Promise<void> {
+	await client()
+		.insert(schema.downloads)
+		.values({
+			id: values.id,
+			profileId: values.profileId ?? "profile-1",
+			mediaFileId: values.mediaFileId,
+			status: values.status ?? "completed",
+			sizeBytes: values.sizeBytes ?? null,
+			fileName: values.fileName ?? null,
+			createdAt: values.createdAt ?? at(1),
+		});
+}
+
+async function seedMovieFile(title = "Matrix", metadataId = "movie-1"): Promise<string> {
+	const mediaFileId = await insertMovieMediaFile(client(), `/media/${metadataId}.mkv`, metadataId);
+	await client().update(schema.metadata).set({ title }).where(eq(schema.metadata.id, metadataId));
+
+	return mediaFileId;
+}
+
+async function seedSeriesFile(): Promise<string> {
+	const { episodeId } = await insertSeriesEpisode(client(), null);
+	const [file] = await client()
+		.select({ id: schema.mediaFiles.id })
+		.from(schema.mediaFiles)
+		.where(eq(schema.mediaFiles.episodeId, episodeId));
+	if (!file) throw new Error("The series fixture must insert an episode file");
+
+	return file.id;
+}
+
+function getForProfile(path: string, profileId: string): Promise<Response> {
+	return app.handle(new Request(`http://localhost${path}`, { headers: { authorization: "Bearer test", "x-profile-id": profileId } }));
+}
+
+/** Three regular episodes of one series at the given content rating, one file each. */
+async function seedSmartSeries(metadataId: string, contentRating: string): Promise<void> {
+	const dbClient = client();
+	await dbClient.insert(schema.libraries).values({ id: `lib-${metadataId}`, name: metadataId, type: "tv_shows" });
+	await dbClient
+		.insert(schema.metadata)
+		.values({ id: metadataId, stableKey: metadataId, title: metadataId, type: "tv_show", releaseDate: "2020-01-01", contentRating });
+	await dbClient.insert(schema.seasons).values({ id: `season-${metadataId}`, stableKey: `${metadataId}-s1`, metadataId, seasonNumber: 1 });
+	await dbClient.insert(schema.episodes).values(
+		[1, 2, 3].map((number) => ({
+			id: `ep-${metadataId}-${number}`,
+			stableKey: `${metadataId}-e${number}`,
+			seasonId: `season-${metadataId}`,
+			episodeNumber: number,
+		})),
+	);
+	await dbClient.insert(schema.mediaFiles).values(
+		[1, 2, 3].map((number) => ({
+			id: `file-${metadataId}-${number}`,
+			libraryId: `lib-${metadataId}`,
+			metadataId,
+			episodeId: `ep-${metadataId}-${number}`,
+			fileName: `${metadataId}-e${number}.mkv`,
+			filePath: `/tv/${metadataId}-e${number}.mkv`,
+			duration: 1_500,
+			size: 100,
+			isDefault: true,
+		})),
+	);
+}
+
+/** Puts the Kids ceiling (up to PG, unrated excluded) on profile-1. */
+async function assignKidsPolicy(): Promise<void> {
+	await insertProfilePolicies(client(), {
+		id: "policy-kids",
+		name: "Kids",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": UP_TO_PG, "content.includeUnrated": false },
+	});
+	await client().update(schema.profiles).set({ policyId: "policy-kids" }).where(eq(schema.profiles.id, "profile-1"));
+}
+
+/** Blocks downloads for profile-1. */
+async function assignDownloadsBlockedPolicy(): Promise<void> {
+	await insertProfilePolicies(client(), { id: "policy-blocked", name: "Blocked", rules: { "downloads.block": true } });
+	await client().update(schema.profiles).set({ policyId: "policy-blocked" }).where(eq(schema.profiles.id, "profile-1"));
+}
+
+test("GET /v1/downloads/:jobId/file refuses a profile whose policy blocks downloads", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-1", mediaFileId });
+	await insertProfilePolicies(client(), { id: "policy-blocked", name: "Blocked", rules: { "downloads.block": true } });
+	await client().update(schema.profiles).set({ policyId: "policy-blocked" }).where(eq(schema.profiles.id, "profile-1"));
+
+	const response = await app.handle(new Request("http://localhost/v1/downloads/dl-1/file", { headers: HEADERS }));
+	const body = (await response.json()) as ProblemEnvelope;
+
+	expect(response.status).toBe(403);
+	expect(response.headers.get("content-type")).toStartWith("application/problem+json");
+	expect(body).toMatchObject({
+		title: "Forbidden",
+		status: 403,
+		detail: "You do not have permission to perform this request.",
+		instance: "/v1/downloads/dl-1/file",
+		statusCode: 403,
+		code: "profile.downloads_blocked",
+	});
+});
+
+test("GET /v1/downloads/:jobId/status answers 200 null for a missing or not-owned job", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-owned", mediaFileId });
+	await seedDownload({ id: "dl-foreign", mediaFileId, profileId: "profile-2" });
+
+	const owned = await app.handle(new Request("http://localhost/v1/downloads/dl-owned/status", { headers: HEADERS }));
+	const missing = await app.handle(new Request("http://localhost/v1/downloads/dl-missing/status", { headers: HEADERS }));
+	const foreign = await app.handle(new Request("http://localhost/v1/downloads/dl-foreign/status", { headers: HEADERS }));
+
+	expect(owned.status).toBe(200);
+	expect(await owned.json()).toMatchObject({ id: "dl-owned" });
+	expect(missing.status).toBe(200);
+	expect(await missing.json()).toBeNull();
+	expect(foreign.status).toBe(200);
+	expect(await foreign.json()).toBeNull();
+});
+
+test("GET /v1/downloads/:jobId/status answers 401 in the standard error envelope without a session", async () => {
+	const response = await app.handle(new Request("http://localhost/v1/downloads/dl-1/status"));
+	const body = (await response.json()) as ProblemEnvelope;
+
+	expect(response.status).toBe(401);
+	expect(response.headers.get("content-type")).toStartWith("application/problem+json");
+	expect(body).toMatchObject({
+		type: "https://reelvault.org/problems/auth.session_invalid",
+		title: "Unauthorized",
+		status: 401,
+		detail: "Authentication is required.",
+		instance: "/v1/downloads/dl-1/status",
+		statusCode: 401,
+		code: "auth.session_invalid",
+	});
+});
+
+test("GET /v1/downloads/:jobId/file serves a completed job's artifact as an attachment", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-file", mediaFileId, status: "completed", fileName: "Heat.mp4" });
+	const artifactPath = join(serverConfig.paths.downloads, "dl-file", "Heat.mp4");
+	mkdirSync(join(serverConfig.paths.downloads, "dl-file"), { recursive: true });
+	writeFileSync(artifactPath, "mp4-bytes");
+
+	const response = await app.handle(new Request("http://localhost/v1/downloads/dl-file/file", { headers: HEADERS }));
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("content-type")).toBe("video/mp4");
+	expect(response.headers.get("content-disposition")).toBe("attachment; filename*=UTF-8''Heat.mp4");
+	expect(await response.text()).toBe("mp4-bytes");
+});
+
+test("the downloads OpenAPI contract documents the guard errors, the binary file and the null status", async () => {
+	const docsApp = new Elysia().use(openapi({ path: "/openapi" })).use(new Elysia({ prefix: "/v1" }).use(downloadsRoutes));
+	const response = await docsApp.handle(new Request("http://localhost/openapi/json"));
+	const document = (await response.json()) as OpenApiDocument;
+
+	const fileResponses = document.paths?.["/v1/downloads/{jobId}/file"]?.get?.responses ?? {};
+	const statusResponses = document.paths?.["/v1/downloads/{jobId}/status"]?.get?.responses ?? {};
+	const cancelResponses = document.paths?.["/v1/downloads/{jobId}/cancel"]?.post?.responses ?? {};
+
+	expect(Object.keys(fileResponses).toSorted()).toEqual(["200", "401", "403", "404"]);
+	expect(fileResponses["200"]?.content?.["application/json"]?.schema).toEqual({});
+	expect(Object.keys(statusResponses).toSorted()).toEqual(["200", "401"]);
+	expect(statusResponses["200"]?.content?.["application/json"]?.schema?.nullable).toBe(true);
+	expect(Object.keys(cancelResponses).toSorted()).toEqual(["200", "401", "404", "409"]);
+});
+
+test("GET /v1/downloads pages with the default limit and reports the page envelope", async () => {
+	systemSettingsStore.setRuntimeValue("downloads.maxStorageBytesPerProfile", 1000);
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-1", mediaFileId, createdAt: at(1) });
+
+	const { status, body } = await get("/v1/downloads");
+
+	expect(status).toBe(200);
+	expect(body).toMatchObject({ page: 1, limit: 20, total: 1, totalPages: 1, hasMore: false });
+	expect(body.data.map((job) => job.id)).toEqual(["dl-1"]);
+	expect(body.quota).toEqual({ usedBytes: 0, maxBytes: 1000 });
+});
+
+test("GET /v1/downloads slices a page from the server with literal page counters", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-old", mediaFileId, createdAt: at(1) });
+	await seedDownload({ id: "dl-middle", mediaFileId, createdAt: at(2) });
+	await seedDownload({ id: "dl-new", mediaFileId, createdAt: at(3) });
+
+	const { status, body } = await get("/v1/downloads?page=2&limit=2");
+
+	expect(status).toBe(200);
+	expect(body).toMatchObject({ page: 2, limit: 2, total: 3, totalPages: 2, hasMore: false });
+	expect(body.data.map((job) => job.id)).toEqual(["dl-old"]);
+});
+
+test("GET /v1/downloads hasMore stays true before the last page", async () => {
+	const mediaFileId = await seedMovieFile();
+	for (const day of [1, 2, 3]) await seedDownload({ id: `dl-${day}`, mediaFileId, createdAt: at(day) });
+
+	const { body } = await get("/v1/downloads?page=1&limit=2");
+
+	expect(body).toMatchObject({ page: 1, limit: 2, total: 3, totalPages: 2, hasMore: true });
+});
+
+test("GET /v1/downloads caps an oversized limit at 100", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-1", mediaFileId });
+
+	const atMax = await get("/v1/downloads?limit=100");
+	const overMax = await get("/v1/downloads?limit=101");
+
+	expect(atMax.status).toBe(200);
+	expect(atMax.body.limit).toBe(100);
+	expect(overMax.status).toBe(200);
+	expect(overMax.body.limit).toBe(100);
+});
+
+test("GET /v1/downloads filters by status in SQL", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-pending", mediaFileId, status: "pending" });
+	await seedDownload({ id: "dl-completed", mediaFileId, status: "completed" });
+
+	const { body } = await get("/v1/downloads?status=pending");
+
+	expect(body).toMatchObject({ total: 1, totalPages: 1 });
+	expect(body.data.map((job) => job.id)).toEqual(["dl-pending"]);
+});
+
+test("GET /v1/downloads splits movies and series with their display fields", async () => {
+	const movieFileId = await seedMovieFile("Heat");
+	const seriesFileId = await seedSeriesFile();
+	await seedDownload({ id: "dl-movie", mediaFileId: movieFileId, sizeBytes: 100 });
+	await seedDownload({ id: "dl-series", mediaFileId: seriesFileId, sizeBytes: 200 });
+
+	const movies = await get("/v1/downloads?type=movie");
+	const series = await get("/v1/downloads?type=series");
+
+	expect(movies.status).toBe(200);
+	expect(movies.body.total).toBe(1);
+	expect(movies.body.data).toHaveLength(1);
+	expect(movies.body.data[0]).toMatchObject({
+		id: "dl-movie",
+		type: "movie",
+		mediaType: "movie",
+		title: "Heat",
+		seasonNumber: null,
+		episodeNumber: null,
+		episodeTitle: null,
+	});
+	expect(series.status).toBe(200);
+	expect(series.body.total).toBe(1);
+	expect(series.body.data[0]).toMatchObject({
+		id: "dl-series",
+		type: "series",
+		mediaType: "tv_show",
+		title: "Show",
+		seasonNumber: 1,
+		episodeNumber: 1,
+		episodeTitle: "Pilot",
+	});
+});
+
+test("GET /v1/downloads sorts by title, size, status and file name on the server", async () => {
+	const zulu = await seedMovieFile("Zulu", "movie-zulu");
+	const alpha = await seedMovieFile("Alpha", "movie-alpha");
+	const mike = await seedMovieFile("Mike", "movie-mike");
+	await client().update(schema.mediaFiles).set({ fileName: "z.mp4" }).where(eq(schema.mediaFiles.id, zulu));
+	await client().update(schema.mediaFiles).set({ fileName: "a.mp4" }).where(eq(schema.mediaFiles.id, alpha));
+	await client().update(schema.mediaFiles).set({ fileName: "m.mp4" }).where(eq(schema.mediaFiles.id, mike));
+	await seedDownload({ id: "dl-c", mediaFileId: zulu, status: "completed", sizeBytes: 300 });
+	await seedDownload({ id: "dl-a", mediaFileId: alpha, status: "failed", sizeBytes: 100 });
+	await seedDownload({ id: "dl-b", mediaFileId: mike, status: "pending", sizeBytes: 200 });
+
+	const byTitle = await get("/v1/downloads?sortBy=title&sortOrder=asc");
+	const bySize = await get("/v1/downloads?sortBy=size&sortOrder=desc");
+	const byStatus = await get("/v1/downloads?sortBy=status&sortOrder=asc");
+	const byFileName = await get("/v1/downloads?sortBy=fileName&sortOrder=asc");
+
+	expect(byTitle.body.data.map((job) => job.id)).toEqual(["dl-a", "dl-b", "dl-c"]);
+	expect(bySize.body.data.map((job) => job.id)).toEqual(["dl-c", "dl-b", "dl-a"]);
+	expect(byStatus.body.data.map((job) => job.id)).toEqual(["dl-c", "dl-a", "dl-b"]);
+	expect(byFileName.body.data.map((job) => job.id)).toEqual(["dl-a", "dl-b", "dl-c"]);
+});
+
+test("GET /v1/downloads breaks equal sort keys by id", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-b", mediaFileId, sizeBytes: 10, createdAt: at(1) });
+	await seedDownload({ id: "dl-a", mediaFileId, sizeBytes: 10, createdAt: at(1) });
+
+	const firstPage = await get("/v1/downloads?sortBy=size&sortOrder=asc&limit=1");
+	const secondPage = await get("/v1/downloads?sortBy=size&sortOrder=asc&limit=1&page=2");
+
+	expect(firstPage.body.data.map((job) => job.id)).toEqual(["dl-a"]);
+	expect(secondPage.body.data.map((job) => job.id)).toEqual(["dl-b"]);
+});
+
+test("GET /v1/downloads searches titles, episode titles and file names", async () => {
+	const movieFileId = await seedMovieFile("Heat");
+	const seriesFileId = await seedSeriesFile();
+	await seedDownload({ id: "dl-movie", mediaFileId: movieFileId, fileName: "heat-final.mp4" });
+	await seedDownload({ id: "dl-series", mediaFileId: seriesFileId, fileName: "episode.mkv" });
+
+	const byTitle = await get("/v1/downloads?q=Heat");
+	const byEpisodeTitle = await get("/v1/downloads?q=Pilot");
+	const byFile = await get("/v1/downloads?q=heat-final");
+
+	expect(byTitle.body.data.map((job) => job.id)).toEqual(["dl-movie"]);
+	expect(byEpisodeTitle.body.data.map((job) => job.id)).toEqual(["dl-series"]);
+	expect(byFile.body.data.map((job) => job.id)).toEqual(["dl-movie"]);
+});
+
+test("GET /v1/downloads combines filters without leaking another profile's jobs", async () => {
+	const mediaFileId = await seedMovieFile("Heat");
+	await seedDownload({ id: "dl-own", mediaFileId, status: "completed", sizeBytes: 10 });
+	await seedDownload({ id: "dl-foreign", mediaFileId, status: "completed", sizeBytes: 10, profileId: "profile-2" });
+	await seedDownload({ id: "dl-active", mediaFileId, status: "pending", sizeBytes: 10 });
+
+	const { body } = await get("/v1/downloads?status=completed&type=movie&sortBy=size&sortOrder=asc");
+
+	expect(body).toMatchObject({ total: 1, totalPages: 1, hasMore: false });
+	expect(body.data.map((job) => job.id)).toEqual(["dl-own"]);
+});
+
+test("GET /v1/downloads/auto-delete/preview reports the count and configured retention delay", async () => {
+	systemSettingsStore.setRuntimeValue("downloads.autoDeleteWatchedDays", 14);
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-watched", mediaFileId, status: "completed" });
+	await client()
+		.insert(schema.playbackProgress)
+		.values({
+			profileId: "profile-1",
+			mediaFileId,
+			position: 100,
+			duration: 100,
+			completed: true,
+			updatedAt: daysAgo(30),
+		});
+
+	const response = await app.handle(new Request("http://localhost/v1/downloads/auto-delete/preview", { headers: HEADERS }));
+	const body = (await response.json()) as { count: number; retentionDays: number };
+
+	expect(response.status).toBe(200);
+	expect(body).toEqual({ count: 1, retentionDays: 14 });
+});
+
+test("POST /v1/downloads/:jobId/cancel answers 409 in the problem envelope for a completed job", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-completed", mediaFileId, status: "completed", sizeBytes: 5, fileName: "movie.mp4" });
+
+	const response = await app.handle(new Request("http://localhost/v1/downloads/dl-completed/cancel", { method: "POST", headers: HEADERS }));
+	const body = (await response.json()) as ProblemEnvelope;
+
+	expect(response.status).toBe(409);
+	expect(response.headers.get("content-type")).toStartWith("application/problem+json");
+	expect(body).toMatchObject({
+		type: "about:blank",
+		title: "Conflict",
+		status: 409,
+		detail: "The request conflicts with the current state of the resource.",
+		instance: "/v1/downloads/dl-completed/cancel",
+		statusCode: 409,
+		code: "completed_download_cancel",
+	});
+});
+
+test("POST /v1/downloads/bulk deletes each owned job in one bounded request", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-1", mediaFileId });
+	await seedDownload({ id: "dl-2", mediaFileId });
+
+	const { status, body } = await post("/v1/downloads/bulk", { action: "delete", jobIds: ["dl-1", "dl-2"] });
+
+	expect(status).toBe(200);
+	expect(body.results).toEqual([
+		{ id: "dl-1", ok: true },
+		{ id: "dl-2", ok: true },
+	]);
+	expect(await client().select().from(schema.downloads)).toEqual([]);
+});
+
+test("POST /v1/downloads/bulk reports per-job failures without reversing successes", async () => {
+	const mediaFileId = await seedMovieFile();
+	await seedDownload({ id: "dl-pending", mediaFileId, status: "pending" });
+	await seedDownload({ id: "dl-completed", mediaFileId, status: "completed" });
+
+	const { status, body } = await post("/v1/downloads/bulk", { action: "cancel", jobIds: ["dl-pending", "dl-completed"] });
+
+	expect(status).toBe(200);
+	expect(body.results).toEqual([
+		{ id: "dl-pending", ok: true },
+		{ id: "dl-completed", ok: false, code: "completed_download_cancel" },
+	]);
+	expect(
+		await client().select({ status: schema.downloads.status }).from(schema.downloads).where(eq(schema.downloads.id, "dl-pending")),
+	).toEqual([{ status: "cancelled" }]);
+	expect(
+		await client().select({ status: schema.downloads.status }).from(schema.downloads).where(eq(schema.downloads.id, "dl-completed")),
+	).toEqual([{ status: "completed" }]);
+});
+
+test("POST /v1/downloads/bulk retries a failed job through the per-item handler", async () => {
+	const mediaFileId = await seedMovieFile();
+	await client().update(schema.mediaFiles).set({ duration: 3600 }).where(eq(schema.mediaFiles.id, mediaFileId));
+	await seedDownload({ id: "dl-failed", mediaFileId, status: "failed" });
+
+	const { status, body } = await post("/v1/downloads/bulk", { action: "retry", jobIds: ["dl-failed"] });
+
+	expect(status).toBe(200);
+	expect(body.results).toEqual([{ id: "dl-failed", ok: true }]);
+	const rows = await client().select({ id: schema.downloads.id, mediaFileId: schema.downloads.mediaFileId }).from(schema.downloads);
+	expect(rows.map((row) => row.mediaFileId)).toEqual([mediaFileId]);
+	expect(rows.map((row) => row.id)).not.toContain("dl-failed");
+});
+
+test("POST /v1/downloads/bulk refuses an unknown action and too many ids with stable codes", async () => {
+	const unknown = await post("/v1/downloads/bulk", { action: "pause", jobIds: ["dl-1"] });
+	const tooMany = await post("/v1/downloads/bulk", { action: "delete", jobIds: Array.from({ length: 51 }, (_, index) => `dl-${index}`) });
+
+	expect(unknown.status).toBe(400);
+	expect(unknown.body.code).toBe("downloads.bulk_unknown_action");
+	expect(tooMany.status).toBe(400);
+	expect(tooMany.body.code).toBe("downloads.bulk_too_many");
+});
+
+test("GET /v1/downloads/smart/:metadataId/plan refuses a restricted profile a series above its ceiling", async () => {
+	await assignKidsPolicy();
+	await seedSmartSeries("show-r", "R");
+
+	const response = await getForProfile("/v1/downloads/smart/show-r/plan?limit=3", "profile-1");
+	const body = (await response.json()) as ProblemEnvelope;
+
+	expect(response.status).toBe(404);
+	expect(body.code).toBe("entity.not_found");
+	expect(JSON.stringify(body).includes("ep-show-r-1")).toBe(false);
+	expect(JSON.stringify(body).includes("file-show-r-1")).toBe(false);
+});
+
+test("GET /v1/downloads/smart/:metadataId/plan returns the full plan to a restricted profile within its ceiling", async () => {
+	await assignKidsPolicy();
+	await seedSmartSeries("show-g", "G");
+
+	const response = await getForProfile("/v1/downloads/smart/show-g/plan?limit=3", "profile-1");
+	const body = (await response.json()) as SmartPlanBody;
+
+	expect(response.status).toBe(200);
+	expect(body).toMatchObject({ metadataId: "show-g", total: 3, downloaded: 0, remaining: 3, progress: "0/3" });
+	expect(body.queue.map((item) => item.episodeId)).toEqual(["ep-show-g-1", "ep-show-g-2", "ep-show-g-3"]);
+	expect(body.queue.map((item) => item.mediaFileId)).toEqual(["file-show-g-1", "file-show-g-2", "file-show-g-3"]);
+});
+
+test("GET /v1/downloads/smart/:metadataId/plan returns the full plan to an unrestricted profile", async () => {
+	await seedSmartSeries("show-r", "R");
+
+	const response = await getForProfile("/v1/downloads/smart/show-r/plan?limit=3", "profile-2");
+	const body = (await response.json()) as SmartPlanBody;
+
+	expect(response.status).toBe(200);
+	expect(body).toMatchObject({ metadataId: "show-r", total: 3, downloaded: 0, remaining: 3, progress: "0/3" });
+	expect(body.queue.map((item) => item.episodeId)).toEqual(["ep-show-r-1", "ep-show-r-2", "ep-show-r-3"]);
+	expect(body.queue.map((item) => item.mediaFileId)).toEqual(["file-show-r-1", "file-show-r-2", "file-show-r-3"]);
+});
+
+test("GET /v1/downloads/smart/:metadataId/plan refuses a downloads-blocked profile", async () => {
+	await assignDownloadsBlockedPolicy();
+	await seedSmartSeries("show-g", "G");
+
+	const response = await getForProfile("/v1/downloads/smart/show-g/plan?limit=3", "profile-1");
+	const body = (await response.json()) as ProblemEnvelope;
+
+	expect(response.status).toBe(403);
+	expect(body.code).toBe("profile.downloads_blocked");
+	expect(JSON.stringify(body).includes("ep-show-g-1")).toBe(false);
+	expect(JSON.stringify(body).includes("file-show-g-1")).toBe(false);
+});
+
+test("POST /v1/downloads/smart refuses a restricted profile a series above its ceiling without a plan", async () => {
+	await assignKidsPolicy();
+	await seedSmartSeries("show-r", "R");
+
+	const { status, body } = await post("/v1/downloads/smart", { metadataId: "show-r", limit: 3 });
+
+	expect(status).toBe(404);
+	expect(body.code).toBe("entity.not_found");
+	expect(JSON.stringify(body).includes("ep-show-r-1")).toBe(false);
+	expect(JSON.stringify(body).includes("file-show-r-1")).toBe(false);
+	expect(await client().select().from(schema.downloads)).toEqual([]);
+});
+
+test("GET /v1/downloads/auto-delete/preview counts only the requesting profile", async () => {
+	systemSettingsStore.setRuntimeValue("downloads.autoDeleteWatchedDays", 14);
+	const ownFile = await seedMovieFile("Own", "movie-own");
+	const otherFileA = await seedMovieFile("Other A", "movie-other-a");
+	const otherFileB = await seedMovieFile("Other B", "movie-other-b");
+	await seedDownload({ id: "dl-own", mediaFileId: ownFile });
+	await seedDownload({ id: "dl-other-a", mediaFileId: otherFileA, profileId: "profile-2" });
+	await seedDownload({ id: "dl-other-b", mediaFileId: otherFileB, profileId: "profile-2" });
+	await client()
+		.insert(schema.playbackProgress)
+		.values([
+			{ profileId: "profile-1", mediaFileId: ownFile, position: 100, duration: 100, completed: true, updatedAt: daysAgo(30) },
+			{ profileId: "profile-2", mediaFileId: otherFileA, position: 100, duration: 100, completed: true, updatedAt: daysAgo(30) },
+			{ profileId: "profile-2", mediaFileId: otherFileB, position: 100, duration: 100, completed: true, updatedAt: daysAgo(30) },
+		]);
+
+	const ownResponse = await getForProfile("/v1/downloads/auto-delete/preview", "profile-1");
+	const otherResponse = await getForProfile("/v1/downloads/auto-delete/preview", "profile-2");
+
+	expect(ownResponse.status).toBe(200);
+	expect(await ownResponse.json()).toEqual({ count: 1, retentionDays: 14 });
+	expect(otherResponse.status).toBe(200);
+	expect(await otherResponse.json()).toEqual({ count: 2, retentionDays: 14 });
+});

@@ -1,0 +1,398 @@
+import { expect, test } from "bun:test";
+import { Elysia } from "elysia";
+import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
+import { systemSettingsStore } from "@/config/system-settings.store";
+import { verifyCastLink } from "@/modules/streaming/cast/cast-token.utils";
+import { segmentService } from "@/modules/streaming/segments/segment.service";
+import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
+import { mediaChaptersRepository } from "@/repositories/media/media-chapters.repository";
+import { subtitleDelayService } from "@/services/playback/subtitle-delay.service";
+import { pluginAccessBus } from "@/system/extensions/plugin.access";
+import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
+import { insertMovieMediaFile } from "../../../../../tests/helpers/media.fixture";
+import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
+import { insertMediaMarkers } from "../../../../../tests/helpers/rows.fixture";
+import { useStreamRouteFixtures } from "../../../../../tests/helpers/stream-route.helper";
+import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
+
+const { playbackSessionsRoutes } = await import("./playback-sessions.routes");
+const app = new Elysia().use(domainErrorsMiddleware).use(playbackSessionsRoutes);
+const CAST_LINK_IN_PLAYLIST_URL = /\/cast\/([^/]+)\/playlist$/;
+const { client } = useTestDatabase();
+const { stubs, unregisterPolicies } = useStreamRouteFixtures(client);
+
+/** A cast-url request from `profile-1`, the profile the owner plays through. */
+function requestCastUrl(): Promise<Response> {
+	return app.handle(
+		new Request("http://localhost/playback-sessions/session-1/cast-url", {
+			method: "POST",
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+}
+
+/** Session-1 as the lifecycle service reports it: live, on `media-file-1`, owned by `profileId`. */
+function sessionOwnedBy(profileId: string): MethodStub {
+	return stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId }));
+}
+
+test("mints a cast URL that a cast receiver can open for the owned session", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	systemSettingsStore.setRuntimeValue("cast.enabled", true);
+	stubs.push(sessionOwnedBy("profile-1"));
+
+	const response = await requestCastUrl();
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("Cache-Control")).toBe("no-store");
+	const body = (await response.json()) as { url: string; expiresAt: string };
+	const link = CAST_LINK_IN_PLAYLIST_URL.exec(body.url)?.[1] ?? "";
+	// The origin is the configured public URL when one is set, so the test pins the path only.
+	expect(new URL(body.url).pathname).toBe(`/v1/playback-sessions/session-1/cast/${link}/playlist`);
+	const expiresAt = Date.parse(body.expiresAt);
+	// Four hours, measured in whole minutes so the time the request took does not move the figure.
+	expect(Math.round((expiresAt - Date.now()) / 60_000)).toBe(240);
+	expect(verifyCastLink(link, Date.now())).toEqual({
+		status: "valid",
+		claims: { sessionId: "session-1", mediaFileId: "media-file-1", userId: "user-1", expiresAt },
+	});
+});
+
+test("refuses a cast URL while casting is switched off", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubs.push(sessionOwnedBy("profile-1"));
+
+	const response = await requestCastUrl();
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "cast.disabled" });
+});
+
+test("refuses a cast URL for a session another profile owns", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	systemSettingsStore.setRuntimeValue("cast.enabled", true);
+	stubs.push(sessionOwnedBy("profile-2"));
+
+	const response = await requestCastUrl();
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "stream.session_not_owned" });
+});
+
+test("playlist is refused when the stream-access policy denies the session's media", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	// The session is live and owned by profile-1; only the policy refuses it.
+	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-1" })));
+	unregisterPolicies.push(
+		pluginAccessBus.register("test-plugin", {
+			id: "region-block",
+			beforeAccess: () => ({ allowed: false, code: "stream.region_blocked", message: "Not available in your region" }),
+		}),
+	);
+
+	const response = await app.handle(
+		new Request("http://localhost/playback-sessions/session-1/playlist", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "stream.region_blocked" });
+});
+
+test("serves an owned media segment with immutable headers and its bytes", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-1" })));
+	stubs.push(stubMethod(segmentService, "get", async () => new Blob([new Uint8Array([1, 2, 3, 4])])));
+
+	const response = await app.handle(
+		new Request("http://localhost/playback-sessions/session-1/segments/seg_5.m4s", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("Content-Type")).toBe("video/iso.segment");
+	expect(response.headers.get("Cache-Control")).toBe("private, max-age=3600, immutable");
+	// Bun already advertises byte ranges for a file body; the route repeats it.
+	expect([
+		...new Set(
+			response.headers
+				.get("Accept-Ranges")
+				?.split(",")
+				.map((unit) => unit.trim()),
+		),
+	]).toEqual(["bytes"]);
+	expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([1, 2, 3, 4]);
+});
+
+test("serves the init segment with the mp4 content type", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-1" })));
+	stubs.push(stubMethod(segmentService, "get", async () => new Blob(["init-bytes"])));
+
+	const response = await app.handle(
+		new Request("http://localhost/playback-sessions/session-1/segments/init.mp4", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	expect(response.headers.get("Content-Type")).toBe("video/mp4");
+	expect(await response.text()).toBe("init-bytes");
+});
+
+test("the playback view response carries segment modes and decisions", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-with-intro.mkv");
+	await insertMediaMarkers(client(), {
+		id: "marker-intro",
+		mediaFileId,
+		type: "intro",
+		startSeconds: 0,
+		endSeconds: 30,
+		source: "manual",
+	});
+	systemSettingsStore.setRuntimeValue("markers.segmentMode.intro", "ask");
+
+	const response = await app.handle(
+		new Request(`http://localhost/playback-sessions/view/${mediaFileId}`, {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { segmentModes: Record<string, string>; segments: Array<Record<string, unknown>> };
+	expect(body.segmentModes.intro).toBe("ask");
+	expect(body.segments).toEqual([{ markerId: "marker-intro", type: "intro", mode: "ask", autoSkip: false, offer: true }]);
+});
+
+test("the playback view response carries the selected file's chapters", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-with-chapters.mkv");
+	await mediaChaptersRepository.replaceChaptersForMediaFile(mediaFileId, [{ title: "Opening", startSeconds: 0, endSeconds: 90, index: 0 }]);
+
+	const response = await app.handle(
+		new Request(`http://localhost/playback-sessions/view/${mediaFileId}`, {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { chapters: Array<Record<string, unknown>> };
+	expect(body.chapters).toEqual([
+		{
+			id: (await mediaChaptersRepository.findByMediaFileId(mediaFileId))[0]?.id,
+			title: "Opening",
+			startSeconds: 0,
+			endSeconds: 90,
+			index: 0,
+		},
+	]);
+});
+
+test("the playback view response has no chapters field when the file has none", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-without-chapters.mkv");
+
+	const response = await app.handle(
+		new Request(`http://localhost/playback-sessions/view/${mediaFileId}`, {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as Record<string, unknown>;
+	expect("chapters" in body).toBe(false);
+});
+
+function stubCreatedSession(): void {
+	stubs.push(
+		stubMethod(sessionLifecycleService, "createPlaybackSession", () =>
+			Promise.resolve({
+				operationId: "operation-1",
+				mode: "direct-stream",
+				sessionId: "session-1",
+				reasons: { video: { code: "direct" }, audio: { code: "direct" } },
+				hdrStatus: "direct",
+				audioStreamIndex: null,
+				subtitleLanguage: null,
+				subtitlesEnabled: false,
+				forcedSubtitlesOnly: false,
+				subtitleId: null,
+				subtitleStreamIndex: null,
+				subtitleType: null,
+				queue: { position: 2, total: 5 },
+				segmentModes: {
+					intro: "ask",
+					credits: "ask",
+					recap: "ask",
+					preview: "ask",
+					chapter: "ask",
+					highlight: "ask",
+				},
+			}),
+		),
+	);
+}
+
+function createSessionRequest(mediaFileId: string, idempotencyKey: string): Request {
+	return new Request("http://localhost/playback-sessions", {
+		method: "POST",
+		headers: {
+			authorization: "Bearer test",
+			"x-profile-id": "profile-1",
+			"content-type": "application/json",
+			"idempotency-key": idempotencyKey,
+		},
+		body: JSON.stringify({ mediaFileId }),
+	});
+}
+
+test("playback session creation returns the selected file's chapters", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-session-chapters.mkv");
+	await mediaChaptersRepository.replaceChaptersForMediaFile(mediaFileId, [
+		{ title: "Chapter one", startSeconds: 0, endSeconds: 120, index: 0 },
+	]);
+	stubCreatedSession();
+
+	const response = await app.handle(createSessionRequest(mediaFileId, "chapters-key-1"));
+
+	expect(response.status).toBe(201);
+	const body = (await response.json()) as { chapters: Array<Record<string, unknown>> };
+	expect(body.chapters).toEqual([
+		{
+			id: (await mediaChaptersRepository.findByMediaFileId(mediaFileId))[0]?.id,
+			title: "Chapter one",
+			startSeconds: 0,
+			endSeconds: 120,
+			index: 0,
+		},
+	]);
+});
+
+test("playback session creation has no chapters field when the file has none", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-session-no-chapters.mkv");
+	stubCreatedSession();
+
+	const response = await app.handle(createSessionRequest(mediaFileId, "no-chapters-key-1"));
+
+	expect(response.status).toBe(201);
+	expect("chapters" in ((await response.json()) as Record<string, unknown>)).toBe(false);
+});
+
+test("playback session creation rejects a missing idempotency key", async () => {
+	const response = await app.handle(
+		new Request("http://localhost/playback-sessions", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ mediaFileId: "file-1" }),
+		}),
+	);
+
+	expect(response.status).toBe(400);
+	expect(((await response.json()) as { code: string }).code).toBe("validation.invalid_request");
+});
+
+test("the playback view carries the effective subtitle delay", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-delay.mkv");
+	await subtitleDelayService.setSeries("movie-1", -2_500, "profile-1");
+
+	const response = await app.handle(
+		new Request(`http://localhost/playback-sessions/view/${mediaFileId}`, {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	expect(((await response.json()) as { subtitleDelayMs: number }).subtitleDelayMs).toBe(-2_500);
+});
+
+test("playback session creation carries the effective subtitle delay", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const mediaFileId = await insertMovieMediaFile(client(), "/movie-session-delay.mkv");
+	await subtitleDelayService.setForFile(mediaFileId, 1_200, "profile-1");
+	stubCreatedSession();
+
+	const response = await app.handle(createSessionRequest(mediaFileId, "delay-key-1"));
+
+	expect(response.status).toBe(201);
+	expect(((await response.json()) as { subtitleDelayMs: number }).subtitleDelayMs).toBe(1_200);
+});
+
+function switchRequest(body: Record<string, unknown> = {}): Request {
+	return new Request("http://localhost/playback-sessions/session-1/switch", {
+		method: "POST",
+		headers: { authorization: "Bearer test", "x-profile-id": "profile-1", "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+}
+
+test("switch returns the replacement session, playlist URL and current position", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-1" })));
+	stubs.push(
+		stubMethod(sessionLifecycleService, "switchPlaybackSession", () =>
+			Promise.resolve({
+				operationId: "operation-2",
+				mode: "transcode",
+				sessionId: "session-2",
+				reasons: { video: { code: "video.transcode" }, audio: { code: "audio.copy" } },
+				hdrStatus: "direct",
+				audioStreamIndex: 2,
+				subtitleLanguage: "eng",
+				subtitlesEnabled: true,
+				forcedSubtitlesOnly: false,
+				subtitleId: "sub-eng",
+				subtitleStreamIndex: null,
+				subtitleType: "external",
+				queue: { position: 2, total: 5 },
+				segmentModes: {
+					intro: "ask",
+					credits: "ask",
+					recap: "ask",
+					preview: "ask",
+					chapter: "ask",
+					highlight: "ask",
+				},
+				playlistUrl: "/v1/playback-sessions/session-2/playlist",
+				positionSeconds: 120,
+				replacedSessionId: "session-1",
+			}),
+		),
+	);
+
+	const response = await app.handle(switchRequest({ maxBitrateKbps: 900 }));
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({
+		sessionId: "session-2",
+		playlistUrl: "/v1/playback-sessions/session-2/playlist",
+		positionSeconds: 120,
+		replacedSessionId: "session-1",
+	});
+});
+
+test("switch refuses another profile's session", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-2" })));
+
+	const response = await app.handle(switchRequest({ maxBitrateKbps: 900 }));
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "stream.session_not_owned" });
+});
+
+test("switch reports the disabled feature flag with a stable code", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-1" })));
+	systemSettingsStore.setRuntimeValue("playback.liveSwitchEnabled", false);
+
+	const response = await app.handle(switchRequest({ maxBitrateKbps: 900 }));
+
+	expect(response.status).toBe(403);
+	expect(await response.json()).toMatchObject({ code: "stream.live_switch_disabled" });
+});

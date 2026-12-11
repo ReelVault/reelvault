@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
+import { authRoutes } from "@/api/routes/v1/auth/auth.routes";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
@@ -10,7 +11,6 @@ import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-st
 import { insertUsers, selectAdminAuditLogs, selectRegistrationInvites } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../../tests/helpers/wait.helper";
-import { authRoutes } from "../v1/auth.routes";
 import { adminRegistrationInvitesRoutes } from "./admin-registration-invites.routes";
 
 const db = useTestDatabase();

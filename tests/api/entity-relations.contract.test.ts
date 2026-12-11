@@ -7,9 +7,9 @@ import { useTestDatabase } from "../helpers/test-database.helper";
 
 const [{ auth }, { mediaFilesRoutes }, { episodesRoutes }, { librariesRoutes }] = await Promise.all([
 	import("@/integrations/better-auth/better-auth.config"),
-	import("@/api/routes/v1/media-files.routes"),
-	import("@/api/routes/v1/episodes.routes"),
-	import("@/api/routes/v1/libraries.routes"),
+	import("@/api/routes/v1/media/media-files.routes"),
+	import("@/api/routes/v1/catalog/episodes.routes"),
+	import("@/api/routes/v1/libraries/libraries.routes"),
 ]);
 
 const testDatabase = useTestDatabase();

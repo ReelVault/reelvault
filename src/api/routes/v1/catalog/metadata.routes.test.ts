@@ -1,0 +1,370 @@
+import { afterAll, beforeEach, expect, spyOn, test } from "bun:test";
+import { Elysia } from "elysia";
+import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
+import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
+import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
+import {
+	insertEpisodes,
+	insertLibraries,
+	insertMediaFiles,
+	insertMetadata,
+	insertMovies,
+	insertProfiles,
+	insertSeasons,
+	insertUsers,
+} from "../../../../../tests/helpers/rows.fixture";
+import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
+import { metadataRoutes } from "./metadata.routes";
+
+const app = new Elysia().use(domainErrorsMiddleware).use(metadataRoutes);
+const { client, sqlite } = useTestDatabase();
+
+afterAll(() => clearRateLimitBuckets());
+
+beforeEach(async () => {
+	clearRateLimitBuckets();
+	await insertUsers(client(), { id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
+	await insertProfiles(client(), { id: "profile-1", userId: "user-1", name: "Ann" });
+	await profilePreferencesRepository.reset({ profileId: "profile-1" });
+	await insertLibraries(client(), { id: "lib-tv", name: "TV", type: "tv_shows" });
+	await insertMetadata(client(), { id: "show-1", stableKey: "show-1", title: "Show", type: "tv_show", releaseDate: "2026-01-01" });
+	await insertSeasons(client(), { id: "season-1", stableKey: "season-1", metadataId: "show-1", seasonNumber: 1 });
+	const episodes = ["e-1", "e-2", "e-3", "e-4", "e-5", "e-6"];
+	await insertEpisodes(
+		client(),
+		episodes.map((id, index) => ({ id, stableKey: id, seasonId: "season-1", episodeNumber: index + 1, title: `Episode ${index + 1}` })),
+	);
+	await insertMediaFiles(
+		client(),
+		episodes.map((id, index) => ({
+			id: `mf-${index + 1}`,
+			libraryId: "lib-tv",
+			metadataId: "show-1",
+			episodeId: id,
+			filePath: `/tv/e${index + 1}.mkv`,
+			fileName: `e${index + 1}.mkv`,
+		})),
+	);
+});
+
+function upNextRequest(metadataId: string, query = ""): Request {
+	return new Request(`http://localhost/metadata/${metadataId}/up-next${query}`, {
+		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+	});
+}
+
+test("POST /metadata answers 201 with the created title", async () => {
+	stubSignedInSession("user-1", "admin");
+
+	const response = await app.handle(
+		new Request("http://localhost/metadata", {
+			method: "POST",
+			headers: { authorization: "Bearer test", "content-type": "application/json" },
+			body: JSON.stringify({ title: "Created", type: "movie", releaseDate: "2026-01-01" }),
+		}),
+	);
+
+	expect(response.status).toBe(201);
+	expect(await response.json()).toMatchObject({ title: "Created", type: "movie" });
+});
+
+test("the metadata list refuses the profile-scoped lastWatchedAt sort", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(
+		new Request("http://localhost/metadata?sortBy=lastWatchedAt", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "validation.invalid_request" });
+});
+
+test("the metadata list accepts the indexed runtime and castOrder sorts", async () => {
+	stubSignedInSession("user-1");
+
+	for (const sortBy of ["runtime", "castOrder"]) {
+		const response = await app.handle(
+			new Request(`http://localhost/metadata?sortBy=${sortBy}`, {
+				headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+			}),
+		);
+
+		expect(response.status).toBe(200);
+	}
+});
+
+test("up-next answers with a data envelope of effective-order episodes", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(upNextRequest("show-1"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { data: Array<{ episodeId: string; mediaFileId: string; reason: string }> };
+	expect(body.data.map((entry) => entry.episodeId)).toEqual(["e-1", "e-2", "e-3", "e-4", "e-5"]);
+	expect(body.data[0]?.mediaFileId).toBe("mf-1");
+	expect(body.data[0]?.reason).toBe("unwatched");
+});
+
+test("up-next clamps an out-of-range limit to the 3–5 window", async () => {
+	stubSignedInSession("user-1");
+
+	const small = await app.handle(upNextRequest("show-1", "?limit=1"));
+	const large = await app.handle(upNextRequest("show-1", "?limit=99"));
+
+	expect(((await small.json()) as { data: unknown[] }).data).toHaveLength(3);
+	expect(((await large.json()) as { data: unknown[] }).data).toHaveLength(5);
+});
+
+test("up-next reports a missing title with the entity not-found code", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(upNextRequest("show-missing"));
+
+	expect(response.status).toBe(404);
+	expect((await response.json()) as { code: string }).toMatchObject({ code: "entity.not_found" });
+});
+
+test("up-next is limited to 30 requests per minute", async () => {
+	stubSignedInSession("user-1");
+	for (let index = 0; index < 30; index++) await app.handle(upNextRequest("show-1"));
+
+	const response = await app.handle(upNextRequest("show-1"));
+
+	expect(response.status).toBe(429);
+	expect((await response.json()) as { code: string }).toMatchObject({ code: "rate_limit.exceeded" });
+});
+
+function neighborsRequest(episodeId: string): Request {
+	return new Request(`http://localhost/metadata/show-1/episodes/${episodeId}/neighbors`, {
+		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+	});
+}
+
+test("neighbors answers with the previous and next episode of the requested one", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(neighborsRequest("e-3"));
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({
+		metadataId: "show-1",
+		episodeId: "e-3",
+		previous: { episodeId: "e-2", mediaFileId: "mf-2" },
+		next: { episodeId: "e-4", mediaFileId: "mf-4" },
+	});
+});
+
+test("neighbors refuses an episode outside the series", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(neighborsRequest("e-foreign"));
+
+	expect(response.status).toBe(404);
+	expect((await response.json()) as { code: string }).toMatchObject({ code: "entity.not_found" });
+});
+
+test("neighbors is limited to 30 requests per minute", async () => {
+	stubSignedInSession("user-1");
+	for (let index = 0; index < 30; index++) await app.handle(neighborsRequest("e-2"));
+
+	const response = await app.handle(neighborsRequest("e-2"));
+
+	expect(response.status).toBe(429);
+	expect((await response.json()) as { code: string }).toMatchObject({ code: "rate_limit.exceeded" });
+});
+
+function progressRequest(metadataId: string): Request {
+	return new Request(`http://localhost/metadata/${metadataId}/progress`, {
+		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+	});
+}
+
+test("progress answers with watched and total counts and the next episode", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(progressRequest("show-1"));
+
+	expect(response.status).toBe(200);
+	expect(await response.json()).toMatchObject({
+		metadataId: "show-1",
+		watched: 0,
+		total: 6,
+		percent: 0,
+		nextEpisode: { episodeId: "e-1", mediaFileId: "mf-1" },
+		lastWatchedEpisode: null,
+	});
+});
+
+test("progress refuses an unknown title with the entity not-found code", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(progressRequest("show-missing"));
+
+	expect(response.status).toBe(404);
+	expect((await response.json()) as { code: string }).toMatchObject({ code: "entity.not_found" });
+});
+
+test("progress is limited to 30 requests per minute", async () => {
+	stubSignedInSession("user-1");
+	for (let index = 0; index < 30; index++) await app.handle(progressRequest("show-1"));
+
+	const response = await app.handle(progressRequest("show-1"));
+
+	expect(response.status).toBe(429);
+	expect((await response.json()) as { code: string }).toMatchObject({ code: "rate_limit.exceeded" });
+});
+
+test("list route narrows titles by SDK resolution and stream-language filters", async () => {
+	stubSignedInSession("user-1");
+	await insertLibraries(client(), { id: "lib-movies", name: "Movies", type: "movies" });
+	await insertMetadata(client(), [
+		{
+			id: "m-match",
+			stableKey: "m-match",
+			title: "Match",
+			type: "movie",
+			releaseDate: "2020-01-01",
+			latestMediaCreatedAt: new Date(1_000_000),
+		},
+		{
+			id: "m-other",
+			stableKey: "m-other",
+			title: "Other",
+			type: "movie",
+			releaseDate: "2021-01-01",
+			latestMediaCreatedAt: new Date(2_000_000),
+		},
+	]);
+	await insertMovies(client(), [
+		{ id: "movie-match", stableKey: "m-match", metadataId: "m-match" },
+		{ id: "movie-other", stableKey: "m-other", metadataId: "m-other" },
+	]);
+	await insertMediaFiles(client(), [
+		{
+			id: "mf-match",
+			libraryId: "lib-movies",
+			metadataId: "m-match",
+			movieId: "movie-match",
+			fileName: "match.mkv",
+			filePath: "/match.mkv",
+		},
+		{
+			id: "mf-other",
+			libraryId: "lib-movies",
+			metadataId: "m-other",
+			movieId: "movie-other",
+			fileName: "other.mkv",
+			filePath: "/other.mkv",
+		},
+	]);
+	await client()
+		.insert(schema.mediaFileVideoStreams)
+		.values([
+			{ mediaFileId: "mf-match", index: 0, codecName: "h264", width: 1920, height: 1080 },
+			{ mediaFileId: "mf-other", index: 0, codecName: "h264", width: 1280, height: 720 },
+		]);
+	await client()
+		.insert(schema.mediaFileAudioStreams)
+		.values([
+			{ mediaFileId: "mf-match", index: 0, codecName: "aac", channels: 2, language: "EN" },
+			{ mediaFileId: "mf-other", index: 0, codecName: "aac", channels: 2, language: "de" },
+		]);
+	await client()
+		.insert(schema.subtitles)
+		.values([
+			{ mediaFileId: "mf-match", language: "PL", format: "srt", type: "external", filePath: "/match.pl.srt" },
+			{ mediaFileId: "mf-other", language: "en", format: "srt", type: "external", filePath: "/other.en.srt" },
+		]);
+
+	const response = await app.handle(
+		new Request("http://localhost/metadata?resolution=1080p&audioLanguage=EN&subtitleLanguage=pl", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { data: Array<{ id: string }> };
+	expect(body.data.map((row) => row.id)).toEqual(["m-match"]);
+});
+
+test("similar answers 404 for an unknown title", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(
+		new Request("http://localhost/metadata/00000000-0000-4000-8000-000000000000/similar", {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		}),
+	);
+
+	expect(response.status).toBe(404);
+	expect((await response.json()).code).toBe("entity.not_found");
+});
+
+test("details-view ETags distinguish projected responses", async () => {
+	stubSignedInSession("user-1");
+	const request = (query: string): Promise<Response> =>
+		app.handle(
+			new Request(`http://localhost/metadata/show-1/details-view${query}`, {
+				headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+			}),
+		);
+
+	const titled = await request("?fields=id,title");
+	const identified = await request("?fields=id");
+	const seasonsOnly = await request("?include=seasons");
+	const related = await request("?include=similar,collection");
+
+	expect(titled.status).toBe(200);
+	expect(identified.status).toBe(200);
+	expect(seasonsOnly.status).toBe(200);
+	expect(related.status).toBe(200);
+	expect(titled.headers.get("etag")).not.toBe(identified.headers.get("etag"));
+	expect(titled.headers.get("etag")).not.toBe(seasonsOnly.headers.get("etag"));
+
+	const body = (await titled.json()) as { metadata: Record<string, unknown> };
+	const seasonOnlyBody = (await seasonsOnly.json()) as Record<string, unknown>;
+	const relatedBody = (await related.json()) as { similar: unknown[]; collection: unknown };
+	expect(Object.keys(body.metadata).toSorted()).toEqual(["id", "title"]);
+	expect(Object.keys(seasonOnlyBody).toSorted()).toEqual(["actions", "metadata", "seasons", "specialsCount"]);
+	expect(relatedBody.similar).toEqual([]);
+	expect(relatedBody.collection).toBeNull();
+});
+
+/**
+ * `metadataRoutes` is mounted at `/v1/metadata` by the app; this harness mounts
+ * the plugin directly, so the path is `/metadata`. Every statement is prepared
+ * through the test database's `query`, so an untouched spy after the accepted
+ * request proves the rejected one built no SQL — not even a count or group read.
+ */
+test("GET /v1/metadata accepts the exact offset ceiling and refuses one row past it without querying", async () => {
+	stubSignedInSession("user-1");
+	const request = (search: string): Promise<Response> =>
+		app.handle(
+			new Request(`http://localhost/metadata?${search}`, {
+				headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+			}),
+		);
+
+	const query = spyOn(sqlite(), "query");
+	try {
+		const accepted = await request("page=21&limit=500"); // (21 - 1) * 500 = 10,000
+		expect(accepted.status).toBe(200);
+		expect((await accepted.json()) as { page: number }).toMatchObject({ page: 21, limit: 500 });
+		expect(query).toHaveBeenCalled();
+		query.mockClear();
+
+		const rejected = await request("page=10002&limit=1"); // (10002 - 1) * 1 = 10,001
+		expect(rejected.status).toBe(400);
+		expect((await rejected.json()) as { code: string }).toMatchObject({
+			code: "validation.pagination_offset_exceeded",
+			params: { offset: 10_001, maxOffset: 10_000 },
+		});
+		expect(query).not.toHaveBeenCalled();
+	} finally {
+		query.mockRestore();
+	}
+});

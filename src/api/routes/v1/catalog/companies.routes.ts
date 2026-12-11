@@ -1,0 +1,30 @@
+import { CompanyFiltersSchema, CompanySchema, CompanySortingSchema } from "@reelvault/sdk/common";
+import { t } from "elysia";
+import { cached } from "@/api/middleware/response-cache.middleware";
+import { createCatalogResourceRoutes } from "@/api/routes/v1/shared/create-catalog-resource.routes";
+import { ClampedNumeric, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { metadataWithContentRatingSchema } from "@/api/schemas/metadata-write-fields.schema";
+import { CompanyIdParams } from "@/api/schemas/route-params.schema";
+import { companiesService } from "@/services/catalog/companies.service";
+
+export const companiesRoutes = createCatalogResourceRoutes({
+	prefix: "/companies",
+	tag: "Companies",
+	name: "company",
+	service: companiesService,
+	entity: CompanySchema,
+	filters: CompanyFiltersSchema,
+	sorting: CompanySortingSchema,
+	params: CompanyIdParams,
+	cacheMaxAge: { list: 120, detail: 120 },
+	descriptions: {
+		list: "Retrieve a paginated list of all production companies.",
+		detail: "Retrieve information about a specific production company by its ID.",
+	},
+}).get("/:companyId/metadata", async ({ params, query }) => await companiesService.getMetadata(params.companyId, query.limit), {
+	params: CompanyIdParams,
+	query: t.Object({ limit: t.Optional(ClampedNumeric(1, 100)) }),
+	response: { ...ROUTE_ERRORS.NOT_FOUND, 200: t.Array(metadataWithContentRatingSchema) },
+	...cached({ maxAge: 60, private: true }),
+	detail: { description: "List catalog titles associated with a production company." },
+});
