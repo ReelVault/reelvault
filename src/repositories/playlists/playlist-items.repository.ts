@@ -2,7 +2,7 @@ import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
-import { playlistItems } from "@/integrations/drizzle-orm/schemas/playlist-items.schema";
+import { playlistItems } from "@/integrations/drizzle-orm/schemas/playlists/playlist-items.schema";
 import { DomainError } from "@/utils/domain.errors";
 
 export type PlaylistItemRow = typeof playlistItems.$inferSelect;

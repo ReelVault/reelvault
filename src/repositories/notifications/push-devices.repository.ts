@@ -1,8 +1,8 @@
 import { and, asc, eq, gt, inArray, lt, notExists, or, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { sessions } from "@/integrations/drizzle-orm/schemas/auth.schema";
-import { pushDevices } from "@/integrations/drizzle-orm/schemas/push-devices.schema";
+import { sessions } from "@/integrations/drizzle-orm/schemas/auth/auth.schema";
+import { pushDevices } from "@/integrations/drizzle-orm/schemas/notifications/push-devices.schema";
 import { DomainError } from "@/utils/domain.errors";
 
 export type PushDeviceRow = typeof pushDevices.$inferSelect;

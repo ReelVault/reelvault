@@ -2,11 +2,11 @@ import { and, eq, inArray } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
-import { episodes } from "@/integrations/drizzle-orm/schemas/episodes.schema";
-import { mediaFiles } from "@/integrations/drizzle-orm/schemas/media-files.schema";
-import { metadata } from "@/integrations/drizzle-orm/schemas/metadata.schema";
-import { movies } from "@/integrations/drizzle-orm/schemas/movies.schema";
-import { seasons } from "@/integrations/drizzle-orm/schemas/seasons.schema";
+import { episodes } from "@/integrations/drizzle-orm/schemas/catalog/episodes.schema";
+import { metadata } from "@/integrations/drizzle-orm/schemas/catalog/metadata.schema";
+import { movies } from "@/integrations/drizzle-orm/schemas/catalog/movies.schema";
+import { seasons } from "@/integrations/drizzle-orm/schemas/catalog/seasons.schema";
+import { mediaFiles } from "@/integrations/drizzle-orm/schemas/media/media-files.schema";
 
 /** A title a playlist item can refer to, with what the visibility rules need to judge it. */
 export interface PlaylistTitle {

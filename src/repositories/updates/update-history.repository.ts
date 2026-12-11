@@ -3,7 +3,7 @@ import { type DatabaseFactory, databaseFactory } from "@/integrations/drizzle-or
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { pruneBefore } from "@/integrations/drizzle-orm/query/table-access/prune.utils";
 import { findOffsetPage } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
-import type { UpdateHistoryComponents } from "@/integrations/drizzle-orm/schemas/update-history.schema";
+import type { UpdateHistoryComponents } from "@/integrations/drizzle-orm/schemas/updates/update-history.schema";
 import { DomainError } from "@/utils/domain.errors";
 
 export type UpdateHistoryAction = "install" | "rollback";

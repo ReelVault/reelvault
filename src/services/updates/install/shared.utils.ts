@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { resolveWebVersion } from "@/config/server/web-dist.utils";
 import { SERVER_VERSION } from "@/config/version.constants";
-import type { UpdateHistoryComponents } from "@/integrations/drizzle-orm/schemas/update-history.schema";
+import type { UpdateHistoryComponents } from "@/integrations/drizzle-orm/schemas/updates/update-history.schema";
 import { adminFailureNotificationService } from "@/services/admin/admin-failure-notification.service";
 import { publishMaintenanceProgress } from "@/services/admin/maintenance-progress.publisher";
 import { readInstalledWebVersion, type UpdateComponent } from "@/services/updates/update-environment.utils";

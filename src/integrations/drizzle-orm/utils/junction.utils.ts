@@ -14,7 +14,7 @@ import {
 	uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import { idColumn, tableRef, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
-import { providers } from "@/integrations/drizzle-orm/schemas/providers.schema";
+import { providers } from "@/integrations/drizzle-orm/schemas/catalog/providers.schema";
 import { DomainError } from "@/utils/domain.errors";
 
 type JunctionEntityColumn = ReturnType<typeof tableRef>;

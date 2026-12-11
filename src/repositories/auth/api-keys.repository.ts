@@ -1,7 +1,7 @@
 import { and, eq, gt, isNull, or } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { apiKeys } from "@/integrations/drizzle-orm/schemas/api-keys.schema";
-import { users } from "@/integrations/drizzle-orm/schemas/auth.schema";
+import { apiKeys } from "@/integrations/drizzle-orm/schemas/auth/api-keys.schema";
+import { users } from "@/integrations/drizzle-orm/schemas/auth/auth.schema";
 
 export type ApiKeyRow = typeof apiKeys.$inferSelect;
 export type ApiKeyInsert = typeof apiKeys.$inferInsert;

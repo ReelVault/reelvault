@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { pluginUiOverrides } from "@/integrations/drizzle-orm/schemas/plugin-ui-overrides.schema";
+import { pluginUiOverrides } from "@/integrations/drizzle-orm/schemas/plugins/plugin-ui-overrides.schema";
 
 export const pluginUiOverridesRepository = {
 	/** Hidden contribution keys per plugin. */

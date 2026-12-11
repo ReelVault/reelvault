@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { apiKeys } from "@/integrations/drizzle-orm/schemas/api-keys.schema";
-import { users } from "@/integrations/drizzle-orm/schemas/auth.schema";
+import { apiKeys } from "@/integrations/drizzle-orm/schemas/auth/api-keys.schema";
+import { users } from "@/integrations/drizzle-orm/schemas/auth/auth.schema";
 import { apiKeysService } from "@/services/admin/api-keys.service";
 import { insertVerifiedUser } from "../helpers/rows.fixture";
 import { useTestDatabase } from "../helpers/test-database.helper";
