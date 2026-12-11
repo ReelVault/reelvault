@@ -99,15 +99,19 @@ export const adminWorkersRoutes = adminShell()
 		},
 	)
 	.post(
-		"/workers/categories/:category/run",
-		async ({ params, actor }) => {
-			return await adminWorkerOperationsService.runWorkerCategory(params.category, actor);
+		"/workers/bulk-run",
+		async ({ body, actor }) => {
+			return await adminWorkerOperationsService.runWorkerCategory(body.category, actor);
 		},
 		{
 			rateLimit: routeLimit("admin-workers-category-run", 20),
-			params: t.Object({ category: WorkerCategorySchema }),
-			response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.workerCategoryRunResponse" },
-			detail: { description: "Run every registered worker of a category; workers already queued or running are skipped." },
+			body: t.Object({ category: WorkerCategorySchema }),
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: "admin.workerCategoryRunResponse" },
+			detail: {
+				operationId: "bulkRunWorkers",
+				summary: "Run every worker of a category",
+				description: "Run every registered worker of a category; workers already queued or running are skipped.",
+			},
 		},
 	)
 	.post(
