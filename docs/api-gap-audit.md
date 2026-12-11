@@ -18,4 +18,4 @@ Notes:
 
 - The earlier figure of 147 type workarounds mixed in `ReturnType<typeof setTimeout>` and library types. Only picks that rebuild a missing SDK type count; the lint rule of step 7 will enforce that.
 - No schema has a `$id`, so OpenAPI cannot emit `$ref` components and every generated type would be anonymous. Naming comes first; the generator choice depends on it.
-- The 79 anonymous returns concentrate in `sdk/client/resources/admin.ts` (worker, job and operation actions returning `{ success }`); K4 replaces them with the changed resource.
+- The 79 anonymous returns concentrated in `sdk/client/resources/admin.ts` (worker, job and operation actions returning `{ success }`). All are named now and a test keeps it so (`sdk/client/named-returns.test.ts`); K4 (return the changed resource instead of `{ success }`) is still open per route.
