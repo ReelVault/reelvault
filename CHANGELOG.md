@@ -1,3 +1,9 @@
+# v1.7.0
+
+### Features
+
+- **Server state, setup and announcement are separate resources** — `GET /server` (version, contract version, minimum web version, health; `include=capabilities`), `GET /server/capabilities`, `GET /setup` (first-run state plus the screen to open next), `GET /announcement` (`404` while none is published), `GET /me/permissions` and `GET /me/navigation` replace `GET /bootstrap`, `GET /capabilities` and `GET /setup/status`. Nothing aliases the old routes: clients call the new ones.
+
 # v1.6.1
 
 ### Fixes

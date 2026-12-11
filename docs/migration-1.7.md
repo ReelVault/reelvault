@@ -1,6 +1,6 @@
 # Route migration 1.6 to 1.7
 
-**Status:** agreed target, not implemented. Rules and reasons: `docs/api-design.md`. Release 1.7.0 is a clean cut: every old route on the left stops existing and nothing aliases it.
+**Status:** agreed target. Implemented on branch `api-1.7`: the System group (`/server`, `/server/capabilities`, `/setup`, `/announcement`, `/me/permissions`, `/me/navigation`; `/bootstrap` and `/capabilities` removed) in the server, SDK, website and app. Every other group is still the 1.6 route. Rules and reasons: `docs/api-design.md`. Release 1.7.0 is a clean cut: every old route on the left stops existing and nothing aliases it.
 
 How to read it: `old → new`. `=` means unchanged apart from the removed trailing slash. `✗` means the route is removed and the replacement is named. **NEW** marks a route that did not exist. Paths are shown without the `/v1` prefix. Routes written with braces or commas share a row.
 
