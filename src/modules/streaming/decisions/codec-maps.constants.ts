@@ -21,7 +21,7 @@ export const VIDEO_CODEC_MAP: Record<string, string> = {
 export const AUDIO_CODEC_MAP: Record<string, string> = {
 	aac: "aac",
 	mp3: "mp3",
-	mp2: "mp3",
+	mp2: "mp2",
 	opus: "opus",
 	vorbis: "vorbis",
 	ac3: "ac3",

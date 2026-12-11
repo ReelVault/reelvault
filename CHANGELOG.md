@@ -1,3 +1,9 @@
+# v1.6.1
+
+### Fixes
+
+- **MP2 audio plays on clients that cannot decode it** — a file with MPEG Layer II audio is copied only for a client that claims `mp2`; every other client, including one that claims only `mp3`, gets an AAC transcode.
+
 # v1.6.0
 
 ### Features

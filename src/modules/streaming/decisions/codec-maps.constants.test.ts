@@ -13,6 +13,7 @@ describe("codec normalization", () => {
 
 	test.each([
 		{ label: "the canonical audio tag", input: "aac", expected: "aac" },
+		{ label: "MPEG Layer II, which is not MP3", input: "mp2", expected: "mp2" },
 		{ label: "TrueHD", input: "truehd", expected: "truehd" },
 		{ label: "a 16-bit PCM tag", input: "pcm_s16le", expected: "pcm" },
 		{ label: "a 24-bit PCM tag", input: "pcm_s24le", expected: "pcm" },

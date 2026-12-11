@@ -113,6 +113,22 @@ describe("streaming quality decision: 8-bit HEVC remux", () => {
 		});
 	});
 
+	test("transcodes MP2 audio for a client that claims only mp3", () => {
+		expect(
+			decidePlaybackMode({ videoCodec: "h264", audioCodec: "mp2" }, { videoCodecs: ["h264"], audioCodecs: ["mp3", "aac"] }),
+		).toMatchObject({
+			mode: "transcode",
+			videoTranscode: false,
+			audioTranscode: true,
+		});
+	});
+
+	test("copies MP2 audio for a client that claims mp2", () => {
+		expect(decidePlaybackMode({ videoCodec: "h264", audioCodec: "mp2" }, { videoCodecs: ["h264"], audioCodecs: ["mp2"] })).toMatchObject({
+			audioTranscode: false,
+		});
+	});
+
 	test("transcodes only audio when audio codec is incompatible", () => {
 		const decision = decidePlaybackMode(
 			{ videoCodec: "h264", audioCodec: "eac3", audioChannels: 6 },
