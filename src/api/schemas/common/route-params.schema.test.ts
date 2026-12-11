@@ -28,7 +28,7 @@ test("pins the shape of a multi-key path parameter wrapper", () => {
 });
 
 test("a real route rejects a path parameter that breaks the declared pattern", async () => {
-	const response = await apiRouter.handle(new Request("http://localhost/v1/plugins/bad%20id"));
+	const response = await apiRouter.handle(new Request("http://localhost/v1/ext/bad%20id"));
 
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "validation.invalid_request" });

@@ -24,6 +24,7 @@
 - **Registration invites can be listed and withdrawn, and a progress transfer takes `dryRun`** — `GET /admin/registration-invites` lists the unused invites without their tokens, `DELETE /admin/registration-invites/:id` withdraws one, and issuing an invite now also returns its `id` and `expiresAt`. `POST /admin/users/:userId/profiles/progress-transfer` with `dryRun: true` replaces the `/preview` route.
 - **The caller's playback sessions live under `/me/playback-sessions`** — `GET /me/playback-sessions` lists them and `POST /me/playback-sessions/bulk-delete` with `{ all: true }` ends them all, replacing `GET` and `DELETE /playback-sessions/mine`.
 - **Bulk download actions are three routes** — `POST /me/downloads/bulk-cancel`, `bulk-retry` and `bulk-delete` take `{ jobIds }` (at most 50) and replace `POST /me/downloads/bulk` with its `action` field.
+- **Plugin-defined routes are served under `/ext/:pluginId/*`** — `GET /v1/plugins/<id>/...` and its siblings move to `/v1/ext/<id>/...`; `GET /plugins` still lists the installed plugins. Plugin READMEs and UI code that call a plugin route by its absolute path must use the new prefix.
 - **Every operation in the OpenAPI document has an `operationId`** — routes that are not named explicitly get the lower-case method followed by the path (`postV1MeDownloadsByJobIdCancel`), and a test fails when an operation has no unique id, description, tag or success response.
 
 # v1.6.1

@@ -10,9 +10,9 @@ import {
 	pluginRouteDispatchService,
 } from "@/services/plugins/plugin-route-dispatch.service";
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
-import { pluginsRoutes } from "./plugins.routes";
+import { extRoutes, pluginsRoutes } from "./plugins.routes";
 
-const app = new Elysia().use(domainErrorsMiddleware).use(pluginsRoutes);
+const app = new Elysia().use(domainErrorsMiddleware).use(pluginsRoutes).use(extRoutes);
 const SESSION_COOKIE = "better-auth.session_token=user-token";
 const stubs: Array<{ restore(): void }> = [];
 
@@ -60,7 +60,7 @@ test("keeps the plugin status list authenticated", async () => {
 test("lets anonymous callers reach dispatch so the service can refuse user routes", async () => {
 	stubDispatch({ type: "forbidden", message: "Authentication required" });
 
-	const response = await app.handle(new Request("http://localhost/plugins/org.example.menu/items"));
+	const response = await app.handle(new Request("http://localhost/ext/org.example.menu/items"));
 	const payload = (await response.json()) as { statusCode: number; code: string };
 
 	expect(response.status).toBe(403);
@@ -91,7 +91,7 @@ test("a public route receives exact bytes that a signature verifier accepts", as
 	}));
 
 	const response = await app.handle(
-		new Request("http://localhost/plugins/org.example.menu/hook", {
+		new Request("http://localhost/ext/org.example.menu/hook", {
 			method: "POST",
 			headers: { "content-type": "application/octet-stream" },
 			body,
@@ -111,7 +111,7 @@ test("forwards safe plugin headers and drops hop-by-hop ones", async () => {
 		headers: { "set-cookie": "session=leak", upgrade: "websocket", "x-plugin-version": "2.1" },
 	});
 
-	const response = await signedRequest("/plugins/org.example.menu/items");
+	const response = await signedRequest("/ext/org.example.menu/items");
 
 	expect(response.status).toBe(200);
 	expect(response.headers.get("set-cookie")).toBeNull();
@@ -122,7 +122,7 @@ test("forwards safe plugin headers and drops hop-by-hop ones", async () => {
 test("maps a forbidden plugin route to the forbidden API envelope", async () => {
 	stubDispatch({ type: "forbidden", message: "not allowed" });
 
-	const response = await signedRequest("/plugins/org.example.menu/items");
+	const response = await signedRequest("/ext/org.example.menu/items");
 	const payload = (await response.json()) as { statusCode: number; code: string };
 
 	expect(response.status).toBe(403);
@@ -132,7 +132,7 @@ test("maps a forbidden plugin route to the forbidden API envelope", async () => 
 test("maps an invalid plugin request to the validation API envelope with its part", async () => {
 	stubDispatch({ type: "invalid_request", message: "bad body", params: { part: "body" } });
 
-	const response = await signedRequest("/plugins/org.example.menu/items", { method: "POST" });
+	const response = await signedRequest("/ext/org.example.menu/items", { method: "POST" });
 	const payload = (await response.json()) as { statusCode: number; code: string; params?: { part?: string } };
 
 	expect(response.status).toBe(400);
@@ -142,7 +142,7 @@ test("maps an invalid plugin request to the validation API envelope with its par
 test("parses a JSON body the framework left unparsed", async () => {
 	stubDispatch((input: PluginRouteDispatchInput) => ({ type: "success" as const, status: 200, body: input.body ?? null }));
 
-	const response = await signedRequest("/plugins/org.example.menu/items", {
+	const response = await signedRequest("/ext/org.example.menu/items", {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ count: 7 }),
@@ -154,7 +154,7 @@ test("parses a JSON body the framework left unparsed", async () => {
 test("does not interpret a body without a JSON content type as JSON", async () => {
 	stubDispatch((input: PluginRouteDispatchInput) => ({ type: "success" as const, status: 200, body: input.body ?? null }));
 
-	const response = await signedRequest("/plugins/org.example.menu/items", {
+	const response = await signedRequest("/ext/org.example.menu/items", {
 		method: "POST",
 		body: '{"count":7}',
 	});
@@ -166,7 +166,7 @@ test("passes the active profile id to the plugin user context", async () => {
 	activeProfile = { id: "profile-7" };
 	stubDispatch((input: PluginRouteDispatchInput) => ({ type: "success" as const, status: 200, body: input.user.profileId ?? null }));
 
-	const response = await signedRequest("/plugins/org.example.menu/items");
+	const response = await signedRequest("/ext/org.example.menu/items");
 
 	expect(await response.text()).toBe("profile-7");
 });
@@ -174,14 +174,14 @@ test("passes the active profile id to the plugin user context", async () => {
 test("gives each plugin its own rate-limit bucket", async () => {
 	stubDispatch((input: PluginRouteDispatchInput) => ({ type: "success" as const, status: 200, body: input.pluginId }));
 
-	const first = await signedRequest("/plugins/plugin-a/items");
+	const first = await signedRequest("/ext/plugin-a/items");
 	const limit = Number(first.headers.get("X-RateLimit-Limit"));
-	for (let request = 1; request < limit; request++) await signedRequest("/plugins/plugin-a/items");
+	for (let request = 1; request < limit; request++) await signedRequest("/ext/plugin-a/items");
 
-	const exhausted = await signedRequest("/plugins/plugin-a/items");
+	const exhausted = await signedRequest("/ext/plugin-a/items");
 	expect(exhausted.status).toBe(429);
 
-	const otherPlugin = await signedRequest("/plugins/plugin-b/items");
+	const otherPlugin = await signedRequest("/ext/plugin-b/items");
 	expect(otherPlugin.status).toBe(200);
 	expect(await otherPlugin.text()).toBe("plugin-b");
 });
@@ -198,7 +198,7 @@ test("streams plugin responses in order with their content type and without forb
 		})(),
 	});
 
-	const response = await signedRequest("/plugins/org.example.menu/stream");
+	const response = await signedRequest("/ext/org.example.menu/stream");
 	const reader = response.body?.getReader();
 	if (!reader) throw new Error("The response has no stream");
 	const decoder = new TextDecoder();
@@ -213,7 +213,7 @@ test("streams plugin responses in order with their content type and without forb
 });
 
 test("refuses a plugin request body above the route byte cap", async () => {
-	const response = await signedRequest("/plugins/org.example.menu/items", {
+	const response = await signedRequest("/ext/org.example.menu/items", {
 		method: "POST",
 		headers: { "content-type": "application/octet-stream" },
 		body: "x".repeat(1024 * 1024 + 1),
@@ -227,6 +227,7 @@ test("refuses a plugin request body above the route byte cap", async () => {
 test("a multi-megabyte upload to an unrelated route is read in full over a real connection", async () => {
 	const server = new Elysia()
 		.use(pluginsRoutes)
+		.use(extRoutes)
 		.post("/v1/some-upload", ({ body }) => ({ received: String((body as string).length) }), { parse: "text" })
 		.listen({ port: 0, hostname: "127.0.0.1" });
 

@@ -62,7 +62,7 @@ const pluginRouteOptions = {
 	},
 };
 
-const pluginRoutesApp = new Elysia({ prefix: "/plugins", tags: ["Plugins"] })
+const extApp = new Elysia({ prefix: "/ext", tags: ["Plugins"] })
 	.use(commonModel)
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
@@ -74,9 +74,28 @@ const pluginRoutesApp = new Elysia({ prefix: "/plugins", tags: ["Plugins"] })
 			// Clone first: Elysia parses JSON from the original stream after this hook.
 			rawBodies.set(request, await readRawBody(request.clone(), serverConfig.plugins.runtime.maxRouteBodyBytes));
 		}
-	})
+	});
+
+// Each method is registered on its own, not with `.all`: Elysia matches a request's method before it
+// tries any-method routes, and the bundled web UI's GET catch-all would otherwise take every plugin GET.
+for (const method of PLUGIN_ROUTE_METHODS) {
+	// Root routes validate pluginId through the params schema. The nested wildcard
+	// cannot carry one: Elysia's exactMirror cannot compile a TypeBox object that
+	// owns the "*" key, which silently kills the route. pluginId is re-validated
+	// in the dispatch service instead.
+	extApp.route(method, "/:pluginId", handlePluginRouteDispatch, { ...pluginRouteOptions, params: PluginIdParams });
+	extApp.route(method, "/:pluginId/*", handlePluginRouteDispatch, pluginRouteOptions);
+}
+
+/** Routes a plugin declares itself, served under `/ext/:pluginId/*` through the core authorization and lifecycle boundary. */
+export const extRoutes = extApp;
+
+/** The installed plugins and their lifecycle states. */
+export const pluginsRoutes = new Elysia({ prefix: "/plugins", tags: ["Plugins"] })
+	.use(commonModel)
+	.use(authMiddleware)
 	.get(
-		"",
+		"/",
 		() => {
 			return pluginManager.getStatus();
 		},
@@ -92,19 +111,6 @@ const pluginRoutesApp = new Elysia({ prefix: "/plugins", tags: ["Plugins"] })
 			},
 		},
 	);
-
-// Each method is registered on its own, not with `.all`: Elysia matches a request's method before it
-// tries any-method routes, and the bundled web UI's GET catch-all would otherwise take every plugin GET.
-for (const method of PLUGIN_ROUTE_METHODS) {
-	// Root routes validate pluginId through the params schema. The nested wildcard
-	// cannot carry one: Elysia's exactMirror cannot compile a TypeBox object that
-	// owns the "*" key, which silently kills the route. pluginId is re-validated
-	// in the dispatch service instead.
-	pluginRoutesApp.route(method, "/:pluginId", handlePluginRouteDispatch, { ...pluginRouteOptions, params: PluginIdParams });
-	pluginRoutesApp.route(method, "/:pluginId/*", handlePluginRouteDispatch, pluginRouteOptions);
-}
-
-export const pluginsRoutes = pluginRoutesApp;
 
 type SuccessfulPluginRouteResult = Extract<PluginRouteDispatchResult, { type: "success" }>;
 
@@ -231,8 +237,8 @@ function ignoreCleanupFailure(): void {
 	// Cleanup is best effort; the stream is already ending.
 }
 
-/** `/v1/plugins/<pluginId>/...` — the routes that hand a raw body to a plugin (never `/v1/admin/plugins/...`). */
-const PLUGIN_DISPATCH_PATH = /^(?:\/v1)?\/plugins\//;
+/** `/v1/ext/<pluginId>/...` — the routes that hand a raw body to a plugin (never `/v1/admin/plugins/...`). */
+const PLUGIN_DISPATCH_PATH = /^(?:\/v1)?\/ext\//;
 
 function isPluginDispatchPath(pathname: string): boolean {
 	return PLUGIN_DISPATCH_PATH.test(pathname);

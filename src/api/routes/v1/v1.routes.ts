@@ -23,7 +23,7 @@ import { castStreamRoutes } from "@/api/routes/v1/playback/cast-stream.routes";
 import { eventsRoutes } from "@/api/routes/v1/playback/events.routes";
 import { mePlaybackSessionsRoutes, playbackSessionsRoutes } from "@/api/routes/v1/playback/playback-sessions.routes";
 import { playlistsRoutes } from "@/api/routes/v1/playlists/playlists.routes";
-import { pluginsRoutes } from "@/api/routes/v1/plugins/plugins.routes";
+import { extRoutes, pluginsRoutes } from "@/api/routes/v1/plugins/plugins.routes";
 import { pluginsUiRoutes } from "@/api/routes/v1/plugins/plugins-ui.routes";
 import { announcementRoutes } from "@/api/routes/v1/system/announcement.routes";
 import { healthRoutes } from "@/api/routes/v1/system/health.routes";
@@ -86,4 +86,5 @@ export const v1Routes = new Elysia()
 	// Plugins
 	.use(providersRoutes)
 	.use(pluginsUiRoutes)
-	.use(pluginsRoutes);
+	.use(pluginsRoutes)
+	.use(extRoutes);

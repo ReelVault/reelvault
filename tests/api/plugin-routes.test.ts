@@ -57,7 +57,7 @@ describe("plugin routes through the full HTTP router", () => {
 	test("answers a GET to a plugin's nested route with the plugin's body and query", async () => {
 		registerPlugin([echoRoute("GET", "/trailer")]);
 
-		const response = await signedInRequest("GET", `/v1/plugins/${PLUGIN_ID}/trailer?title=Heat`);
+		const response = await signedInRequest("GET", `/v1/ext/${PLUGIN_ID}/trailer?title=Heat`);
 
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ method: "GET", title: "Heat" });
@@ -66,7 +66,7 @@ describe("plugin routes through the full HTTP router", () => {
 	test("answers a GET to a plugin's root route", async () => {
 		registerPlugin([echoRoute("GET", "/")]);
 
-		const response = await signedInRequest("GET", `/v1/plugins/${PLUGIN_ID}`);
+		const response = await signedInRequest("GET", `/v1/ext/${PLUGIN_ID}`);
 
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ method: "GET", title: null });
@@ -75,7 +75,7 @@ describe("plugin routes through the full HTTP router", () => {
 	test.each(["POST", "PUT", "PATCH", "DELETE"] as const)("forwards a %s to the plugin's nested route", async (method) => {
 		registerPlugin([echoRoute(method, "/trailer")]);
 
-		const response = await signedInRequest(method, `/v1/plugins/${PLUGIN_ID}/trailer`);
+		const response = await signedInRequest(method, `/v1/ext/${PLUGIN_ID}/trailer`);
 
 		expect(response.status).toBe(200);
 		expect(await response.json()).toEqual({ method, title: null });
@@ -84,7 +84,7 @@ describe("plugin routes through the full HTTP router", () => {
 	test("reports a request for an undeclared plugin route with the plugin's not-found code", async () => {
 		registerPlugin([echoRoute("GET", "/trailer")]);
 
-		const response = await signedInRequest("GET", `/v1/plugins/${PLUGIN_ID}/missing`);
+		const response = await signedInRequest("GET", `/v1/ext/${PLUGIN_ID}/missing`);
 
 		expect(response.status).toBe(404);
 		expect(await response.json()).toMatchObject({ statusCode: 404, code: "plugin.route_not_found" });
