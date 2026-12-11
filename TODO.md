@@ -14,6 +14,11 @@ Before you start any item:
 
 ---
 
+## Playback decisions found on a Xiaomi TV (December 2026)
+
+- **Do not copy MP2 audio as "mp3".** `AUDIO_CODEC_MAP` in `src/modules/streaming/decisions/codec-maps.constants.ts` maps `mp2` to `mp3`, so a client that claims `mp3` gets the Layer II stream copied into fMP4 HLS under an `mp3` label, and ExoPlayer fails with `c2.android.mp3.decoder` ("Decoder failed", format `audio/mpeg`, reproduced with an MPEG-2 + MP2 file on a MiTV). Map `mp2` to its own key (clients that decode it can claim `mp2`, everyone else gets an AAC transcode) and add a decision test: an `mp2` source with a client that claims only `mp3` must transcode the audio. Done when that test passes and the MP2 clip plays on a client that claims `mp3` but not `mp2`.
+- **VAAPI initialisation failure on the dev machine.** Transcode sessions log `Failed setup for format vaapi: hwaccel initialisation returned error` before falling back to software. Check whether the fallback happens before the first segment is requested (a slow first segment surfaced as an intermittent "Unexpected runtime error" in the player right after switching titles) and whether hardware acceleration should be marked unavailable after the first failure instead of retried per session.
+
 ## 1.7.0 — SDK changes from the December 2026 audit
 
 Collected from `audit-reports/01`–`08`: everything below needs a change in `@reelvault/sdk` (a separate repository) and waits for the next SDK release, after which the SDK is bumped in the server, website, app and plugin repositories. Finding codes (`07 F-08` …) refer to those reports; purely host-, website-, app- or plugin-side fixes from the same reports are not listed here.
