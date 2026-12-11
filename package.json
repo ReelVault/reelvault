@@ -1,6 +1,6 @@
 {
 	"name": "reelvault-server",
-	"version": "1.6.0",
+	"version": "1.6.1",
 	"description": "ReelVault Media Server",
 	"type": "module",
 	"private": true,
@@ -9,7 +9,7 @@
 		"elysia@1.4.32": "patches/elysia@1.4.32.patch"
 	},
 	"engines": {
-		"bun": ">=1.4.4"
+		"bun": ">=1.4.5"
 	},
 	"scripts": {
 		"dev": "NODE_ENV=development bun --watch src/index.ts",
