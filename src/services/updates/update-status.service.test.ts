@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import type { UpdateJob } from "@/services/updates/install/update-install.types";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
-import type { UpdateJob } from "./install/shared.types";
 import { type UpdateCheckState, updateCheckService } from "./update-check.service";
 import type { UpdateInstallType } from "./update-environment.utils";
 import { updateInstallService } from "./update-install.service";

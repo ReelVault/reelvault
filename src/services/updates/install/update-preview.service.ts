@@ -13,8 +13,8 @@ import {
 	assertRollbackPreconditions,
 	type InstallAllComponent,
 } from "./preconditions.guard";
-import type { UpdateInstallState, UpdateProgressAction } from "./shared.types";
-import { CHECKSUM_LISTING_MAX_BYTES, checksumListingTooLarge, installAllComponentVersions, installedVersion } from "./shared.utils";
+import type { UpdateInstallState, UpdateProgressAction } from "./update-install.types";
+import { CHECKSUM_LISTING_MAX_BYTES, checksumListingTooLarge, installAllComponentVersions, installedVersion } from "./update-install.utils";
 
 /** What the admin is asked to confirm; every field also binds the single-use token to this state. */
 export interface UpdateActionPlan {

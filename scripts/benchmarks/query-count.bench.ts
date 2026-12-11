@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { metric, printTable, suiteArgs, task } from "benchkit";
 import type { SidecarArtworkWriter } from "@/modules/metadata-sidecars/saver/sidecar-artwork.exporter";
 import type { SidecarMetadataWriter } from "@/modules/metadata-sidecars/sidecar.types";
-import type { MetadataProcessState } from "@/services/catalog/metadata/process/shared.types";
+import type { MetadataProcessState } from "@/services/catalog/metadata/process/metadata-process.types";
 import type { CreatedProviderMetadata } from "@/services/catalog/metadata/providers/metadata-create.utils";
 import { seedCatalog } from "./lib/seed.utils";
 

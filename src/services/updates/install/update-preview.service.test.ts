@@ -12,7 +12,7 @@ import { PREVIOUS_DIR } from "../update-environment.utils";
 import { updateHistoryService } from "../update-history.service";
 import { UpdateInstallService } from "../update-install.service";
 import { releaseAssetName, webAssetName } from "../update-release.utils";
-import type { RestartScheduler } from "./shared.types";
+import type { RestartScheduler } from "./update-install.types";
 import type { UpdateActionPlan } from "./update-preview.service";
 
 const db = useTestDatabase();

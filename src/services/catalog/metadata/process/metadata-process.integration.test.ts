@@ -8,7 +8,7 @@ import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method
 import { selectEpisodes, selectMetadata, selectMovies, selectSeasons } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { MetadataProcess } from "./metadata-process.service";
-import type { MetadataProcessResult } from "./shared.types";
+import type { MetadataProcessResult } from "./metadata-process.types";
 
 // Imports persist to the migrated test database. Only the external providers, the
 // plugin hook/event buses and the image worker queue are stubbed.

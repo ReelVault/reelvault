@@ -6,7 +6,7 @@ import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { invalidateResponseBodiesForPathPrefixes } from "@/utils/cache/response-body.cache";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { librariesLog } from "./libraries.logger";
-import { LIBRARY_WRITE_PATH_PREFIXES } from "./shared.utils";
+import { LIBRARY_WRITE_PATH_PREFIXES } from "./libraries.utils";
 
 /** Cached library reads must see the new image after the write commits. */
 function invalidateLibraryReads(): void {

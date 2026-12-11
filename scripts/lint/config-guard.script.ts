@@ -473,6 +473,34 @@ function checkRepositoryBoundaries(file: string, content: string): Finding[] {
 	return findings;
 }
 
+/** The explicit shutdown list in the composition root. */
+const SHUTDOWN_STEPS_BLOCK = /const shutdownSteps: ShutdownStep\[\] = \[([\s\S]*?)\n\];/;
+
+/** One step's name. */
+const SHUTDOWN_STEP_NAME = /name: "([a-z-]+)"/g;
+
+/**
+ * `docs/lifecycle.md` explains every shutdown step. A step renamed or added in
+ * `src/index.ts` without its row leaves the document describing a server that
+ * no longer exists, so the two are checked together.
+ */
+function checkLifecycleDocument(): Finding[] {
+	const source = readFileSyncText("src/index.ts");
+	const block = SHUTDOWN_STEPS_BLOCK.exec(source)?.[1];
+	if (block === undefined) return [{ file: "src/index.ts", problem: "the shutdownSteps block was not found" }];
+
+	const document = readFileSyncText("docs/lifecycle.md");
+	const findings: Finding[] = [];
+	for (const match of block.matchAll(SHUTDOWN_STEP_NAME)) {
+		const name = match[1] ?? "";
+		if (!document.includes(`\`${name}\``)) {
+			findings.push({ file: "docs/lifecycle.md", problem: `missing row for shutdown step (${name})` });
+		}
+	}
+
+	return findings;
+}
+
 /** Removes the comments from a JSONC document so a commented-out flag cannot satisfy a check. */
 function stripJsonComments(text: string): string {
 	return text.replaceAll(/^[ \t]*\/\*[\s\S]*?\*\//gm, "").replaceAll(/^[ \t]*\/\/.*$/gm, "");
@@ -698,7 +726,14 @@ async function main(): Promise<void> {
 		findings.push(...checkRepositoryBoundaries(file, content));
 		if (!mayReadHost(file)) findings.push(...scanFileForHostResources(file, content));
 	}
-	findings.push(...checkIgnoreLists(), ...checkTsconfig(), ...checkBiomePlugins(), ...checkRuleSeverities(), ...checkRepositoryLayout());
+	findings.push(
+		...checkIgnoreLists(),
+		...checkTsconfig(),
+		...checkBiomePlugins(),
+		...checkRuleSeverities(),
+		...checkRepositoryLayout(),
+		...checkLifecycleDocument(),
+	);
 
 	if (findings.length === 0) {
 		console.log(

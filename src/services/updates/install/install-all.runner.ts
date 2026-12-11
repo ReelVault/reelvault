@@ -5,8 +5,8 @@ import { errorCodeOf } from "@/utils/errors/domain.errors";
 import { stageServerRelease, stageWebRelease, swapStagedServerRelease, swapStagedWebRelease } from "./apply.service";
 import { cleanupDownload, downloadVerifiedArchive, finishCancelledInstall, preUpdateCheck, type VerifiedDownload } from "./install.runner";
 import type { InstallAllReleases } from "./preconditions.guard";
-import type { UpdateInstallState } from "./shared.types";
-import { assertNotCancelled, publishJobProgress, recordComponentFailure, removeScratchDirectories, setJob } from "./shared.utils";
+import type { UpdateInstallState } from "./update-install.types";
+import { assertNotCancelled, publishJobProgress, recordComponentFailure, removeScratchDirectories, setJob } from "./update-install.utils";
 
 const DESCRIPTION = "Combined update install";
 

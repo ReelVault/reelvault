@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PromiseTimeoutError } from "@/utils/async/promise.utils";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
-import { describePath } from "./shared.utils";
+import { describePath } from "./libraries.utils";
 
 describe("describePath", () => {
 	test("reports an existing directory as existing and a directory", async () => {

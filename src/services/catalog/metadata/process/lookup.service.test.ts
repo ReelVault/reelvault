@@ -12,7 +12,7 @@ import {
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import type { CreatedProviderMetadata } from "../providers/metadata-create.utils";
 import { findMetadataByIdentifiers, resolveLocalTVShow } from "./lookup.service";
-import type { MetadataProcessState } from "./shared.types";
+import type { MetadataProcessState } from "./metadata-process.types";
 
 const db = useTestDatabase();
 

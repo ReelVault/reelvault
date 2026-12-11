@@ -1,9 +1,9 @@
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import type { ArchiveFetcher } from "@/plugins/catalog/plugin-package/download.fetcher";
+import type { RestartScheduler, UpdateActionOptions, UpdateInstallState, UpdateJob } from "@/services/updates/install/update-install.types";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { cancelInstall, cleanupStaleArtifacts, startInstall, startInstallAll, startRollback } from "./install/actions.service";
 import { defaultRestartScheduler } from "./install/restart.scheduler";
-import type { RestartScheduler, UpdateActionOptions, UpdateInstallState, UpdateJob } from "./install/shared.types";
 import {
 	buildInstallAllPreview,
 	buildUpdateActionPlan,

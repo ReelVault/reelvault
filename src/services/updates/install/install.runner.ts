@@ -12,7 +12,7 @@ import { readResponseTextBounded } from "@/utils/filesystem/file.utils";
 import { guardedFetch } from "@/utils/http/url-guard.utils";
 import { applyServerUpdate, applyWebUpdate } from "./apply.service";
 import { assertReleaseArchive } from "./preconditions.guard";
-import type { UpdateInstallState } from "./shared.types";
+import type { UpdateInstallState } from "./update-install.types";
 import {
 	assertNotCancelled,
 	CHECKSUM_LISTING_MAX_BYTES,
@@ -21,7 +21,7 @@ import {
 	recordComponentFailure,
 	removeScratchDirectories,
 	setJob,
-} from "./shared.utils";
+} from "./update-install.utils";
 
 /** Release archives reach ~250 MB compressed (~1 GB uncompressed with ffmpeg). */
 const MAX_ARCHIVE_BYTES = 1024 * MIB;

@@ -7,7 +7,7 @@ import { libraryWatcherService } from "@/services/libraries/watching/library-wat
 import { toMap } from "@/utils/array/array.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
-import { describePath } from "./shared.utils";
+import { describePath } from "./libraries.utils";
 
 /** Most libraries one health report covers; the admin libraries page lists libraries on one page anyway. */
 const MAX_HEALTH_LIBRARIES = 200;

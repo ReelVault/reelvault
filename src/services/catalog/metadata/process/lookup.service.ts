@@ -10,7 +10,7 @@ import { normalizeForMatching } from "@/utils/release/release-tags.constants";
 import type { TaskSchedulingOptions } from "@/utils/safe-execute/task-context.types";
 import { ensureBaseMetadata } from "./base.service";
 import { processTVShowMetadata } from "./entries.service";
-import type { MetadataProcessResult, MetadataProcessState } from "./shared.types";
+import type { MetadataProcessResult, MetadataProcessState } from "./metadata-process.types";
 
 type LocalMetadata = Awaited<ReturnType<typeof metadataRepository.findByTitleAndType>>;
 

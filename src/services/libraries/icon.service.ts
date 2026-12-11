@@ -8,6 +8,7 @@ import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { deleteFile, fileExists, getBunFile, writeFileAtomic } from "@/utils/filesystem/file.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { librariesLog } from "./libraries.logger";
+import { LIBRARY_WRITE_PATH_PREFIXES } from "./libraries.utils";
 import {
 	describeLibraryIcon,
 	isUploadedIcon,
@@ -16,7 +17,6 @@ import {
 	libraryIconFormat,
 	libraryIconPath,
 } from "./library-icon.utils";
-import { LIBRARY_WRITE_PATH_PREFIXES } from "./shared.utils";
 
 /** Cached library reads must see the new icon value after the write commits. */
 function invalidateLibraryReads(): void {

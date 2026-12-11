@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { AdminStats } from "@reelvault/sdk/common";
-import type { LogTailEntry } from "@/services/admin/admin-logs/shared.types";
+import type { LogTailEntry } from "@/services/admin/admin-logs/admin-logs.types";
 import type { StorageHealthSnapshot } from "@/system/storage-health.service";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { collectDiagnosticsData } from "./collectors.service";

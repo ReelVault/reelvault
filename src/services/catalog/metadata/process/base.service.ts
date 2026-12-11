@@ -8,7 +8,7 @@ import {
 } from "@/services/catalog/metadata/providers/metadata-create.utils";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { processMovieMetadata, processTVShowMetadata } from "./entries.service";
-import type { MetadataProcessResult, MetadataProcessState, TvProcessOptions } from "./shared.types";
+import type { MetadataProcessResult, MetadataProcessState, TvProcessOptions } from "./metadata-process.types";
 
 interface BaseMetadataInput {
 	type: "movie" | "tv_show";

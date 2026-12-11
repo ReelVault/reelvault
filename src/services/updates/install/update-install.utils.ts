@@ -8,7 +8,7 @@ import { readInstalledWebVersion, type UpdateComponent } from "@/services/update
 import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import type { InstallAllReleases } from "./preconditions.guard";
-import type { UpdateInstallState, UpdateJob, UpdateJobState, UpdateProgressTerminal } from "./shared.types";
+import type { UpdateInstallState, UpdateJob, UpdateJobState, UpdateProgressTerminal } from "./update-install.types";
 
 /** A SHA256SUMS listing is a few lines per asset; a megabyte is far beyond any release. */
 export const CHECKSUM_LISTING_MAX_BYTES = 1024 * 1024;

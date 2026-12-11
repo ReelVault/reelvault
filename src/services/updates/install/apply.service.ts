@@ -10,8 +10,8 @@ import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isRecord } from "@/utils/types/type.utils";
-import type { UpdateInstallState } from "./shared.types";
-import { assertNotCancelled, publishJobProgress, setJob } from "./shared.utils";
+import type { UpdateInstallState } from "./update-install.types";
+import { assertNotCancelled, publishJobProgress, setJob } from "./update-install.utils";
 
 const MAX_UNCOMPRESSED_BYTES = 2 * GIB;
 /** Server archives include a bundled runtime and FFmpeg; extraction may legitimately take much longer. */

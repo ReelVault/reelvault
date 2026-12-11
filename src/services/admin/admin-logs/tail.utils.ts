@@ -5,8 +5,8 @@ import { readFile, statWithTimeout } from "@/utils/filesystem/file.utils";
 import { safeParseJson } from "@/utils/text/json.utils";
 import { isNonEmptyString, isRecord, normalizeLower } from "@/utils/types/type.utils";
 import { adminLogsLog } from "./admin-logs.logger";
+import { LOG_TAIL_BYTES, LOG_TAIL_LINE_CAP, type LogTailEntry } from "./admin-logs.types";
 import { resolveLogFilePath } from "./files.service";
-import { LOG_TAIL_BYTES, LOG_TAIL_LINE_CAP, type LogTailEntry } from "./shared.types";
 
 /**
  * Log viewers poll every few seconds while the logger itself keeps appending

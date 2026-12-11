@@ -7,7 +7,7 @@ import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { processTVShowMetadata } from "@/services/catalog/metadata/process/entries.service";
 import { resolveLocalTVShow } from "@/services/catalog/metadata/process/lookup.service";
-import type { MetadataProcessState } from "@/services/catalog/metadata/process/shared.types";
+import type { MetadataProcessState } from "@/services/catalog/metadata/process/metadata-process.types";
 import { type CreatedProviderMetadata, createFromProvider } from "@/services/catalog/metadata/providers/metadata-create.utils";
 import { invalidateReadCaches } from "@/services/catalog/metadata/records/read-caches.utils";
 import { getLibraryForScan } from "@/services/libraries/crud.service";

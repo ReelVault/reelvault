@@ -14,7 +14,7 @@ import {
 import { isShutdownInProgress, requestApplicationRestart } from "@/system/shutdown.service";
 import { detach } from "@/utils/async/promise.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
-import type { RestartScheduler } from "./shared.types";
+import type { RestartScheduler } from "./update-install.types";
 
 const RESTART_FALLBACK_MS = 10_000;
 const logger = createLogger("UpdateRestart");

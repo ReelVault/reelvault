@@ -14,7 +14,7 @@ import {
 	assertRollbackPreconditions,
 } from "./preconditions.guard";
 import { recordRollback, runRollback } from "./rollback.service";
-import type { UpdateActionOptions, UpdateInstallState, UpdateJobState } from "./shared.types";
+import type { UpdateActionOptions, UpdateInstallState, UpdateJobState } from "./update-install.types";
 import {
 	beginJob,
 	installAllComponentVersions,
@@ -22,7 +22,7 @@ import {
 	publishJobProgress,
 	removeScratchDirectories,
 	setLastError,
-} from "./shared.utils";
+} from "./update-install.utils";
 
 /** An install can be cancelled until its first file is replaced; the swap itself always completes. */
 const CANCELLABLE_STATES: ReadonlySet<UpdateJobState> = new Set(["downloading", "verifying", "extracting"]);

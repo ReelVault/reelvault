@@ -30,8 +30,8 @@ import { checkFileExistence } from "@/utils/filesystem/file.utils";
 import type { LocalCreateLibrary, LocalLibraryFilters, LocalLibraryWithRelations, LocalUpdateLibrary } from "@/utils/media/library.types";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
 import { deleteLibraryIconFiles } from "./icon.service";
+import { LIBRARY_WRITE_PATH_PREFIXES, normalizeLibraryIcon, normalizeMetadataLanguage } from "./libraries.utils";
 import { isUploadedIcon } from "./library-icon.utils";
-import { LIBRARY_WRITE_PATH_PREFIXES, normalizeLibraryIcon, normalizeMetadataLanguage } from "./shared.utils";
 
 /** A library write changes the library facet counts and the cached catalog lists. */
 function invalidateLibraryCaches(): void {

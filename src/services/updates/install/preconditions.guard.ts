@@ -8,7 +8,7 @@ import { isPreviousVersionPresent, readInstalledWebVersion, type UpdateComponent
 import { findReleaseAsset, releaseAssetName } from "@/services/updates/update-release.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isNewerVersion, minServerVersionError } from "@/utils/release/semver.utils";
-import type { UpdateInstallState } from "./shared.types";
+import type { UpdateInstallState } from "./update-install.types";
 
 /**
  * The download, its unpacked copy and the swap sit side by side on the disk, and an archive expands

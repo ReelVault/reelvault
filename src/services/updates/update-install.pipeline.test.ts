@@ -11,6 +11,7 @@ import { updateHistoryRepository } from "@/repositories/updates/update-history.r
 import { databaseBackupService } from "@/services/admin/database-backup.service";
 import { databaseMaintenanceService } from "@/services/admin/database-maintenance.service";
 import type { PublishProgressInput } from "@/services/admin/maintenance-progress.publisher";
+import type { RestartScheduler } from "@/services/updates/install/update-install.types";
 import { detach } from "@/utils/async/promise.utils";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
@@ -18,7 +19,6 @@ import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/he
 import { insertUsers } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
-import type { RestartScheduler } from "./install/shared.types";
 import { type UpdateCheckState, updateCheckService } from "./update-check.service";
 import { DISCARD_DIR } from "./update-environment.utils";
 import { updateHistoryService } from "./update-history.service";

@@ -4,6 +4,7 @@ import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsi
 import { firstId, parseIdList } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { assertDateRange } from "@/utils/time/time.utils";
 import { normalizeLower } from "@/utils/types/type.utils";
+import { LOG_MAX_PARSED_LINES, LOG_TAIL_BYTES, type LogTailEntry } from "./admin-logs.types";
 import {
 	buildJsonLogEntry,
 	buildPlainLogEntry,
@@ -12,7 +13,6 @@ import {
 	parseLogBound,
 	plainLogLineMatches,
 } from "./filter.utils";
-import { LOG_MAX_PARSED_LINES, LOG_TAIL_BYTES, type LogTailEntry } from "./shared.types";
 import { readLogTailLines } from "./tail.utils";
 
 /** The filters one log-window read applies to every line. */
