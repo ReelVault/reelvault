@@ -14,6 +14,15 @@ Before you start any item:
 
 ---
 
+## App performance on low-end TVs — items that need an SDK or API change (December 2026)
+
+Found while profiling the Android TV app on a 2 GB ARMv7 box. Each needs a server change and an SDK release before the app can use it.
+
+- **Bootstrap endpoint for app start.** The app blocks its splash on `me.get()` (one round trip), then fetches discover, continue-watching and popular separately. A single `GET /v1/me/bootstrap` returning session, profile and the three home shelves would remove two to three sequential round trips on a real LAN or Wi-Fi.
+- **Image endpoint: exact size and a lighter format.** `/v1/images/:id?width=` only takes a width, so the TV asks for 360 px posters for 240 px tiles to stay safe. Support `height`/`fit=cover` with an explicit pixel ratio and WebP (or AVIF where the client accepts it) responses; decoded bitmaps are the largest memory cost on the box (about 105 MB of graphics after browsing).
+- **Details view without the heavy parts.** `metadata.getDetailsView` returns cast, seasons and files in one payload that the TV parses before showing the hero. Split a small `summary` response (title, overview, backdrop, play target) from the cast/episodes sections so the hero can render first and the rest stream in.
+- **Realtime progress instead of polling** (already above in the app TODO): `subscribe_session` over the socket removes the 2.5 s `playbackSessions.listMine` poll that keeps the radio and JS thread awake during playback.
+
 ## Playback decisions found on a Xiaomi TV (December 2026)
 
 - **VAAPI initialisation failure on the dev machine.** Transcode sessions log `Failed setup for format vaapi: hwaccel initialisation returned error` before falling back to software. Check whether the fallback happens before the first segment is requested (a slow first segment surfaced as an intermittent "Unexpected runtime error" in the player right after switching titles) and whether hardware acceleration should be marked unavailable after the first failure instead of retried per session. Found while reading the code: the software fallback (`retryWithSoftwareEncoder` in `process.manager.ts`) is per session, so every new session starts the hardware encoder, fails, kills it and starts again. A process-wide cooldown after a hardware failure before the first segment would skip that, but a failure caused by one bad file must not switch hardware off for everyone; decide the rule from a real VAAPI log first.
