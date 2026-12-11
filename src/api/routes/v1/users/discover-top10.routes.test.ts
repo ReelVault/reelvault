@@ -75,9 +75,9 @@ afterEach(() => {
 });
 
 test("refuses anonymous and profileless ranking requests", async () => {
-	const anonymous = await get("/v1/discover/top10?window=week");
+	const anonymous = await get("/v1/discover/popular?window=week");
 	signIn("user-2");
-	const profiless = await get("/v1/discover/top10?window=week");
+	const profiless = await get("/v1/discover/popular?window=week");
 
 	expect(anonymous.status).toBe(401);
 	expect(((await anonymous.json()) as Top10Body).code).toBe("auth.session_invalid");
@@ -88,7 +88,7 @@ test("refuses anonymous and profileless ranking requests", async () => {
 test("returns an empty ranking with the defaults when nothing completed in the window", async () => {
 	signIn();
 
-	const response = await get("/v1/discover/top10");
+	const response = await get("/v1/discover/popular");
 	const body = (await response.json()) as Top10Body;
 
 	expect(response.status).toBe(200);
@@ -101,9 +101,9 @@ test("returns an empty ranking with the defaults when nothing completed in the w
 test("rejects an unknown window, an unknown type and a fractional limit", async () => {
 	signIn();
 
-	const badWindow = await get("/v1/discover/top10?window=year");
-	const badType = await get("/v1/discover/top10?type=episode");
-	const badLimit = await get("/v1/discover/top10?limit=1.5");
+	const badWindow = await get("/v1/discover/popular?window=year");
+	const badType = await get("/v1/discover/popular?type=episode");
+	const badLimit = await get("/v1/discover/popular?limit=1.5");
 
 	expect(badWindow.status).toBe(400);
 	expect(badType.status).toBe(400);
@@ -118,7 +118,7 @@ test("ranks completed plays by count with deterministic ranks and metadata cards
 	await complete("s-2", "movie-first", firstFile);
 	await complete("s-3", "movie-second", secondFile);
 
-	const response = await get("/v1/discover/top10?window=week&type=movie&limit=10");
+	const response = await get("/v1/discover/popular?window=week&type=movie&limit=10");
 	const body = (await response.json()) as Top10Body;
 
 	expect(response.status).toBe(200);
@@ -141,8 +141,8 @@ test("clamps an over-large and an under-small limit", async () => {
 		await complete(`s-${id}`, id, fileId);
 	}
 
-	const high = (await (await get("/v1/discover/top10?limit=999")).json()) as Top10Body;
-	const low = (await (await get("/v1/discover/top10?limit=0")).json()) as Top10Body;
+	const high = (await (await get("/v1/discover/popular?limit=999")).json()) as Top10Body;
+	const low = (await (await get("/v1/discover/popular?limit=0")).json()) as Top10Body;
 
 	expect(high.items.map((item) => item.metadata.id)).toEqual(["movie-a", "movie-b"]);
 	expect(low.items.map((item) => item.metadata.id)).toEqual(["movie-a"]);
@@ -162,8 +162,8 @@ test("the response is cached privately and revalidated after invalidation", asyn
 		}),
 	);
 
-	const first = await get("/v1/discover/top10?window=week");
-	const second = await get("/v1/discover/top10?window=week");
+	const first = await get("/v1/discover/popular?window=week");
+	const second = await get("/v1/discover/popular?window=week");
 
 	expect(first.status).toBe(200);
 	expect(first.headers.get("Cache-Control")).toBe("private, max-age=60");
@@ -172,6 +172,6 @@ test("the response is cached privately and revalidated after invalidation", asyn
 	expect(await second.json()).toEqual(await first.json());
 
 	invalidateResponseBodies();
-	await get("/v1/discover/top10?window=week");
+	await get("/v1/discover/popular?window=week");
 	expect(reads).toBe(2);
 });

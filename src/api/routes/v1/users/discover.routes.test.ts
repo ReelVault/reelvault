@@ -28,7 +28,7 @@ import {
 	insertWatchedHistory,
 } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
-import { discoverRoutes } from "./discover.routes";
+import { calendarRoutes, discoverRoutes } from "./discover.routes";
 
 interface Card {
 	id: string;
@@ -60,7 +60,7 @@ interface PickBody extends Card {
 	code?: string;
 }
 
-const app = new Elysia({ prefix: "/v1" }).use(domainErrorsMiddleware).use(discoverRoutes);
+const app = new Elysia({ prefix: "/v1" }).use(domainErrorsMiddleware).use(discoverRoutes).use(calendarRoutes);
 const db = useTestDatabase();
 
 async function noopEnqueue(): Promise<void> {
@@ -184,7 +184,7 @@ afterEach(() => {
 });
 
 test("refuses an anonymous calendar request", async () => {
-	const { status, body } = await get("/v1/discover/upcoming?from=2026-12-01&to=2026-12-31");
+	const { status, body } = await get("/v1/calendar?from=2026-12-01&to=2026-12-31");
 
 	expect(status).toBe(401);
 	expect(body.code).toBe("auth.session_invalid");
@@ -198,7 +198,7 @@ test("returns release and air dates inside a literal range", async () => {
 		{ id: "ep-in", title: "Premiere", airDate: "2026-12-20", seasonNumber: 2, episodeNumber: 3, absoluteNumber: 15, file: true },
 	]);
 
-	const { status, body } = await get("/v1/discover/upcoming?from=2026-12-01&to=2026-12-30");
+	const { status, body } = await get("/v1/calendar?from=2026-12-01&to=2026-12-30");
 
 	expect(status).toBe(200);
 	expect(body.data.map((item) => item.id)).toEqual(["movie-in", "ep-in"]);
@@ -223,7 +223,7 @@ test("includes titles on both inclusive range boundaries", async () => {
 	await seedMovie("movie-start", "First", "2026-12-01", "lib-1");
 	await seedMovie("movie-end", "Last", "2026-12-31", "lib-1");
 
-	const { status, body } = await get("/v1/discover/upcoming?from=2026-12-01&to=2026-12-31");
+	const { status, body } = await get("/v1/calendar?from=2026-12-01&to=2026-12-31");
 
 	expect(status).toBe(200);
 	expect(body.data.map((item) => item.title)).toEqual(["First", "Last"]);
@@ -240,8 +240,8 @@ test("scopes the calendar to the requested library", async () => {
 	// A series with no file in any library must not contribute episodes.
 	await seedSeries("show-ghost", "Ghost", "lib-1", [{ id: "ep-ghost", title: "Ghost", airDate: "2026-12-06", episodeNumber: 1 }]);
 
-	const scoped = await get("/v1/discover/upcoming?from=2026-12-01&to=2026-12-31&libraryId=lib-1");
-	const all = await get("/v1/discover/upcoming?from=2026-12-01&to=2026-12-31&type=episode");
+	const scoped = await get("/v1/calendar?from=2026-12-01&to=2026-12-31&libraryId=lib-1");
+	const all = await get("/v1/calendar?from=2026-12-01&to=2026-12-31&type=episode");
 
 	expect(scoped.status).toBe(200);
 	expect(scoped.body.data.map((item) => item.id)).toEqual(["movie-a", "ep-a", "ep-orphan"]);
@@ -256,7 +256,7 @@ test("marks an episode as unavailable when only its series has a file", async ()
 		{ id: "ep-future", title: "Not Here", airDate: "2026-12-15", episodeNumber: 2 },
 	]);
 
-	const { status, body } = await get("/v1/discover/upcoming?from=2026-12-01&to=2026-12-31&type=episode");
+	const { status, body } = await get("/v1/calendar?from=2026-12-01&to=2026-12-31&type=episode");
 
 	expect(status).toBe(200);
 	expect(body.data).toEqual([
@@ -282,7 +282,7 @@ test("pages the calendar by date with the id as tiebreaker", async () => {
 	await seedMovie("cal-a", "First", "2026-12-01", "lib-1");
 	await seedMovie("cal-b", "Second", "2026-12-01", "lib-1");
 
-	const { status, body } = await get("/v1/discover/upcoming?from=2026-12-01&to=2026-12-31&limit=2&page=2");
+	const { status, body } = await get("/v1/calendar?from=2026-12-01&to=2026-12-31&limit=2&page=2");
 
 	expect(status).toBe(200);
 	expect(body).toMatchObject({ page: 2, limit: 2, total: 3, totalPages: 2, hasMore: false });
@@ -293,7 +293,7 @@ test("returns an empty page for a range without dates", async () => {
 	signIn();
 	await seedMovie("movie-in", "Interior", "2026-12-10", "lib-1");
 
-	const { status, body } = await get("/v1/discover/upcoming?from=2030-01-01&to=2030-01-31");
+	const { status, body } = await get("/v1/calendar?from=2030-01-01&to=2030-01-31");
 
 	expect(status).toBe(200);
 	expect(body).toMatchObject({ data: [], page: 1, limit: 20, total: 0, totalPages: 0, hasMore: false });
@@ -302,9 +302,9 @@ test("returns an empty page for a range without dates", async () => {
 test("rejects inverted, overlong and impossible date ranges", async () => {
 	signIn();
 
-	const inverted = await get("/v1/discover/upcoming?from=2026-12-31&to=2026-12-01");
-	const overlong = await get("/v1/discover/upcoming?from=2026-01-01&to=2027-12-31");
-	const impossible = await get("/v1/discover/upcoming?from=2026-13-01&to=2026-12-31");
+	const inverted = await get("/v1/calendar?from=2026-12-31&to=2026-12-01");
+	const overlong = await get("/v1/calendar?from=2026-01-01&to=2027-12-31");
+	const impossible = await get("/v1/calendar?from=2026-13-01&to=2026-12-31");
 
 	expect(inverted.status).toBe(400);
 	expect(inverted.body.code).toBe("validation.invalid_date_range");
@@ -319,8 +319,8 @@ test("filters the calendar by title type", async () => {
 	await seedMovie("movie-in", "Interior", "2026-12-10", "lib-1");
 	await seedSeries("show-in", "Serial", "lib-1", [{ id: "ep-in", title: "Premiere", airDate: "2026-12-20", episodeNumber: 1, file: true }]);
 
-	const movies = await get("/v1/discover/upcoming?from=2026-12-01&to=2026-12-31&type=movie");
-	const episodes = await get("/v1/discover/upcoming?from=2026-12-01&to=2026-12-31&type=episode");
+	const movies = await get("/v1/calendar?from=2026-12-01&to=2026-12-31&type=movie");
+	const episodes = await get("/v1/calendar?from=2026-12-01&to=2026-12-31&type=episode");
 
 	expect(movies.status).toBe(200);
 	expect(movies.body.data.map((item) => item.id)).toEqual(["movie-in"]);

@@ -59,7 +59,7 @@ export const discoverRoutes = new Elysia({
 		},
 	)
 	.get(
-		"/top10",
+		"/popular",
 		({ query, profile }) => discoverTop10Service.getTop10({ ...query, window: query.window ?? "week" }, undefined, profile?.id),
 		{
 			rateLimit: routeLimit("discover-top10", 30),
@@ -67,20 +67,13 @@ export const discoverRoutes = new Elysia({
 			response: { ...ROUTE_ERRORS.VALIDATED, 200: "discover.top10.response" },
 			...cached({ maxAge: TOP10_CACHE_MAX_AGE_SECONDS, private: true }),
 			detail: {
+				operationId: "listPopularTitles",
+				summary: "List the most played titles",
 				description:
 					"Server-wide top 10 by completed plays in the trailing week or month, with metadata cards visible to the active profile.",
 			},
 		},
 	)
-	.get("/upcoming", ({ query, request, profile }) => getUpcomingPage(query, request.signal, profile?.id), {
-		rateLimit: routeLimit("discover-upcoming", 30),
-		query: UpcomingQuerySchema,
-		response: { ...ROUTE_ERRORS.VALIDATED, 200: UpcomingPageSchema },
-		detail: {
-			description:
-				"Paginated calendar of movies and episodes with release or air dates in a UTC date range, limited to libraries with media for the title.",
-		},
-	})
 	.get("/random", ({ query, profile, request }) => pickRandom(query, requireProfileId(profile), request.signal), {
 		rateLimit: routeLimit("discover-random", 30),
 		query: RandomPickQuerySchema,
@@ -88,5 +81,23 @@ export const discoverRoutes = new Elysia({
 		detail: {
 			description:
 				"Pick one playable title or episode from accessible libraries, optionally excluding what the active profile has watched.",
+		},
+	});
+
+/** The release calendar: movies and episodes by release or air date. */
+export const calendarRoutes = new Elysia({ prefix: "/calendar", tags: ["Discover"] })
+	.use(commonModel)
+	.use(authMiddleware)
+	.use(rateLimitMiddleware)
+	.guard({ auth: true, profileRequired: true })
+	.get("/", ({ query, request, profile }) => getUpcomingPage(query, request.signal, profile?.id), {
+		rateLimit: routeLimit("discover-upcoming", 30),
+		query: UpcomingQuerySchema,
+		response: { ...ROUTE_ERRORS.VALIDATED, 200: UpcomingPageSchema },
+		detail: {
+			operationId: "listCalendar",
+			summary: "Read the release calendar",
+			description:
+				"Paginated calendar of movies and episodes with release or air dates in a UTC date range, limited to libraries with media for the title.",
 		},
 	});

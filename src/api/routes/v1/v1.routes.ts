@@ -28,7 +28,7 @@ import { pluginsUiRoutes } from "@/api/routes/v1/plugins/plugins-ui.routes";
 import { announcementRoutes } from "@/api/routes/v1/system/announcement.routes";
 import { healthRoutes } from "@/api/routes/v1/system/health.routes";
 import { serverRoutes } from "@/api/routes/v1/system/server.routes";
-import { discoverRoutes } from "@/api/routes/v1/users/discover.routes";
+import { calendarRoutes, discoverRoutes } from "@/api/routes/v1/users/discover.routes";
 import { meRoutes } from "@/api/routes/v1/users/me.routes";
 import { meAccountRoutes } from "@/api/routes/v1/users/me-account.routes";
 import { nextUpRoutes, subtitleDelayRoutes } from "@/api/routes/v1/users/me-preferences.routes";
@@ -48,6 +48,7 @@ export const v1Routes = new Elysia()
 	.use(pushDevicesRoutes)
 	.use(playlistsRoutes)
 	.use(discoverRoutes)
+	.use(calendarRoutes)
 	.use(downloadsRoutes)
 	.use(meRoutes)
 	.use(meRatingsRoutes)
