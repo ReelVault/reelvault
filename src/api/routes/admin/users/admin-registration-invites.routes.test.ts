@@ -101,3 +101,30 @@ test("an administrator issues an invite that registers one account and is then s
 	expect(replay.status).toBe(403);
 	expect(await replay.json()).toMatchObject({ code: "auth.registration_invite_invalid" });
 });
+
+test("the invite list shows unused invites without their token and a withdrawn invite stops registering", async () => {
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+	const issued = (await (await adminApp.handle(issueRequest())).json()) as { id: string; token: string };
+
+	const listed = await adminApp.handle(new Request("http://localhost/admin/registration-invites", { headers: ADMIN_HEADERS }));
+	const page = (await listed.json()) as { total: number; data: Array<Record<string, unknown>> };
+
+	expect(listed.status).toBe(200);
+	expect(page.total).toBe(1);
+	expect(page.data[0]).toMatchObject({ id: issued.id, createdByUserId: "admin-1" });
+	expect(page.data[0]).not.toHaveProperty("token");
+
+	const withdrawn = await adminApp.handle(
+		new Request(`http://localhost/admin/registration-invites/${issued.id}`, { method: "DELETE", headers: ADMIN_HEADERS }),
+	);
+	const again = await adminApp.handle(
+		new Request(`http://localhost/admin/registration-invites/${issued.id}`, { method: "DELETE", headers: ADMIN_HEADERS }),
+	);
+	const refused = await authApp.handle(registerRequest(issued.token));
+
+	expect(withdrawn.status).toBe(200);
+	expect(again.status).toBe(404);
+	expect(await again.json()).toMatchObject({ code: "auth.registration_invite_not_found" });
+	expect(refused.status).toBe(403);
+	expect(await refused.json()).toMatchObject({ code: "auth.registration_invite_invalid" });
+});

@@ -71,6 +71,27 @@ export function createRegistrationInvitesRepository() {
 				.where(and(eq(invites.id, id), isNotNull(invites.consumedAt)));
 		},
 
+		/** Unconsumed invites that have not expired, oldest first. */
+		async findActive(now: Date) {
+			return await databaseFactory
+				.getClient()
+				.select({ id: invites.id, createdByUserId: invites.createdByUserId, createdAt: invites.createdAt, expiresAt: invites.expiresAt })
+				.from(invites)
+				.where(and(isNull(invites.consumedAt), gt(invites.expiresAt, now)))
+				.orderBy(asc(invites.createdAt));
+		},
+
+		/** Withdraws an unconsumed invite; `false` means it does not exist or was already used. */
+		async deleteUnconsumed(id: string): Promise<boolean> {
+			const removed = await databaseFactory
+				.getClient()
+				.delete(invites)
+				.where(and(eq(invites.id, id), isNull(invites.consumedAt)))
+				.returning({ id: invites.id });
+
+			return removed.length > 0;
+		},
+
 		/** Unconsumed invites that have not expired: the count the issuance cap applies to. */
 		async countActive(now: Date): Promise<number> {
 			const [row] = await databaseFactory

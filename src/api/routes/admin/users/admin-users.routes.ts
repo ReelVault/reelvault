@@ -196,30 +196,26 @@ export const adminUsersRoutes = adminShell()
 		},
 	)
 	.post(
-		"/users/:userId/profiles/progress-transfer/preview",
-		async ({ params, body }) => await previewSeriesProgressTransfer({ ...body, userId: params.userId }),
-		{
-			rateLimit: routeLimit("admin-progress-transfer-preview", 30),
-			params: UserIdParams,
-			body: SeriesProgressTransferBodySchema,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: SeriesProgressTransferPreviewSchema },
-			detail: {
-				description:
-					"Preview a series progress transfer without writing anything. Both profiles must belong to the account. Collisions are settled by newest watched date per file and UTC day (progress by row update time); equal dates keep the target. Stable codes: progress_transfer.foreign_profile, progress_transfer.foreign_series, progress_transfer.same_profile, progress_transfer.no_progress.",
-			},
-		},
-	)
-	.post(
 		"/users/:userId/profiles/progress-transfer",
-		async ({ params, body, actor }) => await transferSeriesProgress({ ...body, userId: params.userId }, actor),
+		async ({ params, body, actor }) => {
+			const { dryRun, ...transfer } = body;
+			if (dryRun === true) return await previewSeriesProgressTransfer({ ...transfer, userId: params.userId });
+
+			return await transferSeriesProgress({ ...transfer, userId: params.userId }, actor);
+		},
 		{
 			rateLimit: routeLimit("admin-progress-transfer", 10),
 			params: UserIdParams,
 			body: SeriesProgressTransferBodySchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: SeriesProgressTransferResultSchema },
+			response: {
+				...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND,
+				200: t.Union([SeriesProgressTransferPreviewSchema, SeriesProgressTransferResultSchema]),
+			},
 			detail: {
+				operationId: "transferSeriesProgress",
+				summary: "Copy or move a series' progress to another profile",
 				description:
-					"Copy or move a series' progress and watched history to another profile of the same account. `copy` keeps the source rows; `move` deletes them in the same transaction. Collisions by watched date use newest-wins (progress by row update time). The transfer is audited with source, target and counts.",
+					"With `dryRun: true` nothing is written and the reply is the preview of the counts. Copy or move a series' progress and watched history to another profile of the same account. `copy` keeps the source rows; `move` deletes them in the same transaction. Collisions by watched date use newest-wins (progress by row update time). The transfer is audited with source, target and counts.",
 			},
 		},
 	)

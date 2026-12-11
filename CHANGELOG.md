@@ -21,6 +21,7 @@
 - **A worker schedule is updated with one `PATCH /admin/workers/:workerId`** — `{ enabled?, triggers? }` replaces `PUT .../triggers` and `PUT .../enabled`, and the reply carries the resulting schedule state.
 - **The worker history purge is `POST /admin/jobs/bulk-delete`** — it replaces `POST /admin/workers/purge-history` and keeps its `dryRun`.
 - **Sessions are an admin resource** — `GET /admin/sessions?userId=` lists a user's sessions, `DELETE /admin/sessions/:sessionId` ends one, and `POST /admin/sessions/bulk-revoke` replaces `POST /admin/users/sessions/revoke`.
+- **Registration invites can be listed and withdrawn, and a progress transfer takes `dryRun`** — `GET /admin/registration-invites` lists the unused invites without their tokens, `DELETE /admin/registration-invites/:id` withdraws one, and issuing an invite now also returns its `id` and `expiresAt`. `POST /admin/users/:userId/profiles/progress-transfer` with `dryRun: true` replaces the `/preview` route.
 - **Every operation in the OpenAPI document has an `operationId`** — routes that are not named explicitly get the lower-case method followed by the path (`postV1MeDownloadsByJobIdCancel`), and a test fails when an operation has no unique id, description, tag or success response.
 
 # v1.6.1

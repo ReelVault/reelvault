@@ -20,9 +20,9 @@ import { adminUsersRoutes } from "./admin-users.routes";
 const app = new Elysia({ prefix: "/admin" }).use(domainErrorsMiddleware).use(adminUsersRoutes);
 const db = useTestDatabase();
 const stubs: MethodStub[] = [];
-const body = { sourceProfileId: "source", targetProfileId: "target", metadataId: "show", mode: "copy" } as const;
+const TRANSFER = { sourceProfileId: "source", targetProfileId: "target", metadataId: "show", mode: "copy" } as const;
 
-function request(path: string, payload: unknown = body) {
+function request(path: string, payload: unknown = TRANSFER) {
 	return app.handle(
 		new Request(`http://localhost/admin${path}`, {
 			method: "POST",
@@ -64,10 +64,10 @@ afterEach(() => {
 	for (const stub of stubs.splice(0).toReversed()) stub.restore();
 });
 
-test("the preview endpoint reports counts and leaves the rows untouched", async () => {
+test("a dry-run transfer reports counts and leaves the rows untouched", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 
-	const response = await request("/users/user-1/profiles/progress-transfer/preview");
+	const response = await request("/users/user-1/profiles/progress-transfer", { ...TRANSFER, dryRun: true });
 	const body = (await response.json()) as { dryRun: boolean; counts: { progressCopied: number } };
 
 	expect(response.status).toBe(200);
@@ -78,7 +78,7 @@ test("the preview endpoint reports counts and leaves the rows untouched", async 
 test("the transfer endpoint applies a copy with a stable audit resource", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 
-	const response = await request("/users/user-1/profiles/progress-transfer", { ...body, mode: "move" });
+	const response = await request("/users/user-1/profiles/progress-transfer", { ...TRANSFER, mode: "move" });
 	const result = (await response.json()) as { applied: boolean; counts: { sourceProgressDeleted: number } };
 
 	expect(response.status).toBe(200);
@@ -89,7 +89,7 @@ test("the transfer endpoint applies a copy with a stable audit resource", async 
 test("the transfer endpoint returns stable codes for a foreign profile", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 
-	const response = await request("/users/user-1/profiles/progress-transfer", { ...body, targetProfileId: "foreign" });
+	const response = await request("/users/user-1/profiles/progress-transfer", { ...TRANSFER, targetProfileId: "foreign" });
 
 	expect(response.status).toBe(404);
 	expect(await response.json()).toMatchObject({ code: "progress_transfer.foreign_profile" });

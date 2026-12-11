@@ -81,6 +81,24 @@ export async function issueRegistrationInvite(now: number = Date.now(), createdB
 	return { id: inserted.id, token, expiresAt };
 }
 
+/** The invites that can still be used, as one page (the registry is capped, so it is never truncated). */
+export async function listActiveRegistrationInvites() {
+	const rows = await registrationInvitesRepository.findActive(new Date());
+	const data = rows.map((row) => ({
+		id: row.id,
+		createdByUserId: row.createdByUserId,
+		createdAt: row.createdAt.toISOString(),
+		expiresAt: row.expiresAt.toISOString(),
+	}));
+
+	return { page: 1, limit: MAX_REGISTRATION_INVITES, total: data.length, totalPages: data.length > 0 ? 1 : 0, hasMore: false, data };
+}
+
+/** Withdraws an unused invite so its token stops working; `false` means it was unknown or already used. */
+export async function revokeRegistrationInvite(id: string): Promise<boolean> {
+	return await registrationInvitesRepository.deleteUnconsumed(id);
+}
+
 function assertAllowedEmailDomain(email: string): void {
 	const domain = email.slice(email.lastIndexOf("@") + 1).toLowerCase();
 	const allowed = serverConfig.auth.registrationAllowedDomains
