@@ -1,6 +1,6 @@
 import { ServerCapabilitiesSchema } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
-import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
+import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
 
 export const capabilitiesRoutes = new Elysia({

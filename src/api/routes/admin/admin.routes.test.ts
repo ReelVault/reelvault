@@ -3,7 +3,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Elysia } from "elysia";
-import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
+import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { serverConfig } from "@/config/server/server.config";
 import { auth } from "@/integrations/better-auth/better-auth.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";

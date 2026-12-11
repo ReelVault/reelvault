@@ -11,8 +11,8 @@ import {
 	ReorderPlaylistItemsRequestSchema,
 } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
-import { authMiddleware } from "@/api/middleware/auth.middleware";
-import { routeLimit } from "@/api/middleware/rate-limit.middleware";
+import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { idParams } from "@/api/schemas/route-params.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";

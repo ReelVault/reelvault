@@ -12,9 +12,9 @@ import {
 	UpdateSubtitleRequestSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
-import { authMiddleware } from "@/api/middleware/auth.middleware";
-import { routeLimit } from "@/api/middleware/rate-limit.middleware";
-import { type CacheOptions, cacheControlFor, cached } from "@/api/middleware/response-cache.middleware";
+import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { type CacheOptions, cacheControlFor, cached } from "@/api/middleware/cache/response-cache.middleware";
+import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { BinaryNotModifiedSchema, commonModel, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { SubtitleWithFlagsSchema } from "@/api/schemas/media-file-technical.schema";
 import { IdParams, ProviderIdParams } from "@/api/schemas/route-params.schema";

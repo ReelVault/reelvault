@@ -15,8 +15,8 @@ import {
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { ACCOUNT_SECURITY_WINDOW_MS } from "@/api/api.constants";
-import { authMiddleware } from "@/api/middleware/auth.middleware";
-import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
+import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { IdParams } from "@/api/schemas/route-params.schema";
 import { PROFILE_AVATAR_UPLOAD_MAX_SIZE } from "@/config/server/server.constants";

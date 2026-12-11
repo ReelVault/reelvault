@@ -1,5 +1,5 @@
 import { afterAll, beforeEach } from "bun:test";
-import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
+import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { installSessionStub, listApiRoutes, prepareSecuritySuite, type RouteEntry, type SendOptions, sendWithin } from "./security.helper";
 

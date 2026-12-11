@@ -1,7 +1,7 @@
 import { HealthLiveResponseSchema, HealthResponseSchema, type HealthStatus } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
-import { authMiddleware, isUnlockedAdminProfile } from "@/api/middleware/auth.middleware";
-import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
+import { authMiddleware, isUnlockedAdminProfile } from "@/api/middleware/auth/auth.middleware";
+import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { healthService } from "@/services/server/health.service";
 import { coerceBoolean } from "@/utils/types/type.utils";
 

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { Elysia } from "elysia";
-import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
+import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { capabilitiesRoutes } from "./capabilities.routes";
 

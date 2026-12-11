@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Elysia } from "elysia";
-import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
-import { responseCacheMiddleware } from "@/api/middleware/response-cache.middleware";
+import { responseCacheMiddleware } from "@/api/middleware/cache/response-cache.middleware";
+import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { mediaService } from "@/services/media/media-files/media-files.service";

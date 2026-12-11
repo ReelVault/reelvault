@@ -1,7 +1,7 @@
 import Elysia from "elysia";
 import { API_ROUTER_PREFIX } from "@/api/api.constants";
-import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
-import { requestBodyLimitMiddleware } from "@/api/middleware/request-body-limit.middleware";
+import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
+import { requestBodyLimitMiddleware } from "@/api/middleware/http/request-body-limit.middleware";
 import { adminRoutes } from "./admin/admin.routes";
 import { v1Routes } from "./v1/v1.routes";
 

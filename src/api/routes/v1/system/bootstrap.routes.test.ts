@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Elysia } from "elysia";
-import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
-import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
+import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
+import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { API_CONTRACT_VERSION } from "@/config/version.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";

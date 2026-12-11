@@ -14,7 +14,7 @@ const BARE_ERROR = /\bnew Error\s*\(/g;
  */
 const ALLOWANCES: Record<string, { count: number; reason: string }> = {
 	// A timed-out dedup follower runs its own handler; both errors are caught in waitForLeader.
-	"api/middleware/request-dedup.middleware.ts": { count: 2, reason: "caught dedup-sweep and wait-timeout signals" },
+	"api/middleware/http/request-dedup.middleware.ts": { count: 2, reason: "caught dedup-sweep and wait-timeout signals" },
 	// Abort fallbacks and the `details` of an already-coded ffprobe DomainError.
 	"integrations/ffprobe/ffprobe.builder.ts": { count: 2, reason: "abort fallback and log-only details" },
 	// Log arguments: extraction returns null and the caller serves no subtitle.

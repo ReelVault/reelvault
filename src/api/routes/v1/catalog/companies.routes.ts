@@ -1,6 +1,6 @@
 import { CompanyFiltersSchema, CompanySchema, CompanySortingSchema } from "@reelvault/sdk/common";
 import { t } from "elysia";
-import { cached } from "@/api/middleware/response-cache.middleware";
+import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { createCatalogResourceRoutes } from "@/api/routes/v1/shared/create-catalog-resource.routes";
 import { ClampedNumeric, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { metadataWithContentRatingSchema } from "@/api/schemas/metadata-write-fields.schema";

@@ -19,9 +19,9 @@ import {
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { LIBRARY_REFRESH_WINDOW_MS } from "@/api/api.constants";
-import { authMiddleware } from "@/api/middleware/auth.middleware";
-import { routeLimit } from "@/api/middleware/rate-limit.middleware";
-import { cached } from "@/api/middleware/response-cache.middleware";
+import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { cached } from "@/api/middleware/cache/response-cache.middleware";
+import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { BinaryResponseSchema, ClampedNumeric, commonModel, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { MediaFileWithTechnicalStreamsSchema } from "@/api/schemas/media-file-technical.schema";
 import { MediaFileArtifactParams, MediaFileIdParams } from "@/api/schemas/route-params.schema";

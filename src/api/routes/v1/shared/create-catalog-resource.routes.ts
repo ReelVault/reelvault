@@ -7,9 +7,9 @@ import {
 } from "@reelvault/sdk/common";
 import type { Static, TObject, TSchema, TString } from "@sinclair/typebox";
 import { Elysia } from "elysia";
-import { authMiddleware } from "@/api/middleware/auth.middleware";
-import { routeLimit } from "@/api/middleware/rate-limit.middleware";
-import { cached } from "@/api/middleware/response-cache.middleware";
+import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { cached } from "@/api/middleware/cache/response-cache.middleware";
+import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, type FieldsSchema, listQuerySchema, type PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { type ResourceActionContext, toResourceActionContext } from "@/services/auth/resource-actions.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";

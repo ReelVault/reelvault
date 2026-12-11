@@ -11,9 +11,9 @@ import {
 } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { ACCOUNT_SECURITY_WINDOW_MS } from "@/api/api.constants";
-import { authMiddleware } from "@/api/middleware/auth.middleware";
-import { assertAuthRequestOrigin } from "@/api/middleware/auth-origin.guard";
-import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
+import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { assertAuthRequestOrigin } from "@/api/middleware/auth/auth-origin.guard";
+import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import {
 	PluginAuthBeginBodySchema,

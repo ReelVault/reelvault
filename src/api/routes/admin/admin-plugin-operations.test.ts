@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { Elysia } from "elysia";
-import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
+import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
+import { adminRoutes } from "@/api/routes/admin/admin.routes";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { PluginOperationStats } from "@/system/extensions/plugin.operation-reliability";
@@ -8,7 +9,6 @@ import { pluginOperationBus } from "@/system/extensions/plugin.operations";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
-import { adminRoutes } from "./admin.routes";
 
 const permissionModule = await import("@/services/auth/permission.service");
 

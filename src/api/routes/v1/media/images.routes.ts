@@ -1,9 +1,9 @@
 import type { ImageQuery } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { IMAGE_OPTIMIZATION_WINDOW_MS } from "@/api/api.constants";
-import { authMiddleware } from "@/api/middleware/auth.middleware";
-import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
-import { type CacheOptions, cacheControlFor, cached } from "@/api/middleware/response-cache.middleware";
+import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { type CacheOptions, cacheControlFor, cached } from "@/api/middleware/cache/response-cache.middleware";
+import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { BinaryNotModifiedSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { ImageIdParams } from "@/api/schemas/route-params.schema";
 import { binaryFileResponse } from "@/api/utils/binary-response.utils";

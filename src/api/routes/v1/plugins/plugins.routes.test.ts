@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { createWebhookVerifier, type WebhookVerificationResult } from "@reelvault/sdk/plugin";
 import { Elysia } from "elysia";
-import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
-import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
+import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
+import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
 import { sessionResolver } from "@/services/auth/session-resolver.service";
 import {
 	type PluginRouteDispatchInput,

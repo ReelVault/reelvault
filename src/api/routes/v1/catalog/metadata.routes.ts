@@ -22,9 +22,9 @@ import {
 	UpNextResponseSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
-import { authMiddleware } from "@/api/middleware/auth.middleware";
-import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
-import { cached } from "@/api/middleware/response-cache.middleware";
+import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { cached } from "@/api/middleware/cache/response-cache.middleware";
+import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import {
 	ClampedNumeric,
 	commonModel,

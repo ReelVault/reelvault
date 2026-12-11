@@ -1,7 +1,7 @@
 import { dirname, join, relative as relativePath, resolve, sep } from "node:path";
 import { file } from "bun";
 import Elysia, { t } from "elysia";
-import { authMiddleware } from "@/api/middleware/auth.middleware";
+import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { binaryFileResponse } from "@/api/utils/binary-response.utils";
 import { headersFromRecord } from "@/api/utils/http-response.utils";
 import { serverConfig } from "@/config/server/server.config";

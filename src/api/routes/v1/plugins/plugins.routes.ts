@@ -1,8 +1,8 @@
 import { type ApiKeyScope, PluginRuntimeStatusSchema } from "@reelvault/sdk/common";
 import type { PluginHttpStream } from "@reelvault/sdk/plugin";
 import Elysia, { type HTTPHeaders, type StatusMap, t } from "elysia";
-import { authMiddleware } from "@/api/middleware/auth.middleware";
-import { rateLimitMiddleware } from "@/api/middleware/rate-limit.middleware";
+import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { rateLimitMiddleware } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel } from "@/api/schemas/common.schema";
 import { PluginIdParams } from "@/api/schemas/route-params.schema";
 import { serverConfig } from "@/config/server/server.config";

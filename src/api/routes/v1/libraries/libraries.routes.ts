@@ -15,9 +15,9 @@ import {
 	UpdateLibrarySchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
-import { authMiddleware } from "@/api/middleware/auth.middleware";
-import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
-import { cacheControlFor, cached } from "@/api/middleware/response-cache.middleware";
+import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { cacheControlFor, cached } from "@/api/middleware/cache/response-cache.middleware";
+import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { BinaryNotModifiedSchema, commonModel, FieldsSchema, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { LibraryScanProgressWithCountersResponseSchema } from "@/api/schemas/library-scan.schema";
 import { LibraryIdParams, LibraryPathParams } from "@/api/schemas/route-params.schema";

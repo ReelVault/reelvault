@@ -1,5 +1,5 @@
 import { Elysia } from "elysia";
-import { rateLimitMiddleware } from "@/api/middleware/rate-limit.middleware";
+import { rateLimitMiddleware } from "@/api/middleware/http/rate-limit.middleware";
 import { BinaryResponseSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { idParams } from "@/api/schemas/route-params.schema";
 import { serveSessionPlaylist, serveSessionSegment } from "@/api/utils/session-stream.utils";

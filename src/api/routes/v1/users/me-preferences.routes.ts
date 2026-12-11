@@ -1,7 +1,7 @@
 import { MediaSubtitleDelayResponseSchema, SeriesSubtitleDelayResponseSchema, SubtitleDelayBodySchema } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
-import { authMiddleware } from "@/api/middleware/auth.middleware";
-import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
+import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import {
 	NextUpMaxAgeBodySchema,

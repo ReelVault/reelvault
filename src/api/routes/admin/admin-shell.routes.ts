@@ -1,6 +1,6 @@
 import { Elysia } from "elysia";
-import { authMiddleware } from "@/api/middleware/auth.middleware";
-import { rateLimitMiddleware } from "@/api/middleware/rate-limit.middleware";
+import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { rateLimitMiddleware } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel } from "@/api/schemas/common.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
 

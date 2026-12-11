@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Elysia } from "elysia";
-import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
-import { clearRateLimitBuckets, rateLimitMiddleware } from "@/api/middleware/rate-limit.middleware";
-import { responseCacheMiddleware } from "@/api/middleware/response-cache.middleware";
+import { responseCacheMiddleware } from "@/api/middleware/cache/response-cache.middleware";
+import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
+import { clearRateLimitBuckets, rateLimitMiddleware } from "@/api/middleware/http/rate-limit.middleware";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";

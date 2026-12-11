@@ -1,8 +1,8 @@
 import { TwoFactorBackupCodesStatusSchema, TwoFactorDisableResponseSchema, TwoFactorSignInResponseSchema } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { TWO_FACTOR_MANAGEMENT_WINDOW_MS, TWO_FACTOR_VERIFY_WINDOW_MS } from "@/api/api.constants";
-import { assertAuthRequestOrigin } from "@/api/middleware/auth-origin.guard";
-import { rateLimitMiddleware, routeLimit } from "@/api/middleware/rate-limit.middleware";
+import { assertAuthRequestOrigin } from "@/api/middleware/auth/auth-origin.guard";
+import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
 import { twoFactorService } from "@/services/auth/two-factor.service";
 
