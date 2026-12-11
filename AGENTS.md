@@ -319,6 +319,8 @@ Shutdown order (the `shutdownSteps` list in `src/index.ts`): systemd-watchdog, s
 
 Before you add or move a file, check this section. If no folder fits, ask the user instead of creating one. Moves and renames are refactors and get no CHANGELOG entry.
 
+A new long-running component (timer, socket, child process, watcher, bounded cache) follows the ownership rules in `docs/lifecycle.md` and gets a row in its shutdown table; the explicit list in `src/index.ts` stays the source of truth.
+
 ## Schema and migrations
 
 - The schema, relations and migrations live in `src/integrations/drizzle-orm/` (`migrations/`).

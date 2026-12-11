@@ -57,7 +57,7 @@ Runtime provider registration in `registerRuntimeProviders()` includes streaming
 
 Compression is a global `mapResponse` hook that serializes a JSON body once to measure it; Elysia serializes the same body again for the wire. The duplicate stays because `MapResponse` only accepts `Response | void`, and returning a `Response` makes Elysia re-wrap it. The rejected alternatives and their measurements are recorded under A9 in `TODO.md`.
 
-Shutdown order is the `shutdownSteps` list in `src/index.ts`, with per-step budgets and a global last-resort timer: systemd-watchdog → streaming → playback-progress → realtime → http → library-watchers → resource-allocator → system-resources → server-rescue → workers → sidecar-artwork → download-sweeps → ffmpeg → plugins → database. Streaming closes before realtime so session-ended frames still reach a live realtime service, and playback-progress flushes coalesced heartbeat positions after streaming; plugins unload while the database is still open; the database closes last. Writes invalidate caches only after commit; timers are `.unref()` and cleared at shutdown.
+Shutdown order is the `shutdownSteps` list in `src/index.ts`, with per-step budgets and a global last-resort timer; `docs/lifecycle.md` records every step and why it sits there. Streaming closes before realtime so session-ended frames still reach a live realtime service, playback-progress flushes coalesced heartbeat positions after streaming, plugins unload while the database is still open, and the database closes last. Writes invalidate caches only after commit; timers are `.unref()` and cleared at shutdown.
 
 ## Plugin runtime
 
@@ -96,6 +96,7 @@ If no folder fits, ask the user instead of creating one. Naming: `<subject>.<rol
 ## Related documents
 
 - `../AGENTS.md` — rules enforced by tools, tests, lifecycle, naming, migrations.
+- `lifecycle.md` — boot phases, shutdown steps, ownership rules for long-running components, and the add/evolve/remove checklist.
 - `query-contract.md` — the 1.4.0 query/list contract (target).
 - `agent-workflow.md` — worktrees, ownership, gates, SDK sync and merge order for parallel agents.
 - `security.md` — controls present in this tree and the remaining 1.4.0 gaps.

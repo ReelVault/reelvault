@@ -1,0 +1,88 @@
+# Lifecycle: the server and the code that runs in it
+
+This is the invariant checklist behind `src/index.ts`. It has two halves: what a long-running component must do while the process lives (**runtime**), and what a feature must do while the codebase lives (**development**).
+
+The ordered shutdown list in `src/index.ts` is deliberate and stays explicit (D-001 in `docs/architecture.md`). This document does not replace it: it records why each step is there, and what a new step must bring.
+
+## Runtime lifecycle
+
+### Boot phases
+
+`src/index.ts` runs these in order; each one needs the state the previous one set up.
+
+| #   | Phase           | What it establishes                                                                                                            | Where                      |
+| --- | --------------- | ------------------------------------------------------------------------------------------------------------------------------ | -------------------------- |
+| 1   | Storage         | Database directory, pending migrations, pre-migration backup                                                                   | `prepareDatabaseStorage`   |
+| 2   | Settings        | System settings cache, log level, profile policy defaults                                                                      | `loadRuntimeSettings`      |
+| 3   | Runtime storage | Data directories, stale update scratch                                                                                         | `prepareRuntimeStorage`    |
+| 4   | Database state  | Restore marker, derived columns, media/metadata stats, Better Auth listeners, update history                                   | `prepareDatabaseState`     |
+| 5   | Dependencies    | FFmpeg/FFprobe capabilities, first-run status, cookie/origin/contract warnings                                                 | `checkDependencies`        |
+| 6   | Providers       | Streaming lifecycle, allocator/stream/worker providers, rescue callbacks, catalog invalidation, realtime authorizer            | `registerRuntimeProviders` |
+| 7   | Services        | Plugins, resource allocator, rescue monitor, event-loop blocker, trickplay upgrade, workers, downloads, watchers, update check | `startServices`            |
+| 8   | HTTP            | `createHttpApp()`, `app.listen`, systemd watchdog, LAN discovery                                                               | after `setupServer`        |
+
+A phase that fails before HTTP stops the process with a logged error and a bounded log flush. A phase after `app.listen` must either be awaited (and able to fail loudly) or be a detached, self-logging task.
+
+### Shutdown order
+
+Steps run in array order. Each step has its own budget; the global timer is the sum plus headroom, so one slow step cannot skip FFmpeg, plugins or the database close.
+
+| #   | Step                      | Stops                                | Why here                                                                                                                        |
+| --- | ------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `systemd-watchdog`        | READY/heartbeat                      | The watchdog window must stop before the slower steps, or a normal restart looks hung.                                          |
+| 2   | `streaming`               | Transcode and playback sessions      | Ends sessions while realtime is still live to emit session-ended frames and plugin events.                                      |
+| 3   | `playback-progress`       | Coalesced heartbeat positions        | The last positions exist only in memory; flush after streaming (its end events flush their own) and before the database closes. |
+| 4   | `notification-deliveries` | Digest and quiet-hours deliveries    | Deliver while realtime, plugins and the database are still open instead of losing them.                                         |
+| 5   | `realtime`                | WebSocket connections                | `app.stop()` waits for open sockets; a connected events socket never closes on its own, so tell clients first.                  |
+| 6   | `discovery`               | LAN discovery                        | A phone must not be sent to a server that has stopped accepting connections.                                                    |
+| 7   | `http`                    | Bun server / open sockets            | Forceful fallback closes remaining sockets on timeout.                                                                          |
+| 8   | `library-watchers`        | `fs.watch` and reconciliation        | No scans start after the workers stop.                                                                                          |
+| 9   | `resource-allocator`      | Capacity timers and state            | Nothing allocates after the workers drain.                                                                                      |
+| 10  | `system-resources`        | Host resource probe                  | Its data is no longer needed.                                                                                                   |
+| 11  | `event-loop-blocker`      | Event-loop lag detector              | Last diagnostic to stop; it observes the steps above.                                                                           |
+| 12  | `server-rescue`           | Rescue watchdog                      | Must not requeue work while workers are stopping.                                                                               |
+| 13  | `workers`                 | Scheduler, pools, running jobs       | Queued writes finish before the database closes.                                                                                |
+| 14  | `sidecar-artwork`         | Batched artwork writes               | Ingest completions queue this in a short batch; flush after workers.                                                            |
+| 15  | `download-sweeps`         | Retention sweeps                     | They query the database, so they stop before it closes.                                                                         |
+| 16  | `ffmpeg`                  | Every tracked FFmpeg/FFprobe process | Last process kill before plugin teardown.                                                                                       |
+| 17  | `plugins`                 | `onDisable`/`onUnload`/`dispose`     | Plugins get their teardown while the database is still open.                                                                    |
+| 18  | `database`                | SQLite connection                    | Nothing writes after it.                                                                                                        |
+
+### Ownership rules for a long-running component
+
+Every timer, socket, child process, watcher and bounded cache answers these before it merges:
+
+1. **Owner** — which module creates it and which module stops it.
+2. **Start** — called from the composition root, a service, or a worker; never from module scope on import.
+3. **Stop** — a `shutdown()`/`stop()`/`close()` that is idempotent, and a shutdown step or a parent that owns it.
+4. **Timer** — `.unref()` where the timer must not hold the process open, and cleared on stop.
+5. **Await** — a write that a response or the next request depends on is awaited; only self-logging best-effort work is detached.
+6. **Cache** — bounded (TTL or LRU with named constants), invalidated after the writing transaction commits.
+7. **Abort** — request work threads `request.signal` and uses `timeoutSignal` when it also needs a deadline.
+8. **Process** — FFmpeg/FFprobe always through `runTracked`.
+
+A new step in `shutdownSteps` also gets a row in the table above. The array is the source of truth; this table is the review record.
+
+## Development lifecycle
+
+### Adding a feature
+
+1. Pick the domain: it must already exist in `services/`, `repositories/` and `integrations/drizzle-orm/schemas/`. If none fits, ask before creating one (ADR 0011 for a repository domain).
+2. Schema and migration first: `bun run db:generate --name "<version>_release"`, one unreleased migration folder.
+3. Repository in `repositories/<domain>/`; readers for cross-entity reads; tests next to the subject.
+4. Service in `services/<domain>/`; plain functions per concern plus a facade; no global mutable state.
+5. Route in `api/routes/v1/` (or `api/routes/admin/`), TypeBox schemas, service only.
+6. Worker definition if it runs in the background, with the enqueue helper exported and `enqueueWithOperation`.
+7. Extension points only through `system/extensions/`; plugin capabilities only through `plugins/capabilities/`.
+8. Long-running pieces: apply the ownership rules above and add the shutdown step.
+9. `bun run format`, `bun run lint`, `bun run test`; update `CHANGELOG.md` for a behavior change.
+
+### Evolving a feature
+
+- The public surface of a domain is its `*.repository.ts`/`*.reader.ts` (and the service facade). Rename and move internals freely; change the surface with a codemod and a test run.
+- A new consumer of another domain's internal file is a signal: either the file is public (move it to the domain root) or the shared part moves to `repositories/shared/` (two or more domains, no domain knowledge).
+- One behavior, one test file, in the folder that owns the code.
+
+### Removing a feature
+
+Delete every layer in the same change: route and its schema, service, repository domain (if unused), worker definition, plugin capability, tests, SDK surface, docs and the TODO entry. `knip` reports what is left; the guard reports an empty repository domain.
