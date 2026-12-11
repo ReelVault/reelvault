@@ -1,6 +1,6 @@
 import type { PlaybackDiagnostics, TranscodeProgressResponse } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
-import type { AudioFilterReason } from "@/integrations/ffmpeg/ffmpeg.transcode-args";
+import type { AudioFilterReason } from "@/integrations/ffmpeg/args/ffmpeg.transcode-args";
 import { calculateBufferProgress } from "@/modules/streaming/buffer/hls-buffer.utils";
 import { defaultFindForStreamingDuration, defaultRequireSession } from "@/modules/streaming/contracts.utils";
 import type { HdrStatus } from "@/modules/streaming/decisions/playback-decision.resolver";

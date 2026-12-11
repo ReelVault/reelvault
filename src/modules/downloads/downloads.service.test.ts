@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { FFmpegBuilder } from "@/integrations/ffmpeg/ffmpeg.builder";
+import { FFmpegBuilder } from "@/integrations/ffmpeg/args/ffmpeg.builder";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";

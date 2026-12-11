@@ -19,7 +19,7 @@ const config = {
 
 // The accelerator is a probe of the host, so the test replaces it: the log must
 // report the accelerator that encodes, not the one the machine happens to have.
-mockModuleWithRealExports("@/integrations/ffmpeg/ffmpeg.capabilities", {
+mockModuleWithRealExports("@/integrations/ffmpeg/capabilities/ffmpeg.capabilities", {
 	getEffectiveHwaccel: () => ({ type: "nvenc", device: null, h264Encoder: "h264_nvenc", hevcEncoder: "hevc_nvenc" }),
 });
 

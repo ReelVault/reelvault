@@ -9,8 +9,8 @@ import type {
 } from "@reelvault/sdk/common";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
+import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import type { DetectedHwaccel } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
-import { getEffectiveHwaccel } from "@/integrations/ffmpeg/ffmpeg.capabilities";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { ENDED_SESSION_HISTORY_LIMIT, type EndedLiveSession, endedSessionHistory } from "@/modules/streaming/runtime/ended-session.history";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";

@@ -6,7 +6,7 @@ import {
 	SmartPlayResponseSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
-import { metadataWithRelationAndContentRatingSchema } from "./metadata-write-fields.schema";
+import { metadataWithRelationAndContentRatingSchema } from "@/api/schemas/catalog/metadata-write-fields.schema";
 
 /** The three policies a profile can pick for a series' specials. */
 export const SpecialsPolicySchema = t.Union([t.Literal("separate"), t.Literal("seasonZero"), t.Literal("hidden")]);

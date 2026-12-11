@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { PlaybackDecision, SessionLifecycleState, StreamingSession, TranscodeConfig } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
-import { getEffectiveHwaccel, getToneMappingMethod } from "@/integrations/ffmpeg/ffmpeg.capabilities";
+import { getEffectiveHwaccel, getToneMappingMethod } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import { getBufferedSeekStart } from "@/modules/streaming/buffer/hls-buffer.utils";
 import { PlaylistWaiter } from "@/modules/streaming/buffer/playlist.waiter";
 import { ProcessManager } from "@/modules/streaming/ffmpeg/process.manager";

@@ -1,10 +1,10 @@
 import type { PlaybackDecision, TranscodeConfig } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
+import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
+import { type DetectedHwaccel, hardwareDecodeArgs } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
+import type { ToneMapConfig } from "@/integrations/ffmpeg/capabilities/tone-mapping.resolver";
 import { clamp } from "@/utils/math/math.utils";
-import { type DetectedHwaccel, hardwareDecodeArgs } from "./capabilities/hwaccel.utils";
-import type { ToneMapConfig } from "./capabilities/tone-mapping.resolver";
-import { getEffectiveHwaccel } from "./ffmpeg.capabilities";
 
 export const AUDIO_FILTER_REASON_VALUES = ["none", "center_weighted_downmix", "loudnorm", "center_weighted_downmix+loudnorm"] as const;
 export type AudioFilterReason = (typeof AUDIO_FILTER_REASON_VALUES)[number];

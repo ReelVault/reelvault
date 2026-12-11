@@ -1,6 +1,6 @@
 import { ContinueWatchingSortingSchema } from "@reelvault/sdk/common";
 import { t } from "elysia";
-import { ClampedNumeric } from "./common.schema";
+import { ClampedNumeric } from "@/api/schemas/common/common.schema";
 
 /**
  * `GET /me/continue-watching`: the SDK sort contract, the existing clamped page

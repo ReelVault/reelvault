@@ -1,7 +1,6 @@
 import { afterAll, describe, expect, it } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
-import { parseEncoderNames } from "./capabilities/probe.utils";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import {
 	capabilityFingerprint,
 	type FfmpegCapabilities,
@@ -9,6 +8,7 @@ import {
 	getFfmpegCapabilities,
 	initializeFfmpegCapabilities,
 } from "./ffmpeg.capabilities";
+import { parseEncoderNames } from "./probe.utils";
 
 // Shaped after ffmpeg 7.1 output: nvenc/vaapi/amf carry the `D` flag
 // (direct rendering) while qsv does not — the old letter-based regex silently

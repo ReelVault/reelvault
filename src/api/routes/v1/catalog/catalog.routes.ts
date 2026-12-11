@@ -3,7 +3,7 @@ import { Elysia } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { getCatalogFilterOptions } from "@/services/catalog/catalog-filter-options.service";
 
 export const catalogRoutes = new Elysia({ prefix: "/catalog", tags: ["Catalog"] })

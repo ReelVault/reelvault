@@ -7,7 +7,7 @@ import {
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { providerService } from "@/plugins/capabilities/provider.service";
 
 export const providersRoutes = new Elysia({

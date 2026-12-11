@@ -9,8 +9,8 @@ import {
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { JobIdParams } from "@/api/schemas/route-params.schema";
+import { ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { JobIdParams } from "@/api/schemas/common/route-params.schema";
 import { downloadsService } from "@/modules/downloads/downloads.service";
 import { getPermissions } from "@/services/auth/permissions/permission.service";
 

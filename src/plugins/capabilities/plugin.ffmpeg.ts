@@ -11,14 +11,14 @@ import { serverConfig } from "@/config/server/server.config";
 import { FFMPEG_TIMEOUT_MS } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import { hardwareDecodeArgs } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
-import { getEffectiveHwaccel } from "@/integrations/ffmpeg/ffmpeg.capabilities";
+import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import {
 	buildFrameExtractionCommand,
 	buildSingleFrameExtractionCommand,
 	buildSpriteTileCommand,
-} from "@/integrations/ffmpeg/ffmpeg.frame-extract";
-import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
+} from "@/integrations/ffmpeg/output/ffmpeg.frame-extract";
 import { pluginMediaData } from "@/services/plugins/plugin-data.service";
 import { createSemaphore, mapConcurrent } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";

@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { initializeFfmpegCapabilities } from "@/integrations/ffmpeg/ffmpeg.capabilities";
+import { initializeFfmpegCapabilities } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { adminFfmpegCapabilitiesService, refreshFfmpegCapabilities } from "./admin-ffmpeg-capabilities.service";
 

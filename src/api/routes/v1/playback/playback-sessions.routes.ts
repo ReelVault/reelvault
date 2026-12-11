@@ -15,17 +15,17 @@ import { Elysia, t } from "elysia";
 import { API_ROUTER_PREFIX } from "@/api/api.constants";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { BinaryResponseSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { PlaybackViewWithTechnicalStreamsSchema } from "@/api/schemas/media-file-technical.schema";
-import { PlaybackDiagnosticsWithColorRangeSchema } from "@/api/schemas/playback-diagnostics.schema";
+import { BinaryResponseSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { MediaFileIdParams, SessionIdParams, SessionSegmentParams } from "@/api/schemas/common/route-params.schema";
+import { PlaybackViewWithTechnicalStreamsSchema } from "@/api/schemas/media/media-file-technical.schema";
+import { PlaybackDiagnosticsWithColorRangeSchema } from "@/api/schemas/playback/playback-diagnostics.schema";
 import {
 	CreatePlaybackSessionWithHdrSchema,
 	SessionHdrStatusSchema,
 	SwitchPlaybackSessionBodySchema,
 	SwitchPlaybackSessionHeadersSchema,
 	SwitchPlaybackSessionResponseSchema,
-} from "@/api/schemas/playback-session.schema";
-import { MediaFileIdParams, SessionIdParams, SessionSegmentParams } from "@/api/schemas/route-params.schema";
+} from "@/api/schemas/playback/playback-session.schema";
 import { assertRouteMediaAccess, assertRouteSessionAccess, requireProfileId } from "@/api/utils/access-context.utils";
 import { withEtagResponse } from "@/api/utils/etag.utils";
 import { serveSessionPlaylist, serveSessionSegment } from "@/api/utils/session-stream.utils";

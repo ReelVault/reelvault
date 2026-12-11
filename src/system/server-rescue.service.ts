@@ -1,7 +1,7 @@
 import { serverConfig } from "@/config/server/server.config";
 import { timeoutMultiplierForFactor } from "@/config/system-resources.service";
 import { PROTECTED_WORKER_IDS } from "@/config/worker-ids.utils";
-import { ffmpegProcessTracker } from "@/integrations/ffmpeg/ffmpeg.process-tracker";
+import { ffmpegProcessTracker } from "@/integrations/ffmpeg/process/ffmpeg.process-tracker";
 import { detachCatching } from "@/utils/async/promise.utils";
 import { RecurringTimer } from "@/utils/async/recurring-timer.utils";
 import { createLogger } from "@/utils/logging/logger.utils";

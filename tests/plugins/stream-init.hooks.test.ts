@@ -11,7 +11,7 @@ import { mockModuleWithRealExports, restoreModuleMocks } from "../helpers/module
 import { useTestDatabase } from "../helpers/test-database.helper";
 
 // The software-encoder decision depends on the detected hardware encoder; pin it so the test runs the same on any host.
-mockModuleWithRealExports("@/integrations/ffmpeg/ffmpeg.capabilities", {
+mockModuleWithRealExports("@/integrations/ffmpeg/capabilities/ffmpeg.capabilities", {
 	getEffectiveHwaccel: () => SOFTWARE_HWACCEL,
 });
 

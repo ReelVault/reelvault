@@ -2,9 +2,9 @@ import { CompanyFiltersSchema, CompanySchema, CompanySortingSchema } from "@reel
 import { t } from "elysia";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { createCatalogResourceRoutes } from "@/api/routes/v1/shared/create-catalog-resource.routes";
-import { ClampedNumeric, ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { metadataWithContentRatingSchema } from "@/api/schemas/metadata-write-fields.schema";
-import { CompanyIdParams } from "@/api/schemas/route-params.schema";
+import { metadataWithContentRatingSchema } from "@/api/schemas/catalog/metadata-write-fields.schema";
+import { ClampedNumeric, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { CompanyIdParams } from "@/api/schemas/common/route-params.schema";
 import { companiesService } from "@/services/catalog/companies.service";
 
 export const companiesRoutes = createCatalogResourceRoutes({

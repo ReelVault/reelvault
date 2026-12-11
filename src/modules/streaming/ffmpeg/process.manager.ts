@@ -1,10 +1,10 @@
 import type { PlaybackDecision, StreamingSession, TranscodeConfig } from "@reelvault/sdk/common";
 import { FS_STAT_TIMEOUT_MS } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { getEffectiveHwaccel } from "@/integrations/ffmpeg/ffmpeg.capabilities";
-import { segmentStartNumber } from "@/integrations/ffmpeg/ffmpeg.hls-muxer";
-import { killFfmpegProcessGracefully, waitForExitWithTimeout } from "@/integrations/ffmpeg/ffmpeg.process";
-import { ffmpegProcessTracker } from "@/integrations/ffmpeg/ffmpeg.process-tracker";
+import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
+import { segmentStartNumber } from "@/integrations/ffmpeg/output/ffmpeg.hls-muxer";
+import { killFfmpegProcessGracefully, waitForExitWithTimeout } from "@/integrations/ffmpeg/process/ffmpeg.process";
+import { ffmpegProcessTracker } from "@/integrations/ffmpeg/process/ffmpeg.process-tracker";
 import type { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import type { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";
 import { withTimeout } from "@/utils/async/promise.utils";

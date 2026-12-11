@@ -1,5 +1,5 @@
 import type { PlaybackDecision, TranscodeConfig } from "@reelvault/sdk/common";
-import { buildDecisionStreamMapArgs, buildHlsMuxerArgs, buildMetadataStripArgs } from "./ffmpeg.hls-muxer";
+import { buildDecisionStreamMapArgs, buildHlsMuxerArgs, buildMetadataStripArgs } from "@/integrations/ffmpeg/output/ffmpeg.hls-muxer";
 
 const HEVC_CODECS = new Set(["hevc", "h265"]);
 

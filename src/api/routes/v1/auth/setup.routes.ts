@@ -3,7 +3,7 @@ import { Elysia } from "elysia";
 import { ACCOUNT_SECURITY_WINDOW_MS } from "@/api/api.constants";
 import { assertAuthRequestOrigin } from "@/api/middleware/auth/auth-origin.guard";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel } from "@/api/schemas/common.schema";
+import { commonModel } from "@/api/schemas/common/common.schema";
 import { firstRunSetupService } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";
 
 export const setupRoutes = new Elysia({

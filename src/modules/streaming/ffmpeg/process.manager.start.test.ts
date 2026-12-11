@@ -25,7 +25,7 @@ const fakeStrategy = {
 const fakeRegistry = { "direct-stream": fakeStrategy, transcode: fakeStrategy };
 
 mockModuleWithRealExports("@/modules/streaming/ffmpeg/strategies/strategy.factory", { createStrategyRegistry: () => fakeRegistry });
-mockModuleWithRealExports("@/integrations/ffmpeg/ffmpeg.process", {
+mockModuleWithRealExports("@/integrations/ffmpeg/process/ffmpeg.process", {
 	killFfmpegProcessGracefully: (process: Subprocess) => {
 		processCalls.killed.push(process);
 
@@ -37,7 +37,7 @@ mockModuleWithRealExports("@/integrations/ffmpeg/ffmpeg.process", {
 		return Promise.resolve();
 	},
 });
-mockModuleWithRealExports("@/integrations/ffmpeg/ffmpeg.capabilities", { getEffectiveHwaccel: () => ({ type: "nvenc" }) });
+mockModuleWithRealExports("@/integrations/ffmpeg/capabilities/ffmpeg.capabilities", { getEffectiveHwaccel: () => ({ type: "nvenc" }) });
 
 const tempDirOps = { checked: 0, deleted: 0 };
 mockModuleWithRealExports("@/utils/filesystem/directory.utils", {

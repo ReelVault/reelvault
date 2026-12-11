@@ -4,7 +4,7 @@ import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TranscodeConfig } from "@reelvault/sdk/common";
-import { segmentStartNumber } from "@/integrations/ffmpeg/ffmpeg.hls-muxer";
+import { segmentStartNumber } from "@/integrations/ffmpeg/output/ffmpeg.hls-muxer";
 import { parseSegmentName } from "@/modules/streaming/utils/segment-name.utils";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";

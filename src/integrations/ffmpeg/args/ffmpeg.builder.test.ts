@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Subprocess, sleep } from "bun";
 import { removeTree } from "@/utils/filesystem/directory.utils";
-import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 
 type ExitCallback = (
 	process: Subprocess,
@@ -34,7 +34,7 @@ function createFakeProcess(): Subprocess {
 	} as unknown as Subprocess;
 }
 
-mockModuleWithRealExports("@/integrations/ffmpeg/ffmpeg.spawn.utils", {
+mockModuleWithRealExports("@/integrations/ffmpeg/process/ffmpeg.spawn.utils", {
 	runTracked: (options: { cmd: string[]; onExit?: ExitCallback }) => {
 		capturedCommand = options.cmd;
 		capturedExit = options.onExit;

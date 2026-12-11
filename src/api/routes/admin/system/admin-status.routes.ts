@@ -2,8 +2,8 @@ import { AdminAnalyticsSchema, AdminProcessesResponseSchema, RemoteAccessDiagnos
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { AdminPreMajorChecklistSchema } from "@/api/schemas/admin-pre-major.schema";
-import { BinaryResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { AdminPreMajorChecklistSchema } from "@/api/schemas/admin/admin-pre-major.schema";
+import { BinaryResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { remoteAccessService } from "@/services/admin/access/remote-access.service";
 import { adminProcessesService } from "@/services/admin/admin-diagnostics/admin-processes.service";

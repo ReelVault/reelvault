@@ -1,7 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
+import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import { hardwareDecodeArgs } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
-import { getEffectiveHwaccel } from "@/integrations/ffmpeg/ffmpeg.capabilities";
 import { activeLibraryRootPaths } from "@/services/libraries/libraries.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { isSubpath, resolveConfinedRealPath } from "@/utils/filesystem/path.utils";

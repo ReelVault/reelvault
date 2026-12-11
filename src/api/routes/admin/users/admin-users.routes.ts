@@ -19,8 +19,8 @@ import {
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { UserIdParams, UserProfileIdParams, UserSessionParams } from "@/api/schemas/route-params.schema";
+import { PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { UserIdParams, UserProfileIdParams, UserSessionParams } from "@/api/schemas/common/route-params.schema";
 import { revokeSessionsForAdministration } from "@/services/admin/users/admin-user-sessions.service";
 import { adminUsersService } from "@/services/admin/users/admin-users.service";
 import { previewSeriesProgressTransfer, transferSeriesProgress } from "@/services/admin/users/progress-transfer.service";

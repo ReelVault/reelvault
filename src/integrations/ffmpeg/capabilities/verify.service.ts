@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { FFMPEG_QUIET_ARGS } from "@/integrations/ffmpeg/ffmpeg.args";
+import { FFMPEG_QUIET_ARGS } from "@/integrations/ffmpeg/args/ffmpeg.args";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
 import { withTempPath } from "@/utils/filesystem/file.utils";

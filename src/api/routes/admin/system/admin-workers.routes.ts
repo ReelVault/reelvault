@@ -22,9 +22,9 @@ import {
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { AdminWorkerOperationSchema } from "@/api/schemas/library-scan.schema";
-import { JobIdParams, OperationIdParams, WorkerIdParams } from "@/api/schemas/route-params.schema";
+import { PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { JobIdParams, OperationIdParams, WorkerIdParams } from "@/api/schemas/common/route-params.schema";
+import { AdminWorkerOperationSchema } from "@/api/schemas/libraries/library-scan.schema";
 import { adminWorkerOperationsService } from "@/services/admin/admin-worker-operations/admin-worker-operations.service";
 
 /**

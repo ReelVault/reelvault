@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $, sleep, spawn } from "bun";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { ffmpegProcessTracker } from "@/integrations/ffmpeg/ffmpeg.process-tracker";
+import { ffmpegProcessTracker } from "@/integrations/ffmpeg/process/ffmpeg.process-tracker";
 import { playlistFileCache } from "@/modules/streaming/playlist/playlist.cache";
 import { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";

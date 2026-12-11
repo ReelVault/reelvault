@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { PlaybackDecision, TranscodeConfig } from "@reelvault/sdk/common";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import type { DetectedHwaccel } from "./capabilities/hwaccel.utils";
-import type { ToneMapConfig } from "./capabilities/tone-mapping.resolver";
+import type { DetectedHwaccel } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
+import type { ToneMapConfig } from "@/integrations/ffmpeg/capabilities/tone-mapping.resolver";
 import { buildHwaccelInputArgs, buildToneMapFilterChain, buildTranscodeAudioArgs, buildTranscodeVideoArgs } from "./ffmpeg.transcode-args";
 
 const RENDER_NODE = "/dev/dri/renderD128";

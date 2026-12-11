@@ -4,9 +4,9 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Writable } from "node:stream";
-import { FfmpegOperationLog } from "@/integrations/ffmpeg/ffmpeg.operation-log";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { readFile } from "@/utils/filesystem/file.utils";
+import { FfmpegOperationLog } from "./ffmpeg.operation-log";
 
 const temporaryDirectories: string[] = [];
 

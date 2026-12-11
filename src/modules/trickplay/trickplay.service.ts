@@ -6,13 +6,13 @@ import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import {
 	buildBatchedFrameExtractionCommand,
 	buildPlaceholderFrameCommand,
 	buildSingleFrameExtractionCommand,
 	buildSpriteTileCommand,
-} from "@/integrations/ffmpeg/ffmpeg.frame-extract";
-import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
+} from "@/integrations/ffmpeg/output/ffmpeg.frame-extract";
 import { isStorageBudgetError, resolveCoreArtifactsBudgetBytes } from "@/modules/artifacts/artifacts-budget.utils";
 import { isCoreTrickplayArtifact, TRICKPLAY_ARTIFACT_KIND } from "@/modules/trickplay/trickplay-artifacts.utils";
 import { StorageBudgetTracker } from "@/modules/trickplay/trickplay-budget.tracker";

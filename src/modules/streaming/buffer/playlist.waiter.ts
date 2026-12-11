@@ -1,7 +1,7 @@
 import type { StreamingSession } from "@reelvault/sdk/common";
 import type { Subprocess } from "bun";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { ffmpegProcessTracker } from "@/integrations/ffmpeg/ffmpeg.process-tracker";
+import { ffmpegProcessTracker } from "@/integrations/ffmpeg/process/ffmpeg.process-tracker";
 import { playlistFileCache } from "@/modules/streaming/playlist/playlist.cache";
 import type { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import type { SessionReservationTracker } from "@/modules/streaming/runtime/session-state/session-reservation.tracker";

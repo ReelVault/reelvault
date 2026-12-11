@@ -2,15 +2,15 @@ import { MediaSubtitleDelayResponseSchema, SeriesSubtitleDelayResponseSchema, Su
 import { Elysia } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { MediaFileIdParams, MetadataIdParams } from "@/api/schemas/common/route-params.schema";
 import {
 	NextUpMaxAgeBodySchema,
 	NextUpMaxAgeResultSchema,
 	NextUpRejectionResultSchema,
 	NextUpRewatchResultSchema,
 	NextUpRulesSchema,
-} from "@/api/schemas/next-up-rules.schema";
-import { MediaFileIdParams, MetadataIdParams } from "@/api/schemas/route-params.schema";
+} from "@/api/schemas/playback/next-up-rules.schema";
 import { assertRouteMediaAccess, requireProfileId } from "@/api/utils/access-context.utils";
 import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
 import { nextUpRulesService } from "@/services/playback/queue/next-up-rules.service";

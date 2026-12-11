@@ -1,10 +1,10 @@
 import type { Subprocess } from "bun";
 import { serverConfig } from "@/config/server/server.config";
-import { getEffectiveHwaccel, resolveToneMapConfig } from "@/integrations/ffmpeg/ffmpeg.capabilities";
-import { buildDecisionStreamMapArgs, buildHlsMuxerArgs, buildMetadataStripArgs } from "@/integrations/ffmpeg/ffmpeg.hls-muxer";
-import { ffmpegProcessTracker } from "@/integrations/ffmpeg/ffmpeg.process-tracker";
-import { resolveStreamingThreads } from "@/integrations/ffmpeg/ffmpeg.threads";
-import { buildHwaccelInputArgs, buildTranscodeAudioArgs, buildTranscodeVideoArgs } from "@/integrations/ffmpeg/ffmpeg.transcode-args";
+import { resolveStreamingThreads } from "@/integrations/ffmpeg/args/ffmpeg.threads";
+import { buildHwaccelInputArgs, buildTranscodeAudioArgs, buildTranscodeVideoArgs } from "@/integrations/ffmpeg/args/ffmpeg.transcode-args";
+import { getEffectiveHwaccel, resolveToneMapConfig } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
+import { buildDecisionStreamMapArgs, buildHlsMuxerArgs, buildMetadataStripArgs } from "@/integrations/ffmpeg/output/ffmpeg.hls-muxer";
+import { ffmpegProcessTracker } from "@/integrations/ffmpeg/process/ffmpeg.process-tracker";
 import { usesSoftwareVideoEncode } from "@/modules/streaming/ffmpeg/software-fallback.policy";
 import type { StreamStartInput } from "@/modules/streaming/streaming.types";
 import { BaseStreamingStrategy } from "./base-streaming.strategy";

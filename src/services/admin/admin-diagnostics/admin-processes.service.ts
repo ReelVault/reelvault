@@ -1,5 +1,5 @@
 import type { AdminProcessesResponse } from "@reelvault/sdk/common";
-import { ffmpegProcessTracker } from "@/integrations/ffmpeg/ffmpeg.process-tracker";
+import { ffmpegProcessTracker } from "@/integrations/ffmpeg/process/ffmpeg.process-tracker";
 import { createLogger } from "@/utils/logging/logger.utils";
 
 export const adminProcessesService = {

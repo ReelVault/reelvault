@@ -1,5 +1,5 @@
 import type { ClientCapabilities } from "@reelvault/sdk/common";
-import { resolveToneMapConfig } from "@/integrations/ffmpeg/ffmpeg.capabilities";
+import { resolveToneMapConfig } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import type {
 	AudioStream,
 	MediaFileInfo,

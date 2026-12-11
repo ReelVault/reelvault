@@ -1,6 +1,6 @@
 import type { StreamingSession } from "@reelvault/sdk/common";
 import type { Subprocess } from "bun";
-import type { FFmpegProgress } from "@/integrations/ffmpeg/ffmpeg.builder";
+import type { FFmpegProgress } from "@/integrations/ffmpeg/args/ffmpeg.builder";
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { createLogger } from "@/utils/logging/logger.utils";

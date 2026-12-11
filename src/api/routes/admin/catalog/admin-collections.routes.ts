@@ -7,8 +7,8 @@ import {
 } from "@reelvault/sdk/common";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { CollectionIdParams } from "@/api/schemas/route-params.schema";
+import { ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { CollectionIdParams } from "@/api/schemas/common/route-params.schema";
 import { collectionsService } from "@/services/catalog/collections.service";
 
 export const adminCollectionsRoutes = adminShell()

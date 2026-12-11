@@ -15,7 +15,7 @@ import type { Static } from "@sinclair/typebox";
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { consumeConfirmation, issueConfirmation, verifyConfirmation } from "@/services/admin/database/maintenance-confirmation.service";
 import { publishMaintenanceProgress } from "@/services/admin/database/maintenance-progress.publisher";

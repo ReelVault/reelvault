@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { serverConfig } from "@/config/server/server.config";
-import { spawnAndCollect } from "@/integrations/ffmpeg/ffmpeg.process-runner";
+import { spawnAndCollect } from "@/integrations/ffmpeg/process/ffmpeg.process-runner";
 
 const filterLineRegex = /^\s*[.TSC]+\s+([a-z0-9_]+)\s+/i;
 const versionLineRegex = /^ffmpeg version\s+(.+?)(?:\s+Copyright\b|$)/m;

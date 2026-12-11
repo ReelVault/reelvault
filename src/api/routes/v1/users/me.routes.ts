@@ -38,17 +38,17 @@ import {
 	FieldsSchema,
 	PaginationSchema,
 	ROUTE_ERRORS,
-} from "@/api/schemas/common.schema";
-import { continueWatchingQuerySchema } from "@/api/schemas/continue-watching.schema";
-import { MediaFileIdParams, MetadataIdParams } from "@/api/schemas/route-params.schema";
+} from "@/api/schemas/common/common.schema";
+import { MediaFileIdParams, MetadataIdParams } from "@/api/schemas/common/route-params.schema";
+import { continueWatchingQuerySchema } from "@/api/schemas/playback/continue-watching.schema";
 import {
 	EpisodeOrderBodySchema,
 	SeriesEpisodeOrderResponseSchema,
 	SeriesSpecialsResponseSchema,
 	SmartPlayWithSpecialsResponseSchema,
 	SpecialsPolicySchema,
-} from "@/api/schemas/series-preferences.schema";
-import { hydratedWatchlistPaginatedSchema, watchlistPaginatedSchema, watchlistResponseSchema } from "@/api/schemas/watchlist.schema";
+} from "@/api/schemas/playback/series-preferences.schema";
+import { hydratedWatchlistPaginatedSchema, watchlistPaginatedSchema, watchlistResponseSchema } from "@/api/schemas/users/watchlist.schema";
 import { assertRouteMediaAccess, assertRouteMediaAccessMany, requireProfileId } from "@/api/utils/access-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { authService } from "@/services/auth/auth.service";

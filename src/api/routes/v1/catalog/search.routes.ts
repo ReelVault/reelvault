@@ -3,7 +3,7 @@ import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { searchUniversal } from "@/services/catalog/universal-search.service";
 
 /** `fields` may omit card properties, so response validation uses the SDK's deep-partial projection. */

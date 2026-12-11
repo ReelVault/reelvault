@@ -19,7 +19,7 @@ import {
 import { LIBRARY_REFRESH_WINDOW_MS } from "@/api/api.constants";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import {
 	bulkMatchFindings,
 	getFindingCandidates,

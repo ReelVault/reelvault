@@ -1,6 +1,6 @@
 import { PersonFiltersSchema, PersonSortingSchema, PersonWithRelationsSchema } from "@reelvault/sdk/common";
 import { createRefreshableCatalogResourceRoutes } from "@/api/routes/v1/shared/create-catalog-resource.routes";
-import { PersonIdParams } from "@/api/schemas/route-params.schema";
+import { PersonIdParams } from "@/api/schemas/common/route-params.schema";
 import { peopleService } from "@/services/catalog/people.service";
 
 export const peopleRoutes = createRefreshableCatalogResourceRoutes({

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TranscodeConfig } from "@reelvault/sdk/common";
 import type { Subprocess } from "bun";
-import type { FFmpegProgress } from "@/integrations/ffmpeg/ffmpeg.builder";
+import type { FFmpegProgress } from "@/integrations/ffmpeg/args/ffmpeg.builder";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { SessionStore } from "@/modules/streaming/runtime/session-state/session.store";
 import { transcodeProgressMonitor } from "@/modules/streaming/runtime/transcode-progress.monitor";

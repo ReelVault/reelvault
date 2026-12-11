@@ -18,7 +18,7 @@ import { type ServiceDependencies, SessionLifecycleService } from "./session-lif
 // available. The real capabilities are probed once per process, so without
 // this pin the test would depend on the host's GPU and on whether another
 // test file initialized them first.
-mockModuleWithRealExports("@/integrations/ffmpeg/ffmpeg.capabilities", {
+mockModuleWithRealExports("@/integrations/ffmpeg/capabilities/ffmpeg.capabilities", {
 	getEffectiveHwaccel: () => SOFTWARE_HWACCEL,
 });
 

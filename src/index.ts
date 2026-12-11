@@ -1,3 +1,4 @@
+import { initializeFfmpegCapabilities, missingAudioFilters } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import { backfillDerivedColumns } from "@/repositories/catalog/metadata/derived-columns-backfill.writer";
 import {
 	hasCatalogMetadataStats as hasMetadataStats,
@@ -33,7 +34,6 @@ import { resolveWebApiContractVersion } from "./config/server/web-dist.utils";
 import { systemResourcesService } from "./config/system-resources.service";
 import { API_CONTRACT_VERSION, SERVER_VERSION } from "./config/version.constants";
 import { databaseFactory } from "./integrations/drizzle-orm/database.factory";
-import { initializeFfmpegCapabilities, missingAudioFilters } from "./integrations/ffmpeg/ffmpeg.capabilities";
 import { assertFFMpegAvailable } from "./integrations/ffmpeg/ffmpeg.environment";
 import { ffMpegService } from "./integrations/ffmpeg/ffmpeg.service";
 import { assertFFProbeAvailable } from "./integrations/ffprobe/ffprobe.environment";

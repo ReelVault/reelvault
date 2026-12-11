@@ -1,6 +1,6 @@
 import { SeasonFiltersSchema, SeasonSchema, SeasonSortingSchema } from "@reelvault/sdk/common";
 import { createCatalogResourceRoutes } from "@/api/routes/v1/shared/create-catalog-resource.routes";
-import { SeasonIdParams } from "@/api/schemas/route-params.schema";
+import { SeasonIdParams } from "@/api/schemas/common/route-params.schema";
 import { seasonsService } from "@/services/catalog/seasons.service";
 
 export const seasonsRoutes = createCatalogResourceRoutes({

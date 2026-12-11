@@ -25,6 +25,8 @@ import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
+import { CatalogImageOptionSchema, CatalogImageTypeSchema, SelectCatalogImageSchema } from "@/api/schemas/catalog/metadata-image.schema";
+import { metadataWithRelationAndContentRatingSchema } from "@/api/schemas/catalog/metadata-write-fields.schema";
 import {
 	ClampedNumeric,
 	commonModel,
@@ -32,12 +34,10 @@ import {
 	FieldsSchema,
 	PaginationSchema,
 	ROUTE_ERRORS,
-} from "@/api/schemas/common.schema";
-import { CatalogImageOptionSchema, CatalogImageTypeSchema, SelectCatalogImageSchema } from "@/api/schemas/metadata-image.schema";
-import { metadataWithRelationAndContentRatingSchema } from "@/api/schemas/metadata-write-fields.schema";
-import { EpisodeIdParams, MetadataIdParams } from "@/api/schemas/route-params.schema";
-import { DetailsViewWithSpecialsResponseSchema } from "@/api/schemas/series-preferences.schema";
-import { manualViewingBodySchema, titleHistoryQuerySchema, titleHistoryResponseSchema } from "@/api/schemas/title-history.schema";
+} from "@/api/schemas/common/common.schema";
+import { EpisodeIdParams, MetadataIdParams } from "@/api/schemas/common/route-params.schema";
+import { DetailsViewWithSpecialsResponseSchema } from "@/api/schemas/playback/series-preferences.schema";
+import { manualViewingBodySchema, titleHistoryQuerySchema, titleHistoryResponseSchema } from "@/api/schemas/users/title-history.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { withEtagResponse } from "@/api/utils/etag.utils";

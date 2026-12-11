@@ -3,7 +3,7 @@ import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { file as bunFile } from "bun";
 import { serverConfig } from "@/config/server/server.config";
-import { operationLogSegment } from "@/integrations/ffmpeg/ffmpeg.operation-log";
+import { operationLogSegment } from "@/integrations/ffmpeg/process/ffmpeg.operation-log";
 import { zipLogEntries } from "@/services/admin/admin-logs/log-bundle.runner";
 import { archiveTimestamp, LOG_ARCHIVE_MAX_BYTES } from "@/services/admin/filesystem/admin-files.utils";
 import { isMissingFile } from "@/utils/errors/domain.errors";

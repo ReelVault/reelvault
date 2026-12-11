@@ -1,17 +1,11 @@
 import { serverConfig } from "@/config/server/server.config";
+import { FFMPEG_QUIET_ARGS } from "@/integrations/ffmpeg/args/ffmpeg.args";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
-import { type DetectedHwaccel, getCandidateHwaccels, SOFTWARE_HWACCEL } from "./capabilities/hwaccel.utils";
-import {
-	parseEncoderNames,
-	parseFfmpegVersion,
-	parseFilterNames,
-	parseHwaccelNames,
-	runFfmpegDiagnostic,
-} from "./capabilities/probe.utils";
-import { resolveToneMappingMethod, type ToneMapConfig, type ToneMappingMethod } from "./capabilities/tone-mapping.resolver";
-import { type HwaccelVerification, verifyHwaccelCandidates } from "./capabilities/verify.service";
-import { FFMPEG_QUIET_ARGS } from "./ffmpeg.args";
+import { type DetectedHwaccel, getCandidateHwaccels, SOFTWARE_HWACCEL } from "./hwaccel.utils";
+import { parseEncoderNames, parseFfmpegVersion, parseFilterNames, parseHwaccelNames, runFfmpegDiagnostic } from "./probe.utils";
+import { resolveToneMappingMethod, type ToneMapConfig, type ToneMappingMethod } from "./tone-mapping.resolver";
+import { type HwaccelVerification, verifyHwaccelCandidates } from "./verify.service";
 
 const logger = createLogger("FfmpegCapabilities");
 

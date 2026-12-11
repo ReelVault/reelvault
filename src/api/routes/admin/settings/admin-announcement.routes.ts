@@ -2,7 +2,7 @@ import { AdminCreateAnnouncementSchema, AnnouncementSchema, SuccessResponseSchem
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { announcementService } from "@/services/admin/settings/announcement.service";
 
 // Level and link are checked by the service so an invalid one gets a stable code;

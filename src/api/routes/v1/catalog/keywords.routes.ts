@@ -1,6 +1,6 @@
 import { KeywordFiltersSchema, KeywordSchema, KeywordSortingSchema } from "@reelvault/sdk/common";
 import { createCatalogResourceRoutes } from "@/api/routes/v1/shared/create-catalog-resource.routes";
-import { KeywordIdParams } from "@/api/schemas/route-params.schema";
+import { KeywordIdParams } from "@/api/schemas/common/route-params.schema";
 import { keywordsService } from "@/services/catalog/keywords.service";
 
 export const keywordsRoutes = createCatalogResourceRoutes({

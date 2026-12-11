@@ -1,8 +1,8 @@
 import type { TranscodeConfig } from "@reelvault/sdk/common";
 import type { Subprocess } from "bun";
-import { buildHlsOutputPath, segmentStartNumber } from "@/integrations/ffmpeg/ffmpeg.hls-muxer";
-import { ffmpegProcessTracker } from "@/integrations/ffmpeg/ffmpeg.process-tracker";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
+import { buildHlsOutputPath, segmentStartNumber } from "@/integrations/ffmpeg/output/ffmpeg.hls-muxer";
+import { ffmpegProcessTracker } from "@/integrations/ffmpeg/process/ffmpeg.process-tracker";
 import { probeBudgetForFormat } from "@/integrations/ffprobe/ffprobe.probe-budgets";
 import { transcodeProgressMonitor } from "@/modules/streaming/runtime/transcode-progress.monitor";
 import type { StreamingStrategy, StreamStartInput } from "@/modules/streaming/streaming.types";

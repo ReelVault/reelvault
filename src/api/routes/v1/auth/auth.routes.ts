@@ -14,15 +14,15 @@ import { ACCOUNT_SECURITY_WINDOW_MS } from "@/api/api.constants";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { assertAuthRequestOrigin } from "@/api/middleware/auth/auth-origin.guard";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { commonModel, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { SessionIdParams } from "@/api/schemas/common/route-params.schema";
 import {
 	PluginAuthBeginBodySchema,
 	PluginAuthBeginResponseSchema,
 	PluginAuthCompleteBodySchema,
 	PluginAuthProvidersResponseSchema,
 	PluginLoginBodySchema,
-} from "@/api/schemas/plugin-auth.schema";
-import { SessionIdParams } from "@/api/schemas/route-params.schema";
+} from "@/api/schemas/plugins/plugin-auth.schema";
 import { authService } from "@/services/auth/auth.service";
 import { authPluginService } from "@/services/auth/plugin-auth/plugin-auth.service";
 import { sessionsService } from "@/services/auth/sessions/sessions.service";

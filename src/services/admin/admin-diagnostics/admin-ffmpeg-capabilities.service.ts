@@ -1,14 +1,14 @@
 import type { AdminFfmpegCapabilities, FfmpegDecodeTest } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
-import { getDetectedDriDevice } from "@/integrations/ffmpeg/capabilities/probe.utils";
-import { runHwaccelDecodeTest } from "@/integrations/ffmpeg/capabilities/verify.service";
 import {
 	getEffectiveHwaccel,
 	getFfmpegCapabilities,
 	getFfmpegCapabilityFingerprint,
 	getToneMappingMethod,
 	initializeFfmpegCapabilities,
-} from "@/integrations/ffmpeg/ffmpeg.capabilities";
+} from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
+import { getDetectedDriDevice } from "@/integrations/ffmpeg/capabilities/probe.utils";
+import { runHwaccelDecodeTest } from "@/integrations/ffmpeg/capabilities/verify.service";
 import { clearFFProbeCache } from "@/integrations/ffprobe/ffprobe.builder";
 import { createLogger } from "@/utils/logging/logger.utils";
 

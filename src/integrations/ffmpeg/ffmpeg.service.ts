@@ -1,14 +1,14 @@
 import type { Subprocess } from "bun";
 import { serverConfig } from "@/config/server/server.config";
+import { FFmpegBuilder } from "@/integrations/ffmpeg/args/ffmpeg.builder";
+import { killFfmpegProcessGracefully } from "@/integrations/ffmpeg/process/ffmpeg.process";
+import { type FfmpegProcessPurpose, ffmpegProcessTracker } from "@/integrations/ffmpeg/process/ffmpeg.process-tracker";
+import { runTracked } from "@/integrations/ffmpeg/process/ffmpeg.spawn.utils";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { detach } from "@/utils/async/promise.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { FFmpegBuilder } from "./ffmpeg.builder";
 import { assertFFMpegAvailable } from "./ffmpeg.environment";
-import { killFfmpegProcessGracefully } from "./ffmpeg.process";
-import { type FfmpegProcessPurpose, ffmpegProcessTracker } from "./ffmpeg.process-tracker";
-import { runTracked } from "./ffmpeg.spawn.utils";
 
 export interface FfmpegRunOptions {
 	signal?: AbortSignal | undefined;

@@ -13,7 +13,7 @@ import { t } from "elysia";
 import { ADMIN_MAINTENANCE_WINDOW_MS } from "@/api/api.constants";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
 import { consumeConfirmation, issueConfirmation, verifyConfirmation } from "@/services/admin/database/maintenance-confirmation.service";

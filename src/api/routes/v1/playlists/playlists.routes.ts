@@ -13,8 +13,8 @@ import {
 import { Elysia } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel, PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { idParams } from "@/api/schemas/route-params.schema";
+import { commonModel, PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { idParams } from "@/api/schemas/common/route-params.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
 import { DEFAULT_ITEM_PAGE_LIMIT, playlistItemsService } from "@/services/playlists/playlist-items.service";
 import { playlistsService } from "@/services/playlists/playlists.service";

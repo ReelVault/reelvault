@@ -1,7 +1,7 @@
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { ROUTE_ERRORS } from "@/api/schemas/common.schema";
+import { ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { serverConfig } from "@/config/server/server.config";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import { issueRegistrationInvite } from "@/services/auth/bootstrap/setup/setup/first-run-setup.service";

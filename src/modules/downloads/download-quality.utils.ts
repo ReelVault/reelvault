@@ -1,7 +1,7 @@
 import { systemResourcesService } from "@/config/system-resources.service";
 import { DOWNLOAD_QUALITIES, type DownloadQuality } from "@/integrations/drizzle-orm/constants/downloads.constants";
-import { buildFitPadFilter } from "@/integrations/ffmpeg/ffmpeg.filters";
-import { buildStreamMapArgs } from "@/integrations/ffmpeg/ffmpeg.hls-muxer";
+import { buildFitPadFilter } from "@/integrations/ffmpeg/args/ffmpeg.filters";
+import { buildStreamMapArgs } from "@/integrations/ffmpeg/output/ffmpeg.hls-muxer";
 import { parseColonSeparatedSeconds } from "@/utils/time/time.utils";
 
 export const DEFAULT_DOWNLOAD_QUALITY: DownloadQuality = "720p-mobile";

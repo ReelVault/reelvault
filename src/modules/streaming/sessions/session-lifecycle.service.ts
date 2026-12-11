@@ -1,6 +1,6 @@
 import type { PlaybackDecision, PlaybackSession } from "@reelvault/sdk/common";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { getEffectiveHwaccel } from "@/integrations/ffmpeg/ffmpeg.capabilities";
+import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import { assertFFMpegAvailable } from "@/integrations/ffmpeg/ffmpeg.environment";
 import type { HdrStatus } from "@/modules/streaming/decisions/playback-decision.resolver";
 import type { NetworkQualityProfile } from "@/modules/streaming/decisions/quality-profile.resolver";

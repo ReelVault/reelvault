@@ -2,8 +2,8 @@ import { AdminEndedLiveSessionsResponseSchema, AdminLiveActivityResponseSchema }
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
-import { BinaryResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { SessionIdParams } from "@/api/schemas/route-params.schema";
+import { BinaryResponseSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { SessionIdParams } from "@/api/schemas/common/route-params.schema";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { ENDED_SESSION_HISTORY_LIMIT } from "@/modules/streaming/runtime/ended-session.history";
 import { adminLiveSessionsService } from "@/services/admin/live-sessions/admin-live-sessions.service";

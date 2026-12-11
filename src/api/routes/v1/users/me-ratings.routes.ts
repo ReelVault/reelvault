@@ -11,8 +11,8 @@ import { Elysia } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common.schema";
-import { MetadataIdParams } from "@/api/schemas/route-params.schema";
+import { commonModel, listQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { MetadataIdParams } from "@/api/schemas/common/route-params.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
 import { userRatingsService } from "@/services/users/ratings/user-ratings.service";
 

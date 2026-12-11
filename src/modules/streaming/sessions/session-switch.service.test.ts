@@ -15,7 +15,7 @@ import { useTestDatabase } from "../../../../tests/helpers/test-database.helper"
 import { type ServiceDependencies, SessionLifecycleService } from "./session-lifecycle.service";
 import type { PlaybackSwitchRequest } from "./session-switch.resolver";
 
-mockModuleWithRealExports("@/integrations/ffmpeg/ffmpeg.capabilities", {
+mockModuleWithRealExports("@/integrations/ffmpeg/capabilities/ffmpeg.capabilities", {
 	getEffectiveHwaccel: () => SOFTWARE_HWACCEL,
 });
 

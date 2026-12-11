@@ -1,11 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { buildDecisionStreamMapArgs } from "@/integrations/ffmpeg/ffmpeg.hls-muxer";
+import { buildDecisionStreamMapArgs } from "@/integrations/ffmpeg/output/ffmpeg.hls-muxer";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { resolveSessionSelection, type SessionSelectionInput } from "./session-selection.resolver";
 
 // Tone-map availability depends on the host's ffmpeg build. Pin a usable filter
 // so the HDR decisions here describe what an ffmpeg with zscale would emit.
-mockModuleWithRealExports("@/integrations/ffmpeg/ffmpeg.capabilities", {
+mockModuleWithRealExports("@/integrations/ffmpeg/capabilities/ffmpeg.capabilities", {
 	resolveToneMapConfig: () => ({ method: "zscale", algorithm: "bt2390" }),
 });
 
