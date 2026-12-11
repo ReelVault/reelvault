@@ -9,7 +9,7 @@ const { pluginEventBus } = await import("@/system/extensions/plugin.events");
 const { authUserCreated } = await import("@/integrations/better-auth/better-auth.ports");
 const { profilesService } = await import("@/services/users/profiles.service");
 const { adminUsersService } = await import("@/services/admin/admin-users.service");
-const { profilesRepository } = await import("@/repositories/profiles.repository");
+const { profilesRepository } = await import("@/repositories/users/profiles/profiles.repository");
 
 const db = useTestDatabase();
 

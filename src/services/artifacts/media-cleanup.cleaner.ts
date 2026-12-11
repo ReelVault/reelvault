@@ -1,7 +1,7 @@
 import { dirname, join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { subtitleSidecarDirectory, subtitleVttLocations } from "@/modules/subtitles/subtitle-storage.utils";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { deleteDirectory, directoryExists } from "@/utils/directory.utils";
 import { deleteFile } from "@/utils/file.utils";
 import { isSubpath } from "@/utils/path.utils";

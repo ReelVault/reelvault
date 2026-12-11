@@ -1,7 +1,7 @@
 import type { CreateMediaMarker, MediaMarker, MediaMarkerFilters } from "@reelvault/sdk/common";
 import { toPublicMarker } from "@/integrations/drizzle-orm/utils/media-marker.mapper";
-import { mediaRepository } from "@/repositories/media-files.repository";
-import { mediaMarkersRepository } from "@/repositories/media-markers.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { mediaMarkersRepository } from "@/repositories/media/media-markers.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import {

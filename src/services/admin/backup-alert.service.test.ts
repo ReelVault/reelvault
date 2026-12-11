@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { TaskTrigger } from "@reelvault/sdk/common";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
+import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { notificationsService } from "@/services/notifications/notifications.service";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";

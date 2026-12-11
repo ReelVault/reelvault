@@ -1,7 +1,7 @@
 import type { LibraryHealth, LibraryHealthResponse, LibraryPathHealth } from "@reelvault/sdk/common";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { librariesRepository } from "@/repositories/libraries.repository";
-import { workerOperationRepository } from "@/repositories/worker-operation.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
+import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { librariesLog } from "@/services/libraries/libraries.logger";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
 import { toMap } from "@/utils/array.utils";

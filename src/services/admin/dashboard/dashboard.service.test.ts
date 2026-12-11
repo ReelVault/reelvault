@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import type { AdminStats } from "@reelvault/sdk/common";
-import { adminStatsRepository } from "@/repositories/admin-stats.repository";
+import { adminStatsRepository } from "@/repositories/admin/admin-stats.repository";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

@@ -1,7 +1,7 @@
 import type { SubtitleEntity } from "@reelvault/sdk/common";
 import { MINUTE } from "@/config/server/server.constants";
-import { mediaRepository } from "@/repositories/media-files.repository";
-import { subtitlesRepository } from "@/repositories/subtitles.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import { assertFound } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { MemoryCache } from "@/utils/memory.cache";

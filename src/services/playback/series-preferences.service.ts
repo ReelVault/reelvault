@@ -6,7 +6,7 @@ import {
 	type SpecialsPolicy,
 } from "@/config/playback-rules.config";
 import { countSpecialEpisodes, findEpisodeOrderRows } from "@/repositories/playback/smart-play.reader";
-import { profilePreferencesRepository as defaultProfilePreferencesRepository } from "@/repositories/profile-preferences.repository";
+import { profilePreferencesRepository as defaultProfilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { assertProfileId, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { invalidateProfileResponseBodies } from "@/utils/response-body.cache";

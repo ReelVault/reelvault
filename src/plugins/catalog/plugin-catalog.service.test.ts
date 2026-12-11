@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
-import { pluginRepositoriesRepository } from "@/repositories/plugin-repositories.repository";
+import { pluginRepositoriesRepository } from "@/repositories/plugins/plugin-repositories.repository";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";

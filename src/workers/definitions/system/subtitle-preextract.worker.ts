@@ -4,8 +4,8 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { hasCachedSubtitleVtt, scanSubtitleVttArtifacts } from "@/modules/subtitles/subtitle-artifact.scanner";
 import { subtitleExtractorService } from "@/modules/subtitles/subtitle-extractor.service";
 import { preExtractTextSubtitles, type SubtitlePreExtractionDependencies } from "@/modules/subtitles/subtitle-preextraction.service";
-import { librariesRepository } from "@/repositories/libraries.repository";
-import { subtitlesRepository } from "@/repositories/subtitles.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
+import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import { defineMaintenanceWorker } from "@/workers/utils/maintenance-worker.utils";
 import { workerService } from "@/workers/worker.service";
 

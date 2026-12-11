@@ -3,7 +3,7 @@ import { env } from "@/config/env.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { type ProtocolSocket, wsProtocol } from "@/modules/realtime/ws-protocol.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
-import { profilesRepository } from "@/repositories/profiles.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { profilePinFingerprint, signProfileUnlock } from "@/utils/profile-unlock.utils";
 import { createMockPlaybackDecision } from "../helpers/streaming.helper";
 import { useTestDatabase } from "../helpers/test-database.helper";

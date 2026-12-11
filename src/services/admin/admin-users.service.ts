@@ -13,9 +13,9 @@ import type {
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
-import { profilesRepository } from "@/repositories/profiles.repository";
-import { type SessionActivity, sessionsRepository } from "@/repositories/sessions.repository";
-import { usersRepository } from "@/repositories/users.repository";
+import { type SessionActivity, sessionsRepository } from "@/repositories/auth/sessions.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { usersRepository } from "@/repositories/users/users.repository";
 import { apiKeysService } from "@/services/admin/api-keys.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { type ActionViewer, adminUserActions } from "@/services/auth/admin-actions.service";

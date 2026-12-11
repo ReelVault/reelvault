@@ -1,7 +1,7 @@
-import { mediaRepository } from "@/repositories/media-files.repository";
-import { findCardContentRatings, type RatedCardKey } from "@/repositories/metadata/content-rating.reader";
-import type { ContentRatingPolicyFilter } from "@/repositories/metadata-filters.utils";
-import { profilesRepository } from "@/repositories/profiles.repository";
+import { findCardContentRatings, type RatedCardKey } from "@/repositories/catalog/metadata/content-rating.reader";
+import type { ContentRatingPolicyFilter } from "@/repositories/catalog/metadata/metadata-filters.utils";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { unique } from "@/utils/array.utils";
 import { assertExists, assertFound, DomainError } from "@/utils/domain.errors";
 import { allowsAllContent, type ResolvedProfilePolicy, resolveProfilePolicy } from "./profile-policy.service";

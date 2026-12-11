@@ -1,7 +1,7 @@
 import type { CreatePerson, PersonFilters, PersonSorting, PersonWithRelations, UpdatePerson } from "@reelvault/sdk/common";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
-import { peopleRepository } from "@/repositories/people.repository";
+import { peopleRepository } from "@/repositories/catalog/people.repository";
 import { resolvePersonLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { assertFound } from "@/utils/domain.errors";
 import { runSafely } from "@/utils/safe-execute.utils";

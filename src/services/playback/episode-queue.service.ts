@@ -1,6 +1,6 @@
 import type { EpisodeOrdering, NextUpRules, SpecialsPolicy } from "@/config/playback-rules.config";
-import { playbackRepository as defaultPlaybackRepository } from "@/repositories/playback.repository";
-import { profilePreferencesRepository as defaultProfilePreferencesRepository } from "@/repositories/profile-preferences.repository";
+import { playbackRepository as defaultPlaybackRepository } from "@/repositories/playback/playback.repository";
+import { profilePreferencesRepository as defaultProfilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { groupBy, toMap } from "@/utils/array.utils";
 import { assertFound, assertProfileId } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";

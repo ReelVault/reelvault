@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import type { FFProbeResult } from "@/integrations/ffprobe/ffprobe.types";
 import { videoParser } from "@/modules/scanner/probe/video-parser.service";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { findProgressUpdateData, upsertProgress } from "@/repositories/playback/progress.repository";
 import { getFileStats as actualGetFileStats } from "@/utils/file.utils";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";

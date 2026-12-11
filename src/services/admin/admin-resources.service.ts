@@ -1,7 +1,7 @@
 import type { AdminResourcesResponse } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { resourceMetricsRepository } from "@/repositories/resource-metrics.repository";
+import { resourceMetricsRepository } from "@/repositories/admin/resource-metrics.repository";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { serverRescueService } from "@/system/server-rescue.service";
 import { buildCsvExport, toCsvLine } from "@/utils/csv.utils";

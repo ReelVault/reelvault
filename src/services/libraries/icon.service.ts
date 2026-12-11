@@ -1,5 +1,5 @@
 import { dirname } from "node:path";
-import { librariesRepository } from "@/repositories/libraries.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { createDirectory } from "@/utils/directory.utils";

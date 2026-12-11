@@ -18,7 +18,7 @@ import { applyFields } from "@/integrations/drizzle-orm/query/parsing/fields.par
 import { parseStandardQuery } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { imageUploadService } from "@/modules/images/image-upload.service";
-import { type ProfileRow, profilesRepository } from "@/repositories/profiles.repository";
+import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { verifyProfilePin } from "@/utils/crypto.utils";
 import { assertFound, assertUserId, DomainError } from "@/utils/domain.errors";

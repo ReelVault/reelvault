@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import type { MetadataProvider, PluginManifest, PluginRuntime, ReelVaultPlugin } from "@reelvault/sdk/plugin";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
-import { libraryProviderSettingsRepository } from "@/repositories/library-provider-settings.repository";
-import { metadataProviderSettingsRepository } from "@/repositories/metadata-provider-settings.repository";
+import { metadataProviderSettingsRepository } from "@/repositories/catalog/metadata/metadata-provider-settings.repository";
+import { libraryProviderSettingsRepository } from "@/repositories/libraries/library-provider-settings.repository";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { metadataProviderSettingsService } from "./metadata-provider-settings.service";
 

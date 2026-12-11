@@ -2,7 +2,7 @@ import { type FSWatcher, watch } from "node:fs";
 import { resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { librariesRepository } from "@/repositories/libraries.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { toMap } from "@/utils/array.utils";
 import { directoryExists } from "@/utils/directory.utils";
 import { errorMessage } from "@/utils/domain.errors";

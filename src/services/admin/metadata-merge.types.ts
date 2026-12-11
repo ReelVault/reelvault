@@ -10,7 +10,7 @@ import type {
 	ProviderLinkRow,
 	ProviderRatingRow,
 	UserRatingRow,
-} from "@/repositories/metadata-merge-split.repository";
+} from "@/repositories/catalog/metadata/metadata-merge-split.repository";
 
 export const MERGE_MAX_SOURCES = 20;
 

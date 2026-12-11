@@ -5,7 +5,7 @@ import { getImageMetadata, type OptimizedImageResult, optimizeImageWithInfo } fr
 import type { SharpImageOptions } from "@/integrations/sharp/sharp.types";
 import { createImageTemporaryPath } from "@/modules/images/image-temp-path.utils";
 import { toOptimizedImageFields } from "@/modules/images/optimized-image.utils";
-import type { ImageOwnerTarget, PersistedImageInput } from "@/repositories/images.repository";
+import type { ImageOwnerTarget, PersistedImageInput } from "@/repositories/images/images.repository";
 import { recordImageManifest } from "@/services/images/image-manifest.utils";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { createDirectory } from "@/utils/directory.utils";

@@ -7,7 +7,7 @@ import {
 } from "@reelvault/sdk/common";
 import { Value } from "@sinclair/typebox/value";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { systemSettingsRepository } from "@/repositories/system-settings.repository";
+import { systemSettingsRepository } from "@/repositories/admin/system-settings.repository";
 import { DomainError } from "@/utils/domain.errors";
 import { safeParseJson } from "@/utils/json.utils";
 import { createLogger } from "@/utils/logger.utils";

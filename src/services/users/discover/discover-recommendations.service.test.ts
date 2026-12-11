@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { DAY } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { clearRecommendationFeatureStats } from "@/repositories/recommendation-census.reader";
+import { clearRecommendationFeatureStats } from "@/repositories/users/discover/recommendation-census.reader";
 import type { WeightedRecommendationFeature } from "@/services/users/recommendations/recommendation-vector.builder";
 import { MIB } from "@/utils/bytes.utils";
 import type { RecommendationFeatureRow, RecommendationFeatureStats } from "@/utils/recommendation-feature.utils";

@@ -1,6 +1,6 @@
 import { providerService } from "@/plugins/capabilities/provider.service";
-import { metadataRepository } from "@/repositories/metadata.repository";
-import { metadataPersistenceRepository } from "@/repositories/metadata-persistence.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { metadataPersistenceRepository } from "@/repositories/catalog/metadata/metadata-persistence.repository";
 import { mapProviderLinks, seasonEpisodesFetcher } from "@/services/catalog/catalog.utils";
 import { resolveMetadataLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { pluginEventBus } from "@/system/extensions/plugin.events";

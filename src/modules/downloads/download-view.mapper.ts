@@ -1,6 +1,6 @@
 import type { Permission, ResourceActions } from "@reelvault/sdk/common";
 import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
-import type { DownloadProfilePageRow, DownloadRow } from "@/repositories/downloads.repository";
+import type { DownloadProfilePageRow, DownloadRow } from "@/repositories/downloads/downloads.repository";
 import { downloadActions } from "@/services/auth/admin-actions.service";
 import { toErrorCode } from "@/utils/domain.errors";
 

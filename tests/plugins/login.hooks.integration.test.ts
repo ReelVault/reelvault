@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { usersRepository } from "@/repositories/users.repository";
+import { usersRepository } from "@/repositories/users/users.repository";
 import { pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { prepareSecuritySuite } from "../security/security.helper";
 

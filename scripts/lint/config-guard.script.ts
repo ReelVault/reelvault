@@ -19,13 +19,15 @@
  *  - the TypeScript strictness flags stay on;
  *  - the rules the quality contract depends on keep their severity, in the
  *    root rule map and in every scoped override;
- *  - the Biome grit plugins stay registered.
+ *  - the Biome grit plugins stay registered;
+ *  - `src/repositories` stays organized by domain: no loose files in its root,
+ *    one folder per documented domain, nothing nested deeper than the agreed shape.
  */
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { isRecord } from "@/utils/type.utils";
-import { collectTypeScriptFiles } from "./source-files.script";
+import { collectTypeScriptFiles, collectTypeScriptFilesSync } from "./source-files.script";
 
 /** The directories the guards apply to. */
 const GUARDED_ROOTS = ["src", "tests", "scripts", "packages"] as const;
@@ -115,6 +117,37 @@ const OS_DYNAMIC_IMPORT = /\b(?:require|import)\s*\(\s*"(?:node:)?os"\s*\)/;
 
 /** The `as` in an aliased import — `cpus as c` names the same function. */
 const IMPORT_ALIAS_SEPARATOR = /\s+as\s+/;
+
+/**
+ * The domains under `src/repositories`. A repository lives in the folder of the
+ * domain that owns its tables, and a new domain is a deliberate decision: it is
+ * added here, in the ADR and in `docs/architecture.md` together.
+ */
+const REPOSITORY_DOMAINS = [
+	"admin",
+	"artifacts",
+	"auth",
+	"catalog",
+	"downloads",
+	"images",
+	"libraries",
+	"media",
+	"notifications",
+	"playback",
+	"playlists",
+	"plugins",
+	"shared",
+	"subtitles",
+	"trickplay",
+	"updates",
+	"users",
+	"workers",
+] as const;
+
+const REPOSITORIES_ROOT = "src/repositories";
+
+/** `src/repositories/<domain>/<subdomain>/<file>` is the deepest allowed shape. */
+const MAX_REPOSITORY_DEPTH = 5;
 
 /** The Biome grit plugins the project's readability rules depend on. */
 const REQUIRED_BIOME_PLUGINS = [
@@ -359,6 +392,48 @@ function checkIgnoreLists(): Finding[] {
 	];
 }
 
+/**
+ * `src/repositories` is organized by domain: no loose files in its root, one
+ * folder per documented domain, nothing nested deeper than the allowed shape.
+ * The folder is the unit a reader navigates by, so it is part of the contract.
+ */
+function checkRepositoryLayout(): Finding[] {
+	const findings: Finding[] = [];
+	const entries = readdirSync(REPOSITORIES_ROOT, { withFileTypes: true });
+	const actualDomains = new Set(entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name));
+
+	for (const entry of entries) {
+		if (entry.isDirectory()) continue;
+		findings.push({
+			file: `${REPOSITORIES_ROOT}/${entry.name}`,
+			problem: "loose file in the repositories root; every repository belongs to a domain folder",
+		});
+	}
+
+	for (const domain of REPOSITORY_DOMAINS) {
+		if (!actualDomains.has(domain)) findings.push({ file: REPOSITORIES_ROOT, problem: `missing repository domain (${domain})` });
+	}
+	for (const domain of actualDomains) {
+		if (!(REPOSITORY_DOMAINS as readonly string[]).includes(domain)) {
+			findings.push({ file: `${REPOSITORIES_ROOT}/${domain}`, problem: `undocumented repository domain (${domain})` });
+		}
+	}
+
+	const files = collectTypeScriptFilesSync(REPOSITORIES_ROOT);
+	for (const file of files) {
+		if (file.split("/").length > MAX_REPOSITORY_DEPTH) {
+			findings.push({ file, problem: `nested deeper than ${MAX_REPOSITORY_DEPTH} path segments` });
+		}
+	}
+	for (const domain of actualDomains) {
+		if (!files.some((file) => file.startsWith(`${REPOSITORIES_ROOT}/${domain}/`))) {
+			findings.push({ file: `${REPOSITORIES_ROOT}/${domain}`, problem: "empty repository domain" });
+		}
+	}
+
+	return findings;
+}
+
 /** Removes the comments from a JSONC document so a commented-out flag cannot satisfy a check. */
 function stripJsonComments(text: string): string {
 	return text.replaceAll(/^[ \t]*\/\*[\s\S]*?\*\//gm, "").replaceAll(/^[ \t]*\/\/.*$/gm, "");
@@ -583,7 +658,7 @@ async function main(): Promise<void> {
 		findings.push(...scanFileForSuppressions(file, content));
 		if (!mayReadHost(file)) findings.push(...scanFileForHostResources(file, content));
 	}
-	findings.push(...checkIgnoreLists(), ...checkTsconfig(), ...checkBiomePlugins(), ...checkRuleSeverities());
+	findings.push(...checkIgnoreLists(), ...checkTsconfig(), ...checkBiomePlugins(), ...checkRuleSeverities(), ...checkRepositoryLayout());
 
 	if (findings.length === 0) {
 		console.log(

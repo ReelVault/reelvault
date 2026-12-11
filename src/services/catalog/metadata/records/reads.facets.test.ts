@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { FacetResults } from "@reelvault/sdk/common";
-import { metadataRepository } from "@/repositories/metadata.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { getFacets } from "./catalog-reads.reader";

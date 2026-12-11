@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import type { WorkerDefinition } from "@reelvault/sdk/common";
-import { type WorkerItem, workerJobRepository } from "@/repositories/worker.repository";
+import { type WorkerItem, workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { withTopLevelTransactionCount } from "../../../tests/helpers/transaction-count.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";

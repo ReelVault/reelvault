@@ -11,8 +11,8 @@ import {
 } from "benchkit";
 import { sleep } from "bun";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { workerJobRepository } from "@/repositories/worker.repository";
-import { workerSchedulesRepository } from "@/repositories/worker-schedules.repository";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+import { workerSchedulesRepository } from "@/repositories/workers/worker-schedules.repository";
 
 export const meta = { description: "Worker job queue engine (bulk enqueue, dedupe, claimNextBatch transaction)" };
 

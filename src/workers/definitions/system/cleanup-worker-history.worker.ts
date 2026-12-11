@@ -1,6 +1,6 @@
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
-import { workerJobRepository } from "@/repositories/worker.repository";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { getWorkerRuntime } from "@/workers/core/worker.runtime";
 import { defineMaintenanceWorker } from "@/workers/utils/maintenance-worker.utils";
 import { workerService } from "@/workers/worker.service";

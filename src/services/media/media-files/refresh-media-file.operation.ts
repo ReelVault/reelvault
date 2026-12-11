@@ -1,5 +1,5 @@
-import { mediaRepository } from "@/repositories/media-files.repository";
-import type { ActiveWorkerItem } from "@/repositories/worker.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import type { ActiveWorkerItem } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { DomainError, toDomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";

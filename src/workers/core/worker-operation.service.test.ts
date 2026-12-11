@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { workerJobRepository } from "@/repositories/worker.repository";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { seededRandom } from "../../../tests/helpers/random.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { attachedToOperation, enqueueWithOperation } from "./worker-operation.service";

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { DownloadProfilePageRow } from "@/repositories/downloads.repository";
+import type { DownloadProfilePageRow } from "@/repositories/downloads/downloads.repository";
 import { displayOf } from "./download-view.mapper";
 
 const created = new Date("2026-11-01T10:00:00.000Z");

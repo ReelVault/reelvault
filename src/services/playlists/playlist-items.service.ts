@@ -10,10 +10,10 @@ import {
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { isUniqueConflict } from "@/integrations/drizzle-orm/query/upsert-by-identity.writer";
-import { type PlaylistItemInsert, type PlaylistItemRow, playlistItemsRepository } from "@/repositories/playlist-items.repository";
-import { type PlaylistTitle, playlistTitlesReader } from "@/repositories/playlist-titles.reader";
-import { playlistsRepository } from "@/repositories/playlists.repository";
-import { unitOfWorkRepository } from "@/repositories/unit-of-work.repository";
+import { type PlaylistItemInsert, type PlaylistItemRow, playlistItemsRepository } from "@/repositories/playlists/playlist-items.repository";
+import { type PlaylistTitle, playlistTitlesReader } from "@/repositories/playlists/playlist-titles.reader";
+import { playlistsRepository } from "@/repositories/playlists/playlists.repository";
+import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { resolveProfilePolicy } from "@/services/users/profile-policy.service";
 import { assertProfileId, DomainError } from "@/utils/domain.errors";
 import { requireOwnedPlaylist } from "./playlist.access";

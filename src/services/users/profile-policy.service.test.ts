@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { CORE_POLICY_FLAG_RULES, CORE_POLICY_RATING_RULES, CORE_POLICY_RULE_KEYS } from "@/config/profile-policy-rules.config";
-import type { ProfilePolicyRow } from "@/repositories/profile-policies.repository";
+import type { ProfilePolicyRow } from "@/repositories/users/profiles/profile-policies.repository";
 import { isPolicyAtLeastAsRestrictive, toResolvedPolicy, unrestrictedPolicy } from "./profile-policy.service";
 
 function row(rules: Record<string, unknown>): ProfilePolicyRow {

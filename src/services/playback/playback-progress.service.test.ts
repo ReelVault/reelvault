@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { playbackRepository } from "@/repositories/playback.repository";
-import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
-import { unitOfWorkRepository } from "@/repositories/unit-of-work.repository";
-import { watchlistRepository } from "@/repositories/watchlist.repository";
+import { playbackRepository } from "@/repositories/playback/playback.repository";
+import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
+import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { discoverService } from "@/services/users/discover/discover.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";

@@ -8,8 +8,8 @@ import type {
 } from "@reelvault/sdk/common";
 import { DEFAULT_SEEDED_TEMPLATE_IDS, PROFILE_POLICY_TEMPLATES, RATING_SCALES } from "@/config/profile-policy-templates.config";
 import { serverConfig } from "@/config/server/server.config";
-import { countContentRatings } from "@/repositories/metadata/content-rating.reader";
-import { profilePoliciesRepository } from "@/repositories/profile-policies.repository";
+import { countContentRatings } from "@/repositories/catalog/metadata/content-rating.reader";
+import { profilePoliciesRepository } from "@/repositories/users/profiles/profile-policies.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { listProfilePolicies, toProfilePolicy } from "@/services/users/profile-policy.service";

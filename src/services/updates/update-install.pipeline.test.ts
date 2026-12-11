@@ -7,7 +7,7 @@ import type { AdminUpdateRelease } from "@reelvault/sdk/common";
 import { strToU8, zipSync } from "fflate";
 import { SERVER_VERSION } from "@/config/version.constants";
 import type { ArchiveFetcher } from "@/plugins/catalog/plugin-package/download.fetcher";
-import { updateHistoryRepository } from "@/repositories/update-history.repository";
+import { updateHistoryRepository } from "@/repositories/updates/update-history.repository";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
 import { databaseMaintenanceService } from "@/services/admin/database-maintenance.service";
 import type { PublishProgressInput } from "@/services/admin/maintenance-progress.publisher";

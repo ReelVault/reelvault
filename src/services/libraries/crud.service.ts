@@ -10,8 +10,8 @@ import type {
 import type { LibraryCreationCandidate } from "@reelvault/sdk/plugin";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { metadataProviderSettingsService } from "@/plugins/capabilities/metadata-provider-settings.service";
-import { librariesRepository } from "@/repositories/libraries.repository";
-import { libraryProviderSettingsRepository } from "@/repositories/library-provider-settings.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
+import { libraryProviderSettingsRepository } from "@/repositories/libraries/library-provider-settings.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { finalizeEntityDelete } from "@/services/artifacts/delete-with-artifacts.operation";

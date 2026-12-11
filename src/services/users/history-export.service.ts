@@ -1,4 +1,4 @@
-import { type HistoryExportRow, streamHistoryExportRows } from "@/repositories/watched-history/history-export.reader";
+import { type HistoryExportRow, streamHistoryExportRows } from "@/repositories/users/watched-history/history-export.reader";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { toCsvLine } from "@/utils/csv.utils";
 import { DomainError } from "@/utils/domain.errors";

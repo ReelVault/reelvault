@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
-import { downloadsRepository } from "@/repositories/downloads.repository";
+import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
 import { type DirectoryEntry, readDirectoryEntries, removeTree } from "@/utils/directory.utils";
 import { errorMessage, isMissingFile } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";

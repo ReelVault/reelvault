@@ -1,6 +1,6 @@
 import { LIBRARY_SCAN_WORKER_ID } from "@/config/worker-ids.utils";
-import { librariesRepository } from "@/repositories/libraries.repository";
-import { type ActiveLibraryScan, workerOperationRepository } from "@/repositories/worker-operation.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
+import { type ActiveLibraryScan, workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { recordUpdateAudit } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { getLibraryForScan } from "@/services/libraries/crud.service";

@@ -9,8 +9,8 @@ import {
 	findRecommendationSeedRows,
 	type RecommendationCandidateRow,
 	type RecommendationSeedRow,
-} from "@/repositories/discover-recommendations.reader";
-import { findRecommendationCensus } from "@/repositories/recommendation-census.reader";
+} from "@/repositories/users/discover/discover-recommendations.reader";
+import { findRecommendationCensus } from "@/repositories/users/discover/recommendation-census.reader";
 import {
 	RECOMMENDATION_CANDIDATE_FEATURE_DF_MAX_SHARE,
 	RECOMMENDATION_CANDIDATE_LIMIT,

@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
-import { profilesRepository } from "@/repositories/profiles.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { invalidateResponseBodies } from "@/utils/response-body.cache";
 import { useTestDatabase } from "../helpers/test-database.helper";
 import { installSessionStub, send } from "../security/security.helper";

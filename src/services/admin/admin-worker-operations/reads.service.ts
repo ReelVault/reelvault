@@ -1,7 +1,7 @@
 import type { AdminWorkerJobsQuery, WorkerJob as WorkerJobContract, WorkerSummary } from "@reelvault/sdk/common";
 import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
-import type { WorkerFailureDetails } from "@/repositories/worker-jobs/shared.types";
+import type { WorkerFailureDetails } from "@/repositories/workers/worker-jobs/shared.types";
 import { assertFound } from "@/utils/domain.errors";
 import { assertDateRange } from "@/utils/time.utils";
 import { isWorkerFailureDetails } from "@/workers/utils/worker-failure.utils";

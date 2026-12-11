@@ -1,7 +1,7 @@
 import { dirname, join, resolve } from "node:path";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
-import type { PersistedImageInput } from "@/repositories/images.repository";
+import type { PersistedImageInput } from "@/repositories/images/images.repository";
 import { KeyedMutex } from "@/utils/concurrency.utils";
 import { createHash } from "@/utils/crypto.utils";
 import { createDirectory, listDirectoryEntries } from "@/utils/directory.utils";

@@ -5,7 +5,7 @@ import {
 	getCatalogMetadataStats,
 	rebuildMetadataStats,
 	resetCatalogMetadataStatsCache,
-} from "@/repositories/metadata-stats.repository";
+} from "@/repositories/catalog/metadata/metadata-stats.repository";
 import { insertSeriesEpisode } from "../../../../../tests/helpers/media.fixture";
 import { type MethodStub, stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";

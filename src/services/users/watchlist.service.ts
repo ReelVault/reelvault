@@ -12,8 +12,8 @@ import type {
 	WatchlistStatusesResponse,
 } from "@reelvault/sdk/common";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
-import { metadataRepository } from "@/repositories/metadata.repository";
-import { watchlistRepository } from "@/repositories/watchlist.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { toMap, unique } from "@/utils/array.utils";
 import { assertProfileId, DomainError } from "@/utils/domain.errors";

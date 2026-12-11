@@ -1,5 +1,5 @@
 import { isCompleted } from "@/modules/streaming/utils/playback-position.utils";
-import { interruptedPlaybackSessionRepository } from "@/repositories/interrupted-playback-session.repository";
+import { interruptedPlaybackSessionRepository } from "@/repositories/playback/interrupted-playback-session.repository";
 import { createLogger } from "@/utils/logger.utils";
 
 const logger = createLogger("InterruptedSessionRecorder");

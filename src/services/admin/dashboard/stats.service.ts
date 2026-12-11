@@ -2,7 +2,7 @@ import { getHeapStatistics } from "node:v8";
 import type { AdminCacheStats, AdminStats, WorkerQueueStats } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
-import { adminStatsRepository } from "@/repositories/admin-stats.repository";
+import { adminStatsRepository } from "@/repositories/admin/admin-stats.repository";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { measureDirectory } from "@/system/server-data.utils";
 import { createLogger } from "@/utils/logger.utils";

@@ -3,7 +3,7 @@ import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { mergeProviderMetadata, type ProviderContribution } from "@/plugins/capabilities/metadata-aggregator.service";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { processPersonImages } from "@/services/catalog/metadata/providers/metadata-create.utils";
 import { applyMetadataCandidate, toMetadataCandidate } from "@/services/catalog/metadata/providers/metadata-normalization.mapper";
 import { resolveMetadataRefreshPolicy } from "@/services/policies/library-policy.service";

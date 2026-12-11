@@ -1,4 +1,4 @@
-import { librariesRepository } from "@/repositories/libraries.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { DomainError } from "@/utils/domain.errors";
 import { statWithTimeout } from "@/utils/file.utils";
 import { LANGUAGE_TAG_PATTERN } from "@/utils/language.utils";

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { subtitlesRepository } from "@/repositories/subtitles.repository";
+import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import { insertMovieMediaFile } from "../helpers/media.fixture";
 import { useTestDatabase } from "../helpers/test-database.helper";
 

@@ -3,9 +3,9 @@ import { SidecarMetadataStorageService } from "@/modules/metadata-sidecars/sidec
 import { sidecarMetadataWriter } from "@/modules/metadata-sidecars/sidecar-metadata-writer.runtime";
 import { createMediaFileProcessor } from "@/modules/scanner/processing/media-file.processor";
 import { importSidecarSubtitles } from "@/modules/scanner/processing/sidecar-subtitles.utils";
-import { librariesRepository } from "@/repositories/libraries.repository";
-import { mediaRepository } from "@/repositories/media-files.repository";
-import { scanFindingsRepository } from "@/repositories/scan-findings.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
+import { scanFindingsRepository } from "@/repositories/libraries/scan-findings.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { MetadataProcess } from "@/services/catalog/metadata/process/metadata-process.service";
 import { findIngestLibrary } from "@/services/libraries/ingest-library.cache";
 import { pluginEventBus } from "@/system/extensions/plugin.events";

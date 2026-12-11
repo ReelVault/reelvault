@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { workerOperationRepository } from "@/repositories/worker-operation.repository";
+import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { insertWorkerOperations } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { librariesService } from "./libraries.service";

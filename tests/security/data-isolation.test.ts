@@ -11,8 +11,8 @@ import { notifications } from "@/integrations/drizzle-orm/schemas/notifications.
 import { profiles } from "@/integrations/drizzle-orm/schemas/profiles.schema";
 import { watchedHistory } from "@/integrations/drizzle-orm/schemas/watched-history.schema";
 import { watchlist } from "@/integrations/drizzle-orm/schemas/watchlist.schema";
-import { profilesRepository } from "@/repositories/profiles.repository";
-import { twoFactorRepository } from "@/repositories/two-factor.repository";
+import { twoFactorRepository } from "@/repositories/auth/two-factor.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { notificationsService } from "@/services/notifications/notifications.service";
 import { PROFILE_UNLOCK_COOKIE, profilePinFingerprint, signProfileUnlock } from "@/utils/profile-unlock.utils";
 import { installSessionStub, prepareSecuritySuite, send } from "./security.helper";

@@ -1,4 +1,4 @@
-import { metadataRepository } from "@/repositories/metadata.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { assertExists } from "@/utils/domain.errors";
 
 /**

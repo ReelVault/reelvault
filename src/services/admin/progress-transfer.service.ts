@@ -13,7 +13,7 @@ import {
 	updateHistoryRows,
 	updateProgressRows,
 } from "@/repositories/playback/series-progress-transfer.repository";
-import { profilesRepository } from "@/repositories/profiles.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { DomainError } from "@/utils/domain.errors";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { adminLog } from "./admin.logger";

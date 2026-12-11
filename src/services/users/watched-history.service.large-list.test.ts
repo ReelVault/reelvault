@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearCountCache } from "@/integrations/drizzle-orm/query/table-access/row-count.cache";
-import { profilesRepository } from "@/repositories/profiles.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { clearPolicyState, insertPolicyProfiles } from "../../../tests/helpers/kids-policy.fixture";
 import { insertLargeWatchedHistory, LARGE_LIST_SIZE } from "../../../tests/helpers/large-list.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";

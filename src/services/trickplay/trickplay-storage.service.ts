@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import type { TrickplayStorageMode } from "@/config/definitions/trickplay.definitions";
 import { serverConfig } from "@/config/server/server.config";
-import { librariesRepository } from "@/repositories/libraries.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import type { LocalLibraryWithRelations } from "@/utils/library.types";
 import { isSubpath } from "@/utils/path.utils";
 

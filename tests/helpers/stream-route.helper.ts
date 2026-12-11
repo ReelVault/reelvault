@@ -1,7 +1,7 @@
 import { afterEach, beforeEach } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
-import { profilesRepository } from "@/repositories/profiles.repository";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import type { MethodStub } from "./method-stub.helper";
 import { insertProfiles, insertVerifiedUser, type TestClient } from "./rows.fixture";
 

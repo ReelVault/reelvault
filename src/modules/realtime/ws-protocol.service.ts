@@ -3,7 +3,7 @@ import { Value } from "@sinclair/typebox/value";
 import { env } from "@/config/env.config";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
 import { assertActiveStreamAccess } from "@/modules/streaming/sessions/stream-access.guard";
-import { profilesRepository } from "@/repositories/profiles.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { DomainError } from "@/utils/domain.errors";
 import { InMemoryRateLimiter } from "@/utils/in-memory.limiter";
 import { safeParseJson } from "@/utils/json.utils";

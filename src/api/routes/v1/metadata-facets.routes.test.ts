@@ -6,7 +6,7 @@ import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middlewar
 import { clearRateLimitBuckets, rateLimitMiddleware } from "@/api/middleware/rate-limit.middleware";
 import { responseCacheMiddleware } from "@/api/middleware/response-cache.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { profilesRepository } from "@/repositories/profiles.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { CATALOG_LIST_PATH_PREFIXES, invalidateResponseBodies, invalidateResponseBodiesForPathPrefixes } from "@/utils/response-body.cache";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";

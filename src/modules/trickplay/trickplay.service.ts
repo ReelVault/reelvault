@@ -25,7 +25,7 @@ import {
 	type TrickplayManifestArtifact,
 } from "@/modules/trickplay/trickplay-storage.utils";
 import { buildTrickplayCues, buildTrickplayVtt } from "@/modules/trickplay/trickplay-vtt.utils";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { writeCoreArtifact } from "@/services/artifacts/core-artifacts.writer";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { adoptTrickplayPreviews, writeTrickplayManifest } from "@/services/trickplay/trickplay-adoption.service";

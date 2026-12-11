@@ -1,7 +1,7 @@
 import { isAbsolute } from "node:path";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { type ImageOwnerTarget, imageRepository, type PersistedImageInput } from "@/repositories/images.repository";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { type ImageOwnerTarget, imageRepository, type PersistedImageInput } from "@/repositories/images/images.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { findAdoptableImage } from "@/services/images/image-adoption.service";
 import { recordImageManifest } from "@/services/images/image-manifest.utils";
 import { resolveArtworkPolicy } from "@/services/policies/library-policy.service";

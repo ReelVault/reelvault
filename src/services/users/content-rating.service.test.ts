@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { buildContentRatingPolicyFilter } from "@/repositories/metadata-filters.utils";
+import { buildContentRatingPolicyFilter } from "@/repositories/catalog/metadata/metadata-filters.utils";
 import { clearPolicyState } from "../../../tests/helpers/kids-policy.fixture";
 import { checkProperty, checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
 import { insertMetadata, insertProfilePolicies, insertProfiles, insertUsers } from "../../../tests/helpers/rows.fixture";

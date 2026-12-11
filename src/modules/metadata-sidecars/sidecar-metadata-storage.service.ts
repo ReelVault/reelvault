@@ -1,8 +1,8 @@
 import { dirname } from "node:path";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
-import { episodesRepository } from "@/repositories/episodes.repository";
-import { seasonsRepository } from "@/repositories/seasons.repository";
+import { episodesRepository } from "@/repositories/catalog/episodes.repository";
+import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { toMap, unique } from "@/utils/array.utils";
 import { KeyedMutex } from "@/utils/concurrency.utils";
 import { createDirectory } from "@/utils/directory.utils";

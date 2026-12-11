@@ -1,8 +1,8 @@
 import type { MediaIdentity } from "@reelvault/sdk/common";
 import type { ProviderMetadataResult } from "@reelvault/sdk/plugin";
 import { createMediaFileProcessor, type MetadataMatch } from "@/modules/scanner/processing/media-file.processor";
-import { metadataRepository } from "@/repositories/metadata.repository";
-import { moviesRepository } from "@/repositories/movies.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { moviesRepository } from "@/repositories/catalog/movies.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { processTVShowMetadata } from "@/services/catalog/metadata/process/entries.service";

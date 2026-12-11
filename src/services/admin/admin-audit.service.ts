@@ -15,7 +15,7 @@ import {
 	type AdminAuditQuery,
 	type AdminAuditRepository,
 	adminAuditRepository,
-} from "@/repositories/admin-audit.repository";
+} from "@/repositories/admin/admin-audit.repository";
 import { getStampedClientIp } from "@/utils/client-ip.utils";
 import { buildCsvExport, toCsvLine } from "@/utils/csv.utils";
 import { DomainError } from "@/utils/domain.errors";

@@ -4,7 +4,7 @@ import { mkdtemp, readFile, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
+import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { backupManifestPath } from "@/services/admin/backup-manifest.utils";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
 import { removeTree } from "@/utils/directory.utils";

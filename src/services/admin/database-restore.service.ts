@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import type { AdminDatabaseRestoreResponse } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
-import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
+import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { type BackupManifestInspection, inspectBackupManifest } from "@/services/admin/backup-manifest.utils";
 import { databaseBackupService } from "@/services/admin/database-backup.service";
 import { databaseMaintenanceService } from "@/services/admin/database-maintenance.service";

@@ -16,7 +16,7 @@ import {
 	type LibrarySummary,
 	type MergeMediaFile,
 	type MetadataSummary,
-} from "@/repositories/metadata-merge-split.repository";
+} from "@/repositories/catalog/metadata/metadata-merge-split.repository";
 import { DomainError } from "@/utils/domain.errors";
 import {
 	EMPTY_SPLIT_COUNTS,

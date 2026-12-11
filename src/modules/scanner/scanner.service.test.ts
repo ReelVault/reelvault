@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { removeTree } from "@/utils/directory.utils";
 import { getFileStats } from "@/utils/file.utils";

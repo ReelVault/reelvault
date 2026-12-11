@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { sessions } from "@/integrations/drizzle-orm/schemas/auth.schema";
-import { sessionsRepository } from "@/repositories/sessions.repository";
+import { sessionsRepository } from "@/repositories/auth/sessions.repository";
 import { insertVerifiedUser } from "../helpers/rows.fixture";
 import { useTestDatabase } from "../helpers/test-database.helper";
 

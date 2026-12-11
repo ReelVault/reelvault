@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import { adminStatsRepository } from "@/repositories/admin-stats.repository";
+import { adminStatsRepository } from "@/repositories/admin/admin-stats.repository";
 import { workerService } from "@/workers/worker.service";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { clearWorkerStatsCache, computeStats } from "./stats.service";

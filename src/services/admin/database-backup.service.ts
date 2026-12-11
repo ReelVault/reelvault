@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
+import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { createDirectory } from "@/utils/directory.utils";
 import { DomainError, isMissingFile } from "@/utils/domain.errors";
 import { deleteFile, isRegularFile, restrictToOwnerSync, statWithTimeout } from "@/utils/file.utils";

@@ -10,14 +10,14 @@ import type {
 	WatchStatusesResponse,
 } from "@reelvault/sdk/common";
 import type { SmartPlay, SmartPlaySuggestion } from "@/modules/streaming/streaming.types";
-import { playbackRepository } from "@/repositories/playback.repository";
-import { type PlaybackEventKind, playbackEventsRepository } from "@/repositories/playback-events.repository";
-import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
-import { profileStreamPrefsRepository } from "@/repositories/profile-stream-prefs.repository";
-import { type DatabaseTransaction, unitOfWorkRepository } from "@/repositories/unit-of-work.repository";
-import { userRatingsRepository } from "@/repositories/user-ratings.repository";
-import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
-import { watchlistRepository } from "@/repositories/watchlist.repository";
+import { playbackRepository } from "@/repositories/playback/playback.repository";
+import { type PlaybackEventKind, playbackEventsRepository } from "@/repositories/playback/playback-events.repository";
+import { type DatabaseTransaction, unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
+import { profileStreamPrefsRepository } from "@/repositories/users/profiles/profile-stream-prefs.repository";
+import { userRatingsRepository } from "@/repositories/users/user-ratings.repository";
+import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
+import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { invalidateProfileCaches, type ProfileInvalidationScope } from "@/services/users/cache-invalidation.cache";
 import { assertTitlesAllowedForProfile } from "@/services/users/content-rating.service";
 import { MAX_STATUSES_IDS } from "@/services/users/watchlist.service";

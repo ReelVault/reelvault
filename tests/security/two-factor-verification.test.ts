@@ -6,7 +6,7 @@ import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { auth } from "@/integrations/better-auth/better-auth.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { usersRepository } from "@/repositories/users.repository";
+import { usersRepository } from "@/repositories/users/users.repository";
 import { twoFactorService } from "@/services/auth/two-factor.service";
 import { prepareSecuritySuite } from "./security.helper";
 

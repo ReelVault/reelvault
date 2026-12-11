@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { workerJobRepository } from "@/repositories/worker.repository";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../tests/helpers/worker-runtime.helper";
 import { setWorkerRuntime } from "./worker.runtime";

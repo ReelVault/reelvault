@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { profilesRepository } from "@/repositories/profiles.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { hashProfilePin } from "@/utils/crypto.utils";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";

@@ -1,28 +1,28 @@
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction, InferTable } from "@/integrations/drizzle-orm/database.types";
 import type { PrimaryIdReadParams } from "@/integrations/drizzle-orm/query/primary-id.reader";
-import { libraryProviderSettingsRepository } from "@/repositories/library-provider-settings.repository";
-import { mediaRepository } from "@/repositories/media-files.repository";
-import { mediaMarkersRepository } from "@/repositories/media-markers.repository";
-import { metadataRepository } from "@/repositories/metadata.repository";
-import { metadataProviderSettingsRepository } from "@/repositories/metadata-provider-settings.repository";
-import { pluginGrantsRepository } from "@/repositories/plugin-grants.repository";
-import { pluginRepositoriesRepository } from "@/repositories/plugin-repositories.repository";
-import { pluginBlobsRepository, pluginStorageRepository } from "@/repositories/plugin-storage.repository";
-import { pluginUiOverridesRepository } from "@/repositories/plugin-ui-overrides.repository";
-import { subtitleProviderSettingsRepository } from "@/repositories/subtitle-provider-settings.repository";
-import { subtitlesRepository } from "@/repositories/subtitles.repository";
-import { usersRepository } from "@/repositories/users.repository";
-import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { metadataProviderSettingsRepository } from "@/repositories/catalog/metadata/metadata-provider-settings.repository";
+import { libraryProviderSettingsRepository } from "@/repositories/libraries/library-provider-settings.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { mediaMarkersRepository } from "@/repositories/media/media-markers.repository";
+import { pluginGrantsRepository } from "@/repositories/plugins/plugin-grants.repository";
+import { pluginRepositoriesRepository } from "@/repositories/plugins/plugin-repositories.repository";
+import { pluginBlobsRepository, pluginStorageRepository } from "@/repositories/plugins/plugin-storage.repository";
+import { pluginUiOverridesRepository } from "@/repositories/plugins/plugin-ui-overrides.repository";
+import { subtitleProviderSettingsRepository } from "@/repositories/subtitles/subtitle-provider-settings.repository";
+import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
+import { usersRepository } from "@/repositories/users/users.repository";
+import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 
 // Plugin capabilities read and write through these facades, never through repositories.
 // Each member calls the repository at call time, so the repositories are not touched at import.
 
 // Plugins reach data through this facade, so they take the DB transaction type from here.
 export type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-export type { MetadataProviderSetting } from "@/repositories/metadata-provider-settings.repository";
+export type { MetadataProviderSetting } from "@/repositories/catalog/metadata/metadata-provider-settings.repository";
 export type PluginBlobRow = InferTable<"pluginBlobs">;
-export type { PluginGrantRow, PluginGrantValues } from "@/repositories/plugin-grants.repository";
+export type { PluginGrantRow, PluginGrantValues } from "@/repositories/plugins/plugin-grants.repository";
 
 export const pluginStorageData = {
 	findValue: (...args: Parameters<typeof pluginStorageRepository.find>) => pluginStorageRepository.find(...args),

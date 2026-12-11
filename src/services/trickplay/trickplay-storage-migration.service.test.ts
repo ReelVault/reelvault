@@ -13,7 +13,7 @@ import {
 	type TrickplayManifestArtifact,
 	trickplayManifestFileName,
 } from "@/modules/trickplay/trickplay-storage.utils";
-import { mediaArtifactsRepository } from "@/repositories/media-artifacts.repository";
+import { mediaArtifactsRepository } from "@/repositories/artifacts/media-artifacts.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { writeTrickplayManifest } from "@/services/trickplay/trickplay-adoption.service";
 import {

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { sleep } from "bun";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { type ExpoPushMessage, type ExpoPushTicket, expoPushTransport } from "@/integrations/expo-push/expo-push.adapter";
-import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { pushDeviceSeed } from "../../../tests/helpers/push-devices.fixture";
 import { insertProfiles, insertPushDevices, insertUsers, selectNotifications } from "../../../tests/helpers/rows.fixture";

@@ -1,5 +1,5 @@
 import { realtimeService } from "@/modules/realtime/realtime.service";
-import { liveSessionsRepository } from "@/repositories/live-sessions.repository";
+import { liveSessionsRepository } from "@/repositories/playback/live-sessions.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { toMap } from "@/utils/array.utils";
 import { createLogger } from "@/utils/logger.utils";

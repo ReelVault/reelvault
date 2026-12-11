@@ -4,8 +4,8 @@ import { mapChaptersToMarkers } from "@/modules/scanner/probe/chapters-to-marker
 import { mapChaptersToRows } from "@/modules/scanner/probe/chapters-to-rows.utils";
 import { mapMediaFileData } from "@/modules/scanner/probe/media-probe.mapper";
 import { videoParser } from "@/modules/scanner/probe/video-parser.service";
-import { mediaRepository } from "@/repositories/media-files.repository";
-import { mediaMarkersRepository } from "@/repositories/media-markers.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { mediaMarkersRepository } from "@/repositories/media/media-markers.repository";
 import { replaceChapters } from "@/services/media/media-files/chapters.service";
 import { resolveTrickplayAutoGeneration } from "@/services/trickplay/trickplay-storage.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";

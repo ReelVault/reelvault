@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { playbackRepository } from "@/repositories/playback.repository";
-import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
+import { playbackRepository } from "@/repositories/playback/playback.repository";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import {
 	insertEpisodes,
 	insertLibraries,

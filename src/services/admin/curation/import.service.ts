@@ -1,6 +1,6 @@
 import { parseFileName } from "@/modules/recognition/utils/recognition.utils";
-import { mediaRepository } from "@/repositories/media-files.repository";
-import { scanFindingsRepository } from "@/repositories/scan-findings.repository";
+import { scanFindingsRepository } from "@/repositories/libraries/scan-findings.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { getLibraryForScan } from "@/services/libraries/crud.service";

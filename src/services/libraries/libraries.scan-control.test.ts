@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { librariesRepository } from "@/repositories/libraries.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { workerService } from "@/workers/worker.service";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { librariesService } from "./libraries.service";

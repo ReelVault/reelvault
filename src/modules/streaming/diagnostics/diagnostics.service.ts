@@ -7,7 +7,7 @@ import type { HdrStatus } from "@/modules/streaming/decisions/playback-decision.
 import { streamingManager as streamingRuntimeService } from "@/modules/streaming/runtime/streaming.manager";
 import type { HlsBufferAnalysis, RequireSession } from "@/modules/streaming/streaming.types";
 import { selectDefaultOrFirstStream } from "@/modules/streaming/utils/stream-selection.utils";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { assertFound } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { selectTargetAudioStream } from "./audio-selection.utils";

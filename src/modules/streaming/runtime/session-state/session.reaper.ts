@@ -9,7 +9,7 @@ import type { PlaylistFileCache } from "@/modules/streaming/playlist/playlist.ca
 import { transcodeProgressMonitor } from "@/modules/streaming/runtime/transcode-progress.monitor";
 import type { SessionSeeker } from "@/modules/streaming/seeking/session.seeker";
 import type { StreamingLifecycleCallbacks } from "@/modules/streaming/streaming.types";
-import { workerJobRepository } from "@/repositories/worker.repository";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { createLogger } from "@/utils/logger.utils";
 import { detach, mapConcurrent } from "@/utils/promise.utils";
 import { RecurringTimer } from "@/utils/recurring-timer.utils";

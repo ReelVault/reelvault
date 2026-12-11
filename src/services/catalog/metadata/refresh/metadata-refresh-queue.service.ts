@@ -1,6 +1,6 @@
 import { sleep } from "bun";
 import { collectKeysetPages } from "@/integrations/drizzle-orm/query/keyset/keyset-pages.utils";
-import { metadataRepository } from "@/repositories/metadata.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { trimAndFilter, unique } from "@/utils/array.utils";

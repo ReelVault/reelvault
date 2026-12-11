@@ -3,7 +3,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { FFProbeResult } from "@/integrations/ffprobe/ffprobe.types";
 import { videoParser } from "@/modules/scanner/probe/video-parser.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
-import { scanBlockedPathsRepository } from "@/repositories/scan-blocked-paths.repository";
+import { scanBlockedPathsRepository } from "@/repositories/libraries/scan-blocked-paths.repository";
 import { defaultDependencies } from "@/workers/definitions/media/media-file-ingest/dependencies.utils";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";

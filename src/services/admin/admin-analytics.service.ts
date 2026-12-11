@@ -1,8 +1,8 @@
 import type { AdminAnalytics, TopWatchedMedia } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { DAY, MINUTE } from "@/config/server/server.constants";
-import { buildHourlyHeatmap, recentDayKeys } from "@/repositories/watched-history/analytics.utils";
-import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
+import { buildHourlyHeatmap, recentDayKeys } from "@/repositories/users/watched-history/analytics.utils";
+import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { toTopWatchedMedia } from "@/services/users/top-media.mapper";
 import { createLogger } from "@/utils/logger.utils";
 import { clamp } from "@/utils/math.utils";

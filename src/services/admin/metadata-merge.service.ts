@@ -2,10 +2,9 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
-import { refreshCastOrder } from "@/repositories/metadata/cast-order.writer";
-import { refreshMediaSummaries } from "@/repositories/metadata/media-summaries.writer";
-import { refreshRatingValue } from "@/repositories/metadata/rating-value.writer";
-import { copyStreamPrefsToTarget } from "@/repositories/metadata-merge.repository";
+import { refreshCastOrder } from "@/repositories/catalog/metadata/cast-order.writer";
+import { refreshMediaSummaries } from "@/repositories/catalog/metadata/media-summaries.writer";
+import { copyStreamPrefsToTarget } from "@/repositories/catalog/metadata/metadata-merge.repository";
 import {
 	deleteEpisodeRows,
 	deleteMetadataRows,
@@ -20,8 +19,9 @@ import {
 	updateMediaFiles,
 	updateMediaFilesByEpisodeIds,
 	updateSeasonMetadataIds,
-} from "@/repositories/metadata-merge-split.repository";
-import { moviesRepository } from "@/repositories/movies.repository";
+} from "@/repositories/catalog/metadata/metadata-merge-split.repository";
+import { refreshRatingValue } from "@/repositories/catalog/metadata/rating-value.writer";
+import { moviesRepository } from "@/repositories/catalog/movies.repository";
 import { invalidateReadCaches } from "@/services/catalog/metadata/records/read-caches.utils";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { runSafely } from "@/utils/safe-execute.utils";

@@ -1,5 +1,5 @@
 import type { Permission } from "@reelvault/sdk/common";
-import type { AdminAuditChange } from "@/repositories/admin-audit.repository";
+import type { AdminAuditChange } from "@/repositories/admin/admin-audit.repository";
 
 /**
  * The audit context of the acting caller: who acts and with which headers.

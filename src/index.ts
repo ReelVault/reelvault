@@ -1,3 +1,16 @@
+import { backfillDerivedColumns } from "@/repositories/catalog/metadata/derived-columns-backfill.writer";
+import {
+	hasCatalogMetadataStats as hasMetadataStats,
+	initializeCatalogMetadataStatsCache as initializeMetadataStatsCache,
+	rebuildMetadataStats,
+	resetCatalogMetadataStatsCache as resetMetadataStatsCache,
+} from "@/repositories/catalog/metadata/metadata-stats.repository";
+import {
+	hasCatalogMediaStats,
+	initializeCatalogMediaStatsCache,
+	rebuildMediaStats,
+	resetCatalogMediaStatsCache,
+} from "@/repositories/media/media-stats.repository";
 import { eventLoopBlockerService } from "@/system/event-loop-blocker.service";
 import { createHttpApp } from "./api/http-app.factory";
 import { env } from "./config/env.config";
@@ -19,19 +32,6 @@ import { registerStreamingLifecycle } from "./modules/streaming/runtime/streamin
 import { providerService } from "./plugins/capabilities/provider.service";
 import { pluginManager } from "./plugins/lifecycle/plugin.manager";
 import { onNotificationChannelFailure } from "./plugins/runtime/notification-channel.registry";
-import {
-	hasCatalogMediaStats,
-	initializeCatalogMediaStatsCache,
-	rebuildMediaStats,
-	resetCatalogMediaStatsCache,
-} from "./repositories/media-stats.repository";
-import { backfillDerivedColumns } from "./repositories/metadata/derived-columns-backfill.writer";
-import {
-	hasCatalogMetadataStats as hasMetadataStats,
-	initializeCatalogMetadataStatsCache as initializeMetadataStatsCache,
-	rebuildMetadataStats,
-	resetCatalogMetadataStatsCache as resetMetadataStatsCache,
-} from "./repositories/metadata-stats.repository";
 import { adminService } from "./services/admin/admin.service";
 import { adminFailureNotificationService } from "./services/admin/admin-failure-notification.service";
 import { consumeRestoreMarker } from "./services/admin/database-restore.service";

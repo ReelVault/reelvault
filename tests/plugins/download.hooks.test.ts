@@ -4,7 +4,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { FFmpegBuilder } from "@/integrations/ffmpeg/ffmpeg.builder";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
-import { downloadsRepository } from "@/repositories/downloads.repository";
+import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { detach } from "@/utils/promise.utils";
 import { useTestDatabase } from "../helpers/test-database.helper";

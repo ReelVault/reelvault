@@ -1,8 +1,8 @@
 import { daysAgo } from "@/config/server/server.constants";
 import { isCompleted, normalizePlaybackPosition } from "@/modules/streaming/utils/playback-position.utils";
-import { playbackRepository } from "@/repositories/playback.repository";
-import { playbackEventsRepository } from "@/repositories/playback-events.repository";
-import { unitOfWorkRepository } from "@/repositories/unit-of-work.repository";
+import { playbackRepository } from "@/repositories/playback/playback.repository";
+import { playbackEventsRepository } from "@/repositories/playback/playback-events.repository";
+import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 
 export interface PlaybackSessionEnd {
 	sessionId: string;

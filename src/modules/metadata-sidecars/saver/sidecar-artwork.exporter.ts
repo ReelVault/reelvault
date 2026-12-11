@@ -8,7 +8,7 @@ import {
 	SEASON_POSTER_SUFFIX,
 } from "@/modules/metadata-sidecars/files/artwork.constants";
 import { writeSidecarFileIfChanged } from "@/modules/metadata-sidecars/sidecar-storage.utils";
-import { imageRepository } from "@/repositories/images.repository";
+import { imageRepository } from "@/repositories/images/images.repository";
 import { errorMessage } from "@/utils/domain.errors";
 import { fileStatSignature, fileVersionSignature, getFileStats } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";

@@ -17,7 +17,7 @@ import type {
 	SkippedMediaFile,
 } from "@/modules/scanner/scanner.types";
 import { resolveLocalVideoTitle } from "@/modules/scanner/utils/local-video-title.utils";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { CancellationError, throwIfAborted } from "@/utils/cancellation.utils";
 import { DomainError, toDomainError } from "@/utils/domain.errors";
 import { getFileStats } from "@/utils/file.utils";

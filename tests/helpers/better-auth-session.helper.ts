@@ -1,5 +1,5 @@
 import { auth } from "@/integrations/better-auth/better-auth.config";
-import { profileSessionLocksRepository } from "@/repositories/profile-session-locks.repository";
+import { profileSessionLocksRepository } from "@/repositories/users/profiles/profile-session-locks.repository";
 import { type MethodStub, stubMethod } from "./method-stub.helper";
 
 // The resolver checks the per-user lifetime against the current clock, so the

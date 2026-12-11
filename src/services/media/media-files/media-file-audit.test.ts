@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import type { MediaFileAuditRow } from "@/repositories/media-files.repository";
+import type { MediaFileAuditRow } from "@/repositories/media/media-files/media-files.repository";
 import { auditMediaFileRow } from "./media-file-audit.utils";
 
 function createRow(overrides: Partial<MediaFileAuditRow> = {}): MediaFileAuditRow {

@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { SOFTWARE_HWACCEL } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
-import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { SeriesPreferencesService } from "@/services/playback/series-preferences.service";
 import { unrestrictedPolicy } from "@/services/users/profile-policy.service";
 import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";

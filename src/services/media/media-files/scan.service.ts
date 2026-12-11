@@ -3,7 +3,7 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { videoParser } from "@/modules/scanner/probe/video-parser.service";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { assertFound, errorCodeOf } from "@/utils/domain.errors";
 import { getFileStats } from "@/utils/file.utils";

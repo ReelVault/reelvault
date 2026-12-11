@@ -10,17 +10,17 @@ import type {
 	PaginationQuery,
 	SelectFields,
 } from "@reelvault/sdk/common";
-import { METADATA_FACET_NAMES, type MetadataFacetName } from "@/repositories/metadata/facets.reader";
-import type { MetadataGroupBy } from "@/repositories/metadata/grouping.reader";
-import type { MetadataPage } from "@/repositories/metadata/keyset-page.utils";
-import { type MetadataRootRow, metadataRepository } from "@/repositories/metadata.repository";
+import { METADATA_FACET_NAMES, type MetadataFacetName } from "@/repositories/catalog/metadata/facets.reader";
+import type { MetadataGroupBy } from "@/repositories/catalog/metadata/grouping.reader";
+import type { MetadataPage } from "@/repositories/catalog/metadata/keyset-page.utils";
+import { type MetadataRootRow, metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import type {
 	MetadataRepositoryFilters,
 	ProfileScopedBooleanFilter,
 	ProfileScopedDateFilter,
 	ProfileScopedStatusFilter,
-} from "@/repositories/metadata-filters.utils";
-import { searchGlobal as searchGlobalIndex } from "@/repositories/metadata-search.reader";
+} from "@/repositories/catalog/metadata/metadata-filters.utils";
+import { searchGlobal as searchGlobalIndex } from "@/repositories/catalog/metadata/metadata-search.reader";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { contentRatingPolicyForProfile, filterTitlesForProfile } from "@/services/users/content-rating.service";
 import { allowedMetadataIdsForProfile } from "@/services/users/profile-rating.service";

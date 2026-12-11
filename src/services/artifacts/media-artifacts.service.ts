@@ -8,8 +8,8 @@ import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/ch
 import { createLocalStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
 import { isSidecarStorageKey, resolveArtifactPath } from "@/modules/trickplay/trickplay-storage.utils";
 import { contentByteSize, writeFileWithRollback } from "@/plugins/shared/plugin.file-record.utils";
-import { mediaArtifactsRepository } from "@/repositories/media-artifacts.repository";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { mediaArtifactsRepository } from "@/repositories/artifacts/media-artifacts.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { KeyedMutex } from "@/utils/concurrency.utils";

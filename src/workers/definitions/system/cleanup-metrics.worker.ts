@@ -1,5 +1,5 @@
 import { MINUTE } from "@/config/server/server.constants";
-import { resourceMetricsRepository } from "@/repositories/resource-metrics.repository";
+import { resourceMetricsRepository } from "@/repositories/admin/resource-metrics.repository";
 import { defineMaintenanceWorker } from "@/workers/utils/maintenance-worker.utils";
 
 export const cleanupMetricsWorker = defineMaintenanceWorker({

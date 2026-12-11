@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { pluginGrantsRepository } from "@/repositories/plugin-grants.repository";
+import { pluginGrantsRepository } from "@/repositories/plugins/plugin-grants.repository";
 import {
 	type PluginConsent,
 	type PluginConsentScope,

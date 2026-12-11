@@ -1,9 +1,9 @@
 import { DAY, HOUR } from "@/config/server/server.constants";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
-import { librariesRepository } from "@/repositories/libraries.repository";
-import { mediaRepository } from "@/repositories/media-files.repository";
-import { metadataRepository } from "@/repositories/metadata.repository";
-import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";

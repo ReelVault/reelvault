@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { profilePoliciesRepository } from "@/repositories/profile-policies.repository";
+import { profilePoliciesRepository } from "@/repositories/users/profiles/profile-policies.repository";
 import type { useTestDatabase } from "./test-database.helper";
 
 /**

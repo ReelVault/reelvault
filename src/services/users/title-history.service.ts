@@ -1,9 +1,9 @@
 import type { AddTitleHistoryEntry, TitleHistoryQuery, TitleHistoryResponse } from "@reelvault/sdk/common";
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
-import { unitOfWorkRepository } from "@/repositories/unit-of-work.repository";
-import { findTitleHistoryPage, type TitleHistoryEntry } from "@/repositories/watched-history/history-export.reader";
-import { findMediaFileForTitle, findViewingForTitle, titleExists } from "@/repositories/watched-history/title-history.reader";
-import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
+import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
+import { findTitleHistoryPage, type TitleHistoryEntry } from "@/repositories/users/watched-history/history-export.reader";
+import { findMediaFileForTitle, findViewingForTitle, titleExists } from "@/repositories/users/watched-history/title-history.reader";
+import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { assertProfileId, DomainError } from "@/utils/domain.errors";

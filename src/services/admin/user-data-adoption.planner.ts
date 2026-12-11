@@ -1,12 +1,6 @@
 import { isProfilePreferenceKey } from "@/config/profile-preferences.definitions";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
-import { mediaRepository } from "@/repositories/media-files.repository";
-import { metadataRepository } from "@/repositories/metadata.repository";
-import { playbackRepository } from "@/repositories/playback.repository";
-import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
-import { profileStreamPrefsRepository } from "@/repositories/profile-stream-prefs.repository";
-import { profilesRepository } from "@/repositories/profiles.repository";
+import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import {
 	ADOPTION_SOURCE_PAGE_SIZE,
 	type AdoptionSourceCatalog,
@@ -15,10 +9,16 @@ import {
 	type AdoptionSourceRow,
 	readAdoptionSourceCatalog,
 	readAdoptionSourcePage,
-} from "@/repositories/user-adoption/source.reader";
-import { userRatingsRepository } from "@/repositories/user-ratings.repository";
-import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
-import { watchlistRepository } from "@/repositories/watchlist.repository";
+} from "@/repositories/admin/user-adoption/source.reader";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { playbackRepository } from "@/repositories/playback/playback.repository";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
+import { profileStreamPrefsRepository } from "@/repositories/users/profiles/profile-stream-prefs.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { userRatingsRepository } from "@/repositories/users/user-ratings.repository";
+import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
+import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { normalizePath } from "@/utils/path.utils";
 import { inspectBackupManifest } from "./backup-manifest.utils";
 import {

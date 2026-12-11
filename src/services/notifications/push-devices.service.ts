@@ -1,8 +1,8 @@
 import type { PushDevice, PushDeviceListResponse, PushDeviceRegistration, RegisterPushDeviceRequest } from "@reelvault/sdk/common";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { profilesRepository } from "@/repositories/profiles.repository";
-import { type PushDeviceRow, pushDevicesRepository } from "@/repositories/push-devices.repository";
-import { type DatabaseTransaction, unitOfWorkRepository } from "@/repositories/unit-of-work.repository";
+import { type PushDeviceRow, pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
+import { type DatabaseTransaction, unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { assertUserId, DomainError } from "@/utils/domain.errors";
 
 /** Most phones one account may register. A registration beyond it is refused; no device is evicted to make room. */

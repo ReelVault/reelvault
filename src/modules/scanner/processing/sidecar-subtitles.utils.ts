@@ -1,5 +1,5 @@
 import { dirname, join } from "node:path";
-import { subtitlesRepository } from "@/repositories/subtitles.repository";
+import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import { type DirectoryEntry, listDirectoryEntriesCached } from "@/utils/directory.utils";
 import { LANGUAGE_TAG_PATTERN } from "@/utils/language.utils";
 import { getExtension, getFileNameWithoutExt } from "@/utils/path.utils";

@@ -18,8 +18,8 @@ import type {
 } from "@reelvault/sdk/common";
 import { subtitleProviderService } from "@/plugins/capabilities/subtitle-provider.service";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
-import { mediaRepository } from "@/repositories/media-files.repository";
-import { subtitlesRepository } from "@/repositories/subtitles.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import {
 	computeSubtitleUploadKey,
 	resolveSubtitleUploadDirectory,

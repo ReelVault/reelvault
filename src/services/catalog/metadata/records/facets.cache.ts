@@ -1,5 +1,5 @@
 import type { FacetResults } from "@reelvault/sdk/common";
-import type { MetadataRepositoryFilters } from "@/repositories/metadata-filters.utils";
+import type { MetadataRepositoryFilters } from "@/repositories/catalog/metadata/metadata-filters.utils";
 import { MemoryCache } from "@/utils/memory.cache";
 import { isRecord } from "@/utils/type.utils";
 

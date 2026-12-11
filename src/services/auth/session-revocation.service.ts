@@ -1,8 +1,8 @@
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
-import { pushDevicesRepository } from "@/repositories/push-devices.repository";
-import { sessionsRepository } from "@/repositories/sessions.repository";
+import { sessionsRepository } from "@/repositories/auth/sessions.repository";
+import { pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
 import { apiKeysService } from "@/services/admin/api-keys.service";
 
 /**

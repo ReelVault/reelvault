@@ -1,7 +1,7 @@
 import { basename, resolve } from "node:path";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
-import { imageRepository, type PersistedImageInput } from "@/repositories/images.repository";
+import { imageRepository, type PersistedImageInput } from "@/repositories/images/images.repository";
 import { type ImageManifestEntry, listImageManifests, readImageManifest } from "@/services/images/image-manifest.utils";
 import { createHash } from "@/utils/crypto.utils";
 import { getFileStats } from "@/utils/file.utils";

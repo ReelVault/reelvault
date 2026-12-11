@@ -1,6 +1,6 @@
 import type { CreateMediaFile } from "@reelvault/sdk/common";
 import type { ScanFindingReason } from "@/integrations/drizzle-orm/constants/scan-findings.constants";
-import type { MediaFileVideoStreamWrite } from "@/repositories/media-files/shared.utils";
+import type { MediaFileVideoStreamWrite } from "@/repositories/media/media-files/shared.utils";
 import type { ChapterMarkerDraft } from "./probe/chapters-to-markers.utils";
 import type { ChapterRowDraft } from "./probe/chapters-to-rows.utils";
 

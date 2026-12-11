@@ -2,8 +2,8 @@ import type { CurationSuspect, MediaFileAuditReason } from "@reelvault/sdk/commo
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { recognitionService } from "@/modules/recognition/recognition.service";
 import { parseFileName } from "@/modules/recognition/utils/recognition.utils";
-import { type MediaFileAuditRow, mediaRepository } from "@/repositories/media-files.repository";
-import { type DerivedFindingInput, scanFindingsRepository } from "@/repositories/scan-findings.repository";
+import { type DerivedFindingInput, scanFindingsRepository } from "@/repositories/libraries/scan-findings.repository";
+import { type MediaFileAuditRow, mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { exceedsYearTolerance, extractYear } from "@/utils/media-match/normalize.utils";
 import { rankCandidates } from "@/utils/media-match/ranking.utils";
 import { isSequelMismatch, REVIEW_MATCH_SCORE } from "@/utils/media-match/score.matcher";

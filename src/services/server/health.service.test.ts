@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { healthService, READY_CACHE_TTL_MS } from "./health.service";
 

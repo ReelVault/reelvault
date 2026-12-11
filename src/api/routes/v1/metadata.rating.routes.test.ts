@@ -5,7 +5,7 @@ import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middlewar
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { providerService } from "@/plugins/capabilities/provider.service";
-import { clearSimilarIdsCache } from "@/repositories/metadata-recommendations.reader";
+import { clearSimilarIdsCache } from "@/repositories/catalog/metadata/metadata-recommendations.reader";
 import { invalidateResponseBodies } from "@/utils/response-body.cache";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import { clearPolicyState, insertPolicyProfiles, setContentRating } from "../../../../tests/helpers/kids-policy.fixture";

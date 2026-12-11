@@ -2,7 +2,7 @@ import type { UpdateMediaFile } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { pluginMediaService } from "@/plugins/capabilities/plugin.media";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { hasEntry } from "@/utils/array.utils";
 import { withDomainError } from "@/utils/domain.errors";

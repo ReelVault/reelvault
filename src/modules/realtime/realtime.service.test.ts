@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { usersRepository } from "@/repositories/users.repository";
+import { usersRepository } from "@/repositories/users/users.repository";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { RESYNC_BUFFER_MAX_BYTES } from "./realtime.constants";
 import { RealtimeService } from "./realtime.service";

@@ -1,7 +1,7 @@
 import type { CreateNotification } from "@reelvault/sdk/common";
 import type { NotificationCreationCandidate } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
-import { notificationsRepository } from "@/repositories/notifications.repository";
+import { notificationsRepository } from "@/repositories/notifications/notifications.repository";
 import { DomainError } from "@/utils/domain.errors";
 import type { NotificationDraft } from "./notification-create.hooks";
 import { type DeliveryDecision, decideDeliveryAction, readNotificationDeliverySettings } from "./notification-delivery.policy";

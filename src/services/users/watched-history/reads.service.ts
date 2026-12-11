@@ -8,7 +8,7 @@ import type {
 	WatchedHistoryWithRelations,
 } from "@reelvault/sdk/common";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
-import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
+import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import {
 	clearProfileInsights,
 	invalidateProfileCaches,

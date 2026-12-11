@@ -1,4 +1,4 @@
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { sessionLifecycleService } from "./sessions/session-lifecycle.service";
 import type { RequireSession } from "./streaming.types";
 

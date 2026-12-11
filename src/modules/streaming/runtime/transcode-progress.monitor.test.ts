@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { workerOperationRepository } from "@/repositories/worker-operation.repository";
+import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { createMockPlaybackDecision } from "../../../../tests/helpers/streaming.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

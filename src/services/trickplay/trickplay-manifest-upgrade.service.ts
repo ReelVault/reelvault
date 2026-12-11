@@ -1,6 +1,6 @@
 import { dirname, resolve } from "node:path";
 import { computeTrickplayPathKey, resolveArtifactPath, resolveTrickplayDirectory } from "@/modules/trickplay/trickplay-storage.utils";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { hasOwnTrickplayManifest, readTrickplayManifest, writeTrickplayManifest } from "@/services/trickplay/trickplay-adoption.service";
 import {
 	coreTrickplayRows,

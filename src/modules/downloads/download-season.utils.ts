@@ -1,4 +1,4 @@
-import { episodesRepository } from "@/repositories/episodes.repository";
+import { episodesRepository } from "@/repositories/catalog/episodes.repository";
 
 /** One episode's candidate media file for a season download. */
 export interface SeasonFileCandidate {

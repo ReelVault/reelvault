@@ -1,6 +1,6 @@
 // awaits: sequential-file — the policy and title rows are written before each batch write
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { unitOfWorkRepository } from "@/repositories/unit-of-work.repository";
+import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import {
 	clearPolicyState,
 	insertPolicyProfiles,

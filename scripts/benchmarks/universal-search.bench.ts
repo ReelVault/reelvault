@@ -16,7 +16,7 @@ import type { UniversalSearchResponse } from "@reelvault/sdk/common";
 import { fmtMs, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { relations } from "@/integrations/drizzle-orm/relations.schema";
-import type { UniversalSearchInput } from "@/repositories/universal-search.reader";
+import type { UniversalSearchInput } from "@/repositories/catalog/universal-search.reader";
 
 export const meta = { description: "Universal search p50 on a real catalog copy, with pinned ranking" };
 
@@ -144,7 +144,7 @@ if (dbPath) {
 		// before the reader is imported, so its binding resolves to this client.
 		const client = drizzle({ client: sqlite, relations });
 		await mock.module("@/integrations/drizzle-orm/database.factory", () => ({ databaseFactory: { getClient: () => client } }));
-		const { searchUniversal } = await import("@/repositories/universal-search.reader");
+		const { searchUniversal } = await import("@/repositories/catalog/universal-search.reader");
 
 		try {
 			const rows: Array<[string, string, string, string, string, string]> = [];

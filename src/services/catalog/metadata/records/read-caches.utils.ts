@@ -1,5 +1,5 @@
-import { clearSimilarIdsCache } from "@/repositories/metadata-recommendations.reader";
-import { markRecommendationFeatureCensusDirty } from "@/repositories/recommendation-census.reader";
+import { clearSimilarIdsCache } from "@/repositories/catalog/metadata/metadata-recommendations.reader";
+import { markRecommendationFeatureCensusDirty } from "@/repositories/users/discover/recommendation-census.reader";
 import { discoverService } from "@/services/users/discover/discover.service";
 import { notifyCatalogWrite } from "@/system/extensions/catalog-write.events";
 import { invalidateResponseBodies } from "@/utils/response-body.cache";

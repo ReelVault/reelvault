@@ -7,7 +7,7 @@ import type {
 	ProfileMetadataRow,
 	ProviderRatingRow,
 	UserRatingRow,
-} from "@/repositories/metadata-merge-split.repository";
+} from "@/repositories/catalog/metadata/metadata-merge-split.repository";
 
 export interface MetadataSplitInput {
 	metadataId: string;

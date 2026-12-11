@@ -8,8 +8,8 @@ import {
 	listDownloadManifestDirectories,
 	readDownloadManifest,
 } from "@/modules/downloads/download-storage.utils";
-import { downloadsRepository } from "@/repositories/downloads.repository";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { getFileStats } from "@/utils/file.utils";
 import { normalizePath } from "@/utils/path.utils";
 

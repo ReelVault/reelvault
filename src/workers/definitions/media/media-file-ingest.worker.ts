@@ -1,6 +1,6 @@
 import { serverConfig } from "@/config/server/server.config";
 import type { SkippedMediaFile } from "@/modules/scanner/scanner.types";
-import { mediaMarkersRepository } from "@/repositories/media-markers.repository";
+import { mediaMarkersRepository } from "@/repositories/media/media-markers.repository";
 import { replaceChapters } from "@/services/media/media-files/chapters.service";
 import { assertFound, toDomainError } from "@/utils/domain.errors";
 import { invalidateCatalogListsInBackground } from "@/utils/response-body.cache";

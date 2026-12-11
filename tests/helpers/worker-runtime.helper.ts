@@ -1,4 +1,4 @@
-import type { WorkerItem } from "@/repositories/worker-jobs/shared.types";
+import type { WorkerItem } from "@/repositories/workers/worker-jobs/shared.types";
 import {
 	setWorkerRuntime,
 	type WorkerRuntime,

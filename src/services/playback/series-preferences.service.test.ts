@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { insertEpisodes, insertMetadata, insertProfiles, insertSeasons, insertUsers } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { SeriesPreferencesService } from "./series-preferences.service";

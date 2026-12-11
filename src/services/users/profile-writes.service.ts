@@ -1,4 +1,4 @@
-import { type ProfileRow, profilesRepository } from "@/repositories/profiles.repository";
+import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { hashProfilePin } from "@/utils/crypto.utils";
 import { assertFound, assertUserId, DomainError } from "@/utils/domain.errors";
 

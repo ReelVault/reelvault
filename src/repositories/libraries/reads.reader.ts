@@ -9,7 +9,7 @@ import type { PrimaryIdReadParams } from "@/integrations/drizzle-orm/query/prima
 import { selectManyWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
 import { findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
-import { defineFindByIdForRead } from "@/repositories/find-by-id-for-read.utils";
+import { defineFindByIdForRead } from "@/repositories/shared/find-by-id-for-read.utils";
 import type { LocalLibraryFilters, LocalLibraryType, LocalLibraryWithRelations } from "@/utils/library.types";
 import { loadRelations, toLibraryWithRelations } from "./relations.utils";
 import type { LibraryStatsCaches } from "./shared.types";

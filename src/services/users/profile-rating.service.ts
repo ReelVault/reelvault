@@ -1,4 +1,4 @@
-import { findCardContentRatings, type RatedCardKey } from "@/repositories/metadata/content-rating.reader";
+import { findCardContentRatings, type RatedCardKey } from "@/repositories/catalog/metadata/content-rating.reader";
 import { unique } from "@/utils/array.utils";
 import { isRatingAllowed } from "./content-rating.service";
 import { allowsAllContent, type ResolvedProfilePolicy, resolveProfilePolicy } from "./profile-policy.service";

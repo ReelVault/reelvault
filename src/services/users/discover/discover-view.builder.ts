@@ -1,10 +1,10 @@
 import type { MetadataWithRelation } from "@reelvault/sdk";
 import type { DiscoverResponse } from "@reelvault/sdk/common";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { discoverRepository } from "@/repositories/discover.repository";
-import { findDislikedMetadataIds, findMetadataTitles } from "@/repositories/discover-recommendations.reader";
-import { withNewContentFields } from "@/repositories/metadata/new-content.mapper";
-import { metadataRepository } from "@/repositories/metadata.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { withNewContentFields } from "@/repositories/catalog/metadata/new-content.mapper";
+import { discoverRepository } from "@/repositories/users/discover/discover.repository";
+import { findDislikedMetadataIds, findMetadataTitles } from "@/repositories/users/discover/discover-recommendations.reader";
 import { scoreTrending, TRENDING_CANDIDATE_LIMIT, TRENDING_DAYS } from "@/services/users/recommendation-trending.service";
 import { buildRecommendationReasons, reasonSeedIds } from "@/services/users/recommendations/recommendation-reasons.builder";
 import type { RecommendationScore } from "@/services/users/recommendations/recommendation-score.utils";

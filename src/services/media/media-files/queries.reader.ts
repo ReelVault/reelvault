@@ -13,9 +13,9 @@ import type {
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { type PublicMediaChapter, toPublicChapters } from "@/integrations/drizzle-orm/utils/media-chapter.mapper";
 import { toPublicMarker } from "@/integrations/drizzle-orm/utils/media-marker.mapper";
-import { mediaChaptersRepository } from "@/repositories/media-chapters.repository";
-import { mediaRepository, type PlaybackContext } from "@/repositories/media-files.repository";
-import { type MediaMarkerListQuery, mediaMarkersRepository } from "@/repositories/media-markers.repository";
+import { mediaChaptersRepository } from "@/repositories/media/media-chapters.repository";
+import { mediaRepository, type PlaybackContext } from "@/repositories/media/media-files/media-files.repository";
+import { type MediaMarkerListQuery, mediaMarkersRepository } from "@/repositories/media/media-markers.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { mediaFileActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
 import { contentRatingPolicyForProfile } from "@/services/users/content-rating.service";

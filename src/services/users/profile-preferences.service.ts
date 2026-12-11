@@ -1,5 +1,5 @@
 import type { ProfilePreferences, UpdateProfilePreferences } from "@reelvault/sdk/common";
-import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 
 /** Effective preferences: the administrator defaults layered with this profile's stored overrides. */
 export async function readProfilePreferences(profileId: string): Promise<ProfilePreferences> {

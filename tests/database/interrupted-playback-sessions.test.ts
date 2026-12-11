@@ -6,8 +6,8 @@ import { DAY, MINUTE } from "@/config/server/server.constants";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { recordInterruptedSession } from "@/modules/streaming/runtime/interrupted-session.recorder";
-import { interruptedPlaybackSessionRepository } from "@/repositories/interrupted-playback-session.repository";
-import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
+import { interruptedPlaybackSessionRepository } from "@/repositories/playback/interrupted-playback-session.repository";
+import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { seedTitle } from "../helpers/media.fixture";
 

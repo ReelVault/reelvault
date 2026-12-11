@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
-import { subtitleProviderSettingsRepository } from "@/repositories/subtitle-provider-settings.repository";
+import { subtitleProviderSettingsRepository } from "@/repositories/subtitles/subtitle-provider-settings.repository";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { subtitleProviderService } from "./subtitle-provider.service";

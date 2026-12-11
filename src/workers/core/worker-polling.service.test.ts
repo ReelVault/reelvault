@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { workerJobRepository } from "@/repositories/worker.repository";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 // The service singleton installs the production runtime at import; the test restores it afterwards.
 import { workerService } from "@/workers/worker.service";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";

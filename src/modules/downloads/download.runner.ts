@@ -8,9 +8,9 @@ import { killFfmpegProcessGracefully } from "@/integrations/ffmpeg/ffmpeg.proces
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { readArtifactsVolumeForPath } from "@/modules/artifacts/artifacts-budget.utils";
 import { assertActiveStreamAccess } from "@/modules/streaming/sessions/stream-access.guard";
-import { type DownloadRow, downloadsRepository } from "@/repositories/downloads.repository";
-import { mediaRepository } from "@/repositories/media-files.repository";
-import { profilesRepository } from "@/repositories/profiles.repository";
+import { type DownloadRow, downloadsRepository } from "@/repositories/downloads/downloads.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { notificationsService } from "@/services/notifications/notifications.service";
 import { resolveDownloadsPolicy } from "@/services/policies/library-policy.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";

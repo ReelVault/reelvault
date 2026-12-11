@@ -1,6 +1,6 @@
 import type { BootstrapResponse, Permission, ProfilePreferences, ServerCapabilities, User } from "@reelvault/sdk/common";
 import { API_CONTRACT_VERSION, SERVER_VERSION } from "@/config/version.constants";
-import type { ProfileRow } from "@/repositories/profiles.repository";
+import type { ProfileRow } from "@/repositories/users/profiles/profiles.repository";
 import { announcementService } from "@/services/admin/announcement.service";
 import { healthService } from "@/services/server/health.service";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";

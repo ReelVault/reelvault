@@ -1,7 +1,7 @@
 import type { BulkRefreshItem } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
-import { downloadsRepository } from "@/repositories/downloads.repository";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { findSmartPlayData } from "@/repositories/playback/smart-play.reader";
 import { isProgressCompleted, latestProgressByEpisode } from "@/services/playback/progress.utils";
 import { selectPreferredMediaFile } from "@/services/playback/smart-play.resolver";

@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bu
 import type { WorkerDefinition } from "@reelvault/sdk/common";
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { workerJobRepository } from "@/repositories/worker.repository";
-import { workerOperationRepository } from "@/repositories/worker-operation.repository";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { createMockWorkerRuntime, restoreWorkerRuntime } from "../../../tests/helpers/worker-runtime.helper";
 import { setWorkerRuntime } from "./worker.runtime";

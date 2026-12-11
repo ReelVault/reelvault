@@ -1,7 +1,7 @@
 import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
-import { episodesRepository } from "@/repositories/episodes.repository";
-import { metadataRepository } from "@/repositories/metadata.repository";
-import { seasonsRepository } from "@/repositories/seasons.repository";
+import { episodesRepository } from "@/repositories/catalog/episodes.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { DomainError } from "@/utils/domain.errors";
 import { releaseYear } from "@/utils/media-match/normalize.utils";
 import type { SidecarSnapshotDocument, SidecarSnapshotResolver } from "./sidecar.types";

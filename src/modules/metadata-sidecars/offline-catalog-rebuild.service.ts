@@ -1,9 +1,9 @@
 import { Database } from "bun:sqlite";
 import { rename } from "node:fs/promises";
 import { resolve } from "node:path";
-import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
-import { RECOMPUTE_PRESENCE_STAMP_SQL } from "@/repositories/metadata/media-presence.writer";
-import { RECOMPUTE_RUNTIME_SECONDS_SQL } from "@/repositories/metadata/runtime-seconds.writer";
+import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
+import { RECOMPUTE_PRESENCE_STAMP_SQL } from "@/repositories/catalog/metadata/media-presence.writer";
+import { RECOMPUTE_RUNTIME_SECONDS_SQL } from "@/repositories/catalog/metadata/runtime-seconds.writer";
 import { DomainError } from "@/utils/domain.errors";
 import { withTempPath } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";

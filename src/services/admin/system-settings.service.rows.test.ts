@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { systemSettingsRepository } from "@/repositories/system-settings.repository";
+import { systemSettingsRepository } from "@/repositories/admin/system-settings.repository";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { systemSettingsService } from "./system-settings.service";
 

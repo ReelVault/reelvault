@@ -1,5 +1,5 @@
-import { profileSessionLocksRepository } from "@/repositories/profile-session-locks.repository";
-import { type ProfileRow, profilesRepository } from "@/repositories/profiles.repository";
+import { profileSessionLocksRepository } from "@/repositories/users/profiles/profile-session-locks.repository";
+import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { resolvePolicyById } from "./profile-policy.service";
 
 /**

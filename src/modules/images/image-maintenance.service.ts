@@ -10,7 +10,7 @@ import { imageCacheEviction } from "@/modules/images/cache/image-cache.eviction"
 import { sourceVersionCache } from "@/modules/images/cache/source-version.cache";
 import { getOptimizedImageCacheDir, getRegisteredImageIdFromCacheKey } from "@/modules/images/image-cache-key.utils";
 import { clearImageVariantCache, forgetImageVariant } from "@/modules/images/image-variant.cache";
-import { imageRepository } from "@/repositories/images.repository";
+import { imageRepository } from "@/repositories/images/images.repository";
 import { listManifestProtectedPaths } from "@/services/images/image-manifest.utils";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { directoryExists, scanFilesWithStats } from "@/utils/directory.utils";

@@ -3,7 +3,7 @@ import type { MetadataProvider, PluginManifest, PluginRuntime, ReelVaultPlugin }
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { providerService } from "@/plugins/capabilities/provider.service";
 import { pluginRegistry } from "@/plugins/lifecycle/plugin.registry";
-import { peopleRepository } from "@/repositories/people.repository";
+import { peopleRepository } from "@/repositories/catalog/people.repository";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import {
 	insertLibraries,

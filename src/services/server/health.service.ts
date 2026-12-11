@@ -4,7 +4,7 @@ import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
 import { API_CONTRACT_VERSION } from "@/config/version.constants";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { getMemoryInfo } from "@/system/resource-allocator/host-metrics.reader";
 import { resourceAllocator } from "@/system/resource-allocator.service";
 import { MIB } from "@/utils/bytes.utils";

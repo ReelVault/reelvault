@@ -16,8 +16,8 @@ import { assertFFMpegAvailable } from "@/integrations/ffmpeg/ffmpeg.environment"
 import { assertFFProbeAvailable } from "@/integrations/ffprobe/ffprobe.environment";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
-import { type SystemSettingRow, systemSettingsRepository } from "@/repositories/system-settings.repository";
-import { usersRepository } from "@/repositories/users.repository";
+import { type SystemSettingRow, systemSettingsRepository } from "@/repositories/admin/system-settings.repository";
+import { usersRepository } from "@/repositories/users/users.repository";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
 import { isKnownNotificationCategory } from "@/services/notifications/notification-categories.policy";

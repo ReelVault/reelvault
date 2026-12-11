@@ -14,7 +14,7 @@ import { getEffectiveHwaccel } from "@/integrations/ffmpeg/ffmpeg.capabilities";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { ENDED_SESSION_HISTORY_LIMIT, type EndedLiveSession, endedSessionHistory } from "@/modules/streaming/runtime/ended-session.history";
 import { streamingManager } from "@/modules/streaming/runtime/streaming.manager";
-import { liveSessionsRepository } from "@/repositories/live-sessions.repository";
+import { liveSessionsRepository } from "@/repositories/playback/live-sessions.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { toMap, unique } from "@/utils/array.utils";

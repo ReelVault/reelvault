@@ -10,7 +10,7 @@ import {
 } from "@reelvault/sdk/common";
 import { MINUTE } from "@/config/server/server.constants";
 import { issueSession } from "@/integrations/better-auth/better-auth.session";
-import { usersRepository } from "@/repositories/users.repository";
+import { usersRepository } from "@/repositories/users/users.repository";
 import { runBeforeUserLogin } from "@/services/auth/auth.hooks";
 import { toPublicUser } from "@/services/auth/auth.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";

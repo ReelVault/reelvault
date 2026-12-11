@@ -1,9 +1,9 @@
 import { systemResourcesService } from "@/config/system-resources.service";
 import { buildAdminPagination, createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
-import { workerJobRepository } from "@/repositories/worker.repository";
-import type { WorkerItem } from "@/repositories/worker-jobs/shared.types";
-import type { WorkerOperationRecord, WorkerOperationStatus } from "@/repositories/worker-operation/shared.types";
-import { workerOperationRepository } from "@/repositories/worker-operation.repository";
+import type { WorkerItem } from "@/repositories/workers/worker-jobs/shared.types";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+import type { WorkerOperationRecord, WorkerOperationStatus } from "@/repositories/workers/worker-operation/shared.types";
+import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { DomainError } from "@/utils/domain.errors";
 import { safeParseJson } from "@/utils/json.utils";
 import { createLogger } from "@/utils/logger.utils";

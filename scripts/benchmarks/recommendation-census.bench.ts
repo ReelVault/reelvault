@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { fmtMs, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { relations } from "@/integrations/drizzle-orm/relations.schema";
-import { recommendationCensusStore } from "@/repositories/recommendation-census.store";
+import { recommendationCensusStore } from "@/repositories/users/discover/recommendation-census.store";
 import type { RecommendationFeatureStats } from "@/utils/recommendation-feature.utils";
 
 export const meta = { description: "Cold recommendation census on a real catalog, with pinned query plans" };
@@ -104,7 +104,7 @@ if (dbPath) {
 		recommendationCensusStore.setDirectory(() => cacheDir);
 		const client = drizzle({ client: sqlite, relations });
 		await mock.module("@/integrations/drizzle-orm/database.factory", () => ({ databaseFactory: { getClient: () => client } }));
-		const reader = await import("@/repositories/recommendation-census.reader");
+		const reader = await import("@/repositories/users/discover/recommendation-census.reader");
 
 		try {
 			const weights = reader.findCrewRoleWeights();

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { imageMaintenanceService } from "@/modules/images/image-maintenance.service";
-import { workerJobRepository } from "@/repositories/worker.repository";
-import { workerOperationRepository } from "@/repositories/worker-operation.repository";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { workerService } from "@/workers/worker.service";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";

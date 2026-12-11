@@ -3,7 +3,7 @@ import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import {
 	insertEpisodes,

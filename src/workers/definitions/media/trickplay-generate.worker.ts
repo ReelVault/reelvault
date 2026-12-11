@@ -1,8 +1,8 @@
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { trickplayService } from "@/modules/trickplay/trickplay.service";
-import type { WorkerItem } from "@/repositories/worker-jobs/shared.types";
-import { workerOperationRepository } from "@/repositories/worker-operation.repository";
+import type { WorkerItem } from "@/repositories/workers/worker-jobs/shared.types";
+import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { KeyedMutex } from "@/utils/concurrency.utils";
 import { withDomainError } from "@/utils/domain.errors";

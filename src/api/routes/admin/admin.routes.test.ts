@@ -7,8 +7,8 @@ import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middlewar
 import { serverConfig } from "@/config/server/server.config";
 import { auth } from "@/integrations/better-auth/better-auth.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { workerJobRepository } from "@/repositories/worker.repository";
-import { workerOperationRepository } from "@/repositories/worker-operation.repository";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { adminAuditService } from "@/services/admin/admin-audit.service";
 import { removeTree } from "@/utils/directory.utils";
 import { insertMovieMediaFile } from "../../../../tests/helpers/media.fixture";

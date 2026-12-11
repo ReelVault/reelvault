@@ -1,7 +1,7 @@
 import type { WorkerJob as WorkerJobContract, WorkerOperation as WorkerOperationContract, WorkerQueueStats } from "@reelvault/sdk/common";
-import type { WorkerItemStats, WorkerItemSummary } from "@/repositories/worker-jobs/shared.types";
-import type { StoredScanProgress } from "@/repositories/worker-operation/scan-progress.types";
-import type { WorkerOperation } from "@/repositories/worker-operation/shared.types";
+import type { WorkerItemStats, WorkerItemSummary } from "@/repositories/workers/worker-jobs/shared.types";
+import type { StoredScanProgress } from "@/repositories/workers/worker-operation/scan-progress.types";
+import type { WorkerOperation } from "@/repositories/workers/worker-operation/shared.types";
 import { safeParseJson } from "@/utils/json.utils";
 import { pickDefined } from "@/utils/type.utils";
 

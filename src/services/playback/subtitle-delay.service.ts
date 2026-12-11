@@ -1,9 +1,9 @@
 import { isSubtitleDelayMs, MAX_SUBTITLE_DELAY_MS } from "@/config/playback-rules.config";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import {
 	profilePreferencesRepository as defaultRepository,
 	type SubtitleDelayOverrides,
-} from "@/repositories/profile-preferences.repository";
+} from "@/repositories/users/profiles/profile-preferences.repository";
 import { assertFound, assertProfileId, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
 import { invalidateProfileResponseBodies } from "@/utils/response-body.cache";

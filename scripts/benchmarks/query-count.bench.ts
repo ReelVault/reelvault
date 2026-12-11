@@ -31,32 +31,32 @@ import { seedCatalog } from "./lib/seed.utils";
 // the logger (tests construct their own factory with `queryStats: true`).
 const { databaseFactory } = await import("@/integrations/drizzle-orm/database.factory");
 databaseFactory.enableQueryStats();
-const { librariesRepository } = await import("@/repositories/libraries.repository");
-const { collectionRepository } = await import("@/repositories/collections.repository");
-const { genreRepository } = await import("@/repositories/genres.repository");
-const { mediaRepository } = await import("@/repositories/media-files.repository");
-const { metadataRepository } = await import("@/repositories/metadata.repository");
-const { playbackRepository } = await import("@/repositories/playback.repository");
-const { watchedHistoryRepository } = await import("@/repositories/watched-history.repository");
-const { workerOperationRepository } = await import("@/repositories/worker-operation.repository");
-const { sessionsRepository } = await import("@/repositories/sessions.repository");
-const { adminAuditRepository } = await import("@/repositories/admin-audit.repository");
+const { librariesRepository } = await import("@/repositories/libraries/libraries.repository");
+const { collectionRepository } = await import("@/repositories/catalog/collections/collections.repository");
+const { genreRepository } = await import("@/repositories/catalog/genres.repository");
+const { mediaRepository } = await import("@/repositories/media/media-files/media-files.repository");
+const { metadataRepository } = await import("@/repositories/catalog/metadata/metadata.repository");
+const { playbackRepository } = await import("@/repositories/playback/playback.repository");
+const { watchedHistoryRepository } = await import("@/repositories/users/watched-history/watched-history.repository");
+const { workerOperationRepository } = await import("@/repositories/workers/worker-operation/worker-operation.repository");
+const { sessionsRepository } = await import("@/repositories/auth/sessions.repository");
+const { adminAuditRepository } = await import("@/repositories/admin/admin-audit.repository");
 const { playbackViewService } = await import("@/services/media/playback-view.service");
 const { SidecarMetadataStorageService } = await import("@/modules/metadata-sidecars/sidecar-metadata-storage.service");
 const { playbackProgressService } = await import("@/services/playback/playback-progress.service");
 const { listFindings } = await import("@/services/admin/curation/curation.service");
-const { loadRelations } = await import("@/repositories/metadata-relations.repository");
-const { subtitlesRepository } = await import("@/repositories/subtitles.repository");
+const { loadRelations } = await import("@/repositories/catalog/metadata-relations/metadata-relations.repository");
+const { subtitlesRepository } = await import("@/repositories/subtitles/subtitles.repository");
 const { preExtractTextSubtitles } = await import("@/modules/subtitles/subtitle-preextraction.service");
-const { metadataPersistenceRepository } = await import("@/repositories/metadata-persistence.repository");
+const { metadataPersistenceRepository } = await import("@/repositories/catalog/metadata/metadata-persistence.repository");
 const { resolveLocalTVShow } = await import("@/services/catalog/metadata/process/lookup.service");
 const { createLogger } = await import("@/utils/logger.utils");
 const { createInFlightCache } = await import("@/utils/memory.cache");
 const { sessionResolver } = await import("@/services/auth/session-resolver.service");
-const { profilePreferencesRepository } = await import("@/repositories/profile-preferences.repository");
-const { watchlistRepository } = await import("@/repositories/watchlist.repository");
+const { profilePreferencesRepository } = await import("@/repositories/users/profiles/profile-preferences.repository");
+const { watchlistRepository } = await import("@/repositories/users/watchlist.repository");
 const { downloadsService } = await import("@/modules/downloads/downloads.service");
-const { downloadsRepository } = await import("@/repositories/downloads.repository");
+const { downloadsRepository } = await import("@/repositories/downloads/downloads.repository");
 const { computeDownloadPathKey, downloadDirectoryForPath, writeDownloadManifest } = await import(
 	"@/modules/downloads/download-storage.utils"
 );
@@ -64,9 +64,9 @@ const { findDownloadSource } = await import("@/modules/downloads/download.runner
 const { assertMediaFileAllowedForProfile } = await import("@/services/users/content-rating.service");
 const { watchedHistoryService } = await import("@/services/users/watched-history.service");
 const { getDetailsView } = await import("@/services/catalog/metadata/records/details.reader");
-const { readCatalogFilterValues } = await import("@/repositories/catalog-filter-options.reader");
+const { readCatalogFilterValues } = await import("@/repositories/catalog/catalog-filter-options.reader");
 const { pluginStorageService } = await import("@/plugins/capabilities/plugin.storage");
-const { workerJobRepository } = await import("@/repositories/worker.repository");
+const { workerJobRepository } = await import("@/repositories/workers/worker-jobs/worker-jobs.repository");
 
 export const meta = { description: "Statement-count audit (queries per operation, targets gate --strict)" };
 

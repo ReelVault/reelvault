@@ -11,12 +11,12 @@ import type {
 import { DEFAULT_NEXT_UP_RULES, type EpisodeOrdering, type NextUpRules, type SpecialsPolicy } from "@/config/playback-rules.config";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import type { SmartPlay } from "@/modules/streaming/streaming.types";
-import { collectionRepository } from "@/repositories/collections.repository";
-import { metadataRepository } from "@/repositories/metadata.repository";
-import { playbackRepository } from "@/repositories/playback.repository";
-import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
-import { userRatingsRepository } from "@/repositories/user-ratings.repository";
-import { watchlistRepository } from "@/repositories/watchlist.repository";
+import { collectionRepository } from "@/repositories/catalog/collections/collections.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { playbackRepository } from "@/repositories/playback/playback.repository";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
+import { userRatingsRepository } from "@/repositories/users/user-ratings.repository";
+import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { metadataActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { orderEpisodes, resolveEpisodeOrdering } from "@/services/playback/episode-order.resolver";

@@ -1,5 +1,5 @@
 import { MINUTE } from "@/config/server/server.constants";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { defineMaintenanceWorker } from "@/workers/utils/maintenance-worker.utils";
 
 export const cleanupOrphanMediaFilesWorker = defineMaintenanceWorker({

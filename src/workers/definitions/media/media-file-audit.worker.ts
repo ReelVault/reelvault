@@ -1,6 +1,6 @@
 import { serverConfig } from "@/config/server/server.config";
-import { mediaRepository } from "@/repositories/media-files.repository";
-import { workerSchedulesRepository } from "@/repositories/worker-schedules.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { workerSchedulesRepository } from "@/repositories/workers/worker-schedules.repository";
 import { catalogChangedSinceAudit, type MediaAuditRunResult, runMediaFileAudit } from "@/services/media/media-files/media-file-audit.utils";
 import { withDomainError } from "@/utils/domain.errors";
 import type { ApplicationContext } from "@/utils/task-context.types";

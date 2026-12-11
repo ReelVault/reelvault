@@ -1,6 +1,6 @@
-import { apiKeysRepository } from "@/repositories/api-keys.repository";
-import { sessionsRepository } from "@/repositories/sessions.repository";
-import { usersRepository } from "@/repositories/users.repository";
+import { apiKeysRepository } from "@/repositories/auth/api-keys.repository";
+import { sessionsRepository } from "@/repositories/auth/sessions.repository";
+import { usersRepository } from "@/repositories/users/users.repository";
 
 export type RealtimeConnectionVerdict = "ok" | "reauthenticate" | "revoked";
 

@@ -4,7 +4,7 @@ import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { collectKeysetPages } from "@/integrations/drizzle-orm/query/keyset/keyset-pages.utils";
-import { getLibraryMediaStats, hasCatalogMediaStats } from "@/repositories/media-stats.repository";
+import { getLibraryMediaStats, hasCatalogMediaStats } from "@/repositories/media/media-stats.repository";
 import { groupBy } from "@/utils/array.utils";
 import type { EnrichedLibraryPath, LibraryPathStats, LibraryStats, LibraryStatsCaches } from "./shared.types";
 

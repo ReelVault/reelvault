@@ -1,6 +1,6 @@
 import { serverConfig } from "@/config/server/server.config";
 import { HOUR, MINUTE } from "@/config/server/server.constants";
-import { resourceMetricsRepository } from "@/repositories/resource-metrics.repository";
+import { resourceMetricsRepository } from "@/repositories/admin/resource-metrics.repository";
 import { serverRescueService } from "@/system/server-rescue.service";
 import { createLogger } from "@/utils/logger.utils";
 import { detachCatching } from "@/utils/promise.utils";

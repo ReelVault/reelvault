@@ -1,7 +1,7 @@
 import type { ImageQuery } from "@reelvault/sdk/common";
 import { file as bunFile } from "bun";
 import { serverConfig } from "@/config/server/server.config";
-import { type ImageFileRead, imageRepository } from "@/repositories/images.repository";
+import { type ImageFileRead, imageRepository } from "@/repositories/images/images.repository";
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { deleteFile, fileExists } from "@/utils/file.utils";
 import { createLogger } from "@/utils/logger.utils";

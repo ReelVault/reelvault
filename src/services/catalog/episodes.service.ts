@@ -3,9 +3,9 @@ import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.par
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
-import { episodesRepository } from "@/repositories/episodes.repository";
-import { metadataRepository } from "@/repositories/metadata.repository";
-import { seasonsRepository } from "@/repositories/seasons.repository";
+import { episodesRepository } from "@/repositories/catalog/episodes.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { resolveMetadataLanguage } from "@/services/catalog/metadata/providers/library-metadata-language.resolver";
 import { assertFound, DomainError } from "@/utils/domain.errors";
 import { runSafely } from "@/utils/safe-execute.utils";

@@ -1,6 +1,6 @@
 import { countEncryptedBackupCodes } from "@/integrations/better-auth/backup-codes.reader";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
-import { twoFactorRepository } from "@/repositories/two-factor.repository";
+import { twoFactorRepository } from "@/repositories/auth/two-factor.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { getStampedClientIp, toRateLimitKey } from "@/utils/client-ip.utils";
 import { DomainError } from "@/utils/domain.errors";

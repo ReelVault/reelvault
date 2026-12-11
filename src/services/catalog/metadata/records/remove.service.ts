@@ -1,8 +1,8 @@
 import { sleep } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import { collectKeysetPages } from "@/integrations/drizzle-orm/query/keyset/keyset-pages.utils";
-import { mediaRepository } from "@/repositories/media-files.repository";
-import { metadataRepository } from "@/repositories/metadata.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { deleteWithArtifacts } from "@/services/artifacts/delete-with-artifacts.operation";

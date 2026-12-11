@@ -2,7 +2,7 @@ import { AdminCreateUserSchema, RegisterRequestSchema } from "@reelvault/sdk/com
 import type { PluginLoginMethod, UserCreationCandidate, UserRegistrationCandidate } from "@reelvault/sdk/plugin";
 import { Value } from "@sinclair/typebox/value";
 import type { AuthSessionCreation } from "@/integrations/better-auth/better-auth.ports";
-import { usersRepository } from "@/repositories/users.repository";
+import { usersRepository } from "@/repositories/users/users.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertHookChangesAllowed, hookCandidateInvalid, PLUGIN_HOOK_NAMES, pluginHookBus } from "@/system/extensions/plugin.hooks";
 import { getStampedClientIp } from "@/utils/client-ip.utils";

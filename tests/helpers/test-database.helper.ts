@@ -3,11 +3,11 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseFactory, databaseFactory } from "@/integrations/drizzle-orm/database.factory";
-import { profilePoliciesRepository } from "@/repositories/profile-policies.repository";
-import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
-import { profileSessionLocksRepository } from "@/repositories/profile-session-locks.repository";
-import { profilesRepository } from "@/repositories/profiles.repository";
-import { workerJobRepository } from "@/repositories/worker.repository";
+import { profilePoliciesRepository } from "@/repositories/users/profiles/profile-policies.repository";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
+import { profileSessionLocksRepository } from "@/repositories/users/profiles/profile-session-locks.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { clearPluginStorageByteTotals } from "@/services/plugins/plugin-storage-quota.service";
 import { removeTreeSync } from "@/utils/directory.utils";
 

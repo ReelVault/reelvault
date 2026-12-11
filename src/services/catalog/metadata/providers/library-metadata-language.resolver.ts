@@ -1,6 +1,6 @@
-import { librariesRepository } from "@/repositories/libraries.repository";
-import { mediaRepository } from "@/repositories/media-files.repository";
-import { peopleRepository } from "@/repositories/people.repository";
+import { peopleRepository } from "@/repositories/catalog/people.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { MemoryCache } from "@/utils/memory.cache";
 
 /**

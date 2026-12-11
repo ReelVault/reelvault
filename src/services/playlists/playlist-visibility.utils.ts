@@ -1,4 +1,4 @@
-import type { PlaylistTitle } from "@/repositories/playlist-titles.reader";
+import type { PlaylistTitle } from "@/repositories/playlists/playlist-titles.reader";
 import { isRatingAllowed } from "@/services/users/content-rating.service";
 import type { ResolvedProfilePolicy } from "@/services/users/profile-policy.service";
 

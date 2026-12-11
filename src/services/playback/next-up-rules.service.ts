@@ -1,5 +1,5 @@
 import { MAX_NEXT_UP_AGE_DAYS, type NextUpRules } from "@/config/playback-rules.config";
-import { profilePreferencesRepository as defaultProfilePreferencesRepository } from "@/repositories/profile-preferences.repository";
+import { profilePreferencesRepository as defaultProfilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { unique } from "@/utils/array.utils";
 import { assertProfileId, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";

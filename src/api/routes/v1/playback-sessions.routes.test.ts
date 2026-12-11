@@ -5,7 +5,7 @@ import { systemSettingsStore } from "@/config/system-settings.store";
 import { verifyCastLink } from "@/modules/streaming/cast/cast-token.utils";
 import { segmentService } from "@/modules/streaming/segments/segment.service";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
-import { mediaChaptersRepository } from "@/repositories/media-chapters.repository";
+import { mediaChaptersRepository } from "@/repositories/media/media-chapters.repository";
 import { subtitleDelayService } from "@/services/playback/subtitle-delay.service";
 import { pluginAccessBus } from "@/system/extensions/plugin.access";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";

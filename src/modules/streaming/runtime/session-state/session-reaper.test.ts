@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { spawn } from "bun";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { SessionSeeker } from "@/modules/streaming/seeking/session.seeker";
-import { workerJobRepository } from "@/repositories/worker.repository";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
 import { createMockPlaybackDecision } from "../../../../../tests/helpers/streaming.helper";
 import { SessionReaper } from "./session.reaper";

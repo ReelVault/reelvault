@@ -6,7 +6,7 @@ import type {
 	UserRatingFilters,
 	UserRatingSorting,
 } from "@reelvault/sdk/common";
-import { userRatingsRepository } from "@/repositories/user-ratings.repository";
+import { userRatingsRepository } from "@/repositories/users/user-ratings.repository";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { assertFound, assertProfileId, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";

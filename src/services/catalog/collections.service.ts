@@ -7,7 +7,7 @@ import type {
 	SelectFields,
 	UpdateCollection,
 } from "@reelvault/sdk/common";
-import { collectionRepository } from "@/repositories/collections.repository";
+import { collectionRepository } from "@/repositories/catalog/collections/collections.repository";
 import { auditBeforeFields, recordAuditSafe, recordUpdateAudit } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { collectionActions, type ResourceActionContext, withActions } from "@/services/auth/resource-actions.service";

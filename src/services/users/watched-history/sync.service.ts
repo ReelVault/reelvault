@@ -1,6 +1,6 @@
 import type { CreateWatchedHistory } from "@reelvault/sdk/common";
-import { mediaRepository } from "@/repositories/media-files.repository";
-import { watchedHistoryRepository } from "@/repositories/watched-history.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
 import { invalidateProfileCaches } from "@/services/users/cache-invalidation.cache";
 import { assertTitleAllowedForProfile } from "@/services/users/content-rating.service";

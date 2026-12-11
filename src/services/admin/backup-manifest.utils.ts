@@ -1,7 +1,7 @@
 import { rename } from "node:fs/promises";
 import type { AdminDatabaseBackup } from "@reelvault/sdk/common";
 import { SERVER_VERSION } from "@/config/version.constants";
-import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
+import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { constantTimeEquals } from "@/utils/crypto.utils";
 import { fileExists, statWithTimeout, withTempPath } from "@/utils/file.utils";
 import { MemoryCache } from "@/utils/memory.cache";

@@ -4,12 +4,12 @@ import { bench, fmtMs, metric, printTable, suiteArgs, task } from "benchkit";
 import { serverConfig } from "@/config/server/server.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { cleanupOrphanSubtitleCaches } from "@/modules/subtitles/subtitle-cache-cleanup.service";
-import { readCatalogFilterValues } from "@/repositories/catalog-filter-options.reader";
-import { markLatestMediaCreatedAt } from "@/repositories/metadata/media-presence.writer";
-import { refreshRuntimeSeconds } from "@/repositories/metadata/runtime-seconds.writer";
-import { metadataRepository } from "@/repositories/metadata.repository";
-import { sessionsRepository } from "@/repositories/sessions.repository";
-import { searchUniversal } from "@/repositories/universal-search.reader";
+import { sessionsRepository } from "@/repositories/auth/sessions.repository";
+import { readCatalogFilterValues } from "@/repositories/catalog/catalog-filter-options.reader";
+import { markLatestMediaCreatedAt } from "@/repositories/catalog/metadata/media-presence.writer";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { refreshRuntimeSeconds } from "@/repositories/catalog/metadata/runtime-seconds.writer";
+import { searchUniversal } from "@/repositories/catalog/universal-search.reader";
 import { updateRefreshedMetadata } from "@/services/catalog/metadata/refresh/metadata-refresh.runtime";
 import {
 	CATALOG_LIST_PATH_PREFIXES,

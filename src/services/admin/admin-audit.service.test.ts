@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { adminAuditRepository } from "@/repositories/admin-audit.repository";
+import { adminAuditRepository } from "@/repositories/admin/admin-audit.repository";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { insertAdminAuditLogs, insertUsers } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";

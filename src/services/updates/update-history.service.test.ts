@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { type UpdateHistoryOutcome, updateHistoryRepository } from "@/repositories/update-history.repository";
+import { type UpdateHistoryOutcome, updateHistoryRepository } from "@/repositories/updates/update-history.repository";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { selectUpdateHistory } from "../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";

@@ -1,7 +1,7 @@
 import type { ProviderEpisodeResult, ProviderSeasonResult } from "@reelvault/sdk/plugin";
-import { episodesRepository } from "@/repositories/episodes.repository";
-import { metadataRepository } from "@/repositories/metadata.repository";
-import { seasonsRepository } from "@/repositories/seasons.repository";
+import { episodesRepository } from "@/repositories/catalog/episodes.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { firstWinsByNumber } from "@/services/catalog/catalog.utils";
 import { groupBy } from "@/utils/array.utils";
 import { errorMessage } from "@/utils/domain.errors";

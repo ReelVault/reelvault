@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { metadataRepository } from "@/repositories/metadata.repository";
-import { workerJobRepository } from "@/repositories/worker.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
 import { queueMetadataOrphanPurge } from "@/services/catalog/metadata/records/orphan-purge.queue.service";
 import { deleteOrphans } from "@/services/catalog/metadata/records/remove.service";
 import { CancellationError } from "@/utils/cancellation.utils";

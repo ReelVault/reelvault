@@ -5,7 +5,7 @@ import {
 	type UpdateHistoryRepository,
 	type UpdateHistoryStart,
 	updateHistoryRepository,
-} from "@/repositories/update-history.repository";
+} from "@/repositories/updates/update-history.repository";
 import { createLogger } from "@/utils/logger.utils";
 import { runSafely } from "@/utils/safe-execute.utils";
 

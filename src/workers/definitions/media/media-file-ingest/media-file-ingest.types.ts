@@ -2,7 +2,7 @@ import type { PluginEventInput } from "@reelvault/sdk/plugin";
 import type { ScanFindingReason } from "@/integrations/drizzle-orm/constants/scan-findings.constants";
 import type { ProcessRunOptions } from "@/modules/scanner/processing/media-file.processor";
 import type { LibraryType, ProcessedMediaFileWithMarkers, SkippedMediaFile } from "@/modules/scanner/scanner.types";
-import type { MediaFileCreateData } from "@/repositories/media-files/shared.utils";
+import type { MediaFileCreateData } from "@/repositories/media/media-files/shared.utils";
 import type { LocalLibraryWithRelations } from "@/utils/library.types";
 import type { ApplicationContext, TaskSchedulingOptions } from "@/utils/task-context.types";
 import type { MediaFileAnalysisData } from "@/workers/definitions/media/media-file-analysis.worker";

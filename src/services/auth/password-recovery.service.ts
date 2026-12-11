@@ -1,6 +1,6 @@
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
-import { credentialsRepository } from "@/repositories/credentials.repository";
-import { usersRepository } from "@/repositories/users.repository";
+import { credentialsRepository } from "@/repositories/auth/credentials.repository";
+import { usersRepository } from "@/repositories/users/users.repository";
 import { apiKeysService } from "@/services/admin/api-keys.service";
 import { revokeUserSessions } from "@/services/auth/session-revocation.service";
 import { assertFound, DomainError } from "@/utils/domain.errors";

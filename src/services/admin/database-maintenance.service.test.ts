@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
+import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { databaseBackupService } from "./database-backup.service";
 import { databaseMaintenanceService } from "./database-maintenance.service";

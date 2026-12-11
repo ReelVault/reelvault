@@ -1,0 +1,33 @@
+import type { KeywordFilters, KeywordSorting } from "@reelvault/sdk/common";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { filterLike } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
+import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
+import { defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { defineNamedEntityRepository } from "./named-entity-repository.factory";
+
+const keywords = defineTableAccess("keywords", { primaryKeyColumn: "id" });
+const keywordProviders = defineTableAccess("keywordProviders", { primaryKeyColumn: "keywordId" });
+
+export const keywordQueryMap: QueryMap<KeywordFilters, KeywordSorting> = {
+	filters: { name: (value: string) => filterLike(schema.keywords.name, value) },
+	orderBy: { name: schema.keywords.name, createdAt: schema.keywords.createdAt, updatedAt: schema.keywords.updatedAt },
+	defaults: { sortBy: "name", sortOrder: "asc" },
+};
+
+const repository = defineNamedEntityRepository({
+	table: schema.keywords,
+	entity: keywords,
+	providerEntity: keywordProviders,
+	entityType: "keyword",
+	entityLabel: "keywords",
+	queryMap: keywordQueryMap,
+	insertProviderLinks: async (links, tx) => {
+		await keywordProviders.insert({ values: links.map(({ entityId, providerId }) => ({ keywordId: entityId, providerId })), tx });
+	},
+	insertMetadataLinks: async ({ metadataId, entityIds, tx }) => {
+		await metadataRepository.insertKeywords({ values: entityIds.map((keywordId) => ({ metadataId, keywordId })), tx });
+	},
+});
+
+export const keywordsRepository = repository;

@@ -1,6 +1,6 @@
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { imageUploadService } from "@/modules/images/image-upload.service";
-import { imageRepository } from "@/repositories/images.repository";
+import { imageRepository } from "@/repositories/images/images.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { invalidateResponseBodiesForPathPrefixes } from "@/utils/response-body.cache";

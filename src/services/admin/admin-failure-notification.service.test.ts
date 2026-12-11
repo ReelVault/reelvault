@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { WorkerFailureDetails } from "@/repositories/worker-jobs/shared.types";
+import type { WorkerFailureDetails } from "@/repositories/workers/worker-jobs/shared.types";
 import { notificationsService } from "@/services/notifications/notifications.service";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { insertUsers, selectNotifications } from "../../../tests/helpers/rows.fixture";

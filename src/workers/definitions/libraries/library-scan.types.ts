@@ -1,7 +1,7 @@
 import type { ScanMode } from "@/config/definitions/scanning.definitions";
 import type { LibraryType } from "@/modules/scanner/scanner.types";
-import type { ScanCheckpoint } from "@/repositories/scan-state.repository";
-import type { ScanProgress } from "@/repositories/worker-operation/scan-progress.types";
+import type { ScanCheckpoint } from "@/repositories/libraries/scan-state.repository";
+import type { ScanProgress } from "@/repositories/workers/worker-operation/scan-progress.types";
 import type { LibraryChangeInput } from "@/services/notifications/library-change-notification.service";
 import type { LocalLibraryWithRelations } from "@/utils/library.types";
 import type { TaskSchedulingOptions } from "@/utils/task-context.types";

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { realtimeService } from "@/modules/realtime/realtime.service";
 import { providerService } from "@/plugins/capabilities/provider.service";
-import { systemSettingsRepository } from "@/repositories/system-settings.repository";
+import { systemSettingsRepository } from "@/repositories/admin/system-settings.repository";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
 import { currentLogLevel, setLogLevel } from "@/utils/logger.utils";
 import { getCachedResponseBody, responseCacheKey, setCachedResponseBody } from "@/utils/response-body.cache";

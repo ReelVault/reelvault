@@ -1,4 +1,4 @@
-import { findRandomPick } from "@/repositories/discover-random.reader";
+import { findRandomPick } from "@/repositories/users/discover/discover-random.reader";
 import { CONTINUE_WATCHING_PROBE_LIMIT } from "@/services/playback/continue-watching.builder";
 import { playbackProgressService } from "@/services/playback/playback-progress.service";
 import { contentRatingPolicyForProfile } from "@/services/users/content-rating.service";

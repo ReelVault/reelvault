@@ -1,4 +1,4 @@
-import type { RecommendationCandidateRow, RecommendationSeedRow } from "@/repositories/discover-recommendations.reader";
+import type { RecommendationCandidateRow, RecommendationSeedRow } from "@/repositories/users/discover/discover-recommendations.reader";
 import type { RecommendationSeedSet } from "@/services/users/recommendations/recommendation-seed.builder";
 import type { RecommendationTasteProfile } from "@/services/users/recommendations/recommendation-taste.builder";
 import type { RecommendationItemVector } from "@/services/users/recommendations/recommendation-vector.builder";

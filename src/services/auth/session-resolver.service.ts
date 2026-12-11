@@ -2,7 +2,7 @@ import type { ApiKeyScope, Session, User } from "@reelvault/sdk/common";
 import { env } from "@/config/env.config";
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { getOrSetSession } from "@/integrations/better-auth/better-auth.session-cache";
-import { type ProfileRow, profilesRepository } from "@/repositories/profiles.repository";
+import { type ProfileRow, profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { apiKeysService } from "@/services/admin/api-keys.service";
 import { isSessionWithinPolicy } from "@/services/auth/session-policy.service";
 import { profileSessionLockService } from "@/services/users/profile-session-lock.service";

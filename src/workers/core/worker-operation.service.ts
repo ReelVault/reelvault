@@ -1,5 +1,5 @@
-import { workerJobRepository } from "@/repositories/worker.repository";
-import { workerOperationRepository } from "@/repositories/worker-operation.repository";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { workerOperationsService } from "./worker-operations.service";
 
 interface WorkerOperationInput {

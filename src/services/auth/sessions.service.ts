@@ -2,8 +2,8 @@ import type { ActiveSessionsResponse, PaginationQuery } from "@reelvault/sdk/com
 import { betterAuthApi } from "@/integrations/better-auth/better-auth.api";
 import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
 import { realtimeService } from "@/modules/realtime/realtime.service";
-import { pushDevicesRepository } from "@/repositories/push-devices.repository";
-import { sessionsRepository } from "@/repositories/sessions.repository";
+import { sessionsRepository } from "@/repositories/auth/sessions.repository";
+import { pushDevicesRepository } from "@/repositories/notifications/push-devices.repository";
 import { revokeOtherUserSessions } from "@/services/auth/session-revocation.service";
 import { assertPresent, assertUserId, DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";

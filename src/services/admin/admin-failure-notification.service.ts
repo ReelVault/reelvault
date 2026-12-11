@@ -1,5 +1,5 @@
 import { systemSettingsStore } from "@/config/system-settings.store";
-import type { WorkerFailureDetails } from "@/repositories/worker-jobs/shared.types";
+import type { WorkerFailureDetails } from "@/repositories/workers/worker-jobs/shared.types";
 import { notificationsService } from "@/services/notifications/notifications.service";
 import { createLogger } from "@/utils/logger.utils";
 import { MemoryCache } from "@/utils/memory.cache";

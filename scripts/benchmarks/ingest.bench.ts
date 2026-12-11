@@ -19,7 +19,7 @@ import { bench, benchmarkAsync, group, printMicroResults, suiteArgs, task } from
 import { $ } from "bun";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { ScannerService } from "@/modules/scanner/scanner.service";
-import type { MediaFileAuditRow } from "@/repositories/media-files.repository";
+import type { MediaFileAuditRow } from "@/repositories/media/media-files/media-files.repository";
 import { auditMediaFileRow } from "@/services/media/media-files/media-file-audit.utils";
 
 export const meta = { description: "Ingest pipeline (scanner diff/guard over N files, per-row audit recognition+fuzzy rank)" };

@@ -1,4 +1,4 @@
-import { type ChapterWrite, mediaChaptersRepository } from "@/repositories/media-chapters.repository";
+import { type ChapterWrite, mediaChaptersRepository } from "@/repositories/media/media-chapters.repository";
 import { invalidateResponseBodiesForPathPrefixes } from "@/utils/response-body.cache";
 import { runSafely } from "@/utils/safe-execute.utils";
 import { mediaFilesLog } from "./media-files.logger";

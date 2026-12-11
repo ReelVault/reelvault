@@ -3,9 +3,9 @@ import { dirname, join, resolve, sep } from "node:path";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import type { DownloadQuality } from "@/integrations/drizzle-orm/constants/downloads.constants";
-import { type DownloadRow, downloadsRepository } from "@/repositories/downloads.repository";
-import { mediaRepository } from "@/repositories/media-files.repository";
-import { unitOfWorkRepository } from "@/repositories/unit-of-work.repository";
+import { type DownloadRow, downloadsRepository } from "@/repositories/downloads/downloads.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { isMissingFile } from "@/utils/domain.errors";
 import { getFileStats, isRegularFile } from "@/utils/file.utils";
 import {

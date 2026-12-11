@@ -8,7 +8,7 @@ import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middlewar
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
 import { imageProcessingService } from "@/modules/images/image-processing.service";
 import { imageUploadService } from "@/modules/images/image-upload.service";
-import { imageRepository } from "@/repositories/images.repository";
+import { imageRepository } from "@/repositories/images/images.repository";
 import { libraryWatcherService } from "@/services/libraries/watching/library-watcher.service";
 import { removeTreeSync } from "@/utils/directory.utils";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";

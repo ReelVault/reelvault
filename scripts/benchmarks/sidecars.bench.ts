@@ -10,7 +10,7 @@ import { SidecarArtworkExporter } from "@/modules/metadata-sidecars/saver/sideca
 import type { SidecarSnapshotDocument } from "@/modules/metadata-sidecars/sidecar.types";
 import { writeXmlDocument } from "@/modules/metadata-sidecars/xml/xml.writer";
 import { readXmlDocument } from "@/modules/metadata-sidecars/xml/xml-document.reader";
-import { imageRepository } from "@/repositories/images.repository";
+import { imageRepository } from "@/repositories/images/images.repository";
 import { removeTreeSync } from "@/utils/directory.utils";
 
 export const meta = { description: "Sidecar formats (XML round-trip, adapter file I/O, offline catalog rebuild)" };

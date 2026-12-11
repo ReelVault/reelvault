@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { systemSettingsStore } from "@/config/system-settings.store";
-import { librariesRepository } from "@/repositories/libraries.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import type { LocalLibraryWithRelations } from "@/utils/library.types";
 import { stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { resolveTrickplayAutoGeneration, resolveTrickplayStorageMode } from "./trickplay-storage.service";

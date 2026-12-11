@@ -3,7 +3,7 @@ import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media
 import { resolveCoreArtifactsBudgetBytes } from "@/modules/artifacts/artifacts-budget.utils";
 import { TRICKPLAY_ARTIFACT_KIND } from "@/modules/trickplay/trickplay-artifacts.utils";
 import { summarizeRegenerationOutcomes } from "@/modules/trickplay/trickplay-regeneration.report";
-import { type TrickplayRegenerationScope, trickplayRepository } from "@/repositories/trickplay.repository";
+import { type TrickplayRegenerationScope, trickplayRepository } from "@/repositories/trickplay/trickplay.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import {
 	enqueueTrickplayGeneration,

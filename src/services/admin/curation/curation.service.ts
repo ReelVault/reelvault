@@ -3,9 +3,13 @@ import { Value } from "@sinclair/typebox/value";
 import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { parseFileName } from "@/modules/recognition/utils/recognition.utils";
 import { providerService } from "@/plugins/capabilities/provider.service";
-import { mediaRepository } from "@/repositories/media-files.repository";
-import { isBlockedPath, scanBlockedPathsRepository } from "@/repositories/scan-blocked-paths.repository";
-import { type CurationFindingRow, type CurationFindingsQuery, scanFindingsRepository } from "@/repositories/scan-findings.repository";
+import { isBlockedPath, scanBlockedPathsRepository } from "@/repositories/libraries/scan-blocked-paths.repository";
+import {
+	type CurationFindingRow,
+	type CurationFindingsQuery,
+	scanFindingsRepository,
+} from "@/repositories/libraries/scan-findings.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { getLibraryForScan } from "@/services/libraries/crud.service";

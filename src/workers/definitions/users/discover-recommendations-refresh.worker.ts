@@ -2,7 +2,7 @@ import type { TaskTrigger } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { findProfilesWithDiscoverActivity } from "@/repositories/discover-recommendations.reader";
+import { findProfilesWithDiscoverActivity } from "@/repositories/users/discover/discover-recommendations.reader";
 import { discoverService } from "@/services/users/discover/discover.service";
 import { discoverRefreshMetrics } from "@/services/users/discover/discover-refresh.metrics";
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";

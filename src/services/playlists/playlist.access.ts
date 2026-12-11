@@ -1,5 +1,5 @@
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
-import { type PlaylistRow, playlistsRepository } from "@/repositories/playlists.repository";
+import { type PlaylistRow, playlistsRepository } from "@/repositories/playlists/playlists.repository";
 import { DomainError } from "@/utils/domain.errors";
 
 /**

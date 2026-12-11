@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { CORE_ARTIFACTS_OWNER } from "@/integrations/drizzle-orm/constants/media-artifacts.constants";
-import { mediaArtifactsRepository } from "@/repositories/media-artifacts.repository";
+import { mediaArtifactsRepository } from "@/repositories/artifacts/media-artifacts.repository";
 import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { writeCoreArtifact } from "./core-artifacts.writer";

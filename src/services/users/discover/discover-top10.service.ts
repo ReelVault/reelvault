@@ -1,6 +1,6 @@
 import type { MetadataWithRelation } from "@reelvault/sdk/common";
-import { findTop10Ranking, type Top10Ranking, type Top10Type, type Top10Window } from "@/repositories/discover-top10.reader";
-import { metadataRepository } from "@/repositories/metadata.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { findTop10Ranking, type Top10Ranking, type Top10Type, type Top10Window } from "@/repositories/users/discover/discover-top10.reader";
 import { ratingPredicateForProfile } from "@/services/users/content-rating.service";
 import { clamp } from "@/utils/math.utils";
 

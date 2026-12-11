@@ -1,6 +1,6 @@
 import { systemResourcesService } from "@/config/system-resources.service";
-import { librariesRepository } from "@/repositories/libraries.repository";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { groupBy } from "@/utils/array.utils";
 import { errorMessage } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";

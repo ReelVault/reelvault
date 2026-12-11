@@ -1,7 +1,7 @@
 import { serverConfig } from "@/config/server/server.config";
 import { HOUR } from "@/config/server/server.constants";
-import { librariesRepository } from "@/repositories/libraries.repository";
-import { workerOperationRepository } from "@/repositories/worker-operation.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
+import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { serverRescueService } from "@/system/server-rescue.service";
 import type { LibraryWatcherState } from "./state.types";
 

@@ -15,8 +15,8 @@ import {
 	type TrickplayManifestArtifact,
 	toTrickplayManifestContentType,
 } from "@/modules/trickplay/trickplay-storage.utils";
-import { mediaArtifactsRepository } from "@/repositories/media-artifacts.repository";
-import { mediaRepository } from "@/repositories/media-files.repository";
+import { mediaArtifactsRepository } from "@/repositories/artifacts/media-artifacts.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { mediaArtifactsService } from "@/services/artifacts/media-artifacts.service";
 import { writeTrickplayManifest } from "@/services/trickplay/trickplay-adoption.service";
 import { findOrphanTrickplayDirectories, type StorageMode } from "@/services/trickplay/trickplay-storage-migration.service";

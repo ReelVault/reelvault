@@ -1,7 +1,7 @@
 import type { CreateMetadata, FieldsQuery, MetadataWithRelation, SelectFields, UpdateMetadata } from "@reelvault/sdk/common";
 import { sidecarSyncService } from "@/modules/metadata-sidecars/sidecar-sync.service";
-import { metadataRepository } from "@/repositories/metadata.repository";
-import { metadataMergeRepository } from "@/repositories/metadata-merge.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { metadataMergeRepository } from "@/repositories/catalog/metadata/metadata-merge.repository";
 import { auditBeforeFields, recordAuditSafe, recordUpdateAudit } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";

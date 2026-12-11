@@ -1,5 +1,5 @@
 import { DAY } from "@/config/server/server.constants";
-import { usersRepository } from "@/repositories/users.repository";
+import { usersRepository } from "@/repositories/users/users.repository";
 import { revokeUserSessions } from "@/services/auth/session-revocation.service";
 import { unique } from "@/utils/array.utils";
 import { DomainError } from "@/utils/domain.errors";

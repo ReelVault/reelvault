@@ -7,7 +7,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { DAY } from "@/config/server/server.constants";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { clearRecommendationFeatureStats } from "@/repositories/recommendation-census.reader";
+import { clearRecommendationFeatureStats } from "@/repositories/users/discover/recommendation-census.reader";
 import { invalidateProfileCaches } from "@/services/users/cache-invalidation.cache";
 import { refreshDiscoverSnapshots } from "@/workers/definitions/users/discover-recommendations-refresh.worker";
 import { insertMovieMediaFile, insertSeriesEpisode } from "../../../../tests/helpers/media.fixture";

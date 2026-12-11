@@ -1,5 +1,5 @@
 import type { TrickplayRegenerationReport } from "@reelvault/sdk/common";
-import type { RegenerationOutcomeRow } from "@/repositories/trickplay.repository";
+import type { RegenerationOutcomeRow } from "@/repositories/trickplay/trickplay.repository";
 
 /**
  * Folds the job counts of one regeneration operation into the admin report. A completed job whose result says the

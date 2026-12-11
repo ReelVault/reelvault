@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { pluginManager } from "@/plugins/lifecycle/plugin.manager";
-import { pluginRepositoriesRepository } from "@/repositories/plugin-repositories.repository";
+import { pluginRepositoriesRepository } from "@/repositories/plugins/plugin-repositories.repository";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { mockModuleWithRealExports, restoreModuleMocks } from "../../../tests/helpers/module-mock.helper";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";

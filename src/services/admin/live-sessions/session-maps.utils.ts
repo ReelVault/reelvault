@@ -1,6 +1,6 @@
 import type { StreamingSession } from "@reelvault/sdk/common";
 import type { HlsBufferAnalysis } from "@/modules/streaming/streaming.types";
-import type { liveSessionsRepository } from "@/repositories/live-sessions.repository";
+import type { liveSessionsRepository } from "@/repositories/playback/live-sessions.repository";
 import { groupBy, toMap } from "@/utils/array.utils";
 
 /** Rows the live-sessions view reads for the active streams, fetched in one batch. */

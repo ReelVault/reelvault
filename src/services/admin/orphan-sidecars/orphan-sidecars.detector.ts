@@ -17,9 +17,9 @@ import {
 } from "@/modules/metadata-sidecars/saver/sidecar-path.policy";
 import { readSeasonFolderNumber } from "@/modules/recognition/utils/recognition.utils";
 import { parseSidecarSubtitleName } from "@/modules/scanner/processing/sidecar-subtitles.utils";
-import { librariesRepository } from "@/repositories/libraries.repository";
-import { mediaRepository } from "@/repositories/media-files.repository";
-import { subtitlesRepository } from "@/repositories/subtitles.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { scanFilesWithStats } from "@/utils/directory.utils";
 import { MemoryCache } from "@/utils/memory.cache";

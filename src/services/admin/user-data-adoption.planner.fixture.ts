@@ -2,7 +2,7 @@
 import { join } from "node:path";
 import { DatabaseFactory, MIGRATIONS_TABLE_NAME } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { databaseMaintenanceRepository } from "@/repositories/database-maintenance.repository";
+import { databaseMaintenanceRepository } from "@/repositories/admin/database-maintenance.repository";
 import { writeBackupManifest } from "./backup-manifest.utils";
 
 export const BACKUP_SOURCE_USER = "source-user";

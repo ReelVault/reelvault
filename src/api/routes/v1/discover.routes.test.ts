@@ -9,8 +9,8 @@ import { domainErrorsMiddleware } from "@/api/middleware/domain-errors.middlewar
 import { clearRateLimitBuckets } from "@/api/middleware/rate-limit.middleware";
 import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { metadataRepository } from "@/repositories/metadata.repository";
-import { profilesRepository } from "@/repositories/profiles.repository";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
+import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { discoverService } from "@/services/users/discover/discover.service";
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";
 import { invalidateResponseBodies } from "@/utils/response-body.cache";

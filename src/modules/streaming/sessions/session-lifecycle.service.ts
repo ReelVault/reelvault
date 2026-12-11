@@ -16,9 +16,9 @@ import type {
 	SessionReleaseOutcome,
 	TerminatedSessionEntry,
 } from "@/modules/streaming/streaming.types";
-import { liveSessionsRepository } from "@/repositories/live-sessions.repository";
-import { mediaRepository } from "@/repositories/media-files.repository";
-import { profilePreferencesRepository } from "@/repositories/profile-preferences.repository";
+import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { liveSessionsRepository } from "@/repositories/playback/live-sessions.repository";
+import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { episodeQueueService, type SessionQueue } from "@/services/playback/episode-queue.service";
 import { resolveProfilePolicy } from "@/services/users/profile-policy.service";
 import { pluginPlaybackBus } from "@/system/extensions/plugin.playback";

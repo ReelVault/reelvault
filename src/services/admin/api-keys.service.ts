@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { ApiKey, ApiKeyCreated, ApiKeyScope, CreateApiKeyRequest, UpdateApiKeyRequest, User } from "@reelvault/sdk/common";
 import { realtimeService } from "@/modules/realtime/realtime.service";
-import { type ApiKeyChanges, type ApiKeyRow, apiKeysRepository } from "@/repositories/api-keys.repository";
+import { type ApiKeyChanges, type ApiKeyRow, apiKeysRepository } from "@/repositories/auth/api-keys.repository";
 import { recordAuditSafe } from "@/services/admin/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit-context.types";
 import { createHash } from "@/utils/crypto.utils";

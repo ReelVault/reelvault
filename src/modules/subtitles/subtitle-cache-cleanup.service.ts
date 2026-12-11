@@ -1,7 +1,7 @@
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE, serverConstants } from "@/config/server/server.constants";
-import { librariesRepository } from "@/repositories/libraries.repository";
-import { subtitlesRepository } from "@/repositories/subtitles.repository";
+import { librariesRepository } from "@/repositories/libraries/libraries.repository";
+import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import { chunk } from "@/utils/array.utils";
 import { throwIfAborted } from "@/utils/cancellation.utils";
 import { BACKGROUND_SLICE_MS, createLoopYielder } from "@/utils/event-loop.utils";

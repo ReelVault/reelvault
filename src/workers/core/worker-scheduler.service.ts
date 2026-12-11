@@ -10,8 +10,8 @@ import type {
 import { serverConfig } from "@/config/server/server.config";
 import { MINUTE } from "@/config/server/server.constants";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { workerJobRepository } from "@/repositories/worker.repository";
-import { workerSchedulesRepository } from "@/repositories/worker-schedules.repository";
+import { workerJobRepository } from "@/repositories/workers/worker-jobs/worker-jobs.repository";
+import { workerSchedulesRepository } from "@/repositories/workers/worker-schedules.repository";
 import { backupAlertService } from "@/services/admin/backup-alert.service";
 import { DomainError } from "@/utils/domain.errors";
 import { createLogger } from "@/utils/logger.utils";
