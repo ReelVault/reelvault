@@ -35,7 +35,7 @@ const LIMIT_CASES: LimitCase[] = [
 	},
 	{
 		method: "POST",
-		template: "/v1/admin/users/sessions/revoke",
+		template: "/v1/admin/sessions/bulk-revoke",
 		body: (count) => ({ userIds: ids(count, "user") }),
 		role: "admin",
 		max: 100,

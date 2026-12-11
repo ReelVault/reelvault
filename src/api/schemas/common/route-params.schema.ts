@@ -67,8 +67,6 @@ export const LibraryPathParams = idParams("libraryId", "pathId");
 
 export const SessionSegmentParams = idParams("sessionId", "segment");
 
-export const UserSessionParams = idParams("userId", "sessionId");
-
 export const FileNameParams = idParams("fileName");
 
 export const LogFileQuery = t.Object({ fileId: t.Optional(t.String()) });

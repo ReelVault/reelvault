@@ -182,6 +182,14 @@ class AdminUsersService {
 		});
 	}
 
+	/** Ends one session, whoever owns it. */
+	async revokeSessionById(sessionId: string, context?: AdminAuditContext) {
+		const userId = await sessionsRepository.findUserIdById(sessionId);
+		assertFound(userId, "Session", sessionId);
+
+		return await this.revokeSession(userId, sessionId, context);
+	}
+
 	/** Ends one session of a user. */
 	async revokeSession(userId: string, sessionId: string, context?: AdminAuditContext) {
 		return await runSafely(this, "revokeSession", async () => {

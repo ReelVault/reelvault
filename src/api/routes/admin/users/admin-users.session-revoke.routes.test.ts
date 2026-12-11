@@ -14,7 +14,7 @@ const app = new Elysia({ prefix: "/admin" }).use(domainErrorsMiddleware).use(adm
 const stubs: MethodStub[] = [];
 
 function post(body: unknown): Request {
-	return new Request("http://localhost/admin/users/sessions/revoke", {
+	return new Request("http://localhost/admin/sessions/bulk-revoke", {
 		method: "POST",
 		headers: ADMIN_HEADERS,
 		body: JSON.stringify(body),
@@ -100,4 +100,25 @@ test("the last administrator keeps their session when self-exclusion is turned o
 		results: [{ id: "revoke-admin", status: "skipped", errorCode: "admin.last_admin_protected" }],
 	});
 	expect((await selectSessions(db.client())).map((session) => session.id)).toEqual(["admin-session"]);
+});
+
+test("ending a session by its id removes only that session and answers 404 for an unknown id", async () => {
+	await insertUsers(db.client(), [{ id: "owner-1", name: "owner-1", email: "owner-1@example.com", emailVerified: true, role: "user" }]);
+	await insertSessions(db.client(), [
+		{ id: "owner-session-a", userId: "owner-1", token: "token-a", expiresAt: new Date("2027-01-01T00:00:00Z") },
+		{ id: "owner-session-b", userId: "owner-1", token: "token-b", expiresAt: new Date("2027-01-01T00:00:00Z") },
+	]);
+
+	const ended = await app.handle(
+		new Request("http://localhost/admin/sessions/owner-session-a", { method: "DELETE", headers: ADMIN_HEADERS }),
+	);
+	const unknown = await app.handle(
+		new Request("http://localhost/admin/sessions/no-such-session", { method: "DELETE", headers: ADMIN_HEADERS }),
+	);
+
+	expect(ended.status).toBe(200);
+	expect(unknown.status).toBe(404);
+	expect((await selectSessions(db.client())).map((session) => session.id).filter((id) => id.startsWith("owner-"))).toEqual([
+		"owner-session-b",
+	]);
 });

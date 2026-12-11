@@ -20,7 +20,7 @@ import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
 import { PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
-import { UserIdParams, UserProfileIdParams, UserSessionParams } from "@/api/schemas/common/route-params.schema";
+import { SessionIdParams, UserIdParams, UserProfileIdParams } from "@/api/schemas/common/route-params.schema";
 import { revokeSessionsForAdministration } from "@/services/admin/users/admin-user-sessions.service";
 import { adminUsersService } from "@/services/admin/users/admin-users.service";
 import { previewSeriesProgressTransfer, transferSeriesProgress } from "@/services/admin/users/progress-transfer.service";
@@ -86,36 +86,44 @@ export const adminUsersRoutes = adminShell()
 		},
 		detail: { description: "Retrieve user account and profiles in one call." },
 	})
-	.get("/users/:userId/sessions", async ({ params, query }) => await adminUsersService.getSessions(params.userId, query), {
-		params: UserIdParams,
-		query: t.Optional(PaginationQuerySchema({ maxLimit: 100, defaultLimit: 25, defaultPage: 1 })),
+	.get("/sessions", async ({ query }) => await adminUsersService.getSessions(query.userId, query), {
+		query: t.Composite([
+			t.Object({ userId: t.String({ description: "The account whose sessions are listed." }) }),
+			PaginationQuerySchema({ maxLimit: 100, defaultLimit: 25, defaultPage: 1 }),
+		]),
 		rateLimit: routeLimit("admin-user-sessions", 60),
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: AdminUserSessionsPageSchema },
+		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: AdminUserSessionsPageSchema },
 		detail: {
+			operationId: "listAdminSessions",
+			summary: "List a user's sessions",
 			description: "List a user's sessions that have not expired: device, address and times. Tokens are never included.",
 		},
 	})
 	.delete(
-		"/users/:userId/sessions/:sessionId",
+		"/sessions/:sessionId",
 		async ({ params, actor }) => {
-			await adminUsersService.revokeSession(params.userId, params.sessionId, actor);
+			await adminUsersService.revokeSessionById(params.sessionId, actor);
 
 			return { success: true };
 		},
 		{
-			params: UserSessionParams,
+			params: SessionIdParams,
 			rateLimit: routeLimit("admin-user-session-revoke", 60),
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
 			detail: {
-				description: "End one of a user's sessions. The session is signed out on its next request.",
+				operationId: "revokeAdminSession",
+				summary: "End a session",
+				description: "End one session. The session is signed out on its next request.",
 			},
 		},
 	)
-	.post("/users/sessions/revoke", async ({ body, actor }) => await revokeSessionsForAdministration(body, actor), {
+	.post("/sessions/bulk-revoke", async ({ body, actor }) => await revokeSessionsForAdministration(body, actor), {
 		body: RevokeSessionsWithScopeSchema,
 		rateLimit: routeLimit("admin-user-sessions-revoke", 10),
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: RevokeSessionsPreviewResultSchema },
 		detail: {
+			operationId: "bulkRevokeSessions",
+			summary: "End the sessions of several users",
 			description:
 				"End the sessions of up to 100 users, selected explicitly or by role, block state and inactivity. The acting administrator and the last remaining admin are never revoked. With dryRun: true nothing is revoked and the response reports what would be affected; real revocations are audited.",
 		},

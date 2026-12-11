@@ -87,6 +87,18 @@ export const sessionsRepository = {
 			);
 	},
 
+	/** The owner of a session, or `undefined` when no such session exists. */
+	async findUserIdById(sessionId: string): Promise<string | undefined> {
+		const [session] = await databaseFactory
+			.getClient()
+			.select({ userId: sessionsRepository.table.userId })
+			.from(sessionsRepository.table)
+			.where(eq(sessionsRepository.table.id, sessionId))
+			.limit(1);
+
+		return session?.userId;
+	},
+
 	async findTokenByIdAndUserId({ sessionId, userId }: { sessionId: string; userId: string }): Promise<string | undefined> {
 		const [session] = await databaseFactory
 			.getClient()
