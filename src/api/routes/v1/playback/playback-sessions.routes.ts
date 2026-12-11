@@ -105,10 +105,6 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			detail: { description: "Get complete initial payload for starting playback (file, metadata, subtitles, markers, resume progress)." },
 		},
 	)
-	.get("/mine", async ({ profile }) => await listMinePlaybackSessions(profile?.id), {
-		response: { ...ROUTE_ERRORS.AUTH, 200: MyPlaybackSessionsResponseSchema },
-		detail: { description: "List the calling profile's active playback sessions (remote-control page)." },
-	})
 	.post(
 		"/",
 		async ({ body, headers, request, status, user, profile }) => {
@@ -286,19 +282,6 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 		},
 	)
 	.delete(
-		"/mine",
-		async ({ profile }) => {
-			if (!profile?.id) return { closed: 0 };
-
-			return { closed: await sessionLifecycleService.releaseAllPlaybackSessions(profile.id) };
-		},
-		{
-			rateLimit: routeLimit("playback-sessions-stop-mine", 30),
-			response: { ...ROUTE_ERRORS.AUTH, 200: t.Object({ closed: t.Integer({ minimum: 0 }) }) },
-			detail: { description: "End every playback session of the calling profile (the close-all action on the remote-control page)." },
-		},
-	)
-	.delete(
 		"/:sessionId",
 		async ({ params, set, user, profile }) => {
 			await assertRouteSessionAccess({ user, profile }, params.sessionId);
@@ -312,5 +295,37 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 			params: SessionIdParams,
 			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: { description: "Release a playback session without waiting for asynchronous cleanup." },
+		},
+	);
+
+/** The caller's own playback sessions: the remote-control page. */
+export const mePlaybackSessionsRoutes = new Elysia({ prefix: "/me/playback-sessions", tags: ["Playback Sessions"] })
+	.use(commonModel)
+	.use(authMiddleware)
+	.guard({ auth: true, profileRequired: true })
+	.get("/", async ({ profile }) => await listMinePlaybackSessions(profile?.id), {
+		response: { ...ROUTE_ERRORS.AUTH, 200: MyPlaybackSessionsResponseSchema },
+		detail: {
+			operationId: "listMePlaybackSessions",
+			summary: "List my playback sessions",
+			description: "List the calling profile's active playback sessions (remote-control page).",
+		},
+	})
+	.post(
+		"/bulk-delete",
+		async ({ profile }) => {
+			if (!profile?.id) return { closed: 0 };
+
+			return { closed: await sessionLifecycleService.releaseAllPlaybackSessions(profile.id) };
+		},
+		{
+			rateLimit: routeLimit("playback-sessions-stop-mine", 30),
+			body: t.Object({ all: t.Literal(true, { description: "Close every session of the calling profile." }) }),
+			response: { ...ROUTE_ERRORS.VALIDATED, 200: t.Object({ closed: t.Integer({ minimum: 0 }) }) },
+			detail: {
+				operationId: "bulkDeleteMePlaybackSessions",
+				summary: "End all my playback sessions",
+				description: "End every playback session of the calling profile (the close-all action on the remote-control page).",
+			},
 		},
 	);

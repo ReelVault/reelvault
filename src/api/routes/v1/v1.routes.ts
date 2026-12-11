@@ -21,7 +21,7 @@ import { subtitleProvidersRoutes, subtitlesRoutes } from "@/api/routes/v1/media/
 import { notificationsRoutes, pushDevicesRoutes } from "@/api/routes/v1/notifications/notifications.routes";
 import { castStreamRoutes } from "@/api/routes/v1/playback/cast-stream.routes";
 import { eventsRoutes } from "@/api/routes/v1/playback/events.routes";
-import { playbackSessionsRoutes } from "@/api/routes/v1/playback/playback-sessions.routes";
+import { mePlaybackSessionsRoutes, playbackSessionsRoutes } from "@/api/routes/v1/playback/playback-sessions.routes";
 import { playlistsRoutes } from "@/api/routes/v1/playlists/playlists.routes";
 import { pluginsRoutes } from "@/api/routes/v1/plugins/plugins.routes";
 import { pluginsUiRoutes } from "@/api/routes/v1/plugins/plugins-ui.routes";
@@ -59,6 +59,7 @@ export const v1Routes = new Elysia()
 	.use(librariesRoutes)
 	.use(mediaFilesRoutes)
 	.use(playbackSessionsRoutes)
+	.use(mePlaybackSessionsRoutes)
 	.use(castStreamRoutes)
 	.use(subtitlesRoutes)
 	.use(subtitleProvidersRoutes)
