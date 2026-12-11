@@ -165,15 +165,17 @@ export const adminWorkersRoutes = adminShell()
 		},
 	)
 	.post(
-		"/workers/purge-history",
+		"/jobs/bulk-delete",
 		async ({ body, actor }) => {
 			return await adminWorkerOperationsService.purgeHistory(body ?? {}, actor);
 		},
 		{
-			rateLimit: routeLimit("admin-workers-purge-history", 10),
+			rateLimit: routeLimit("admin-jobs-bulk-delete", 10),
 			body: t.Optional(PurgeWorkerHistoryOptionsSchema),
 			response: { ...ROUTE_ERRORS.ADMIN, 200: "admin.purgeHistoryResponse" },
 			detail: {
+				operationId: "bulkDeleteJobHistory",
+				summary: "Delete finished job and operation history",
 				description:
 					"Purge completed, failed, or cancelled historical worker jobs and operations. With `dryRun: true` nothing is deleted and the response counts what a purge would remove.",
 			},

@@ -19,6 +19,7 @@
 - **Jobs and operations are their own admin resources** — the job queue is `GET /admin/jobs` and `/admin/jobs/:jobId`, operations are `/admin/operations`, and the bulk cancels are `POST /admin/workers/bulk-cancel` and `POST /admin/operations/bulk-cancel`.
 - **Running a worker category is a bulk route** — `POST /admin/workers/bulk-run` with `{ category }` replaces `POST /admin/workers/categories/:category/run`.
 - **A worker schedule is updated with one `PATCH /admin/workers/:workerId`** — `{ enabled?, triggers? }` replaces `PUT .../triggers` and `PUT .../enabled`, and the reply carries the resulting schedule state.
+- **The worker history purge is `POST /admin/jobs/bulk-delete`** — it replaces `POST /admin/workers/purge-history` and keeps its `dryRun`.
 - **Every operation in the OpenAPI document has an `operationId`** — routes that are not named explicitly get the lower-case method followed by the path (`postV1MeDownloadsByJobIdCancel`), and a test fails when an operation has no unique id, description, tag or success response.
 
 # v1.6.1
