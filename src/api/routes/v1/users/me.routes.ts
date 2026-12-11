@@ -2,7 +2,6 @@ import {
 	BatchSmartPlayResponseSchema,
 	ContinueWatchingResponseSchema,
 	CreateWatchedHistorySchema,
-	CreateWatchlistSchema,
 	InsightsRangeSchema,
 	MeNavigationSchema,
 	MePermissionsSchema,
@@ -89,8 +88,6 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		"me.series-specials.response": SeriesSpecialsResponseSchema,
 		"me.series-order.body": EpisodeOrderBodySchema,
 		"me.series-order.response": SeriesEpisodeOrderResponseSchema,
-		"me.watchlist.toggle.body": CreateWatchlistSchema,
-		"me.watchlist.toggle.response": t.Object({ added: t.Boolean() }),
 		"me.watchlist.bulk.body": WatchlistBulkBodySchema,
 		"me.watchlist.bulk.response": WatchlistBulkResponseSchema,
 		"me.watchlist.clear.response": WatchlistClearResponseSchema,
@@ -340,11 +337,15 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 				"Retrieve watchlist items for the active profile. With hydrate=true every item embeds its full metadata card (single-request hydration); `fields` is ignored in that mode.",
 		},
 	})
-	.post("/watchlist", async ({ body, profile }) => await watchlistService.add(body.metadataId, requireProfileId(profile)), {
+	.put("/watchlist/:metadataId", async ({ params, profile }) => await watchlistService.add(params.metadataId, requireProfileId(profile)), {
 		rateLimit: routeLimit("watchlist-add", 120),
-		body: t.Object({ metadataId: t.String() }),
+		params: MetadataIdParams,
 		response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
-		detail: { description: "Add a title to the watchlist." },
+		detail: {
+			operationId: "addToWatchlist",
+			summary: "Put a title on the watchlist",
+			description: "Idempotent: putting a title that is already on the watchlist changes nothing. Requires an active profile.",
+		},
 	})
 	.delete("/watchlist", async ({ profile }) => await watchlistService.clear(requireProfileId(profile)), {
 		rateLimit: routeLimit("watchlist-clear", 10),
@@ -396,18 +397,34 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			detail: { description: "Check if a title is in the watchlist." },
 		},
 	)
-	.post("/watchlist/bulk", async ({ body, profile }) => await watchlistService.bulkUpdate(body, requireProfileId(profile)), {
-		rateLimit: routeLimit("watchlist-bulk", 30),
-		body: "me.watchlist.bulk.body",
-		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "me.watchlist.bulk.response" },
-		detail: { description: "Add and remove several titles of the active profile in one request (up to 500 of each)." },
-	})
-	.post("/watchlist/toggle", async ({ body, profile }) => await watchlistService.toggle(body, requireProfileId(profile)), {
-		rateLimit: routeLimit("watchlist-toggle", 120),
-		body: "me.watchlist.toggle.body",
-		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "me.watchlist.toggle.response" },
-		detail: { description: "Toggle an item in the watchlist for the active profile." },
-	})
+	.post(
+		"/watchlist/bulk-create",
+		async ({ body, profile }) => await watchlistService.bulkUpdate({ add: body.metadataIds }, requireProfileId(profile)),
+		{
+			rateLimit: routeLimit("watchlist-bulk-create", 30),
+			body: "me.watchlist.bulk.body",
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "me.watchlist.bulk.response" },
+			detail: {
+				operationId: "bulkAddToWatchlist",
+				summary: "Put several titles on the watchlist",
+				description: "Puts up to 500 titles on the active profile's watchlist. Unknown or hidden titles reject the whole request.",
+			},
+		},
+	)
+	.post(
+		"/watchlist/bulk-delete",
+		async ({ body, profile }) => await watchlistService.bulkUpdate({ remove: body.metadataIds }, requireProfileId(profile)),
+		{
+			rateLimit: routeLimit("watchlist-bulk-delete", 30),
+			body: "me.watchlist.bulk.body",
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "me.watchlist.bulk.response" },
+			detail: {
+				operationId: "bulkRemoveFromWatchlist",
+				summary: "Take several titles off the watchlist",
+				description: "Removes up to 500 titles from the active profile's watchlist.",
+			},
+		},
+	)
 
 	.post(
 		"/watch-state/bulk",

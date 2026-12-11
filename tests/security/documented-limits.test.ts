@@ -66,7 +66,7 @@ const LIMIT_CASES: LimitCase[] = [
 		max: 100,
 	},
 	{ method: "POST", template: "/v1/episodes/bulk-refresh", body: (count) => ({ ids: ids(count) }), role: "admin", max: 50 },
-	{ method: "POST", template: "/v1/me/watchlist/bulk", body: (count) => ({ add: ids(count) }), role: "user", max: 500 },
+	{ method: "POST", template: "/v1/me/watchlist/bulk-create", body: (count) => ({ metadataIds: ids(count) }), role: "user", max: 500 },
 	{ method: "POST", template: "/v1/me/watch-state/bulk", body: (count) => ({ mediaFileIds: ids(count) }), role: "user", max: 500 },
 	{
 		method: "POST",

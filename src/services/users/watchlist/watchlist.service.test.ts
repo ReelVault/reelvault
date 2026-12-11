@@ -28,7 +28,7 @@ async function watchlistMetadataIds(): Promise<string[]> {
 describe("WatchlistService getAll", () => {
 	test("hydrated items carry the title even when the request projects the list fields", async () => {
 		await seedProfileWithTitles(["metadata-1"]);
-		await watchlistService.toggle({ metadataId: "metadata-1" }, "profile-1");
+		await watchlistService.add("metadata-1", "profile-1");
 
 		const result = await watchlistService.getAll({ fields: "id,metadataId,createdAt", hydrate: true }, "profile-1");
 
@@ -46,7 +46,7 @@ describe("WatchlistService getAll", () => {
 		// The route validates against this union — a projection that drops
 		// profileId/updatedAt used to fail response validation with a cryptic 400.
 		await seedProfileWithTitles(["metadata-1"]);
-		await watchlistService.toggle({ metadataId: "metadata-1" }, "profile-1");
+		await watchlistService.add("metadata-1", "profile-1");
 
 		const result = await watchlistService.getAll({ fields: "id,metadataId,createdAt", hydrate: true }, "profile-1");
 
@@ -73,11 +73,11 @@ describe("WatchlistService add and status checks", () => {
 	});
 });
 
-describe("WatchlistService toggle", () => {
+describe("WatchlistService add", () => {
 	test("an unknown title is a 404, not an FK violation", async () => {
 		await seedProfileWithTitles([]);
 
-		await expect(watchlistService.toggle({ metadataId: "metadata-missing" }, "profile-1")).rejects.toMatchObject({
+		await expect(watchlistService.add("metadata-missing", "profile-1")).rejects.toMatchObject({
 			code: "entity.not_found",
 			params: { entityType: "Metadata", entityId: "metadata-missing" },
 		});
@@ -88,7 +88,7 @@ describe("WatchlistService toggle", () => {
 describe("WatchlistService bulk update and clear", () => {
 	test("adds the catalog titles once and removes the listed ones in one batch", async () => {
 		await seedProfileWithTitles(["metadata-1", "metadata-2", "metadata-3"]);
-		await watchlistService.toggle({ metadataId: "metadata-3" }, "profile-1");
+		await watchlistService.add("metadata-3", "profile-1");
 
 		const result = await watchlistService.bulkUpdate(
 			{ add: ["metadata-1", "metadata-2", "metadata-1"], remove: ["metadata-3"] },
@@ -159,19 +159,10 @@ describe("WatchlistService rating ceiling", () => {
 		expect(await watchlistMetadataIds()).toEqual([]);
 	});
 
-	test("toggling a title above the ceiling is refused and stores nothing", async () => {
-		await expect(watchlistService.toggle({ metadataId: "movie-r" }, "profile-kids")).rejects.toMatchObject({
-			category: "not_found",
-			code: "entity.not_found",
-			params: { entityType: "Metadata", entityId: "movie-r" },
-		});
-		expect(await watchlistMetadataIds()).toEqual([]);
-	});
-
-	test("a title the ceiling now hides can still be toggled off the watchlist", async () => {
+	test("a title the ceiling now hides can still be taken off the watchlist", async () => {
 		await insertWatchlist(db.client(), { profileId: "profile-kids", metadataId: "movie-r" });
 
-		expect(await watchlistService.toggle({ metadataId: "movie-r" }, "profile-kids")).toEqual({ added: false });
+		await watchlistService.remove("movie-r", "profile-kids");
 		expect(await watchlistMetadataIds()).toEqual([]);
 	});
 
@@ -185,7 +176,7 @@ describe("WatchlistService rating ceiling", () => {
 
 	test("a restricted profile stores an allowed title, including a padded rating", async () => {
 		await watchlistService.add("movie-padded-pg", "profile-kids");
-		await watchlistService.toggle({ metadataId: "movie-g" }, "profile-kids");
+		await watchlistService.add("movie-g", "profile-kids");
 
 		expect(await watchlistMetadataIds()).toEqual(["movie-g", "movie-padded-pg"]);
 	});

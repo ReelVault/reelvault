@@ -1,12 +1,10 @@
 import type {
-	CreateWatchlist,
 	FieldsQuery,
 	HydratedWatchlistItem,
 	PaginatedResponse,
 	PaginationQuery,
 	SelectFields,
 	Watchlist,
-	WatchlistBulkBody,
 	WatchlistFilters,
 	WatchlistSorting,
 	WatchlistStatusesResponse,
@@ -121,7 +119,7 @@ class WatchlistService {
 	 * Adds and removes several titles in one request. A title missing from the catalog
 	 * refuses the whole batch, so a stale id cannot leave it half applied.
 	 */
-	async bulkUpdate(body: WatchlistBulkBody, profileId?: string) {
+	async bulkUpdate(body: { add?: string[]; remove?: string[] }, profileId?: string) {
 		return await runSafely(this, "bulkUpdate", async () => {
 			assertProfileId(profileId);
 			const add = unique(body.add ?? []);
@@ -182,22 +180,6 @@ class WatchlistService {
 			const watchlisted = await watchlistRepository.findWatchlistedIds(profileId, uniqueIds);
 
 			return { statuses: uniqueIds.map((metadataId) => ({ metadataId, inWatchlist: watchlisted.has(metadataId) })) };
-		});
-	}
-
-	async toggle(body: CreateWatchlist, profileId?: string) {
-		return await runSafely(this, "toggle", async () => {
-			assertProfileId(profileId);
-			// awaits: sequential — the metadata must exist before its current state decides whether the toggle adds
-			await assertMetadataExists([body.metadataId]);
-			const inWatchlist = await watchlistRepository.isWatchlisted(profileId, body.metadataId);
-			// Removing a title a policy now hides must stay possible; only the add direction needs the ceiling.
-			if (!inWatchlist) await assertTitleAllowedForProfile(profileId, body.metadataId);
-
-			const result = await watchlistRepository.toggle({ metadataId: body.metadataId, profileId });
-			invalidateProfileCaches(profileId);
-
-			return result;
 		});
 	}
 }

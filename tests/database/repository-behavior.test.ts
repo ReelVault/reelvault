@@ -30,14 +30,6 @@ describe("repository write behavior", () => {
 		expect(await userRatingsRepository.count()).toBe(1);
 	});
 
-	test("toggles a watchlist row using atomic writes", async () => {
-		await seedProfilesAndMetadata(["profile"], ["metadata"]);
-
-		expect(await watchlistRepository.toggle({ profileId: "profile", metadataId: "metadata" })).toEqual({ added: true });
-		expect(await watchlistRepository.toggle({ profileId: "profile", metadataId: "metadata" })).toEqual({ added: false });
-		expect(await watchlistRepository.count()).toBe(0);
-	});
-
 	test("nested and concurrent transactions complete without savepoint errors", async () => {
 		await seedProfilesAndMetadata(["p1", "p2"], ["m1", "m2"]);
 		const task1 = databaseFactory.transaction(async () => {

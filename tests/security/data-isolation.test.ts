@@ -186,10 +186,9 @@ describe("profile ownership", () => {
 	});
 
 	test("a foreign profile cannot add to a watchlist", async () => {
-		const response = await send("POST", "/v1/me/watchlist", {
+		const response = await send("PUT", `/v1/me/watchlist/${METADATA_ID}`, {
 			role: "user",
 			headers: { "x-profile-id": PROFILE.foreign },
-			body: { metadataId: METADATA_ID },
 		});
 		const rows = await client.select().from(watchlist).where(eq(watchlist.profileId, PROFILE.foreign));
 

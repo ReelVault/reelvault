@@ -3,7 +3,6 @@ import { and, eq, exists, inArray, notExists, type SQL, sql } from "drizzle-orm"
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import {
 	filterEquals,
 	filterGte,
@@ -15,7 +14,6 @@ import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.pa
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { definePagedFind } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
-import { runInTransaction } from "@/integrations/drizzle-orm/query/transaction.utils";
 import {
 	buildContentRatingPolicyFilter,
 	buildQFilter,
@@ -106,23 +104,6 @@ export const watchlistQueryMap: QueryMap<WatchlistRepositoryFilters, WatchlistSo
 };
 
 const overrides = {
-	async toggle({ profileId, metadataId, tx }: { profileId: string; metadataId: string; tx?: DatabaseTransaction }) {
-		return await runInTransaction(tx, async (client) => {
-			const deleted = await client
-				.delete(watchlist.table)
-				.where(and(eq(watchlist.table.profileId, profileId), eq(watchlist.table.metadataId, metadataId)))
-				.returning({ id: watchlist.table.id });
-
-			if (deleted.length > 0) {
-				return { added: false };
-			}
-
-			await client.insert(watchlist.table).values({ profileId, metadataId }).onConflictDoNothing();
-
-			return { added: true };
-		});
-	},
-
 	async remove(profileId: string, metadataId: string): Promise<void> {
 		await getWatchlistRepository().delete({
 			where: and(eq(watchlist.table.profileId, profileId), eq(watchlist.table.metadataId, metadataId)),

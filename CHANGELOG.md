@@ -8,6 +8,7 @@
 - **Profiles live under `/me/profiles`** — `/me/profiles` and `/me/profiles/:id` (with `/avatar`, now `PUT`, and `/preferences`) replace `/profiles`, the active profile is switched with `PATCH /me/sessions/current`, and `GET /profile-policies` and `GET /preferences/defaults` replace `/profiles/policies` and `/profiles/preferences/defaults`. A profile now carries `hasPin`, so `GET /profiles/:id/pin` is gone.
 - **Title state routes are regular** — a pin is `PUT/DELETE /me/continue-watching/:metadataId/pin`, viewing insights and the yearly wrap-up are `GET /me/insights` and `GET /me/wrapped`, and the history download is `GET /me/watched-history/export`. The old `/pins/`, `/watched-history/insights`, `/watched-history/wrapped` and `/history/export` routes are gone.
 - **Rating a title is one route** — `PUT /me/ratings/:metadataId` creates or replaces the rating and answers `200` with it; `POST /me/ratings` is gone.
+- **The watchlist is addressed by title** — `PUT /me/watchlist/:metadataId` puts a title on the list (idempotent), `POST /me/watchlist/bulk-create` and `bulk-delete` take `metadataIds` (up to 500), and the toggle route is gone: clients send the state they want.
 
 # v1.6.1
 
