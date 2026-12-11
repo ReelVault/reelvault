@@ -33,3 +33,4 @@ the verdict.
 
 Started 2026-12-10. At the end: every row must carry a verdict, change-detector files are
 deleted, and the patterns they used are added to the banned list in `AGENTS.md`.
+| 2026-12-11 | The dot-only log file id case is dropped: a `.` path segment never reaches the route | A `.` segment is normalized away by URL parsing, so the id cannot be sent in a path; the service test still covers it | change detector | Removed; the service-level test owns the case |

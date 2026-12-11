@@ -69,6 +69,7 @@ export const SessionSegmentParams = idParams("sessionId", "segment");
 
 export const FileNameParams = idParams("fileName");
 
-export const LogFileQuery = t.Object({ fileId: t.Optional(t.String()) });
+/** A log file id; the literal `current` names the active server log. */
+export const LogFileParams = idParams("fileId");
 
 export const PluginArchiveUpload = t.Object({ file: t.File({ maxSize: MAX_REQUEST_BODY_BYTES }) });

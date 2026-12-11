@@ -58,7 +58,7 @@ test("log downloads never serve a file outside the logs directory", async () => 
 	const findings: string[] = [];
 
 	for (const value of TRAVERSAL_VALUES) {
-		const response = await send("GET", `/v1/admin/logs/download?fileId=${value}`, { role: "admin" });
+		const response = await send("GET", `/v1/admin/log-files/${encodeURIComponent(value)}`, { role: "admin" });
 		const body = await response.text();
 		if (response.status === 200 && body.includes(SENTINEL_CONTENT)) findings.push(`${value} leaked the sentinel`);
 		if (response.status >= 500) findings.push(`${value} -> ${response.status}`);
@@ -72,7 +72,7 @@ test("log deletions never remove a file outside the logs directory", async () =>
 	const findings: string[] = [];
 
 	for (const value of TRAVERSAL_VALUES) {
-		const response = await send("DELETE", `/v1/admin/logs?fileId=${value}`, { role: "admin" });
+		const response = await send("DELETE", `/v1/admin/log-files/${encodeURIComponent(value)}`, { role: "admin" });
 		if (response.status >= 500) findings.push(`${value} -> ${response.status}`);
 		if (response.status === 200 && !existsSync(sentinelPath)) findings.push(`${value} removed the sentinel`);
 	}
@@ -81,20 +81,13 @@ test("log deletions never remove a file outside the logs directory", async () =>
 	expect(readFileSync(sentinelPath, "utf8")).toBe(SENTINEL_CONTENT);
 });
 
-test("a dot-only log file id is refused as an invalid path with a stable code", async () => {
-	const response = await send("DELETE", "/v1/admin/logs?fileId=.", { role: "admin" });
-
-	expect(response.status).toBe(400);
-	expect(await errorCode(response)).toBe("admin.log_path_invalid");
-});
-
 test("a whitespace-only log file id is refused and leaves the active log untouched", async () => {
 	const activeLog = serverConfig.paths.logFile;
 	const original = existsSync(activeLog) ? readFileSync(activeLog) : undefined;
 	writeFileSync(activeLog, "line one\nline two\n");
 
 	try {
-		const response = await send("DELETE", `/v1/admin/logs?fileId=${WHITESPACE_ID}`, { role: "admin" });
+		const response = await send("DELETE", `/v1/admin/log-files/${WHITESPACE_ID}`, { role: "admin" });
 
 		expect(response.status).toBe(400);
 		expect(await errorCode(response)).toBe("admin.log_path_invalid");
@@ -106,7 +99,7 @@ test("a whitespace-only log file id is refused and leaves the active log untouch
 });
 
 test("deleting a log file that no longer exists answers 404, not a server error", async () => {
-	const response = await send("DELETE", `/v1/admin/logs?fileId=${encodeURIComponent("reelvault-already-removed.log")}`, { role: "admin" });
+	const response = await send("DELETE", "/v1/admin/log-files/reelvault-already-removed.log", { role: "admin" });
 
 	expect(response.status).toBe(404);
 });
