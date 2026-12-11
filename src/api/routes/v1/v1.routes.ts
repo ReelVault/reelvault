@@ -30,6 +30,7 @@ import { healthRoutes } from "@/api/routes/v1/system/health.routes";
 import { serverRoutes } from "@/api/routes/v1/system/server.routes";
 import { discoverRoutes } from "@/api/routes/v1/users/discover.routes";
 import { meRoutes } from "@/api/routes/v1/users/me.routes";
+import { meAccountRoutes } from "@/api/routes/v1/users/me-account.routes";
 import { nextUpRoutes, subtitleDelayRoutes } from "@/api/routes/v1/users/me-preferences.routes";
 import { meRatingsRoutes } from "@/api/routes/v1/users/me-ratings.routes";
 import { profilesRoutes } from "@/api/routes/v1/users/profiles.routes";
@@ -38,6 +39,7 @@ export const v1Routes = new Elysia()
 	// Auth & User
 	.use(setupRoutes)
 	.use(authRoutes)
+	.use(meAccountRoutes)
 	.use(twoFactorRoutes)
 	.use(profilesRoutes)
 	.use(notificationsRoutes)

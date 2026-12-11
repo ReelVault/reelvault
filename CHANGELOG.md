@@ -2,6 +2,8 @@
 
 ### Features
 
+- **Account security lives under `/me`** — sessions (`GET /me/sessions`, `POST /me/sessions/revoke-others`, `DELETE /me/sessions/:sessionId`), the password (`PUT /me/password`) and two-factor (`GET /me/two-factor`, `POST /me/two-factor`, `/confirm`, `/disable`, `/backup-codes`) replace the `/auth/sessions`, `/auth/change-password` and `/auth/two-factor/*` management routes. Sign-in two-factor is one route, `POST /auth/two-factor/verify` with `method` `totp` or `backupCode`.
+- **Sign-in providers are `/auth/providers`** — `GET /auth/providers` and `POST /auth/providers/:providerId/{login,begin,complete}` replace the `plugin-providers` and `plugin/:providerId` routes. An external identity provider that registered the old `/v1/auth/plugin/:providerId/callback` redirect address must register `/v1/auth/providers/:providerId/callback`.
 - **Server state, setup and announcement are separate resources** — `GET /server` (version, contract version, minimum web version, health; `include=capabilities`), `GET /server/capabilities`, `GET /setup` (first-run state plus the screen to open next), `GET /announcement` (`404` while none is published), `GET /me/permissions` and `GET /me/navigation` replace `GET /bootstrap`, `GET /capabilities` and `GET /setup/status`. Nothing aliases the old routes: clients call the new ones.
 
 # v1.6.1

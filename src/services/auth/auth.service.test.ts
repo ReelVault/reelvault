@@ -144,7 +144,7 @@ describe("authService.register", () => {
 
 describe("authService.changePassword", () => {
 	const body = { currentPassword: "old-password", newPassword: "new-password-1" };
-	const request = new Request("http://localhost:3030/v1/auth/change-password", { method: "POST" });
+	const request = new Request("http://localhost:3030/v1/me/password", { method: "POST" });
 
 	async function failureCode(response: Response): Promise<string | undefined> {
 		stubs.push(stubMethod(betterAuthApi, "changePassword", () => response));
@@ -184,7 +184,7 @@ async function seedAccountsWithSessionsAndDevices(): Promise<void> {
 
 describe("authService sessions and push devices", () => {
 	const body = { currentPassword: "old-password", newPassword: "new-password-1" };
-	const request = new Request("http://localhost:3030/v1/auth/change-password", { method: "POST" });
+	const request = new Request("http://localhost:3030/v1/me/password", { method: "POST" });
 
 	test("a password change keeps the caller's new session, ends the others and removes the account's push devices", async () => {
 		await seedAccountsWithSessionsAndDevices();

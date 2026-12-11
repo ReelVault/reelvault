@@ -110,7 +110,7 @@ function urlOrigin(url: URL): string {
  * always the host's fixed one. Returns `undefined` when no trusted origin can be named.
  */
 function trustedCallbackUri(request: Request, providerId: string, supplied: string | undefined): string | undefined {
-	const callbackPath = `/v1/auth/plugin/${providerId}/callback`;
+	const callbackPath = `/v1/auth/providers/${providerId}/callback`;
 	if (supplied) {
 		const url = parseOriginUrl(supplied);
 		if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) return undefined;

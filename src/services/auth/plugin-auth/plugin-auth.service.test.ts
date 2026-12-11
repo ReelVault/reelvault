@@ -76,15 +76,15 @@ function deviceProvider(expiresIn = 60, mapClaims?: NonNullable<PluginAuthProvid
 }
 
 function login(providerId = "ldap", username = "alice", password = "correct") {
-	return service.login(providerId, { username, password }, new Request("http://localhost:3030/v1/auth/plugin/ldap/login"));
+	return service.login(providerId, { username, password }, new Request("http://localhost:3030/v1/auth/providers/ldap/login"));
 }
 
 async function begin(providerId = "oidc", methodId = "device") {
-	return await service.begin(providerId, { methodId }, new Request(`http://localhost:3030/v1/auth/plugin/${providerId}/begin`));
+	return await service.begin(providerId, { methodId }, new Request(`http://localhost:3030/v1/auth/providers/${providerId}/begin`));
 }
 
 async function complete(providerId: string, body: PluginCompleteInput) {
-	return await service.complete(providerId, body, new Request(`http://localhost:3030/v1/auth/plugin/${providerId}/complete`));
+	return await service.complete(providerId, body, new Request(`http://localhost:3030/v1/auth/providers/${providerId}/complete`));
 }
 
 beforeEach(() => {
@@ -325,7 +325,7 @@ describe("plugin redirect flow", () => {
 describe("plugin redirect target trust", () => {
 	test("refuses begin when the supplied redirect target is an untrusted off-site origin", async () => {
 		registerInteractive(redirectProvider());
-		const request = new Request("http://localhost:3030/v1/auth/plugin/oidc/begin", { headers: { origin: "https://evil.example" } });
+		const request = new Request("http://localhost:3030/v1/auth/providers/oidc/begin", { headers: { origin: "https://evil.example" } });
 
 		await expect(service.begin("oidc", { methodId: "login", redirectUri: "https://evil.example/collect" }, request)).rejects.toMatchObject({
 			category: "validation",
@@ -335,7 +335,7 @@ describe("plugin redirect target trust", () => {
 
 	test("refuses begin when Host and Origin agree on an unconfigured public name", async () => {
 		registerInteractive(redirectProvider());
-		const request = new Request("http://evil.example:3030/v1/auth/plugin/oidc/begin", { headers: { origin: "https://evil.example" } });
+		const request = new Request("http://evil.example:3030/v1/auth/providers/oidc/begin", { headers: { origin: "https://evil.example" } });
 
 		await expect(service.begin("oidc", { methodId: "login", redirectUri: "https://evil.example/collect" }, request)).rejects.toMatchObject({
 			category: "validation",
@@ -345,35 +345,35 @@ describe("plugin redirect target trust", () => {
 
 	test("hands the provider a host-built callback on the trusted supplied origin", async () => {
 		registerInteractive(redirectProvider());
-		const request = new Request("http://localhost:3030/v1/auth/plugin/oidc/begin", { headers: { origin: "http://localhost:3000" } });
+		const request = new Request("http://localhost:3030/v1/auth/providers/oidc/begin", { headers: { origin: "http://localhost:3000" } });
 
 		const challenge = await service.begin("oidc", { methodId: "login", redirectUri: "http://localhost:3000/login/callback" }, request);
 		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
 
-		expect(new URL(challenge.url).searchParams.get("redirect")).toBe("http://localhost:3000/v1/auth/plugin/oidc/callback");
+		expect(new URL(challenge.url).searchParams.get("redirect")).toBe("http://localhost:3000/v1/auth/providers/oidc/callback");
 	});
 
 	test("hands the provider a host-built callback on a trusted LAN origin", async () => {
 		systemSettingsStore.setRuntimeValue("network.trustLocalNetworks", true);
 		registerInteractive(redirectProvider());
-		const request = new Request("http://192.168.1.20:3030/v1/auth/plugin/oidc/begin", {
+		const request = new Request("http://192.168.1.20:3030/v1/auth/providers/oidc/begin", {
 			headers: { origin: "http://192.168.1.20:3000" },
 		});
 
 		const challenge = await service.begin(
 			"oidc",
-			{ methodId: "login", redirectUri: "http://192.168.1.20:3000/v1/auth/plugin/oidc/callback" },
+			{ methodId: "login", redirectUri: "http://192.168.1.20:3000/v1/auth/providers/oidc/callback" },
 			request,
 		);
 		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
 
-		expect(new URL(challenge.url).searchParams.get("redirect")).toBe("http://192.168.1.20:3000/v1/auth/plugin/oidc/callback");
+		expect(new URL(challenge.url).searchParams.get("redirect")).toBe("http://192.168.1.20:3000/v1/auth/providers/oidc/callback");
 	});
 
 	test("refuses completion whose redirect target differs from begin and accepts the begin target", async () => {
 		await seedUser("user-1", "alice@example.com");
 		registerInteractive(redirectProvider());
-		const beginRequest = new Request("http://localhost:3030/v1/auth/plugin/oidc/begin", {
+		const beginRequest = new Request("http://localhost:3030/v1/auth/providers/oidc/begin", {
 			headers: { origin: "http://localhost:3000" },
 		});
 		const challenge = await service.begin("oidc", { methodId: "login", redirectUri: "http://localhost:3000/login/callback" }, beginRequest);
@@ -387,7 +387,7 @@ describe("plugin redirect target trust", () => {
 		const response = await complete("oidc", {
 			methodId: "login",
 			state: challenge.state,
-			redirectUri: "http://localhost:3000/v1/auth/plugin/oidc/callback",
+			redirectUri: "http://localhost:3000/v1/auth/providers/oidc/callback",
 		});
 
 		expect(response.status).toBe(200);
@@ -399,7 +399,7 @@ describe("plugin redirect target trust", () => {
 		registerInteractive(redirectProvider());
 		const challenge = await begin("oidc", "login");
 		if (challenge.type !== "redirect") throw new Error("expected a redirect challenge");
-		const request = new Request("http://localhost:3030/v1/auth/plugin/oidc/complete", {
+		const request = new Request("http://localhost:3030/v1/auth/providers/oidc/complete", {
 			headers: { origin: "http://127.0.0.1:3030" },
 		});
 
@@ -414,7 +414,7 @@ describe("plugin redirect target trust", () => {
 		await seedUser("user-1", "alice@example.com");
 		registerInteractive(deviceProvider());
 		await begin();
-		const request = new Request("http://localhost:3030/v1/auth/plugin/oidc/complete", {
+		const request = new Request("http://localhost:3030/v1/auth/providers/oidc/complete", {
 			headers: { origin: "http://127.0.0.1:3030" },
 		});
 

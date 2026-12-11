@@ -1,5 +1,4 @@
 import {
-	ActiveSessionsResponseSchema,
 	ChangePasswordRequestSchema,
 	ChangePasswordResponseSchema,
 	LoginRequestSchema,
@@ -11,11 +10,9 @@ import {
 } from "@reelvault/sdk/common";
 import { Elysia } from "elysia";
 import { ACCOUNT_SECURITY_WINDOW_MS } from "@/api/api.constants";
-import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { assertAuthRequestOrigin } from "@/api/middleware/auth/auth-origin.guard";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
-import { commonModel, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
-import { SessionIdParams } from "@/api/schemas/common/route-params.schema";
+import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import {
 	PluginAuthBeginBodySchema,
 	PluginAuthBeginResponseSchema,
@@ -25,7 +22,6 @@ import {
 } from "@/api/schemas/plugins/plugin-auth.schema";
 import { authService } from "@/services/auth/auth.service";
 import { authPluginService } from "@/services/auth/plugin-auth/plugin-auth.service";
-import { sessionsService } from "@/services/auth/sessions/sessions.service";
 import { quickConnectRoutes } from "./quick-connect.routes";
 
 export const authRoutes = new Elysia({
@@ -73,31 +69,35 @@ export const authRoutes = new Elysia({
 			description: "Authenticate user and receive a session token.",
 		},
 	})
-	.get("/plugin-providers", () => authPluginService.listProviders(), {
+	.get("/providers", () => authPluginService.listProviders(), {
 		rateLimit: routeLimit("auth-plugin-providers", 60),
 		response: { 200: "auth.plugin_providers.response", 500: "error.response" },
 		detail: {
 			description: "Public: the enabled external authentication providers contributed by plugins.",
 		},
 	})
-	.post("/plugin/:providerId/login", async ({ params, body, request }) => await authPluginService.login(params.providerId, body, request), {
-		body: "auth.plugin_login.body",
-		response: {
-			200: LoginResponseSchema,
-			...ROUTE_ERRORS.VALIDATED_NOT_FOUND,
-			403: "error.response",
-			429: "error.response",
-			500: "error.response",
-		},
-		// Anonymous callers carry an IP bucket; perParam splits it by provider so one
-		// provider cannot consume another's budget.
-		rateLimit: { ...routeLimit("auth-plugin-login", 5, ACCOUNT_SECURITY_WINDOW_MS), perParam: "providerId" },
-		detail: {
-			description: "Sign in through an enabled plugin authentication provider.",
-		},
-	})
 	.post(
-		"/plugin/:providerId/begin",
+		"/providers/:providerId/login",
+		async ({ params, body, request }) => await authPluginService.login(params.providerId, body, request),
+		{
+			body: "auth.plugin_login.body",
+			response: {
+				200: LoginResponseSchema,
+				...ROUTE_ERRORS.VALIDATED_NOT_FOUND,
+				403: "error.response",
+				429: "error.response",
+				500: "error.response",
+			},
+			// Anonymous callers carry an IP bucket; perParam splits it by provider so one
+			// provider cannot consume another's budget.
+			rateLimit: { ...routeLimit("auth-plugin-login", 5, ACCOUNT_SECURITY_WINDOW_MS), perParam: "providerId" },
+			detail: {
+				description: "Sign in through an enabled plugin authentication provider.",
+			},
+		},
+	)
+	.post(
+		"/providers/:providerId/begin",
 		async ({ params, body, request }) => {
 			const challenge = await authPluginService.begin(params.providerId, body, request);
 
@@ -118,7 +118,7 @@ export const authRoutes = new Elysia({
 		},
 	)
 	.post(
-		"/plugin/:providerId/complete",
+		"/providers/:providerId/complete",
 		async ({ params, body, request }) => await authPluginService.complete(params.providerId, body, request),
 		{
 			body: "auth.plugin_complete.body",
@@ -154,41 +154,5 @@ export const authRoutes = new Elysia({
 			detail: {
 				description: "Invalidate the current session and logout the user.",
 			},
-		},
-	)
-	.use(authMiddleware)
-	.get(
-		"/sessions",
-		async ({ request, session, user, query }) => await sessionsService.list(request.headers, session?.id, user?.id, query),
-		{
-			query: PaginationSchema,
-			response: { ...ROUTE_ERRORS.AUTH, 200: ActiveSessionsResponseSchema },
-			rateLimit: routeLimit("auth-sessions-list", 60),
-			detail: { description: "List the authenticated user's active sessions without exposing session tokens." },
-		},
-	)
-	.post(
-		"/change-password",
-		async ({ body, request, session, user }) => await authService.changePassword(body, request, user?.id, session?.id),
-		{
-			body: "auth.change_password.body",
-			response: { ...ROUTE_ERRORS.AUTH, 200: "auth.change_password.response", 400: "error.response" },
-			rateLimit: routeLimit("auth-change-password", 5, ACCOUNT_SECURITY_WINDOW_MS),
-			detail: { description: "Change the signed-in user's password. Every other session is revoked; the current one stays signed in." },
-		},
-	)
-	.delete("/sessions", async ({ request, session, user }) => await sessionsService.revokeOthers(request.headers, session?.id, user?.id), {
-		response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
-		rateLimit: routeLimit("auth-sessions-revoke-others", 30),
-		detail: { description: "Revoke every session except the current one." },
-	})
-	.delete(
-		"/sessions/:sessionId",
-		async ({ params, request, session, user }) => await sessionsService.revoke(params.sessionId, request.headers, session?.id, user?.id),
-		{
-			params: SessionIdParams,
-			response: { ...ROUTE_ERRORS.AUTH, 403: "error.response", 404: "error.response", 200: "success.response" },
-			rateLimit: routeLimit("auth-session-revoke", 60),
-			detail: { description: "Revoke one of the authenticated user's non-current sessions." },
 		},
 	);

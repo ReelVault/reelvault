@@ -26,7 +26,7 @@ const PUBLIC_ROUTES: Record<string, { statuses: number[]; reason: string }> = {
 	"GET /v1/setup": { statuses: [200], reason: "first-run wizard asks whether setup is required; the next step is null-session safe" },
 	"POST /v1/auth/logout": { statuses: [200], reason: "idempotent sign-out, clears cookies without a session" },
 	"POST /v1/auth/quick-connect/initiate": { statuses: [200], reason: "device-code flow starts before sign-in" },
-	"GET /v1/auth/plugin-providers": { statuses: [200], reason: "public list of enabled external sign-in options on the sign-in screen" },
+	"GET /v1/auth/providers": { statuses: [200], reason: "public list of enabled external sign-in options on the sign-in screen" },
 	"GET /v1/images/:imageId": { statuses: [200, 404], reason: "poster and backdrop files are public by design (isImageAssetPath)" },
 	"GET /v1/plugins/ui/*": { statuses: [200, 404], reason: "plugin UI bundles are static and secret-free (isPluginUiPath)" },
 };

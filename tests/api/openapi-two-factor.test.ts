@@ -14,14 +14,14 @@ interface OpenApiDocument {
 
 /** External integrations build against the published document, so the two-factor responses must be in it. */
 describe("OpenAPI document", () => {
-	test("the backup-code status documents its remaining count, which may be null", async () => {
+	test("the two-factor status documents its backup-code count, which may be null", async () => {
 		const app = new Elysia().use(openapi({ path: "/openapi" })).use(apiRouter);
 		const response = await app.handle(new Request("http://localhost/openapi/json"));
 		const document = (await response.json()) as OpenApiDocument;
 
-		const schema = document.paths?.["/v1/auth/two-factor/backup-codes"]?.get?.responses?.["200"]?.content?.["application/json"]?.schema;
+		const schema = document.paths?.["/v1/me/two-factor"]?.get?.responses?.["200"]?.content?.["application/json"]?.schema;
 
-		expect(schema?.required).toEqual(["remaining"]);
-		expect(schema?.properties?.remaining?.anyOf).toContainEqual({ type: "null" });
+		expect(schema?.required).toEqual(["enabled", "backupCodesRemaining"]);
+		expect(schema?.properties?.backupCodesRemaining?.anyOf).toContainEqual({ type: "null" });
 	});
 });

@@ -13,7 +13,7 @@ const stubs: Array<{ restore(): void }> = [];
 function loginRequest(providerId = "ldap", body?: unknown): Request {
 	const payload = body ?? { username: "alice", password: "TOP-SECRET" };
 
-	return new Request(`http://localhost/auth/plugin/${providerId}/login`, {
+	return new Request(`http://localhost/auth/providers/${providerId}/login`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(payload),
@@ -34,7 +34,7 @@ test("publishes only provider ids and display names without a session", async ()
 		]),
 	);
 
-	const response = await app.handle(new Request("http://localhost/auth/plugin-providers"));
+	const response = await app.handle(new Request("http://localhost/auth/providers"));
 	const payload = (await response.json()) as Array<{ id: string; displayName: string }>;
 
 	expect(response.status).toBe(200);
@@ -121,7 +121,7 @@ test("discovery lists flow methods additively", async () => {
 		]),
 	);
 
-	const response = await app.handle(new Request("http://localhost/auth/plugin-providers"));
+	const response = await app.handle(new Request("http://localhost/auth/providers"));
 	const payload = (await response.json()) as Array<{
 		id: string;
 		displayName: string;
@@ -142,7 +142,7 @@ test("discovery lists flow methods additively", async () => {
 });
 
 function flowRequest(kind: "begin" | "complete", providerId: string, body: unknown): Request {
-	return new Request(`http://localhost/auth/plugin/${providerId}/${kind}`, {
+	return new Request(`http://localhost/auth/providers/${providerId}/${kind}`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(body),
