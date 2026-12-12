@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { usersRepository } from "@/repositories/users/users.repository";
 import { type MethodStub, stubMethod } from "../../../tests/helpers/method-stub.helper";
 import { RESYNC_BUFFER_MAX_BYTES } from "./realtime.constants";
-import { RealtimeService } from "./realtime.service";
+import { legacyByteLength, RealtimeService } from "./realtime.service";
 
 /**
  * A socket that records what the server wrote and closed. `sendResult` scripts the
@@ -386,6 +386,70 @@ describe("RealtimeService negotiated compact envelopes", () => {
 			{ version: 1, type: "system:ping", seq: 2, timestamp: FIXED_TIMESTAMP, data: {} },
 		]);
 		expect(emitted).toBe(true);
+	});
+});
+
+describe("RealtimeService legacy envelope builds", () => {
+	test("builds no legacy frame for a compact-only fan-out", () => {
+		let builds = 0;
+		service = new RealtimeService(
+			() => FIXED_NOW,
+			() => {
+				builds++;
+
+				return "";
+			},
+		);
+		const compact = recordingSocket();
+		service.register({ connectionId: "conn-compact-only", userId: "user-1", compact: true, socket: compact.socket });
+
+		service.broadcast("notification:created", { id: "n1" });
+
+		expect(builds).toBe(0);
+		expect(compact.messages.map((message) => JSON.parse(message))).toEqual([
+			{ version: 1, type: "notification:created", seq: 1, timestamp: FIXED_TIMESTAMP, data: { id: "n1" } },
+		]);
+	});
+
+	test("delivers the identical legacy frame to a legacy socket in a mixed fan-out", () => {
+		service = new RealtimeService(() => FIXED_NOW);
+		const compact = recordingSocket();
+		const legacy = recordingSocket();
+		service.register({ connectionId: "conn-mixed-compact", userId: "user-1", compact: true, socket: compact.socket });
+		service.register({ connectionId: "conn-mixed-legacy", userId: "user-2", socket: legacy.socket });
+
+		service.broadcast("notification:created", { id: "café-😀" });
+
+		expect(compact.messages).toEqual([
+			`{"version":1,"type":"notification:created","seq":1,"timestamp":"${FIXED_TIMESTAMP}","data":{"id":"café-😀"}}`,
+		]);
+		expect(legacy.messages).toEqual([
+			`{"version":1,"type":"notification:created","seq":1,"timestamp":"${FIXED_TIMESTAMP}","data":{"id":"café-😀"},"payload":{"id":"café-😀"},"occurredAt":"${FIXED_TIMESTAMP}"}`,
+		]);
+	});
+
+	test("legacy byte length matches the delivered legacy frame for ASCII, emoji and CJK payloads", () => {
+		for (const id of ["plain-ascii-id", "emoji-😀-id", "cjk-漢字-id"]) {
+			const svc = new RealtimeService(() => FIXED_NOW);
+			const compact = recordingSocket();
+			const legacy = recordingSocket();
+			svc.register({ connectionId: "conn-weigh-compact", userId: "user-1", compact: true, socket: compact.socket });
+			svc.register({ connectionId: "conn-weigh-legacy", userId: "user-2", socket: legacy.socket });
+
+			svc.broadcast("notification:created", { id });
+
+			const compactFrame = compact.messages[0] ?? "";
+			const legacyFrame = legacy.messages[0] ?? "";
+			const marker = '"data":';
+			const wire = {
+				compact: compactFrame,
+				dataStart: compactFrame.indexOf(marker) + marker.length,
+				dataEnd: compactFrame.length - 1,
+				timestamp: (JSON.parse(compactFrame) as { timestamp: string }).timestamp,
+			};
+			expect(legacyByteLength(wire)).toBe(Buffer.byteLength(legacyFrame, "utf8"));
+			svc.shutdown();
+		}
 	});
 });
 
