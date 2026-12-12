@@ -3,6 +3,7 @@ import { type Dispatch, parseBody, type RequestParts, reportUse, targetRequest, 
 import { ACCOUNT_REWRITES } from "./api-1-6-account.definitions";
 import { composeBootstrap } from "./api-1-6-bootstrap.utils";
 import { CONTENT_REWRITES } from "./api-1-6-content.definitions";
+import { TITLE_REWRITES } from "./api-1-6-title.definitions";
 
 /**
  * The legacy routes, hidden from the contract. `dispatch` is the 1.7 API router; it is passed in so the legacy
@@ -20,7 +21,7 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 		},
 		hidden,
 	);
-	for (const rewrite of [...ACCOUNT_REWRITES, ...CONTENT_REWRITES]) {
+	for (const rewrite of [...ACCOUNT_REWRITES, ...CONTENT_REWRITES, ...TITLE_REWRITES]) {
 		app.route(
 			rewrite.method,
 			rewrite.from,
@@ -33,6 +34,7 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 					body: parseBody(bytes),
 					cookie: request.headers.get("cookie") ?? "",
 				};
+				if ("run" in rewrite) return withDeprecation(await rewrite.run(request, parts, dispatch));
 				const answer = await dispatch(targetRequest(request, rewrite.to(parts), bytes));
 				if (!rewrite.reply) return withDeprecation(answer);
 

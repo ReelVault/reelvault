@@ -30,6 +30,14 @@ export interface RequestParts {
 	cookie: string;
 }
 
+/** A 1.6 route that needs more than one 1.7 call (or a decision between calls) to answer. */
+export interface Composed {
+	method: LegacyMethod;
+	/** The 1.6 path, relative to `/v1`. */
+	from: string;
+	run: (request: Request, parts: RequestParts, dispatch: Dispatch) => Promise<Response>;
+}
+
 export interface Rewrite {
 	method: LegacyMethod;
 	/** The 1.6 path, relative to `/v1`. */

@@ -1,0 +1,217 @@
+import { isRecord } from "@/utils/types/type.utils";
+import {
+	bodyField,
+	type Composed,
+	type Dispatch,
+	enc,
+	jsonOf,
+	jsonResponse,
+	NO_BYTES,
+	param,
+	queryRecord,
+	type RequestParts,
+	type Rewrite,
+	stringField,
+	type Target,
+	targetRequest,
+} from "./api-1-6.utils";
+
+/** The entity kinds the 1.6 global search grouped its answer by. */
+const GLOBAL_SEARCH_TYPES = "movie,tv_show,person,collection,genre";
+
+function rowsOf(page: Record<string, unknown>): unknown[] {
+	return Array.isArray(page.data) ? page.data : [];
+}
+
+function idsOf(search: URLSearchParams): string {
+	return search.get("ids") ?? "";
+}
+
+/** 1.6 sent the ids of a card grid as `ids=a,b`; 1.7 asks the catalog for them with `include=state`. */
+function stateQuery(search: URLSearchParams): Record<string, string> {
+	return { metadataIds: idsOf(search), include: "state", fields: "id", limit: "50" };
+}
+
+/** Each row of the catalog answer carries the profile's `state`; `pick` turns it into one 1.6 status entry. */
+function statusesReply(pick: (id: string, state: Record<string, unknown>) => Record<string, unknown>) {
+	return async (response: Response): Promise<Response> => {
+		if (!response.ok) return response;
+		const statuses: Array<Record<string, unknown>> = [];
+		for (const row of rowsOf(await jsonOf(response))) {
+			if (isRecord(row) && typeof row.id === "string" && isRecord(row.state)) statuses.push(pick(row.id, row.state));
+		}
+
+		return jsonResponse({ statuses });
+	};
+}
+
+/** 1.6 answered the distinct catalog statuses as plain strings; 1.7 answers them inside the filter options. */
+async function statusStringsReply(response: Response): Promise<Response> {
+	if (!response.ok) return response;
+	const options = await jsonOf(response);
+	const statuses = Array.isArray(options.statuses) ? options.statuses : [];
+
+	return jsonResponse({ statuses: statuses.flatMap((entry) => (isRecord(entry) && typeof entry.value === "string" ? [entry.value] : [])) });
+}
+
+/** 1.6 answered one list per entity kind; 1.7 answers one flat list of hits that each name their kind. */
+async function globalSearchReply(response: Response): Promise<Response> {
+	if (!response.ok) return response;
+	const groups: Record<"titles" | "people" | "collections" | "genres", unknown[]> = { titles: [], people: [], collections: [], genres: [] };
+	for (const hit of rowsOf(await jsonOf(response))) {
+		if (!isRecord(hit)) continue;
+		if (hit.type === "movie" || hit.type === "tv_show") groups.titles.push({ id: hit.id, title: hit.title, type: hit.type });
+		if (hit.type === "person") groups.people.push({ id: hit.id, name: hit.title });
+		if (hit.type === "collection") groups.collections.push({ id: hit.id, name: hit.title });
+		if (hit.type === "genre") groups.genres.push({ id: hit.id, name: hit.title });
+	}
+
+	return jsonResponse(groups);
+}
+
+/** 1.6 answered the plan alone; 1.7 answers the whole queue result, whose `plan` is the same object. */
+async function smartPlanReply(response: Response): Promise<Response> {
+	if (!response.ok) return response;
+	const result = await jsonOf(response);
+
+	return jsonResponse(isRecord(result.plan) ? result.plan : result);
+}
+
+async function sidecarAssetsReply(response: Response): Promise<Response> {
+	if (!response.ok) return response;
+
+	return jsonResponse(rowsOf(await jsonOf(response)));
+}
+
+function fileDelayTarget(p: RequestParts, subtitleDelayMs: unknown): Target {
+	return { method: "PATCH", path: `/me/media-files/${enc(param(p, "mediaFileId"))}/preferences`, body: { subtitleDelayMs } };
+}
+
+function seriesDelayTarget(p: RequestParts, subtitleDelayMs: unknown): Target {
+	return { method: "PATCH", path: `/me/series/${enc(param(p, "metadataId"))}/preferences`, body: { subtitleDelayMs } };
+}
+
+/** 1.6 answered a series' subtitle delay as `{ metadataId, subtitleDelayMs }`; 1.7 answers the series preferences. */
+async function seriesDelayReply(response: Response, parts: RequestParts): Promise<Response> {
+	if (!response.ok) return response;
+	const preferences = await jsonOf(response);
+
+	return jsonResponse({ metadataId: param(parts, "metadataId"), subtitleDelayMs: preferences.subtitleDelayMs ?? 0 });
+}
+
+/** 1.6 toggled the watchlist in one call; 1.7 sets and clears it, so the current membership decides. */
+async function toggleWatchlist(request: Request, parts: RequestParts, dispatch: Dispatch): Promise<Response> {
+	const path = `/me/watchlist/${enc(stringField(parts.body, "metadataId"))}`;
+	const current = await dispatch(targetRequest(request, { method: "GET", path }, NO_BYTES));
+	if (!current.ok) return current;
+	const wasOnList = (await jsonOf(current)).inWatchlist === true;
+	const changed = await dispatch(targetRequest(request, { method: wasOnList ? "DELETE" : "PUT", path }, NO_BYTES));
+
+	return changed.ok ? jsonResponse({ added: !wasOnList }) : changed;
+}
+
+/** The body of a 1.6 provider search as the query of the 1.7 lookup (`title` became `q`). */
+function metadataLookupTarget(p: RequestParts): Target {
+	const query: Record<string, string> = {};
+	for (const key of ["type", "year", "providerId", "externalId"]) {
+		const value = bodyField(p.body, key);
+		if (typeof value === "string" || typeof value === "number") query[key] = String(value);
+	}
+	const title = bodyField(p.body, "title");
+	if (typeof title === "string") query.q = title;
+
+	return { method: "GET", path: "/lookup/metadata", query };
+}
+
+function subtitleLookupTarget(p: RequestParts): Target {
+	const languages = bodyField(p.body, "languages");
+	const language = Array.isArray(languages) && typeof languages[0] === "string" ? languages[0] : undefined;
+
+	return {
+		method: "GET",
+		path: "/lookup/subtitles",
+		query: { mediaFileId: stringField(p.body, "mediaFileId"), ...(language ? { language } : {}) },
+	};
+}
+
+function smartTarget(p: RequestParts, dryRun: boolean): Target {
+	const body = isRecord(p.body) ? p.body : {};
+
+	return { method: "POST", path: "/me/downloads/bulk-create", body: { ...body, scope: "next-episodes", dryRun } };
+}
+
+/** The 1.6 routes of titles: statuses, search, subtitle delays, smart downloads and the watchlist toggle. */
+export const TITLE_REWRITES: ReadonlyArray<Rewrite | Composed> = [
+	{
+		method: "GET",
+		from: "/me/watch-statuses",
+		to: (p) => ({ method: "GET", path: "/metadata", query: stateQuery(p.query) }),
+		reply: statusesReply((metadataId, state) => ({ metadataId, status: state.status, progressPercent: state.progressPercent })),
+	},
+	{
+		method: "GET",
+		from: "/me/watchlist/statuses",
+		to: (p) => ({ method: "GET", path: "/metadata", query: stateQuery(p.query) }),
+		reply: statusesReply((metadataId, state) => ({ metadataId, inWatchlist: state.inWatchlist === true })),
+	},
+	{ method: "GET", from: "/metadata/statuses", to: () => ({ method: "GET", path: "/metadata/filter-options" }), reply: statusStringsReply },
+	{
+		method: "GET",
+		from: "/metadata/search/global",
+		to: (p) => ({ method: "GET", path: "/search", query: { ...queryRecord(p.query), types: GLOBAL_SEARCH_TYPES } }),
+		reply: globalSearchReply,
+	},
+	{ method: "GET", from: "/discover/top10", to: (p) => ({ method: "GET", path: "/discover/popular", query: queryRecord(p.query) }) },
+	{ method: "POST", from: "/providers/search", to: metadataLookupTarget },
+	{ method: "POST", from: "/subtitles/search", to: subtitleLookupTarget },
+	// Subtitle delays are fields of the media-file and series preferences.
+	{
+		method: "GET",
+		from: "/me/media-files/:mediaFileId/subtitle-delay",
+		to: (p) => ({ method: "GET", path: `/me/media-files/${enc(param(p, "mediaFileId"))}/preferences` }),
+	},
+	{ method: "PUT", from: "/me/media-files/:mediaFileId/subtitle-delay", to: (p) => fileDelayTarget(p, bodyField(p.body, "delayMs")) },
+	{ method: "DELETE", from: "/me/media-files/:mediaFileId/subtitle-delay", to: (p) => fileDelayTarget(p, null) },
+	{
+		method: "GET",
+		from: "/me/series-preferences/:metadataId/subtitle-delay",
+		to: (p) => ({ method: "GET", path: `/me/series/${enc(param(p, "metadataId"))}/preferences` }),
+		reply: seriesDelayReply,
+	},
+	{
+		method: "PUT",
+		from: "/me/series-preferences/:metadataId/subtitle-delay",
+		to: (p) => seriesDelayTarget(p, bodyField(p.body, "delayMs")),
+		reply: seriesDelayReply,
+	},
+	{
+		method: "DELETE",
+		from: "/me/series-preferences/:metadataId/subtitle-delay",
+		to: (p) => seriesDelayTarget(p, null),
+		reply: seriesDelayReply,
+	},
+	// Smart and season downloads are scopes of one bulk-create.
+	{
+		method: "POST",
+		from: "/downloads/seasons",
+		to: (p) => ({ method: "POST", path: "/me/downloads/bulk-create", body: { ...(isRecord(p.body) ? p.body : {}), scope: "season" } }),
+	},
+	{ method: "POST", from: "/downloads/smart", to: (p) => smartTarget(p, false) },
+	{
+		method: "GET",
+		from: "/downloads/smart/:metadataId/plan",
+		to: (p) => ({
+			method: "POST",
+			path: "/me/downloads/bulk-create",
+			body: { ...queryRecord(p.query), metadataId: param(p, "metadataId"), scope: "next-episodes", dryRun: true },
+		}),
+		reply: smartPlanReply,
+	},
+	{
+		method: "GET",
+		from: "/libraries/:libraryId/metadata-sidecars/assets",
+		to: (p) => ({ method: "GET", path: `/libraries/${enc(param(p, "libraryId"))}/sidecar-assets` }),
+		reply: sidecarAssetsReply,
+	},
+	{ method: "POST", from: "/me/watchlist/toggle", run: toggleWatchlist },
+];

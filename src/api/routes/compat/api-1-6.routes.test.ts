@@ -193,10 +193,10 @@ test("a 1.6 watchlist add answers { success } and puts the title on the watchlis
 	await seedMovie();
 
 	const response = await legacy("POST", "/me/watchlist", { metadataId: MOVIE_ID });
-	const stored = await legacy("GET", `/me/watchlist/${MOVIE_ID}`);
+	const stored = await (await legacy("GET", `/me/watchlist/${MOVIE_ID}`)).json();
 
 	expect(await response.json()).toEqual({ success: true });
-	expect(stored.status).toBe(200);
+	expect(stored).toEqual({ inWatchlist: true });
 });
 
 test("releasing the caller's playback sessions answers how many were closed", async () => {
@@ -244,4 +244,50 @@ test("the 1.6 playback progress of a title answers the 1.7 title aggregate", asy
 	const body = await (await legacy("GET", `/me/playback-progress/${MOVIE_ID}`)).json();
 
 	expect(body).toMatchObject({ status: "unwatched", progress: null, completedEpisodes: 0 });
+});
+
+test("the 1.6 watchlist toggle adds a title the first time and removes it the second", async () => {
+	await seedMovie();
+
+	const first = await (await legacy("POST", "/me/watchlist/toggle", { metadataId: MOVIE_ID })).json();
+	const onList = await (await legacy("GET", `/me/watchlist/${MOVIE_ID}`)).json();
+	const second = await (await legacy("POST", "/me/watchlist/toggle", { metadataId: MOVIE_ID })).json();
+	const offList = await (await legacy("GET", `/me/watchlist/${MOVIE_ID}`)).json();
+
+	expect([first, second]).toEqual([{ added: true }, { added: false }]);
+	expect([onList, offList]).toEqual([{ inWatchlist: true }, { inWatchlist: false }]);
+});
+
+test("the 1.6 status routes answer one entry per title from the 1.7 title state", async () => {
+	const fileId = await seedMovie();
+	await legacy("POST", "/me/watchlist", { metadataId: MOVIE_ID });
+	await legacy("POST", "/me/watch-state/bulk", { mediaFileIds: [fileId], watched: true });
+
+	const watchlist = await (await legacy("GET", `/me/watchlist/statuses?ids=${MOVIE_ID}`)).json();
+	const watched = await (await legacy("GET", `/me/watch-statuses?ids=${MOVIE_ID}`)).json();
+
+	expect(watchlist).toEqual({ statuses: [{ metadataId: MOVIE_ID, inWatchlist: true }] });
+	expect(watched.statuses).toEqual([expect.objectContaining({ metadataId: MOVIE_ID, status: "watched" })]);
+});
+
+test("a subtitle delay set through the 1.6 media-file route is read back and reset to zero", async () => {
+	const fileId = await seedMovie();
+
+	const set = await (await legacy("PUT", `/me/media-files/${fileId}/subtitle-delay`, { delayMs: 250 })).json();
+	const read = await (await legacy("GET", `/me/media-files/${fileId}/subtitle-delay`)).json();
+	const reset = await (await legacy("DELETE", `/me/media-files/${fileId}/subtitle-delay`)).json();
+
+	expect([set, read, reset]).toEqual([
+		{ mediaFileId: fileId, subtitleDelayMs: 250 },
+		{ mediaFileId: fileId, subtitleDelayMs: 250 },
+		{ mediaFileId: fileId, subtitleDelayMs: 0 },
+	]);
+});
+
+test("the 1.6 global search groups the 1.7 hits by kind", async () => {
+	await seedMovie();
+
+	const body = await (await legacy("GET", "/metadata/search/global?q=Movie&limit=6")).json();
+
+	expect(body).toEqual({ titles: [{ id: MOVIE_ID, title: "Movie", type: "movie" }], people: [], collections: [], genres: [] });
 });
