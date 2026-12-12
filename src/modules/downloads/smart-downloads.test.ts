@@ -152,6 +152,18 @@ describe("DownloadsService.smartDownloadPlan", () => {
 		expect(plan.queue).toEqual([]);
 	});
 
+	test("refuses the plan when a queued file lives in a downloads-disabled library path", async () => {
+		await db
+			.client()
+			.insert(schema.libraryPaths)
+			.values({ id: "path-tv", libraryId: "lib-1", stableKey: "path-tv", path: "/tv", downloadsPolicy: "disabled" });
+
+		await expect(downloadsService.smartDownloadPlan("profile-1", { metadataId: "show-1" })).rejects.toMatchObject({
+			category: "forbidden",
+			code: "downloads.disabled",
+		});
+	});
+
 	test("refuses a movie, which has no episode window", async () => {
 		const client = db.client();
 		await client
@@ -221,6 +233,22 @@ describe("DownloadsService.queueSmartDownloads", () => {
 		expect(first.plan.progress).toBe("0/13");
 		expect(second.plan.progress).toBe("3/13");
 		expect((await downloadsService.smartDownloadPlan("profile-1", { metadataId: "show-1" })).progress).toBe("6/13");
+	});
+
+	test("reports every planned episode by the library refusal code and queues nothing from a disabled path", async () => {
+		await db
+			.client()
+			.insert(schema.libraryPaths)
+			.values({ id: "path-tv", libraryId: "lib-1", stableKey: "path-tv", path: "/tv", downloadsPolicy: "disabled" });
+
+		const result = await downloadsService.queueSmartDownloads("profile-1", { metadataId: "show-1" }, allowAccess);
+
+		expect(result.results).toEqual([
+			{ id: "ep-1", ok: false, code: "downloads.disabled" },
+			{ id: "ep-2", ok: false, code: "downloads.disabled" },
+			{ id: "ep-3", ok: false, code: "downloads.disabled" },
+		]);
+		expect(await downloadsRepository.findByProfile("profile-1")).toEqual([]);
 	});
 
 	test("queues nothing and reports no outcomes for a completed series", async () => {

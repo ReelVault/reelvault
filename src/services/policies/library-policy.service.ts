@@ -6,25 +6,15 @@ import { isSubpath } from "@/utils/filesystem/path.utils";
 
 const PATTERN_SEPARATOR = /[\n,]/;
 
-/**
- * Longest configured library path wins, then its library, then the server
- * default. `null` at either override level means "inherit".
- */
-export async function resolvePathPolicy<T>(
+/** Longest configured library path wins, then its library, then the fallback. */
+function pickPathPolicy<T>(
+	entries: readonly LibraryPathPolicies[],
 	filePath: string,
 	fallback: T,
 	pathValue: (entry: LibraryPathPolicies) => T | null | undefined,
 	libraryValue: (entry: LibraryPathPolicies) => T | null | undefined,
-): Promise<T> {
+): T {
 	const target = resolve(filePath);
-	let entries: LibraryPathPolicies[];
-	try {
-		entries = await librariesRepository.findActiveLibraryPaths();
-	} catch {
-		// Policy lookup is best-effort: a temporarily unavailable settings table
-		// must not stop a scan or an import. The server default applies.
-		return fallback;
-	}
 	let bestLength = -1;
 	let best: T | null | undefined;
 	let libraryOverride: T | null | undefined;
@@ -37,6 +27,66 @@ export async function resolvePathPolicy<T>(
 	}
 
 	return best ?? libraryOverride ?? fallback;
+}
+
+/**
+ * Longest configured library path wins, then its library, then the server
+ * default. `null` at either override level means "inherit".
+ */
+export async function resolvePathPolicy<T>(
+	filePath: string,
+	fallback: T,
+	pathValue: (entry: LibraryPathPolicies) => T | null | undefined,
+	libraryValue: (entry: LibraryPathPolicies) => T | null | undefined,
+): Promise<T> {
+	let entries: LibraryPathPolicies[];
+	try {
+		entries = await librariesRepository.findActiveLibraryPaths();
+	} catch {
+		// Policy lookup is best-effort: a temporarily unavailable settings table
+		// must not stop a scan or an import. The server default applies.
+		return fallback;
+	}
+
+	return pickPathPolicy(entries, filePath, fallback, pathValue, libraryValue);
+}
+
+/**
+ * The active library-path entries, loaded once for a caller that resolves
+ * policies for many paths. A failed load reads as no entries, so every path
+ * picks its fallback — the same outcome as a failed per-path lookup.
+ */
+export async function loadPathPolicyEntries(): Promise<LibraryPathPolicies[]> {
+	try {
+		return await librariesRepository.findActiveLibraryPaths();
+	} catch {
+		return [];
+	}
+}
+
+/** Downloads policy for one path against entries loaded once; the server toggle stays live. */
+export function downloadsPolicyForPath(entries: readonly LibraryPathPolicies[], filePath: string): "enabled" | "disabled" {
+	const policy = pickPathPolicy<DownloadsPolicy>(
+		entries,
+		filePath,
+		serverDownloadsPolicy(),
+		(entry) => entry.downloadsPolicy,
+		(entry) => entry.libraryDownloadsPolicy,
+	);
+
+	return policy === "inherit" ? serverDownloadsPolicy() : policy;
+}
+
+/** The enabled check for a bulk operation, over one load of the library-path entries. */
+export function createDownloadsEnabledForPath(entries: readonly LibraryPathPolicies[]): (filePath: string) => boolean {
+	return (filePath) => downloadsPolicyForPath(entries, filePath) === "enabled";
+}
+
+/** The bulk enabled check over one load, or undefined when the batch has no file to check. */
+export async function loadDownloadsEnabledForPath(hasFiles: boolean): Promise<((filePath: string) => boolean) | undefined> {
+	if (!hasFiles) return undefined;
+
+	return createDownloadsEnabledForPath(await loadPathPolicyEntries());
 }
 
 type DownloadsPolicy = "inherit" | "enabled" | "disabled";

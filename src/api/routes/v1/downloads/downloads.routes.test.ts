@@ -627,6 +627,37 @@ test("POST /v1/me/downloads/bulk-create with dryRun refuses a downloads-blocked 
 	expect(JSON.stringify(body).includes("file-show-g-1")).toBe(false);
 });
 
+test("POST /v1/me/downloads/bulk-create with season scope queues every episode of the season", async () => {
+	await seedSmartSeries("show-g", "G");
+
+	const { status, body } = await post("/v1/me/downloads/bulk-create", { scope: "season", seasonId: "season-show-g" });
+
+	expect(status).toBe(200);
+	expect(body.results).toEqual([
+		{ id: "ep-show-g-1", ok: true },
+		{ id: "ep-show-g-2", ok: true },
+		{ id: "ep-show-g-3", ok: true },
+	]);
+	expect(
+		(await client().select({ mediaFileId: schema.downloads.mediaFileId }).from(schema.downloads)).map((row) => row.mediaFileId).toSorted(),
+	).toEqual(["file-show-g-1", "file-show-g-2", "file-show-g-3"]);
+});
+
+test("POST /v1/me/downloads/bulk-create with season scope reports each episode of a rating-hidden series as not found", async () => {
+	await assignKidsPolicy();
+	await seedSmartSeries("show-r", "R");
+
+	const { status, body } = await post("/v1/me/downloads/bulk-create", { scope: "season", seasonId: "season-show-r" });
+
+	expect(status).toBe(200);
+	expect(body.results).toEqual([
+		{ id: "ep-show-r-1", ok: false, code: "entity.not_found" },
+		{ id: "ep-show-r-2", ok: false, code: "entity.not_found" },
+		{ id: "ep-show-r-3", ok: false, code: "entity.not_found" },
+	]);
+	expect(await client().select().from(schema.downloads)).toEqual([]);
+});
+
 test("POST /v1/me/downloads/bulk-create refuses a restricted profile a series above its ceiling without a plan", async () => {
 	await assignKidsPolicy();
 	await seedSmartSeries("show-r", "R");

@@ -7,7 +7,7 @@ import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
 import { type DownloadRow, type DownloadSourcePath, downloadsRepository } from "@/repositories/downloads/downloads.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
-import { resolveDownloadsPolicy } from "@/services/policies/library-policy.service";
+import { loadDownloadsEnabledForPath } from "@/services/policies/library-policy.service";
 import { toMap } from "@/utils/array/array.utils";
 import { detach } from "@/utils/async/promise.utils";
 import { assertFound, assertProfileId, DomainError, errorCodeOf, errorMessage } from "@/utils/errors/domain.errors";
@@ -29,6 +29,7 @@ import {
 	type StorageQuota,
 } from "./download.runner";
 import { deleteDownloadFile, insertSharedCompletedDownload, loadSharedDownloadInputs, resolveDownloadFile } from "./download-files.utils";
+import { assertDownloadsEnabledForFilePath, assertDownloadsEnabledForPaths, type PrepareDownloadOptions } from "./download-policy";
 import { DEFAULT_DOWNLOAD_QUALITY } from "./download-quality.utils";
 import { runBeforeDownloadQueue } from "./download-queue.hooks";
 import { collectSeasonFiles } from "./download-season.utils";
@@ -64,18 +65,6 @@ function assertDownloadsAvailable(profileId: string | undefined): asserts profil
 	assertProfileId(profileId);
 	if (!serverConfig.downloads.enabled)
 		throw new DomainError("forbidden", "Downloads are disabled on this server", { code: "downloads.disabled" });
-}
-
-/** The library/path veto carries no media file id: ids are not user-facing error data. */
-function downloadsDisabled(): DomainError {
-	return new DomainError("forbidden", "Downloads are disabled for this library", { code: "downloads.disabled" });
-}
-
-/** One resolver call per distinct source path, so a bulk plan never turns into a per-row DB storm. */
-async function assertDownloadsEnabledForPaths(paths: readonly string[]): Promise<void> {
-	for (const filePath of new Set(paths.filter(Boolean))) {
-		if ((await resolveDownloadsPolicy(filePath)) === "disabled") throw downloadsDisabled();
-	}
 }
 
 /** The file goes before its row, so a failed removal keeps the row to retry. */
@@ -154,10 +143,9 @@ class DownloadsService {
 		mediaFileId: string,
 		quality: string = DEFAULT_DOWNLOAD_QUALITY,
 		permissions?: readonly Permission[],
-		// A forced season queue bypasses the profile quota (reservation and disk
-		// guard still apply); `promote: false` defers promotion to the bulk caller,
-		// which promotes once after its loop instead of repeating enqueues per row.
-		options?: { forceQuota?: boolean | undefined; promote?: boolean | undefined },
+		// A forced season queue bypasses the profile quota (reservation and disk guard still
+		// apply); `promote: false` defers promotion to the bulk caller with its loaded check.
+		options?: PrepareDownloadOptions,
 	): Promise<DownloadJobView> {
 		return await runSafely(this, "prepare", async () => {
 			assertDownloadsAvailable(profileId);
@@ -167,7 +155,7 @@ class DownloadsService {
 			const mediaFile = await findDownloadSource(mediaFileId);
 			assertFound(mediaFile, "MediaFile", mediaFileId);
 			// awaits: sequential — the plugin decides the quality the duration check and the duplicate checks read
-			await assertDownloadsEnabledForPaths([mediaFile.filePath]);
+			await assertDownloadsEnabledForFilePath(mediaFile.filePath, options?.downloadsEnabledForPath);
 			const resolvedQuality = await runBeforeDownloadQueue({ profileId, mediaFileId, quality });
 			if (resolvedQuality !== "original" && !(mediaFile.duration && mediaFile.duration > 0)) {
 				throw new DomainError("validation", "Transcoded download requires a known file duration", { code: "downloads.duration_unknown" });
@@ -251,10 +239,11 @@ class DownloadsService {
 			}
 
 			const results: BulkRefreshItem[] = [];
+			const downloadsEnabledForPath = await loadDownloadsEnabledForPath([...episodeFiles.values()].some((chosen) => chosen !== null));
 			// Prepared without promotion, promoted once after the loop. Every per-episode
 			// failure is caught inside the loop, so the promotion still runs when an
 			// episode queued before a later refusal — exactly as the per-episode passes did.
-			const bulk = { queued: false, forceQuota: body.force === true, promote: false };
+			const bulk = { queued: false, forceQuota: body.force === true, promote: false, downloadsEnabledForPath };
 			for (const [episodeId, chosen] of episodeFiles) {
 				if (!chosen) {
 					results.push({ id: episodeId, ok: false, code: "downloads.no_media_file" });
@@ -309,8 +298,11 @@ class DownloadsService {
 			// the planned queue catches every per-episode failure itself, so earlier
 			// episodes stay promoted exactly as the per-episode passes promoted them.
 			const queued = { pending: false };
-			const outcome = await queueSmartDownloadsForProfile(profileId, body, assertAccess, async (mediaFileId) => {
-				if ((await this.prepare(profileId, mediaFileId, body.quality, undefined, { promote: false })).status === "pending")
+			const outcome = await queueSmartDownloadsForProfile(profileId, body, assertAccess, async (mediaFileId, downloadsEnabledForPath) => {
+				if (
+					(await this.prepare(profileId, mediaFileId, body.quality, undefined, { promote: false, downloadsEnabledForPath })).status ===
+					"pending"
+				)
 					queued.pending = true;
 			});
 			if (queued.pending) await this.promoteQueued(profileId);

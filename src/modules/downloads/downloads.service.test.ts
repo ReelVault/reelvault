@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { rejectPluginHook } from "@reelvault/sdk/plugin";
 import { spawn } from "bun";
 import { eq } from "drizzle-orm";
 import { serverConfig } from "@/config/server/server.config";
@@ -1651,6 +1652,87 @@ describe("DownloadsService.queueSeason", () => {
 		const { results } = await downloadsService.queueSeason("profile-1", { seasonId: "season-1" }, denyAccess);
 
 		expect(results).toEqual(expect.arrayContaining([{ id: "ep-1", ok: false, code: "stream.forbidden" }]));
+		expect(await downloadsRepository.findByProfile("profile-1")).toEqual([]);
+	});
+});
+
+describe("DownloadsService.queueSeason outcomes", () => {
+	beforeEach(seedSeason);
+
+	test("queues every episode with a file and reports the file-less one in episode order", async () => {
+		await seedExtraSeasonEpisode();
+
+		const { results } = await downloadsService.queueSeason("profile-1", { seasonId: "season-1" }, allowAccess);
+
+		expect(results).toEqual([
+			{ id: "ep-1", ok: true },
+			{ id: "ep-2", ok: false, code: "downloads.no_media_file" },
+			{ id: "ep-4", ok: true },
+		]);
+		expect((await downloadsRepository.findByProfile("profile-1")).map((row) => row.mediaFileId).toSorted()).toEqual([
+			"ep-file-1",
+			"ep-file-4",
+		]);
+	});
+
+	test("flags only the episode in a downloads-disabled library path and queues the rest", async () => {
+		await seedExtraSeasonEpisode();
+		await db.client().update(schema.mediaFiles).set({ filePath: "/tv-blocked/e4.mkv" }).where(eq(schema.mediaFiles.id, "ep-file-4"));
+		await seedLibraryPath("/tv", { path: "enabled" });
+		await seedLibraryPath("/tv-blocked", { path: "disabled" });
+
+		const { results } = await downloadsService.queueSeason("profile-1", { seasonId: "season-1" }, allowAccess);
+
+		expect(results).toEqual([
+			{ id: "ep-1", ok: true },
+			{ id: "ep-2", ok: false, code: "downloads.no_media_file" },
+			{ id: "ep-4", ok: false, code: "downloads.disabled" },
+		]);
+		expect((await downloadsRepository.findByProfile("profile-1")).map((row) => row.mediaFileId)).toEqual(["ep-file-1"]);
+	});
+
+	test("reports an episode whose file vanished during its access check as not found", async () => {
+		await seedExtraSeasonEpisode();
+		const vanishFile = async (mediaFileId: string) => {
+			if (mediaFileId === "ep-file-4") await db.client().delete(schema.mediaFiles).where(eq(schema.mediaFiles.id, "ep-file-4"));
+		};
+
+		const { results } = await downloadsService.queueSeason("profile-1", { seasonId: "season-1" }, vanishFile);
+
+		expect(results).toEqual([
+			{ id: "ep-1", ok: true },
+			{ id: "ep-2", ok: false, code: "downloads.no_media_file" },
+			{ id: "ep-4", ok: false, code: "entity.not_found" },
+		]);
+		expect((await downloadsRepository.findByProfile("profile-1")).map((row) => row.mediaFileId)).toEqual(["ep-file-1"]);
+	});
+
+	test("reports the episode the queue hook rejects by its code and queues the rest", async () => {
+		await seedExtraSeasonEpisode();
+		const unsubscribe = pluginHookBus.register("season-test-plugin", "beforeDownloadQueue", (input) =>
+			input.candidate.mediaFileId === "ep-file-4" ? rejectPluginHook("held by policy") : undefined,
+		);
+
+		try {
+			const { results } = await downloadsService.queueSeason("profile-1", { seasonId: "season-1" }, allowAccess);
+
+			expect(results).toEqual([
+				{ id: "ep-1", ok: true },
+				{ id: "ep-2", ok: false, code: "downloads.no_media_file" },
+				{ id: "ep-4", ok: false, code: "plugin.hook_rejected" },
+			]);
+			expect((await downloadsRepository.findByProfile("profile-1")).map((row) => row.mediaFileId)).toEqual(["ep-file-1"]);
+		} finally {
+			unsubscribe();
+		}
+	});
+
+	test("queues nothing for a season without episodes", async () => {
+		await db.client().insert(schema.seasons).values({ id: "season-empty", stableKey: "show-1-s9", metadataId: "show-1", seasonNumber: 9 });
+
+		const { results } = await downloadsService.queueSeason("profile-1", { seasonId: "season-empty" }, allowAccess);
+
+		expect(results).toEqual([]);
 		expect(await downloadsRepository.findByProfile("profile-1")).toEqual([]);
 	});
 });

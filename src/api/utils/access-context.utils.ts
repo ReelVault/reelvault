@@ -1,6 +1,7 @@
 import type { PluginAccessContext } from "@reelvault/sdk/plugin";
 import { assertSessionAccess } from "@/modules/streaming/sessions/session-access.guard";
 import { assertActiveStreamAccess } from "@/modules/streaming/sessions/stream-access.guard";
+import { type ResolvedProfilePolicy, resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
 
@@ -66,6 +67,31 @@ export async function assertRouteMediaAccessMany(context: RouteAccessContext, me
 					cause: failure,
 				});
 	}
+}
+
+/**
+ * Route media-access checker for one bulk request: the profile policy is resolved
+ * on the first check and reused for the rest of the request, while the rating and
+ * plugin decisions still run per media file. A failed resolution is not held, so
+ * the next check retries it exactly as a fresh resolution would.
+ */
+export function createRouteMediaAccessChecker(
+	context: RouteAccessContext,
+	resource: PluginAccessContext["resource"] = "stream",
+): (mediaFileId: string) => Promise<void> {
+	let policyPromise: Promise<ResolvedProfilePolicy> | undefined;
+	const resolvePolicy = async (profileId: string) => {
+		policyPromise ??= resolveProfilePolicy(profileId);
+		try {
+			return await policyPromise;
+		} catch (error) {
+			policyPromise = undefined;
+			throw error;
+		}
+	};
+
+	return (mediaFileId) =>
+		assertActiveStreamAccess({ userId: context.user?.id, profileId: context.profile?.id, mediaFileId, resource, resolvePolicy });
 }
 
 /** Route guard for a playback session: ownership plus the plugin stream-access policy. */

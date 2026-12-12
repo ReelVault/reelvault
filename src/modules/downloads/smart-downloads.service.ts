@@ -5,6 +5,7 @@ import { mediaRepository } from "@/repositories/media/media-files/media-files.re
 import { findSmartPlayData } from "@/repositories/playback/smart-play.reader";
 import { isProgressCompleted, latestProgressByEpisode } from "@/services/playback/progress/progress.utils";
 import { selectPreferredMediaFile } from "@/services/playback/smart-play/smart-play.resolver";
+import { loadDownloadsEnabledForPath } from "@/services/policies/library-policy.service";
 import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { allowedMetadataIdsForProfile } from "@/services/users/ratings/profile-rating.service";
 import { toMap } from "@/utils/array/array.utils";
@@ -111,15 +112,17 @@ export async function queueSmartDownloadsForProfile(
 	profileId: string,
 	body: SmartDownloadBody,
 	assertAccess: (mediaFileId: string) => Promise<void>,
-	prepare: (mediaFileId: string) => Promise<unknown>,
+	prepare: (mediaFileId: string, downloadsEnabledForPath?: (filePath: string) => boolean) => Promise<unknown>,
 ): Promise<{ plan: SmartDownloadPlan; results: BulkRefreshItem[] }> {
 	const plan = await planSmartDownloadsForProfile(profileId, body);
+	// One library-policy load for the planned window; each prepare checks its path at its own turn.
+	const downloadsEnabledForPath = await loadDownloadsEnabledForPath(plan.queue.length > 0);
 	const results: BulkRefreshItem[] = [];
 	for (const item of plan.queue) {
 		try {
 			// awaits: sequential — access is checked before the download is prepared
 			await assertAccess(item.mediaFileId);
-			await prepare(item.mediaFileId);
+			await prepare(item.mediaFileId, downloadsEnabledForPath);
 			results.push({ id: item.episodeId, ok: true });
 		} catch (error) {
 			results.push({ id: item.episodeId, ok: false, code: errorCodeOf(error, "downloads.queue_failed") });

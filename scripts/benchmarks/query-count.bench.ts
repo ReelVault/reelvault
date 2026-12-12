@@ -564,9 +564,10 @@ function downloadOperationCases(): OperationCase[] {
 			// default storage cap together, so `force` is what a user forcing this season sends).
 			// The warmup shrinks the ten files first: at the seeded 4 GB each the real
 			// disk-space guard would refuse most episodes on a small volume, and the case
-			// would measure refusals instead of the queue.
+			// would measure refusals instead of the queue. The library policies load once
+			// for the season instead of once per episode.
 			name: DOWNLOAD_QUEUE_SEASON_CASE,
-			target: 95,
+			target: 86,
 			warmup: () =>
 				Promise.resolve(databaseFactory.sqlite.prepare("UPDATE media_files SET file_size = 1000 WHERE id LIKE 'mf-episode-0-0-%'").run()),
 			run: () => downloadsService.queueSeason(PROFILE_ID, { seasonId: DOWNLOAD_SEASON_ID, force: true }, () => Promise.resolve()),

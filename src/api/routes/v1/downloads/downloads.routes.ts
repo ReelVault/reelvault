@@ -19,7 +19,7 @@ import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { BinaryResponseSchema, commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { JobIdParams } from "@/api/schemas/common/route-params.schema";
-import { assertRouteMediaAccess, requireProfileId } from "@/api/utils/access-context.utils";
+import { assertRouteMediaAccess, createRouteMediaAccessChecker, requireProfileId } from "@/api/utils/access-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { downloadsService } from "@/modules/downloads/downloads.service";
 import { getPermissions } from "@/services/auth/permissions/permission.service";
@@ -129,17 +129,16 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 		"/bulk-create",
 		async ({ body, user, profile }) => {
 			const profileId = requireProfileId(profile);
+			// One checker for the whole bulk request: the profile policy resolves once,
+			// the rating and plugin decisions stay per episode.
+			const assertAccess = createRouteMediaAccessChecker({ user, profile }, "download");
 			if (body.scope === "season") {
-				return await downloadsService.queueSeason(profileId, body, (mediaFileId) =>
-					assertRouteMediaAccess({ user, profile }, mediaFileId, "download"),
-				);
+				return await downloadsService.queueSeason(profileId, body, assertAccess);
 			}
 			if (body.dryRun === true)
 				return await downloadsService.smartDownloadPlan(profileId, { metadataId: body.metadataId, limit: body.limit });
 
-			return await downloadsService.queueSmartDownloads(profileId, body, (mediaFileId) =>
-				assertRouteMediaAccess({ user, profile }, mediaFileId, "download"),
-			);
+			return await downloadsService.queueSmartDownloads(profileId, body, assertAccess);
 		},
 		{
 			rateLimit: routeLimit("downloads-bulk-create", 20),
