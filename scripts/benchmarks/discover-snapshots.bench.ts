@@ -1,11 +1,17 @@
-import { latencyCells, measureAsync, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fmtMs, latencyCells, measureAsync, metric, printTable, suiteArgs, summarizeLatencies, task } from "benchkit";
+import { serverConfig } from "@/config/server/server.config";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { clearRecommendationFeatureStats } from "@/repositories/users/discover/recommendation-census.reader";
+import { RecommendationCensusStore, recommendationCensusStore } from "@/repositories/users/discover/recommendation-census.store";
 import { discoverService } from "@/services/users/discover/discover.service";
 import { discoverRefreshMetrics } from "@/services/users/discover/discover-refresh.metrics";
 import { discoverSnapshotStore } from "@/services/users/discover/discover-snapshot.store";
 import { buildDiscoverFullView, loadDiscoverGlobalData } from "@/services/users/discover/discover-view.builder";
+import type { RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
 import { refreshDiscoverSnapshots } from "@/workers/definitions/users/discover-recommendations-refresh.worker";
 import { seedCatalog } from "./lib/seed.utils";
 
@@ -80,7 +86,14 @@ task("discover snapshots: build once, serve many", async () => {
 		{ warmup: 0, iterations: 3 },
 	);
 	const view = await buildDiscoverFullView(PROFILE_IDS[0], globals);
-	await discoverSnapshotStore.put(PROFILE_IDS[0], view, false);
+	const snapshotPut = await measureAsync(
+		"snapshot put (full view)",
+		async () => await discoverSnapshotStore.put(PROFILE_IDS[0], view, false),
+		{
+			warmup: 5,
+			iterations: 30,
+		},
+	);
 	const snapshotRead = await measureAsync("snapshot read + slice", async () => await discoverSnapshotStore.get(PROFILE_IDS[0]), {
 		warmup: 5,
 		iterations: Math.max(20, args.iterations),
@@ -98,6 +111,7 @@ task("discover snapshots: build once, serve many", async () => {
 	const rows = [
 		["cold full build", ...latencyCells(summarizeLatencies(coldBuild.timesMs))],
 		["yielding worker build", ...latencyCells(summarizeLatencies(yieldedBuild.timesMs))],
+		["snapshot put (full view)", ...latencyCells(summarizeLatencies(snapshotPut.timesMs))],
 		["snapshot read", ...latencyCells(summarizeLatencies(snapshotRead.timesMs))],
 		["stale read (SWR)", ...latencyCells(summarizeLatencies(staleRead.timesMs))],
 	] as Array<[string, string, string, string, string]>;
@@ -111,4 +125,121 @@ task("discover snapshots: build once, serve many", async () => {
 	);
 
 	return { ok: true, data: { coldBuildMs: coldBuild.timesMs, yieldedBuildMs: yieldedBuild.timesMs, staleReadMs: staleRead.timesMs } };
+});
+
+/** Longest gap a 1 ms probe saw while `run` blocked the loop, plus RSS growth (the db-audit stall pattern). */
+async function measureLoadStall(run: () => unknown): Promise<{ totalMs: number; stallMs: number; rssMb: number }> {
+	Bun.gc(true);
+	const rssAtStart = process.memoryUsage().rss;
+	let probedAt = performance.now();
+	let longestGapMs = 0;
+	const probe = setInterval(() => {
+		const now = performance.now();
+		longestGapMs = Math.max(longestGapMs, now - probedAt - 1);
+		probedAt = now;
+	}, 1);
+	const startedAt = performance.now();
+	run();
+	const totalMs = performance.now() - startedAt;
+	await Bun.sleep(5);
+	clearInterval(probe);
+
+	return { totalMs, stallMs: longestGapMs, rssMb: Math.max(0, process.memoryUsage().rss - rssAtStart) / 1024 / 1024 };
+}
+
+type StallSample = Awaited<ReturnType<typeof measureLoadStall>>;
+
+function stallCells(samples: StallSample[]): [string, string, string] {
+	return [
+		fmtMs(summarizeLatencies(samples.map((sample) => sample.totalMs)).p50Ms),
+		fmtMs(summarizeLatencies(samples.map((sample) => sample.stallMs)).p50Ms),
+		`${summarizeLatencies(samples.map((sample) => sample.rssMb)).p50Ms.toFixed(1)} MB`,
+	];
+}
+
+function censusBenchId(index: number): string {
+	return `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+}
+
+/** A census at real-catalog size: the persisted JSON lands near the ~15 MB a large library writes. */
+function syntheticCensusStats(): RecommendationFeatureStats {
+	const documentFrequency = new Map<string, number>();
+	for (let index = 0; index < 240_000; index++) {
+		documentFrequency.set(`keyword\u0000${censusBenchId(index)}`, (index % 977) + 1);
+	}
+	const keywordConcentration = new Map<string, number>();
+	for (let index = 0; index < 12_669; index++) {
+		keywordConcentration.set(`keyword\u0000${censusBenchId(index)}`, ((index % 89) + 1) / 100);
+	}
+
+	return {
+		totalTitles: 5102,
+		documentFrequency,
+		globalMeanRating: 6.75,
+		keywordConcentration,
+		roleWeights: new Map([
+			["Director", 0.92],
+			["Writer", 0.31],
+			["Producer", 0.48],
+		]),
+	};
+}
+
+task("discover snapshots: census snapshot load stall (cold vs second load)", async () => {
+	const directory = mkdtempSync(join(tmpdir(), "rv-census-load-"));
+	const store = new RecommendationCensusStore({ directory: () => directory });
+
+	try {
+		await store.save(syntheticCensusStats(), Date.now());
+		const fileBytes = statSync(join(directory, "recommendation-census.v1.json")).size;
+		const probeLoad = new RecommendationCensusStore({ directory: () => directory }).load();
+		if (probeLoad?.stats.documentFrequency.size !== 240_000 || probeLoad.stats.roleWeights?.get("Director") !== 0.92) {
+			throw new Error("[discover-snapshots] synthetic census snapshot did not round-trip");
+		}
+
+		const coldSamples: StallSample[] = [];
+		for (let index = 0; index < 5; index++) {
+			const fresh = new RecommendationCensusStore({ directory: () => directory });
+			coldSamples.push(await measureLoadStall(() => fresh.load()));
+		}
+
+		store.load();
+		const secondSamples: StallSample[] = [];
+		for (let index = 0; index < 5; index++) secondSamples.push(await measureLoadStall(() => store.load()));
+
+		recommendationCensusStore.setDirectory(() => directory);
+		recommendationCensusStore.load();
+		const seedSamples: StallSample[] = [];
+		for (let index = 0; index < 5; index++) {
+			seedSamples.push(await measureLoadStall(() => recommendationCensusStore.load()?.stats.roleWeights));
+		}
+
+		const coldStallMs = summarizeLatencies(coldSamples.map((sample) => sample.stallMs)).p50Ms;
+		const secondStallMs = summarizeLatencies(secondSamples.map((sample) => sample.stallMs)).p50Ms;
+		const seedStallMs = summarizeLatencies(seedSamples.map((sample) => sample.stallMs)).p50Ms;
+		printTable(
+			`Census snapshot load (median of 5, ${fileBytes} bytes)`,
+			["load", "total", "longest loop stall", "RSS growth"],
+			[
+				["cold load (fresh store)", ...stallCells(coldSamples)],
+				["second load (same store)", ...stallCells(secondSamples)],
+				["seed-path load (singleton role weights)", ...stallCells(seedSamples)],
+			],
+		);
+
+		return {
+			ok: true,
+			data: {
+				metrics: {
+					"census file bytes": metric(fileBytes, false),
+					"census cold load stall ms": metric(coldStallMs, false),
+					"census second load stall ms": metric(secondStallMs, false),
+					"census seed-path load stall ms": metric(seedStallMs, false),
+				},
+			},
+		};
+	} finally {
+		recommendationCensusStore.setDirectory(() => serverConfig.paths.cache);
+		rmSync(directory, { recursive: true, force: true });
+	}
 });
