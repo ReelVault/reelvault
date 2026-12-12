@@ -6,6 +6,7 @@ import {
 	BackupTargetIdParamsSchema,
 	BackupTargetListSchema,
 	BackupTargetResultSchema,
+	DatabaseIntegritySchema,
 	DatabaseMigrationStatusSchema,
 	LibraryPathMappingSchema,
 	SuccessResponseSchema,
@@ -183,7 +184,7 @@ export const adminDatabaseRoutes = adminShell()
 		},
 		{
 			rateLimit: routeLimit("admin-db-integrity", 10),
-			response: { ...ROUTE_ERRORS.ADMIN, 200: t.Object({ ok: t.Boolean(), messages: t.Array(t.String()) }) },
+			response: { ...ROUTE_ERRORS.ADMIN, 200: DatabaseIntegritySchema },
 			detail: {
 				description:
 					"SQLite's quick consistency check on the live database, cached for a short window. `X-Admin-Integrity-Checked-At` reports when the result was produced; `X-Admin-Integrity-Stale: 1` marks an expired result being refreshed in the background.",

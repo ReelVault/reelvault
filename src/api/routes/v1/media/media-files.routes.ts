@@ -7,6 +7,7 @@ import {
 	MarkerImportResultSchema,
 	MediaChapterSchema,
 	MediaFileFiltersSchema,
+	MediaFileScanResultSchema,
 	MediaFileSortingSchema,
 	MediaMarkerFiltersSchema,
 	MediaMarkerSchema,
@@ -292,16 +293,7 @@ export const mediaFilesRoutes = new Elysia({
 				}),
 			),
 			response: {
-				200: t.Object({
-					exists: t.Boolean(),
-					readable: t.Boolean(),
-					sizeBytes: t.Nullable(t.Integer()),
-					probeSuccess: t.Boolean(),
-					probeErrorCode: t.Nullable(t.String()),
-					decodeSuccess: t.Boolean(),
-					decodeErrorCode: t.Nullable(t.String()),
-					isEnabled: t.Boolean(),
-				}),
+				200: MediaFileScanResultSchema,
 				...ROUTE_ERRORS.ADMIN_NOT_FOUND,
 			},
 			detail: {

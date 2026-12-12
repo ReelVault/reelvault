@@ -8,6 +8,7 @@ import {
 	type IncludeQuery,
 	IncludeQuerySchema,
 	LinkMetadataProviderSchema,
+	MergeMetadataResponseSchema,
 	MetadataFiltersSchema,
 	MetadataGroupingSchema,
 	MetadataSortingSchema,
@@ -334,10 +335,7 @@ export const metadataRoutes = new Elysia({
 			}),
 			response: {
 				...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND,
-				200: t.Object({
-					success: t.Literal(true),
-					targetId: t.String(),
-				}),
+				200: MergeMetadataResponseSchema,
 			},
 			detail: {
 				description: "Merge another metadata entry into this one.",

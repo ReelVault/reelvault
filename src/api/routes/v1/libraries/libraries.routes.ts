@@ -3,6 +3,7 @@ import {
 	LibraryDetailSchema,
 	LibraryFiltersSchema,
 	LibraryHealthResponseSchema,
+	LibraryIconResponseSchema,
 	LibraryImageResponseSchema,
 	LibraryScanAllResponseSchema,
 	LibraryScanCancelResponseSchema,
@@ -249,7 +250,7 @@ export const librariesRoutes = new Elysia({
 				// The byte cap is also enforced in the service, which checks the real type of the bytes.
 				file: t.File({ maxSize: LIBRARY_ICON_MAX_BYTES }),
 			}),
-			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: t.Object({ icon: t.String() }) },
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: LibraryIconResponseSchema },
 			detail: {
 				description:
 					"Upload a PNG, WebP, JPEG or SVG icon for the library, up to 256 KB, replacing its previous uploaded icon. The reply carries the stored `icon` value.",

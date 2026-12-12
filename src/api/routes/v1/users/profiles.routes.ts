@@ -2,6 +2,7 @@ import {
 	CopyProfilePreferencesSchema,
 	CreateProfileSchema,
 	PaginatedResponseSchema,
+	ProfileAvatarResponseSchema,
 	ProfileFiltersSchema,
 	ProfilePolicyListSchema,
 	ProfilePreferenceDefaultsSchema,
@@ -9,6 +10,7 @@ import {
 	ProfileSortingSchema,
 	ProfileWithPinSchema,
 	ProjectedResponseSchema,
+	SwitchProfileResponseSchema,
 	SwitchProfileSchema,
 	UpdateProfilePreferencesSchema,
 	UpdateProfileSchema,
@@ -126,7 +128,7 @@ export const profilesRoutes = new Elysia({
 			body: t.Object({ file: t.File({ type: "image/*", maxSize: PROFILE_AVATAR_UPLOAD_MAX_SIZE }) }),
 			response: {
 				...ROUTE_ERRORS.VALIDATED_NOT_FOUND,
-				200: t.Object({ avatarUrl: t.String() }),
+				200: ProfileAvatarResponseSchema,
 			},
 			detail: {
 				description: "Upload, optimize and set a custom avatar image for the profile.",
@@ -216,7 +218,7 @@ export const meSessionRoutes = new Elysia({ prefix: "/me/sessions", tags: ["Prof
 			body: "profile.switch.body",
 			response: {
 				...ROUTE_ERRORS.VALIDATED,
-				200: t.Object({ success: t.Boolean(), unlockToken: t.Optional(t.String()) }),
+				200: SwitchProfileResponseSchema,
 			},
 			detail: {
 				operationId: "switchMeProfile",

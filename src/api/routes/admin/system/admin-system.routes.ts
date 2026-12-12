@@ -9,9 +9,11 @@ import {
 	AdminResourcesResponseSchema,
 	AdminStatsSchema,
 	MaintenanceStatusSchema,
+	NotificationWebhookSchema,
 	OperationQueuedResponseSchema,
 	PaginatedResponseSchema,
 	ProjectedResponseSchema,
+	UpdateNotificationWebhookBodySchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
@@ -261,20 +263,16 @@ export const adminSystemRoutes = adminShell()
 	.get("/notification-webhook", () => getWebhookConfig(), {
 		response: {
 			...ROUTE_ERRORS.ADMIN,
-			200: t.Object({ url: t.String(), types: t.Array(t.String()), hasSecret: t.Boolean() }),
+			200: NotificationWebhookSchema,
 		},
 		detail: { description: "Read the core notification webhook routing; the signing secret is never returned." },
 	})
 	.patch("/notification-webhook", async ({ body, actor }) => await setWebhookConfig(body, actor), {
 		rateLimit: routeLimit("admin-notification-webhook-update", 10),
-		body: t.Object({
-			url: t.String({ maxLength: 2048 }),
-			types: t.Array(t.String({ maxLength: 100 }), { maxItems: 64 }),
-			secret: t.Optional(t.String({ maxLength: 4096 })),
-		}),
+		body: UpdateNotificationWebhookBodySchema,
 		response: {
 			...ROUTE_ERRORS.ADMIN,
-			200: t.Object({ url: t.String(), types: t.Array(t.String()), hasSecret: t.Boolean() }),
+			200: NotificationWebhookSchema,
 		},
 		detail: { description: "Configure the signed HTTPS webhook and which notification types it receives." },
 	});

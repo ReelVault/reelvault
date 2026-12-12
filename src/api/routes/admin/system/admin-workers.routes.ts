@@ -4,6 +4,7 @@ import {
 	ProjectedResponseSchema,
 	PurgeWorkerHistoryOptionsSchema,
 	PurgeWorkerHistoryResponseSchema,
+	ResumeWorkerOperationResponseSchema,
 	SuccessResponseSchema,
 	UpdateWorkerBodySchema,
 	UpdateWorkerResultSchema,
@@ -242,7 +243,7 @@ export const adminWorkersRoutes = adminShell()
 		{
 			params: OperationIdParams,
 			rateLimit: routeLimit("admin-workers-operations-resume", 20),
-			response: { ...ROUTE_ERRORS.ADMIN_CONFLICT, 200: t.Object({ success: t.Literal(true), resumed: t.Integer({ minimum: 0 }) }) },
+			response: { ...ROUTE_ERRORS.ADMIN_CONFLICT, 200: ResumeWorkerOperationResponseSchema },
 			detail: { description: "Re-enqueue the cancelled tasks of a stopped worker operation." },
 		},
 	)

@@ -3,6 +3,7 @@ import {
 	AdminCreateUserSchema,
 	AdminSetUserPasswordSchema,
 	AdminUpdateUserProfileSchema,
+	AdminUserFullSchema,
 	AdminUserProfileSchema,
 	AdminUserSchema,
 	AdminUserSessionsPageSchema,
@@ -81,7 +82,7 @@ export const adminUsersRoutes = adminShell()
 		params: UserIdParams,
 		response: {
 			...ROUTE_ERRORS.ADMIN_NOT_FOUND,
-			200: t.Object({ user: AdminUserSchema, profiles: t.Array(AdminUserProfileSchema) }),
+			200: AdminUserFullSchema,
 		},
 		detail: { description: "Retrieve user account and profiles in one call." },
 	})

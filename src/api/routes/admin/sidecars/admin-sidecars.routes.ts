@@ -1,4 +1,9 @@
-import { PaginatedResponseSchema, ProjectedResponseSchema } from "@reelvault/sdk/common";
+import {
+	DeletedOrphanSidecarsResponseSchema,
+	MovedOrphanSidecarsResponseSchema,
+	PaginatedResponseSchema,
+	ProjectedResponseSchema,
+} from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
@@ -113,7 +118,7 @@ export const adminSidecarsRoutes = adminShell()
 	.post("/sidecars/orphans/bulk-delete", async ({ body, actor }) => await orphanSidecarsService.deleteOrphans(body, actor), {
 		rateLimit: routeLimit("admin-sidecars-delete", 20),
 		body: DeleteOrphansBodySchema,
-		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: t.Object({ deletedCount: t.Integer({ minimum: 0 }) }) },
+		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: DeletedOrphanSidecarsResponseSchema },
 		detail: {
 			operationId: "bulkDeleteOrphanSidecars",
 			summary: "Delete orphan sidecars",
@@ -127,7 +132,7 @@ export const adminSidecarsRoutes = adminShell()
 		response: {
 			...ROUTE_ERRORS.VALIDATED_ADMIN,
 			409: "error.response",
-			200: t.Object({ movedCount: t.Integer({ minimum: 0 }), targetFolder: t.String() }),
+			200: MovedOrphanSidecarsResponseSchema,
 		},
 		detail: {
 			operationId: "bulkMoveOrphanSidecars",

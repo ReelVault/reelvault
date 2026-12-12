@@ -1,5 +1,6 @@
 import {
 	CastUrlResponseSchema,
+	ClosedCountResponseSchema,
 	HeartbeatBodySchema,
 	IdempotencyKeyHeadersSchema,
 	MediaChaptersResponseSchema,
@@ -321,7 +322,7 @@ export const mePlaybackSessionsRoutes = new Elysia({ prefix: "/me/playback-sessi
 		{
 			rateLimit: routeLimit("playback-sessions-stop-mine", 30),
 			body: t.Object({ all: t.Literal(true, { description: "Close every session of the calling profile." }) }),
-			response: { ...ROUTE_ERRORS.VALIDATED, 200: t.Object({ closed: t.Integer({ minimum: 0 }) }) },
+			response: { ...ROUTE_ERRORS.VALIDATED, 200: ClosedCountResponseSchema },
 			detail: {
 				operationId: "bulkDeleteMePlaybackSessions",
 				summary: "End all my playback sessions",

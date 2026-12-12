@@ -1,13 +1,13 @@
 import {
 	ContentRatingCatalogSchema,
 	CreateProfilePolicySchema,
+	DeleteProfilePolicyResponseSchema,
 	ProfilePolicyListSchema,
 	ProfilePolicyRuleDefinitionListSchema,
 	ProfilePolicySchema,
 	ProfilePolicyTemplateListSchema,
 	UpdateProfilePolicySchema,
 } from "@reelvault/sdk/common";
-import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
 import { ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
@@ -53,6 +53,6 @@ export const adminProfilePoliciesRoutes = adminShell()
 	.delete("/profile-policies/:id", async ({ params, actor }) => await profilePoliciesService.delete(params.id, actor), {
 		rateLimit: routeLimit("admin-profile-policies-write", 30),
 		params: IdParams,
-		response: { ...ROUTE_ERRORS.ADMIN, 200: t.Object({ success: t.Boolean(), releasedProfiles: t.Integer({ minimum: 0 }) }) },
+		response: { ...ROUTE_ERRORS.ADMIN, 200: DeleteProfilePolicyResponseSchema },
 		detail: { description: "Delete a policy. Its profiles become unrestricted; the response says how many." },
 	});

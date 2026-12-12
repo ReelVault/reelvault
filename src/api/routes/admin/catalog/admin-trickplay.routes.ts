@@ -1,6 +1,7 @@
 import {
 	DerivativesSummarySchema,
 	OperationQueuedResponseSchema,
+	PluginArtifactStatsSchema,
 	TrickplayDeleteResultSchema,
 	TrickplayOrphanDeleteRequestSchema,
 	TrickplayOrphanDeleteResultSchema,
@@ -41,9 +42,7 @@ export const adminTrickplayRoutes = adminShell()
 	.get("/trickplay/artifacts", async () => ({ artifacts: await mediaArtifactsService.countByOwnerAndKind() }), {
 		response: {
 			...ROUTE_ERRORS.ADMIN,
-			200: t.Object({
-				artifacts: t.Array(t.Object({ pluginId: t.String(), kind: t.String(), count: t.Integer({ minimum: 0 }) })),
-			}),
+			200: PluginArtifactStatsSchema,
 		},
 		detail: { description: "Artifact rows per owner (core or plugin) and kind, for the storage overview." },
 	})

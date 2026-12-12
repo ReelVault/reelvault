@@ -3,6 +3,7 @@ import {
 	AdminLogFileInfoSchema,
 	AdminLogsPageSchema,
 	AdminLogsQuerySchema,
+	LogCleanupResultSchema,
 	ProjectedResponseSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
@@ -107,13 +108,7 @@ export const adminLogsRoutes = adminShell()
 				dryRun: t.Optional(t.Boolean({ description: "Count the log files that would be removed without removing them." })),
 			}),
 			response: {
-				200: t.Object({
-					scannedCount: t.Integer(),
-					deletedCount: t.Integer(),
-					freedBytes: t.Number(),
-					retentionDays: t.Integer(),
-					dryRun: t.Boolean(),
-				}),
+				200: LogCleanupResultSchema,
 				...ROUTE_ERRORS.VALIDATED_ADMIN,
 			},
 			detail: {

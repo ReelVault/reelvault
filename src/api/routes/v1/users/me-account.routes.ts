@@ -2,8 +2,10 @@ import {
 	ActiveSessionsResponseSchema,
 	ChangePasswordRequestSchema,
 	ChangePasswordResponseSchema,
+	TwoFactorBackupCodesSchema,
 	TwoFactorConfirmRequestSchema,
 	TwoFactorDisableResponseSchema,
+	TwoFactorEnrollmentSchema,
 	TwoFactorSignInResponseSchema,
 	TwoFactorStatusSchema,
 } from "@reelvault/sdk/common";
@@ -111,7 +113,7 @@ export const meAccountRoutes = new Elysia({ prefix: "/me", tags: ["Account"] })
 	)
 	.post("/two-factor", async ({ request, body }) => await twoFactorService.enable(request.headers, body.password), {
 		body: t.Object({ password: t.String({ minLength: 1, description: "The account password." }) }),
-		response: { ...ROUTE_ERRORS.VALIDATED, 200: t.Object({ totpURI: t.String(), backupCodes: t.Array(t.String()) }) },
+		response: { ...ROUTE_ERRORS.VALIDATED, 200: TwoFactorEnrollmentSchema },
 		rateLimit: routeLimit("two-factor:enable", 10, TWO_FACTOR_MANAGEMENT_WINDOW_MS),
 		detail: {
 			operationId: "startMeTwoFactor",
@@ -146,7 +148,7 @@ export const meAccountRoutes = new Elysia({ prefix: "/me", tags: ["Account"] })
 		async ({ request, body }) => await twoFactorService.generateBackupCodes(request.headers, body.password),
 		{
 			body: t.Object({ password: t.String({ minLength: 1, description: "The account password." }) }),
-			response: { ...ROUTE_ERRORS.VALIDATED, 200: t.Object({ backupCodes: t.Array(t.String()) }) },
+			response: { ...ROUTE_ERRORS.VALIDATED, 200: TwoFactorBackupCodesSchema },
 			rateLimit: routeLimit("two-factor:backup-codes", 10, TWO_FACTOR_MANAGEMENT_WINDOW_MS),
 			detail: {
 				operationId: "regenerateMeBackupCodes",
