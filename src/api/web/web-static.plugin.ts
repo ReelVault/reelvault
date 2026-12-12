@@ -265,20 +265,16 @@ export interface WebStaticRoute {
 	HEAD: WebStaticRouteHandler;
 }
 
-/** The security headers the middleware stack would add, for responses that bypass it via Bun routes. */
-function securityHeadersFor(request: Request): Record<string, string> {
-	const headers: Record<string, string> = {
-		"X-Content-Type-Options": serverConfig.security.contentTypeOptions,
-		"X-Frame-Options": serverConfig.security.frameOptions,
-		"Referrer-Policy": serverConfig.security.referrerPolicy,
-		"Permissions-Policy": serverConfig.security.permissionsPolicy,
-		"Content-Security-Policy": resolveWebUiPolicy(),
-	};
+/** Writes the security headers the middleware stack would add, for responses that bypass it via Bun routes. */
+function writeSecurityHeaders(headers: Record<string, string>, request: Request): void {
+	headers["X-Content-Type-Options"] = serverConfig.security.contentTypeOptions;
+	headers["X-Frame-Options"] = serverConfig.security.frameOptions;
+	headers["Referrer-Policy"] = serverConfig.security.referrerPolicy;
+	headers["Permissions-Policy"] = serverConfig.security.permissionsPolicy;
+	headers["Content-Security-Policy"] = resolveWebUiPolicy();
 	if (isSecureRequest(request)) {
 		headers["Strict-Transport-Security"] = `max-age=${serverConfig.security.hstsMaxAgeSeconds}`;
 	}
-
-	return headers;
 }
 
 /** The representation to serve: a range addresses identity bytes, so sidecars are only negotiated without one. */
@@ -299,8 +295,8 @@ function notModifiedResponse(asset: StaticAsset, variant: StaticAssetVariant, re
 		"Cache-Control": asset.cacheControl,
 		ETag: variant.etag,
 		Vary: "Accept-Encoding",
-		...securityHeadersFor(request),
 	};
+	writeSecurityHeaders(headers, request);
 	if (variant.encoding) headers["Content-Encoding"] = variant.encoding;
 
 	return new Response(null, { status: 304, headers });
@@ -323,8 +319,8 @@ function createStaticAssetHandler(root: string, asset: StaticAsset): WebStaticRo
 			ETag: variant.etag,
 			"Accept-Ranges": "bytes",
 			Vary: "Origin, Accept-Encoding",
-			...securityHeadersFor(request),
 		};
+		writeSecurityHeaders(headers, request);
 
 		if (rangeHeader) {
 			const ranged = byteRangeResponse(bunFile(asset.identity.path), rangeHeader, headers);

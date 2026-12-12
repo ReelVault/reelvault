@@ -31,6 +31,28 @@ describe("acceptsStaticEncoding", () => {
 		expect(acceptsStaticEncoding("*;q=0", "br")).toBe(false);
 	});
 
+	test("refuses encodings the client does not offer", () => {
+		expect(acceptsStaticEncoding("deflate", "br")).toBe(false);
+		expect(acceptsStaticEncoding("deflate", "gzip")).toBe(false);
+		expect(acceptsStaticEncoding("identity", "br")).toBe(false);
+		expect(acceptsStaticEncoding("identity", "gzip")).toBe(false);
+		expect(acceptsStaticEncoding("zstd, deflate", "gzip")).toBe(false);
+	});
+
+	test("lets the last repeated token decide", () => {
+		expect(acceptsStaticEncoding("br;q=0, br", "br")).toBe(true);
+		expect(acceptsStaticEncoding("br, br;q=0", "br")).toBe(false);
+		expect(acceptsStaticEncoding("*;q=0, *", "gzip")).toBe(true);
+		expect(acceptsStaticEncoding("*, *;q=0", "gzip")).toBe(false);
+	});
+
+	test("reads the refused and accepted tokens at the ends of a long header", () => {
+		const header = `gzip;q=0, ${"deflate, ".repeat(40)}br`;
+
+		expect(acceptsStaticEncoding(header, "br")).toBe(true);
+		expect(acceptsStaticEncoding(header, "gzip")).toBe(false);
+	});
+
 	test("refuses a missing header", () => {
 		expect(acceptsStaticEncoding(null, "br")).toBe(false);
 		expect(acceptsStaticEncoding("", "gzip")).toBe(false);

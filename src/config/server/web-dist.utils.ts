@@ -21,6 +21,8 @@ interface WebVersionFile {
 
 let webVersionCache: { key: string; file: WebVersionFile | null } | undefined;
 let webDistRootCache: { key: string; root: string | null } | undefined;
+/** The resolved candidate for one APP_WEB_DIST value, so the per-request root check skips join/resolve until the value swaps. */
+let webDistCandidateCache: { configured: string | undefined; candidate: string } | undefined;
 
 /**
  * Version of the served web UI — written by the website build as
@@ -84,16 +86,25 @@ function parseVersionFile(payload: unknown): WebVersionFile {
 /**
  * Directory serving the bundled web UI, or null when the API-only mode stays.
  * Resolution order: APP_WEB_DIST (empty = unset), then `./web` next to the
- * working directory — the layout native release archives ship. The stat result
- * is cached per candidate path: tests swap APP_WEB_DIST freely (each value
- * resolves on its own), and a dist replaced in place keeps its path. An empty
- * to non-empty switch to the default `./web` needs a restart.
+ * working directory — the layout native release archives ship. The candidate
+ * string is cached per APP_WEB_DIST value (join/resolve run once per distinct
+ * value) and the stat result per candidate path: tests swap APP_WEB_DIST
+ * freely (each value resolves on its own), and a dist replaced in place keeps
+ * its path. An empty to non-empty switch to the default `./web` needs a restart.
  */
 export function resolveWebDistRoot(): string | null {
-	const configured = env.APP_WEB_DIST?.trim();
-	// Only a non-empty value counts — APP_WEB_DIST="" must not resolve to cwd.
-	const hasConfigured = configured !== undefined && configured.length > 0;
-	const candidate = resolve(hasConfigured ? configured : join(process.cwd(), DEFAULT_WEB_DIST_DIR_NAME));
+	const configuredRaw = env.APP_WEB_DIST;
+	let candidate: string;
+	const cachedCandidate = webDistCandidateCache;
+	if (cachedCandidate && cachedCandidate.configured === configuredRaw) {
+		candidate = cachedCandidate.candidate;
+	} else {
+		const configured = configuredRaw?.trim();
+		// Only a non-empty value counts — APP_WEB_DIST="" must not resolve to cwd.
+		const hasConfigured = configured !== undefined && configured.length > 0;
+		candidate = resolve(hasConfigured ? configured : join(process.cwd(), DEFAULT_WEB_DIST_DIR_NAME));
+		webDistCandidateCache = { configured: configuredRaw, candidate };
+	}
 	if (webDistRootCache?.key === candidate) return webDistRootCache.root;
 
 	try {
