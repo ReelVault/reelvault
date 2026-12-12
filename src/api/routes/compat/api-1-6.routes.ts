@@ -1,4 +1,5 @@
 import Elysia from "elysia";
+import { getSearchParams } from "@/utils/http/http.utils";
 import { type Dispatch, lazyRequestParts, reportUse, targetRequest, withDeprecation } from "./api-1-6.utils";
 import { ACCOUNT_REWRITES } from "./api-1-6-account.definitions";
 import { ADMIN_REWRITES } from "./api-1-6-admin.definitions";
@@ -40,7 +41,7 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 			async ({ request, params }) => {
 				reportUse(`${rewrite.method} /v1${rewrite.from}`);
 				const bytes = await request.arrayBuffer();
-				const source = lazyRequestParts(params, new URL(request.url).searchParams, request.headers.get("cookie") ?? "", bytes);
+				const source = lazyRequestParts(params, getSearchParams(request.url), request.headers.get("cookie") ?? "", bytes);
 				if ("run" in rewrite) return withDeprecation(await rewrite.run(request, source.parts, dispatch));
 				const target = rewrite.to(source.parts);
 				const answer = await dispatch(

@@ -280,10 +280,67 @@ export interface TargetRequestOptions {
 	callerBody?: unknown;
 }
 
+/** A `.` or `..` path segment, raw or `%2e`-encoded: the pathname setter collapses both. */
+const DOT_SEGMENT = /(?:^|\/)(?:\.|%2e){1,2}(?=\/|$)/i;
+
+/**
+ * Whether the URL pathname setter would rewrite this target path: a dot segment, a C0 control, space,
+ * DEL or non-ASCII character (all percent-encoded), or one of `" # < > ? \ ^ ` { }` (percent-encoded,
+ * backslash read as `/`). A path it would not rewrite splices byte-identically, because the caller's URL
+ * is already in serialized form and the query is serialized exactly as the setter received it before;
+ * anything else goes through real URL parsing below.
+ */
+function pathNeedsUrl(path: string): boolean {
+	if (DOT_SEGMENT.test(path)) return true;
+	for (let i = 0; i < path.length; i++) {
+		const code = path.charCodeAt(i);
+		if (code <= 0x20 || code >= 0x7f) return true;
+		switch (code) {
+			case 0x22:
+			case 0x23:
+			case 0x3c:
+			case 0x3e:
+			case 0x3f:
+			case 0x5c:
+			case 0x5e:
+			case 0x60:
+			case 0x7b:
+			case 0x7d:
+				return true;
+			default:
+				break;
+		}
+	}
+
+	return false;
+}
+
+/** The target URL: the caller's scheme and authority, the rewritten path and query, and its fragment as sent. */
+function targetUrl(sourceUrl: string, target: Target): string {
+	const query = target.query ? new URLSearchParams(target.query).toString() : "";
+	const authorityStart = sourceUrl.indexOf("://");
+	if (authorityStart === -1 || pathNeedsUrl(target.path)) {
+		const url = new URL(sourceUrl);
+		url.pathname = `/v1${target.path}`;
+		url.search = query;
+
+		return url.href;
+	}
+
+	const afterScheme = authorityStart + 3;
+	let end = sourceUrl.indexOf("/", afterScheme);
+	const queryStart = sourceUrl.indexOf("?", afterScheme);
+	if (queryStart !== -1 && (end === -1 || queryStart < end)) end = queryStart;
+	const hashStart = sourceUrl.indexOf("#", afterScheme);
+	if (hashStart !== -1 && (end === -1 || hashStart < end)) end = hashStart;
+	const origin = end === -1 ? sourceUrl : sourceUrl.slice(0, end);
+	const fragment = hashStart === -1 ? "" : sourceUrl.slice(hashStart);
+
+	return `${origin}/v1${target.path}${query === "" ? "" : `?${query}`}${fragment}`;
+}
+
 export function targetRequest(source: Request, target: Target, upload: ArrayBuffer, options: TargetRequestOptions = {}): Request {
-	const url = new URL(source.url);
-	url.pathname = `/v1${target.path}`;
-	url.search = new URLSearchParams(target.query).toString();
+	const url = targetUrl(source.url, target);
 	const headers = new Headers(source.headers);
 	headers.delete("content-length");
 	if (options.parseAnswer) headers.delete("accept-encoding");

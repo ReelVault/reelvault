@@ -115,6 +115,7 @@
 
 ### Performance
 
+- **Compat dispatch builds the target URL as a string instead of parsing it twice** — the authority is sliced from the already-serialized source URL with a fallback for paths that need real URL normalization, and search params come from the shared cache. Typical GET rewrite: **1,371 → 1,186 ns** (−13%), POST **1,289 → 984 ns** (−24%), search-params read **390 → 28 ns**; 31 golden request cases byte-identical.
 - **The library watcher resolves each event path once** — the canonical path is computed a single time and reused for both the own-write suppression check and the changed path, with a resolve fallback for non-canonical names. Per event: **836 → 305 ns** (−63%); 33 golden event cases identical.
 - **Existence checks answer a hit with exists() instead of a full stat** — a present file takes **10.76 → 1.63 µs** (−85%), a 100-probe workload **−83%**; misses and directories still fall back to the stat classification, so missing/unavailable/directory answers are unchanged, including degraded roots.
 - **The orphan-sidecar report derives each folder's document keys once** — a per-build memo replaces 4× recomputation per file. Ownership index: **~2.9–3.1× faster** (−65…−67%) at 100k files; the full report output is byte-identical.
