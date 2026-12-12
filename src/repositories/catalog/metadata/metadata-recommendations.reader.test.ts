@@ -110,7 +110,8 @@ describe("similar ids cache budget", () => {
 	});
 
 	test("sizes the byte budget from installed RAM", () => {
-		expect(budgetsFromMemory(similarIdsCacheBudgets, [2, 8, 32])).toEqual([
+		expect(budgetsFromMemory(similarIdsCacheBudgets, [1, 2, 8, 32])).toEqual([
+			{ maxWeight: 2 * MIB, maxSize: 256 },
 			{ maxWeight: 4 * MIB, maxSize: 512 },
 			{ maxWeight: 16 * MIB, maxSize: 1024 },
 			{ maxWeight: 32 * MIB, maxSize: 2048 },
