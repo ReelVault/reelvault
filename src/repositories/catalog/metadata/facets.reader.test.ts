@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import {
+	insertGenres,
 	insertLibraries,
 	insertMediaFiles,
 	insertMetadata,
@@ -113,6 +114,187 @@ test("each fused facet drops its own filter but honours the other filters", asyn
 		hasPoster: {
 			true: { value: "true", count: 1, exhaustive: true },
 			false: { value: "false", count: 1, exhaustive: true },
+		},
+	});
+});
+
+/**
+ * Five titles over two libraries plus an empty one: Alpha carries two genres and
+ * two files in Films, Epsilon has genres but no files, Delta a file but no genre.
+ */
+async function seedGenreLibraryCatalog(): Promise<void> {
+	const client = db.client();
+	await insertLibraries(client, [
+		{ id: "lib-a", name: "Films", type: "movies" },
+		{ id: "lib-b", name: "Shows", type: "movies" },
+		{ id: "lib-empty", name: "Empty", type: "movies" },
+	]);
+	await insertGenres(client, [
+		{ id: "g-action", stableKey: "g-action", name: "Action" },
+		{ id: "g-drama", stableKey: "g-drama", name: "Drama" },
+		{ id: "g-comedy", stableKey: "g-comedy", name: "Comedy" },
+		{ id: "g-unused", stableKey: "g-unused", name: "Unused" },
+	]);
+	await insertMetadata(client, [
+		{ id: "m-1", stableKey: "m-1", title: "Alpha", type: "movie", releaseDate: "2024-01-01", status: "Released", hasPoster: false },
+		{ id: "m-2", stableKey: "m-2", title: "Beta", type: "movie", releaseDate: "2024-01-01", status: "Released", hasPoster: false },
+		{ id: "m-3", stableKey: "m-3", title: "Gamma", type: "movie", releaseDate: "2024-01-01", status: "Released", hasPoster: false },
+		{ id: "m-4", stableKey: "m-4", title: "Delta", type: "movie", releaseDate: "2024-01-01", status: "Released", hasPoster: false },
+		{ id: "m-5", stableKey: "m-5", title: "Epsilon", type: "movie", releaseDate: "2024-01-01", status: "Released", hasPoster: false },
+	]);
+	await client.insert(schema.movies).values([
+		{ id: "movie-m-1", stableKey: "m-1", metadataId: "m-1" },
+		{ id: "movie-m-2", stableKey: "m-2", metadataId: "m-2" },
+		{ id: "movie-m-3", stableKey: "m-3", metadataId: "m-3" },
+		{ id: "movie-m-4", stableKey: "m-4", metadataId: "m-4" },
+	]);
+	await client.insert(schema.metadataGenres).values([
+		{ metadataId: "m-1", genreId: "g-action" },
+		{ metadataId: "m-1", genreId: "g-drama" },
+		{ metadataId: "m-2", genreId: "g-action" },
+		{ metadataId: "m-3", genreId: "g-drama" },
+		{ metadataId: "m-3", genreId: "g-comedy" },
+		{ metadataId: "m-5", genreId: "g-action" },
+		{ metadataId: "m-5", genreId: "g-comedy" },
+	]);
+	await insertMediaFiles(client, [
+		{
+			id: "f-1",
+			libraryId: "lib-a",
+			metadataId: "m-1",
+			movieId: "movie-m-1",
+			isDefault: true,
+			filePath: "/films/alpha-1.mkv",
+			fileName: "alpha-1.mkv",
+		},
+		{
+			id: "f-2",
+			libraryId: "lib-a",
+			metadataId: "m-1",
+			movieId: "movie-m-1",
+			isDefault: false,
+			filePath: "/films/alpha-2.mkv",
+			fileName: "alpha-2.mkv",
+		},
+		{
+			id: "f-3",
+			libraryId: "lib-b",
+			metadataId: "m-1",
+			movieId: "movie-m-1",
+			isDefault: false,
+			filePath: "/shows/alpha.mkv",
+			fileName: "alpha.mkv",
+		},
+		{
+			id: "f-4",
+			libraryId: "lib-a",
+			metadataId: "m-2",
+			movieId: "movie-m-2",
+			isDefault: true,
+			filePath: "/films/beta.mkv",
+			fileName: "beta.mkv",
+		},
+		{
+			id: "f-5",
+			libraryId: "lib-b",
+			metadataId: "m-3",
+			movieId: "movie-m-3",
+			isDefault: true,
+			filePath: "/shows/gamma.mkv",
+			fileName: "gamma.mkv",
+		},
+		{
+			id: "f-6",
+			libraryId: "lib-a",
+			metadataId: "m-4",
+			movieId: "movie-m-4",
+			isDefault: true,
+			filePath: "/films/delta.mkv",
+			fileName: "delta.mkv",
+		},
+	]);
+}
+
+test("genre and library facets count a multi-genre multi-file title once per bucket", async () => {
+	await seedGenreLibraryCatalog();
+
+	const facets = await readMetadataFacets({}, ["genre", "library"]);
+
+	expect(facets).toEqual({
+		genre: {
+			"g-action": { value: "g-action", label: "Action", count: 3, exhaustive: true },
+			"g-comedy": { value: "g-comedy", label: "Comedy", count: 2, exhaustive: true },
+			"g-drama": { value: "g-drama", label: "Drama", count: 2, exhaustive: true },
+		},
+		library: {
+			"lib-a": { value: "lib-a", label: "Films", count: 3, exhaustive: true },
+			"lib-b": { value: "lib-b", label: "Shows", count: 2, exhaustive: true },
+		},
+	});
+});
+
+test("the genre facet ignores its own genre filter while the library facet honours it", async () => {
+	await seedGenreLibraryCatalog();
+
+	const facets = await readMetadataFacets({ genreIds: "g-action" }, ["genre", "library"]);
+
+	expect(facets).toEqual({
+		genre: {
+			"g-action": { value: "g-action", label: "Action", count: 3, exhaustive: true },
+			"g-comedy": { value: "g-comedy", label: "Comedy", count: 2, exhaustive: true },
+			"g-drama": { value: "g-drama", label: "Drama", count: 2, exhaustive: true },
+		},
+		library: {
+			"lib-a": { value: "lib-a", label: "Films", count: 2, exhaustive: true },
+			"lib-b": { value: "lib-b", label: "Shows", count: 1, exhaustive: true },
+		},
+	});
+});
+
+test("the library facet ignores its own library filter while the genre facet honours it", async () => {
+	await seedGenreLibraryCatalog();
+
+	const facets = await readMetadataFacets({ libraryIds: "lib-a" }, ["genre", "library"]);
+
+	expect(facets).toEqual({
+		genre: {
+			"g-action": { value: "g-action", label: "Action", count: 2, exhaustive: true },
+			"g-drama": { value: "g-drama", label: "Drama", count: 1, exhaustive: true },
+		},
+		library: {
+			"lib-a": { value: "lib-a", label: "Films", count: 3, exhaustive: true },
+			"lib-b": { value: "lib-b", label: "Shows", count: 2, exhaustive: true },
+		},
+	});
+});
+
+test("combined genre and library filters narrow each facet to the other filter", async () => {
+	await seedGenreLibraryCatalog();
+
+	const facets = await readMetadataFacets({ genreIds: "g-action", libraryIds: "lib-a" }, ["genre", "library"]);
+
+	expect(facets).toEqual({
+		genre: {
+			"g-action": { value: "g-action", label: "Action", count: 2, exhaustive: true },
+			"g-drama": { value: "g-drama", label: "Drama", count: 1, exhaustive: true },
+		},
+		library: {
+			"lib-a": { value: "lib-a", label: "Films", count: 2, exhaustive: true },
+			"lib-b": { value: "lib-b", label: "Shows", count: 1, exhaustive: true },
+		},
+	});
+});
+
+test("an empty library leaves the genre facet empty", async () => {
+	await seedGenreLibraryCatalog();
+
+	const facets = await readMetadataFacets({ libraryIds: "lib-empty" }, ["genre", "library"]);
+
+	expect(facets).toEqual({
+		genre: {},
+		library: {
+			"lib-a": { value: "lib-a", label: "Films", count: 3, exhaustive: true },
+			"lib-b": { value: "lib-b", label: "Shows", count: 2, exhaustive: true },
 		},
 	});
 });

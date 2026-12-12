@@ -101,26 +101,28 @@ function whereForFacet(filters: MetadataRepositoryFilters, name: MetadataFacetNa
 	return combineFilters([publicWhere, ratingWhere]);
 }
 
-/** Distinct-title buckets reached through a junction from a named target table. */
+/** Title buckets reached through a junction from a named target table; `count` decides distinct titles vs junction rows. */
 async function relationFacet({
 	junction,
 	junctionTarget,
 	junctionMetadata,
 	target,
 	where,
+	count,
 }: {
 	junction: SQLiteTable;
 	junctionTarget: SQLiteColumn;
 	junctionMetadata: SQLiteColumn;
 	target: SQLiteTable & { id: SQLiteColumn; name: SQLiteColumn };
 	where: SQL | undefined;
+	count: SQL<number>;
 }): Promise<FacetResult> {
 	const rows = await databaseFactory
 		.getClient()
 		.select({
 			value: sql<string>`${target.id}`,
 			label: sql<string>`${target.name}`,
-			count: sql<number>`count(distinct ${schema.metadata.id})`.mapWith(Number),
+			count,
 		})
 		.from(target)
 		.innerJoin(junction, eq(junctionTarget, target.id))
@@ -138,6 +140,9 @@ async function genreFacet(where: SQL | undefined): Promise<FacetResult> {
 		junctionMetadata: schema.metadataGenres.metadataId,
 		target: schema.genres,
 		where,
+		// The junction PK is (metadata_id, genre_id) and both joins key on PKs, so a
+		// title appears at most once per genre: count(*) equals count(distinct …).
+		count: sql<number>`count(*)`.mapWith(Number),
 	});
 }
 
@@ -148,6 +153,8 @@ async function libraryFacet(where: SQL | undefined): Promise<FacetResult> {
 		junctionMetadata: schema.mediaFiles.metadataId,
 		target: schema.libraries,
 		where,
+		// A title can have many files in one library, so titles stay distinct here.
+		count: sql<number>`count(distinct ${schema.metadata.id})`.mapWith(Number),
 	});
 }
 
