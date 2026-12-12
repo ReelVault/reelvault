@@ -1,5 +1,5 @@
-import type { WatchlistFilters, WatchlistSorting } from "@reelvault/sdk/common";
-import { and, eq, exists, inArray, notExists, type SQL, sql } from "drizzle-orm";
+import type { WatchlistCounts, WatchlistFilters, WatchlistSorting } from "@reelvault/sdk/common";
+import { and, count, eq, exists, inArray, notExists, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -10,7 +10,7 @@ import {
 	filterM2M,
 	parseCommaSeparated,
 } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
-import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
+import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { definePagedFind } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
@@ -26,7 +26,8 @@ const watchlist = defineTableAccess("watchlist", {
 });
 
 /** `watched` is scoped to the viewer profile; the query-string value never carries a profile id. */
-export type WatchlistRepositoryFilters = Omit<WatchlistFilters, "watched"> & {
+export type WatchlistRepositoryFilters = Omit<WatchlistFilters, "watched" | "type"> & {
+	type?: WatchlistFilters["type"] | undefined;
 	watched?: { profileId: string; watched: NonNullable<WatchlistFilters["watched"]> } | undefined;
 	/** Server-derived rating ceiling; deliberately not a public filter key. */
 	contentRatingPolicy?: ContentRatingPolicyFilter | undefined;
@@ -179,6 +180,31 @@ const overrides = {
 			.from(watchlist.table)
 			.innerJoin(schema.profiles, eq(schema.profiles.id, watchlist.table.profileId))
 			.where(eq(watchlist.table.metadataId, metadataId));
+	},
+
+	/** Per-type totals for the same filtered set as `findPage`, except the `type` filter itself. */
+	async countByType(filters: WatchlistRepositoryFilters): Promise<WatchlistCounts> {
+		const where = buildWhereConditions({ ...filters, type: undefined }, watchlistQueryMap.filters);
+		const rows = await databaseFactory
+			.getClient()
+			.select({ type: schema.metadata.type, count: count() })
+			.from(watchlist.table)
+			.innerJoin(schema.metadata, eq(schema.metadata.id, watchlist.table.metadataId))
+			.where(where)
+			.groupBy(schema.metadata.type);
+		const counts: WatchlistCounts = { movie: 0, tv_show: 0 };
+		for (const row of rows) {
+			switch (row.type) {
+				case "movie":
+					counts.movie = row.count;
+					break;
+				case "tv_show":
+					counts.tv_show = row.count;
+					break;
+			}
+		}
+
+		return counts;
 	},
 
 	findPage: definePagedFind({

@@ -24,6 +24,7 @@ interface Page<T> {
 	limit: number;
 	totalPages: number;
 	nextCursor?: string;
+	counts?: { movie: number; tv_show: number };
 }
 
 const NOW = new Date("2024-01-01T00:00:00Z");
@@ -287,6 +288,28 @@ describe("GET /me/watchlist filters", () => {
 		expect(page.total).toBe(1);
 	});
 
+	test("counts every movie and show in the filtered list", async () => {
+		const page = await getPage<{ metadataId: string }>("/v1/me/watchlist", PROFILE_A);
+
+		expect(page.counts).toEqual({ movie: 2, tv_show: 1 });
+		expect(page.total).toBe(3);
+	});
+
+	test("a type filter still reports both type totals", async () => {
+		const page = await getPage<{ metadataId: string }>("/v1/me/watchlist?type=movie", PROFILE_A);
+
+		expect(watchedIds(page)).toEqual(["meta-alpha", "meta-beta"]);
+		expect(page.counts).toEqual({ movie: 2, tv_show: 1 });
+		expect(page.total).toBe(2);
+	});
+
+	test("the watched filter narrows the type totals with the page", async () => {
+		const page = await getPage<{ metadataId: string }>("/v1/me/watchlist?watched=true", PROFILE_A);
+
+		expect(watchedIds(page)).toEqual(["meta-alpha"]);
+		expect(page.counts).toEqual({ movie: 1, tv_show: 0 });
+	});
+
 	test("libraryIds restricts entries to titles with a file in that library", async () => {
 		const page = await getPage<{ metadataId: string }>("/v1/me/watchlist?libraryIds=lib-beta", PROFILE_A);
 
@@ -352,6 +375,7 @@ describe("GET /me/watchlist filters", () => {
 			["meta-alpha", "Alpha Voyage"],
 			["meta-show", "Gamma Series"],
 		]);
+		expect(page.counts).toEqual({ movie: 1, tv_show: 1 });
 		expect(page.total).toBe(2);
 	});
 

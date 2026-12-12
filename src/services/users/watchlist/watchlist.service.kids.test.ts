@@ -33,12 +33,14 @@ test("a restricted watchlist hides R-rated titles and recomputes its total", asy
 		const page = await watchlistService.getAll({}, profileId);
 
 		expect(page.data.map((item) => item.metadataId)).toEqual(["movie-g"]);
+		expect(page.counts).toEqual({ movie: 1, tv_show: 0 });
 		expect(page.total).toBe(1);
 	}
 
 	const adult = await watchlistService.getAll({}, "profile-adult");
 
 	expect(adult.data.map((item) => item.metadataId).toSorted()).toEqual(["movie-g", "movie-r"]);
+	expect(adult.counts).toEqual({ movie: 2, tv_show: 0 });
 	expect(adult.total).toBe(2);
 });
 
@@ -52,8 +54,10 @@ test("fields and a small limit cannot surface the excluded title", async () => {
 
 	expect(projected.data).toHaveLength(1);
 	expect(projected.data[0]).not.toHaveProperty("metadataId");
+	expect(projected.counts).toEqual({ movie: 1, tv_show: 0 });
 	expect(projected.total).toBe(1);
 	expect(hydrated.data).toHaveLength(1);
+	expect(hydrated.counts).toEqual({ movie: 1, tv_show: 0 });
 	expect(hydrated.data[0]).toMatchObject({ metadata: { id: "movie-g" } });
 	expect(adult.data.map((item) => item.metadataId)).toEqual(["movie-r"]);
 });

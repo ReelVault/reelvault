@@ -5,6 +5,7 @@ import type {
 	PaginationQuery,
 	SelectFields,
 	Watchlist,
+	WatchlistCounts,
 	WatchlistFilters,
 	WatchlistSorting,
 } from "@reelvault/sdk/common";
@@ -36,7 +37,9 @@ class WatchlistService {
 		query?: PaginationQuery & FieldsQuery<F> & WatchlistFilters & WatchlistSorting & { hydrate?: boolean },
 		profileId?: string,
 	): Promise<
-		PaginatedResponse<SelectFields<Watchlist, F>> | PaginatedResponse<Watchlist & { metadata: SelectFields<MetadataWithRelation, F> }>
+		(PaginatedResponse<SelectFields<Watchlist, F>> | PaginatedResponse<Watchlist & { metadata: SelectFields<MetadataWithRelation, F> }>) & {
+			counts: WatchlistCounts;
+		}
 	> {
 		return await runSafely(this, "getAll", async () => {
 			assertProfileId(profileId);
@@ -54,13 +57,18 @@ class WatchlistService {
 			// row query stays unprojected in that mode (it needs `metadataId` and
 			// the hydrated response schema requires the full row) — `fields`
 			// projects the card instead, in `hydrateOrProject`.
-			const page = await watchlistRepository.findPage({
-				...readQuery,
-				...(contentRatingPolicy ? { contentRatingPolicy } : {}),
-				...(hydrate || fields === undefined ? {} : { fields }),
-			});
+			const [page, counts] = await Promise.all([
+				watchlistRepository.findPage({
+					...readQuery,
+					...(contentRatingPolicy ? { contentRatingPolicy } : {}),
+					...(hydrate || fields === undefined ? {} : { fields }),
+				}),
+				watchlistRepository.countByType({ ...readQuery, ...(contentRatingPolicy ? { contentRatingPolicy } : {}) }),
+			]);
 
-			return await this.hydrateOrProject(page, hydrate, fields);
+			const result = await this.hydrateOrProject(page, hydrate, fields);
+
+			return { ...result, counts };
 		});
 	}
 

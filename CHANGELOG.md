@@ -2,6 +2,7 @@
 
 ### Features
 
+- **The watchlist reports its per-type totals** - `GET /me/watchlist` carries `counts` with the movie and show totals of the filtered list.
 - **Filter options can be read by group** - `GET /metadata/filter-options` accepts `groups` and returns only the requested blocks.
 - **Discover and similar feeds can return only some image kinds** - `imageTypes` keeps only the requested kinds in each poster's `images`, like the title list.
 - **Discover and similar lists carry the caller's state** — the discover lists and similar titles accept `include=state`, the popular list also accepts `fields`, and each row can carry the profile's watchlist flag, watch status and progress percent.

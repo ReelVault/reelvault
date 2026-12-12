@@ -278,7 +278,7 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		...cached({ maxAge: 10, private: true }),
 		detail: {
 			description:
-				"Retrieve watchlist items for the active profile. With hydrate=true every item embeds its metadata card (single-request hydration); in hydrate mode `fields` projects the embedded metadata card while the watchlist row stays complete.",
+				"Retrieve watchlist items for the active profile. With hydrate=true every item embeds its metadata card (single-request hydration); in hydrate mode `fields` projects the embedded metadata card while the watchlist row stays complete. Every page also carries `counts` — the movie and TV-show totals of the filtered list, unaffected by the `type` filter and pagination.",
 		},
 	})
 	.put(

@@ -3,20 +3,29 @@ import {
 	MetadataWithRelationSchema,
 	PaginatedResponseSchema,
 	ProjectedResponseSchema,
+	WatchlistCountsSchema,
 	WatchlistSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
 
 /** Projected list contract — shared by the route model registry and the union below. */
-export const watchlistPaginatedSchema = PaginatedResponseSchema(ProjectedResponseSchema(WatchlistSchema));
+export const watchlistPaginatedSchema = t.Object({
+	...PaginatedResponseSchema(ProjectedResponseSchema(WatchlistSchema)).properties,
+	counts: t.Optional(WatchlistCountsSchema),
+});
 
 /** Hydrated list contract — the `?hydrate=true` payload shape. */
-export const hydratedWatchlistPaginatedSchema = PaginatedResponseSchema(HydratedWatchlistItemSchema);
+export const hydratedWatchlistPaginatedSchema = t.Object({
+	...PaginatedResponseSchema(HydratedWatchlistItemSchema).properties,
+	counts: t.Optional(WatchlistCountsSchema),
+});
 
 /** Hydrated list with a projected card — `?hydrate=true&fields=…` keeps only the requested card fields. */
-export const projectedHydratedWatchlistPaginatedSchema = PaginatedResponseSchema(
-	t.Composite([WatchlistSchema, t.Object({ metadata: ProjectedResponseSchema(MetadataWithRelationSchema) })]),
-);
+export const projectedHydratedWatchlistPaginatedSchema = t.Object({
+	...PaginatedResponseSchema(t.Composite([WatchlistSchema, t.Object({ metadata: ProjectedResponseSchema(MetadataWithRelationSchema) })]))
+		.properties,
+	counts: t.Optional(WatchlistCountsSchema),
+});
 
 /**
  * Response union for `GET /me/watchlist`.
