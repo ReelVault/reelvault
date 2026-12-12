@@ -333,3 +333,7 @@ Release conditions: a rate-limit review of the new routes (loading a screen from
 - `GET /discover` is the one sectioned feed. It takes `sections` and a per-section `limit`, is cached per profile for 60 s, and has no per-section resource that matches its ranking. Splitting it needs a home-screen rework in the website and the app, so it is deferred rather than silently kept.
 - `GET /metadata/:id/history` and `POST /metadata/:id/history` stay as the viewings of one title: the rows merge history and play events and carry `playCount`, which `/me/watched-history` rows do not.
 - Command-style PUT, PATCH and POST routes answer `204`. Three routes keep `{ success }` on purpose: `POST /metadata/:id/history` (creates a viewing), `POST /me/notifications/bulk-update` and `POST /auth/quick-connect/authorize`.
+
+## Limits review
+
+Every one of the 222 mutating routes (`POST`, `PUT`, `PATCH`, `DELETE`) under `src/api/routes` declares its own `rateLimit`, checked by scanning the route files for a missing one. The list of titles reads at most 500 rows a page, so a batch of `metadataIds` with `include=state` is bounded by that page limit. The frozen core fields of the main resources are pinned in `sdk/common/core-fields.contract.test.ts`.
