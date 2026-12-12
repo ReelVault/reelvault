@@ -112,12 +112,17 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 	)
 	.put(
 		"/:playlistId/items/order",
-		async ({ params, body, profile }) => await playlistItemsService.reorder(requireProfileId(profile), params.playlistId, body),
+		async ({ params, body, profile, set }) => {
+			await playlistItemsService.reorder(requireProfileId(profile), params.playlistId, body);
+			set.status = 204;
+
+			return null;
+		},
 		{
 			rateLimit: routeLimit("playlist-items-reorder", 60),
 			params: idParams("playlistId"),
 			body: ReorderPlaylistItemsRequestSchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "success.response" },
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 204: t.Null() },
 			detail: {
 				description: "Save the new order of a playlist's items. Name every visible item once; hidden items keep their positions.",
 			},

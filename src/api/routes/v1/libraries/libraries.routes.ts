@@ -94,16 +94,25 @@ export const librariesRoutes = new Elysia({
 			},
 		},
 	)
-	.put("/order", async ({ body }) => await librariesService.reorder(body.libraryIds), {
-		rateLimit: routeLimit("library-order-update", 30),
-		adminOnly: true,
-		body: "libraries.order.body",
-		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 200: "success.response" },
-		detail: {
-			description:
-				"Set the order every client lists the libraries in. Name each library exactly once, in the new order: each library's position becomes its sort order. A list that repeats, omits or invents a library is refused.",
+	.put(
+		"/order",
+		async ({ body, set }) => {
+			await librariesService.reorder(body.libraryIds);
+			set.status = 204;
+
+			return null;
 		},
-	})
+		{
+			rateLimit: routeLimit("library-order-update", 30),
+			adminOnly: true,
+			body: "libraries.order.body",
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN, 204: t.Null() },
+			detail: {
+				description:
+					"Set the order every client lists the libraries in. Name each library exactly once, in the new order: each library's position becomes its sort order. A list that repeats, omits or invents a library is refused.",
+			},
+		},
+	)
 	.get(
 		"/:libraryId",
 		async ({ params, query, user, profile }) =>

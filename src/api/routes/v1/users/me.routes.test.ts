@@ -146,8 +146,7 @@ test("pin and unpin change only the active profile's continue watching response"
 	};
 
 	const pinned = await app.handle(new Request("http://localhost/me/continue-watching/meta-pinned/pin", { method: "PUT", headers }));
-	expect(pinned.status).toBe(200);
-	expect(await pinned.json()).toEqual({ success: true });
+	expect(pinned.status).toBe(204);
 	expect(await read("profile-1")).toMatchObject({ metadata: { id: "meta-pinned" }, pinned: true });
 	expect(await read("profile-2")).toMatchObject({ metadata: { id: "meta-pinned" }, pinned: false });
 

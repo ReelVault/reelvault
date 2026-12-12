@@ -70,12 +70,17 @@ export const notificationsRoutes = new Elysia({ prefix: "/me/notifications", tag
 	)
 	.patch(
 		"/:id",
-		async ({ params, body, user, profile }) => await notificationsService.markRead(params.id, user?.id, profile?.id, body?.read ?? true),
+		async ({ params, body, user, profile, set }) => {
+			await notificationsService.markRead(params.id, user?.id, profile?.id, body?.read ?? true);
+			set.status = 204;
+
+			return null;
+		},
 		{
 			rateLimit: routeLimit("notification-update", 120),
 			params: IdParams,
 			body: t.Optional(t.Object({ read: t.Optional(t.Boolean()) })),
-			response: { ...ROUTE_ERRORS.AUTH, 403: "error.response", 200: "success.response" },
+			response: { ...ROUTE_ERRORS.AUTH, 403: "error.response", 204: t.Null() },
 			detail: { description: "Set a notification's read state (defaults to read)." },
 		},
 	)

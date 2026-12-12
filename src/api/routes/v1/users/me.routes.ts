@@ -119,11 +119,16 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	)
 	.put(
 		"/continue-watching/:metadataId/pin",
-		async ({ params, profile }) => await playbackProgressService.setContinueWatchingPin(params.metadataId, true, requireProfileId(profile)),
+		async ({ params, profile, set }) => {
+			await playbackProgressService.setContinueWatchingPin(params.metadataId, true, requireProfileId(profile));
+			set.status = 204;
+
+			return null;
+		},
 		{
 			rateLimit: routeLimit("continue-watching-pin", 60),
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
+			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
 			detail: { description: "Pin a title to the top of Continue Watching for the active profile." },
 		},
 	)
@@ -174,16 +179,19 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	)
 	.put(
 		"/playback-progress/:mediaFileId",
-		async ({ params, body, user, profile }) => {
+		async ({ params, body, user, profile, set }) => {
+			// awaits: sequential — the access check must pass before progress is saved
 			await assertRouteMediaAccess({ user, profile }, params.mediaFileId);
+			await playbackProgressService.updatePlaybackProgress(params.mediaFileId, body, requireProfileId(profile));
+			set.status = 204;
 
-			return await playbackProgressService.updatePlaybackProgress(params.mediaFileId, body, requireProfileId(profile));
+			return null;
 		},
 		{
 			rateLimit: routeLimit("playback-progress-save", 120),
 			params: MediaFileIdParams,
 			body: UpdatePlaybackProgressSchema,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: { description: "Update playback progress position for a media file." },
 		},
 	)
@@ -271,16 +279,25 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 				"Retrieve watchlist items for the active profile. With hydrate=true every item embeds its full metadata card (single-request hydration); `fields` is ignored in that mode.",
 		},
 	})
-	.put("/watchlist/:metadataId", async ({ params, profile }) => await watchlistService.add(params.metadataId, requireProfileId(profile)), {
-		rateLimit: routeLimit("watchlist-add", 120),
-		params: MetadataIdParams,
-		response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
-		detail: {
-			operationId: "addToWatchlist",
-			summary: "Put a title on the watchlist",
-			description: "Idempotent: putting a title that is already on the watchlist changes nothing. Requires an active profile.",
+	.put(
+		"/watchlist/:metadataId",
+		async ({ params, profile, set }) => {
+			await watchlistService.add(params.metadataId, requireProfileId(profile));
+			set.status = 204;
+
+			return null;
 		},
-	})
+		{
+			rateLimit: routeLimit("watchlist-add", 120),
+			params: MetadataIdParams,
+			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
+			detail: {
+				operationId: "addToWatchlist",
+				summary: "Put a title on the watchlist",
+				description: "Idempotent: putting a title that is already on the watchlist changes nothing. Requires an active profile.",
+			},
+		},
+	)
 	.delete("/watchlist", async ({ profile }) => await watchlistService.clear(requireProfileId(profile)), {
 		rateLimit: routeLimit("watchlist-clear", 10),
 		response: { ...ROUTE_ERRORS.AUTH, 200: "me.watchlist.clear.response" },
@@ -380,12 +397,21 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 				"Retrieve filtered watched history for the active profile. Supports title search, title/library/type filters, completion and watched-at ranges, field projection and keyset pagination.",
 		},
 	})
-	.post("/watched-history", async ({ body, profile }) => await watchedHistoryService.sync(body, requireProfileId(profile)), {
-		rateLimit: routeLimit("watched-history-sync", 30),
-		body: "me.watchedHistory.sync.body",
-		response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
-		detail: { description: "Log a watched history entry for the active profile." },
-	})
+	.post(
+		"/watched-history",
+		async ({ body, profile, set }) => {
+			await watchedHistoryService.sync(body, requireProfileId(profile));
+			set.status = 204;
+
+			return null;
+		},
+		{
+			rateLimit: routeLimit("watched-history-sync", 30),
+			body: "me.watchedHistory.sync.body",
+			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
+			detail: { description: "Log a watched history entry for the active profile." },
+		},
+	)
 	.get("/insights", async ({ query, profile }) => await watchedHistoryService.getInsights(query.range, requireProfileId(profile)), {
 		query: t.Object({ range: InsightsRangeSchema }),
 		response: { ...ROUTE_ERRORS.AUTH, 200: ProfileInsightsSchema },

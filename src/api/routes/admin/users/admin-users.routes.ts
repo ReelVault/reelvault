@@ -232,13 +232,22 @@ export const adminUsersRoutes = adminShell()
 		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "admin.user" },
 		detail: { description: "Change a user's role, account block status or session policy." },
 	})
-	.put("/users/:userId/password", async ({ params, body, actor }) => await adminUsersService.setPassword(params.userId, body, actor), {
-		rateLimit: routeLimit("admin-users-set-password", 10),
-		params: UserIdParams,
-		body: "admin.setUserPassword",
-		response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: "success.response" },
-		detail: { description: "Set a user account's password as an administrator." },
-	})
+	.put(
+		"/users/:userId/password",
+		async ({ params, body, actor, set }) => {
+			await adminUsersService.setPassword(params.userId, body, actor);
+			set.status = 204;
+
+			return null;
+		},
+		{
+			rateLimit: routeLimit("admin-users-set-password", 10),
+			params: UserIdParams,
+			body: "admin.setUserPassword",
+			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 204: t.Null() },
+			detail: { description: "Set a user account's password as an administrator." },
+		},
+	)
 	.delete("/users/:userId", async ({ params, actor }) => await adminUsersService.delete(params.userId, actor), {
 		rateLimit: routeLimit("admin-users-delete", 10),
 		params: UserIdParams,

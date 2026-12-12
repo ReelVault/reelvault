@@ -82,14 +82,14 @@ test("PUT /libraries/order stores each library's index as its sort order", async
 
 	const response = await putOrder([seriale, filmy, bajki]);
 
-	expect(response.status).toBe(200);
+	expect(response.status).toBe(204);
 	expect(await storedSortOrders()).toEqual({ Seriale: 0, Filmy: 1, Bajki: 2 });
 });
 
 test("GET /libraries follows the order saved by PUT /libraries/order", async () => {
 	stubs.push(stubSignedInSession("admin-1", "admin"));
 	const { filmy, bajki, seriale } = await insertFilmyBajkiSeriale();
-	expect((await putOrder([seriale, bajki, filmy])).status).toBe(200);
+	expect((await putOrder([seriale, bajki, filmy])).status).toBe(204);
 
 	const response = await getLibraryNames();
 
@@ -138,7 +138,7 @@ test("a library created after a reorder is listed last", async () => {
 		stubMethod(libraryWatcherService, "syncWatchers", () => Promise.resolve()),
 	);
 	const { filmy, bajki, seriale } = await insertFilmyBajkiSeriale();
-	expect((await putOrder([seriale, bajki, filmy])).status).toBe(200);
+	expect((await putOrder([seriale, bajki, filmy])).status).toBe(204);
 
 	const created = await app.handle(
 		new Request("http://localhost/libraries", {

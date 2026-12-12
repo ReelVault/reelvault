@@ -46,9 +46,14 @@ export const meAccountRoutes = new Elysia({ prefix: "/me", tags: ["Account"] })
 	)
 	.post(
 		"/sessions/revoke-others",
-		async ({ request, session, user }) => await sessionsService.revokeOthers(request.headers, session?.id, user?.id),
+		async ({ request, session, user, set }) => {
+			await sessionsService.revokeOthers(request.headers, session?.id, user?.id);
+			set.status = 204;
+
+			return null;
+		},
 		{
-			response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
+			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
 			rateLimit: routeLimit("me-sessions-revoke-others", 30),
 			detail: {
 				operationId: "revokeOtherMeSessions",
