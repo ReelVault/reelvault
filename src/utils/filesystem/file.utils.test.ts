@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, open, readdir, rm, stat, symlink } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { write } from "bun";
+import { PromiseTimeoutError } from "@/utils/async/promise.utils";
 import { bulkDownloadFetchSession, closeBulkDownloadFetchSession } from "@/utils/http/url-guard.utils";
 import { registerStorageHealthPort, type StorageHealthPort } from "@/utils/storage/storage-health.ports";
 import { stubFetch } from "../../../tests/helpers/fetch-stub.helper";
@@ -340,6 +341,55 @@ describe("checkFileExistence", () => {
 		// A name past the filesystem limit fails with ENAMETOOLONG, which says nothing about whether the file exists.
 		expect(await checkFileExistence(join(directory, "x".repeat(300)))).toBe("unavailable");
 	});
+
+	test("reports exists for a present directory", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+
+		expect(await checkFileExistence(directory)).toBe("exists");
+		expect(await fileExists(directory)).toBe(true);
+	});
+
+	test("reports missing for a dangling symlink whose target is absent", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const linkPath = join(directory, "linked.txt");
+		await symlink(join(directory, "absent.txt"), linkPath);
+
+		expect(await checkFileExistence(linkPath)).toBe("missing");
+		expect(await fileExists(linkPath)).toBe(false);
+	});
+
+	test("reports unavailable, never missing, when a parent directory denies access", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const sealed = join(directory, "sealed");
+		await mkdir(sealed);
+		const present = join(sealed, "present.txt");
+		await write(present, "x");
+		await chmod(sealed, 0o000);
+
+		try {
+			expect(await checkFileExistence(present)).toBe("unavailable");
+			expect(await fileExists(present)).toBe(false);
+		} finally {
+			await chmod(sealed, 0o755);
+		}
+	});
+
+	test("reports unavailable when the existence probe times out on a hung mount", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const present = join(directory, "present.txt");
+		await write(present, "x");
+		const filePrototype: ReturnType<typeof Bun.file> = Object.getPrototypeOf(Bun.file(present));
+		const existsSpy = spyOn(filePrototype, "exists");
+		activeSpies.push(existsSpy);
+		existsSpy.mockImplementation(() => Promise.reject(new PromiseTimeoutError("exists timed out")));
+
+		expect(await checkFileExistence(present)).toBe("unavailable");
+		expect(await fileExists(present)).toBe(false);
+	});
 });
 
 describe("boundedFileExists", () => {
@@ -413,6 +463,42 @@ describe("bounded stats on a degraded root", () => {
 		registerStorageHealthPort(degradedPort(root));
 
 		expect(await checkFileExistence(join(root, "movie.mkv"))).toBe("unavailable");
+	});
+
+	test("reports exists and missing for files under a root that recovers", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const present = join(directory, "movie.mkv");
+		await write(present, "x");
+		let degraded = true;
+		registerStorageHealthPort({
+			getRootForPath: () => directory,
+			isRootDegraded: () => degraded,
+			recordFailure: () => undefined,
+			recordSuccess: () => {
+				degraded = false;
+			},
+		});
+
+		expect(await checkFileExistence(present)).toBe("exists");
+		expect(await checkFileExistence(join(directory, "missing.mkv"))).toBe("missing");
+	});
+
+	test("reports unavailable when the degraded root itself is absent", async () => {
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const missingRoot = join(directory, "no-such-root");
+		let degraded = true;
+		registerStorageHealthPort({
+			getRootForPath: () => missingRoot,
+			isRootDegraded: () => degraded,
+			recordFailure: () => undefined,
+			recordSuccess: () => {
+				degraded = false;
+			},
+		});
+
+		expect(await checkFileExistence(join(missingRoot, "movie.mkv"))).toBe("unavailable");
 	});
 
 	test("raises storage.unavailable from fileExists instead of answering false", async () => {

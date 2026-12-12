@@ -229,6 +229,24 @@ export async function fileExists(path: string): Promise<boolean> {
 }
 
 export async function checkFileExistence(path: string): Promise<"exists" | "missing" | "unavailable"> {
+	// Fast path: a bounded exists() answers for regular files without building
+	// a Stats object. A false answer (missing, a directory, ...) falls through
+	// to the stat below, which classifies it exactly as before. A degraded
+	// root also goes straight to the stat: its recovery probe stats the root
+	// directory, which exists() cannot answer for (false whether the
+	// directory is there or not).
+	if (getStorageHealthPort()?.isRootDegraded(path) !== true) {
+		try {
+			if (await withStorageHealth(path, (target) => bunFile(target).exists(), { label: `exists ${path}` })) return "exists";
+		} catch (error) {
+			// A hung probe reads as unavailable storage, never missing, and must
+			// not spend a second deadline in the stat below.
+			if (error instanceof PromiseTimeoutError) return "unavailable";
+			if (error instanceof DomainError && error.code === "storage.unavailable") return "unavailable";
+			// Any other probe failure falls through to the stat classification.
+		}
+	}
+
 	try {
 		await statWithTimeout(path);
 

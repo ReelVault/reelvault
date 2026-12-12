@@ -115,6 +115,7 @@
 
 ### Performance
 
+- **Existence checks answer a hit with exists() instead of a full stat** — a present file takes **10.76 → 1.63 µs** (−85%), a 100-probe workload **−83%**; misses and directories still fall back to the stat classification, so missing/unavailable/directory answers are unchanged, including degraded roots.
 - **The orphan-sidecar report derives each folder's document keys once** — a per-build memo replaces 4× recomputation per file. Ownership index: **~2.9–3.1× faster** (−65…−67%) at 100k files; the full report output is byte-identical.
 - **Storage-health finds the mount root without scanning every mount** — mounts are prepared once per refresh, sorted longest-first with precomputed prefixes, and the root is resolved once per operation. Distinct path: **1,070 → 160 ns** (~7×), through the service **1,171 → 288 ns** (~4×), 20k paths **24.5 → 5.6 ms**; 600 mount/path cases identical.
 - **The compat layer stops decoding bodies nobody reads** — request bodies are parsed lazily, one shared decoder is reused and an unchanged body is forwarded as its original bytes. Raw upload dispatch: **3,083 → 54 µs** at 1 MB and **26,016 → 648 µs** at 8 MB; a 12.6 KB JSON bulk request is **−21%** end to end.
