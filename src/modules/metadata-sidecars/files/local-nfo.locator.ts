@@ -29,30 +29,53 @@ export interface LocalNfoLookupOptions {
 	readonly caseInsensitive?: boolean | undefined;
 }
 
-interface DirectoryNames {
+export interface DirectoryNames {
 	readonly exact: Set<string>;
-	/** Folded name to the directory entry as it is spelled on disk. */
-	readonly folded: Map<string, string>;
+	/**
+	 * Folded name to the directory entry as it is spelled on disk. Built on
+	 * the first case-insensitive lookup; undefined while every lookup on this
+	 * directory was exact, so the common path pays neither the duplicated
+	 * lowercase strings nor the map.
+	 */
+	folded: Map<string, string> | undefined;
+}
+
+/** Heap allowance per Set/Map entry beyond its name characters (slot + string header). */
+const DIRECTORY_NAME_ENTRY_BYTES = 64;
+
+/** The exact-name listing of a directory; the folded map is built lazily (see {@link DirectoryNames}). */
+export function buildDirectoryNames(names: readonly string[]): DirectoryNames {
+	return { exact: new Set(names), folded: undefined };
+}
+
+/**
+ * Heap weight of one cached directory listing: each retained name at 2 bytes
+ * per code unit (the UTF-16 width a non-ASCII name takes) plus its Set/Map
+ * slot. Folded keys are new lowercase strings, so they are weighed when the
+ * folded map exists; the exact spellings they point at are already counted.
+ */
+export function weighDirectoryNames(names: DirectoryNames): number {
+	let bytes = 0;
+	for (const name of names.exact) bytes += name.length * 2 + DIRECTORY_NAME_ENTRY_BYTES;
+	if (names.folded) {
+		for (const folded of names.folded.keys()) bytes += folded.length * 2 + DIRECTORY_NAME_ENTRY_BYTES;
+	}
+
+	return bytes;
 }
 
 const DEFAULT_SERIES_LOOKUP_DEPTH = 3;
 const MAX_SERIES_LOOKUP_DEPTH = 10;
 const DIRECTORY_CACHE_TTL_MS = 60_000;
 const DIRECTORY_CACHE_MAX_ENTRIES = 512;
-/** ~4 MiB of UTF-16 name data on top of the 512-directory entry cap. */
+/** ~4 MiB of weighed listing heap on top of the 512-directory entry cap. */
 const DIRECTORY_CACHE_MAX_WEIGHT_BYTES = 4 * 1024 * 1024;
 /** One readdir per directory replaces the 13 per-candidate stats a video used to cost. */
 const directoryEntries = new MemoryCache<DirectoryNames>({
 	ttlMs: DIRECTORY_CACHE_TTL_MS,
 	maxSize: DIRECTORY_CACHE_MAX_ENTRIES,
 	maxWeight: DIRECTORY_CACHE_MAX_WEIGHT_BYTES,
-	weigh: (names) => {
-		let bytes = 0;
-		for (const name of names.exact) bytes += name.length * 2;
-		for (const actual of names.folded.values()) bytes += actual.length * 2;
-
-		return bytes;
-	},
+	weigh: weighDirectoryNames,
 	name: "local-nfo-directories",
 });
 
@@ -77,13 +100,26 @@ async function listDirectoryNames(directory: string): Promise<DirectoryNames | u
 	} catch {
 		return undefined;
 	}
-	const listing: DirectoryNames = {
-		exact: new Set(names),
-		folded: new Map(names.map((name) => [name.toLowerCase(), name])),
-	};
+	const listing = buildDirectoryNames(names);
 	directoryEntries.set(directory, listing);
 
 	return listing;
+}
+
+/**
+ * The folded name map of a directory, built and cached on first use. Building
+ * retains a second string per entry, so the listing is re-set to refresh its
+ * cache weight now that the map exists.
+ */
+function foldedNames(directory: string, names: DirectoryNames): Map<string, string> {
+	if (names.folded) return names.folded;
+
+	const folded = new Map<string, string>();
+	for (const name of names.exact) folded.set(name.toLowerCase(), name);
+	names.folded = folded;
+	directoryEntries.set(directory, names);
+
+	return folded;
 }
 
 /**
@@ -97,8 +133,9 @@ async function resolveDirectoryEntry(candidate: string, caseInsensitive: boolean
 	const name = basename(candidate);
 	if (names === undefined) return (await fileExists(candidate)) ? candidate : undefined;
 	if (names.exact.has(name)) return candidate;
+	if (!caseInsensitive) return undefined;
 
-	const actual = caseInsensitive ? names.folded.get(name.toLowerCase()) : undefined;
+	const actual = foldedNames(directory, names).get(name.toLowerCase());
 
 	return actual === undefined ? undefined : join(directory, actual);
 }
