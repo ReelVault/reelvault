@@ -60,6 +60,32 @@ export class WorkerRegistryService {
 	): WorkerDefinition<TData, TResult> & Required<Pick<WorkerDefinition<TData, TResult>, "concurrency" | "timeoutMs">> {
 		return {
 			...definition,
+			// Delegated, not spread: definitions built by `createWorkerDefinition` expose these as getters over live
+			// settings, so a spread would freeze the values seen at registration (a renamed worker keeps its old name).
+			get name() {
+				return definition.name;
+			},
+			get description() {
+				return definition.description;
+			},
+			get category() {
+				return definition.category;
+			},
+			get defaultPriority() {
+				return definition.defaultPriority;
+			},
+			get removeOnComplete() {
+				return definition.removeOnComplete;
+			},
+			get removeOnFail() {
+				return definition.removeOnFail;
+			},
+			get defaultTriggers() {
+				return definition.defaultTriggers;
+			},
+			get schedule() {
+				return definition.schedule;
+			},
 			get concurrency() {
 				// Server rescue overrides even explicitly configured concurrency (fixed
 				// definitions like library-scan hardcode concurrency > 0); playback

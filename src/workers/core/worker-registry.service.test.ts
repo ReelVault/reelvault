@@ -92,6 +92,28 @@ describe("WorkerRegistryService", () => {
 		expect(registry.get("w-registry-test")?.concurrency).toBe(0);
 	});
 
+	test("a definition whose name and description change after registration shows the live values", () => {
+		let name = "Original name";
+		let description = "Original description";
+		const registry = new WorkerRegistryService();
+		registry.register({
+			id: "w-live-test",
+			handler: async () => undefined,
+			get name() {
+				return name;
+			},
+			get description() {
+				return description;
+			},
+		});
+
+		name = "Renamed worker";
+		description = "Renamed description";
+
+		expect(registry.get("w-live-test")?.name).toBe("Renamed worker");
+		expect(registry.get("w-live-test")?.description).toBe("Renamed description");
+	});
+
 	test("clamps attempts to a minimum of one", () => {
 		const registry = new WorkerRegistryService();
 		registry.register(def({ attempts: 0 }));
