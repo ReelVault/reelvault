@@ -13,6 +13,35 @@ export interface TrendingScore {
 }
 
 /**
+ * Highest `limit` items by descending score, ties keeping the earliest item
+ * first — the same order a stable descending sort then slice produces,
+ * without ordering the items past the cut.
+ */
+function takeTopByScore<T>(items: readonly T[], limit: number, scoreOf: (item: T) => number): T[] {
+	if (!(limit > 0)) return [];
+
+	const cap = Math.floor(limit);
+	const best: T[] = [];
+	for (const item of items) {
+		const score = scoreOf(item);
+		let insertAt = best.length;
+		while (insertAt > 0) {
+			const previous = best[insertAt - 1];
+			if (previous === undefined || scoreOf(previous) >= score) break;
+
+			insertAt--;
+		}
+
+		if (best.length >= cap && insertAt === best.length) continue;
+
+		best.splice(insertAt, 0, item);
+		if (best.length > cap) best.pop();
+	}
+
+	return best;
+}
+
+/**
  * Trending = items with high server-wide play activity in the last
  * `TRENDING_DAYS` days, scored as playCount (normalised) × 0.6 + popularity
  * (normalised) × 0.4. Falls back to popularity-sorted recentlyAdded when the
@@ -32,10 +61,7 @@ export function scoreTrending(
 	const validActivity = activityRows.filter((row): row is { metadataId: string; playCount: number } => Boolean(row.metadataId));
 
 	if (validActivity.length === 0) {
-		return recentlyAdded
-			.toSorted((a, b) => b.popularity - a.popularity)
-			.slice(0, limit)
-			.map((item) => ({ item, score: item.popularity }));
+		return takeTopByScore(recentlyAdded, limit, (item) => item.popularity).map((item) => ({ item, score: item.popularity }));
 	}
 
 	const trendingIds = validActivity.map((row) => row.metadataId);
@@ -65,7 +91,5 @@ export function scoreTrending(
 		scored.push({ item, score: normalizedPlay * 0.6 + normalizedPopularity * 0.4 });
 	}
 
-	scored.sort((left, right) => right.score - left.score);
-
-	return scored.slice(0, limit);
+	return takeTopByScore(scored, limit, (entry) => entry.score);
 }
