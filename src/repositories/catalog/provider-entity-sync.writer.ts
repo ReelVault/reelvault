@@ -1,4 +1,5 @@
 import type { ProviderEntityType } from "@reelvault/sdk/common";
+import { inArray, ne, sql } from "drizzle-orm";
 import type { AnySQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -114,8 +115,14 @@ type NamedEntityTextColumn = AnySQLiteColumn<{ data: string; notNull: true }>;
 
 /**
  * Shared upsert for named provider entities (genres, keywords, companies, collections).
- * Inserts rows with `onConflictDoUpdate` touching only `updatedAt` and returns
- * the persisted rows (inserted or conflict-updated) so callers never re-select them.
+ * Inserts rows with `onConflictDoUpdate` and returns the persisted rows
+ * (inserted or conflict-updated) so callers never re-select them. The
+ * `setWhere` guard skips the rewrite when the stored `stableKey` already
+ * matches the incoming one — the common re-sync case, where the update would
+ * only have bumped `updatedAt` — and the fallback select returns the skipped
+ * rows RETURNING no longer yields. A stored `stableKey` the incoming key
+ * differs from is left in place (only `updatedAt` is touched), matching the
+ * previous behaviour for legacy rows.
  */
 
 export async function upsertNamedEntities(
@@ -125,14 +132,28 @@ export async function upsertNamedEntities(
 ): Promise<EntityRow[]> {
 	if (items.length === 0) return [];
 
-	return await mapChunked(items, (values) =>
-		databaseFactory
-			.getClient({ tx })
+	return await mapChunked(items, async (values) => {
+		const client = databaseFactory.getClient({ tx });
+		const rows = await client
 			.insert(table)
 			.values(values)
-			.onConflictDoUpdate({ target: table.name, set: { updatedAt: new Date() } })
-			.returning({ id: table.id, name: table.name, stableKey: table.stableKey }),
-	);
+			.onConflictDoUpdate({
+				target: table.name,
+				set: { updatedAt: new Date() },
+				setWhere: ne(table.stableKey, sql`excluded.stable_key`),
+			})
+			.returning({ id: table.id, name: table.name, stableKey: table.stableKey });
+		if (rows.length === values.length) return rows;
+
+		const returnedNames = new Set(rows.map((row) => row.name));
+		const missingNames = values.filter((value) => !returnedNames.has(value.name)).map((value) => value.name);
+		const skipped = await client
+			.select({ id: table.id, name: table.name, stableKey: table.stableKey })
+			.from(table)
+			.where(inArray(table.name, missingNames));
+
+		return [...rows, ...skipped];
+	});
 }
 
 /**

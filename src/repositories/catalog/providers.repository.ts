@@ -1,5 +1,5 @@
 import type { ProviderEntityType } from "@reelvault/sdk/common";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, or, sql } from "drizzle-orm";
 import type { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
@@ -18,9 +18,13 @@ const overrides = {
 		if (values.length === 0) return [];
 
 		// Chunk the multi-row upsert — an unbounded cast/crew list can exceed
-		// SQLite's bound-variable limit and holds the write lock longer.
-		return await mapChunked(values, (chunkValues) =>
-			providers.upsert({
+		// SQLite's bound-variable limit and holds the write lock longer. The
+		// setWhere guard skips the rewrite (heap, indexes and WAL) when the
+		// stored row already carries the incoming values — the common re-sync
+		// case, since the same provider rows recur once per title — and the
+		// fallback select returns the skipped rows RETURNING no longer yields.
+		return await mapChunked(values, async (chunkValues) => {
+			const rows = await providers.upsert({
 				values: chunkValues,
 				target: providers.table.stableKey,
 				set: {
@@ -29,10 +33,22 @@ const overrides = {
 					externalId: sql`excluded.external_id`,
 					updatedAt: new Date(),
 				},
+				setWhere: or(
+					ne(providers.table.name, sql`excluded.name`),
+					ne(providers.table.entityType, sql`excluded.entity_type`),
+					ne(providers.table.externalId, sql`excluded.external_id`),
+				),
 				returning: true,
 				tx,
-			}),
-		);
+			});
+			if (rows.length === chunkValues.length) return rows;
+
+			const returnedKeys = new Set(rows.map((row) => row.stableKey));
+			const missingKeys = chunkValues.filter((value) => !returnedKeys.has(value.stableKey)).map((value) => value.stableKey);
+			const skipped = await providers.selectMany({ where: inArray(providers.table.stableKey, missingKeys), tx });
+
+			return [...rows, ...skipped];
+		});
 	},
 
 	async findOrCreateByIdentity({
