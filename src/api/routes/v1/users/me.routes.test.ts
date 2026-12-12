@@ -241,6 +241,34 @@ test("GET /me/ratings exposes the exact 0-10 value additively", async () => {
 	expect(body.data).toMatchObject([{ metadataId: "meta-rated", rating: 2, ratingValue: 8.5 }]);
 });
 
+test("GET /me/ratings embeds the title card projected by fields only when include=metadata", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	await insertMovieMediaFile(client(), "/media/rated-card.mkv", "meta-rated-card");
+	await client()
+		.insert(schema.userRatings)
+		.values({ id: "rating-card-1", profileId: "profile-1", metadataId: "meta-rated-card", rating: 2, ratingValue: 8.5 });
+	const headers = { authorization: "Bearer test", "x-profile-id": "profile-1" };
+
+	const plain = await app.handle(new Request("http://localhost/me/ratings?fields=id,title", { headers }));
+	const plainBody = (await plain.json()) as { data: Array<Record<string, unknown>> };
+	const withCard = await app.handle(new Request("http://localhost/me/ratings?include=metadata&fields=id,title", { headers }));
+	const cardBody = (await withCard.json()) as { data: Array<{ id: string; metadata?: Record<string, unknown> }> };
+
+	expect({
+		status: withCard.status,
+		plainKeys: Object.keys(plainBody.data[0] ?? {}).toSorted(),
+		rowId: cardBody.data[0]?.id,
+		rowKeys: Object.keys(cardBody.data[0] ?? {}).toSorted(),
+		card: cardBody.data[0]?.metadata,
+	}).toEqual({
+		status: 200,
+		plainKeys: ["id"],
+		rowId: "rating-card-1",
+		rowKeys: ["id", "metadata"],
+		card: { id: "meta-rated-card", title: "meta-rated-card" },
+	});
+});
+
 test("GET /me/playback-progress exposes the title's exact rating value additively", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	await insertMovieMediaFile(client(), "/media/rated-progress.mkv", "meta-rated-progress");

@@ -1,15 +1,20 @@
 import type {
 	CreateUserRatingRequest,
 	FieldsQuery,
+	IncludeQuery,
 	PaginationQuery,
 	UserRating,
 	UserRatingFilters,
 	UserRatingSorting,
 } from "@reelvault/sdk/common";
+import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { userRatingsRepository } from "@/repositories/users/user-ratings.repository";
+import { parseMetadataIncludes } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { invalidateProfileCaches } from "@/services/users/profiles/cache-invalidation.cache";
 import { assertMetadataExists } from "@/services/users/profiles/metadata-existence.utils";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
+import { toMap, unique } from "@/utils/array/array.utils";
 import { assertFound, assertProfileId, DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
@@ -24,15 +29,42 @@ export function toRatingBucket(value: number): 0 | 1 | 2 {
 	return 2;
 }
 
+const RATING_INCLUDE_NAMES: ReadonlySet<string> = new Set(["metadata"]);
+
 export const userRatingsService = {
 	serviceName: "UserRatingsService",
 	logger: createLogger("UserRatingsService"),
 
-	async getRatings<F extends string>(query?: PaginationQuery & FieldsQuery<F> & UserRatingFilters & UserRatingSorting, profileId?: string) {
+	async getRatings<F extends string>(
+		query?: PaginationQuery & FieldsQuery<F> & UserRatingFilters & UserRatingSorting & IncludeQuery,
+		profileId?: string,
+	) {
 		return await runSafely(userRatingsService, "getRatings", async () => {
 			assertProfileId(profileId);
+			const { include, ...pageQuery } = query ?? {};
+			const includes = parseMetadataIncludes(include, RATING_INCLUDE_NAMES);
+			if (!includes.has("metadata")) {
+				return await userRatingsRepository.findPage({ ...pageQuery, profileId });
+			}
 
-			return await userRatingsRepository.findPage({ ...query, profileId });
+			// `metadataId` drives the card lookup, so the full row is read first and `fields` projects it below.
+			const page = await userRatingsRepository.findPage({ ...pageQuery, fields: undefined, profileId });
+			if (page.data.length === 0) return page;
+
+			const cardFields = parseFields({ fields: pageQuery.fields });
+			const cards = await metadataRepository.findManyByIdsWithRelations(unique(page.data.map((row) => row.metadataId)));
+			const cardsById = toMap(cards, (card) => card.id);
+
+			return {
+				...page,
+				data: page.data.map((row) => {
+					const projected = applyFields(row, cardFields);
+					const metadata = cardsById.get(row.metadataId);
+					if (!metadata) return projected;
+
+					return { ...projected, metadata: applyFields(metadata, cardFields) };
+				}),
+			};
 		});
 	},
 

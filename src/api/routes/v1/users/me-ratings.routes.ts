@@ -1,5 +1,7 @@
 import {
 	CreateUserRatingSchema,
+	IncludeQuerySchema,
+	MetadataWithRelationSchema,
 	PaginatedResponseSchema,
 	ProjectedResponseSchema,
 	UpdateUserRatingSchema,
@@ -23,16 +25,21 @@ export const meRatingsRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & 
 	.use(rateLimitMiddleware)
 	.model({
 		"me.userRating.schema": ProjectedResponseSchema(UserRatingSchema),
-		"me.userRatings.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(UserRatingSchema)),
+		"me.userRatings.paginated.schema": PaginatedResponseSchema(
+			ProjectedResponseSchema(t.Composite([UserRatingSchema, t.Object({ metadata: t.Optional(MetadataWithRelationSchema) })])),
+		),
 		"me.userRating.create.body": CreateUserRatingSchema,
 		"me.userRating.update.body": UpdateUserRatingSchema,
 	})
 	.guard({ auth: true, profileRequired: true })
 	.get("/ratings", async ({ query, profile }) => await userRatingsService.getRatings(query, requireProfileId(profile)), {
-		query: listQuerySchema({ filters: UserRatingFiltersSchema, sorting: UserRatingSortingSchema }),
+		query: t.Composite([listQuerySchema({ filters: UserRatingFiltersSchema, sorting: UserRatingSortingSchema }), IncludeQuerySchema]),
 		response: { ...ROUTE_ERRORS.AUTH, 200: "me.userRatings.paginated.schema" },
 		...cached({ maxAge: 10, private: true }),
-		detail: { description: "List ratings; `ratingValue` is returned, filters and sort use the 0–2 `rating` bucket." },
+		detail: {
+			description:
+				"List ratings; `ratingValue` is returned, filters and sort use the 0–2 `rating` bucket. `include=metadata` adds each rating's title card, projected by `fields`.",
+		},
 	})
 	.put(
 		"/ratings/:metadataId",
