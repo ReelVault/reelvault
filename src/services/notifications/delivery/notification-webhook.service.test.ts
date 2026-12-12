@@ -93,3 +93,19 @@ test("the dispatched payload is signed, HTTPS-guarded and carries no sensitive d
 
 	await dispatchWebhook(event);
 });
+
+test("a webhook delivery opens a fresh connection instead of reusing a pooled one", async () => {
+	let capturedInit: RequestInit | undefined;
+	stubs.push(
+		stubMethod(webhookTransport, "fetch", (_url: string, init: RequestInit) => {
+			capturedInit = init;
+			return Promise.resolve(new Response("ok", { status: 200 }));
+		}),
+	);
+	systemSettingsStore.setRuntimeValue(WEBHOOK_URL_KEY, "https://hooks.example.com/notify");
+	systemSettingsStore.setRuntimeValue("notifications.webhookTypes", "new_episode");
+
+	await dispatchWebhook(event);
+
+	expect(capturedInit?.keepalive).toBe(false);
+});

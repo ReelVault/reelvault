@@ -127,6 +127,9 @@ export async function dispatchWebhook(event: NotificationEvent): Promise<void> {
 		method: "POST",
 		headers,
 		body,
+		// Fresh connection per delivery: a pooled idle socket the peer has just
+		// closed fails the reused POST with ECONNRESET, which fetch never retries.
+		keepalive: false,
 		signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
 	});
 	if (!response.ok) {
