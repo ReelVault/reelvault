@@ -115,6 +115,8 @@
 
 ### Performance
 
+- **The scanner stops rebuilding strings it can slice** — an allocation-free segment scan replaces split-based ignore checks, root prefixes are stripped once and sliced per file, and canonical paths skip `resolve()`. Ignore check **−35%**, fixed-name check **−52%**, relative+normalize pipeline **−57%** (~0.3 µs per admitted file); the filesystem-walk benchmark is **−3.5%** p50, with a ~470-case corpus and the fixture tree byte-identical.
+- **`isSubpath` compares canonical paths without resolving them** — a boundary compare replaces two `resolve()` calls on the canonical fast path: child **314 → 65 ns** (−79%), root parent **228 → 32.5 ns** (−86%), fallback unchanged; 442,225 path pairs identical.
 - **Compat dispatch builds the target URL as a string instead of parsing it twice** — the authority is sliced from the already-serialized source URL with a fallback for paths that need real URL normalization, and search params come from the shared cache. Typical GET rewrite: **1,371 → 1,186 ns** (−13%), POST **1,289 → 984 ns** (−24%), search-params read **390 → 28 ns**; 31 golden request cases byte-identical.
 - **The library watcher resolves each event path once** — the canonical path is computed a single time and reused for both the own-write suppression check and the changed path, with a resolve fallback for non-canonical names. Per event: **836 → 305 ns** (−63%); 33 golden event cases identical.
 - **Existence checks answer a hit with exists() instead of a full stat** — a present file takes **10.76 → 1.63 µs** (−85%), a 100-probe workload **−83%**; misses and directories still fall back to the stat classification, so missing/unavailable/directory answers are unchanged, including degraded roots.

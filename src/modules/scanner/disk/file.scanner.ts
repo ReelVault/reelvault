@@ -1,4 +1,4 @@
-import { basename, relative, resolve } from "node:path";
+import { basename, relative, resolve, sep } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
 import {
@@ -13,6 +13,7 @@ import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { mapConcurrent, PromiseTimeoutError, withTimeout } from "@/utils/async/promise.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { type ScannedFileEntry, scanFiles, scanFilesWithStats } from "@/utils/filesystem/directory.utils";
+import { isCanonicalAbsolutePath, isNormalizedRelativePath } from "@/utils/filesystem/path.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 
 interface ScanOptions {
@@ -100,7 +101,9 @@ export class FileScannerService {
 		const yieldLoop = createLoopYielder(SCAN_YIELD_SLICE_MS, { checkEvery: SCAN_YIELD_CHECK_EVERY, primitive: "turn" });
 		for (const entries of scanned) {
 			for (const entry of entries) {
-				const resolvedPath = resolve(pathOf(entry));
+				const filePath = pathOf(entry);
+				// Globbed paths are usually already in the form `resolve` returns.
+				const resolvedPath = sep === "/" && isCanonicalAbsolutePath(filePath) ? filePath : resolve(filePath);
 				if (!unique.has(resolvedPath)) unique.set(resolvedPath, withResolvedPath(entry, resolvedPath));
 				const handedBack = yieldLoop();
 				if (handedBack) await handedBack;
@@ -128,11 +131,12 @@ export class FileScannerService {
 				// The timeout signal stops the real glob; the race below guarantees the
 				// scan moves on even if the filesystem call ignores the abort.
 				const scanSignal = timeoutSignal(this.pathScanTimeoutMs, signal);
+				const rootPrefix = scanRootRelativePrefix(path);
 				const scanPromise = scanRoot(path, extensions, effectiveDepth, scanSignal);
 
 				try {
 					return (await withTimeout(scanPromise, this.pathScanTimeoutMs, `Library path scan ${path}`)).filter(
-						(entry) => !isIgnoredPath(pathOf(entry), path, patterns),
+						(entry) => !isIgnoredPath(pathOf(entry), path, rootPrefix, patterns),
 					);
 				} catch (error) {
 					// The caller's abort must propagate; a per-path timeout only skips
@@ -261,29 +265,100 @@ const TEMPORARY_FILE_SUFFIXES = ["~", ".tmp", ".part", ".crdownload"] as const;
  * as entirely ignored.
  */
 export function isIgnoredRelativePath(filePath: string): boolean {
-	const segments = filePath.replaceAll("\\", "/").split("/");
-	for (const segment of segments) {
-		if (segment === "." || segment === "..") return true;
+	let start = 0;
+	for (let index = 0; index <= filePath.length; index++) {
+		if (index < filePath.length) {
+			const code = filePath.charCodeAt(index);
+			if (code !== 47 /* / */ && code !== 92 /* \ */) continue;
+		}
 
-		if (segment.startsWith(".") && !segment.startsWith("..")) return true;
+		const length = index - start;
+		if (filePath.charCodeAt(start) === 46 /* . */ && filePath.charCodeAt(start + 1) !== 46 /* . */) return true;
+		if (length === 2 && filePath.charCodeAt(start) === 46 /* . */ && filePath.charCodeAt(start + 1) === 46 /* . */) return true;
 
-		if (TEMPORARY_FILE_SUFFIXES.some((suffix) => segment.endsWith(suffix))) return true;
+		// The suffixes contain no separator, so testing at the segment end
+		// cannot match across a segment boundary.
+		for (const suffix of TEMPORARY_FILE_SUFFIXES) {
+			if (filePath.endsWith(suffix, index)) return true;
+		}
+		start = index + 1;
 	}
 
 	return false;
 }
 
-/** The fixed scanner rules that apply to any path relative to the scan root. */
-export function isIgnoredFixedPath(relativePath: string): boolean {
-	return isIgnoredRelativePath(relativePath) || EXTRA_FILE_NAME_PATTERN.test(basename(relativePath));
+/**
+ * The `sample.*` test without slicing a basename for every file: the slice is
+ * taken only when the name could match — at least eight characters, a first
+ * letter that folds to `s` and the pattern's dot in seventh place — and the
+ * regex then decides exactly as before.
+ */
+function matchesSampleFileName(filePath: string): boolean {
+	if (sep !== "/") return EXTRA_FILE_NAME_PATTERN.test(basename(filePath));
+
+	let end = filePath.length;
+	while (end > 0 && filePath.charCodeAt(end - 1) === 47 /* / */) end--;
+	if (end === 0) return false;
+
+	const start = filePath.lastIndexOf("/", end - 1) + 1;
+	if (end - start < 8) return false;
+
+	const first = filePath.charCodeAt(start);
+	const foldsToS = first === 115 /* s */ || first === 83 /* S */ || first === 0x017f /* ſ, folds to s */;
+	if (!foldsToS || filePath.charCodeAt(start + 6) !== 46 /* . */) return false;
+
+	return EXTRA_FILE_NAME_PATTERN.test(filePath.slice(start, end));
 }
 
-function isIgnoredPath(filePath: string, rootPath: string, patterns: readonly string[]): boolean {
+/** The fixed scanner rules that apply to any path relative to the scan root. */
+export function isIgnoredFixedPath(relativePath: string): boolean {
+	return isIgnoredRelativePath(relativePath) || matchesSampleFileName(relativePath);
+}
+
+/**
+ * The scan root with trailing separators removed, computed once per root so
+ * the per-file ignore pass can slice it instead of calling `relative`.
+ * Undefined when the root has no usable prefix (empty or all separators):
+ * those roots always take the `relative` path.
+ */
+function scanRootRelativePrefix(rootPath: string): string | undefined {
+	let end = rootPath.length;
+	while (end > 0 && rootPath.charCodeAt(end - 1) === 47 /* / */) end--;
+	if (end === 0) return rootPath === "/" ? "" : undefined;
+
+	return rootPath.slice(0, end);
+}
+
+/**
+ * The part of `filePath` under `rootPrefix`, when that slice is exactly what
+ * `relative(root, filePath)` returns (backslashes converted, as the caller
+ * did). A dot segment or repeated separator in the slice would have been
+ * resolved away by `relative`, so those paths return undefined and the
+ * caller falls back to calling it.
+ */
+function slicedScanRelativePath(rootPrefix: string, filePath: string): string | undefined {
+	if (sep !== "/") return undefined;
+	if (!filePath.startsWith(rootPrefix)) return undefined;
+	if (filePath.length === rootPrefix.length) return rootPrefix.length > 0 ? "" : undefined;
+	if (filePath.charCodeAt(rootPrefix.length) !== 47 /* / */) return undefined;
+
+	const relativePath = filePath.slice(rootPrefix.length + 1);
+	if (!isNormalizedRelativePath(relativePath)) return undefined;
+	if (!relativePath.includes("\\")) return relativePath;
+
+	return relativePath.replaceAll("\\", "/");
+}
+
+function isIgnoredPath(filePath: string, rootPath: string, rootPrefix: string | undefined, patterns: readonly string[]): boolean {
 	// An explicit `!defaults` entry opts out of the fixed rules; wildcard
 	// patterns still apply, so a library can swap the defaults for its own list.
 	const fixedRules = !patterns.includes(SCAN_DEFAULT_RULES_OPT_OUT);
 	if (fixedRules) {
-		const relativePath = relative(rootPath, filePath).replaceAll("\\", "/");
+		// Globbed paths were built by joining the root, so the slice is the
+		// common case; everything else keeps the exact `relative` result.
+		let relativePath: string | undefined;
+		if (rootPrefix !== undefined) relativePath = slicedScanRelativePath(rootPrefix, filePath);
+		relativePath ??= relative(rootPath, filePath).replaceAll("\\", "/");
 		if (isIgnoredFixedPath(relativePath)) return true;
 	}
 

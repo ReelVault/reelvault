@@ -64,7 +64,50 @@ export function isCanonicalAbsolutePath(path: string): boolean {
 	return true;
 }
 
+/**
+ * True when every segment of `path` (split on either separator) is already in
+ * the form path normalization returns: no empty segment (leading, trailing or
+ * repeated separator) and no `.`/`..` segment. Anything else must go through
+ * the normalizing `join`/`relative` calls, whose result would differ.
+ */
+export function isNormalizedRelativePath(path: string): boolean {
+	let start = 0;
+	for (let index = 0; index <= path.length; index++) {
+		if (index < path.length) {
+			const code = path.charCodeAt(index);
+			if (code !== 47 /* / */ && code !== 92 /* \ */) continue;
+		}
+
+		const length = index - start;
+		if (length === 0) return false;
+		if (length === 1 && path.charCodeAt(start) === 46 /* . */) return false;
+		if (length === 2 && path.charCodeAt(start) === 46 /* . */ && path.charCodeAt(start + 1) === 46 /* . */) return false;
+		start = index + 1;
+	}
+
+	return true;
+}
+
 export function isSubpath(candidatePath: string, parentDir: string): boolean {
+	// Canonical inputs (realpath outputs qualify) need no resolve: a separator
+	// boundary right after the parent is exactly the old prefix test. The root
+	// itself is accepted alongside the predicate, which excludes it.
+	if (
+		sep === "/" &&
+		(parentDir === "/" || isCanonicalAbsolutePath(parentDir)) &&
+		(candidatePath === "/" || isCanonicalAbsolutePath(candidatePath))
+	) {
+		// Under a root parent the old prefix is "/" itself, so every absolute
+		// candidate matches — the root candidate included.
+		if (parentDir === "/") return true;
+
+		return (
+			candidatePath.length > parentDir.length &&
+			candidatePath.startsWith(parentDir) &&
+			candidatePath.charCodeAt(parentDir.length) === 47 /* / */
+		);
+	}
+
 	const resolvedCandidate = resolve(candidatePath);
 	const resolvedParent = resolve(parentDir);
 	// A root parent ("/") must not become "//" — append the separator only

@@ -1,6 +1,6 @@
 import { rmSync } from "node:fs";
 import { mkdir, readdir, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { Glob } from "bun";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { mapConcurrent, PromiseTimeoutError } from "@/utils/async/promise.utils";
@@ -9,7 +9,14 @@ import { isMissingFile } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { withStorageHealth } from "@/utils/storage/storage-health.ports";
 import { statWithTimeout } from "./file.utils";
-import { type ConfinedRealPath, type ConfinedRealPathResolver, createConfinedRealPathResolver, isVideoFile } from "./path.utils";
+import {
+	type ConfinedRealPath,
+	type ConfinedRealPathResolver,
+	createConfinedRealPathResolver,
+	isCanonicalAbsolutePath,
+	isNormalizedRelativePath,
+	isVideoFile,
+} from "./path.utils";
 
 const logger = createLogger("DirUtils");
 
@@ -406,6 +413,20 @@ async function admitBatch(paths: readonly string[], state: GlobAdmissionState): 
 	return admitted;
 }
 
+/**
+ * The prefix a globbed relative path can be concatenated under instead of
+ * `join`ed per file: a canonical absolute root (or `/`) plus an already
+ * normalized relative path is the string `join` would return, without its
+ * per-file normalization. Undefined when the root is not canonical, so those
+ * scans keep calling `join`.
+ */
+function globJoinedPrefix(basePath: string): string | undefined {
+	if (sep !== "/") return undefined;
+	if (basePath === "/") return "";
+
+	return isCanonicalAbsolutePath(basePath) ? basePath : undefined;
+}
+
 /** Depth of a globbed relative path, from its separator count. */
 function globRelativeDepth(file: string): number {
 	let depth = 1;
@@ -439,6 +460,7 @@ async function* iterateGlob(
 	const globs = getGlobsForExtensions(extensions, !dot);
 	// One resolver for the whole scan: the root realpath is paid once here
 	// instead of once per file (see createConfinedRealPathResolver).
+	const joinedPrefix = globJoinedPrefix(basePath);
 	const admission: GlobAdmissionState = {
 		basePath,
 		resolveConfined: createConfinedRealPathResolver([basePath]),
@@ -454,7 +476,8 @@ async function* iterateGlob(
 
 			if (globRelativeDepth(file) > maxDepth) continue;
 
-			batch.push(join(basePath, file));
+			if (joinedPrefix !== undefined && isNormalizedRelativePath(file)) batch.push(`${joinedPrefix}/${file}`);
+			else batch.push(join(basePath, file));
 			if (batch.length >= CONFINEMENT_BATCH_SIZE) {
 				const admitted = await admitBatch(batch, admission);
 				batch = [];

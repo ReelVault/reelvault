@@ -183,6 +183,35 @@ describe("DirUtils", () => {
 });
 
 describe("scanFiles name matching", () => {
+	test("scanFiles excludes a file deeper than the default depth", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-depth-over-"));
+		let nested = root;
+		for (let i = 0; i < 10; i++) {
+			nested = join(nested, `level${i}`);
+			await createDirectory(nested);
+		}
+		await writeFile(join(nested, "movie.mp4"), "x");
+
+		try {
+			expect(await scanFiles(root, ["mp4"])).toEqual([]);
+		} finally {
+			await removeTree(root);
+		}
+	});
+
+	test("scanFiles returns joined paths for a root with a trailing separator", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-trailing-"));
+		const videoPath = join(root, "movie.mp4");
+		await writeFile(videoPath, "x");
+
+		try {
+			expect(await scanFiles(`${root}/`, ["mp4"])).toEqual([videoPath]);
+			expect(await scanFiles(`${root}//`, ["mp4"])).toEqual([videoPath]);
+		} finally {
+			await removeTree(root);
+		}
+	});
+
 	test("scanFiles finds files whose extensions differ only by letter case", async () => {
 		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-case-"));
 		await writeFile(join(root, "MOVIE.MP4"), "upper");

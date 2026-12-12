@@ -8,6 +8,7 @@ import {
 	createConfinedRealPathResolver,
 	getFileNameWithoutExt,
 	isCanonicalAbsolutePath,
+	isNormalizedRelativePath,
 	isSubpath,
 	isVideoFile,
 	normalizePath,
@@ -61,6 +62,42 @@ describe("isCanonicalAbsolutePath", () => {
 	});
 });
 
+describe("isNormalizedRelativePath", () => {
+	test("accepts relative paths whose segments normalization would leave unchanged", () => {
+		const normalized = [
+			"movie.mkv",
+			"nested/movie.mkv",
+			"..foo.mp4",
+			"nested/..foo/movie.mkv",
+			".hidden/movie.mkv",
+			String.raw`nested\episode.mkv`,
+			"dir~/movie.mkv~",
+		];
+
+		for (const path of normalized) expect(isNormalizedRelativePath(path)).toBe(true);
+	});
+
+	test("rejects empty and dot segments behind either separator", () => {
+		const notNormalized = [
+			"",
+			".",
+			"..",
+			"./movie.mkv",
+			"nested/./movie.mkv",
+			"nested/../movie.mkv",
+			"/movie.mkv",
+			"movie.mkv/",
+			"nested//movie.mkv",
+			String.raw`..\movie.mkv`,
+			String.raw`.\movie.mkv`,
+			String.raw`nested\\movie.mkv`,
+			"nested/movie.mkv/..",
+		];
+
+		for (const path of notNormalized) expect(isNormalizedRelativePath(path)).toBe(false);
+	});
+});
+
 describe("isSubpath", () => {
 	test("returns true for a direct child file", () => {
 		expect(isSubpath("/home/user/subtitles/movie.vtt", "/home/user/subtitles")).toBe(true);
@@ -88,6 +125,138 @@ describe("isSubpath", () => {
 
 	test("keeps a filesystem-root parent without a double separator", () => {
 		expect(isSubpath("/var/log/app.log", "/")).toBe(true);
+	});
+});
+
+describe("isSubpath spelling variants", () => {
+	test("contains the root itself under a root parent", () => {
+		const cases: Array<readonly [string, string, boolean]> = [
+			["/", "/", true],
+			["/a", "/", true],
+			["/", "/a", false],
+		];
+
+		for (const [candidate, parent, expected] of cases) {
+			expect(isSubpath(candidate, parent)).toBe(expected);
+		}
+	});
+
+	test("requires a separator after the parent segment", () => {
+		const cases: Array<readonly [string, string, boolean]> = [
+			["/srv/root2/file.mkv", "/srv/root", false],
+			["/srv/root/file.mkv", "/srv/root", true],
+			["/a", "/a/b", false],
+		];
+
+		for (const [candidate, parent, expected] of cases) {
+			expect(isSubpath(candidate, parent)).toBe(expected);
+		}
+	});
+
+	test("ignores trailing-slash spelling on either path", () => {
+		const cases: Array<readonly [string, string, boolean]> = [
+			["/a/b/", "/a/b", false],
+			["/a/b", "/a/b/", false],
+			["/a/b/c/", "/a/b", true],
+			["/a/b/c", "/a/b/", true],
+		];
+
+		for (const [candidate, parent, expected] of cases) {
+			expect(isSubpath(candidate, parent)).toBe(expected);
+		}
+	});
+
+	test("resolves relative paths against the same base", () => {
+		const cases: Array<readonly [string, string, boolean]> = [
+			["a/b", "a", true],
+			["a", "a", false],
+			["a/b", "b", false],
+			["./a/b", "a", true],
+			["a/b", "./a", true],
+		];
+
+		for (const [candidate, parent, expected] of cases) {
+			expect(isSubpath(candidate, parent)).toBe(expected);
+		}
+	});
+
+	test("resolves dot segments before comparing", () => {
+		const cases: Array<readonly [string, string, boolean]> = [
+			["/a/b/../b/c", "/a/b", true],
+			["/a/./b/c", "/a/b", true],
+			["a/../a/b", "a", true],
+			["/a/b/.", "/a/b", false],
+			["/a/b/..", "/a", false],
+			["/a/b/../secret", "/a/b", false],
+		];
+
+		for (const [candidate, parent, expected] of cases) {
+			expect(isSubpath(candidate, parent)).toBe(expected);
+		}
+	});
+});
+
+describe("isSubpath names, case and separators", () => {
+	test("treats dot-prefixed and dotted names as ordinary segments", () => {
+		const cases: Array<readonly [string, string, boolean]> = [
+			["/a/.hidden/c", "/a", true],
+			["/a/.../c", "/a", true],
+			["/a/b.", "/a", true],
+			["/a/b./c", "/a/b", false],
+			[".hidden/b", ".hidden", true],
+		];
+
+		for (const [candidate, parent, expected] of cases) {
+			expect(isSubpath(candidate, parent)).toBe(expected);
+		}
+	});
+
+	test("treats backslashes as ordinary characters in POSIX paths", () => {
+		const cases: Array<readonly [string, string, boolean]> = [
+			[String.raw`/a\b/c`, "/a", false],
+			[String.raw`/a/b\c/d`, "/a/b", false],
+			["/a/b/c", String.raw`/a\b`, false],
+		];
+
+		for (const [candidate, parent, expected] of cases) {
+			expect(isSubpath(candidate, parent)).toBe(expected);
+		}
+	});
+
+	test("resolves an empty path to the working directory", () => {
+		const cases: Array<readonly [string, string, boolean]> = [
+			["", "/", true],
+			["sub/c", "", true],
+			["", "sub", false],
+		];
+
+		for (const [candidate, parent, expected] of cases) {
+			expect(isSubpath(candidate, parent)).toBe(expected);
+		}
+	});
+
+	test("compares segment case exactly", () => {
+		const cases: Array<readonly [string, string, boolean]> = [
+			["/a/B/c", "/a/b", false],
+			["/A/b/c", "/a/b", false],
+			["/a/b/C", "/a/b", true],
+		];
+
+		for (const [candidate, parent, expected] of cases) {
+			expect(isSubpath(candidate, parent)).toBe(expected);
+		}
+	});
+
+	test("collapses repeated separators before comparing", () => {
+		const cases: Array<readonly [string, string, boolean]> = [
+			["/a//b/c", "/a/b", true],
+			["/a/b//c", "/a//b", true],
+			["/a///b", "/a/b", false],
+		];
+
+		for (const [candidate, parent, expected] of cases) {
+			expect(isSubpath(candidate, parent)).toBe(expected);
+		}
 	});
 });
 
