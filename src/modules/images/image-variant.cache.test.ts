@@ -94,9 +94,11 @@ describe("image variant response cache", () => {
 	});
 
 	test("scales the descriptor byte budget with installed memory", () => {
+		const at1GiB = new SystemResourcesService({ totalMemoryKiB: () => 1 * 1_024 * 1_024 });
 		const at2GiB = new SystemResourcesService({ totalMemoryKiB: () => 2 * 1_024 * 1_024 });
 		const at8GiB = new SystemResourcesService({ totalMemoryKiB: () => 8 * 1_024 * 1_024 });
 
+		expect(imageVariantCacheBudget(at1GiB)).toBe(12 * MIB);
 		expect(imageVariantCacheBudget(at2GiB)).toBe(24 * MIB);
 		expect(imageVariantCacheBudget(at8GiB)).toBe(96 * MIB);
 	});

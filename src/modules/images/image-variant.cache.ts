@@ -23,6 +23,41 @@ export interface CachedImageVariant {
 	byteLength: number;
 }
 
+/**
+ * Image id (the variant-key segment before the first `_`, as parsed by
+ * getRegisteredImageIdFromCacheKey) → that image's cached variant keys.
+ * MemoryCache reports every entry leaving the singleton (LRU, TTL, delete,
+ * clear) through onEvict, which deindexes it; re-setting a key leaves its
+ * index slot untouched, which is still correct.
+ */
+const variantKeysByImageId = new Map<string, Set<string>>();
+
+function variantImageId(variantKey: string): string | undefined {
+	const separator = variantKey.indexOf("_");
+
+	return separator === -1 ? undefined : variantKey.slice(0, separator);
+}
+
+function indexVariantKey(variantKey: string): void {
+	const imageId = variantImageId(variantKey);
+	if (imageId === undefined) return;
+
+	const keys = variantKeysByImageId.get(imageId);
+	if (keys) keys.add(variantKey);
+	else variantKeysByImageId.set(imageId, new Set([variantKey]));
+}
+
+function deindexVariantKey(variantKey: string): void {
+	const imageId = variantImageId(variantKey);
+	if (imageId === undefined) return;
+
+	const keys = variantKeysByImageId.get(imageId);
+	if (!keys) return;
+
+	keys.delete(variantKey);
+	if (keys.size === 0) variantKeysByImageId.delete(imageId);
+}
+
 /** Strong validator derived from the content-addressed variant key, stable across restarts. */
 export function imageVariantEtag(variantKey: string): string {
 	return `"${createHash("sha256").update(variantKey).digest("hex").slice(0, 32)}"`;
@@ -34,17 +69,28 @@ export function imageVariantCacheBudget(resources: Pick<SystemResourcesService, 
 }
 
 /** Injectable so a test can bound the byte budget without touching host RAM. */
-export function createImageVariantCache(options: { resources?: Pick<SystemResourcesService, "getRamScaled">; maxWeight?: number } = {}) {
+export function createImageVariantCache(
+	options: {
+		resources?: Pick<SystemResourcesService, "getRamScaled">;
+		maxWeight?: number;
+		onEvict?: ((key: string, value: CachedImageVariant) => void) | undefined;
+	} = {},
+) {
 	return new MemoryCache<CachedImageVariant>({
 		ttlMs: VARIANT_CACHE_TTL_MS,
 		maxSize: VARIANT_CACHE_MAX_ENTRIES,
 		maxWeight: options.maxWeight ?? imageVariantCacheBudget(options.resources ?? systemResourcesService),
 		weigh: (entry) => entry.byteLength,
 		name: "images.binaryVariant",
+		onEvict: options.onEvict,
 	});
 }
 
-const variants = createImageVariantCache();
+const variants = createImageVariantCache({
+	onEvict: (key) => {
+		deindexVariantKey(key);
+	},
+});
 
 /** Builds a descriptor with one stat; only called after the variant is on disk. */
 export function rememberImageVariant(variantKey: string, path: string, contentType: string): CachedImageVariant {
@@ -57,6 +103,8 @@ export function rememberImageVariant(variantKey: string, path: string, contentTy
 		byteLength: file.size,
 	};
 	variants.set(variantKey, entry);
+	// has() is false when storage is bench-disabled, where set dropped the entry.
+	if (variants.has(variantKey)) indexVariantKey(variantKey);
 
 	return entry;
 }
@@ -80,8 +128,9 @@ export function clearImageVariantCache(): void {
 
 /** Drops every in-memory descriptor of one image after its row or file is removed. */
 export function invalidateImageVariants(imageId: string): void {
-	const prefix = `${imageId}_`;
-	for (const key of variants.keys()) {
-		if (key.startsWith(prefix)) variants.delete(key);
-	}
+	const keys = variantKeysByImageId.get(imageId);
+	if (!keys) return;
+
+	// Each delete deindexes its current key through onEvict, which does not skip the rest.
+	for (const key of keys) variants.delete(key);
 }
