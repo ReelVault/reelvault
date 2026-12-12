@@ -6,6 +6,7 @@ import { serverConfig } from "@/config/server/server.config";
 import { HOUR } from "@/config/server/server.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { RecommendationFeatureStats } from "@/utils/recommendation/recommendation-feature.utils";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../tests/helpers/module-mock.helper";
 import {
 	insertCollections,
 	insertGenres,
@@ -163,6 +164,58 @@ describe("crew credits without assumed job names", () => {
 	});
 });
 
+describe("document frequency census", () => {
+	test("counts each title once per feature across kinds, kept jobs and unicode ids", async () => {
+		const client = db.client();
+		await insertGenres(client, { id: "genre-drama", stableKey: "genre-drama", name: "Drama" });
+		await insertGenres(client, { id: "genre-日本語🎬", stableKey: "genre-日本語🎬", name: "日本語" });
+		await insertKeywords(client, { id: "keyword-space", stableKey: "keyword-space", name: "Space" });
+		await insertKeywords(client, { id: "keyword-øya", stableKey: "keyword-øya", name: "Øya" });
+		await insertCollections(client, { id: "collection-saga", stableKey: "collection:saga", name: "Saga" });
+		await insertPeople(client, { id: "shared-person", stableKey: "shared-person", name: "Shared Person" });
+		await insertPeople(client, { id: "director-b", stableKey: "director-b", name: "Director B" });
+		await insertPeople(client, { id: "cast-only", stableKey: "cast-only", name: "Cast Only" });
+		for (const id of ["movie-1", "movie-2", "movie-3"]) {
+			await insertMetadata(client, { id, stableKey: id, title: id, type: "movie", releaseDate: "2020-01-01" });
+		}
+		await client.insert(schema.metadataGenres).values([
+			{ metadataId: "movie-1", genreId: "genre-日本語🎬" },
+			{ metadataId: "movie-2", genreId: "genre-日本語🎬" },
+			{ metadataId: "movie-3", genreId: "genre-drama" },
+		]);
+		await client.insert(schema.metadataKeywords).values([
+			{ metadataId: "movie-1", keywordId: "keyword-øya" },
+			{ metadataId: "movie-2", keywordId: "keyword-øya" },
+			{ metadataId: "movie-2", keywordId: "keyword-space" },
+		]);
+		await client.insert(schema.metadataCollections).values([
+			{ metadataId: "movie-1", collectionId: "collection-saga" },
+			{ metadataId: "movie-2", collectionId: "collection-saga" },
+		]);
+		await insertMetadataCast(client, { metadataId: "movie-1", personId: "shared-person", role: "Lead", sortOrder: 0 });
+		await insertMetadataCast(client, { metadataId: "movie-2", personId: "shared-person", role: "Lead", sortOrder: 0 });
+		await insertMetadataCast(client, { metadataId: "movie-1", personId: "cast-only", role: "Support", sortOrder: 1 });
+		// Director credits every movie once; Writer credits movie-1, where shared-person is already the director.
+		await insertMetadataCrew(client, { metadataId: "movie-1", personId: "shared-person", job: "Director", department: "Crew" });
+		await insertMetadataCrew(client, { metadataId: "movie-2", personId: "shared-person", job: "Director", department: "Crew" });
+		await insertMetadataCrew(client, { metadataId: "movie-3", personId: "director-b", job: "Director", department: "Crew" });
+		await insertMetadataCrew(client, { metadataId: "movie-1", personId: "shared-person", job: "Writer", department: "Crew" });
+
+		const stats = findRecommendationFeatureStats();
+
+		expect(stats.documentFrequency.size).toBe(9);
+		expect(stats.documentFrequency.get("cast\u0000cast-only")).toBe(1);
+		expect(stats.documentFrequency.get("cast\u0000shared-person")).toBe(2);
+		expect(stats.documentFrequency.get("collection\u0000collection-saga")).toBe(2);
+		expect(stats.documentFrequency.get("credit\u0000director-b")).toBe(1);
+		expect(stats.documentFrequency.get("credit\u0000shared-person")).toBe(2);
+		expect(stats.documentFrequency.get("genre\u0000genre-drama")).toBe(1);
+		expect(stats.documentFrequency.get("genre\u0000genre-日本語🎬")).toBe(2);
+		expect(stats.documentFrequency.get("keyword\u0000keyword-space")).toBe(1);
+		expect(stats.documentFrequency.get("keyword\u0000keyword-øya")).toBe(2);
+	});
+});
+
 describe("crew job weights across title types", () => {
 	test("keeps each job at its best type when two types credit it differently", async () => {
 		const client = db.client();
@@ -276,6 +329,50 @@ describe("stale-while-revalidate census", () => {
 
 		expect(findRecommendationCensus().generation).toBe(before.generation + 1);
 	});
+
+	test("purges memory once after the background refresh completes, never on the cold request path", async () => {
+		let purges = 0;
+		const generationsAtPurge: number[] = [];
+		mockModuleWithRealExports("@/utils/memory/mem.utils", {
+			deferGarbagePurge: () => {
+				purges += 1;
+				generationsAtPurge.push(findRecommendationCensus().generation);
+			},
+		});
+		try {
+			await seedOneGenreTitle();
+
+			// The cold census builds synchronously on the request path: no purge.
+			const cold = findRecommendationCensus();
+			expect(cold.stats.documentFrequency.get("genre\u0000genre-drama")).toBe(1);
+			expect(purges).toBe(0);
+
+			const client = db.client();
+			await insertMetadata(client, {
+				id: "title-2",
+				stableKey: "title-2",
+				title: "Title 2",
+				type: "movie",
+				releaseDate: "2020-01-01",
+			});
+			await client.insert(schema.metadataGenres).values({ metadataId: "title-2", genreId: "genre-drama" });
+			markRecommendationFeatureCensusDirty();
+			findRecommendationCensus();
+			// The refresh has only been scheduled; the purge waits for its completion.
+			expect(purges).toBe(0);
+
+			await peekRecommendationCensusRefresh();
+
+			expect(purges).toBe(1);
+			expect(generationsAtPurge).toEqual([cold.generation + 1]);
+			const fresh = findRecommendationCensus();
+			expect(fresh.stats.documentFrequency.get("genre\u0000genre-drama")).toBe(2);
+			expect(fresh.generation).toBe(cold.generation + 1);
+			expect(purges).toBe(1);
+		} finally {
+			restoreModuleMocks();
+		}
+	});
 });
 
 describe("chunked recommendation census", () => {
@@ -324,6 +421,48 @@ describe("chunked recommendation census", () => {
 		expect(asyncStats.keywordConcentration?.get("keyword\u0000keyword-space")).toBe(1);
 		// Both censuses read the same catalog through the same branch queries and per-row steps.
 		expect(asyncStats).toEqual(syncStats);
+	});
+
+	test("keeps a job's weight at 1 when its first credit falls on a census page boundary", async () => {
+		const client = db.client();
+		for (let index = 0; index < 10; index += 1) {
+			await insertMetadata(client, {
+				id: `boundary-movie-${index}`,
+				stableKey: `boundary-movie-${index}`,
+				title: `Boundary Movie ${index}`,
+				type: "movie",
+				releaseDate: "2020-01-01",
+			});
+		}
+		for (let index = 0; index < 500; index += 1) {
+			await insertPeople(client, { id: `filler-person-${index}`, stableKey: `filler-person-${index}`, name: `Filler ${index}` });
+		}
+		await insertPeople(client, { id: "boundary-director", stableKey: "boundary-director", name: "Boundary Director" });
+
+		// 499 filler people credit every movie (4,990) and a 500th credits nine of them:
+		// 4,999 credits under "AAA Filler", which sorts before "Director", so the first
+		// Director credit is the chunked pass's 5,000th row and its other nine credits
+		// land on the next page. Dropping or repeating that boundary credit would move
+		// Director off 10 titles in 10 credits, i.e. off a weight of exactly 1.
+		const credits: Array<{ metadataId: string; personId: string; job: string; department: string }> = [];
+		for (let person = 0; person < 499; person += 1) {
+			for (let movie = 0; movie < 10; movie += 1) {
+				credits.push({ metadataId: `boundary-movie-${movie}`, personId: `filler-person-${person}`, job: "AAA Filler", department: "Crew" });
+			}
+		}
+		for (let movie = 0; movie < 9; movie += 1) {
+			credits.push({ metadataId: `boundary-movie-${movie}`, personId: "filler-person-499", job: "AAA Filler", department: "Crew" });
+		}
+		for (let movie = 0; movie < 10; movie += 1) {
+			credits.push({ metadataId: `boundary-movie-${movie}`, personId: "boundary-director", job: "Director", department: "Crew" });
+		}
+		for (let index = 0; index < credits.length; index += 200) {
+			await client.insert(schema.metadataCrew).values(credits.slice(index, index + 200));
+		}
+
+		const asyncStats = await readRecommendationFeatureStatsAsync();
+
+		expect(asyncStats.roleWeights).toEqual(new Map([["Director", 1]]));
 	});
 });
 
