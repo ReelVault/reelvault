@@ -239,6 +239,17 @@ const normalizedAllowedHosts = revisionMemo((): ReadonlySet<string> => {
 	return hosts;
 });
 
+/** Whether `network.allowedHosts` names any host, from the revision-memoized clone — no per-request array copy.
+ * Entries that normalize to nothing still count: a list of only invalid entries keeps the host check on. */
+export function hasAllowedHosts(): boolean {
+	return dynamicAllowedHosts().length > 0;
+}
+
+/** Normalized host names of `network.allowedHosts` for the current settings revision (see above). */
+export function getNormalizedAllowedHosts(): ReadonlySet<string> {
+	return normalizedAllowedHosts();
+}
+
 /**
  * Whether the host a request arrived on may be trusted as the server's own host: loopback, a private or
  * local-network host, a non-public IP literal (unique-local/link-local IPv6, which `isLocalNetworkHost`
