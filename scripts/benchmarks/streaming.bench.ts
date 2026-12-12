@@ -2,9 +2,11 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	bench,
 	benchmarkAsync,
 	fmtMb,
 	fmtMs,
+	group,
 	type HttpScenarioResult,
 	mbPerSecond,
 	parseSegments,
@@ -488,6 +490,29 @@ export const meta = { description: "HLS streaming engine (playback session, play
 const args = suiteArgs();
 
 const serverFixture = suiteServerFixture(args, { withSampleMedia: true });
+
+function benchPlaylist(segmentCount: number): string {
+	const lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-TARGETDURATION:4", "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-PLAYLIST-TYPE:EVENT"];
+	for (let index = 0; index < segmentCount; index++) lines.push("#EXTINF:4.000,", `seg_${index}.m4s`);
+	lines.push("#EXT-X-ENDLIST");
+
+	return lines.join("\n");
+}
+
+group("parseHlsBuffer (lower is better)", () => {
+	for (const segmentCount of [100, 1_000, 5_000]) {
+		const playlist = benchPlaylist(segmentCount);
+		bench(
+			`parseHlsBuffer ${segmentCount} segments`,
+			() => {
+				const analysis = parseHlsBuffer(playlist, 4);
+
+				return analysis.bufferedSeconds + analysis.segments.length;
+			},
+			{ warmup: 20, iterations: 200 },
+		);
+	}
+});
 
 // Playback start polls the growing playlist every 20 ms until the cushion
 // exists. This characterises one poll tick on an unchanged playlist: raw

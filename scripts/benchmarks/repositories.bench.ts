@@ -26,6 +26,7 @@ console.log(`[repositories] seeding ${args.rows} catalog rows...`);
 seedCatalog(databaseFactory.sqlite, {
 	rows: args.rows,
 	repositoryExtras: true,
+	multiGenreTitles: true,
 	people: 200,
 	history: { profileId: PROFILE_ID, everyNth: 3, duration: 6000 },
 	series: { shows: 2, seasons: 2, episodesPerSeason: 10 },
@@ -40,6 +41,14 @@ bench("metadataRepository.findPage (full list, 24)", async () => await metadataR
 bench(
 	"metadataRepository.findPage (projected, 24)",
 	async () => await metadataRepository.findPage({ limit: 24, fields: "id,title,type,releaseDate" }),
+	{ warmup: 5, iterations: args.iterations },
+);
+bench(
+	// No seeded title carries all three genres, so the page never fills early:
+	// every iteration evaluates the predicate over the whole seeded catalog,
+	// which is the selective multi-genre shape the real catalog shows.
+	"metadataRepository.findPage (genreMode=all, 3 genres unmatched, 24)",
+	async () => await metadataRepository.findPage({ limit: 24, genreIds: "genre-0,genre-3,genre-9", genreMode: "all" }),
 	{ warmup: 5, iterations: args.iterations },
 );
 bench(
