@@ -204,3 +204,44 @@ test("releasing the caller's playback sessions answers how many were closed", as
 
 	expect(await response.json()).toEqual({ closed: 0 });
 });
+
+test("a playlist made through the 1.6 routes is listed and removed with the 1.6 { success } answer", async () => {
+	const created = await (await legacy("POST", "/playlists", { name: "Weekend" })).json();
+
+	const listed = await (await legacy("GET", "/playlists")).json();
+	const removed = await legacy("DELETE", `/playlists/${created.id}`);
+	const afterRemoval = await (await legacy("GET", "/playlists")).json();
+
+	expect(created.name).toBe("Weekend");
+	expect(listed.data.map((playlist: { id: string }) => playlist.id)).toEqual([created.id]);
+	expect(await removed.json()).toEqual({ success: true });
+	expect(afterRemoval.data).toEqual([]);
+});
+
+test("the 1.6 downloads bulk route runs the action it names and reports each job", async () => {
+	const response = await legacy("POST", "/downloads/bulk", { action: "cancel", jobIds: ["missing-job"] });
+	const body = await response.json();
+
+	expect(body.results).toHaveLength(1);
+	expect(body.results[0]).toMatchObject({ id: "missing-job", ok: false });
+});
+
+test("the 1.6 backup-code status answers { remaining } and is 0 while two-factor is off", async () => {
+	const response = await legacy("GET", "/auth/two-factor/backup-codes");
+
+	expect(await response.json()).toEqual({ remaining: 0 });
+});
+
+test("the 1.6 notifications list answers the caller's inbox as a plain array", async () => {
+	const body = await (await legacy("GET", "/notifications")).json();
+
+	expect(body.map((notification: { id: string }) => notification.id).toSorted()).toEqual(["n-episode", "n-read", "n-system"]);
+});
+
+test("the 1.6 playback progress of a title answers the 1.7 title aggregate", async () => {
+	await seedMovie();
+
+	const body = await (await legacy("GET", `/me/playback-progress/${MOVIE_ID}`)).json();
+
+	expect(body).toMatchObject({ status: "unwatched", progress: null, completedEpisodes: 0 });
+});
