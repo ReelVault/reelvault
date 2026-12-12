@@ -31,10 +31,8 @@ class AdminAnalyticsService {
 				? new Date(now.getTime() - clampedDays * DAY)
 				: new Date(now.getTime() - serverConfig.analytics.windowDays * DAY);
 
-			const [globalData, topContentRaw] = await Promise.all([
-				watchedHistoryRepository.findGlobalAnalytics({ since, minInterruptedSeconds }),
-				watchedHistoryRepository.findTopPlayedMedia({ since, minInterruptedSeconds, limit: 10 }),
-			]);
+			const globalData = await watchedHistoryRepository.findGlobalAnalytics({ since, minInterruptedSeconds });
+			const topContentRaw = globalData.topPlayed;
 
 			const topContent: TopWatchedMedia[] = topContentRaw.map((m) => toTopWatchedMedia(m));
 
@@ -56,7 +54,7 @@ class AdminAnalyticsService {
 					userEmail: u.userEmail,
 					totalMinutes: u.totalMinutes,
 					titlesCount: u.titlesCount,
-					lastWatchedAt: u.lastWatchedAt ? u.lastWatchedAt.toISOString() : null,
+					lastWatchedAt: u.lastWatchedAt.toISOString(),
 				})),
 				recentPlays: globalData.recentPlays.map((p) => ({
 					id: p.id,
