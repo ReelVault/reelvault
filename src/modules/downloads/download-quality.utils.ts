@@ -1,5 +1,5 @@
 import { DOWNLOAD_QUALITIES, type DownloadQuality } from "@/integrations/drizzle-orm/constants/downloads.constants";
-import { buildFitPadFilter } from "@/integrations/ffmpeg/args/ffmpeg.filters";
+import { buildNoUpscaleFitPadFilter } from "@/integrations/ffmpeg/args/ffmpeg.filters";
 import { resolveDownloadThreads } from "@/integrations/ffmpeg/args/ffmpeg.threads";
 import { buildStreamMapArgs } from "@/integrations/ffmpeg/output/ffmpeg.hls-muxer";
 import { parseColonSeparatedSeconds } from "@/utils/time/time.utils";
@@ -39,7 +39,9 @@ export function ffmpegTimeToSeconds(value: string): number {
 /**
  * Output args for an offline-download MP4. `original` stream-copies (source
  * must already be MP4-compatible — the job fails with a clear error otherwise),
- * the re-encode presets scale to the target size and cap the bitrate.
+ * the re-encode presets scale down to the target size (never up: a smaller
+ * source encodes at its own size, below the nominal quality label) and cap
+ * the bitrate.
  */
 export function buildDownloadOutputArgs(quality: DownloadQuality, sourceDurationSeconds: number, activeDownloads = 1): string[] {
 	const spec = resolveDownloadQuality(quality);
@@ -53,7 +55,7 @@ export function buildDownloadOutputArgs(quality: DownloadQuality, sourceDuration
 	return [
 		...buildStreamMapArgs({}),
 		"-vf",
-		buildFitPadFilter(spec.width, spec.height),
+		buildNoUpscaleFitPadFilter(spec.width, spec.height),
 		"-c:v",
 		"libx264",
 		"-threads",

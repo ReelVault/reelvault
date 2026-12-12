@@ -37,7 +37,7 @@ describe("buildDownloadOutputArgs", () => {
 			"-map",
 			"0:a:0?",
 			"-vf",
-			"scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2:black",
+			String.raw`scale=trunc(min(max(iw\,ih*a)\,min(1280\,720*a))/2)*2:trunc(min(max(iw/a\,ih)\,min(1280/a\,720))/2)*2,pad=iw:ih:(ow-iw)/2:(oh-ih)/2:black`,
 			"-c:v",
 			"libx264",
 			"-threads",

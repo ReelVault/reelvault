@@ -116,6 +116,7 @@
 
 ### Performance
 
+- **Downloads no longer upscale SD sources** — the re-encode filter caps the scale at the source size (even-truncated, aspect preserved) while the shared frame-extraction filter is untouched. Encode: 640×360 **2.11 → 0.58 s** (−72.5%), 854×480 **2.15 → 0.99 s** (−53.7%), output size ~−1%; the dimension matrix is pinned with real ffmpeg runs, portrait and odd sizes included.
 - **Image downloads resolve each host once per burst** — bulk image fetches share the bounded 60 s DNS cache the plugins already use: lookups for 10 fetches to one host **10 → 1**, warm-resolver time **1,080 → 115 µs**; every cached address is still re-vetted before use.
 - **The retention sweep resolves a page's source paths once** — one chunked prefetch feeds every row's file removal and other-completed check (still evaluated per row under the write lock). A 500-row page: **2,502 → 1,003** statements (−60%), wall **~−20%**; 12 golden scenarios byte-identical.
 - **Bulk download actions overlap their filesystem work** — cancel/delete/retry run through the bounded IO concurrency with per-item error isolation. 50 jobs: cancel **10.1 → 5.9 ms** (−41%), delete **9.0 → 5.9 ms** (−34%); per-item results byte-identical.
