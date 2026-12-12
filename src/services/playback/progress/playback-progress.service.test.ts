@@ -662,13 +662,31 @@ describe("playback progress service: smart play batch", () => {
 		expect(result.suggestions[1]).toEqual({ metadataId: "meta-2", suggestion: null, inWatchlist: false });
 	});
 
-	test("batch smart play caps the request at fifty ids", async () => {
+	test("batch smart play answers every one of sixty ids", async () => {
 		await seedMovie();
 		const ids = Array.from({ length: 60 }, (_, index) => `meta-${index}`);
 
 		const result = await createService().getSmartPlayBatch(ids, "profile-1");
 
-		expect(result.suggestions).toHaveLength(50);
+		expect(result.suggestions).toHaveLength(60);
+	});
+
+	test("batch smart play refuses more than five hundred ids instead of cutting the list", async () => {
+		const ids = Array.from({ length: 501 }, (_, index) => `meta-${index}`);
+
+		await expect(createService().getSmartPlayBatch(ids, "profile-1")).rejects.toMatchObject({
+			category: "validation",
+			code: "validation.id_batch_too_large",
+		});
+	});
+
+	test("watch statuses refuse more than five hundred ids instead of cutting the list", async () => {
+		const ids = Array.from({ length: 501 }, (_, index) => `meta-${index}`);
+
+		await expect(createService().getWatchStatuses(ids, "profile-1")).rejects.toMatchObject({
+			category: "validation",
+			code: "validation.id_batch_too_large",
+		});
 	});
 
 	test("degrades the whole batch to null suggestions when the repository fails", async () => {

@@ -39,8 +39,17 @@ import { computePlaybackProgress, computeSmartPlay } from "./playback-progress.a
 import { PlaybackProgressPublisher } from "./playback-progress.publisher";
 import { normalizeStreamPrefLanguage, resolveProgressState, resolveTracks, toWatchStatus } from "./progress.utils";
 
-/** Hard cap for the batch smart-play endpoint (guards giant query strings). */
-const MAX_BATCH_IDS = 50;
+/** Most ids one batch call (smart play or watch status) accepts; a longer list is refused, never cut. */
+const MAX_BATCH_IDS = MAX_STATUSES_IDS;
+
+function assertBatchIds(ids: readonly string[]): void {
+	if (ids.length > MAX_BATCH_IDS) {
+		throw new DomainError("validation", `A batch accepts at most ${MAX_BATCH_IDS} ids`, {
+			code: "validation.id_batch_too_large",
+			params: { count: ids.length, max: MAX_BATCH_IDS },
+		});
+	}
+}
 
 /** One file prepared for the bulk watch-state write. */
 interface BulkWatchUpdate {
@@ -525,7 +534,8 @@ async function getSmartPlay(metadataId: string, profileId?: string): Promise<Sma
 async function getWatchStatuses(metadataIds: string[], profileId?: string): Promise<{ statuses: WatchStatus[] }> {
 	return await runSafely(serviceContext, "getWatchStatuses", async () => {
 		assertProfileId(profileId);
-		const ids = unique(metadataIds).slice(0, MAX_STATUSES_IDS);
+		const ids = unique(metadataIds);
+		assertBatchIds(ids);
 		if (ids.length === 0) return { statuses: [] };
 
 		const batch = await playbackRepository.findSmartPlayBatchData(ids, profileId);
@@ -538,7 +548,8 @@ async function getWatchStatuses(metadataIds: string[], profileId?: string): Prom
 async function getSmartPlayBatch(metadataIds: string[], profileId?: string): Promise<BatchSmartPlayResponse> {
 	return await runSafely(serviceContext, "getSmartPlayBatch", async () => {
 		assertProfileId(profileId);
-		const ids = unique(trimAndFilter(metadataIds)).slice(0, MAX_BATCH_IDS);
+		const ids = unique(trimAndFilter(metadataIds));
+		assertBatchIds(ids);
 		if (ids.length === 0) return { suggestions: [] };
 		// The batch statement carries the watchlist flags for the same id list.
 		// Only a failed batch falls back to the separate watchlist read, so an

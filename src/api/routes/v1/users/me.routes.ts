@@ -53,6 +53,9 @@ import { watchedHistoryService } from "@/services/users/history/watched-history.
 import { watchlistService } from "@/services/users/watchlist/watchlist.service";
 import { splitCommaList } from "@/utils/array/array.utils";
 
+/** 500 comma-joined ids of at most 36 characters each, plus separators. */
+const BATCH_IDS_QUERY_MAX_LENGTH = 20_000;
+
 export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playback"] })
 	.use(commonModel)
 	.use(authMiddleware)
@@ -237,16 +240,15 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	.get(
 		"/playback-suggestions",
 		async ({ query, profile }) => {
-			// The detail promises up to 50 ids; trim before the batch lookup.
-			const ids = splitCommaList(query.metadataIds).slice(0, 50);
-
-			return await playbackProgressService.getSmartPlayBatch(ids, requireProfileId(profile));
+			return await playbackProgressService.getSmartPlayBatch(splitCommaList(query.metadataIds), requireProfileId(profile));
 		},
 		{
-			query: t.Object({ metadataIds: t.String({ maxLength: 2000 }) }),
+			query: t.Object({ metadataIds: t.String({ maxLength: BATCH_IDS_QUERY_MAX_LENGTH }) }),
 			response: { ...ROUTE_ERRORS.AUTH, 200: "me.playback-suggestions.batch.response" },
 			...cached({ maxAge: 10, private: true }),
-			detail: { description: "Batch smart-play suggestions + watchlist flags for card grids (max 50 ids)." },
+			detail: {
+				description: "Batch smart-play suggestions + watchlist flags for card grids (up to 500 ids; more is a 400, never a silent cut).",
+			},
 		},
 	)
 	.get(
