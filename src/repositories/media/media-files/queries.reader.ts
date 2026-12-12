@@ -234,6 +234,7 @@ export async function findIdentitiesByIds(
 export interface MediaFilePathInfo {
 	readonly filePath: string;
 	readonly libraryId: string;
+	readonly episodeId: string | null;
 	readonly size: number | null;
 	readonly sourceMtimeMs: number | null;
 }
@@ -249,6 +250,7 @@ export async function findPathsByIds(ids: readonly string[]): Promise<Map<string
 				id: schema.mediaFiles.id,
 				filePath: schema.mediaFiles.filePath,
 				libraryId: schema.mediaFiles.libraryId,
+				episodeId: schema.mediaFiles.episodeId,
 				size: schema.mediaFiles.size,
 				sourceMtimeMs: schema.mediaFiles.sourceMtimeMs,
 			})
@@ -257,7 +259,10 @@ export async function findPathsByIds(ids: readonly string[]): Promise<Map<string
 	);
 
 	return new Map(
-		rows.map((row) => [row.id, { filePath: row.filePath, libraryId: row.libraryId, size: row.size, sourceMtimeMs: row.sourceMtimeMs }]),
+		rows.map((row) => [
+			row.id,
+			{ filePath: row.filePath, libraryId: row.libraryId, episodeId: row.episodeId, size: row.size, sourceMtimeMs: row.sourceMtimeMs },
+		]),
 	);
 }
 

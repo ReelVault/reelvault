@@ -3,7 +3,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
 import type { DownloadQuality } from "@/integrations/drizzle-orm/constants/downloads.constants";
-import { type DownloadRow, downloadsRepository } from "@/repositories/downloads/downloads.repository";
+import { type DownloadRow, type DownloadSourcePath, downloadsRepository } from "@/repositories/downloads/downloads.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { isMissingFile } from "@/utils/errors/domain.errors";
@@ -43,16 +43,19 @@ export function downloadFilePath(downloadId: string, fileName: string): string {
  */
 export async function findDownloadFilePath(
 	row: Pick<DownloadRow, "id" | "mediaFileId" | "quality" | "fileName">,
+	/** The row's source, already resolved by a bulk caller; resolved here when absent. */
+	source?: DownloadSourcePath,
 ): Promise<string | undefined> {
 	if (!row.fileName) return undefined;
 
 	const legacy = downloadFilePath(row.id, row.fileName);
 	if (await file(legacy).exists()) return legacy;
 
-	const source = (await mediaRepository.findPathsByIds([row.mediaFileId])).get(row.mediaFileId);
-	if (!source?.filePath) return undefined;
+	const resolved = source ?? (await mediaRepository.findPathsByIds([row.mediaFileId])).get(row.mediaFileId);
+	if (!resolved?.filePath) return undefined;
+	const sourcePath = resolved.filePath;
 
-	const byPath = join(downloadDirectoryForPath(source.filePath, row.quality), row.fileName);
+	const byPath = join(downloadDirectoryForPath(sourcePath, row.quality), row.fileName);
 	if (await file(byPath).exists()) return byPath;
 
 	return undefined;
@@ -156,38 +159,54 @@ export function downloadPartialFileName(fileName: string, downloadId: string): s
 	return `${fileName}.${downloadId}.part.mp4`;
 }
 
-async function findDownloadPartialPath(row: Pick<DownloadRow, "id" | "mediaFileId" | "quality" | "fileName">): Promise<string | undefined> {
+async function findDownloadPartialPath(
+	row: Pick<DownloadRow, "id" | "mediaFileId" | "quality" | "fileName">,
+	source?: DownloadSourcePath,
+): Promise<string | undefined> {
 	if (!row.fileName) return undefined;
 
-	const source = (await mediaRepository.findPathsByIds([row.mediaFileId])).get(row.mediaFileId);
-	if (!source?.filePath) return undefined;
+	const resolved = source ?? (await mediaRepository.findPathsByIds([row.mediaFileId])).get(row.mediaFileId);
+	if (!resolved?.filePath) return undefined;
 
-	return join(downloadDirectoryForPath(source.filePath, row.quality), downloadPartialFileName(row.fileName, row.id));
+	return join(downloadDirectoryForPath(resolved.filePath, row.quality), downloadPartialFileName(row.fileName, row.id));
 }
 
 /** Removes one download's working output. A partial belongs to its download alone, so no shared-artifact check applies. */
-async function deleteDownloadPartial(row: Pick<DownloadRow, "id" | "mediaFileId" | "quality" | "fileName">): Promise<void> {
-	const path = await findDownloadPartialPath(row);
+async function deleteDownloadPartial(
+	row: Pick<DownloadRow, "id" | "mediaFileId" | "quality" | "fileName">,
+	source?: DownloadSourcePath,
+): Promise<void> {
+	const path = await findDownloadPartialPath(row, source);
 	if (path) await deleteDownloadOutput(path);
 }
 
-export async function deleteDownloadFile(row: Pick<DownloadRow, "id" | "mediaFileId" | "quality" | "fileName">): Promise<void> {
+export async function deleteDownloadFile(
+	row: Pick<DownloadRow, "id" | "mediaFileId" | "quality" | "fileName">,
+	/** The row's source, prefetched by a bulk caller (the retention sweep) so the page reads it once, not per row. */
+	source?: DownloadSourcePath,
+): Promise<void> {
 	// awaits: sequential — the working output goes before the final one is resolved and removed
-	await deleteDownloadPartial(row);
+	await deleteDownloadPartial(row, source);
 
 	// The final artifact's path resolution, reference check and removal run under the write
 	// lock a share's prepare transaction holds, so a completed row inserted by a racing share
 	// is seen here (and keeps its file) instead of pointing at a file just removed.
 	await unitOfWorkRepository.runWrite(async () => {
-		const path = await findDownloadFilePath(row);
+		const path = await findDownloadFilePath(row, source);
 		if (!path) return;
 
 		// A legacy id-named folder belongs to this row alone. A path-keyed artifact is
 		// shared by every completed row for the same file and quality, so the last
 		// reference removes it, not the first one to be deleted or cancelled.
 		const legacyPath = downloadFilePath(row.id, row.fileName ?? "");
-		if (path !== legacyPath && (await downloadsRepository.hasOtherCompletedByMediaAndQuality(row.mediaFileId, row.quality, row.id))) {
-			return;
+		if (path !== legacyPath) {
+			let hasOtherCompleted: boolean;
+			if (source) {
+				hasOtherCompleted = await downloadsRepository.hasOtherCompletedBySourceAndQuality(source, row.quality, row.id);
+			} else {
+				hasOtherCompleted = await downloadsRepository.hasOtherCompletedByMediaAndQuality(row.mediaFileId, row.quality, row.id);
+			}
+			if (hasOtherCompleted) return;
 		}
 
 		await deleteDownloadOutput(path);

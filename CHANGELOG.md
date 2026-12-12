@@ -116,6 +116,7 @@
 
 ### Performance
 
+- **The retention sweep resolves a page's source paths once** — one chunked prefetch feeds every row's file removal and other-completed check (still evaluated per row under the write lock). A 500-row page: **2,502 → 1,003** statements (−60%), wall **~−20%**; 12 golden scenarios byte-identical.
 - **Bulk download actions overlap their filesystem work** — cancel/delete/retry run through the bounded IO concurrency with per-item error isolation. 50 jobs: cancel **10.1 → 5.9 ms** (−41%), delete **9.0 → 5.9 ms** (−34%); per-item results byte-identical.
 - **The orphan sweep reads the download tree in parallel** — directory listings and manifest probes run concurrently within the IO budget while keeping traversal order; removals stay sequential. Listings **3.2–3.7×**, manifest reads **2.5–2.8×**, the whole sweep **~1.7×** faster, with byte-identical output.
 - **Profile-less requests stop reading the database once the account is known open** — the "fully open" verdict is cached for 10 s on the existing profile cache (gated verdicts and errors are never cached, profile writes invalidate immediately): **1 statement → 0**, **15–23 → 0.2–0.4 µs** per request.

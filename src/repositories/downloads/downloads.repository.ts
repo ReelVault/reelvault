@@ -9,6 +9,7 @@ import { buildWhereConditions, type QueryMap } from "@/integrations/drizzle-orm/
 import { applySorting, withTiebreaker } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import { isUniqueConflict } from "@/integrations/drizzle-orm/query/upsert-by-identity.writer";
+import { findPathsByIds } from "@/repositories/media/media-files/queries.reader";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { parseDateBound } from "@/utils/time/time.utils";
 import { findExistingQualityPairsByProfileAndMedia } from "./downloads-adoption.reader";
@@ -115,20 +116,20 @@ function sameSourceMediaIds(source: DownloadSourcePath, tx?: DatabaseTransaction
 		);
 }
 
-/**
- * Downloads whose media file lives at the same source path as `mediaFileId`,
- * resolved with one source read for callers that do not hold the path already.
- */
-async function sameSourcePath(mediaFileId: string, tx?: DatabaseTransaction) {
-	const client = databaseFactory.getClient({ tx });
-	const [source] = await client
-		.select({ filePath: schema.mediaFiles.filePath, episodeId: schema.mediaFiles.episodeId })
-		.from(schema.mediaFiles)
-		.where(eq(schema.mediaFiles.id, mediaFileId))
-		.limit(1);
-	if (!source) return sql`0 = 1`;
-
-	return inArray(downloads.table.mediaFileId, sameSourceMediaIds(source, tx));
+/** True while a completed row other than `downloadId` serves `source` at `quality`, for a caller that already resolved the source. */
+async function hasOtherCompletedBySourceAndQuality(
+	source: DownloadSourcePath,
+	quality: DownloadQuality,
+	downloadId: string,
+): Promise<boolean> {
+	return await downloads.isExists({
+		where: and(
+			inArray(downloads.table.mediaFileId, sameSourceMediaIds(source)),
+			eq(downloads.table.quality, quality),
+			eq(downloads.table.status, "completed"),
+			ne(downloads.table.id, downloadId),
+		),
+	});
 }
 
 /**
@@ -552,15 +553,13 @@ const overrides = {
 
 	/** True while a completed row other than `downloadId` serves the same source path at the same quality. */
 	async hasOtherCompletedByMediaAndQuality(mediaFileId: string, quality: DownloadQuality, downloadId: string): Promise<boolean> {
-		return await downloads.isExists({
-			where: and(
-				await sameSourcePath(mediaFileId),
-				eq(downloads.table.quality, quality),
-				eq(downloads.table.status, "completed"),
-				ne(downloads.table.id, downloadId),
-			),
-		});
+		const source = (await findPathsByIds([mediaFileId])).get(mediaFileId);
+		if (!source) return false;
+
+		return await hasOtherCompletedBySourceAndQuality(source, quality, downloadId);
 	},
+
+	hasOtherCompletedBySourceAndQuality,
 
 	/** The profile's waiting downloads, oldest first: the next ones to start as running slots free up. */
 	async findPendingByProfile(profileId: string, limit: number): Promise<DownloadRow[]> {

@@ -24,6 +24,7 @@ import { insertProfilePolicies, selectNotifications } from "../../../tests/helpe
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { waitFor } from "../../../tests/helpers/wait.helper";
 import { type DownloadRunContext, runClaimedDownload } from "./download.runner";
+import { downloadPartialFileName } from "./download-files.utils";
 import { downloadDirectoryForPath } from "./download-storage.utils";
 import { downloadsService } from "./downloads.service";
 
@@ -1711,6 +1712,262 @@ describe("DownloadsService.sweepExpired", () => {
 		expect(await fileExists(artifactPath("dl-old", "old.mp4"))).toBe(false);
 		expect(await downloadsRepository.findById("dl-new")).toMatchObject({ id: "dl-new" });
 		expect(await fileExists(artifactPath("dl-new", "new.mp4"))).toBe(true);
+	});
+
+	test("removes nothing when no job is expired", async () => {
+		systemSettingsStore.setRuntimeValue("downloads.retentionDays", 14);
+		await insertDownload({ id: "dl-recent", status: "completed", sizeBytes: 5, fileName: "recent.mp4", updatedAt: new Date() });
+
+		expect(await downloadsService.sweepExpired()).toEqual({ removed: 0 });
+		expect(await downloadsRepository.findById("dl-recent")).toMatchObject({ id: "dl-recent" });
+	});
+
+	test("removes a legacy artifact and keeps a by-path artifact with the same file name", async () => {
+		systemSettingsStore.setRuntimeValue("downloads.retentionDays", 14);
+		await insertDownload({ id: "dl-legacy", status: "completed", sizeBytes: 5, fileName: "same.mp4", updatedAt: daysAgo(30) });
+		const byPathFile = join(downloadDirectoryForPath("/media/movie.mkv", "720p-mobile"), "same.mp4");
+		mkdirSync(join(serverConfig.paths.downloads, "dl-legacy"), { recursive: true });
+		writeFileSync(artifactPath("dl-legacy", "same.mp4"), "x");
+		mkdirSync(join(byPathFile, ".."), { recursive: true });
+		writeFileSync(byPathFile, "x");
+
+		expect(await downloadsService.sweepExpired()).toEqual({ removed: 1 });
+
+		expect(await downloadsRepository.findById("dl-legacy")).toBeUndefined();
+		expect(await fileExists(artifactPath("dl-legacy", "same.mp4"))).toBe(false);
+		expect(await fileExists(byPathFile)).toBe(true);
+	});
+
+	test("removes an expired row whose artifact never landed on disk", async () => {
+		systemSettingsStore.setRuntimeValue("downloads.retentionDays", 14);
+		await insertDownload({
+			id: "dl-ghost",
+			status: "completed",
+			mediaFileId: "file-3",
+			sizeBytes: 5,
+			fileName: "ghost.mp4",
+			updatedAt: daysAgo(30),
+		});
+
+		expect(await downloadsService.sweepExpired()).toEqual({ removed: 1 });
+		expect(await downloadsRepository.findById("dl-ghost")).toBeUndefined();
+	});
+});
+
+describe("DownloadsService.sweepExpired shared artifacts", () => {
+	test("removes the shared by-path artifact only when its last expired row goes", async () => {
+		systemSettingsStore.setRuntimeValue("downloads.retentionDays", 14);
+		await insertDownload({ id: "dl-shared-1", status: "completed", sizeBytes: 5, fileName: "shared.mp4", updatedAt: daysAgo(30) });
+		await insertDownload({
+			id: "dl-shared-2",
+			status: "completed",
+			profileId: "profile-2",
+			sizeBytes: 5,
+			fileName: "shared.mp4",
+			updatedAt: daysAgo(30),
+		});
+		const byPathFile = join(downloadDirectoryForPath("/media/movie.mkv", "720p-mobile"), "shared.mp4");
+		const partialFile = join(
+			downloadDirectoryForPath("/media/movie.mkv", "720p-mobile"),
+			downloadPartialFileName("shared.mp4", "dl-shared-1"),
+		);
+		for (const path of [byPathFile, partialFile]) {
+			mkdirSync(join(path, ".."), { recursive: true });
+			writeFileSync(path, "x");
+		}
+
+		expect(await downloadsService.sweepExpired()).toEqual({ removed: 2 });
+
+		expect(await downloadsRepository.findById("dl-shared-1")).toBeUndefined();
+		expect(await downloadsRepository.findById("dl-shared-2")).toBeUndefined();
+		expect(await fileExists(byPathFile)).toBe(false);
+		expect(await fileExists(partialFile)).toBe(false);
+	});
+
+	test("keeps the shared by-path artifact while a recent completed row serves the same source", async () => {
+		systemSettingsStore.setRuntimeValue("downloads.retentionDays", 14);
+		await insertDownload({
+			id: "dl-expired",
+			status: "completed",
+			mediaFileId: "file-2",
+			sizeBytes: 5,
+			fileName: "keep.mp4",
+			updatedAt: daysAgo(30),
+		});
+		await insertDownload({
+			id: "dl-survivor",
+			status: "completed",
+			profileId: "profile-2",
+			mediaFileId: "file-2",
+			sizeBytes: 5,
+			fileName: "keep.mp4",
+			updatedAt: new Date(),
+		});
+		const byPathFile = join(downloadDirectoryForPath("/media/other.mkv", "720p-mobile"), "keep.mp4");
+		mkdirSync(join(byPathFile, ".."), { recursive: true });
+		writeFileSync(byPathFile, "x");
+
+		expect(await downloadsService.sweepExpired()).toEqual({ removed: 1 });
+
+		expect(await downloadsRepository.findById("dl-expired")).toBeUndefined();
+		expect(await downloadsRepository.findById("dl-survivor")).toMatchObject({ id: "dl-survivor" });
+		expect(await fileExists(byPathFile)).toBe(true);
+	});
+});
+
+describe("DownloadsService.sweepExpired source edge cases", () => {
+	test("removes the expired episode row's artifact although a movie row shares its source path", async () => {
+		await seedSeason();
+		await db.client().insert(schema.mediaFiles).values({
+			id: "file-movie-e1-path",
+			libraryId: "lib-1",
+			metadataId: "meta-1",
+			movieId: "movie-1",
+			fileName: "e1-movie.mkv",
+			filePath: "/tv/e1.mkv",
+			size: 600,
+			duration: 1_500,
+		});
+		systemSettingsStore.setRuntimeValue("downloads.retentionDays", 14);
+		await insertDownload({
+			id: "dl-episode",
+			status: "completed",
+			mediaFileId: "ep-file-1",
+			sizeBytes: 5,
+			fileName: "episode.mp4",
+			updatedAt: daysAgo(30),
+		});
+		await insertDownload({
+			id: "dl-movie",
+			status: "completed",
+			profileId: "profile-2",
+			mediaFileId: "file-movie-e1-path",
+			sizeBytes: 5,
+			fileName: "episode.mp4",
+			updatedAt: new Date(),
+		});
+		const byPathFile = join(downloadDirectoryForPath("/tv/e1.mkv", "720p-mobile"), "episode.mp4");
+		mkdirSync(join(byPathFile, ".."), { recursive: true });
+		writeFileSync(byPathFile, "x");
+
+		expect(await downloadsService.sweepExpired()).toEqual({ removed: 1 });
+
+		expect(await downloadsRepository.findById("dl-episode")).toBeUndefined();
+		expect(await downloadsRepository.findById("dl-movie")).toMatchObject({ id: "dl-movie" });
+		expect(await fileExists(byPathFile)).toBe(false);
+	});
+
+	test("removes the expired movie row's artifact although an episode row shares its source path", async () => {
+		await seedSeason();
+		await db.client().insert(schema.mediaFiles).values({
+			id: "file-movie-e1-path",
+			libraryId: "lib-1",
+			metadataId: "meta-1",
+			movieId: "movie-1",
+			fileName: "e1-movie.mkv",
+			filePath: "/tv/e1.mkv",
+			size: 600,
+			duration: 1_500,
+		});
+		systemSettingsStore.setRuntimeValue("downloads.retentionDays", 14);
+		await insertDownload({
+			id: "dl-movie",
+			status: "completed",
+			mediaFileId: "file-movie-e1-path",
+			sizeBytes: 5,
+			fileName: "movie.mp4",
+			updatedAt: daysAgo(30),
+		});
+		await insertDownload({
+			id: "dl-episode",
+			status: "completed",
+			profileId: "profile-2",
+			mediaFileId: "ep-file-1",
+			sizeBytes: 5,
+			fileName: "movie.mp4",
+			updatedAt: new Date(),
+		});
+		const byPathFile = join(downloadDirectoryForPath("/tv/e1.mkv", "720p-mobile"), "movie.mp4");
+		mkdirSync(join(byPathFile, ".."), { recursive: true });
+		writeFileSync(byPathFile, "x");
+
+		expect(await downloadsService.sweepExpired()).toEqual({ removed: 1 });
+
+		expect(await downloadsRepository.findById("dl-movie")).toBeUndefined();
+		expect(await downloadsRepository.findById("dl-episode")).toMatchObject({ id: "dl-episode" });
+		expect(await fileExists(byPathFile)).toBe(false);
+	});
+
+	test("removes the legacy artifact of an expired row whose source file has no path", async () => {
+		systemSettingsStore.setRuntimeValue("downloads.retentionDays", 14);
+		await insertDownload({
+			id: "dl-no-path",
+			status: "completed",
+			mediaFileId: "file-no-path",
+			sizeBytes: 5,
+			fileName: "gone.mp4",
+			updatedAt: daysAgo(30),
+		});
+		mkdirSync(join(serverConfig.paths.downloads, "dl-no-path"), { recursive: true });
+		writeFileSync(artifactPath("dl-no-path", "gone.mp4"), "x");
+
+		expect(await downloadsService.sweepExpired()).toEqual({ removed: 1 });
+
+		expect(await downloadsRepository.findById("dl-no-path")).toBeUndefined();
+		expect(await fileExists(artifactPath("dl-no-path", "gone.mp4"))).toBe(false);
+	});
+});
+
+describe("DownloadsService.sweepExpired failures and pages", () => {
+	test("continues the sweep past a row whose removal fails", async () => {
+		systemSettingsStore.setRuntimeValue("downloads.retentionDays", 14);
+		for (const id of ["dl-first", "dl-broken", "dl-last"]) {
+			await insertDownload({
+				id,
+				status: "completed",
+				mediaFileId: "file-3",
+				sizeBytes: 5,
+				fileName: `${id}.mp4`,
+				updatedAt: daysAgo(30),
+			});
+			mkdirSync(join(serverConfig.paths.downloads, id), { recursive: true });
+			writeFileSync(artifactPath(id, `${id}.mp4`), "x");
+		}
+		const originalDelete = downloadsRepository.delete;
+		spies.push(
+			spyOn(downloadsRepository, "delete").mockImplementation(async (id: string) => {
+				if (id === "dl-broken") throw new Error("simulated removal failure");
+				return await originalDelete(id);
+			}),
+		);
+
+		expect(await downloadsService.sweepExpired()).toEqual({ removed: 2 });
+
+		expect(await downloadsRepository.findById("dl-first")).toBeUndefined();
+		expect(await downloadsRepository.findById("dl-last")).toBeUndefined();
+		expect(await downloadsRepository.findById("dl-broken")).toMatchObject({ id: "dl-broken" });
+		expect(await fileExists(artifactPath("dl-first", "dl-first.mp4"))).toBe(false);
+		expect(await fileExists(artifactPath("dl-broken", "dl-broken.mp4"))).toBe(false);
+		expect(await fileExists(artifactPath("dl-last", "dl-last.mp4"))).toBe(false);
+	});
+
+	test("sweeps past a full page into the next page", async () => {
+		systemSettingsStore.setRuntimeValue("downloads.retentionDays", 14);
+		await db
+			.client()
+			.insert(schema.downloads)
+			.values(
+				Array.from({ length: 501 }, (_, index) => ({
+					id: `dl-page-${index}`,
+					profileId: "profile-1",
+					mediaFileId: "file-1",
+					status: "completed" as const,
+					updatedAt: daysAgo(30),
+				})),
+			);
+
+		expect(await downloadsService.sweepExpired()).toEqual({ removed: 501 });
+		expect(await downloadsRepository.findByProfile("profile-1")).toEqual([]);
 	});
 });
 

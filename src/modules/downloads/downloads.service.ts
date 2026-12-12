@@ -4,7 +4,7 @@ import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downlo
 import { buildAdminPagination, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { seasonsRepository } from "@/repositories/catalog/seasons.repository";
-import { type DownloadRow, downloadsRepository } from "@/repositories/downloads/downloads.repository";
+import { type DownloadRow, type DownloadSourcePath, downloadsRepository } from "@/repositories/downloads/downloads.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { resolveDownloadsPolicy } from "@/services/policies/library-policy.service";
@@ -79,9 +79,9 @@ async function assertDownloadsEnabledForPaths(paths: readonly string[]): Promise
 }
 
 /** The file goes before its row, so a failed removal keeps the row to retry. */
-async function removeDownload(row: DownloadRow): Promise<void> {
+async function removeDownload(row: DownloadRow, source?: DownloadSourcePath): Promise<void> {
 	// awaits: sequential — the file is removed before its row, so a failed removal keeps the row to retry
-	await deleteDownloadFile(row);
+	await deleteDownloadFile(row, source);
 	await downloadsRepository.delete(row.id);
 }
 
@@ -637,11 +637,16 @@ class DownloadsService {
 			const rows = await fetchPage(SWEEP_PAGE_SIZE);
 			if (rows.length === 0) break;
 
+			// One chunked read of the page's sources instead of resolving each row's source
+			// path inside its removal; removals stay sequential, so the last-owner check in
+			// download-files.utils still reads the rows still present at each row's turn.
+			const sources = await mediaRepository.findPathsByIds(rows.map((row) => row.mediaFileId));
+
 			let progressed = false;
 			for (const row of rows) {
 				// One EBUSY/EACCES must not abort the whole sweep.
 				try {
-					await removeDownload(row);
+					await removeDownload(row, sources.get(row.mediaFileId));
 					removed++;
 					progressed = true;
 				} catch (error) {
