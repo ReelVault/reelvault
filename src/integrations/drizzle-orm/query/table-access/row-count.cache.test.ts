@@ -57,6 +57,7 @@ describe("cachedCount", () => {
 	test("derives byte and entry budgets from installed memory", () => {
 		const resources = (gib: number) => new SystemResourcesService({ totalMemoryKiB: () => gib * MIB });
 
+		expect(countCacheBudgets(resources(1))).toEqual({ maxWeight: MIB, maxSize: 125 });
 		expect(countCacheBudgets(resources(2))).toEqual({ maxWeight: 2 * MIB, maxSize: 250 });
 		expect(countCacheBudgets(resources(8))).toEqual({ maxWeight: 8 * MIB, maxSize: 512 });
 		expect(countCacheBudgets(resources(32))).toEqual({ maxWeight: 16 * MIB, maxSize: 2_000 });

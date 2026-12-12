@@ -19,9 +19,12 @@ describe("ProviderResultCaches", () => {
 	});
 
 	test("scales the per-cache byte budget with installed memory", () => {
+		const at1GiB = new SystemResourcesService({ totalMemoryKiB: () => 1 * 1_024 * 1_024 });
 		const at2GiB = new SystemResourcesService({ totalMemoryKiB: () => 2 * 1_024 * 1_024 });
 		const at8GiB = new SystemResourcesService({ totalMemoryKiB: () => 8 * 1_024 * 1_024 });
 
+		// At 1 GiB the scaled value (1 MiB per GiB) already sits at the halved floor's level, so it stands.
+		expect(providerCacheByteBudget(at1GiB)).toBe(MIB);
 		expect(providerCacheByteBudget(at2GiB)).toBe(2 * MIB);
 		expect(providerCacheByteBudget(at8GiB)).toBe(8 * MIB);
 	});

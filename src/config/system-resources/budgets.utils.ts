@@ -184,6 +184,12 @@ export function ingestConcurrency(capacity: number): number {
 	return capacityBudget(capacity, { divisor: 2, min: 1, max: 3 });
 }
 
+/** Pooled XML sidecar parse workers. A second worker only earns its heap when
+ * the capacity clearly funds parallel parses beside ingest and ffmpeg. */
+export function xmlParsePoolSize(capacity: number): number {
+	return capacityBudget(capacity, { divisor: 4, min: 1, max: 2, rounding: "ceil" });
+}
+
 /**
  * Concurrent software video transcodes. Each one burns a full CPU budget, and
  * on a slow box four of them starve HTTP and the database. Hardware transcodes
@@ -210,12 +216,17 @@ export function workerAutoConcurrency(workerId: string, capacity: number): numbe
 /**
  * A value that scales with installed memory: `perGb` for each GiB of RAM,
  * clamped to [min, max]. Unknown RAM → `min`, so a cache we cannot size is
- * never over-allocated.
+ * never over-allocated. Below 2 GiB the floor itself scales linearly with
+ * RAM (`min × memGb/2`, at least 1): independent cache floors otherwise sum
+ * to ~73 MiB on a 1 GiB host no matter how little RAM it has. At 2 GiB and
+ * above the floor is exactly `min`, so larger hosts are unchanged.
  */
 export function ramScaled(totalKiB: number | undefined, perGb: number, min: number, max: number): number {
 	if (totalKiB === undefined) return min;
 
 	const memGb = totalKiB / MIB;
+	let effectiveMin = min;
+	if (memGb < 2) effectiveMin = Math.max(1, Math.floor(min * (memGb / 2)));
 
-	return clamp(Math.floor(memGb * perGb), min, max);
+	return clamp(Math.floor(memGb * perGb), effectiveMin, max);
 }

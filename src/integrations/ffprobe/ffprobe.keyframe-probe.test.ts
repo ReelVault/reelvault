@@ -135,7 +135,8 @@ describe("keyframe cache budget", () => {
 	});
 
 	it("sizes the byte budget from installed RAM", () => {
-		expect(budgetsFromMemory(keyframeCacheBudgets, [2, 8, 32])).toEqual([
+		expect(budgetsFromMemory(keyframeCacheBudgets, [1, 2, 8, 32])).toEqual([
+			{ maxWeight: 4 * MIB, maxSize: 75 },
 			{ maxWeight: 8 * MIB, maxSize: 150 },
 			{ maxWeight: 32 * MIB, maxSize: 240 },
 			{ maxWeight: 128 * MIB, maxSize: 600 },

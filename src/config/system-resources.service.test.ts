@@ -205,11 +205,11 @@ describe("SystemResourcesService per-worker and memory budgets", () => {
 	});
 
 	test("RAM-scaled budgets clamp to their floor and ceiling", () => {
-		// 0.5 GB * 32 = 16 in-flight responses, raised to the 32 floor
+		// 0.5 GB * 32 = 16 in-flight responses; below 2 GiB the 32 floor scales to 8, so the scaled value stands
 		const tinyMemService = new SystemResourcesService({ totalMemoryKiB: () => 512 * 1024 });
-		expect(tinyMemService.getMaxInflightResponses()).toBe(32);
-		// 0.5 GB * 2 = 1 entry, raised to the min of 25
-		expect(tinyMemService.getRamScaled(2, 25, 100)).toBe(25);
+		expect(tinyMemService.getMaxInflightResponses()).toBe(16);
+		// 0.5 GB * 2 = 1 entry, raised to the scaled floor of 25 * 0.25 = 6
+		expect(tinyMemService.getRamScaled(2, 25, 100)).toBe(6);
 
 		// 64 GB * 40 = 2560 entries, lowered to the max of 100
 		const hugeMemService = new SystemResourcesService({ totalMemoryKiB: () => 64 * 1024 * 1024 });
@@ -244,6 +244,68 @@ describe("SystemResourcesService per-worker and memory budgets", () => {
 		expect(highMemService.getRamScaled(2 * mib, 32 * mib, 256 * mib)).toBe(60 * mib);
 		// 30 GB * 16 MiB = 480 MiB -> clamped down to the 256 MiB ceiling
 		expect(highMemService.getRamScaled(16 * mib, 32 * mib, 256 * mib)).toBe(256 * mib);
+	});
+});
+
+describe("SystemResourcesService sharp concurrency RAM ceiling", () => {
+	test("ram ceiling ramps sharp concurrency with installed memory up to the CPU budget", () => {
+		const gibKiB = 1024 * 1024;
+		// 16 fast cores: capacity 24, CPU sharp budget 4 — only the RAM ceiling binds below 8 GiB.
+		const sixteenFastAt = (ramGiB: number) =>
+			new SystemResourcesService({ cores: () => 16, speedFactor: () => 1.5, totalMemoryKiB: () => ramGiB * gibKiB });
+		expect(sixteenFastAt(1).getSharpConcurrency()).toBe(1);
+		expect(sixteenFastAt(2).getSharpConcurrency()).toBe(1);
+		expect(sixteenFastAt(4).getSharpConcurrency()).toBe(2);
+		expect(sixteenFastAt(8).getSharpConcurrency()).toBe(4);
+		expect(sixteenFastAt(32).getSharpConcurrency()).toBe(4);
+
+		// 4 fast cores: capacity 4, CPU sharp budget 2 — the RAM ceiling binds only below 4 GiB.
+		const fourCoreAt = (ramGiB: number) =>
+			new SystemResourcesService({ cores: () => 4, speedFactor: () => 1, totalMemoryKiB: () => ramGiB * gibKiB });
+		expect(fourCoreAt(2).getSharpConcurrency()).toBe(1);
+		expect(fourCoreAt(4).getSharpConcurrency()).toBe(2);
+		expect(fourCoreAt(32).getSharpConcurrency()).toBe(2);
+
+		// Unknown RAM takes the minimum, like every other RAM-scaled budget.
+		const unknownRam = new SystemResourcesService({ cores: () => 16, speedFactor: () => 1.5, totalMemoryKiB: () => undefined });
+		expect(unknownRam.getSharpConcurrency()).toBe(1);
+	});
+});
+
+describe("SystemResourcesService sub-2 GiB RAM tier", () => {
+	test("below 2 GiB the floor scales with installed RAM and at 2 GiB and above it is unchanged", () => {
+		const mib = 1024 * 1024;
+		const atGiB = (gib: number) => new SystemResourcesService({ totalMemoryKiB: () => gib * mib });
+
+		// Floor-bound budget (2 MiB per GiB, 32 MiB floor): the scaled value sits under the floor through 16 GiB.
+		expect(atGiB(0.5).getRamScaled(2 * mib, 32 * mib, 256 * mib)).toBe(8 * mib);
+		expect(atGiB(1).getRamScaled(2 * mib, 32 * mib, 256 * mib)).toBe(16 * mib);
+		expect(atGiB(1.5).getRamScaled(2 * mib, 32 * mib, 256 * mib)).toBe(24 * mib);
+		expect(atGiB(2).getRamScaled(2 * mib, 32 * mib, 256 * mib)).toBe(32 * mib);
+		expect(atGiB(4).getRamScaled(2 * mib, 32 * mib, 256 * mib)).toBe(32 * mib);
+
+		// Scaled-binds budget (32 in-flight per GiB, floor 32): the scaled value stands at 1 GiB and the halved floor at 0.5 GiB.
+		expect(atGiB(1).getMaxInflightResponses()).toBe(32);
+		expect(atGiB(0.5).getMaxInflightResponses()).toBe(16);
+	});
+
+	test("unknown RAM gives trickplay the minimum grid and frame budgets", () => {
+		// 16 fast cores would fund two grids and two decoders; unknown RAM must not assume them.
+		const service = new SystemResourcesService({ cores: () => 16, speedFactor: () => 1.5, totalMemoryKiB: () => undefined });
+
+		expect(service.getTrickplayConcurrency()).toBe(1);
+		expect(service.getTrickplayFrameConcurrency()).toBe(1);
+	});
+});
+
+describe("SystemResourcesService XML parse pool size", () => {
+	test("the XML parse pool grows to two workers only when capacity funds a second", () => {
+		expect(new SystemResourcesService({ cores: () => 1, speedFactor: () => 1 }).getXmlParsePoolSize()).toBe(1);
+		// 4 cores × 1.0 → capacity 4: still one worker beside ingest and ffmpeg.
+		expect(new SystemResourcesService({ cores: () => 4, speedFactor: () => 1 }).getXmlParsePoolSize()).toBe(1);
+		expect(new SystemResourcesService({ cores: () => 16, speedFactor: () => 1 }).getXmlParsePoolSize()).toBe(2);
+		// 12 slow cores × 0.35 → capacity 4: slow cores keep one worker.
+		expect(new SystemResourcesService({ cores: () => 12, speedFactor: () => 0.35 }).getXmlParsePoolSize()).toBe(1);
 	});
 });
 
