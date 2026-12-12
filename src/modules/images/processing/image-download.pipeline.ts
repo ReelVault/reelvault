@@ -6,7 +6,7 @@ import type { SharpImageOptions } from "@/integrations/sharp/sharp.types";
 import { createImageTemporaryPath } from "@/modules/images/image-temp-path.utils";
 import { toOptimizedImageFields } from "@/modules/images/optimized-image.utils";
 import type { ImageOwnerTarget, PersistedImageInput } from "@/repositories/images/images.repository";
-import { recordImageManifest } from "@/services/images/image-manifest.utils";
+import { type ImageManifestBatch, recordImageManifest } from "@/services/images/image-manifest.utils";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { createDirectory } from "@/utils/filesystem/directory.utils";
@@ -42,6 +42,8 @@ interface ImageAcquisition {
 	priority?: boolean | undefined;
 	/** True when the resolved path is a temp copy cleanup must delete; false for a user file read in place. */
 	sourceIsTemporary: boolean;
+	/** When set, the manifest entry is collected here instead of written now; the batch owner flushes it once. */
+	manifestBatch?: ImageManifestBatch | undefined;
 }
 
 const defaultDependencies: ServiceDependencies = {
@@ -75,7 +77,11 @@ export class ImageDownloadPipeline {
 		target: ImageOwnerTarget,
 		variant: CatalogImageType | "avatar",
 		imageType: string,
-		options?: { readonly signal?: AbortSignal | undefined; readonly priority?: boolean | undefined },
+		options?: {
+			readonly signal?: AbortSignal | undefined;
+			readonly priority?: boolean | undefined;
+			readonly manifestBatch?: ImageManifestBatch | undefined;
+		},
 	): Promise<PersistedImageInput> {
 		const signal = options?.signal;
 		const priority = options?.priority ?? false;
@@ -88,6 +94,7 @@ export class ImageDownloadPipeline {
 			},
 			priority,
 			sourceIsTemporary: true,
+			manifestBatch: options?.manifestBatch,
 		});
 	}
 
@@ -97,15 +104,16 @@ export class ImageDownloadPipeline {
 		target: ImageOwnerTarget,
 		variant: CatalogImageType | "avatar",
 		imageType: string,
-		signal?: AbortSignal,
+		options?: { readonly signal?: AbortSignal | undefined; readonly manifestBatch?: ImageManifestBatch | undefined },
 	): Promise<PersistedImageInput> {
-		return await this.prepareImage(target, variant, imageType, signal, {
+		return await this.prepareImage(target, variant, imageType, options?.signal, {
 			acquire: async () => {
 				await this.assertLocalSource(sourceFilePath);
 
 				return sourceFilePath;
 			},
 			sourceIsTemporary: false,
+			manifestBatch: options?.manifestBatch,
 		});
 	}
 
@@ -154,9 +162,14 @@ export class ImageDownloadPipeline {
 			sourceHash: source.sourceHash,
 		});
 
-		await this.dependencies.recordManifest(target.ownerStableKey, imageType, { ...source, ...placed });
+		const persisted = { ...source, ...placed };
+		if (acquisition.manifestBatch) {
+			acquisition.manifestBatch.record(target.ownerStableKey, imageType, persisted);
+		} else {
+			await this.dependencies.recordManifest(target.ownerStableKey, imageType, persisted);
+		}
 
-		return { ...source, ...placed };
+		return persisted;
 	}
 
 	/** Validates a local artwork file in place; sharp then opens this path directly, with no temp copy. */

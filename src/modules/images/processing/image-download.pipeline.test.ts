@@ -7,6 +7,7 @@ import sharp from "sharp";
 import { serverConfig } from "@/config/server/server.config";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { getImageMetadata, optimizeImageWithInfo } from "@/integrations/sharp/sharp.actions";
+import { type ImageManifest, ImageManifestBatch, readImageManifest } from "@/services/images/image-manifest.utils";
 import { createDirectory, removeTree } from "@/utils/filesystem/directory.utils";
 import { deleteFile, fileExists, getFileStats, writeFileAtomic } from "@/utils/filesystem/file.utils";
 import { ImageDownloadPipeline } from "./image-download.pipeline";
@@ -22,6 +23,22 @@ const SOURCE_HASH = "9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6
 const STABLE_KEY =
 	"v1:local:696d616765:6f776e65722d6b65793a706f737465723a39663634613734376531623937663133316661626236623434373239366339623666303230316537396662336335333536653663373765383962366138303661";
 const STABLE_PATH = "/images/posters/9c414d6046be20fa889ea6071f6d0b7bf20c6519e63fa3dc3bab31e703701116.webp";
+const BATCHED_POSTER_MANIFEST: ImageManifest = {
+	version: 1,
+	ownerStableKey: "owner-key",
+	entries: [
+		{
+			imageType: "poster",
+			stableKey: STABLE_KEY,
+			sourceHash: SOURCE_HASH,
+			localPath: STABLE_PATH,
+			contentType: "image/webp",
+			width: 320,
+			height: 240,
+			fileSize: 4,
+		},
+	],
+};
 const URL = "https://example.test/poster.jpg";
 const TARGET = { ownerStableKey: "owner-key" };
 
@@ -201,6 +218,67 @@ describe("ImageDownloadPipeline", () => {
 			code: "image.write_failed",
 		});
 		expect(spies.deleted.filter((path) => path.endsWith(".source.tmp"))).toHaveLength(1);
+	});
+});
+
+/** Runs one pipeline entry point against an open batch and returns the manifest its flush wrote. */
+async function runBatchedPoster(
+	prefix: string,
+	run: (pipeline: ImageDownloadPipeline, batch: ImageManifestBatch) => Promise<void>,
+): Promise<ImageManifest | undefined> {
+	const root = await mkdtemp(join(tmpdir(), prefix));
+	try {
+		const { pipeline, spies } = createPipeline();
+		const batch = new ImageManifestBatch(root);
+
+		await run(pipeline, batch);
+
+		expect(spies.manifests).toEqual([]);
+		expect(await readImageManifest(root, "owner-key")).toBeUndefined();
+
+		await batch.flush();
+
+		return await readImageManifest(root, "owner-key");
+	} finally {
+		await removeTree(root);
+	}
+}
+
+describe("ImageDownloadPipeline batched manifest", () => {
+	test("downloadAndPrepare collects the entry into the batch instead of recording it now", async () => {
+		const stored = await runBatchedPoster("reelvault-pipeline-batch-", async (pipeline, batch) => {
+			await pipeline.downloadAndPrepare(URL, TARGET, "poster", "poster", { manifestBatch: batch });
+		});
+
+		expect(stored).toEqual(BATCHED_POSTER_MANIFEST);
+	});
+
+	test("prepareLocalArtwork collects the entry into the batch instead of recording it now", async () => {
+		const stored = await runBatchedPoster("reelvault-pipeline-batch-local-", async (pipeline, batch) => {
+			await pipeline.prepareLocalArtwork("/media/Movie/folder.jpg", TARGET, "poster", "poster", { manifestBatch: batch });
+		});
+
+		expect(stored).toEqual(BATCHED_POSTER_MANIFEST);
+	});
+
+	test("a failed download collects no entry into the batch", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-pipeline-batch-fail-"));
+		try {
+			const { pipeline, spies } = createPipeline({ downloadSucceeds: false });
+			const batch = new ImageManifestBatch(root);
+
+			await expect(pipeline.downloadAndPrepare(URL, TARGET, "poster", "poster", { manifestBatch: batch })).rejects.toMatchObject({
+				category: "validation",
+				code: "images.download_failed",
+			});
+			expect(spies.manifests).toEqual([]);
+
+			await batch.flush();
+
+			expect(await readImageManifest(root, "owner-key")).toBeUndefined();
+		} finally {
+			await removeTree(root);
+		}
 	});
 });
 

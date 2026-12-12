@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { serverConfig } from "@/config/server/server.config";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { ImageOwnerTarget, PersistedImageInput } from "@/repositories/images/images.repository";
+import { readImageManifest } from "@/services/images/image-manifest.utils";
 import { createSemaphore } from "@/utils/async/promise.utils";
 import type { CatalogImageType } from "@/utils/images/image-storage.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
@@ -26,6 +28,17 @@ const UPLOADED: UploadedImage = {
 	sourceHash: "upload-hash",
 };
 
+const manifestEntryFor = (imageType: string) => ({
+	imageType,
+	stableKey: "v1:local:stable",
+	sourceHash: "source-hash",
+	localPath: "/images/posters/persisted.webp",
+	contentType: "image/webp",
+	width: 320,
+	height: 240,
+	fileSize: 4,
+});
+
 const ADOPTED: PersistedImageInput = {
 	localPath: "/images/posters/adopted.webp",
 	contentType: "image/webp",
@@ -40,6 +53,7 @@ interface ServiceConfig {
 	currentLocalPath?: string | undefined;
 	fileExists?: boolean | undefined;
 	downloadErrorFor?: ((url: string) => Error | undefined) | undefined;
+	replaceErrorFor?: ((type: string) => Error | undefined) | undefined;
 	adoptable?: PersistedImageInput | undefined;
 	mediaPath?: string | undefined;
 	ioConcurrency?: number | undefined;
@@ -69,7 +83,15 @@ function createDownloadStub(
 	},
 	runEncode: (encodeDelayMs: number) => Promise<PersistedImageInput>,
 ) {
-	return async (url: string, target: ImageOwnerTarget, variant: CatalogImageType | "avatar", imageType: string) => {
+	return async (
+		url: string,
+		target: ImageOwnerTarget,
+		variant: CatalogImageType | "avatar",
+		imageType: string,
+		options?: {
+			manifestBatch?: { record: (ownerStableKey: string, type: string, image: PersistedImageInput) => void } | undefined;
+		},
+	) => {
 		spies.downloads.push({
 			url,
 			variant,
@@ -79,14 +101,17 @@ function createDownloadStub(
 		const error = config.downloadErrorFor?.(url);
 		if (error) throw error;
 
+		let persisted = PERSISTED;
 		if (config.downloadDelayMs !== undefined) {
 			// awaits: sequential — the encode starts only once this download landed.
 			await sleep(config.downloadDelayMs);
 
-			return await runEncode(config.encodeDelayMs ?? 0);
+			persisted = await runEncode(config.encodeDelayMs ?? 0);
 		}
+		// Like the real pipeline: a placed image is collected into the batch when one is open.
+		options?.manifestBatch?.record(target.ownerStableKey, imageType, persisted);
 
-		return PERSISTED;
+		return persisted;
 	};
 }
 
@@ -154,7 +179,10 @@ function createService(config: ServiceConfig = {}) {
 
 			return Promise.resolve({ ownerStableKey: `meta:${metadataId}`, currentLocalPath: config.currentLocalPath });
 		},
-		replaceMetadataImage: (metadataId, _type, image) => {
+		replaceMetadataImage: (metadataId, type, image) => {
+			const error = config.replaceErrorFor?.(type);
+			if (error) return Promise.reject(error);
+
 			spies.replaced.push({ owner: metadataId, stableKey: image.stableKey });
 
 			return Promise.resolve();
@@ -222,8 +250,9 @@ function createService(config: ServiceConfig = {}) {
 
 			return Promise.resolve({ localPath, stableKey: `${source.ownerStableKey}:${source.imageType}` });
 		},
-		prepareLocalArtwork: (sourcePath, target, variant, imageType) => {
+		prepareLocalArtwork: (sourcePath, target, variant, imageType, options) => {
 			spies.localArtwork.push({ sourcePath, variant, imageType, ownerStableKey: target.ownerStableKey });
+			options?.manifestBatch?.record(target.ownerStableKey, imageType, PERSISTED);
 
 			return Promise.resolve(PERSISTED);
 		},
@@ -458,6 +487,74 @@ describe("ImageProcessingService processMetadata", () => {
 		]);
 		expect(spies.downloads).toEqual([]);
 		expect(spies.replaced).toEqual([{ owner: "s1", stableKey: PERSISTED.stableKey }]);
+	});
+});
+
+describe("ImageProcessingService processMetadata batched manifest", () => {
+	test("processMetadata writes one manifest naming every image it persisted", async () => {
+		const { service, spies } = createService();
+
+		await service.processMetadata("batch-ok", [
+			{ type: "poster", url: "https://x/poster.jpg" },
+			{ type: "backdrop", url: "https://x/backdrop.jpg" },
+			{ type: "logo", url: "https://x/logo.jpg" },
+		]);
+
+		expect(spies.replaced).toHaveLength(3);
+		const stored = await readImageManifest(serverConfig.paths.images, "meta:batch-ok");
+		expect(stored?.entries.toSorted((a, b) => a.imageType.localeCompare(b.imageType))).toEqual([
+			manifestEntryFor("backdrop"),
+			manifestEntryFor("logo"),
+			manifestEntryFor("poster"),
+		]);
+	});
+
+	test("processMetadata names no manifest entry for a dead provider URL and keeps the surviving images", async () => {
+		const { service, spies } = createService({ downloadErrorFor: (url) => (url.includes("dead") ? new Error("dead url") : undefined) });
+
+		await service.processMetadata("batch-dead", [
+			{ type: "poster", url: "https://x/dead.jpg" },
+			{ type: "backdrop", url: "https://x/alive.jpg" },
+			{ type: "logo", url: "https://x/logo.jpg" },
+		]);
+
+		expect(spies.replaced).toHaveLength(2);
+		const stored = await readImageManifest(serverConfig.paths.images, "meta:batch-dead");
+		expect(stored?.entries.toSorted((a, b) => a.imageType.localeCompare(b.imageType))).toEqual([
+			manifestEntryFor("backdrop"),
+			manifestEntryFor("logo"),
+		]);
+	});
+});
+
+describe("ImageProcessingService batched manifest failures", () => {
+	test("processMetadata keeps the manifest entry when its database replace fails and still replaces the rest", async () => {
+		const { service, spies } = createService({ replaceErrorFor: (type) => (type === "poster" ? new Error("row locked") : undefined) });
+
+		await service.processMetadata("batch-replace-fail", [
+			{ type: "poster", url: "https://x/poster.jpg" },
+			{ type: "backdrop", url: "https://x/backdrop.jpg" },
+		]);
+
+		expect(spies.replaced).toEqual([{ owner: "batch-replace-fail", stableKey: "v1:local:stable" }]);
+		const stored = await readImageManifest(serverConfig.paths.images, "meta:batch-replace-fail");
+		expect(stored?.entries.toSorted((a, b) => a.imageType.localeCompare(b.imageType))).toEqual([
+			manifestEntryFor("backdrop"),
+			manifestEntryFor("poster"),
+		]);
+	});
+
+	test("processMetadata keeps one manifest entry when a title lists the same slot twice", async () => {
+		const { service, spies } = createService();
+
+		await service.processMetadata("batch-dupe", [
+			{ type: "poster", url: "https://x/poster-a.jpg" },
+			{ type: "poster", url: "https://x/poster-b.jpg" },
+		]);
+
+		expect(spies.replaced).toHaveLength(2);
+		const stored = await readImageManifest(serverConfig.paths.images, "meta:batch-dupe");
+		expect(stored?.entries).toEqual([manifestEntryFor("poster")]);
 	});
 });
 

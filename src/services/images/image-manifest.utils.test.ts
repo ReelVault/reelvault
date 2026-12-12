@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import {
 	type ImageManifest,
+	ImageManifestBatch,
 	type ImageManifestEntry,
 	MAX_IMAGE_MANIFEST_ENTRIES,
 	parseImageManifest,
@@ -25,6 +26,78 @@ const ENTRY: ImageManifestEntry = {
 	fileSize: 4,
 };
 const MANIFEST: ImageManifest = { version: 1, ownerStableKey: OWNER, entries: [ENTRY] };
+
+// Literal batch-golden entries, captured from per-image recording before batching existed.
+const S1_POSTER_ENTRY: ImageManifestEntry = {
+	imageType: "poster",
+	stableKey: "poster-key-1",
+	sourceHash: "hash-poster-1",
+	localPath: "/images/posters/poster-key-1.webp",
+	contentType: "image/webp",
+	width: 320,
+	height: 480,
+	fileSize: 111,
+};
+const THUMB_ENTRY: ImageManifestEntry = {
+	imageType: "thumb",
+	stableKey: "thumb-key",
+	sourceHash: "hash-thumb",
+	localPath: "/images/thumbs/thumb-key.webp",
+	contentType: "image/webp",
+	width: 50,
+	height: 50,
+	fileSize: 10,
+};
+const POSTER_ENTRY: ImageManifestEntry = {
+	imageType: "poster",
+	stableKey: "poster-key",
+	sourceHash: "hash-poster",
+	localPath: "/images/posters/poster-key.webp",
+	contentType: "image/webp",
+	width: 320,
+	height: 480,
+	fileSize: 333,
+};
+const BACKDROP_ENTRY: ImageManifestEntry = {
+	imageType: "backdrop",
+	stableKey: "backdrop-key",
+	sourceHash: "hash-backdrop",
+	localPath: "/images/backdrops/backdrop-key.webp",
+	contentType: "image/webp",
+	width: 1280,
+	height: 720,
+	fileSize: 222,
+};
+const LOGO_ENTRY: ImageManifestEntry = {
+	imageType: "logo",
+	stableKey: "logo-key",
+	sourceHash: "hash-logo",
+	localPath: "/images/logos/logo-key.webp",
+	contentType: "image/webp",
+	width: 200,
+	height: 100,
+	fileSize: 44,
+};
+const POSTER_V2_ENTRY: ImageManifestEntry = {
+	imageType: "poster",
+	stableKey: "poster-v2",
+	sourceHash: "hash-poster-v2",
+	localPath: "/images/posters/poster-v2.webp",
+	contentType: "image/webp",
+	width: 321,
+	height: 481,
+	fileSize: 302,
+};
+
+const persistedFor = (input: { type: string; key: string; hash: string; size: number; width: number; height: number }) => ({
+	localPath: `/images/${input.type}/${input.key}.webp`,
+	contentType: "image/webp",
+	width: input.width,
+	height: input.height,
+	fileSize: input.size,
+	sourceHash: input.hash,
+	stableKey: input.key,
+});
 
 describe("image manifest", () => {
 	let root: string;
@@ -101,5 +174,189 @@ describe("image manifest", () => {
 		expect(parseImageManifest("{")).toBeUndefined();
 		expect(parseImageManifest(JSON.stringify({ ...MANIFEST, version: 2 }))).toBeUndefined();
 		expect(parseImageManifest(JSON.stringify({ ...MANIFEST, entries: [{ ...ENTRY, fileSize: -1 }] }))).toBeUndefined();
+	});
+});
+
+describe("image manifest batch", () => {
+	const THUMB = persistedFor({ type: "thumbs", key: "thumb-key", hash: "hash-thumb", size: 10, width: 50, height: 50 });
+	const POSTER = persistedFor({ type: "posters", key: "poster-key", hash: "hash-poster", size: 333, width: 320, height: 480 });
+	const BACKDROP = persistedFor({ type: "backdrops", key: "backdrop-key", hash: "hash-backdrop", size: 222, width: 1280, height: 720 });
+	const LOGO = persistedFor({ type: "logos", key: "logo-key", hash: "hash-logo", size: 44, width: 200, height: 100 });
+
+	let root: string;
+
+	beforeEach(async () => {
+		root = await mkdtemp(join(tmpdir(), "reelvault-image-manifest-batch-"));
+	});
+
+	afterEach(async () => {
+		await removeTree(root);
+	});
+
+	test("batch flush writes one image exactly as recording it alone did", async () => {
+		const batch = new ImageManifestBatch(root);
+		batch.record(
+			"owner-s1",
+			"poster",
+			persistedFor({ type: "posters", key: "poster-key-1", hash: "hash-poster-1", size: 111, width: 320, height: 480 }),
+		);
+
+		await batch.flush();
+
+		expect(await readImageManifest(root, "owner-s1")).toEqual({ version: 1, ownerStableKey: "owner-s1", entries: [S1_POSTER_ENTRY] });
+	});
+
+	test("batch flush merges many images in completion order behind earlier entries", async () => {
+		await recordImageManifest("owner-s2", "thumb", THUMB, root);
+		const batch = new ImageManifestBatch(root);
+		batch.record("owner-s2", "backdrop", BACKDROP);
+		batch.record("owner-s2", "poster", POSTER);
+		batch.record("owner-s2", "logo", LOGO);
+
+		await batch.flush();
+
+		expect(await readImageManifest(root, "owner-s2")).toEqual({
+			version: 1,
+			ownerStableKey: "owner-s2",
+			entries: [THUMB_ENTRY, BACKDROP_ENTRY, POSTER_ENTRY, LOGO_ENTRY],
+		});
+	});
+
+	test("batch flush keeps the surviving images when one image of the batch failed", async () => {
+		await recordImageManifest("owner-s3", "thumb", THUMB, root);
+		const batch = new ImageManifestBatch(root);
+		batch.record("owner-s3", "poster", POSTER);
+		// The backdrop prepare failed, so the pipeline never recorded it.
+		batch.record("owner-s3", "logo", LOGO);
+
+		await batch.flush();
+
+		expect(await readImageManifest(root, "owner-s3")).toEqual({
+			version: 1,
+			ownerStableKey: "owner-s3",
+			entries: [THUMB_ENTRY, POSTER_ENTRY, LOGO_ENTRY],
+		});
+	});
+
+	test("batch flush keeps the last duplicate slot in its completion position", async () => {
+		await recordImageManifest("owner-s4", "thumb", THUMB, root);
+		const batch = new ImageManifestBatch(root);
+		batch.record(
+			"owner-s4",
+			"poster",
+			persistedFor({ type: "posters", key: "poster-v1", hash: "hash-poster-v1", size: 301, width: 320, height: 480 }),
+		);
+		batch.record("owner-s4", "backdrop", BACKDROP);
+		batch.record(
+			"owner-s4",
+			"poster",
+			persistedFor({ type: "posters", key: "poster-v2", hash: "hash-poster-v2", size: 302, width: 321, height: 481 }),
+		);
+
+		await batch.flush();
+
+		expect(await readImageManifest(root, "owner-s4")).toEqual({
+			version: 1,
+			ownerStableKey: "owner-s4",
+			entries: [THUMB_ENTRY, BACKDROP_ENTRY, POSTER_V2_ENTRY],
+		});
+	});
+});
+
+describe("image manifest batch concurrency", () => {
+	let root: string;
+
+	beforeEach(async () => {
+		root = await mkdtemp(join(tmpdir(), "reelvault-image-manifest-batch-concurrent-"));
+	});
+
+	afterEach(async () => {
+		await removeTree(root);
+	});
+
+	test("concurrent title batches keep separate manifests", async () => {
+		const batchA = new ImageManifestBatch(root);
+		batchA.record(
+			"owner-a",
+			"poster",
+			persistedFor({ type: "posters", key: "a-poster", hash: "hash-a-poster", size: 101, width: 320, height: 480 }),
+		);
+		batchA.record(
+			"owner-a",
+			"backdrop",
+			persistedFor({ type: "backdrops", key: "a-backdrop", hash: "hash-a-backdrop", size: 102, width: 1280, height: 720 }),
+		);
+		const batchB = new ImageManifestBatch(root);
+		batchB.record(
+			"owner-b",
+			"poster",
+			persistedFor({ type: "posters", key: "b-poster", hash: "hash-b-poster", size: 201, width: 320, height: 480 }),
+		);
+		batchB.record(
+			"owner-b",
+			"logo",
+			persistedFor({ type: "logos", key: "b-logo", hash: "hash-b-logo", size: 202, width: 200, height: 100 }),
+		);
+
+		await Promise.all([batchA.flush(), batchB.flush()]);
+
+		expect(await readImageManifest(root, "owner-a")).toEqual({
+			version: 1,
+			ownerStableKey: "owner-a",
+			entries: [
+				{
+					imageType: "poster",
+					stableKey: "a-poster",
+					sourceHash: "hash-a-poster",
+					localPath: "/images/posters/a-poster.webp",
+					contentType: "image/webp",
+					width: 320,
+					height: 480,
+					fileSize: 101,
+				},
+				{
+					imageType: "backdrop",
+					stableKey: "a-backdrop",
+					sourceHash: "hash-a-backdrop",
+					localPath: "/images/backdrops/a-backdrop.webp",
+					contentType: "image/webp",
+					width: 1280,
+					height: 720,
+					fileSize: 102,
+				},
+			],
+		});
+		expect(await readImageManifest(root, "owner-b")).toEqual({
+			version: 1,
+			ownerStableKey: "owner-b",
+			entries: [
+				{
+					imageType: "poster",
+					stableKey: "b-poster",
+					sourceHash: "hash-b-poster",
+					localPath: "/images/posters/b-poster.webp",
+					contentType: "image/webp",
+					width: 320,
+					height: 480,
+					fileSize: 201,
+				},
+				{
+					imageType: "logo",
+					stableKey: "b-logo",
+					sourceHash: "hash-b-logo",
+					localPath: "/images/logos/b-logo.webp",
+					contentType: "image/webp",
+					width: 200,
+					height: 100,
+					fileSize: 202,
+				},
+			],
+		});
+	});
+
+	test("an empty batch flush leaves no manifest", async () => {
+		await new ImageManifestBatch(root).flush();
+
+		expect(await readImageManifest(root, "owner-empty")).toBeUndefined();
 	});
 });

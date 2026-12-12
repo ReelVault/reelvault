@@ -146,14 +146,8 @@ export async function writeImageManifest(root: string, manifest: ImageManifest):
 	});
 }
 
-/** Called after an artwork reaches its stable path; records everything adoption needs to recreate the row. */
-export async function recordImageManifest(
-	ownerStableKey: string,
-	imageType: string,
-	image: PersistedImageInput,
-	root: string = serverConfig.paths.images,
-): Promise<void> {
-	const entry: ImageManifestEntry = {
+function toManifestEntry(imageType: string, image: PersistedImageInput): ImageManifestEntry {
+	return {
 		imageType,
 		stableKey: image.stableKey,
 		sourceHash: image.sourceHash,
@@ -163,7 +157,50 @@ export async function recordImageManifest(
 		height: image.height,
 		fileSize: image.fileSize,
 	};
-	await writeImageManifest(root, { version: IMAGE_MANIFEST_VERSION, ownerStableKey, entries: [entry] });
+}
+
+/** Called after an artwork reaches its stable path; records everything adoption needs to recreate the row. */
+export async function recordImageManifest(
+	ownerStableKey: string,
+	imageType: string,
+	image: PersistedImageInput,
+	root: string = serverConfig.paths.images,
+): Promise<void> {
+	await writeImageManifest(root, { version: IMAGE_MANIFEST_VERSION, ownerStableKey, entries: [toManifestEntry(imageType, image)] });
+}
+
+/**
+ * Collects the entries of one owner's artwork batch and writes each owner's
+ * manifest once, at flush. Entries are recorded only after their blob reached
+ * its stable path, so a flush never claims an image that was not written; a
+ * batch lost before its flush left no database rows behind either (callers
+ * defer those until after the flush), so the next sync rebuilds it by
+ * preparing the artwork again. Merging still goes through
+ * `writeImageManifest`, in record order, under the same per-path mutex.
+ */
+export class ImageManifestBatch {
+	private readonly entriesByOwner = new Map<string, ImageManifestEntry[]>();
+	private readonly root: string;
+
+	constructor(root: string = serverConfig.paths.images) {
+		this.root = root;
+	}
+
+	record(ownerStableKey: string, imageType: string, image: PersistedImageInput): void {
+		const entries = this.entriesByOwner.get(ownerStableKey) ?? [];
+		entries.push(toManifestEntry(imageType, image));
+		this.entriesByOwner.set(ownerStableKey, entries);
+	}
+
+	async flush(): Promise<void> {
+		while (this.entriesByOwner.size > 0) {
+			const pending = [...this.entriesByOwner];
+			this.entriesByOwner.clear();
+			for (const [ownerStableKey, entries] of pending) {
+				await writeImageManifest(this.root, { version: IMAGE_MANIFEST_VERSION, ownerStableKey, entries });
+			}
+		}
+	}
 }
 
 export async function listImageManifests(root: string): Promise<Array<{ path: string; manifest: ImageManifest | undefined }>> {

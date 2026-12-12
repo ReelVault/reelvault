@@ -3,7 +3,7 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { type ImageOwnerTarget, imageRepository, type PersistedImageInput } from "@/repositories/images/images.repository";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { findAdoptableImage } from "@/services/images/image-adoption.service";
-import { recordImageManifest } from "@/services/images/image-manifest.utils";
+import { ImageManifestBatch, recordImageManifest } from "@/services/images/image-manifest.utils";
 import { resolveArtworkPolicy } from "@/services/policies/library-policy.service";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
@@ -23,6 +23,17 @@ export interface ImageProcess {
 }
 
 type ArtworkPolicy = Awaited<ReturnType<typeof resolveArtworkPolicy>>;
+
+/**
+ * One owner's in-flight artwork batch: manifest entries collected as each
+ * image lands, and the database replaces deferred until the manifest names
+ * every blob — the same manifest-before-row order the per-image path keeps,
+ * with one durable manifest write instead of one per image.
+ */
+interface OwnerImageBatch {
+	manifest: ImageManifestBatch;
+	replaces: Array<{ imageType: string; replace: () => Promise<void> }>;
+}
 
 interface ServiceDependencies {
 	getMetadataTarget: (metadataId: string, type: CatalogImageType) => Promise<ImageOwnerTarget>;
@@ -70,8 +81,8 @@ const defaultDependencies: ServiceDependencies = {
 	getIoConcurrency: () => systemResourcesService.getIoConcurrency(),
 	downloadAndPrepare: (url, target, variant, imageType, options) =>
 		imageDownloadPipeline.downloadAndPrepare(url, target, variant, imageType, options),
-	prepareLocalArtwork: (sourcePath, target, variant, imageType, signal) =>
-		imageDownloadPipeline.prepareLocalArtwork(sourcePath, target, variant, imageType, signal),
+	prepareLocalArtwork: (sourcePath, target, variant, imageType, options) =>
+		imageDownloadPipeline.prepareLocalArtwork(sourcePath, target, variant, imageType, options),
 	placeAtStablePath: (localPath, source) => imageDownloadPipeline.placeAtStablePath(localPath, source),
 	findAdoptableImage: (ownerStableKey, imageType) => findAdoptableImage(ownerStableKey, imageType),
 	recordManifest: (ownerStableKey, imageType, image) => recordImageManifest(ownerStableKey, imageType, image),
@@ -104,40 +115,49 @@ export class ImageProcessingService {
 				// One policy resolution for the whole batch. Skipping leaves any
 				// already-persisted artwork in place; nothing is deleted.
 				const policy = await this.resolveArtworkPolicyForMetadata(metadataId);
-				await mapConcurrent(
-					images,
-					// Downloads are network/file IO, not CPU work: bound them by the IO
-					// budget (which also bounds in-flight temp files) and let the sharp
-					// semaphore inside sharp.actions bound the encodes alone.
-					this.dependencies.getIoConcurrency,
-					async (image) => {
-						throwIfAborted(signal);
-						if (!(image.url && artworkAllowed(policy, image.url))) return;
+				const batch: OwnerImageBatch = { manifest: new ImageManifestBatch(), replaces: [] };
+				try {
+					await mapConcurrent(
+						images,
+						// Downloads are network/file IO, not CPU work: bound them by the IO
+						// budget (which also bounds in-flight temp files) and let the sharp
+						// semaphore inside sharp.actions bound the encodes alone.
+						this.dependencies.getIoConcurrency,
+						async (image) => {
+							throwIfAborted(signal);
+							if (!(image.url && artworkAllowed(policy, image.url))) return;
 
-						// A single dead provider URL must not abort the batch — the other
-						// images are still valid and get persisted.
-						try {
-							await this.syncOwnerImage({
-								url: image.url,
-								force,
-								variant: image.type,
-								imageType: image.type,
-								signal,
-								fetchTarget: () => this.dependencies.getMetadataTarget(metadataId, image.type),
-								replace: (persisted) => this.dependencies.replaceMetadataImage(metadataId, image.type, persisted),
-							});
-						} catch (error) {
-							if (signal?.aborted) throw error;
+							// A single dead provider URL must not abort the batch — the other
+							// images are still valid and get persisted.
+							try {
+								await this.syncOwnerImage({
+									url: image.url,
+									force,
+									variant: image.type,
+									imageType: image.type,
+									signal,
+									batch,
+									fetchTarget: () => this.dependencies.getMetadataTarget(metadataId, image.type),
+									replace: (persisted) => this.dependencies.replaceMetadataImage(metadataId, image.type, persisted),
+								});
+							} catch (error) {
+								if (signal?.aborted) throw error;
 
-							this.logger.warn("Metadata image failed — skipping it, continuing with the rest", {
-								metadataId,
-								imageType: image.type,
-								error: errorMessage(error),
-							});
-						}
-					},
-					signal,
-				);
+								this.logger.warn("Metadata image failed — skipping it, continuing with the rest", {
+									metadataId,
+									imageType: image.type,
+									error: errorMessage(error),
+								});
+							}
+						},
+						signal,
+					);
+				} finally {
+					// One manifest write for the whole title, then the deferred rows:
+					// a failure inside the batch only lost its own image, exactly as
+					// when each image recorded and replaced on its own.
+					await this.flushOwnerImageBatch(metadataId, batch);
+				}
 			},
 			{ logContext: { metadataId } },
 		);
@@ -365,6 +385,7 @@ export class ImageProcessingService {
 		variant,
 		imageType,
 		signal,
+		batch,
 		fetchTarget,
 		replace,
 	}: {
@@ -373,6 +394,8 @@ export class ImageProcessingService {
 		variant: CatalogImageType;
 		imageType: string;
 		signal?: AbortSignal | undefined;
+		/** When set, the manifest entry is collected and the row replace deferred to the batch flush. */
+		batch?: OwnerImageBatch | undefined;
 		fetchTarget: () => Promise<ImageOwnerTarget>;
 		replace: (persisted: PersistedImageInput) => Promise<void>;
 	}): Promise<void> {
@@ -404,12 +427,33 @@ export class ImageProcessingService {
 		// Sidecar artwork arrives as local absolute paths; provider art as URLs.
 		let persisted: PersistedImageInput;
 		if (isAbsolute(url)) {
-			persisted = await this.dependencies.prepareLocalArtwork(url, target, variant, imageType, signal);
+			persisted = await this.dependencies.prepareLocalArtwork(url, target, variant, imageType, { signal, manifestBatch: batch?.manifest });
 		} else {
-			persisted = await this.dependencies.downloadAndPrepare(url, target, variant, imageType, { signal });
+			persisted = await this.dependencies.downloadAndPrepare(url, target, variant, imageType, { signal, manifestBatch: batch?.manifest });
 		}
-		await replace(persisted);
-		this.gc.tick();
+		if (batch) {
+			batch.replaces.push({ imageType, replace: () => replace(persisted) });
+		} else {
+			await replace(persisted);
+			this.gc.tick();
+		}
+	}
+
+	/** Writes the batch manifest once, then runs its deferred row replaces in completion order. */
+	private async flushOwnerImageBatch(metadataId: string, batch: OwnerImageBatch): Promise<void> {
+		await batch.manifest.flush();
+		for (const pending of batch.replaces) {
+			try {
+				await pending.replace();
+				this.gc.tick();
+			} catch (error) {
+				this.logger.warn("Metadata image failed — skipping it, continuing with the rest", {
+					metadataId,
+					imageType: pending.imageType,
+					error: errorMessage(error),
+				});
+			}
+		}
 	}
 
 	private async prepareUpload(uploaded: UploadedImage, target: ImageOwnerTarget, imageType: string): Promise<PersistedImageInput> {
