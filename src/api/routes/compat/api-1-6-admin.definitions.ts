@@ -1,0 +1,96 @@
+import { moved, type Rewrite, successReply, withBody } from "./api-1-6.utils";
+
+const DRY_RUN = withBody({ dryRun: true });
+
+/** The 1.6 admin routes of accounts, jobs, system diagnostics, settings, updates and storage. */
+export const ADMIN_REWRITES: readonly Rewrite[] = [
+	// Accounts and access.
+	moved("GET", "/admin/users/:userId/sessions", "/admin/sessions", {
+		query: (p) => ({ ...Object.fromEntries(p.query), userId: p.params.userId ?? "" }),
+	}),
+	moved("DELETE", "/admin/users/:userId/sessions/:sessionId", "/admin/sessions/:sessionId", { reply: successReply }),
+	moved("POST", "/admin/users/sessions/revoke", "/admin/sessions/bulk-revoke"),
+	moved("POST", "/admin/users/:userId/password", "/admin/users/:userId/password", { as: "PUT" }),
+	moved("POST", "/admin/users/:userId/profiles/progress-transfer/preview", "/admin/users/:userId/profiles/progress-transfer", {
+		body: DRY_RUN,
+	}),
+	moved("GET", "/admin/audit/options", "/admin/audit/facets"),
+	// Workers, jobs and operations.
+	moved("PUT", "/admin/workers/:workerId/enabled", "/admin/workers/:workerId", { as: "PATCH" }),
+	moved("PUT", "/admin/workers/:workerId/triggers", "/admin/workers/:workerId", { as: "PATCH" }),
+	moved("POST", "/admin/workers/categories/:category/run", "/admin/workers/bulk-run", { body: (p) => ({ category: p.params.category }) }),
+	moved("GET", "/admin/workers/jobs", "/admin/jobs"),
+	moved("POST", "/admin/workers/jobs/:id/retry", "/admin/jobs/:id/retry"),
+	moved("GET", "/admin/workers/operations/:id", "/admin/operations/:id"),
+	moved("POST", "/admin/workers/operations/:id/cancel", "/admin/operations/:id/cancel"),
+	moved("POST", "/admin/workers/operations/:id/resume", "/admin/operations/:id/resume"),
+	moved("GET", "/admin/maintenance/status/:id", "/admin/operations/:id"),
+	moved("GET", "/admin/trickplay/operations/:id/report", "/admin/operations/:id/report"),
+	// System diagnostics and caches.
+	moved("GET", "/admin/stats", "/admin/system"),
+	moved("GET", "/admin/resources", "/admin/system/resources"),
+	moved("GET", "/admin/cache-stats", "/admin/system/caches"),
+	moved("POST", "/admin/image-cache/purge", "/admin/system/caches/images", { as: "DELETE" }),
+	moved("GET", "/admin/processes", "/admin/system/processes"),
+	moved("GET", "/admin/ffmpeg-capabilities", "/admin/system/ffmpeg"),
+	moved("POST", "/admin/ffmpeg-capabilities/refresh", "/admin/system/ffmpeg/refresh"),
+	moved("GET", "/admin/network/remote-access", "/admin/system/remote-access"),
+	moved("GET", "/admin/filesystem/browse", "/admin/directories"),
+	moved("GET", "/admin/logs/files", "/admin/log-files"),
+	// Settings previews are dry runs of the real action.
+	moved("POST", "/admin/settings/import/preview", "/admin/settings/import", { body: DRY_RUN }),
+	moved("POST", "/admin/settings/reset/preview", "/admin/settings/reset", { body: DRY_RUN }),
+	// Storage: backups, trickplay, derivatives, downloads.
+	moved("GET", "/admin/backups/targets", "/admin/backup-targets"),
+	moved("POST", "/admin/backups/targets/:id/test", "/admin/backup-targets/:id/test"),
+	moved("POST", "/admin/backups/targets/:id/run", "/admin/backup-targets/:id/run"),
+	moved("GET", "/admin/trickplay/stats", "/admin/trickplay"),
+	moved("GET", "/admin/trickplay/artifacts/stats", "/admin/trickplay/artifacts"),
+	moved("POST", "/admin/trickplay/media/delete", "/admin/trickplay/bulk-delete"),
+	moved("DELETE", "/admin/trickplay/media/:id", "/admin/media-files/:id/trickplay"),
+	moved("POST", "/admin/trickplay/generate/:id", "/admin/media-files/:id/trickplay"),
+	moved("POST", "/admin/trickplay/generate-all", "/admin/trickplay/bulk-generate"),
+	moved("POST", "/admin/trickplay/regenerate", "/admin/trickplay/bulk-regenerate"),
+	moved("POST", "/admin/derivatives/trickplay/migrate", "/admin/derivatives/trickplay/bulk-migrate"),
+	moved("GET", "/admin/derivatives/summary", "/admin/derivatives"),
+	moved("POST", "/admin/derivatives/trickplay/orphans", "/admin/derivatives/trickplay/orphans/bulk-delete"),
+	moved("GET", "/admin/downloads/jobs", "/admin/downloads"),
+	moved("DELETE", "/admin/downloads/jobs/:id", "/admin/downloads/:id"),
+	// Curation: the list-taking actions became bulk routes.
+	moved("POST", "/admin/curation/block", "/admin/curation/findings/bulk-block"),
+	moved("POST", "/admin/curation/findings/ignore", "/admin/curation/findings/bulk-ignore"),
+	moved("POST", "/admin/curation/findings/match", "/admin/curation/findings/bulk-match"),
+	moved("POST", "/admin/metadata/:id/merge/preview", "/admin/metadata/:id/merge", { body: DRY_RUN }),
+	moved("POST", "/admin/metadata/:id/split/preview", "/admin/metadata/:id/split", { body: DRY_RUN }),
+	// Updates: one install route with a target and a dry run.
+	moved("GET", "/admin/update/status", "/admin/update"),
+	moved("POST", "/admin/update/install/preview", "/admin/update/install", { body: DRY_RUN }),
+	moved("POST", "/admin/update/install-all/preview", "/admin/update/install", { body: withBody({ target: "all", dryRun: true }) }),
+	moved("POST", "/admin/update/install-all", "/admin/update/install", { body: withBody({ target: "all", dryRun: false }) }),
+	moved("POST", "/admin/update/rollback/preview", "/admin/update/rollback", { body: DRY_RUN }),
+	// Plugins.
+	moved("POST", "/admin/plugins/reload", "/admin/plugins/bulk-reload"),
+	moved("POST", "/admin/plugins/:pluginId/enable", "/admin/plugins/:pluginId", { as: "PATCH", body: () => ({ enabled: true }) }),
+	moved("POST", "/admin/plugins/:pluginId/disable", "/admin/plugins/:pluginId", { as: "PATCH", body: () => ({ enabled: false }) }),
+	moved("PUT", "/admin/plugins/:pluginId/pin", "/admin/plugins/:pluginId", { as: "PATCH" }),
+	moved("POST", "/admin/plugins/bulk", "/admin/plugins/bulk-update"),
+	moved("POST", "/admin/plugins/:pluginId/grant/approve", "/admin/plugins/:pluginId/grant", {
+		as: "PUT",
+		body: () => ({ approved: true }),
+	}),
+	moved("POST", "/admin/plugins/:pluginId/grant/revoke", "/admin/plugins/:pluginId/grant", {
+		as: "PUT",
+		body: () => ({ approved: false }),
+	}),
+	moved("POST", "/admin/plugins/:pluginId/config/reset", "/admin/plugins/:pluginId/config", { as: "DELETE" }),
+	moved("GET", "/admin/plugins/operations/stats", "/admin/plugins/call-stats"),
+	moved("POST", "/admin/plugins/operations/:pluginId/reset", "/admin/plugins/:pluginId/call-stats", { as: "DELETE" }),
+	moved("GET", "/admin/plugins/repositories", "/admin/plugin-repositories"),
+	moved("POST", "/admin/plugins/repositories", "/admin/plugin-repositories"),
+	moved("PATCH", "/admin/plugins/repositories/:id", "/admin/plugin-repositories/:id"),
+	moved("DELETE", "/admin/plugins/repositories/:id", "/admin/plugin-repositories/:id"),
+	moved("POST", "/admin/plugins/repositories/:id/refresh", "/admin/plugin-repositories/:id/refresh"),
+	moved("GET", "/admin/plugins/catalog", "/admin/plugin-catalog"),
+	moved("POST", "/admin/plugins/catalog/install", "/admin/plugins"),
+	moved("POST", "/admin/plugins/validate", "/admin/plugins/uploads/validate", { raw: true }),
+];

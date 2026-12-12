@@ -65,11 +65,11 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 	},
 	{
 		method: "GET",
-		from: "/me/watched-history/:metadataId/watched",
+		from: "/me/watched-history/:historyId/watched",
 		to: (p) => ({
 			method: "GET",
 			path: "/metadata",
-			query: { metadataIds: param(p, "metadataId"), include: "state", fields: "id", limit: "1" },
+			query: { metadataIds: param(p, "historyId"), include: "state", fields: "id", limit: "1" },
 		}),
 		reply: watchedReply,
 	},
@@ -186,8 +186,8 @@ export const CONTENT_REWRITES: readonly Rewrite[] = [
 	},
 	{
 		method: "GET",
-		from: "/me/playback-progress/:metadataId",
-		to: (p) => ({ method: "GET", path: "/me/playback-progress", query: { metadataId: param(p, "metadataId") } }),
+		from: "/me/playback-progress/:mediaFileId",
+		to: (p) => ({ method: "GET", path: "/me/playback-progress", query: { metadataId: param(p, "mediaFileId") } }),
 	},
 	{
 		method: "GET",

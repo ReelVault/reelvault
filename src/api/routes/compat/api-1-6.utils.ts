@@ -264,3 +264,46 @@ export async function bodyOf(response: Response): Promise<unknown> {
 
 	return JSON.parse(text);
 }
+
+interface MovedOptions {
+	/** The 1.7 method, when it differs from the 1.6 one. */
+	as?: LegacyMethod;
+	/** The 1.7 query; the caller's own by default. */
+	query?: (parts: RequestParts) => Record<string, string> | undefined;
+	/** The 1.7 body; the caller's own by default. */
+	body?: (parts: RequestParts) => unknown;
+	/** Forward the caller's bytes untouched (an upload). */
+	raw?: boolean;
+	reply?: Rewrite["reply"] | undefined;
+}
+
+const FILL_PARAM = /:(\w+)/g;
+
+/** `/admin/users/:id` with `:id` replaced by the matching (encoded) path parameter of the request. */
+function fillPath(template: string, parts: RequestParts): string {
+	return template.replaceAll(FILL_PARAM, (_, name: string) => enc(parts.params[name] ?? ""));
+}
+
+/**
+ * A 1.6 route whose 1.7 counterpart only moved: the same path parameters, query and body unless `options` say
+ * otherwise. `to` names the 1.7 path with the 1.6 route's parameter names.
+ */
+export function moved(method: LegacyMethod, from: string, to: string, options: MovedOptions = {}): Rewrite {
+	return {
+		method,
+		from,
+		to: (parts) => ({
+			method: options.as ?? method,
+			path: fillPath(to, parts),
+			query: options.query ? options.query(parts) : queryRecord(parts.query),
+			body: options.body ? options.body(parts) : parts.body,
+			raw: options.raw,
+		}),
+		...(options.reply ? { reply: options.reply } : {}),
+	};
+}
+
+/** The caller's body with `extra` merged over it (an object body only). */
+export function withBody(extra: Record<string, unknown>): (parts: RequestParts) => unknown {
+	return (parts) => ({ ...(isRecord(parts.body) ? parts.body : {}), ...extra });
+}

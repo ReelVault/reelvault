@@ -291,3 +291,23 @@ test("the 1.6 global search groups the 1.7 hits by kind", async () => {
 
 	expect(body).toEqual({ titles: [{ id: MOVIE_ID, title: "Movie", type: "movie" }], people: [], collections: [], genres: [] });
 });
+
+test("a legacy admin route refuses a caller without the admin role, as its 1.7 route does", async () => {
+	const response = await legacy("GET", "/admin/stats");
+
+	expect(response.status).toBe(403);
+});
+
+test("a legacy admin route answers an administrator from the 1.7 route it moved to", async () => {
+	await insertUsers(client(), { id: "admin-1", name: "Admin", email: "admin@example.com", emailVerified: true, role: "admin" });
+	await insertProfiles(client(), { id: "profile-admin", userId: "admin-1", name: "Admin" });
+	for (const stub of stubs.splice(0)) stub.restore();
+	stubs.push(stubSignedInSession("admin-1", "admin"));
+	// A session token of its own: the session resolver caches by token, and user-1 already used "test".
+	const cookie = "better-auth.session_token=admin-test; current_profile_id=profile-admin";
+
+	const stats = await legacy("GET", "/admin/stats", undefined, cookie);
+	const facets = await legacy("GET", "/admin/audit/options", undefined, cookie);
+
+	expect([stats.status, facets.status]).toEqual([200, 200]);
+});
