@@ -1,5 +1,7 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import type { WorkerDefinition } from "@reelvault/sdk";
+import type { Logger } from "@reelvault/sdk/common";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { trickplayService } from "@/modules/trickplay/trickplay.service";
 import { getWorkerRuntime, setWorkerRuntime } from "@/workers/core/worker.runtime";
@@ -7,7 +9,12 @@ import { WorkerQueueService } from "@/workers/core/worker-queue.service";
 import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { createMockWorkerRuntime } from "../../../../tests/helpers/worker-runtime.helper";
-import { enqueueTrickplayGenerationForLibrary, enqueueTrickplayGenerationMany, trickplayGenerateWorker } from "./trickplay-generate.worker";
+import {
+	enqueueTrickplayGeneration,
+	enqueueTrickplayGenerationForLibrary,
+	enqueueTrickplayGenerationMany,
+	trickplayGenerateWorker,
+} from "./trickplay-generate.worker";
 
 // Operations and jobs run against the migrated test database through the real queue. The worker
 // runtime's registry is the only fake: it decides which worker ids exist. The worker pool never runs anything.
@@ -27,6 +34,8 @@ beforeEach(() => {
 afterEach(() => {
 	for (const stub of stubs.splice(0)) stub.restore();
 	setWorkerRuntime(previousRuntime);
+	systemSettingsStore.clearRuntimeValues();
+	setSystemTime();
 });
 
 async function operationRows() {
@@ -36,6 +45,71 @@ async function operationRows() {
 async function jobRows() {
 	return await db.client().select().from(schema.workerJobs);
 }
+
+function noopLogger(): Logger {
+	const noop = () => undefined;
+
+	return {
+		trace: noop,
+		debug: noop,
+		info: noop,
+		warn: noop,
+		error: noop,
+		fatal: noop,
+		child: () => noopLogger(),
+		time: () => () => undefined,
+	};
+}
+
+async function runTrickplayHandler(mediaFileId: string) {
+	return await trickplayGenerateWorker.handler({
+		taskId: "task-1",
+		workerId: trickplayGenerateWorker.id,
+		data: { mediaFileId },
+		attempt: 1,
+		signal: new AbortController().signal,
+		logger: noopLogger(),
+	});
+}
+
+describe("trickplayGenerateWorker handler cooldown", () => {
+	// The clock is pinned at the epoch and the cooldown at its 60 s maximum: if the handler slept
+	// the cooldown instead of scheduling it, this test would run past the test timeout. The
+	// postponed `runAt` is the outcome the pacing is supposed to produce.
+	test("finishing a file postpones the next pending job to the end of the cooldown without sleeping it", async () => {
+		setSystemTime(new Date(0));
+		systemSettingsStore.setRuntimeValues({ "trickplay.jobCooldownMs": 60_000 });
+		stubs.push(stubMethod(trickplayService, "generateForMediaFile", () => ({ mediaFileId: "mf-1", frames: 4, sprites: 1 })));
+		await db
+			.client()
+			.insert(schema.workerJobs)
+			.values({
+				id: "job-next",
+				workerId: trickplayGenerateWorker.id,
+				data: JSON.stringify({ mediaFileId: "mf-next" }),
+				status: "pending",
+				runAt: new Date(0),
+			});
+
+		const result = await runTrickplayHandler("mf-1");
+
+		expect(result).toEqual({ mediaFileId: "mf-1", frames: 4, sprites: 1 });
+		const [next] = await jobRows();
+		if (!next) throw new Error("Expected the pending job row to survive the handler");
+		expect(next.runAt).toEqual(new Date(60_000));
+	});
+
+	test("a file enqueued during the cooldown is scheduled for the end of the cooldown", async () => {
+		setSystemTime(new Date(0));
+		systemSettingsStore.setRuntimeValues({ "trickplay.jobCooldownMs": 60_000 });
+		stubs.push(stubMethod(trickplayService, "generateForMediaFile", () => ({ mediaFileId: "mf-2", frames: 4, sprites: 1 })));
+		await runTrickplayHandler("mf-2");
+
+		const item = await enqueueTrickplayGeneration("mf-after");
+
+		expect(item.runAt).toEqual(new Date(60_000));
+	});
+});
 
 describe("enqueueTrickplayGenerationMany", () => {
 	test("queues nothing for a pass while the storage budget is exhausted", async () => {
