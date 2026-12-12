@@ -4,6 +4,8 @@ import { ACCOUNT_REWRITES } from "./api-1-6-account.definitions";
 import { ADMIN_REWRITES } from "./api-1-6-admin.definitions";
 import { composeBootstrap } from "./api-1-6-bootstrap.utils";
 import { CONTENT_REWRITES } from "./api-1-6-content.definitions";
+import { ME_REWRITES } from "./api-1-6-me.definitions";
+import { SYSTEM_REWRITES } from "./api-1-6-system.definitions";
 import { TITLE_REWRITES } from "./api-1-6-title.definitions";
 
 /**
@@ -22,7 +24,14 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 		},
 		hidden,
 	);
-	for (const rewrite of [...ACCOUNT_REWRITES, ...CONTENT_REWRITES, ...TITLE_REWRITES, ...ADMIN_REWRITES]) {
+	for (const rewrite of [
+		...ACCOUNT_REWRITES,
+		...CONTENT_REWRITES,
+		...TITLE_REWRITES,
+		...ADMIN_REWRITES,
+		...ME_REWRITES,
+		...SYSTEM_REWRITES,
+	]) {
 		app.route(
 			rewrite.method,
 			rewrite.from,
