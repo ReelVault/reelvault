@@ -56,14 +56,17 @@ export const adminLiveSessionsRoutes = adminShell({ prefix: "/live-activity" })
 	})
 	.delete(
 		"/:sessionId",
-		async ({ params, query }) => {
-			return await adminLiveSessionsService.terminateSession(params.sessionId, query.reason);
+		async ({ params, query, set }) => {
+			await adminLiveSessionsService.terminateSession(params.sessionId, query.reason);
+			set.status = 204;
+
+			return null;
 		},
 		{
 			rateLimit: routeLimit("admin-live-session-terminate", 30),
 			params: SessionIdParams,
 			query: t.Optional(t.Object({ reason: t.Optional(t.String({ maxLength: 200 })) })),
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "success.response" },
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				description: "Terminate/kill an active video playback stream on the server.",
 			},

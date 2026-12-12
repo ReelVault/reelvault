@@ -176,12 +176,17 @@ export const librariesRoutes = new Elysia({
 	)
 	.delete(
 		"/:libraryId",
-		async ({ params, user, request }) => await librariesService.delete(params.libraryId, actorContext({ user, request })),
+		async ({ params, user, request, set }) => {
+			await librariesService.delete(params.libraryId, actorContext({ user, request }));
+			set.status = 204;
+
+			return null;
+		},
 		{
 			rateLimit: routeLimit("library-delete", 10),
 			adminOnly: true,
 			params: LibraryIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "success.response" },
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				description: "Permanently remove a library and its configuration from the system.",
 			},

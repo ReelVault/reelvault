@@ -332,3 +332,4 @@ Release conditions: a rate-limit review of the new routes (loading a screen from
 
 - `GET /discover` is the one sectioned feed. It takes `sections` and a per-section `limit`, is cached per profile for 60 s, and has no per-section resource that matches its ranking. Splitting it needs a home-screen rework in the website and the app, so it is deferred rather than silently kept.
 - `GET /metadata/:id/history` and `POST /metadata/:id/history` stay as the viewings of one title: the rows merge history and play events and carry `playCount`, which `/me/watched-history` rows do not.
+- PUT and POST routes that still answer `{ success }` (pin, watchlist add, watched-history sync, notification and library actions) are not yet converted to return the changed resource; DELETE routes all answer 204.

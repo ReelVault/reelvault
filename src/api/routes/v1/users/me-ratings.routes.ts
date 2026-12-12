@@ -7,7 +7,7 @@ import {
 	UserRatingSchema,
 	UserRatingSortingSchema,
 } from "@reelvault/sdk/common";
-import { Elysia } from "elysia";
+import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
@@ -53,11 +53,16 @@ export const meRatingsRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & 
 	)
 	.delete(
 		"/ratings/:metadataId",
-		async ({ params, profile }) => await userRatingsService.delete(params.metadataId, requireProfileId(profile)),
+		async ({ params, profile, set }) => {
+			await userRatingsService.delete(params.metadataId, requireProfileId(profile));
+			set.status = 204;
+
+			return null;
+		},
 		{
 			rateLimit: routeLimit("rating-delete", 120),
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: { description: "Remove a rating for the active profile." },
 		},
 	);

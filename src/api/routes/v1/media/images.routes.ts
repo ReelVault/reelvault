@@ -62,12 +62,21 @@ export const imagesRoutes = new Elysia({
 		},
 	)
 	.use(authMiddleware)
-	.delete("/:imageId", async ({ params }) => await imagesService.delete(params.imageId), {
-		rateLimit: routeLimit("image-delete", 30),
-		adminOnly: true,
-		params: ImageIdParams,
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "success.response" },
-		detail: {
-			description: "Permanently remove an image and optionally its physical file from storage.",
+	.delete(
+		"/:imageId",
+		async ({ params, set }) => {
+			await imagesService.delete(params.imageId);
+			set.status = 204;
+
+			return null;
 		},
-	});
+		{
+			rateLimit: routeLimit("image-delete", 30),
+			adminOnly: true,
+			params: ImageIdParams,
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			detail: {
+				description: "Permanently remove an image and optionally its physical file from storage.",
+			},
+		},
+	);

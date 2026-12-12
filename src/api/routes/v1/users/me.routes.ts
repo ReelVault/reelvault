@@ -129,22 +129,31 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	)
 	.delete(
 		"/continue-watching/:metadataId/pin",
-		async ({ params, profile }) =>
-			await playbackProgressService.setContinueWatchingPin(params.metadataId, false, requireProfileId(profile)),
+		async ({ params, profile, set }) => {
+			await playbackProgressService.setContinueWatchingPin(params.metadataId, false, requireProfileId(profile));
+			set.status = 204;
+
+			return null;
+		},
 		{
 			rateLimit: routeLimit("continue-watching-unpin", 60),
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
+			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
 			detail: { description: "Remove a title from the active profile's Continue Watching pins." },
 		},
 	)
 	.delete(
 		"/continue-watching/:metadataId",
-		async ({ params, profile }) => await playbackProgressService.dismissContinueWatching(params.metadataId, requireProfileId(profile)),
+		async ({ params, profile, set }) => {
+			await playbackProgressService.dismissContinueWatching(params.metadataId, requireProfileId(profile));
+			set.status = 204;
+
+			return null;
+		},
 		{
 			rateLimit: routeLimit("continue-watching-hide", 60),
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
+			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
 			detail: {
 				description: "Remove a title from Continue Watching. Resume positions are kept; the title returns once it is played again.",
 			},
@@ -198,15 +207,18 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	)
 	.delete(
 		"/playback-progress/:mediaFileId",
-		async ({ params, query, user, profile }) => {
+		async ({ params, query, user, profile, set }) => {
+			// awaits: sequential — the access check must pass before progress is reset
 			await assertRouteMediaAccess({ user, profile }, params.mediaFileId);
+			await playbackProgressService.resetPlaybackProgress(params.mediaFileId, requireProfileId(profile), query.scope);
+			set.status = 204;
 
-			return await playbackProgressService.resetPlaybackProgress(params.mediaFileId, requireProfileId(profile), query.scope);
+			return null;
 		},
 		{
 			rateLimit: routeLimit("playback-progress-clear", 60),
 			params: MediaFileIdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			query: t.Object({ scope: t.Optional(WatchStateScopeSchema) }),
 			detail: {
 				description:
@@ -276,11 +288,16 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	})
 	.delete(
 		"/watchlist/:metadataId",
-		async ({ params, profile }) => await watchlistService.remove(params.metadataId, requireProfileId(profile)),
+		async ({ params, profile, set }) => {
+			await watchlistService.remove(params.metadataId, requireProfileId(profile));
+			set.status = 204;
+
+			return null;
+		},
 		{
 			rateLimit: routeLimit("watchlist-remove", 120),
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
+			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
 			detail: { description: "Remove a title from the watchlist." },
 		},
 	)
@@ -391,17 +408,30 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 	)
 	.delete(
 		"/watched-history/:historyId",
-		async ({ params, profile, user, request }) =>
-			await titleHistoryService.removeViewing(params.historyId, requireProfileId(profile), actorContext({ user, request })),
+		async ({ params, profile, user, request, set }) => {
+			await titleHistoryService.removeViewing(params.historyId, requireProfileId(profile), actorContext({ user, request }));
+			set.status = 204;
+
+			return null;
+		},
 		{
 			rateLimit: routeLimit("watched-history-delete", 30),
 			params: t.Object({ historyId: t.String({ minLength: 1, maxLength: 128 }) }),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: { description: "Remove one of the active profile's own viewing rows." },
 		},
 	)
-	.delete("/watched-history", async ({ profile }) => await watchedHistoryService.clear(requireProfileId(profile)), {
-		rateLimit: routeLimit("watched-history-clear", 10),
-		response: { ...ROUTE_ERRORS.AUTH, 200: "success.response" },
-		detail: { description: "Clear all watched history for the active profile." },
-	});
+	.delete(
+		"/watched-history",
+		async ({ profile, set }) => {
+			await watchedHistoryService.clear(requireProfileId(profile));
+			set.status = 204;
+
+			return null;
+		},
+		{
+			rateLimit: routeLimit("watched-history-clear", 10),
+			response: { ...ROUTE_ERRORS.AUTH, 204: t.Null() },
+			detail: { description: "Clear all watched history for the active profile." },
+		},
+	);

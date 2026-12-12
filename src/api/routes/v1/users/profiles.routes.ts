@@ -94,8 +94,8 @@ export const profilesRoutes = new Elysia({
 	)
 	.delete(
 		"/:id",
-		async ({ params, user, profile, cookie: { current_profile_id, profile_unlock } }) => {
-			const result = await profilesService.delete(params.id, user?.id, { activeProfileId: profile?.id });
+		async ({ params, user, profile, set, cookie: { current_profile_id, profile_unlock } }) => {
+			await profilesService.delete(params.id, user?.id, { activeProfileId: profile?.id });
 			// Deleting the profile this client is acting as must not leave its id (and PIN unlock proof)
 			// in cookies — every later request would otherwise resolve a profile that no longer exists.
 			if (profile?.id === params.id) {
@@ -103,12 +103,14 @@ export const profilesRoutes = new Elysia({
 				profile_unlock?.remove();
 			}
 
-			return result;
+			set.status = 204;
+
+			return null;
 		},
 		{
 			rateLimit: routeLimit("profile-delete", 10, ACCOUNT_SECURITY_WINDOW_MS),
 			params: IdParams,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: {
 				description: "Permanently remove a profile from the account.",
 			},

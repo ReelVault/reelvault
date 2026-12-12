@@ -161,15 +161,24 @@ export const subtitlesRoutes = new Elysia({ prefix: "/subtitles", tags: ["Subtit
 				"Permanently remove up to 200 subtitle records. Each id reports its own outcome, so one failure does not stop the others.",
 		},
 	})
-	.delete("/:id", async ({ params }) => await subtitlesService.delete(params.id), {
-		rateLimit: routeLimit("subtitle-delete", 30),
-		adminOnly: true,
-		params: IdParams,
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "success.response" },
-		detail: {
-			description: "Permanently remove a subtitle record.",
+	.delete(
+		"/:id",
+		async ({ params, set }) => {
+			await subtitlesService.delete(params.id);
+			set.status = 204;
+
+			return null;
 		},
-	});
+		{
+			rateLimit: routeLimit("subtitle-delete", 30),
+			adminOnly: true,
+			params: IdParams,
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			detail: {
+				description: "Permanently remove a subtitle record.",
+			},
+		},
+	);
 
 /** The installed subtitle providers and whether each one is on. */
 export const subtitleProvidersRoutes = new Elysia({ prefix: "/subtitle-providers", tags: ["Subtitles"] })

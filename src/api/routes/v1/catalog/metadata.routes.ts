@@ -305,12 +305,17 @@ export const metadataRoutes = new Elysia({
 	)
 	.delete(
 		"/:metadataId",
-		async ({ params, user, request }) => await metadataService.delete(params.metadataId, actorContext({ user, request })),
+		async ({ params, user, request, set }) => {
+			await metadataService.delete(params.metadataId, actorContext({ user, request }));
+			set.status = 204;
+
+			return null;
+		},
 		{
 			rateLimit: routeLimit("metadata-delete", 10),
 			adminOnly: true,
 			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "success.response" },
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				description: "Permanently remove a metadata entry from the system.",
 			},

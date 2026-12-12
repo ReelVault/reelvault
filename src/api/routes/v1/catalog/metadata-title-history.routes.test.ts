@@ -81,7 +81,9 @@ async function write(method: "POST" | "DELETE", path: string, body?: object, pro
 		}),
 	);
 
-	return { status: response.status, body: (await response.json()) as { success?: boolean; code?: string } };
+	const text = await response.text();
+
+	return { status: response.status, body: (text === "" ? null : JSON.parse(text)) as { success?: boolean; code?: string } | null };
 }
 
 beforeEach(async () => {
@@ -395,7 +397,7 @@ test("removes only the active profile's own viewing and audits the deletion", as
 
 	expect(denied.status).toBe(404);
 	expect(rows.some((row) => row.id === "h-old")).toBe(false);
-	expect(removed).toEqual({ status: 200, body: { success: true } });
+	expect(removed).toEqual({ status: 204, body: null });
 	expect(audit).toHaveLength(1);
 	expect(audit[0]).toMatchObject({ action: "delete", resourceType: "watched_history", resourceId: "h-old" });
 });

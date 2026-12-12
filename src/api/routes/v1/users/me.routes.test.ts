@@ -152,7 +152,7 @@ test("pin and unpin change only the active profile's continue watching response"
 	expect(await read("profile-2")).toMatchObject({ metadata: { id: "meta-pinned" }, pinned: false });
 
 	const unpinned = await app.handle(new Request("http://localhost/me/continue-watching/meta-pinned/pin", { method: "DELETE", headers }));
-	expect(unpinned.status).toBe(200);
+	expect(unpinned.status).toBe(204);
 	expect(await read("profile-1")).toMatchObject({ metadata: { id: "meta-pinned" }, pinned: false });
 });
 

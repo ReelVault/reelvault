@@ -321,11 +321,16 @@ export const adminPluginRoutes = adminShell()
 	)
 	.delete(
 		"/plugin-repositories/:repositoryId",
-		async ({ params, actor }) => await adminPluginCatalogService.deleteRepository(params.repositoryId, actor),
+		async ({ params, actor, set }) => {
+			await adminPluginCatalogService.deleteRepository(params.repositoryId, actor);
+			set.status = 204;
+
+			return null;
+		},
 		{
 			rateLimit: routeLimit("admin-plugin-repository-delete", 10),
 			params: RepositoryIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "success.response" },
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				description: "Remove a catalog repository. Installed plugins are not uninstalled.",
 			},

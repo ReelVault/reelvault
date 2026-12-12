@@ -119,9 +119,18 @@ export const pushDevicesRoutes = new Elysia({ prefix: "/me/push-devices", tags: 
 		response: { ...ROUTE_ERRORS.AUTH, 200: PushDeviceListResponseSchema },
 		detail: { description: "The caller's registered push devices. Push tokens are never returned." },
 	})
-	.delete("/:id", async ({ params, user }) => await pushDevicesService.unregister(user?.id, params.id), {
-		rateLimit: routeLimit("notification-device-remove", 10),
-		params: IdParams,
-		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
-		detail: { description: "Remove one of the caller's push devices so it stops receiving pushes." },
-	});
+	.delete(
+		"/:id",
+		async ({ params, user, set }) => {
+			await pushDevicesService.unregister(user?.id, params.id);
+			set.status = 204;
+
+			return null;
+		},
+		{
+			rateLimit: routeLimit("notification-device-remove", 10),
+			params: IdParams,
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
+			detail: { description: "Remove one of the caller's push devices so it stops receiving pushes." },
+		},
+	);

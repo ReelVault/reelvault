@@ -10,7 +10,7 @@ import {
 	RenamePlaylistRequestSchema,
 	ReorderPlaylistItemsRequestSchema,
 } from "@reelvault/sdk/common";
-import { Elysia } from "elysia";
+import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
@@ -56,12 +56,21 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 			detail: { description: "Rename one of the active profile's playlists." },
 		},
 	)
-	.delete("/:playlistId", async ({ params, profile }) => await playlistsService.remove(requireProfileId(profile), params.playlistId), {
-		rateLimit: routeLimit("playlist-delete", 30),
-		params: idParams("playlistId"),
-		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
-		detail: { description: "Delete one of the active profile's playlists. The titles it referred to stay in the library." },
-	})
+	.delete(
+		"/:playlistId",
+		async ({ params, profile, set }) => {
+			await playlistsService.remove(requireProfileId(profile), params.playlistId);
+			set.status = 204;
+
+			return null;
+		},
+		{
+			rateLimit: routeLimit("playlist-delete", 30),
+			params: idParams("playlistId"),
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
+			detail: { description: "Delete one of the active profile's playlists. The titles it referred to stay in the library." },
+		},
+	)
 	.get(
 		"/:playlistId/items",
 		async ({ params, query, profile }) => await playlistItemsService.list(requireProfileId(profile), params.playlistId, query),
@@ -88,11 +97,16 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 	)
 	.delete(
 		"/:playlistId/items/:itemId",
-		async ({ params, profile }) => await playlistItemsService.remove(requireProfileId(profile), params.playlistId, params.itemId),
+		async ({ params, profile, set }) => {
+			await playlistItemsService.remove(requireProfileId(profile), params.playlistId, params.itemId);
+			set.status = 204;
+
+			return null;
+		},
 		{
 			rateLimit: routeLimit("playlist-item-remove", 120),
 			params: idParams("playlistId", "itemId"),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
 			detail: { description: "Remove one item from a playlist. The title it referred to stays in the library." },
 		},
 	)

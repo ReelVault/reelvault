@@ -231,14 +231,17 @@ export const mediaFilesRoutes = new Elysia({
 	)
 	.delete(
 		"/:mediaFileId/markers",
-		async ({ params, user, request }) => {
-			return await mediaService.deleteMarkers(params.mediaFileId, actorContext({ user, request }));
+		async ({ params, user, request, set }) => {
+			await mediaService.deleteMarkers(params.mediaFileId, actorContext({ user, request }));
+			set.status = 204;
+
+			return null;
 		},
 		{
 			rateLimit: routeLimit("media-file-markers-clear", 30),
 			adminOnly: true,
 			params: MediaFileIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "success.response" },
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				description: "Delete all timeline markers for a media file.",
 			},
@@ -308,12 +311,17 @@ export const mediaFilesRoutes = new Elysia({
 	)
 	.delete(
 		"/:mediaFileId",
-		async ({ params, user, request }) => await mediaService.delete(params.mediaFileId, actorContext({ user, request })),
+		async ({ params, user, request, set }) => {
+			await mediaService.delete(params.mediaFileId, actorContext({ user, request }));
+			set.status = 204;
+
+			return null;
+		},
 		{
 			rateLimit: routeLimit("media-file-delete", 10),
 			adminOnly: true,
 			params: MediaFileIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: "success.response" },
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				description: "Remove a media file record from the database. This does not delete the physical file.",
 			},

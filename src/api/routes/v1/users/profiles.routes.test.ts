@@ -346,12 +346,12 @@ test("deleting the active profile clears its profile cookies, while deleting ano
 
 	const other = await deleteProfile("profile-2");
 
-	expect(other.status).toBe(200);
+	expect(other.status).toBe(204);
 	expect(other.headers.getSetCookie().join("\n")).not.toContain("current_profile_id=");
 
 	const active = await deleteProfile("profile-1");
 
-	expect(active.status).toBe(200);
+	expect(active.status).toBe(204);
 	const cleared = active.headers.getSetCookie().join("\n");
 	expect(cleared).toContain("current_profile_id=");
 	expect(cleared).toMatch(REMOVED_PROFILE_COOKIE);
