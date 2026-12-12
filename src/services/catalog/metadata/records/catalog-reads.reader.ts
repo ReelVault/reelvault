@@ -183,10 +183,8 @@ export async function getFacets(query?: MetadataFilters & FacetQuery, viewerProf
 		assertProfileForFilters(query, viewerProfileId);
 		const facets = normalizeFacets(query?.facets);
 		const filters: MetadataRepositoryFilters = await toRepositoryFilters(query, viewerProfileId);
-		const isDefaultSet = facets.length === DEFAULT_FACETS.length && facets.every((name, index) => name === DEFAULT_FACETS[index]);
-		if (!isDefaultSet) return await metadataRepository.findFacets(filters, facets, viewerProfileId);
 
-		return await defaultFacetCache.getOrSet(defaultFacetCacheKey(filters, viewerProfileId), () =>
+		return await defaultFacetCache.getOrSet(defaultFacetCacheKey(filters, viewerProfileId, facets), () =>
 			metadataRepository.findFacets(filters, facets, viewerProfileId),
 		);
 	});

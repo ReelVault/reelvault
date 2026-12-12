@@ -1,9 +1,14 @@
 import type { FacetResults } from "@reelvault/sdk/common";
+import type { MetadataFacetName } from "@/repositories/catalog/metadata/facets.reader";
 import type { MetadataRepositoryFilters } from "@/repositories/catalog/metadata-filters.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { isRecord } from "@/utils/types/type.utils";
 
-/** The default six facets are cheap to serve from memory; the other six stay computed on demand. */
+/**
+ * Every requested facet set is cached, not just the default six (the export names keep their original
+ * `default` spelling). The key space grows with profile × filters × facet set, but `maxSize` caps the
+ * live entries at 256 with LRU eviction, so memory stays bounded however many distinct keys are asked for.
+ */
 const FACETS_CACHE_TTL_MS = 45_000;
 const FACETS_CACHE_MAX_SIZE = 256;
 
@@ -26,9 +31,16 @@ function stableJson(value: unknown): string {
 	return JSON.stringify(value);
 }
 
-/** One entry per (filter set, viewer profile); the profile prefix makes a profile write a bounded key scan. */
-export function defaultFacetCacheKey(filters: MetadataRepositoryFilters, viewerProfileId: string | undefined): string {
-	return `${viewerProfileId ?? "anonymous"}:${stableJson(filters)}`;
+/**
+ * One entry per (viewer profile, filter set, facet set); the profile prefix makes a profile write a
+ * bounded key scan. Facet names stay in requested order so a cached result keeps the response's key order.
+ */
+export function defaultFacetCacheKey(
+	filters: MetadataRepositoryFilters,
+	viewerProfileId: string | undefined,
+	facets: readonly MetadataFacetName[],
+): string {
+	return `${viewerProfileId ?? "anonymous"}:${stableJson(filters)}:${facets.join(",")}`;
 }
 
 export function clearDefaultFacetCache(): void {

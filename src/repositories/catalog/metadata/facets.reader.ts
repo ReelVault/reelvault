@@ -381,6 +381,9 @@ async function readFacet(
 	}
 }
 
+/** Work between hand-backs across facet jobs (the retention prune's slice): a slow job yields after itself, fast jobs accumulate to the slice. */
+const FACET_SLICE_MS = 2;
+
 /**
  * Metadata-only facets sharing one effective filter set ride a single grouped
  * pass; facets whose own-filter removal leaves a different set keep their own
@@ -424,7 +427,7 @@ export async function readMetadataFacets(
 			.filter((name): name is Exclude<MetadataFacetName, MetadataOnlyFacetName> => !isMetadataOnlyFacet(name))
 			.map((name) => async (): Promise<FacetEntries> => [[name, await readFacet(name, filters)] as const]),
 	];
-	const yieldLoop = createLoopYielder(0);
+	const yieldLoop = createLoopYielder(FACET_SLICE_MS);
 	for (const job of jobs) {
 		for (const [name, result] of await job()) results.set(name, result);
 		await yieldLoop();
