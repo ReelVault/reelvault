@@ -2,6 +2,7 @@
 
 ### Fixes
 
+- **Cancelling a plugin or update install now interrupts archive extraction** — the extract worker takes the install's abort signal, checks it between entries and is terminated on abort, while its deadline timer no longer keeps the process alive. Abort to settle: **~310 ms → 0.4 ms**, partial files removed; a completed extraction is byte-identical.
 - **AC3 and EAC3 audio no longer break playback** — they are still copied untouched when the track starts at the beginning of the video, and re-encoded to AAC only when it starts later, which fMP4 cannot describe. TrueHD is always re-encoded to AAC. Video is always copied.
 - **Playback decisions understand the codec names clients actually send** — aliases like `hev1`, `ec-3`, `ac-3` and `mp4a.40.2` now normalize to the same names as file codecs, so copy/transcode compares like with like. Copies into fMP4 are refused for video codecs the muxer cannot tag (VP8, Theora, WMV, MJPEG) and for AAC above 5.1 channels (browsers reject 7.1), the AAC encoder is clamped to 5.1, and copied ADTS AAC gets the `aac_adtstoasc` bitstream filter so the MP4 muxer accepts it.
 - **Playback probes and on-demand images no longer queue behind bulk work** — the ffprobe and sharp semaphores have a priority lane for interactive callers while bulk keeps every slot when nothing interactive is queued, with an anti-starvation bound. Interactive wait: **793 → 190 ms** at cap 2 (−76%), **1,597 → 191 ms** at cap 1 (−88%); bulk throughput unchanged.
