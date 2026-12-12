@@ -42,7 +42,9 @@ const profileCache = new MemoryCache<ProfileRow | null>({
  * the write (see `create`, `updateAndRead`, `deleteOwned`); any other write
  * stays invisible for at most `profileCacheTtlMs`.
  */
-const gatedAccount = new Error("account has a gated profile");
+// Typed `unknown`: the sentinel is only ever thrown into the catch in
+// `isOpenAccountCached`, where it is recognized by identity, never surfaced.
+const gatedAccount: unknown = Symbol("account has a gated profile");
 const openAccountCache = new MemoryCache<true>({
 	ttlMs: serverConstants.auth.profileCacheTtlMs,
 	maxSize: serverConstants.auth.profileCacheMaxEntries,

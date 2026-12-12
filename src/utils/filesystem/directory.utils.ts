@@ -453,7 +453,8 @@ function joinGlobbedPath(basePath: string, joinedPrefix: string | undefined, fil
  */
 interface DotDotMatchPump {
 	matches: string[];
-	error: Error | undefined;
+	error: unknown;
+	hasError: boolean;
 	stopped: boolean;
 	done: Promise<void>;
 }
@@ -465,18 +466,19 @@ function startDotDotMatchPump(
 	maxDepth: number,
 	signal: AbortSignal | undefined,
 ): DotDotMatchPump {
-	const pump: DotDotMatchPump = { matches: [], error: undefined, stopped: false, done: Promise.resolve() };
+	const pump: DotDotMatchPump = { matches: [], error: undefined, hasError: false, stopped: false, done: Promise.resolve() };
 	pump.done = (async (): Promise<void> => {
 		try {
 			for await (const file of glob.scan({ cwd: basePath, onlyFiles: true, dot: false, followSymlinks: true })) {
 				if (pump.stopped) break;
-				if (signal?.aborted) throw signal.reason ?? new Error("Operation aborted");
+				signal?.throwIfAborted();
 				if (globRelativeDepth(file) > maxDepth) continue;
 
 				pump.matches.push(joinGlobbedPath(basePath, joinedPrefix, file));
 			}
 		} catch (error) {
-			pump.error = error instanceof Error ? error : new Error("Two-dot glob scan failed", { cause: error });
+			pump.error = error;
+			pump.hasError = true;
 		}
 	})();
 
@@ -548,7 +550,7 @@ async function* iterateGlob(
 	if (!dotDotPump) return;
 
 	await dotDotPump.done;
-	if (dotDotPump.error !== undefined) throw dotDotPump.error;
+	if (dotDotPump.hasError) throw dotDotPump.error;
 
 	for (let offset = 0; offset < dotDotPump.matches.length; offset += CONFINEMENT_BATCH_SIZE) {
 		yield* await admitBatch(dotDotPump.matches.slice(offset, offset + CONFINEMENT_BATCH_SIZE), admission);
