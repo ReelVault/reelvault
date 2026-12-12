@@ -2,10 +2,19 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { apiRouter } from "@/api/routes/api.routes";
+import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
 import type { MethodStub } from "../../../../tests/helpers/method-stub.helper";
-import { insertNotifications, insertProfiles, insertUsers, selectNotifications } from "../../../../tests/helpers/rows.fixture";
+import {
+	insertLibraries,
+	insertMediaFiles,
+	insertMetadata,
+	insertNotifications,
+	insertProfiles,
+	insertUsers,
+	selectNotifications,
+} from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import { createLegacyApiRoutes } from "./api-1-6.routes";
 
@@ -22,7 +31,10 @@ beforeEach(async () => {
 		{ id: "user-1", name: "Viewer", email: "viewer@example.com", emailVerified: true },
 		{ id: "user-2", name: "Other", email: "other@example.com", emailVerified: true },
 	]);
-	await insertProfiles(client(), { id: "profile-1", userId: "user-1", name: "Default" });
+	await insertProfiles(client(), [
+		{ id: "profile-1", userId: "user-1", name: "Default" },
+		{ id: "profile-pin", userId: "user-1", name: "Guarded", pin: "hashed-pin" },
+	]);
 	await insertNotifications(client(), [
 		{ id: "n-episode", userId: "user-1", profileId: "profile-1", type: "new_episode", title: "Episode", data: {} },
 		{ id: "n-system", userId: "user-1", profileId: "profile-1", type: "system", title: "System", data: {} },
@@ -96,4 +108,99 @@ test("a legacy route refuses an unauthenticated caller like its 1.7 route does",
 	const response = await legacy("GET", "/notifications/unread-count", undefined, null);
 
 	expect(response.status).toBe(401);
+});
+
+const MOVIE_ID = "movie-1";
+
+/** One movie with one file; returns the file id. */
+async function seedMovie(): Promise<string> {
+	await insertLibraries(client(), { id: "lib-1", name: "Films", type: "movies" });
+	await insertMetadata(client(), {
+		id: MOVIE_ID,
+		stableKey: `movie:${MOVIE_ID}`,
+		title: "Movie",
+		type: "movie",
+		releaseDate: "2020-01-01",
+	});
+	await client()
+		.insert(schema.movies)
+		.values({ id: "movie-row-1", stableKey: `movie:${MOVIE_ID}`, metadataId: MOVIE_ID });
+	const [file] = await insertMediaFiles(client(), {
+		libraryId: "lib-1",
+		metadataId: MOVIE_ID,
+		movieId: "movie-row-1",
+		fileName: "movie.mkv",
+		filePath: "/movies/movie.mkv",
+	});
+	if (file === undefined) throw new Error("Expected the media file insert to return a row");
+
+	return file.id;
+}
+
+test("the 1.6 bootstrap composes the viewer from the 1.7 resources for a signed-in caller", async () => {
+	const response = await legacy("GET", "/bootstrap");
+	const body = await response.json();
+
+	expect(response.status).toBe(200);
+	expect(body.setup.next).toBe("app");
+	expect(body.session.user.id).toBe("user-1");
+	expect(body.session.profile.id).toBe("profile-1");
+	expect(body.session.profileSelectionRequired).toBe(false);
+	expect(Object.keys(body.navigation).toSorted()).toEqual(["admin", "hidden", "pluginPages", "user"]);
+	expect(body.preferences.effective).toBeObject();
+});
+
+test("the 1.6 bootstrap answers a caller without a session with session null and an empty navigation", async () => {
+	const response = await legacy("GET", "/bootstrap", undefined, null);
+	const body = await response.json();
+
+	expect(body.session).toBeNull();
+	expect(body.navigation).toEqual({ admin: [], user: [], hidden: [], pluginPages: [] });
+	expect(body.preferences).toBeNull();
+});
+
+test("a profile's PIN status answers { hasPin } from the profile", async () => {
+	const guarded = await legacy("GET", "/profiles/profile-pin/pin");
+	const open = await legacy("GET", "/profiles/profile-1/pin");
+
+	expect(await guarded.json()).toEqual({ hasPin: true });
+	expect(await open.json()).toEqual({ hasPin: false });
+});
+
+test("marking files watched through the 1.6 bulk route is visible through the 1.6 watched check", async () => {
+	const fileId = await seedMovie();
+	const before = await (await legacy("GET", `/me/watched-history/${MOVIE_ID}/watched`)).json();
+
+	const marked = await legacy("POST", "/me/watch-state/bulk", { mediaFileIds: [fileId], watched: true });
+	const afterMark = await (await legacy("GET", `/me/watched-history/${MOVIE_ID}/watched`)).json();
+	await legacy("POST", "/me/watch-state/bulk", { mediaFileIds: [fileId], watched: false });
+	const afterUnmark = await (await legacy("GET", `/me/watched-history/${MOVIE_ID}/watched`)).json();
+
+	expect(await marked.json()).toEqual({ updated: 1 });
+	expect([before, afterMark, afterUnmark]).toEqual([{ watched: false }, { watched: true }, { watched: false }]);
+});
+
+test("a 1.6 rating creates the rating the 1.7 route stores for the title", async () => {
+	await seedMovie();
+
+	const response = await legacy("POST", "/me/ratings", { metadataId: MOVIE_ID, rating: 2 });
+	const body = await response.json();
+
+	expect(body).toMatchObject({ metadataId: MOVIE_ID, profileId: "profile-1", rating: 2 });
+});
+
+test("a 1.6 watchlist add answers { success } and puts the title on the watchlist", async () => {
+	await seedMovie();
+
+	const response = await legacy("POST", "/me/watchlist", { metadataId: MOVIE_ID });
+	const stored = await legacy("GET", `/me/watchlist/${MOVIE_ID}`);
+
+	expect(await response.json()).toEqual({ success: true });
+	expect(stored.status).toBe(200);
+});
+
+test("releasing the caller's playback sessions answers how many were closed", async () => {
+	const response = await legacy("DELETE", "/playback-sessions/mine");
+
+	expect(await response.json()).toEqual({ closed: 0 });
 });
