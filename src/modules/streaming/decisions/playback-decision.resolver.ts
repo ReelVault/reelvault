@@ -10,6 +10,15 @@ const TEN_BIT_PIXEL_FORMAT_REGEX = /(?:10)(?:le|be)$|p010/i;
 const TWELVE_BIT_PIXEL_FORMAT_REGEX = /(?:12)(?:le|be)$|p016/i;
 const HIGH_TEN_H264_PROFILE_REGEX = /high\s*10/i;
 
+/**
+ * Audio codecs the fMP4 segmenter cannot copy. The MP4 muxer writes the
+ * `dac3`/`dec3`/`dmlp` sample entry from the first AC3/EAC3/TrueHD packet, but
+ * the HLS muxer writes the moov at the first segment boundary: a track that
+ * starts later (or has no packet yet) leaves an unplayable init segment.
+ * These are always re-encoded to AAC instead.
+ */
+const FMP4_UNCOPYABLE_AUDIO_CODECS: ReadonlySet<string> = new Set(["ac3", "eac3", "truehd"]);
+
 export const HDR_STATUS_VALUES = ["toneMapped", "direct", "unsupportedDevice"] as const;
 export type HdrStatus = (typeof HDR_STATUS_VALUES)[number];
 
@@ -414,7 +423,7 @@ export function decidePlaybackMode(
 	const videoCodec = normalizeCodec(file.videoCodec, VIDEO_CODEC_MAP);
 	const audioCodec = normalizeCodec(file.audioCodec, AUDIO_CODEC_MAP);
 	const video = judgeVideo(file, videoCodec, capabilities, forceSdr);
-	const audioOk = !audioCodec || buildCodecSet(capabilities.audioCodecs).has(audioCodec);
+	const audioOk = !audioCodec || (buildCodecSet(capabilities.audioCodecs).has(audioCodec) && !FMP4_UNCOPYABLE_AUDIO_CODECS.has(audioCodec));
 	const audioTranscode = !audioOk;
 
 	// Traffic control & bandwidth limit logic

@@ -141,6 +141,15 @@ describe("buildTranscodeVideoArgs", () => {
 		]);
 	});
 
+	test("tags a copied HEVC stream as hvc1 and leaves an H.264 stream untagged", () => {
+		const copyDecision: PlaybackDecision = { ...sdrDecision, videoTranscode: false };
+		const hevc = buildTranscodeVideoArgs({ ...copyDecision, videoCodec: "h265" }, config, undefined, toneMap("none"));
+		const avc = buildTranscodeVideoArgs({ ...copyDecision, videoCodec: "h264" }, config, undefined, toneMap("none"));
+
+		expect(hevc).toEqual(["-c:v", "copy", "-tag:v:0", "hvc1"]);
+		expect(avc).toEqual(["-c:v", "copy"]);
+	});
+
 	test("HDR NVENC prepends the tone-map chain to the filter graph", () => {
 		const args = buildTranscodeVideoArgs(hdrDecision, config, hw("nvenc"), toneMap("tonemapx"));
 

@@ -1,7 +1,10 @@
 import type { PlaybackDecision, TranscodeConfig } from "@reelvault/sdk/common";
-import { buildDecisionStreamMapArgs, buildHlsMuxerArgs, buildMetadataStripArgs } from "@/integrations/ffmpeg/output/ffmpeg.hls-muxer";
-
-const HEVC_CODECS = new Set(["hevc", "h265"]);
+import {
+	buildDecisionStreamMapArgs,
+	buildHlsMuxerArgs,
+	buildMetadataStripArgs,
+	hevcTagArgs,
+} from "@/integrations/ffmpeg/output/ffmpeg.hls-muxer";
 
 export function buildDirectStreamOutputArgs(
 	decision: PlaybackDecision,
@@ -10,13 +13,11 @@ export function buildDirectStreamOutputArgs(
 	segmentPattern: string,
 ): string[] {
 	// `-c copy` is I/O-bound, so remuxing needs no `-threads` decoder/encoder budget.
-	const isHevc = decision.videoCodec && HEVC_CODECS.has(decision.videoCodec.toLowerCase());
-
 	return [
 		...buildMetadataStripArgs(),
 		"-codec:v:0",
 		"copy",
-		...(isHevc ? ["-tag:v:0", "hvc1"] : []),
+		...hevcTagArgs(decision.videoCodec),
 		"-codec:a:0",
 		"copy",
 		...buildDecisionStreamMapArgs(decision),

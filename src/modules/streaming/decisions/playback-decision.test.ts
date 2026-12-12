@@ -113,6 +113,19 @@ describe("streaming quality decision: 8-bit HEVC remux", () => {
 		});
 	});
 
+	// The fMP4 muxer cannot describe these codecs before their first packet is
+	// seen, and the HLS segmenter writes the init segment at the first boundary:
+	// a client claiming them must still get AAC, or the stream is unplayable.
+	test.each(["ac3", "eac3", "truehd"] as const)("re-encodes %s audio even for a client that claims it", (audioCodec) => {
+		const decision = decidePlaybackMode(
+			{ videoCodec: "hevc", audioCodec, audioChannels: 6 },
+			{ videoCodecs: ["h265"], audioCodecs: [audioCodec, "aac"] },
+		);
+
+		expect(decision).toMatchObject({ mode: "transcode", videoTranscode: false, audioTranscode: true });
+		expect(decision.reason).toContain(`audio:${audioCodec} → AAC`);
+	});
+
 	test("transcodes MP2 audio for a client that claims only mp3", () => {
 		expect(
 			decidePlaybackMode({ videoCodec: "h264", audioCodec: "mp2" }, { videoCodecs: ["h264"], audioCodecs: ["mp3", "aac"] }),

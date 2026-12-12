@@ -4,6 +4,7 @@ import { systemResourcesService } from "@/config/system-resources.service";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import { type DetectedHwaccel, hardwareDecodeArgs } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import type { ToneMapConfig } from "@/integrations/ffmpeg/capabilities/tone-mapping.resolver";
+import { hevcTagArgs } from "@/integrations/ffmpeg/output/ffmpeg.hls-muxer";
 import { clamp } from "@/utils/math/math.utils";
 
 export const AUDIO_FILTER_REASON_VALUES = ["none", "center_weighted_downmix", "loudnorm", "center_weighted_downmix+loudnorm"] as const;
@@ -183,7 +184,7 @@ export function buildTranscodeVideoArgs(
 	hw: ReturnType<typeof getEffectiveHwaccel> | undefined,
 	toneMap: ToneMapConfig,
 ): string[] {
-	if (!decision.videoTranscode) return ["-c:v", "copy"];
+	if (!decision.videoTranscode) return ["-c:v", "copy", ...hevcTagArgs(decision.videoCodec)];
 
 	const gopArgs = buildHlsGopArgs(config.hlsSegmentDuration, decision.sourceFps);
 	// forceSoftware (one-shot fallback after an encoder failure) skips hardware

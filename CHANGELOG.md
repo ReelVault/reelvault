@@ -1,3 +1,9 @@
+# v1.7.0
+
+### Fixes
+
+- **AC3, EAC3 and TrueHD audio no longer break playback** — it is re-encoded to AAC instead of being copied into fMP4, which could not describe it before the first audio packet and left the stream unplayable. Video is still copied untouched.
+
 # v1.6.1
 
 ### Fixes

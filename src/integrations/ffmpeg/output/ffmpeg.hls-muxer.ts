@@ -52,6 +52,18 @@ export function buildMetadataStripArgs(): string[] {
 	return ["-map_metadata", "-1", "-map_chapters", "-1"];
 }
 
+const HEVC_CODECS = new Set(["hevc", "h265"]);
+
+/**
+ * `-tag:v:0 hvc1` for a copied HEVC stream. The MP4 muxer defaults to `hev1`,
+ * which Apple clients and MSE refuse; an encoded stream is H.264 and needs no tag.
+ */
+export function hevcTagArgs(videoCodec: string | null | undefined): string[] {
+	if (!(videoCodec && HEVC_CODECS.has(videoCodec.toLowerCase()))) return [];
+
+	return ["-tag:v:0", "hvc1"];
+}
+
 /**
  * Builds an HLS output path with forward slashes. FFmpeg's HLS muxer derives
  * the fMP4 init segment's directory from the playlist path with
