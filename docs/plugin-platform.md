@@ -135,6 +135,27 @@ enforcement, so opening the admin page never consumes a plugin's request budget.
 unloaded plugin still answers from the manifest on disk with an empty runtime summary; an id that
 is neither loaded nor installed is a not-found.
 
+## Plugin routes under `/ext/:pluginId/*`
+
+A plugin never owns a top-level URL. Every route it declares with `route({ method, path, ... })`
+from `@reelvault/sdk/plugin` is served at `/v1/ext/<pluginId><path>` through the core
+authorization and lifecycle boundary; the pre-1.7 `/v1/plugins/<id>/…` form no longer exists.
+
+- **Methods:** `GET`, `POST`, `PUT`, `PATCH` and `DELETE`. Declare the route in `setup()`, and
+  grant the `httpRoute` capability (`httpPublicRoute` for `access: "public"`).
+- **Access:** the default is an authenticated user or admin. A public route answers anonymous
+  callers and always sees `{ id: "", role: "public" }`.
+- **Contract:** give the route `body`, `query`, `params` and `response` TypeBox schemas. The core
+  validates the request against them, and the response schema is what the OpenAPI document and
+  generated clients rely on. Name the schemas (`$id`) and describe each field.
+- **Replies:** use `ok()`, `created()`, `fail(status, code, params?)` and `sse()`. Errors carry a
+  stable `code`, never display text. A missing resource is a `404`, a delete is a `204`, and a
+  mutation returns the changed resource.
+- **Limits:** each plugin is limited to 300 requests per minute per profile, and request bodies
+  are capped by the runtime's `maxRouteBodyBytes`.
+- **Placement:** use `/ext` only for the plugin's own resources. Reading or changing core
+  resources goes through the plugin host services, so core checks, events and hooks still run.
+
 ## ADR-0009 — plugin runtime isolation
 
 `docs/adr/0009-plugin-runtime.md` records the accepted 1.4.0 decision:
