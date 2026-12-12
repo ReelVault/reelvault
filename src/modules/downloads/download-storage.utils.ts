@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { basename, join, resolve } from "node:path";
 import { file } from "bun";
 import { serverConfig } from "@/config/server/server.config";
+import { systemResourcesService } from "@/config/system-resources.service";
+import { mapConcurrent } from "@/utils/async/promise.utils";
 import { listDirectoryEntries } from "@/utils/filesystem/directory.utils";
 import { writeFileIfChanged } from "@/utils/filesystem/file.utils";
 import { normalizePath } from "@/utils/filesystem/path.utils";
@@ -161,21 +163,20 @@ export interface DownloadByPathDirectory {
 
 async function listByPathDirectories(): Promise<DownloadByPathDirectory[]> {
 	const root = join(serverConfig.paths.downloads, DOWNLOAD_BY_PATH_DIRECTORY);
-	const directories: DownloadByPathDirectory[] = [];
-	for (const bucket of await listMatchingDirectories(root, BUCKET_REGEX)) {
-		for (const key of await listMatchingDirectories(bucket, PATH_KEY_REGEX)) {
-			for (const quality of await listMatchingDirectories(key, QUALITY_DIRECTORY_REGEX)) {
-				directories.push({
-					directory: quality,
-					bucket: basename(bucket),
-					pathKey: basename(key),
-					quality: basename(quality),
-				});
-			}
-		}
-	}
+	const ioConcurrency = systemResourcesService.getIoConcurrency();
+	const buckets = await listMatchingDirectories(root, BUCKET_REGEX);
+	const keyLists = await mapConcurrent(buckets, ioConcurrency, (bucket) => listMatchingDirectories(bucket, PATH_KEY_REGEX));
+	const keys = buckets.flatMap((bucket, index) => (keyLists[index] ?? []).map((key) => ({ bucket, key })));
+	const qualityLists = await mapConcurrent(keys, ioConcurrency, (entry) => listMatchingDirectories(entry.key, QUALITY_DIRECTORY_REGEX));
 
-	return directories;
+	return keys.flatMap((entry, index) =>
+		(qualityLists[index] ?? []).map((quality) => ({
+			directory: quality,
+			bucket: basename(entry.bucket),
+			pathKey: basename(entry.key),
+			quality: basename(quality),
+		})),
+	);
 }
 
 /**
@@ -192,10 +193,10 @@ export async function listDownloadByPathDirectories(): Promise<DownloadByPathDir
 
 /** Every path-keyed directory that carries a manifest file, two bucket levels down at most. */
 export async function listDownloadManifestDirectories(): Promise<string[]> {
-	const directories: string[] = [];
-	for (const entry of await listByPathDirectories()) {
-		if (await file(downloadManifestPath(entry.directory)).exists()) directories.push(entry.directory);
-	}
+	const directories = await listByPathDirectories();
+	const present = await mapConcurrent(directories, systemResourcesService.getIoConcurrency(), (entry) =>
+		file(downloadManifestPath(entry.directory)).exists(),
+	);
 
-	return directories;
+	return directories.flatMap((entry, index) => (present[index] ? [entry.directory] : []));
 }

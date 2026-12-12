@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
+import { systemResourcesService } from "@/config/system-resources.service";
 import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
+import { mapConcurrent } from "@/utils/async/promise.utils";
 import { errorMessage, isMissingFile } from "@/utils/errors/domain.errors";
 import { type DirectoryEntry, readDirectoryEntries, removeTree } from "@/utils/filesystem/directory.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
@@ -69,21 +71,27 @@ export async function reportOrphanArtifacts(): Promise<OrphanArtifactsReport> {
 		throw error;
 	}
 
+	const ioConcurrency = systemResourcesService.getIoConcurrency();
+	const legacy = entries
+		.filter((entry) => entry.isDirectory && DOWNLOAD_ID_DIRECTORY_REGEX.test(entry.name))
+		.map((entry) => ({ id: entry.name, directory: join(root, entry.name) }));
+	const legacyManifests = await mapConcurrent(legacy, ioConcurrency, (entry) => readDownloadManifest(entry.directory));
+
 	const adoptable: string[] = [];
 	const candidateIds: string[] = [];
-	for (const entry of entries) {
-		if (!(entry.isDirectory && DOWNLOAD_ID_DIRECTORY_REGEX.test(entry.name))) continue;
-
-		const path = join(root, entry.name);
-		if (await readDownloadManifest(path)) adoptable.push(path);
-		else candidateIds.push(entry.name);
+	for (const [index, entry] of legacy.entries()) {
+		if (legacyManifests[index]) adoptable.push(entry.directory);
+		else candidateIds.push(entry.id);
 	}
 
 	const orphans = (await orphanIdsWithoutRows(candidateIds)).map((id) => join(root, id));
 
+	const byPathEntries = await listDownloadByPathDirectories();
+	const byPathManifests = await mapConcurrent(byPathEntries, ioConcurrency, (entry) => readDownloadManifest(entry.directory));
+
 	const candidates: DownloadByPathDirectory[] = [];
-	for (const entry of await listDownloadByPathDirectories()) {
-		if (await readDownloadManifest(entry.directory)) adoptable.push(entry.directory);
+	for (const [index, entry] of byPathEntries.entries()) {
+		if (byPathManifests[index]) adoptable.push(entry.directory);
 		else candidates.push(entry);
 	}
 

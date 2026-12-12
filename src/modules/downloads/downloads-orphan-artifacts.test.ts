@@ -8,6 +8,7 @@ import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { deleteDownloadFile } from "./download-files.utils";
 import { downloadDirectoryForPath, writeDownloadManifest } from "./download-storage.utils";
 import { downloadsService } from "./downloads.service";
+import { removeOrphanArtifacts } from "./orphan-artifacts.service";
 
 const db = useTestDatabase();
 const KNOWN_ID = "0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b";
@@ -218,5 +219,65 @@ describe("DownloadsService.sweepOrphanArtifacts by-path artifacts", () => {
 		expect(existsSync(dirname(directory))).toBe(false);
 		expect(existsSync(dirname(dirname(directory)))).toBe(false);
 		expect(existsSync(pathOf(BY_PATH_DIRECTORY))).toBe(true);
+	});
+});
+
+describe("DownloadsService.sweepOrphanArtifacts traversal matrix", () => {
+	test("removes unreferenced by-path artifacts across buckets and qualities and keeps the rest", async () => {
+		await insertKnownDownload({});
+		await keepLegacyOrphanAdoptable();
+		const absentManifest = downloadDirectoryForPath("/media/ghost-one.mkv", "720p-mobile");
+		mkdirSync(absentManifest, { recursive: true });
+		writeFileSync(join(absentManifest, "Ghost.part.mp4"), "partial");
+		const corruptManifest = downloadDirectoryForPath("/media/ghost-two.mkv", "480p-low");
+		mkdirSync(corruptManifest, { recursive: true });
+		writeFileSync(join(corruptManifest, "manifest.json"), "not json");
+		const emptyQuality = downloadDirectoryForPath("/media/ghost-three.mkv", "720p-mobile");
+		mkdirSync(emptyQuality, { recursive: true });
+		const adoptable = downloadDirectoryForPath("/media/adoptable-three.mkv", "720p-mobile");
+		mkdirSync(adoptable, { recursive: true });
+		await writeDownloadManifest({
+			directory: adoptable,
+			pathKey: PATH_KEY,
+			filePath: "/media/adoptable-three.mkv",
+			sourceSize: 1_000,
+			sourceMtimeMs: 1_700_000_000_000,
+			quality: "720p-mobile",
+			fileName: "Adoptable.720p-mobile.mp4",
+		});
+		const missingQualityKey = join(pathOf(BY_PATH_DIRECTORY), "bb", "b".repeat(64));
+		mkdirSync(missingQualityKey, { recursive: true });
+
+		const report = await downloadsService.reportOrphanArtifacts();
+
+		expect(report.adoptable.toSorted()).toEqual([pathOf(ORPHAN_ID), adoptable].toSorted());
+		expect(report.orphans.toSorted()).toEqual([absentManifest, corruptManifest, emptyQuality].toSorted());
+		expect(await downloadsService.sweepOrphanArtifacts()).toEqual({ removed: 3 });
+		expect(existsSync(absentManifest)).toBe(false);
+		expect(existsSync(corruptManifest)).toBe(false);
+		expect(existsSync(emptyQuality)).toBe(false);
+		expect(existsSync(adoptable)).toBe(true);
+		expect(existsSync(missingQualityKey)).toBe(true);
+	});
+
+	test("reports nothing when no artifact directories exist", async () => {
+		removeTreeSync(pathOf(KNOWN_ID));
+		removeTreeSync(pathOf(ORPHAN_ID));
+
+		expect(await downloadsService.reportOrphanArtifacts()).toEqual({ adoptable: [], orphans: [] });
+		expect(await downloadsService.sweepOrphanArtifacts()).toEqual({ removed: 0 });
+	});
+
+	test("continues past a tree that cannot be removed and counts only the trees it removed", async () => {
+		const blocker = pathOf("blocker-file");
+		writeFileSync(blocker, "x");
+
+		const removed = await removeOrphanArtifacts([pathOf(ORPHAN_ID), join(blocker, "tree"), pathOf(KNOWN_ID)]);
+
+		expect(removed).toBe(2);
+		expect(existsSync(pathOf(ORPHAN_ID))).toBe(false);
+		expect(existsSync(pathOf(KNOWN_ID))).toBe(false);
+		expect(existsSync(blocker)).toBe(true);
+		removeTreeSync(blocker);
 	});
 });
