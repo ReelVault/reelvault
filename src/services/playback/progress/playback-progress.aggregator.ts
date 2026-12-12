@@ -16,9 +16,9 @@ import type {
 import { orderEpisodes } from "@/services/playback/queue/episode-order.resolver";
 import { isNextUpRejected, selectNextUpProgress } from "@/services/playback/queue/next-up-rules.policy";
 import {
-	selectEpisodeSmartPlay,
 	selectMovieSmartPlay,
-	smartPlayDisplayByFileId,
+	selectOrderedEpisodeSmartPlay,
+	smartPlayDisplayForFile,
 	withSmartPlayDisplay,
 } from "@/services/playback/smart-play/smart-play.resolver";
 import { countSpecials, isSpecialEpisode, nextUpEpisodes } from "@/services/playback/smart-play/specials.policy";
@@ -133,34 +133,27 @@ export function computeSmartPlay(data: SmartPlayComputeData, options: SmartPlayO
 		return { suggestion: null, specialsCount };
 	}
 
-	const normalizedMediaFiles = mediaFiles.map((mediaFile) => ({
-		id: mediaFile.id,
-		movieId: mediaFile.movieId,
-		episodeId: mediaFile.episodeId,
-		isDefault: mediaFile.isDefault ?? false,
-		updatedAt: mediaFile.updatedAt ?? new Date(0),
-	}));
+	const labelled = (suggestion: SmartPlaySuggestion | undefined) => {
+		if (!suggestion) return { suggestion: null };
 
-	const normalizedProgressRows = progressRows.map((item) => ({
-		...item,
-		episodeId: item.episodeId ?? null,
-	}));
-
-	const displayByFileId = smartPlayDisplayByFileId({
-		seriesTitle: metadata.title,
-		releaseDate: metadata.releaseDate,
-		seasons,
-		episodes,
-		mediaFiles,
-	});
-	const labelled = (suggestion: SmartPlaySuggestion | undefined) => ({
-		suggestion: suggestion ? withSmartPlayDisplay(suggestion, displayByFileId.get(suggestion.mediaFileId)) : null,
-	});
+		return {
+			suggestion: withSmartPlayDisplay(
+				suggestion,
+				smartPlayDisplayForFile(suggestion.mediaFileId, {
+					seriesTitle: metadata.title,
+					releaseDate: metadata.releaseDate,
+					seasons,
+					episodes,
+					mediaFiles,
+				}),
+			),
+		};
+	};
 
 	if (metadata.type === "movie") {
-		const movieMediaFiles = normalizedMediaFiles.filter((mf) => mf.movieId !== null);
+		const movieMediaFiles = mediaFiles.filter((mf) => mf.movieId !== null);
 
-		return { ...labelled(selectMovieSmartPlay(movieMediaFiles, normalizedProgressRows[0])), specialsCount };
+		return { ...labelled(selectMovieSmartPlay(movieMediaFiles, progressRows[0])), specialsCount };
 	}
 
 	if (!seasons[0]) {
@@ -168,7 +161,7 @@ export function computeSmartPlay(data: SmartPlayComputeData, options: SmartPlayO
 	}
 
 	const everWatchedIds = new Set<string>();
-	for (const item of normalizedProgressRows) {
+	for (const item of progressRows) {
 		if (item.completed && item.episodeId) everWatchedIds.add(item.episodeId);
 	}
 
@@ -178,7 +171,7 @@ export function computeSmartPlay(data: SmartPlayComputeData, options: SmartPlayO
 		rules,
 		metadataId: options.metadataId ?? "",
 		now: options.now ?? new Date(),
-		progressRows: normalizedProgressRows,
+		progressRows,
 		allEpisodesWatched,
 	});
 	const watchedEpisodeIds = new Set<string>();
@@ -187,7 +180,7 @@ export function computeSmartPlay(data: SmartPlayComputeData, options: SmartPlayO
 	}
 
 	return {
-		...labelled(selectEpisodeSmartPlay(episodeSmartInput, normalizedMediaFiles, watchedEpisodeIds, nextUpProgress, ordering)),
+		...labelled(selectOrderedEpisodeSmartPlay(episodeSmartInput, mediaFiles, watchedEpisodeIds, nextUpProgress)),
 		specialsCount,
 	};
 }
@@ -204,14 +197,17 @@ function episodeSmartInputOf(
 		(season) => season.id,
 		(season) => season.seasonNumber,
 	);
-	const specialIds = new Set(episodes.filter((episode) => isSpecialEpisode(episode)).map((episode) => episode.id));
+	let specialIds: Set<string> | undefined;
+	if (policy === "seasonZero") {
+		specialIds = new Set(episodes.filter((episode) => isSpecialEpisode(episode)).map((episode) => episode.id));
+	}
 
 	const input: Array<{ id: string; seasonNumber: number; episodeNumber: number; absoluteNumber: number | null }> = [];
 	for (const episode of nextUpEpisodes(episodes, policy)) {
 		if (!episode.seasonId || episode.episodeNumber === undefined) continue;
 
-		const seasonNumber =
-			policy === "seasonZero" && specialIds.has(episode.id) ? 0 : (seasonNumberById.get(episode.seasonId) ?? Number.MAX_SAFE_INTEGER);
+		let seasonNumber = seasonNumberById.get(episode.seasonId) ?? Number.MAX_SAFE_INTEGER;
+		if (specialIds?.has(episode.id)) seasonNumber = 0;
 		input.push({
 			id: episode.id,
 			seasonNumber,

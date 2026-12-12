@@ -29,32 +29,26 @@ export interface SmartPlayDisplayData {
 	mediaFiles: ReadonlyArray<{ id: string; episodeId: string | null }>;
 }
 
-/** Display fields of every playable file, keyed by media file id. */
-export function smartPlayDisplayByFileId(data: SmartPlayDisplayData): ReadonlyMap<string, SmartPlayDisplay> {
-	const seasonNumberById = toMap(
-		data.seasons ?? [],
-		(season) => season.id,
-		(season) => season.seasonNumber,
-	);
-	const episodeById = toMap(data.episodes, (episode) => episode.id);
-	const year = extractYear(data.releaseDate ?? undefined);
-	const byFileId = new Map<string, SmartPlayDisplay>();
-	for (const file of data.mediaFiles) {
-		const episode = file.episodeId ? episodeById.get(file.episodeId) : undefined;
-		const seasonNumber = episode?.seasonId ? seasonNumberById.get(episode.seasonId) : undefined;
-		const episodeNumber = episode?.episodeNumber;
-		const episodeTitle = episode?.title;
-		const display: SmartPlayDisplay = {
-			...(seasonNumber === undefined ? {} : { seasonNumber }),
-			...(isNullish(episodeNumber) ? {} : { episodeNumber }),
-			...(episodeTitle ? { episodeTitle } : {}),
-			...(data.seriesTitle === undefined ? {} : { seriesTitle: data.seriesTitle }),
-			...(year === undefined ? {} : { year }),
-		};
-		if (Object.keys(display).length > 0) byFileId.set(file.id, display);
-	}
+/** Display fields of one playable file, or undefined when it would carry none. */
+export function smartPlayDisplayForFile(fileId: string, data: SmartPlayDisplayData): SmartPlayDisplay | undefined {
+	const file = data.mediaFiles.find((mediaFile) => mediaFile.id === fileId);
+	if (!file) return undefined;
 
-	return byFileId;
+	const episode = file.episodeId ? data.episodes.find((candidate) => candidate.id === file.episodeId) : undefined;
+	const season = episode?.seasonId ? data.seasons?.find((candidate) => candidate.id === episode.seasonId) : undefined;
+	const seasonNumber = season?.seasonNumber;
+	const episodeNumber = episode?.episodeNumber;
+	const episodeTitle = episode?.title;
+	const year = extractYear(data.releaseDate ?? undefined);
+	const display: SmartPlayDisplay = {
+		...(seasonNumber === undefined ? {} : { seasonNumber }),
+		...(isNullish(episodeNumber) ? {} : { episodeNumber }),
+		...(episodeTitle ? { episodeTitle } : {}),
+		...(data.seriesTitle === undefined ? {} : { seriesTitle: data.seriesTitle }),
+		...(year === undefined ? {} : { year }),
+	};
+
+	return Object.keys(display).length > 0 ? display : undefined;
 }
 
 /** Adds display metadata to a suggestion without changing its playback fields. */
@@ -74,8 +68,8 @@ export function withSmartPlayDisplay(suggestion: SmartPlaySuggestion, display: S
 interface MediaFile {
 	id: string;
 	episodeId: string | null;
-	updatedAt: Date;
-	isDefault: boolean;
+	updatedAt?: Date | undefined;
+	isDefault?: boolean | undefined;
 }
 
 interface Episode {
@@ -99,7 +93,7 @@ interface Season {
 
 interface PlaybackProgress {
 	mediaFileId: string;
-	episodeId: string | null;
+	episodeId?: string | null | undefined;
 	position: number;
 	duration?: number | null | undefined;
 	completed: boolean;
@@ -108,16 +102,16 @@ interface PlaybackProgress {
 	updatedAt?: Date | undefined;
 }
 
-export function selectPreferredMediaFile<T extends { id: string; isDefault: boolean; updatedAt: Date }>(
+export function selectPreferredMediaFile<T extends { id: string; isDefault?: boolean | undefined; updatedAt?: Date | undefined }>(
 	mediaFiles: readonly T[],
 ): T | undefined {
 	let newest: T | undefined;
 	let newestDefault: T | undefined;
 	for (const mediaFile of mediaFiles) {
 		const target = mediaFile.isDefault ? newestDefault : newest;
-		const targetTime = target?.updatedAt.getTime();
-		const mediaFileTime = mediaFile.updatedAt.getTime();
-		if (!target || mediaFileTime > (targetTime ?? Number.NEGATIVE_INFINITY) || (mediaFileTime === targetTime && mediaFile.id < target.id)) {
+		const targetTime = target?.updatedAt?.getTime() ?? 0;
+		const mediaFileTime = mediaFile.updatedAt?.getTime() ?? 0;
+		if (!target || mediaFileTime > targetTime || (mediaFileTime === targetTime && mediaFile.id < target.id)) {
 			if (mediaFile.isDefault) newestDefault = mediaFile;
 			else newest = mediaFile;
 		}
@@ -158,11 +152,10 @@ export function nextEpisodeAfter<E extends { id: string }>(playableEpisodes: rea
  * (the playback view scans later seasons; smart play already lists every
  * playable episode across seasons).
  */
-export function selectNextEpisodeFile<E extends { id: string }, F extends { id: string; isDefault: boolean; updatedAt: Date }>(
-	orderedEpisodes: readonly E[],
-	currentId: string,
-	mediaFilesFor: (episode: E) => readonly F[],
-): F | undefined {
+export function selectNextEpisodeFile<
+	E extends { id: string },
+	F extends { id: string; isDefault?: boolean | undefined; updatedAt?: Date | undefined },
+>(orderedEpisodes: readonly E[], currentId: string, mediaFilesFor: (episode: E) => readonly F[]): F | undefined {
 	const next = nextEpisodeAfter(orderedEpisodes, currentId);
 
 	return next ? selectPreferredMediaFile(mediaFilesFor(next)) : undefined;
@@ -252,6 +245,33 @@ export function selectEpisodeSmartPlay(
 		episodes.filter((episode) => filesByEpisode.has(episode.id)),
 		ordering,
 	);
+
+	return selectEpisodeSmartPlayFromPlayable(playableEpisodes, filesByEpisode, watchedEpisodeIds, progress);
+}
+
+/**
+ * Smart play for episodes already in smart-play order: the caller owns the
+ * ordering (computeSmartPlay's episode input is ordered once), so the playable
+ * subset keeps that order and no second sort runs.
+ */
+export function selectOrderedEpisodeSmartPlay(
+	episodes: readonly Episode[],
+	mediaFiles: readonly MediaFile[],
+	watchedEpisodeIds: ReadonlySet<string>,
+	progress: readonly PlaybackProgress[],
+): SmartPlaySuggestion | undefined {
+	const filesByEpisode = groupBy(mediaFiles, (mediaFile) => mediaFile.episodeId);
+	const playableEpisodes = episodes.filter((episode) => filesByEpisode.has(episode.id));
+
+	return selectEpisodeSmartPlayFromPlayable(playableEpisodes, filesByEpisode, watchedEpisodeIds, progress);
+}
+
+function selectEpisodeSmartPlayFromPlayable(
+	playableEpisodes: readonly Episode[],
+	filesByEpisode: ReadonlyMap<string, readonly MediaFile[]>,
+	watchedEpisodeIds: ReadonlySet<string>,
+	progress: readonly PlaybackProgress[],
+): SmartPlaySuggestion | undefined {
 	if (playableEpisodes.length === 0) return undefined;
 
 	const progressByEpisode = latestProgressByEpisode(progress, (item, episodeId) => {

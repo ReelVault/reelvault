@@ -19,6 +19,7 @@ import {
 	findProgressRows,
 	findSmartPlayBatchData,
 	findSmartPlayData,
+	findWatchStatusBatchData,
 } from "./smart-play.reader";
 
 export const playbackRepository = {
@@ -34,6 +35,8 @@ export const playbackRepository = {
 	 * Replaces the per-id `findSmartPlayData` fan-out; see {@link findSmartPlayBatchData}.
 	 */
 	findSmartPlayBatchData,
+	/** Lean batch inputs for watch statuses: progress-computation columns only, one statement. */
+	findWatchStatusBatchData,
 	findProgressUpdateData,
 	/** Bulk watch-state source data: files and the profile's progress in one statement per chunk. */
 	findWatchStateBulkData,

@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { selectEpisodeSmartPlay, selectMovieSmartPlay, selectNextEpisodeFileInSeries } from "./smart-play.resolver";
+import {
+	selectEpisodeSmartPlay,
+	selectMovieSmartPlay,
+	selectNextEpisodeFileInSeries,
+	selectOrderedEpisodeSmartPlay,
+	smartPlayDisplayForFile,
+} from "./smart-play.resolver";
 
 const updatedAt = new Date("2026-01-01T00:00:00.000Z");
 
@@ -132,6 +138,87 @@ describe("smart play selection", () => {
 		expect(selectEpisodeSmartPlay(episodes, files, new Set(["s1e1", "s1e2"]), progress)).toEqual({
 			type: "continue",
 			mediaFileId: "file-1",
+		});
+	});
+});
+
+describe("smart play display for one file", () => {
+	const displayData = {
+		seriesTitle: "Example Show",
+		releaseDate: "2026-03-04",
+		seasons: [{ id: "season-1", seasonNumber: 1 }],
+		episodes: [
+			{ id: "ep-1", seasonId: "season-1", episodeNumber: 1, title: "Pilot" },
+			{ id: "ep-2", seasonId: "season-1", episodeNumber: 2, title: "Second" },
+		],
+		mediaFiles: [
+			{ id: "file-1", episodeId: "ep-1" },
+			{ id: "file-2", episodeId: "ep-2" },
+			{ id: "movie-file", episodeId: null },
+		],
+	};
+
+	test("labels an episode file with its season, number, title, series and year", () => {
+		expect(smartPlayDisplayForFile("file-2", displayData)).toEqual({
+			seasonNumber: 1,
+			episodeNumber: 2,
+			episodeTitle: "Second",
+			seriesTitle: "Example Show",
+			year: 2026,
+		});
+	});
+
+	test("labels a movie file with only the series title and year", () => {
+		expect(smartPlayDisplayForFile("movie-file", displayData)).toEqual({ seriesTitle: "Example Show", year: 2026 });
+	});
+
+	test("labels an episode file without a series title, year or seasons with only its episode fields", () => {
+		expect(smartPlayDisplayForFile("file-1", { episodes: displayData.episodes, mediaFiles: displayData.mediaFiles })).toEqual({
+			episodeNumber: 1,
+			episodeTitle: "Pilot",
+		});
+	});
+
+	test("returns no display for a file outside the series data or one carrying no display fields", () => {
+		expect(smartPlayDisplayForFile("missing-file", displayData)).toBeUndefined();
+		expect(
+			smartPlayDisplayForFile("bare-file", {
+				releaseDate: null,
+				episodes: [{ id: "ep-bare", seasonId: null, episodeNumber: null, title: null }],
+				mediaFiles: [{ id: "bare-file", episodeId: "ep-bare" }],
+			}),
+		).toBeUndefined();
+	});
+});
+
+describe("ordered smart play selection", () => {
+	test("orders an unordered episode list before selecting the first unwatched episode", () => {
+		const episodes = [
+			{ id: "s1e2", seasonNumber: 1, episodeNumber: 2 },
+			{ id: "s1e1", seasonNumber: 1, episodeNumber: 1 },
+		];
+		const files = [
+			{ id: "file-1", episodeId: "s1e1", updatedAt, isDefault: false },
+			{ id: "file-2", episodeId: "s1e2", updatedAt, isDefault: false },
+		];
+
+		expect(selectEpisodeSmartPlay(episodes, files, new Set(), [])).toEqual({ type: "new", mediaFileId: "file-1" });
+	});
+
+	test("selects the next episode from an already ordered episode list", () => {
+		const episodes = [
+			{ id: "s1e1", seasonNumber: 1, episodeNumber: 1 },
+			{ id: "s1e2", seasonNumber: 1, episodeNumber: 2 },
+		];
+		const files = [
+			{ id: "file-1", episodeId: "s1e1", updatedAt, isDefault: false },
+			{ id: "file-2", episodeId: "s1e2", updatedAt, isDefault: false },
+		];
+		const progress = [{ mediaFileId: "file-1", episodeId: "s1e1", position: 1200, completed: true, updatedAt }];
+
+		expect(selectOrderedEpisodeSmartPlay(episodes, files, new Set(["s1e1"]), progress)).toEqual({
+			type: "next_episode",
+			mediaFileId: "file-2",
 		});
 	});
 });

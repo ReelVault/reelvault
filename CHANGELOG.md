@@ -122,6 +122,8 @@
 
 ### Performance
 
+- **Watch-status pages read a lean aggregate instead of the whole smart-play batch** — one SQL statement returns only the counts and latest progress the status needs (the full batch stays for its other consumers): **6.52 → 2.95 ms** per page (−55%), transferred payload **2.04 MB → 8.6 KB** (−99.6%); 23 golden scenarios byte-identical.
+- **Smart-play builds a display only for the suggestion it returns** — per-file display objects, a second identical sort and redundant copies are gone: **32.2 → 9.3 µs** at 100 episodes (−71%), **90.7 → 26.0 µs** at 300, a 50-title batch **−72%**; 25 golden scenarios byte-identical.
 - **Starting a download does a third of the cleanup work** — leftovers are cleared before one directory creation, an absent output returns before the write lock, and a present file is unlinked and its empty parents pruned: **3 → 1** statements, **10 → 7** syscalls, **0.235 → 0.094 ms** per fresh run (−60%); 17 cleanup scenarios unchanged.
 - **Smaller image variants are derived from a cached larger one** — the smallest cached variant at least as wide (same height class, quality and source version) is re-encoded instead of the original: 600w with a 1000w cached **94.8 → 57.2 ms** (−40%), 300w **40.3 → 15.6 ms** (−61%). Derivation is one generation deep and invalidates with its parent.
 - **A room message is serialized once instead of per member** — one wire event, one seq and one replay entry per user scope are dispatched to every connection. Small payload **33.5 → 9.8 µs** (3.4×), 4 KB **68.1 → 11.6 µs** (5.9×), stringify calls per message **129 → 4**; clients see the shared seq (documented), everything else byte-identical.

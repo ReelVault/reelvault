@@ -118,6 +118,48 @@ async function seedSeries(): Promise<[string, string]> {
 	return [fileIds[0] ?? "", fileIds[1] ?? ""];
 }
 
+/** A series whose episodes are named explicitly; an episode without a file gets none. Returns file ids by episode number. */
+async function seedShow(
+	metadataId: string,
+	episodes: Array<{ number: number; type?: "regular" | "special"; withFile?: boolean }>,
+): Promise<Map<number, string>> {
+	const client = db.client();
+	const libraryId = firstId(await insertLibraries(client, { name: `Shows-${metadataId}`, type: "tv_shows" }));
+	const metaId = firstId(
+		await insertMetadata(client, { id: metadataId, stableKey: metadataId, title: metadataId, type: "tv_show", releaseDate: "2020-01-01" }),
+	);
+	const seasonId = firstId(await insertSeasons(client, { stableKey: `${metadataId}-s1`, metadataId: metaId, seasonNumber: 1 }));
+
+	const filesByNumber = new Map<number, string>();
+	for (const episode of episodes) {
+		const episodeId = firstId(
+			await insertEpisodes(client, {
+				stableKey: `${metadataId}-s1e${episode.number}-${episode.type ?? "regular"}`,
+				seasonId,
+				episodeNumber: episode.number,
+				title: `Episode ${episode.number}`,
+				episodeType: episode.type ?? "regular",
+			}),
+		);
+		if (episode.withFile === false) continue;
+
+		const filePath = `/tv/${metadataId}/S01E${String(episode.number).padStart(2, "0")}.mkv`;
+		const [file] = await insertMediaFiles(client, {
+			libraryId,
+			metadataId: metaId,
+			episodeId,
+			filePath,
+			fileName: filePath.slice(filePath.lastIndexOf("/") + 1),
+			duration: 1000,
+		});
+		if (!file) throw new Error("Expected the insert to return a media file");
+
+		filesByNumber.set(episode.number, file.id);
+	}
+
+	return filesByNumber;
+}
+
 async function seedProgress(
 	fileId: string,
 	values: {
@@ -737,6 +779,121 @@ describe("playback progress service: watch status batch", () => {
 			{ metadataId: "missing", status: "unwatched", progressPercent: null },
 			{ metadataId: "meta-2", status: "unwatched", progressPercent: null },
 		]);
+	});
+});
+
+describe("playback progress service: watch status batch edge cases", () => {
+	test("reports a restarted movie from its newest progress row, not its older completion", async () => {
+		const firstFile = await seedMovie();
+		const secondFile = await seedSecondFile(firstFile);
+		await seedProgress(firstFile, { position: 1000, completed: true, updatedAt: new Date("2026-01-01T00:00:00Z") });
+		await seedProgress(secondFile, { position: 500, updatedAt: new Date("2026-01-02T00:00:00Z") });
+
+		const result = await createService().getWatchStatuses(["meta-1"], "profile-1");
+
+		expect(result.statuses).toEqual([{ metadataId: "meta-1", status: "in_progress", progressPercent: 50 }]);
+	});
+
+	test("reports an episode from its newest file row when files disagree", async () => {
+		const [firstEpisode, secondEpisode] = await seedSeries();
+		const firstFile = (await selectMediaFiles(db.client())).find((row) => row.id === firstEpisode);
+		if (!firstFile) throw new Error("Expected the first episode file");
+		const [secondFileOfFirstRow] = await insertMediaFiles(db.client(), {
+			libraryId: firstFile.libraryId,
+			metadataId: firstFile.metadataId,
+			episodeId: firstFile.episodeId,
+			filePath: "/tv/show-1/S01E01-v2.mkv",
+			fileName: "S01E01-v2.mkv",
+			duration: 1000,
+		});
+		if (!secondFileOfFirstRow) throw new Error("Expected the insert to return a media file");
+		const secondFileOfFirst = secondFileOfFirstRow.id;
+		await seedProgress(firstEpisode, { position: 1000, completed: true, updatedAt: new Date("2026-01-01T00:00:00Z") });
+		await seedProgress(secondFileOfFirst, { position: 200, updatedAt: new Date("2026-01-03T00:00:00Z") });
+		await seedProgress(secondEpisode, { position: 1000, completed: true, updatedAt: new Date("2026-01-01T00:00:00Z") });
+
+		const result = await createService().getWatchStatuses(["show-1"], "profile-1");
+
+		expect(result.statuses).toEqual([{ metadataId: "show-1", status: "in_progress", progressPercent: 50 }]);
+	});
+
+	test("treats a saved position in the end credits as watched", async () => {
+		const fileId = await seedMovie();
+		await seedProgress(fileId, { position: 900 });
+
+		const result = await createService().getWatchStatuses(["meta-1"], "profile-1");
+
+		expect(result.statuses).toEqual([{ metadataId: "meta-1", status: "watched", progressPercent: null }]);
+	});
+
+	test("reports a started movie without a known duration with no percentage", async () => {
+		const fileId = await seedMovie();
+		await insertPlaybackProgress(db.client(), {
+			profileId: "profile-1",
+			mediaFileId: fileId,
+			position: 10,
+			duration: 0,
+			completed: false,
+			audioStreamIndex: null,
+			subtitleId: null,
+			dismissedAt: null,
+		});
+
+		const result = await createService().getWatchStatuses(["meta-1"], "profile-1");
+
+		expect(result.statuses).toEqual([{ metadataId: "meta-1", status: "in_progress", progressPercent: null }]);
+	});
+
+	test("leaves a series watched when only its special is unwatched", async () => {
+		const files = await seedShow("show-specials", [{ number: 1 }, { number: 2 }, { number: 99, type: "special" }]);
+		await seedProgress(files.get(1) ?? "", { position: 1000, completed: true });
+		await seedProgress(files.get(2) ?? "", { position: 1000, completed: true });
+
+		const result = await createService().getWatchStatuses(["show-specials"], "profile-1");
+
+		expect(result.statuses).toEqual([{ metadataId: "show-specials", status: "watched", progressPercent: null }]);
+	});
+
+	test("ignores a special in progress for the series status", async () => {
+		const files = await seedShow("show-special-progress", [{ number: 1 }, { number: 99, type: "special" }]);
+		await seedProgress(files.get(99) ?? "", { position: 500 });
+
+		const result = await createService().getWatchStatuses(["show-special-progress"], "profile-1");
+
+		expect(result.statuses).toEqual([{ metadataId: "show-special-progress", status: "unwatched", progressPercent: null }]);
+	});
+
+	test("does not count a regular episode that has no media file", async () => {
+		const files = await seedShow("show-no-file", [{ number: 1 }, { number: 2, withFile: false }]);
+		await seedProgress(files.get(1) ?? "", { position: 1000, completed: true });
+
+		const result = await createService().getWatchStatuses(["show-no-file"], "profile-1");
+
+		expect(result.statuses).toEqual([{ metadataId: "show-no-file", status: "watched", progressPercent: null }]);
+	});
+
+	test("ignores progress saved under another profile", async () => {
+		const fileId = await seedMovie();
+		await insertProfiles(db.client(), { id: "profile-2", userId: "user-1", name: "Other" });
+		await seedProgress(fileId, { position: 1000, completed: true, profileId: "profile-2" });
+		const service = createService();
+
+		expect((await service.getWatchStatuses(["meta-1"], "profile-1")).statuses).toEqual([
+			{ metadataId: "meta-1", status: "unwatched", progressPercent: null },
+		]);
+		expect((await service.getWatchStatuses(["meta-1"], "profile-2")).statuses).toEqual([
+			{ metadataId: "meta-1", status: "watched", progressPercent: null },
+		]);
+	});
+
+	test("answers five hundred ids in request order", async () => {
+		const ids = Array.from({ length: 500 }, (_, index) => `missing-${index}`);
+
+		const result = await createService().getWatchStatuses(ids, "profile-1");
+
+		expect(result.statuses).toHaveLength(500);
+		expect(result.statuses[0]).toEqual({ metadataId: "missing-0", status: "unwatched", progressPercent: null });
+		expect(result.statuses[499]).toEqual({ metadataId: "missing-499", status: "unwatched", progressPercent: null });
 	});
 });
 

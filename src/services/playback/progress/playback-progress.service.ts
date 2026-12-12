@@ -23,7 +23,7 @@ import { resolveEpisodeOrdering } from "@/services/playback/queue/episode-order.
 import { isNextUpRejected } from "@/services/playback/queue/next-up-rules.policy";
 import {
 	selectNextEpisodeFileInSeries,
-	smartPlayDisplayByFileId,
+	smartPlayDisplayForFile,
 	withSmartPlayDisplay,
 } from "@/services/playback/smart-play/smart-play.resolver";
 import { nextUpEpisodes, resolveSpecialsPolicy } from "@/services/playback/smart-play/specials.policy";
@@ -37,6 +37,7 @@ import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute/safe-execute.utils";
 import { computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
 import { PlaybackProgressPublisher } from "./playback-progress.publisher";
+import { watchStatusProgress } from "./playback-status.utils";
 import { normalizeStreamPrefLanguage, resolveProgressState, resolveTracks, toWatchStatus } from "./progress.utils";
 
 /** Most ids one batch call (smart play or watch status) accepts; a longer list is refused, never cut. */
@@ -469,14 +470,14 @@ async function getPlaybackOverview(
 				order,
 			);
 			if (nextFileId) {
-				const displayByFileId = smartPlayDisplayByFileId({
+				const display = smartPlayDisplayForFile(nextFileId, {
 					seriesTitle: data.metadata.title,
 					releaseDate: data.metadata.releaseDate,
 					seasons: data.seasons,
 					episodes: data.episodes,
 					mediaFiles: data.mediaFiles,
 				});
-				nextEpisode = withSmartPlayDisplay({ type: "next_episode", mediaFileId: nextFileId }, displayByFileId.get(nextFileId));
+				nextEpisode = withSmartPlayDisplay({ type: "next_episode", mediaFileId: nextFileId }, display);
 			}
 		}
 
@@ -538,9 +539,9 @@ async function getWatchStatuses(metadataIds: string[], profileId?: string): Prom
 		assertBatchIds(ids);
 		if (ids.length === 0) return { statuses: [] };
 
-		const batch = await playbackRepository.findSmartPlayBatchData(ids, profileId);
+		const batch = await playbackRepository.findWatchStatusBatchData(ids, profileId);
 
-		return { statuses: batch.map(({ metadataId, data }) => toWatchStatus(metadataId, data ? computePlaybackProgress(data) : null)) };
+		return { statuses: batch.map((row) => toWatchStatus(row.metadataId, watchStatusProgress(row))) };
 	});
 }
 

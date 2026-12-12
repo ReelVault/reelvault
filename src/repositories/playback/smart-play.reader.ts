@@ -1,4 +1,5 @@
 import { and, desc, eq, type SQL, type SQLChunk, sql } from "drizzle-orm";
+import { systemSettingsStore } from "@/config/system-settings.store";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
@@ -9,6 +10,7 @@ import {
 	orderedJsonArray,
 	parseJsonRelationArray,
 	type RelationJsonKeys,
+	relationJsonArray,
 	relationJsonArrayOver,
 } from "@/integrations/drizzle-orm/utils/relation-json.utils";
 import { groupBy, toMap, unique } from "@/utils/array/array.utils";
@@ -151,6 +153,101 @@ function smartPlayDataQuery(batch: boolean) {
 
 const preparedSmartPlayData = smartPlayDataQuery(false);
 const preparedSmartPlayBatchData = smartPlayDataQuery(true);
+
+/**
+ * One watch-status aggregate per requested id, computed in SQL: the title
+ * type, the playable/watched/progress episode counts of a series and the
+ * latest progress row of a movie. Playable means a regular episode with at
+ * least one media file of the title; an episode (or movie) is watched when
+ * its newest progress row is completed or past the completion threshold,
+ * in progress when that row's position is past zero — the same decisions
+ * the JS progress computation makes. Newest wins by `updated_at`, ties by
+ * the file's creation order, matching the media-file scan order the JS
+ * latest-wins pick sees. Raw SQL because the query builder cannot express
+ * the ranked latest-per-episode CTEs; schema tables/columns interpolated.
+ */
+export interface WatchStatusBatchRow {
+	metadataId: string;
+	type: string | null;
+	totalPlayable: number;
+	completedEpisodes: number;
+	progressEpisodes: number;
+	moviePosition: number | null;
+	movieDuration: number | null;
+	movieCompleted: number | null;
+}
+
+const watchStatusKeys: Array<keyof WatchStatusBatchRow> = [
+	"metadataId",
+	"type",
+	"totalPlayable",
+	"completedEpisodes",
+	"progressEpisodes",
+	"moviePosition",
+	"movieDuration",
+	"movieCompleted",
+];
+
+const preparedWatchStatusBatchData = createPreparedQuery((client: PlaybackRelationClient) =>
+	client
+		.select({
+			rows: relationJsonArray(sql`
+				SELECT json_group_array(json_object('metadataId', aggregate."metadataId", 'type', aggregate."type", 'totalPlayable', aggregate."totalPlayable", 'completedEpisodes', aggregate."completedEpisodes", 'progressEpisodes', aggregate."progressEpisodes", 'moviePosition', aggregate."moviePosition", 'movieDuration', aggregate."movieDuration", 'movieCompleted', aggregate."movieCompleted"))
+				FROM (
+					WITH ids AS (
+						SELECT value AS metadata_id, key AS ord FROM json_each(${sql.placeholder("ids")})
+					),
+					meta AS (
+						SELECT ids.metadata_id AS metadata_id, ${schema.metadata.type} AS type
+						FROM ids
+						LEFT JOIN ${schema.metadata} ON ${schema.metadata.id} = ids.metadata_id
+					),
+					playable AS (
+						SELECT ${schema.seasons.metadataId} AS metadata_id, ${schema.episodes.id} AS episode_id
+						FROM ${schema.episodes}
+						JOIN ${schema.seasons} ON ${schema.seasons.id} = ${schema.episodes.seasonId}
+						WHERE COALESCE(${schema.episodes.episodeType}, 'regular') = 'regular'
+							AND ${schema.seasons.metadataId} IN (SELECT metadata_id FROM ids)
+							AND EXISTS (SELECT 1 FROM ${schema.mediaFiles} WHERE ${schema.mediaFiles.metadataId} = ${schema.seasons.metadataId} AND ${schema.mediaFiles.episodeId} = ${schema.episodes.id})
+					),
+					ranked_episode AS (
+						SELECT ${schema.mediaFiles.metadataId} AS metadata_id, ${schema.mediaFiles.episodeId} AS episode_id, ${schema.playbackProgress.position} AS position, ${schema.playbackProgress.duration} AS duration, ${schema.playbackProgress.completed} AS completed,
+							ROW_NUMBER() OVER (PARTITION BY ${schema.mediaFiles.episodeId} ORDER BY ${schema.playbackProgress.updatedAt} DESC, ${schema.mediaFiles.createdAt} ASC, ${schema.mediaFiles}.rowid ASC) AS rn
+						FROM ${schema.playbackProgress}
+						JOIN ${schema.mediaFiles} ON ${schema.mediaFiles.id} = ${schema.playbackProgress.mediaFileId}
+						JOIN playable ON playable.episode_id = ${schema.mediaFiles.episodeId} AND playable.metadata_id = ${schema.mediaFiles.metadataId}
+						WHERE ${schema.playbackProgress.profileId} = ${sql.placeholder("profileId")}
+					),
+					episode_latest AS (
+						SELECT metadata_id, episode_id, position, duration, completed FROM ranked_episode WHERE rn = 1
+					),
+					ranked_movie AS (
+						SELECT ${schema.mediaFiles.metadataId} AS metadata_id, ${schema.playbackProgress.position} AS position, ${schema.playbackProgress.duration} AS duration, ${schema.playbackProgress.completed} AS completed,
+							ROW_NUMBER() OVER (PARTITION BY ${schema.mediaFiles.metadataId} ORDER BY ${schema.playbackProgress.updatedAt} DESC, ${schema.mediaFiles.createdAt} ASC, ${schema.mediaFiles}.rowid ASC) AS rn
+						FROM ${schema.playbackProgress}
+						JOIN ${schema.mediaFiles} ON ${schema.mediaFiles.id} = ${schema.playbackProgress.mediaFileId}
+						WHERE ${schema.playbackProgress.profileId} = ${sql.placeholder("profileId")}
+							AND ${schema.mediaFiles.movieId} IS NOT NULL
+							AND ${schema.mediaFiles.metadataId} IN (SELECT metadata_id FROM ids)
+					),
+					movie_latest AS (
+						SELECT metadata_id, position, duration, completed FROM ranked_movie WHERE rn = 1
+					)
+					SELECT ids.metadata_id AS "metadataId", meta.type AS "type",
+						(SELECT COUNT(*) FROM playable WHERE playable.metadata_id = ids.metadata_id) AS "totalPlayable",
+						(SELECT COUNT(*) FROM episode_latest WHERE episode_latest.metadata_id = ids.metadata_id AND (episode_latest.completed != 0 OR (episode_latest.duration > 0 AND CAST(episode_latest.position AS REAL) / episode_latest.duration >= ${sql.placeholder("threshold")}))) AS "completedEpisodes",
+						(SELECT COUNT(*) FROM episode_latest WHERE episode_latest.metadata_id = ids.metadata_id AND (episode_latest.completed != 0 OR episode_latest.position > 0 OR (episode_latest.duration > 0 AND CAST(episode_latest.position AS REAL) / episode_latest.duration >= ${sql.placeholder("threshold")}))) AS "progressEpisodes",
+						movie_latest.position AS "moviePosition", movie_latest.duration AS "movieDuration", movie_latest.completed AS "movieCompleted"
+					FROM ids
+					LEFT JOIN meta ON meta.metadata_id = ids.metadata_id
+					LEFT JOIN movie_latest ON movie_latest.metadata_id = ids.metadata_id
+					ORDER BY ids.ord ASC
+				) aggregate
+			`),
+		})
+		.from(sql`(SELECT 1)`)
+		.prepare(),
+);
 
 export async function findProgressRows(metadataId: string, profileId: string) {
 	return await preparedProgressRows(databaseFactory.getClient()).execute({ metadataId, profileId });
@@ -431,4 +528,35 @@ export async function findSmartPlayBatchData(metadataIds: readonly string[], pro
 			},
 		};
 	});
+}
+
+/**
+ * Batched watch-status aggregates for a card grid (bounded id list, ≤500):
+ * one row per requested id, in request order, from one statement. A missing
+ * title row reads as `type: null`, like the full batch's `data: null`.
+ */
+export async function findWatchStatusBatchData(metadataIds: readonly string[], profileId: string): Promise<WatchStatusBatchRow[]> {
+	if (metadataIds.length === 0) return [];
+
+	const client = databaseFactory.getClient();
+	const ids = [...metadataIds];
+	const [watchStatus] = await preparedWatchStatusBatchData(client).execute({
+		ids: JSON.stringify(ids),
+		profileId,
+		threshold: systemSettingsStore.get("playback.completionThreshold"),
+	});
+
+	if (!watchStatus)
+		return ids.map((metadataId) => ({
+			metadataId,
+			type: null,
+			totalPlayable: 0,
+			completedEpisodes: 0,
+			progressEpisodes: 0,
+			moviePosition: null,
+			movieDuration: null,
+			movieCompleted: null,
+		}));
+
+	return parseJsonRelationArray<WatchStatusBatchRow>(watchStatus.rows, watchStatusKeys, noRevive);
 }

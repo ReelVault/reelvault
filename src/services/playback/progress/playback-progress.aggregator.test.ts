@@ -444,3 +444,315 @@ describe("computeSmartPlay episode order", () => {
 		expect(result.suggestion).toMatchObject({ type: "next_episode", mediaFileId: "file-4" });
 	});
 });
+
+const parityMeta = { type: "tv_show", title: "Example Show", releaseDate: "2026-03-04" };
+const paritySeasons = [{ id: "season-1", seasonNumber: 1 }];
+const parityEpisodes = [1, 2, 3, 4].map((n) => ({
+	id: `ep-${n}`,
+	seasonId: "season-1",
+	episodeNumber: n,
+	title: `Episode ${n}`,
+	episodeType: "regular",
+}));
+const parityFiles = [1, 2, 3, 4].map((n) => ({
+	id: `file-${n}`,
+	movieId: null,
+	episodeId: `ep-${n}`,
+	isDefault: false,
+	updatedAt: new Date("2026-01-01T00:00:00Z"),
+}));
+
+function completedParity(n: number, at: string) {
+	return {
+		mediaFileId: `file-${n}`,
+		episodeId: `ep-${n}`,
+		position: 1200,
+		duration: 1200,
+		completed: true,
+		updatedAt: new Date(at),
+	};
+}
+
+describe("computeSmartPlay suggestion parity for new and single-episode series", () => {
+	test("starts a series with no progress at its first episode with full display fields", () => {
+		const result = computeSmartPlay({
+			metadata: parityMeta,
+			mediaFiles: parityFiles,
+			progressRows: [],
+			seasons: paritySeasons,
+			episodes: parityEpisodes,
+		});
+
+		expect(result).toEqual({
+			suggestion: {
+				type: "new",
+				mediaFileId: "file-1",
+				seasonNumber: 1,
+				episodeNumber: 1,
+				episodeTitle: "Episode 1",
+				seriesTitle: "Example Show",
+				year: 2026,
+			},
+			specialsCount: 0,
+		});
+	});
+
+	test("falls back to the first episode of a completed single-episode series", () => {
+		const result = computeSmartPlay({
+			metadata: parityMeta,
+			mediaFiles: parityFiles.slice(0, 1),
+			progressRows: [completedParity(1, "2026-01-02T00:00:00Z")],
+			seasons: paritySeasons,
+			episodes: parityEpisodes.slice(0, 1),
+		});
+
+		expect(result).toEqual({
+			suggestion: {
+				type: "new",
+				mediaFileId: "file-1",
+				seasonNumber: 1,
+				episodeNumber: 1,
+				episodeTitle: "Episode 1",
+				seriesTitle: "Example Show",
+				year: 2026,
+			},
+			specialsCount: 0,
+		});
+	});
+});
+
+describe("computeSmartPlay parity for progress and same-timestamp ties", () => {
+	test("resumes the in-progress episode with its display fields", () => {
+		const result = computeSmartPlay({
+			metadata: parityMeta,
+			mediaFiles: parityFiles,
+			progressRows: [
+				completedParity(1, "2026-01-02T00:00:00Z"),
+				{
+					mediaFileId: "file-2",
+					episodeId: "ep-2",
+					position: 500,
+					duration: 1200,
+					completed: false,
+					updatedAt: new Date("2026-01-03T00:00:00Z"),
+				},
+			],
+			seasons: paritySeasons,
+			episodes: parityEpisodes,
+		});
+
+		expect(result).toEqual({
+			suggestion: {
+				type: "continue",
+				mediaFileId: "file-2",
+				seasonNumber: 1,
+				episodeNumber: 2,
+				episodeTitle: "Episode 2",
+				seriesTitle: "Example Show",
+				year: 2026,
+			},
+			specialsCount: 0,
+		});
+	});
+
+	test("breaks a same-timestamp tie toward the later episode for the next suggestion", () => {
+		const result = computeSmartPlay({
+			metadata: parityMeta,
+			mediaFiles: parityFiles,
+			progressRows: [completedParity(1, "2026-01-02T00:00:00Z"), completedParity(2, "2026-01-02T00:00:00Z")],
+			seasons: paritySeasons,
+			episodes: parityEpisodes,
+		});
+
+		expect(result).toEqual({
+			suggestion: {
+				type: "next_episode",
+				mediaFileId: "file-3",
+				seasonNumber: 1,
+				episodeNumber: 3,
+				episodeTitle: "Episode 3",
+				seriesTitle: "Example Show",
+				year: 2026,
+			},
+			specialsCount: 0,
+		});
+	});
+
+	test("breaks a same-timestamp tie toward the later episode for resuming", () => {
+		const result = computeSmartPlay({
+			metadata: parityMeta,
+			mediaFiles: parityFiles,
+			progressRows: [
+				completedParity(2, "2026-01-02T00:00:00Z"),
+				{
+					mediaFileId: "file-3",
+					episodeId: "ep-3",
+					position: 500,
+					duration: 1200,
+					completed: false,
+					updatedAt: new Date("2026-01-02T00:00:00Z"),
+				},
+			],
+			seasons: paritySeasons,
+			episodes: parityEpisodes,
+		});
+
+		expect(result).toEqual({
+			suggestion: {
+				type: "continue",
+				mediaFileId: "file-3",
+				seasonNumber: 1,
+				episodeNumber: 3,
+				episodeTitle: "Episode 3",
+				seriesTitle: "Example Show",
+				year: 2026,
+			},
+			specialsCount: 0,
+		});
+	});
+});
+
+describe("computeSmartPlay parity for empty and multi-season series", () => {
+	test("returns no suggestion for a series with seasons but no episodes or files", () => {
+		const result = computeSmartPlay({ metadata: parityMeta, mediaFiles: [], progressRows: [], seasons: paritySeasons, episodes: [] });
+
+		expect(result).toEqual({ suggestion: null, specialsCount: 0 });
+	});
+
+	test("returns no suggestion for episodes without files", () => {
+		const result = computeSmartPlay({
+			metadata: parityMeta,
+			mediaFiles: [],
+			progressRows: [],
+			seasons: paritySeasons,
+			episodes: parityEpisodes.slice(0, 3),
+		});
+
+		expect(result).toEqual({ suggestion: null, specialsCount: 0 });
+	});
+
+	test("labels the first episode of the next season after the last episode of the previous season", () => {
+		const result = computeSmartPlay({
+			metadata: parityMeta,
+			mediaFiles: [
+				{ id: "file-s1e1", movieId: null, episodeId: "ep-s1e1", isDefault: false, updatedAt: new Date("2026-01-01T00:00:00Z") },
+				{ id: "file-s1e2", movieId: null, episodeId: "ep-s1e2", isDefault: false, updatedAt: new Date("2026-01-01T00:00:00Z") },
+				{ id: "file-s2e1", movieId: null, episodeId: "ep-s2e1", isDefault: false, updatedAt: new Date("2026-01-01T00:00:00Z") },
+			],
+			progressRows: [
+				{
+					mediaFileId: "file-s1e2",
+					episodeId: "ep-s1e2",
+					position: 1200,
+					duration: 1200,
+					completed: true,
+					updatedAt: new Date("2026-01-02T00:00:00Z"),
+				},
+			],
+			seasons: [
+				{ id: "season-1", seasonNumber: 1 },
+				{ id: "season-2", seasonNumber: 2 },
+			],
+			episodes: [
+				{ id: "ep-s1e1", seasonId: "season-1", episodeNumber: 1, title: "A", episodeType: "regular" },
+				{ id: "ep-s1e2", seasonId: "season-1", episodeNumber: 2, title: "B", episodeType: "regular" },
+				{ id: "ep-s2e1", seasonId: "season-2", episodeNumber: 1, title: "C", episodeType: "regular" },
+			],
+		});
+
+		expect(result).toEqual({
+			suggestion: {
+				type: "next_episode",
+				mediaFileId: "file-s2e1",
+				seasonNumber: 2,
+				episodeNumber: 1,
+				episodeTitle: "C",
+				seriesTitle: "Example Show",
+				year: 2026,
+			},
+			specialsCount: 0,
+		});
+	});
+});
+
+describe("computeSmartPlay parity for specials and absent display fields", () => {
+	test("carries the season row number for a special stored in season 1 under the season-zero policy", () => {
+		const result = computeSmartPlay(
+			{
+				metadata: parityMeta,
+				mediaFiles: [
+					{ id: "file-special", movieId: null, episodeId: "ep-special", isDefault: false, updatedAt: new Date("2026-01-01T00:00:00Z") },
+					{ id: "file-1", movieId: null, episodeId: "ep-1", isDefault: false, updatedAt: new Date("2026-01-01T00:00:00Z") },
+				],
+				progressRows: [],
+				seasons: paritySeasons,
+				episodes: [
+					{ id: "ep-special", seasonId: "season-1", episodeNumber: 99, title: "OVA", episodeType: "special" },
+					{ id: "ep-1", seasonId: "season-1", episodeNumber: 1, title: "Pilot", episodeType: "regular" },
+				],
+			},
+			{ specialsPolicy: "seasonZero" },
+		);
+
+		expect(result).toEqual({
+			suggestion: {
+				type: "new",
+				mediaFileId: "file-special",
+				seasonNumber: 1,
+				episodeNumber: 99,
+				episodeTitle: "OVA",
+				seriesTitle: "Example Show",
+				year: 2026,
+			},
+			specialsCount: 1,
+		});
+	});
+
+	test("breaks a file tie by id when files carry no timestamp or default flag", () => {
+		const result = computeSmartPlay({
+			metadata: parityMeta,
+			mediaFiles: [
+				{ id: "file-b", movieId: null, episodeId: "ep-1" },
+				{ id: "file-a", movieId: null, episodeId: "ep-1" },
+				{ id: "file-2", movieId: null, episodeId: "ep-2" },
+			],
+			progressRows: [],
+			seasons: paritySeasons,
+			episodes: parityEpisodes.slice(0, 2),
+		});
+
+		expect(result).toEqual({
+			suggestion: {
+				type: "new",
+				mediaFileId: "file-a",
+				seasonNumber: 1,
+				episodeNumber: 1,
+				episodeTitle: "Episode 1",
+				seriesTitle: "Example Show",
+				year: 2026,
+			},
+			specialsCount: 0,
+		});
+	});
+
+	test("leaves display fields absent when the series and episode carry no title or year", () => {
+		const result = computeSmartPlay({
+			metadata: { type: "tv_show" },
+			mediaFiles: parityFiles.slice(0, 2),
+			progressRows: [completedParity(1, "2026-01-02T00:00:00Z")],
+			seasons: paritySeasons,
+			episodes: [
+				{ id: "ep-1", seasonId: "season-1", episodeNumber: 1, title: null, episodeType: "regular" },
+				{ id: "ep-2", seasonId: "season-1", episodeNumber: 2, title: null, episodeType: "regular" },
+			],
+		});
+
+		expect(result).toEqual({
+			suggestion: { type: "next_episode", mediaFileId: "file-2", seasonNumber: 1, episodeNumber: 2 },
+			specialsCount: 0,
+		});
+		expect(result.suggestion?.episodeTitle).toBeUndefined();
+		expect(result.suggestion?.seriesTitle).toBeUndefined();
+		expect(result.suggestion?.year).toBeUndefined();
+	});
+});
