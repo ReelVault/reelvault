@@ -163,15 +163,19 @@ function manifestStatusKey(backupPath: string, stats: { size: number; mtimeMs: n
 }
 
 /**
- * Status for admin listings: one verification per unchanged file instead of a full read on every call. Concurrent
- * listings share the verification in flight, so a file is hashed once however many callers ask at the same time.
+ * Full inspection for admin listings and replication: one verification per unchanged file instead of a full read on
+ * every call. Concurrent callers share the verification in flight, so a file is hashed once however many ask at once.
+ * A changed size or mtime misses the key and re-verifies, exactly as a fresh `inspectBackupManifest` would.
  */
-export async function cachedBackupManifestStatus(backupPath: string): Promise<BackupManifestStatus> {
+export async function cachedBackupManifestInspection(backupPath: string): Promise<BackupManifestInspection> {
 	const stats = await statWithTimeout(backupPath);
-	const inspection = await manifestStatusCache.getOrSet(
-		manifestStatusKey(backupPath, stats),
-		async () => await inspectBackupManifest(backupPath),
-	);
+
+	return await manifestStatusCache.getOrSet(manifestStatusKey(backupPath, stats), async () => await inspectBackupManifest(backupPath));
+}
+
+/** Status for admin listings, reusing the same remembered inspection as {@link cachedBackupManifestInspection}. */
+export async function cachedBackupManifestStatus(backupPath: string): Promise<BackupManifestStatus> {
+	const inspection = await cachedBackupManifestInspection(backupPath);
 
 	return inspection.status;
 }

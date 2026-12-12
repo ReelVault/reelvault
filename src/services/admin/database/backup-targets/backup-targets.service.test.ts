@@ -1,8 +1,10 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { systemSettingsStore } from "@/config/system-settings.store";
+import { inspectBackupManifest, rememberBackupManifestInspection } from "@/services/admin/database/backup-manifest.utils";
 import { databaseBackupService } from "@/services/admin/database/database-backup.service";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createTestBackup, type TestBackup } from "../../../../../tests/helpers/backup-targets.fixture";
@@ -18,7 +20,31 @@ mockModuleWithRealExports("@/services/admin/database/backup-targets/sftp-target.
 	applySftpRetention: () => Promise.resolve([]),
 	testSftp: () => Promise.resolve(),
 });
+
+const requireModule = createRequire(import.meta.url);
+const realHashBackupFile = (
+	requireModule("@/services/admin/database/backup-file-hash.utils") as typeof import("@/services/admin/database/backup-file-hash.utils")
+).hashBackupFile;
+const hashedPaths: string[] = [];
+// The hash is the expensive step replication must not repeat. Count it without changing what it computes.
+mockModuleWithRealExports("@/services/admin/database/backup-file-hash.utils", {
+	hashBackupFile: (path: string) => {
+		hashedPaths.push(path);
+
+		return realHashBackupFile(path);
+	},
+});
 afterAll(() => restoreModuleMocks());
+
+function sourceHashCount(path: string): number {
+	return hashedPaths.filter((hashed) => hashed === path).length;
+}
+
+/** Mirrors the verified-backup path: inspect once, then remember that inspection for the next reader. */
+async function verifyAndRemember(path: string): Promise<void> {
+	const inspection = await inspectBackupManifest(path);
+	await rememberBackupManifestInspection(path, inspection);
+}
 
 const active: TestBackup[] = [];
 const targetDirs: string[] = [];
@@ -114,6 +140,46 @@ test("runs the latest verified backup to one target", async () => {
 	expect(result).toEqual({ id: "nas", ok: true, code: null, fileName: backup.replication.fileName });
 	const copied = await readFile(join(dir, backup.replication.fileName));
 	expect(copied.equals(await readFile(backup.replication.filePath))).toBe(true);
+});
+
+test("replication performs no extra full hash of the source after verification", async () => {
+	const backup = await createTestBackup();
+	active.push(backup);
+	const dir = await addTargetDir();
+	configure(dir);
+	await verifyAndRemember(backup.replication.filePath);
+	const hashesBefore = sourceHashCount(backup.replication.filePath);
+
+	const results = await backupTargetsService.replicate(backup.replication);
+
+	expect(sourceHashCount(backup.replication.filePath) - hashesBefore).toBe(0);
+	expect(results).toEqual([
+		{ id: "nas", ok: true, code: null, fileName: backup.replication.fileName },
+		{ id: "remote", ok: false, code: "backup.target_unsupported", fileName: null },
+	]);
+	const copied = await readFile(join(dir, backup.replication.fileName));
+	expect(copied.equals(await readFile(backup.replication.filePath))).toBe(true);
+});
+
+test("refuses to replicate a backup changed since verification", async () => {
+	const backup = await createTestBackup();
+	active.push(backup);
+	const dir = await addTargetDir();
+	configure(dir);
+	await verifyAndRemember(backup.replication.filePath);
+	const bytes = Buffer.from(await readFile(backup.replication.filePath));
+	bytes[24] = (bytes[24] ?? 0) ^ 0x01;
+	const changedAt = new Date(Date.now() + 10_000);
+	await writeFile(backup.replication.filePath, bytes);
+	await utimes(backup.replication.filePath, changedAt, changedAt);
+	const hashesBefore = sourceHashCount(backup.replication.filePath);
+
+	const results = await backupTargetsService.replicate(backup.replication);
+
+	expect(results).toEqual([]);
+	expect(await readdir(dir)).toEqual([]);
+	// The changed mtime misses the remembered inspection, so replication re-verifies the file in full once.
+	expect(sourceHashCount(backup.replication.filePath) - hashesBefore).toBe(1);
 });
 
 async function failureCode(id: string): Promise<string> {
