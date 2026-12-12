@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { isCastStreamPath, isHealthSummaryPath, isPublicHealthSummaryPath, isPublicV1GetPath } from "./route-classification.utils";
+import {
+	isCastStreamPath,
+	isHealthSummaryPath,
+	isPublicHealthSummaryPath,
+	isPublicV1GetPath,
+	isWebApiPath,
+} from "./route-classification.utils";
 
 describe("isPublicV1GetPath", () => {
 	test("exempts the user-independent GET endpoints", () => {
@@ -32,6 +38,25 @@ describe("isPublicHealthSummaryPath", () => {
 		expect(isPublicHealthSummaryPath("/v1/health/live", false)).toBe(false);
 		expect(isHealthSummaryPath("/metrics")).toBe(false);
 	});
+});
+
+test.each([
+	["/v1", true],
+	["/v1/", true],
+	["/v1/media", true],
+	["/openapi", true],
+	["/openapi/", true],
+	["/openapi/json", true],
+	["/v10", false],
+	["/v1x", false],
+	["/v1x/media", false],
+	["/openapix", false],
+	["/openapi2/json", false],
+	["/", false],
+	["", false],
+	["/dashboard", false],
+])("classifies %s as a web API path: %p", (pathname, expected) => {
+	expect(isWebApiPath(pathname)).toBe(expected);
 });
 
 test.each([

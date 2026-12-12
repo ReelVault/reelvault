@@ -1,4 +1,3 @@
-import { API_ROUTER_PREFIX } from "@/api/api.constants";
 import { serverConstants } from "@/config/server/server.constants";
 
 /**
@@ -86,8 +85,6 @@ export function isV1Path(pathname: string): boolean {
  * Prefixes owned by the API router and the API docs. The web static plugin
  * yields on these so unknown API & docs paths keep the JSON 404 envelope.
  */
-const webApiPathPrefixes: readonly string[] = [API_ROUTER_PREFIX, serverConstants.api.openapi.path];
-
 export function isWebApiPath(pathname: string): boolean {
-	return webApiPathPrefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+	return pathname === "/v1" || pathname.startsWith("/v1/") || pathname === "/openapi" || pathname.startsWith("/openapi/");
 }
