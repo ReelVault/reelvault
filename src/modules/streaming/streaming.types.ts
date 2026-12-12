@@ -2,6 +2,7 @@ import type { CreatePlaybackSession, MetadataType, PlaybackDecision, SmartPlaySu
 import type { Static } from "@sinclair/typebox";
 import type { Subprocess } from "bun";
 import type { EpisodeOrdering, NextUpRules, SpecialsPolicy } from "@/config/playback-rules.config";
+import type { ProbeBudget } from "@/integrations/ffprobe/ffprobe.types";
 import type { NetworkQualityProfile } from "./decisions/quality-profile.resolver";
 import type { SessionAccessInfo } from "./runtime/session-state/session.store";
 
@@ -248,6 +249,8 @@ export interface StreamStartInput {
 	decision: PlaybackDecision;
 	startTime?: number | undefined;
 	operationId?: string | undefined;
+	/** FULL-budget override for the one-shot probe retry; absent on the normal path. */
+	probeBudget?: ProbeBudget | undefined;
 }
 
 export interface StreamingStrategy {

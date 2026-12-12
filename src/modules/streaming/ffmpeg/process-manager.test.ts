@@ -142,3 +142,71 @@ describe("process manager", () => {
 		expect(result).toBe(false);
 	});
 });
+
+describe("process manager FULL probe retry", () => {
+	test("retryWithFullProbeBudget restarts once with FULL budgets when the tiered budget died", async () => {
+		const store = createStore();
+		const manager = new ProcessManager(config, store, new SessionReservationTracker(store, 1));
+		const session = store.register({
+			id: "s1",
+			mediaFileId: "file-1",
+			profileId: "profile-1",
+			decision: createMockPlaybackDecision({ mode: "direct-stream", formatName: "mov,mp4,m4a,3gp,3g2,mj2" }),
+			inputPath: "/media/f.mp4",
+			tempDir: join(root, "s1"),
+		});
+		const budgets: Array<{ analyzeduration: string; probesize: string }> = [];
+		let startCalls = 0;
+		const options = {
+			sessionId: "s1",
+			session,
+			fullProbeRetrySessions: new Set<string>(),
+			prepareSession: () => Promise.resolve(),
+			startSession: (_sessionId: string, _session: typeof session, probeBudget: { analyzeduration: string; probesize: string }) => {
+				startCalls += 1;
+				budgets.push({ analyzeduration: probeBudget.analyzeduration, probesize: probeBudget.probesize });
+
+				return Promise.resolve();
+			},
+		};
+
+		const first = await manager.retryWithFullProbeBudget(options);
+
+		expect(first).toBe(true);
+		expect(budgets).toEqual([{ analyzeduration: "50M", probesize: "100M" }]);
+
+		const second = await manager.retryWithFullProbeBudget(options);
+
+		expect(second).toBe(false);
+		expect(startCalls).toBe(1);
+	});
+
+	test("retryWithFullProbeBudget refuses when the format tier already is FULL", async () => {
+		const store = createStore();
+		const manager = new ProcessManager(config, store, new SessionReservationTracker(store, 1));
+		const session = store.register({
+			id: "s1",
+			mediaFileId: "file-1",
+			profileId: "profile-1",
+			decision: createMockPlaybackDecision({ mode: "direct-stream", formatName: "mpegts" }),
+			inputPath: "/media/f.ts",
+			tempDir: join(root, "s1"),
+		});
+		let startCalls = 0;
+
+		const result = await manager.retryWithFullProbeBudget({
+			sessionId: "s1",
+			session,
+			fullProbeRetrySessions: new Set<string>(),
+			prepareSession: () => Promise.resolve(),
+			startSession: () => {
+				startCalls += 1;
+
+				return Promise.resolve();
+			},
+		});
+
+		expect(result).toBe(false);
+		expect(startCalls).toBe(0);
+	});
+});

@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { PlaybackDecision, SessionLifecycleState, StreamingSession, TranscodeConfig } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { getEffectiveHwaccel, getToneMappingMethod } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
+import type { ProbeBudget } from "@/integrations/ffprobe/ffprobe.types";
 import { getBufferedSeekStart } from "@/modules/streaming/buffer/hls-buffer.utils";
 import { PlaylistWaiter } from "@/modules/streaming/buffer/playlist.waiter";
 import { ProcessManager } from "@/modules/streaming/ffmpeg/process.manager";
@@ -49,6 +50,8 @@ interface ManagerStartInput {
 	timelineStart?: number | undefined;
 	/** The session this start replaces; its slot does not count against the server cap. */
 	excludeSessionId?: string | undefined;
+	/** FULL-budget override for the one-shot probe retry; absent on the normal path. */
+	probeBudget?: ProbeBudget | undefined;
 	signal?: AbortSignal | undefined;
 }
 
@@ -67,6 +70,7 @@ class StreamingManager {
 	private readonly playlistWaiter: PlaylistWaiter;
 	private readonly reaper: SessionReaper;
 	private readonly softwareFallbackSessions = new Set<string>();
+	private readonly fullProbeRetrySessions = new Set<string>();
 	/** In-flight segment requests per session — a long wait counts as activity. */
 	private readonly inflightSegments = new Map<string, number>();
 	/** Grace timers for sessions replaced by a switch, keyed by the replaced session. */
@@ -103,6 +107,7 @@ class StreamingManager {
 			seeker: this.seeker,
 			playlistWaiter: this.playlistWaiter,
 			softwareFallbackSessions: this.softwareFallbackSessions,
+			fullProbeRetrySessions: this.fullProbeRetrySessions,
 			implicitSeek: implicitSeekCoordinator,
 		});
 
@@ -128,6 +133,7 @@ class StreamingManager {
 		operationId,
 		timelineStart = startTime,
 		excludeSessionId,
+		probeBudget,
 		signal,
 	}: ManagerStartInput): Promise<void> {
 		const session = this.store.get(sessionId);
@@ -148,6 +154,7 @@ class StreamingManager {
 				timelineStart,
 				excludeSessionId,
 				operationId,
+				probeBudget,
 				signal,
 			});
 			// The process is alive: keep the streaming-session operation open with a
@@ -251,8 +258,27 @@ class StreamingManager {
 			(sid, session) =>
 				// Share the seek mutex: a fallback restart and a seek must not both
 				// stop + restart the same session concurrently.
-				this.seeker.runExclusive(sid, () =>
-					this.processManager.retryWithSoftwareEncoder({
+				this.seeker.runExclusive(sid, async () => {
+					// The FULL-probe retry runs first; only when it did not restart the
+					// session does the software fallback apply.
+					const restartedWithFullProbe = await this.processManager.retryWithFullProbeBudget({
+						sessionId: sid,
+						session,
+						fullProbeRetrySessions: this.fullProbeRetrySessions,
+						prepareSession: (id) => this.prepareSession(id),
+						startSession: (id, target, probeBudget) =>
+							this.startSession({
+								sessionId: id,
+								inputPath: target.inputPath,
+								decision: target.decision,
+								startTime: target.startTime,
+								operationId: target.operationId,
+								probeBudget,
+							}),
+					});
+					if (restartedWithFullProbe) return true;
+
+					return this.processManager.retryWithSoftwareEncoder({
 						sessionId: sid,
 						session,
 						softwareFallbackSessions: this.softwareFallbackSessions,
@@ -266,8 +292,8 @@ class StreamingManager {
 								startTime: target.startTime,
 								operationId: target.operationId,
 							}),
-					}),
-				),
+					});
+				}),
 			signal,
 		);
 	}

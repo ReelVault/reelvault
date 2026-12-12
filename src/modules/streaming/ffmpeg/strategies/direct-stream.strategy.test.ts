@@ -6,6 +6,7 @@ import type { TranscodeConfig } from "@reelvault/sdk/common";
 import { spawn } from "bun";
 import { FFmpegBuilder } from "@/integrations/ffmpeg/args/ffmpeg.builder";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
+import type { ProbeBudget } from "@/integrations/ffprobe/ffprobe.types";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
 import { createMockPlaybackDecision } from "../../../../../tests/helpers/streaming.helper";
 import { DirectStreamStrategy } from "./direct-stream.strategy";
@@ -128,7 +129,9 @@ describe("direct-stream strategy input args", () => {
 	let progressRegistrations = 0;
 	let statsDisabled = 0;
 
-	async function captureInputArgs(overrides: { startTime?: number | undefined } = {}): Promise<string[]> {
+	async function captureInputArgs(
+		overrides: { startTime?: number | undefined; formatName?: string | undefined; probeBudget?: ProbeBudget | undefined } = {},
+	): Promise<string[]> {
 		const root = mkdtempSync(join(tmpdir(), "reelvault-direct-args-"));
 		const inputPath = join(root, "input.mkv");
 		writeFileSync(inputPath, "");
@@ -185,8 +188,12 @@ describe("direct-stream strategy input args", () => {
 				sessionId: "s1",
 				inputPath,
 				outputDir: join(root, "out"),
-				decision: createMockPlaybackDecision({ mode: "direct-stream" }),
+				decision: createMockPlaybackDecision({
+					mode: "direct-stream",
+					...(overrides.formatName === undefined ? {} : { formatName: overrides.formatName }),
+				}),
 				...(overrides.startTime === undefined ? {} : { startTime: overrides.startTime }),
+				...(overrides.probeBudget === undefined ? {} : { probeBudget: overrides.probeBudget }),
 			});
 
 			return inputArgs;
@@ -210,6 +217,16 @@ describe("direct-stream strategy input args", () => {
 
 		expect(args[seekIndex + 1]).toBe("30");
 		expect(args[seekIndex + 2]).toBe("-noaccurate_seek");
+	});
+
+	test("uses FULL probe budgets when a retry supplies them instead of the container tier", async () => {
+		const args = await captureInputArgs({
+			formatName: "mov,mp4,m4a,3gp,3g2,mj2",
+			probeBudget: { analyzeduration: "50M", probesize: "100M" },
+		});
+
+		expect(valueAfter(args, "-analyzeduration")).toBe("50M");
+		expect(valueAfter(args, "-probesize")).toBe("100M");
 	});
 
 	test("registers no encode-progress callback and disables stats for a copy-only remux", async () => {

@@ -4,6 +4,7 @@ import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { buildHlsOutputPath, segmentStartNumber } from "@/integrations/ffmpeg/output/ffmpeg.hls-muxer";
 import { ffmpegProcessTracker } from "@/integrations/ffmpeg/process/ffmpeg.process-tracker";
 import { probeBudgetForFormat } from "@/integrations/ffprobe/ffprobe.probe-budgets";
+import type { ProbeBudget } from "@/integrations/ffprobe/ffprobe.types";
 import { transcodeProgressMonitor } from "@/modules/streaming/runtime/transcode-progress.monitor";
 import type { StreamingStrategy, StreamStartInput } from "@/modules/streaming/streaming.types";
 import { PLAYLIST_FILE_NAME, SEGMENT_OUTPUT_PATTERN } from "@/modules/streaming/utils/segment-name.utils";
@@ -55,11 +56,11 @@ export abstract class BaseStreamingStrategy implements StreamingStrategy {
 		};
 	}
 
-	/** `-analyzeduration`/`-probesize` input flags sized by container format. */
-	protected buildProbeInputArgs(formatName: string | null | undefined): string[] {
-		const probeBudget = probeBudgetForFormat(formatName);
+	/** `-analyzeduration`/`-probesize` input flags sized by container format, unless a retry supplies FULL budgets. */
+	protected buildProbeInputArgs(formatName: string | null | undefined, probeBudget?: ProbeBudget): string[] {
+		const budget = probeBudget ?? probeBudgetForFormat(formatName);
 
-		return ["-analyzeduration", probeBudget.analyzeduration, "-probesize", probeBudget.probesize];
+		return ["-analyzeduration", budget.analyzeduration, "-probesize", budget.probesize];
 	}
 
 	protected runSession({

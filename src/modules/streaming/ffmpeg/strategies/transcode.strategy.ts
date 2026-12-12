@@ -19,7 +19,15 @@ import { BaseStreamingStrategy } from "./base-streaming.strategy";
  * Audio PTS are aligned via `aresample=async=1:first_pts=0` in the filter graph.
  */
 export class TranscodeStrategy extends BaseStreamingStrategy {
-	async startSession({ sessionId, inputPath, outputDir, decision, startTime = 0, operationId }: StreamStartInput): Promise<Subprocess> {
+	async startSession({
+		sessionId,
+		inputPath,
+		outputDir,
+		decision,
+		startTime = 0,
+		operationId,
+		probeBudget,
+	}: StreamStartInput): Promise<Subprocess> {
 		const { segmentPattern, startNumber } = await this.prepareSession(inputPath, outputDir, startTime);
 
 		if (decision.audioTranscode) this.logger.debug("Transcoding audio", { sessionId });
@@ -70,7 +78,7 @@ export class TranscodeStrategy extends BaseStreamingStrategy {
 			// Probing flags, hardware input flags, then fast input seek. Order matters: FFmpeg
 			// processes input args left-to-right before opening the input file.
 			const inputArgs = [
-				...this.buildProbeInputArgs(decision.formatName),
+				...this.buildProbeInputArgs(decision.formatName, probeBudget),
 				...buildHwaccelInputArgs(decision, hw, toneMap),
 				...this.inputSeekArgs(startTime),
 			];
