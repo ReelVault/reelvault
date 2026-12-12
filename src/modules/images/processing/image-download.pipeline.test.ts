@@ -1,5 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { mkdtemp, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import sharp from "sharp";
 import { serverConfig } from "@/config/server/server.config";
+import { systemSettingsStore } from "@/config/system-settings.store";
+import { getImageMetadata, optimizeImageWithInfo } from "@/integrations/sharp/sharp.actions";
+import { createDirectory, removeTree } from "@/utils/filesystem/directory.utils";
+import { deleteFile, fileExists, getFileStats, writeFileAtomic } from "@/utils/filesystem/file.utils";
 import { ImageDownloadPipeline } from "./image-download.pipeline";
 
 const DATA = Buffer.from([1, 2, 3, 4]);
@@ -30,7 +39,8 @@ interface PipelineSpies {
 	renamed: Array<[string, string]>;
 	createdDirectories: string[];
 	existingPaths: Set<string>;
-	localCopies: Array<{ from: string; to: string }>;
+	metadataPaths: string[];
+	optimizedInputs: string[];
 	manifests: Array<{ owner: string; imageType: string; stableKey: string }>;
 }
 
@@ -41,7 +51,8 @@ function createPipeline(config: PipelineConfig = {}): { pipeline: ImageDownloadP
 		renamed: [],
 		createdDirectories: [],
 		existingPaths: new Set(),
-		localCopies: [],
+		metadataPaths: [],
+		optimizedInputs: [],
 		manifests: [],
 	};
 	const pipeline = new ImageDownloadPipeline({
@@ -59,14 +70,17 @@ function createPipeline(config: PipelineConfig = {}): { pipeline: ImageDownloadP
 				return false;
 			}
 		},
-		copyLocalFile: (from: string, to: string) => {
-			spies.localCopies.push({ from, to });
+		getImageMetadata: (filePath: string) => {
+			spies.metadataPaths.push(filePath);
 
-			return Promise.resolve();
+			return Promise.resolve({ format: config.metadataFormat ?? "png" });
 		},
-		getImageMetadata: async () => ({ format: config.metadataFormat ?? "png" }),
 		getFileStats: async () => ({ size: config.sourceSize ?? 1024 }),
-		optimizeImageWithInfo: async () => ({ data: DATA, info: { format: "webp", width: 320, height: 240, size: DATA.byteLength } }),
+		optimizeImageWithInfo: (input: string) => {
+			spies.optimizedInputs.push(input);
+
+			return Promise.resolve({ data: DATA, info: { format: "webp", width: 320, height: 240, size: DATA.byteLength } });
+		},
 		writeFileAtomic: () => {
 			if (config.writeSucceeds === false) return Promise.reject(new Error("disk full"));
 
@@ -99,6 +113,24 @@ function createPipeline(config: PipelineConfig = {}): { pipeline: ImageDownloadP
 	});
 
 	return { pipeline, spies };
+}
+
+function createRealPipeline(root: string): ImageDownloadPipeline {
+	return new ImageDownloadPipeline({
+		download: () => Promise.reject(new Error("local artwork is never downloaded")),
+		getImageMetadata: (filePath, priority) => getImageMetadata(filePath, priority),
+		getFileStats: (filePath) => getFileStats(filePath),
+		optimizeImageWithInfo: (input, options, signal, priority) => optimizeImageWithInfo(input, options, signal, priority),
+		writeFileAtomic: (path, content) => writeFileAtomic(path, content),
+		deleteFile: (path) => deleteFile(path),
+		fileExists: (path) => fileExists(path),
+		renameFile: (from, to) => rename(from, to),
+		createDirectory: (path) => createDirectory(path),
+		resolveVariant: () => ({ width: 128, height: null, quality: 60, effort: 4 }),
+		imageTmpPath: () => join(root, ".tmp"),
+		imagesRoot: () => root,
+		recordManifest: () => Promise.resolve(),
+	});
 }
 
 describe("ImageDownloadPipeline", () => {
@@ -170,14 +202,18 @@ describe("ImageDownloadPipeline", () => {
 		});
 		expect(spies.deleted.filter((path) => path.endsWith(".source.tmp"))).toHaveLength(1);
 	});
+});
 
-	test("prepareLocalArtwork optimizes a local file through the same persist path", async () => {
+describe("ImageDownloadPipeline local artwork", () => {
+	test("prepareLocalArtwork reads the local file in place without a temporary copy", async () => {
 		const { pipeline, spies } = createPipeline();
 
 		const result = await pipeline.prepareLocalArtwork("/media/Movie/folder.jpg", TARGET, "poster", "poster");
 
 		expect(spies.downloads).toEqual([]);
-		expect(spies.localCopies).toEqual([{ from: "/media/Movie/folder.jpg", to: expect.any(String) }]);
+		expect(spies.metadataPaths).toEqual(["/media/Movie/folder.jpg"]);
+		expect(spies.optimizedInputs).toEqual(["/media/Movie/folder.jpg"]);
+		expect(spies.deleted).toEqual([]);
 		expect(result).toEqual({
 			contentType: "image/webp",
 			width: 320,
@@ -189,22 +225,89 @@ describe("ImageDownloadPipeline", () => {
 		});
 	});
 
-	test("prepareLocalArtwork refuses an oversized local file before copying it", async () => {
+	test("prepareLocalArtwork refuses an oversized local file before opening it", async () => {
 		const { pipeline, spies } = createPipeline({ sourceSize: 512 * 1024 * 1024 });
 
 		await expect(pipeline.prepareLocalArtwork("/media/Movie/folder.jpg", TARGET, "poster", "poster")).rejects.toMatchObject({
 			category: "validation",
 			code: "images.local_source_too_large",
 		});
-		expect(spies.localCopies).toEqual([]);
+		expect(spies.metadataPaths).toEqual([]);
+		expect(spies.optimizedInputs).toEqual([]);
+		expect(spies.deleted).toEqual([]);
 	});
 
 	test("prepareLocalArtwork rejects a local file without a recognized format", async () => {
-		const { pipeline } = createPipeline({ metadataFormat: "" });
+		const { pipeline, spies } = createPipeline({ metadataFormat: "" });
 
 		await expect(pipeline.prepareLocalArtwork("/media/Movie/folder.jpg", TARGET, "poster", "poster")).rejects.toMatchObject({
 			category: "validation",
 			code: "images.format_unrecognized",
 		});
+		expect(spies.metadataPaths).toEqual(["/media/Movie/folder.jpg"]);
+		expect(spies.optimizedInputs).toEqual([]);
+		expect(spies.deleted).toEqual([]);
+	});
+
+	test("prepareLocalArtwork leaves the local file in place when the optimized write fails", async () => {
+		const { pipeline, spies } = createPipeline({ writeSucceeds: false });
+
+		await expect(pipeline.prepareLocalArtwork("/media/Movie/folder.jpg", TARGET, "poster", "poster")).rejects.toMatchObject({
+			category: "internal",
+			code: "image.write_failed",
+		});
+		expect(spies.optimizedInputs).toEqual(["/media/Movie/folder.jpg"]);
+		expect(spies.deleted).toEqual([]);
+	});
+});
+
+describe("ImageDownloadPipeline local files on disk", () => {
+	test("prepareLocalArtwork stores webp from a real local file and leaves its bytes unchanged", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-local-artwork-"));
+		try {
+			const sourcePath = join(root, "library", "folder.jpg");
+			const sourceBytes = await sharp({
+				create: { width: 640, height: 360, channels: 4, background: { r: 24, g: 48, b: 72, alpha: 1 } },
+			})
+				.jpeg({ quality: 85 })
+				.toBuffer();
+			await createDirectory(join(root, "library"));
+			await writeFile(sourcePath, sourceBytes);
+
+			const result = await createRealPipeline(root).prepareLocalArtwork(sourcePath, TARGET, "poster", "poster");
+
+			expect(result.contentType).toBe("image/webp");
+			expect(result.width).toBe(128);
+			expect(result.height).toBe(72);
+			const outputBytes = await readFile(result.localPath);
+			expect(createHash("sha256").update(outputBytes).digest("hex")).toBe(result.sourceHash);
+			expect(await readFile(sourcePath)).toEqual(sourceBytes);
+			expect((await readdir(join(root, ".tmp"))).filter((name) => name.endsWith(".source.tmp"))).toEqual([]);
+			expect((await readdir(join(root, "posters"))).filter((name) => name.endsWith(".source.tmp"))).toEqual([]);
+		} finally {
+			await removeTree(root);
+		}
+	});
+
+	test("prepareLocalArtwork leaves an oversized real local file untouched", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-local-artwork-oversized-"));
+		systemSettingsStore.setRuntimeValue("images.maxUploadBytes", 1_048_576);
+		try {
+			const sourcePath = join(root, "library", "folder.jpg");
+			await createDirectory(join(root, "library"));
+			await writeFile(sourcePath, Buffer.alloc(2_097_152, 7));
+
+			await expect(createRealPipeline(root).prepareLocalArtwork(sourcePath, TARGET, "poster", "poster")).rejects.toMatchObject({
+				category: "validation",
+				code: "images.local_source_too_large",
+				params: { maxBytes: 1_048_576 },
+			});
+			expect((await stat(sourcePath)).size).toBe(2_097_152);
+			expect(await readFile(sourcePath)).toEqual(Buffer.alloc(2_097_152, 7));
+			expect((await readdir(join(root, ".tmp"))).filter((name) => name.endsWith(".source.tmp"))).toEqual([]);
+		} finally {
+			systemSettingsStore.clearRuntimeValues();
+			await removeTree(root);
+		}
 	});
 });

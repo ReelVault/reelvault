@@ -1,4 +1,4 @@
-import { copyFile, rename } from "node:fs/promises";
+import { rename } from "node:fs/promises";
 import { dirname } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { getImageMetadata, type OptimizedImageResult, optimizeImageWithInfo } from "@/integrations/sharp/sharp.actions";
@@ -17,10 +17,14 @@ import { getContentType } from "./content-types.utils";
 
 interface ServiceDependencies {
 	download: typeof downloadFile;
-	copyLocalFile: (from: string, to: string) => Promise<void>;
-	getImageMetadata: (filePath: string) => Promise<{ format: string }>;
+	getImageMetadata: (filePath: string, priority?: boolean) => Promise<{ format: string }>;
 	getFileStats: (filePath: string) => Promise<{ size: number } | null>;
-	optimizeImageWithInfo: (input: string, options: SharpImageOptions, signal?: AbortSignal) => Promise<OptimizedImageResult>;
+	optimizeImageWithInfo: (
+		input: string,
+		options: SharpImageOptions,
+		signal?: AbortSignal,
+		priority?: boolean,
+	) => Promise<OptimizedImageResult>;
 	writeFileAtomic: (path: string, content: Buffer) => Promise<void>;
 	deleteFile: (path: string) => Promise<boolean>;
 	fileExists: (path: string) => Promise<boolean>;
@@ -32,12 +36,19 @@ interface ServiceDependencies {
 	recordManifest: (ownerStableKey: string, imageType: string, image: PersistedImageInput) => Promise<void>;
 }
 
+interface ImageAcquisition {
+	/** Resolves the path sharp must open: the temp source for downloads, the user's own file for local artwork. */
+	acquire: (sourcePath: string) => Promise<string>;
+	priority?: boolean | undefined;
+	/** True when the resolved path is a temp copy cleanup must delete; false for a user file read in place. */
+	sourceIsTemporary: boolean;
+}
+
 const defaultDependencies: ServiceDependencies = {
 	download: (url, destination, options) => downloadFile(url, destination, options),
-	copyLocalFile: (from, to) => copyFile(from, to),
-	getImageMetadata: (filePath) => getImageMetadata(filePath),
+	getImageMetadata: (filePath, priority) => getImageMetadata(filePath, priority),
 	getFileStats: (filePath) => getFileStats(filePath),
-	optimizeImageWithInfo: (input, options, signal) => optimizeImageWithInfo(input, options, signal),
+	optimizeImageWithInfo: (input, options, signal, priority) => optimizeImageWithInfo(input, options, signal, priority),
 	writeFileAtomic: (path, content) => writeFileAtomic(path, content),
 	deleteFile: (path) => deleteFile(path),
 	fileExists: (path) => fileExists(path),
@@ -64,9 +75,20 @@ export class ImageDownloadPipeline {
 		target: ImageOwnerTarget,
 		variant: CatalogImageType | "avatar",
 		imageType: string,
-		signal?: AbortSignal,
+		options?: { readonly signal?: AbortSignal | undefined; readonly priority?: boolean | undefined },
 	): Promise<PersistedImageInput> {
-		return await this.prepareImage(target, variant, imageType, signal, (sourcePath) => this.downloadSource(url, sourcePath, signal));
+		const signal = options?.signal;
+		const priority = options?.priority ?? false;
+
+		return await this.prepareImage(target, variant, imageType, signal, {
+			acquire: async (sourcePath) => {
+				await this.downloadSource(url, sourcePath, signal, priority);
+
+				return sourcePath;
+			},
+			priority,
+			sourceIsTemporary: true,
+		});
 	}
 
 	/** Same optimize+persist flow as downloads, but the source is a local file (sidecar artwork). */
@@ -77,7 +99,14 @@ export class ImageDownloadPipeline {
 		imageType: string,
 		signal?: AbortSignal,
 	): Promise<PersistedImageInput> {
-		return await this.prepareImage(target, variant, imageType, signal, (sourcePath) => this.copySource(sourceFilePath, sourcePath));
+		return await this.prepareImage(target, variant, imageType, signal, {
+			acquire: async () => {
+				await this.assertLocalSource(sourceFilePath);
+
+				return sourceFilePath;
+			},
+			sourceIsTemporary: false,
+		});
 	}
 
 	async placeAtStablePath(
@@ -115,10 +144,10 @@ export class ImageDownloadPipeline {
 		variant: CatalogImageType | "avatar",
 		imageType: string,
 		signal: AbortSignal | undefined,
-		acquire: (sourcePath: string) => Promise<void>,
+		acquisition: ImageAcquisition,
 	): Promise<PersistedImageInput> {
 		const temporaryPath = createImageTemporaryPath(this.dependencies.imageTmpPath());
-		const source = await this.optimizeSource(temporaryPath, variant, signal, acquire);
+		const source = await this.optimizeSource(temporaryPath, variant, signal, acquisition);
 		const placed = await this.placeAtStablePath(temporaryPath, {
 			ownerStableKey: target.ownerStableKey,
 			imageType,
@@ -130,10 +159,9 @@ export class ImageDownloadPipeline {
 		return { ...source, ...placed };
 	}
 
-	/** Copies a local artwork file to the temp source path (kernel copy, no JS buffer). */
-	private async copySource(sourceFilePath: string, sourcePath: string): Promise<void> {
-		// A misnamed 20 GB file must be rejected before the kernel copies it into
-		// the image temp directory.
+	/** Validates a local artwork file in place; sharp then opens this path directly, with no temp copy. */
+	private async assertLocalSource(sourceFilePath: string): Promise<void> {
+		// A misnamed 20 GB file must be rejected before sharp opens it.
 		const stats = await this.dependencies.getFileStats(sourceFilePath);
 		if (!stats) {
 			throw new DomainError("not_found", `Local artwork file was not found: ${sourceFilePath}`, {
@@ -148,20 +176,18 @@ export class ImageDownloadPipeline {
 			});
 		}
 
-		// awaits: sequential — the copy must exist before it is checked
-		await this.dependencies.copyLocalFile(sourceFilePath, sourcePath);
-		await this.assertRecognizedImage(sourcePath, `Local file has no recognized image format: ${sourceFilePath}`);
+		await this.assertRecognizedImage(sourceFilePath, `Local file has no recognized image format: ${sourceFilePath}`);
 	}
 
 	/** Downloads the URL to the temp source path, surfacing the download error in the ValidationError. */
-	private async downloadSource(url: string, sourcePath: string, signal?: AbortSignal): Promise<void> {
+	private async downloadSource(url: string, sourcePath: string, signal: AbortSignal | undefined, priority = false): Promise<void> {
 		let downloadError: string | undefined;
 		const downloaded = await this.dependencies.download(url, sourcePath, {
 			signal,
 			maxBytes: serverConfig.images.maxUploadBytes,
 			validate: async (temporaryPath) => {
 				throwIfAborted(signal);
-				await this.assertRecognizedImage(temporaryPath, "Downloaded file has no recognized image format");
+				await this.assertRecognizedImage(temporaryPath, "Downloaded file has no recognized image format", priority);
 			},
 			onError: (error) => {
 				downloadError = errorMessage(error);
@@ -174,30 +200,35 @@ export class ImageDownloadPipeline {
 	}
 
 	/** Rejects an empty detected format, then checks the format against the content-type allowlist. */
-	private async assertRecognizedImage(imagePath: string, emptyFormatMessage: string): Promise<void> {
-		const metadata = await this.dependencies.getImageMetadata(imagePath);
+	private async assertRecognizedImage(imagePath: string, emptyFormatMessage: string, priority = false): Promise<void> {
+		const metadata = await this.dependencies.getImageMetadata(imagePath, priority);
 		if (metadata.format === "") throw new DomainError("validation", emptyFormatMessage, { code: "images.format_unrecognized" });
 
 		getContentType(metadata.format);
 	}
 
-	/** Optimizes and persists the bytes `acquire` placed at the temp source path;
-	 * acquisition (download vs local copy) is the only part that differs. */
+	/** Optimizes the path `acquire` resolves and persists the result at `localPath`;
+	 * acquisition (downloaded temp copy vs local file read in place) is the only part that differs. */
 	private async optimizeSource(
 		localPath: string,
 		variant: CatalogImageType | "avatar",
 		signal: AbortSignal | undefined,
-		acquire: (sourcePath: string) => Promise<void>,
+		acquisition: ImageAcquisition,
 	): Promise<Omit<PersistedImageInput, "localPath" | "stableKey">> {
 		throwIfAborted(signal);
 		await this.dependencies.createDirectory(dirname(localPath));
 
 		const sourcePath = createTempPath(localPath, ".source.tmp");
 		try {
-			await acquire(sourcePath);
+			const inputPath = await acquisition.acquire(sourcePath);
 
 			throwIfAborted(signal);
-			const { data, info } = await this.dependencies.optimizeImageWithInfo(sourcePath, this.dependencies.resolveVariant(variant), signal);
+			const { data, info } = await this.dependencies.optimizeImageWithInfo(
+				inputPath,
+				this.dependencies.resolveVariant(variant),
+				signal,
+				acquisition.priority ?? false,
+			);
 			try {
 				await this.dependencies.writeFileAtomic(localPath, data);
 			} catch (error) {
@@ -206,7 +237,7 @@ export class ImageDownloadPipeline {
 
 			return toOptimizedImageFields({ data, info });
 		} finally {
-			await this.dependencies.deleteFile(sourcePath);
+			if (acquisition.sourceIsTemporary) await this.dependencies.deleteFile(sourcePath);
 		}
 	}
 }
