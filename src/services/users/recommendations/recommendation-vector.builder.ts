@@ -1,6 +1,7 @@
 import {
 	inverseDocumentFrequency,
 	normalizeRecommendationVector,
+	type RecommendationFeatureInterner,
 	type RecommendationFeatureKind,
 	type RecommendationFeatureRow,
 	type RecommendationFeatureStats,
@@ -15,6 +16,8 @@ import {
 
 export interface WeightedRecommendationFeature extends RecommendationFeatureRow {
 	key: string;
+	/** Dense id of `key` under the build's interner; absent when built without one. */
+	featureId?: number | undefined;
 	idf: number;
 	/** `idf / ln(1 + N)`: comparable across catalogs of different sizes and providers. */
 	specificity: number;
@@ -30,9 +33,16 @@ export interface RecommendationItemVector {
 	weights: Map<string, number>;
 	norm: number;
 	features: Map<string, WeightedRecommendationFeature>;
+	/** Dense int ids parallel to `weights` iteration order; see `RecommendationVector`. */
+	featureIds?: Int32Array | undefined;
+	interner?: RecommendationFeatureInterner | undefined;
 }
 
-function featureWeight(feature: RecommendationFeatureRow, stats: RecommendationFeatureStats): WeightedRecommendationFeature {
+function featureWeight(
+	feature: RecommendationFeatureRow,
+	stats: RecommendationFeatureStats,
+	interner?: RecommendationFeatureInterner,
+): WeightedRecommendationFeature {
 	const key = recommendationFeatureKey(feature.kind, feature.id);
 	const idf = inverseDocumentFrequency(stats.totalTitles, stats.documentFrequency.get(key) ?? 0);
 	const concentration = feature.kind === "keyword" ? (stats.keywordConcentration?.get(key) ?? 1) : 1;
@@ -46,6 +56,7 @@ function featureWeight(feature: RecommendationFeatureRow, stats: RecommendationF
 		label: feature.label,
 		role: feature.role ?? null,
 		key,
+		featureId: interner?.intern(key),
 		idf,
 		specificity: recommendationFeatureSpecificity(idf, stats.totalTitles),
 		concentration,
@@ -100,11 +111,12 @@ export function buildRecommendationItemVector(
 	metadataId: string,
 	features: readonly RecommendationFeatureRow[],
 	stats: RecommendationFeatureStats,
+	interner?: RecommendationFeatureInterner,
 ): RecommendationItemVector {
 	const unique = new Map<string, WeightedRecommendationFeature>();
 
 	for (const feature of features) {
-		const weighted = featureWeight(feature, stats);
+		const weighted = featureWeight(feature, stats, interner);
 		if (weighted.idf <= 0 || weighted.weight <= 0) continue;
 
 		// One person can hold several jobs on a title; the strongest one describes the credit.
@@ -113,7 +125,7 @@ export function buildRecommendationItemVector(
 	}
 
 	const selected = selectStrongestFeatures([...unique.values()]);
-	const normalized = normalizeRecommendationVector(new Map(selected.map((feature) => [feature.key, feature.weight])));
+	const normalized = normalizeRecommendationVector(new Map(selected.map((feature) => [feature.key, feature.weight])), interner);
 	const weightedFeatures = new Map<string, WeightedRecommendationFeature>();
 
 	for (const feature of selected) {
@@ -123,7 +135,14 @@ export function buildRecommendationItemVector(
 		weightedFeatures.set(feature.key, { ...feature, weight });
 	}
 
-	return { metadataId, weights: normalized.weights, norm: normalized.norm, features: weightedFeatures };
+	return {
+		metadataId,
+		weights: normalized.weights,
+		norm: normalized.norm,
+		features: weightedFeatures,
+		featureIds: normalized.featureIds,
+		interner: normalized.interner,
+	};
 }
 
 /**
@@ -137,9 +156,21 @@ export function combineRecommendationVectors(
 ): RecommendationItemVector {
 	const weights = new Map<string, number>();
 	const features = new Map<string, WeightedRecommendationFeature>();
+	// The combined vector carries dense ids only when every summed vector was
+	// interned by the same interner; mixed inputs keep the string-keyed shape.
+	let interner: RecommendationFeatureInterner | undefined;
+	let seenInterner = false;
+	let mixedInterner = false;
 
 	for (const entry of entries) {
 		if (entry.weight <= 0) continue;
+
+		if (!seenInterner) {
+			seenInterner = true;
+			interner = entry.vector.interner;
+		} else if (entry.vector.interner !== interner) {
+			mixedInterner = true;
+		}
 
 		for (const [key, weight] of entry.vector.weights) {
 			weights.set(key, (weights.get(key) ?? 0) + weight * entry.weight);
@@ -148,7 +179,7 @@ export function combineRecommendationVectors(
 		}
 	}
 
-	const normalized = normalizeRecommendationVector(weights);
+	const normalized = normalizeRecommendationVector(weights, mixedInterner ? undefined : interner);
 	const weightedFeatures = new Map<string, WeightedRecommendationFeature>();
 
 	for (const [key, weight] of normalized.weights) {
@@ -158,7 +189,14 @@ export function combineRecommendationVectors(
 		weightedFeatures.set(key, { ...feature, weight });
 	}
 
-	return { metadataId, weights: normalized.weights, norm: normalized.norm, features: weightedFeatures };
+	return {
+		metadataId,
+		weights: normalized.weights,
+		norm: normalized.norm,
+		features: weightedFeatures,
+		featureIds: normalized.featureIds,
+		interner: normalized.interner,
+	};
 }
 
 /** Strongest features of a profile, used to generate candidates. */

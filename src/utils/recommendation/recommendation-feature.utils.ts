@@ -22,9 +22,25 @@ export interface RecommendationFeatureRow extends RecommendationFeatureRef {
 	role?: string | null | undefined;
 }
 
+/**
+ * Read-only string-to-count map as the census exposes it. The retained
+ * census value is the interned-array `RecommendationDocumentFrequency`;
+ * structurally it is the part of `ReadonlyMap` the consumers use, and a
+ * plain `Map` still satisfies it (tests build fixture stats with one).
+ */
+export interface RecommendationDocumentFrequencyView extends Iterable<[string, number]> {
+	readonly size: number;
+	get(key: string): number | undefined;
+	has(key: string): boolean;
+	keys(): IterableIterator<string>;
+	values(): IterableIterator<number>;
+	entries(): IterableIterator<[string, number]>;
+	forEach(callbackfn: (value: number, key: string, map: RecommendationDocumentFrequencyView) => void, thisArg?: unknown): void;
+}
+
 export interface RecommendationFeatureStats {
 	totalTitles: number;
-	documentFrequency: ReadonlyMap<string, number>;
+	documentFrequency: RecommendationDocumentFrequencyView;
 	globalMeanRating: number;
 	/** Keyword -> 0..1 genre concentration, keyed by `recommendationFeatureKey("keyword", id)`. */
 	keywordConcentration?: ReadonlyMap<string, number>;
@@ -35,6 +51,72 @@ export interface RecommendationFeatureStats {
 export interface RecommendationVector {
 	weights: Map<string, number>;
 	norm: number;
+	/**
+	 * Dense int ids parallel to `weights` iteration order, interned by
+	 * `interner`. Present only on vectors built under that interner; absent
+	 * vectors fall back to the string-keyed paths, which are identical.
+	 */
+	featureIds?: Int32Array | undefined;
+	interner?: RecommendationFeatureInterner | undefined;
+}
+
+/**
+ * Interns feature keys to dense int32 ids so scoring can probe by index
+ * instead of hashing a string key per pair. One interner serves every vector
+ * of one census generation (the vector loader owns it and vectors are only
+ * ever compared within that generation); it only grows, and ids are stable
+ * for its lifetime. Probing reuses stamped scratch arrays owned here: a
+ * `stamp` followed by `probe`s is one synchronous unit with no interleaving.
+ */
+export class RecommendationFeatureInterner {
+	private readonly idsByKey = new Map<string, number>();
+	private stampedValues = new Float64Array(0);
+	private stampEpochs = new Int32Array(0);
+	private epoch = 0;
+
+	intern(key: string): number {
+		const existing = this.idsByKey.get(key);
+		if (existing !== undefined) return existing;
+
+		const id = this.idsByKey.size;
+		this.idsByKey.set(key, id);
+		return id;
+	}
+
+	/** Stamps `values` by `ids` for immediate probing; the next stamp overwrites them. */
+	stamp(ids: Int32Array, values: readonly number[]): void {
+		this.ensureCapacity();
+		this.epoch += 1;
+		if (this.epoch >= 2_147_483_647) {
+			this.stampEpochs.fill(0);
+			this.epoch = 1;
+		}
+
+		for (let index = 0; index < ids.length; index += 1) {
+			const id = ids[index] ?? 0;
+			this.stampEpochs[id] = this.epoch;
+			this.stampedValues[id] = values[index] ?? 0;
+		}
+	}
+
+	probe(id: number): number | undefined {
+		return this.stampEpochs[id] === this.epoch ? this.stampedValues[id] : undefined;
+	}
+
+	private ensureCapacity(): void {
+		if (this.stampedValues.length >= this.idsByKey.size) return;
+
+		let capacity = Math.max(256, this.stampedValues.length * 2);
+		while (capacity < this.idsByKey.size) capacity *= 2;
+
+		const stampedValues = new Float64Array(capacity);
+		stampedValues.set(this.stampedValues);
+		this.stampedValues = stampedValues;
+		const stampEpochs = new Int32Array(capacity);
+		// Stamps never outlive one synchronous scoring step, so the old epochs
+		// need not survive a grow; the next stamp rewrites every probed id.
+		this.stampEpochs = stampEpochs;
+	}
 }
 
 /** Upper bound on IDF: an obscure one-off feature must not erase every other signal. */
@@ -93,28 +175,98 @@ export function inverseDocumentFrequency(totalTitles: number, documentFrequency:
 }
 
 /** L2-normalizes a sparse weight map so a title with many features cannot outscore a focused one. */
-export function normalizeRecommendationVector(weights: ReadonlyMap<string, number>): RecommendationVector {
+export function normalizeRecommendationVector(
+	weights: ReadonlyMap<string, number>,
+	interner?: RecommendationFeatureInterner,
+): RecommendationVector {
 	let sumSquares = 0;
 	for (const weight of weights.values()) sumSquares += weight * weight;
 
 	const norm = Math.sqrt(sumSquares);
-	if (norm === 0) return { weights: new Map(), norm: 0 };
+	if (norm === 0) {
+		if (interner) return { weights: new Map(), norm: 0, featureIds: new Int32Array(0), interner };
+
+		return { weights: new Map(), norm: 0 };
+	}
 
 	const normalized = new Map<string, number>();
-	for (const [key, weight] of weights) normalized.set(key, weight / norm);
+	const featureIds = interner ? new Int32Array(weights.size) : undefined;
+	let index = 0;
+	for (const [key, weight] of weights) {
+		normalized.set(key, weight / norm);
+		if (featureIds && interner) {
+			featureIds[index] = interner.intern(key);
+			index += 1;
+		}
+	}
+
+	if (featureIds && interner) return { weights: normalized, norm: 1, featureIds, interner };
 
 	return { weights: normalized, norm: 1 };
+}
+
+/**
+ * Parallel key/value arrays of a weights map, cached by the map itself. Vectors
+ * are immutable once built, and the map key is weak so retired vectors are
+ * collected with their cache entry. Summation stays in map insertion order.
+ */
+const indexedWeightsCache = new WeakMap<ReadonlyMap<string, number>, { keys: string[]; values: number[] }>();
+
+function indexedWeightsOf(weights: ReadonlyMap<string, number>): { keys: string[]; values: number[] } {
+	let indexed = indexedWeightsCache.get(weights);
+	if (!indexed) {
+		const keys: string[] = [];
+		const values: number[] = [];
+		for (const [key, weight] of weights) {
+			keys.push(key);
+			values.push(weight);
+		}
+
+		indexed = { keys, values };
+		indexedWeightsCache.set(weights, indexed);
+	}
+
+	return indexed;
 }
 
 /** Cosine similarity of two L2-normalized sparse vectors. */
 export function cosineSimilarity(left: RecommendationVector, right: RecommendationVector): number {
 	if (left.norm === 0 || right.norm === 0) return 0;
 
+	const interner = left.interner;
+	const leftIds = left.featureIds;
+	const rightIds = right.featureIds;
+	if (
+		interner !== undefined &&
+		interner === right.interner &&
+		leftIds !== undefined &&
+		rightIds !== undefined &&
+		leftIds.length === left.weights.size &&
+		rightIds.length === right.weights.size
+	) {
+		const [small, smallIds, large, largeIds] =
+			leftIds.length <= rightIds.length ? [left, leftIds, right, rightIds] : [right, rightIds, left, leftIds];
+		const smallValues = indexedWeightsOf(small.weights).values;
+		// Stamp the large side by int id, then sum in the small side's insertion
+		// order exactly like the string path: same products, same order, bit-identical.
+		interner.stamp(largeIds, indexedWeightsOf(large.weights).values);
+
+		let dot = 0;
+		for (let index = 0; index < smallIds.length; index += 1) {
+			const other = interner.probe(smallIds[index] ?? 0);
+			if (other !== undefined) dot += (smallValues[index] ?? 0) * other;
+		}
+
+		return dot / (left.norm * right.norm);
+	}
+
 	const [small, large] = left.weights.size <= right.weights.size ? [left, right] : [right, left];
+	const { keys, values } = indexedWeightsOf(small.weights);
+
 	let dot = 0;
-	for (const [key, weight] of small.weights) {
-		const other = large.weights.get(key);
-		if (other !== undefined) dot += weight * other;
+	for (let index = 0; index < keys.length; index++) {
+		const other = large.weights.get(keys[index] ?? "");
+		if (other !== undefined) dot += (values[index] ?? 0) * other;
 	}
 
 	return dot / (left.norm * right.norm);
