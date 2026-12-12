@@ -437,6 +437,52 @@ function globRelativeDepth(file: string): number {
 	return depth;
 }
 
+/** Joins one globbed relative path under the scan root (see {@link globJoinedPrefix}). */
+function joinGlobbedPath(basePath: string, joinedPrefix: string | undefined, file: string): string {
+	if (joinedPrefix !== undefined && isNormalizedRelativePath(file)) return `${joinedPrefix}/${file}`;
+
+	return join(basePath, file);
+}
+
+/**
+ * The concurrent `..`-name glob of a scan: its matches are collected while the
+ * primary glob walks, so the second tree walk overlaps the first instead of
+ * following it. The pump never rejects — a failure is stored in `error` for
+ * the scan to throw once the primary walk has finished — and setting `stopped`
+ * ends collection at the next match.
+ */
+interface DotDotMatchPump {
+	matches: string[];
+	error: Error | undefined;
+	stopped: boolean;
+	done: Promise<void>;
+}
+
+function startDotDotMatchPump(
+	glob: Glob,
+	basePath: string,
+	joinedPrefix: string | undefined,
+	maxDepth: number,
+	signal: AbortSignal | undefined,
+): DotDotMatchPump {
+	const pump: DotDotMatchPump = { matches: [], error: undefined, stopped: false, done: Promise.resolve() };
+	pump.done = (async (): Promise<void> => {
+		try {
+			for await (const file of glob.scan({ cwd: basePath, onlyFiles: true, dot: false, followSymlinks: true })) {
+				if (pump.stopped) break;
+				if (signal?.aborted) throw signal.reason ?? new Error("Operation aborted");
+				if (globRelativeDepth(file) > maxDepth) continue;
+
+				pump.matches.push(joinGlobbedPath(basePath, joinedPrefix, file));
+			}
+		} catch (error) {
+			pump.error = error instanceof Error ? error : new Error("Two-dot glob scan failed", { cause: error });
+		}
+	})();
+
+	return pump;
+}
+
 /**
  * Yields each globbed file under its path as reached from `basePath`, after
  * confining its real path to `basePath` and deduping by that real path: a
@@ -445,6 +491,11 @@ function globRelativeDepth(file: string): number {
  * link is yielded once. The confinement check runs after the glob walk, so
  * the walk itself can still descend an escaping directory — the caller's
  * per-path scan timeout (file scanner) and the depth filter bound that.
+ *
+ * With `dot: false` the `..`-name glob runs concurrently (see
+ * {@link startDotDotMatchPump}); its buffered matches are admitted only after
+ * the primary walk ends, so they keep their historical position after every
+ * primary match — and win or lose dedupe against them exactly as before.
  */
 async function* iterateGlob(
 	basePath: string,
@@ -458,6 +509,8 @@ async function* iterateGlob(
 	// (e.g. the images dir with its .tmp/.cache) opt back in via options.dot.
 	const dot = options?.dot ?? false;
 	const globs = getGlobsForExtensions(extensions, !dot);
+	const [primaryGlob, dotDotGlob] = globs;
+	if (!primaryGlob) return;
 	// One resolver for the whole scan: the root realpath is paid once here
 	// instead of once per file (see createConfinedRealPathResolver).
 	const joinedPrefix = globJoinedPrefix(basePath);
@@ -469,15 +522,16 @@ async function* iterateGlob(
 		ioConcurrency: systemResourcesService.getIoConcurrency(),
 		signal,
 	};
-	for (const glob of globs) {
+	const dotDotPump = dotDotGlob ? startDotDotMatchPump(dotDotGlob, basePath, joinedPrefix, maxDepth, signal) : undefined;
+	let primaryFinished = false;
+	try {
 		let batch: string[] = [];
-		for await (const file of glob.scan({ cwd: basePath, onlyFiles: true, dot, followSymlinks: true })) {
+		for await (const file of primaryGlob.scan({ cwd: basePath, onlyFiles: true, dot, followSymlinks: true })) {
 			if (signal?.aborted) throw signal.reason ?? new Error("Operation aborted");
 
 			if (globRelativeDepth(file) > maxDepth) continue;
 
-			if (joinedPrefix !== undefined && isNormalizedRelativePath(file)) batch.push(`${joinedPrefix}/${file}`);
-			else batch.push(join(basePath, file));
+			batch.push(joinGlobbedPath(basePath, joinedPrefix, file));
 			if (batch.length >= CONFINEMENT_BATCH_SIZE) {
 				const admitted = await admitBatch(batch, admission);
 				batch = [];
@@ -487,6 +541,17 @@ async function* iterateGlob(
 		if (batch.length > 0) {
 			yield* await admitBatch(batch, admission);
 		}
+		primaryFinished = true;
+	} finally {
+		if (!primaryFinished && dotDotPump) dotDotPump.stopped = true;
+	}
+	if (!dotDotPump) return;
+
+	await dotDotPump.done;
+	if (dotDotPump.error !== undefined) throw dotDotPump.error;
+
+	for (let offset = 0; offset < dotDotPump.matches.length; offset += CONFINEMENT_BATCH_SIZE) {
+		yield* await admitBatch(dotDotPump.matches.slice(offset, offset + CONFINEMENT_BATCH_SIZE), admission);
 	}
 }
 

@@ -255,6 +255,45 @@ describe("scanFiles name matching", () => {
 			await removeTree(root);
 		}
 	});
+
+	test("scanFiles admits two-dot names after every primary match", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-dotdot-order-"));
+		const nested = join(root, "sub");
+		await createDirectory(nested);
+		await writeFile(join(root, "movie.mp4"), "visible");
+		await writeFile(join(nested, "movie2.mp4"), "nested visible");
+		await writeFile(join(root, "..root.mp4"), "root dotdot name");
+		await writeFile(join(root, "...triple.mp4"), "three-dot name");
+		await writeFile(join(nested, "..nested.mp4"), "nested dotdot name");
+
+		try {
+			const files = await scanFiles(root, ["mp4"]);
+			expect(files.slice(0, 2).toSorted()).toEqual([join(root, "movie.mp4"), join(nested, "movie2.mp4")]);
+			expect(files.slice(2).toSorted()).toEqual([join(root, "...triple.mp4"), join(root, "..root.mp4"), join(nested, "..nested.mp4")]);
+		} finally {
+			await removeTree(root);
+		}
+	});
+
+	test("scanFiles skips two-dot names inside hidden directories", async () => {
+		const root = await mkdtemp(join(tmpdir(), "reelvault-dir-dotdot-hidden-"));
+		const nested = join(root, "sub");
+		const hiddenDir = join(root, ".hidden-dir");
+		await createDirectory(nested);
+		await createDirectory(hiddenDir);
+		await writeFile(join(root, "movie.mp4"), "visible");
+		await writeFile(join(root, "..visible.mp4"), "root dotdot name");
+		await writeFile(join(nested, "..nested.mp4"), "nested dotdot name");
+		await writeFile(join(hiddenDir, "..foo.mp4"), "hidden dotdot name");
+		await writeFile(join(hiddenDir, "movie.mp4"), "hidden dir movie");
+
+		try {
+			const files = await scanFiles(root, ["mp4"]);
+			expect(files.toSorted()).toEqual([join(root, "..visible.mp4"), join(root, "movie.mp4"), join(nested, "..nested.mp4")]);
+		} finally {
+			await removeTree(root);
+		}
+	});
 });
 
 describe("scanFiles through links", () => {
