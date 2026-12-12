@@ -42,11 +42,13 @@ Steps run in array order. Each step has its own budget; the global timer is the 
 | 11  | `event-loop-blocker`      | Event-loop lag detector              | Last diagnostic to stop; it observes the steps above.                                                                           |
 | 12  | `server-rescue`           | Rescue watchdog                      | Must not requeue work while workers are stopping.                                                                               |
 | 13  | `workers`                 | Scheduler, pools, running jobs       | Queued writes finish before the database closes.                                                                                |
-| 14  | `sidecar-artwork`         | Batched artwork writes               | Ingest completions queue this in a short batch; flush after workers.                                                            |
-| 15  | `download-sweeps`         | Retention sweeps                     | They query the database, so they stop before it closes.                                                                         |
-| 16  | `ffmpeg`                  | Every tracked FFmpeg/FFprobe process | Last process kill before plugin teardown.                                                                                       |
-| 17  | `plugins`                 | `onDisable`/`onUnload`/`dispose`     | Plugins get their teardown while the database is still open.                                                                    |
-| 18  | `database`                | SQLite connection                    | Nothing writes after it.                                                                                                        |
+| 14  | `xml-parse-pool`          | Pooled XML sidecar parse workers     | Ingest and requests are stopped; pending parses reject instead of outliving the pool. Workers are `unref()`'d while idle.       |
+| 15  | `sidecar-artwork`         | Batched artwork writes               | Ingest completions queue this in a short batch; flush after workers.                                                            |
+| 16  | `download-sweeps`         | Retention sweeps                     | They query the database, so they stop before it closes.                                                                         |
+| 17  | `ffmpeg`                  | Every tracked FFmpeg/FFprobe process | Last process kill before plugin teardown.                                                                                       |
+| 18  | `plugins`                 | `onDisable`/`onUnload`/`dispose`     | Plugins get their teardown while the database is still open.                                                                    |
+| 19  | `bulk-download-pool`      | Idle bulk-download sockets           | HTTP and workers have stopped, so no download is in flight; the sockets self-expire in 30 s regardless.                       |
+| 20  | `database`                | SQLite connection                    | Nothing writes after it.                                                                                                        |
 
 ### Ownership rules for a long-running component
 
