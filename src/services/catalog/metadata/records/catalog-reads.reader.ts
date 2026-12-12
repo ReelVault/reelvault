@@ -1,14 +1,17 @@
-import type {
-	CursorPaginationQuery,
-	FacetQuery,
-	FacetResults,
-	FieldsQuery,
-	MetadataFilters,
-	MetadataSorting,
-	MetadataWithRelation,
-	PaginatedResponse,
-	PaginationQuery,
-	SelectFields,
+import {
+	type CursorPaginationQuery,
+	type FacetQuery,
+	type FacetResults,
+	type FieldsQuery,
+	isMetadataImageKind,
+	type MetadataFilters,
+	type MetadataImageKind,
+	type MetadataImageTypesQuery,
+	type MetadataSorting,
+	type MetadataWithRelation,
+	type PaginatedResponse,
+	type PaginationQuery,
+	type SelectFields,
 } from "@reelvault/sdk/common";
 import { METADATA_FACET_NAMES, type MetadataFacetName } from "@/repositories/catalog/metadata/facets.reader";
 import type { MetadataGroupBy } from "@/repositories/catalog/metadata/grouping.reader";
@@ -23,6 +26,7 @@ import type {
 import { metadataLog } from "@/services/catalog/metadata/metadata.logger";
 import { contentRatingPolicyForProfile } from "@/services/users/ratings/content-rating.service";
 import { allowedMetadataIdsForProfile } from "@/services/users/ratings/profile-rating.service";
+import { trimAndFilter, unique } from "@/utils/array/array.utils";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { assertPaginationMode } from "@/utils/http/pagination.utils";
 import { runSafely } from "@/utils/safe-execute/safe-execute.utils";
@@ -102,6 +106,7 @@ async function toRepositoryFilters<F extends string>(
 
 type CatalogListQuery<F extends string> = CursorPaginationQuery &
 	FieldsQuery<F> &
+	MetadataImageTypesQuery &
 	MetadataFilters &
 	MetadataSorting & {
 		unwatchedFirst?: boolean | undefined;
@@ -117,8 +122,24 @@ export async function getAll<F extends string>(
 		assertPaginationMode(query ?? {});
 		assertProfileForFilters(query, viewerProfileId);
 
-		return await metadataRepository.findPage(await toRepositoryFilters(query, viewerProfileId));
+		const imageTypes = parseImageTypes(query?.imageTypes);
+
+		return await metadataRepository.findPage({ ...(await toRepositoryFilters(query, viewerProfileId)), imageTypes });
 	});
+}
+
+/** The `imageTypes` list, validated; an unknown kind is refused rather than silently ignored. */
+function parseImageTypes(value: string | undefined): MetadataImageKind[] | undefined {
+	if (value === undefined) return undefined;
+
+	const kinds = unique(trimAndFilter(value.split(",")));
+	for (const kind of kinds) {
+		if (!isMetadataImageKind(kind)) {
+			throw new DomainError("validation", "Unknown image type", { code: "validation.invalid_image_type", params: { imageType: kind } });
+		}
+	}
+
+	return kinds.filter((kind) => isMetadataImageKind(kind));
 }
 
 const DEFAULT_FACETS: readonly MetadataFacetName[] = ["genre", "decade", "library", "watched", "rating", "hasPoster"];

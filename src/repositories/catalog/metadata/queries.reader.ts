@@ -2,6 +2,7 @@ import type {
 	CursorPaginationQuery,
 	FieldsConfig,
 	FieldsQuery,
+	MetadataImageKind,
 	MetadataSorting,
 	MetadataWithRelation,
 	PaginatedResponse,
@@ -190,6 +191,8 @@ export type MetadataListQuery<F extends string = string> = CursorPaginationQuery
 		unwatchedFirst?: boolean | undefined;
 		groupBy?: MetadataGroupBy | undefined;
 		foldersFirst?: boolean | undefined;
+		/** Narrows the `images` relation to these kinds; every kind when absent. */
+		imageTypes?: readonly MetadataImageKind[] | undefined;
 	};
 
 interface OrderByOptions {
@@ -250,7 +253,13 @@ export async function findPage<F extends string>(
 ): Promise<MetadataPage<SelectFields<MetadataWithRelation, F>>> {
 	assertPaginationMode(query ?? {});
 
-	const { pagination, fields, sorting, filters: rawFilters } = parseWithFilters<F, MetadataRepositoryFilters, MetadataSorting>(query);
+	const {
+		pagination,
+		fields: parsedFields,
+		sorting,
+		filters: rawFilters,
+	} = parseWithFilters<F, MetadataRepositoryFilters, MetadataSorting>(query);
+	const fields: FieldsConfig<F> = query?.imageTypes ? { ...parsedFields, imageTypes: query.imageTypes } : parsedFields;
 	const filters = applyGenreMode(rawFilters);
 	const publicWhere = buildWhereConditions(filters, metadataQueryMap.filters);
 	const ratingWhere = filters?.contentRatingPolicy ? buildContentRatingPolicyFilter(filters.contentRatingPolicy) : undefined;

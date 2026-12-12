@@ -2,6 +2,7 @@
 
 ### Features
 
+- **Title lists can return only some image kinds** — `GET /metadata?imageTypes=poster` (or `poster,logo`) keeps only those kinds in `images`, so a poster grid does not receive every backdrop and logo. An unknown kind is a 400.
 - **A playlist can return its titles' cards** — `GET /me/playlists/:id/items?include=metadata` adds each item's title card, `fields` projects it and `include=metadata,state` adds the watch state, so a client no longer asks for the cards separately.
 
 - **Every catalog list can be read past 10,000 rows** — genres, keywords, companies, collections, people, seasons and episodes answer `nextCursor` and accept `cursor`, so a large catalog no longer stops at the offset ceiling.

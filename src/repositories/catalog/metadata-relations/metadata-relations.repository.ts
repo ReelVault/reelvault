@@ -8,6 +8,15 @@ import { emptyRelationData } from "./payload.mapper";
 import { loadBatchedListRelations, loadExplicitRelations, loadMergedDetailRelations } from "./relations.loader";
 import type { MetadataRelationData } from "./relations.types";
 
+/** Keeps only the requested image kinds on relations loaded in full (no explicit `fields`). */
+function narrowLoadedImages(relationsByMetadataId: Map<string, MetadataRelationData>, imageTypes: readonly string[] | undefined): void {
+	if (!imageTypes) return;
+
+	for (const data of relationsByMetadataId.values()) {
+		data.images = data.images.filter((image) => imageTypes.includes(image.imageType));
+	}
+}
+
 export async function loadRelations<F extends string>(
 	metadataIds: string[],
 	tx?: DatabaseTransaction,
@@ -29,6 +38,7 @@ export async function loadRelations<F extends string>(
 		} else {
 			loadBatchedListRelations(relationsByMetadataId, client, metadataIds);
 		}
+		narrowLoadedImages(relationsByMetadataId, fields?.imageTypes);
 
 		return relationsByMetadataId;
 	}

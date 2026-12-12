@@ -1,5 +1,5 @@
-import type { FieldsConfig } from "@reelvault/sdk/common";
-import { eq, inArray } from "drizzle-orm";
+import { type FieldsConfig, isMetadataImageKind, type MetadataImageKind } from "@reelvault/sdk/common";
+import { and, eq, inArray, type SQL } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { includesField } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { createPreparedQuery } from "@/integrations/drizzle-orm/query/prepared-queries.utils";
@@ -178,6 +178,15 @@ export async function loadRelationRows<F extends string>(
 	]);
 }
 
+/** The image kinds a projection keeps, sorted so equal sets share one prepared statement; undefined keeps every kind. */
+function narrowedImageTypes(fields: FieldsConfig | undefined): MetadataImageKind[] | undefined {
+	return fields?.imageTypes ? fields.imageTypes.filter((kind) => isMetadataImageKind(kind)).toSorted() : undefined;
+}
+
+function imageTypeCondition(imageTypes: MetadataImageKind[] | undefined): SQL | undefined {
+	return imageTypes ? inArray(schema.metadataImages.imageType, imageTypes) : undefined;
+}
+
 async function loadCast<F extends string>(
 	client: RelationClient,
 	metadataIds: string[],
@@ -230,7 +239,9 @@ async function loadImages<F extends string>(
 	fields: FieldsConfig<F> | undefined,
 ): Promise<unknown[]> {
 	const data = selectColumns(nestedRelationFields(relationFields(fields, "images"), "data"), imageColumns);
-	const signature = `images:${columnsSignature(data)}`;
+	// The kinds are a closed set, so each combination is one prepared statement shape.
+	const imageTypes = narrowedImageTypes(fields);
+	const signature = `images:${columnsSignature(data)}:${imageTypes?.join("|") ?? "all"}`;
 
 	return await loadPrepared(
 		signature,
@@ -239,7 +250,7 @@ async function loadImages<F extends string>(
 				.select({ metadataId: schema.metadataImages.metadataId, imageType: schema.metadataImages.imageType, data })
 				.from(schema.metadataImages)
 				.innerJoin(schema.images, metadataImageOn)
-				.where(inArray(schema.metadataImages.metadataId, idListSubquery))
+				.where(and(inArray(schema.metadataImages.metadataId, idListSubquery), imageTypeCondition(imageTypes)))
 				.prepare(),
 		client,
 		metadataIds,

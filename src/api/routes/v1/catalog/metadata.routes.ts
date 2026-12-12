@@ -11,6 +11,7 @@ import {
 	MergeMetadataResponseSchema,
 	MetadataFiltersSchema,
 	MetadataGroupingSchema,
+	MetadataImageTypesQuerySchema,
 	MetadataSortingSchema,
 	MetadataStateSchema,
 	PageResponseSchema,
@@ -73,6 +74,7 @@ const MetadataListQuerySchema = t.Object({
 	...metadataListBaseQuerySchema.properties,
 	...MetadataGroupingSchema.properties,
 	...IncludeQuerySchema.properties,
+	...MetadataImageTypesQuerySchema.properties,
 });
 
 /** Group counts travel with the page so the client never groups a full catalog list itself. */
