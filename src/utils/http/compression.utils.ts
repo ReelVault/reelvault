@@ -1,9 +1,10 @@
-// blocks: ok-file — only bodies up to 128 KiB (256 KiB for zstd) are compressed synchronously; larger ones use the async form
+// blocks: ok-file — only bodies up to the speed-scaled sync ceiling (at most 128 KiB, 256 KiB for zstd) are compressed synchronously; larger ones use the async form
 import { brotliCompress, constants, deflate, gzip } from "node:zlib";
 import { serverConfig } from "@/config/server/server.config";
 import { SLOW_CORE_FACTOR } from "@/config/system-resources/budgets.utils";
 import { systemResourcesService } from "@/config/system-resources.service";
 import { MemoryCache } from "@/utils/cache/memory.cache";
+import { clamp } from "@/utils/math/math.utils";
 
 /**
  * On slow cores brotli quality 4 spends noticeably more CPU for a modest size
@@ -19,6 +20,8 @@ const SLOW_BROTLI_LGWIN = 16;
  * zlib path is worth its scheduling cost; below it the sync path wins.
  * Measured on this host for an 82 KB JSON body: gzip 0.058 ms sync vs 0.080 ms
  * async, deflate 0.058 ms sync (with the zlib envelope) vs 0.196 ms async.
+ * This is the ceiling at speed factor 1; slower cores scale it down (see
+ * {@link resolveSyncCompressionMaxBytes}).
  */
 export const SYNC_COMPRESSION_MAX_BYTES = 128 * 1024;
 
@@ -31,9 +34,31 @@ export const FAST_GZIP_MAX_BYTES = 128 * 1024;
 /**
  * Zstandard is cheaper than brotli at a similar ratio, but the synchronous
  * helper still blocks the event loop. Keep the sync path for bodies up to
- * 256 KB and hand larger ones to the async form.
+ * 256 KB (at speed factor 1) and hand larger ones to the async form.
  */
 export const SYNC_ZSTD_MAX_BYTES = 256 * 1024;
+
+/**
+ * The sync ceilings above were measured on a modern core (speed factor 1):
+ * a core half as fast blocks the loop twice as long on the same body, so
+ * the ceiling scales linearly with the measured factor. The factor is
+ * capped at 1 so fast hosts keep the measured behaviour exactly, and
+ * floored at 0.35 — the slowest factor the boot measurement reports — so
+ * small bodies still take the cheap sync path on the slowest hardware.
+ */
+const SYNC_CEILING_MIN_FACTOR = 0.35;
+
+function scaledSyncCeiling(baseBytes: number, speedFactor: number): number {
+	return Math.round(baseBytes * clamp(speedFactor, SYNC_CEILING_MIN_FACTOR, 1));
+}
+
+export function resolveSyncCompressionMaxBytes(speedFactor: number): number {
+	return scaledSyncCeiling(SYNC_COMPRESSION_MAX_BYTES, speedFactor);
+}
+
+export function resolveSyncZstdMaxBytes(speedFactor: number): number {
+	return scaledSyncCeiling(SYNC_ZSTD_MAX_BYTES, speedFactor);
+}
 
 /**
  * Level 3 is zstd's default and keeps the frame window well under the 8 MB
@@ -73,6 +98,20 @@ function getNegotiationMemo(): MemoryCache<NegotiatedEncoding> {
 	return negotiationMemo;
 }
 
+/** Browsers repeat the same few Accept-Encoding values on every deduped request, so normalization gets the same bounded memo. */
+const NORMALIZE_MEMO_MAX_ENTRIES = 64;
+/** Longer headers are normalized on every call instead of being kept as cache keys. */
+const NORMALIZE_MEMO_MAX_KEY_LENGTH = 256;
+
+let normalizeMemo: MemoryCache<string> | undefined;
+
+/** Built on first use, like the negotiation memo. */
+function getNormalizeMemo(): MemoryCache<string> {
+	normalizeMemo ??= new MemoryCache<string>({ maxSize: NORMALIZE_MEMO_MAX_ENTRIES, ttlMs: -1 });
+
+	return normalizeMemo;
+}
+
 function sizeClassOf(contentLength: number | undefined): SizeClass {
 	return contentLength !== undefined && contentLength <= FAST_GZIP_MAX_BYTES ? "fast" : "large";
 }
@@ -90,6 +129,19 @@ function memoKey(acceptEncoding: string, sizeClass: SizeClass): string {
 export function normalizeAcceptEncoding(acceptEncoding: string | null): string {
 	if (!acceptEncoding) return "";
 
+	if (acceptEncoding.length > NORMALIZE_MEMO_MAX_KEY_LENGTH) return computeNormalizedAcceptEncoding(acceptEncoding);
+
+	const memo = getNormalizeMemo();
+	const memoized = memo.get(acceptEncoding);
+	if (memoized !== null) return memoized;
+
+	const normalized = computeNormalizedAcceptEncoding(acceptEncoding);
+	memo.set(acceptEncoding, normalized);
+
+	return normalized;
+}
+
+function computeNormalizedAcceptEncoding(acceptEncoding: string): string {
 	const tokens: string[] = [];
 	for (const part of acceptEncoding.split(",")) {
 		const token = part.trim().toLowerCase();
@@ -242,7 +294,10 @@ function compressSync(input: Buffer, encoding: CompressionEncoding): Buffer<Arra
 export function compressBuffer(input: Buffer, encoding: CompressionEncoding): Promise<Buffer<ArrayBuffer>> {
 	// Zstd's sync helper is fast enough to keep on bigger bodies than zlib's,
 	// but a large one would still stall the loop — use its async form there.
-	const syncCeiling = encoding === "zstd" ? SYNC_ZSTD_MAX_BYTES : SYNC_COMPRESSION_MAX_BYTES;
+	// Both ceilings scale with the measured core speed, like the brotli
+	// params above: the sizes were tuned on a modern core.
+	const speedFactor = systemResourcesService.getSpeedFactor();
+	const syncCeiling = encoding === "zstd" ? resolveSyncZstdMaxBytes(speedFactor) : resolveSyncCompressionMaxBytes(speedFactor);
 	if (input.byteLength <= syncCeiling) {
 		const sync = compressSync(input, encoding);
 		if (sync) return Promise.resolve(sync);
