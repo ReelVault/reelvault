@@ -2,6 +2,7 @@
 
 ### Features
 
+- **Notification types are one read** - `notifications.getTypes` returns the distinct types of the caller's notifications instead of paging the list.
 - **The watchlist reports its per-type totals** - `GET /me/watchlist` carries `counts` with the movie and show totals of the filtered list.
 - **A playback session reports its media duration** - `PlaybackSessionSummary` carries nullable `durationSeconds` next to the position.
 - **Filter options can be read by group** - `GET /metadata/filter-options` accepts `groups` and returns only the requested blocks.

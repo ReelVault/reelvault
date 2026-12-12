@@ -1,4 +1,10 @@
-import type { CreateNotification, Notification, PaginatedResponse, RealtimePayload } from "@reelvault/sdk/common";
+import type {
+	CreateNotification,
+	Notification,
+	NotificationTypesResponse,
+	PaginatedResponse,
+	RealtimePayload,
+} from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { realtimeService } from "@/modules/realtime/realtime.service";
@@ -294,6 +300,15 @@ class NotificationsService {
 			});
 
 			return createPageResponse({ total: result.total, pagination, data: result.data });
+		});
+	}
+
+	/** The distinct types among the caller's notifications, sorted, scoped by the same owner/profile rule as the list. */
+	async getTypes(userId?: string, profileId?: string): Promise<NotificationTypesResponse> {
+		return await runSafely(this, "getTypes", async () => {
+			assertUserId(userId);
+
+			return { types: await notificationsRepository.findTypesForRecipient(userId, profileId) };
 		});
 	}
 

@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, isNotNull, isNull, notInArray, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, notInArray, or, type SQL, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
@@ -179,6 +179,18 @@ const overrides = {
 			limit,
 			offset,
 		});
+	},
+
+	/** The distinct non-null notification types of one recipient (owner + profile rule, as the list), sorted. */
+	async findTypesForRecipient(userId: string, profileId?: string): Promise<string[]> {
+		const rows = await databaseFactory
+			.getClient()
+			.selectDistinct({ type: notifications.table.type })
+			.from(notifications.table)
+			.where(and(recipientWhere(userId, profileId), isNotNull(notifications.table.type)))
+			.orderBy(asc(notifications.table.type));
+
+		return rows.map((row) => row.type);
 	},
 
 	async countUnread(userId: string, profileId?: string, excludedTypes: readonly string[] = []): Promise<number> {

@@ -1,5 +1,6 @@
 import {
 	NotificationSchema,
+	NotificationTypesResponseSchema,
 	PaginatedResponseSchema,
 	PushDeviceListResponseSchema,
 	PushDeviceRegistrationSchema,
@@ -7,6 +8,7 @@ import {
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { IdParams } from "@/api/schemas/common/route-params.schema";
@@ -48,6 +50,16 @@ export const notificationsRoutes = new Elysia({ prefix: "/me/notifications", tag
 			},
 		},
 	)
+	.get("/types", async ({ user, profile }) => await notificationsService.getTypes(user?.id, profile?.id), {
+		...cached({ maxAge: 10, private: true }),
+		response: { ...ROUTE_ERRORS.AUTH, 200: NotificationTypesResponseSchema },
+		detail: {
+			operationId: "listMeNotificationTypes",
+			summary: "List notification types",
+			description:
+				"The distinct types of the caller's notifications, sorted, scoped to the caller like the notification list. One read instead of paging the list to collect the types.",
+		},
+	})
 	.post(
 		"/bulk-update",
 		async ({ body, user, profile }) =>
