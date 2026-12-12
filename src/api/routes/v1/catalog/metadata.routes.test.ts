@@ -126,6 +126,48 @@ test("the metadata list refuses an unknown include name", async () => {
 	expect(await response.json()).toMatchObject({ code: "validation.invalid_include" });
 });
 
+function titleRequest(query: string): Request {
+	return new Request(`http://localhost/metadata/show-1?${query}`, {
+		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+	});
+}
+
+test("a single title carries the profile's watch state when state is requested", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(titleRequest("fields=id&include=state"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as {
+		id: string;
+		state?: { inWatchlist: boolean; status: string; progressPercent: number | null };
+	};
+	expect(body.id).toBe("show-1");
+	expect(body.state?.inWatchlist).toBe(false);
+	expect(body.state?.status).toBe("unwatched");
+	expect(body.state?.progressPercent).toBeNull();
+});
+
+test("a single title leaves state out unless it is asked for", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(titleRequest("fields=id"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as Record<string, unknown>;
+	expect(body.id).toBe("show-1");
+	expect(body).not.toHaveProperty("state");
+});
+
+test("a single title refuses an unknown include name", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(titleRequest("include=secrets"));
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "validation.invalid_include" });
+});
+
 test("the metadata list accepts the indexed runtime and castOrder sorts", async () => {
 	stubSignedInSession("user-1");
 

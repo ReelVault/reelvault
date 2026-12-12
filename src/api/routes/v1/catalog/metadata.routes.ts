@@ -102,6 +102,9 @@ export const metadataRoutes = new Elysia({
 	.use(rateLimitMiddleware)
 	.model({
 		"metadata.schema": ProjectedResponseSchema(metadataWithRelationAndContentRatingSchema),
+		"metadata.with-state.schema": ProjectedResponseSchema(
+			t.Composite([metadataWithRelationAndContentRatingSchema, t.Object({ state: t.Optional(MetadataStateSchema) })]),
+		),
 		"metadata.paginated.schema": MetadataListSchema,
 		"metadata.list.schema": MetadataListWithStateSchema,
 		"metadata.details-view": ProjectedResponseSchema(DetailsViewWithSpecialsResponseSchema),
@@ -216,15 +219,27 @@ export const metadataRoutes = new Elysia({
 			},
 		},
 	)
-	.get("/:metadataId", async ({ params, query, profile }) => await metadataService.getById(params.metadataId, query, profile?.id), {
-		params: MetadataIdParams,
-		query: "fields.schema",
-		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.schema" },
-		...cached({ maxAge: 120, private: true }),
-		detail: {
-			description: "Retrieve detailed information about a specific metadata entry by its ID.",
+	.get(
+		"/:metadataId",
+		async ({ params, query, profile }) => {
+			const includes = parseMetadataIncludes(query.include);
+			const profileId: string | undefined = profile?.id;
+			const row = await metadataService.getById(params.metadataId, query, profileId);
+			if (!includes.has("state") || profileId === undefined) return row;
+			const page = await withMetadataState({ data: [row] }, profileId);
+			return page.data[0] ?? row;
 		},
-	})
+		{
+			params: MetadataIdParams,
+			query: t.Composite([FieldsSchema, IncludeQuerySchema]),
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.with-state.schema" },
+			...cached({ maxAge: 120, private: true }),
+			detail: {
+				description:
+					"Retrieve detailed information about a specific metadata entry by its ID. `fields` projects the row; `include=state` adds the active profile's watchlist flag, watch status and progress percent.",
+			},
+		},
+	)
 	.patch(
 		"/:metadataId",
 		async ({ params, body, query, user, request }) =>
