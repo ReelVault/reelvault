@@ -2,6 +2,7 @@ import type { MetadataWithRelation } from "@reelvault/sdk/common";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { findTop10Ranking, type Top10Ranking, type Top10Type, type Top10Window } from "@/repositories/users/discover/discover-top10.reader";
+import { parseImageTypes } from "@/services/catalog/metadata/records/catalog-reads.reader";
 import { ratingPredicateForProfile } from "@/services/users/ratings/content-rating.service";
 import { clamp } from "@/utils/math/math.utils";
 
@@ -13,6 +14,7 @@ export interface Top10Query {
 	type?: Top10Type | undefined;
 	limit?: number | undefined;
 	fields?: string | undefined;
+	imageTypes?: string | undefined;
 }
 
 export interface Top10Item {
@@ -29,6 +31,7 @@ export interface Top10Result {
 }
 
 async function getTop10(query: Top10Query, nowMs: number = Date.now(), profileId?: string): Promise<Top10Result> {
+	const imageTypes = parseImageTypes(query.imageTypes);
 	const limit = clamp(query.limit ?? 10, 1, 50);
 	const ranking: Top10Ranking = await findTop10Ranking({ window: query.window, type: query.type, limit, nowMs });
 
@@ -37,7 +40,11 @@ async function getTop10(query: Top10Query, nowMs: number = Date.now(), profileId
 	}
 
 	// One batched card read covers the whole page, including its relations.
-	const cards = await metadataRepository.findManyByIdsWithRelations(ranking.rows.map((row) => row.metadataId));
+	const cards = await metadataRepository.findManyByIdsWithRelations(
+		ranking.rows.map((row) => row.metadataId),
+		undefined,
+		{ imageTypes },
+	);
 	const byId = new Map(cards.map((card) => [card.id, card]));
 	const allowed = await ratingPredicateForProfile<MetadataWithRelation>(profileId, (card) => card.contentRating);
 	// Ratings are filtered before field projection, as on the other discover lists.

@@ -7,6 +7,7 @@ import {
 	DiscoverTitlesSchema,
 	type IncludeQuery,
 	IncludeQuerySchema,
+	MetadataImageTypesQuerySchema,
 	MetadataStateSchema,
 	RandomPickQuerySchema,
 	RandomPickSchema,
@@ -51,6 +52,7 @@ const Top10WithStateSchema = t.Object({
 interface SectionQuery {
 	limit?: number | undefined;
 	fields?: string | undefined;
+	imageTypes?: string | undefined;
 	include?: IncludeQuery["include"];
 }
 
@@ -83,6 +85,7 @@ async function listSection(
 			sections: wanted,
 			...(query.limit === undefined ? {} : { limit: query.limit }),
 			...(query.fields === undefined ? {} : { fields: query.fields }),
+			...(query.imageTypes === undefined ? {} : { imageTypes: query.imageTypes }),
 		},
 		profileId,
 	);
@@ -122,7 +125,7 @@ export const discoverRoutes = new Elysia({
 		({ query, profile, set }) => listSection(recommendationSection(query.type), query, profile?.id, set, RECOMMENDATION_INCLUDE_NAMES),
 		{
 			rateLimit: routeLimit("discover-recommendations", 90),
-			query: t.Composite([t.Omit(DiscoverListQuerySchema, ["include"]), FieldsSchema, IncludeQuerySchema]),
+			query: t.Composite([t.Omit(DiscoverListQuerySchema, ["include"]), FieldsSchema, MetadataImageTypesQuerySchema, IncludeQuerySchema]),
 			response: { ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
 			...cached({ maxAge: 60, private: true }),
 			detail: {
@@ -135,7 +138,7 @@ export const discoverRoutes = new Elysia({
 	)
 	.get("/trending", ({ query, profile, set }) => listSection("trending", query, profile?.id, set, DISCOVER_INCLUDE_NAMES), {
 		rateLimit: routeLimit("discover-trending", 30),
-		query: t.Composite([t.Omit(DiscoverListQuerySchema, ["include"]), FieldsSchema, IncludeQuerySchema]),
+		query: t.Composite([t.Omit(DiscoverListQuerySchema, ["include"]), FieldsSchema, MetadataImageTypesQuerySchema, IncludeQuerySchema]),
 		response: { ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
 		...cached({ maxAge: 60, private: true }),
 		detail: {
@@ -150,7 +153,7 @@ export const discoverRoutes = new Elysia({
 		({ query, profile, set }) => listSection(recentSection(query.type), query, profile?.id, set, DISCOVER_INCLUDE_NAMES),
 		{
 			rateLimit: routeLimit("discover-recently-added", 60),
-			query: t.Composite([t.Omit(DiscoverListQuerySchema, ["include"]), FieldsSchema, IncludeQuerySchema]),
+			query: t.Composite([t.Omit(DiscoverListQuerySchema, ["include"]), FieldsSchema, MetadataImageTypesQuerySchema, IncludeQuerySchema]),
 			response: { ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
 			...cached({ maxAge: 60, private: true }),
 			detail: {
@@ -166,7 +169,7 @@ export const discoverRoutes = new Elysia({
 		async ({ query, profile }) => {
 			const includes = parseMetadataIncludes(query.include, DISCOVER_INCLUDE_NAMES);
 			const result = await discoverTop10Service.getTop10(
-				{ window: query.window ?? "week", type: query.type, limit: query.limit, fields: query.fields },
+				{ window: query.window ?? "week", type: query.type, limit: query.limit, fields: query.fields, imageTypes: query.imageTypes },
 				undefined,
 				profile?.id,
 			);
@@ -179,7 +182,12 @@ export const discoverRoutes = new Elysia({
 		},
 		{
 			rateLimit: routeLimit("discover-top10", 30),
-			query: t.Composite([t.Omit(Top10QuerySchema, ["include", "fields"]), FieldsSchema, IncludeQuerySchema]),
+			query: t.Composite([
+				t.Omit(Top10QuerySchema, ["include", "fields"]),
+				FieldsSchema,
+				MetadataImageTypesQuerySchema,
+				IncludeQuerySchema,
+			]),
 			response: { ...ROUTE_ERRORS.VALIDATED, 200: "discover.top10.response" },
 			...cached({ maxAge: TOP10_CACHE_MAX_AGE_SECONDS, private: true }),
 			detail: {

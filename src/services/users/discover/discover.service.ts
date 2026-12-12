@@ -1,7 +1,8 @@
-import type { DiscoverQuery, DiscoverResponse, DiscoverSection } from "@reelvault/sdk/common";
+import type { DiscoverQuery, DiscoverResponse, DiscoverSection, MetadataImageTypesQuery } from "@reelvault/sdk/common";
 import { serverConfig } from "@/config/server/server.config";
 import { DAY } from "@/config/server/server.constants";
 import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { parseImageTypes } from "@/services/catalog/metadata/records/catalog-reads.reader";
 import { ratingFilterForProfile } from "@/services/users/ratings/content-rating.service";
 import { detachCatching } from "@/utils/async/promise.utils";
 import { assertProfileId } from "@/utils/errors/domain.errors";
@@ -33,6 +34,9 @@ const DISCOVER_SECTIONS: readonly DiscoverSection[] = [
 ];
 
 type DiscoverRows = NonNullable<DiscoverResponse["recommendedMovies"]>;
+
+/** The per-request view query: the SDK section/limit/fields shape plus the `imageTypes` narrowing. */
+type DiscoverViewQuery = DiscoverQuery & MetadataImageTypesQuery;
 
 /** The default view keeps the three recommendation lists as the served-id source. */
 function servedDiscoverIds(sliced: Record<DiscoverSection, DiscoverRows>, requested?: Set<DiscoverSection>) {
@@ -82,14 +86,15 @@ class DiscoverService {
 	private enqueuerOverride: (() => Promise<void>) | undefined;
 
 	/** Same view plus a staleness bit the route exposes as `X-Discover-Stale: 1`. */
-	async getDiscoverViewWithMeta(query: DiscoverQuery, profileId?: string): Promise<DiscoverViewResult> {
+	async getDiscoverViewWithMeta(query: DiscoverViewQuery, profileId?: string): Promise<DiscoverViewResult> {
 		if (!queryTracingEnabled) return await this.buildDiscoverViewResult(query, profileId);
 
 		return await runWithQueryScope("request", () => this.buildDiscoverViewResult(query, profileId));
 	}
 
-	private async buildDiscoverViewResult(query: DiscoverQuery, profileId?: string): Promise<DiscoverViewResult> {
+	private async buildDiscoverViewResult(query: DiscoverViewQuery, profileId?: string): Promise<DiscoverViewResult> {
 		assertProfileId(profileId);
+		const imageTypes = parseImageTypes(query.imageTypes);
 		const limit = clamp(query.limit ?? 10, 1, 50);
 		// awaits: sequential — the view is loaded before ratings are filtered out of it
 		const { full, stale } = await this.loadFullView(profileId);
@@ -110,7 +115,16 @@ class DiscoverService {
 		};
 
 		const fields = parseFields({ fields: query.fields });
-		const project = (rows: DiscoverRows): DiscoverRows => rows.map((row) => applyFields(row, fields));
+		// Snapshot rows carry every image kind; the per-request narrowing filters
+		// the loaded rows, as the repository narrowing does for a fresh read.
+		const project = (rows: DiscoverRows): DiscoverRows =>
+			rows.map((row) => {
+				if (!imageTypes) return applyFields(row, fields);
+
+				const narrowed = { ...row, images: row.images.filter((image) => imageTypes.some((kind) => kind === image.imageType)) };
+
+				return applyFields(narrowed, fields);
+			});
 		const requested = query.sections ? new Set<DiscoverSection>(query.sections) : undefined;
 		const view = buildDiscoverView(full, sliced, requested, project);
 

@@ -302,7 +302,7 @@ export const metadataRoutes = new Elysia({
 		},
 		{
 			params: MetadataIdParams,
-			query: t.Composite([PaginationSchema, FieldsSchema, IncludeQuerySchema]),
+			query: t.Composite([PaginationSchema, FieldsSchema, MetadataImageTypesQuerySchema, IncludeQuerySchema]),
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.list.schema" },
 			...cached({ maxAge: 60, private: true }),
 			detail: {

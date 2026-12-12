@@ -2,6 +2,7 @@
 
 ### Features
 
+- **Discover and similar feeds can return only some image kinds** - `imageTypes` keeps only the requested kinds in each poster's `images`, like the title list.
 - **Discover and similar lists carry the caller's state** — the discover lists and similar titles accept `include=state`, the popular list also accepts `fields`, and each row can carry the profile's watchlist flag, watch status and progress percent.
 - **A hydrated watchlist projects its cards** — `GET /me/watchlist?hydrate=true&fields=` keeps only the requested card fields while the watchlist row stays complete.
 - **Title lists can return only some image kinds** — `GET /metadata?imageTypes=poster` (or `poster,logo`) keeps only those kinds in `images`, so a poster grid does not receive every backdrop and logo. An unknown kind is a 400.

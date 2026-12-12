@@ -129,7 +129,7 @@ export async function getAll<F extends string>(
 }
 
 /** The `imageTypes` list, validated; an unknown kind is refused rather than silently ignored. */
-function parseImageTypes(value: string | undefined): MetadataImageKind[] | undefined {
+export function parseImageTypes(value: string | undefined): MetadataImageKind[] | undefined {
 	if (value === undefined) return undefined;
 
 	const kinds = unique(trimAndFilter(value.split(",")));
@@ -225,10 +225,11 @@ export async function getRootsById(metadataId: string): Promise<MetadataRootRow 
 
 export async function getSimilar<F extends string>(
 	metadataId: string,
-	query?: PaginationQuery & FieldsQuery<F>,
+	query?: PaginationQuery & FieldsQuery<F> & MetadataImageTypesQuery,
 	viewerProfileId?: string,
 ): Promise<PaginatedResponse<SelectFields<MetadataWithRelation, F>>> {
 	return await runSafely(metadataLog, "getSimilar", async () => {
+		const imageTypes = parseImageTypes(query?.imageTypes);
 		// A title above the profile ceiling is indistinguishable from a missing
 		// one here as in getById, and the page below counts only allowed titles.
 		if (!(await allowedMetadataIdsForProfile(viewerProfileId, [metadataId])).has(metadataId))
@@ -240,6 +241,6 @@ export async function getSimilar<F extends string>(
 
 		const contentRatingPolicy = await contentRatingPolicyForProfile(viewerProfileId);
 
-		return await metadataRepository.findSimilarPage(metadataId, query, source, contentRatingPolicy);
+		return await metadataRepository.findSimilarPage(metadataId, { ...query, imageTypes }, source, contentRatingPolicy);
 	});
 }

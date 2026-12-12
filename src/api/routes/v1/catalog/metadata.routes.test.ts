@@ -113,6 +113,24 @@ function similarRequest(query = ""): Request {
 	});
 }
 
+/** A poster and a backdrop on the similar title. */
+async function seedSimilarShowImages(): Promise<void> {
+	const kinds = ["poster", "backdrop"] as const;
+	await client()
+		.insert(schema.images)
+		.values(
+			kinds.map((kind) => ({
+				id: `img-show-2-${kind}`,
+				stableKey: `img-show-2-${kind}`,
+				localPath: `/img/${kind}.jpg`,
+				contentType: "image/jpeg",
+			})),
+		);
+	await client()
+		.insert(schema.metadataImages)
+		.values(kinds.map((kind) => ({ metadataId: "show-2", imageId: `img-show-2-${kind}`, imageType: kind })));
+}
+
 test("the metadata list adds the profile's watch state to the requested rows with include=state", async () => {
 	stubSignedInSession("user-1");
 	await insertWatchlist(client(), { profileId: "profile-1", metadataId: "show-1" });
@@ -173,6 +191,33 @@ test("the similar list leaves state out unless it is asked for", async () => {
 	expect(body.data.map((row) => row.id)).toEqual(["show-2"]);
 	expect(body.data[0]?.title).toBe("Other Show");
 	expect(body.data[0]).not.toHaveProperty("state");
+});
+
+test("the similar list keeps only the requested image kinds", async () => {
+	stubSignedInSession("user-1");
+	await seedSimilarShow();
+	await seedSimilarShowImages();
+
+	const allResponse = await app.handle(similarRequest());
+	const posterResponse = await app.handle(similarRequest("?imageTypes=poster"));
+
+	expect({ allStatus: allResponse.status, posterStatus: posterResponse.status }).toEqual({ allStatus: 200, posterStatus: 200 });
+	const allBody = (await allResponse.json()) as { data: Array<{ images?: Array<{ imageType: string }> }> };
+	const posterBody = (await posterResponse.json()) as { data: Array<{ images?: Array<{ imageType: string }> }> };
+	expect({
+		allKinds: allBody.data[0]?.images?.map((image) => image.imageType).toSorted(),
+		posterKinds: posterBody.data[0]?.images?.map((image) => image.imageType),
+	}).toEqual({ allKinds: ["backdrop", "poster"], posterKinds: ["poster"] });
+});
+
+test("the similar list refuses an unknown image kind", async () => {
+	stubSignedInSession("user-1");
+	await seedSimilarShow();
+
+	const response = await app.handle(similarRequest("?imageTypes=banner"));
+
+	expect(response.status).toBe(400);
+	expect(await response.json()).toMatchObject({ code: "validation.invalid_image_type" });
 });
 
 function titleRequest(query: string): Request {

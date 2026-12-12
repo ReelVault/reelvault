@@ -352,10 +352,13 @@ export async function findExistingIds(metadataIds: readonly string[]): Promise<S
 export async function findManyByIdsWithRelations(
 	metadataIds: readonly string[],
 	tx?: DatabaseTransaction,
+	options?: { imageTypes?: readonly MetadataImageKind[] | undefined },
 ): Promise<MetadataWithRelation[]> {
 	if (metadataIds.length === 0) return [];
 
-	return await mapChunked([...metadataIds], (idChunk) => findMany({ where: inArray(schema.metadata.id, idChunk), tx }));
+	const fields: FieldsConfig | undefined = options?.imageTypes ? { fields: [], relations: {}, imageTypes: options.imageTypes } : undefined;
+
+	return await mapChunked([...metadataIds], (idChunk) => findMany({ where: inArray(schema.metadata.id, idChunk), tx, fields }));
 }
 
 /** First provider link (external id + provider name) for a metadata row. */
@@ -416,11 +419,12 @@ export async function getLockedFields(metadataId: string, tx?: DatabaseTransacti
 
 export async function findSimilarPage<F extends string>(
 	metadataId: string,
-	query?: PaginationQuery & FieldsQuery<F>,
+	query?: PaginationQuery & FieldsQuery<F> & { imageTypes?: readonly MetadataImageKind[] | undefined },
 	source?: MoreLikeThisSource,
 	contentRatingPolicy?: ContentRatingPolicyFilter,
 ): Promise<PaginatedResponse<SelectFields<MetadataWithRelation, F>>> {
-	const { pagination, fields } = parseStandardQuery(query);
+	const { pagination, fields: parsedFields } = parseStandardQuery(query);
+	const fields: FieldsConfig<F> = query?.imageTypes ? { ...parsedFields, imageTypes: query.imageTypes } : parsedFields;
 	const { total, data } = await getMoreLikeThis({
 		metadataId,
 		source,

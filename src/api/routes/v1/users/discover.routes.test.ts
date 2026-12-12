@@ -165,6 +165,17 @@ async function storeDiscoverCard(): Promise<string> {
 	discoverService.setRefreshEnqueuer(noopEnqueue);
 	discoverService.clearCache();
 	await seedMovie("movie-state", "State Movie", "2026-01-01", "lib-1");
+	const kinds = ["poster", "backdrop"] as const;
+	await db
+		.client()
+		.insert(schema.images)
+		.values(
+			kinds.map((kind) => ({ id: `img-${kind}`, stableKey: `img-${kind}`, localPath: `/img/${kind}.jpg`, contentType: "image/jpeg" })),
+		);
+	await db
+		.client()
+		.insert(schema.metadataImages)
+		.values(kinds.map((kind) => ({ metadataId: "movie-state", imageId: `img-${kind}`, imageType: kind })));
 	await db.client().update(schema.metadata).set({ latestMediaCreatedAt: new Date() }).where(eq(schema.metadata.id, "movie-state"));
 	const [card] = (await metadataRepository.findRecentlyAddedByTypes(["movie"], 1)).get("movie") ?? [];
 	if (card === undefined) throw new Error("Expected the seeded movie");
@@ -195,15 +206,29 @@ function restoreDiscoverSnapshot(directory: string): void {
 interface DiscoverRow {
 	id: string;
 	title: string;
+	images?: Array<{ imageType: string }>;
 	state?: { inWatchlist: boolean; status: string; progressPercent: number | null };
 }
 
-async function getDiscoverList(path: string): Promise<{ status: number; body: { data: DiscoverRow[]; reasons?: unknown } }> {
+interface PopularBody {
+	items: Array<{ metadata: DiscoverRow }>;
+	code?: string;
+}
+
+async function getPopular(path: string): Promise<{ status: number; body: PopularBody }> {
 	const response = await app.handle(
 		new Request(`http://localhost/v1/discover/${path}`, { headers: { authorization: "Bearer test", "x-profile-id": "profile-1" } }),
 	);
 
-	return { status: response.status, body: (await response.json()) as { data: DiscoverRow[]; reasons?: unknown } };
+	return { status: response.status, body: (await response.json()) as PopularBody };
+}
+
+async function getDiscoverList(path: string): Promise<{ status: number; body: { data: DiscoverRow[]; reasons?: unknown; code?: string } }> {
+	const response = await app.handle(
+		new Request(`http://localhost/v1/discover/${path}`, { headers: { authorization: "Bearer test", "x-profile-id": "profile-1" } }),
+	);
+
+	return { status: response.status, body: (await response.json()) as { data: DiscoverRow[]; reasons?: unknown; code?: string } };
 }
 
 beforeEach(async () => {
@@ -653,6 +678,98 @@ test("recommendations carry reasons alongside watch state when both are requeste
 		expect(status).toBe(200);
 		expect(body.data[0]?.state).toEqual({ inWatchlist: true, status: "unwatched", progressPercent: null });
 		expect(body.reasons).toEqual([{ metadataId: "movie-state", kind: "popular" }]);
+	} finally {
+		restoreDiscoverSnapshot(directory);
+	}
+});
+
+test("keeps only the requested image kinds on every discover list", async () => {
+	signIn();
+	const directory = await storeDiscoverCard();
+
+	try {
+		const paths = ["recommendations", "trending", "recently-added?type=movie"];
+		const kindsByPath: Record<string, string[] | undefined> = {};
+		const posterKindsByPath: Record<string, string[] | undefined> = {};
+		for (const path of paths) {
+			const all = await getDiscoverList(path);
+			const posterOnly = await getDiscoverList(`${path}${path.includes("?") ? "&" : "?"}imageTypes=poster`);
+
+			expect({ allStatus: all.status, posterStatus: posterOnly.status }).toEqual({ allStatus: 200, posterStatus: 200 });
+			kindsByPath[path] = all.body.data[0]?.images?.map((image) => image.imageType).toSorted();
+			posterKindsByPath[path] = posterOnly.body.data[0]?.images?.map((image) => image.imageType);
+		}
+
+		expect(kindsByPath).toEqual({
+			recommendations: ["backdrop", "poster"],
+			trending: ["backdrop", "poster"],
+			"recently-added?type=movie": ["backdrop", "poster"],
+		});
+		expect(posterKindsByPath).toEqual({ recommendations: ["poster"], trending: ["poster"], "recently-added?type=movie": ["poster"] });
+	} finally {
+		restoreDiscoverSnapshot(directory);
+	}
+});
+
+test("keeps only the requested image kinds on the popular list", async () => {
+	signIn();
+	const fileId = await seedMovie("movie-popular", "Popular Movie", "2026-01-01", "lib-1");
+	const kinds = ["poster", "backdrop"] as const;
+	await db
+		.client()
+		.insert(schema.images)
+		.values(
+			kinds.map((kind) => ({
+				id: `img-popular-${kind}`,
+				stableKey: `img-popular-${kind}`,
+				localPath: `/img/popular-${kind}.jpg`,
+				contentType: "image/jpeg",
+			})),
+		);
+	await db
+		.client()
+		.insert(schema.metadataImages)
+		.values(kinds.map((kind) => ({ metadataId: "movie-popular", imageId: `img-popular-${kind}`, imageType: kind })));
+	await db.client().insert(schema.playbackEvents).values({
+		id: "event-popular",
+		profileId: "profile-1",
+		mediaFileId: fileId,
+		metadataId: "movie-popular",
+		sessionId: "session-popular",
+		eventKind: "complete",
+		createdAt: new Date(),
+	});
+
+	const all = await getPopular("popular");
+	const posterOnly = await getPopular("popular?imageTypes=poster");
+
+	expect({
+		allStatus: all.status,
+		allKinds: all.body.items[0]?.metadata.images?.map((image) => image.imageType).toSorted(),
+		posterStatus: posterOnly.status,
+		posterKinds: posterOnly.body.items[0]?.metadata.images?.map((image) => image.imageType),
+	}).toEqual({ allStatus: 200, allKinds: ["backdrop", "poster"], posterStatus: 200, posterKinds: ["poster"] });
+});
+
+test("refuses an unknown image kind on the discover and popular lists", async () => {
+	signIn();
+	const directory = await storeDiscoverCard();
+
+	try {
+		const list = await getDiscoverList("recommendations?imageTypes=banner");
+		const popular = await getPopular("popular?imageTypes=banner");
+
+		expect({
+			listStatus: list.status,
+			listCode: list.body.code,
+			popularStatus: popular.status,
+			popularCode: popular.body.code,
+		}).toEqual({
+			listStatus: 400,
+			listCode: "validation.invalid_image_type",
+			popularStatus: 400,
+			popularCode: "validation.invalid_image_type",
+		});
 	} finally {
 		restoreDiscoverSnapshot(directory);
 	}
