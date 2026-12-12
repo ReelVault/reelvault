@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { isIP } from "node:net";
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
 import {
 	CLIENT_IP_HEADER,
@@ -7,9 +8,153 @@ import {
 	isLoopbackClientAddress,
 	isSameNetwork,
 	normalizeIp,
+	type ResolveClientIpInput,
 	resolveClientIp,
 	toRateLimitKey,
 } from "./client-ip.utils";
+
+// The previous split/trim/regex implementation, kept here as the parity oracle.
+const IPV4_MAPPED_REFERENCE_PATTERN = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/;
+
+function normalizeIpReference(value: string | null | undefined): string | null {
+	if (!value) return null;
+
+	let ip = value.trim();
+	if (ip.startsWith("[") && ip.endsWith("]")) ip = ip.slice(1, -1);
+
+	const mapped = IPV4_MAPPED_REFERENCE_PATTERN.exec(ip.toLowerCase())?.[1];
+	if (mapped !== undefined && isIP(mapped) === 4) ip = mapped;
+
+	return isIP(ip) ? ip : null;
+}
+
+function resolveClientIpReference({ remoteAddress, forwardedFor, trustedProxyCount }: ResolveClientIpInput): string | null {
+	const peer = normalizeIpReference(remoteAddress);
+	if (trustedProxyCount <= 0 || !forwardedFor) return peer;
+
+	const hops: string[] = [];
+	for (const hop of forwardedFor.split(",")) {
+		const trimmed = hop.trim();
+		if (trimmed.length > 0) hops.push(trimmed);
+	}
+	const clientIndex = hops.length - trustedProxyCount;
+	if (clientIndex < 0) return peer;
+
+	return normalizeIpReference(hops[clientIndex]) ?? peer;
+}
+
+function toRateLimitKeyReference(ip: string): string {
+	if (isIP(ip) !== 6) return ip;
+
+	const [head = "", tail] = ip.split("::");
+	const headGroups = head === "" ? [] : head.split(":");
+	const tailGroups = tail === undefined || tail === "" ? [] : tail.split(":");
+	const zeroCount = tail === undefined ? 0 : Math.max(0, 8 - headGroups.length - tailGroups.length);
+
+	let key = "";
+	for (let position = 0; position < 4; position++) {
+		let group = "0";
+		if (position < headGroups.length) group = headGroups[position] ?? "0";
+		else if (position >= headGroups.length + zeroCount) group = tailGroups[position - headGroups.length - zeroCount] ?? "0";
+		key += `${position === 0 ? "" : ":"}${Number.parseInt(group, 16).toString(16)}`;
+	}
+
+	return `${key}::/64`;
+}
+
+const NORMALIZE_CORPUS: Array<string | null | undefined> = [
+	"203.0.113.9",
+	" 203.0.113.9 ",
+	"\t198.51.100.7\n",
+	"\u00a0203.0.113.9\u00a0",
+	"0.0.0.0",
+	"255.255.255.255",
+	"01.2.3.4",
+	"00.0.0.0",
+	"256.1.1.1",
+	"1.1.1.256",
+	"1.2.3.04",
+	"999.1.1.1",
+	"1.2.3",
+	"1.2.3.4.5",
+	"1..2.3",
+	"1.2.3.4.",
+	"::ffff:203.0.113.9",
+	"::FFFF:203.0.113.9",
+	"::ffff:01.2.3.4",
+	"::ffff:999.1.1.1",
+	"::ffff:1.2.3.4x",
+	"::ffff:0:1.2.3.4",
+	"[2001:db8::1]",
+	"[2001:db8::1]:8080",
+	"[1.2.3.4]",
+	"[1.2.3.4]:80",
+	"203.0.113.9:8080",
+	"2001:db8::1",
+	"2001:DB8::1",
+	"2001:0db8:0001:0002:ffff:ffff:ffff:ffff",
+	"1:2:3:4:5:6:7:8",
+	"::1",
+	"::",
+	"fe80::1%eth0",
+	"1::2::3",
+	"12345::",
+	"gggg::",
+	"",
+	"   ",
+	"not-an-ip",
+	null,
+	undefined,
+];
+
+const RATE_LIMIT_KEY_CORPUS = [
+	"203.0.113.9",
+	"0.0.0.0",
+	"2001:db8:1:2:aaaa:bbbb:cccc:dddd",
+	"2001:db8:1:2::1",
+	"2001:0db8:0001:0002:ffff:ffff:ffff:ffff",
+	"2001:DB8::1",
+	"2001:db8::1",
+	"::1",
+	"::",
+	"1::",
+	"1:2:3:4:5:6:7::",
+	"::1:2:3:4:5:6:7",
+	"1:2:3:4:5:6:7:8",
+	"1:2:3:4:5:6:7:8::",
+	"::ffff:1.2.3.4",
+	"1:2:3:4:5:6:1.2.3.4",
+	"fe80::1%eth0",
+	"not-an-ip",
+	"1.2.3.4:80",
+	"[2001:db8::1]",
+	"",
+];
+
+const FORWARDED_CORPUS: ResolveClientIpInput[] = [
+	{ remoteAddress: "::ffff:203.0.113.9", forwardedFor: "1.2.3.4", trustedProxyCount: 0 },
+	{ remoteAddress: null, forwardedFor: "1.2.3.4", trustedProxyCount: 0 },
+	{ remoteAddress: "10.0.0.1", forwardedFor: "203.0.113.9", trustedProxyCount: 1 },
+	{ remoteAddress: "10.0.0.1", forwardedFor: "1.2.3.4, 203.0.113.9", trustedProxyCount: 1 },
+	{ remoteAddress: "10.0.0.1", forwardedFor: "1.2.3.4, 203.0.113.9, 198.51.100.1", trustedProxyCount: 2 },
+	{ remoteAddress: "10.0.0.1", forwardedFor: "1.2.3.4, 203.0.113.9, 198.51.100.1", trustedProxyCount: 3 },
+	{ remoteAddress: "10.0.0.1", forwardedFor: "203.0.113.9", trustedProxyCount: 2 },
+	{ remoteAddress: "10.0.0.1", forwardedFor: "1.2.3.4, not-an-ip", trustedProxyCount: 1 },
+	{ remoteAddress: "10.0.0.1", forwardedFor: "1.2.3.4, [2001:db8::1]", trustedProxyCount: 1 },
+	{ remoteAddress: "10.0.0.1", forwardedFor: "1.2.3.4, [2001:db8::1]:8080", trustedProxyCount: 1 },
+	{ remoteAddress: "10.0.0.1", forwardedFor: "203.0.113.9:8080", trustedProxyCount: 1 },
+	{ remoteAddress: "10.0.0.1", forwardedFor: "1.2.3.4, 2001:db8::1", trustedProxyCount: 1 },
+	{ remoteAddress: "10.0.0.1", forwardedFor: "1.2.3.4, ::ffff:203.0.113.9", trustedProxyCount: 1 },
+	{ remoteAddress: "10.0.0.1", forwardedFor: " , 1.2.3.4,, 203.0.113.9 ,", trustedProxyCount: 1 },
+	{ remoteAddress: "10.0.0.1", forwardedFor: "1.2.3.4,,203.0.113.9", trustedProxyCount: 2 },
+	{ remoteAddress: "10.0.0.1", forwardedFor: "\t203.0.113.9\t,\t198.51.100.1 ", trustedProxyCount: 1 },
+	{ remoteAddress: "10.0.0.1", forwardedFor: "", trustedProxyCount: 1 },
+	{ remoteAddress: "10.0.0.1", forwardedFor: "   ", trustedProxyCount: 1 },
+	{ remoteAddress: "10.0.0.1", forwardedFor: ",,", trustedProxyCount: 1 },
+	{ remoteAddress: "10.0.0.1", forwardedFor: null, trustedProxyCount: 1 },
+	{ remoteAddress: null, forwardedFor: "203.0.113.9", trustedProxyCount: 1 },
+	{ remoteAddress: "[2001:db8::5]", forwardedFor: "203.0.113.9", trustedProxyCount: 0 },
+];
 
 describe("stamped client ip", () => {
 	test("reads the ip the middleware stamped on the request", () => {
@@ -148,6 +293,14 @@ describe("same network", () => {
 		["not-an-ip", "not-an-ip", false],
 	])("compares %s and %s as same network: %p", (first, second, expected) => {
 		expect(isSameNetwork(first, second)).toBe(expected);
+	});
+});
+
+describe("client ip parity with the previous implementation", () => {
+	test("matches the previous implementation across the corpus", () => {
+		for (const value of NORMALIZE_CORPUS) expect(normalizeIp(value)).toBe(normalizeIpReference(value));
+		for (const value of RATE_LIMIT_KEY_CORPUS) expect(toRateLimitKey(value)).toBe(toRateLimitKeyReference(value));
+		for (const input of FORWARDED_CORPUS) expect(resolveClientIp(input)).toBe(resolveClientIpReference(input));
 	});
 });
 
