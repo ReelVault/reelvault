@@ -220,7 +220,12 @@ async function signedRequest(target: S3BackupTarget, options: SignedRequestOptio
 		// Unsigned on purpose: the signed header set stays host;x-amz-content-sha256;x-amz-date, and the length only has to reach the wire.
 		if (options.contentLength !== undefined) headers["content-length"] = String(options.contentLength);
 		const init: RequestInit = { method: signed.method, headers, signal: options.signal };
-		if (options.method !== "GET" && options.method !== "HEAD") init.body = options.body ?? body;
+		if (options.method !== "GET" && options.method !== "HEAD") {
+			// Stream a Blob body instead of passing the blob itself: Bun fetch can only sendfile a blob over plain HTTP and buffers
+			// the whole body over TLS (oven-sh/bun#46495), so an HTTPS backup spike would hold the entire backup in RAM. The explicit
+			// content-length above is sent verbatim with a stream body; without it Bun falls back to chunked transfer encoding.
+			init.body = streamingBody?.stream() ?? options.body ?? body;
+		}
 		response = await fetch(signed.url, init);
 	} catch (error) {
 		throw targetError(options.failureCode, `S3 ${options.method} failed`, target.id, error);
@@ -313,16 +318,19 @@ export async function uploadS3(target: S3BackupTarget, replication: BackupReplic
 	const databaseKey = joinRemoteDir(target.prefix, replication.fileName);
 	const manifestKey = joinRemoteDir(target.prefix, backupManifestName(replication.fileName));
 	const manifestPath = backupManifestPath(replication.filePath);
-	// The streamed hashes are the SigV4 payload hashes, so the signature covers exactly the bytes the PUT streams.
-	const [databaseHash, manifestHash] = await Promise.all([hashBackupFile(replication.filePath), hashBackupFile(manifestPath)]);
+	// The database payload hash is the manifest's sha256, already verified against these bytes before replication:
+	// re-hashing the whole backup here would only repeat that pass. A file changed since then fails the S3
+	// signature check (and the post-PUT comparison below in any case). The small sidecar is still hashed, as its
+	// bytes are streamed and verified the same way.
+	// awaits: sequential — the sidecar is hashed before any PUT so an unreadable sidecar leaves no orphan object, and each PUT completes before the next
+	const manifestHash = await hashBackupFile(manifestPath);
 
-	// awaits: sequential — each object is accepted only after the previous PUT completed
 	await signedRequest(target, {
 		method: "PUT",
 		url: objectUrl(target, databaseKey),
 		body: Bun.file(replication.filePath),
-		payloadHash: databaseHash.sha256,
-		contentLength: databaseHash.sizeBytes,
+		payloadHash: replication.manifest.sha256,
+		contentLength: replication.manifest.sizeBytes,
 		signal,
 		failureCode: "backup.target_write_failed",
 	});

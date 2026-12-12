@@ -1,12 +1,30 @@
 import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createTestBackup, type TestBackup } from "../../../../../tests/helpers/backup-targets.fixture";
+import { stubMethod } from "../../../../../tests/helpers/method-stub.helper";
+import { mockModuleWithRealExports, restoreModuleMocks } from "../../../../../tests/helpers/module-mock.helper";
 import type { BackupReplication, S3BackupTarget } from "./backup-targets.types";
 import { applyS3Retention, signS3Request, testS3, uploadS3 } from "./s3-target.adapter";
+
+const requireModule = createRequire(import.meta.url);
+const realHashBackupFile = (
+	requireModule("@/services/admin/database/backup-file-hash.utils") as typeof import("@/services/admin/database/backup-file-hash.utils")
+).hashBackupFile;
+const hashedPaths: string[] = [];
+// The source hash is the expensive pass the manifest payload hash exists to avoid. Count it unchanged.
+mockModuleWithRealExports("@/services/admin/database/backup-file-hash.utils", {
+	hashBackupFile: (path: string) => {
+		hashedPaths.push(path);
+
+		return realHashBackupFile(path);
+	},
+});
+afterAll(() => restoreModuleMocks());
 
 interface Call {
 	method: string;
@@ -137,6 +155,35 @@ test("signs and verifies PUT, HEAD and GET against a local S3-compatible server"
 	expect((await readFile(backup.replication.filePath)).equals(Buffer.from(stored ?? new Uint8Array()))).toBe(true);
 });
 
+test("uploads the database with the manifest payload hash and no extra source hash", async () => {
+	const backup = await createTestBackup();
+	active.push(backup);
+	const hashesBefore = hashedPaths.filter((hashed) => hashed === backup.replication.filePath).length;
+
+	await uploadS3(target(), backup.replication, new AbortController().signal);
+
+	const hashesDuring = hashedPaths.filter((hashed) => hashed === backup.replication.filePath).length - hashesBefore;
+	expect(hashesDuring).toBe(0);
+	const databasePut = calls.find((call) => call.method === "PUT");
+	expect(databasePut?.headers.get("x-amz-content-sha256")).toBe(backup.replication.manifest.sha256);
+	expect(databasePut?.headers.get("content-length")).toBe(String(backup.replication.manifest.sizeBytes));
+	const stored = objects.get(`backups/${backup.replication.fileName}`) ?? new Uint8Array();
+	expect((await readFile(backup.replication.filePath)).equals(Buffer.from(stored))).toBe(true);
+});
+
+test("rejects a manifest sha256 that does not describe the source bytes", async () => {
+	const backup = await createTestBackup();
+	active.push(backup);
+	const tampered: BackupReplication = {
+		...backup.replication,
+		manifest: { ...backup.replication.manifest, sha256: "0".repeat(64) },
+	};
+
+	expect(await codeOf(async () => await uploadS3(target(), tampered, new AbortController().signal))).toBe(
+		"backup.target_verification_failed",
+	);
+});
+
 test("fails the target when a downloaded object does not match its manifest", async () => {
 	const backup = await createTestBackup();
 	active.push(backup);
@@ -147,18 +194,16 @@ test("fails the target when a downloaded object does not match its manifest", as
 	);
 });
 
-test("streams a multi-megabyte backup without buffering it whole", async () => {
-	const sizeBytes = 2 * 1024 * 1024 + 4099;
-	const bytes = new Uint8Array(sizeBytes);
-	for (let index = 0; index < sizeBytes; index++) bytes[index] = index % 251;
+/** Writes `storedBytes` as the backup file while its manifest describes the full `bytes`. */
+async function writeBackupWithManifest(bytes: Uint8Array, storedBytes: Uint8Array): Promise<BackupReplication> {
 	const sha256 = createHash("sha256").update(bytes).digest("hex");
-	const dir = await mkdtemp(join(tmpdir(), "rv-offsite-large-test-"));
+	const dir = await mkdtemp(join(tmpdir(), "rv-offsite-streamed-test-"));
 	const fileName = "reelvault_backup_2026-11-29_01-00-00-000.sqlite";
 	const filePath = join(dir, fileName);
 	const manifest = {
 		formatVersion: 1,
 		sha256,
-		sizeBytes,
+		sizeBytes: bytes.byteLength,
 		createdAt: "2026-11-29T01:00:00.000Z",
 		serverVersion: "test-version",
 		migrationTags: [],
@@ -166,7 +211,20 @@ test("streams a multi-megabyte backup without buffering it whole", async () => {
 	};
 	const replication: BackupReplication = { fileName, filePath, manifest };
 	active.push({ dir, replication, cleanup: async () => await rm(dir, { recursive: true, force: true }) });
-	await Promise.all([writeFile(filePath, bytes), writeFile(`${filePath}.manifest.json`, `${JSON.stringify(manifest, null, "\t")}\n`)]);
+	await Promise.all([
+		writeFile(filePath, storedBytes),
+		writeFile(`${filePath}.manifest.json`, `${JSON.stringify(manifest, null, "\t")}\n`),
+	]);
+
+	return replication;
+}
+
+test("streams a multi-megabyte backup without buffering it whole", async () => {
+	const sizeBytes = 2 * 1024 * 1024 + 4099;
+	const bytes = new Uint8Array(sizeBytes);
+	for (let index = 0; index < sizeBytes; index++) bytes[index] = index % 251;
+	const replication = await writeBackupWithManifest(bytes, bytes);
+	const { fileName, filePath } = replication;
 
 	const blobArrayBuffer = spyOn(Blob.prototype, "arrayBuffer");
 	const responseArrayBuffer = spyOn(Response.prototype, "arrayBuffer");
@@ -188,7 +246,41 @@ test("streams a multi-megabyte backup without buffering it whole", async () => {
 	expect(Buffer.from(stored).equals(await readFile(filePath))).toBe(true);
 	const databasePut = calls.find((call) => call.method === "PUT");
 	expect(databasePut?.headers.get("content-length")).toBe(String(sizeBytes));
-	expect(databasePut?.headers.get("x-amz-content-sha256")).toBe(sha256);
+	expect(databasePut?.headers.get("x-amz-content-sha256")).toBe(replication.manifest.sha256);
+});
+
+test("streams the backup PUT body with its declared content-length instead of buffering the file", async () => {
+	const backup = await createTestBackup();
+	active.push(backup);
+	const realFetch = globalThis.fetch;
+	const putBodies: unknown[] = [];
+	const fetchStub = stubMethod(globalThis, "fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+		if (init?.method === "PUT") putBodies.push(init.body);
+
+		return realFetch(input, init);
+	});
+	try {
+		await uploadS3(target(), backup.replication, new AbortController().signal);
+	} finally {
+		fetchStub.restore();
+	}
+
+	expect(putBodies).toHaveLength(2);
+	expect(putBodies.every((body) => body instanceof ReadableStream)).toBe(true);
+	const databasePut = calls.find((call) => call.method === "PUT");
+	expect(databasePut?.headers.get("content-length")).toBe(String(backup.replication.manifest.sizeBytes));
+	expect(databasePut?.headers.get("transfer-encoding")).toBeNull();
+	const stored = objects.get(`backups/${backup.replication.fileName}`) ?? new Uint8Array();
+	expect((await readFile(backup.replication.filePath)).equals(Buffer.from(stored))).toBe(true);
+});
+
+test("refuses to upload a backup file truncated below its manifest size", async () => {
+	const sizeBytes = 1024 * 1024;
+	const bytes = new Uint8Array(sizeBytes);
+	for (let index = 0; index < sizeBytes; index++) bytes[index] = index % 251;
+	const replication = await writeBackupWithManifest(bytes, bytes.subarray(0, sizeBytes / 2));
+
+	expect(await codeOf(async () => await uploadS3(target(), replication, new AbortController().signal))).toBe("backup.target_write_failed");
 });
 
 test("tests connectivity with a signed list request", async () => {
