@@ -396,7 +396,9 @@ function runFfmpeg(
 		const builder = ffMpegService
 			.create()
 			.input(filePath)
-			.outputArgs(buildDownloadOutputArgs(quality, durationSeconds))
+			// Registered in `abortHandles` since the run claimed its slot, so the
+			// map size is the in-flight download count this spawn shares with.
+			.outputArgs(buildDownloadOutputArgs(quality, durationSeconds, context.abortHandles.size))
 			.onProgress((progress) => {
 				if (durationSeconds <= 0) return;
 

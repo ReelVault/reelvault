@@ -60,6 +60,14 @@ describe("buildDownloadOutputArgs", () => {
 			"600",
 		]);
 	});
+
+	test("splits the thread budget across concurrent downloads", () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getFfmpegThreads", () => 8));
+
+		const args = buildDownloadOutputArgs("720p-mobile", 600, 2);
+
+		expect(args[args.indexOf("-threads") + 1]).toBe("4");
+	});
 });
 
 describe("resolveDownloadQuality", () => {

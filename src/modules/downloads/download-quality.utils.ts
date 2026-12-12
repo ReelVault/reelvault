@@ -1,6 +1,6 @@
-import { systemResourcesService } from "@/config/system-resources.service";
 import { DOWNLOAD_QUALITIES, type DownloadQuality } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { buildFitPadFilter } from "@/integrations/ffmpeg/args/ffmpeg.filters";
+import { resolveDownloadThreads } from "@/integrations/ffmpeg/args/ffmpeg.threads";
 import { buildStreamMapArgs } from "@/integrations/ffmpeg/output/ffmpeg.hls-muxer";
 import { parseColonSeparatedSeconds } from "@/utils/time/time.utils";
 
@@ -41,7 +41,7 @@ export function ffmpegTimeToSeconds(value: string): number {
  * must already be MP4-compatible — the job fails with a clear error otherwise),
  * the re-encode presets scale to the target size and cap the bitrate.
  */
-export function buildDownloadOutputArgs(quality: DownloadQuality, sourceDurationSeconds: number): string[] {
+export function buildDownloadOutputArgs(quality: DownloadQuality, sourceDurationSeconds: number, activeDownloads = 1): string[] {
 	const spec = resolveDownloadQuality(quality);
 	if (quality === "original") {
 		// `?` keeps video-only sources downloadable — a hard `0:a:0` aborts ffmpeg.
@@ -57,7 +57,7 @@ export function buildDownloadOutputArgs(quality: DownloadQuality, sourceDuration
 		"-c:v",
 		"libx264",
 		"-threads",
-		String(systemResourcesService.getFfmpegThreads()),
+		String(resolveDownloadThreads(activeDownloads)),
 		"-preset",
 		"veryfast",
 		"-b:v",
