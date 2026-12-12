@@ -28,7 +28,6 @@ import {
 	audioCodecFilter,
 	audioLanguageFilter,
 	booleanFilter,
-	defaultVideoStreamHeight,
 	fileNameSearchFilter,
 	formatNameFilter,
 	hdrFilter,
@@ -316,13 +315,17 @@ const videoStreamRevive = { booleanKeys: booleanKeysOf(videoStreamColumns), date
 const audioStreamRevive = { booleanKeys: booleanKeysOf(audioStreamColumns), dateKeys: dateKeysOf(audioStreamColumns) };
 const subtitleRevive = { booleanKeys: booleanKeysOf(subtitleColumns), dateKeys: dateKeysOf(subtitleColumns) };
 const libraryRevive = { booleanKeys: booleanKeysOf(libraryTableColumns), dateKeys: dateKeysOf(libraryTableColumns) };
+const videoStreamKeys = Object.keys(videoStreamColumns);
+const audioStreamKeys = Object.keys(audioStreamColumns);
+const subtitleKeys = Object.keys(subtitleColumns);
+const libraryKeys = Object.keys(libraryTableColumns);
 
 /** Reads the single-row bundle back into DTO items; `undefined` when the file's library row is gone (logged, like `assembleRelations`). */
 export function parseMediaFileRelations(
 	mediaFile: { id: string; libraryId: string },
 	row: MediaFileRelationsRow,
 ): LoadedMediaFileRelations | undefined {
-	const library = parseJsonRelationObject<MediaFileWithRelation["library"]>(row.library, Object.keys(libraryTableColumns), libraryRevive);
+	const library = parseJsonRelationObject<MediaFileWithRelation["library"]>(row.library, libraryKeys, libraryRevive);
 	if (!library) {
 		logger.warn("Media file references a missing library — omitted from results", {
 			mediaFileId: mediaFile.id,
@@ -335,15 +338,15 @@ export function parseMediaFileRelations(
 	return {
 		videoStreams: parseJsonRelationArray<typeof schema.mediaFileVideoStreams.$inferSelect>(
 			row.videoStreams,
-			Object.keys(videoStreamColumns),
+			videoStreamKeys,
 			videoStreamRevive,
 		),
 		audioStreams: parseJsonRelationArray<typeof schema.mediaFileAudioStreams.$inferSelect>(
 			row.audioStreams,
-			Object.keys(audioStreamColumns),
+			audioStreamKeys,
 			audioStreamRevive,
 		),
-		subtitles: parseJsonRelationArray<typeof schema.subtitles.$inferSelect>(row.subtitles, Object.keys(subtitleColumns), subtitleRevive),
+		subtitles: parseJsonRelationArray<typeof schema.subtitles.$inferSelect>(row.subtitles, subtitleKeys, subtitleRevive),
 		library,
 	};
 }
@@ -427,7 +430,8 @@ export const mediaFileQueryMap: QueryMap<MediaFileQueryFilters, MediaFileSorting
 		updatedAt: schema.mediaFiles.updatedAt,
 		duration: schema.mediaFiles.duration,
 		bitRate: schema.mediaFiles.bitRate,
-		resolution: defaultVideoStreamHeight,
+		// The maintained height column + its id composite serve this sort on the index.
+		resolution: schema.mediaFiles.defaultVideoHeight,
 	},
 	defaults: { sortBy: "createdAt", sortOrder: "desc" },
 };

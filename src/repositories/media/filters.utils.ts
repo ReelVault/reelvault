@@ -260,16 +260,3 @@ export function subtitleLanguageFilter(value: string): SQL {
 
 	return relationExists(table, lowerIn(table.language, matchingAliases(value, LANGUAGE_GROUPS)));
 }
-
-/**
- * Sort key for `resolution`: the height of the file's default video stream,
- * falling back to the lowest stream index. `COALESCE` keeps files without a
- * video stream at the same end of both ascending and descending pages.
- */
-export const defaultVideoStreamHeight = sql`(SELECT COALESCE((
-	SELECT ${schema.mediaFileVideoStreams.height}
-	FROM ${schema.mediaFileVideoStreams}
-	WHERE ${schema.mediaFileVideoStreams.mediaFileId} = ${schema.mediaFiles.id}
-	ORDER BY ${schema.mediaFileVideoStreams.isDefault} DESC, ${schema.mediaFileVideoStreams.index}
-	LIMIT 1
-), 0))`;

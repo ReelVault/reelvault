@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { MediaFileFilters, MediaFileSorting } from "@reelvault/sdk/common";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { refreshDefaultVideoHeight } from "@/repositories/media/media-files/default-video-height.writer";
 import { findPage } from "@/repositories/media/media-files/queries.reader";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 
@@ -88,6 +89,9 @@ async function seedFiles(): Promise<void> {
 		{ mediaFileId: "file-b", language: "deu", format: "srt", filePath: "/media/bravo-2160.deu.srt" },
 		{ mediaFileId: "file-c", language: "fra", format: "srt", filePath: "/media/charlie-720.fra.srt" },
 	]);
+	// Direct stream inserts bypass the ingest writers, so refresh the height
+	// invariant they maintain before any resolution sort reads it.
+	await refreshDefaultVideoHeight(["file-a", "file-b", "file-c"]);
 }
 
 async function matchingIds(query: MediaFileFilters & MediaFileSorting): Promise<string[]> {
@@ -266,6 +270,7 @@ describe("media file sorting", () => {
 				{ mediaFileId: "file-c", index: 1, codecName: "h264", width: 854, height: 480, isDefault: false },
 				{ mediaFileId: "file-c", index: 2, codecName: "h264", width: 1920, height: 1080, isDefault: true },
 			]);
+		await refreshDefaultVideoHeight(["file-c"]);
 
 		expect(await matchingIds({ resolution: "1080p" })).toEqual(["file-a", "file-c"]);
 		expect(await matchingIds({ sortBy: "resolution", sortOrder: "asc" })).toEqual(["file-a", "file-c", "file-b"]);
