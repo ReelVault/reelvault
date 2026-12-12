@@ -2,7 +2,6 @@ import { sql } from "drizzle-orm";
 import { check, index, integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import { namedEntityImageColumns, namedEntityImageIndexes, timestampColumns } from "@/integrations/drizzle-orm/query/database-helper.utils";
 import { images } from "@/integrations/drizzle-orm/schemas/images/images.schema";
-import { createProviderJunction } from "@/integrations/drizzle-orm/utils/junction.utils";
 
 export const people = sqliteTable(
 	"people",
@@ -18,10 +17,13 @@ export const people = sqliteTable(
 
 		popularity: real("popularity").notNull().default(0),
 
+		// The single provider this person came from, when any. Local persons have none.
+		providerName: text("provider_name"),
+		providerExternalId: text("provider_external_id"),
+
 		...timestampColumns,
 	},
 	(t) => [
-		index("people_popularity_idx").on(t.popularity),
 		// The list page sorts by name and appends the id as a tiebreaker; the
 		// composite covers both.
 		index("people_name_id_idx").on(t.name, t.id),
@@ -36,7 +38,10 @@ export const people = sqliteTable(
 			sql`(${t.knownCredits} IS NULL OR ${t.knownCredits} >= 0)
 					AND ${t.popularity} >= 0`,
 		),
+		check(
+			"people_provider_check",
+			sql`(${t.providerName} IS NULL AND ${t.providerExternalId} IS NULL)
+					OR (${t.providerName} IS NOT NULL AND ${t.providerExternalId} IS NOT NULL)`,
+		),
 	],
 );
-
-export const personProviders = createProviderJunction("person_providers", "personId", () => people.id);

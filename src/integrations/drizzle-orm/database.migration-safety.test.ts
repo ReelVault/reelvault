@@ -135,3 +135,15 @@ describe("migration schema compatibility", () => {
 		).toEqual(indexes);
 	});
 });
+
+describe("person provider columns", () => {
+	test("a fresh migrate carries the provider columns on people and has no person_providers table", () => {
+		const factory = createFactory("person-provider-columns-schema");
+		factory.migrate();
+
+		const columns = factory.sqlite.query("PRAGMA table_info(people)").all() as Array<{ name: string }>;
+		expect(columns.map((column) => column.name)).toContain("provider_name");
+		expect(columns.map((column) => column.name)).toContain("provider_external_id");
+		expect(factory.sqlite.query("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'person_providers'").get()).toBeNull();
+	});
+});

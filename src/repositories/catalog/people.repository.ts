@@ -10,7 +10,7 @@ import type {
 	SelectFields,
 	UpdatePerson,
 } from "@reelvault/sdk/common";
-import type { ProviderResultCast, ProviderResultCrew } from "@reelvault/sdk/plugin";
+import type { ProviderPersonGender, ProviderResultCast, ProviderResultCrew } from "@reelvault/sdk/plugin";
 import { asc, desc, eq, getTableColumns, inArray, or, sql } from "drizzle-orm";
 import { databaseFactory } from "@/integrations/drizzle-orm/database.factory";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
@@ -19,26 +19,21 @@ import { applyFields, includesField } from "@/integrations/drizzle-orm/query/par
 import { filterEquals } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import { parseStandardQuery, type QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import type { PrimaryIdReadParams } from "@/integrations/drizzle-orm/query/primary-id.reader";
-import { forEachChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
+import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { selectManyWithFields } from "@/integrations/drizzle-orm/query/table-access/field-projection.utils";
 import { findPageWithQueryMap } from "@/integrations/drizzle-orm/query/table-access/reads.reader";
 import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/query/table-access/table-access.factory";
 import type { ProjectedSelectParams } from "@/integrations/drizzle-orm/query/table-access/table-access.types";
 import { buildRelationProjection } from "@/integrations/drizzle-orm/utils/media-file-projection.builder";
-import { findFirstProviderLinkFor } from "@/integrations/drizzle-orm/utils/provider-link.reader";
 import { createLocalStableKey, createProviderPersonId, createProviderStableKey } from "@/integrations/drizzle-orm/utils/stable-key.utils";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { defineFindByIdForRead, type ReadByIdParams } from "@/repositories/shared/find-by-id-for-read.utils";
 import { toMap } from "@/utils/array/array.utils";
 import { isNonEmptyString } from "@/utils/types/type.utils";
 import { findOrCreateByNameKey } from "./named-entity-repository.factory";
-import { providersRepository } from "./providers.repository";
 
 const people = defineTableAccess("people", {
 	primaryKeyColumn: "id",
-});
-const personProviders = defineTableAccess("personProviders", {
-	primaryKeyColumn: "personId",
 });
 const imageColumns = getTableColumns(schema.images);
 
@@ -141,11 +136,6 @@ const overrides = {
 		return await people.selectFirst({ where: eq(people.primaryKeyColumn, personId) });
 	},
 
-	/** First provider link for a person (id + provider name), if any. */
-	async findFirstProviderLink(personId: string): Promise<{ externalId: string; name: string } | undefined> {
-		return await findFirstProviderLinkFor(schema.personProviders, schema.personProviders.personId, personId);
-	},
-
 	/**
 	 * The library holding the most titles the person is credited on (cast or crew); a tie goes to the lowest
 	 * library id. Undefined when none of the person's titles has a file.
@@ -177,20 +167,26 @@ const overrides = {
 	async processMetadataCredits({
 		metadataId,
 		providerName,
-		cast = [],
+		cast,
 		crew,
+		castLocked = false,
+		crewLocked = false,
 		tx,
 	}: {
 		metadataId: string;
 		providerName: string;
 		cast?: ProviderResultCast[] | undefined;
 		crew?: ProviderResultCrew[] | undefined;
+		/** A locked relation keeps its stored rows: no read, delete or insert for it. */
+		castLocked?: boolean | undefined;
+		crewLocked?: boolean | undefined;
 		tx?: DatabaseTransaction | undefined;
 	}) {
-		const validCast = cast.filter((credit) => isNonEmptyString(credit.id) && isNonEmptyString(credit.name));
-		const validCrew = (crew ?? []).filter((credit) => isNonEmptyString(credit.id) && isNonEmptyString(credit.name));
+		let validCast = (cast ?? []).filter((credit) => isNonEmptyString(credit.id) && isNonEmptyString(credit.name));
+		if (castLocked) validCast = [];
+		let validCrew = (crew ?? []).filter((credit) => isNonEmptyString(credit.id) && isNonEmptyString(credit.name));
+		if (crewLocked) validCrew = [];
 		const credits = [...validCast, ...validCrew];
-		if (credits.length === 0) return [];
 
 		const creditsByExternalId = new Map<string, (typeof credits)[number]>();
 		for (const credit of credits) {
@@ -199,51 +195,16 @@ const overrides = {
 			if (!current || (!current.profilePath && credit.profilePath)) creditsByExternalId.set(externalId, credit);
 		}
 
-		const externalIds = [...creditsByExternalId.keys()];
-		const providers = await providersRepository.upsertByStableKey(
-			externalIds.map((externalId) => ({
-				stableKey: createProviderStableKey({ providerName, entityType: "person", externalId }),
-				name: providerName,
-				entityType: "person",
-				externalId,
-			})),
-			tx,
-		);
-		const providerIds = toMap(
-			providers,
-			(provider) => provider.externalId,
-			(provider) => provider.id,
-		);
-
 		const peopleValues = [...creditsByExternalId].map(([externalId, credit]) => ({
 			id: createProviderPersonId(providerName, externalId),
 			stableKey: createProviderStableKey({ providerName, entityType: "person", externalId }),
 			name: credit.name.trim(),
 			popularity: credit.popularity,
 			gender: credit.gender,
+			providerName,
+			providerExternalId: externalId,
 		}));
-		if (peopleValues.length > 0) {
-			await forEachChunked(peopleValues, (values) =>
-				people.upsert({
-					values,
-					target: people.table.stableKey,
-					set: {
-						name: sql`excluded.name`,
-						popularity: sql`excluded.popularity`,
-						gender: sql`excluded.gender`,
-						updatedAt: new Date(),
-					},
-					tx,
-				}),
-			);
-		}
-
-		const providerLinks = externalIds.flatMap((externalId) => {
-			const providerId = providerIds.get(externalId);
-
-			return providerId ? [{ personId: createProviderPersonId(providerName, externalId), providerId }] : [];
-		});
-		await forEachChunked(providerLinks, (values) => personProviders.insert({ values, tx }));
+		await upsertChangedPeople(peopleValues, tx);
 
 		const uniqueCast = [
 			...toMap(validCast, (credit) => `${createProviderPersonId(providerName, credit.id.trim())}:${credit.role}`).values(),
@@ -259,7 +220,7 @@ const overrides = {
 			character: credit.character,
 			sortOrder: credit.order,
 		}));
-		await forEachChunked(castValues, (values) => metadataRepository.insertCast({ values, tx }));
+		await syncCastRows(metadataId, castValues, castLocked, tx);
 
 		const crewValues = uniqueCrew.map((credit) => ({
 			metadataId,
@@ -267,7 +228,7 @@ const overrides = {
 			job: credit.job,
 			department: credit.department,
 		}));
-		await forEachChunked(crewValues, (values) => metadataRepository.insertCrew({ values, tx }));
+		await syncCrewRows(metadataId, crewValues, crewLocked, tx);
 
 		return [...creditsByExternalId].flatMap(([externalId, credit]) => {
 			const personId = createProviderPersonId(providerName, externalId);
@@ -301,6 +262,153 @@ async function attachImage<F extends string>(
 	}
 
 	return applyFields<PersonWithRelations, F>({ ...person, image: person.imageId ? (images.get(person.imageId) ?? null) : null }, fields);
+}
+
+/**
+ * Upserts only the person rows that are new or changed. Re-upserting an
+ * unchanged row would still fire the people FTS update trigger (`name` is in
+ * the SET list) and rewrite its indexes. An omitted popularity/gender
+ * upserts as the column default (0 / NULL), so those effective values are
+ * what the guard compares.
+ */
+async function upsertChangedPeople(
+	peopleValues: Array<{
+		id: string;
+		stableKey: string;
+		name: string;
+		popularity: number | undefined;
+		gender: ProviderPersonGender | null | undefined;
+		providerName: string;
+		providerExternalId: string;
+	}>,
+	tx: DatabaseTransaction | undefined,
+): Promise<void> {
+	if (peopleValues.length === 0) return;
+
+	const client = databaseFactory.getClient({ tx });
+	const existingPeople = await mapChunked(peopleValues, (chunk) =>
+		client
+			.select({
+				stableKey: schema.people.stableKey,
+				name: schema.people.name,
+				popularity: schema.people.popularity,
+				gender: schema.people.gender,
+				providerName: schema.people.providerName,
+				providerExternalId: schema.people.providerExternalId,
+			})
+			.from(schema.people)
+			.where(
+				inArray(
+					schema.people.stableKey,
+					chunk.map((value) => value.stableKey),
+				),
+			),
+	);
+	const existingByStableKey = toMap(existingPeople, (person) => person.stableKey);
+	const changedPeople = peopleValues.filter((value) => {
+		const existing = existingByStableKey.get(value.stableKey);
+
+		return (
+			!existing ||
+			existing.name !== value.name ||
+			existing.popularity !== (value.popularity ?? 0) ||
+			existing.gender !== (value.gender ?? null) ||
+			existing.providerName !== value.providerName ||
+			existing.providerExternalId !== value.providerExternalId
+		);
+	});
+	await forEachChunked(changedPeople, (values) =>
+		people.upsert({
+			values,
+			target: people.table.stableKey,
+			set: {
+				name: sql`excluded.name`,
+				popularity: sql`excluded.popularity`,
+				gender: sql`excluded.gender`,
+				providerName: sql`excluded.provider_name`,
+				providerExternalId: sql`excluded.provider_external_id`,
+				updatedAt: new Date(),
+			},
+			tx,
+		}),
+	);
+}
+
+/** Rewrites the cast rows only when the stored set differs from the incoming one; a locked relation is left alone. */
+async function syncCastRows(
+	metadataId: string,
+	castValues: Array<{ metadataId: string; personId: string; role: string; character: string; sortOrder: number }>,
+	locked: boolean,
+	tx: DatabaseTransaction | undefined,
+): Promise<void> {
+	if (locked) return;
+
+	const client = databaseFactory.getClient({ tx });
+	const existingCast = await client
+		.select({
+			personId: schema.metadataCast.personId,
+			role: schema.metadataCast.role,
+			character: schema.metadataCast.character,
+			sortOrder: schema.metadataCast.sortOrder,
+		})
+		.from(schema.metadataCast)
+		.where(eq(schema.metadataCast.metadataId, metadataId));
+	if (isSameCastRows(existingCast, castValues)) return;
+
+	if (existingCast.length > 0) {
+		await metadataRepository.deleteCast({ where: eq(schema.metadataCast.metadataId, metadataId), tx });
+	}
+	await forEachChunked(castValues, (values) => metadataRepository.insertCast({ values, tx }));
+}
+
+/** Rewrites the crew rows only when the stored set differs from the incoming one; a locked relation is left alone. */
+async function syncCrewRows(
+	metadataId: string,
+	crewValues: Array<{ metadataId: string; personId: string; job: string; department: string }>,
+	locked: boolean,
+	tx: DatabaseTransaction | undefined,
+): Promise<void> {
+	if (locked) return;
+
+	const client = databaseFactory.getClient({ tx });
+	const existingCrew = await client
+		.select({
+			personId: schema.metadataCrew.personId,
+			job: schema.metadataCrew.job,
+			department: schema.metadataCrew.department,
+		})
+		.from(schema.metadataCrew)
+		.where(eq(schema.metadataCrew.metadataId, metadataId));
+	if (isSameCrewRows(existingCrew, crewValues)) return;
+
+	if (existingCrew.length > 0) {
+		await metadataRepository.deleteCrew({ where: eq(schema.metadataCrew.metadataId, metadataId), tx });
+	}
+	await forEachChunked(crewValues, (values) => metadataRepository.insertCrew({ values, tx }));
+}
+
+/** Set equality over cast rows; same-key duplicates were already removed by the caller dedupe. */
+function isSameCastRows(
+	existing: Array<{ personId: string; role: string; character: string | null; sortOrder: number }>,
+	incoming: Array<{ personId: string; role: string; character: string | undefined; sortOrder: number | undefined }>,
+): boolean {
+	if (existing.length !== incoming.length) return false;
+
+	const existingKeys = new Set(existing.map((row) => JSON.stringify([row.personId, row.role, row.character, row.sortOrder])));
+
+	return incoming.every((row) => existingKeys.has(JSON.stringify([row.personId, row.role, row.character ?? null, row.sortOrder ?? -1])));
+}
+
+/** Set equality over crew rows; same-key duplicates were already removed by the caller dedupe. */
+function isSameCrewRows(
+	existing: Array<{ personId: string; job: string; department: string }>,
+	incoming: Array<{ personId: string; job: string; department: string }>,
+): boolean {
+	if (existing.length !== incoming.length) return false;
+
+	const existingKeys = new Set(existing.map((row) => JSON.stringify([row.personId, row.job, row.department])));
+
+	return incoming.every((row) => existingKeys.has(JSON.stringify([row.personId, row.job, row.department])));
 }
 
 async function loadImages<F extends string>(imageIds: string[], tx?: DatabaseTransaction, fields?: FieldsConfig<F>) {
