@@ -47,6 +47,7 @@
 - **One search route** — `GET /metadata/search/global` is removed; `GET /search` with `types=movie,tv_show` returns the same titles, still hiding titles above a restricted profile's rating ceiling.
 - **Deletes answer 204** — removing a title, library, image, subtitle, media file, markers, playlist or playlist item, push device, profile, session, rating, watchlist entry, watched-history entry, playback progress, continue-watching entry or pin, or a plugin repository answers `204 No Content` instead of `{ success: true }`.
 - **Idempotent writes answer 204** — pinning a continue-watching title, adding to the watchlist, saving playback progress, logging a watched-history entry, reordering libraries or playlist items, marking a notification read, signing out other sessions and setting a user password answer `204 No Content` instead of `{ success: true }`.
+- **Admin and library deletes answer 204** — revoking an API key, a registration invite or a user session, deleting a download job or the announcement, and removing a library image or icon answer `204 No Content`.
 
 # v1.6.1
 

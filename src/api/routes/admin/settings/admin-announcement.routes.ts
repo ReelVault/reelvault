@@ -1,4 +1,4 @@
-import { AdminCreateAnnouncementSchema, AnnouncementSchema, SuccessResponseSchema } from "@reelvault/sdk/common";
+import { AdminCreateAnnouncementSchema, AnnouncementSchema } from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
@@ -54,14 +54,16 @@ export const adminAnnouncementRoutes = adminShell()
 	})
 	.delete(
 		"/announcement",
-		async ({ actor }) => {
+		async ({ actor, set }) => {
 			await announcementService.remove(actor);
 
-			return { success: true };
+			set.status = 204;
+
+			return null;
 		},
 		{
 			rateLimit: routeLimit("admin-announcement-delete", 30),
-			response: { ...ROUTE_ERRORS.ADMIN, 200: SuccessResponseSchema },
+			response: { ...ROUTE_ERRORS.ADMIN, 204: t.Null() },
 			detail: {
 				description: "Remove the announcement banner; bootstrap then reports no announcement.",
 			},

@@ -122,7 +122,7 @@ test("the invite list shows unused invites without their token and a withdrawn i
 	);
 	const refused = await authApp.handle(registerRequest(issued.token));
 
-	expect(withdrawn.status).toBe(200);
+	expect(withdrawn.status).toBe(204);
 	expect(again.status).toBe(404);
 	expect(await again.json()).toMatchObject({ code: "auth.registration_invite_not_found" });
 	expect(refused.status).toBe(403);

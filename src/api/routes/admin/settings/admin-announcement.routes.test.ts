@@ -120,8 +120,7 @@ test("DELETE removes the banner and GET then reports none", async () => {
 	await createBanner();
 
 	const deleted = await app.handle(announcementRequest("DELETE"));
-	expect(deleted.status).toBe(200);
-	expect(await deleted.json()).toEqual({ success: true });
+	expect(deleted.status).toBe(204);
 
 	const response = await app.handle(announcementRequest("GET"));
 	expect(response.status).toBe(200);

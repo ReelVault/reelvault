@@ -11,7 +11,6 @@ import {
 	OperationQueuedResponseSchema,
 	PaginatedResponseSchema,
 	ProjectedResponseSchema,
-	SuccessResponseSchema,
 	UpdateLibrarySchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
@@ -222,12 +221,17 @@ export const librariesRoutes = new Elysia({
 	)
 	.delete(
 		"/:libraryId/image",
-		async ({ params, user, request }) => await librariesService.removeImage(params.libraryId, actorContext({ user, request })),
+		async ({ params, user, request, set }) => {
+			await librariesService.removeImage(params.libraryId, actorContext({ user, request }));
+			set.status = 204;
+
+			return null;
+		},
 		{
 			rateLimit: routeLimit("library-image-remove", 10),
 			adminOnly: true,
 			params: LibraryIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				description: "Remove the library image; clients fall back to the library name's initials.",
 			},
@@ -279,12 +283,17 @@ export const librariesRoutes = new Elysia({
 	)
 	.delete(
 		"/:libraryId/icon",
-		async ({ params, user, request }) => await librariesService.removeIcon(params.libraryId, actorContext({ user, request })),
+		async ({ params, user, request, set }) => {
+			await librariesService.removeIcon(params.libraryId, actorContext({ user, request }));
+			set.status = 204;
+
+			return null;
+		},
 		{
 			rateLimit: routeLimit("library-icon-remove", 10),
 			adminOnly: true,
 			params: LibraryIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				description: "Remove the uploaded icon; the library falls back to the default icon of its type.",
 			},

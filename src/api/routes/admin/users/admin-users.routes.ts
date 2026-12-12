@@ -13,7 +13,6 @@ import {
 	SeriesProgressTransferBodySchema,
 	SeriesProgressTransferPreviewSchema,
 	SeriesProgressTransferResultSchema,
-	SuccessResponseSchema,
 	UpdateProfilePreferencesSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
@@ -101,15 +100,17 @@ export const adminUsersRoutes = adminShell()
 	})
 	.delete(
 		"/sessions/:sessionId",
-		async ({ params, actor }) => {
+		async ({ params, actor, set }) => {
 			await adminUsersService.revokeSessionById(params.sessionId, actor);
 
-			return { success: true };
+			set.status = 204;
+
+			return null;
 		},
 		{
 			params: SessionIdParams,
 			rateLimit: routeLimit("admin-user-session-revoke", 60),
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "revokeAdminSession",
 				summary: "End a session",
@@ -187,11 +188,16 @@ export const adminUsersRoutes = adminShell()
 	)
 	.delete(
 		"/users/:userId/profiles/:profileId",
-		async ({ params, actor }) => await adminUsersService.deleteProfile(params.userId, params.profileId, actor),
+		async ({ params, actor, set }) => {
+			await adminUsersService.deleteProfile(params.userId, params.profileId, actor);
+			set.status = 204;
+
+			return null;
+		},
 		{
 			rateLimit: routeLimit("admin-users-profile-delete", 10),
 			params: UserProfileIdParams,
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: { description: "Delete a user's profile as an administrator." },
 		},
 	)
@@ -248,9 +254,18 @@ export const adminUsersRoutes = adminShell()
 			detail: { description: "Set a user account's password as an administrator." },
 		},
 	)
-	.delete("/users/:userId", async ({ params, actor }) => await adminUsersService.delete(params.userId, actor), {
-		rateLimit: routeLimit("admin-users-delete", 10),
-		params: UserIdParams,
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
-		detail: { description: "Permanently delete an account and its cascaded profiles, sessions, and account data." },
-	});
+	.delete(
+		"/users/:userId",
+		async ({ params, actor, set }) => {
+			await adminUsersService.delete(params.userId, actor);
+			set.status = 204;
+
+			return null;
+		},
+		{
+			rateLimit: routeLimit("admin-users-delete", 10),
+			params: UserIdParams,
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			detail: { description: "Permanently delete an account and its cascaded profiles, sessions, and account data." },
+		},
+	);

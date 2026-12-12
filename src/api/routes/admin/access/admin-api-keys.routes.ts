@@ -3,9 +3,9 @@ import {
 	ApiKeyListSchema,
 	ApiKeySchema,
 	CreateApiKeyRequestSchema,
-	SuccessResponseSchema,
 	UpdateApiKeyRequestSchema,
 } from "@reelvault/sdk/common";
+import { t } from "elysia";
 import { requireAdmin } from "@/api/middleware/auth/auth.middleware";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
@@ -67,15 +67,17 @@ export const adminApiKeysRoutes = adminShell()
 	})
 	.delete(
 		"/api-keys/:id",
-		async ({ params, actor }) => {
+		async ({ params, actor, set }) => {
 			await apiKeysService.revoke(params.id, actor);
 
-			return { success: true };
+			set.status = 204;
+
+			return null;
 		},
 		{
 			rateLimit: routeLimit("admin-api-keys-revoke", 30),
 			params: IdParams,
-			response: { ...ROUTE_ERRORS.ADMIN, 200: SuccessResponseSchema },
+			response: { ...ROUTE_ERRORS.ADMIN, 204: t.Null() },
 			detail: {
 				description: "Revoke an API key immediately.",
 			},

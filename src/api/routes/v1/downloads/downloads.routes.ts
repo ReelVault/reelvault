@@ -235,9 +235,18 @@ export const downloadsRoutes = new Elysia({ prefix: "/me/downloads", tags: ["Dow
 			detail: { description: "Queue a new download of the same file and quality after a failed or cancelled one." },
 		},
 	)
-	.delete("/:jobId", async ({ params, profile }) => await downloadsService.deleteForProfile(params.jobId, requireProfileId(profile)), {
-		rateLimit: routeLimit("downloads-delete", 30),
-		params: JobIdParams,
-		response: { ...ROUTE_ERRORS.NOT_FOUND, 200: SuccessResponseSchema },
-		detail: { description: "Delete a download (and its file) owned by the calling profile." },
-	});
+	.delete(
+		"/:jobId",
+		async ({ params, profile, set }) => {
+			await downloadsService.deleteForProfile(params.jobId, requireProfileId(profile));
+			set.status = 204;
+
+			return null;
+		},
+		{
+			rateLimit: routeLimit("downloads-delete", 30),
+			params: JobIdParams,
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 204: t.Null() },
+			detail: { description: "Delete a download (and its file) owned by the calling profile." },
+		},
+	);

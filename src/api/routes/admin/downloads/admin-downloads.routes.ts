@@ -4,7 +4,6 @@ import {
 	AdminDownloadsResponseSchema,
 	AutoDeletePreviewSchema,
 	ProjectedResponseSchema,
-	SuccessResponseSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
@@ -34,9 +33,18 @@ export const adminDownloadsRoutes = adminShell({ prefix: "/downloads" })
 		response: { ...ROUTE_ERRORS.ADMIN, 200: AutoDeletePreviewSchema },
 		detail: { description: "Count the finished downloads the daily watched-retention sweep would delete right now (admin)." },
 	})
-	.delete("/:jobId", async ({ params }) => await downloadsService.delete(params.jobId), {
-		rateLimit: routeLimit("admin-downloads-delete", 30),
-		params: JobIdParams,
-		response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
-		detail: { description: "Delete any user's download job and file (admin)." },
-	});
+	.delete(
+		"/:jobId",
+		async ({ params, set }) => {
+			await downloadsService.delete(params.jobId);
+			set.status = 204;
+
+			return null;
+		},
+		{
+			rateLimit: routeLimit("admin-downloads-delete", 30),
+			params: JobIdParams,
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
+			detail: { description: "Delete any user's download job and file (admin)." },
+		},
+	);

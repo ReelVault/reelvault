@@ -1,4 +1,5 @@
-import { RegistrationInviteSchema, RegistrationInvitesPageSchema, SuccessResponseSchema } from "@reelvault/sdk/common";
+import { RegistrationInviteSchema, RegistrationInvitesPageSchema } from "@reelvault/sdk/common";
+import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { adminShell } from "@/api/routes/admin/admin-shell.routes";
 import { ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
@@ -27,19 +28,21 @@ export const adminRegistrationInvitesRoutes = adminShell()
 	})
 	.delete(
 		"/registration-invites/:id",
-		async ({ params, actor }) => {
+		async ({ params, actor, set }) => {
 			if (!(await revokeRegistrationInvite(params.id))) {
 				throw new DomainError("not_found", "Registration invite not found", { code: "auth.registration_invite_not_found" });
 			}
 
 			recordAuditSafe({ action: "delete", resourceType: "registration-invite", resourceId: params.id, context: actor }, inviteAuditLogger);
 
-			return { success: true as const };
+			set.status = 204;
+
+			return null;
 		},
 		{
 			params: IdParams,
 			rateLimit: routeLimit("admin-registration-invites-delete", 30),
-			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
+			response: { ...ROUTE_ERRORS.ADMIN_NOT_FOUND, 204: t.Null() },
 			detail: {
 				operationId: "revokeRegistrationInvite",
 				summary: "Withdraw a registration invite",

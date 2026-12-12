@@ -153,8 +153,7 @@ test("PUT /libraries/:id/image returns the stored image id and DELETE removes it
 		}),
 	);
 
-	expect(removed.status).toBe(200);
-	expect(await removed.json()).toEqual({ success: true });
+	expect(removed.status).toBe(204);
 });
 
 function libraryIconRequest(libraryId: string, method: "GET" | "PUT" | "DELETE", body?: FormData): Promise<Response> {
@@ -217,8 +216,7 @@ test("DELETE /libraries/:id/icon clears the uploaded icon, and a later GET answe
 	const removed = await libraryIconRequest(library.id, "DELETE");
 	const afterRemoval = await libraryIconRequest(library.id, "GET");
 
-	expect(removed.status).toBe(200);
-	expect(await removed.json()).toEqual({ success: true });
+	expect(removed.status).toBe(204);
 	expect(afterRemoval.status).toBe(404);
 	expect(await afterRemoval.json()).toMatchObject({ code: "library.icon_not_found" });
 });

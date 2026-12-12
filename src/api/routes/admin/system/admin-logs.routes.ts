@@ -4,7 +4,6 @@ import {
 	AdminLogsPageSchema,
 	AdminLogsQuerySchema,
 	ProjectedResponseSchema,
-	SuccessResponseSchema,
 } from "@reelvault/sdk/common";
 import { t } from "elysia";
 import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
@@ -67,17 +66,26 @@ export const adminLogsRoutes = adminShell()
 			},
 		},
 	)
-	.delete("/log-files/:fileId", async ({ params, actor }) => await adminLogsService.deleteLogFile(params.fileId, actor), {
-		rateLimit: routeLimit("admin-logs-delete", 10),
-		params: LogFileParams,
-		response: {
-			...ROUTE_ERRORS.ADMIN_NOT_FOUND,
-			200: SuccessResponseSchema,
+	.delete(
+		"/log-files/:fileId",
+		async ({ params, actor, set }) => {
+			await adminLogsService.deleteLogFile(params.fileId, actor);
+			set.status = 204;
+
+			return null;
 		},
-		detail: {
-			description: "Delete a server or FFmpeg log file.",
+		{
+			rateLimit: routeLimit("admin-logs-delete", 10),
+			params: LogFileParams,
+			response: {
+				...ROUTE_ERRORS.ADMIN_NOT_FOUND,
+				204: t.Null(),
+			},
+			detail: {
+				description: "Delete a server or FFmpeg log file.",
+			},
 		},
-	})
+	)
 	.post(
 		"/log-files/bulk-delete",
 		async ({ body, request, actor }) => {

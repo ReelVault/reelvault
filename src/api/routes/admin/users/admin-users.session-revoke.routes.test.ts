@@ -116,7 +116,7 @@ test("ending a session by its id removes only that session and answers 404 for a
 		new Request("http://localhost/admin/sessions/no-such-session", { method: "DELETE", headers: ADMIN_HEADERS }),
 	);
 
-	expect(ended.status).toBe(200);
+	expect(ended.status).toBe(204);
 	expect(unknown.status).toBe(404);
 	expect((await selectSessions(db.client())).map((session) => session.id).filter((id) => id.startsWith("owner-"))).toEqual([
 		"owner-session-b",
