@@ -201,7 +201,7 @@ export class FFProbeBuilder {
 		const cacheKey = `${filePath}:${statSignature}:${shape}:${this.args.join(" ")}`;
 		const args = [...this.args];
 		const waiter = joinProbeWaiters(cacheKey, signal);
-		const promise = ffprobeCache.getOrSet(cacheKey, () => this.probe(filePath, args, waiter.combinedSignal));
+		const promise = ffprobeCache.getOrSet(cacheKey, () => this.probe(filePath, args, waiter.combinedSignal, shape === "packets"));
 
 		try {
 			return await raceWithAbort(promise, signal, "FFprobe aborted");
@@ -210,8 +210,8 @@ export class FFProbeBuilder {
 		}
 	}
 
-	private async probe(filePath: string, args: string[], signal?: AbortSignal): Promise<unknown> {
-		return await probeSemaphore.run(async () => {
+	private async probe(filePath: string, args: string[], signal: AbortSignal | undefined, priority: boolean): Promise<unknown> {
+		const operation = async () => {
 			const {
 				exitCode,
 				stdout: output,
@@ -248,6 +248,12 @@ export class FFProbeBuilder {
 					details: error instanceof Error ? error : new Error(message),
 				});
 			}
-		}, signal);
+		};
+
+		// Packet probes serve the playback seek path and take the priority lane;
+		// format probes are bulk ingest/analysis and keep FIFO order.
+		if (priority) return await probeSemaphore.runPriority(operation, signal);
+
+		return await probeSemaphore.run(operation, signal);
 	}
 }

@@ -88,6 +88,26 @@ describe("Sharp image optimization", () => {
 		expect(metadata.height).toBe(1080);
 	});
 
+	it("encodes a priority image to the requested format", async () => {
+		const source = await sharp({
+			create: {
+				width: 640,
+				height: 360,
+				channels: 4,
+				background: { r: 24, g: 48, b: 72, alpha: 1 },
+			},
+		})
+			.png()
+			.toBuffer();
+
+		const optimized = await optimizeImage(source, options, undefined, true);
+		const metadata = await sharp(optimized).metadata();
+
+		expect(metadata.format).toBe("webp");
+		expect(metadata.width).toBe(128);
+		expect(metadata.height).toBe(72);
+	});
+
 	it("re-encodes a store variant to jpeg without resizing", async () => {
 		const source = await sharp({
 			create: {

@@ -218,6 +218,72 @@ describe("FFProbeBuilder cancellation", () => {
 	});
 });
 
+describe("FFProbeBuilder priority lane", () => {
+	test("runs a packet probe ahead of a queued format probe", async () => {
+		activeStubs.push(stubMethod(systemResourcesService, "getFfprobeConcurrency", () => 1));
+
+		const started: string[] = [];
+		let markEntered: () => void = () => undefined;
+		const entered = new Promise<void>((resolve) => {
+			markEntered = resolve;
+		});
+		let openGate: () => void = () => undefined;
+		const gate = new Promise<void>((resolve) => {
+			openGate = resolve;
+		});
+		const builder = new FFProbeBuilder(async (options) => {
+			const filePath = options.cmd.at(-1) ?? "";
+			started.push(filePath);
+			if (filePath.endsWith("priority-seek.mkv"))
+				return { exitCode: 0, stdout: JSON.stringify({ packets: [{ pts_time: "3.000000", flags: "K__" }] }), stderr: "", timedOut: false };
+
+			if (filePath.endsWith("priority-running.mkv")) {
+				markEntered();
+				await gate;
+			}
+
+			return { exitCode: 0, stdout: JSON.stringify({ format: { duration: "5" }, streams: [] }), stderr: "", timedOut: false };
+		});
+
+		// Each call joins its probe waiters before the loader queues on the
+		// semaphore; those abort-listener registrations are the synchronization
+		// points proving both probes are queued before the gate opens.
+		const joinedSignals: Array<{ markJoined: () => void; joined: Promise<void> }> = [];
+		function joinedSignal() {
+			let markJoined: () => void = () => undefined;
+			const joined = new Promise<void>((resolve) => {
+				markJoined = resolve;
+			});
+			joinedSignals.push({ markJoined, joined });
+			const controller = new AbortController();
+			const { signal } = controller;
+			const addAbortListener = signal.addEventListener.bind(signal);
+			signal.addEventListener = (type: string, listener: EventListener, options?: boolean | AddEventListenerOptions) => {
+				if (type === "abort") markJoined();
+				addAbortListener(type, listener, options);
+			};
+
+			return signal;
+		}
+
+		const running = builder.execute("/media/priority-running.mkv");
+		const queuedBulk = builder.execute("/media/priority-queued.mkv", joinedSignal());
+		const packets = builder.executePackets("/media/priority-seek.mkv", joinedSignal());
+
+		// awaits: sequential — the gate opens only once the running probe holds the slot and both later probes are queued
+		await entered;
+		await joinedSignals[0]?.joined;
+		await joinedSignals[1]?.joined;
+
+		openGate();
+		const packetList = await packets;
+		await Promise.all([running, queuedBulk]);
+
+		expect(packetList).toEqual([{ pts_time: "3.000000", flags: "K__" }]);
+		expect(started).toEqual(["/media/priority-running.mkv", "/media/priority-seek.mkv", "/media/priority-queued.mkv"]);
+	});
+});
+
 describe("ffprobe cache budget", () => {
 	test("charges streams, chapters and packets to the cached probe", () => {
 		expect(weighFFProbeResult({ format: {}, streams: [] })).toBe(512);
@@ -237,7 +303,8 @@ describe("ffprobe cache budget", () => {
 	});
 
 	test("sizes the byte budget from installed RAM", () => {
-		expect(budgetsFromMemory(ffprobeCacheBudgets, [2, 8, 32])).toEqual([
+		expect(budgetsFromMemory(ffprobeCacheBudgets, [1, 2, 8, 32])).toEqual([
+			{ maxWeight: 8 * MIB, maxSize: 125 },
 			{ maxWeight: 16 * MIB, maxSize: 250 },
 			{ maxWeight: 64 * MIB, maxSize: 800 },
 			{ maxWeight: 96 * MIB, maxSize: 2000 },
