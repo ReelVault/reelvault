@@ -2,6 +2,7 @@
 
 ### Features
 
+- **A hydrated watchlist projects its cards** — `GET /me/watchlist?hydrate=true&fields=` keeps only the requested card fields while the watchlist row stays complete.
 - **Title lists can return only some image kinds** — `GET /metadata?imageTypes=poster` (or `poster,logo`) keeps only those kinds in `images`, so a poster grid does not receive every backdrop and logo. An unknown kind is a 400.
 - **A playlist can return its titles' cards** — `GET /me/playlists/:id/items?include=metadata` adds each item's title card, `fields` projects it and `include=metadata,state` adds the watch state, so a client no longer asks for the cards separately.
 - **A title carries the caller's state** — `GET /metadata/:id` accepts `include=state` and adds the profile's watchlist flag, watch status and progress percent.

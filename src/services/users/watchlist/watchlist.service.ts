@@ -1,6 +1,6 @@
 import type {
 	FieldsQuery,
-	HydratedWatchlistItem,
+	MetadataWithRelation,
 	PaginatedResponse,
 	PaginationQuery,
 	SelectFields,
@@ -35,7 +35,9 @@ class WatchlistService {
 	async getAll<F extends string>(
 		query?: PaginationQuery & FieldsQuery<F> & WatchlistFilters & WatchlistSorting & { hydrate?: boolean },
 		profileId?: string,
-	): Promise<PaginatedResponse<SelectFields<Watchlist, F>> | PaginatedResponse<HydratedWatchlistItem>> {
+	): Promise<
+		PaginatedResponse<SelectFields<Watchlist, F>> | PaginatedResponse<Watchlist & { metadata: SelectFields<MetadataWithRelation, F> }>
+	> {
 		return await runSafely(this, "getAll", async () => {
 			assertProfileId(profileId);
 			const { hydrate, fields, watched: clientWatched, ...pageQuery } = query ?? {};
@@ -48,9 +50,10 @@ class WatchlistService {
 			// ever selects from titles the profile may see.
 			const contentRatingPolicy = await contentRatingPolicyForProfile(profileId);
 
-			// Hydration returns full watchlist rows plus their metadata cards; a field
-			// projection would drop `profileId`/`updatedAt`, which the hydrated
-			// response schema requires — so `fields` is ignored in that mode.
+			// Hydration returns full watchlist rows plus their metadata cards; the
+			// row query stays unprojected in that mode (it needs `metadataId` and
+			// the hydrated response schema requires the full row) — `fields`
+			// projects the card instead, in `hydrateOrProject`.
 			const page = await watchlistRepository.findPage({
 				...readQuery,
 				...(contentRatingPolicy ? { contentRatingPolicy } : {}),
@@ -65,7 +68,9 @@ class WatchlistService {
 		page: PaginatedResponse<Watchlist>,
 		hydrate: boolean | undefined,
 		fields: F | undefined,
-	): Promise<PaginatedResponse<SelectFields<Watchlist, F>> | PaginatedResponse<HydratedWatchlistItem>> {
+	): Promise<
+		PaginatedResponse<SelectFields<Watchlist, F>> | PaginatedResponse<Watchlist & { metadata: SelectFields<MetadataWithRelation, F> }>
+	> {
 		if (!hydrate || page.data.length === 0) {
 			const projected = page.data.map((row) => applyFields(row, parseFields({ fields })));
 
@@ -75,12 +80,14 @@ class WatchlistService {
 		// One batched card fetch replaces the client's second request (the old
 		// list→metadata waterfall). Titles missing their metadata row (deleted
 		// from the catalog) drop out, matching what the hydration used to return.
+		// `fields` projects the card only; an absent `fields` returns the full card.
+		const cardFields = parseFields({ fields });
 		const cards = await metadataRepository.findManyByIdsWithRelations(unique(page.data.map((item) => item.metadataId)));
 		const cardsById = toMap(cards, (card) => card.id);
 		const data = page.data
 			.map((item) => {
 				const metadata = cardsById.get(item.metadataId);
-				return metadata ? { ...item, metadata } : undefined;
+				return metadata ? { ...item, metadata: applyFields(metadata, cardFields) } : undefined;
 			})
 			.filter((item) => isNotNullish(item));
 

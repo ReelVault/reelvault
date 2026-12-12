@@ -26,30 +26,47 @@ async function watchlistMetadataIds(): Promise<string[]> {
 }
 
 describe("WatchlistService getAll", () => {
-	test("hydrated items carry the title even when the request projects the list fields", async () => {
+	test("a hydrated watchlist projects the card to the requested fields while the row stays complete", async () => {
 		await seedProfileWithTitles(["metadata-1"]);
 		await watchlistService.add("metadata-1", "profile-1");
 
-		const result = await watchlistService.getAll({ fields: "id,metadataId,createdAt", hydrate: true }, "profile-1");
+		const result = await watchlistService.getAll({ fields: "id,title", hydrate: true }, "profile-1");
+		const [item] = result.data;
+		const metadata = item && "metadata" in item ? item.metadata : undefined;
 
-		// The hydrated branch requires profileId/updatedAt — a projection would 400 the response.
-		expect(result.data).toEqual([
+		// The row stays full in hydrate mode — `fields` projects the card only.
+		expect(metadata).toEqual({ id: "metadata-1", title: "Title metadata-1" });
+		expect(Object.keys(metadata ?? {}).toSorted()).toEqual(["id", "title"]);
+		expect(Object.keys(item ?? {}).toSorted()).toEqual(["createdAt", "id", "metadata", "metadataId", "profileId", "updatedAt"]);
+		expect(item).toEqual(
 			expect.objectContaining({
 				profileId: "profile-1",
 				metadataId: "metadata-1",
-				metadata: expect.objectContaining({ id: "metadata-1", title: "Title metadata-1" }),
 			}),
-		]);
+		);
 	});
 
-	test("hydrated responses satisfy the response union schema", async () => {
+	test("a hydrated watchlist without fields returns the full card", async () => {
 		// The route validates against this union — a projection that drops
 		// profileId/updatedAt used to fail response validation with a cryptic 400.
 		await seedProfileWithTitles(["metadata-1"]);
 		await watchlistService.add("metadata-1", "profile-1");
 
-		const result = await watchlistService.getAll({ fields: "id,metadataId,createdAt", hydrate: true }, "profile-1");
+		const result = await watchlistService.getAll({ hydrate: true }, "profile-1");
 
+		expect(result.data).toEqual([
+			expect.objectContaining({
+				profileId: "profile-1",
+				metadataId: "metadata-1",
+				metadata: expect.objectContaining({
+					id: "metadata-1",
+					title: "Title metadata-1",
+					type: "movie",
+					releaseDate: "2020-01-01",
+					stableKey: "metadata-1",
+				}),
+			}),
+		]);
 		expect(Value.Check(PaginatedResponseSchema(HydratedWatchlistItemSchema), result)).toBeTrue();
 	});
 });
