@@ -1,9 +1,9 @@
 import { zipSync } from "fflate";
 import type { LogBundleWorkerResponse } from "./log-bundle.types";
 
-/** `postMessage` with `Reflect.apply` keeps the one-argument worker signature. */
-function post(response: LogBundleWorkerResponse): void {
-	Reflect.apply(globalThis.postMessage, globalThis, [response]);
+/** `postMessage` with `Reflect.apply` keeps the worker signature; the transfer list moves the zip buffer back instead of cloning it. */
+function post(response: LogBundleWorkerResponse, transfer?: ArrayBuffer[]): void {
+	Reflect.apply(globalThis.postMessage, globalThis, transfer ? [response, transfer] : [response]);
 }
 
 /**
@@ -13,7 +13,8 @@ function post(response: LogBundleWorkerResponse): void {
 globalThis.addEventListener("message", (event: MessageEvent<Record<string, Uint8Array>>) => {
 	try {
 		// blocks: ok — zipSync runs in this worker thread, so the main event loop never waits for it
-		post({ data: zipSync(event.data, { level: 3 }) });
+		const data = zipSync(event.data, { level: 3 });
+		post({ data }, data.buffer instanceof ArrayBuffer ? [data.buffer] : []);
 	} catch (error) {
 		post({ error: error instanceof Error ? error.message : "Log bundle compression failed" });
 	}
