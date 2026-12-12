@@ -122,6 +122,7 @@
 
 ### Performance
 
+- **The episode queue groups files once per request** — the grouped files and the progress map are threaded through the queue builders instead of being rebuilt three times: up-next **63.4 → 32.1 µs** (−49%), neighbors and progress −48% at 300 episodes; 10 golden scenarios byte-identical.
 - **Preference getters stop re-parsing the same cached rows** — parsed and normalized derivations are memoized per cached rows object (and per stored ordering), invalidated exactly when rows are replaced: worst case **2,495 → 0.155 µs** per read, episode-order resolver **8.69 → 0.03 µs**; a 1.17 MB golden output is byte-identical.
 - **Recording the end of a playback session is one insert** — the read-then-insert transaction is replaced by the existing conflict-arbitrated insert: **3 → 2** statements (the transaction's begin/commit also gone), wall **−55…−58%** per session end; 8 golden scenarios byte-identical.
 - **Watch-status pages read a lean aggregate instead of the whole smart-play batch** — one SQL statement returns only the counts and latest progress the status needs (the full batch stays for its other consumers): **6.52 → 2.95 ms** per page (−55%), transferred payload **2.04 MB → 8.6 KB** (−99.6%); 23 golden scenarios byte-identical.

@@ -418,3 +418,246 @@ describe("series progress boundaries", () => {
 		});
 	});
 });
+
+/** One season: a default-file episode with two rivals, a tied pair, and a fileless episode. */
+async function seedSingleSeasonSeries(): Promise<void> {
+	const client = databaseFactory.getClient();
+	await insertMetadata(client, {
+		id: "show-single",
+		stableKey: "show-single",
+		title: "Single",
+		type: "tv_show",
+		releaseDate: "2026-01-01",
+	});
+	await insertSeasons(client, { id: "s-single", stableKey: "season-single", metadataId: "show-single", seasonNumber: 1 });
+	await insertEpisodes(client, [
+		{ id: "se-1", stableKey: "single-1", seasonId: "s-single", episodeNumber: 1, title: "Alpha" },
+		{ id: "se-2", stableKey: "single-2", seasonId: "s-single", episodeNumber: 2, title: "Beta" },
+		{ id: "se-3", stableKey: "single-3", seasonId: "s-single", episodeNumber: 3 },
+		{ id: "se-4", stableKey: "single-4", seasonId: "s-single", episodeNumber: 4, title: "Delta" },
+	]);
+	await insertMediaFiles(client, [
+		{
+			id: "sf-1",
+			libraryId: "lib-1",
+			metadataId: "show-single",
+			episodeId: "se-1",
+			filePath: "/tv/single1.mkv",
+			fileName: "single1.mkv",
+			updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+		},
+		{
+			id: "sf-2-old",
+			libraryId: "lib-1",
+			metadataId: "show-single",
+			episodeId: "se-2",
+			filePath: "/tv/single2-old.mkv",
+			fileName: "single2-old.mkv",
+			updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+		},
+		{
+			id: "sf-2-default",
+			libraryId: "lib-1",
+			metadataId: "show-single",
+			episodeId: "se-2",
+			filePath: "/tv/single2.mkv",
+			fileName: "single2.mkv",
+			isDefault: true,
+			updatedAt: new Date("2026-01-02T00:00:00.000Z"),
+		},
+		{
+			id: "sf-2-newer",
+			libraryId: "lib-1",
+			metadataId: "show-single",
+			episodeId: "se-2",
+			filePath: "/tv/single2-newer.mkv",
+			fileName: "single2-newer.mkv",
+			updatedAt: new Date("2026-01-05T00:00:00.000Z"),
+		},
+		{
+			id: "sf-3b",
+			libraryId: "lib-1",
+			metadataId: "show-single",
+			episodeId: "se-3",
+			filePath: "/tv/single3b.mkv",
+			fileName: "single3b.mkv",
+			updatedAt: new Date("2026-01-03T00:00:00.000Z"),
+		},
+		{
+			id: "sf-3a",
+			libraryId: "lib-1",
+			metadataId: "show-single",
+			episodeId: "se-3",
+			filePath: "/tv/single3a.mkv",
+			fileName: "single3a.mkv",
+			updatedAt: new Date("2026-01-03T00:00:00.000Z"),
+		},
+	]);
+}
+
+/** se-1 watched, se-2 resumed at 75s via its newest rival file (an older rival row sits at 10s). */
+async function seedSingleSeasonProgress(): Promise<void> {
+	await insertPlaybackProgress(databaseFactory.getClient(), [
+		{ profileId: "p-1", mediaFileId: "sf-1", position: 500, duration: 500, completed: true, updatedAt: new Date(now.getTime() - day) },
+		{
+			profileId: "p-1",
+			mediaFileId: "sf-2-old",
+			position: 10,
+			duration: 500,
+			completed: false,
+			updatedAt: new Date(now.getTime() - 2000),
+		},
+		{ profileId: "p-1", mediaFileId: "sf-2-newer", position: 75, duration: 500, completed: false, updatedAt: now },
+	]);
+}
+
+describe("single-season queue with multi-file episodes", () => {
+	test("lists the single-season queue with each episode's preferred file and the fileless episode unavailable", async () => {
+		await seedSingleSeasonSeries();
+		const service = createService();
+
+		expect(await service.getUpNext("show-single", "p-1", 5, now)).toEqual([
+			{
+				episodeId: "se-1",
+				mediaFileId: "sf-1",
+				title: "Alpha",
+				seasonNumber: 1,
+				episodeNumber: 1,
+				available: true,
+				resumePositionSeconds: null,
+				reason: "unwatched",
+			},
+			{
+				episodeId: "se-2",
+				mediaFileId: "sf-2-default",
+				title: "Beta",
+				seasonNumber: 1,
+				episodeNumber: 2,
+				available: true,
+				resumePositionSeconds: null,
+				reason: "next_episode",
+			},
+			{
+				episodeId: "se-3",
+				mediaFileId: "sf-3a",
+				title: null,
+				seasonNumber: 1,
+				episodeNumber: 3,
+				available: true,
+				resumePositionSeconds: null,
+				reason: "next_episode",
+			},
+			{
+				episodeId: "se-4",
+				mediaFileId: null,
+				title: "Delta",
+				seasonNumber: 1,
+				episodeNumber: 4,
+				available: false,
+				resumePositionSeconds: null,
+				reason: "next_episode",
+			},
+		]);
+	});
+
+	test("resumes a multi-file episode from progress recorded on its non-preferred file", async () => {
+		await seedSingleSeasonSeries();
+		await seedSingleSeasonProgress();
+		const service = createService();
+
+		expect(await service.getUpNext("show-single", "p-1", 5, now)).toEqual([
+			{
+				episodeId: "se-2",
+				mediaFileId: "sf-2-default",
+				title: "Beta",
+				seasonNumber: 1,
+				episodeNumber: 2,
+				available: true,
+				resumePositionSeconds: 75,
+				reason: "resume",
+			},
+			{
+				episodeId: "se-3",
+				mediaFileId: "sf-3a",
+				title: null,
+				seasonNumber: 1,
+				episodeNumber: 3,
+				available: true,
+				resumePositionSeconds: null,
+				reason: "next_episode",
+			},
+			{
+				episodeId: "se-4",
+				mediaFileId: null,
+				title: "Delta",
+				seasonNumber: 1,
+				episodeNumber: 4,
+				available: false,
+				resumePositionSeconds: null,
+				reason: "next_episode",
+			},
+		]);
+	});
+});
+
+describe("single-season neighbors and progress with multi-file episodes", () => {
+	test("brackets a single-season episode with the resumed multi-file episode and the fileless next episode", async () => {
+		await seedSingleSeasonSeries();
+		await seedSingleSeasonProgress();
+		const service = createService();
+
+		expect(await service.getNeighbors("show-single", "se-3", "p-1")).toEqual({
+			metadataId: "show-single",
+			episodeId: "se-3",
+			previous: {
+				episodeId: "se-2",
+				mediaFileId: "sf-2-default",
+				title: "Beta",
+				seasonNumber: 1,
+				episodeNumber: 2,
+				available: true,
+				resumePositionSeconds: 75,
+			},
+			next: {
+				episodeId: "se-4",
+				mediaFileId: null,
+				title: "Delta",
+				seasonNumber: 1,
+				episodeNumber: 4,
+				available: false,
+				resumePositionSeconds: null,
+			},
+		});
+	});
+
+	test("counts one watched episode of four in a partially watched single-season series", async () => {
+		await seedSingleSeasonSeries();
+		await seedSingleSeasonProgress();
+		const service = createService();
+
+		expect(await service.getProgress("show-single", "p-1")).toEqual({
+			metadataId: "show-single",
+			watched: 1,
+			total: 4,
+			percent: 25,
+			nextEpisode: {
+				episodeId: "se-2",
+				mediaFileId: "sf-2-default",
+				title: "Beta",
+				seasonNumber: 1,
+				episodeNumber: 2,
+				available: true,
+				resumePositionSeconds: 75,
+			},
+			lastWatchedEpisode: {
+				episodeId: "se-2",
+				mediaFileId: "sf-2-default",
+				title: "Beta",
+				seasonNumber: 1,
+				episodeNumber: 2,
+				available: true,
+				resumePositionSeconds: 75,
+			},
+		});
+	});
+});

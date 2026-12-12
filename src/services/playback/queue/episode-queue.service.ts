@@ -14,6 +14,8 @@ import { isNextUpRejected, isRewatching, selectNextUpProgress } from "./next-up-
 
 type SeriesData = NonNullable<Awaited<ReturnType<typeof defaultPlaybackRepository.findPlaybackProgressAndSmartPlayData>>>;
 type ProgressRow = SeriesData["progressRows"][number];
+type MediaFileRow = SeriesData["mediaFiles"][number];
+type FilesByEpisode = Map<string, MediaFileRow[]>;
 
 export type UpNextReason = "resume" | "unwatched" | "next_episode" | "rewatch";
 
@@ -87,43 +89,64 @@ const defaultDependencies: EpisodeQueueDependencies = {
 	preferences: defaultProfilePreferencesRepository,
 };
 
+/** The viewer's latest progress row per episode; rows for files outside the series are ignored. */
+function latestProgressForFiles(filesByEpisode: ReadonlyMap<string, MediaFileRow[]>, progressRows: readonly ProgressRow[]) {
+	return latestProgressByEpisode(progressRows, (row, episodeId) =>
+		(filesByEpisode.get(episodeId) ?? []).some((file) => file.id === row.mediaFileId),
+	);
+}
+
 /** Episodes in the effective order, with specials handled by the profile's policy. */
-export function buildEffectiveOrder(data: SeriesData, policy: SpecialsPolicy, ordering: EpisodeOrdering): QueueEpisode[] {
+export function buildEffectiveOrder(
+	data: SeriesData,
+	policy: SpecialsPolicy,
+	ordering: EpisodeOrdering,
+	filesByEpisode: FilesByEpisode = groupBy(data.mediaFiles, (file) => file.episodeId),
+): QueueEpisode[] {
 	const seasonNumberById = toMap(
 		data.seasons,
 		(season) => season.id,
 		(season) => season.seasonNumber,
 	);
-	const titleById = toMap(
-		data.episodes,
-		(episode) => episode.id,
-		(episode) => episode.title,
-	);
-	const filesByEpisode = groupBy(data.mediaFiles, (file) => file.episodeId);
-	const numbered = nextUpEpisodes(data.episodes, policy).map((episode) => ({
+	const built = nextUpEpisodes(data.episodes, policy).map((episode) => ({
 		id: episode.id,
 		seasonNumber:
 			policy === "seasonZero" && isSpecialEpisode(episode) ? 0 : (seasonNumberById.get(episode.seasonId) ?? Number.MAX_SAFE_INTEGER),
 		episodeNumber: episode.episodeNumber,
 		absoluteNumber: episode.absoluteNumber ?? null,
-	}));
-
-	return orderEpisodes(numbered, ordering).map((episode) => ({
-		...episode,
-		title: titleById.get(episode.id) ?? null,
+		title: episode.title ?? null,
 		mediaFileId: selectPreferredMediaFile(filesByEpisode.get(episode.id) ?? [])?.id ?? null,
 		progress: null,
 	}));
+
+	return orderEpisodes(built, ordering);
 }
 
 /** Attaches the viewer's latest progress row per episode; rows for files outside the series are ignored. */
-export function attachProgress(queue: readonly QueueEpisode[], data: SeriesData, progressRows: readonly ProgressRow[]): QueueEpisode[] {
-	const filesByEpisode = groupBy(data.mediaFiles, (file) => file.episodeId);
-	const byEpisode = latestProgressByEpisode(progressRows, (row, episodeId) =>
-		(filesByEpisode.get(episodeId) ?? []).some((file) => file.id === row.mediaFileId),
-	);
+export function attachProgress(
+	queue: readonly QueueEpisode[],
+	data: SeriesData,
+	progressRows: readonly ProgressRow[],
+	filesByEpisode: FilesByEpisode = groupBy(data.mediaFiles, (file) => file.episodeId),
+): QueueEpisode[] {
+	const byEpisode = latestProgressForFiles(filesByEpisode, progressRows);
 
 	return queue.map((episode) => ({ ...episode, progress: byEpisode.get(episode.id) ?? null }));
+}
+
+/**
+ * Attaches progress in place to a queue this call just built, and hands back the
+ * per-episode progress map so callers do not rebuild it from the queue.
+ */
+function attachProgressToBuiltQueue(
+	queue: QueueEpisode[],
+	filesByEpisode: FilesByEpisode,
+	progressRows: readonly ProgressRow[],
+): { queue: QueueEpisode[]; progressByEpisode: Map<string, ProgressRow> } {
+	const progressByEpisode = latestProgressForFiles(filesByEpisode, progressRows);
+	for (const episode of queue) episode.progress = progressByEpisode.get(episode.id) ?? null;
+
+	return { queue, progressByEpisode };
 }
 
 /** Progress rows that may drive Next Up, after the profile's days-back cap and rewatch rule. */
@@ -149,12 +172,21 @@ export function eligibleProgress(
 }
 
 /** Where the queue starts and why: resume, the first unwatched episode, or a rewatch. */
-export function findQueueStart(queue: readonly QueueEpisode[], rules: NextUpRules, metadataId: string): QueueStart | null {
+export function findQueueStart(
+	queue: readonly QueueEpisode[],
+	rules: NextUpRules,
+	metadataId: string,
+	progressByEpisode?: ReadonlyMap<string, ProgressRow>,
+): QueueStart | null {
 	if (isNextUpRejected(rules, metadataId)) return null;
 
-	const progressById = new Map<string, ProgressRow>();
-	for (const episode of queue) {
-		if (episode.progress) progressById.set(episode.id, episode.progress);
+	let progressById = progressByEpisode;
+	if (!progressById) {
+		const byEpisode = new Map<string, ProgressRow>();
+		for (const episode of queue) {
+			if (episode.progress) byEpisode.set(episode.id, episode.progress);
+		}
+		progressById = byEpisode;
 	}
 	const recent = findMostRecentProgress(queue, progressById);
 	if (recent) {
@@ -206,8 +238,8 @@ class EpisodeQueueService {
 	async getUpNext(metadataId: string, profileId: string | undefined, limit: number, now: Date = new Date()): Promise<UpNextEntry[]> {
 		return await runSafely(this, "getUpNext", async () => {
 			assertProfileId(profileId);
-			const { queue, rules } = await this.loadSeries(metadataId, profileId, now);
-			const start = findQueueStart(queue, rules, metadataId);
+			const { queue, progressByEpisode, rules } = await this.loadSeries(metadataId, profileId, now);
+			const start = findQueueStart(queue, rules, metadataId, progressByEpisode);
 			if (!start) return [];
 
 			const entries: UpNextEntry[] = [];
@@ -263,13 +295,9 @@ class EpisodeQueueService {
 	async getProgress(metadataId: string, profileId: string | undefined): Promise<SeriesProgress> {
 		return await runSafely(this, "getProgress", async () => {
 			assertProfileId(profileId);
-			const { queue } = await this.loadSeries(metadataId, profileId);
+			const { progressByEpisode, queue } = await this.loadSeries(metadataId, profileId);
 			const watched = queue.filter((episode) => episode.progress && isProgressCompleted(episode.progress)).length;
 			const total = queue.length;
-			const progressByEpisode = new Map<string, ProgressRow>();
-			for (const episode of queue) {
-				if (episode.progress) progressByEpisode.set(episode.id, episode.progress);
-			}
 			const lastWatched = findMostRecentProgress(queue, progressByEpisode);
 			const firstUnwatched = queue.find((episode) => !(episode.progress && isProgressCompleted(episode.progress)));
 
@@ -296,10 +324,12 @@ class EpisodeQueueService {
 		assertFound(data, "Metadata", metadataId);
 		const policy = resolveSpecialsPolicy(policies, metadataId);
 		const ordering = resolveEpisodeOrdering(orders, metadataId, data.metadata.numberingMode);
-		const ordered = buildEffectiveOrder(data, policy, ordering);
+		const filesByEpisode = groupBy(data.mediaFiles, (file) => file.episodeId);
+		const ordered = buildEffectiveOrder(data, policy, ordering, filesByEpisode);
 		const progressRows = now ? eligibleProgress(data, metadataId, rules, ordered, now) : data.progressRows;
+		const attached = attachProgressToBuiltQueue(ordered, filesByEpisode, progressRows);
 
-		return { data, queue: attachProgress(ordered, data, progressRows), rules };
+		return { data, queue: attached.queue, progressByEpisode: attached.progressByEpisode, rules };
 	}
 }
 
