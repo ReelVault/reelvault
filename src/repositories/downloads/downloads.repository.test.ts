@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
 import type { DownloadStatus } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import { insertMovieMediaFile } from "../../../tests/helpers/media.fixture";
+import { insertMovieMediaFile, insertSeriesEpisode } from "../../../tests/helpers/media.fixture";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { downloadsRepository } from "./downloads.repository";
 
@@ -22,6 +23,33 @@ async function insertDownload(id: string, status: DownloadStatus, createdAt = ne
 /** A second media file, so two waiting/running rows never share one file (the active unique indexes forbid it). */
 async function insertSecondMediaFile(): Promise<string> {
 	return await insertMovieMediaFile(db.client(), "/media/movie-2.mkv", "movie-2");
+}
+
+async function insertPageDownload(id: string, profileId: string, fileId: string, status: DownloadStatus, fileName: string): Promise<void> {
+	await db.client().insert(schema.downloads).values({ id, profileId, mediaFileId: fileId, status, fileName });
+}
+
+/**
+ * profile-1 has four downloads: a completed and a pending movie (titles "movie-1" and "beta-movie") and a
+ * completed and a failed episode of "Show" whose episode title is "Pilot"; profile-2 has one completed
+ * download of the beta movie file.
+ */
+async function seedProfilePageDownloads(): Promise<void> {
+	const client = db.client();
+	await client.insert(schema.profiles).values({ id: "profile-2", userId: "user-1", name: "Bob" });
+	const betaMediaFileId = await insertMovieMediaFile(client, "/media/beta.mkv", "beta-movie");
+	const { episodeId } = await insertSeriesEpisode(client, null);
+	const [seriesMediaFile] = await client
+		.select({ id: schema.mediaFiles.id })
+		.from(schema.mediaFiles)
+		.where(eq(schema.mediaFiles.episodeId, episodeId));
+	if (!seriesMediaFile) throw new Error("Expected the series fixture to create a media file");
+
+	await insertPageDownload("dl-movie-completed", "profile-1", mediaFileId, "completed", "Alpha Download.mp4");
+	await insertPageDownload("dl-movie-pending", "profile-1", betaMediaFileId, "pending", "Beta Download.mp4");
+	await insertPageDownload("dl-series-completed", "profile-1", seriesMediaFile.id, "completed", "Episode File.mp4");
+	await insertPageDownload("dl-series-failed", "profile-1", seriesMediaFile.id, "failed", "Show Failed.mp4");
+	await insertPageDownload("dl-other-profile", "profile-2", betaMediaFileId, "completed", "Alpha Other.mp4");
 }
 
 describe("downloadsRepository terminal transitions", () => {
@@ -117,5 +145,133 @@ describe("downloadsRepository profile page ordering", () => {
 		});
 
 		expect(page.data.map((row) => row.id)).toEqual(["dl-a", "dl-b", "dl-c"]);
+	});
+});
+
+describe("downloadsRepository profile page counts", () => {
+	test("counts every download of the profile when no filter applies", async () => {
+		await seedProfilePageDownloads();
+
+		const page = await downloadsRepository.findProfilePage({ profileId: "profile-1", limit: 10, offset: 0 });
+
+		expect(page.total).toBe(4);
+	});
+
+	test("counts only movies when the type filter is movie", async () => {
+		await seedProfilePageDownloads();
+
+		const page = await downloadsRepository.findProfilePage({ profileId: "profile-1", limit: 10, offset: 0, type: "movie" });
+
+		expect(page.total).toBe(2);
+	});
+
+	test("counts only series when the type filter is series", async () => {
+		await seedProfilePageDownloads();
+
+		const page = await downloadsRepository.findProfilePage({ profileId: "profile-1", limit: 10, offset: 0, type: "series" });
+
+		expect(page.total).toBe(2);
+	});
+
+	test("counts only the other profile's downloads for that profile", async () => {
+		await seedProfilePageDownloads();
+
+		const page = await downloadsRepository.findProfilePage({ profileId: "profile-2", limit: 10, offset: 0 });
+
+		expect(page.total).toBe(1);
+	});
+
+	test("counts only completed downloads of the profile when the status filter is completed", async () => {
+		await seedProfilePageDownloads();
+
+		const page = await downloadsRepository.findProfilePage({ profileId: "profile-1", limit: 10, offset: 0, status: "completed" });
+
+		expect(page.total).toBe(2);
+	});
+
+	test("counts only failed downloads of the profile when the status filter is failed", async () => {
+		await seedProfilePageDownloads();
+
+		const page = await downloadsRepository.findProfilePage({ profileId: "profile-1", limit: 10, offset: 0, status: "failed" });
+
+		expect(page.total).toBe(1);
+	});
+
+	test("counts every download of the profile for a blank search term", async () => {
+		await seedProfilePageDownloads();
+
+		const page = await downloadsRepository.findProfilePage({ profileId: "profile-1", limit: 10, offset: 0, q: "   " });
+
+		expect(page.total).toBe(4);
+	});
+});
+
+describe("downloadsRepository profile page search counts", () => {
+	test("counts downloads whose metadata title matches the search term", async () => {
+		await seedProfilePageDownloads();
+
+		const page = await downloadsRepository.findProfilePage({ profileId: "profile-1", limit: 10, offset: 0, q: "beta-movie" });
+
+		expect(page.total).toBe(1);
+	});
+
+	test("counts downloads whose episode title matches the search term", async () => {
+		await seedProfilePageDownloads();
+
+		const page = await downloadsRepository.findProfilePage({ profileId: "profile-1", limit: 10, offset: 0, q: "Pilot" });
+
+		expect(page.total).toBe(2);
+	});
+
+	test("counts downloads whose file name matches the search term", async () => {
+		await seedProfilePageDownloads();
+
+		const page = await downloadsRepository.findProfilePage({ profileId: "profile-1", limit: 10, offset: 0, q: "Beta Download" });
+
+		expect(page.total).toBe(1);
+	});
+
+	test("counts downloads whose id matches the search term", async () => {
+		await seedProfilePageDownloads();
+
+		const page = await downloadsRepository.findProfilePage({ profileId: "profile-1", limit: 10, offset: 0, q: "dl-series-failed" });
+
+		expect(page.total).toBe(1);
+	});
+
+	test("counts a movie download matching both the type filter and the search term", async () => {
+		await seedProfilePageDownloads();
+
+		const page = await downloadsRepository.findProfilePage({
+			profileId: "profile-1",
+			limit: 10,
+			offset: 0,
+			type: "movie",
+			q: "beta-movie",
+		});
+
+		expect(page.total).toBe(1);
+	});
+
+	test("counts no downloads when the type filter and search term disagree", async () => {
+		await seedProfilePageDownloads();
+
+		const page = await downloadsRepository.findProfilePage({
+			profileId: "profile-1",
+			limit: 10,
+			offset: 0,
+			type: "series",
+			q: "beta-movie",
+		});
+
+		expect(page.total).toBe(0);
+	});
+
+	test("counts no downloads for a search term nothing matches", async () => {
+		await seedProfilePageDownloads();
+
+		const page = await downloadsRepository.findProfilePage({ profileId: "profile-1", limit: 10, offset: 0, q: "no-such-title" });
+
+		expect(page.total).toBe(0);
 	});
 });

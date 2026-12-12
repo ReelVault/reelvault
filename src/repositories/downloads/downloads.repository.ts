@@ -283,7 +283,16 @@ const overrides = {
 		const order = withTiebreaker(sortOrder === "asc" ? asc(orderColumn) : desc(orderColumn), downloads.table.id, sortOrder);
 
 		const client = databaseFactory.getClient();
-		// Both queries share the joins so the page and its COUNT see the same rows; each join is on a primary key.
+		// The COUNT keeps only the joins its WHERE references (type → metadata, search → metadata + episodes);
+		// seasons is selected only by the page, and with neither filter the joins repeat PK lookups per row.
+		let countQuery = client.select({ total: count() }).from(downloads.table).$dynamic();
+		if (query.type || query.q?.trim()) {
+			countQuery = countQuery
+				.leftJoin(schema.mediaFiles, eq(downloads.table.mediaFileId, schema.mediaFiles.id))
+				.leftJoin(schema.metadata, eq(schema.mediaFiles.metadataId, schema.metadata.id));
+		}
+		if (query.q?.trim()) countQuery = countQuery.leftJoin(schema.episodes, eq(schema.mediaFiles.episodeId, schema.episodes.id));
+
 		const [rows, totals] = await Promise.all([
 			client
 				.select(profilePageColumns)
@@ -296,14 +305,7 @@ const overrides = {
 				.orderBy(order)
 				.limit(query.limit)
 				.offset(query.offset),
-			client
-				.select({ total: count() })
-				.from(downloads.table)
-				.leftJoin(schema.mediaFiles, eq(downloads.table.mediaFileId, schema.mediaFiles.id))
-				.leftJoin(schema.metadata, eq(schema.mediaFiles.metadataId, schema.metadata.id))
-				.leftJoin(schema.episodes, eq(schema.mediaFiles.episodeId, schema.episodes.id))
-				.leftJoin(schema.seasons, eq(schema.episodes.seasonId, schema.seasons.id))
-				.where(where),
+			countQuery.where(where),
 		]);
 
 		return { data: rows, total: totals[0]?.total ?? 0 };
