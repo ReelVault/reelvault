@@ -20,13 +20,7 @@ import { watchedHistoryRepository } from "@/repositories/users/watched-history/w
 import { watchlistRepository } from "@/repositories/users/watchlist.repository";
 import { buildContinueWatching, type LooseOptional } from "@/services/playback/continue-watching/continue-watching.builder";
 import { resolveEpisodeOrdering } from "@/services/playback/queue/episode-order.resolver";
-import { isNextUpRejected } from "@/services/playback/queue/next-up-rules.policy";
-import {
-	selectNextEpisodeFileInSeries,
-	smartPlayDisplayForFile,
-	withSmartPlayDisplay,
-} from "@/services/playback/smart-play/smart-play.resolver";
-import { nextUpEpisodes, resolveSpecialsPolicy } from "@/services/playback/smart-play/specials.policy";
+import { resolveSpecialsPolicy } from "@/services/playback/smart-play/specials.policy";
 import { invalidateProfileCaches, type ProfileInvalidationScope } from "@/services/users/profiles/cache-invalidation.cache";
 import { assertTitlesAllowedForProfile } from "@/services/users/ratings/content-rating.service";
 import { MAX_STATUSES_IDS } from "@/services/users/watchlist/watchlist.service";
@@ -35,7 +29,7 @@ import { trimAndFilter, unique } from "@/utils/array/array.utils";
 import { assertFound, assertProfileId, DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { runSafely, type SafeExecuteContext } from "@/utils/safe-execute/safe-execute.utils";
-import { computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
+import { computePlaybackOverview, computePlaybackProgress, computeSmartPlay } from "./playback-progress.aggregator";
 import { PlaybackProgressPublisher } from "./playback-progress.publisher";
 import { watchStatusProgress } from "./playback-status.utils";
 import { normalizeStreamPrefLanguage, resolveProgressState, resolveTracks, toWatchStatus } from "./progress.utils";
@@ -460,32 +454,13 @@ async function getPlaybackOverview(
 	return await runSafely(serviceContext, "getPlaybackOverview", async () => {
 		const { data, policy, rules, order } = await loadTitlePlayback(metadataId, profileId);
 
-		let nextEpisode: SmartPlaySuggestion | null = null;
-		if (currentEpisode && !isNextUpRejected(rules, metadataId)) {
-			const nextFileId = selectNextEpisodeFileInSeries(
-				nextUpEpisodes(data.episodes, policy),
-				data.seasons,
-				data.mediaFiles,
-				currentEpisode,
-				order,
-			);
-			if (nextFileId) {
-				const display = smartPlayDisplayForFile(nextFileId, {
-					seriesTitle: data.metadata.title,
-					releaseDate: data.metadata.releaseDate,
-					seasons: data.seasons,
-					episodes: data.episodes,
-					mediaFiles: data.mediaFiles,
-				});
-				nextEpisode = withSmartPlayDisplay({ type: "next_episode", mediaFileId: nextFileId }, display);
-			}
-		}
-
-		return {
-			progress: computePlaybackProgress(data),
-			smartPlay: computeSmartPlay(data, { metadataId, specialsPolicy: policy, nextUpRules: rules, episodeOrder: order }),
-			nextEpisode,
-		};
+		return computePlaybackOverview(data, {
+			metadataId,
+			specialsPolicy: policy,
+			nextUpRules: rules,
+			episodeOrder: order,
+			currentEpisode,
+		});
 	});
 }
 

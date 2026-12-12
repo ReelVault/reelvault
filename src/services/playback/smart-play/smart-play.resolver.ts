@@ -161,15 +161,98 @@ export function selectNextEpisodeFile<
 	return next ? selectPreferredMediaFile(mediaFilesFor(next)) : undefined;
 }
 
+/** An episode placed in next-episode order: its own season row and that season's number. */
+interface NextEpisodeCandidate {
+	id: string;
+	seasonId: string;
+	seasonNumber: number;
+}
+
+/**
+ * Next-episode file after `current` in an already-ordered episode list (the
+ * caller owns the ordering and the media-file grouping): the preferred file of
+ * the immediate next episode in the current season, else the preferred file of
+ * the first episode of each later season in season-number order. Episodes
+ * without files stay in the list, so an immediate next episode with no file
+ * falls through to later seasons rather than skipping ahead within the season,
+ * and a later season is tried by its first episode only. A `current` outside
+ * the list has no next episode.
+ */
+export function selectNextEpisodeFileFromOrdered(
+	orderedEpisodes: readonly NextEpisodeCandidate[],
+	filesByEpisode: ReadonlyMap<string, readonly MediaFile[]>,
+	current: { id: string; seasonId: string },
+): string | null {
+	let currentIndex = -1;
+	for (let index = 0; index < orderedEpisodes.length; index++) {
+		if (orderedEpisodes[index]?.id === current.id) {
+			currentIndex = index;
+			break;
+		}
+	}
+	if (currentIndex === -1) return null;
+
+	const currentEntry = orderedEpisodes[currentIndex];
+	if (!currentEntry) return null;
+
+	const immediate = immediateNextEpisodeFileId(orderedEpisodes, filesByEpisode, current, currentIndex, currentEntry);
+	if (immediate) return immediate;
+
+	return firstFileOfLaterSeason(orderedEpisodes, filesByEpisode, currentEntry);
+}
+
+/**
+ * Preferred file of the episode right after the current one within its own
+ * season's list. A caller naming a different season for this episode has no
+ * immediate next episode; an immediate next episode without a file also
+ * yields none, so the later-season scan still runs.
+ */
+function immediateNextEpisodeFileId(
+	orderedEpisodes: readonly NextEpisodeCandidate[],
+	filesByEpisode: ReadonlyMap<string, readonly MediaFile[]>,
+	current: { id: string; seasonId: string },
+	currentIndex: number,
+	currentEntry: NextEpisodeCandidate,
+): string | undefined {
+	if (currentEntry.seasonId !== current.seasonId) return undefined;
+
+	for (let index = currentIndex + 1; index < orderedEpisodes.length; index++) {
+		const entry = orderedEpisodes[index];
+		if (!entry || entry.seasonId !== current.seasonId) continue;
+
+		return selectPreferredMediaFile(filesByEpisode.get(entry.id) ?? [])?.id;
+	}
+
+	return undefined;
+}
+
+/** Preferred file of the first episode of each later season, in season-number order. */
+function firstFileOfLaterSeason(
+	orderedEpisodes: readonly NextEpisodeCandidate[],
+	filesByEpisode: ReadonlyMap<string, readonly MediaFile[]>,
+	currentEntry: NextEpisodeCandidate,
+): string | null {
+	const firstEpisodeBySeason = new Map<number, NextEpisodeCandidate>();
+	for (const entry of orderedEpisodes) {
+		if (entry.seasonNumber <= currentEntry.seasonNumber) continue;
+		if (!firstEpisodeBySeason.has(entry.seasonNumber)) firstEpisodeBySeason.set(entry.seasonNumber, entry);
+	}
+
+	for (const seasonNumber of [...firstEpisodeBySeason.keys()].toSorted((left, right) => left - right)) {
+		const firstEpisode = firstEpisodeBySeason.get(seasonNumber);
+		const file = firstEpisode ? selectPreferredMediaFile(filesByEpisode.get(firstEpisode.id) ?? []) : undefined;
+		if (file) return file.id;
+	}
+
+	return null;
+}
+
 /**
  * Next-episode file after `current` for the playback view, computed from the
- * smart-play source data of the show (so the view's own read can go): the
- * immediate next episode in the current season, else the first playable episode
- * of each later season in season order. Episodes are ordered by (seasonNumber,
- * episodeNumber) — the old row read's order; episodes without files stay in it
- * so the immediate next episode is still "no file" (which falls through to
- * later seasons) rather than skipping ahead within the season. The caller passes
- * the profile's episode order (including the title's numbering-mode fallback).
+ * smart-play source data of the show (so the view's own read can go). Episodes
+ * are ordered by the profile's episode order (including the title's
+ * numbering-mode fallback) over their actual season numbers; episodes whose
+ * season is not part of the show data are left out.
  */
 export function selectNextEpisodeFileInSeries(
 	episodes: readonly EpisodeWithSeason[],
@@ -186,39 +269,20 @@ export function selectNextEpisodeFileInSeries(
 	const seasonEpisodes: Array<EpisodeWithSeason & { seasonNumber: number }> = [];
 	for (const episode of episodes) {
 		const seasonNumber = seasonNumberById.get(episode.seasonId);
-		if (seasonNumber !== undefined) seasonEpisodes.push({ ...episode, seasonNumber });
+		if (seasonNumber !== undefined) {
+			seasonEpisodes.push({
+				id: episode.id,
+				seasonId: episode.seasonId,
+				seasonNumber,
+				episodeNumber: episode.episodeNumber,
+				absoluteNumber: episode.absoluteNumber ?? null,
+			});
+		}
 	}
 	const ordered = orderEpisodes(seasonEpisodes, ordering);
-
 	const filesByEpisode = groupBy(mediaFiles, (mediaFile) => mediaFile.episodeId);
-	const filesOf = (episode: EpisodeWithSeason): readonly MediaFile[] => filesByEpisode.get(episode.id) ?? [];
 
-	const nextFile = selectNextEpisodeFile(
-		ordered.filter((entry) => entry.seasonId === current.seasonId),
-		current.id,
-		filesOf,
-	);
-	if (nextFile) return nextFile.id;
-
-	// The current episode must be part of the show data for the later-season
-	// fallback: without it there is no season number to compare against.
-	const currentEntry = ordered.find((entry) => entry.id === current.id);
-	if (!currentEntry) return null;
-
-	const firstEpisodeBySeason = new Map<number, EpisodeWithSeason>();
-	for (const entry of ordered) {
-		if (!firstEpisodeBySeason.has(entry.seasonNumber)) firstEpisodeBySeason.set(entry.seasonNumber, entry);
-	}
-
-	for (const seasonNumber of [...firstEpisodeBySeason.keys()].toSorted((left, right) => left - right)) {
-		if (seasonNumber <= currentEntry.seasonNumber) continue;
-
-		const firstEpisode = firstEpisodeBySeason.get(seasonNumber);
-		const file = firstEpisode ? selectPreferredMediaFile(filesOf(firstEpisode)) : undefined;
-		if (file) return file.id;
-	}
-
-	return null;
+	return selectNextEpisodeFileFromOrdered(ordered, filesByEpisode, current);
 }
 
 export function selectMovieSmartPlay(mediaFiles: readonly MediaFile[], progress?: PlaybackProgress): SmartPlaySuggestion | undefined {
@@ -261,6 +325,21 @@ export function selectOrderedEpisodeSmartPlay(
 	progress: readonly PlaybackProgress[],
 ): SmartPlaySuggestion | undefined {
 	const filesByEpisode = groupBy(mediaFiles, (mediaFile) => mediaFile.episodeId);
+
+	return selectOrderedGroupedEpisodeSmartPlay(episodes, filesByEpisode, watchedEpisodeIds, progress);
+}
+
+/**
+ * Smart play for episodes already in smart-play order with their media files
+ * already grouped by episode, so a caller that grouped the files for another
+ * selection (next episode) shares the grouping instead of rebuilding it.
+ */
+export function selectOrderedGroupedEpisodeSmartPlay(
+	episodes: readonly Episode[],
+	filesByEpisode: ReadonlyMap<string, readonly MediaFile[]>,
+	watchedEpisodeIds: ReadonlySet<string>,
+	progress: readonly PlaybackProgress[],
+): SmartPlaySuggestion | undefined {
 	const playableEpisodes = episodes.filter((episode) => filesByEpisode.has(episode.id));
 
 	return selectEpisodeSmartPlayFromPlayable(playableEpisodes, filesByEpisode, watchedEpisodeIds, progress);

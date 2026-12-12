@@ -122,6 +122,7 @@
 
 ### Performance
 
+- **The playback overview prepares its episodes once for both selections** — smart-play and next-episode share one ordered, grouped input, with the old follow-up selection kept only where the two orders genuinely differ (specials): overview **57.5 → 48.7 µs** at 100 episodes (−14%), **197.9 → 167.4 µs** at 300 (−12%); 17 golden scenarios and 4,000 fuzz trials identical.
 - **The episode queue groups files once per request** — the grouped files and the progress map are threaded through the queue builders instead of being rebuilt three times: up-next **63.4 → 32.1 µs** (−49%), neighbors and progress −48% at 300 episodes; 10 golden scenarios byte-identical.
 - **Preference getters stop re-parsing the same cached rows** — parsed and normalized derivations are memoized per cached rows object (and per stored ordering), invalidated exactly when rows are replaced: worst case **2,495 → 0.155 µs** per read, episode-order resolver **8.69 → 0.03 µs**; a 1.17 MB golden output is byte-identical.
 - **Recording the end of a playback session is one insert** — the read-then-insert transaction is replaced by the existing conflict-arbitrated insert: **3 → 2** statements (the transaction's begin/commit also gone), wall **−55…−58%** per session end; 8 golden scenarios byte-identical.
