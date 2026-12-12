@@ -89,3 +89,13 @@ test("a failing database probe returns a stable message and logs the raw error",
 		warn.restore();
 	}
 });
+
+test("the health check reports the oldest contract the server still answers, so a 1.6 page does not block itself", async () => {
+	const ping = stubMethod(mediaRepository, "ping", () => Promise.resolve());
+
+	try {
+		expect((await healthService.checkReady()).apiContractVersion).toBe("1.6.0");
+	} finally {
+		ping.restore();
+	}
+});

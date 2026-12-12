@@ -2,7 +2,7 @@ import { statfs } from "node:fs/promises";
 import type { HealthStatus, SubsystemStatus } from "@reelvault/sdk/common";
 import { env } from "@/config/env.config";
 import { serverConfig } from "@/config/server/server.config";
-import { API_CONTRACT_VERSION } from "@/config/version.constants";
+import { OLDEST_SERVED_API_CONTRACT } from "@/config/version.constants";
 import { ffMpegService } from "@/integrations/ffmpeg/ffmpeg.service";
 import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
 import { getMemoryInfo } from "@/system/resource-allocator/host-metrics.reader";
@@ -74,7 +74,7 @@ class HealthService {
 					uptime: process.uptime(),
 					environment: env.NODE_ENV,
 					subsystems: [database],
-					apiContractVersion: API_CONTRACT_VERSION,
+					apiContractVersion: OLDEST_SERVED_API_CONTRACT,
 				};
 			}),
 		);
@@ -94,7 +94,7 @@ class HealthService {
 			uptime: process.uptime(),
 			environment: env.NODE_ENV,
 			subsystems,
-			apiContractVersion: API_CONTRACT_VERSION,
+			apiContractVersion: OLDEST_SERVED_API_CONTRACT,
 		};
 	}
 
