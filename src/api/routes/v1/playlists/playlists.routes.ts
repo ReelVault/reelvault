@@ -4,6 +4,7 @@ import {
 	MAX_PLAYLIST_ITEMS,
 	MAX_PLAYLISTS_PER_PROFILE,
 	PlaylistItemSchema,
+	PlaylistItemsQuerySchema,
 	PlaylistItemsResponseSchema,
 	PlaylistPageSchema,
 	PlaylistSchema,
@@ -16,7 +17,7 @@ import { routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, PaginationQuerySchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { idParams } from "@/api/schemas/common/route-params.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
-import { DEFAULT_ITEM_PAGE_LIMIT, playlistItemsService } from "@/services/playlists/playlist-items.service";
+import { playlistItemsService } from "@/services/playlists/playlist-items.service";
 import { playlistsService } from "@/services/playlists/playlists.service";
 
 export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Playlists"] })
@@ -76,11 +77,11 @@ export const playlistsRoutes = new Elysia({ prefix: "/me/playlists", tags: ["Pla
 		async ({ params, query, profile }) => await playlistItemsService.list(requireProfileId(profile), params.playlistId, query),
 		{
 			params: idParams("playlistId"),
-			query: PaginationQuerySchema({ maxLimit: MAX_PLAYLIST_ITEMS, defaultLimit: DEFAULT_ITEM_PAGE_LIMIT }),
+			query: PlaylistItemsQuerySchema,
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: PlaylistItemsResponseSchema },
 			detail: {
 				description:
-					"One page of a playlist's items in playlist order. hiddenCount is how many items the profile's rating ceiling keeps out of the list.",
+					"One page of a playlist's items in playlist order. hiddenCount is how many items the profile's rating ceiling keeps out of the list. `include=metadata` adds each title's card (`fields` projects it, `include=metadata,state` adds the profile's watch state), so a client asks once instead of per title.",
 			},
 		},
 	)

@@ -2,6 +2,8 @@
 
 ### Features
 
+- **A playlist can return its titles' cards** — `GET /me/playlists/:id/items?include=metadata` adds each item's title card, `fields` projects it and `include=metadata,state` adds the watch state, so a client no longer asks for the cards separately.
+
 - **Every catalog list can be read past 10,000 rows** — genres, keywords, companies, collections, people, seasons and episodes answer `nextCursor` and accept `cursor`, so a large catalog no longer stops at the offset ceiling.
 - **1.6 clients keep working** — the server still answers the 1.6 paths the released mobile and TV app calls, so that app works until its update is installed. The answers carry `Deprecation: true`, and the routes are hidden from the API description and the SDK.
 - **Filter options moved and statuses folded in** — `GET /metadata/filter-options` replaces `GET /catalog/filter-options`, and `GET /metadata/statuses` is gone: the distinct statuses are the `statuses` values of the filter options.

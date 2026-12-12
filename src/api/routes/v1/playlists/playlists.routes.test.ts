@@ -4,6 +4,7 @@ import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { seedTwoAccounts } from "../../../../../tests/helpers/accounts.fixture";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
+import { setContentRating } from "../../../../../tests/helpers/kids-policy.fixture";
 import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
 import { playlistSeed } from "../../../../../tests/helpers/playlists.fixture";
 import { insertPlaylistItems, insertPlaylists, selectPlaylists } from "../../../../../tests/helpers/rows.fixture";
@@ -91,4 +92,38 @@ test("answers another profile's playlist as not found", async () => {
 
 	expect(response.status).toBe(404);
 	expect(await response.json()).toMatchObject({ code: "playlists.not_found" });
+});
+
+test("adds each item's card with include=metadata, projected by fields, and none without it", async () => {
+	await setContentRating(client(), "movie-g", "G");
+	await insertPlaylists(client(), playlistSeed("playlist-1", "profile-1", "Weekend", "2026-01-01T00:00:00Z"));
+	await insertPlaylistItems(client(), {
+		id: "item-1",
+		playlistId: "playlist-1",
+		metadataId: "movie-g",
+		position: 0,
+		addedAt: new Date("2026-01-01T00:00:00Z"),
+	});
+
+	const plain = (await (await send("GET", "/me/playlists/playlist-1/items")).json()) as { data: Array<{ metadata?: unknown }> };
+	const withCards = await send("GET", "/me/playlists/playlist-1/items?include=metadata&fields=title");
+	const body = (await withCards.json()) as { data: Array<{ metadataId: string; metadata?: Record<string, unknown> }> };
+
+	expect({
+		status: withCards.status,
+		plainHasCard: plain.data[0] !== undefined && "metadata" in plain.data[0],
+		cardId: body.data[0]?.metadata?.id,
+		cardKeys: Object.keys(body.data[0]?.metadata ?? {}).toSorted(),
+	}).toEqual({ status: 200, plainHasCard: false, cardId: "movie-g", cardKeys: ["id", "title"] });
+});
+
+test("refuses an unknown include on a playlist's items", async () => {
+	await insertPlaylists(client(), playlistSeed("playlist-1", "profile-1", "Weekend", "2026-01-01T00:00:00Z"));
+
+	const response = await send("GET", "/me/playlists/playlist-1/items?include=bogus");
+
+	expect({ status: response.status, body: await response.json() }).toMatchObject({
+		status: 400,
+		body: { code: "validation.invalid_include" },
+	});
 });

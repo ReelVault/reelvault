@@ -1,8 +1,8 @@
 import {
 	type AddPlaylistItemRequest,
 	MAX_PLAYLIST_ITEMS,
-	type PaginationQuery,
 	type PlaylistItem,
+	type PlaylistItemsQuery,
 	type PlaylistItemsResponse,
 	type ReorderPlaylistItemsRequest,
 	type SuccessResponse,
@@ -14,6 +14,8 @@ import { type PlaylistItemInsert, type PlaylistItemRow, playlistItemsRepository 
 import { type PlaylistTitle, playlistTitlesReader } from "@/repositories/playlists/playlist-titles.reader";
 import { playlistsRepository } from "@/repositories/playlists/playlists.repository";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
+import { metadataService } from "@/services/catalog/metadata/metadata.service";
+import { withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { resolveProfilePolicy } from "@/services/users/profiles/profile-policy.service";
 import { assertProfileId, DomainError } from "@/utils/errors/domain.errors";
 import { requireOwnedPlaylist } from "./playlist.access";
@@ -76,6 +78,40 @@ async function requireAddableTitle(profileId: string, metadataId: string): Promi
 	throw new DomainError("not_found", "Title was not found", { code: "playlists.title_not_found", params: { metadataId } });
 }
 
+const ITEM_INCLUDES: ReadonlySet<string> = new Set(["metadata", "state"]);
+
+/** The `include` names of an items request; an unknown name is refused rather than silently ignored. */
+function parseItemIncludes(include: PlaylistItemsQuery["include"]): ReadonlySet<string> {
+	const names = (Array.isArray(include) ? include : (include ?? "").split(","))
+		.map((name) => name.trim())
+		.filter((name) => name.length > 0);
+	for (const name of names) {
+		if (!ITEM_INCLUDES.has(name)) {
+			throw new DomainError("validation", "Unknown include", { code: "validation.invalid_include", params: { include: name } });
+		}
+	}
+
+	return new Set(names);
+}
+
+function cardsById<T extends { id?: string | undefined }>(cards: readonly T[]): Map<string, T> {
+	return new Map(cards.flatMap((card) => (card.id === undefined ? [] : [[card.id, card] as const])));
+}
+
+/** The cards of the page's titles by id, in one catalog read; empty unless the request asked for `include=metadata`. */
+async function loadItemCards(profileId: string, page: readonly ClassifiedItem[], query: PlaylistItemsQuery) {
+	const includes = parseItemIncludes(query.include);
+	if (!includes.has("metadata") || page.length === 0) return new Map<string, NonNullable<PlaylistItem["metadata"]>>();
+
+	const metadataIds = page.map((entry) => entry.item.metadataId);
+	// The card is matched to its item by id, so a projection that leaves `id` out gets it added.
+	const fields = query.fields === undefined || query.fields.split(",").includes("id") ? query.fields : `id,${query.fields}`;
+	const cards = await metadataService.getAll({ metadataIds: metadataIds.join(","), fields, limit: metadataIds.length }, profileId);
+	if (!includes.has("state")) return cardsById(cards.data);
+
+	return cardsById((await withMetadataState(cards, profileId)).data);
+}
+
 /**
  * One page of a playlist's items in playlist order. `total` counts the visible items; `hiddenCount` counts the items
  * the profile's rating ceiling keeps out of the list.
@@ -83,7 +119,7 @@ async function requireAddableTitle(profileId: string, metadataId: string): Promi
 export async function listPlaylistItems(
 	profileId: string | undefined,
 	playlistId: string,
-	query: PaginationQuery,
+	query: PlaylistItemsQuery,
 ): Promise<PlaylistItemsResponse> {
 	assertProfileId(profileId);
 	const playlist = await requireOwnedPlaylist(profileId, playlistId);
@@ -91,12 +127,18 @@ export async function listPlaylistItems(
 	const classified = await classifyItems(profileId, await playlistItemsRepository.listByPlaylist(playlist.id));
 	const visible = classified.filter((entry) => entry.visibility !== "hidden");
 	const page = visible.slice(pagination.offset, pagination.offset + pagination.limit);
+	const cards = await loadItemCards(profileId, page, query);
 
 	return {
 		...createPageResponse({
 			total: visible.length,
 			pagination,
-			data: page.map((entry) => toPlaylistItem(entry.item, entry.visibility === "playable" ? "playable" : "unavailable")),
+			data: page.map((entry) => {
+				const item = toPlaylistItem(entry.item, entry.visibility === "playable" ? "playable" : "unavailable");
+				const card = cards.get(entry.item.metadataId);
+
+				return card === undefined ? item : { ...item, metadata: card };
+			}),
 		}),
 		hiddenCount: classified.length - visible.length,
 	};
