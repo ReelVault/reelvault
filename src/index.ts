@@ -25,6 +25,7 @@ import { eventLoopBlockerService } from "@/system/event-loop-blocker.service";
 import { detach, detachCatching, withTimeout } from "@/utils/async/promise.utils";
 import { secureCookiesWarningNeeded } from "@/utils/http/cookie-scheme.utils";
 import { isUsableOriginEntry } from "@/utils/http/origin-trust.utils";
+import { closeBulkDownloadFetchSession } from "@/utils/http/url-guard.utils";
 import { flushLogs, logger, setLogLevel } from "@/utils/logging/logger.utils";
 import { createHttpApp } from "./api/http-app.factory";
 import { env } from "./config/env.config";
@@ -38,6 +39,7 @@ import { assertFFMpegAvailable } from "./integrations/ffmpeg/ffmpeg.environment"
 import { ffMpegService } from "./integrations/ffmpeg/ffmpeg.service";
 import { assertFFProbeAvailable } from "./integrations/ffprobe/ffprobe.environment";
 import { downloadsService } from "./modules/downloads/downloads.service";
+import { terminateXmlParsePool } from "./modules/metadata-sidecars/xml/xml-parse.pool";
 import { realtimeService } from "./modules/realtime/realtime.service";
 import { registerProviderIdSource } from "./modules/recognition/utils/recognition.utils";
 import { streamingManager } from "./modules/streaming/runtime/streaming.manager";
@@ -441,6 +443,14 @@ const shutdownSteps: ShutdownStep[] = [
 		run: () => workerService.shutdown(),
 		timeoutMs: SHUTDOWN_WORKERS_STEP_MS,
 	},
+	// The pooled XML parse workers are unref'd while idle, so this only has to
+	// reject parses still pending once every job that could start one has stopped.
+	{
+		name: "xml-parse-pool",
+		message: "Terminating XML parse workers...",
+		run: () => terminateXmlParsePool(),
+		timeoutMs: SHUTDOWN_FAST_STEP_MS,
+	},
 	// Ingest completions queue sidecar artwork in a short batch; flush it after
 	// the workers stop, before the process can exit with files still queued.
 	{
@@ -472,6 +482,14 @@ const shutdownSteps: ShutdownStep[] = [
 		run: () => pluginManager.shutdown(),
 		timeoutMs: SHUTDOWN_PLUGINS_STEP_MS,
 	},
+	// Idle bulk-download sockets self-expire within 30 s; close drops them now
+	// that HTTP and workers have stopped, so no download is in flight.
+	{
+		name: "bulk-download-pool",
+		message: "Closing bulk download connections...",
+		run: () => closeBulkDownloadFetchSession(),
+		timeoutMs: SHUTDOWN_FAST_STEP_MS,
+	},
 	{
 		name: "database",
 		message: "Closing database...",
@@ -492,10 +510,11 @@ try {
 			port: env.APP_PORT,
 			hostname: serverConfig.network.host,
 			maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
-			// Bun's default (10s) kills idle sockets mid-request — the playlist endpoint
-			// legitimately blocks server-side for up to ~60s on slow storage while ffmpeg
-			// produces the first manifest, which the client saw as an empty failed response.
-			idleTimeout: 255, // seconds — Bun's maximum
+			// Modest global idle timeout so idle keep-alive sockets are reclaimed
+			// promptly. The playlist endpoint legitimately blocks server-side for
+			// up to ~60s on slow storage while ffmpeg produces the first manifest;
+			// it extends its own request to Bun's maximum via server.timeout().
+			idleTimeout: 30, // seconds
 		},
 		() => {
 			logger.info("Server started successfully", {

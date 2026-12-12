@@ -169,9 +169,9 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 	)
 	.get(
 		"/:sessionId/playlist",
-		async ({ params, set, user, profile, request }) => {
+		async ({ params, server, set, user, profile, request }) => {
 			await assertRouteSessionAccess({ user, profile }, params.sessionId);
-			return await serveSessionPlaylist(params.sessionId, request, set);
+			return await serveSessionPlaylist(params.sessionId, request, set, server);
 		},
 		{
 			params: SessionIdParams,
@@ -224,10 +224,10 @@ export const playbackSessionsRoutes = new Elysia({ prefix: "/playback-sessions",
 	)
 	.post(
 		"/:sessionId/seek",
-		async ({ params, body, user, profile }) => {
+		async ({ params, body, request, user, profile }) => {
 			await assertRouteSessionAccess({ user, profile }, params.sessionId);
 
-			return await seekService.seek(params.sessionId, body.position);
+			return await seekService.seek(params.sessionId, body.position, request.signal);
 		},
 		{
 			// The seek scheduler already debounces (300 ms) and serializes per

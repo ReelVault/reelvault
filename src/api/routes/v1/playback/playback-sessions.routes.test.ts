@@ -3,6 +3,7 @@ import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { systemSettingsStore } from "@/config/system-settings.store";
 import { verifyCastLink } from "@/modules/streaming/cast/cast-token.utils";
+import { playlistService } from "@/modules/streaming/playlist/playlist.service";
 import { segmentService } from "@/modules/streaming/segments/segment.service";
 import { sessionLifecycleService } from "@/modules/streaming/sessions/session-lifecycle.service";
 import { mediaChaptersRepository } from "@/repositories/media/media-chapters.repository";
@@ -98,6 +99,55 @@ test("playlist is refused when the stream-access policy denies the session's med
 
 	expect(response.status).toBe(403);
 	expect(await response.json()).toMatchObject({ code: "stream.region_blocked" });
+});
+
+/**
+ * Runs `run` against the routes on a real socket with every `server.timeout` call recorded:
+ * the `app.handle()` path has no Bun server, so the extension is only observable over a socket.
+ */
+async function withPlaylistTimeoutSpy(run: (baseUrl: string, timeouts: MethodStub) => Promise<void>): Promise<void> {
+	const listening = new Elysia().use(domainErrorsMiddleware).use(playbackSessionsRoutes).listen({ port: 0, hostname: "127.0.0.1" });
+	const server = listening.server;
+	if (!server) throw new Error("test setup: listening routes have no server");
+	const timeouts = stubMethod(server, "timeout", () => undefined);
+	try {
+		await run(`http://127.0.0.1:${server.port}`, timeouts);
+	} finally {
+		timeouts.restore();
+		await listening.stop(true);
+	}
+}
+
+test("extends the playlist request idle timeout to 255 seconds before serving its manifest", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	stubs.push(stubMethod(sessionLifecycleService, "getSessionAccess", () => ({ mediaFileId: "media-file-1", profileId: "profile-1" })));
+	stubs.push(stubMethod(playlistService, "get", async () => new Blob(["#EXTM3U\n"])));
+
+	await withPlaylistTimeoutSpy(async (baseUrl, timeouts) => {
+		const response = await fetch(`${baseUrl}/playback-sessions/session-1/playlist`, {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		});
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Type")).toBe("application/x-mpegURL");
+		expect(await response.text()).toBe("#EXTM3U\n");
+		expect(timeouts.calls).toHaveLength(1);
+		expect(timeouts.calls[0]?.[1]).toBe(255);
+	});
+});
+
+test("keeps the global idle timeout on the playback sessions list", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+
+	await withPlaylistTimeoutSpy(async (baseUrl, timeouts) => {
+		const response = await fetch(`${baseUrl}/playback-sessions/mine`, {
+			headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+		});
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ data: [] });
+		expect(timeouts.calls).toHaveLength(0);
+	});
 });
 
 test("serves an owned media segment with immutable headers and its bytes", async () => {

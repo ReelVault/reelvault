@@ -2,10 +2,24 @@ import { playlistService } from "@/modules/streaming/playlist/playlist.service";
 import { segmentService } from "@/modules/streaming/segments/segment.service";
 import { byteRangeResponse } from "@/utils/http/http-range.utils";
 
+/** The slice of the Bun server the playlist route needs; `null` on the in-process `app.handle()` path. */
+export interface PlaylistRequestTimeout {
+	timeout(request: Request, seconds: number): void;
+}
+
+/** Bun's maximum idle timeout, granted only to a playlist request: the first manifest can block silently for ~60s on slow storage. */
+const PLAYLIST_TIMEOUT_SECONDS = 255;
+
 /**
  * Serves the HLS manifest of a live session. The owner route and the cast route share this, so both answer with the same headers.
  */
-export async function serveSessionPlaylist(sessionId: string, request: Request, set: { headers: Record<string, unknown> }): Promise<Blob> {
+export async function serveSessionPlaylist(
+	sessionId: string,
+	request: Request,
+	set: { headers: Record<string, unknown> },
+	server: PlaylistRequestTimeout | null,
+): Promise<Blob> {
+	server?.timeout(request, PLAYLIST_TIMEOUT_SECONDS);
 	set.headers["Content-Type"] = "application/x-mpegURL";
 	set.headers["Cache-Control"] = "no-store";
 

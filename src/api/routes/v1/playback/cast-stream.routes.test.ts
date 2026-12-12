@@ -37,6 +37,30 @@ test("serves the playlist to a cast link without a session cookie", async () => 
 	expect(await response.text()).toBe("#EXTM3U\n");
 });
 
+test("extends the cast playlist request idle timeout to 255 seconds before serving its manifest", async () => {
+	systemSettingsStore.setRuntimeValue("cast.enabled", true);
+	stubs.push(liveSession());
+	stubs.push(stubMethod(playlistService, "get", async () => new Blob(["#EXTM3U\n"])));
+	// A real socket is required: the `app.handle()` path has no Bun server to extend.
+	const listening = new Elysia().use(domainErrorsMiddleware).use(castStreamRoutes).listen({ port: 0, hostname: "127.0.0.1" });
+	const server = listening.server;
+	if (!server) throw new Error("test setup: listening cast routes have no server");
+	const timeouts = stubMethod(server, "timeout", () => undefined);
+
+	try {
+		const response = await fetch(`http://127.0.0.1:${server.port}/playback-sessions/session-1/cast/${castLinkFor()}/playlist`);
+
+		expect(response.status).toBe(200);
+		expect(response.headers.get("Content-Type")).toBe("application/x-mpegURL");
+		expect(await response.text()).toBe("#EXTM3U\n");
+		expect(timeouts.calls).toHaveLength(1);
+		expect(timeouts.calls[0]?.[1]).toBe(255);
+	} finally {
+		timeouts.restore();
+		await listening.stop(true);
+	}
+});
+
 test("refuses a cast link while casting is switched off", async () => {
 	stubs.push(liveSession());
 
