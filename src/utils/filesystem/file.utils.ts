@@ -5,7 +5,7 @@ import { timeoutSignal } from "@/utils/async/cancellation.utils";
 import { PromiseTimeoutError } from "@/utils/async/promise.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { DomainError, fsErrorCode, isMissingFile } from "@/utils/errors/domain.errors";
-import { guardedFetch } from "@/utils/http/url-guard.utils";
+import { bulkDownloadFetchSession, guardedFetch } from "@/utils/http/url-guard.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { getStorageHealthPort, storageUnavailableError, withStorageHealth } from "@/utils/storage/storage-health.ports";
 import { isFiniteNumber, normalizeLower } from "@/utils/types/type.utils";
@@ -326,8 +326,16 @@ export async function downloadFile(url: string, destination: string, options: Do
 		return await withTempPath(destination, ".tmp", async (temporaryPath) => {
 			effectiveSignal.throwIfAborted();
 			// SSRF guard (audit 2026-09-15): https-only, resolved addresses must be
-			// globally routable, redirects re-validated hop by hop.
-			const response = await (options.fetcher ?? guardedFetch)(url, { signal: effectiveSignal });
+			// globally routable, redirects re-validated hop by hop. Production
+			// downloads ride the bounded bulk session so a multi-host burst does
+			// not pin idle sockets in the default 300 s pool; a custom fetcher
+			// (tests) keeps its own transport untouched.
+			let response: Response;
+			if (options.fetcher) {
+				response = await options.fetcher(url, { signal: effectiveSignal });
+			} else {
+				response = await guardedFetch(url, { signal: effectiveSignal, session: bulkDownloadFetchSession() });
+			}
 			if (!response.ok) throw new DomainError("internal", `HTTP ${response.status}`, { code: "download.http_error" });
 
 			if (options.allowedContentTypes?.length) {

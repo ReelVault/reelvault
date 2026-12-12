@@ -3,7 +3,9 @@ import { chmod, mkdtemp, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { write } from "bun";
+import { bulkDownloadFetchSession, closeBulkDownloadFetchSession } from "@/utils/http/url-guard.utils";
 import { registerStorageHealthPort, type StorageHealthPort } from "@/utils/storage/storage-health.ports";
+import { stubFetch } from "../../../tests/helpers/fetch-stub.helper";
 import { removeTree } from "./directory.utils";
 import {
 	checkFileExistence,
@@ -23,7 +25,11 @@ import {
 
 const temporaryDirectories: string[] = [];
 
+const originalFetch = globalThis.fetch;
+
 afterEach(async () => {
+	globalThis.fetch = originalFetch;
+	closeBulkDownloadFetchSession();
 	await Promise.all(temporaryDirectories.splice(0).map(async (directory) => await removeTree(directory)));
 });
 
@@ -168,6 +174,23 @@ describe("downloadFile", () => {
 		expect(errors).toHaveLength(1);
 		expect(errors[0]).toMatchObject({ category: "validation", code: "download.exceeds_size_limit" });
 		expect(await Bun.file(destination).exists()).toBeFalse();
+	});
+
+	test("writes the guarded response body fetched through the bounded bulk session", async () => {
+		const calls = stubFetch(() => new Response("okdata"));
+		const directory = await mkdtemp(join(tmpdir(), "reelvault-file-utils-"));
+		temporaryDirectories.push(directory);
+		const destination = join(directory, "artifact.bin");
+
+		const result = await downloadFile("https://1.1.1.1/artifact", destination);
+
+		expect(result).toBe(true);
+		expect(await Bun.file(destination).text()).toBe("okdata");
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.url).toBe("https://1.1.1.1/artifact");
+		expect(calls[0]?.tls).toEqual({ serverName: "1.1.1.1" });
+		expect(calls[0]?.session).toBe(bulkDownloadFetchSession());
+		expect(calls[0]?.session).toBeInstanceOf(Bun.FetchSession);
 	});
 
 	test("does not write a download whose signal is already aborted", async () => {

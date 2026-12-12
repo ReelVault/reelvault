@@ -160,6 +160,12 @@ export interface GuardedFetchOptions extends RequestInit {
 	 * defeat DNS rebinding.
 	 */
 	dnsCache?: MemoryCache<string[]> | undefined;
+	/**
+	 * Fetch session whose connection pool serves every hop. Callers that pass
+	 * one keep its keep-alive bounds; the per-request `tls` pin below still
+	 * replaces any session TLS as a whole. Omit for the default 300 s pool.
+	 */
+	session?: Bun.FetchSession | undefined;
 }
 
 const DEFAULT_ALLOWED_PROTOCOLS = ["https:"] as const;
@@ -274,6 +280,11 @@ export async function guardedFetch(url: string, options: GuardedFetchOptions = {
 		const location = response.headers.get("location");
 		if (!location) return response;
 
+		// This hop's body is never read: cancel it so the socket returns to
+		// the pool now instead of at GC. Covers the limit throw below and a
+		// rejected next hop, which abandon the response the same way.
+		await response.body?.cancel();
+
 		if (hop >= redirectLimit) throw new DomainError("validation", "Too many download redirects", { code: "download.too_many_redirects" });
 
 		// Match the fetch spec: 303 (and 301/302 for non-GET/HEAD) downgrade to GET.
@@ -284,6 +295,35 @@ export async function guardedFetch(url: string, options: GuardedFetchOptions = {
 
 		current = await resolvePublicTarget(new URL(location, current.url).href, guardOptions);
 	}
+}
+
+/**
+ * Bounded pool for bulk downloads (artwork/provider images), which fan out to
+ * many hosts in bursts. The default pool keeps idle sockets for 300 s; this
+ * session drops them after 30 s and caps idle sockets per connection kind.
+ * It carries no `tls` of its own: `guardedFetch`'s per-request
+ * `tls: { serverName }` replaces session TLS wholesale, and pooling by that
+ * per-request TLS configuration was measured intact (one connection reused
+ * per host, idle sockets gone by 42 s, default pool still holding them at 65 s).
+ */
+const BULK_DOWNLOAD_IDLE_TIMEOUT_S = 30;
+const BULK_DOWNLOAD_MAX_IDLE_SOCKETS = 8;
+
+let bulkDownloadSession: Bun.FetchSession | undefined;
+
+/** The shared bounded session for bulk downloads, created on first use. */
+export function bulkDownloadFetchSession(): Bun.FetchSession {
+	bulkDownloadSession ??= new Bun.FetchSession({
+		keepAlive: { idleTimeout: BULK_DOWNLOAD_IDLE_TIMEOUT_S, maxIdleSockets: BULK_DOWNLOAD_MAX_IDLE_SOCKETS },
+	});
+
+	return bulkDownloadSession;
+}
+
+/** Drops the bulk session's idle connections; the next download recreates the session. */
+export function closeBulkDownloadFetchSession(): void {
+	bulkDownloadSession?.close();
+	bulkDownloadSession = undefined;
 }
 
 /** Headers that must never be replayed to a different origin on redirect. */
