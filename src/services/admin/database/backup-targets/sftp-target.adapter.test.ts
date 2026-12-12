@@ -1,6 +1,124 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { serverConfig } from "@/config/server/server.config";
 import { DomainError } from "@/utils/errors/domain.errors";
-import { assertSftpSupported, sftpBinariesAvailable } from "./sftp-target.adapter";
+import { isRecord } from "@/utils/types/type.utils";
+import { copyTestBackup, createTestBackup, type TestBackup } from "../../../../../tests/helpers/backup-targets.fixture";
+import type { SftpBackupTarget } from "./backup-targets.types";
+import { applySftpRetention, assertSftpSupported, sftpBinariesAvailable, testSftp, uploadSftp } from "./sftp-target.adapter";
+
+const FAKE_SFTP_SCRIPT = [
+	"#!/bin/sh",
+	`printf 'CALL %s\\n' "$*" >> "$RV_FAKE_SFTP_LOG"`,
+	"count=0",
+	'if [ -f "$RV_FAKE_SFTP_COUNT" ]; then count=$(cat "$RV_FAKE_SFTP_COUNT"); fi',
+	"count=$((count + 1))",
+	`printf '%s' "$count" > "$RV_FAKE_SFTP_COUNT"`,
+	'if [ -n "$RV_FAKE_SFTP_EARLY_EXIT_AFTER" ] && [ "$count" -gt "$RV_FAKE_SFTP_EARLY_EXIT_AFTER" ]; then',
+	"  exit 1",
+	"fi",
+	"while IFS= read -r line; do",
+	`  printf 'CMD %s\\n' "$line" >> "$RV_FAKE_SFTP_LOG"`,
+	`  clean=$(printf '%s' "$line" | tr -d '"')`,
+	"  set -- $clean",
+	"  cmd=$1",
+	'  case "$cmd" in',
+	"    cd) ;;",
+	'    pwd) echo "$PWD" ;;',
+	"    ls)",
+	'      if [ "$2" = "-1" ]; then',
+	'        for f in "$3"/*; do [ -e "$f" ] && basename "$f"; done',
+	"      else",
+	'        /bin/ls -l "$3"',
+	"      fi",
+	"      ;;",
+	'    put) mkdir -p "$(dirname -- "$3")" && cp -- "$2" "$3" || exit 1 ;;',
+	'    get) cp -- "$2" "$3" || exit 1 ;;',
+	'    rm) rm -f -- "$2" ;;',
+	'    *) echo "unknown command: $cmd" >&2 && exit 1 ;;',
+	"  esac",
+	"done",
+	"exit 0",
+	"",
+].join("\n");
+
+interface FakeSftp {
+	target: SftpBackupTarget;
+	remoteDir: string;
+	logPath: string;
+	cleanup(): Promise<void>;
+}
+
+const activeFakes: FakeSftp[] = [];
+const activeBackups: TestBackup[] = [];
+
+afterEach(async () => {
+	for (const fake of activeFakes.splice(0)) await fake.cleanup();
+	for (const backup of activeBackups.splice(0)) await backup.cleanup();
+});
+
+/** Installs a stub `sftp` first on PATH; its "remote" is a plain directory the target points at. */
+async function installFakeSftp(retentionCount = 7): Promise<FakeSftp> {
+	const dir = await mkdtemp(join(tmpdir(), "rv-fake-sftp-"));
+	const binDir = join(dir, "bin");
+	const remoteDir = join(dir, "remote");
+	await mkdir(binDir, { recursive: true });
+	await mkdir(remoteDir, { recursive: true });
+	await mkdir(serverConfig.paths.backups, { recursive: true });
+	const logPath = join(dir, "calls.log");
+	await writeFile(logPath, "");
+	await writeFile(join(binDir, "sftp"), FAKE_SFTP_SCRIPT);
+	await chmod(join(binDir, "sftp"), 0o755);
+
+	const savedPath = Bun.env.PATH ?? "";
+	Bun.env.PATH = `${binDir}:${savedPath}`;
+	Bun.env.RV_FAKE_SFTP_LOG = logPath;
+	Bun.env.RV_FAKE_SFTP_COUNT = join(dir, "count");
+	Bun.env.RV_FAKE_SFTP_EARLY_EXIT_AFTER = "";
+
+	const cleanup = async () => {
+		Bun.env.PATH = savedPath;
+		Bun.env.RV_FAKE_SFTP_LOG = "";
+		Bun.env.RV_FAKE_SFTP_COUNT = "";
+		Bun.env.RV_FAKE_SFTP_EARLY_EXIT_AFTER = "";
+		await rm(dir, { recursive: true, force: true });
+	};
+	const target: SftpBackupTarget = {
+		id: "nas",
+		type: "sftp",
+		enabled: true,
+		retentionCount,
+		host: "backup.example.com",
+		port: 22,
+		username: "rv",
+		privateKeyPath: "/keys/id_ed25519",
+		remoteDir,
+		knownHostsPath: "/keys/known_hosts",
+	};
+	const fake: FakeSftp = { target, remoteDir, logPath, cleanup };
+	activeFakes.push(fake);
+
+	return fake;
+}
+
+/** The commands of each spawned session, in spawn order, read back from the stub's log. */
+async function readCalls(logPath: string): Promise<string[][]> {
+	const text = await readFile(logPath, "utf8").catch(() => "");
+	const calls: string[][] = [];
+	let current: string[] | null = null;
+	for (const line of text.split("\n")) {
+		if (line.startsWith("CALL ")) {
+			current = [];
+			calls.push(current);
+		} else if (line.startsWith("CMD ") && current !== null) {
+			current.push(line.slice(4));
+		}
+	}
+
+	return calls;
+}
 
 function failureCode(run: () => unknown): string {
 	try {
@@ -19,4 +137,80 @@ test("reports a stable unsupported code when the host has no SFTP tools", () => 
 test("uses the host sftp binary when present", () => {
 	expect(sftpBinariesAvailable(() => null)).toBe(false);
 	expect(sftpBinariesAvailable((name) => (name === "sftp" ? "/usr/bin/sftp" : null))).toBe(true);
+});
+
+test("an sftp client exiting before its batch settles as a target failure, not a crash", async () => {
+	const fake = await installFakeSftp();
+	Bun.env.RV_FAKE_SFTP_EARLY_EXIT_AFTER = "0";
+
+	await expect(testSftp(fake.target, new AbortController().signal)).rejects.toMatchObject({
+		category: "internal",
+		code: "backup.target_unreachable",
+	});
+
+	const calls = await readCalls(fake.logPath);
+	expect(calls).toHaveLength(1);
+});
+
+test("uploads and verification share one sftp session and the remote copy matches the manifest", async () => {
+	const backup = await createTestBackup();
+	activeBackups.push(backup);
+	const fake = await installFakeSftp();
+
+	await uploadSftp(fake.target, backup.replication, new AbortController().signal);
+
+	const calls = await readCalls(fake.logPath);
+	expect(calls).toHaveLength(1);
+	expect(calls[0]?.map((command) => command.split(" ")[0])).toEqual(["put", "put", "get"]);
+
+	const remoteBytes = await readFile(join(fake.remoteDir, backup.replication.fileName));
+	const sourceBytes = await readFile(backup.replication.filePath);
+	expect(remoteBytes.equals(sourceBytes)).toBe(true);
+
+	const parsed: unknown = JSON.parse(await readFile(join(fake.remoteDir, `${backup.replication.fileName}.manifest.json`), "utf8"));
+	expect(isRecord(parsed) && parsed.sha256).toBe(backup.replication.manifest.sha256);
+});
+
+test("retention deletes every past-count copy in one sftp session", async () => {
+	const backup = await createTestBackup();
+	activeBackups.push(backup);
+	const fake = await installFakeSftp(1);
+	const oldest = "reelvault_backup_2026-11-26_00-00-00-000.sqlite";
+	const second = "reelvault_backup_2026-11-27_00-00-00-000.sqlite";
+	const third = "reelvault_backup_2026-11-28_00-00-00-000.sqlite";
+	const newest = "reelvault_backup_2026-11-29_00-00-00-000.sqlite";
+	for (const name of [oldest, second, third, newest]) await copyTestBackup(backup.replication, fake.remoteDir, name);
+
+	const deleted = await applySftpRetention(fake.target, new AbortController().signal);
+
+	const calls = await readCalls(fake.logPath);
+	const rmCalls = calls.filter((commands) => commands.some((command) => command.startsWith("rm ")));
+	expect(rmCalls).toHaveLength(1);
+	expect(rmCalls[0]?.filter((command) => command.startsWith("rm "))).toHaveLength(6);
+	expect(deleted).toEqual([third, second, oldest]);
+
+	const remaining = (await readdir(fake.remoteDir)).filter((name) => name.endsWith(".sqlite")).toSorted();
+	expect(remaining).toEqual([newest]);
+});
+
+test("retention does not protect a corrupt newest remote copy over a verified older one", async () => {
+	const backup = await createTestBackup();
+	activeBackups.push(backup);
+	const fake = await installFakeSftp(1);
+	const oldest = "reelvault_backup_2026-11-27_00-00-00-000.sqlite";
+	const middle = "reelvault_backup_2026-11-28_00-00-00-000.sqlite";
+	const newest = "reelvault_backup_2026-11-29_00-00-00-000.sqlite";
+	for (const name of [oldest, middle, newest]) await copyTestBackup(backup.replication, fake.remoteDir, name);
+
+	const newestPath = join(fake.remoteDir, newest);
+	const corrupted = Buffer.from(await readFile(newestPath));
+	corrupted.writeUInt8(corrupted.readUInt8(corrupted.length - 1) ^ 0xff, corrupted.length - 1);
+	await writeFile(newestPath, corrupted);
+
+	const deleted = await applySftpRetention(fake.target, new AbortController().signal);
+
+	expect(deleted).toEqual([oldest]);
+
+	const remaining = (await readdir(fake.remoteDir)).filter((name) => name.endsWith(".sqlite")).toSorted();
+	expect(remaining).toEqual([middle, newest]);
 });

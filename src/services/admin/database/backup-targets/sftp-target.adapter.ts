@@ -6,11 +6,23 @@ import { backupManifestPath, inspectBackupManifest } from "@/services/admin/data
 import { timeoutSignal } from "@/utils/async/cancellation.utils";
 import { constantTimeEquals } from "@/utils/crypto/crypto.utils";
 import { withTempPath } from "@/utils/filesystem/file.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
+import { isFiniteNumber, isNonEmptyString, isRecord } from "@/utils/types/type.utils";
 import type { BackupReplication, SftpBackupTarget } from "./backup-targets.types";
 import { BACKUP_FILE_PATTERN, backupManifestName, joinRemoteDir, selectBackupsToDelete, targetError } from "./backup-targets.utils";
 
-const SFTP_TIMEOUT_MS = 30_000;
+const SFTP_CONNECT_TIMEOUT_MS = 30_000;
+const SFTP_BATCH_TIMEOUT_MS = 30_000;
+const SFTP_DELETE_TIMEOUT_MS = 1_000;
+const MIN_TRANSFER_BYTES_PER_SECOND = 128 * 1024;
+const SERVER_ALIVE_INTERVAL_SECONDS = 15;
+const SERVER_ALIVE_COUNT_MAX = 4;
 const LIST_WHITESPACE_REGEX = /\s+/;
+
+/** Bounds a transfer batch by payload at a conservative floor rate, instead of the fixed connect-scale timeout. */
+function transferTimeoutMs(bytes: number): number {
+	return SFTP_BATCH_TIMEOUT_MS + Math.ceil(bytes / MIN_TRANSFER_BYTES_PER_SECOND) * 1000;
+}
 
 type Binaries = (name: string) => string | null;
 
@@ -44,7 +56,16 @@ interface BatchResult {
 	stderr: string;
 }
 
-async function runBatch(target: SftpBackupTarget, commands: readonly string[], signal: AbortSignal): Promise<BatchResult> {
+interface BatchOptions {
+	timeoutMs?: number | undefined;
+}
+
+async function runBatch(
+	target: SftpBackupTarget,
+	commands: readonly string[],
+	signal: AbortSignal,
+	options: BatchOptions = {},
+): Promise<BatchResult> {
 	const args = [
 		"-b",
 		"-",
@@ -52,6 +73,12 @@ async function runBatch(target: SftpBackupTarget, commands: readonly string[], s
 		"StrictHostKeyChecking=yes",
 		"-o",
 		`UserKnownHostsFile=${target.knownHostsPath}`,
+		"-o",
+		`ConnectTimeout=${SFTP_CONNECT_TIMEOUT_MS / 1000}`,
+		"-o",
+		`ServerAliveInterval=${SERVER_ALIVE_INTERVAL_SECONDS}`,
+		"-o",
+		`ServerAliveCountMax=${SERVER_ALIVE_COUNT_MAX}`,
 		"-i",
 		target.privateKeyPath,
 		"-P",
@@ -59,7 +86,7 @@ async function runBatch(target: SftpBackupTarget, commands: readonly string[], s
 		"--",
 		`${target.username}@${target.host}`,
 	];
-	const child = spawn("sftp", args, { signal: timeoutSignal(SFTP_TIMEOUT_MS, signal) });
+	const child = spawn("sftp", args, { signal: timeoutSignal(options.timeoutMs ?? SFTP_BATCH_TIMEOUT_MS, signal) });
 	let stdout = "";
 	let stderr = "";
 	child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
@@ -68,11 +95,23 @@ async function runBatch(target: SftpBackupTarget, commands: readonly string[], s
 	child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
 		stderr += chunk;
 	});
-	const result = await new Promise<BatchResult>((resolve, reject) => {
+	const settled = new Promise<BatchResult>((resolve, reject) => {
 		child.on("error", reject);
+		// A client that exits before reading its batch (bad host, rejected key) closes the pipe; without this listener
+		// Bun raises the resulting stdin EPIPE as an uncaught exception that can take the server down with it.
+		child.stdin.on("error", (error: Error) => {
+			child.kill();
+			reject(error);
+		});
 		child.on("close", (code) => resolve({ code, stdout, stderr }));
 		child.stdin.end(`${commands.join("\n")}\n`);
 	});
+	let result: BatchResult;
+	try {
+		result = await settled;
+	} catch (error) {
+		throw targetError("backup.target_unreachable", "SFTP batch failed", target.id, error);
+	}
 	if (result.code !== 0) {
 		throw targetError("backup.target_unreachable", "SFTP batch failed", target.id, new Error(`exit ${String(result.code)}`));
 	}
@@ -89,26 +128,79 @@ export async function uploadSftp(target: SftpBackupTarget, replication: BackupRe
 	assertSftpSupported(target.id);
 	const remote = joinRemoteDir(target.remoteDir, replication.fileName);
 	const remoteManifest = joinRemoteDir(target.remoteDir, backupManifestName(replication.fileName));
-	// awaits: sequential — the upload completes before the copy is downloaded and hashed
-	await runBatch(
-		target,
-		[
-			`put ${quote(replication.filePath)} ${quote(remote)}`,
-			`put ${quote(backupManifestPath(replication.filePath))} ${quote(remoteManifest)}`,
-			`ls -l ${quote(remote)}`,
-		],
-		signal,
-	);
-
 	await withTempPath(join(serverConfig.paths.backups, `.rv-sftp-${replication.fileName}`), ".tmp", async (tempPath) => {
-		// awaits: sequential — the copy is downloaded, the manifest read, then the bytes hashed
-		await runBatch(target, [`get ${quote(remote)} ${quote(tempPath)}`], signal);
+		// awaits: sequential — one batch puts both files before the verification get runs in the same session,
+		// then the source manifest is inspected and the downloaded copy hashed
+		await runBatch(
+			target,
+			[
+				`put ${quote(replication.filePath)} ${quote(remote)}`,
+				`put ${quote(backupManifestPath(replication.filePath))} ${quote(remoteManifest)}`,
+				`get ${quote(remote)} ${quote(tempPath)}`,
+			],
+			signal,
+			{ timeoutMs: transferTimeoutMs(replication.manifest.sizeBytes * 2) },
+		);
 		const inspection = await inspectBackupManifest(replication.filePath);
 		const { sha256 } = await hashBackupFile(tempPath);
 		if (inspection.status !== "valid" || !constantTimeEquals(sha256, replication.manifest.sha256)) {
 			throw targetError("backup.target_verification_failed", "SFTP copy does not match its manifest", target.id);
 		}
 	});
+}
+
+async function downloadRemoteManifest(
+	target: SftpBackupTarget,
+	name: string,
+	signal: AbortSignal,
+): Promise<{ sha256: string; sizeBytes: number } | null> {
+	const remoteManifest = joinRemoteDir(target.remoteDir, backupManifestName(name));
+
+	return await withTempPath(join(serverConfig.paths.backups, `.rv-sftp-${name}.manifest`), ".tmp", async (tempPath) => {
+		try {
+			await runBatch(target, [`get ${quote(remoteManifest)} ${quote(tempPath)}`], signal);
+		} catch {
+			return null;
+		}
+		const raw = await Bun.file(tempPath)
+			.text()
+			.catch(() => null);
+		const manifest = safeParseJson(raw);
+		if (!(isRecord(manifest) && isNonEmptyString(manifest.sha256) && isFiniteNumber(manifest.sizeBytes) && manifest.sizeBytes >= 0)) {
+			return null;
+		}
+
+		return { sha256: manifest.sha256, sizeBytes: manifest.sizeBytes };
+	});
+}
+
+/** A remote copy counts as verified only when its downloaded bytes hash to the sha256 in its downloaded manifest. */
+async function isVerifiedRemoteCopy(target: SftpBackupTarget, name: string, signal: AbortSignal): Promise<boolean> {
+	const manifest = await downloadRemoteManifest(target, name, signal);
+	if (!manifest) return false;
+
+	const remote = joinRemoteDir(target.remoteDir, name);
+
+	return await withTempPath(join(serverConfig.paths.backups, `.rv-sftp-${name}`), ".tmp", async (tempPath) => {
+		try {
+			await runBatch(target, [`get ${quote(remote)} ${quote(tempPath)}`], signal, {
+				timeoutMs: transferTimeoutMs(manifest.sizeBytes),
+			});
+		} catch {
+			return false;
+		}
+		const { sha256, sizeBytes } = await hashBackupFile(tempPath);
+
+		return sizeBytes === manifest.sizeBytes && constantTimeEquals(sha256, manifest.sha256);
+	});
+}
+
+async function findNewestVerifiedRemote(target: SftpBackupTarget, names: readonly string[], signal: AbortSignal): Promise<string | null> {
+	for (const name of names) {
+		if (await isVerifiedRemoteCopy(target, name, signal)) return name;
+	}
+
+	return null;
 }
 
 export async function applySftpRetention(target: SftpBackupTarget, signal: AbortSignal): Promise<string[]> {
@@ -119,16 +211,19 @@ export async function applySftpRetention(target: SftpBackupTarget, signal: Abort
 		.filter((name) => BACKUP_FILE_PATTERN.test(name))
 		.toSorted()
 		.toReversed();
-	const newestVerified = names.find((name) => entries.includes(backupManifestName(name))) ?? null;
+	const withManifest = names.filter((name) => entries.includes(backupManifestName(name)));
+	const newestVerified = await findNewestVerifiedRemote(target, withManifest, signal);
 	const toDelete = selectBackupsToDelete(names, target.retentionCount, newestVerified);
+	if (toDelete.length === 0) return toDelete;
 
+	const commands: string[] = [];
 	for (const name of toDelete) {
-		await runBatch(
-			target,
-			[`rm ${quote(joinRemoteDir(target.remoteDir, name))}`, `rm ${quote(joinRemoteDir(target.remoteDir, backupManifestName(name)))}`],
-			signal,
+		commands.push(
+			`rm ${quote(joinRemoteDir(target.remoteDir, name))}`,
+			`rm ${quote(joinRemoteDir(target.remoteDir, backupManifestName(name)))}`,
 		);
 	}
+	await runBatch(target, commands, signal, { timeoutMs: SFTP_BATCH_TIMEOUT_MS + commands.length * SFTP_DELETE_TIMEOUT_MS });
 
 	return toDelete;
 }
