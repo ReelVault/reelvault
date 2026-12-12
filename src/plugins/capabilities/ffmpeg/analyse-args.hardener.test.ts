@@ -1,7 +1,9 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
+import { systemResourcesService } from "@/config/system-resources.service";
+import { stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { insertLibraries, insertLibraryPaths } from "../../../../tests/helpers/rows.fixture";
 import { useTempDir } from "../../../../tests/helpers/temp-dir.helper";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
@@ -11,6 +13,16 @@ const SECURITY_VIOLATION = { category: "validation", code: "plugin.ffmpeg.securi
 const OUTSIDE_PATH = "/etc/reelvault-outside.mp4";
 const tempDir = useTempDir();
 const db = useTestDatabase();
+const stubs: Array<{ restore(): void }> = [];
+
+afterEach(() => {
+	for (const stub of stubs.splice(0)) stub.restore();
+});
+
+/** Pins the machine's ffmpeg thread budget: it is a host probe, so the test supplies the fact. */
+function ffmpegThreadBudget(threads: number): void {
+	stubs.push(stubMethod(systemResourcesService, "getFfmpegThreads", () => threads));
+}
 
 /**
  * A library folder registered in the test database, beside a folder no library covers. Both are real directories, so the input
@@ -151,6 +163,42 @@ describe("hardenAnalyseArgs accepted argv", () => {
 			input,
 			"-metadata",
 			OUTSIDE_PATH,
+			"-f",
+			"null",
+			"-",
+		]);
+	});
+
+	test("a requested thread count above the ffmpeg budget is clamped to the budget", async () => {
+		ffmpegThreadBudget(8);
+		const { library } = await libraryAndOutside();
+		const input = touch(join(library, "movie.mkv"));
+
+		expect(await hardenAnalyseArgs(["-i", input, "-threads", "9999", "-f", "null", "-"], false)).toEqual([
+			"-protocol_whitelist",
+			"file,crypto",
+			"-i",
+			input,
+			"-threads",
+			"8",
+			"-f",
+			"null",
+			"-",
+		]);
+	});
+
+	test("a requested thread count inside the ffmpeg budget is kept", async () => {
+		ffmpegThreadBudget(8);
+		const { library } = await libraryAndOutside();
+		const input = touch(join(library, "movie.mkv"));
+
+		expect(await hardenAnalyseArgs(["-i", input, "-threads", "2", "-f", "null", "-"], false)).toEqual([
+			"-protocol_whitelist",
+			"file,crypto",
+			"-i",
+			input,
+			"-threads",
+			"2",
 			"-f",
 			"null",
 			"-",

@@ -1,5 +1,6 @@
 import { isAbsolute, resolve } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
+import { systemResourcesService } from "@/config/system-resources.service";
 import { getEffectiveHwaccel } from "@/integrations/ffmpeg/capabilities/ffmpeg.capabilities";
 import { hardwareDecodeArgs } from "@/integrations/ffmpeg/capabilities/hwaccel.utils";
 import { activeLibraryRootPaths } from "@/services/libraries/libraries.utils";
@@ -152,6 +153,14 @@ interface AnalyseArgs {
 	readonly outputs: string[];
 }
 
+/** Clamps a `-threads` value to the machine-wide ffmpeg budget; values at or under it (including `0` for auto) pass through. */
+function clampThreadsValue(value: string, budget: number): string {
+	const requested = Number(value);
+	if (!Number.isFinite(requested) || requested <= budget) return value;
+
+	return String(budget);
+}
+
 /** Splits an argv into its inputs and outputs, refusing any option the allow-list does not know. */
 function parseAnalyseArgs(args: string[]): AnalyseArgs {
 	const inputs: string[] = [];
@@ -233,8 +242,9 @@ function assertAnalyseArgsAllowed(args: string[]): void {
  * Hardens plugin-supplied analysis argv: rejects banned flags/filters/formats and
  * options the allow-list does not know, confines every input to an active library
  * or a managed directory, restricts inputs to a local-file protocol whitelist
- * (blocks http/rtsp/… SSRF), optionally adds hardware decode args, and requires
- * every output to stay inside server-managed directories.
+ * (blocks http/rtsp/… SSRF), clamps `-threads` to the machine's ffmpeg thread
+ * budget, optionally adds hardware decode args, and requires every output to
+ * stay inside server-managed directories.
  */
 export async function hardenAnalyseArgs(args: string[], hardwareDecode: boolean): Promise<string[]> {
 	assertAnalyseArgsAllowed(args);
@@ -242,8 +252,12 @@ export async function hardenAnalyseArgs(args: string[], hardwareDecode: boolean)
 	await assertInputsConfined(parsed.inputs);
 
 	const hwArgs = hardwareDecode ? hardwareDecodeArgs(getEffectiveHwaccel()) : [];
+	const threadBudget = systemResourcesService.getFfmpegThreads();
 	const hardened: string[] = [];
-	for (const arg of args) {
+	for (let index = 0; index < args.length; index++) {
+		const arg = args[index];
+		if (arg === undefined) continue;
+
 		if (arg === "-i") {
 			// Per-input options: restrict every input to local files (blocks http/rtsp/… SSRF),
 			// optionally decode with the server-configured hardware accelerator.
@@ -252,6 +266,15 @@ export async function hardenAnalyseArgs(args: string[], hardwareDecode: boolean)
 		}
 
 		hardened.push(arg);
+		if (optionArity(arg) === 1) {
+			const value = args[index + 1];
+			if (value === undefined) continue;
+			// A plugin must not claim more threads than the machine-wide ffmpeg budget: analyses run concurrently
+			// against the heavy-subprocess budget, so an unbounded `-threads` oversubscribes every core several
+			// times over. Values at or under the budget (and `0`, ffmpeg's auto choice) pass through unchanged.
+			hardened.push(arg.split(":")[0] === "-threads" ? clampThreadsValue(value, threadBudget) : value);
+			index += 1;
+		}
 	}
 
 	const allowedRoots = managedRoots();
