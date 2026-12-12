@@ -1,0 +1,66 @@
+import type {
+	MediaFilePreferences,
+	SeriesPreferences,
+	UpdateMediaFilePreferencesBody,
+	UpdateSeriesPreferencesBody,
+} from "@reelvault/sdk/common";
+import { seriesPreferencesService } from "@/services/playback/preferences/series-preferences.service";
+import { subtitleDelayService } from "@/services/playback/preferences/subtitle-delay.service";
+
+/** One profile's saved settings for a series, assembled from the specials, order and subtitle-delay stores. */
+export async function getSeriesPreferences(metadataId: string, profileId: string): Promise<SeriesPreferences> {
+	const [specials, order, delay] = await Promise.all([
+		seriesPreferencesService.getSpecialsSettings(metadataId, profileId),
+		seriesPreferencesService.getOrderSettings(metadataId, profileId),
+		subtitleDelayService.getSeries(metadataId, profileId),
+	]);
+
+	return {
+		metadataId,
+		specialsPolicy: specials.specialsPolicy,
+		specialsCount: specials.specialsCount,
+		order,
+		subtitleDelayMs: delay.subtitleDelayMs,
+	};
+}
+
+/** Merge-patch: applies only the fields present, then returns the stored state. */
+export async function updateSeriesPreferences(
+	metadataId: string,
+	body: UpdateSeriesPreferencesBody,
+	profileId: string,
+): Promise<SeriesPreferences> {
+	if (body.specialsPolicy !== undefined) {
+		await seriesPreferencesService.setSpecialsPolicy(metadataId, body.specialsPolicy, profileId);
+	}
+	if (body.order !== undefined) {
+		await seriesPreferencesService.setEpisodeOrder(
+			metadataId,
+			{ mode: body.order.mode, episodeIds: body.order.episodeIds ?? [] },
+			profileId,
+		);
+	}
+	if (body.subtitleDelayMs === null) {
+		await subtitleDelayService.resetSeries(metadataId, profileId);
+	} else if (body.subtitleDelayMs !== undefined) {
+		await subtitleDelayService.setSeries(metadataId, body.subtitleDelayMs, profileId);
+	}
+
+	return await getSeriesPreferences(metadataId, profileId);
+}
+
+export async function getMediaFilePreferences(mediaFileId: string, profileId: string): Promise<MediaFilePreferences> {
+	return await subtitleDelayService.getForFile(mediaFileId, profileId);
+}
+
+/** Merge-patch: `null` removes the file override so the file falls back to its series. */
+export async function updateMediaFilePreferences(
+	mediaFileId: string,
+	body: UpdateMediaFilePreferencesBody,
+	profileId: string,
+): Promise<MediaFilePreferences> {
+	if (body.subtitleDelayMs === null) return await subtitleDelayService.resetForFile(mediaFileId, profileId);
+	if (body.subtitleDelayMs === undefined) return await subtitleDelayService.getForFile(mediaFileId, profileId);
+
+	return await subtitleDelayService.setForFile(mediaFileId, body.subtitleDelayMs, profileId);
+}

@@ -31,7 +31,8 @@ import { serverRoutes } from "@/api/routes/v1/system/server.routes";
 import { calendarRoutes, discoverRoutes } from "@/api/routes/v1/users/discover.routes";
 import { meRoutes } from "@/api/routes/v1/users/me.routes";
 import { meAccountRoutes } from "@/api/routes/v1/users/me-account.routes";
-import { nextUpRoutes, subtitleDelayRoutes } from "@/api/routes/v1/users/me-preferences.routes";
+import { mePreferenceResourceRoutes } from "@/api/routes/v1/users/me-preferences.resources.routes";
+import { nextUpRoutes } from "@/api/routes/v1/users/me-preferences.routes";
 import { meRatingsRoutes } from "@/api/routes/v1/users/me-ratings.routes";
 import { meWatchStateRoutes } from "@/api/routes/v1/users/me-watch-state.routes";
 import { meSessionRoutes, profileReferenceRoutes, profilesRoutes } from "@/api/routes/v1/users/profiles.routes";
@@ -55,7 +56,7 @@ export const v1Routes = new Elysia()
 	.use(meRatingsRoutes)
 	.use(meWatchStateRoutes)
 	.use(nextUpRoutes)
-	.use(subtitleDelayRoutes)
+	.use(mePreferenceResourceRoutes)
 
 	// Media Files
 	.use(librariesRoutes)

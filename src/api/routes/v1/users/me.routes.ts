@@ -40,18 +40,11 @@ import {
 } from "@/api/schemas/common/common.schema";
 import { MediaFileIdParams, MetadataIdParams } from "@/api/schemas/common/route-params.schema";
 import { continueWatchingQuerySchema } from "@/api/schemas/playback/continue-watching.schema";
-import {
-	EpisodeOrderBodySchema,
-	SeriesEpisodeOrderResponseSchema,
-	SeriesSpecialsResponseSchema,
-	SmartPlayWithSpecialsResponseSchema,
-	SpecialsPolicySchema,
-} from "@/api/schemas/playback/series-preferences.schema";
+import { SmartPlayWithSpecialsResponseSchema } from "@/api/schemas/playback/series-preferences.schema";
 import { hydratedWatchlistPaginatedSchema, watchlistPaginatedSchema, watchlistResponseSchema } from "@/api/schemas/users/watchlist.schema";
 import { assertRouteMediaAccess, requireProfileId, requireUser } from "@/api/utils/access-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { authService } from "@/services/auth/auth.service";
-import { seriesPreferencesService } from "@/services/playback/preferences/series-preferences.service";
 import { playbackProgressService } from "@/services/playback/progress/playback-progress.service";
 import { serverStateService } from "@/services/server/server-state.service";
 import { continueWatchingForProfile } from "@/services/users/discover/discover-random.service";
@@ -83,9 +76,6 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		"me.watchlist.hydrated.paginated.schema": hydratedWatchlistPaginatedSchema,
 		"me.playback-suggestions.batch.response": BatchSmartPlayResponseSchema,
 		"me.playback-suggestions.response": SmartPlayWithSpecialsResponseSchema,
-		"me.series-specials.response": SeriesSpecialsResponseSchema,
-		"me.series-order.body": EpisodeOrderBodySchema,
-		"me.series-order.response": SeriesEpisodeOrderResponseSchema,
 		"me.watchlist.bulk.body": WatchlistBulkBodySchema,
 		"me.watchlist.bulk.response": WatchlistBulkResponseSchema,
 		"me.watchlist.clear.response": WatchlistClearResponseSchema,
@@ -261,58 +251,6 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "me.playback-suggestions.response" },
 			...cached({ maxAge: 10, private: true }),
 			detail: { description: "Get smart play / next episode playback suggestion and the title's specials count." },
-		},
-	)
-	.get(
-		"/series-preferences/:metadataId",
-		async ({ params, profile }) => await seriesPreferencesService.getSpecialsSettings(params.metadataId, requireProfileId(profile)),
-		{
-			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.AUTH, 200: "me.series-specials.response" },
-			detail: { description: "Get the active profile's specials policy and count for one series." },
-		},
-	)
-	.put(
-		"/series-preferences/:metadataId",
-		async ({ params, body, profile }) =>
-			await seriesPreferencesService.setSpecialsPolicy(params.metadataId, body.policy, requireProfileId(profile)),
-		{
-			rateLimit: routeLimit("series-preference-update", 60),
-			params: MetadataIdParams,
-			body: t.Object({ policy: SpecialsPolicySchema }),
-			response: { ...ROUTE_ERRORS.AUTH, 200: "me.series-specials.response" },
-			detail: {
-				description:
-					"Set how the active profile shows a series' specials: `separate` (default), `seasonZero` or `hidden`. Returns the effective policy and specials count.",
-			},
-		},
-	)
-	.get(
-		"/series-preferences/:metadataId/order",
-		async ({ params, profile }) => await seriesPreferencesService.getOrderSettings(params.metadataId, requireProfileId(profile)),
-		{
-			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.AUTH, 200: "me.series-order.response" },
-			detail: { description: "Get the active profile's effective episode order for one series." },
-		},
-	)
-	.put(
-		"/series-preferences/:metadataId/order",
-		async ({ params, body, profile }) =>
-			await seriesPreferencesService.setEpisodeOrder(
-				params.metadataId,
-				{ mode: body.mode, episodeIds: body.episodeIds ?? [] },
-				requireProfileId(profile),
-			),
-		{
-			rateLimit: routeLimit("series-order-update", 30),
-			params: MetadataIdParams,
-			body: "me.series-order.body",
-			response: { ...ROUTE_ERRORS.AUTH, 200: "me.series-order.response" },
-			detail: {
-				description:
-					"Set the active profile's episode order: `airing` (default), `dvd`, `absolute` or `manual` with an explicit `episodeIds` list. Returns the effective order.",
-			},
 		},
 	)
 

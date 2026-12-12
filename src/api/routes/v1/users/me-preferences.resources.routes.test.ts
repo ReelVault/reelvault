@@ -9,9 +9,9 @@ import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-se
 import { insertMovieMediaFile } from "../../../../../tests/helpers/media.fixture";
 import type { MethodStub } from "../../../../../tests/helpers/method-stub.helper";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
-import { subtitleDelayRoutes } from "./me-preferences.routes";
+import { mePreferenceResourceRoutes } from "./me-preferences.resources.routes";
 
-const app = new Elysia().use(domainErrorsMiddleware).use(subtitleDelayRoutes);
+const app = new Elysia().use(domainErrorsMiddleware).use(mePreferenceResourceRoutes);
 const { client } = useTestDatabase();
 const stubs: MethodStub[] = [];
 
@@ -37,63 +37,62 @@ afterEach(() => {
 	profilesRepository.invalidateCached("profile-2");
 });
 
-test("subtitle delay endpoints save and reset a series value", async () => {
+const headers = { authorization: "Bearer test", "x-profile-id": "profile-1", "content-type": "application/json" };
+
+function patch(path: string, body: unknown, extra: Record<string, string> = {}) {
+	return app.handle(
+		new Request(`http://localhost${path}`, { method: "PATCH", headers: { ...headers, ...extra }, body: JSON.stringify(body) }),
+	);
+}
+
+test("series preferences PATCH saves the delay and null removes it", async () => {
 	stubs.push(stubSignedInSession("user-1"));
-	const headers = { authorization: "Bearer test", "x-profile-id": "profile-1", "content-type": "application/json" };
-	const path = "http://localhost/me/series-preferences/meta-delay/subtitle-delay";
+	const path = "/me/series/meta-delay/preferences";
 
-	const saved = await app.handle(new Request(path, { method: "PUT", headers, body: JSON.stringify({ delayMs: -2_000 }) }));
+	const saved = await patch(path, { subtitleDelayMs: -2_000 });
 	expect(saved.status).toBe(200);
-	expect(await saved.json()).toEqual({ metadataId: "meta-delay", subtitleDelayMs: -2_000 });
+	expect(await saved.json()).toMatchObject({ metadataId: "meta-delay", specialsPolicy: "separate", subtitleDelayMs: -2_000 });
 
-	const read = await app.handle(new Request(path, { headers }));
-	expect(read.status).toBe(200);
-	expect(await read.json()).toEqual({ metadataId: "meta-delay", subtitleDelayMs: -2_000 });
+	const read = await app.handle(new Request(`http://localhost${path}`, { headers }));
+	expect(await read.json()).toMatchObject({ subtitleDelayMs: -2_000 });
 
-	const reset = await app.handle(new Request(path, { method: "DELETE", headers }));
-	expect(reset.status).toBe(200);
-	expect(await reset.json()).toEqual({ metadataId: "meta-delay", subtitleDelayMs: 0 });
+	const reset = await patch(path, { subtitleDelayMs: null });
+	expect(await reset.json()).toMatchObject({ subtitleDelayMs: 0 });
 });
 
-test("subtitle delay endpoints expose the effective file value and isolate profiles", async () => {
+test("series preferences PATCH changes only the fields it carries", async () => {
+	stubs.push(stubSignedInSession("user-1"));
+	const path = "/me/series/meta-merge/preferences";
+
+	await patch(path, { subtitleDelayMs: 500 });
+	const response = await patch(path, { specialsPolicy: "hidden" });
+
+	expect(await response.json()).toMatchObject({ specialsPolicy: "hidden", subtitleDelayMs: 500 });
+});
+
+test("media-file preferences expose the effective value and isolate profiles", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	const mediaFileId = await insertMovieMediaFile(client(), "/media/delayed.mkv", "meta-delay");
-	const headers = { authorization: "Bearer test", "x-profile-id": "profile-1", "content-type": "application/json" };
-	const path = `http://localhost/me/media-files/${mediaFileId}/subtitle-delay`;
+	const path = `/me/media-files/${mediaFileId}/preferences`;
 
-	const series = await app.handle(
-		new Request("http://localhost/me/series-preferences/meta-delay/subtitle-delay", {
-			method: "PUT",
-			headers,
-			body: JSON.stringify({ delayMs: -1_000 }),
-		}),
-	);
-	expect(series.status).toBe(200);
+	await patch("/me/series/meta-delay/preferences", { subtitleDelayMs: -1_000 });
 
-	const saved = await app.handle(new Request(path, { method: "PUT", headers, body: JSON.stringify({ delayMs: 1_500 }) }));
+	const saved = await patch(path, { subtitleDelayMs: 1_500 });
 	expect(saved.status).toBe(200);
 	expect(await saved.json()).toEqual({ mediaFileId, subtitleDelayMs: 1_500 });
 
-	const reset = await app.handle(new Request(path, { method: "DELETE", headers }));
-	expect(reset.status).toBe(200);
+	const reset = await patch(path, { subtitleDelayMs: null });
 	expect(await reset.json()).toEqual({ mediaFileId, subtitleDelayMs: -1_000 });
 
-	const other = await app.handle(new Request(path, { headers: { ...headers, "x-profile-id": "profile-2" } }));
-	expect(other.status).toBe(200);
+	const other = await app.handle(new Request(`http://localhost${path}`, { headers: { ...headers, "x-profile-id": "profile-2" } }));
 	expect(await other.json()).toEqual({ mediaFileId, subtitleDelayMs: 0 });
 });
 
-test("subtitle delay endpoints refuse a shift beyond the supported bounds", async () => {
+test("media-file preferences refuse a shift beyond the supported bounds", async () => {
 	stubs.push(stubSignedInSession("user-1"));
 	const mediaFileId = await insertMovieMediaFile(client(), "/media/out-of-bounds.mkv", "meta-bounds");
 
-	const response = await app.handle(
-		new Request(`http://localhost/me/media-files/${mediaFileId}/subtitle-delay`, {
-			method: "PUT",
-			headers: { authorization: "Bearer test", "x-profile-id": "profile-1", "content-type": "application/json" },
-			body: JSON.stringify({ delayMs: 10_001 }),
-		}),
-	);
+	const response = await patch(`/me/media-files/${mediaFileId}/preferences`, { subtitleDelayMs: 10_001 });
 
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "validation.invalid_request" });
