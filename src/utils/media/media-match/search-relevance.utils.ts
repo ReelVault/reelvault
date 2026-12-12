@@ -1,6 +1,12 @@
+import { MemoryCache } from "@/utils/cache/memory.cache";
 import { normalizeForFuzzy } from "./normalize.utils";
 
 const NON_WORD_SEQUENCE = /[^\p{L}\p{N}]+/gu;
+
+// Pure function, so a cached result is always the right result. Search ranks
+// the same titles across keystrokes and searches; without this the regex
+// collapse and trim below repeat per candidate even when the fold is cached.
+const normalizeSearchCache = new MemoryCache<string>({ ttlMs: -1, maxSize: 10_000, name: "normalize-search" });
 
 function capitalize(word: string): string {
 	return word.charAt(0).toUpperCase() + word.slice(1);
@@ -8,7 +14,13 @@ function capitalize(word: string): string {
 
 /** Folds a search text to space-separated words, matching how FTS5 tokenizes titles. */
 export function normalizeSearchText(value: string): string {
-	return normalizeForFuzzy(value).replaceAll(NON_WORD_SEQUENCE, " ").trim();
+	const cached = normalizeSearchCache.get(value);
+	if (cached !== null) return cached;
+
+	const normalized = normalizeForFuzzy(value).replaceAll(NON_WORD_SEQUENCE, " ").trim();
+	normalizeSearchCache.set(value, normalized);
+
+	return normalized;
 }
 
 /** GLOB patterns that find titles starting with the search term, in its likely capitalizations. */
@@ -39,8 +51,9 @@ export function prepareSearchNeedle(term: string): string {
  * The needle is prepared once per search, not once per candidate.
  */
 export function titleSearchRelevancePrepared(needle: string, title: string): number {
-	const haystack = normalizeSearchText(title);
 	if (!needle) return 5;
+
+	const haystack = normalizeSearchText(title);
 	if (haystack === needle) return 0;
 
 	let best = 5;
@@ -48,13 +61,14 @@ export function titleSearchRelevancePrepared(needle: string, title: string): num
 	for (let index = haystack.indexOf(needle, from); index !== -1; index = haystack.indexOf(needle, from)) {
 		let tier: number;
 		if (index === 0) {
-			tier = haystack.startsWith(`${needle} `) ? 1 : 2;
+			tier = haystack.charCodeAt(needle.length) === 32 ? 1 : 2;
 		} else {
-			tier = haystack.at(index - 1) === " " ? 3 : 4;
+			tier = haystack.charCodeAt(index - 1) === 32 ? 3 : 4;
 		}
 
 		if (tier < best) best = tier;
-		if (best === 1) return 1;
+		// Later occurrences are tier 3 at best, so 1-3 cannot improve.
+		if (best <= 3) return best;
 		from = index + 1;
 	}
 
