@@ -176,6 +176,130 @@ describe("adaptRequestCookies", () => {
 	});
 });
 
+const overHttp = { internalSecure: true, requestSecure: false };
+const overHttps = { internalSecure: false, requestSecure: true };
+
+describe("adaptRequestCookies auth cookie forms", () => {
+	test.each([
+		[
+			"uses the prefixed cookie over HTTP when no plain one was sent",
+			"__Secure-better-auth.session_token=tok-1; theme=dark",
+			overHttp,
+			"__Secure-better-auth.session_token=tok-1; theme=dark",
+		],
+		[
+			"renames the prefixed cookie to the plain name over HTTPS",
+			"__Secure-better-auth.session_token=tok-1; theme=dark",
+			overHttps,
+			"better-auth.session_token=tok-1; theme=dark",
+		],
+		[
+			"passes a __Host- cookie through untouched over HTTP",
+			"__Host-better-auth.session_token=tok-1; theme=dark",
+			overHttp,
+			"__Host-better-auth.session_token=tok-1; theme=dark",
+		],
+		[
+			"rewrites the plain cookie beside a __Host- cookie over HTTP",
+			"__Host-better-auth.session_token=hostval; better-auth.session_token=plainval",
+			overHttp,
+			"__Host-better-auth.session_token=hostval; __Secure-better-auth.session_token=plainval",
+		],
+		[
+			"keeps the quotes of a quoted value over HTTP",
+			'better-auth.session_token="tok 1"; theme=dark',
+			overHttp,
+			'__Secure-better-auth.session_token="tok 1"; theme=dark',
+		],
+		[
+			"splits a quoted value at its inner semicolon over HTTP",
+			'better-auth.session_token="a;b"; theme=dark',
+			overHttp,
+			'__Secure-better-auth.session_token="a; b"; theme=dark',
+		],
+		[
+			"keeps the spaces around the separator of an auth cookie over HTTP",
+			"better-auth.session_token = tok-1 ; theme = dark",
+			overHttp,
+			"__Secure-better-auth.session_token = tok-1; theme = dark",
+		],
+		[
+			"keeps a spaced prefixed name separate from the plain name over HTTP",
+			"__Secure-better-auth.session_token =old; better-auth.session_token=new",
+			overHttp,
+			"__Secure-better-auth.session_token =old; __Secure-better-auth.session_token=new",
+		],
+		[
+			"keeps an empty auth value over HTTP",
+			"better-auth.session_token=; theme=dark",
+			overHttp,
+			"__Secure-better-auth.session_token=; theme=dark",
+		],
+		[
+			"prefers an empty plain value over a prefixed one over HTTP",
+			"__Secure-better-auth.session_token=old; better-auth.session_token=",
+			overHttp,
+			"__Secure-better-auth.session_token=",
+		],
+	])("%s", (_name, header, scheme, expected) => {
+		expect(adaptRequestCookies(header, scheme)).toBe(expected);
+	});
+});
+
+describe("adaptRequestCookies segment handling", () => {
+	test.each([
+		[
+			"keeps the first of duplicate plain auth cookies over HTTP",
+			"better-auth.session_token=first; better-auth.session_token=second",
+			overHttp,
+			"__Secure-better-auth.session_token=first",
+		],
+		[
+			"keeps both duplicate unrelated cookies over HTTP",
+			"theme=dark; theme=light; better-auth.session_token=t",
+			overHttp,
+			"theme=dark; theme=light; __Secure-better-auth.session_token=t",
+		],
+		["returns an empty header for no cookies over HTTP", "", overHttp, ""],
+		["returns an empty header for a whitespace-only header", "   ", overHttp, ""],
+		["returns an empty header for separators only", " ; ; ", overHttp, ""],
+		["passes unrelated cookies over HTTPS in order", "theme=dark; lang=en", overHttps, "theme=dark; lang=en"],
+		[
+			"gives a valueless auth cookie an empty value over HTTP",
+			"better-auth.session_token; theme=dark",
+			overHttp,
+			"__Secure-better-auth.session_token=; theme=dark",
+		],
+		["drops a valueless plain auth cookie over HTTPS", "better-auth.session_token; theme=dark", overHttps, "theme=dark"],
+		[
+			"keeps further equals signs in auth and unrelated values over HTTP",
+			"better-auth.session_token=a=b=c; theme=x=y",
+			overHttp,
+			"__Secure-better-auth.session_token=a=b=c; theme=x=y",
+		],
+		[
+			"drops empty segments between separators over HTTP",
+			"theme=dark;; ;better-auth.session_token=t;;",
+			overHttp,
+			"theme=dark; __Secure-better-auth.session_token=t",
+		],
+		[
+			"leaves an auth name without the dot separator untouched over HTTP",
+			"better-auth=v; better-authx.y=z",
+			overHttp,
+			"better-auth=v; better-authx.y=z",
+		],
+		[
+			"leaves a doubly prefixed auth name untouched over HTTP",
+			"__Secure-__Secure-better-auth.session_token=v",
+			overHttp,
+			"__Secure-__Secure-better-auth.session_token=v",
+		],
+	])("%s", (_name, header, scheme, expected) => {
+		expect(adaptRequestCookies(header, scheme)).toBe(expected);
+	});
+});
+
 describe("adaptSetCookie", () => {
 	test("sends a plain HTTP client the unprefixed session cookie without Secure", () => {
 		const setCookie = "__Secure-better-auth.session_token=tok-1; Max-Age=604800; Path=/; HttpOnly; SameSite=lax; Secure";

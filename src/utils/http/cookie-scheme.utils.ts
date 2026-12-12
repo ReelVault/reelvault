@@ -5,6 +5,7 @@ import { parseOriginUrl } from "./http.utils";
 const SECURE_PREFIX = "__Secure-";
 /** Better Auth's cookies: `better-auth.<name>`, with the `__Secure-` prefix when Better Auth marks them Secure. */
 const AUTH_COOKIE_NAME = /^(?:__Secure-)?better-auth\./;
+const AUTH_COOKIE_PREFIX = "better-auth.";
 
 /**
  * How the cookies of one request are named. `internalSecure` is the form Better Auth reads and writes
@@ -128,6 +129,92 @@ function withInternalName(base: string, internalSecure: boolean): string {
 	return internalSecure ? `${SECURE_PREFIX}${base}` : base;
 }
 
+// The ECMAScript trim set, as char codes: the scan trims each segment's edges
+// in place instead of slicing a trimmed copy of every segment.
+function isTrimSpace(code: number): boolean {
+	if (code === 32 || (code >= 9 && code <= 13)) return true;
+	if (code < 160) return false;
+
+	return (
+		code === 160 ||
+		code === 5760 ||
+		(code >= 8192 && code <= 8202) ||
+		code === 8232 ||
+		code === 8233 ||
+		code === 8239 ||
+		code === 8287 ||
+		code === 12288 ||
+		code === 65279
+	);
+}
+
+function trimmedStart(value: string, start: number, end: number): number {
+	let index = start;
+	while (index < end && isTrimSpace(value.charCodeAt(index))) index++;
+
+	return index;
+}
+
+function trimmedEnd(value: string, start: number, end: number): number {
+	let index = end;
+	while (index > start && isTrimSpace(value.charCodeAt(index - 1))) index--;
+
+	return index;
+}
+
+interface AdaptRequestCookiesState {
+	out: string[];
+	bases: string[];
+	plainValues: Array<string | undefined>;
+	prefixedValues: Array<string | undefined>;
+	outputIndexes: number[];
+}
+
+/**
+ * Where the base name of the segment `[start, nameEnd)` starts when it is a
+ * Better Auth cookie (`better-auth.*`, optionally `__Secure-` prefixed), or
+ * -1 when it is not. A prefixed base starts past the prefix, so for auth
+ * cookies `authStart > start` means the prefixed form.
+ */
+function authBaseStart(value: string, start: number, nameEnd: number): number {
+	const prefixed = value.startsWith(SECURE_PREFIX, start);
+	const baseStart = prefixed ? start + SECURE_PREFIX.length : start;
+	if (baseStart + AUTH_COOKIE_PREFIX.length > nameEnd) return -1;
+
+	return value.startsWith(AUTH_COOKIE_PREFIX, baseStart) ? baseStart : -1;
+}
+
+/** Keeps the first plain and first prefixed value per base and reserves its output slot on first sight. */
+function recordAuthCookie(state: AdaptRequestCookiesState, base: string, prefixed: boolean, value: string): void {
+	let candidate = state.bases.indexOf(base);
+	if (candidate === -1) {
+		candidate = state.bases.length;
+		state.bases.push(base);
+		state.plainValues.push(undefined);
+		state.prefixedValues.push(undefined);
+		state.outputIndexes.push(state.out.length);
+		state.out.push("");
+	}
+
+	if (prefixed) state.prefixedValues[candidate] ??= value;
+	else state.plainValues[candidate] ??= value;
+}
+
+/** Fills each reserved slot with its scheme's value, splicing out slots with none (reverse order keeps pending indexes valid). */
+function finishAdaptedCookies(state: AdaptRequestCookiesState, scheme: CookieScheme): string {
+	for (let index = state.bases.length - 1; index >= 0; index--) {
+		const outputIndex = state.outputIndexes[index];
+		const base = state.bases[index];
+		if (outputIndex === undefined || base === undefined) continue;
+
+		const value = scheme.requestSecure ? state.prefixedValues[index] : (state.plainValues[index] ?? state.prefixedValues[index]);
+		if (value === undefined) state.out.splice(outputIndex, 1);
+		else state.out[outputIndex] = `${withInternalName(base, scheme.internalSecure)}=${value}`;
+	}
+
+	return state.out.join("; ");
+}
+
 /**
  * Rewrites a request's `Cookie` header so Better Auth finds its cookies under its own names. A
  * cookie the browser cannot have sent from this scheme is never used: over HTTPS only the prefixed
@@ -137,41 +224,37 @@ function withInternalName(base: string, internalSecure: boolean): string {
 export function adaptRequestCookies(cookieHeader: string, scheme: CookieScheme): string {
 	if (scheme.internalSecure === scheme.requestSecure) return cookieHeader;
 
-	const pairs = cookieHeader
-		.split(";")
-		.map((part) => part.trim())
-		.filter((part) => part !== "")
-		.map((part) => splitPair(part));
-	const candidates = new Map<string, { plain?: string; prefixed?: string }>();
-	for (const pair of pairs) {
-		if (!AUTH_COOKIE_NAME.test(pair.name)) continue;
+	// One scan over the `;` segments (every `;` separates, exactly as the old
+	// `split(";")` did). Non-auth segments go to the output verbatim; for each
+	// auth base only the first plain and first prefixed value are kept, in
+	// small parallel arrays, and its output slot is filled after the scan,
+	// when both forms have been seen. A slot whose chosen value is undefined
+	// (a plain-only cookie over HTTPS) is spliced out again.
+	const state: AdaptRequestCookiesState = { out: [], bases: [], plainValues: [], prefixedValues: [], outputIndexes: [] };
 
-		const base = stripSecurePrefix(pair.name);
-		const slot = candidates.get(base) ?? {};
-		if (pair.name.startsWith(SECURE_PREFIX)) slot.prefixed ??= pair.value;
-		else slot.plain ??= pair.value;
-		candidates.set(base, slot);
-	}
+	let position = 0;
+	while (position < cookieHeader.length) {
+		const separator = cookieHeader.indexOf(";", position);
+		const segmentEnd = separator === -1 ? cookieHeader.length : separator;
+		const start = trimmedStart(cookieHeader, position, segmentEnd);
+		const end = trimmedEnd(cookieHeader, start, segmentEnd);
+		position = segmentEnd + 1;
+		if (start >= end) continue;
 
-	const out: string[] = [];
-	const placed = new Set<string>();
-	for (const pair of pairs) {
-		if (!AUTH_COOKIE_NAME.test(pair.name)) {
-			out.push(pair.raw);
+		const equals = cookieHeader.indexOf("=", start);
+		const hasEquals = equals !== -1 && equals < end;
+		const nameEnd = hasEquals ? equals : end;
+		const authStart = authBaseStart(cookieHeader, start, nameEnd);
+		if (authStart === -1) {
+			state.out.push(cookieHeader.slice(start, end));
 			continue;
 		}
 
-		const base = stripSecurePrefix(pair.name);
-		if (placed.has(base)) continue;
-		placed.add(base);
-
-		const slot = candidates.get(base);
-		const value = scheme.requestSecure ? slot?.prefixed : (slot?.plain ?? slot?.prefixed);
-		if (value === undefined) continue;
-		out.push(`${withInternalName(base, scheme.internalSecure)}=${value}`);
+		const value = hasEquals ? cookieHeader.slice(equals + 1, end) : "";
+		recordAuthCookie(state, cookieHeader.slice(authStart, nameEnd), authStart > start, value);
 	}
 
-	return out.join("; ");
+	return finishAdaptedCookies(state, scheme);
 }
 
 /**
