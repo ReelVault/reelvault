@@ -121,6 +121,7 @@
 
 ### Performance
 
+- **Title and season artwork refresh at the same time** — both image phases now run concurrently and settle together (single error rethrown unchanged, double failure as an `AggregateError`, a shared cancellation once): harness **181 → 120 ms** per refresh.
 - **An image manifest is written once per title instead of three times** — entries are collected after stable-path placement and flushed as one durable write before the DB rows are replaced (the manifest-before-row invariant is kept). Durable writes **3 → 1**, fsyncs **6 → 2**: tmpfs **0.645 → 0.220 ms** per title, with a 5 ms fsync-injected disk **31.3 → 10.4 ms**.
 - **Trickplay retries a failed batch with one ffmpeg spawn** — the failed frames of a batch are retried together (chunked at the batch limit) instead of one spawn per frame: with 5 failed frames **198 → 45 ms** (−77%), a sprite-wide 25-failure case **43 → 23** spawns; frame bytes and outcome sets are identical.
 - **Season artwork policy is resolved once per sync, not per episode** — a 180-episode show drops from **360 → 2** statements and **37.8 → 0.6 ms**; outcomes are identical, with a mid-batch policy change now documented as a batch snapshot.

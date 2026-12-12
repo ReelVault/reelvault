@@ -14,7 +14,7 @@ import { syncSeasonsAndEpisodes } from "@/services/catalog/metadata/refresh/seas
 import { allowedMetadataIdsForProfile } from "@/services/users/ratings/profile-rating.service";
 import { pluginEventBus } from "@/system/extensions/plugin.events";
 import { toMap } from "@/utils/array/array.utils";
-import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { CancellationError, throwIfAborted } from "@/utils/async/cancellation.utils";
 import { mapConcurrent } from "@/utils/async/promise.utils";
 import { assertFound, DomainError } from "@/utils/errors/domain.errors";
 import { type CatalogImageOption, type CatalogImageType, rankImageOptions } from "@/utils/images/image-storage.utils";
@@ -173,19 +173,41 @@ export async function refreshImages(
 
 		if (providerMetadata.logoPath) imagesToProcess.push({ type: "logo", url: providerMetadata.logoPath });
 
+		// The title batch and the season/episode sync write disjoint owners (the
+		// title's own slots vs season/episode rows and images), so they run
+		// together instead of the season downloads idling behind the title
+		// encodes. Both settle before any failure is reported.
+		const imagePhases: Array<Promise<unknown>> = [];
 		if (imagesToProcess.length > 0) {
-			await imageProcessingService.processMetadata(metadataId, imagesToProcess, isForce, signal);
+			imagePhases.push(imageProcessingService.processMetadata(metadataId, imagesToProcess, isForce, signal));
 		}
-
 		if (metadata.type === "tv_show") {
-			await syncSeasonEpisodeImages(metadataId, metadata, providerMetadata, isForce, signal);
+			imagePhases.push(syncSeasonEpisodeImages(metadataId, metadata, providerMetadata, isForce, signal));
 		}
+		await settleImagePhases(imagePhases);
 
 		invalidateResponseCaches();
 		pluginEventBus.publish("metadata.saved", { metadataId });
 
 		return { success: true };
 	});
+}
+
+/** Waits for every phase, then rethrows: one failure as-is, two as one aggregate. */
+async function settleImagePhases(phases: Array<Promise<unknown>>): Promise<void> {
+	const settled = await Promise.allSettled(phases);
+	const failures: unknown[] = [];
+	for (const result of settled) {
+		if (result.status === "rejected") failures.push(result.reason);
+	}
+	if (failures.length === 1) throw failures[0];
+	if (failures.length === 2) {
+		const [first, second] = failures;
+		// One shared cancellation reported by both phases is a single
+		// failure, not two; preserve its identity instead of wrapping it.
+		if (first === second || (first instanceof CancellationError && second instanceof CancellationError)) throw first;
+		throw new AggregateError(failures, "Title artwork refresh and season/episode artwork refresh both failed");
+	}
 }
 
 async function syncSeasonEpisodeImages(
