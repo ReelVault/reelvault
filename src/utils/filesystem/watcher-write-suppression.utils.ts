@@ -40,9 +40,7 @@ export function suppressWatcherPath(path: string, ttlMs = SUPPRESS_TTL_MS): void
 	suppressedUntil.set(resolve(path), now + ttlMs);
 }
 
-/** True while the path was written by core and its fs event should be ignored. */
-export function isWatcherPathSuppressed(path: string): boolean {
-	const key = resolve(path);
+function isSuppressedKey(key: string): boolean {
 	const until = suppressedUntil.get(key);
 	if (until === undefined) return false;
 	if (until <= Date.now()) {
@@ -52,4 +50,14 @@ export function isWatcherPathSuppressed(path: string): boolean {
 	}
 
 	return true;
+}
+
+/** True while the path was written by core and its fs event should be ignored. */
+export function isWatcherPathSuppressed(path: string): boolean {
+	return isSuppressedKey(resolve(path));
+}
+
+/** Suppression lookup for a key that is already resolved, as the map keys are. */
+export function isWatcherPathSuppressedResolved(resolvedPath: string): boolean {
+	return isSuppressedKey(resolvedPath);
 }

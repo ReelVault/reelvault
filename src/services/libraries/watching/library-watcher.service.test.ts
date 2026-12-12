@@ -8,6 +8,7 @@ import { librariesRepository } from "@/repositories/libraries/libraries.reposito
 import { workerOperationRepository } from "@/repositories/workers/worker-operation/worker-operation.repository";
 import { serverRescueService } from "@/system/server-rescue.service";
 import { removeTreeSync } from "@/utils/filesystem/directory.utils";
+import { suppressWatcherPath } from "@/utils/filesystem/watcher-write-suppression.utils";
 import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import {
 	deleteLibraryPath,
@@ -562,6 +563,133 @@ describe("LibraryWatcherService changed-path reporting", () => {
 			await clock.advance(2000);
 
 			expect(changedPathScans).toEqual([undefined]);
+		} finally {
+			cleanup();
+		}
+	});
+});
+
+describe("LibraryWatcherService event path filtering", () => {
+	test.each([
+		{ name: "a file under a nested hidden directory event", filename: "nested/.hidden/movie.mkv" },
+		{ name: "a leading dot-segment event", filename: "./movie.mkv" },
+		{ name: "a nested dot-segment event", filename: "nested/./movie.mkv" },
+		{ name: "a nested parent-traversal event", filename: "nested/../movie.mkv" },
+		{ name: "a parent-only event", filename: ".." },
+	])("schedules no scan for $name", async ({ filename }) => {
+		const { service, clock, scanCalls, changedPathScans, cleanup } = createHarness();
+		try {
+			service.handleFsEvent("lib-1", "path-1", "/media/movies", "change", filename);
+
+			expect(service.getPendingTimerCount()).toBe(0);
+
+			await clock.advance(2000);
+
+			expect(scanCalls).toEqual([]);
+			expect(changedPathScans).toEqual([]);
+		} finally {
+			cleanup();
+		}
+	});
+
+	test.each([
+		{ name: "a nested file event", rootPath: "/media/movies", filename: "season/second.mkv", expected: "/media/movies/season/second.mkv" },
+		{ name: "a directory event", rootPath: "/media/movies", filename: "season", expected: "/media/movies/season" },
+		{
+			name: "a directory event with a trailing separator",
+			rootPath: "/media/movies",
+			filename: "season/",
+			expected: "/media/movies/season",
+		},
+		{
+			name: "a repeated-separator event",
+			rootPath: "/media/movies",
+			filename: "season//second.mkv",
+			expected: "/media/movies/season/second.mkv",
+		},
+		{ name: "a leading-separator event", rootPath: "/media/movies", filename: "/second.mkv", expected: "/media/movies/second.mkv" },
+		{ name: "a two-dot name event", rootPath: "/media/movies", filename: "..foo/second.mkv", expected: "/media/movies/..foo/second.mkv" },
+		{
+			name: "an event under a root with a trailing separator",
+			rootPath: "/media/movies/",
+			filename: "trailing-root.mkv",
+			expected: "/media/movies/trailing-root.mkv",
+		},
+		{ name: "an event under the filesystem root", rootPath: "/", filename: "root-file.mkv", expected: "/root-file.mkv" },
+	])("reports the canonical changed path for $name", async ({ rootPath, filename, expected }) => {
+		const { service, clock, changedPathScans, cleanup } = createHarness();
+		try {
+			service.handleFsEvent("lib-1", "path-1", rootPath, "change", filename);
+
+			await clock.advance(2000);
+
+			expect(changedPathScans).toEqual([[expected]]);
+		} finally {
+			cleanup();
+		}
+	});
+
+	test("reports the watched root itself for an empty filename event", async () => {
+		const { service, clock, changedPathScans, cleanup } = createHarness();
+		try {
+			service.handleFsEvent("lib-1", "path-1", "/media/movies", "change", "");
+
+			await clock.advance(2000);
+
+			expect(changedPathScans).toEqual([["/media/movies"]]);
+		} finally {
+			cleanup();
+		}
+	});
+});
+
+describe("LibraryWatcherService own-write suppression", () => {
+	test("ignores an event for a file this process just wrote", async () => {
+		const { service, clock, scanCalls, changedPathScans, cleanup } = createHarness();
+		try {
+			suppressWatcherPath("/media/movies/own-write.nfo");
+			service.handleFsEvent("lib-1", "path-1", "/media/movies", "change", "own-write.nfo");
+
+			expect(service.getPendingTimerCount()).toBe(0);
+
+			await clock.advance(2000);
+
+			expect(scanCalls).toEqual([]);
+			expect(changedPathScans).toEqual([]);
+		} finally {
+			cleanup();
+		}
+	});
+
+	test("ignores a repeated-separator event for a file this process just wrote", async () => {
+		const { service, clock, scanCalls, changedPathScans, cleanup } = createHarness();
+		try {
+			suppressWatcherPath("/media/movies/nested/own-write-repeated.mkv");
+			service.handleFsEvent("lib-1", "path-1", "/media/movies", "change", "nested//own-write-repeated.mkv");
+
+			expect(service.getPendingTimerCount()).toBe(0);
+
+			await clock.advance(2000);
+
+			expect(scanCalls).toEqual([]);
+			expect(changedPathScans).toEqual([]);
+		} finally {
+			cleanup();
+		}
+	});
+
+	test("ignores an event for a file written under a dot-segment spelling", async () => {
+		const { service, clock, scanCalls, changedPathScans, cleanup } = createHarness();
+		try {
+			suppressWatcherPath("/media/movies/./own-write-dot.nfo");
+			service.handleFsEvent("lib-1", "path-1", "/media/movies", "change", "own-write-dot.nfo");
+
+			expect(service.getPendingTimerCount()).toBe(0);
+
+			await clock.advance(2000);
+
+			expect(scanCalls).toEqual([]);
+			expect(changedPathScans).toEqual([]);
 		} finally {
 			cleanup();
 		}

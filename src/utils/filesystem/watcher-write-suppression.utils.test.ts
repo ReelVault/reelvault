@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { checkProperty, custom } from "../../../tests/helpers/property.helper";
-import { isWatcherPathSuppressed, suppressWatcherPath } from "./watcher-write-suppression.utils";
+import { isWatcherPathSuppressed, isWatcherPathSuppressedResolved, suppressWatcherPath } from "./watcher-write-suppression.utils";
 
 afterEach(() => {
 	setSystemTime();
@@ -16,6 +16,17 @@ describe("watcher write suppression", () => {
 
 		setSystemTime(new Date("2026-01-01T00:00:00.021Z"));
 		expect(isWatcherPathSuppressed("/media/movies/movie.nfo")).toBeFalse();
+	});
+
+	test("suppresses the resolved form of a written path until its deadline", () => {
+		setSystemTime(new Date("2026-01-15T00:00:00.000Z"));
+		suppressWatcherPath("/media/movies/resolved.nfo", 20);
+
+		expect(isWatcherPathSuppressedResolved("/media/movies/resolved.nfo")).toBeTrue();
+		expect(isWatcherPathSuppressedResolved("/media/movies/other-resolved.nfo")).toBeFalse();
+
+		setSystemTime(new Date("2026-01-15T00:00:00.021Z"));
+		expect(isWatcherPathSuppressedResolved("/media/movies/resolved.nfo")).toBeFalse();
 	});
 
 	test("drops the oldest suppression when more paths than the bound are written within one TTL", () => {

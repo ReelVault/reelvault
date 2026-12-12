@@ -1,8 +1,9 @@
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { serverConfig } from "@/config/server/server.config";
 import { isIgnoredRelativePath } from "@/modules/scanner/disk/file.scanner";
 import { serverRescueService } from "@/system/server-rescue.service";
-import { isWatcherPathSuppressed } from "@/utils/filesystem/watcher-write-suppression.utils";
+import { isCanonicalAbsolutePath } from "@/utils/filesystem/path.utils";
+import { isWatcherPathSuppressedResolved } from "@/utils/filesystem/watcher-write-suppression.utils";
 import type { LibraryWatcherState } from "./state.types";
 import { armTimer, RESCUE_RECHECK_MS } from "./timing.utils";
 
@@ -17,6 +18,19 @@ interface WatchedTarget {
 export const MAX_WATCHER_CHANGED_PATHS = 256;
 
 /**
+ * The resolved path of `filename` under a root the watcher already resolved at start.
+ * A joined candidate that is already canonical keeps its concatenated form; anything
+ * non-canonical (repeated separators, dot segments, backslashes, a relative root)
+ * falls back to `resolve(join(...))`, so the result is identical either way.
+ */
+function canonicalChangedPath(rootPath: string, filename: string): string {
+	const joined = rootPath.endsWith(sep) ? `${rootPath}${filename}` : `${rootPath}${sep}${filename}`;
+	if (!joined.includes("\0") && isCanonicalAbsolutePath(joined)) return joined;
+
+	return resolve(join(rootPath, filename));
+}
+
+/**
  * Entry point for fs events. A burst of changes re-arms one debounce timer per
  * path; the scan fires once the disk has been quiet for the configured delay.
  */
@@ -25,8 +39,14 @@ export function handleFsEvent(state: LibraryWatcherState, target: WatchedTarget,
 
 	// Filter out temporary and hidden files, and writes this process just made
 	// (sidecar NFOs/artwork use atomic rename, which emits an event for the target).
-	if (filename && (isIgnoredRelativePath(filename) || isWatcherPathSuppressed(join(target.rootPath, filename)))) {
-		return;
+	// The canonical changed path is computed once and reused for the suppression
+	// check and the pending scan below.
+	let changedPath: string | undefined;
+	if (filename !== null) {
+		if (filename && isIgnoredRelativePath(filename)) return;
+
+		changedPath = canonicalChangedPath(target.rootPath, filename);
+		if (filename && isWatcherPathSuppressedResolved(changedPath)) return;
 	}
 
 	state.logger.debug("Filesystem change detected in library path", {
@@ -35,8 +55,6 @@ export function handleFsEvent(state: LibraryWatcherState, target: WatchedTarget,
 		eventType,
 		filename: filename ?? "(unknown)",
 	});
-
-	const changedPath = filename === null ? undefined : resolve(join(target.rootPath, filename));
 	const scanKey = `${target.libraryId}:${target.pathId}`;
 	const existing = state.pendingScans.get(scanKey);
 	if (existing) {
