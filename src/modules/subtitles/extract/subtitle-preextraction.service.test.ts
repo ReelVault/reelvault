@@ -13,13 +13,14 @@ function harness(
 	const extractedIds: string[] = [];
 	const dependencies: SubtitlePreExtractionDependencies = {
 		findCandidates: async () => candidates,
-		hasCachedVtt: async () => false,
+		scanCachedVtt: async () => ({ paths: new Set<string>(), bytes: 0 }),
+		vttLocations: (id) => [`${id}.vtt`],
+		hasSidecarCachedVtt: async () => false,
 		extract: (id) => {
 			extractedIds.push(id);
 
 			return Promise.resolve(null);
 		},
-		cachedVttBytes: async () => 0,
 		getConcurrency: () => 2,
 		...overrides,
 	};
@@ -42,13 +43,24 @@ describe("bounded embedded subtitle pre-extraction", () => {
 				embedded("cached-1"),
 				embedded("gone-1", "subrip", "missing"),
 			],
-			{ hasCachedVtt: async (id) => id === "cached-1" },
+			{ scanCachedVtt: async () => ({ paths: new Set(["cached-1.vtt"]), bytes: 0 }) },
 		);
 
 		const result = await preExtractTextSubtitles(dependencies);
 
 		expect(extractedIds).toEqual(["text-1"]);
 		expect(result).toEqual({ extracted: 1, skipped: 5 });
+	});
+
+	test("skips a track whose rendition only the sidecar probe finds", async () => {
+		const { dependencies, extractedIds } = harness([embedded("text-1"), embedded("sidecar-1")], {
+			hasSidecarCachedVtt: async (id) => id === "sidecar-1",
+		});
+
+		const result = await preExtractTextSubtitles(dependencies);
+
+		expect(extractedIds).toEqual(["text-1"]);
+		expect(result).toEqual({ extracted: 1, skipped: 1 });
 	});
 
 	test("caps one pass at eight tracks even with two hundred candidates", async () => {
@@ -62,7 +74,9 @@ describe("bounded embedded subtitle pre-extraction", () => {
 	});
 
 	test("skips the whole pass when the VTT disk budget is full", async () => {
-		const { dependencies, extractedIds } = harness([embedded("text-1")], { cachedVttBytes: async () => 128 * MIB });
+		const { dependencies, extractedIds } = harness([embedded("text-1")], {
+			scanCachedVtt: async () => ({ paths: new Set<string>(), bytes: 128 * MIB }),
+		});
 
 		const result = await preExtractTextSubtitles(dependencies);
 
@@ -74,7 +88,7 @@ describe("bounded embedded subtitle pre-extraction", () => {
 		let cachedBytes = 0;
 		const { dependencies, extractedIds } = harness(
 			Array.from({ length: 12 }, (_, index) => embedded(`text-${index}`)),
-			{ cachedVttBytes: async () => cachedBytes },
+			{ scanCachedVtt: async () => ({ paths: new Set<string>(), bytes: cachedBytes }) },
 		);
 
 		const first = await preExtractTextSubtitles(dependencies);
@@ -91,7 +105,7 @@ describe("bounded embedded subtitle pre-extraction", () => {
 		const { dependencies, extractedIds } = harness(
 			Array.from({ length: 12 }, (_, index) => embedded(`text-${index}`)),
 			{
-				hasCachedVtt: async (id) => cached.has(id),
+				scanCachedVtt: async () => ({ paths: new Set([...cached].map((id) => `${id}.vtt`)), bytes: 0 }),
 				extract: (id) => {
 					cached.add(id);
 					extractedIds.push(id);

@@ -6,7 +6,8 @@ import {
 	preExtractTextSubtitles,
 	type SubtitlePreExtractionDependencies,
 } from "@/modules/subtitles/extract/subtitle-preextraction.service";
-import { hasCachedSubtitleVtt, scanSubtitleVttArtifacts } from "@/modules/subtitles/files/subtitle-artifact.scanner";
+import { hasSidecarCachedSubtitleVtt, scanSubtitleVttArtifacts } from "@/modules/subtitles/files/subtitle-artifact.scanner";
+import { subtitleVttLocations } from "@/modules/subtitles/files/subtitle-storage.utils";
 import { librariesRepository } from "@/repositories/libraries/libraries.repository";
 import { subtitlesRepository } from "@/repositories/subtitles/subtitles.repository";
 import { defineMaintenanceWorker } from "@/workers/utils/maintenance-worker.utils";
@@ -14,19 +15,25 @@ import { workerService } from "@/workers/worker.service";
 
 const defaultDependencies: SubtitlePreExtractionDependencies = {
 	findCandidates: async (limit, offset) => await subtitlesRepository.findEmbeddedCandidates(limit, offset),
-	hasCachedVtt: async (subtitleId, mediaFilePath) => await hasCachedSubtitleVtt(serverConfig.paths.subtitles, subtitleId, mediaFilePath),
-	extract: async (subtitleId, mediaFilePath, streamIndex, signal) =>
-		await subtitleExtractorService.extractToVtt(subtitleId, mediaFilePath, streamIndex, signal),
-	extractBatch: async (mediaFilePath, tracks, signal) => await subtitleExtractorService.extractBatchToVtt(mediaFilePath, tracks, signal),
-	cachedVttBytes: async () => {
+	scanCachedVtt: async () => {
 		const libraryPaths = await librariesRepository.findActiveLibraryPaths();
 		const files = await scanSubtitleVttArtifacts(
 			serverConfig.paths.subtitles,
 			libraryPaths.map((libraryPath) => libraryPath.path),
 		);
 
-		return files.reduce((total, file) => total + file.size, 0);
+		return {
+			paths: new Set(files.map((file) => file.filePath)),
+			bytes: files.reduce((total, file) => total + file.size, 0),
+		};
 	},
+	vttLocations: (subtitleId, mediaFilePath) =>
+		subtitleVttLocations(serverConfig.paths.subtitles, mediaFilePath, subtitleId).map((location) => location.path),
+	hasSidecarCachedVtt: async (subtitleId, mediaFilePath) =>
+		await hasSidecarCachedSubtitleVtt(serverConfig.paths.subtitles, subtitleId, mediaFilePath),
+	extract: async (subtitleId, mediaFilePath, streamIndex, signal) =>
+		await subtitleExtractorService.extractToVtt(subtitleId, mediaFilePath, streamIndex, signal),
+	extractBatch: async (mediaFilePath, tracks, signal) => await subtitleExtractorService.extractBatchToVtt(mediaFilePath, tracks, signal),
 	getConcurrency: () => Math.min(2, systemResourcesService.getHeavySubprocessConcurrency()),
 };
 

@@ -20,9 +20,27 @@ export interface PreExtractCandidate {
 	mediaFilePath: string | null;
 }
 
+/** One scan of the VTT cache roots: the files found there and their total size. */
+export interface CachedVttIndex {
+	/** Paths of every extracted VTT file under the scanned roots. */
+	paths: ReadonlySet<string>;
+	/** Bytes held by those files; the pass is skipped once this reaches the budget. */
+	bytes: number;
+}
+
 export interface SubtitlePreExtractionDependencies {
 	findCandidates: (limit: number, offset?: number) => Promise<PreExtractCandidate[]>;
-	hasCachedVtt: (subtitleId: string, mediaFilePath: string) => Promise<boolean>;
+	/** Scans every cache root once per pass, replacing the per-candidate probes and the separate byte tally. */
+	scanCachedVtt: () => Promise<CachedVttIndex>;
+	/** Every cache location of one rendition, in probe order (legacy flat file, central tree, sidecar folder). */
+	vttLocations: (subtitleId: string, mediaFilePath: string) => readonly string[];
+	/**
+	 * Probe for the sidecar location only. The scan roots cover the legacy and
+	 * central locations (and sidecars at a library root) exactly, but not a
+	 * sidecar folder beside a video in a subfolder, so a scan miss still needs
+	 * this one stat.
+	 */
+	hasSidecarCachedVtt: (subtitleId: string, mediaFilePath: string) => Promise<boolean>;
 	extract: (subtitleId: string, mediaFilePath: string, streamIndex: number, signal?: AbortSignal) => Promise<unknown>;
 	/** Extracts all text tracks of one file in a single FFmpeg spawn when the caller supports it. */
 	extractBatch?: (
@@ -30,8 +48,6 @@ export interface SubtitlePreExtractionDependencies {
 		tracks: readonly SubtitleExtractionTrack[],
 		signal?: AbortSignal,
 	) => Promise<readonly SubtitleExtractionResult[]>;
-	/** Bytes already held by extracted VTT files; the pass is skipped once this reaches the budget. */
-	cachedVttBytes: () => Promise<number>;
 	getConcurrency: () => number;
 }
 
@@ -49,13 +65,29 @@ function isExtractable(candidate: PreExtractCandidate): boolean {
 	return candidate.streamIndex !== null && candidate.streamIndex >= 0 && !isBitmapSubtitleFormat(candidate.format);
 }
 
+/** Whether any scanned location holds the rendition, or the sidecar probe still finds it. */
+async function isCachedVtt(
+	dependencies: SubtitlePreExtractionDependencies,
+	index: CachedVttIndex,
+	subtitleId: string,
+	mediaFilePath: string,
+): Promise<boolean> {
+	const locations = dependencies.vttLocations(subtitleId, mediaFilePath);
+	if (locations.some((location) => index.paths.has(location))) return true;
+
+	return await dependencies.hasSidecarCachedVtt(subtitleId, mediaFilePath);
+}
+
 /**
  * Walks the deterministic candidate order until eight uncached tracks are found.
  * Checking the cache before slicing is what moves the next pass past the tracks
- * an earlier pass already warmed.
+ * an earlier pass already warmed. A candidate is cached when any of its
+ * locations is in the scanned index, or when the sidecar probe (for the one
+ * location the scan roots cannot cover) still finds its rendition.
  */
 async function collectTargets(
 	dependencies: SubtitlePreExtractionDependencies,
+	index: CachedVttIndex,
 	signal?: AbortSignal,
 ): Promise<{ targets: PreparedTarget[]; fetched: number }> {
 	const targets: PreparedTarget[] = [];
@@ -74,7 +106,9 @@ async function collectTargets(
 			if (!isExtractable(candidate)) continue;
 
 			const mediaFilePath = candidate.mediaFilePath;
-			if (!mediaFilePath || (await dependencies.hasCachedVtt(candidate.id, mediaFilePath))) continue;
+			if (!mediaFilePath) continue;
+
+			if (await isCachedVtt(dependencies, index, candidate.id, mediaFilePath)) continue;
 
 			targets.push({ candidate, mediaFilePath });
 		}
@@ -96,9 +130,10 @@ export async function preExtractTextSubtitles(
 	signal?: AbortSignal,
 ): Promise<PreExtractionResult> {
 	throwIfAborted(signal);
-	if ((await dependencies.cachedVttBytes()) >= VTT_BUDGET_BYTES) return { extracted: 0, skipped: CANDIDATE_LIMIT };
+	const index = await dependencies.scanCachedVtt();
+	if (index.bytes >= VTT_BUDGET_BYTES) return { extracted: 0, skipped: CANDIDATE_LIMIT };
 
-	const { targets, fetched } = await collectTargets(dependencies, signal);
+	const { targets, fetched } = await collectTargets(dependencies, index, signal);
 	let extracted = 0;
 
 	const extractBatch = dependencies.extractBatch;
