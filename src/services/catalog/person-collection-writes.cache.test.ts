@@ -22,7 +22,13 @@ const peopleListKey = responseCacheKey({ pathWithQuery: "/v1/people?limit=20", c
 const collectionsListKey = responseCacheKey({ pathWithQuery: "/v1/collections?limit=20", cookie: "", profileId: "", auth: "", apiKey: "" });
 
 function seedCachedList(key: string): void {
-	setCachedResponseBody(key, { etag: "e", body: "[]", expiresAt: Date.now() + 60_000, encoded: new Map() });
+	setCachedResponseBody(key, {
+		etag: "e",
+		body: new TextEncoder().encode("[]"),
+		bodyByteLength: 2,
+		expiresAt: Date.now() + 60_000,
+		encoded: new Map(),
+	});
 }
 
 beforeEach(async () => {

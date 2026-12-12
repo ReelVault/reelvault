@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { brotliDecompressSync } from "node:zlib";
 import Elysia from "elysia";
 import { responseCacheMiddleware } from "./response-cache.middleware";
 
@@ -48,6 +49,36 @@ describe("responseCacheMiddleware", () => {
 		};
 		expect(Object.fromEntries(Object.keys(expectedHeaders).map((name) => [name, miss.headers.get(name)]))).toEqual(expectedHeaders);
 		expect(Object.fromEntries(Object.keys(expectedHeaders).map((name) => [name, hit.headers.get(name)]))).toEqual(expectedHeaders);
+	});
+
+	test("serves a unicode body byte-identical from the cache with the same etag, compressed variant and 304", async () => {
+		const overview = "zażółć gęślą jaźń — ".repeat(100);
+		const expectedBody = `{"title":"Łódź — śląskie przygody 漢字 🎬","overview":"${overview}","run":1}`;
+		let runs = 0;
+		const app = new Elysia()
+			.use(responseCacheMiddleware)
+			.get("/unicode-cached", () => ({ title: "Łódź — śląskie przygody 漢字 🎬", overview, run: ++runs }), { cache: { maxAge: 60 } });
+
+		const miss = await app.handle(new Request("http://localhost/unicode-cached"));
+		const missBytes = new Uint8Array(await miss.arrayBuffer());
+		const etag = miss.headers.get("ETag");
+
+		expect(etag).toBe('"fb49c57c49356a9a"');
+		expect(missBytes).toEqual(new TextEncoder().encode(expectedBody));
+
+		const hit = await app.handle(new Request("http://localhost/unicode-cached"));
+		expect(new Uint8Array(await hit.arrayBuffer())).toEqual(missBytes);
+		expect(hit.headers.get("ETag")).toBe(etag);
+
+		const compressed = await app.handle(new Request("http://localhost/unicode-cached", { headers: { "accept-encoding": "br" } }));
+		expect(compressed.headers.get("Content-Encoding")).toBe("br");
+		expect(compressed.headers.get("ETag")).toBe(etag);
+		expect(brotliDecompressSync(new Uint8Array(await compressed.arrayBuffer())).toString("utf-8")).toBe(expectedBody);
+
+		const revalidated = await app.handle(new Request("http://localhost/unicode-cached", { headers: { "if-none-match": etag as string } }));
+		expect(revalidated.status).toBe(304);
+		expect(revalidated.headers.get("ETag")).toBe(etag);
+		expect(runs).toBe(1);
 	});
 
 	test("answers 304 when the validator matches the served ETag", async () => {

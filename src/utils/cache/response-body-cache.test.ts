@@ -31,7 +31,7 @@ function storedBodyCount(): number | undefined {
 
 // `expiresAt` comes from the clock, so a test keeps the entry it stores and compares against that same object.
 function entry(): CachedResponseBody {
-	return { etag: "e", body: "{}", expiresAt: Date.now() + 60_000, encoded: new Map() };
+	return { etag: "e", body: new TextEncoder().encode("{}"), bodyByteLength: 2, expiresAt: Date.now() + 60_000, encoded: new Map() };
 }
 
 function cacheKey(pathWithQuery: string): string {
@@ -103,7 +103,9 @@ describe("cache entries", () => {
 		expect(getCachedResponseBody(key)).toBeUndefined();
 
 		setEtagResponseBody(key, atCap, "at-cap");
-		expect(getCachedResponseBody(key)).toMatchObject({ etag: "at-cap", body: atCap });
+		const stored = getCachedResponseBody(key);
+		expect(stored?.etag).toBe("at-cap");
+		expect(stored?.body).toEqual(new TextEncoder().encode(atCap));
 	});
 
 	test("evicts the oldest entry once the count cap is reached", () => {
@@ -162,24 +164,26 @@ describe("catalog list flushes", () => {
 
 describe("response body byte budget", () => {
 	test("charges compressed variants alongside the uncompressed body", () => {
-		const body = "x".repeat(100);
 		const withVariants: CachedResponseBody = {
 			etag: "e",
-			body,
+			body: new TextEncoder().encode("x".repeat(100)),
+			bodyByteLength: 100,
 			expiresAt: Date.now() + 60_000,
 			encoded: new Map([["gzip", new Uint8Array(200)]]),
 		};
 
-		expect(weighResponseBody(withVariants)).toBe(600);
-		expect(weighResponseBody({ ...withVariants, encoded: new Map() })).toBe(200);
+		// (100 body bytes + 200 variant bytes) at the 11/10 heap factor.
+		expect(weighResponseBody(withVariants)).toBe(330);
+		expect(weighResponseBody({ ...withVariants, encoded: new Map() })).toBe(110);
 	});
 
 	test("evicts the oldest body once compressed variants spend the byte budget", () => {
-		const cache = createResponseBodyCache({ maxWeight: 1000, name: "api.responseBody.eviction-test" });
-		const body = "x".repeat(100);
+		// Each entry weighs (100 + 200) * 11/10 = 330, so a 500 budget holds only one.
+		const cache = createResponseBodyCache({ maxWeight: 500, name: "api.responseBody.eviction-test" });
+		const body = new TextEncoder().encode("x".repeat(100));
 		const variants = (name: string) => new Map([[name, new Uint8Array(200)]]);
-		cache.set("first", { etag: "first", body, expiresAt: Date.now() + 60_000, encoded: variants("gzip") });
-		const second = { etag: "second", body, expiresAt: Date.now() + 60_000, encoded: variants("br") };
+		cache.set("first", { etag: "first", body, bodyByteLength: 100, expiresAt: Date.now() + 60_000, encoded: variants("gzip") });
+		const second = { etag: "second", body, bodyByteLength: 100, expiresAt: Date.now() + 60_000, encoded: variants("br") };
 		cache.set("second", second);
 
 		expect(cache.get("first")).toBeNull();
@@ -187,9 +191,10 @@ describe("response body byte budget", () => {
 		cache.destroy();
 	});
 
-	test("clamps the per-GiB policy to 16 and 128 MiB", () => {
+	test("clamps the per-GiB policy to 16 and 128 MiB and halves the floor below 2 GiB", () => {
 		const budget = (gib: number) => responseBodyCacheBudget(new SystemResourcesService({ totalMemoryKiB: () => gib * MIB }));
 
+		expect(budget(1)).toBe(8_388_608);
 		expect(budget(2)).toBe(16_777_216);
 		expect(budget(8)).toBe(16_777_216);
 		expect(budget(32)).toBe(67_108_864);

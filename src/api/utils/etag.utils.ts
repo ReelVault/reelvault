@@ -19,7 +19,14 @@ export function jsonEtag(body: string): string {
 }
 
 export interface JsonResponseOptions {
-	body: string;
+	/**
+	 * The serialized JSON: a string on the miss path, the cached UTF-8 bytes on a hit.
+	 * The ETag always comes from hashing the string at insert time (see jsonEtag), so
+	 * serving bytes never changes it.
+	 */
+	body: string | Uint8Array<ArrayBuffer>;
+	/** UTF-8 byte length of `body` when the caller already knows it (cache entries), so hits never re-count. */
+	bodyByteLength?: number | undefined;
 	etag: string;
 	cacheControl: string;
 	vary: string;
@@ -27,6 +34,14 @@ export interface JsonResponseOptions {
 	ifNoneMatch: string | null | undefined;
 	/** When provided, compressed variants are memoized here (response-cache hits). */
 	encoded?: Map<string, Uint8Array<ArrayBuffer>> | undefined;
+}
+
+/** The body as a Buffer view for the compressor: encodes a string, wraps bytes without copying. */
+function bodyAsBuffer(body: string | Uint8Array<ArrayBuffer>): Buffer<ArrayBuffer> {
+	if (typeof body === "string") return Buffer.from(body, "utf8");
+	if (body.buffer instanceof ArrayBuffer) return Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+
+	return Buffer.from(body);
 }
 
 /**
@@ -47,11 +62,13 @@ export async function buildJsonResponse(options: JsonResponseOptions): Promise<R
 		return notModifiedResponse(headers);
 	}
 
-	const encoding = negotiateEncoding(options.acceptEncoding, Buffer.byteLength(options.body));
-	if (encoding && options.body.length >= serverConfig.compression.minSizeBytes) {
+	const body = options.body;
+	const byteLength = options.bodyByteLength ?? (typeof body === "string" ? Buffer.byteLength(body) : body.byteLength);
+	const encoding = negotiateEncoding(options.acceptEncoding, byteLength);
+	if (encoding && byteLength >= serverConfig.compression.minSizeBytes) {
 		let compressed = options.encoded?.get(encoding);
 		if (!compressed) {
-			compressed = await compressBuffer(Buffer.from(options.body), encoding);
+			compressed = await compressBuffer(bodyAsBuffer(body), encoding);
 			options.encoded?.set(encoding, compressed);
 		}
 
@@ -60,7 +77,7 @@ export async function buildJsonResponse(options: JsonResponseOptions): Promise<R
 		return new Response(compressed, { status: 200, headers });
 	}
 
-	return new Response(options.body, { status: 200, headers });
+	return new Response(body, { status: 200, headers });
 }
 
 /**
@@ -97,7 +114,7 @@ export async function withEtagResponse<T>(
 	const acceptEncoding = request.headers.get("accept-encoding") ?? "";
 	const cacheKey = options ? requestIdentityKey(request, { profileId: options.profileId }) : undefined;
 
-	const respond = async (body: string, etag: string): Promise<Response> => {
+	const respond = async (body: string | Uint8Array<ArrayBuffer>, etag: string, bodyByteLength?: number): Promise<Response> => {
 		const vary = mergeVary(set.headers.vary, ETAG_VARY);
 		set.headers.ETag = etag;
 		set.headers.vary = vary;
@@ -105,6 +122,7 @@ export async function withEtagResponse<T>(
 
 		return await buildJsonResponse({
 			body,
+			bodyByteLength,
 			etag,
 			cacheControl: ETAG_CACHE_CONTROL,
 			vary,
@@ -115,7 +133,7 @@ export async function withEtagResponse<T>(
 
 	if (cacheKey) {
 		const cached = getCachedResponseBody(cacheKey);
-		if (cached) return await respond(cached.body, cached.etag);
+		if (cached) return await respond(cached.body, cached.etag, cached.bodyByteLength);
 	}
 
 	// Load lazily: a body-cache hit must not run the aggregation at all.

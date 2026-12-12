@@ -76,6 +76,7 @@ function cacheKeyFor(request: Request, resolvedProfileId?: string): string {
 async function responseFromBody(request: Request, entry: CachedResponseBody, cacheControl: string, vary: string): Promise<Response> {
 	return await buildJsonResponse({
 		body: entry.body,
+		bodyByteLength: entry.bodyByteLength,
 		etag: entry.etag,
 		cacheControl,
 		vary,
@@ -147,17 +148,22 @@ export const responseCacheMiddleware = new Elysia({ name: "ResponseCache" })
 						serializedBodyCache.set(responseBody, body);
 					}
 
+					// The ETag is hashed from the string here, once; the cache then keeps
+					// only the UTF-8 bytes, so the string (16-bit in JSC whenever a title
+					// holds a character above U+00FF) is free to be collected.
 					const etag = jsonEtag(body);
 					set.headers.ETag = etag;
 
+					const bytes = Buffer.from(body, "utf8");
 					const entry: CachedResponseBody = {
 						etag,
-						body,
+						body: bytes,
+						bodyByteLength: bytes.byteLength,
 						expiresAt: Date.now() + responseBodyCacheTtlMs(options.maxAge),
 						encoded: new Map(),
 					};
 
-					if (body.length <= RESPONSE_BODY_CACHE_MAX_BYTES) {
+					if (bytes.byteLength <= RESPONSE_BODY_CACHE_MAX_BYTES) {
 						setCachedResponseBody(cacheKeyFor(request, resolveProfileId(context)), entry);
 					}
 
