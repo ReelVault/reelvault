@@ -295,7 +295,7 @@ const detailsEpisodeRevive: RelationJsonKeys = {
 	dateKeys: dateKeysOf(detailsEpisodeColumns),
 };
 
-const preparedDetailsData = createPreparedQuery((client: PlaybackRelationClient) => {
+export const preparedDetailsData = createPreparedQuery((client: PlaybackRelationClient) => {
 	const progress = aliasedColumns(progressColumns, "");
 	const seasons = aliasedColumns(detailsSeasonColumns, "");
 	const episodes = aliasedColumns(detailsEpisodeColumns, "");
@@ -319,7 +319,10 @@ const preparedDetailsData = createPreparedQuery((client: PlaybackRelationClient)
 				sql`${schema.episodes} JOIN ${schema.seasons} ON ${schema.seasons.id} = ${schema.episodes.seasonId} WHERE ${schema.seasons.metadataId} = ${sql.placeholder("metadataId")}`,
 				sql`${schema.seasons.seasonNumber} ASC, ${schema.episodes.episodeNumber} ASC`,
 			),
-			isWatched: sql<number>`EXISTS(SELECT 1 FROM ${schema.watchedHistory} JOIN ${schema.mediaFiles} ON ${schema.mediaFiles.id} = ${schema.watchedHistory.mediaFileId} WHERE ${schema.watchedHistory.profileId} = ${sql.placeholder("profileId")} AND ${schema.mediaFiles.metadataId} = ${sql.placeholder("metadataId")})`,
+			isWatched:
+				sql<number>`EXISTS(SELECT 1 FROM ${schema.watchedHistory} JOIN ${schema.mediaFiles} ON ${schema.mediaFiles.id} = ${schema.watchedHistory.mediaFileId} WHERE ${schema.watchedHistory.profileId} = ${sql.placeholder("profileId")} AND ${schema.mediaFiles.metadataId} = ${sql.placeholder("metadataId")})`.mapWith(
+					Number,
+				),
 		})
 		.from(sql`(SELECT 1)`)
 		.prepare();
