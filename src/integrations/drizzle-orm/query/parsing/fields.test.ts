@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { includesField, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { applyFields, includesField, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { checkProperty, custom } from "../../../../../tests/helpers/property.helper";
 
 describe("parseFields limits", () => {
@@ -34,6 +34,53 @@ describe("parseFields limits", () => {
 		expect(thrownBy(() => parseFields({ fields: "a.b.c.d.e" }))).toMatchObject({
 			code: "validation.fields_too_deep",
 			params: { max: 4 },
+		});
+	});
+
+	test.each(["a.__proto__,x.y.z.w.q", "__proto__.polluted,a.b.c.d.e", "constructor,a.b.c.d.e"])(
+		"a list holding both a too-deep field and a reserved segment answers too-deep: %s",
+		(fields) => {
+			expect(thrownBy(() => parseFields({ fields }))).toMatchObject({
+				code: "validation.fields_too_deep",
+				params: { max: 4 },
+			});
+		},
+	);
+});
+
+describe("parseFields empty path segments", () => {
+	const cases: ReadonlyArray<{
+		fields: string;
+		relations: Record<string, string[]>;
+		source: Record<string, unknown>;
+		picked: Record<string, unknown>;
+	}> = [
+		{ fields: "a..b", relations: { a: [".b"] }, source: { a: { b: 1, c: 2 } }, picked: { a: { b: 1 } } },
+		{ fields: "a.", relations: { a: [""] }, source: { a: { b: 1 } }, picked: { a: {} } },
+		{ fields: ".a", relations: { "": ["a"] }, source: { a: 1, b: 2 }, picked: { a: 1 } },
+	];
+
+	test.each(cases)("keeps the empty-segment relations and picks for $fields", ({ fields, relations, source, picked }) => {
+		const config = parseFields({ fields });
+
+		expect(config.relations).toEqual(relations);
+		expect(applyFields(source, config)).toEqual(picked);
+	});
+});
+
+describe("parseFields parsed output", () => {
+	test("a nested browse projection parses to its fields, relations and original string", () => {
+		const config = parseFields({ fields: "id,title,genres.id,genres.name,images.id" });
+
+		expect(config.fields).toEqual(["id", "title", "genres.id", "genres.name", "images.id"]);
+		expect(config.relations).toEqual({ genres: ["id", "name"], images: ["id"] });
+		expect(config.__original).toBe("id,title,genres.id,genres.name,images.id");
+		expect(
+			applyFields({ id: "m1", title: "Matrix", overview: "hidden", genres: [{ id: "g1", name: "Sci-Fi", slug: "sci-fi" }] }, config),
+		).toEqual({
+			id: "m1",
+			title: "Matrix",
+			genres: [{ id: "g1", name: "Sci-Fi" }],
 		});
 	});
 });
