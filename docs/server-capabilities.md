@@ -2,35 +2,27 @@
 
 This guide describes the server-owned decision payloads that 1.4.0 clients consume. The contract
 lives in `@reelvault/sdk` (`sdk/common/contract/actions.ts`, `sdk/common/capabilities.ts`); the
-server implements it in `src/services/auth/` and `src/api/routes/v1/bootstrap.routes.ts`. The
+server implements it in `src/services/auth/` and `src/api/routes/v1/system/` and `src/api/routes/v1/users/me.routes.ts`. The
 website's matching rules are in `../../website/docs/data-only-ui.md`. Do not re-derive any of these
 decisions in a client. See `architecture.md` for the layered model and `query-contract.md` for list
 routes.
 
-## `/bootstrap`
+## Server state and the caller
 
-`GET /v1/bootstrap` is public: an anonymous request gets a full payload with `session: null`. The
-route is rate-limited (`bootstrap`, 120 per window) and its response is validated against
-`BootstrapResponseSchema`. The client method is `reelvault.bootstrap.get()`.
+Since 1.7.0 there is no single snapshot route (`GET /bootstrap` is gone). A client reads the resources it needs, each with a small frozen core. `serverStateService` (`src/services/server/`) builds the server and caller reads from existing services — it does not re-implement health, setup, capability, preference or permission logic.
 
-`buildBootstrap()` (`src/services/auth/bootstrap.service.ts`) assembles one snapshot from existing
-services — it does not re-implement health, setup, capability, preference or permission logic:
+| Route                                 | Auth    | Core fields and options                                                                                                     |
+| ------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/server`                      | public  | `version`, `apiContractVersion`, `minWebVersion`, `status`; `include=capabilities` adds the optional features               |
+| `GET /v1/server/capabilities`         | public  | Optional features: `trickplay`, `downloads`, `cast` (the `cast.enabled` setting), `discovery` (listener bound)              |
+| `GET /v1/setup`                       | public  | First-run state: whether setup is complete, and `next` (`setup`, `login`, `profiles` or `app`) — where the client should go |
+| `GET /v1/announcement`                | public  | The published announcement; `404` while none is published                                                                   |
+| `GET /v1/me`                          | session | `session`, `user`, `profile` (the signed-in account and the active profile)                                                 |
+| `GET /v1/me/permissions`              | session | The `Permission` list of the caller                                                                                         |
+| `GET /v1/me/navigation`               | session | Stable **route ids** in `admin`, `user`, `hidden` and `pluginPages`; ids are not URLs                                       |
+| `GET /v1/me/profiles/:id/preferences` | session | Effective profile preferences (`DELETE` resets them)                                                                        |
 
-| Field                                                 | Source                                                     | Meaning                                                                                                                                 |
-| ----------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `server.version`                                      | `SERVER_VERSION` (`package.json`)                          | Version of the running server binary.                                                                                                   |
-| `server.apiContractVersion`                           | `API_CONTRACT_VERSION` (`src/config/version.constants.ts`) | Version of the HTTP/JSON contract; `1.4.0`.                                                                                             |
-| `server.minWebVersion`                                | constant in the bootstrap service                          | Oldest web build that understands this payload and its permission strings.                                                              |
-| `server.status`                                       | health service                                             | `health.status`.                                                                                                                        |
-| `server.capabilities`                                 | `serverCapabilitiesService.get()`                          | Optional features: `trickplay`, `downloads`, `cast` (the `cast.enabled` setting), `discovery` (listener bound).                         |
-| `setup.required`, `setup.tokenRequired`, `setup.next` | first-run setup service                                    | `next` is `setup`, `login`, `profiles` or `app` — where the client should go.                                                           |
-| `session`                                             | resolved user/profile                                      | `null` when anonymous; otherwise public `user`, public `profile` (nullable), `permissions`, `capabilities`, `profileSelectionRequired`. |
-| `navigation`                                          | `getNavigation(permissions)`                               | Stable **route ids** in `admin`, `user`, `hidden` and `pluginPages`; ids are not URLs.                                                  |
-| `preferences`                                         | profiles service                                           | Effective profile preferences, or `null` without a signed-in profile.                                                                   |
-
-The server still enforces authorization on every route. `adminOnly` and the auth macro are the
-enforcement fast path; the bootstrap lists tell clients what to offer, not what is safe to call.
-`/me` supplies the smaller, session-scoped counterpart for authenticated flows.
+The anonymous reads answer without a session. The server still enforces authorization on every route. `adminOnly` and the auth macro are the enforcement fast path; the permission and navigation lists tell clients what to offer, not what is safe to call. The routes are rate-limited and validated against named SDK schemas; the client methods are `server.get`, `server.capabilities`, `setup.get`, `announcement.get`, `me.get`, `me.getPermissions` and `me.getNavigation`.
 
 ### Permissions
 

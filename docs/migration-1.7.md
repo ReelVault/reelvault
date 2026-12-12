@@ -1,6 +1,6 @@
 # Route migration 1.6 to 1.7
 
-**Status:** agreed target. Implemented on branch `api-1.7`: playlists under `/me/playlists`, notifications under `/me/notifications` and `/me/push-devices`, worker `PATCH`, jobs `bulk-delete`, admin sessions, registration invites, plugin routes under `/ext`, admin system reads, maintenance `dryRun` (settings, restore, update), /me/playback-sessions, progress-transfer `dryRun`, admin jobs/operations/`bulk-cancel`, admin password `PUT`, `audit/facets`, operation `report`, media-file `verify`, cast-links, subtitle-providers, libraries (`bulk-scan`, `DELETE scan`, `PUT image`, `sidecar-assets`), calendar (`/calendar`) and popular (`/discover/popular`), downloads (single job, prepare, plan; `bulk-cancel|retry|delete` done; `seasons`, `smart` and `plan` folded into `POST /me/downloads/bulk-create`), and the first slices of title state (rating, watchlist per title and bulk, continue-watching pin, `/me/insights`, `/me/wrapped`, `/me/watched-history/export`, series and media-file preferences, `DELETE /me/watched-history/:historyId`, Next Up rejection and rewatch, `GET /me/series/:metadataId/up-next`, `/progress`, `GET /episodes/:id/neighbors`, `GET /lookup/metadata` and `/lookup/subtitles`, `GET /metadata/filter-options` with `/metadata/statuses` removed), the Identity/profiles group (`/me/profiles`, `PATCH /me/sessions/current`, `/profile-policies`, `/preferences/defaults`, `hasPin`), the Authentication group (`/auth/providers`, `/auth/two-factor/verify`, and sessions, password and two-factor under `/me`) and the System group (`/server`, `/server/capabilities`, `/setup`, `/announcement`, `/me/permissions`, `/me/navigation`; `/bootstrap` and `/capabilities` removed) in the server, SDK, website and app. Also done in the admin area: log files, sidecars, trickplay and derivatives, curation, admin downloads, plugin admin (`PATCH`, grant, call-stats, repositories, catalog, uploads), update install and rollback `dryRun`, database restore `dryRun`, merge and split `dryRun`, and the dashboard composites removed. Still the 1.6 route: the `GET /discover` home view, most title-state routes (playback progress, up-next, preferences, watched-history bulk, statuses), the metadata and catalog read routes, and the cross-cutting work (named schemas for inline route responses, returning the changed resource instead of `{ success }`, frozen core fields, rate-limit review, payload measurements). Rules and reasons: `docs/api-design.md`. Release 1.7.0 is a clean cut: every old route on the left stops existing and nothing aliases it.
+**Status:** implemented in 1.7.0 on branch `api-1.7` (server, SDK, website and app). Release 1.7.0 is a clean cut: every old route on the left stops existing and nothing aliases it. Two routes keep the 1.6 shape on purpose; they are listed under "Documented exceptions". Rules and reasons: `docs/api-design.md`.
 
 How to read it: `old → new`. `=` means unchanged apart from the removed trailing slash. `✗` means the route is removed and the replacement is named. **NEW** marks a route that did not exist. Paths are shown without the `/v1` prefix. Routes written with braces or commas share a row.
 
@@ -309,10 +309,10 @@ A coverage test compares the left column with the old route table and the right 
 | `GET /admin/plugins/operations/stats`, `POST .../operations/:id/reset`                         | `GET /admin/plugins/call-stats`, `DELETE /admin/plugins/:id/call-stats`                                                   |
 | `GET/POST /admin/plugins/repositories`, `PATCH/DELETE .../:id`, `POST .../:id/refresh`         | `/admin/plugin-repositories` with the same structure                                                                      |
 | `GET /admin/plugins/catalog`, `POST .../catalog/install`                                       | `GET /admin/plugin-catalog`, `POST /admin/plugins` `{ source: { catalogId } }`                                            |
-| `POST /admin/plugins/validate`, `POST /admin/plugins/install-upload`                           | `POST /admin/plugins/uploads/validate`, `POST /admin/plugins/uploads` (multipart)                                                                   |
+| `POST /admin/plugins/validate`, `POST /admin/plugins/install-upload`                           | `POST /admin/plugins/uploads/validate`, `POST /admin/plugins/uploads` (multipart)                                         |
 | `POST /admin/plugins/:id/uninstall`                                                            | `DELETE /admin/plugins/:id`                                                                                               |
 
-## To confirm in code during implementation
+## Decisions confirmed during implementation
 
 These follow from the rules and need no product decision:
 
@@ -321,12 +321,17 @@ These follow from the rules and need no product decision:
 3. **Confirmed:** both take lists (up to 50 paths) and `match` already has `dryRun`. They become `POST /admin/curation/findings/bulk-match` and `bulk-ignore` with the bulk response shape.
 4. **Confirmed:** it already queues an operation and answers `202` with `operationId`. It is not a `DELETE` of a resource; it becomes an action that returns `202` + `Location` to `/admin/operations/:id`.
 5. **Confirmed:** same `AnnouncementSchema`; the admin read only also returns an inactive announcement. One resource `GET /announcement` (public: active only; admin: the stored one with its `active` flag) with role-checked writes.
-6. Whether clients exist outside the `app`, `website` and `sdk` repositories.
+6. Open: whether clients exist outside the `app`, `website` and `sdk` repositories. They need the same migration; this table is the checklist.
 7. `GET /me/series/:id/...` takes the `metadataId` of a series; for a film it answers `404`.
-8. Renaming plugin routes to `/ext/:pluginId/*` changes the contract for plugin authors: the plugin guide and the CHANGELOG say so.
-9. Core field lists per resource are fixed in OpenAPI after the gap audit (`docs/api-design.md`, "SDK and types").
+8. Renaming plugin routes to `/ext/:pluginId/*` changes the contract for plugin authors: the plugin guide (`reelvault.org`, "HTTP routes" and "What is new in 1.7"), the `plugins` and `plugin-template` repositories and the CHANGELOG say so.
+9. Core field lists per resource are pinned by `sdk/common/core-fields.contract.test.ts` and described in OpenAPI.
 
-Release conditions: a rate-limit review of the new routes (loading a screen from several requests must not return `429`), the CHANGELOG entry listing every breaking change, SDK and clients in one release, and before-and-after measurements (payload bytes, time to the first visible shelf on the TV).
+Release conditions and their state:
+
+- Rate-limit review of the new routes: done (see "Limits review").
+- CHANGELOG entry for every breaking change: done in the server and SDK changelogs.
+- SDK and clients in one release: the SDK 1.7.0 publish and the version bumps in the server, website and app are the release step.
+- Measurements: the payload of `GET /metadata?include=state` is in the server CHANGELOG ("Additional measurements"). The time to the first visible shelf on the TV, and `bun run benchmark` suites for the new routes, were not measured.
 
 ## Documented exceptions to the resource rule
 

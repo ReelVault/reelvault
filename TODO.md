@@ -43,6 +43,10 @@ Steps, in order:
 8. **Docs and release.** Update the plugin guide for `/ext/:pluginId/*`, the CHANGELOG with every breaking change, and generate the reference documentation from OpenAPI.
 9. **Measure.** Repeat the baseline measurements and `bun run benchmark` for the new routes. Done when the first visible shelf on the TV appears clearly earlier than the baseline and the total bytes are not higher. Several parallel requests cost authorization and connection overhead, so a regression on slow Wi-Fi blocks the release.
 
+### Status on 2026-12-12 (branch `api-1.7`)
+
+Done: steps 2–5 and 8 (named schemas, routes per `docs/migration-1.7.md`, rate limits, docs and CHANGELOG), and the client side of 6 and 7 in the SDK, website and app. Open: step 1 and 9 on the TV (time to the first visible shelf and peak memory were not measured), a generator for the SDK client (the client is hand-written and follows `operationId`; `tests/api/routes.contract.test.ts` keeps it in step with the router), progressive loading of the home rows in the apps (they fetch the lists in parallel, not first shelf first), and the SDK 1.7.0 publish with the version bumps.
+
 ## 1.7.0 — SDK changes from the December 2026 audit
 
 Collected from `audit-reports/01`–`08`: everything below needs a change in `@reelvault/sdk` (a separate repository) and waits for the next SDK release, after which the SDK is bumped in the server, website, app and plugin repositories. Finding codes (`07 F-08` …) refer to those reports; purely host-, website-, app- or plugin-side fixes from the same reports are not listed here.
