@@ -309,7 +309,7 @@ A coverage test compares the left column with the old route table and the right 
 | `GET /admin/plugins/operations/stats`, `POST .../operations/:id/reset`                         | `GET /admin/plugins/call-stats`, `DELETE /admin/plugins/:id/call-stats`                                                   |
 | `GET/POST /admin/plugins/repositories`, `PATCH/DELETE .../:id`, `POST .../:id/refresh`         | `/admin/plugin-repositories` with the same structure                                                                      |
 | `GET /admin/plugins/catalog`, `POST .../catalog/install`                                       | `GET /admin/plugin-catalog`, `POST /admin/plugins` `{ source: { catalogId } }`                                            |
-| `POST /admin/plugins/validate`, `POST /admin/plugins/install-upload`                           | `POST /admin/plugins` (multipart; `dryRun` validates)                                                                     |
+| `POST /admin/plugins/validate`, `POST /admin/plugins/install-upload`                           | `POST /admin/plugins/uploads/validate`, `POST /admin/plugins/uploads` (multipart)                                                                   |
 | `POST /admin/plugins/:id/uninstall`                                                            | `DELETE /admin/plugins/:id`                                                                                               |
 
 ## To confirm in code during implementation
