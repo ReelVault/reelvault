@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DomainError } from "@/utils/errors/domain.errors";
 import { removeTree } from "@/utils/filesystem/directory.utils";
 import { checkProperty, checkPropertyAsync, custom } from "../../../../tests/helpers/property.helper";
+import { parseXmlDocumentInline } from "./xml-document.parser";
 import {
 	assertXmlDocumentSize,
 	loadXmlDocumentFile,
@@ -70,7 +72,165 @@ describe("readXmlDocument", () => {
 	test("rejects malformed XML", async () => {
 		expect(await readXmlDocument("<movie><title>oops</movie>")).toBeNull();
 	});
+
+	test("parses a document under the worker threshold without spawning a worker", async () => {
+		let workerCalls = 0;
+		const document = await readXmlDocument("<movie><title>Small</title></movie>", {
+			thresholdBytes: 1024,
+			parseInWorker: () => {
+				workerCalls++;
+				return Promise.resolve(null);
+			},
+		});
+
+		expect(workerCalls).toBe(0);
+		expect(document?.values).toEqual({ movie: { title: "Small" } });
+	});
+
+	test("returns the worker-parsed document for a sidecar over the threshold", async () => {
+		let workerCalls = 0;
+		const document = await readXmlDocument("<movie><title>Large enough</title></movie>", {
+			thresholdBytes: 8,
+			parseInWorker: async (input) => {
+				workerCalls++;
+				return { ok: true, document: await parseXmlDocumentInline(input) };
+			},
+		});
+
+		expect(workerCalls).toBe(1);
+		expect(document?.values).toEqual({ movie: { title: "Large enough" } });
+	});
+
+	test("falls back to inline parsing when the worker fails", async () => {
+		const document = await readXmlDocument("<movie><title>Fallback</title></movie>", {
+			thresholdBytes: 8,
+			parseInWorker: () => Promise.reject(new Error("worker exploded")),
+		});
+
+		expect(document?.values).toEqual({ movie: { title: "Fallback" } });
+	});
+
+	test("a JSON-string worker reply parses to the same document as an object reply", async () => {
+		const objectDocument = await readXmlDocument("<movie><title>Same</title></movie>", {
+			thresholdBytes: 8,
+			parseInWorker: async (input) => {
+				return { ok: true, document: await parseXmlDocumentInline(input) };
+			},
+		});
+		const jsonDocument = await readXmlDocument("<movie><title>Same</title></movie>", {
+			thresholdBytes: 8,
+			parseInWorker: () => Promise.resolve({ ok: true, json: JSON.stringify({ values: { movie: { title: "Same" } } }) }),
+		});
+
+		expect(objectDocument?.values).toEqual({ movie: { title: "Same" } });
+		expect(jsonDocument?.values).toEqual({ movie: { title: "Same" } });
+	});
+
+	test("falls back to inline parsing when the worker returns a JSON reply that does not parse", async () => {
+		const document = await readXmlDocument("<movie><title>Fallback</title></movie>", {
+			thresholdBytes: 8,
+			parseInWorker: () => Promise.resolve({ ok: true, json: "{not json" }),
+		});
+
+		expect(document?.values).toEqual({ movie: { title: "Fallback" } });
+	});
+
+	test("falls back to inline parsing when the worker returns a malformed response", async () => {
+		const document = await readXmlDocument("<movie><title>Fallback</title></movie>", {
+			thresholdBytes: 8,
+			parseInWorker: () => Promise.resolve({ ok: true, document: { values: "not-a-record" } }),
+		});
+
+		expect(document?.values).toEqual({ movie: { title: "Fallback" } });
+	});
+
+	test("rejects with the worker timeout when the worker misses its deadline", async () => {
+		const parse = readXmlDocument("<movie><title>Fallback</title></movie>", {
+			thresholdBytes: 8,
+			workerTimeoutMs: 10,
+			parseInWorker: (_input, signal) =>
+				new Promise<unknown>((_resolve, reject) => {
+					signal.addEventListener("abort", () => reject(new Error("worker deadline exceeded")), { once: true });
+				}),
+		});
+
+		await expect(parse).rejects.toMatchObject({ category: "timeout", code: "sidecar.xml_parse_worker_timeout" });
+	});
+
+	test("refuses a document over the size cap before any parsing", async () => {
+		let workerCalls = 0;
+		const parse = readXmlDocument("x".repeat(MAX_XML_DOCUMENT_BYTES + 1), {
+			thresholdBytes: 8,
+			parseInWorker: () => {
+				workerCalls++;
+				return Promise.resolve(null);
+			},
+		});
+
+		await expect(parse).rejects.toMatchObject({
+			category: "validation",
+			code: "sidecar.document_too_large",
+			params: { maxMb: 2 },
+		});
+		expect(workerCalls).toBe(0);
+	});
+
+	test("parses a sidecar over the threshold in a real worker", async () => {
+		const document = await readXmlDocument("<movie><title>Real worker</title></movie>", { thresholdBytes: 8 });
+
+		expect(document?.values).toEqual({ movie: { title: "Real worker" } });
+	});
 });
+
+describe("readXmlDocument pool overload", () => {
+	test("waits for pool capacity when the queue is full and returns the worker document", async () => {
+		let workerCalls = 0;
+		const document = await readXmlDocument("<movie><title>Inline title</title></movie>", {
+			thresholdBytes: 8,
+			parseInWorker: () => {
+				workerCalls++;
+				if (workerCalls < 3) return Promise.reject(queueFullFailure());
+
+				return Promise.resolve({ ok: true, document: { values: { movie: { title: "Worker title" } } } });
+			},
+		});
+
+		expect(document?.values).toEqual({ movie: { title: "Worker title" } });
+		expect(workerCalls).toBe(3);
+	});
+
+	test("rejects with queue-full when pool capacity never frees within the queue wait budget", async () => {
+		const parse = readXmlDocument("<movie><title>Never admitted</title></movie>", {
+			thresholdBytes: 8,
+			workerTimeoutMs: 60,
+			parseInWorker: () => Promise.reject(queueFullFailure()),
+		});
+
+		await expect(parse).rejects.toMatchObject({ category: "internal", code: "sidecar.xml_parse_worker_queue_full" });
+	});
+
+	test("settles as cancelled when the caller aborts while waiting for pool capacity", async () => {
+		const controller = new AbortController();
+		let workerCalls = 0;
+		const parse = readXmlDocument("<movie><title>Waiting</title></movie>", {
+			thresholdBytes: 8,
+			workerTimeoutMs: 5_000,
+			signal: controller.signal,
+			parseInWorker: () => {
+				workerCalls++;
+				if (workerCalls === 1) setTimeout(() => controller.abort(), 5);
+
+				return Promise.reject(queueFullFailure());
+			},
+		});
+
+		await expect(parse).rejects.toMatchObject({ name: "CancellationError" });
+	});
+});
+
+function queueFullFailure(): DomainError {
+	return new DomainError("internal", "XML parse worker queue is full", { code: "sidecar.xml_parse_worker_queue_full" });
+}
 
 function randomText(random: () => number, maxLength: number): string {
 	const characters = ["a", "Z", " ", "\n", "é", "ż", "😀", "<", ">", "&"];
