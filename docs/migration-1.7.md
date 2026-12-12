@@ -75,7 +75,7 @@ A coverage test compares the left column with the old route table and the right 
 | `POST /me/watchlist/bulk`                                                                | `POST /me/watchlist/bulk-create`, `bulk-delete`                                                                                                                                           |
 | `GET /me/watchlist/statuses`, `GET /me/watch-statuses`                                   | `GET /metadata?metadataIds=…&include=state`                                                                                                                                               |
 | `GET /me/watched-history`, `POST /me/watched-history`                                    | = (filters `metadataId`, `mediaFileId`, `from`, `to`)                                                                                                                                     |
-| `GET /metadata/:id/history`, `POST /metadata/:id/history`                                | = (documented exception: a title sub-collection that merges viewings and play events with play counters)                                                                                  |
+| `GET /metadata/:id/history`, `POST /metadata/:id/history`                                | `GET /me/title-history/:metadataId`, `POST /me/title-history/:metadataId` (caller-owned, so under `/me`; the POST answers 204)                                                            |
 | `DELETE /metadata/:id/history/:historyId`                                                | `DELETE /me/watched-history/:historyId`                                                                                                                                                   |
 | `DELETE /me/watched-history`                                                             | = (clears the history; requires `confirm`)                                                                                                                                                |
 | `POST /me/watch-state/bulk`                                                              | `POST /me/watched-history/bulk-create` (mark watched), `bulk-delete` (mark unwatched; also removes progress), at most 500                                                                 |
@@ -331,8 +331,7 @@ Release conditions: a rate-limit review of the new routes (loading a screen from
 ## Documented exceptions to the resource rule
 
 - `GET /discover` is the one sectioned feed. It takes `sections` and a per-section `limit`, is cached per profile for 60 s, and has no per-section resource that matches its ranking. Splitting it needs a home-screen rework in the website and the app, so it is deferred rather than silently kept.
-- `GET /metadata/:id/history` and `POST /metadata/:id/history` stay as the viewings of one title: the rows merge history and play events and carry `playCount`, which `/me/watched-history` rows do not.
-- Command-style PUT, PATCH and POST routes answer `204`. Three routes keep `{ success }` on purpose: `POST /metadata/:id/history` (creates a viewing), `POST /me/notifications/bulk-update` and `POST /auth/quick-connect/authorize`.
+- Command-style PUT, PATCH and POST routes answer `204`. Two routes keep `{ success }` on purpose: `POST /me/notifications/bulk-update` and `POST /auth/quick-connect/authorize`.
 
 ## Limits review
 

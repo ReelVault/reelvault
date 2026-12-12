@@ -28,8 +28,6 @@ import { metadataWithRelationAndContentRatingSchema } from "@/api/schemas/catalo
 import { commonModel, cursorListQuerySchema, FieldsSchema, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { MetadataIdParams } from "@/api/schemas/common/route-params.schema";
 import { DetailsViewWithSpecialsResponseSchema } from "@/api/schemas/playback/series-preferences.schema";
-import { manualViewingBodySchema, titleHistoryQuerySchema, titleHistoryResponseSchema } from "@/api/schemas/users/title-history.schema";
-import { requireProfileId } from "@/api/utils/access-context.utils";
 import { actorContext } from "@/api/utils/audit-context.utils";
 import { withEtagResponse } from "@/api/utils/etag.utils";
 import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
@@ -37,7 +35,6 @@ import { toResourceActionContext } from "@/services/auth/permissions/resource-ac
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { parseMetadataIncludes, withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { serverCapabilitiesService } from "@/services/server/server-capabilities.service";
-import { titleHistoryService } from "@/services/users/history/title-history.service";
 
 /** Opt-in sections of the details view; the six named here are the whole contract. */
 const DetailsViewIncludeSchema = t.Union([
@@ -108,8 +105,6 @@ export const metadataRoutes = new Elysia({
 		"metadata.details-view": ProjectedResponseSchema(DetailsViewWithSpecialsResponseSchema),
 		"metadata.create.body": CreateMetadataSchema,
 		"metadata.update.body": UpdateMetadataSchema,
-		"metadata.history.response": titleHistoryResponseSchema,
-		"metadata.history.create.body": manualViewingBodySchema,
 	})
 	.guard({ auth: true, profileUnlessOpenAccount: true })
 	.get("/", async ({ query, profile }) => await listMetadata(query, profile?.id), {
@@ -216,34 +211,6 @@ export const metadataRoutes = new Elysia({
 			detail: {
 				description:
 					"Get full aggregated view of title metadata, seasons/episodes, media files, and active profile user state in one request. `fields` projects metadata and similar rows; `include` selects the sections to compute and return (all when omitted).",
-			},
-		},
-	)
-	.get(
-		"/:metadataId/history",
-		async ({ params, query, profile }) => await titleHistoryService.getHistory(params.metadataId, requireProfileId(profile), query),
-		{
-			params: MetadataIdParams,
-			query: titleHistoryQuerySchema,
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.history.response" },
-			detail: {
-				description:
-					"Recent viewings of a title for the active profile, newest first, with its play count and first/last played dates. `from`/`to` are inclusive ISO bounds; `includeEpisodes=true` keeps episode numbers on the rows.",
-			},
-		},
-	)
-	.post(
-		"/:metadataId/history",
-		async ({ params, body, profile, user, request }) =>
-			await titleHistoryService.addViewing(params.metadataId, body, requireProfileId(profile), actorContext({ user, request })),
-		{
-			rateLimit: routeLimit("metadata-history-add", 30),
-			params: MetadataIdParams,
-			body: "metadata.history.create.body",
-			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: "success.response" },
-			detail: {
-				description:
-					"Record a completed viewing for the active profile, optionally with a past `watchedAt` and a media file or episode of this title. Repeating the same profile, title, day and media file is a no-op.",
 			},
 		},
 	)

@@ -20,13 +20,13 @@ import {
 	updateMediaFileDuration,
 } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
-import { metadataRoutes } from "./metadata.routes";
+import { meTitleHistoryRoutes } from "./me-title-history.routes";
 
 const app = new Elysia({ prefix: "/v1" })
 	.use(domainErrorsMiddleware)
 	.use(rateLimitMiddleware)
 	.use(responseCacheMiddleware)
-	.use(metadataRoutes)
+	.use(meTitleHistoryRoutes)
 	.use(meRoutes);
 const { client } = useTestDatabase();
 const stubs: MethodStub[] = [];
@@ -166,7 +166,7 @@ function signIn(userId = "user-1"): void {
 test("lists one profile's viewings of a title newest first with literal row values", async () => {
 	signIn();
 
-	const { status, body } = await get("/v1/metadata/movie-a/history");
+	const { status, body } = await get("/v1/me/title-history/movie-a");
 
 	expect(status).toBe(200);
 	expect(body.page).toBe(1);
@@ -208,7 +208,7 @@ test("lists one profile's viewings of a title newest first with literal row valu
 test("reports play count and first and last played across both history and events", async () => {
 	signIn();
 
-	const { body } = await get("/v1/metadata/movie-a/history");
+	const { body } = await get("/v1/me/title-history/movie-a");
 
 	expect(body.playCount).toBe(3);
 	expect(body.total).toBe(3);
@@ -221,9 +221,9 @@ test("reports play count and first and last played across both history and event
 test("filters by inclusive dates and pages with a bounded limit", async () => {
 	signIn();
 
-	const filtered = await get("/v1/metadata/movie-a/history?from=2025-03-01T00:00:00.000Z&to=2025-04-30T00:00:00.000Z");
-	const pageTwo = await get("/v1/metadata/movie-a/history?page=2&limit=1");
-	const capped = await get("/v1/metadata/movie-a/history?limit=999");
+	const filtered = await get("/v1/me/title-history/movie-a?from=2025-03-01T00:00:00.000Z&to=2025-04-30T00:00:00.000Z");
+	const pageTwo = await get("/v1/me/title-history/movie-a?page=2&limit=1");
+	const capped = await get("/v1/me/title-history/movie-a?limit=999");
 
 	expect(filtered.body.data.map((row) => row.id)).toEqual(["h-mid"]);
 	expect(filtered.body.playCount).toBe(1);
@@ -239,7 +239,7 @@ test("filters by inclusive dates and pages with a bounded limit", async () => {
 test("includes viewings later on a date-only to bound", async () => {
 	signIn();
 
-	const { status, body } = await get("/v1/metadata/movie-a/history?from=2025-03-05&to=2025-03-05");
+	const { status, body } = await get("/v1/me/title-history/movie-a?from=2025-03-05&to=2025-03-05");
 
 	expect(status).toBe(200);
 	expect(body.data.map((row) => row.id)).toEqual(["h-mid"]);
@@ -249,7 +249,7 @@ test("includes viewings later on a date-only to bound", async () => {
 test("rejects an invalid title history date bound with a stable code", async () => {
 	signIn();
 
-	const { status, body } = await get("/v1/metadata/movie-a/history?from=not-a-date");
+	const { status, body } = await get("/v1/me/title-history/movie-a?from=not-a-date");
 
 	expect(status).toBe(400);
 	expect(body.code).toBe("history.title.invalid_date");
@@ -258,7 +258,7 @@ test("rejects an invalid title history date bound with a stable code", async () 
 test("ignores title-level profile and user overrides in the query string", async () => {
 	signIn("user-2");
 
-	const { status, body } = await get("/v1/metadata/movie-a/history?profileId=profile-1&userId=user-1", "profile-2");
+	const { status, body } = await get("/v1/me/title-history/movie-a?profileId=profile-1&userId=user-1", "profile-2");
 
 	expect(status).toBe(200);
 	expect(body.data.map((row) => row.id)).toEqual(["h-theirs"]);
@@ -281,8 +281,8 @@ test("folds episode viewings into the title unless episodes are requested", asyn
 		isFullWatch: true,
 	});
 
-	const folded = await get("/v1/metadata/show-1/history");
-	const detailed = await get("/v1/metadata/show-1/history?includeEpisodes=true");
+	const folded = await get("/v1/me/title-history/show-1");
+	const detailed = await get("/v1/me/title-history/show-1?includeEpisodes=true");
 
 	expect(folded.body.playCount).toBe(1);
 	expect(folded.body.data[0]).toMatchObject({ id: "h-episode", season: null, episode: null });
@@ -293,13 +293,13 @@ test("records a manual viewing with the date and audits the durable row", async 
 	signIn();
 	const watchedAt = "2025-06-10T09:00:00.000Z";
 
-	const writeResult = await write("POST", "/v1/metadata/movie-a/history", { mediaFileId: movieFile, watchedAt });
+	const writeResult = await write("POST", "/v1/me/title-history/movie-a", { mediaFileId: movieFile, watchedAt });
 	await Bun.sleep(0);
 	const rows = await selectWatchedHistory(client());
 	const audit = await selectAdminAuditLogs(client());
 	const created = rows.find((row) => row.watchedAt.toISOString() === watchedAt);
 
-	expect(writeResult).toEqual({ status: 200, body: { success: true } });
+	expect(writeResult).toEqual({ status: 204, body: null });
 	expect(created).toMatchObject({
 		profileId: "profile-1",
 		mediaFileId: movieFile,
@@ -316,16 +316,16 @@ test("concurrent identical manual viewings add one row and one audit entry", asy
 	const body = { mediaFileId: movieFile, watchedAt: "2025-07-04T12:00:00.000Z" };
 
 	const results = await Promise.all([
-		write("POST", "/v1/metadata/movie-a/history", body),
-		write("POST", "/v1/metadata/movie-a/history", body),
+		write("POST", "/v1/me/title-history/movie-a", body),
+		write("POST", "/v1/me/title-history/movie-a", body),
 	]);
 	await Bun.sleep(0);
 	const rows = await selectWatchedHistory(client());
 	const audit = await selectAdminAuditLogs(client());
 
 	expect(results).toEqual([
-		{ status: 200, body: { success: true } },
-		{ status: 200, body: { success: true } },
+		{ status: 204, body: null },
+		{ status: 204, body: null },
 	]);
 	expect(rows.filter((row) => row.watchedAt.toISOString().startsWith("2025-07-04"))).toHaveLength(1);
 	expect(audit).toHaveLength(1);
@@ -340,11 +340,11 @@ test("records a manual viewing by episode alone on a series", async () => {
 		.where(eq(schema.mediaFiles.episodeId, episodeId));
 	const watchedAt = "2025-07-09T18:00:00.000Z";
 
-	const result = await write("POST", "/v1/metadata/show-1/history", { episodeId, watchedAt });
+	const result = await write("POST", "/v1/me/title-history/show-1", { episodeId, watchedAt });
 	const rows = await selectWatchedHistory(client());
 	const created = rows.find((row) => row.watchedAt.toISOString() === watchedAt);
 
-	expect(result).toEqual({ status: 200, body: { success: true } });
+	expect(result).toEqual({ status: 204, body: null });
 	expect(created).toMatchObject({ profileId: "profile-1", mediaFileId: episodeFile?.id, isFullWatch: true });
 });
 
@@ -352,8 +352,8 @@ test("refuses an invalid or future date with stable codes", async () => {
 	signIn();
 	const future = new Date(Date.now() + 86_400_000).toISOString();
 
-	const invalid = await write("POST", "/v1/metadata/movie-a/history", { watchedAt: "not-a-date" });
-	const futureResult = await write("POST", "/v1/metadata/movie-a/history", { watchedAt: future });
+	const invalid = await write("POST", "/v1/me/title-history/movie-a", { watchedAt: "not-a-date" });
+	const futureResult = await write("POST", "/v1/me/title-history/movie-a", { watchedAt: future });
 	const rows = await selectWatchedHistory(client());
 
 	expect(invalid).toMatchObject({ status: 400, body: { code: "history.entry.invalid_date" } });
@@ -365,8 +365,8 @@ test("refuses a media file or episode from another title", async () => {
 	signIn();
 	const { episodeId } = await insertSeriesEpisode(client(), null);
 
-	const wrongFile = await write("POST", "/v1/metadata/show-1/history", { mediaFileId: movieFile });
-	const wrongEpisode = await write("POST", "/v1/metadata/movie-a/history", { episodeId });
+	const wrongFile = await write("POST", "/v1/me/title-history/show-1", { mediaFileId: movieFile });
+	const wrongEpisode = await write("POST", "/v1/me/title-history/movie-a", { episodeId });
 	const rows = await selectWatchedHistory(client());
 
 	expect(wrongFile).toMatchObject({ status: 400, body: { code: "history.entry.media_mismatch" } });
@@ -377,7 +377,7 @@ test("refuses a media file or episode from another title", async () => {
 test("writes a manual viewing only for the active profile", async () => {
 	signIn("user-2");
 
-	await write("POST", "/v1/metadata/movie-a/history?profileId=profile-1", { watchedAt: "2025-08-01T00:00:00.000Z" }, "profile-2");
+	await write("POST", "/v1/me/title-history/movie-a?profileId=profile-1", { watchedAt: "2025-08-01T00:00:00.000Z" }, "profile-2");
 	const rows = await selectWatchedHistory(client());
 	const created = rows.find((row) => row.watchedAt.toISOString() === "2025-08-01T00:00:00.000Z");
 
