@@ -1,6 +1,6 @@
 import type { PluginAccessContext, PluginAccessDenial, PluginAccessPolicy } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
-import { withTimeout } from "@/utils/async/promise.utils";
+import { withTimeoutIfThenable } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 
@@ -60,8 +60,8 @@ class PluginAccessBus {
 		context: PluginAccessContext,
 	): Promise<PluginAccessDenial | undefined> {
 		try {
-			return await withTimeout(
-				Promise.resolve(policy.beforeAccess(context)),
+			return await withTimeoutIfThenable(
+				policy.beforeAccess(context),
 				serverConfig.plugins.runtime.accessPolicyTimeoutMs,
 				"Plugin access policy",
 			);

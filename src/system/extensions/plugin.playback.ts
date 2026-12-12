@@ -1,6 +1,6 @@
 import type { PluginPlaybackAuthorization, PluginPlaybackAuthorizationContext } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
-import { withTimeout } from "@/utils/async/promise.utils";
+import { withTimeoutIfThenable } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 
@@ -50,8 +50,8 @@ class PluginPlaybackBus {
 		context: PluginPlaybackAuthorizationContext,
 	): Promise<{ allowed: boolean; code?: string | undefined }> {
 		try {
-			return await withTimeout(
-				Promise.resolve(authorization.authorize(structuredClone(context))),
+			return await withTimeoutIfThenable(
+				authorization.authorize(structuredClone(context)),
 				serverConfig.plugins.runtime.accessPolicyTimeoutMs,
 				`Plugin playback authorization ${pluginId}`,
 			);

@@ -6,7 +6,7 @@ import {
 	CHANNEL_RATE_LIMITED_CODE,
 	notificationChannelLimiter,
 } from "@/services/notifications/delivery/notification-channel.limiter";
-import { withTimeout } from "@/utils/async/promise.utils";
+import { withTimeoutIfThenable } from "@/utils/async/promise.utils";
 import { DomainError, errorMessage } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 
@@ -99,13 +99,13 @@ export async function dispatchNotificationToChannels(notification: OutgoingNotif
 						title: "notification.digest",
 						data: { code: CHANNEL_DIGEST_CODE, count: budget.digest.count, sample: budget.digest.sample },
 					};
-					await withTimeout(
+					await withTimeoutIfThenable(
 						entry.channel.deliver(structuredClone(digest)),
 						serverConfig.plugins.notifications.channelDeliveryTimeoutMs,
 						`Notification channel ${key}`,
 					);
 				}
-				await withTimeout(
+				await withTimeoutIfThenable(
 					entry.channel.deliver(structuredClone(notification)),
 					serverConfig.plugins.notifications.channelDeliveryTimeoutMs,
 					`Notification channel ${key}`,

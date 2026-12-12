@@ -34,6 +34,11 @@ export class PluginHandlerTable<THandler> {
 		if (handlers.size === 0) this.handlersByPlugin.delete(pluginId);
 	}
 
+	/** Iterates each plugin's handlers in plugin insertion order, without materializing handler entries. */
+	byPlugin(): Iterable<[string, ReadonlySet<THandler>]> {
+		return this.handlersByPlugin;
+	}
+
 	all(): THandler[] {
 		const handlers: THandler[] = [];
 		for (const set of this.handlersByPlugin.values()) {

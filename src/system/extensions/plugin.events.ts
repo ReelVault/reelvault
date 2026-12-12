@@ -1,7 +1,7 @@
 import { createPluginEventPayload, type PluginEventHandler, type PluginEventInput, type PluginEventName } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { systemResourcesService } from "@/config/system-resources.service";
-import { detach, mapConcurrent, withTimeout } from "@/utils/async/promise.utils";
+import { detach, mapConcurrent, withTimeoutIfThenable } from "@/utils/async/promise.utils";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { PluginHandlerTable } from "./plugin-handler.registry";
 
@@ -77,7 +77,7 @@ export class PluginEventBus {
 			try {
 				// Same erased dispatch and time-box as the pool path below.
 				const run: unknown = Reflect.apply(soleHandler, undefined, [payload]);
-				await withTimeout(Promise.resolve(run), this.timeoutMs, `Plugin event ${event}`);
+				await withTimeoutIfThenable(run, this.timeoutMs, `Plugin event ${event}`);
 			} catch (error) {
 				this.logger.error(`Plugin event handler failed: ${event}`, error);
 			}
@@ -89,7 +89,7 @@ export class PluginEventBus {
 				// ErasedPluginHandler accepts `never`, so dispatch goes through the
 				// untyped apply channel and is re-boxed as unknown before awaiting.
 				const run: unknown = Reflect.apply(handler, undefined, [payload]);
-				await withTimeout(Promise.resolve(run), this.timeoutMs, `Plugin event ${event}`);
+				await withTimeoutIfThenable(run, this.timeoutMs, `Plugin event ${event}`);
 
 				return { status: "fulfilled" as const, value: undefined };
 			} catch (error) {

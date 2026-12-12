@@ -16,7 +16,7 @@ import {
 } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
 import { deepFreeze } from "@/system/extensions/plugin.object.utils";
-import { withTimeout } from "@/utils/async/promise.utils";
+import { withTimeoutIfThenable } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { PluginHandlerTable } from "./plugin-handler.registry";
@@ -150,37 +150,43 @@ export class PluginHookBus {
 	 */
 	async run<N extends PluginHookName>(name: N, candidate: PluginHookCandidates[N]): Promise<PluginHookCandidates[N]> {
 		const table: PluginHandlerTable<PluginCandidateHook<N>> = this.tables[name];
-		const hooks = table.entries();
-		if (hooks.length === 0) return candidate;
+		if (table.size === 0) return candidate;
+
+		const timeoutLabel = `Plugin ${name} hook`;
 
 		let transformed = candidate;
 		let frozenInput: Readonly<PluginHookCandidates[N]> = deepFreeze(structuredClone(candidate));
+		// A hook's replacement is cloned and frozen only when a later hook runs:
+		// freezing the plugin's own object would mutate state it may reuse
+		// across calls, while after the last hook nothing downstream reads the
+		// clone (the returned value has always been the hook's own object) and
+		// a hook that returned its already-frozen input needs no clone at all.
+		let pendingClone = false;
 
-		for (const [index, { pluginId, handler }] of hooks.entries()) {
-			try {
-				const result = await withTimeout(Promise.resolve(handler({ candidate: frozenInput })), this.timeoutMs, `Plugin ${name} hook`);
-				if (result) {
-					transformed = result;
-					// Freeze a clone for the next hook: freezing the plugin's own
-					// object would mutate state it may reuse across calls. Skip the
-					// clone when the hook returned its already-frozen input (that
-					// object is still the frozen input for the next hook) and after
-					// the last hook (nothing downstream reads the clone; the
-					// returned value has always been the hook's own object).
-					if (result !== frozenInput && index < hooks.length - 1) {
-						frozenInput = deepFreeze(structuredClone(result));
+		for (const [pluginId, handlers] of table.byPlugin()) {
+			for (const handler of handlers) {
+				if (pendingClone) {
+					frozenInput = deepFreeze(structuredClone(transformed));
+					pendingClone = false;
+				}
+
+				try {
+					const result = await withTimeoutIfThenable(handler({ candidate: frozenInput }), this.timeoutMs, timeoutLabel);
+					if (result) {
+						transformed = result;
+						pendingClone = result !== frozenInput;
 					}
-				}
-			} catch (error) {
-				if (error instanceof PluginHookRejection) {
-					throw new DomainError("forbidden", error.message, {
-						code: "plugin.hook_rejected",
-						params: { hook: name, plugin: pluginId },
-						cause: error,
-					});
-				}
+				} catch (error) {
+					if (error instanceof PluginHookRejection) {
+						throw new DomainError("forbidden", error.message, {
+							code: "plugin.hook_rejected",
+							params: { hook: name, plugin: pluginId },
+							cause: error,
+						});
+					}
 
-				this.logger.error(`Plugin ${name} hook failed`, error);
+					this.logger.error(`Plugin ${name} hook failed`, error);
+				}
 			}
 		}
 

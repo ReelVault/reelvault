@@ -81,6 +81,26 @@ export async function withTimeout<T>(promise: Promise<T>, ms: number, label?: st
 	}
 }
 
+/**
+ * `withTimeout` for a handler result that may already be settled: only a
+ * thenable is raced against the deadline, a plain value is returned as-is —
+ * a synchronous handler pays neither the timer nor the race. Checking `then`
+ * (not `instanceof Promise`) keeps foreign thenables on the raced path. A
+ * synchronous throw never reaches this helper: the handler call is evaluated
+ * first and keeps propagating into the caller's try/catch, exactly as before.
+ */
+export function withTimeoutIfThenable<T>(result: T, ms: number, label?: string): T | Promise<Awaited<T>> {
+	if (!isThenable<Awaited<T>>(result)) return result;
+
+	return withTimeout(Promise.resolve(result), ms, label);
+}
+
+function isThenable<AwaitedValue>(value: unknown): value is PromiseLike<AwaitedValue> {
+	if ((typeof value !== "object" || value === null) && typeof value !== "function") return false;
+
+	return typeof Reflect.get(value, "then") === "function";
+}
+
 export async function mapConcurrent<T, R>(
 	items: readonly T[],
 	concurrency: number | (() => number),

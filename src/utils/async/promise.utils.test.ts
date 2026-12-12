@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type BunFile, file, write } from "bun";
 import { checkPropertyAsync, custom } from "../../../tests/helpers/property.helper";
-import { createSemaphore, mapConcurrent, raceWithAbort, waitForFile } from "./promise.utils";
+import { createSemaphore, mapConcurrent, PromiseTimeoutError, raceWithAbort, waitForFile, withTimeoutIfThenable } from "./promise.utils";
 
 describe("mapConcurrent", () => {
 	it("preserves order while enforcing the concurrency limit", async () => {
@@ -579,5 +579,69 @@ describe("createSemaphore priority lane", () => {
 		sem.release();
 		sem.release();
 		expect(sem.activeCount).toBe(0);
+	});
+});
+
+/** A value that is thenable without being a Promise instance: an intentional fixture for the foreign-thenable path. */
+function foreignThenable<T>(settle: (onFulfilled: (value: T) => void, onRejected: (reason: unknown) => void) => void): PromiseLike<T> {
+	const thenable: unknown = new Proxy(
+		{},
+		{
+			get: (_target, property) => (property === "then" ? settle : undefined),
+		},
+	);
+
+	return thenable as PromiseLike<T>;
+}
+
+describe("withTimeoutIfThenable", () => {
+	test("returns a synchronous value itself instead of racing it against a timer", () => {
+		const result = { title: "sync-result" };
+
+		expect(withTimeoutIfThenable(result, 1000, "sync dispatch")).toBe(result);
+	});
+
+	test("returns an object with a non-function then property itself", () => {
+		const result: unknown = new Proxy(
+			{ title: "sync-result" },
+			{
+				get: (target, property) => (property === "then" ? "not a thenable" : Reflect.get(target, property)),
+			},
+		);
+
+		expect(withTimeoutIfThenable(result, 1000, "sync dispatch")).toBe(result);
+	});
+
+	test("resolves a promise that fulfills before the deadline", async () => {
+		await expect(withTimeoutIfThenable(Promise.resolve("async-value"), 1000, "async dispatch")).resolves.toBe("async-value");
+	});
+
+	test("rejects with the reason a promise rejects with", async () => {
+		const failure = new Error("async failure");
+
+		await expect(withTimeoutIfThenable(Promise.reject(failure), 1000, "async dispatch")).rejects.toBe(failure);
+	});
+
+	test("resolves a foreign thenable that fulfills before the deadline", async () => {
+		const foreign = foreignThenable<string>((onFulfilled) => onFulfilled("thenable-value"));
+
+		await expect(withTimeoutIfThenable(foreign, 1000, "thenable dispatch")).resolves.toBe("thenable-value");
+	});
+
+	test("rejects with the reason a foreign thenable rejects with", async () => {
+		const failure = new Error("thenable failure");
+		const foreign = foreignThenable<string>((_onFulfilled, onRejected) => onRejected(failure));
+
+		await expect(withTimeoutIfThenable(foreign, 1000, "thenable dispatch")).rejects.toBe(failure);
+	});
+
+	test("times out a foreign thenable that never settles, naming the dispatch", async () => {
+		const never = foreignThenable<string>(() => undefined);
+
+		const raced: Promise<unknown> = Promise.resolve(withTimeoutIfThenable(never, 5, "never dispatch"));
+		const failure: unknown = await raced.catch((error: unknown) => error);
+
+		if (!(failure instanceof PromiseTimeoutError)) throw new Error("Expected a PromiseTimeoutError");
+		expect(failure.message).toBe("never dispatch exceeded 5ms timeout");
 	});
 });

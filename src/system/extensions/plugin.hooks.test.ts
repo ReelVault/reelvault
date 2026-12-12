@@ -120,6 +120,129 @@ describe("plugin hook bus", () => {
 	});
 });
 
+describe("plugin hook bus without transformations", () => {
+	test("returns the candidate itself when no hook is registered", async () => {
+		const bus = new PluginHookBus();
+
+		await expect(bus.run("beforeMetadataSave", candidate)).resolves.toBe(candidate);
+	});
+
+	test("returns the candidate itself when the only hook returns nothing", async () => {
+		const bus = new PluginHookBus();
+		bus.register("solo", "beforeMetadataSave", () => undefined);
+
+		await expect(bus.run("beforeMetadataSave", candidate)).resolves.toBe(candidate);
+	});
+});
+
+describe("plugin hook bus chained transformations", () => {
+	test("runs both hooks of one plugin in registration order", async () => {
+		const bus = new PluginHookBus();
+		bus.register("solo", "beforeMetadataSave", ({ candidate: input }) => ({ ...input, title: `${input.title} A` }));
+		bus.register("solo", "beforeMetadataSave", ({ candidate: input }) => ({ ...input, overview: `${input.title} overview` }));
+
+		await expect(bus.run("beforeMetadataSave", candidate)).resolves.toEqual({
+			...candidate,
+			title: "Original title A",
+			overview: "Original title A overview",
+		});
+	});
+
+	test("runs one plugin's hooks together before the next plugin's hooks", async () => {
+		const bus = new PluginHookBus();
+		bus.register("plugin-a", "beforeMetadataSave", ({ candidate: input }) => ({ ...input, title: `${input.title} a1` }));
+		bus.register("plugin-b", "beforeMetadataSave", ({ candidate: input }) => ({ ...input, overview: `${input.overview ?? ""} b1` }));
+		bus.register("plugin-a", "beforeMetadataSave", ({ candidate: input }) => ({ ...input, overview: `${input.title} a2` }));
+
+		await expect(bus.run("beforeMetadataSave", candidate)).resolves.toEqual({
+			...candidate,
+			title: "Original title a1",
+			overview: "Original title a1 a2 b1",
+		});
+	});
+
+	test("keeps the first hook's own result when a later hook returns nothing", async () => {
+		const bus = new PluginHookBus();
+		const shared = { ...candidate, title: "From first hook" };
+		const seenTitles: string[] = [];
+		bus.register("first", "beforeMetadataSave", () => shared);
+		bus.register("second", "beforeMetadataSave", ({ candidate: input }) => {
+			seenTitles.push(input.title);
+
+			return undefined;
+		});
+
+		const result = await bus.run("beforeMetadataSave", candidate);
+		expect(result).toEqual({ ...candidate, title: "From first hook" });
+		expect(seenTitles).toEqual(["From first hook"]);
+
+		// The result is the first hook's own object, so its owner's later
+		// mutation is visible through it; a frozen clone would not change.
+		Reflect.set(shared, "title", "Changed by its owner");
+		expect(result.title).toBe("Changed by its owner");
+	});
+});
+
+describe("plugin hook bus settled results", () => {
+	test("returns the only hook's own result object to the caller", async () => {
+		const bus = new PluginHookBus();
+		const shared = { ...candidate, title: "Shared result" };
+		bus.register("shared", "beforeMetadataSave", () => shared);
+
+		const result = await bus.run("beforeMetadataSave", candidate);
+		expect(result).toEqual({ ...candidate, title: "Shared result" });
+
+		// The caller receives the hook's own object, so the owner's later
+		// mutation is visible through the result; a clone would not change.
+		Reflect.set(shared, "title", "Changed after the hook");
+		expect(result.title).toBe("Changed after the hook");
+	});
+
+	test("returns a frozen copy instead of the first hook's object when a later hook echoes its input", async () => {
+		const bus = new PluginHookBus();
+		const shared = { ...candidate, title: "From first hook" };
+		bus.register("first", "beforeMetadataSave", () => shared);
+		bus.register("second", "beforeMetadataSave", ({ candidate: input }) => input);
+
+		const result = await bus.run("beforeMetadataSave", candidate);
+		expect(result).toEqual({ ...candidate, title: "From first hook" });
+		expect(Object.isFrozen(result)).toBeTrue();
+
+		Reflect.set(shared, "title", "Changed by its owner");
+		expect(result.title).toBe("From first hook");
+	});
+
+	test("names the plugin whose second hook rejects the chain", async () => {
+		const bus = new PluginHookBus();
+		bus.register("solo", "beforeMetadataSave", () => undefined);
+		bus.register("solo", "beforeMetadataSave", () => rejectPluginHook("blocked by solo policy"));
+
+		const failure: unknown = await bus.run("beforeMetadataSave", candidate).catch((error: unknown) => error);
+
+		if (!(failure instanceof DomainError)) throw new Error("Expected a DomainError");
+		expect(failure).toMatchObject({
+			category: "forbidden",
+			code: "plugin.hook_rejected",
+			params: { hook: "beforeMetadataSave", plugin: "solo" },
+		});
+		expect(failure.cause).toBeInstanceOf(PluginHookRejection);
+	});
+
+	test("returns the candidate itself when the only hook times out", async () => {
+		const bus = new PluginHookBus(1);
+		bus.register(
+			"timed-out",
+			"beforeMetadataSave",
+			() =>
+				new Promise<never>(() => {
+					// Never settles — the hook is expected to time out.
+				}),
+		);
+
+		await expect(bus.run("beforeMetadataSave", candidate)).resolves.toBe(candidate);
+	});
+});
+
 function registerTitleMutator(bus: PluginHookBus, pluginId: string): void {
 	bus.register(pluginId, "beforeMetadataSave", ({ candidate: input }) => {
 		Reflect.set(input, "title", "Mutated in place");
@@ -200,5 +323,39 @@ describe("assertHookChangesAllowed", () => {
 				params: { hook: "beforeSeek", field: "sessionId" },
 			}),
 		);
+	});
+});
+
+/** A value that is thenable without being a Promise instance: an intentional fixture for the foreign-thenable path. */
+function foreignThenable<T>(settle: (onFulfilled: (value: T) => void, onRejected: (reason: unknown) => void) => void): PromiseLike<T> {
+	const thenable: unknown = new Proxy(
+		{},
+		{
+			get: (_target, property) => (property === "then" ? settle : undefined),
+		},
+	);
+
+	return thenable as PromiseLike<T>;
+}
+
+describe("plugin hook bus thenable results", () => {
+	test("applies a replacement a hook returns through a foreign thenable", async () => {
+		const bus = new PluginHookBus();
+		const transformed = { ...candidate, title: "Thenable title" };
+		bus.register(
+			"thenable",
+			"beforeMetadataSave",
+			() => foreignThenable((onFulfilled) => onFulfilled(transformed)) as unknown as Promise<typeof transformed>,
+		);
+
+		await expect(bus.run("beforeMetadataSave", candidate)).resolves.toEqual({ ...candidate, title: "Thenable title" });
+	});
+
+	test("times out a hook whose thenable never settles and applies the next hook", async () => {
+		const bus = new PluginHookBus(20);
+		bus.register("never", "beforeMetadataSave", () => foreignThenable(() => undefined) as unknown as Promise<typeof candidate>);
+		bus.register("later", "beforeMetadataSave", ({ candidate: input }) => ({ ...input, title: "Recovered title" }));
+
+		await expect(bus.run("beforeMetadataSave", candidate)).resolves.toEqual({ ...candidate, title: "Recovered title" });
 	});
 });

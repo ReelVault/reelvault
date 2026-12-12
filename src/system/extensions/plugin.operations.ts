@@ -11,7 +11,7 @@ import {
 	PluginOperationRejection,
 } from "@reelvault/sdk/plugin";
 import { serverConfig } from "@/config/server/server.config";
-import { withTimeout } from "@/utils/async/promise.utils";
+import { withTimeoutIfThenable } from "@/utils/async/promise.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { deepFreeze } from "./plugin.object.utils";
@@ -38,18 +38,23 @@ interface ContributionBase {
 }
 
 type BeforeContribution<TId extends PluginOperationId> = ContributionBase & {
-	run: (input: Readonly<PluginOperationInput<TId>>) => Promise<PluginOperationInput<TId> | undefined>;
+	run: (
+		input: Readonly<PluginOperationInput<TId>>,
+	) => PluginOperationInput<TId> | undefined | Promise<PluginOperationInput<TId> | undefined>;
 };
 
 type AfterContribution<TId extends PluginOperationId> = ContributionBase & {
 	run: (
 		input: Readonly<PluginOperationInput<TId>>,
 		output: Readonly<PluginOperationOutput<TId>>,
-	) => Promise<PluginOperationOutput<TId> | undefined>;
+	) => PluginOperationOutput<TId> | undefined | Promise<PluginOperationOutput<TId> | undefined>;
 };
 
 type AroundContribution<TId extends PluginOperationId> = ContributionBase & {
-	run: (input: Readonly<PluginOperationInput<TId>>, next: () => Promise<PluginOperationOutput<TId>>) => Promise<PluginOperationOutput<TId>>;
+	run: (
+		input: Readonly<PluginOperationInput<TId>>,
+		next: () => Promise<PluginOperationOutput<TId>>,
+	) => PluginOperationOutput<TId> | Promise<PluginOperationOutput<TId>>;
 };
 
 type Contribution<TId extends PluginOperationId> = BeforeContribution<TId> | AfterContribution<TId> | AroundContribution<TId>;
@@ -213,7 +218,7 @@ export class PluginOperationBus {
 		return {
 			pluginId,
 			priority: priority ?? 100,
-			run: (input) => withTimeout(Promise.resolve(handler(input)), this.timeoutMs, `Plugin operation ${id} before`),
+			run: (input) => withTimeoutIfThenable(handler(input), this.timeoutMs, `Plugin operation ${id} before`),
 		};
 	}
 
@@ -226,7 +231,7 @@ export class PluginOperationBus {
 		return {
 			pluginId,
 			priority: priority ?? 100,
-			run: (input, output) => withTimeout(Promise.resolve(handler(input, output)), this.timeoutMs, `Plugin operation ${id} after`),
+			run: (input, output) => withTimeoutIfThenable(handler(input, output), this.timeoutMs, `Plugin operation ${id} after`),
 		};
 	}
 
@@ -239,7 +244,7 @@ export class PluginOperationBus {
 		return {
 			pluginId,
 			priority: priority ?? 100,
-			run: (input, next) => withTimeout(Promise.resolve(handler(input, next)), this.timeoutMs, `Plugin operation ${id} around`),
+			run: (input, next) => withTimeoutIfThenable(handler(input, next), this.timeoutMs, `Plugin operation ${id} around`),
 		};
 	}
 
@@ -363,7 +368,7 @@ export class PluginOperationBus {
 		id: PluginOperationId,
 		phase: "before" | "after",
 		pluginId: string,
-		run: () => Promise<TResult>,
+		run: () => TResult | Promise<TResult>,
 	): Promise<TResult | undefined> {
 		const invocation = this.reliability.beginInvocation(id, phase, pluginId);
 		if (invocation.skip) return undefined;
