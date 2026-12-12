@@ -12,6 +12,19 @@ import { isRecord } from "@/utils/types/type.utils";
 const rateLimiter = new InMemoryRateLimiter();
 
 /**
+ * Requests that already paid the global consume, so the 1.6 compat layer can skip the duplicate
+ * consume on its inner dispatch (the per-route macro still counts the inner route once). Keyed
+ * by the Request object itself: only server code that held that object can mark a target.
+ */
+const globalConsumedRequests = new WeakSet<Request>();
+const compatSkippedRequests = new WeakSet<Request>();
+
+/** Marks `target` to skip the global consume `source` already paid. */
+export function markCompatRateLimitReuse(source: Request, target: Request): void {
+	if (globalConsumedRequests.has(source)) compatSkippedRequests.add(target);
+}
+
+/**
  * A route parameter may become a bucket segment only when it is a bounded,
  * safe identifier. Anything else shares one constant bucket: appending an
  * arbitrary value let a caller mint unlimited buckets and push live login/2FA
@@ -141,9 +154,18 @@ export const rateLimitMiddleware = new Elysia({ name: "RateLimitMiddleware" })
 
 		const globalMax = serverConfig.api.rateLimit.globalMax;
 		const globalWindowMs = serverConfig.api.rateLimit.globalWindowMs;
+		// A compat dispatch target whose outer request already paid this consume skips it; the
+		// outer onAfterHandle still reports that consume's headers on the answer.
+		if (compatSkippedRequests.has(request)) {
+			compatSkippedRequests.delete(request);
+
+			return {};
+		}
+
 		const ip = getClientIp(request, server);
 		const key = `global:${ip}`;
 		const result = rateLimiter.consume(key, globalMax, globalWindowMs);
+		globalConsumedRequests.add(request);
 
 		if (!result.allowed) {
 			setRateLimitHeaders(set.headers, globalMax, result.remaining, result.resetMs);

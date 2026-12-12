@@ -21,6 +21,30 @@ import { assertAuthRequestOrigin, assertPresentOriginAllowed } from "./auth-orig
 const logger = createLogger("AuthMiddleware");
 
 /**
+ * Verdicts resolved for a request, so the 1.6 compat layer can hand the outer verdict to its
+ * inner dispatch instead of resolving the same credentials twice. Keyed by the Request object
+ * itself: only server code that held that object can mark a target, so a client cannot forge a
+ * reuse. Public GETs are never stored — their anonymous verdict skips the credential checks, so
+ * it must never stand in for a resolved one.
+ */
+const resolvedSessions = new WeakMap<Request, ResolvedSession>();
+const compatDispatchSessions = new WeakMap<Request, ResolvedSession>();
+
+function rememberResolvedSession(request: Request, resolved: ResolvedSession): ResolvedSession {
+	resolvedSessions.set(request, resolved);
+
+	return resolved;
+}
+
+/** Marks `target` to reuse the session `source` resolved to. The method must stay the same: the origin and read-only-key checks before resolution are method-sensitive. */
+export function markCompatSessionReuse(source: Request, target: Request): void {
+	if (source.method !== target.method) return;
+
+	const resolved = resolvedSessions.get(source);
+	if (resolved) compatDispatchSessions.set(target, resolved);
+}
+
+/**
  * GET prefixes that are public by design (rate limiter exempts them too).
  * The derive is global, so without this early-out every poster/backdrop request
  * paid full session verification + profile lookup — a catalog grid loads
@@ -64,6 +88,16 @@ export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
 				return sessionResolver.anonymous();
 			}
 
+			// A compat dispatch target reuses the verdict the outer derive already resolved for the
+			// same credentials (marked server-side by object identity only); its own public check
+			// above still wins for targets that are public in their inner spelling.
+			const reused = compatDispatchSessions.get(request);
+			if (reused) {
+				compatDispatchSessions.delete(request);
+
+				return reused;
+			}
+
 			// Machine integration keys short-circuit before better-auth: the key is
 			// its own credential and the principal is the admin who created it.
 			const apiKeyHeader = request.headers.get("x-api-key");
@@ -71,11 +105,14 @@ export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
 				assertPresentOriginAllowed(request);
 
 				const cookies = extractAuthCookies(request.headers.get("cookie"));
-				return await sessionResolver.fromApiKey(request, apiKeyHeader, cookies.currentProfileId, cookies.profileUnlock);
+				return rememberResolvedSession(
+					request,
+					await sessionResolver.fromApiKey(request, apiKeyHeader, cookies.currentProfileId, cookies.profileUnlock),
+				);
 			}
 
 			if (!sessionResolver.hasCredentials(request.headers)) {
-				return sessionResolver.anonymous();
+				return rememberResolvedSession(request, sessionResolver.anonymous());
 			}
 
 			// A browser attaches the session cookie to every same-site request, and SameSite does not
@@ -84,7 +121,10 @@ export const authMiddleware = new Elysia({ name: "AuthMiddleware" })
 			if (request.headers.has("cookie")) assertAuthRequestOrigin(request);
 
 			const cookies = extractAuthCookies(request.headers.get("cookie"));
-			return await sessionResolver.fromSessionCookie(request, cookies.currentProfileId, cookies.profileUnlock, cookies.sessionToken);
+			return rememberResolvedSession(
+				request,
+				await sessionResolver.fromSessionCookie(request, cookies.currentProfileId, cookies.profileUnlock, cookies.sessionToken),
+			);
 		},
 	)
 

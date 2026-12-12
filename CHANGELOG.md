@@ -58,6 +58,7 @@
 
 ### Fixes
 
+- **Compat requests no longer count against the global rate limit twice** — the inner dispatch reuses the outer resolved session and skips the duplicate global consume, so legacy clients get the same budget and `X-RateLimit-*` headers as direct requests (composed routes 8 → 1 per request; the per-route limit still counts once). Compat credentialed requests also drop the redundant derive: **14.5 → 12.8–13.7 µs**.
 - **Legacy clients no longer get a 500 from compat routes when answers are compressed** — inner dispatches whose answer is parsed no longer forward `Accept-Encoding`, so cached compressed responses are not fed to `response.json()`. Every affected reply and composed route returned `SyntaxError` 500 before and now returns the same 200 bytes as without the header; pass-through routes still negotiate compression.
 - **Manifests and plugin settings survive a power loss** — `writeFileAtomic` gained an opt-in durable mode that fsyncs the file before the rename and the directory after (0 → 2 syncs, deterministic), used for plugin config/lockfile, library icons, adoption/download/backup manifests and the restore marker; ordinary cache writes keep the non-durable path unchanged.
 - **Cancelling a plugin or update install now interrupts archive extraction** — the extract worker takes the install's abort signal, checks it between entries and is terminated on abort, while its deadline timer no longer keeps the process alive. Abort to settle: **~310 ms → 0.4 ms**, partial files removed; a completed extraction is byte-identical.

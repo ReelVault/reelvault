@@ -1,4 +1,6 @@
 import Elysia from "elysia";
+import { markCompatSessionReuse } from "@/api/middleware/auth/auth.middleware";
+import { markCompatRateLimitReuse } from "@/api/middleware/http/rate-limit.middleware";
 import { getSearchParams } from "@/utils/http/http.utils";
 import { type Dispatch, lazyRequestParts, reportUse, targetRequest, withDeprecation } from "./api-1-6.utils";
 import { ACCOUNT_REWRITES } from "./api-1-6-account.definitions";
@@ -17,12 +19,23 @@ import { TITLE_REWRITES } from "./api-1-6-title.definitions";
 export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 	const app = new Elysia({ name: "LegacyApi1_6", prefix: "/v1" });
 	const hidden = { detail: { hide: true }, parse: "none" } as const;
+	// The outer global derives already resolved this request's session and paid its global
+	// rate-limit consume; each inner dispatch target reuses both instead of paying them again.
+	// Authorization and per-route limits still run on the inner route.
+	const innerDispatchFor =
+		(source: Request): Dispatch =>
+		(target) => {
+			markCompatSessionReuse(source, target);
+			markCompatRateLimitReuse(source, target);
+
+			return dispatch(target);
+		};
 	app.get(
 		"/bootstrap",
 		async ({ request }) => {
 			reportUse("GET /v1/bootstrap");
 
-			return withDeprecation(await composeBootstrap(request, dispatch));
+			return withDeprecation(await composeBootstrap(request, innerDispatchFor(request)));
 		},
 		hidden,
 	);
@@ -42,9 +55,9 @@ export function createLegacyApiRoutes(dispatch: Dispatch): Elysia<"/v1"> {
 				reportUse(`${rewrite.method} /v1${rewrite.from}`);
 				const bytes = await request.arrayBuffer();
 				const source = lazyRequestParts(params, getSearchParams(request.url), request.headers.get("cookie") ?? "", bytes);
-				if ("run" in rewrite) return withDeprecation(await rewrite.run(request, source.parts, dispatch));
+				if ("run" in rewrite) return withDeprecation(await rewrite.run(request, source.parts, innerDispatchFor(request)));
 				const target = rewrite.to(source.parts);
-				const answer = await dispatch(
+				const answer = await innerDispatchFor(request)(
 					targetRequest(request, target, bytes, { parseAnswer: rewrite.reply !== undefined, callerBody: source.parsedBody }),
 				);
 				if (!rewrite.reply) return withDeprecation(answer);

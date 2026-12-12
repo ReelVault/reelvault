@@ -1,6 +1,13 @@
-import { beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Elysia } from "elysia";
+import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
+import { clearRateLimitBuckets, rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { buildJsonResponse } from "@/api/utils/etag.utils";
+import { invalidateSessionCache } from "@/integrations/better-auth/better-auth.session-cache";
+import { sessionResolver } from "@/services/auth/sessions/session-resolver.service";
+import { stubNoProfileSessionLocks, stubSignedInSession } from "../../../../tests/helpers/better-auth-session.helper";
+import { type MethodStub, stubMethod } from "../../../../tests/helpers/method-stub.helper";
 import { createLegacyApiRoutes } from "./api-1-6.routes";
 import { lazyRequestParts } from "./api-1-6.utils";
 import { ACCOUNT_REWRITES } from "./api-1-6-account.definitions";
@@ -228,6 +235,134 @@ test("a bodyless 1.6 route leaves the caller's body unread", () => {
 	expect(target.method).toBe("GET");
 	expect(target.path).toBe("/me/profiles/p1");
 	expect(source.parsedBody).toBeUndefined();
+});
+
+const originalFromSessionCookie = sessionResolver.fromSessionCookie;
+
+/** The 1.7 slice the compat routes dispatch to, with the real auth and rate-limit middleware mounted as the v1 route files mount them. */
+const credentialedInner = new Elysia({ prefix: "/v1" }).use(domainErrorsMiddleware).use(
+	new Elysia()
+		.use(authMiddleware)
+		.use(rateLimitMiddleware)
+		.get(
+			"/me/profiles/:profileId",
+			({ params, user, profile }) => ({ id: params.profileId, userId: user?.id ?? null, profileId: profile?.id ?? null }),
+			{ auth: true },
+		)
+		.get("/me/notifications", () => ({ data: [{ id: "n-1" }], total: 2 }), { auth: true })
+		.get("/server/capabilities", ({ user }) => ({ capabilities: [] as string[], userId: user?.id ?? null }))
+		.put("/me/watchlist/:metadataId", ({ params, user }) => ({ id: params.metadataId, userId: user?.id ?? null }), {
+			auth: true,
+			rateLimit: routeLimit("compat-watchlist-add", 2),
+		}),
+);
+
+const credentialedApp = new Elysia()
+	.use(domainErrorsMiddleware)
+	.use(rateLimitMiddleware)
+	.use(credentialedInner)
+	.use(createLegacyApiRoutes((request) => credentialedInner.handle(request)));
+
+const CREDENTIALED_COOKIE = "better-auth.session_token=compat-dispatch-test";
+
+function credentialedRequest(method: string, path: string, body?: unknown): Request {
+	const headers = new Headers({ cookie: CREDENTIALED_COOKIE });
+	if (body !== undefined) headers.set("content-type", "application/json");
+
+	return new Request(`http://localhost${path}`, { method, headers, body: body === undefined ? null : JSON.stringify(body) });
+}
+
+describe("compat dispatch through the real auth and rate-limit middleware", () => {
+	const stubs: MethodStub[] = [];
+	let sessionResolutions: MethodStub | undefined;
+
+	beforeEach(() => {
+		clearRateLimitBuckets();
+		invalidateSessionCache();
+		stubs.push(stubSignedInSession("user-1"), stubNoProfileSessionLocks());
+		sessionResolutions = stubMethod(sessionResolver, "fromSessionCookie", (...args: Parameters<typeof originalFromSessionCookie>) =>
+			originalFromSessionCookie(...args),
+		);
+		stubs.push(sessionResolutions);
+	});
+
+	afterEach(() => {
+		for (const stub of stubs.splice(0).toReversed()) stub.restore();
+		clearRateLimitBuckets();
+		invalidateSessionCache();
+	});
+
+	test("a compat pass-through request resolves the session once and consumes the global budget once, as its direct route does", async () => {
+		const direct = await credentialedApp.handle(credentialedRequest("GET", "/v1/me/profiles/profile-1"));
+
+		expect(direct.status).toBe(200);
+		expect(await direct.json()).toEqual({ id: "profile-1", userId: "user-1", profileId: null });
+		expect(direct.headers.get("x-ratelimit-limit")).toBe("1000");
+		expect(direct.headers.get("x-ratelimit-remaining")).toBe("999");
+		expect(sessionResolutions?.calls).toHaveLength(1);
+
+		clearRateLimitBuckets();
+		invalidateSessionCache();
+		sessionResolutions?.calls.splice(0);
+
+		const compat = await credentialedApp.handle(credentialedRequest("GET", "/v1/profiles/profile-1"));
+
+		expect(compat.status).toBe(200);
+		expect(await compat.json()).toEqual({ id: "profile-1", userId: "user-1", profileId: null });
+		expect(compat.headers.get("deprecation")).toBe("true");
+		expect(compat.headers.get("x-ratelimit-remaining")).toBe("999");
+		expect(sessionResolutions?.calls).toHaveLength(1);
+
+		const second = await credentialedApp.handle(credentialedRequest("GET", "/v1/profiles/profile-1"));
+
+		expect(second.headers.get("x-ratelimit-remaining")).toBe("998");
+		expect(sessionResolutions?.calls).toHaveLength(2);
+	});
+
+	test("a compat reply route answers the target's unread count with one session resolution", async () => {
+		const response = await credentialedApp.handle(credentialedRequest("GET", "/v1/notifications/unread-count"));
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ count: 2 });
+		expect(response.headers.get("x-ratelimit-remaining")).toBe("999");
+		expect(sessionResolutions?.calls).toHaveLength(1);
+	});
+
+	test("a compat request without credentials is refused with the direct route's unauthorized code", async () => {
+		const compat = await credentialedApp.handle(new Request("http://localhost/v1/profiles/profile-1"));
+		const direct = await credentialedApp.handle(new Request("http://localhost/v1/me/profiles/profile-1"));
+
+		expect([compat.status, direct.status]).toEqual([401, 401]);
+		expect((await compat.json()).code).toBe("auth.session_invalid");
+		expect((await direct.json()).code).toBe("auth.session_invalid");
+		expect(sessionResolutions?.calls).toHaveLength(0);
+	});
+
+	test("the per-route limit counts a compat request once, as a direct request", async () => {
+		const first = await credentialedApp.handle(credentialedRequest("POST", "/v1/me/watchlist", { metadataId: "movie-1" }));
+		const second = await credentialedApp.handle(credentialedRequest("POST", "/v1/me/watchlist", { metadataId: "movie-1" }));
+		const third = await credentialedApp.handle(credentialedRequest("POST", "/v1/me/watchlist", { metadataId: "movie-1" }));
+
+		expect([first.status, second.status, third.status]).toEqual([200, 200, 429]);
+		expect(await first.json()).toEqual({ success: true });
+		expect((await third.json()).code).toBe("rate_limit.exceeded");
+
+		clearRateLimitBuckets();
+
+		const directFirst = await credentialedApp.handle(credentialedRequest("PUT", "/v1/me/watchlist/movie-1"));
+		const directSecond = await credentialedApp.handle(credentialedRequest("PUT", "/v1/me/watchlist/movie-1"));
+		const directThird = await credentialedApp.handle(credentialedRequest("PUT", "/v1/me/watchlist/movie-1"));
+
+		expect([directFirst.status, directSecond.status, directThird.status]).toEqual([200, 200, 429]);
+	});
+
+	test("a compat route to a public inner GET stays anonymous for a credentialed caller", async () => {
+		const response = await credentialedApp.handle(credentialedRequest("GET", "/v1/capabilities"));
+
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ capabilities: [], userId: null });
+		expect(sessionResolutions?.calls).toHaveLength(1);
+	});
 });
 
 test("a raw 1.6 upload route leaves the caller's bytes undecoded", () => {
