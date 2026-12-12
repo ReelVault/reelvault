@@ -1,4 +1,6 @@
 import type { BulkRefreshItem, Permission } from "@reelvault/sdk/common";
+import { systemResourcesService } from "@/config/system-resources.service";
+import { mapConcurrent } from "@/utils/async/promise.utils";
 import { DomainError, errorCodeOf } from "@/utils/errors/domain.errors";
 
 const MAX_BULK_DOWNLOADS = 50;
@@ -12,8 +14,8 @@ export interface DownloadBulkTargets {
 }
 
 /**
- * Applies one action to at most 50 owned jobs in a bounded loop. Each id reports its own outcome, so a completed job
- * among cancellations never rolls back the jobs that succeeded before it.
+ * Applies one action to at most 50 owned jobs at the IO concurrency bound. Each id reports its own outcome in input
+ * order, so a completed job among cancellations never rolls back the jobs that succeeded before it.
  */
 export async function runBulkDownloadAction(
 	profileId: string,
@@ -30,22 +32,26 @@ export async function runBulkDownloadAction(
 		});
 	}
 
-	const results: BulkRefreshItem[] = [];
-	for (const jobId of new Set(body.jobIds)) {
-		try {
-			if (action === "cancel") await targets.cancelForProfile(jobId, profileId);
-			else if (action === "delete") await targets.deleteForProfile(jobId, profileId);
-			else {
-				// awaits: sequential — the owned file is found before access is checked and a new download queued
-				const mediaFileId = await targets.mediaFileIdForProfile(jobId, profileId);
-				await assertAccess(mediaFileId);
-				await targets.retryForProfile(jobId, profileId, permissions);
+	const results = await mapConcurrent(
+		[...new Set(body.jobIds)],
+		systemResourcesService.getIoConcurrency(),
+		async (jobId): Promise<BulkRefreshItem> => {
+			try {
+				if (action === "cancel") await targets.cancelForProfile(jobId, profileId);
+				else if (action === "delete") await targets.deleteForProfile(jobId, profileId);
+				else {
+					// awaits: sequential — the owned file is found before access is checked and a new download queued
+					const mediaFileId = await targets.mediaFileIdForProfile(jobId, profileId);
+					await assertAccess(mediaFileId);
+					await targets.retryForProfile(jobId, profileId, permissions);
+				}
+
+				return { id: jobId, ok: true };
+			} catch (error) {
+				return { id: jobId, ok: false, code: errorCodeOf(error, "downloads.bulk_failed") };
 			}
-			results.push({ id: jobId, ok: true });
-		} catch (error) {
-			results.push({ id: jobId, ok: false, code: errorCodeOf(error, "downloads.bulk_failed") });
-		}
-	}
+		},
+	);
 
 	return { results };
 }

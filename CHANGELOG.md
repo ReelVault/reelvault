@@ -116,6 +116,7 @@
 
 ### Performance
 
+- **Bulk download actions overlap their filesystem work** — cancel/delete/retry run through the bounded IO concurrency with per-item error isolation. 50 jobs: cancel **10.1 → 5.9 ms** (−41%), delete **9.0 → 5.9 ms** (−34%); per-item results byte-identical.
 - **The orphan sweep reads the download tree in parallel** — directory listings and manifest probes run concurrently within the IO budget while keeping traversal order; removals stay sequential. Listings **3.2–3.7×**, manifest reads **2.5–2.8×**, the whole sweep **~1.7×** faster, with byte-identical output.
 - **Profile-less requests stop reading the database once the account is known open** — the "fully open" verdict is cached for 10 s on the existing profile cache (gated verdicts and errors are never cached, profile writes invalidate immediately): **1 statement → 0**, **15–23 → 0.2–0.4 µs** per request.
 - **Creating a download runs half the statements** — one combined active check, one source read threaded through, and the result view built from the inserted values. `prepare`: **15 → 7** statements (−53%), fresh download **19 → 11** (−42%), a 10-episode season **175 → 95** (−46%); all combination-order outcomes pinned before and after.

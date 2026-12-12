@@ -1,0 +1,217 @@
+import { expect, test } from "bun:test";
+import { DomainError } from "@/utils/errors/domain.errors";
+import { runBulkDownloadAction } from "./downloads-bulk.service";
+
+interface BulkScript {
+	cancelFailures?: ReadonlyMap<string, unknown>;
+	deleteFailures?: ReadonlyMap<string, unknown>;
+	lookupFailures?: ReadonlySet<string>;
+	accessFailures?: ReadonlySet<string>;
+	retryFailures?: ReadonlySet<string>;
+	slowIds?: ReadonlySet<string>;
+}
+
+/**
+ * The per-job handlers as the downloads service injects them: each stage records its call, yields like real async
+ * work, and fails for the ids the script names. A slow id yields extra microtasks so completion order can differ
+ * from input order.
+ */
+function makeTargets(script: BulkScript) {
+	const calls: string[] = [];
+	const tick = async (jobId: string) => {
+		await Promise.resolve();
+		if (script.slowIds?.has(jobId)) {
+			for (let index = 0; index < 5; index++) await Promise.resolve();
+		}
+	};
+	const throwIfFailed = (failures: ReadonlyMap<string, unknown> | undefined, jobId: string) => {
+		if (!failures?.has(jobId)) return;
+		throw failures.get(jobId);
+	};
+	const targets = {
+		async cancelForProfile(jobId: string) {
+			calls.push(`cancel:${jobId}`);
+			await tick(jobId);
+			throwIfFailed(script.cancelFailures, jobId);
+
+			return { success: true as const };
+		},
+		async deleteForProfile(jobId: string) {
+			calls.push(`delete:${jobId}`);
+			await tick(jobId);
+			throwIfFailed(script.deleteFailures, jobId);
+
+			return { success: true as const };
+		},
+		async mediaFileIdForProfile(jobId: string) {
+			calls.push(`mediaFileId:${jobId}`);
+			await tick(jobId);
+			if (script.lookupFailures?.has(jobId)) {
+				throw new DomainError("not_found", "missing download", { code: "entity.not_found" });
+			}
+
+			return `mf-${jobId}`;
+		},
+		async retryForProfile(jobId: string) {
+			calls.push(`retry:${jobId}`);
+			await tick(jobId);
+			if (script.retryFailures?.has(jobId)) {
+				throw new DomainError("conflict", "not retryable", { code: "downloads.not_retryable" });
+			}
+
+			return { id: jobId };
+		},
+	};
+	const assertAccess = async (mediaFileId: string) => {
+		calls.push(`access:${mediaFileId}`);
+		await Promise.resolve();
+		if (script.accessFailures?.has(mediaFileId)) {
+			throw new DomainError("forbidden", "no stream access", { code: "media.access_denied" });
+		}
+	};
+
+	return { targets, assertAccess, calls };
+}
+
+test("reports each cancelled job in input order when the first job finishes last", async () => {
+	const { targets, assertAccess } = makeTargets({ slowIds: new Set(["job-slow"]) });
+
+	const out = await runBulkDownloadAction("profile-1", { action: "cancel", jobIds: ["job-slow", "job-2", "job-3"] }, targets, assertAccess);
+
+	expect(out).toEqual({
+		results: [
+			{ id: "job-slow", ok: true },
+			{ id: "job-2", ok: true },
+			{ id: "job-3", ok: true },
+		],
+	});
+});
+
+test("keeps the jobs after a completed job that refuses to cancel", async () => {
+	const { targets, assertAccess } = makeTargets({
+		cancelFailures: new Map([["job-completed", new DomainError("conflict", "already completed", { code: "completed_download_cancel" })]]),
+	});
+
+	const out = await runBulkDownloadAction(
+		"profile-1",
+		{ action: "cancel", jobIds: ["job-pending", "job-completed", "job-after"] },
+		targets,
+		assertAccess,
+	);
+
+	expect(out).toEqual({
+		results: [
+			{ id: "job-pending", ok: true },
+			{ id: "job-completed", ok: false, code: "completed_download_cancel" },
+			{ id: "job-after", ok: true },
+		],
+	});
+});
+
+test("reports a per-job code for every job when all cancellations fail", async () => {
+	const { targets, assertAccess } = makeTargets({
+		cancelFailures: new Map<string, unknown>([
+			["job-completed", new DomainError("conflict", "already completed", { code: "completed_download_cancel" })],
+			["job-missing", new DomainError("not_found", "missing download", { code: "entity.not_found" })],
+			["job-broken", new Error("boom")],
+		]),
+	});
+
+	const out = await runBulkDownloadAction(
+		"profile-1",
+		{ action: "cancel", jobIds: ["job-completed", "job-missing", "job-broken"] },
+		targets,
+		assertAccess,
+	);
+
+	expect(out).toEqual({
+		results: [
+			{ id: "job-completed", ok: false, code: "completed_download_cancel" },
+			{ id: "job-missing", ok: false, code: "entity.not_found" },
+			{ id: "job-broken", ok: false, code: "downloads.bulk_failed" },
+		],
+	});
+});
+
+test("returns no results for an empty selection", async () => {
+	const { targets, assertAccess } = makeTargets({});
+
+	const out = await runBulkDownloadAction("profile-1", { action: "cancel", jobIds: [] }, targets, assertAccess);
+
+	expect(out).toEqual({ results: [] });
+});
+
+test("reports lookup, access and retry failures per job while the other retries succeed", async () => {
+	const { targets, assertAccess } = makeTargets({
+		lookupFailures: new Set(["job-missing"]),
+		accessFailures: new Set(["mf-job-blocked"]),
+		retryFailures: new Set(["job-refused"]),
+	});
+
+	const out = await runBulkDownloadAction(
+		"profile-1",
+		{ action: "retry", jobIds: ["job-ok-1", "job-missing", "job-blocked", "job-refused", "job-ok-2"] },
+		targets,
+		assertAccess,
+	);
+
+	expect(out).toEqual({
+		results: [
+			{ id: "job-ok-1", ok: true },
+			{ id: "job-missing", ok: false, code: "entity.not_found" },
+			{ id: "job-blocked", ok: false, code: "media.access_denied" },
+			{ id: "job-refused", ok: false, code: "downloads.not_retryable" },
+			{ id: "job-ok-2", ok: true },
+		],
+	});
+});
+
+test("deletes the owned jobs around one that is already gone", async () => {
+	const { targets, assertAccess } = makeTargets({
+		deleteFailures: new Map([["job-gone", new DomainError("not_found", "missing download", { code: "entity.not_found" })]]),
+	});
+
+	const out = await runBulkDownloadAction("profile-1", { action: "delete", jobIds: ["job-1", "job-gone", "job-2"] }, targets, assertAccess);
+
+	expect(out).toEqual({
+		results: [
+			{ id: "job-1", ok: true },
+			{ id: "job-gone", ok: false, code: "entity.not_found" },
+			{ id: "job-2", ok: true },
+		],
+	});
+});
+
+test("runs a duplicated job id once", async () => {
+	const { targets, assertAccess, calls } = makeTargets({});
+
+	const out = await runBulkDownloadAction(
+		"profile-1",
+		{ action: "cancel", jobIds: ["job-1", "job-2", "job-1", "job-2", "job-1"] },
+		targets,
+		assertAccess,
+	);
+
+	expect(out).toEqual({
+		results: [
+			{ id: "job-1", ok: true },
+			{ id: "job-2", ok: true },
+		],
+	});
+	expect(calls.filter((call) => call === "cancel:job-1")).toEqual(["cancel:job-1"]);
+	expect(calls.filter((call) => call === "cancel:job-2")).toEqual(["cancel:job-2"]);
+});
+
+test("refuses fifty-one jobs in one bulk request", async () => {
+	const { targets, assertAccess, calls } = makeTargets({});
+
+	await expect(
+		runBulkDownloadAction(
+			"profile-1",
+			{ action: "cancel", jobIds: Array.from({ length: 51 }, (_, index) => `job-${index}`) },
+			targets,
+			assertAccess,
+		),
+	).rejects.toMatchObject({ category: "validation", code: "downloads.bulk_too_many" });
+	expect(calls).toEqual([]);
+});
