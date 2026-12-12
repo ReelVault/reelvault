@@ -204,7 +204,7 @@ async function syncSeasonEpisodeImages(
 	);
 
 	// Thunks: image tasks must not start until mapConcurrent schedules them,
-	// otherwise the concurrency limit of 5 would have no effect.
+	// otherwise the IO concurrency limit would have no effect.
 	const imageTasks: Array<() => Promise<void>> = [];
 	for (const img of seasonImages) {
 		if (img.kind === "season" && img.urls) {
@@ -236,5 +236,7 @@ async function syncSeasonEpisodeImages(
 		}
 	}
 
-	await mapConcurrent(imageTasks, systemResourcesService.getSharpConcurrency(), async (task) => await task(), signal);
+	// IO cap, not the sharp cap: each task downloads before it encodes, and the
+	// sharp semaphore inside sharp.actions bounds the encodes on its own.
+	await mapConcurrent(imageTasks, systemResourcesService.getIoConcurrency(), async (task) => await task(), signal);
 }

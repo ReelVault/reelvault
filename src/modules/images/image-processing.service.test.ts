@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
-import type { PersistedImageInput } from "@/repositories/images/images.repository";
+import type { ImageOwnerTarget, PersistedImageInput } from "@/repositories/images/images.repository";
+import { createSemaphore } from "@/utils/async/promise.utils";
+import type { CatalogImageType } from "@/utils/images/image-storage.utils";
 import { useTestDatabase } from "../../../tests/helpers/test-database.helper";
 import { ImageProcessingService } from "./image-processing.service";
 import type { UploadedImage } from "./image-upload.service";
@@ -40,6 +42,72 @@ interface ServiceConfig {
 	downloadErrorFor?: ((url: string) => Error | undefined) | undefined;
 	adoptable?: PersistedImageInput | undefined;
 	mediaPath?: string | undefined;
+	ioConcurrency?: number | undefined;
+	/** When set, the download stub sleeps this long before its encode stage. */
+	downloadDelayMs?: number | undefined;
+	encodeDelayMs?: number | undefined;
+	/** Encode-stage semaphore cap, mirroring sharpSemaphore in sharp.actions. */
+	encodeCap?: number | undefined;
+}
+
+const sleep = (ms: number) =>
+	new Promise<void>((resolve) => {
+		setTimeout(resolve, ms);
+	});
+
+/** The downloadAndPrepare stub: records the call, optionally sleeps as a slow
+ * download, then runs the encode stage. */
+function createDownloadStub(
+	config: ServiceConfig,
+	spies: {
+		downloads: Array<{
+			url: string;
+			variant: string;
+			imageType: string;
+			target: { ownerStableKey: string; currentLocalPath?: string | undefined };
+		}>;
+	},
+	runEncode: (encodeDelayMs: number) => Promise<PersistedImageInput>,
+) {
+	return async (url: string, target: ImageOwnerTarget, variant: CatalogImageType | "avatar", imageType: string) => {
+		spies.downloads.push({
+			url,
+			variant,
+			imageType,
+			target: { ownerStableKey: target.ownerStableKey, currentLocalPath: target.currentLocalPath },
+		});
+		const error = config.downloadErrorFor?.(url);
+		if (error) throw error;
+
+		if (config.downloadDelayMs !== undefined) {
+			// awaits: sequential — the encode starts only once this download landed.
+			await sleep(config.downloadDelayMs);
+
+			return await runEncode(config.encodeDelayMs ?? 0);
+		}
+
+		return PERSISTED;
+	};
+}
+
+/** The encode stage of the timed download stub: sleeps inside a semaphore
+ * capped like sharpSemaphore and records the peak concurrent encodes. */
+function createEncodeStage(encodeCap: number, spies: { maxConcurrentEncodes: number }) {
+	const semaphore = createSemaphore(encodeCap);
+	let active = 0;
+
+	return async (encodeDelayMs: number) =>
+		await semaphore.run(async () => {
+			active++;
+			spies.maxConcurrentEncodes = Math.max(spies.maxConcurrentEncodes, active);
+			try {
+				await sleep(encodeDelayMs);
+
+				return PERSISTED;
+			} finally {
+				active--;
+			}
+		});
 }
 
 const db = useTestDatabase();
@@ -76,7 +144,9 @@ function createService(config: ServiceConfig = {}) {
 		localArtwork: [] as Array<{ sourcePath: string; variant: string; imageType: string; ownerStableKey: string }>,
 		adoptions: [] as string[],
 		manifests: [] as Array<{ owner: string; imageType: string; stableKey: string }>,
+		maxConcurrentEncodes: 0,
 	};
+	const runEncode = createEncodeStage(config.encodeCap ?? 2, spies);
 	const service = new ImageProcessingService({
 		getMetadataTarget: (metadataId, type) => {
 			spies.targetsFetched.push(`metadata:${metadataId}:${type}`);
@@ -140,18 +210,8 @@ function createService(config: ServiceConfig = {}) {
 			return Promise.resolve(config.fileExists ?? true);
 		},
 		findMediaPathForMetadata: () => Promise.resolve(config.mediaPath),
-		getSharpConcurrency: () => 2,
-		downloadAndPrepare: (url, target, variant, imageType) => {
-			spies.downloads.push({
-				url,
-				variant,
-				imageType,
-				target: { ownerStableKey: target.ownerStableKey, currentLocalPath: target.currentLocalPath },
-			});
-			const error = config.downloadErrorFor?.(url);
-
-			return error ? Promise.reject(error) : Promise.resolve(PERSISTED);
-		},
+		getIoConcurrency: () => config.ioConcurrency ?? 16,
+		downloadAndPrepare: createDownloadStub(config, spies, runEncode),
 		placeAtStablePath: (localPath, source) => {
 			spies.placedUploads.push({ ...source });
 
@@ -175,6 +235,20 @@ function createService(config: ServiceConfig = {}) {
 	});
 
 	return { service, spies };
+}
+
+// Pinned timings for the decoupling tests: a 300 ms download and a 10 ms
+// encode, 16 images, IO concurrency 16, encode (sharp) cap 2. Pipelined, the
+// wall ideal is ~380 ms (downloads overlapped, then 16 × 10 ms of encodes
+// through the cap of 2); coupled through the sharp cap it is ~2,480 ms.
+async function runSlowDownloadBatch() {
+	const { service, spies } = createService({ downloadDelayMs: 300, encodeDelayMs: 10, encodeCap: 2, ioConcurrency: 16 });
+	const images = Array.from({ length: 16 }, (_, index) => ({ type: "poster" as const, url: `https://x/${index}.jpg` }));
+	const startedAt = performance.now();
+
+	await service.processMetadata("m1", images);
+
+	return { elapsedMs: performance.now() - startedAt, spies };
 }
 
 describe("ImageProcessingService", () => {
@@ -311,6 +385,22 @@ describe("ImageProcessingService processMetadata", () => {
 
 		expect(spies.downloads).toHaveLength(2);
 		expect(spies.replaced).toEqual([{ owner: "m1", stableKey: "v1:local:stable" }]);
+	});
+
+	test("processMetadata overlaps slow downloads with encodes instead of serializing download plus encode per slot", async () => {
+		const { elapsedMs, spies } = await runSlowDownloadBatch();
+
+		// 1000 ms leaves >2.5x jitter headroom over the ~380 ms pipelined ideal
+		// while staying far below the ~2,480 ms coupled serialization.
+		expect(elapsedMs).toBeLessThan(1000);
+		expect(spies.replaced).toHaveLength(16);
+	});
+
+	test("processMetadata never runs more encodes at once than the sharp cap while downloads run wide", async () => {
+		const { spies } = await runSlowDownloadBatch();
+
+		expect(spies.maxConcurrentEncodes).toBeLessThanOrEqual(2);
+		expect(spies.replaced).toHaveLength(16);
 	});
 
 	test("processMetadata fails as an internal error when the signal is already aborted", async () => {
