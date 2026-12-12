@@ -184,7 +184,9 @@ test("keeps the Vary fields the middleware chain already set", async () => {
 	expect(res.headers.get("vary")).toBe("Origin, Accept-Encoding");
 });
 
-test("compresses an HLS playlist whose content type differs from the configured one only by case", async () => {
+// String returns compress (below); the Blob returns the real playlist and
+// segment routes make are never compressed — pinned by the next test.
+test("compresses playlist text returned as a string whose content type differs from the configured one only by case", async () => {
 	const playlist = "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:4,\nsegment.ts\n".repeat(64);
 	const app = new Elysia().use(compressionMiddleware).get("/playlist", ({ set }) => {
 		set.headers["content-type"] = "application/x-mpegURL";
@@ -196,6 +198,22 @@ test("compresses an HLS playlist whose content type differs from the configured 
 
 	expect(res.headers.get("content-encoding")).toBe("gzip");
 	expect(gunzipSync(Buffer.from(await res.arrayBuffer())).toString("utf-8")).toBe(playlist);
+});
+
+test("leaves a playlist returned as a Blob uncompressed and byte-identical", async () => {
+	const playlist = "#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:4,\nsegment.ts\n".repeat(64);
+	const app = new Elysia().use(compressionMiddleware).get("/playlist", ({ set }) => {
+		set.headers["content-type"] = "application/x-mpegURL";
+
+		return new Blob([playlist], { type: "application/x-mpegURL" });
+	});
+
+	const res = await app.handle(new Request("http://localhost/playlist", { headers: { "accept-encoding": "gzip" } }));
+
+	expect(res.status).toBe(200);
+	expect(res.headers.get("content-encoding")).toBeNull();
+	expect(res.headers.get("content-type")).toBe("application/x-mpegURL");
+	expect(await res.text()).toBe(playlist);
 });
 
 test("leaves a large JSON body uncompressed for an identity-only client", async () => {

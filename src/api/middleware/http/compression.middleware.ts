@@ -110,10 +110,11 @@ export const compressionMiddleware = new Elysia({ name: "Compression" })
 	.mapResponse(async ({ request, responseValue, set }): Promise<Response | undefined> => {
 		if (!serverConfig.compression.enabled) return undefined;
 
-		// Cheap guards first: every image, HLS segment and pre-serialized cached
-		// JSON response is already a Response (or already encoded), so skip the
-		// Accept-Encoding parse entirely for them.
-		if (set.headers["content-encoding"] || responseValue instanceof Response) return undefined;
+		// Cheap guards first: every image, HLS segment/playlist and pre-serialized
+		// cached JSON response is already a Response or Blob (or already encoded),
+		// so skip the Accept-Encoding parse entirely for them. A Blob would
+		// otherwise be stringified to "{}" below and discarded under minSize.
+		if (set.headers["content-encoding"] || responseValue instanceof Response || responseValue instanceof Blob) return undefined;
 
 		// Both size classes are negotiated in one memoized parse: a client that
 		// accepts no encoding bails here, before any body serialization, and the
