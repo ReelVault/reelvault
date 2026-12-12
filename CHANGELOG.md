@@ -58,6 +58,7 @@
 
 ### Performance
 
+- **Filename parsing stops rebuilding its patterns per name** — the provider-tag pattern is memoized, bracket and series-marker prefilters skip the scans that cannot match, the scene-noise strip is reused on the fallback path and years are scanned without match objects. Cold parse: **~2,080 → ~1,312 ns** (−38% paired under load); 2,613 golden names identical.
 - **Request identity keys are built once, not twice** — the dedup and response-cache middlewares share one key per request: the method-prefixed slot derives from the plain slot in the same cache entry, and array joins became template literals. Both-slot build: **425 → 286 ns** (−30%), representation key **134.5 → 86.5 ns** (−36%); a 21-row key matrix is byte-identical.
 - **S3 backup uploads no longer buffer the whole backup in memory** — the PUT body is streamed with its declared content-length instead of handing Bun the whole file, which it reads entirely over TLS. Uploading a 256 MiB backup: peak RSS **~548 MiB → ~39 MiB**, wall **375 → 200 ms**, with identical bytes and SHA-256 received.
 - **Episode ordering stops allocating per comparison** — the comparator reads fields directly instead of building temporary key objects, the manual rank is loop-built and the continue-watching builder fuses its filters into one pass. Ordering a 300-episode series manually: **−12%**; building continue-watching for a 300-episode title: **−26% to −29%**; HTTP unchanged.

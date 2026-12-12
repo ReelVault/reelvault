@@ -16,6 +16,15 @@ export const CORE_PROVIDER_IDS = ["tmdb", "tvdb", "imdb", "anidb"] as const;
 
 const tagPatterns = new Map<string, RegExp>();
 
+/**
+ * Last-call memo: callers pass a freshly built provider list per name, so the
+ * normalized key below is recomputed on every call even though the vocabulary
+ * only changes when a plugin loads. Element-wise identity of the raw list
+ * implies the same normalized key, hence the same pattern.
+ */
+let lastPatternIds: readonly string[] | undefined;
+let lastPattern: RegExp | undefined;
+
 function escapeRegExp(value: string): string {
 	return value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 }
@@ -27,17 +36,33 @@ function escapeRegExp(value: string): string {
  * provider needs no pattern change.
  */
 export function providerIdTagPattern(providerIds: readonly string[]): RegExp {
+	if (
+		lastPattern &&
+		lastPatternIds &&
+		lastPatternIds.length === providerIds.length &&
+		lastPatternIds.every((id, index) => id === providerIds[index])
+	) {
+		return lastPattern;
+	}
+
 	const ids = [...new Set(providerIds.map((id) => id.trim().toLowerCase()).filter(Boolean))].toSorted(
 		(left, right) => right.length - left.length,
 	);
 	const cacheKey = ids.join(",");
 	const cached = tagPatterns.get(cacheKey);
-	if (cached) return cached;
+	if (cached) {
+		lastPatternIds = [...providerIds];
+		lastPattern = cached;
+
+		return cached;
+	}
 
 	const alternation = ids.length === 0 ? "(?!)" : ids.map((id) => escapeRegExp(id)).join("|");
 	const pattern = new RegExp(String.raw`\s*[[{(]\s*(?<provider>${alternation})(?:id)?[\s:=-]*(?<id>[a-z0-9]+)\s*[\]})]`, "gi");
 	if (tagPatterns.size >= 16) tagPatterns.clear();
 	tagPatterns.set(cacheKey, pattern);
+	lastPatternIds = [...providerIds];
+	lastPattern = pattern;
 
 	return pattern;
 }
