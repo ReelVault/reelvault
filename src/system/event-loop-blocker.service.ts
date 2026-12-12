@@ -5,6 +5,8 @@ import { createLogger } from "@/utils/logging/logger.utils";
 /** A timer that fires this much later than planned means the JavaScript thread was busy that long. */
 const BLOCK_THRESHOLD_MS = 500;
 const PROBE_INTERVAL_MS = 100;
+/** Bun's sampling-profiler interval is in microseconds; 10 ms still yields ~50 samples across a 500 ms block. */
+const PROFILER_SAMPLE_INTERVAL_US = 10_000;
 const REPORTED_CULPRITS = 3;
 const STACK_DEPTH = 4;
 
@@ -54,12 +56,12 @@ export function summarizeBlock(traces: readonly ProfilerTrace[]): BlockCulprit[]
 		.map(([stack, count]) => ({ share: Math.round((count / total) * 100) / 100, stack }));
 }
 
-function profilerFunction(name: string): (() => unknown) | undefined {
+function profilerFunction(name: string, args: unknown[] = []): (() => unknown) | undefined {
 	const candidate: unknown = Reflect.get(jsc, name);
 	if (typeof candidate !== "function") return undefined;
 
 	return () => {
-		const result: unknown = Reflect.apply(candidate, jsc, []);
+		const result: unknown = Reflect.apply(candidate, jsc, args);
 
 		return result;
 	};
@@ -67,7 +69,7 @@ function profilerFunction(name: string): (() => unknown) | undefined {
 
 /** `bun:jsc` ships these two functions without type declarations. */
 function launchSamplingProfiler(): void {
-	profilerFunction("startSamplingProfiler")?.();
+	profilerFunction("startSamplingProfiler", [undefined, PROFILER_SAMPLE_INTERVAL_US])?.();
 }
 
 function isProfilerFrame(value: unknown): value is ProfilerFrame {
@@ -90,7 +92,7 @@ function drainProfilerTraces(): ProfilerTrace[] {
 /**
  * Event-loop block detector. The server freezes whenever one synchronous call holds the JavaScript thread
  * (a big hash, a SQLite statement, a huge JSON parse), and nothing in a log says which call it was. A
- * sampling profiler records the stack of the running code about once a millisecond; a 100 ms probe drains it
+ * sampling profiler records the stack of the running code about once every 10 ms; a 100 ms probe drains it
  * and throws the samples away while the loop is healthy. When a probe fires 500 ms or more late, the samples
  * it drains are the stacks that were running during the block, and the top ones are logged.
  */

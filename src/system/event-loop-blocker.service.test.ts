@@ -1,3 +1,4 @@
+import jsc from "bun:jsc";
 import { describe, expect, test } from "bun:test";
 import { EventLoopBlockerService, type ProfilerTrace, summarizeBlock } from "./event-loop-blocker.service";
 
@@ -114,6 +115,17 @@ describe("EventLoopBlockerService", () => {
 			"Sampling profiler unavailable — blocks are reported without a culprit",
 			"Event loop was blocked",
 		]);
+	});
+
+	test("starts the real sampling profiler at a 10 ms sample interval", () => {
+		const service = new EventLoopBlockerService(undefined, undefined, undefined, recordingLogger());
+		service.init();
+		const drainTraces: unknown = Reflect.get(jsc, "samplingProfilerStackTraces");
+		const drained: unknown = typeof drainTraces === "function" ? Reflect.apply(drainTraces, jsc, []) : undefined;
+		service.shutdown();
+
+		const interval: unknown = typeof drained === "object" && drained !== null ? Reflect.get(drained, "interval") : undefined;
+		expect(interval).toBe(0.01);
 	});
 
 	test("the real sampling profiler names the function that held the thread", () => {
