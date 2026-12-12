@@ -130,6 +130,8 @@
 
 ### Performance
 
+- **Title actions come from one count probe** — `include=actions` reads the media-file and enabled counts in one aggregate instead of hydrating up to 500 files. Route median at 300 files: **414 → 154 µs** (−61%), the actions sub-path **3 → 1** statement; 12 golden scenarios byte-identical.
+- **Genre facets stop counting distinct titles** — the junction primary key makes each title unique per genre, so the facet aggregates with `count(*)` while the library facet keeps its distinct count. Shipped genre facet: **4.18 → 3.18 ms** (−24%), raw SQL −31%, no temp B-tree.
 - **`include=state` stops re-evaluating its CTEs per requested id** — the id and playable sets are materialized once, the episode ranking seeks per playable episode, and three correlated counts became grouped aggregates. A 500-id page: **14,245 → 3,596 µs** (−75%), 100 ids −39%, 24 ids −22%; 20 golden scenarios byte-identical.
 - **Folder-first browsing probes each title's folder path once instead of twice** — the order term is a single `coalesce(folderPath, blob sentinel)` expression, with the sentinel provably after every text path. A 24-row page on the real catalog: **87.5 → 45.1 ms** (−48.5%), full 3,987-id order identical.
 - **The playback overview prepares its episodes once for both selections** — smart-play and next-episode share one ordered, grouped input, with the old follow-up selection kept only where the two orders genuinely differ (specials): overview **57.5 → 48.7 µs** at 100 episodes (−14%), **197.9 → 167.4 µs** at 300 (−12%); 17 golden scenarios and 4,000 fuzz trials identical.
