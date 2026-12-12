@@ -72,6 +72,16 @@ async function storedRatingValue(metadataId: string): Promise<number | null> {
 	return row?.value ?? null;
 }
 
+async function storedSortKeys(metadataId: string): Promise<{ titleKey: string | null; sortTitleKey: string | null }> {
+	const [row] = await db
+		.client()
+		.select({ titleKey: schema.metadata.titleKey, sortTitleKey: schema.metadata.sortTitleKey })
+		.from(schema.metadata)
+		.where(eq(schema.metadata.id, metadataId));
+
+	return { titleKey: row?.titleKey ?? null, sortTitleKey: row?.sortTitleKey ?? null };
+}
+
 async function storedCastOrder(metadataId: string): Promise<number> {
 	const [row] = await db
 		.client()
@@ -208,6 +218,7 @@ test("a rematch keeps a locked field and updates the unlocked ones", async () =>
 		releaseDate: "1999-03-31",
 		primaryProviderId: "tmdb",
 	});
+	expect(await storedSortKeys(metadataId)).toEqual({ titleKey: "kept title", sortTitleKey: "kept title" });
 });
 
 test("without locks a rematch overwrites the title", async () => {
@@ -227,6 +238,33 @@ test("without locks a rematch overwrites the title", async () => {
 		.where(eq(schema.metadata.id, metadataId));
 
 	expect(stored).toEqual({ title: "Replaced title" });
+});
+
+test("a rematch that changes the title stores the folded keys of the new title", async () => {
+	const metadataId = await insertMovie();
+
+	await metadataPersistenceRepository.rematchProviderMetadata({
+		metadataId,
+		type: "movie",
+		providerName: "tmdb",
+		metadata: { externalId: "603", title: "Łódź Śnieg", releaseDate: "1999-03-31" },
+	});
+
+	expect(await storedSortKeys(metadataId)).toEqual({ titleKey: "lodz snieg", sortTitleKey: "lodz snieg" });
+});
+
+test("a rematch keeps the folded sort key of a stored sort-title override when the title changes", async () => {
+	const metadataId = await insertMovie();
+	await db.client().update(schema.metadata).set({ sortTitle: "Żniwa" }).where(eq(schema.metadata.id, metadataId));
+
+	await metadataPersistenceRepository.rematchProviderMetadata({
+		metadataId,
+		type: "movie",
+		providerName: "tmdb",
+		metadata: { externalId: "603", title: "Śnieg", releaseDate: "1999-03-31" },
+	});
+
+	expect(await storedSortKeys(metadataId)).toEqual({ titleKey: "snieg", sortTitleKey: "zniwa" });
 });
 
 test("a regular episode that shares a number with a special is reported as newly created", async () => {
@@ -292,4 +330,193 @@ test("replacing thirty tags links each distinct name once in three statements", 
 	expect(keywordRows.map((row) => row.name)).toEqual(["old-tag", ...names]);
 	expect(linkedNames.map((row) => row.name)).toEqual(names);
 	expect(statements).toBe(3);
+});
+
+/** One realistic provider payload: two cast credits, one crew credit, and every named-relation surface. */
+function refreshPayload() {
+	return {
+		externalId: "603",
+		title: "Kept title",
+		releaseDate: "2001-01-01",
+		cast: [
+			{ id: "10", name: "First Actor", role: "Actor", character: "Hero", order: 0, popularity: 9 },
+			{ id: "11", name: "Second Actor", role: "Actor", character: "Villain", order: 1, popularity: 8 },
+		],
+		crew: [{ id: "20", name: "The Director", job: "Director", department: "Directing", popularity: 7 }],
+		genres: [
+			{ id: "g-drama", name: "Drama" },
+			{ id: "g-thriller", name: "Thriller" },
+		],
+		keywords: [
+			{ id: "k-one", name: "one" },
+			{ id: "k-two", name: "two" },
+		],
+		productionCompanies: [{ id: "c-one", name: "Studio One" }],
+		collection: [{ id: "col-one", name: "Kept Collection" }],
+		ratings: [{ source: "imdb", value: 8, maxValue: 10, votes: 100 }],
+	};
+}
+
+async function storedCastRows(metadataId: string) {
+	return await db
+		.client()
+		.select({
+			name: schema.people.name,
+			role: schema.metadataCast.role,
+			character: schema.metadataCast.character,
+			sortOrder: schema.metadataCast.sortOrder,
+		})
+		.from(schema.metadataCast)
+		.innerJoin(schema.people, eq(schema.metadataCast.personId, schema.people.id))
+		.where(eq(schema.metadataCast.metadataId, metadataId))
+		.orderBy(schema.metadataCast.sortOrder);
+}
+
+async function storedCrewRows(metadataId: string) {
+	return await db
+		.client()
+		.select({ name: schema.people.name, job: schema.metadataCrew.job, department: schema.metadataCrew.department })
+		.from(schema.metadataCrew)
+		.innerJoin(schema.people, eq(schema.metadataCrew.personId, schema.people.id))
+		.where(eq(schema.metadataCrew.metadataId, metadataId));
+}
+
+async function storedGenreNames(metadataId: string): Promise<string[]> {
+	const rows = await db
+		.client()
+		.select({ name: schema.genres.name })
+		.from(schema.metadataGenres)
+		.innerJoin(schema.genres, eq(schema.metadataGenres.genreId, schema.genres.id))
+		.where(eq(schema.metadataGenres.metadataId, metadataId))
+		.orderBy(schema.genres.name);
+
+	return rows.map((row) => row.name);
+}
+
+async function storedKeywordNames(metadataId: string): Promise<string[]> {
+	const rows = await db
+		.client()
+		.select({ name: schema.keywords.name })
+		.from(schema.metadataKeywords)
+		.innerJoin(schema.keywords, eq(schema.metadataKeywords.keywordId, schema.keywords.id))
+		.where(eq(schema.metadataKeywords.metadataId, metadataId))
+		.orderBy(schema.keywords.name);
+
+	return rows.map((row) => row.name);
+}
+
+async function storedCompanyNames(metadataId: string): Promise<string[]> {
+	const rows = await db
+		.client()
+		.select({ name: schema.companies.name })
+		.from(schema.metadataCompanies)
+		.innerJoin(schema.companies, eq(schema.metadataCompanies.companyId, schema.companies.id))
+		.where(eq(schema.metadataCompanies.metadataId, metadataId))
+		.orderBy(schema.companies.name);
+
+	return rows.map((row) => row.name);
+}
+
+async function storedCollectionRows(metadataId: string) {
+	return await db
+		.client()
+		.select({ name: schema.collections.name, sortOrder: schema.metadataCollections.sortOrder })
+		.from(schema.metadataCollections)
+		.innerJoin(schema.collections, eq(schema.metadataCollections.collectionId, schema.collections.id))
+		.where(eq(schema.metadataCollections.metadataId, metadataId));
+}
+
+const EXPECTED_CAST = [
+	{ name: "First Actor", role: "Actor", character: "Hero", sortOrder: 0 },
+	{ name: "Second Actor", role: "Actor", character: "Villain", sortOrder: 1 },
+];
+const EXPECTED_CREW = [{ name: "The Director", job: "Director", department: "Directing" }];
+
+test("an unchanged credit and relation sync runs no writes and keeps the stored rows", async () => {
+	const metadataId = await insertMovie();
+	const payload = refreshPayload();
+	await metadataPersistenceRepository.syncCredits(metadataId, "tmdb", payload);
+	await metadataPersistenceRepository.syncMetadataRelations(metadataId, "tmdb", payload);
+
+	expect(await storedCastRows(metadataId)).toEqual(EXPECTED_CAST);
+	expect(await storedCrewRows(metadataId)).toEqual(EXPECTED_CREW);
+	expect(await storedGenreNames(metadataId)).toEqual(["Drama", "Thriller"]);
+	expect(await storedKeywordNames(metadataId)).toEqual(["one", "two"]);
+	expect(await storedCompanyNames(metadataId)).toEqual(["Studio One"]);
+	expect(await storedCollectionRows(metadataId)).toEqual([{ name: "Kept Collection", sortOrder: 0 }]);
+	expect(await storedRatingValue(metadataId)).toBe(8);
+	expect(await storedCastOrder(metadataId)).toBe(0);
+
+	db.reset();
+	await metadataPersistenceRepository.syncCredits(metadataId, "tmdb", payload);
+	await metadataPersistenceRepository.syncMetadataRelations(metadataId, "tmdb", payload);
+	const statements = db.statements();
+
+	// Reads only: people select, cast and crew selects, one select per named
+	// relation (three for collections), the ratings select, and the two
+	// derived-column refreshes whose WHERE clauses match zero rows.
+	expect(statements).toBe(12);
+	expect(await storedCastRows(metadataId)).toEqual(EXPECTED_CAST);
+	expect(await storedCrewRows(metadataId)).toEqual(EXPECTED_CREW);
+	expect(await storedGenreNames(metadataId)).toEqual(["Drama", "Thriller"]);
+	expect(await storedKeywordNames(metadataId)).toEqual(["one", "two"]);
+	expect(await storedCompanyNames(metadataId)).toEqual(["Studio One"]);
+	expect(await storedCollectionRows(metadataId)).toEqual([{ name: "Kept Collection", sortOrder: 0 }]);
+	expect(await storedRatingValue(metadataId)).toBe(8);
+});
+
+test("a changed cast character rewrites the cast rows and keeps the crew rows", async () => {
+	const metadataId = await insertMovie();
+	await metadataPersistenceRepository.syncCredits(metadataId, "tmdb", refreshPayload());
+	await metadataPersistenceRepository.syncMetadataRelations(metadataId, "tmdb", refreshPayload());
+
+	const changed = refreshPayload();
+	const [firstCast] = changed.cast;
+	if (!firstCast) throw new Error("the refresh payload lost its first cast credit");
+	firstCast.character = "Antihero";
+
+	db.reset();
+	await metadataPersistenceRepository.syncCredits(metadataId, "tmdb", changed);
+	await metadataPersistenceRepository.syncMetadataRelations(metadataId, "tmdb", changed);
+	const statements = db.statements();
+
+	// The unchanged-refresh reads plus the cast delete and reinsert; crew,
+	// people and every named relation stay read-only.
+	expect(statements).toBe(14);
+	expect(await storedCastRows(metadataId)).toEqual([
+		{ name: "First Actor", role: "Actor", character: "Antihero", sortOrder: 0 },
+		{ name: "Second Actor", role: "Actor", character: "Villain", sortOrder: 1 },
+	]);
+	expect(await storedCrewRows(metadataId)).toEqual(EXPECTED_CREW);
+	expect(await storedGenreNames(metadataId)).toEqual(["Drama", "Thriller"]);
+});
+
+test("a renamed credit updates the person row and keeps the cast rows", async () => {
+	const metadataId = await insertMovie();
+	await metadataPersistenceRepository.syncCredits(metadataId, "tmdb", refreshPayload());
+
+	const changed = refreshPayload();
+	const [firstCast] = changed.cast;
+	if (!firstCast) throw new Error("the refresh payload lost its first cast credit");
+	firstCast.name = "First Actor Renamed";
+
+	db.reset();
+	await metadataPersistenceRepository.syncCredits(metadataId, "tmdb", changed);
+	const statements = db.statements();
+
+	// People/cast/crew reads, the one-person upsert, and the cast-order
+	// refresh (whose WHERE clause matches zero rows).
+	expect(statements).toBe(5);
+
+	const [person] = await db
+		.client()
+		.select({ name: schema.people.name, popularity: schema.people.popularity, gender: schema.people.gender })
+		.from(schema.people)
+		.where(eq(schema.people.name, "First Actor Renamed"));
+	expect(person).toEqual({ name: "First Actor Renamed", popularity: 9, gender: null });
+	expect(await storedCastRows(metadataId)).toEqual([
+		{ name: "First Actor Renamed", role: "Actor", character: "Hero", sortOrder: 0 },
+		{ name: "Second Actor", role: "Actor", character: "Villain", sortOrder: 1 },
+	]);
+	expect(await storedCrewRows(metadataId)).toEqual(EXPECTED_CREW);
 });
