@@ -1,0 +1,33 @@
+import { UpNextQuerySchema, UpNextResponseSchema } from "@reelvault/sdk/common";
+import { Elysia } from "elysia";
+import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
+import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
+import { commonModel, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
+import { MetadataIdParams } from "@/api/schemas/common/route-params.schema";
+import { requireProfileId } from "@/api/utils/access-context.utils";
+import { episodeQueueService } from "@/services/playback/queue/episode-queue.service";
+
+/** The active profile's view of one series that is not a saved preference. */
+export const meSeriesRoutes = new Elysia({ prefix: "/me/series", tags: ["My Profile & Playback"] })
+	.use(commonModel)
+	.use(authMiddleware)
+	.use(rateLimitMiddleware)
+	.guard({ auth: true, profileRequired: true })
+	.get(
+		"/:metadataId/up-next",
+		async ({ params, query, profile }) => ({
+			data: await episodeQueueService.getUpNext(params.metadataId, requireProfileId(profile), query.limit ?? 5),
+		}),
+		{
+			rateLimit: routeLimit("series-up-next", 30),
+			params: MetadataIdParams,
+			query: UpNextQuerySchema,
+			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: UpNextResponseSchema },
+			detail: {
+				operationId: "getSeriesUpNext",
+				summary: "Get a series' up-next episodes",
+				description:
+					"Next 3–5 episodes of a series in the profile's effective order, starting at the resumed or first unwatched episode; specials and Next Up rules apply.",
+			},
+		},
+	);

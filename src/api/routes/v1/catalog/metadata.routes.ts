@@ -18,8 +18,6 @@ import {
 	SeriesProgressResponseSchema,
 	SuccessResponseSchema,
 	UpdateMetadataSchema,
-	UpNextQuerySchema,
-	UpNextResponseSchema,
 } from "@reelvault/sdk/common";
 import { Elysia, t } from "elysia";
 import { authMiddleware } from "@/api/middleware/auth/auth.middleware";
@@ -201,22 +199,6 @@ export const metadataRoutes = new Elysia({
 			}),
 			response: { ...ROUTE_ERRORS.VALIDATED_ADMIN_NOT_FOUND, 200: SuccessResponseSchema },
 			detail: { description: "Upload, optimize and activate a custom poster, backdrop or logo." },
-		},
-	)
-	.get(
-		"/:metadataId/up-next",
-		async ({ params, query, profile }) => ({
-			data: await episodeQueueService.getUpNext(params.metadataId, requireProfileId(profile), query.limit ?? 5),
-		}),
-		{
-			rateLimit: routeLimit("metadata-up-next", 30),
-			params: MetadataIdParams,
-			query: UpNextQuerySchema,
-			response: { ...ROUTE_ERRORS.VALIDATED_NOT_FOUND, 200: UpNextResponseSchema },
-			detail: {
-				description:
-					"Next 3–5 episodes of a series in the profile's effective order, starting at the resumed or first unwatched episode; specials and Next Up rules apply.",
-			},
 		},
 	)
 	.get(

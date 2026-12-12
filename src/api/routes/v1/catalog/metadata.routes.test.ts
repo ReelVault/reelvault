@@ -2,6 +2,7 @@ import { afterAll, beforeEach, expect, spyOn, test } from "bun:test";
 import { Elysia } from "elysia";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets } from "@/api/middleware/http/rate-limit.middleware";
+import { meSeriesRoutes } from "@/api/routes/v1/users/me-series.routes";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilePreferencesRepository } from "@/repositories/users/profiles/profile-preferences.repository";
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
@@ -18,7 +19,7 @@ import {
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { metadataRoutes } from "./metadata.routes";
 
-const app = new Elysia().use(domainErrorsMiddleware).use(metadataRoutes);
+const app = new Elysia().use(domainErrorsMiddleware).use(metadataRoutes).use(meSeriesRoutes);
 const { client, sqlite } = useTestDatabase();
 
 afterAll(() => clearRateLimitBuckets());
@@ -50,7 +51,7 @@ beforeEach(async () => {
 });
 
 function upNextRequest(metadataId: string, query = ""): Request {
-	return new Request(`http://localhost/metadata/${metadataId}/up-next${query}`, {
+	return new Request(`http://localhost/me/series/${metadataId}/up-next${query}`, {
 		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
 	});
 }

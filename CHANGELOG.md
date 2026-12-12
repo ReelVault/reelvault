@@ -2,6 +2,7 @@
 
 ### Features
 
+- **Up-next is a series view of the caller** — `GET /me/series/:metadataId/up-next` replaces `GET /metadata/:id/up-next`; the response and the 3–5 `limit` window are unchanged.
 - **Next Up choices are series preferences** — `PATCH /me/series/:metadataId/preferences` takes `nextUp.rejected` and `nextUp.rewatch`, and the response carries both flags. `PUT`/`DELETE /me/next-up/rejections/:id` and `/rewatch/:id` are gone; `GET`/`PUT /me/next-up/rules` stay.
 - **A viewing is removed by its own id** — `DELETE /me/watched-history/:historyId` replaces `DELETE /metadata/:id/history/:historyId`, and `GET /me/watched-history/:metadataId/watched` is gone. Use `GET /me/watched-history?metadataId=` to check a title.
 - **Series and media-file preferences are resources** — `GET`/`PATCH /me/series/:metadataId/preferences` (specials policy, episode order, subtitle delay) and `GET`/`PATCH /me/media-files/:mediaFileId/preferences` (subtitle delay; `null` removes the file override) replace `/me/series-preferences/*` and `/me/media-files/:id/subtitle-delay`. Both return the stored state.
