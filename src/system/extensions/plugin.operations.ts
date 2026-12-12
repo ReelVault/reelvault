@@ -199,6 +199,11 @@ export class PluginOperationBus {
 		return handlers.before.length + handlers.around.length + handlers.after.length;
 	}
 
+	// The chain methods below are the only callers of these contributions and
+	// always pass deep-frozen clones (runBefore/runAfter/runAround), so the
+	// wrappers hand that frozen object straight to the handler: a second
+	// clone+freeze bought nothing, as the frozen object is already isolated
+	// from server state and a handler cannot mutate it.
 	private beforeContribution<TId extends PluginOperationId>(
 		id: TId,
 		pluginId: string,
@@ -208,8 +213,7 @@ export class PluginOperationBus {
 		return {
 			pluginId,
 			priority: priority ?? 100,
-			run: (input) =>
-				withTimeout(Promise.resolve(handler(deepFreeze(structuredClone(input)))), this.timeoutMs, `Plugin operation ${id} before`),
+			run: (input) => withTimeout(Promise.resolve(handler(input)), this.timeoutMs, `Plugin operation ${id} before`),
 		};
 	}
 
@@ -222,12 +226,7 @@ export class PluginOperationBus {
 		return {
 			pluginId,
 			priority: priority ?? 100,
-			run: (input, output) =>
-				withTimeout(
-					Promise.resolve(handler(deepFreeze(structuredClone(input)), deepFreeze(structuredClone(output)))),
-					this.timeoutMs,
-					`Plugin operation ${id} after`,
-				),
+			run: (input, output) => withTimeout(Promise.resolve(handler(input, output)), this.timeoutMs, `Plugin operation ${id} after`),
 		};
 	}
 
@@ -240,8 +239,7 @@ export class PluginOperationBus {
 		return {
 			pluginId,
 			priority: priority ?? 100,
-			run: (input, next) =>
-				withTimeout(Promise.resolve(handler(deepFreeze(structuredClone(input)), next)), this.timeoutMs, `Plugin operation ${id} around`),
+			run: (input, next) => withTimeout(Promise.resolve(handler(input, next)), this.timeoutMs, `Plugin operation ${id} around`),
 		};
 	}
 
@@ -286,16 +284,24 @@ export class PluginOperationBus {
 		handlers: OperationHandlers<TId>,
 		input: PluginOperationInput<TId>,
 	): Promise<PluginOperationInput<TId>> {
+		if (handlers.before.length === 0) return input;
+
 		let transformed = input;
 		let frozen = deepFreeze(structuredClone(input));
 
-		for (const contribution of handlers.before) {
+		for (const [index, contribution] of handlers.before.entries()) {
 			const current = frozen;
 			const result = await this.invokeGuarded(id, "before", contribution.pluginId, () => contribution.run(current));
 			if (result === undefined) continue;
 
 			transformed = result;
-			frozen = deepFreeze(structuredClone(result));
+			// Skip the clone when the handler returned its already-frozen input
+			// (still the frozen input for the next handler) and after the last
+			// handler (the clone would be discarded; the returned value has
+			// always been the handler's own object).
+			if (result !== current && index < handlers.before.length - 1) {
+				frozen = deepFreeze(structuredClone(result));
+			}
 		}
 
 		return transformed;
@@ -307,17 +313,24 @@ export class PluginOperationBus {
 		input: PluginOperationInput<TId>,
 		output: PluginOperationOutput<TId>,
 	): Promise<PluginOperationOutput<TId>> {
+		if (handlers.after.length === 0) return output;
+
 		const frozenInput = deepFreeze(structuredClone(input));
 		let transformed = output;
 		let frozenOutput = deepFreeze(structuredClone(output));
 
-		for (const contribution of handlers.after.toReversed()) {
+		for (const [index, contribution] of handlers.after.toReversed().entries()) {
 			const current = frozenOutput;
 			const result = await this.invokeGuarded(id, "after", contribution.pluginId, () => contribution.run(frozenInput, current));
 			if (result === undefined) continue;
 
 			transformed = result;
-			frozenOutput = deepFreeze(structuredClone(result));
+			// Same skips as runBefore: a returned frozen input is already the
+			// frozen output for the next handler, and after the last handler
+			// the clone would only be discarded.
+			if (result !== current && index < handlers.after.length - 1) {
+				frozenOutput = deepFreeze(structuredClone(result));
+			}
 		}
 
 		return transformed;
@@ -329,6 +342,10 @@ export class PluginOperationBus {
 		input: PluginOperationInput<TId>,
 		execute: (input: PluginOperationInput<TId>) => Promise<PluginOperationOutput<TId>>,
 	): Promise<PluginOperationOutput<TId>> {
+		// No around handler will read the input, so skip the clone entirely and
+		// run core on the caller's object exactly as the no-plugin path does.
+		if (handlers.around.length === 0) return await execute(input);
+
 		const frozen = deepFreeze(structuredClone(input));
 		const chain = handlers.around.toReversed();
 		const wrap = (remaining: Array<AroundContribution<TId>>): (() => Promise<PluginOperationOutput<TId>>) => {

@@ -82,6 +82,8 @@ export function hookCandidateInvalid(hook: PluginHookName, field: string): Domai
  * each mutable field itself, because only it knows the rules for that field.
  */
 export function assertHookChangesAllowed(hook: PluginHookName, original: object, changed: object, mutableFields: readonly string[]): void {
+	if (changed === original) return;
+
 	const fields = new Set([...Object.keys(original), ...Object.keys(changed)]);
 	for (const field of fields) {
 		if (mutableFields.includes(field)) continue;
@@ -154,14 +156,20 @@ export class PluginHookBus {
 		let transformed = candidate;
 		let frozenInput: Readonly<PluginHookCandidates[N]> = deepFreeze(structuredClone(candidate));
 
-		for (const { pluginId, handler } of hooks) {
+		for (const [index, { pluginId, handler }] of hooks.entries()) {
 			try {
 				const result = await withTimeout(Promise.resolve(handler({ candidate: frozenInput })), this.timeoutMs, `Plugin ${name} hook`);
 				if (result) {
 					transformed = result;
 					// Freeze a clone for the next hook: freezing the plugin's own
-					// object would mutate state it may reuse across calls.
-					frozenInput = deepFreeze(structuredClone(result));
+					// object would mutate state it may reuse across calls. Skip the
+					// clone when the hook returned its already-frozen input (that
+					// object is still the frozen input for the next hook) and after
+					// the last hook (nothing downstream reads the clone; the
+					// returned value has always been the hook's own object).
+					if (result !== frozenInput && index < hooks.length - 1) {
+						frozenInput = deepFreeze(structuredClone(result));
+					}
 				}
 			} catch (error) {
 				if (error instanceof PluginHookRejection) {

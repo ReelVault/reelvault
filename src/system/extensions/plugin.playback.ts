@@ -31,6 +31,8 @@ class PluginPlaybackBus {
 	}
 
 	async authorize(context: PluginPlaybackAuthorizationContext): Promise<void> {
+		if (this.authorizers.size === 0) return;
+
 		for (const [pluginId, authorization] of this.authorizers) {
 			const result = await this.run(pluginId, authorization, context);
 			if (result.allowed) continue;

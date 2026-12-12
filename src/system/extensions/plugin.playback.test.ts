@@ -39,6 +39,35 @@ describe("plugin playback authorization", () => {
 		expect(received).toEqual([context]);
 	});
 
+	test("an authorizer cannot change the context the next authorizer or the caller sees", async () => {
+		registered.push("org.example.first", "org.example.second");
+		const seenSessions: string[] = [];
+		pluginPlaybackBus.register("org.example.first", {
+			authorize: (input) => {
+				// Each authorizer gets its own mutable clone: mutating it is
+				// visible to itself, but reaches neither the next authorizer
+				// nor the caller's context.
+				input.sessionId = "mutated-session";
+				seenSessions.push(input.sessionId);
+
+				return Promise.resolve({ allowed: true });
+			},
+			terminate: async () => true,
+		});
+		pluginPlaybackBus.register("org.example.second", {
+			authorize: (input) => {
+				seenSessions.push(input.sessionId);
+
+				return Promise.resolve({ allowed: true });
+			},
+			terminate: async () => true,
+		});
+
+		await expect(pluginPlaybackBus.authorize(context)).resolves.toBeUndefined();
+		expect(seenSessions).toEqual(["mutated-session", "session-1"]);
+		expect(context.sessionId).toBe("session-1");
+	});
+
 	test("a plugin without the capability leaves playback allowed by default", async () => {
 		await expect(pluginPlaybackBus.authorize(context)).resolves.toBeUndefined();
 	});
