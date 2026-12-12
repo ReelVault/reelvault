@@ -101,6 +101,42 @@ function attachPosters<T extends { id: string }>(items: T[], posters: Map<string
 	});
 }
 
+/**
+ * Keeps the `limit` candidates with the lowest (tier, index) in one pass.
+ * `best` stays sorted by that pair; a candidate whose insertion point is the
+ * end of a full list ranks behind the worst kept entry, so it is skipped.
+ */
+function rankTitleCandidates(
+	candidates: TitleCandidate[],
+	needle: string,
+	limit: number,
+): Array<{ id: string; title: string; type: "movie" | "tv_show" }> {
+	const best: Array<{ row: TitleCandidate; tier: number; index: number }> = [];
+	for (let index = 0; index < candidates.length; index++) {
+		const row = candidates[index];
+		if (!row) continue;
+
+		const tier = Math.min(
+			titleSearchRelevancePrepared(needle, row.title),
+			row.originalTitle ? titleSearchRelevancePrepared(needle, row.originalTitle) : 5,
+		);
+		let insertAt = best.length;
+		while (insertAt > 0) {
+			const previous = best[insertAt - 1];
+			if (!previous || previous.tier <= tier) break;
+
+			insertAt--;
+		}
+
+		if (best.length >= limit && insertAt === best.length) continue;
+
+		best.splice(insertAt, 0, { row, tier, index });
+		if (best.length > limit) best.pop();
+	}
+
+	return best.map(({ row: { id, title, type } }) => ({ id, title, type }));
+}
+
 export async function searchGlobal({ term, limit }: { term: string; limit: number }): Promise<GlobalSearchResponse> {
 	const searchTerm = term.trim();
 	if (!searchTerm) return { titles: [], people: [], collections: [], genres: [] };
@@ -127,18 +163,7 @@ export async function searchGlobal({ term, limit }: { term: string; limit: numbe
 	}
 	const prefixCandidates = await findTitlePrefixCandidates(client, searchTerm, limit);
 	const candidates = [...new Map([...rawTitles, ...prefixCandidates].map((row) => [row.id, row])).values()];
-	const rankedTitles = candidates
-		.map((row, index) => ({
-			row,
-			index,
-			tier: Math.min(
-				titleSearchRelevancePrepared(needle, row.title),
-				row.originalTitle ? titleSearchRelevancePrepared(needle, row.originalTitle) : 5,
-			),
-		}))
-		.toSorted((left, right) => left.tier - right.tier || left.index - right.index)
-		.map(({ row: { id, title, type } }) => ({ id, title, type }))
-		.slice(0, limit);
+	const rankedTitles = rankTitleCandidates(candidates, needle, limit);
 	// Typo tolerance: when the prefix index leaves results sparse, a bounded
 	// fuzzy pass over close candidates fills the gap (ranked by edit distance,
 	// appended after the exact matches).
