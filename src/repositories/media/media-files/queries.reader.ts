@@ -338,6 +338,46 @@ export async function findByFilePath<F extends string>({
 	return await findOneHydrated(eq(schema.mediaFiles.filePath, filePath), fields, tx);
 }
 
+export interface MediaFileAdoptionSource {
+	readonly id: string;
+	readonly filePath: string;
+	readonly size: number | null;
+	readonly sourceMtimeMs: number | null;
+}
+
+/**
+ * The flat source fields download adoption reads, for many paths in chunked
+ * narrow statements instead of one hydrated read per path. The library join
+ * keeps the hydrating read's contract (a file whose library is gone reads as
+ * absent), and the first row per path wins — a multi-episode file owns one
+ * row per episode at the same path, and the single-row read returned the
+ * first of them.
+ */
+export async function findByFilePaths(filePaths: readonly string[]): Promise<Map<string, MediaFileAdoptionSource>> {
+	if (filePaths.length === 0) return new Map();
+
+	const rows = await mapChunked(filePaths, (chunkPaths) =>
+		databaseFactory
+			.getClient()
+			.select({
+				id: schema.mediaFiles.id,
+				filePath: schema.mediaFiles.filePath,
+				size: schema.mediaFiles.size,
+				sourceMtimeMs: schema.mediaFiles.sourceMtimeMs,
+			})
+			.from(schema.mediaFiles)
+			.innerJoin(schema.libraries, eq(schema.mediaFiles.libraryId, schema.libraries.id))
+			.where(inArray(schema.mediaFiles.filePath, chunkPaths)),
+	);
+
+	const byPath = new Map<string, MediaFileAdoptionSource>();
+	for (const row of rows) {
+		if (!byPath.has(row.filePath)) byPath.set(row.filePath, row);
+	}
+
+	return byPath;
+}
+
 /** Shared single-row read: flat row + relation bundle + field selection. */
 async function findOneHydrated<F extends string>(
 	where: SQL,

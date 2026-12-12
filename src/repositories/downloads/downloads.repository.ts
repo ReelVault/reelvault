@@ -11,6 +11,7 @@ import { defineRepository, defineTableAccess } from "@/integrations/drizzle-orm/
 import { isUniqueConflict } from "@/integrations/drizzle-orm/query/upsert-by-identity.writer";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { parseDateBound } from "@/utils/time/time.utils";
+import { findExistingQualityPairsByProfileAndMedia } from "./downloads-adoption.reader";
 
 export type DownloadRow = typeof schema.downloads.$inferSelect;
 type DownloadInsert = Pick<
@@ -524,6 +525,8 @@ const overrides = {
 
 		return new Set(rows.map((row) => row.mediaFileId));
 	},
+
+	findExistingQualityPairsByProfileAndMedia,
 
 	async hasActiveByProfileAndMedia(profileId: string, mediaFileId: string): Promise<boolean> {
 		return await hasActiveByProfileAndMedia(profileId, mediaFileId);

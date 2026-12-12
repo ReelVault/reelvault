@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
-import { parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
+import { systemResourcesService } from "@/config/system-resources.service";
+import type { DownloadQuality } from "@/integrations/drizzle-orm/constants/downloads.constants";
 import { isDownloadQuality } from "@/modules/downloads/download-quality.utils";
 import {
 	computeDownloadPathKey,
@@ -9,7 +10,9 @@ import {
 	readDownloadManifest,
 } from "@/modules/downloads/download-storage.utils";
 import { downloadsRepository } from "@/repositories/downloads/downloads.repository";
-import { mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { type MediaFileAdoptionSource, mediaRepository } from "@/repositories/media/media-files/media-files.repository";
+import { unique } from "@/utils/array/array.utils";
+import { mapConcurrent } from "@/utils/async/promise.utils";
 import { getFileStats } from "@/utils/filesystem/file.utils";
 import { normalizePath } from "@/utils/filesystem/path.utils";
 
@@ -78,51 +81,131 @@ function adoptionItem(
 	};
 }
 
-async function adoptOne(directory: string, options: AdoptDownloadsOptions, dryRun: boolean): Promise<DownloadAdoptionItem> {
-	const manifest = await readDownloadManifest(directory);
-	if (!manifest) return adoptionItem("skipped", DOWNLOAD_ADOPTION_CODES.invalidManifest, directory);
-	if (!isDownloadQuality(manifest.quality)) {
-		return adoptionItem("skipped", DOWNLOAD_ADOPTION_CODES.unknownQuality, directory, manifest);
+interface PendingAdoption {
+	readonly directory: string;
+	readonly manifest: DownloadManifest;
+	readonly quality: DownloadQuality;
+	readonly media: MediaFileAdoptionSource;
+	artifactSize: number;
+}
+
+type PlannedAdoption =
+	| { readonly kind: "final"; readonly item: DownloadAdoptionItem }
+	| { readonly kind: "pending"; readonly pending: PendingAdoption };
+
+function pendingAdoptions(planned: readonly PlannedAdoption[]): PendingAdoption[] {
+	return planned.flatMap((entry) => (entry.kind === "pending" ? [entry.pending] : []));
+}
+
+/** Reads every manifest at bounded file concurrency; results keep directory order. */
+async function readManifests(directories: readonly string[]): Promise<Array<DownloadManifest | undefined>> {
+	return await mapConcurrent(directories, systemResourcesService.getIoConcurrency(), (directory) => readDownloadManifest(directory));
+}
+
+/** Classifies each manifest against its batched media row, before any artifact or profile work. */
+function planAdoptions(
+	directories: readonly string[],
+	manifests: Array<DownloadManifest | undefined>,
+	mediaByPath: ReadonlyMap<string, MediaFileAdoptionSource>,
+): PlannedAdoption[] {
+	const planned: PlannedAdoption[] = [];
+	for (const [index, directory] of directories.entries()) {
+		const manifest = manifests[index];
+		if (!manifest) {
+			planned.push({ kind: "final", item: adoptionItem("skipped", DOWNLOAD_ADOPTION_CODES.invalidManifest, directory) });
+			continue;
+		}
+		if (!isDownloadQuality(manifest.quality)) {
+			planned.push({ kind: "final", item: adoptionItem("skipped", DOWNLOAD_ADOPTION_CODES.unknownQuality, directory, manifest) });
+			continue;
+		}
+		const quality: DownloadQuality = manifest.quality;
+		const media = mediaByPath.get(normalizePath(resolve(manifest.filePath)));
+		if (!media) {
+			planned.push({ kind: "final", item: adoptionItem("skipped", DOWNLOAD_ADOPTION_CODES.sourceMissing, directory, manifest) });
+			continue;
+		}
+		if (computeDownloadPathKey(media.filePath, manifest.quality) !== manifest.pathKey || !downloadManifestMatchesSource(manifest, media)) {
+			planned.push({ kind: "final", item: adoptionItem("skipped", DOWNLOAD_ADOPTION_CODES.sourceChanged, directory, manifest) });
+			continue;
+		}
+		planned.push({ kind: "pending", pending: { directory, manifest, quality, media, artifactSize: 0 } });
 	}
 
-	const media = await mediaRepository.findByFilePath({
-		filePath: normalizePath(resolve(manifest.filePath)),
-		fields: parseFields({ fields: "id,filePath,size,sourceMtimeMs" }),
+	return planned;
+}
+
+/** Stamps each pending artifact's size at bounded concurrency; a missing or empty MP4 settles its item here. */
+async function statArtifacts(planned: PlannedAdoption[]): Promise<void> {
+	await mapConcurrent(pendingAdoptions(planned), systemResourcesService.getIoConcurrency(), async (candidate) => {
+		const artifact = await getFileStats(resolve(candidate.directory, candidate.manifest.fileName));
+		candidate.artifactSize = artifact?.isFile() ? artifact.size : 0;
 	});
-	if (!media) return adoptionItem("skipped", DOWNLOAD_ADOPTION_CODES.sourceMissing, directory, manifest);
-	if (computeDownloadPathKey(media.filePath, manifest.quality) !== manifest.pathKey || !downloadManifestMatchesSource(manifest, media)) {
-		return adoptionItem("skipped", DOWNLOAD_ADOPTION_CODES.sourceChanged, directory, manifest);
+	for (let index = 0; index < planned.length; index++) {
+		const entry = planned[index];
+		if (entry?.kind === "pending" && entry.pending.artifactSize === 0) {
+			planned[index] = {
+				kind: "final",
+				item: adoptionItem("skipped", DOWNLOAD_ADOPTION_CODES.mp4Missing, entry.pending.directory, entry.pending.manifest),
+			};
+		}
+	}
+}
+
+/** The qualities the profile already owns per candidate media file, loaded once for the whole batch. */
+async function loadOwnedQualities(profileId: string, planned: readonly PlannedAdoption[]): Promise<Map<string, Set<DownloadQuality>>> {
+	const pending = pendingAdoptions(planned);
+	const pairs = await downloadsRepository.findExistingQualityPairsByProfileAndMedia(
+		profileId,
+		unique(pending.map((candidate) => candidate.media.id)),
+	);
+	const owned = new Map<string, Set<DownloadQuality>>();
+	for (const pair of pairs) {
+		const qualities = owned.get(pair.mediaFileId) ?? new Set<DownloadQuality>();
+		qualities.add(pair.quality);
+		owned.set(pair.mediaFileId, qualities);
 	}
 
-	const artifact = await getFileStats(resolve(directory, manifest.fileName));
-	if (!artifact?.isFile() || artifact.size === 0) {
-		return adoptionItem("skipped", DOWNLOAD_ADOPTION_CODES.mp4Missing, directory, manifest);
-	}
+	return owned;
+}
 
-	const profileId = options.profileId?.trim();
-	if (!profileId) return adoptionItem("needs-profile", DOWNLOAD_ADOPTION_CODES.needsProfile, directory, manifest);
-
-	const owned = await downloadsRepository.findByProfile(profileId);
-	if (owned.some((row) => row.mediaFileId === media.id && row.quality === manifest.quality)) {
-		return adoptionItem("conflict", DOWNLOAD_ADOPTION_CODES.conflict, directory, manifest, { mediaFileId: media.id });
+/** Settles one pending item in directory order; an applied adoption joins the owned set its successors check. */
+async function adoptPending(
+	candidate: PendingAdoption,
+	owned: Map<string, Set<DownloadQuality>>,
+	profileId: string,
+	dryRun: boolean,
+): Promise<DownloadAdoptionItem> {
+	const { manifest, media, quality } = candidate;
+	if (!profileId) return adoptionItem("needs-profile", DOWNLOAD_ADOPTION_CODES.needsProfile, candidate.directory, manifest);
+	if (owned.get(media.id)?.has(quality)) {
+		return adoptionItem("conflict", DOWNLOAD_ADOPTION_CODES.conflict, candidate.directory, manifest, { mediaFileId: media.id });
 	}
-	if (dryRun) return adoptionItem("adopted", DOWNLOAD_ADOPTION_CODES.adopted, directory, manifest, { mediaFileId: media.id });
+	if (dryRun) return adoptionItem("adopted", DOWNLOAD_ADOPTION_CODES.adopted, candidate.directory, manifest, { mediaFileId: media.id });
 
 	try {
-		const row = await downloadsRepository.insert({ profileId, mediaFileId: media.id, quality: manifest.quality });
-		await downloadsRepository.update(row.id, {
+		const row = await downloadsRepository.insert({
+			profileId,
+			mediaFileId: media.id,
+			quality,
 			status: "completed",
 			progressPercent: 100,
-			sizeBytes: artifact.size,
+			sizeBytes: candidate.artifactSize,
 			fileName: manifest.fileName,
 		});
+		const ownedQualities = owned.get(media.id);
+		if (ownedQualities) {
+			ownedQualities.add(quality);
+		} else {
+			owned.set(media.id, new Set([quality]));
+		}
 
-		return adoptionItem("adopted", DOWNLOAD_ADOPTION_CODES.adopted, directory, manifest, {
+		return adoptionItem("adopted", DOWNLOAD_ADOPTION_CODES.adopted, candidate.directory, manifest, {
 			mediaFileId: media.id,
 			downloadId: row.id,
 		});
 	} catch {
-		return adoptionItem("failed", DOWNLOAD_ADOPTION_CODES.failed, directory, manifest, { mediaFileId: media.id });
+		return adoptionItem("failed", DOWNLOAD_ADOPTION_CODES.failed, candidate.directory, manifest, { mediaFileId: media.id });
 	}
 }
 
@@ -130,17 +213,39 @@ async function adoptOne(directory: string, options: AdoptDownloadsOptions, dryRu
  * Rebuilds completed download rows from manifests left on disk by an earlier
  * database. Only an explicit profile id may own the new rows; a dry run reports
  * what would happen without writing a file or a row.
+ *
+ * The file reads (manifests, then artifact stats) run at bounded concurrency
+ * in directory order; the media and owned lookups are one batched read each
+ * per chunk, and the writes stay sequential in directory order, so a second
+ * artifact for a pair adopted earlier in the batch still reports a conflict.
  */
 export async function adoptDownloads(options: AdoptDownloadsOptions = {}): Promise<DownloadAdoptionResult> {
 	const dryRun = options.dryRun ?? true;
+	const directories = await listDownloadManifestDirectories();
+	const manifests = await readManifests(directories);
+	const sourcePaths = unique(
+		manifests.flatMap((manifest) => (manifest && isDownloadQuality(manifest.quality) ? [normalizePath(resolve(manifest.filePath))] : [])),
+	);
+	const mediaByPath = await mediaRepository.findByFilePaths(sourcePaths);
+	const planned = planAdoptions(directories, manifests, mediaByPath);
+	await statArtifacts(planned);
+	const profileId = options.profileId?.trim() ?? "";
+	let owned = new Map<string, Set<DownloadQuality>>();
+	if (profileId) {
+		owned = await loadOwnedQualities(profileId, planned);
+	}
+
 	const items: DownloadAdoptionItem[] = [];
-	for (const directory of await listDownloadManifestDirectories()) {
-		items.push(await adoptOne(directory, options, dryRun));
+	for (const entry of planned) {
+		if (entry.kind === "final") {
+			items.push(entry.item);
+		} else {
+			items.push(await adoptPending(entry.pending, owned, profileId, dryRun));
+		}
 	}
 
 	const totals: Record<DownloadAdoptionStatus, number> = { adopted: 0, skipped: 0, conflict: 0, failed: 0, "needs-profile": 0 };
 	for (const item of items) totals[item.status]++;
 
-	const profileId = options.profileId?.trim() ?? "";
 	return { dryRun, profileId: profileId === "" ? null : profileId, totals, items };
 }

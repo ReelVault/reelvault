@@ -21,6 +21,7 @@ import { findPlaybackContext } from "./playback-context.reader";
 import { findEpisodeFileRowsForPlugins, findFileRowsPageForPlugins } from "./plugin-media.reader";
 import {
 	findByFilePath,
+	findByFilePaths,
 	findByIdForRead,
 	findByLibraryAndPaths,
 	findByPrimaryId,
@@ -41,6 +42,7 @@ import {
 	findSizesByIds,
 	findStatsByLibraryIdPage,
 	hasMediaFileInDirectory,
+	type MediaFileAdoptionSource,
 	ping,
 	scanAllIdentities,
 	scanAllStoragePaths,
@@ -62,7 +64,7 @@ import {
 } from "./writes.writer";
 
 export type { PlaybackContext } from "./playback-context.reader";
-export type { MediaFileAuditRow };
+export type { MediaFileAdoptionSource, MediaFileAuditRow };
 
 /**
  * Facade over the media file store. The behavior lives in `media-files/`, grouped
@@ -120,6 +122,7 @@ const overrides = {
 	// hydrating read behind the same name (see AGENTS.md on repository twins).
 	findById: findByPrimaryId,
 	findByFilePath,
+	findByFilePaths,
 	findStatsByLibraryIdPage,
 	findByLibraryAndPaths,
 	deleteByLibraryAndPaths,
