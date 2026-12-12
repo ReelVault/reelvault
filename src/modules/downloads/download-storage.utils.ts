@@ -5,6 +5,8 @@ import { serverConfig } from "@/config/server/server.config";
 import { listDirectoryEntries } from "@/utils/filesystem/directory.utils";
 import { writeFileIfChanged } from "@/utils/filesystem/file.utils";
 import { normalizePath } from "@/utils/filesystem/path.utils";
+import { safeParseJson } from "@/utils/text/json.utils";
+import { isNullableNumber, isRecord } from "@/utils/types/type.utils";
 
 export const DOWNLOAD_BY_PATH_DIRECTORY = "by-path";
 export const DOWNLOAD_MANIFEST_FILE = "manifest.json";
@@ -74,22 +76,9 @@ export function serializeDownloadManifest(manifest: DownloadManifest): string {
 	return `${JSON.stringify(manifest, null, 2)}\n`;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isNullableNumber(value: unknown): value is number | null {
-	return value === null || (typeof value === "number" && Number.isFinite(value));
-}
-
 /** Reads untrusted manifest bytes; anything malformed is treated as absent. */
 export function parseDownloadManifest(raw: string): DownloadManifest | undefined {
-	let decoded: unknown;
-	try {
-		decoded = JSON.parse(raw);
-	} catch {
-		return undefined;
-	}
+	const decoded = safeParseJson(raw);
 	if (!isRecord(decoded) || decoded.version !== MANIFEST_VERSION) return undefined;
 	if (typeof decoded.pathKey !== "string" || !decoded.pathKey) return undefined;
 	if (typeof decoded.filePath !== "string" || !decoded.filePath) return undefined;
