@@ -32,6 +32,21 @@ function expectOk(result: PlaylistFileReadResult): Extract<PlaylistFileReadResul
 	return result;
 }
 
+/** A cache whose file reads are counted, so a test can pin how often the playlist file itself is read. */
+function countingCache(raw: string) {
+	let reads = 0;
+	const cache = new PlaylistFileCache({
+		getStats: async () => ({ mtimeMs: 42, size: raw.length }),
+		readFile: () => {
+			reads += 1;
+
+			return { text: async () => raw };
+		},
+	});
+
+	return { cache, reads: () => reads };
+}
+
 describe("playlist file cache", () => {
 	afterAll(async () => {
 		await $`rm -rf ${dir}`.quiet();
@@ -121,7 +136,43 @@ describe("playlist file cache", () => {
 	});
 });
 
-describe("playlist file cache eviction and invalidation", () => {
+describe("playlist file cache read counts, eviction and invalidation", () => {
+	test("reads the playlist file once for five reads at one generation", async () => {
+		const { cache, reads } = countingCache(playlistBody);
+
+		const first = expectOk(await cache.read("s1", playlistPath, 4, 7));
+		let last = first;
+		for (let i = 0; i < 4; i++) last = expectOk(await cache.read("s1", playlistPath, 4, 7));
+
+		expect(reads()).toBe(1);
+		expect(last.playlist).toBe(first.playlist);
+		expect(last.analysis.segments).toHaveLength(2);
+	});
+
+	test("re-reads the playlist file once when the generation bumps between reads", async () => {
+		const { cache, reads } = countingCache(playlistBody);
+
+		await cache.read("s1", playlistPath, 4, 1);
+		await cache.read("s1", playlistPath, 4, 1);
+		const afterBump = expectOk(await cache.read("s1", playlistPath, 4, 2));
+		await cache.read("s1", playlistPath, 4, 2);
+
+		expect(reads()).toBe(2);
+		expect(afterBump.analysis.segments).toHaveLength(2);
+		expect(await afterBump.playlist.text()).toContain("seg_0.m4s?g=2");
+	});
+
+	test("re-reads the playlist file on every read when generation alternates with undefined", async () => {
+		const { cache, reads } = countingCache(playlistBody);
+		const sequence: Array<number | undefined> = [3, undefined, 3, undefined, 3];
+
+		let last: Extract<PlaylistFileReadResult, { ok: true }> | undefined;
+		for (const generation of sequence) last = expectOk(await cache.read("s1", playlistPath, 4, generation));
+
+		expect(reads()).toBe(5);
+		expect(last?.analysis.segments).toHaveLength(2);
+	});
+
 	test("evicts the least recently used session once maxEntries is reached", async () => {
 		await writePlaylist(playlistBody);
 		const cache = new PlaylistFileCache({ maxEntries: 2 });

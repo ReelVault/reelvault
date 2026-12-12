@@ -512,7 +512,12 @@ class StreamingManager {
 
 	/** Parsed buffer analysis for a session — the seek and diagnostics view over the playlist. */
 	private async readBufferAnalysis(sessionId: string): Promise<HlsBufferAnalysis> {
-		const result = await playlistFileCache.read(sessionId, this.getFilePath(sessionId, PLAYLIST_FILE_NAME), this.config.hlsSegmentDuration);
+		const result = await playlistFileCache.read(
+			sessionId,
+			this.getFilePath(sessionId, PLAYLIST_FILE_NAME),
+			this.config.hlsSegmentDuration,
+			this.store.get(sessionId)?.generation,
+		);
 
 		return result.analysis;
 	}

@@ -223,6 +223,38 @@ describe("playlist waiter", () => {
 	});
 });
 
+describe("playlist waiter cushion cache reuse", () => {
+	afterAll(cleanUp);
+
+	test("reuses the generation-keyed cache entry primed for the session during the cushion wait", async () => {
+		const { waiter, dir, store } = createWaiter("cushion-generation", { session: { exitCode: null } });
+		await mkdir(dir, { recursive: true });
+		const playlistPath = join(dir, "playlist.m3u8");
+		await writeFile(playlistPath, "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:4.0,\nseg_0.m4s\n#EXTINF:4.0,\nseg_1.m4s\n");
+		const generation = store.get("s1")?.generation;
+		if (generation === undefined) throw new Error("test setup did not register a session");
+		const cushion = stubMethod(systemResourcesService, "scaledTimeoutMs", () => CUSHION_MS);
+		playlistFileCache.invalidate("s1");
+
+		try {
+			// The playlist service primes the shared cache at the session generation
+			// before the waiter polls it for the cushion.
+			const primed = await playlistFileCache.read("s1", playlistPath, 4, generation);
+			if (!primed.ok) throw new Error("expected the priming playlist read to succeed");
+			await waiter.waitForPlaylist("s1", 60_000, () => Promise.resolve(false));
+			const after = await playlistFileCache.read("s1", playlistPath, 4, generation);
+			if (!after.ok) throw new Error("expected the playlist read after the cushion wait to succeed");
+
+			// A cushion read at the same generation is a cache hit, so the primed
+			// views survive the wait untouched instead of being re-read and re-parsed.
+			expect(after.playlist).toBe(primed.playlist);
+		} finally {
+			cushion.restore();
+			playlistFileCache.invalidate("s1");
+		}
+	});
+});
+
 describe("playlist waiter when ffmpeg dies while it spawns", () => {
 	afterAll(cleanUp);
 

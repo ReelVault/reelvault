@@ -198,7 +198,12 @@ export class PlaylistWaiter {
 				// The shared cache dedupes the stat+read+parse per (mtime, size), so an
 				// unchanged playlist between ticks costs one stat instead of a full
 				// read and parse — and the following playlist request reuses the views.
-				const result = await playlistFileCache.read(sessionId, playlistPath, this.hlsSegmentDuration);
+				const result = await playlistFileCache.read(
+					sessionId,
+					playlistPath,
+					this.hlsSegmentDuration,
+					this.store.get(sessionId)?.generation,
+				);
 				if (
 					result.ok &&
 					(result.analysis.complete ||
