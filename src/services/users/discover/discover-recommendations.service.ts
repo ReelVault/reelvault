@@ -42,15 +42,17 @@ import {
 } from "@/services/users/recommendations/recommendation-vector.builder";
 import { groupBy } from "@/utils/array/array.utils";
 import { throwIfAborted } from "@/utils/async/cancellation.utils";
+import { createLoopYielder } from "@/utils/async/event-loop.utils";
 import { MIB } from "@/utils/bytes/bytes.utils";
 import { MemoryCache } from "@/utils/cache/memory.cache";
 import { createLogger } from "@/utils/logging/logger.utils";
 import { clamp, roundTo } from "@/utils/math/math.utils";
-import type {
-	RecommendationFeatureKind,
-	RecommendationFeatureRef,
-	RecommendationFeatureRow,
-	RecommendationFeatureStats,
+import {
+	RecommendationFeatureInterner,
+	type RecommendationFeatureKind,
+	type RecommendationFeatureRef,
+	type RecommendationFeatureRow,
+	type RecommendationFeatureStats,
 } from "@/utils/recommendation/recommendation-feature.utils";
 import type { RecommendationStages } from "./discover-recommendations.types";
 
@@ -64,8 +66,11 @@ const GENRE_CANDIDATE_DF_MAX_SHARE = 0.7;
 /** A single-type slate spends its whole budget on that type. */
 const SINGLE_TYPE_SHARE: Record<MetadataType, number> = { movie: 1, tv_show: 1 };
 
-/** Candidate scores per macrotask in the background build; the request path stays synchronous. */
+/** Candidate scores per slice check in the background build; the request path stays synchronous. */
 export const RECOMMENDATION_SCORE_YIELD_EVERY = 25;
+
+/** Work between hand-backs while scoring (the retention prune's slice); the 25-candidate slices above are the check cadence. */
+const RECOMMENDATION_SCORE_SLICE_MS = 2;
 
 type StageTimings = Record<string, number>;
 
@@ -148,6 +153,9 @@ function readVectorCache(cache: MemoryCache<CachedItemVector>, ids: readonly str
 /** Loads vectors for `ids` under one census generation, clearing a mostly-stale cache. */
 export function createVectorLoader(dependencies: VectorLoaderDependencies) {
 	let seenGeneration = -1;
+	// One interner per census generation: every vector compared during a build
+	// was loaded under it, and cached vectors retire with their generation.
+	let interner = new RecommendationFeatureInterner();
 
 	return function loadVectors(
 		ids: readonly string[],
@@ -156,6 +164,7 @@ export function createVectorLoader(dependencies: VectorLoaderDependencies) {
 	): Map<string, RecommendationItemVector> {
 		if (seenGeneration !== generation) {
 			seenGeneration = generation;
+			interner = new RecommendationFeatureInterner();
 			retireStaleVectors(dependencies.cache, generation);
 		}
 
@@ -174,7 +183,7 @@ export function createVectorLoader(dependencies: VectorLoaderDependencies) {
 			const rows = rowsByMetadata.get(id) ?? [];
 			if (rows.length === 0) continue;
 
-			const vector = buildRecommendationItemVector(id, rows, stats);
+			const vector = buildRecommendationItemVector(id, rows, stats, interner);
 			dependencies.cache.set(id, { vector, generation });
 			vectors.set(id, vector);
 		}
@@ -560,9 +569,10 @@ export function buildRecommendations(profileId: string, requestedLimit: number):
 }
 
 /**
- * Background variant: one macrotask every 25 candidates so the in-process worker
- * cannot block unrelated HTTP requests on a large scoring pass. The pure scorer
- * and the slates are identical to the synchronous path.
+ * Background variant: scores in 25-candidate slices and hands the loop back once
+ * a slice of work is spent, so the in-process worker cannot block unrelated HTTP
+ * requests on a large scoring pass. The pure scorer and the slates are identical
+ * to the synchronous path.
  */
 export async function buildRecommendationsAsync(
 	profileId: string,
@@ -581,6 +591,7 @@ export async function buildRecommendationsAsync(
 	if (smallCatalog) quality = new Map<string, { value: number; votes: number }>();
 	else quality = stage(timings, "quality", () => findRecommendationQuality(stages.candidates.map((candidate) => candidate.id)));
 	const scoringStartedAt = performance.now();
+	const yieldLoop = createLoopYielder(RECOMMENDATION_SCORE_SLICE_MS, { primitive: "turn" });
 
 	for (let index = 0; index < stages.candidates.length; index += RECOMMENDATION_SCORE_YIELD_EVERY) {
 		throwIfAborted(options.signal);
@@ -592,7 +603,7 @@ export async function buildRecommendationsAsync(
 				quality,
 			}),
 		);
-		if (index + RECOMMENDATION_SCORE_YIELD_EVERY < stages.candidates.length) await Bun.sleep(0);
+		if (index + RECOMMENDATION_SCORE_YIELD_EVERY < stages.candidates.length) await yieldLoop();
 	}
 	timings.scoring = roundTo(performance.now() - scoringStartedAt, 2);
 

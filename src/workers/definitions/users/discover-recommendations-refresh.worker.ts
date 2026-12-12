@@ -79,8 +79,9 @@ export async function refreshDiscoverSnapshots(signal?: AbortSignal): Promise<Di
 				profilesFailed++;
 				logger.warn("Discover snapshot refresh failed", { profileId, err: error });
 			} finally {
-				// The worker pool is in-process: hand the event loop back between profiles.
-				await Bun.sleep(0);
+				// The worker pool is in-process: hand the loop back between profiles (a profile
+				// build runs for seconds, so the 1 ms timer wait that reaches poll is negligible).
+				await Bun.sleep(1);
 			}
 		},
 		signal,

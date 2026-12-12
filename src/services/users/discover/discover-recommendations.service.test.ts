@@ -1304,7 +1304,8 @@ describe("item vector cache budget", () => {
 	});
 
 	test("sizes the byte budget from installed RAM", () => {
-		expect(budgetsFromMemory(itemVectorCacheBudgets, [2, 8, 32])).toEqual([
+		expect(budgetsFromMemory(itemVectorCacheBudgets, [1, 2, 8, 32])).toEqual([
+			{ maxWeight: 8 * MIB, maxSize: 5000 },
 			{ maxWeight: 16 * MIB, maxSize: 5000 },
 			{ maxWeight: 64 * MIB, maxSize: 5000 },
 			{ maxWeight: 128 * MIB, maxSize: 5000 },
