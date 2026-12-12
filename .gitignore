@@ -117,3 +117,10 @@ sdk/*.tgz
 /benchmark-results
 
 node_modules
+
+# ==================== #
+# GENERATED DEV DATA
+# ==================== #
+
+# Media fixtures built by `bun run dev-data:media`; rebuilt from the script, never committed
+/dev-data/

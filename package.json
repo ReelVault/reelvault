@@ -27,6 +27,7 @@
 		"db:check": "bun scripts/admin/database.script.ts check",
 		"db:vacuum": "bun scripts/admin/database.script.ts vacuum",
 		"db:backup": "bun scripts/admin/database.script.ts backup",
+		"dev-data:media": "bun scripts/dev-data/media-fixtures.script.ts",
 		"doctor": "bun scripts/admin/doctor.script.ts",
 		"admin:reset-password": "bun scripts/admin/reset-password.script.ts",
 		"admin:two-factor-enforcement": "bun scripts/admin/two-factor-enforcement.script.ts",
