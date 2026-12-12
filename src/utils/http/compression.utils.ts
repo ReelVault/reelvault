@@ -81,19 +81,31 @@ function currentBrotliParams(): { quality: number; lgwin: number } {
 }
 
 type CompressionEncoding = "br" | "gzip" | "deflate" | "zstd";
-type NegotiatedEncoding = CompressionEncoding | "none";
 type SizeClass = "fast" | "large";
+
+/**
+ * The encoding negotiated for each size class from one Accept-Encoding header:
+ * small bodies prefer gzip's sync path, large ones zstd. Both are computed in
+ * a single parse so callers that must decide before the body size is known
+ * (the compression middleware's no-encoding bail) negotiate only once.
+ */
+interface NegotiatedEncodings {
+	readonly fast: CompressionEncoding | null;
+	readonly large: CompressionEncoding | null;
+}
+
+const NO_ENCODINGS: NegotiatedEncodings = Object.freeze({ fast: null, large: null });
 
 /** Browsers repeat the same few Accept-Encoding values on every request, so a small LRU answers nearly all calls. */
 const NEGOTIATION_MEMO_MAX_ENTRIES = 64;
 /** Longer headers are parsed on every call instead of being kept as cache keys. */
 const NEGOTIATION_MEMO_MAX_KEY_LENGTH = 256;
 
-let negotiationMemo: MemoryCache<NegotiatedEncoding> | undefined;
+let negotiationMemo: MemoryCache<NegotiatedEncodings> | undefined;
 
 /** Built on first use: a module-level instance could run before MemoryCache is evaluated when imports cycle. */
-function getNegotiationMemo(): MemoryCache<NegotiatedEncoding> {
-	negotiationMemo ??= new MemoryCache<NegotiatedEncoding>({ maxSize: NEGOTIATION_MEMO_MAX_ENTRIES, ttlMs: -1 });
+function getNegotiationMemo(): MemoryCache<NegotiatedEncodings> {
+	negotiationMemo ??= new MemoryCache<NegotiatedEncodings>({ maxSize: NEGOTIATION_MEMO_MAX_ENTRIES, ttlMs: -1 });
 
 	return negotiationMemo;
 }
@@ -116,9 +128,20 @@ function sizeClassOf(contentLength: number | undefined): SizeClass {
 	return contentLength !== undefined && contentLength <= FAST_GZIP_MAX_BYTES ? "fast" : "large";
 }
 
-/** The size class is part of the key: the same header negotiates differently for a small and a large body. */
-function memoKey(acceptEncoding: string, sizeClass: SizeClass): string {
-	return `${sizeClass}:${acceptEncoding}`;
+/** Both size classes at once: the memoized value answers either body size without a second parse. */
+export function negotiateEncodings(acceptEncoding: string): NegotiatedEncodings {
+	if (!acceptEncoding) return NO_ENCODINGS;
+
+	if (acceptEncoding.length > NEGOTIATION_MEMO_MAX_KEY_LENGTH) return parseEncodings(acceptEncoding);
+
+	const memo = getNegotiationMemo();
+	const memoized = memo.get(acceptEncoding);
+	if (memoized !== null) return memoized;
+
+	const parsed = parseEncodings(acceptEncoding);
+	memo.set(acceptEncoding, parsed);
+
+	return parsed;
 }
 
 /**
@@ -154,32 +177,28 @@ function computeNormalizedAcceptEncoding(acceptEncoding: string): string {
 export function negotiateEncoding(acceptEncoding: string, contentLength?: number): CompressionEncoding | null {
 	if (!acceptEncoding) return null;
 
-	const sizeClass = sizeClassOf(contentLength);
-	const preferGzip = sizeClass === "fast";
-	if (acceptEncoding.length > NEGOTIATION_MEMO_MAX_KEY_LENGTH) return parseAcceptEncoding(acceptEncoding, preferGzip);
+	const encodings = negotiateEncodings(acceptEncoding);
 
-	const memo = getNegotiationMemo();
-	const key = memoKey(acceptEncoding, sizeClass);
-	const memoized = memo.get(key);
-	if (memoized !== null) return memoized === "none" ? null : memoized;
-
-	const encoding = parseAcceptEncoding(acceptEncoding, preferGzip);
-	memo.set(key, encoding ?? "none");
-
-	return encoding;
+	return sizeClassOf(contentLength) === "fast" ? encodings.fast : encodings.large;
 }
 
-function parseAcceptEncoding(acceptEncoding: string, preferGzip: boolean): CompressionEncoding | null {
+function parseEncodings(acceptEncoding: string): NegotiatedEncodings {
 	// Fast path for the common single-token header (no list, no q-values) —
 	// avoids the Set + split allocation. Anything with `,`/`;` uses the parser.
 	if (!(acceptEncoding.includes(",") || acceptEncoding.includes(";"))) {
-		return parseSingleToken(acceptEncoding.trim().toLowerCase(), preferGzip);
+		const token = acceptEncoding.trim().toLowerCase();
+
+		return Object.freeze({ fast: parseSingleToken(token, true), large: parseSingleToken(token, false) });
 	}
 
 	const accepted = parseAcceptedTokens(acceptEncoding);
 
-	// Small bodies prefer gzip's sync path, then zstd's; large bodies prefer
-	// zstd's better speed/ratio trade over brotli and gzip.
+	return Object.freeze({ fast: chooseEncoding(accepted, true), large: chooseEncoding(accepted, false) });
+}
+
+// Small bodies prefer gzip's sync path, then zstd's; large bodies prefer
+// zstd's better speed/ratio trade over brotli and gzip.
+function chooseEncoding(accepted: Set<string>, preferGzip: boolean): CompressionEncoding | null {
 	if (preferGzip && accepted.has("gzip")) return "gzip";
 	if (accepted.has("zstd")) return "zstd";
 	if (accepted.has("br")) return "br";

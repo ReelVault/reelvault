@@ -7,6 +7,7 @@ import {
 	compressBuffer,
 	FAST_GZIP_MAX_BYTES,
 	negotiateEncoding,
+	negotiateEncodings,
 	normalizeAcceptEncoding,
 	resolveBrotliParams,
 	resolveSyncCompressionMaxBytes,
@@ -154,6 +155,38 @@ describe("size-aware negotiation", () => {
 		}
 		expect(negotiateEncoding(browser, 1_024)).toBe("gzip");
 		expect(negotiateEncoding(browser, FAST_GZIP_MAX_BYTES + 1)).toBe("br");
+	});
+});
+
+describe("negotiateEncodings", () => {
+	test("a browser header negotiates gzip for small bodies and zstd for large ones", () => {
+		const encodings = negotiateEncodings("gzip, deflate, br, zstd");
+		expect(encodings.fast).toBe("gzip");
+		expect(encodings.large).toBe("zstd");
+	});
+
+	test("a wildcard negotiates gzip for small bodies and zstd for large ones", () => {
+		const encodings = negotiateEncodings("*");
+		expect(encodings.fast).toBe("gzip");
+		expect(encodings.large).toBe("zstd");
+	});
+
+	test("an identity header negotiates nothing at either size", () => {
+		const encodings = negotiateEncodings("identity");
+		expect(encodings.fast).toBeNull();
+		expect(encodings.large).toBeNull();
+	});
+
+	test("a single encoding negotiates itself at both sizes", () => {
+		const encodings = negotiateEncodings("br");
+		expect(encodings.fast).toBe("br");
+		expect(encodings.large).toBe("br");
+	});
+
+	test("a q=0 gzip refusal negotiates zstd at both sizes", () => {
+		const encodings = negotiateEncodings("gzip;q=0, *");
+		expect(encodings.fast).toBe("zstd");
+		expect(encodings.large).toBe("zstd");
 	});
 });
 

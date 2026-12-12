@@ -197,3 +197,87 @@ test("compresses an HLS playlist whose content type differs from the configured 
 	expect(res.headers.get("content-encoding")).toBe("gzip");
 	expect(gunzipSync(Buffer.from(await res.arrayBuffer())).toString("utf-8")).toBe(playlist);
 });
+
+test("leaves a large JSON body uncompressed for an identity-only client", async () => {
+	const items = Array.from({ length: 200 }, (_, i) => ({ id: i, payload: `Item ${i} `.repeat(100) }));
+	const app = new Elysia().use(compressionMiddleware).get("/large-json", () => ({ items }));
+
+	const res = await app.handle(new Request("http://localhost/large-json", { headers: { "accept-encoding": "identity" } }));
+
+	expect(res.status).toBe(200);
+	expect(res.headers.get("content-encoding")).toBeNull();
+	expect(await res.json()).toEqual({ items });
+});
+
+test("does not alter a response that already carries a content-encoding", async () => {
+	const longText = "ReelVault Media Server ".repeat(100);
+	const app = new Elysia().use(compressionMiddleware).get("/preset", ({ set }) => {
+		set.headers["content-encoding"] = "gzip";
+
+		return longText;
+	});
+
+	const res = await app.handle(new Request("http://localhost/preset", { headers: { "accept-encoding": "gzip" } }));
+
+	expect(res.status).toBe(200);
+	expect(res.headers.get("content-encoding")).toBe("gzip");
+	expect(await res.text()).toBe(longText);
+});
+
+test("leaves a Response body untouched", async () => {
+	const longText = "ReelVault Media Server ".repeat(100);
+	const app = new Elysia()
+		.use(compressionMiddleware)
+		.get("/direct", () => new Response(longText, { headers: { "content-type": "text/plain; charset=utf-8" } }));
+
+	const res = await app.handle(new Request("http://localhost/direct", { headers: { "accept-encoding": "gzip" } }));
+
+	expect(res.status).toBe(200);
+	expect(res.headers.get("content-encoding")).toBeNull();
+	expect(await res.text()).toBe(longText);
+});
+
+test("leaves an empty string body unencoded", async () => {
+	const app = new Elysia().use(compressionMiddleware).get("/empty", () => "");
+
+	const res = await app.handle(new Request("http://localhost/empty", { headers: { "accept-encoding": "gzip" } }));
+
+	expect(res.status).toBe(200);
+	expect(res.headers.get("content-encoding")).toBeNull();
+	expect(await res.text()).toBe("");
+});
+
+test("compresses a multi-byte text body by byte length, not character count", async () => {
+	const body = "😀".repeat(300);
+	const app = new Elysia().use(compressionMiddleware).get("/emoji", () => body);
+
+	const res = await app.handle(new Request("http://localhost/emoji", { headers: { "accept-encoding": "gzip" } }));
+
+	expect(res.headers.get("content-encoding")).toBe("gzip");
+	expect(gunzipSync(Buffer.from(await res.arrayBuffer())).toString("utf-8")).toBe(body);
+});
+
+test("compresses a multi-byte JSON body by byte length, not character count", async () => {
+	const record = { note: "😀".repeat(300) };
+	const app = new Elysia().use(compressionMiddleware).get("/emoji-json", () => record);
+
+	const res = await app.handle(new Request("http://localhost/emoji-json", { headers: { "accept-encoding": "gzip" } }));
+
+	expect(res.headers.get("content-encoding")).toBe("gzip");
+	expect(JSON.parse(gunzipSync(Buffer.from(await res.arrayBuffer())).toString("utf-8"))).toEqual(record);
+});
+
+test("compresses a byte body carrying a compressible content type", async () => {
+	const payload = { items: Array.from({ length: 20 }, (_, i) => ({ id: i, text: "ReelVault media server ".repeat(20) })) };
+	const bytes = new TextEncoder().encode(JSON.stringify(payload));
+	const app = new Elysia().use(compressionMiddleware).get("/bytes-json", ({ set }) => {
+		set.headers["content-type"] = "application/json; charset=utf-8";
+
+		return bytes;
+	});
+
+	const res = await app.handle(new Request("http://localhost/bytes-json", { headers: { "accept-encoding": "gzip" } }));
+
+	expect(res.headers.get("content-encoding")).toBe("gzip");
+	expect(JSON.parse(gunzipSync(Buffer.from(await res.arrayBuffer())).toString("utf-8"))).toEqual(payload);
+});
