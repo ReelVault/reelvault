@@ -341,6 +341,7 @@ export async function updateManyFields<TTable extends DatabaseTables>(
 		columns: Record<string, SQLiteColumn>;
 		updates: ReadonlyArray<{ id: string; values: Record<string, string | number | null | undefined> }>;
 		touchUpdatedAt?: boolean | undefined;
+		tx?: DatabaseTransaction | undefined;
 	},
 ): Promise<void> {
 	await updateManyFieldsById({
@@ -361,11 +362,12 @@ export async function updateManyFieldsById(options: {
 	columns: Record<string, SQLiteColumn>;
 	updates: ReadonlyArray<{ id: string; values: Record<string, string | number | null | undefined> }>;
 	touchUpdatedAt?: boolean | undefined;
+	tx?: DatabaseTransaction | undefined;
 }): Promise<void> {
 	const rows = options.updates.filter((update) => Object.keys(update.values).length > 0);
 	if (rows.length === 0) return;
 
-	const client = databaseFactory.getClient();
+	const client = databaseFactory.getClient({ tx: options.tx });
 	await forEachChunked(rows, async (chunk) => {
 		const set: Record<string, SQL | Date> = {};
 		if (options.touchUpdatedAt === true) set.updatedAt = new Date();

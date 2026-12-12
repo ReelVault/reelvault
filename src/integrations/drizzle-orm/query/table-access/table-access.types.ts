@@ -160,6 +160,7 @@ export interface TableAccess<TTable extends DatabaseTables> extends TableAccessB
 		columns: Record<string, SQLiteColumn>;
 		updates: ReadonlyArray<{ id: string; values: Record<string, string | number | null | undefined> }>;
 		touchUpdatedAt?: boolean | undefined;
+		tx?: DatabaseTransaction | undefined;
 	}) => Promise<void>;
 	count: (params?: { primaryId?: string | undefined; where?: SQL | undefined; tx?: DatabaseTransaction | undefined }) => Promise<number>;
 	isExists: (params: { primaryId?: string | undefined; where?: SQL | undefined; tx?: DatabaseTransaction | undefined }) => Promise<boolean>;
