@@ -15,6 +15,7 @@ import { applyMetadataStatsChange, applyMissingTranslationDelta, readMetadataSta
 import { findMetadataProvider, logger, metadataProviders, metadataTable, normalizeProviderLinks } from "./metadata-tables.utils";
 import { findById, getLockedFields } from "./queries.reader";
 import { changedRefreshColumns, type MetadataRefreshValues } from "./refresh-values.utils";
+import { refreshSortKeys } from "./sort-key.writer";
 
 /** The scalar values a metadata row is written with. */
 type MetadataInsertValues = Parameters<typeof metadataTable.findOrCreate>[0]["values"];
@@ -129,6 +130,7 @@ export async function updateAndRead<F extends string>(
 					hasMissingTranslation: schema.metadata.hasMissingTranslation,
 				});
 			await applyMetadataStatsChange(before, after, tx);
+			if ("title" in metadataValues || "sortTitle" in metadataValues) await refreshSortKeys([metadataId], tx);
 		}
 
 		if (lockedFields !== undefined) {
@@ -184,6 +186,7 @@ export async function updateChangedValues(metadataId: string, values: MetadataRe
 			after,
 			tx,
 		);
+		if (changed.title !== undefined) await refreshSortKeys([metadataId], tx);
 
 		return true;
 	});
@@ -218,6 +221,7 @@ export async function findOrCreateByIdentity({
 		tx,
 	});
 	if (created) {
+		await refreshSortKeys([created.id], tx);
 		await applyMetadataStatsChange(before, created, tx);
 
 		return created;
@@ -239,6 +243,7 @@ async function upsertMetadataRow(
 	if (!metadata) {
 		const before = await metadataTable.selectFirst({ where: metadataWhere, tx });
 		const created = await metadataTable.findOrCreate({ where: metadataWhere, values: metadataValues, tx });
+		if (created) await refreshSortKeys([created.id], tx);
 		await applyMetadataStatsChange(before, created, tx);
 
 		return created;
@@ -260,7 +265,10 @@ async function upsertMetadataRow(
 		.where(eq(schema.metadata.id, metadata.id))
 		.returning();
 
-	if (updated) await applyMetadataStatsChange(metadata, updated, tx);
+	if (updated) {
+		await applyMetadataStatsChange(metadata, updated, tx);
+		if ("title" in updateValues || "sortTitle" in updateValues) await refreshSortKeys([updated.id], tx);
+	}
 
 	return updated ?? metadata;
 }

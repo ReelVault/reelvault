@@ -23,7 +23,10 @@ export const RECOMPUTE_RUNTIME_SECONDS_SQL =
 	`WHERE ${getTableName(schema.mediaFiles)}.${schema.mediaFiles.metadataId.name} = ${getTableName(schema.metadata)}.${schema.metadata.id.name})`;
 
 const writer = createDerivedColumnWriter({
+	table: schema.metadata,
 	column: schema.metadata.runtimeSeconds,
+	primaryKeyColumn: schema.metadata.id,
+	set: { runtimeSeconds: runtimeSecondsExpression() },
 	expression: runtimeSecondsExpression(),
 	driftExpression: driftExpression(),
 	rawExpression: RECOMPUTE_RUNTIME_SECONDS_SQL,

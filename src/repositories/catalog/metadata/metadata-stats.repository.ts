@@ -11,6 +11,14 @@ export interface MetadataStatsRow {
 	type: "movie" | "tv_show";
 	matchScore: number | null;
 	hasMissingTranslation: boolean;
+	/**
+	 * Stored title and sort-title override, present when the row was read from
+	 * the database. The rematch writer derives the stored sort keys from them in
+	 * the same statement that rewrites the title, so it needs no extra read.
+	 * Counter-only rows built by hand omit them; `statsOf` ignores both.
+	 */
+	title?: string | undefined;
+	sortTitle?: string | null | undefined;
 }
 
 export interface CatalogMetadataStats {
@@ -114,6 +122,8 @@ export async function readMetadataStatsRow(metadataId: string, tx?: DatabaseTran
 			type: schema.metadata.type,
 			matchScore: schema.metadata.matchScore,
 			hasMissingTranslation: schema.metadata.hasMissingTranslation,
+			title: schema.metadata.title,
+			sortTitle: schema.metadata.sortTitle,
 		})
 		.from(schema.metadata)
 		.where(eq(schema.metadata.id, metadataId))
@@ -136,6 +146,8 @@ export async function readMetadataStatsRows(
 				type: schema.metadata.type,
 				matchScore: schema.metadata.matchScore,
 				hasMissingTranslation: schema.metadata.hasMissingTranslation,
+				title: schema.metadata.title,
+				sortTitle: schema.metadata.sortTitle,
 			})
 			.from(schema.metadata)
 			.where(inArray(schema.metadata.id, chunk));

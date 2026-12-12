@@ -7,7 +7,6 @@ import {
 	createProviderJunction,
 	createRatingsJunction,
 } from "@/integrations/drizzle-orm/utils/junction.utils";
-import { titleSortKeySql } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
 import { collections } from "./collections.schema";
 import { companies } from "./companies.schema";
 import { genres } from "./genres.schema";
@@ -25,6 +24,17 @@ export const metadata = sqliteTable(
 		title: text("title").notNull(),
 		/** Manual sort override — never written by metadata providers; falls back to `title` when NULL. */
 		sortTitle: text("sort_title"),
+		/**
+		 * Stored folded sort key of `title` (`titleSortKey(title)`), maintained by
+		 * the sort-key writer. The title indexes and the title ORDER BY read this
+		 * column instead of evaluating the fold expression per row.
+		 */
+		titleKey: text("title_key"),
+		/**
+		 * Stored folded sort key of `COALESCE(sort_title, title)`, maintained by
+		 * the sort-key writer alongside `titleKey`.
+		 */
+		sortTitleKey: text("sort_title_key"),
 		/** Episode numbering display/order mode for this series — admin-only, never provider-written. */
 		numberingMode: text("numbering_mode", { enum: ["seasonal", "absolute"] }),
 		originalTitle: text("original_title"),
@@ -92,8 +102,9 @@ export const metadata = sqliteTable(
 		// index by name. (The dropped popularity+created_at index was the untyped twin.)
 		index("metadata_type_popularity_created_idx").on(t.type, t.popularity, t.createdAt),
 		// Typed browse with sortBy=sortTitle previously had no matching index at all
-		// (the unfiltered expression index cannot serve a `type` filter).
-		index("metadata_type_sort_title_nocase_id_idx").on(t.type, titleSortKeySql(sql`COALESCE(${t.sortTitle}, ${t.title})`), t.id),
+		// (the unfiltered expression index cannot serve a `type` filter). "nocase" in
+		// the sort-title index names is historical: the keys are stored folded.
+		index("metadata_type_sort_title_nocase_id_idx").on(t.type, t.sortTitleKey, t.id),
 		// Filter-only (no sort): the missingTranslation equality filter. The true
 		// side is rare, so the seek pays there; the false side walks either way.
 		index("metadata_missing_translation_idx").on(t.hasMissingTranslation),
@@ -108,11 +119,11 @@ export const metadata = sqliteTable(
 		index("metadata_title_id_latest_media_idx").on(t.title, t.id, t.latestMediaCreatedAt),
 		// sortBy=title orders by the folded key ("Łowca" among the L titles, case ignored);
 		// the plain-title index above still serves the prefix search and exact lookups.
-		index("metadata_title_key_id_latest_media_idx").on(titleSortKeySql(t.title), t.id, t.latestMediaCreatedAt),
-		// Browse-by-letter and sortTitle ordering use COALESCE(sort_title, title)
-		// COLLATE NOCASE — this composite covers both the expression sort and the
-		// unfiltered variant (the single-column twin was dropped).
-		index("metadata_sort_title_nocase_id_idx").on(titleSortKeySql(sql`COALESCE(${t.sortTitle}, ${t.title})`), t.id),
+		index("metadata_title_key_id_latest_media_idx").on(t.titleKey, t.id, t.latestMediaCreatedAt),
+		// Browse-by-letter and sortTitle ordering use the stored
+		// COALESCE(sort_title, title) key — this composite covers both the
+		// sort and the unfiltered variant (the single-column twin was dropped).
+		index("metadata_sort_title_nocase_id_idx").on(t.sortTitleKey, t.id),
 		// sortBy=releaseDate with the id tiebreaker; the year/decade/releaseDate
 		// range filters seek its prefix.
 		index("metadata_release_date_id_idx").on(t.releaseDate, t.id),
@@ -125,13 +136,13 @@ export const metadata = sqliteTable(
 		// The typed browse (type filter + title sort) needs the id in the index:
 		// (type, title) alone leaves the tiebreaker to a temp B-tree. The trailing
 		// latest_media_created_at covers the typed added-date range predicate.
-		index("metadata_type_title_id_latest_media_idx").on(t.type, titleSortKeySql(t.title), t.id, t.latestMediaCreatedAt),
+		index("metadata_type_title_id_latest_media_idx").on(t.type, t.titleKey, t.id, t.latestMediaCreatedAt),
 		// Poster-filtered lists filter on has_poster and type, then sort by title
 		// with id as the tiebreaker; the composite covers the full ORDER BY.
-		index("metadata_has_poster_type_title_id_idx").on(t.hasPoster, t.type, titleSortKeySql(t.title), t.id),
+		index("metadata_has_poster_type_title_id_idx").on(t.hasPoster, t.type, t.titleKey, t.id),
 		// Without a `type` filter, the index above leaves `type` between the
 		// filter and the ORDER BY columns, so SQLite sorts every poster match.
-		index("metadata_has_poster_title_id_idx").on(t.hasPoster, titleSortKeySql(t.title), t.id),
+		index("metadata_has_poster_title_id_idx").on(t.hasPoster, t.titleKey, t.id),
 		// Rating range filters and sorts append id as the tiebreaker; the composite
 		// keeps the whole ORDER BY on the index instead of sorting the filtered set.
 		index("metadata_rating_value_id_idx").on(t.ratingValue, t.id),
@@ -174,8 +185,8 @@ export const metadata = sqliteTable(
 		// status/originCountry are exposed equality filters and the default
 		// browse order is title, id; the composite seeks the filter value and
 		// walks the index in page order instead of scanning the title index.
-		index("metadata_status_title_id_idx").on(t.status, titleSortKeySql(t.title), t.id),
-		index("metadata_origin_country_title_id_idx").on(t.originCountry, titleSortKeySql(t.title), t.id),
+		index("metadata_status_title_id_idx").on(t.status, t.titleKey, t.id),
+		index("metadata_origin_country_title_id_idx").on(t.originCountry, t.titleKey, t.id),
 		check("metadata_type_check", sql`${t.type} IN ('movie', 'tv_show')`),
 		check(
 			"metadata_numeric_values_check",

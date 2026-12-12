@@ -4,7 +4,8 @@
  *   bun run db:migrate                 back up the current schema, then apply pending migrations
  *   bun run db:check                   PRAGMA quick_check — is the file structurally sound?
  *                                      plus denormalization drift (hasPoster, ratingValue,
- *                                      runtimeSeconds, castOrder, catalog_metadata_stats),
+ *                                      runtimeSeconds, castOrder, titleKey, sortTitleKey,
+ *                                      defaultVideoHeight, catalog_metadata_stats),
  *                                      verification of existing backup manifests and a check that
  *                                      the schema is not newer than this build
  *   bun run db:vacuum                  rewrite the file to reclaim space, then PRAGMA optimize
@@ -27,6 +28,8 @@ import { findMetadataStatsDrift } from "@/repositories/catalog/metadata/metadata
 import { findHasPosterDrift } from "@/repositories/catalog/metadata/poster-presence.writer";
 import { findRatingValueDrift } from "@/repositories/catalog/metadata/rating-value.writer";
 import { findRuntimeSecondsDrift } from "@/repositories/catalog/metadata/runtime-seconds.writer";
+import { findSortTitleKeyDrift, findTitleKeyDrift } from "@/repositories/catalog/metadata/sort-key.writer";
+import { findDefaultVideoHeightDrift } from "@/repositories/media/media-files/default-video-height.writer";
 import { inspectBackupManifest, writeBackupManifest } from "@/services/admin/database/backup-manifest.utils";
 import { migrateWithBackup } from "@/services/admin/database/migration-safety.service";
 import { quickCheckProblems } from "./database-integrity.script";
@@ -77,6 +80,29 @@ async function assertNoCastOrderDrift(): Promise<void> {
 	}
 }
 
+async function assertNoTitleKeyDrift(): Promise<void> {
+	const drift = await findTitleKeyDrift();
+	if (drift.count > 0) {
+		throw new Error(`titleKey drift: ${drift.count} title(s) disagree with title (e.g. ${drift.ids.join(", ")})`);
+	}
+}
+
+async function assertNoSortTitleKeyDrift(): Promise<void> {
+	const drift = await findSortTitleKeyDrift();
+	if (drift.count > 0) {
+		throw new Error(`sortTitleKey drift: ${drift.count} title(s) disagree with sort_title/title (e.g. ${drift.ids.join(", ")})`);
+	}
+}
+
+async function assertNoDefaultVideoHeightDrift(): Promise<void> {
+	const drift = await findDefaultVideoHeightDrift();
+	if (drift.count > 0) {
+		throw new Error(
+			`defaultVideoHeight drift: ${drift.count} file(s) disagree with media_file_video_streams (e.g. ${drift.ids.join(", ")})`,
+		);
+	}
+}
+
 /** A missing summary is pre-backfill state; a present one must match every live counter. */
 async function assertNoMetadataStatsDrift(): Promise<void> {
 	const drift = await findMetadataStatsDrift();
@@ -115,6 +141,9 @@ try {
 				await assertNoRatingValueDrift();
 				await assertNoRuntimeSecondsDrift();
 				await assertNoCastOrderDrift();
+				await assertNoTitleKeyDrift();
+				await assertNoSortTitleKeyDrift();
+				if (hasTable(getTableName(schema.mediaFiles))) await assertNoDefaultVideoHeightDrift();
 				if (hasTable(getTableName(schema.catalogMetadataStats))) {
 					// awaits: sequential — the summary check reads the table only after the live checks finish
 					await assertNoMetadataStatsDrift();

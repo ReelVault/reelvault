@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { titleSortKey } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
 import { profilePoliciesRepository } from "@/repositories/users/profiles/profile-policies.repository";
 import type { useTestDatabase } from "./test-database.helper";
 
@@ -162,7 +163,14 @@ export async function deleteLibraryPath(client: TestClient, id: string): Promise
 // Metadata and catalog
 
 export async function insertMetadata(client: TestClient, values: Insertable<typeof schema.metadata>): Promise<Array<{ id: string }>> {
-	return await client.insert(schema.metadata).values(rowsOf(values)).returning({ id: schema.metadata.id });
+	// Mirror the production writers' stored-key invariant by default; an explicit
+	// key in the row (e.g. a drifted one) is preserved.
+	const rows = rowsOf(values).map((row) => ({
+		titleKey: titleSortKey(row.title),
+		sortTitleKey: titleSortKey(row.sortTitle ?? row.title),
+		...row,
+	}));
+	return await client.insert(schema.metadata).values(rows).returning({ id: schema.metadata.id });
 }
 
 export async function selectMetadata(client: TestClient) {

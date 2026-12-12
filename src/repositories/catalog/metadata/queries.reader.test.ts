@@ -9,6 +9,7 @@ import { insertMetadata } from "../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../tests/helpers/test-database.helper";
 import type { MetadataPage } from "./keyset-page.utils";
 import { findPage } from "./queries.reader";
+import { refreshSortKeys } from "./sort-key.writer";
 
 const db = useTestDatabase();
 
@@ -39,6 +40,8 @@ async function seedTitles(): Promise<void> {
 			createdAt: new Date(base + index * 1_000),
 		})),
 	);
+	// Direct fixture insert: mirror the production writers' stored-key invariant.
+	await refreshSortKeys(TITLES.map((row) => row.id));
 }
 
 async function walkPages(sortBy: "title" | "sortTitle", sortOrder: "asc" | "desc", limit = 2) {
@@ -146,6 +149,7 @@ describe("metadata keyset title pagination", () => {
 			releaseDate: "2007-01-01",
 			createdAt: new Date(Date.UTC(2026, 0, 2)),
 		});
+		await refreshSortKeys(["m-7"]);
 
 		const ids = first.data.map((row) => row.id);
 		let next: string | undefined = cursor;
@@ -233,6 +237,7 @@ async function seedSharedPrefixTitles(): Promise<void> {
 			createdAt: new Date(base + index * 1_000),
 		})),
 	);
+	await refreshSortKeys([...SHARED_PREFIX_IDS]);
 }
 
 async function walkSharedPrefixPages(sortOrder: "asc" | "desc") {
@@ -297,6 +302,7 @@ describe("NOCASE sortTitle cursor traversal", () => {
 				createdAt: new Date(base + index * 1_000),
 			})),
 		);
+		await refreshSortKeys(rows.map((row) => row.id));
 	}
 
 	async function walkCaseTiedPages(sortOrder: "asc" | "desc", limit: number, rowCount: number): Promise<string[]> {
@@ -369,7 +375,7 @@ describe("NOCASE sortTitle cursor traversal", () => {
 
 describe("metadata keyset seek plans", () => {
 	test("seeks the title index instead of scanning it", () => {
-		const cursor: SortValueCursor = { sortValue: "Beta", id: "m-4" };
+		const cursor: SortValueCursor = { sortValue: "beta", id: "m-4" };
 		const where = keysetExpressionRowValueWhere(metadataQueryMap.orderBy.title, schema.metadata.id, cursor, "asc");
 
 		const plan = explainSeekPlan(where, metadataQueryMap.orderBy.title, "asc");
@@ -379,8 +385,8 @@ describe("metadata keyset seek plans", () => {
 		expect(plan).not.toContain("TEMP B-TREE");
 	});
 
-	test("seeks the sortTitle expression index instead of scanning it", () => {
-		const cursor: SortValueCursor = { sortValue: "Beta", id: "m-4" };
+	test("seeks the sortTitle index instead of scanning it", () => {
+		const cursor: SortValueCursor = { sortValue: "beta", id: "m-4" };
 		const where = keysetExpressionRowValueWhere(metadataQueryMap.orderBy.sortTitle, schema.metadata.id, cursor, "desc");
 
 		const plan = explainSeekPlan(where, metadataQueryMap.orderBy.sortTitle, "desc");

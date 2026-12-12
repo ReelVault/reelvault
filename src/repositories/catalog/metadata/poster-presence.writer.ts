@@ -8,7 +8,10 @@ function posterExpression() {
 }
 
 const writer = createDerivedColumnWriter({
+	table: schema.metadata,
 	column: schema.metadata.hasPoster,
+	primaryKeyColumn: schema.metadata.id,
+	set: { hasPoster: posterExpression() },
 	expression: posterExpression(),
 	driftExpression: ne(schema.metadata.hasPoster, posterExpression()),
 });

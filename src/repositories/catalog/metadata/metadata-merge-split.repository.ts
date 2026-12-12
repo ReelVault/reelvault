@@ -5,6 +5,7 @@ import { schema } from "@/integrations/drizzle-orm/database.schema";
 import type { DatabaseTransaction } from "@/integrations/drizzle-orm/database.types";
 import { forEachChunked, mapChunked } from "@/integrations/drizzle-orm/query/table-access/chunking.utils";
 import { applyMetadataStats } from "./metadata-stats.repository";
+import { refreshSortKeys } from "./sort-key.writer";
 
 export interface MetadataSummary {
 	id: string;
@@ -401,6 +402,10 @@ export async function insertMetadataRows(
 ): Promise<void> {
 	if (rows.length === 0) return;
 	await client(tx).insert(schema.metadata).values(rows);
+	await refreshSortKeys(
+		rows.map((row) => row.id),
+		tx,
+	);
 	await applyMetadataStats(
 		rows.map((row) => ({ type: row.type, matchScore: null, hasMissingTranslation: false })),
 		1,

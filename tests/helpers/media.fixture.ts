@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
+import { titleSortKey } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
 import type { TestClient } from "./rows.fixture";
 
 function first<T>(rows: T[]): T {
@@ -29,6 +30,8 @@ export async function insertMovieMediaFile(client: TestClient, filePath: string,
 				id: metadataId,
 				stableKey: metadataId,
 				title: metadataId,
+				titleKey: titleSortKey(metadataId),
+				sortTitleKey: titleSortKey(metadataId),
 				type: "movie",
 				releaseDate: "2020-01-01",
 				// The fixture inserts the file directly, so mirror the media writer's
@@ -77,6 +80,8 @@ export async function insertSeriesEpisode(
 				id: "show-1",
 				stableKey: "show-1",
 				title: "Show",
+				titleKey: titleSortKey("Show"),
+				sortTitleKey: titleSortKey("Show"),
 				type: "tv_show",
 				releaseDate: "2020-01-01",
 				// Direct fixture insert: keep the media-presence invariant.
@@ -122,9 +127,15 @@ export async function seedTitle(client: TestClient, duration?: number): Promise<
 	await client.insert(schema.users).values({ id: "user-1", name: "Ann", email: "ann@example.com", emailVerified: true });
 	await client.insert(schema.profiles).values({ id: "profile-1", userId: "user-1", name: "Ann" });
 	await client.insert(schema.libraries).values({ id: "lib-1", name: "Movies", type: "movies" });
-	await client
-		.insert(schema.metadata)
-		.values({ id: "meta-1", stableKey: "movie-heat", title: "Heat", type: "movie", releaseDate: "1995-12-15" });
+	await client.insert(schema.metadata).values({
+		id: "meta-1",
+		stableKey: "movie-heat",
+		title: "Heat",
+		titleKey: titleSortKey("Heat"),
+		sortTitleKey: titleSortKey("Heat"),
+		type: "movie",
+		releaseDate: "1995-12-15",
+	});
 	await client.insert(schema.movies).values({ id: "movie-1", stableKey: "movie-heat", metadataId: "meta-1" });
 	const file: typeof schema.mediaFiles.$inferInsert = {
 		id: "mf-1",
