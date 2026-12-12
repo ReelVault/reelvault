@@ -273,6 +273,20 @@ describe("metadata catalog filters", () => {
 		expect(await idsOf({ genreIds: "g-action,g-drama", genreMode: "any" })).toEqual(["m-1990", "m-1999", "m-2020"]);
 	});
 
+	test("genreMode all with a repeated genre id matches no title", async () => {
+		await seedCatalog();
+
+		expect(await idsOf({ genreIds: "g-action,g-action", genreMode: "all" })).toEqual([]);
+		expect(await idsOf({ genreIds: "g-action,g-drama,g-action", genreMode: "all" })).toEqual([]);
+	});
+
+	test("genreMode all with one genre matches its titles and with three genres matches none", async () => {
+		await seedCatalog();
+
+		expect(await idsOf({ genreIds: "g-comedy", genreMode: "all" })).toEqual(["m-2020"]);
+		expect(await idsOf({ genreIds: "g-action,g-drama,g-comedy", genreMode: "all" })).toEqual([]);
+	});
+
 	test("excludeGenreIds removes titles carrying any excluded genre", async () => {
 		await seedCatalog();
 
@@ -500,14 +514,60 @@ describe("metadata browse by first letter", () => {
 			.client()
 			.insert(schema.metadata)
 			.values([
-				{ id: "m-lalka", stableKey: "m-lalka", title: "Lalka", type: "movie" as const, releaseDate: "1968-01-01" },
-				{ id: "m-lowca", stableKey: "m-lowca", title: "Łowca androidów", type: "movie" as const, releaseDate: "1982-01-01" },
-				{ id: "m-zniwa", stableKey: "m-zniwa", title: "żniwa", type: "movie" as const, releaseDate: "2001-01-01" },
-				{ id: "m-1984", stableKey: "m-1984", title: "1984", type: "movie" as const, releaseDate: "1984-01-01" },
+				{
+					id: "m-lalka",
+					stableKey: "m-lalka",
+					title: "Lalka",
+					titleKey: "lalka",
+					sortTitleKey: "lalka",
+					type: "movie" as const,
+					releaseDate: "1968-01-01",
+				},
+				{
+					id: "m-lowca",
+					stableKey: "m-lowca",
+					title: "Łowca androidów",
+					titleKey: "lowca androidow",
+					sortTitleKey: "lowca androidow",
+					type: "movie" as const,
+					releaseDate: "1982-01-01",
+				},
+				{
+					id: "m-zniwa",
+					stableKey: "m-zniwa",
+					title: "żniwa",
+					titleKey: "zniwa",
+					sortTitleKey: "zniwa",
+					type: "movie" as const,
+					releaseDate: "2001-01-01",
+				},
+				{
+					id: "m-eclair",
+					stableKey: "m-eclair",
+					title: "Éclair",
+					titleKey: "eclair",
+					sortTitleKey: "eclair",
+					type: "movie" as const,
+					releaseDate: "2022-01-01",
+				},
+				// No stored key: matches no letter bucket until a writer repairs it.
+				{ id: "m-nullkey", stableKey: "m-nullkey", title: "November", type: "movie" as const, releaseDate: "2023-01-01" },
+				{
+					id: "m-1984",
+					stableKey: "m-1984",
+					title: "1984",
+					titleKey: "1984",
+					sortTitleKey: "1984",
+					type: "movie" as const,
+					releaseDate: "1984-01-01",
+				},
 			]);
 
 		expect(await idsOf({ startsWith: "L" })).toEqual(["m-lalka", "m-lowca"]);
+		expect(await idsOf({ startsWith: "l" })).toEqual(["m-lalka", "m-lowca"]);
 		expect(await idsOf({ startsWith: "Z" })).toEqual(["m-zniwa"]);
+		expect(await idsOf({ startsWith: "E" })).toEqual(["m-eclair"]);
+		expect(await idsOf({ startsWith: "N" })).toEqual([]);
 		expect(await idsOf({ startsWith: "#" })).toEqual(["m-1984"]);
 	});
 });

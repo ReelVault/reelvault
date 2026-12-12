@@ -35,8 +35,8 @@ import {
 } from "@/integrations/drizzle-orm/query/parsing/filtering.parser";
 import type { QueryMap } from "@/integrations/drizzle-orm/query/parsing/query.parser";
 import { applySorting } from "@/integrations/drizzle-orm/query/parsing/sorting.parser";
-import { titleSortKeySql } from "@/integrations/drizzle-orm/utils/title-sort-key.utils";
 import { resolutionBucketExpression } from "@/repositories/media/filters.utils";
+import { unique } from "@/utils/array/array.utils";
 import { DomainError } from "@/utils/errors/domain.errors";
 import { ftsMatchQuery } from "@/utils/media/media-match/fts-query.utils";
 import { REVIEW_MATCH_SCORE } from "@/utils/media/media-match/score.matcher";
@@ -128,43 +128,27 @@ function buildHasPosterFilter(value: boolean | string): SQL {
 }
 
 /**
- * Accented letters that browse under their base letter ("Łowca" under L). SQLite's
- * UPPER and NOCASE fold only ASCII, so each accented form is listed in both cases.
- */
-const ACCENTED_LETTER_FORMS: Readonly<Record<string, readonly string[]>> = {
-	A: ["Ą", "ą"],
-	C: ["Ć", "ć"],
-	E: ["Ę", "ę"],
-	L: ["Ł", "ł"],
-	N: ["Ń", "ń"],
-	O: ["Ó", "ó"],
-	S: ["Ś", "ś"],
-	Z: ["Ź", "ź", "Ż", "ż"],
-};
-
-const ALL_ACCENTED_FORMS = Object.values(ACCENTED_LETTER_FORMS).flat();
-
-/**
- * First-letter browse filter. A–Z match the title's first character
- * case-insensitively, including the Polish accented forms of that letter; "#"
- * matches any other start (digits, symbols, other accents). Falls back to no
- * filter for anything else. Mirrors the title resolution used by `sortTitle`.
+ * First-letter browse filter over the stored folded sort key. A–Z is the
+ * half-open range `[letter, next)` on `metadata.sort_title_key` and "#" is
+ * everything outside `a`–`z` (digits, symbols and unfolded scripts). The
+ * writer folds accented forms to their base letter ("Łowca" → `lowca`), so
+ * they browse under that letter and no longer under "#". A NULL key matches
+ * no bucket: writers maintain the key on every title write and the boot
+ * backfill fills pre-existing rows before HTTP serves, so NULL only occurs
+ * for rows written outside those paths until repaired.
  */
 function buildStartsWithFilter(value: string): SQL | undefined {
 	const letter = value.trim().toUpperCase();
-	const titleColumn = sql`COALESCE(${schema.metadata.sortTitle}, ${schema.metadata.title}) COLLATE NOCASE`;
 	if (letter === "#") {
-		return sql`UPPER(SUBSTR(${titleColumn}, 1, 1)) NOT BETWEEN 'A' AND 'Z' AND SUBSTR(${titleColumn}, 1, 1) NOT IN (${sql.join(
-			ALL_ACCENTED_FORMS.map((form) => sql`${form}`),
-			sql`, `,
-		)})`;
+		return or(lt(schema.metadata.sortTitleKey, "a"), gte(schema.metadata.sortTitleKey, "{"));
 	}
 
 	if (!ASCII_LETTER_PATTERN.test(letter)) return undefined;
 
-	const accented = (ACCENTED_LETTER_FORMS[letter] ?? []).map((form) => sql`${titleColumn} LIKE ${`${form}%`}`);
+	const lower = letter.toLowerCase();
+	const next = String.fromCharCode(lower.charCodeAt(0) + 1);
 
-	return sql`(${sql.join([sql`${titleColumn} LIKE ${`${letter}%`}`, ...accented], sql` OR `)})`;
+	return and(gte(schema.metadata.sortTitleKey, lower), lt(schema.metadata.sortTitleKey, next));
 }
 
 function buildRelationFilter(relation: MetadataRelationFilter, ids: string[] | undefined): SQL | undefined {
@@ -401,14 +385,11 @@ function buildLastWatchedFilter(filter: ProfileScopedDateFilter, bound: "from" |
 }
 
 /**
- * One grouped probe for `genreMode=all`: every selected id must be present, so
- * the distinct count has to equal the number of requested ids. The default
- * any-of mode keeps using the single `IN` relation filter.
+ * Grouped probe kept for the repeated-id edge of `genreMode=all`: a distinct
+ * count can never reach a requested length that repeats an id, so such a
+ * filter matches nothing — the historical behaviour, preserved deliberately.
  */
-function buildAllGenresFilter(value: string): SQL | undefined {
-	const ids = parseCommaSeparated(value);
-	if (!ids || ids.length === 0) return undefined;
-
+function buildAllGenresGroupedFilter(ids: string[]): SQL {
 	return exists(
 		databaseFactory
 			.getClient()
@@ -418,6 +399,31 @@ function buildAllGenresFilter(value: string): SQL | undefined {
 			.groupBy(schema.metadataGenres.metadataId)
 			.having(sql`COUNT(DISTINCT ${schema.metadataGenres.genreId}) = ${ids.length}`),
 	);
+}
+
+/**
+ * One primary-key `EXISTS` probe per distinct genre id, ANDed, so SQLite stops
+ * at the first missing genre instead of grouping every title's genre rows. The
+ * default any-of mode keeps using the single `IN` relation filter.
+ */
+function buildAllGenresFilter(value: string): SQL | undefined {
+	const ids = parseCommaSeparated(value);
+	if (!ids || ids.length === 0) return undefined;
+
+	const distinctIds = unique(ids);
+	if (distinctIds.length !== ids.length) return buildAllGenresGroupedFilter(ids);
+
+	const probes = distinctIds.map((genreId) =>
+		exists(
+			databaseFactory
+				.getClient()
+				.select({ one: sql`1` })
+				.from(schema.metadataGenres)
+				.where(and(eq(schema.metadataGenres.metadataId, schema.metadata.id), eq(schema.metadataGenres.genreId, genreId))),
+		),
+	);
+
+	return and(...probes);
 }
 
 function buildGenreIdsFilter(value: string | RepositoryGenreFilter): SQL | undefined {
@@ -584,11 +590,12 @@ export const metadataQueryMap: QueryMap<MetadataRepositoryFilters, MetadataSorti
 		subtitleLanguage: (value: string) => buildStreamLanguageFilter(schema.subtitles, value),
 	},
 	orderBy: {
-		// Folded key: accents removed and case ignored, so "Łowca" sorts among the L titles.
-		title: titleSortKeySql(schema.metadata.title),
-		// Manual sort override; NULL falls back to the regular title so a
+		// Stored folded key: accents removed and case ignored, so "Łowca" sorts among the L titles.
+		title: schema.metadata.titleKey,
+		// Stored folded key of the manual sort override; the writer applies the
+		// COALESCE(sortTitle, title) fallback when it fills the column, so a
 		// partially filled sortTitle never pushes entries to the end of the list.
-		sortTitle: titleSortKeySql(sql`COALESCE(${schema.metadata.sortTitle}, ${schema.metadata.title})`),
+		sortTitle: schema.metadata.sortTitleKey,
 		releaseDate: schema.metadata.releaseDate,
 		budget: schema.metadata.budget,
 		revenue: schema.metadata.revenue,
