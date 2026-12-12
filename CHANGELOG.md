@@ -58,6 +58,7 @@
 
 ### Performance
 
+- **Realtime byte lengths are computed in one scan** — the legacy envelope length is derived arithmetically from the compact frame instead of slicing and re-scanning it, and replay trimming reuses the serialize timestamp. Small event: **105.5 → 18.2 ns** (−83%), 4 KB: **208 → 125.5 ns** (−40%); 11 golden frames byte-identical.
 - **Plugin events with one subscriber skip the worker pool** — a sole handler is dispatched directly with the same timeout and error logging. One sync handler: **1,155 → 758 ns** per emit (−34%), async the same; two handlers unchanged; 15 golden cases identical.
 - **A playlist cache miss rewrites and parses in one scan** — segment URIs are emitted while the playlist is parsed, with the old rewrite kept as a fallback for exotic input. Miss at 1,800 segments: **379 → 277 µs** (−28%) for a tagged generation, **334 → 209 µs** (−38%) without one; 60 golden rows and 4,000 fuzzed playlists byte-identical.
 - **Blob responses skip the compression negotiation they never used** — segments and playlists returned as Blob hit an early return instead of being unwrapped and stringified only to be discarded. Playlist Blob: **2,107 → 1,823 ns** (−13%), segment Blob: **2,032 → 1,741 ns** (−14%); 12 golden response rows byte-identical, string/JSON controls unchanged.

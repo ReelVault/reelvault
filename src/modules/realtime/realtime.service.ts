@@ -39,17 +39,20 @@ function legacyEnvelope(wire: RealtimeWireEvent): string {
 const LEGACY_ENVELOPE_FIXED_BYTES = Buffer.byteLength(',"payload":', "utf8") + Buffer.byteLength(',"occurredAt":', "utf8") + 1;
 
 /**
- * UTF-8 length of `legacyEnvelope(wire)` without building it. The compact
- * prefix and the data slice are weighed once, the data slice counts again for
- * the `payload` alias, and the fixed alias text plus the quoted timestamp make
- * up the rest, so the replay budget keeps its exact legacy byte accounting.
+ * UTF-8 length of `legacyEnvelope(wire)` without building it, from one scan of
+ * the compact frame. The prefix before `data` (fixed keys, numeric version and
+ * seq, the ASCII event name and the ISO timestamp built in `serializeMessage`)
+ * is ASCII, so its byte length is the `dataStart` char offset and the data
+ * slice bytes follow from the compact total minus that prefix and the closing
+ * brace. The ISO timestamp is 24 ASCII chars needing no JSON escaping, so its
+ * quoted form is `timestamp.length + 2`. The data counts again for the
+ * `payload` alias; the replay budget keeps its exact legacy byte accounting.
  */
 export function legacyByteLength(wire: RealtimeWireEvent): number {
-	const dataBytes = Buffer.byteLength(wire.compact.slice(wire.dataStart, wire.dataEnd), "utf8");
-	const prefixBytes = Buffer.byteLength(wire.compact.slice(0, wire.dataStart), "utf8");
-	const timestampBytes = Buffer.byteLength(JSON.stringify(wire.timestamp), "utf8");
+	const compactBytes = Buffer.byteLength(wire.compact, "utf8");
+	const dataBytes = compactBytes - wire.dataStart - 1;
 
-	return prefixBytes + dataBytes * 2 + LEGACY_ENVELOPE_FIXED_BYTES + timestampBytes;
+	return compactBytes - 1 + dataBytes + LEGACY_ENVELOPE_FIXED_BYTES + wire.timestamp.length + 2;
 }
 
 /** Decides whether an open socket may stay open; supplied by the composition root so this module needs no account data. */
@@ -356,7 +359,7 @@ export class RealtimeService {
 		const bytes = legacyByteLength(wire);
 		this.replayBuffer.push({ seq, at, scope, wire, bytes });
 		this.replayBufferBytes += bytes;
-		this.trimReplayBuffer();
+		this.trimReplayBuffer(at);
 
 		return wire;
 	}
@@ -401,8 +404,8 @@ export class RealtimeService {
 		return since < oldest - 1;
 	}
 
-	private trimReplayBuffer(): void {
-		const cutoff = this.now() - RESYNC_BUFFER_MAX_AGE_MS;
+	private trimReplayBuffer(at: number): void {
+		const cutoff = at - RESYNC_BUFFER_MAX_AGE_MS;
 		let oldest = this.replayBuffer[0];
 		while (
 			oldest &&

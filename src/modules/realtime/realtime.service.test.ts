@@ -451,6 +451,63 @@ describe("RealtimeService legacy envelope builds", () => {
 			svc.shutdown();
 		}
 	});
+
+	test("legacy byte length is the literal delivered frame length for empty, ASCII, large, unicode and escaped payloads", () => {
+		const cases: Array<{ run: (svc: RealtimeService) => void; expectedBytes: number }> = [
+			{ run: (svc) => svc.broadcast("system:ping", {}), expectedBytes: 144 },
+			{ run: (svc) => svc.broadcast("notification:created", { id: "n1" }), expectedBytes: 171 },
+			{ run: (svc) => svc.broadcast("notification:created", { id: "x".repeat(4096) }), expectedBytes: 8359 },
+			{ run: (svc) => svc.broadcast("notification:created", { id: "café-😀" }), expectedBytes: 187 },
+			{ run: (svc) => svc.broadcast("notification:created", { id: "cjk-漢字-id" }), expectedBytes: 193 },
+			{ run: (svc) => svc.broadcast("notification:created", { id: "emoji-😀-id" }), expectedBytes: 193 },
+			{ run: (svc) => svc.broadcast("notification:created", { id: 'a"b\nc\\d\te' }), expectedBytes: 193 },
+			{ run: (svc) => svc.broadcast("worker:progress", { jobId: "job-1", workerId: "library-scan", percent: 42 }), expectedBytes: 256 },
+			{ run: (svc) => svc.broadcast("playback:session:seeked", { sessionId: "play-1", startTime: 30 }), expectedBytes: 226 },
+		];
+		for (const { run, expectedBytes } of cases) {
+			const svc = new RealtimeService(() => FIXED_NOW);
+			const compact = recordingSocket();
+			const legacy = recordingSocket();
+			svc.register({ connectionId: "conn-matrix-compact", userId: "user-1", compact: true, socket: compact.socket });
+			svc.register({ connectionId: "conn-matrix-legacy", userId: "user-2", socket: legacy.socket });
+
+			run(svc);
+
+			const compactFrame = compact.messages[0] ?? "";
+			const legacyFrame = legacy.messages[0] ?? "";
+			const marker = '"data":';
+			const wire = {
+				compact: compactFrame,
+				dataStart: compactFrame.indexOf(marker) + marker.length,
+				dataEnd: compactFrame.length - 1,
+				timestamp: (JSON.parse(compactFrame) as { timestamp: string }).timestamp,
+			};
+			expect(legacyByteLength(wire)).toBe(expectedBytes);
+			expect(Buffer.byteLength(legacyFrame, "utf8")).toBe(expectedBytes);
+			svc.shutdown();
+		}
+	});
+
+	test("reads the clock once per event for its timestamp and replay trim", () => {
+		let reads = 0;
+		service = new RealtimeService(() => {
+			reads++;
+
+			return FIXED_NOW;
+		});
+		const legacy = recordingSocket();
+		service.register({ connectionId: "conn-clock", userId: "user-1", socket: legacy.socket });
+		const before = reads;
+
+		service.broadcast("notification:created", { id: "n1" });
+		service.broadcast("system:ping", {});
+
+		expect(reads - before).toBe(2);
+		expect(legacy.messages.map((message) => (JSON.parse(message) as { timestamp: string }).timestamp)).toEqual([
+			FIXED_TIMESTAMP,
+			FIXED_TIMESTAMP,
+		]);
+	});
 });
 
 describe("RealtimeService resync replay", () => {
