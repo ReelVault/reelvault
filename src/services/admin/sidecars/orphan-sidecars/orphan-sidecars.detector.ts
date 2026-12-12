@@ -72,8 +72,15 @@ function addDerived(index: OwnershipIndex, directory: string, name: string, back
 	if (backup) index.derivedPaths.add(lowerKey(join(directory, `${name}.bak`)));
 }
 
-/** NFO documents and title artwork are shared by every video in a movie/show folder, so the folder owns their names. */
-function addFolderDocuments(index: OwnershipIndex, directory: string): void {
+/**
+ * NFO documents and title artwork are shared by every video in a movie/show folder, so the folder owns their names.
+ * Each directory is expanded once per index build: the derived keys are a pure function of the directory,
+ * so later files in the same folder (or reaching it as an ancestor) would only re-add keys already present.
+ */
+function addFolderDocuments(index: OwnershipIndex, directory: string, processedDirectories: Set<string>): void {
+	if (processedDirectories.has(directory)) return;
+	processedDirectories.add(directory);
+
 	for (const name of [MOVIE_NFO, REELVAULT_MOVIE_NFO, SERIES_NFO, REELVAULT_SERIES_NFO, UNPADDED_SEASON_NFO]) {
 		addDerived(index, directory, name, true);
 	}
@@ -91,6 +98,7 @@ export function buildOwnershipIndex(mediaFiles: ReadonlyArray<{ filePath: string
 		subtitlePaths: new Set([...subtitlePaths].map((path) => lowerKey(path))),
 		basesByDirectory: new Map(),
 	};
+	const processedFolderDirectories = new Set<string>();
 
 	for (const mediaFile of mediaFiles) {
 		const fullPath = normalizePath(mediaFile.filePath);
@@ -111,14 +119,14 @@ export function buildOwnershipIndex(mediaFiles: ReadonlyArray<{ filePath: string
 			addDerived(index, directory, seasonFileName(seasonNumber, SEASON_POSTER_SUFFIX));
 		}
 
-		addFolderDocuments(index, directory);
+		addFolderDocuments(index, directory, processedFolderDirectories);
 		// Series/title documents live up to three levels above an episode, as in
 		// `locateLocalNfoChain`. Stop at the filesystem root.
 		let ancestor = directory;
 		for (let depth = 0; depth < 3; depth++) {
 			const parent = dirname(ancestor);
 			if (parent === ancestor) break;
-			addFolderDocuments(index, parent);
+			addFolderDocuments(index, parent, processedFolderDirectories);
 			ancestor = parent;
 		}
 

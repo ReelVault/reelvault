@@ -115,6 +115,7 @@
 
 ### Performance
 
+- **The orphan-sidecar report derives each folder's document keys once** — a per-build memo replaces 4× recomputation per file. Ownership index: **~2.9–3.1× faster** (−65…−67%) at 100k files; the full report output is byte-identical.
 - **Storage-health finds the mount root without scanning every mount** — mounts are prepared once per refresh, sorted longest-first with precomputed prefixes, and the root is resolved once per operation. Distinct path: **1,070 → 160 ns** (~7×), through the service **1,171 → 288 ns** (~4×), 20k paths **24.5 → 5.6 ms**; 600 mount/path cases identical.
 - **The compat layer stops decoding bodies nobody reads** — request bodies are parsed lazily, one shared decoder is reused and an unchanged body is forwarded as its original bytes. Raw upload dispatch: **3,083 → 54 µs** at 1 MB and **26,016 → 648 µs** at 8 MB; a 12.6 KB JSON bulk request is **−21%** end to end.
 - **Image requests stop paying a full stat to re-confirm what realpath proved** — a bounded exists with a stat fallback keeps every outcome (directory rows, races, degraded storage) at **38.0 → 29.7 µs** of filesystem work per request (−21–22%); 10 golden cases identical.
