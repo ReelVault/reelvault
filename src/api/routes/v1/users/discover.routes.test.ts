@@ -26,6 +26,7 @@ import {
 	insertSeasons,
 	insertUsers,
 	insertWatchedHistory,
+	insertWatchlist,
 } from "../../../../../tests/helpers/rows.fixture";
 import { useTestDatabase } from "../../../../../tests/helpers/test-database.helper";
 import { calendarRoutes, discoverRoutes } from "./discover.routes";
@@ -155,6 +156,54 @@ async function seedSeries(id: string, title: string, libraryId: string, episodes
 			});
 		}
 	}
+}
+
+/** Stores one freshly seeded movie in every discover section of profile-1's snapshot; returns the snapshot directory. */
+async function storeDiscoverCard(): Promise<string> {
+	const directory = mkdtempSync(join(tmpdir(), "rv-discover-state-"));
+	discoverSnapshotStore.setDirectory(() => directory);
+	discoverService.setRefreshEnqueuer(noopEnqueue);
+	discoverService.clearCache();
+	await seedMovie("movie-state", "State Movie", "2026-01-01", "lib-1");
+	await db.client().update(schema.metadata).set({ latestMediaCreatedAt: new Date() }).where(eq(schema.metadata.id, "movie-state"));
+	const [card] = (await metadataRepository.findRecentlyAddedByTypes(["movie"], 1)).get("movie") ?? [];
+	if (card === undefined) throw new Error("Expected the seeded movie");
+	await discoverSnapshotStore.put(
+		"profile-1",
+		{
+			recentlyAddedMovies: [card],
+			recentlyAddedShows: [],
+			recommendations: [card],
+			recommendedMovies: [card],
+			recommendedShows: [],
+			recommendationReasons: [{ metadataId: "movie-state", kind: "popular" }],
+			trending: [card],
+		},
+		false,
+	);
+
+	return directory;
+}
+
+function restoreDiscoverSnapshot(directory: string): void {
+	discoverSnapshotStore.setDirectory(() => serverConfig.paths.cache);
+	discoverService.setRefreshEnqueuer(undefined);
+	discoverService.clearCache();
+	rmSync(directory, { recursive: true, force: true });
+}
+
+interface DiscoverRow {
+	id: string;
+	title: string;
+	state?: { inWatchlist: boolean; status: string; progressPercent: number | null };
+}
+
+async function getDiscoverList(path: string): Promise<{ status: number; body: { data: DiscoverRow[]; reasons?: unknown } }> {
+	const response = await app.handle(
+		new Request(`http://localhost/v1/discover/${path}`, { headers: { authorization: "Bearer test", "x-profile-id": "profile-1" } }),
+	);
+
+	return { status: response.status, body: (await response.json()) as { data: DiscoverRow[]; reasons?: unknown } };
 }
 
 beforeEach(async () => {
@@ -553,5 +602,58 @@ test("keeps the new-content fields on every discover list", async () => {
 		discoverService.setRefreshEnqueuer(undefined);
 		discoverService.clearCache();
 		rmSync(directory, { recursive: true, force: true });
+	}
+});
+
+test("adds the profile's watch state to every discover list with include=state", async () => {
+	signIn();
+	const directory = await storeDiscoverCard();
+	await insertWatchlist(db.client(), { profileId: "profile-1", metadataId: "movie-state" });
+
+	try {
+		for (const path of ["recommendations?include=state", "trending?include=state", "recently-added?type=movie&include=state"]) {
+			const { status, body } = await getDiscoverList(path);
+
+			expect(status).toBe(200);
+			expect(body.data[0]?.id).toBe("movie-state");
+			expect(body.data[0]?.title).toBe("State Movie");
+			expect(body.data[0]?.state).toEqual({ inWatchlist: true, status: "unwatched", progressPercent: null });
+		}
+	} finally {
+		restoreDiscoverSnapshot(directory);
+	}
+});
+
+test("leaves watch state out of every discover list unless it is asked for", async () => {
+	signIn();
+	const directory = await storeDiscoverCard();
+
+	try {
+		for (const path of ["recommendations", "trending", "recently-added?type=movie"]) {
+			const { status, body } = await getDiscoverList(path);
+
+			expect(status).toBe(200);
+			expect(body.data[0]?.id).toBe("movie-state");
+			expect(body.data[0]?.title).toBe("State Movie");
+			expect(body.data[0]).not.toHaveProperty("state");
+		}
+	} finally {
+		restoreDiscoverSnapshot(directory);
+	}
+});
+
+test("recommendations carry reasons alongside watch state when both are requested", async () => {
+	signIn();
+	const directory = await storeDiscoverCard();
+	await insertWatchlist(db.client(), { profileId: "profile-1", metadataId: "movie-state" });
+
+	try {
+		const { status, body } = await getDiscoverList("recommendations?include=state,reasons");
+
+		expect(status).toBe(200);
+		expect(body.data[0]?.state).toEqual({ inWatchlist: true, status: "unwatched", progressPercent: null });
+		expect(body.reasons).toEqual([{ metadataId: "movie-state", kind: "popular" }]);
+	} finally {
+		restoreDiscoverSnapshot(directory);
 	}
 });

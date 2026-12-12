@@ -10,10 +10,12 @@ import { profilePreferencesRepository } from "@/repositories/users/profiles/prof
 import { stubSignedInSession } from "../../../../../tests/helpers/better-auth-session.helper";
 import {
 	insertEpisodes,
+	insertGenres,
 	insertLibraries,
 	insertMediaFiles,
 	insertMetadata,
 	insertMovies,
+	insertProfilePolicies,
 	insertProfiles,
 	insertSeasons,
 	insertUsers,
@@ -93,6 +95,24 @@ function listRequest(query: string): Request {
 	});
 }
 
+/** A second series sharing show-1's genre, so it is show-1's similar title. */
+async function seedSimilarShow(): Promise<void> {
+	await insertGenres(client(), { id: "genre-drama", stableKey: "genre-drama", name: "Drama" });
+	await insertMetadata(client(), { id: "show-2", stableKey: "show-2", title: "Other Show", type: "tv_show", releaseDate: "2026-01-01" });
+	await client()
+		.insert(schema.metadataGenres)
+		.values([
+			{ metadataId: "show-1", genreId: "genre-drama" },
+			{ metadataId: "show-2", genreId: "genre-drama" },
+		]);
+}
+
+function similarRequest(query = ""): Request {
+	return new Request(`http://localhost/metadata/show-1/similar${query}`, {
+		headers: { authorization: "Bearer test", "x-profile-id": "profile-1" },
+	});
+}
+
 test("the metadata list adds the profile's watch state to the requested rows with include=state", async () => {
 	stubSignedInSession("user-1");
 	await insertWatchlist(client(), { profileId: "profile-1", metadataId: "show-1" });
@@ -124,6 +144,35 @@ test("the metadata list refuses an unknown include name", async () => {
 
 	expect(response.status).toBe(400);
 	expect(await response.json()).toMatchObject({ code: "validation.invalid_include" });
+});
+
+test("the similar list adds the profile's watch state with include=state", async () => {
+	stubSignedInSession("user-1");
+	await seedSimilarShow();
+	await insertWatchlist(client(), { profileId: "profile-1", metadataId: "show-2" });
+
+	const response = await app.handle(similarRequest("?fields=id,title&include=state"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as {
+		data: Array<{ id: string; title: string; state?: { inWatchlist: boolean; status: string; progressPercent: number | null } }>;
+	};
+	expect(body.data.map((row) => row.id)).toEqual(["show-2"]);
+	expect(body.data[0]?.title).toBe("Other Show");
+	expect(body.data[0]?.state).toEqual({ inWatchlist: true, status: "unwatched", progressPercent: null });
+});
+
+test("the similar list leaves state out unless it is asked for", async () => {
+	stubSignedInSession("user-1");
+	await seedSimilarShow();
+
+	const response = await app.handle(similarRequest());
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { data: Array<Record<string, unknown>> };
+	expect(body.data.map((row) => row.id)).toEqual(["show-2"]);
+	expect(body.data[0]?.title).toBe("Other Show");
+	expect(body.data[0]).not.toHaveProperty("state");
 });
 
 function titleRequest(query: string): Request {
@@ -197,6 +246,169 @@ test("a single title carries watch state and actions when both are requested", a
 	expect(body.state?.status).toBe("unwatched");
 	expect(body.state?.progressPercent).toBeNull();
 	expect(body.actions?.play).toEqual({ allowed: true });
+});
+
+/** A movie title with the given enabled flags, for the include=actions matrix below. */
+async function seedMovieTitleActions(id: string, enabled: boolean[], contentRating?: string): Promise<void> {
+	await insertMetadata(client(), {
+		id,
+		stableKey: id,
+		title: id,
+		type: "movie",
+		releaseDate: "2020-01-01",
+		...(contentRating === undefined ? {} : { contentRating }),
+	});
+	await insertMovies(client(), { id: `movie-${id}`, stableKey: id, metadataId: id });
+	await insertMediaFiles(
+		client(),
+		enabled.map((isEnabled, index) => ({
+			id: `${id}-mf-${index}`,
+			libraryId: "lib-tv",
+			metadataId: id,
+			movieId: `movie-${id}`,
+			filePath: `/movies/${id}-${index}.mkv`,
+			fileName: `${id}-${index}.mkv`,
+			isEnabled,
+		})),
+	);
+}
+
+function movieTitleRequest(id: string, profileId = "profile-1"): Request {
+	return new Request(`http://localhost/metadata/${id}?fields=id&include=actions`, {
+		headers: { authorization: "Bearer test", "x-profile-id": profileId },
+	});
+}
+
+const MANAGEMENT_DENIED = {
+	edit: { allowed: false, reason: "permission.denied" },
+	delete: { allowed: false, reason: "permission.denied" },
+	refresh: { allowed: false, reason: "permission.denied" },
+	identify: { allowed: false, reason: "permission.denied" },
+	manage: { allowed: false, reason: "permission.denied" },
+};
+
+test("a single title without media files refuses playback and download in its actions", async () => {
+	stubSignedInSession("user-1");
+	await seedMovieTitleActions("movie-none", []);
+
+	const response = await app.handle(movieTitleRequest("movie-none"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { id: string; actions?: unknown };
+	expect(body.id).toBe("movie-none");
+	expect(body.actions).toEqual({
+		play: { allowed: false, reason: "play.no_files" },
+		download: { allowed: false, reason: "download.no_files" },
+		...MANAGEMENT_DENIED,
+	});
+});
+
+test("a single title with one disabled file reports its actions as unavailable", async () => {
+	stubSignedInSession("user-1");
+	await seedMovieTitleActions("movie-one-disabled", [false]);
+
+	const response = await app.handle(movieTitleRequest("movie-one-disabled"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { id: string; actions?: unknown };
+	expect(body.id).toBe("movie-one-disabled");
+	expect(body.actions).toEqual({
+		play: { allowed: false, reason: "play.unavailable" },
+		download: { allowed: false, reason: "download.unavailable" },
+		...MANAGEMENT_DENIED,
+	});
+});
+
+test("a single title with many files and one enabled allows playback and download in its actions", async () => {
+	stubSignedInSession("user-1");
+	await seedMovieTitleActions(
+		"movie-mixed",
+		Array.from({ length: 12 }, (_, index) => index === 11),
+	);
+
+	const response = await app.handle(movieTitleRequest("movie-mixed"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { id: string; actions?: unknown };
+	expect(body.id).toBe("movie-mixed");
+	expect(body.actions).toEqual({
+		play: { allowed: true },
+		download: { allowed: true },
+		...MANAGEMENT_DENIED,
+	});
+});
+
+test("a single title with every file disabled reports its actions as unavailable", async () => {
+	stubSignedInSession("user-1");
+	await seedMovieTitleActions("movie-all-disabled", [false, false, false, false]);
+
+	const response = await app.handle(movieTitleRequest("movie-all-disabled"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { id: string; actions?: unknown };
+	expect(body.id).toBe("movie-all-disabled");
+	expect(body.actions).toEqual({
+		play: { allowed: false, reason: "play.unavailable" },
+		download: { allowed: false, reason: "download.unavailable" },
+		...MANAGEMENT_DENIED,
+	});
+});
+
+test("a single title refuses playback and download in its actions until a profile is selected", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(
+		new Request("http://localhost/metadata/show-1?fields=id&include=actions", {
+			headers: { authorization: "Bearer test" },
+		}),
+	);
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { id: string; actions?: unknown };
+	expect(body.actions).toEqual({
+		play: { allowed: false, reason: "play.profile_required" },
+		download: { allowed: false, reason: "download.profile_required" },
+		...MANAGEMENT_DENIED,
+	});
+});
+
+test("a single title refuses playback and download in its actions for an unknown profile", async () => {
+	stubSignedInSession("user-1");
+
+	const response = await app.handle(movieTitleRequest("show-1", "profile-missing"));
+
+	expect(response.status).toBe(200);
+	const body = (await response.json()) as { id: string; actions?: unknown };
+	expect(body.actions).toEqual({
+		play: { allowed: false, reason: "play.profile_required" },
+		download: { allowed: false, reason: "download.profile_required" },
+		...MANAGEMENT_DENIED,
+	});
+});
+
+test("a single title above the profile ceiling stays not found with include=actions", async () => {
+	stubSignedInSession("user-1");
+	await insertProfilePolicies(client(), {
+		id: "policy-kids",
+		name: "Kids",
+		rules: { "content.restrictRatings": true, "content.allowedRatings": ["G", "PG"], "content.includeUnrated": false },
+	});
+	await insertProfiles(client(), { id: "profile-kids", userId: "user-1", name: "Kids", policyId: "policy-kids" });
+	await seedMovieTitleActions("movie-rated-r", [true], "R");
+
+	const refused = await app.handle(movieTitleRequest("movie-rated-r", "profile-kids"));
+	expect(refused.status).toBe(404);
+	expect(((await refused.json()) as { code: string }).code).toBe("entity.not_found");
+
+	const allowed = await app.handle(movieTitleRequest("movie-rated-r"));
+	expect(allowed.status).toBe(200);
+	const body = (await allowed.json()) as { id: string; actions?: unknown };
+	expect(body.id).toBe("movie-rated-r");
+	expect(body.actions).toEqual({
+		play: { allowed: true },
+		download: { allowed: true },
+		...MANAGEMENT_DENIED,
+	});
 });
 
 test("a single title refuses an unknown include name", async () => {

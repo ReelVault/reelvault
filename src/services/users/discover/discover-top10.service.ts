@@ -1,4 +1,5 @@
 import type { MetadataWithRelation } from "@reelvault/sdk/common";
+import { applyFields, parseFields } from "@/integrations/drizzle-orm/query/parsing/fields.parser";
 import { metadataRepository } from "@/repositories/catalog/metadata/metadata.repository";
 import { findTop10Ranking, type Top10Ranking, type Top10Type, type Top10Window } from "@/repositories/users/discover/discover-top10.reader";
 import { ratingPredicateForProfile } from "@/services/users/ratings/content-rating.service";
@@ -11,6 +12,7 @@ export interface Top10Query {
 	window: Top10Window;
 	type?: Top10Type | undefined;
 	limit?: number | undefined;
+	fields?: string | undefined;
 }
 
 export interface Top10Item {
@@ -38,12 +40,14 @@ async function getTop10(query: Top10Query, nowMs: number = Date.now(), profileId
 	const cards = await metadataRepository.findManyByIdsWithRelations(ranking.rows.map((row) => row.metadataId));
 	const byId = new Map(cards.map((card) => [card.id, card]));
 	const allowed = await ratingPredicateForProfile<MetadataWithRelation>(profileId, (card) => card.contentRating);
+	// Ratings are filtered before field projection, as on the other discover lists.
+	const fields = parseFields({ fields: query.fields });
 	const items: Top10Item[] = [];
 	for (const row of ranking.rows) {
 		const metadata = byId.get(row.metadataId);
 		if (!(metadata && allowed(metadata))) continue;
 
-		items.push({ rank: items.length + 1, plays: row.plays, metadata });
+		items.push({ rank: items.length + 1, plays: row.plays, metadata: applyFields(metadata, fields) });
 	}
 
 	return { window: query.window, since: ranking.since.toISOString(), generatedAt: new Date(nowMs).toISOString(), items };

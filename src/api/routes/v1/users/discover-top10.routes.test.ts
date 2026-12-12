@@ -21,7 +21,13 @@ interface Top10Body {
 	items: Array<{
 		rank: number;
 		plays: number;
-		metadata: { id: string; title: string; type: string; releaseDate: string };
+		metadata: {
+			id: string;
+			title: string;
+			type: string;
+			releaseDate: string;
+			state?: { inWatchlist: boolean; status: string; progressPercent: number | null };
+		};
 	}>;
 	code?: string;
 }
@@ -132,6 +138,49 @@ test("ranks completed plays by count with deterministic ranks and metadata cards
 		type: "movie",
 		releaseDate: "2020-01-01",
 	});
+});
+
+test("projects the metadata cards to the requested fields", async () => {
+	signIn();
+	const fileId = await insertMovieMediaFile(db.client(), "/top10/projected.mkv", "movie-projected");
+	await complete("s-projected", "movie-projected", fileId);
+
+	const response = await get("/v1/discover/popular?fields=id,title");
+	const body = (await response.json()) as Top10Body;
+
+	expect(response.status).toBe(200);
+	expect(body.items[0]?.rank).toBe(1);
+	expect(body.items[0]?.plays).toBe(1);
+	expect(Object.keys(body.items[0]?.metadata ?? {}).toSorted()).toEqual(["id", "title"]);
+	expect(body.items[0]?.metadata.id).toBe("movie-projected");
+	expect(body.items[0]?.metadata.title).toBe("movie-projected");
+});
+
+test("adds the profile's watch state to the metadata cards with include=state", async () => {
+	signIn();
+	const fileId = await insertMovieMediaFile(db.client(), "/top10/state.mkv", "movie-state");
+	await complete("s-state", "movie-state", fileId);
+
+	const response = await get("/v1/discover/popular?fields=id,title&include=state");
+	const body = (await response.json()) as Top10Body;
+
+	expect(response.status).toBe(200);
+	expect(body.items[0]?.metadata.id).toBe("movie-state");
+	expect(body.items[0]?.metadata.state).toEqual({ inWatchlist: false, status: "unwatched", progressPercent: null });
+});
+
+test("leaves watch state out of the metadata cards unless it is asked for", async () => {
+	signIn();
+	const fileId = await insertMovieMediaFile(db.client(), "/top10/plain.mkv", "movie-plain");
+	await complete("s-plain", "movie-plain", fileId);
+
+	const response = await get("/v1/discover/popular");
+	const body = (await response.json()) as Top10Body;
+
+	expect(response.status).toBe(200);
+	expect(body.items[0]?.metadata).not.toHaveProperty("state");
+	expect(body.items[0]?.metadata.type).toBe("movie");
+	expect(body.items[0]?.metadata.releaseDate).toBe("2020-01-01");
 });
 
 test("clamps an over-large and an under-small limit", async () => {

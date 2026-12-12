@@ -30,8 +30,8 @@ import { metadataWithRelationAndContentRatingSchema } from "@/api/schemas/catalo
 import { commonModel, cursorListQuerySchema, FieldsSchema, PaginationSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { MetadataIdParams } from "@/api/schemas/common/route-params.schema";
 import { actorContext } from "@/api/utils/audit-context.utils";
-import { MAX_REQUEST_BODY_BYTES, serverConstants } from "@/config/server/server.constants";
-import { metadataActions, toResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
+import { MAX_REQUEST_BODY_BYTES } from "@/config/server/server.constants";
+import { metadataActionsFromCounts, toResourceActionContext, withActions } from "@/services/auth/permissions/resource-actions.service";
 import { metadataService } from "@/services/catalog/metadata/metadata.service";
 import { parseMetadataIncludes, withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { mediaService as mediaFilesService } from "@/services/media/media-files/media-files.service";
@@ -191,12 +191,8 @@ export const metadataRoutes = new Elysia({
 			}
 			if (!includes.has("actions")) return withState;
 			const actionContext = toResourceActionContext(user, profile, serverCapabilitiesService.get());
-			const files = await mediaFilesService.getAll({
-				metadataId: params.metadataId,
-				fields: "id,isEnabled",
-				limit: serverConstants.api.pagination.maxLimit,
-			});
-			return withActions(withState, metadataActions({ ...actionContext, mediaFiles: files.data }));
+			const mediaFileCounts = await mediaFilesService.getMediaFileActionCounts(params.metadataId);
+			return withActions(withState, metadataActionsFromCounts({ ...actionContext, mediaFileCounts }));
 		},
 		{
 			params: MetadataIdParams,
@@ -297,14 +293,21 @@ export const metadataRoutes = new Elysia({
 	)
 	.get(
 		"/:metadataId/similar",
-		async ({ params, query, profile }) => await metadataService.getSimilar(params.metadataId, query, profile?.id),
+		async ({ params, query, profile }) => {
+			const includes = parseMetadataIncludes(query.include);
+			const page = await metadataService.getSimilar(params.metadataId, query, profile?.id);
+			if (!includes.has("state") || profile?.id === undefined) return page;
+
+			return await withMetadataState(page, profile.id);
+		},
 		{
 			params: MetadataIdParams,
-			query: t.Composite([PaginationSchema, FieldsSchema]),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.paginated.schema" },
+			query: t.Composite([PaginationSchema, FieldsSchema, IncludeQuerySchema]),
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "metadata.list.schema" },
 			...cached({ maxAge: 60, private: true }),
 			detail: {
-				description: "Retrieve a list of metadata entries similar to the specified one, based on various shared attributes.",
+				description:
+					"Retrieve a list of metadata entries similar to the specified one, based on various shared attributes. `include=state` adds the active profile's `state` to each row.",
 			},
 		},
 	)

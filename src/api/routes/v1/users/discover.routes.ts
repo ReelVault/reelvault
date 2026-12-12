@@ -1,11 +1,16 @@
 import { ProjectedResponseSchema } from "@reelvault/sdk";
 import {
 	DiscoverListQuerySchema,
+	DiscoverMetadataSchema,
 	type DiscoverSection,
 	type DiscoverTitles,
 	DiscoverTitlesSchema,
+	type IncludeQuery,
+	IncludeQuerySchema,
+	MetadataStateSchema,
 	RandomPickQuerySchema,
 	RandomPickSchema,
+	Top10ItemSchema,
 	Top10QuerySchema,
 	Top10ResponseSchema,
 	UpcomingPageSchema,
@@ -17,14 +22,36 @@ import { cached } from "@/api/middleware/cache/response-cache.middleware";
 import { rateLimitMiddleware, routeLimit } from "@/api/middleware/http/rate-limit.middleware";
 import { commonModel, FieldsSchema, ROUTE_ERRORS } from "@/api/schemas/common/common.schema";
 import { requireProfileId } from "@/api/utils/access-context.utils";
+import { parseMetadataIncludes, withMetadataState } from "@/services/catalog/metadata/records/metadata-state.reader";
 import { discoverService } from "@/services/users/discover/discover.service";
 import { pickRandom } from "@/services/users/discover/discover-random.service";
 import { discoverTop10Service, TOP10_CACHE_MAX_AGE_SECONDS } from "@/services/users/discover/discover-top10.service";
 import { getUpcomingPage } from "@/services/users/discover/discover-upcoming.service";
 
+const DISCOVER_INCLUDE_NAMES: ReadonlySet<string> = new Set(["state"]);
+const RECOMMENDATION_INCLUDE_NAMES: ReadonlySet<string> = new Set(["state", "reasons"]);
+
+/** The discover lists add the profile's `state` to a row when `include=state` is asked for. */
+const DiscoverTitlesWithStateSchema = t.Object({
+	...DiscoverTitlesSchema.properties,
+	data: t.Array(t.Composite([DiscoverMetadataSchema, t.Object({ state: t.Optional(MetadataStateSchema) })])),
+});
+
+/** Top 10 carries the same `state` on each item's metadata card. */
+const Top10WithStateSchema = t.Object({
+	...Top10ResponseSchema.properties,
+	items: t.Array(
+		t.Object({
+			...Top10ItemSchema.properties,
+			metadata: t.Composite([DiscoverMetadataSchema, t.Object({ state: t.Optional(MetadataStateSchema) })]),
+		}),
+	),
+});
+
 interface SectionQuery {
 	limit?: number | undefined;
 	fields?: string | undefined;
+	include?: IncludeQuery["include"];
 }
 
 function recommendationSection(type: "movie" | "tv_show" | undefined): DiscoverSection {
@@ -47,8 +74,9 @@ async function listSection(
 	query: SectionQuery,
 	profileId: string | undefined,
 	set: { headers: Record<string, string | number | undefined> },
-	withReasons: boolean,
+	allowedIncludes: ReadonlySet<string>,
 ): Promise<DiscoverTitles> {
+	const includes = parseMetadataIncludes(query.include, allowedIncludes);
 	const wanted = Array.isArray(sections) ? sections : [sections];
 	const result = await discoverService.getDiscoverViewWithMeta(
 		{
@@ -61,8 +89,11 @@ async function listSection(
 	if (result.stale) set.headers["X-Discover-Stale"] = "1";
 	const rows = wanted.flatMap((section) => result.view[section] ?? []);
 	const data = Array.isArray(sections) ? mergeRecent(rows, query.limit) : rows;
+	const page = includes.has("reasons") ? { data, reasons: result.view.recommendationReasons ?? [] } : { data };
 
-	return withReasons ? { data, reasons: result.view.recommendationReasons ?? [] } : { data };
+	if (!includes.has("state") || profileId === undefined) return page;
+
+	return await withMetadataState(page, profileId);
 }
 
 function addedAt(row: object): string {
@@ -82,62 +113,80 @@ export const discoverRoutes = new Elysia({
 	.use(authMiddleware)
 	.use(rateLimitMiddleware)
 	.model({
-		"discover.titles.response": ProjectedResponseSchema(DiscoverTitlesSchema),
-		"discover.top10.response": ProjectedResponseSchema(Top10ResponseSchema),
+		"discover.titles.response": ProjectedResponseSchema(DiscoverTitlesWithStateSchema),
+		"discover.top10.response": ProjectedResponseSchema(Top10WithStateSchema),
 	})
 	.guard({ auth: true, profileRequired: true })
 	.get(
 		"/recommendations",
-		({ query, profile, set }) => listSection(recommendationSection(query.type), query, profile?.id, set, query.include === "reasons"),
+		({ query, profile, set }) => listSection(recommendationSection(query.type), query, profile?.id, set, RECOMMENDATION_INCLUDE_NAMES),
 		{
 			rateLimit: routeLimit("discover-recommendations", 90),
-			query: t.Composite([DiscoverListQuerySchema, FieldsSchema]),
+			query: t.Composite([t.Omit(DiscoverListQuerySchema, ["include"]), FieldsSchema, IncludeQuerySchema]),
 			response: { ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
 			...cached({ maxAge: 60, private: true }),
 			detail: {
 				operationId: "listRecommendations",
 				summary: "List recommended titles",
 				description:
-					"Titles recommended to the active profile, best first. `type` limits the list to movies or shows; `include=reasons` adds one reason per title. A list built from a stale snapshot carries `X-Discover-Stale: 1`.",
+					"Titles recommended to the active profile, best first. `type` limits the list to movies or shows; `include=reasons` adds one reason per title and `include=state` adds the active profile's `state` to each row. A list built from a stale snapshot carries `X-Discover-Stale: 1`.",
 			},
 		},
 	)
-	.get("/trending", ({ query, profile, set }) => listSection("trending", query, profile?.id, set, false), {
+	.get("/trending", ({ query, profile, set }) => listSection("trending", query, profile?.id, set, DISCOVER_INCLUDE_NAMES), {
 		rateLimit: routeLimit("discover-trending", 30),
-		query: t.Composite([t.Omit(DiscoverListQuerySchema, ["include"]), FieldsSchema]),
+		query: t.Composite([t.Omit(DiscoverListQuerySchema, ["include"]), FieldsSchema, IncludeQuerySchema]),
 		response: { ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
 		...cached({ maxAge: 60, private: true }),
 		detail: {
 			operationId: "listTrendingTitles",
 			summary: "List trending titles",
-			description: "Titles most reached by viewers on this server, visible to the active profile.",
-		},
-	})
-	.get("/recently-added", ({ query, profile, set }) => listSection(recentSection(query.type), query, profile?.id, set, false), {
-		rateLimit: routeLimit("discover-recently-added", 60),
-		query: t.Composite([t.Omit(DiscoverListQuerySchema, ["include"]), FieldsSchema]),
-		response: { ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
-		...cached({ maxAge: 60, private: true }),
-		detail: {
-			operationId: "listRecentlyAddedTitles",
-			summary: "List recently added titles",
 			description:
-				"Titles whose media was added most recently, with `newContent` and `latestMediaCreatedAt` call-outs. `type` limits the list to movies or shows; both kinds are merged, newest first, when omitted.",
+				"Titles most reached by viewers on this server, visible to the active profile. `include=state` adds the active profile's `state` to each row.",
 		},
 	})
 	.get(
+		"/recently-added",
+		({ query, profile, set }) => listSection(recentSection(query.type), query, profile?.id, set, DISCOVER_INCLUDE_NAMES),
+		{
+			rateLimit: routeLimit("discover-recently-added", 60),
+			query: t.Composite([t.Omit(DiscoverListQuerySchema, ["include"]), FieldsSchema, IncludeQuerySchema]),
+			response: { ...ROUTE_ERRORS.AUTH, 200: "discover.titles.response" },
+			...cached({ maxAge: 60, private: true }),
+			detail: {
+				operationId: "listRecentlyAddedTitles",
+				summary: "List recently added titles",
+				description:
+					"Titles whose media was added most recently, with `newContent` and `latestMediaCreatedAt` call-outs. `type` limits the list to movies or shows; both kinds are merged, newest first, when omitted. `include=state` adds the active profile's `state` to each row.",
+			},
+		},
+	)
+	.get(
 		"/popular",
-		({ query, profile }) => discoverTop10Service.getTop10({ ...query, window: query.window ?? "week" }, undefined, profile?.id),
+		async ({ query, profile }) => {
+			const includes = parseMetadataIncludes(query.include, DISCOVER_INCLUDE_NAMES);
+			const result = await discoverTop10Service.getTop10(
+				{ window: query.window ?? "week", type: query.type, limit: query.limit, fields: query.fields },
+				undefined,
+				profile?.id,
+			);
+			if (!includes.has("state") || profile?.id === undefined) return result;
+
+			const withState = await withMetadataState({ data: result.items.map((item) => item.metadata) }, profile.id);
+			const items = result.items.map((item, index) => ({ ...item, metadata: withState.data[index] ?? item.metadata }));
+
+			return { ...result, items };
+		},
 		{
 			rateLimit: routeLimit("discover-top10", 30),
-			query: Top10QuerySchema,
+			query: t.Composite([t.Omit(Top10QuerySchema, ["include", "fields"]), FieldsSchema, IncludeQuerySchema]),
 			response: { ...ROUTE_ERRORS.VALIDATED, 200: "discover.top10.response" },
 			...cached({ maxAge: TOP10_CACHE_MAX_AGE_SECONDS, private: true }),
 			detail: {
 				operationId: "listPopularTitles",
 				summary: "List the most played titles",
 				description:
-					"Server-wide top 10 by completed plays in the trailing week or month, with metadata cards visible to the active profile.",
+					"Server-wide top 10 by completed plays in the trailing week or month, with metadata cards visible to the active profile. `fields` projects each card; `include=state` adds the active profile's `state` to each card.",
 			},
 		},
 	)
