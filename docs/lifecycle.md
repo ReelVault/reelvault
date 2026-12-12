@@ -47,7 +47,7 @@ Steps run in array order. Each step has its own budget; the global timer is the 
 | 16  | `download-sweeps`         | Retention sweeps                     | They query the database, so they stop before it closes.                                                                         |
 | 17  | `ffmpeg`                  | Every tracked FFmpeg/FFprobe process | Last process kill before plugin teardown.                                                                                       |
 | 18  | `plugins`                 | `onDisable`/`onUnload`/`dispose`     | Plugins get their teardown while the database is still open.                                                                    |
-| 19  | `bulk-download-pool`      | Idle bulk-download sockets           | HTTP and workers have stopped, so no download is in flight; the sockets self-expire in 30 s regardless.                       |
+| 19  | `bulk-download-pool`      | Idle bulk-download sockets           | HTTP and workers have stopped, so no download is in flight; the sockets self-expire in 30 s regardless.                         |
 | 20  | `database`                | SQLite connection                    | Nothing writes after it.                                                                                                        |
 
 ### Ownership rules for a long-running component

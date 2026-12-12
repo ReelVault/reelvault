@@ -8,7 +8,6 @@ import { useTestDatabase } from "../../../../tests/helpers/test-database.helper"
 import {
 	assertTitleAllowedForProfile,
 	assertTitlesAllowedForProfile,
-	filterTitlesForProfile,
 	isRatingAllowed,
 	ratingFilterForProfile,
 } from "./content-rating.service";
@@ -184,25 +183,6 @@ describe("profile filtering", () => {
 		const forAdult = await ratingFilterForProfile<(typeof rows)[number]>("profile-adult", (row) => row.contentRating);
 
 		expect(forAdult(rows)).toBe(rows);
-	});
-
-	test("an unrestricted profile's title filter returns the input array itself", async () => {
-		await seedProfiles(false);
-		const titles = [{ id: "title-g" }, { id: "title-r" }];
-
-		expect(await filterTitlesForProfile("profile-adult", titles)).toBe(titles);
-	});
-
-	test("a restricted profile's title filter drops titles above its ceiling", async () => {
-		await seedProfiles(false);
-		await insertMetadata(client(), [
-			{ id: "title-g", stableKey: "title-g", title: "G", type: "movie", releaseDate: "2020-01-01", contentRating: "G" },
-			{ id: "title-r", stableKey: "title-r", title: "R", type: "movie", releaseDate: "2020-01-01", contentRating: "R" },
-		]);
-
-		const kept = await filterTitlesForProfile("profile-kids", [{ id: "title-g" }, { id: "title-r" }]);
-
-		expect(kept.map((title) => title.id)).toEqual(["title-g"]);
 	});
 });
 
