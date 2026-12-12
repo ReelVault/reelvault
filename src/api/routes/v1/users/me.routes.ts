@@ -43,12 +43,14 @@ import { continueWatchingQuerySchema } from "@/api/schemas/playback/continue-wat
 import { SmartPlayWithSpecialsResponseSchema } from "@/api/schemas/playback/series-preferences.schema";
 import { hydratedWatchlistPaginatedSchema, watchlistPaginatedSchema, watchlistResponseSchema } from "@/api/schemas/users/watchlist.schema";
 import { assertRouteMediaAccess, requireProfileId, requireUser } from "@/api/utils/access-context.utils";
+import { actorContext } from "@/api/utils/audit-context.utils";
 import { attachmentResponse } from "@/api/utils/binary-response.utils";
 import { authService } from "@/services/auth/auth.service";
 import { playbackProgressService } from "@/services/playback/progress/playback-progress.service";
 import { serverStateService } from "@/services/server/server-state.service";
 import { continueWatchingForProfile } from "@/services/users/discover/discover-random.service";
 import { historyExportService } from "@/services/users/history/history-export.service";
+import { titleHistoryService } from "@/services/users/history/title-history.service";
 import { watchedHistoryService } from "@/services/users/history/watched-history.service";
 import { MAX_STATUSES_IDS, watchlistService } from "@/services/users/watchlist/watchlist.service";
 import { splitCommaList } from "@/utils/array/array.utils";
@@ -87,7 +89,6 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 		// Field projections omit properties at any depth, so the list item is deep-partial.
 		"me.watchedHistory.paginated.schema": PaginatedResponseSchema(ProjectedResponseSchema(WatchedHistoryWithRelationsSchema)),
 		"me.watchedHistory.sync.body": CreateWatchedHistorySchema,
-		"me.watchedHistory.isWatched.response": t.Object({ watched: t.Boolean() }),
 	})
 	// The profile picker calls `GET /me` before a profile is selected, so this
 	// route requires a session but not a profile. Every route below the second
@@ -429,13 +430,15 @@ export const meRoutes = new Elysia({ prefix: "/me", tags: ["My Profile & Playbac
 			detail: { description: "Get annual year-in-review summary for the active profile (ReelVault Wrapped)." },
 		},
 	)
-	.get(
-		"/watched-history/:metadataId/watched",
-		async ({ params, profile }) => await watchedHistoryService.isWatched(params.metadataId, requireProfileId(profile)),
+	.delete(
+		"/watched-history/:historyId",
+		async ({ params, profile, user, request }) =>
+			await titleHistoryService.removeViewing(params.historyId, requireProfileId(profile), actorContext({ user, request })),
 		{
-			params: MetadataIdParams,
-			response: { ...ROUTE_ERRORS.AUTH, 200: "me.watchedHistory.isWatched.response" },
-			detail: { description: "Check if a metadata item has been watched." },
+			rateLimit: routeLimit("watched-history-delete", 30),
+			params: t.Object({ historyId: t.String({ minLength: 1, maxLength: 128 }) }),
+			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
+			detail: { description: "Remove one of the active profile's own viewing rows." },
 		},
 	)
 	.delete("/watched-history", async ({ profile }) => await watchedHistoryService.clear(requireProfileId(profile)), {

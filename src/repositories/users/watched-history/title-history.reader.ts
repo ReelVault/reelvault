@@ -75,16 +75,17 @@ export async function findViewingsForTitle(profileId: string, metadataId: string
 	return await viewingsOfTitle().where(and(eq(schema.watchedHistory.profileId, profileId), eq(schema.mediaFiles.metadataId, metadataId)));
 }
 
-/** A viewing row owned by the profile and attached to this title, for scoped removal. */
-export async function findViewingForTitle(profileId: string, metadataId: string, historyId: string): Promise<ViewingRow | undefined> {
-	const [row] = await viewingsOfTitle()
-		.where(
-			and(
-				eq(schema.watchedHistory.id, historyId),
-				eq(schema.watchedHistory.profileId, profileId),
-				eq(schema.mediaFiles.metadataId, metadataId),
-			),
-		)
+/** A viewing row owned by the profile, with the title it belongs to, for removal by id alone. */
+export async function findViewingOfProfile(
+	profileId: string,
+	historyId: string,
+): Promise<(ViewingRow & { metadataId: string | null }) | undefined> {
+	const [row] = await databaseFactory
+		.getClient()
+		.select({ ...viewingSelection, metadataId: schema.mediaFiles.metadataId })
+		.from(schema.watchedHistory)
+		.innerJoin(schema.mediaFiles, eq(schema.mediaFiles.id, schema.watchedHistory.mediaFileId))
+		.where(and(eq(schema.watchedHistory.id, historyId), eq(schema.watchedHistory.profileId, profileId)))
 		.limit(1);
 
 	return row;

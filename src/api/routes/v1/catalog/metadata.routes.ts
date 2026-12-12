@@ -304,22 +304,6 @@ export const metadataRoutes = new Elysia({
 			},
 		},
 	)
-	.delete(
-		"/:metadataId/history/:historyId",
-		async ({ params, profile, user, request }) =>
-			await titleHistoryService.removeViewing(
-				params.metadataId,
-				params.historyId,
-				requireProfileId(profile),
-				actorContext({ user, request }),
-			),
-		{
-			rateLimit: routeLimit("metadata-history-delete", 30),
-			params: t.Composite([MetadataIdParams, t.Object({ historyId: t.String({ minLength: 1, maxLength: 128 }) })]),
-			response: { ...ROUTE_ERRORS.NOT_FOUND, 200: "success.response" },
-			detail: { description: "Remove one of the active profile's own viewing rows of this title." },
-		},
-	)
 	.get("/:metadataId", async ({ params, query, profile }) => await metadataService.getById(params.metadataId, query, profile?.id), {
 		params: MetadataIdParams,
 		query: "fields.schema",

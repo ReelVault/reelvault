@@ -2,7 +2,7 @@ import type { AddTitleHistoryEntry, TitleHistoryQuery, TitleHistoryResponse } fr
 import { createPageResponse, resolvePageParams } from "@/integrations/drizzle-orm/query/pagination.utils";
 import { unitOfWorkRepository } from "@/repositories/shared/unit-of-work.repository";
 import { findTitleHistoryPage, type TitleHistoryEntry } from "@/repositories/users/watched-history/history-export.reader";
-import { findMediaFileForTitle, findViewingForTitle, titleExists } from "@/repositories/users/watched-history/title-history.reader";
+import { findMediaFileForTitle, findViewingOfProfile, titleExists } from "@/repositories/users/watched-history/title-history.reader";
 import { watchedHistoryRepository } from "@/repositories/users/watched-history/watched-history.repository";
 import { recordAuditSafe } from "@/services/admin/audit/admin-audit.service";
 import type { AdminAuditContext } from "@/services/admin/audit/audit-context.types";
@@ -65,12 +65,7 @@ interface TitleHistoryService extends SafeExecuteContext {
 		profileId: string | undefined,
 		context?: AdminAuditContext,
 	): Promise<{ success: true }>;
-	removeViewing(
-		metadataId: string,
-		historyId: string,
-		profileId: string | undefined,
-		context?: AdminAuditContext,
-	): Promise<{ success: true }>;
+	removeViewing(historyId: string, profileId: string | undefined, context?: AdminAuditContext): Promise<{ success: true }>;
 	clearViewings(metadataId: string, profileId: string | undefined, context?: AdminAuditContext): Promise<{ removed: number }>;
 }
 
@@ -165,15 +160,10 @@ export const titleHistoryService: TitleHistoryService = {
 		});
 	},
 
-	async removeViewing(
-		metadataId: string,
-		historyId: string,
-		profileId: string | undefined,
-		context?: AdminAuditContext,
-	): Promise<{ success: true }> {
+	async removeViewing(historyId: string, profileId: string | undefined, context?: AdminAuditContext): Promise<{ success: true }> {
 		return await runSafely(titleHistoryService, "removeViewing", async () => {
 			assertProfileId(profileId);
-			const row = await findViewingForTitle(profileId, metadataId, historyId);
+			const row = await findViewingOfProfile(profileId, historyId);
 			if (!row) throw entryNotFound(historyId);
 			if (!(await watchedHistoryRepository.deleteViewing(profileId, historyId))) throw entryNotFound(historyId);
 
@@ -182,7 +172,7 @@ export const titleHistoryService: TitleHistoryService = {
 					action: "delete",
 					resourceType: "watched_history",
 					resourceId: historyId,
-					before: { metadataId, profileId, ...row, watchedAt: row.watchedAt.toISOString() },
+					before: { profileId, ...row, watchedAt: row.watchedAt.toISOString() },
 					context,
 				},
 				titleHistoryService.logger,

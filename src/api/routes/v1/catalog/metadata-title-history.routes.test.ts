@@ -4,6 +4,7 @@ import { Elysia } from "elysia";
 import { responseCacheMiddleware } from "@/api/middleware/cache/response-cache.middleware";
 import { domainErrorsMiddleware } from "@/api/middleware/errors/domain-errors.middleware";
 import { clearRateLimitBuckets, rateLimitMiddleware } from "@/api/middleware/http/rate-limit.middleware";
+import { meRoutes } from "@/api/routes/v1/users/me.routes";
 import { schema } from "@/integrations/drizzle-orm/database.schema";
 import { profilesRepository } from "@/repositories/users/profiles/profiles.repository";
 import { invalidateResponseBodies } from "@/utils/cache/response-body.cache";
@@ -25,7 +26,8 @@ const app = new Elysia({ prefix: "/v1" })
 	.use(domainErrorsMiddleware)
 	.use(rateLimitMiddleware)
 	.use(responseCacheMiddleware)
-	.use(metadataRoutes);
+	.use(metadataRoutes)
+	.use(meRoutes);
 const { client } = useTestDatabase();
 const stubs: MethodStub[] = [];
 
@@ -382,11 +384,11 @@ test("writes a manual viewing only for the active profile", async () => {
 
 test("removes only the active profile's own viewing and audits the deletion", async () => {
 	signIn("user-2");
-	const denied = await write("DELETE", "/v1/metadata/movie-a/history/h-old", undefined, "profile-2");
+	const denied = await write("DELETE", "/v1/me/watched-history/h-old", undefined, "profile-2");
 	for (const stub of stubs.splice(0)) stub.restore();
 	signIn();
 
-	const removed = await write("DELETE", "/v1/metadata/movie-a/history/h-old");
+	const removed = await write("DELETE", "/v1/me/watched-history/h-old");
 	await Bun.sleep(0);
 	const rows = await selectWatchedHistory(client());
 	const audit = await selectAdminAuditLogs(client());
